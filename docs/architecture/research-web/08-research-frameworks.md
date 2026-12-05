@@ -438,3 +438,4 @@ TRESEGUSM052N 是 IMF 月频美国不含黄金储备，不能用于上述名称�
 
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：新增 `framework_evolution` 模块集成 13 套清洗版投资框架、动态路由与 Wiki 蒸馏能力，与既有框架运行时兼容。**
+> **2026-12-06（设置中心全 11 页重构）：核对设置中心重构不涉及框架中心与 `/frameworks-embed/` 运行时边界。**

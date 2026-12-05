@@ -174,8 +174,8 @@ test('data and local pages never mix source groups', () => {
   assert.match(local, /data-local-integrations-console/);
   assert.doesNotMatch(local, /data-selected-connection="local_cache"|data-connection-select=/);
   assert.doesNotMatch(local, /data-connection-select="wind"/);
-  assert.equal((local.match(/<h1>本机集成<\/h1>/g) || []).length, 1);
-  assert.match(local, /诊断当前服务设备上的本机服务、文件夹、Office、浏览器与 MCP 能力/);
+  assert.equal((local.match(/<h1>本机应用<\/h1>/g) || []).length, 1);
+  assert.match(local, /诊断当前服务设备上的 Office、浏览器与本机自动化能力/);
 });
 
 test('local settings forwards busy state to the environment probe action', () => {

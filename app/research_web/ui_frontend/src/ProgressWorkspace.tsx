@@ -1,10 +1,6 @@
 import React from 'react';
 import {
-  Badge,
   Button,
-  Field,
-  GlassCard,
-  Select,
   StateView,
   StatusBanner,
   type Tone,
@@ -37,89 +33,180 @@ function noticeTone(tone: WorkspaceNoticeTone): Tone {
   return tone === 'error' ? 'danger' : tone;
 }
 
-function statusBadgeTone(statusOrKind: string): Tone {
-  if (statusOrKind === 'delivered' || statusOrKind === 'fix') return 'success';
-  if (statusOrKind === 'developing' || statusOrKind === 'new') return 'info';
-  if (statusOrKind === 'validating' || statusOrKind === 'announcement') return 'warning';
-  if (statusOrKind === 'cancelled' || statusOrKind === 'removal') return 'danger';
-  return 'neutral';
+function progressPillClass(statusOrKind: string): { pill: string; dot: string } {
+  if (statusOrKind === 'delivered' || statusOrKind === 'fix') {
+    return { pill: 'is-live', dot: 'is-live' };
+  }
+  if (statusOrKind === 'developing' || statusOrKind === 'new') {
+    return { pill: 'is-configured', dot: 'is-configured' };
+  }
+  if (statusOrKind === 'validating' || statusOrKind === 'announcement') {
+    return { pill: '', dot: 'is-warning' };
+  }
+  if (statusOrKind === 'cancelled' || statusOrKind === 'removal') {
+    return { pill: 'is-danger', dot: 'is-danger' };
+  }
+  return { pill: '', dot: '' };
 }
 
 export function ProgressWorkspace(props: ProgressWorkspaceProps) {
   const changes = props.tab === 'changelog';
   const filterOptions = changes ? PROGRESS_KINDS : PROGRESS_STATUSES;
   const activeFilterValue = changes ? props.filters.kind : props.filters.status;
-  const uniqueDates = [...new Set(props.entries.map((entry) => entry.date))];
+  const activeMonth = props.filters.month || '';
+  const visibleEntries = activeMonth
+    ? props.entries.filter((entry) => entry.date.startsWith(activeMonth))
+    : props.entries;
+  const uniqueDates = [...new Set(visibleEntries.map((entry) => entry.date))];
   const overviewHref = sanitizeHref('#/progress');
   const changelogHref = sanitizeHref('#/progress/changelog');
   const changelogDocHref = sanitizeHref(CHANGELOG_DOC_URL);
 
   return (
     <section
-      className="progress-page rwb-progress-workspace"
+      className="rwb-settings-stack rwb-progress-workspace"
       aria-label="研发进展"
       data-rwb-react-progress="true"
       data-progress-workspace=""
     >
-      <header className="progress-heading">
-        <div>
-          <span className="eyebrow">PRODUCT PROGRESS</span>
-          <h1>研发进展</h1>
-          <p className="muted">看见每一步改进，了解接下来会发生什么。</p>
-        </div>
-        {props.asOf ? (
-          <p className="progress-snapshot">
-            进展截至 <time dateTime={props.asOf}>{props.asOf}</time>
-            <small>随本版本提供的进展快照</small>
-          </p>
-        ) : null}
-      </header>
-
       {props.notices?.map((n, idx) => (
         <StatusBanner key={n.id || `progress-notice-${idx}`} tone={noticeTone(n.tone)}>
           {n.text}
         </StatusBanner>
       ))}
 
-      <nav className="progress-tabs" role="tablist" aria-label="研发进展视图">
-        <a
-          role="tab"
-          href={overviewHref}
-          data-progress-tab="overview"
-          aria-selected={props.tab === 'overview'}
-          aria-current={props.tab === 'overview' ? 'page' : undefined}
-          onClick={(e) => {
-            if (props.onTabChange) {
-              e.preventDefault();
-              props.onTabChange('overview');
-            }
-          }}
+      <div className="rwb-sp-prog-bar">
+        <nav className="rwb-sp-seg-group" role="tablist" aria-label="研发进展视图">
+          <a
+            role="tab"
+            href={overviewHref}
+            className={`rwb-sp-seg-btn${props.tab === 'overview' ? ' is-active' : ''}`}
+            data-progress-tab="overview"
+            aria-selected={props.tab === 'overview'}
+            aria-current={props.tab === 'overview' ? 'page' : undefined}
+            onClick={(e) => {
+              if (props.onTabChange) {
+                e.preventDefault();
+                props.onTabChange('overview');
+              }
+            }}
+          >
+            进展概览
+          </a>
+          <a
+            role="tab"
+            href={changelogHref}
+            className={`rwb-sp-seg-btn${props.tab === 'changelog' ? ' is-active' : ''}`}
+            data-progress-tab="changelog"
+            aria-selected={props.tab === 'changelog'}
+            aria-current={props.tab === 'changelog' ? 'page' : undefined}
+            onClick={(e) => {
+              if (props.onTabChange) {
+                e.preventDefault();
+                props.onTabChange('changelog');
+              }
+            }}
+          >
+            更新日志
+          </a>
+        </nav>
+
+        <form
+          className="rwb-sp-prog-filters"
+          data-progress-filters=""
+          onSubmit={(e) => e.preventDefault()}
         >
-          进展概览
-        </a>
-        <a
-          role="tab"
-          href={changelogHref}
-          data-progress-tab="changelog"
-          aria-selected={props.tab === 'changelog'}
-          aria-current={props.tab === 'changelog' ? 'page' : undefined}
-          onClick={(e) => {
-            if (props.onTabChange) {
-              e.preventDefault();
-              props.onTabChange('changelog');
-            }
-          }}
-        >
-          更新日志
-        </a>
-      </nav>
+          <select
+            className="rwb-sp-prog-select"
+            aria-label={changes ? '筛选类型' : '筛选状态'}
+            name={changes ? 'kind' : 'status'}
+            data-progress-filter={changes ? 'kind' : 'status'}
+            value={activeFilterValue || 'all'}
+            onChange={(e) => {
+              const val = e.currentTarget.value;
+              props.onFilterChange?.(
+                changes ? { kind: val, item: '', month: '' } : { status: val, item: '', month: '' },
+              );
+            }}
+          >
+            <option value="all">{changes ? '全部类型' : '全部状态'}</option>
+            {filterOptions.map(([val, label]) => (
+              <option key={val} value={val}>
+                {label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            className="rwb-sp-prog-select"
+            aria-label="筛选模块"
+            name="module"
+            data-progress-filter="module"
+            value={props.filters.module || ''}
+            onChange={(e) => {
+              props.onFilterChange?.({
+                module: e.currentTarget.value,
+                item: '',
+                month: '',
+              });
+            }}
+          >
+            <option value="">全部模块</option>
+            {props.modules.map((mod) => (
+              <option key={mod} value={mod}>
+                {mod}
+              </option>
+            ))}
+          </select>
+        </form>
+      </div>
+
+      {props.months.length > 1 ? (
+        <nav className="rwb-sp-prog-months" aria-label="按月份">
+          <button
+            type="button"
+            className={`rwb-sp-ds-filter-pill${!activeMonth ? ' is-active' : ''}`}
+            onClick={() => props.onFilterChange?.({ month: '', item: '' })}
+          >
+            <span>全部</span>
+            <span className="rwb-sp-ds-filter-count">· {props.entries.length} 条</span>
+          </button>
+          {props.months.map((m) => {
+            const mHref = sanitizeHref(m.href);
+            const isSelected = activeMonth === m.month;
+            return mHref ? (
+              <a
+                key={m.month}
+                className={`rwb-sp-ds-filter-pill${isSelected ? ' is-active' : ''}`}
+                data-progress-target={m.month}
+                href={mHref}
+                aria-current={isSelected ? 'date' : undefined}
+                onClick={(e) => {
+                  if (props.onFilterChange) {
+                    e.preventDefault();
+                    props.onFilterChange({ month: isSelected ? '' : m.month, item: '' });
+                  }
+                }}
+              >
+                <span>{m.label}</span>
+                <span className="rwb-sp-ds-filter-count">· {m.count} 条</span>
+              </a>
+            ) : null;
+          })}
+        </nav>
+      ) : null}
 
       {props.invalid ? (
         <StatusBanner tone="danger">进展地址无效，请从进展概览重新打开。</StatusBanner>
       ) : props.loading ? (
-        <StateView variant="loading" title="正在读取版本内的进展记录…">
-          <p>正在校验随本版本提供的研发进展数据。</p>
-        </StateView>
+        <div className="rwb-sp-card">
+          <div className="rwb-sp-row">
+            <div className="rwb-sp-row-copy">
+              <span className="rwb-sp-row-title">正在读取版本内的进展记录…</span>
+              <span className="rwb-sp-row-desc">正在校验随本版本提供的研发进展数据。</span>
+            </div>
+          </div>
+        </div>
       ) : props.error ? (
         <StateView
           variant="error"
@@ -135,255 +222,182 @@ export function ProgressWorkspace(props: ProgressWorkspaceProps) {
           }
         />
       ) : (
-        <div className="progress-body rwb-progress-body">
-          <div className="rwb-progress-main">
-            <form
-              className="progress-filters"
-              data-progress-filters=""
-              onSubmit={(e) => e.preventDefault()}
-            >
-              <Field
-                id={`progress-filter-${changes ? 'kind' : 'status'}`}
-                label={changes ? '类型' : '状态'}
-              >
-                {(attrs) => (
-                  <Select
-                    {...attrs}
-                    name={changes ? 'kind' : 'status'}
-                    data-progress-filter={changes ? 'kind' : 'status'}
-                    value={activeFilterValue || 'all'}
-                    onChange={(e) => {
-                      const val = e.currentTarget.value;
-                      props.onFilterChange?.(
-                        changes ? { kind: val, item: '', month: '' } : { status: val, item: '', month: '' },
-                      );
-                    }}
-                  >
-                    <option value="all">{changes ? '全部类型' : '全部状态'}</option>
-                    {filterOptions.map(([val, label]) => (
-                      <option key={val} value={val}>
-                        {label}
-                      </option>
-                    ))}
-                  </Select>
-                )}
-              </Field>
+        <>
+          {props.missingTarget ? (
+            <StatusBanner tone="info">该条目不存在或不符合当前筛选。</StatusBanner>
+          ) : null}
 
-              <Field id="progress-filter-module" label="模块">
-                {(attrs) => (
-                  <Select
-                    {...attrs}
-                    name="module"
-                    data-progress-filter="module"
-                    value={props.filters.module || ''}
-                    onChange={(e) => {
-                      props.onFilterChange?.({
-                        module: e.currentTarget.value,
-                        item: '',
-                        month: '',
-                      });
-                    }}
-                  >
-                    <option value="">全部模块</option>
-                    {props.modules.map((mod) => (
-                      <option key={mod} value={mod}>
-                        {mod}
-                      </option>
-                    ))}
-                  </Select>
-                )}
-              </Field>
-            </form>
-
-            {props.missingTarget ? (
-              <StatusBanner tone="info">该条目不存在或不符合当前筛选。</StatusBanner>
-            ) : null}
-
-            {!uniqueDates.length ? (
-              <StateView variant="empty" title="没有符合筛选条件的进展记录。">
-                <p>请调整状态、类型或模块筛选条件。</p>
-              </StateView>
-            ) : (
-              uniqueDates.map((day) => {
-                const dayEntries = props.entries.filter((entry) => entry.date === day);
-                const firstEntry = dayEntries[0];
-                return (
-                  <GlassCard
-                    key={day}
-                    id={`progress-day-${day}`}
-                    className="progress-day"
-                    title={
-                      <span className="rwb-progress-day-heading">
-                        <time dateTime={day}>{firstEntry?.dateLabel || day}</time>
-                        <span className="muted small">{firstEntry?.year || day.slice(0, 4)}</span>
-                      </span>
-                    }
-                  >
-                    <div className="rwb-progress-entries">
-                      {dayEntries.map((entry) => {
-                        const itemHref = sanitizeHref(entry.href);
-                        const sourceHref = sanitizeHref(entry.sourceUrl);
-                        return (
-                          <article
-                            key={entry.id}
-                            className="progress-entry"
-                            id={`progress-item-${entry.id}`}
+          {!uniqueDates.length ? (
+            <div className="rwb-sp-card">
+              <div className="rwb-sp-row">
+                <div className="rwb-sp-row-copy">
+                  <span className="rwb-sp-row-title">没有符合筛选条件的进展记录</span>
+                  <span className="rwb-sp-row-desc">请调整状态、类型或模块筛选条件。</span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            uniqueDates.map((day) => {
+              const dayEntries = visibleEntries.filter((entry) => entry.date === day);
+              const firstEntry = dayEntries[0];
+              return (
+                <div key={day} id={`progress-day-${day}`} className="rwb-sp-group">
+                  <div className="rwb-sp-group-header">
+                    <h2 className="rwb-sp-group-title">
+                      <time dateTime={day}>{firstEntry?.dateLabel || day}</time>
+                      <span className="rwb-sp-prog-year">{firstEntry?.year || day.slice(0, 4)}</span>
+                      <span className="rwb-sp-group-count">{dayEntries.length} 条</span>
+                    </h2>
+                  </div>
+                  <div className="rwb-sp-card">
+                    {dayEntries.map((entry) => {
+                      const itemHref = sanitizeHref(entry.href);
+                      const sourceHref = sanitizeHref(entry.sourceUrl);
+                      const badgeStyle = progressPillClass(entry.statusOrKind);
+                      return (
+                        <article
+                          key={entry.id}
+                          className="rwb-sp-prog-entry"
+                          id={`progress-item-${entry.id}`}
+                        >
+                          <div className="rwb-sp-prog-head">
+                            <h3 className="rwb-sp-prog-title">
+                              {itemHref ? (
+                                <a
+                                  data-progress-target={entry.id}
+                                  href={itemHref}
+                                  onClick={(e) => {
+                                    if (props.onSelectTarget) {
+                                      e.preventDefault();
+                                      props.onSelectTarget(entry.id);
+                                    }
+                                  }}
+                                >
+                                  {entry.title}
+                                </a>
+                              ) : (
+                                <span>{entry.title}</span>
+                              )}
+                            </h3>
+                            <span className={`rwb-sp-status-pill ${badgeStyle.pill}`.trim()}>
+                              <span
+                                className={`rwb-sp-dot ${badgeStyle.dot}`.trim()}
+                                aria-hidden="true"
+                              />
+                              <span>{entry.statusOrKindLabel}</span>
+                            </span>
+                          </div>
+                          <p className="rwb-sp-prog-summary">{entry.summary}</p>
+                          <div className="rwb-sp-prog-meta">
+                            <span className="rwb-sp-ops-source-chip">{entry.module}</span>
+                            {entry.blocked ? (
+                              <span className="rwb-sp-status-pill is-danger">
+                                <span className="rwb-sp-dot is-danger" aria-hidden="true" />
+                                <span>存在阻塞</span>
+                              </span>
+                            ) : null}
+                          </div>
+                          <details
+                            className="rwb-sp-prog-details"
+                            data-disclosure-key={`progress:${entry.id}`}
+                            open={Boolean(entry.open)}
                           >
-                            <div className={`progress-meta progress-${entry.statusOrKind}`}>
-                              <Badge tone={statusBadgeTone(entry.statusOrKind)}>
-                                {entry.statusOrKindLabel}
-                              </Badge>
-                            </div>
-                            <div className="progress-copy">
-                              <h3>
-                                {itemHref ? (
-                                  <a
-                                    data-progress-target={entry.id}
-                                    href={itemHref}
-                                    onClick={(e) => {
-                                      if (props.onSelectTarget) {
-                                        e.preventDefault();
-                                        props.onSelectTarget(entry.id);
-                                      }
-                                    }}
-                                  >
-                                    {entry.title}
-                                  </a>
-                                ) : (
-                                  <span>{entry.title}</span>
-                                )}
-                              </h3>
-                              <p>{entry.summary}</p>
-                              <div className="progress-tags">
-                                <Badge size="sm">{entry.module}</Badge>
-                                {entry.blocked ? (
-                                  <Badge size="sm" tone="warning" className="progress-blocked">
-                                    存在阻塞
-                                  </Badge>
-                                ) : null}
-                              </div>
-                              <details
-                                data-disclosure-key={`progress:${entry.id}`}
-                                open={Boolean(entry.open)}
-                              >
-                                <summary>查看详情与依据</summary>
-                                <div className="progress-detail">
-                                  <dl>
-                                    <dt>功能范围</dt>
-                                    <dd>{entry.scope}</dd>
-                                    <dt>下一步</dt>
-                                    <dd>{entry.next}</dd>
-                                    <dt>负责人</dt>
-                                    <dd>{entry.owner}</dd>
-                                    <dt>本版本包含实现</dt>
-                                    <dd>{entry.included ? '是' : '否'}</dd>
-                                    <dt>适用平台</dt>
-                                    <dd>{entry.platformsLabel}</dd>
-                                    <dt>启用情况</dt>
-                                    <dd>{entry.activationLabel}</dd>
-                                    <dt>验证与限制</dt>
-                                    <dd>{entry.limitations}</dd>
-                                  </dl>
-                                  {entry.blocked ? (
-                                    <p className="progress-blocked">
-                                      阻塞原因：{entry.blocked.reason}
-                                      <br />
-                                      下一步：{entry.blocked.next}
-                                    </p>
-                                  ) : null}
-                                  <ul className="progress-evidence">
-                                    {sourceHref ? (
-                                      <li>
-                                        <a
-                                          href={sourceHref}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                        >
-                                          功能来源与目标 ↗
-                                        </a>
-                                      </li>
-                                    ) : null}
-                                    {entry.evidence.map((ev, eIdx) => {
-                                      const evHref = sanitizeHref(ev.url);
-                                      return evHref ? (
-                                        <li key={`${entry.id}-ev-${eIdx}`}>
-                                          <a
-                                            href={evHref}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                          >
-                                            {ev.label} ↗
-                                          </a>
-                                        </li>
-                                      ) : null;
-                                    })}
-                                  </ul>
+                            <summary>查看详情与依据</summary>
+                            <div className="rwb-sp-prog-detail-body">
+                              <dl className="rwb-sp-kv-grid">
+                                <div className="rwb-sp-kv-cell">
+                                  <dt>功能范围</dt>
+                                  <dd>{entry.scope}</dd>
                                 </div>
-                              </details>
+                                <div className="rwb-sp-kv-cell">
+                                  <dt>负责人</dt>
+                                  <dd>{entry.owner}</dd>
+                                </div>
+                                <div className="rwb-sp-kv-cell">
+                                  <dt>本版本包含</dt>
+                                  <dd>{entry.included ? '是' : '否'}</dd>
+                                </div>
+                                <div className="rwb-sp-kv-cell">
+                                  <dt>适用平台</dt>
+                                  <dd>{entry.platformsLabel}</dd>
+                                </div>
+                                <div className="rwb-sp-kv-cell">
+                                  <dt>启用情况</dt>
+                                  <dd>{entry.activationLabel}</dd>
+                                </div>
+                                <div className="rwb-sp-kv-cell">
+                                  <dt>下一步</dt>
+                                  <dd>{entry.next}</dd>
+                                </div>
+                              </dl>
+                              {entry.limitations ? (
+                                <p className="rwb-sp-prog-note">验证与限制：{entry.limitations}</p>
+                              ) : null}
+                              {entry.blocked ? (
+                                <p className="rwb-sp-prog-note is-danger">
+                                  阻塞原因：{entry.blocked.reason}；下一步：{entry.blocked.next}
+                                </p>
+                              ) : null}
+                              {sourceHref || entry.evidence.length > 0 ? (
+                                <div className="rwb-sp-prog-evidence">
+                                  {sourceHref ? (
+                                    <a
+                                      href={sourceHref}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="rwb-sp-btn"
+                                    >
+                                      功能来源与目标 ↗
+                                    </a>
+                                  ) : null}
+                                  {entry.evidence.map((ev, eIdx) => {
+                                    const evHref = sanitizeHref(ev.url);
+                                    return evHref ? (
+                                      <a
+                                        key={`${entry.id}-ev-${eIdx}`}
+                                        href={evHref}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="rwb-sp-btn"
+                                      >
+                                        {ev.label} ↗
+                                      </a>
+                                    ) : null;
+                                  })}
+                                </div>
+                              ) : null}
                             </div>
-                          </article>
-                        );
-                      })}
-                    </div>
-                  </GlassCard>
-                );
-              })
-            )}
-          </div>
-
-          <aside className="progress-months rwb-progress-months">
-            <GlassCard compact title="按月份">
-              <details open>
-                <summary>月份索引</summary>
-                <nav aria-label="按月份">
-                  {props.months.map((m) => {
-                    const mHref = sanitizeHref(m.href);
-                    return mHref ? (
-                      <a
-                        key={m.month}
-                        data-progress-target={m.month}
-                        href={mHref}
-                        aria-current={m.active ? 'date' : undefined}
-                        onClick={(e) => {
-                          if (props.onFilterChange) {
-                            e.preventDefault();
-                            props.onFilterChange({ month: m.month, item: '' });
-                          }
-                        }}
-                      >
-                        <span>{m.label}</span>
-                        <span>{m.count} 条</span>
-                      </a>
-                    ) : null;
-                  })}
-                </nav>
-              </details>
-              <p className="muted small">
-                先看功能变化，
-                <br />
-                再按需展开细节。
-              </p>
-            </GlassCard>
-          </aside>
-        </div>
+                          </details>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </>
       )}
 
-      <footer className="progress-footnote">
-        <p>
-          “已交付”表示已合并并通过必需验收。本版本包含实现、适用平台与启用情况分别说明；其他环境的可用情况未确认。
-        </p>
-        <p>
-          这是一份版本内快照，不实时追踪开发状态。
-          {changelogDocHref ? (
-            <>
-              {' '}
-              <a href={changelogDocHref} target="_blank" rel="noopener noreferrer">
-                历史文档 ↗
-              </a>
-            </>
-          ) : null}
-        </p>
-      </footer>
+      <p className="rwb-sp-prog-footnote">
+        「已交付」表示已合并并通过必需验收
+        {props.asOf ? (
+          <>
+            ；本页为截至 <time dateTime={props.asOf}>{props.asOf}</time> 的版本内快照
+          </>
+        ) : (
+          '；本页为版本内快照，不实时追踪开发状态'
+        )}
+        {changelogDocHref ? (
+          <>
+            {' · '}
+            <a href={changelogDocHref} target="_blank" rel="noopener noreferrer">
+              历史文档 ↗
+            </a>
+          </>
+        ) : null}
+        。
+      </p>
     </section>
   );
 }

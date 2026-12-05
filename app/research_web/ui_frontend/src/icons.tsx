@@ -96,6 +96,7 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
   listChecks: <path d="m3 6 1.5 1.5L7 4M10 6h11M3 12h4M10 12h11M3 18h4M10 18h11" />,
   chevronLeft: <path d="m14 6-6 6 6 6" />,
   chevronRight: <path d="m10 6 6 6-6 6" />,
+  chevronDown: <path d="m6 9 6 6 6-6" />,
   arrowRight: <path d="M5 12h14m-6-6 6 6-6 6" />,
   pencil: <path d="m16 3 5 5M4 20l4-1L21 6l-4-4L4 15v5Z" />,
   stop: <rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none" />,
@@ -160,6 +161,74 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
   industry: <path d="M3 20V9l6 4V9l6 4V4h5v16H3ZM7 17h1M12 17h1M17 17h1" />,
   chart: <path d="M4 3v17h17M8 16v-5M13 16V7M18 16v-8" />,
   sliders: <path d="M3 6h7m4 0h7M3 12h12m4 0h2M3 18h3m4 0h11M10 3v6M15 9v6M6 15v6" />,
+  slidersHorizontal: (
+    <>
+      <line x1="4" y1="8" x2="10" y2="8" />
+      <line x1="14" y1="8" x2="20" y2="8" />
+      <circle cx="12" cy="8" r="2" />
+      <line x1="4" y1="16" x2="8" y2="16" />
+      <line x1="12" y1="16" x2="20" y2="16" />
+      <circle cx="10" cy="16" r="2" />
+    </>
+  ),
+  palette: (
+    <>
+      <path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8Z" />
+      <circle cx="13.5" cy="6.5" r=".75" fill="currentColor" stroke="none" />
+      <circle cx="17.5" cy="10.5" r=".75" fill="currentColor" stroke="none" />
+      <circle cx="8.5" cy="7.5" r=".75" fill="currentColor" stroke="none" />
+      <circle cx="6.5" cy="12.5" r=".75" fill="currentColor" stroke="none" />
+    </>
+  ),
+  user: (
+    <>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 20a8 8 0 0 1 16 0" />
+    </>
+  ),
+  send: (
+    <>
+      <path d="M22 2 11 13" />
+      <path d="m22 2-7 20-4-9-9-4 20-7Z" />
+    </>
+  ),
+  plug: (
+    <>
+      <path d="M12 22v-5" />
+      <path d="M9 8V2" />
+      <path d="M15 8V2" />
+      <path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
+    </>
+  ),
+  spark: (
+    <>
+      <path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z" />
+      <path d="M19 3v4M17 5h4M5 17v4M3 19h4" />
+    </>
+  ),
+  cpu: (
+    <>
+      <rect x="4" y="4" width="16" height="16" rx="2.5" />
+      <rect x="9" y="9" width="6" height="6" rx="1" />
+      <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 15h3M1 9h3M1 15h3" />
+    </>
+  ),
+  flame: (
+    <path d="M12 3c.5 3.2-1.8 4.9-3.2 6.6A5.8 5.8 0 0 0 7 14a5 5 0 0 0 10 0c0-2.5-1.3-4.6-2.4-6.1-.4 1.3-1.2 2.1-2.1 2.4.5-2.1.4-4.7-.5-7.3Z" />
+  ),
+  sun: (
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+    </>
+  ),
+  moon: <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />,
+  undo: (
+    <>
+      <path d="M9 14 4 9l5-5" />
+      <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
+    </>
+  ),
   folder: <path d="M3 6h7l2 3h9v11H3V6Z" />,
   activity: <path d="M2 12h5l3-7 4 14 3-7h5" />,
   database: (

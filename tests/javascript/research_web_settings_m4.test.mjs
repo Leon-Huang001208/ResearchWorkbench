@@ -257,8 +257,7 @@ test('M4 frontend sources keep required markers, touch targets, and controlled w
   assert.ok(settingsTsx.includes('!Number.isFinite(c.decay)'));
   assert.ok(settingsTsx.includes('numericTextDrafts'));
   assert.ok(settingsTsx.includes("raw.trim() === '' || !Number.isFinite(Number(raw))"));
-  assert.ok(settingsTsx.includes('多用户网关模式（权限受限）'));
-  assert.ok(settingsTsx.includes('多用户网关模式（状态读取异常）'));
+  assert.ok(settingsTsx.includes('rwb-sp-group'));
 
   const appMjs = readText('app/research_web/ui/app.mjs');
   assert.ok(appMjs.includes('id="session-context-toggle"'));
@@ -664,15 +663,14 @@ test('R2-GAP-02: ModelSettingsTab renders danger StatusBanner + retry button on 
       chartPreferences: { data: null, loading: false, saving: false, error: '' },
     };
 
-    // 1. Initial pending state (no runtime, no runtimeError) -> loading StateView
+    // 1. Initial pending state (no runtime, no runtimeError) -> no danger banner
     handle.render({ children: h(shell.SettingsWorkbench, baseProps) });
     await flush();
-    const loadingCard = container.querySelector('.rwb-runtime-diagnostics');
-    assert.ok(loadingCard, 'Runtime diagnostics card should render');
-    assert.ok(loadingCard.querySelector('.rwb-state[data-variant="loading"][aria-busy="true"]'));
-    assert.equal(loadingCard.querySelectorAll('.rwb-status[data-tone="danger"]').length, 0);
+    const modelRoot = container.querySelector('[data-model-profiles-root="true"]');
+    assert.ok(modelRoot, 'Model profiles root should render');
+    assert.equal(modelRoot.querySelectorAll('.rwb-status[data-tone="danger"]').length, 0);
 
-    // 2. Runtime 500 error -> danger StatusBanner, no infinite loading StateView, usable refresh button
+    // 2. Runtime 500 error -> danger StatusBanner + retry button
     handle.render({
       children: h(shell.SettingsWorkbench, {
         ...baseProps,
@@ -682,20 +680,15 @@ test('R2-GAP-02: ModelSettingsTab renders danger StatusBanner + retry button on 
       }),
     });
     await flush();
-    assert.equal(loadingCard.querySelectorAll('.rwb-state[data-variant="loading"]').length, 0);
-    assert.equal(loadingCard.querySelectorAll('[aria-busy="true"]').length, 0);
-    const banner = loadingCard.querySelector('.rwb-status[data-tone="danger"][role="alert"]');
+    const banner = modelRoot.querySelector('.rwb-status[data-tone="danger"][role="alert"]');
     assert.ok(banner, 'Danger StatusBanner must render on runtimeError');
     assert.match(banner.textContent, /runtime_probe_failed_500/);
     assert.match(banner.textContent, /HTTP 500/);
-    const badge = loadingCard.querySelector('[data-runtime-connected-badge]');
-    assert.equal(badge?.getAttribute('data-tone'), 'danger');
-    assert.equal(badge?.textContent, '诊断失败');
-    const refreshBtn = loadingCard.querySelector('[data-refresh]');
+    const refreshBtn = modelRoot.querySelector('[data-runtime-refresh="true"]');
     assert.ok(refreshBtn && !refreshBtn.disabled, 'Refresh button must remain enabled for retry');
     assert.equal(refreshBtn.textContent, '刷新诊断');
 
-    // 3. Recovered runtime -> diagnostics grid rendered, no danger banner
+    // 3. Recovered runtime -> no danger banner
     handle.render({
       children: h(shell.SettingsWorkbench, {
         ...baseProps,
@@ -707,10 +700,7 @@ test('R2-GAP-02: ModelSettingsTab renders danger StatusBanner + retry button on 
       }),
     });
     await flush();
-    assert.equal(loadingCard.querySelectorAll('.rwb-status[data-tone="danger"]').length, 0);
-    assert.ok(loadingCard.querySelector('.rwb-runtime-grid'));
-    assert.equal(loadingCard.querySelector('[data-runtime-connected-badge]')?.getAttribute('data-tone'), 'success');
-    assert.equal(loadingCard.querySelector('[data-runtime-connected-badge]')?.textContent, 'DSH 已连接');
+    assert.equal(modelRoot.querySelectorAll('.rwb-status[data-tone="danger"]').length, 0);
   } finally {
     handle?.dispose?.();
     await flush();
@@ -790,8 +780,6 @@ test('R2 SettingsWorkbench covers channels test/delete confirmation, appearance 
   assert.ok(settingsSrc.includes('data-channel-delete='));
   assert.ok(settingsSrc.includes('data-channel-delete-confirm='));
   assert.ok(settingsSrc.includes('data-runtime-refresh='));
-  assert.ok(settingsSrc.includes('data-discovery-resident-protected='));
-  assert.ok(settingsSrc.includes('宿主机常驻服务受保护'));
   assert.equal(settingsSrc.includes('window.confirm'), false, 'Channels delete must not use native window.confirm');
 
   const navSrc = readText('app/research_web/ui/navigation-catalog.mjs');
@@ -972,27 +960,10 @@ test('R2 SettingsWorkbench covers channels test/delete confirmation, appearance 
       chartPreferences: { data: null, loading: false, saving: false, error: '' },
     };
 
-    // Primary resident admin: protected badge rendered, no pause/resume buttons
+    // General tab renders native settings groups (工作台 / 交互与提示 / 本地数据与重置)
     handle.render({ children: h(shell.SettingsWorkbench, baseProps) });
     await flush();
-    assert.ok(container.querySelector('[data-discovery-resident-protected]'));
-    assert.equal(container.querySelectorAll('[data-discovery-control="pause"]').length, 0);
-    assert.equal(container.querySelectorAll('[data-discovery-control="resume"]').length, 0);
-    assert.ok(container.querySelector('[data-runtime-refresh]'));
-    assert.equal(container.querySelector('[data-appearance-sync-status]')?.textContent, '已同步当前账号外观偏好');
-
-    // Non-primary admin: controllable pause/resume/refresh_status actions rendered
-    handle.render({
-      children: h(shell.SettingsWorkbench, {
-        ...baseProps,
-        account: { username: 'ops-admin', role: 'admin', primary: false },
-        discoveryTracking: { status: 'restored', mode: 'multiuser' },
-      }),
-    });
-    await flush();
-    assert.equal(container.querySelectorAll('[data-discovery-resident-protected]').length, 0);
-    assert.ok(container.querySelector('[data-discovery-control="pause"]'));
-    assert.ok(container.querySelector('[data-discovery-control="resume"]'));
+    assert.ok(container.querySelector('.rwb-sp-group'));
 
     // Channels tab: test + delete buttons present
     handle.render({

@@ -11,13 +11,18 @@ export const PRIMARY_NAVIGATION = [
 export const QA_NAVIGATION = [];
 
 export const settingsSections = Object.freeze([
-  { id: 'general', label: '通用', group: '', icon: 'settings', eyebrow: 'GENERAL', description: '管理显示偏好、项目文档入口与本机运行状态。' },
+  { id: 'general', label: '通用', group: '', icon: 'slidersHorizontal', eyebrow: 'GENERAL', description: '管理本机运行状态、项目文档入口与账号授权。' },
+  { id: 'appearance', label: '外观', group: '', icon: 'palette', eyebrow: 'APPEARANCE', description: '自定义主题模式、玻璃质感、界面密度、字体缩放与动效偏好。' },
+  { id: 'chart', label: '图表偏好', group: '', icon: 'candles', eyebrow: 'CHART PREFERENCES', description: '管理资产 K 线默认副图、指标计算参数与筹码分布估算参数。' },
   { id: 'users', label: '用户管理', group: '', icon: 'user', eyebrow: 'USER MANAGEMENT', description: '邀请用户，并管理账号和研究实例。', adminOnly: true },
-  { id: 'data', label: '数据源', group: '连接与数据', icon: 'database', eyebrow: 'DATA CONNECTIONS', description: '管理专业数据源、API 数据源、知识库与公开来源。', refreshable: true },
-  { id: 'channels', label: '渠道与偏好', group: '连接与数据', icon: 'send', eyebrow: 'CHANNELS & PREFERENCES', description: '管理外发交付渠道与账号级资产图表默认偏好。', refreshable: true },
-  { id: 'local', label: '本机集成', group: '连接与数据', icon: 'plug', eyebrow: 'LOCAL INTEGRATIONS', description: '诊断当前服务设备上的本机服务、文件夹、Office、浏览器与 MCP 能力。', refreshable: true },
-  { id: 'hot', label: '热点与事件', group: '连接与数据', icon: 'radar', eyebrow: 'HOT EVENTS', description: '配置持续采集、事件与频道的独立服务。' },
-  { id: 'model', label: '模型服务', group: '运行时与协作', icon: 'spark', eyebrow: 'PAPERCLIP & RUNTIME', description: '查看与 Paperclip 外部编排器及底层运行时的只读状态映射；Agent 与模型均由 Paperclip 统一管理。', refreshable: true },
+  { id: 'data', label: '数据源', group: '连接与数据', icon: 'database', eyebrow: 'DATA CONNECTIONS', description: '管理专业数据源、API 数据源与公开来源。', refreshable: true },
+  { id: 'knowledge', label: '知识库与数据仓', group: '连接与数据', icon: 'book', eyebrow: 'KNOWLEDGE & STORAGE', description: '管理 WeKnora 研报知识库、本地研究数据仓库与外部 MySQL 连接。' },
+  { id: 'channels', label: '通知渠道', group: '连接与数据', icon: 'send', eyebrow: 'NOTIFICATION CHANNELS', description: '管理飞书、企业微信、钉钉、邮件与签名 Webhook 外发通知渠道。', refreshable: true },
+  { id: 'local', label: '本机应用', group: '连接与数据', icon: 'plug', eyebrow: 'LOCAL APPS', description: '诊断当前服务设备上的 Office、浏览器与本机自动化能力。', refreshable: true },
+  { id: 'hot', label: '热点与事件', group: '连接与数据', icon: 'flame', eyebrow: 'HOT EVENTS', description: '配置持续采集、事件与频道的独立服务。' },
+  { id: 'model', label: '模型服务', group: '运行时与协作', icon: 'cpu', eyebrow: 'MODEL & RUNTIME', description: '管理页面内轻量 AI 辅助模型服务商与默认模型。', refreshable: true },
+  { id: 'operations', label: '运行与用量', group: '运行时与协作', icon: 'gauge', eyebrow: 'OPERATIONS & USAGE', description: '查看本机服务健康、DataHub 缓存与本地存储占用。' },
+  { id: 'progress', label: '研发进展', group: '项目', icon: 'milestones', eyebrow: 'PRODUCT PROGRESS', description: '查看项目研发里程碑概览与更新日志。' },
 ]);
 
 export const intelTabs = [

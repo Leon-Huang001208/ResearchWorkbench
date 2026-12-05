@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "disposition": "updated",
-  "summary": "已按当前真实架构重构根目录 README.md：精简为项目定位、6 大核心模块与设置中心概览、DataHub 与 Paperclip 外部编排协作、快速安装/启动与文档入口，彻底清理过时的 FinGPT/Claw 内嵌定位及冗长历史 PR 流水段落。",
-  "reason": "配合前端导航精简（2 字一级导航）、T3 Code 风格设置中心重构、架构文档更名合并为通用下的项目文档，以及不再内嵌 FinGPT/Claw 改为由 Paperclip 统一管理 Agent 的现役架构，同步刷新根目录 README.md 使其与当前产品保持一致。"
+  "disposition": "unchanged",
+  "summary": "根目录 README.md 已涵盖 6 大核心模块、设置中心概览、DataHub 与快速安装/启动入口，本次设置中心 11 子页原生组件重构及模型/本机集成兼容修复未改变公开安装入口或架构定位，无需修改 README.md。",
+  "reason": "2026-12-06 核对 README.md 与本次设置弹窗全量重构、远端 HTTP 兼容模型端点支持及 Wind 24h TTL 调整完全一致。"
 }

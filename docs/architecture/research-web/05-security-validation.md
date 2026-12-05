@@ -1024,3 +1024,4 @@ FinGPT 完整前端只接收固定 client 的短期一次性身份交换，真�
 
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：核对 `ext_gjresearch` 凭据走本机凭据库与 SSRF/fail-closed 边界，`quant_audit` 与 `runtime/guard.mjs` 强化只读与合规门禁。**
+> **2026-12-06（设置中心全 11 页重构）：远端 `http://` OpenAI 兼容端点仍强制校验禁止携带内嵌凭据/查询串/片段，且 `credential_mode=none` 仍严格限制在本机回环地址；前端 `onSaveConnectionSilent` 过滤敏感字段不落本地缓存，API Key 仍仅存于系统凭据库。**

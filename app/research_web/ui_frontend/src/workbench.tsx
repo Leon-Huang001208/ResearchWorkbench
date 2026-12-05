@@ -209,75 +209,99 @@ function Workbench({
   const sidebarProps = normalizeSidebar(sidebar);
   const contextProps = normalizeContext(context);
 
+  const nonSettingsMain = reactFinGPT && fingpt ? (
+    <div className="page-content" key="rwb-fingpt-page">
+      <FinGPTWorkspace {...fingpt} notices={[...notices, ...(fingpt.notices || [])]} />
+    </div>
+  ) : market ? (
+    <div className="page-content" key="rwb-market-page">
+      <MarketWorkspace {...market} notices={[...notices, ...(market.notices || [])]} />
+    </div>
+  ) : assets ? (
+    <div className="page-content" key="rwb-asset-page">
+      <AssetWorkspace {...assets} notices={[...notices, ...(assets.notices || [])]} />
+    </div>
+  ) : intel ? (
+    <div className="page-content" key="rwb-intel-page">
+      <IntelWorkspace {...intel} notices={[...notices, ...(intel.notices || [])]} />
+    </div>
+  ) : simulation ? (
+    <div className="page-content" key="rwb-simulation-page">
+      <SimulationWorkspace
+        {...simulation}
+        notices={[...notices, ...(simulation.notices || [])]}
+      />
+    </div>
+  ) : skills ? (
+    <div className="page-content" key="rwb-skills-page">
+      <SkillsWorkspace {...skills} notices={[...notices, ...(skills.notices || [])]} />
+    </div>
+  ) : reports ? (
+    <div className="page-content" key="rwb-reports-page">
+      <ReportsWorkspace {...reports} notices={[...notices, ...(reports.notices || [])]} />
+    </div>
+  ) : operations ? (
+    <div className="page-content" key="rwb-operations-page">
+      <OperationsWorkspace
+        {...operations}
+        notices={[...notices, ...(operations.notices || [])]}
+      />
+    </div>
+  ) : progress ? (
+    <div className="page-content" key="rwb-progress-page">
+      <ProgressWorkspace {...progress} notices={[...notices, ...(progress.notices || [])]} />
+    </div>
+  ) : accountHistory ? (
+    <div className="page-content" key="rwb-account-history-page">
+      <AccountHistoryWorkspace
+        {...accountHistory}
+        notices={[...notices, ...(accountHistory.notices || [])]}
+      />
+    </div>
+  ) : (
+    <div
+      className="page-content"
+      ref={content}
+      key={preserveFinGPT ? 'rwb-native-fingpt' : 'rwb-legacy-page'}
+    />
+  );
+
+  const lastBackgroundRef = useRef<{
+    topbarProps: TopbarProps;
+    sidebarProps: SecondarySidebarProps | null;
+    main: React.ReactNode;
+  } | null>(null);
+
+  if (!settings) {
+    lastBackgroundRef.current = {
+      topbarProps,
+      sidebarProps,
+      main: nonSettingsMain,
+    };
+  }
+
+  const effectiveTopbar = settings && lastBackgroundRef.current ? lastBackgroundRef.current.topbarProps : topbarProps;
+  const effectiveSidebar = settings && lastBackgroundRef.current ? lastBackgroundRef.current.sidebarProps : sidebarProps;
+
   return (
     <>
       <div className={className} data-shell-marker="rwb-shell-ready">
-        <Topbar {...topbarProps} />
+        <Topbar {...effectiveTopbar} />
         <div className="navigation-column">
           <PrimaryRail {...rail} />
-          {sidebarProps ? <SecondarySidebar {...sidebarProps} /> : null}
+          {effectiveSidebar ? <SecondarySidebar {...effectiveSidebar} /> : null}
         </div>
         <main id="main" tabIndex={-1}>
           {settings ? (
-            <div className="page-content" key="rwb-settings-page">
-              {noticesHtml ? <LegacyMarkup markup={noticesHtml} /> : null}
-              <SettingsWorkbench {...settings} />
-            </div>
-          ) : reactFinGPT && fingpt ? (
-            <div className="page-content" key="rwb-fingpt-page">
-              <FinGPTWorkspace {...fingpt} notices={[...notices, ...(fingpt.notices || [])]} />
-            </div>
-          ) : market ? (
-            <div className="page-content" key="rwb-market-page">
-              <MarketWorkspace {...market} notices={[...notices, ...(market.notices || [])]} />
-            </div>
-          ) : assets ? (
-            <div className="page-content" key="rwb-asset-page">
-              <AssetWorkspace {...assets} notices={[...notices, ...(assets.notices || [])]} />
-            </div>
-          ) : intel ? (
-            <div className="page-content" key="rwb-intel-page">
-              <IntelWorkspace {...intel} notices={[...notices, ...(intel.notices || [])]} />
-            </div>
-          ) : simulation ? (
-            <div className="page-content" key="rwb-simulation-page">
-              <SimulationWorkspace
-                {...simulation}
-                notices={[...notices, ...(simulation.notices || [])]}
-              />
-            </div>
-          ) : skills ? (
-            <div className="page-content" key="rwb-skills-page">
-              <SkillsWorkspace {...skills} notices={[...notices, ...(skills.notices || [])]} />
-            </div>
-          ) : reports ? (
-            <div className="page-content" key="rwb-reports-page">
-              <ReportsWorkspace {...reports} notices={[...notices, ...(reports.notices || [])]} />
-            </div>
-          ) : operations ? (
-            <div className="page-content" key="rwb-operations-page">
-              <OperationsWorkspace
-                {...operations}
-                notices={[...notices, ...(operations.notices || [])]}
-              />
-            </div>
-          ) : progress ? (
-            <div className="page-content" key="rwb-progress-page">
-              <ProgressWorkspace {...progress} notices={[...notices, ...(progress.notices || [])]} />
-            </div>
-          ) : accountHistory ? (
-            <div className="page-content" key="rwb-account-history-page">
-              <AccountHistoryWorkspace
-                {...accountHistory}
-                notices={[...notices, ...(accountHistory.notices || [])]}
-              />
-            </div>
+            <>
+              {lastBackgroundRef.current?.main ?? null}
+              <div className="page-content" key="rwb-settings-page">
+                {noticesHtml ? <LegacyMarkup markup={noticesHtml} /> : null}
+                <SettingsWorkbench {...settings} />
+              </div>
+            </>
           ) : (
-            <div
-              className="page-content"
-              ref={content}
-              key={preserveFinGPT ? 'rwb-native-fingpt' : 'rwb-legacy-page'}
-            />
+            nonSettingsMain
           )}
         </main>
         {contextProps ? <ContextPanel {...contextProps} /> : null}

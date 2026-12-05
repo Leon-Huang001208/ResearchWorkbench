@@ -537,3 +537,4 @@ AI 问答使用 AlphaDesk 的回答、引用和工作笔记组件，嵌入 RWB �
 
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：核对新增 `ext_gjresearch` 连接卡片沿用既有设计 Token 与主题变量，外观规范无结构变更。**
+> **2026-12-06（设置中心全 11 页重构）：`t3-style-settings.css` 更名为 `settings-panel.css`，延续全 `rem` 与语义变量规范；外观页修复首屏偏好回填并支持涨跌配色、等宽数字对齐与单项还原。**

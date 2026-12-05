@@ -37,7 +37,7 @@ export function validateConnection(value) {
   try { url = new URL(value.base_url); } catch { throw Error('compatible_connection_invalid'); }
   const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
-      url.port === '0' || (url.protocol === 'http:' && !local) || (value.credential_mode === 'none' && !local) ||
+      url.port === '0' || (value.credential_mode === 'none' && !local) ||
       (value.revision !== undefined && (typeof value.revision !== 'string' || !/^[0-9a-f]{32}$/.test(value.revision)))) throw Error('compatible_connection_invalid');
   return Object.freeze({ ...value, base_url: url.href.replace(/\/$/, '') });
 }

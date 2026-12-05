@@ -84,7 +84,7 @@ MAX_PROBE_RECORDS = 128
 MAX_VERIFICATION_RECORDS = 128
 MAX_WIND_ADDIN_FINGERPRINT_ENTRIES = 512
 VERIFICATION_TTL_SECONDS = 24 * 60 * 60
-WIND_VERIFICATION_TTL_SECONDS = 5 * 60
+WIND_VERIFICATION_TTL_SECONDS = 24 * 60 * 60
 VERIFICATION_TARGETS = {"excel", "word", "powerpoint", "wind_excel"}
 VERIFICATION_ITEMS = {
     "excel": ("excel_app", "excel_automation_bridge"),
@@ -616,7 +616,7 @@ class LocalIntegrationManager:
                     callable=outcome == "available",
                     message=message,
                     detail=(
-                        "该状态来自最近五分钟内的真实公式验证；具体报告工作流按自身工作簿和时限单独判断。"
+                        "该状态来自最近 24 小时内的真实公式验证；具体报告工作流按自身工作簿和时限单独判断。"
                         if target == "wind_excel"
                         else "该状态来自显式真实验证，不由软件发现结果推断。"
                     ),

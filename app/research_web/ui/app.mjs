@@ -221,7 +221,50 @@ let operationsData = { usage: null, tools: null, datahub: null, services: null, 
 let reportWorkflowDetail = null; let reportWorkflowBusy = false;
 let reportPageLoading = false; let reportPageError = ''; let reportReadGeneration = 0;
 let automationFormOpen = false; let automationBusy = false;
-let selectedConnectionConfiguration = null; let connectionConfigRequestGeneration = 0; let migrationOpen = false; let connectionDetailOpen = true; let connectionProbeBusy = false; let localIntegrationProbeBusy = false; let localVerificationTarget = ''; let localCategory = 'all'; let officeConsentConfirmation = ''; let localStatusExpiryTimer = null;
+let selectedConnectionConfiguration = null; const connectionConfigurationCache = {}; let connectionConfigRequestGeneration = 0; let migrationOpen = false; let connectionDetailOpen = true; let connectionProbeBusy = false; let localIntegrationProbeBusy = false; let localVerificationTarget = ''; const localAutoVerifiedTargets = new Set(); let localCategory = 'all'; let officeConsentConfirmation = ''; let localStatusExpiryTimer = null;
+
+async function runAutoLocalVerifications({ onlyOnce = true } = {}) {
+  if (localIntegrationProbeBusy || localVerificationTarget) return;
+  const localItems = Array.isArray(catalog.localIntegrations?.items) ? catalog.localIntegrations.items : [];
+  const statusMap = new Map(
+    (catalog.localIntegrations?.integration_status?.items || []).map((it) => [it.id, it]),
+  );
+  const targets = [
+    ['excel_app', 'excel'],
+    ['word_app', 'word'],
+    ['powerpoint_app', 'powerpoint'],
+    ['wind_excel_addin', 'wind_excel'],
+  ].filter(([itemId, target]) => {
+    if (onlyOnce && localAutoVerifiedTargets.has(target)) return false;
+    const item = localItems.find((it) => it.id === itemId);
+    if (!item || String(item.status || '').includes('未发现')) return false;
+    const st = statusMap.get(itemId);
+    return st?.bucket !== 'available' && item.status !== '可用';
+  });
+  if (!targets.length) return;
+  localIntegrationProbeBusy = true;
+  render();
+  try {
+    for (const [, target] of targets) {
+      localAutoVerifiedTargets.add(target);
+      localVerificationTarget = target;
+      render();
+      try {
+        const verAccepted = await api.verifyLocalIntegration(target, `local-auto-${target}-${crypto.randomUUID()}`);
+        if (typeof verAccepted?.id === 'string' && verAccepted.id) {
+          await waitForIntegrationBatch((batchId) => api.localIntegrationVerification(batchId), verAccepted.id);
+        }
+      } catch (verError) {
+        safeLog('local_auto_verify_failed', { target, status: verError?.code || verError?.name || 'unknown' });
+      }
+    }
+    await loadCatalog(settingsRefreshCatalogs('local'));
+  } finally {
+    localVerificationTarget = '';
+    localIntegrationProbeBusy = false;
+    render();
+  }
+}
 let lastContextTrigger = null;
 let discoveryTrackingState = { status: 'loading', mode: 'loading', httpStatus: null, detail: '', paused: false, checkedAt: '', controlPending: false, controlError: '', controlMessage: '', targetUserId: '', users: [] };
 let discoveryTrackingRequestGeneration = 0;
@@ -983,6 +1026,47 @@ function buildSettingsModel() {
     tabbitErrorCode: catalog.errorDetails?.tabbit?.code || '',
     tabbitErrorStatus: catalog.errorDetails?.tabbit?.status ?? null,
     localCategory,
+    localIntegrations: section === 'local' ? catalog.localIntegrations : null,
+    localVerificationTarget: section === 'local' ? localVerificationTarget : '',
+    onToggleOfficeAutoConsent: (currentlyEnabled) => {
+      void officeAutoConsent.apply({
+        requested: 'all',
+        currentlyEnabled: Boolean(currentlyEnabled),
+        confirmed: 'true',
+      });
+    },
+    connections: section === 'data' || section === 'knowledge' ? catalog.connections : null,
+    selectedConnectionId: section === 'data' || section === 'knowledge' ? selectedId : '',
+    connectionDetailOpen: section === 'data' || section === 'knowledge' ? connectionDetailOpen : false,
+    selectedConnectionConfiguration: section === 'data' || section === 'knowledge' ? effectiveConnectionConfiguration : null,
+    onToggleConnectionConsent: (sourceId, currentlyEnabled) => {
+      void sourceConnections.setConsent({ sourceId, currentlyEnabled, skipConfirm: true });
+    },
+    onSaveConnectionSilent: async (sourceId, configPayload) => {
+      try {
+        await api.saveSourceConfiguration(sourceId, configPayload);
+        const safeValues = configPayload && typeof configPayload === 'object'
+          ? Object.fromEntries(
+              Object.entries(configPayload).filter(([k]) => !/secret|token|password|api_key|key/i.test(k)),
+            )
+          : {};
+        connectionConfigurationCache[sourceId] = {
+          ...(connectionConfigurationCache[sourceId] || selectedConnectionConfiguration || {}),
+          ...safeValues,
+        };
+        if (state.route.connectionId === sourceId) {
+          selectedConnectionConfiguration = connectionConfigurationCache[sourceId];
+        }
+        render();
+      } catch (error) {
+        safeLog('connection_silent_save_failed', { source_id: sourceId, status: error?.status });
+      }
+    },
+    onRemoveConnection: (sourceId) => {
+      delete sourceAuthCheckOverrides[sourceId];
+      delete connectionConfigurationCache[sourceId];
+      void sourceConnections.remove(sourceId, { skipConfirm: true });
+    },
     connectionsHtml: section === 'data' ? renderConnectionCenter({
       connections: catalog.connections,
       selectedId,
@@ -1000,6 +1084,15 @@ function buildSettingsModel() {
       integrationSummary: catalog.localIntegrations?.integration_status?.summary,
     }) : '',
     hotHtml: section === 'hot' ? renderHotWorkspace(hotController.state, { settings: true }) : '',
+    hotState: section === 'hot' ? {
+      status: hotController.state.status,
+      config: hotController.state.config,
+      loading: hotController.state.loading,
+      busy: hotController.state.busy,
+      error: hotController.state.error,
+      message: hotController.state.message,
+      pending: hotController.state.pending,
+    } : null,
     discoveryTracking: discoveryTrackingState,
     onRefreshDiscoveryTracking: () => void loadDiscoveryTrackingStatus(),
     onControlDiscoveryTracking: controlDiscoveryTracking,
@@ -1009,6 +1102,8 @@ function buildSettingsModel() {
     onTestDeliveryChannel: testSettingsDeliveryChannel,
     chartPreferences: chartPreferencesState,
     onSaveChartPreferences: saveSettingsChartPreferences,
+    operationsProps: section === 'operations' ? getPhase3Builders().buildOperationsModel('operations') : null,
+    progressProps: section === 'progress' ? getPhase3Builders().buildProgressModel() : null,
   };
 }
 
@@ -1679,12 +1774,12 @@ async function loadCatalog(names = defaultCatalogNames) {
         sources: Array.isArray(data?.sources) ? data.sources : [],
         bindings: Array.isArray(data?.bindings) ? data.bindings : [],
       };
-      else if (name === 'connections') catalog.connections = {
+      else if (name === 'connections') catalog.connections = mergeIntegrationStatuses({
         groups: Array.isArray(data?.groups) ? data.groups : [],
         sources: Array.isArray(data?.sources) ? data.sources : Array.isArray(data?.items) ? data.items : [],
         platform: data?.platform || {},
         migration: data?.migration || {},
-      };
+      }, catalog.integrations);
       else if (name === 'localIntegrations') catalog.localIntegrations = {
         platform: data?.platform || 'unknown',
         service: data?.service || {},
@@ -1700,11 +1795,16 @@ async function loadCatalog(names = defaultCatalogNames) {
           }),
         } : null,
       };
-      else if (name === 'integrations') catalog.integrations = {
-        summary: data?.summary || {},
-        items: Array.isArray(data?.items) ? data.items : [],
-        latest_batch: data?.latest_batch || null,
-      };
+      else if (name === 'integrations') {
+        catalog.integrations = {
+          summary: data?.summary || {},
+          items: Array.isArray(data?.items) ? data.items : [],
+          latest_batch: data?.latest_batch || null,
+        };
+        if (catalog.connections?.sources?.length) {
+          catalog.connections = mergeIntegrationStatuses(catalog.connections, catalog.integrations);
+        }
+      }
       else if (name === 'artifacts') catalog.artifacts = data.items || [];
       else catalog[name] = data.items || [];
       delete catalog.errors[name];
@@ -1867,13 +1967,48 @@ async function verifyFrameworkQuestion(question) {
 }
 
 
-async function loadOperations() {
+const operationsRangeCache = new Map();
+let operationsLoadedAt = 0;
+
+async function loadOperations({ force = false, rangeOnly = false } = {}) {
+  if (force) {
+    operationsRangeCache.clear();
+  }
+  if (rangeOnly && !force) {
+    const cached = operationsRangeCache.get(operationsRange);
+    if (cached) {
+      operationsData.datahub = cached;
+      render();
+      return;
+    }
+    render();
+    try {
+      const dh = await api.operationsDatahub(operationsRange);
+      operationsRangeCache.set(operationsRange, dh || null);
+      operationsData.datahub = dh || null;
+      delete catalog.errors['operations-datahub'];
+    } catch (error) {
+      catalog.errors['operations-datahub'] = error.message;
+    }
+    render();
+    return;
+  }
+  if (!force && operationsData.services && Date.now() - operationsLoadedAt < 60000) {
+    const cached = operationsRangeCache.get(operationsRange);
+    if (cached) {
+      operationsData.datahub = cached;
+      render();
+      return;
+    }
+  }
   try {
     const summary = await api.operationsSummary(operationsRange);
     for (const name of ['usage', 'tools', 'datahub', 'services', 'storage']) {
       operationsData[name] = summary[name] || null;
       delete catalog.errors[`operations-${name}`];
     }
+    if (summary.datahub) operationsRangeCache.set(operationsRange, summary.datahub);
+    operationsLoadedAt = Date.now();
   } catch (error) {
     for (const name of ['usage', 'tools', 'datahub', 'services', 'storage']) operationsData[name] = null;
     catalog.errors['operations-summary'] = error.message;
@@ -2045,6 +2180,8 @@ async function showRoute() {
   if (requestedRoute.page !== 'settings' || requestedRoute.settingsSection !== 'general') discoveryTrackingRequestGeneration += 1;
   if (requestedRoute.page !== 'settings' || requestedRoute.settingsSection !== 'channels') {
     deliveryChannelsRequestGeneration += 1;
+  }
+  if (requestedRoute.page !== 'settings' || requestedRoute.settingsSection !== 'chart') {
     chartPreferencesRequestGeneration += 1;
   }
   invalidateConnectionConfigurationRequests();
@@ -2109,27 +2246,36 @@ async function showRoute() {
   if (state.route.page === 'frameworks') await loadFrameworkPage(ticket);
   if (state.route.page === 'settings') {
     migrationOpen = false;
-    connectionDetailOpen = true;
+    connectionDetailOpen = Boolean(state.route.connectionId);
     selectedConnectionConfiguration = null;
     delete catalog.errors.connectionConfiguration;
     let section = currentSettingsSection();
-    const catalogs = section === 'channels' ? [] : settingsRefreshCatalogs(section);
+    const catalogs = (section === 'channels' || section === 'chart') ? [] : settingsRefreshCatalogs(section);
     if (catalogs.length) await loadCatalog(catalogs);
     if (ticket !== pageGeneration) return;
     const resolvedSection = currentSettingsSection();
     if (resolvedSection !== section) {
       section = resolvedSection;
-      const resolvedCatalogs = section === 'channels' ? [] : settingsRefreshCatalogs(section);
+      const resolvedCatalogs = (section === 'channels' || section === 'chart') ? [] : settingsRefreshCatalogs(section);
       if (resolvedCatalogs.length) await loadCatalog(resolvedCatalogs);
       if (ticket !== pageGeneration) return;
     }
     if (section === 'general') void loadDiscoveryTrackingStatus();
-    if (section === 'channels') void Promise.all([loadSettingsDeliveryChannels(), loadSettingsChartPreferences()]);
+    if (section === 'channels') void loadSettingsDeliveryChannels();
+    if (section === 'chart') void loadSettingsChartPreferences();
     if (section === 'data') {
       const selectedId = currentSettingsConnectionId();
       if (selectedId) await loadConnectionConfiguration(selectedId);
     }
+    if (section === 'local') {
+      void runAutoLocalVerifications({ onlyOnce: true });
+    }
     if(section==='hot')await hotController.activate(state.route);
+    if (section === 'operations') {
+      if (operationsData.services) { void loadOperations(); }
+      else { await loadOperations(); }
+    }
+    if (section === 'progress') void progress.open();
   }
   if (state.route.page === 'skills') {
     const nextKind = state.route.capabilityKind || 'skill';
@@ -2193,6 +2339,7 @@ async function loadConnectionConfiguration(sourceId) {
     const configuration = await api.sourceConfiguration(sourceId);
     if (generation !== connectionConfigRequestGeneration || !isActiveDataConnection(sourceId)) return;
     selectedConnectionConfiguration = configuration;
+    connectionConfigurationCache[sourceId] = configuration;
     if (configuration?.authorization_check) delete sourceAuthCheckOverrides[sourceId];
     delete catalog.errors.connectionConfiguration;
   } catch (error) {
@@ -3233,14 +3380,19 @@ root.addEventListener('click', async (event) => {
   if ('connectionSelect' in data) {
     const sourceId = data.connectionSelect;
     const source = catalog.connections.sources.find((item) => item.id === sourceId);
-    const section = source?.group === 'local' ? 'local' : 'data';
+    const section = source?.group === 'local' ? 'local' : (sourceId === 'mysql' && state.route.settingsSection === 'knowledge') ? 'knowledge' : 'data';
+    if ((section === 'data' || section === 'knowledge') && state.route.connectionId === sourceId && connectionDetailOpen) {
+      connectionDetailOpen = false;
+      render();
+      return;
+    }
     state.route.settingsSection = section;
     state.route.connectionId = sourceId;
     delete state.route.legacySettingsConnection;
     history.pushState(null, '', `#/settings/${section}?connection=${encodeURIComponent(sourceId)}`);
     invalidateConnectionConfigurationRequests();
-    selectedConnectionConfiguration = null; delete catalog.errors.connectionConfiguration; connectionDetailOpen = true; state.error = ''; render();
-    if (section === 'data') {
+    selectedConnectionConfiguration = connectionConfigurationCache[sourceId] || null; delete catalog.errors.connectionConfiguration; connectionDetailOpen = true; state.error = ''; render();
+    if (section === 'data' || section === 'knowledge') {
       await loadConnectionConfiguration(sourceId);
       if (isActiveDataConnection(sourceId)) document.querySelector('#connection-title')?.focus?.({ preventScroll: true });
     } else {
@@ -3300,7 +3452,6 @@ root.addEventListener('click', async (event) => {
     const target = data.localIntegrationVerify;
     const labels = { excel: 'Excel', word: 'Word', powerpoint: 'PowerPoint', wind_excel: 'Wind Excel' };
     if (!(target in labels)) return;
-    if (target === 'wind_excel' && globalThis.confirm?.('单独确认 Wind Excel 真实厂商验证？会使用已登录厂商会话，在登记的独占测试工作簿中运行最小公式，可能出现厂商安全验证提示。Office 自动验证开关不包含此调用。') !== true) return;
     const verificationTicket = localIntegrationPollingGuard.begin();
     state.error = ''; success = ''; localVerificationTarget = target; render();
     try {
@@ -3410,6 +3561,10 @@ root.addEventListener('click', async (event) => {
           if (typeof accepted?.id !== 'string' || !accepted.id) throw new Error('服务未返回有效的全量检测批次。');
           const completed = await waitForIntegrationBatch((batchId) => api.integrationProbeBatch(batchId), accepted.id);
           await loadCatalog(settingsRefreshCatalogs(section));
+          if (section === 'local') {
+            localIntegrationProbeBusy = false;
+            await runAutoLocalVerifications({ onlyOnce: false });
+          }
           if (completed.status === 'completed_with_failures') {
             state.error = '全量检测已完成，但部分项目失败，请根据状态说明处理。';
           } else if (completed.status === 'completed') {
@@ -3426,7 +3581,9 @@ root.addEventListener('click', async (event) => {
           render();
         }
       } else if (section === 'channels') {
-        await Promise.all([loadSettingsDeliveryChannels(), loadSettingsChartPreferences()]);
+        await loadSettingsDeliveryChannels();
+      } else if (section === 'chart') {
+        await loadSettingsChartPreferences();
       } else {
         const catalogs = settingsRefreshCatalogs(section);
         if (catalogs.length) await loadCatalog(catalogs);
@@ -3439,7 +3596,7 @@ root.addEventListener('click', async (event) => {
     }
     else { await loadCatalog(); await controller.refresh(); }
   }
-  if ('operationsRange' in data) { operationsRange = data.operationsRange; await loadOperations(); }
+  if ('operationsRange' in data) { operationsRange = data.operationsRange; await loadOperations({ rangeOnly: true }); }
   if ('workbenchHandoff' in data) {
     if (workbenchBusy || !data.sourceSession) return;
     const current = workbenchOwner();

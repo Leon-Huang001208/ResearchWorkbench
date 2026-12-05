@@ -951,3 +951,4 @@ AlphaDesk 会话由 Host 管理任务状态和独立报告验收。进程重启�
 
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：核对 `runtime/guard.mjs` 只读工具白名单补齐与入站 MCP 混合发现元工具接入，运行时执行与取消对账模型保持不变。**
+> **2026-12-06（设置中心全 11 页重构）：`runtime/compatible-model.mjs` 允许带 API Key 的远端 `http://` OpenAI 兼容地址（无密钥模式仍限本机回环）；`DSHClient.list_subagents(activityOnly=True)` 对缺失历史父会话且无孤儿子会话返回空列表，避免阻塞模型配置保存。**

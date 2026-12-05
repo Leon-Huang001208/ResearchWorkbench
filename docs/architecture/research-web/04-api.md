@@ -1040,3 +1040,4 @@ service.send新增显式specialist分支，模型调度仍由DSH执行；Automat
 
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：核对 DataHub HTTP `/tools/{tool_name}/execute` 与入站 `/mcp` 路由同步支持 9 域 63 业务工具与 3 个混合发现元工具，未破坏既有接口。**
+> **2026-12-06（设置中心全 11 页重构）：`/api/research/model-profiles` 及 `model_profile_registry.py` 允许带 API Key 的远端 `http://` OpenAI 兼容服务端点，未变更请求/响应结构。**

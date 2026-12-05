@@ -796,3 +796,4 @@ AI 问答候选在现有 Host 内管理账号、证据和回执，通过私有�
 
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：核对系统拓扑未变，新增 6 个业务子包归属 `datahub` 与 `capabilities` 架构分组，沿用单进程 FastAPI 与只读入站 MCP 架构。**
+> **2026-12-06（设置中心全 11 页重构）：核对系统拓扑未变；设置中心 11 页原生化及兼容模型远端 HTTP 端点、DSH 历史父会话容错与 Wind 24h TTL 均沿用既有 FastAPI + DSH 边界。**
