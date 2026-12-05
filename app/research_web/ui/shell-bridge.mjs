@@ -2255,7 +2255,7 @@ export function createPhase3ModelBuilders(ctx) {
           if (state.route.clawView === 'projects') void clawActions.loadProjects();
           else if (state.route.clawView === 'plans') void loadCatalog(['automations', 'automationRuns']);
           else void loadCatalog(['capabilities', 'tools']);
-        } else void loadOperations();
+        } else void loadOperations({ force: true });
       },
       onBotNew: () => void botClick(['data-bot-new']),
       onBotCancel: () => void botClick(['data-bot-cancel']),
@@ -2310,7 +2310,7 @@ export function createPhase3ModelBuilders(ctx) {
         else if (['run', 'enable', 'disable', 'delete'].includes(action)) void capabilityActions.handleClick({ [`${action}Automation`]: id });
       },
       onClawSkillShortcut: (skillId) => void capabilityActions.handleClick({ skillDetail: skillId }),
-      onOperationsRangeChange: (range) => { setOperationsRange(range); void loadOperations(); },
+      onOperationsRangeChange: (range) => { setOperationsRange(range); void loadOperations({ rangeOnly: true }); },
     });
   }
 
@@ -2325,14 +2325,38 @@ export function createPhase3ModelBuilders(ctx) {
       if (filters.item) params.set('item', filters.item);
       return `#/progress${tab === 'changelog' ? '/changelog' : ''}${params.size ? `?${params}` : ''}`;
     };
+    const inSettings = state.route.page === 'settings';
     return progressWorkspaceModel({
       progressState: progress.controller.state, route: state.route, notices: [],
-      onTabChange: (tab) => { ctx.location.hash = tab === 'changelog' ? '#/progress/changelog' : '#/progress'; },
+      onTabChange: (tab) => {
+        if (inSettings) {
+          state.route.progressTab = tab === 'changelog' ? 'changelog' : 'overview';
+          state.route.progressItem = '';
+          state.route.progressMonth = '';
+          render();
+          return;
+        }
+        ctx.location.hash = tab === 'changelog' ? '#/progress/changelog' : '#/progress';
+      },
       onFilterChange: (patch = {}) => {
         const next = { status: state.route.progressStatus || 'all', kind: state.route.progressKind || 'all', module: state.route.progressModule || '', item: state.route.progressItem || '', month: state.route.progressMonth || '', ...patch };
+        if (inSettings) {
+          state.route.progressStatus = next.status;
+          state.route.progressKind = next.kind;
+          state.route.progressModule = next.module;
+          state.route.progressItem = next.item;
+          state.route.progressMonth = next.month;
+          render();
+          return;
+        }
         ctx.location.hash = progHref(state.route.progressTab || 'overview', next);
       },
       onSelectTarget: (itemId) => {
+        if (inSettings) {
+          state.route.progressItem = state.route.progressItem === itemId ? '' : itemId;
+          render();
+          return;
+        }
         const nextHash = progHref(state.route.progressTab || 'overview', { status: state.route.progressStatus || 'all', kind: state.route.progressKind || 'all', module: state.route.progressModule || '', item: itemId, month: '' });
         if (nextHash !== ctx.window.location.hash) ctx.location.hash = nextHash;
         else ctx.document.getElementById(`progress-item-${itemId}`)?.scrollIntoView?.({ block: 'nearest' });

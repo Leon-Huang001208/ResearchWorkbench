@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { hasShellIcon, ShellIcon } from './icons';
-import './styles/t3-style-settings.css';
+import './styles/settings-panel.css';
 
 export interface ModuleSidebarLink {
   id?: string;
@@ -385,8 +385,8 @@ function ModuleSecondarySidebar(props: ModuleSidebarProps) {
       >
         {isGroupedSettings ? (
           groupedSections.length > 0 ? (
-            groupedSections.map((section) => (
-              <div key={section.group || '__top__'} className="rwb-settings-sidebar-group">
+            groupedSections.map((section, idx) => (
+              <div key={`${section.group || '__top__'}::${idx}`} className="rwb-settings-sidebar-group">
                 {section.group ? (
                   <span className="rwb-settings-sidebar-group-title">{section.group}</span>
                 ) : null}

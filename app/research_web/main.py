@@ -225,8 +225,6 @@ class ModelConfig(BaseModel):
             ):
                 raise ValueError("endpoint is not an unauthenticated network address")
             local = endpoint.hostname in {"localhost", "127.0.0.1", "::1"}
-            if endpoint.scheme == "http" and not local:
-                raise ValueError("plain HTTP is only supported on local loopback")
             if self.credential_mode == "none" and (
                 not local or self.api_key is not None or self.clear_api_key
             ):

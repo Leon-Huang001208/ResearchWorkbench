@@ -207,4 +207,58 @@
       emitChange({ type: 'storage', preference: controller.preference, resolved: controller.resolved, snapshot: appearance.snapshot() });
     }
   });
+  const EXTRA_UI_FONTS = {
+    system: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+    serif: "Georgia, 'Songti SC', 'STSong', 'Noto Serif CJK SC', serif",
+    hiragino: "'Hiragino Sans GB', 'Helvetica Neue', 'PingFang SC', sans-serif",
+    heiti: "'Helvetica Neue', 'Heiti SC', 'STHeiti', sans-serif",
+  };
+  const EXTRA_MONO_FONTS = {
+    'sf-mono': "'SF Mono', ui-monospace, SFMono-Regular, monospace",
+    menlo: 'Menlo, monospace',
+    monaco: 'Monaco, monospace',
+    courier: "'Courier New', Courier, monospace",
+  };
+  function syncExtraAppearance() {
+    try {
+      const root = document.documentElement;
+      const legacyPreset = storage?.getItem('rwb_theme_preset') || 'zinc';
+      const lightPreset = storage?.getItem('rwb_theme_preset_light') || legacyPreset;
+      const darkPreset = storage?.getItem('rwb_theme_preset_dark') || legacyPreset;
+      const activePreset = root.dataset.theme === 'dark' ? darkPreset : lightPreset;
+      if (activePreset && activePreset !== 'zinc') root.dataset.themePreset = activePreset;
+      else delete root.dataset.themePreset;
+
+      const rawContrast = Number(storage?.getItem('rwb_contrast_pct'));
+      const contrastPct = Number.isFinite(rawContrast) && rawContrast >= 80 && rawContrast <= 130 ? rawContrast : 100;
+      root.style.setProperty('--rwb-contrast-pct', `${contrastPct}%`);
+      if (contrastPct <= 90) root.dataset.contrastLevel = 'low';
+      else if (contrastPct >= 120) root.dataset.contrastLevel = 'high';
+      else if (contrastPct >= 110) root.dataset.contrastLevel = 'medium';
+      else delete root.dataset.contrastLevel;
+
+      const rawGlass = Number(storage?.getItem('rwb_glass_opacity'));
+      const glassOpacity = Number.isFinite(rawGlass) && rawGlass >= 50 && rawGlass <= 100 ? rawGlass : 80;
+      root.style.setProperty('--rwb-glass-opacity', `${glassOpacity}%`);
+
+      const uiFontKey = storage?.getItem('rwb_ui_font') || 'system';
+      const resolvedUiFont = EXTRA_UI_FONTS[uiFontKey] || EXTRA_UI_FONTS.system;
+      root.style.fontFamily = resolvedUiFont;
+      if (document.body) document.body.style.fontFamily = resolvedUiFont;
+
+      const monoFontKey = storage?.getItem('rwb_mono_font') || 'sf-mono';
+      root.style.setProperty('--font-mono', EXTRA_MONO_FONTS[monoFontKey] || EXTRA_MONO_FONTS['sf-mono']);
+
+      const marketColor = storage?.getItem('rwb_market_color') === 'intl' ? 'intl' : 'cn';
+      root.dataset.marketColor = marketColor;
+
+      const tabularNums = storage?.getItem('rwb_tabular_nums') === 'off' ? 'off' : 'on';
+      root.dataset.tabularNums = tabularNums;
+    } catch { /* ignore storage errors */ }
+  }
+  syncExtraAppearance();
+  if (!document.body && typeof document.addEventListener === 'function') {
+    document.addEventListener('DOMContentLoaded', syncExtraAppearance, { once: true });
+  }
+  window.addEventListener('rwb-appearance-change', syncExtraAppearance);
 })();

@@ -280,6 +280,14 @@ class DSHClient:
                 raise RuntimeFailure("原生子会话状态无效", "protocol_error")
             rows = {item.get("sessionId"): item for item in items if isinstance(item, dict)}
             parent = rows.get(parent_id)
+            if parent is None and activity_only:
+                if any(
+                    isinstance(item, dict) and item.get("parentSessionId") == parent_id
+                    for item in items
+                ):
+                    raise RuntimeFailure("原生子会话目录或状态缺失", "protocol_error")
+                log.info("research_subagent_activity_parent_absent", parent_id=parent_id[:8])
+                return {"entries": []}
             values = (parent or {}).get("projections", {}).get("values", {})
             if "subagentCatalog" not in values:
                 projection = await self._rpc_wire(

@@ -16,15 +16,17 @@ export function resolveSettingsSection(route = {}, sources = [], account = null)
 }
 
 export function settingsConnectionId(hash, sources, section) {
-  if (!['data', 'local'].includes(section)) return '';
+  if (!['data', 'knowledge', 'local'].includes(section)) return '';
   return selectedConnectionId(hash, sources, section === 'local' ? 'local' : 'data');
 }
 
 export function settingsRefreshCatalogs(section) {
   if (section === 'model') return ['runtime', 'models'];
   if (section === 'data') return ['connections', 'integrations'];
+  if (section === 'knowledge') return ['connections'];
   if (section === 'local') return ['localIntegrations', 'tabbit'];
   if (section === 'channels') return ['deliveryChannels'];
+  if (section === 'chart') return [];
   return [];
 }
 

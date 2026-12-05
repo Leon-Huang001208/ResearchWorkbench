@@ -449,3 +449,4 @@ AlphaDesk 接管普通问答与研究交接。华安固定 Workflow 仍由原 Cl
 > **2026-12-03（GJ-Research Phase 1–4）：核对 DataHub 9 域扩展与 `ui/connections.mjs` 变更不影响周报生产工作流契约与冻结产物口径。**
 
 > **2026-12-04（ext_gjresearch 实盘校准）：providers_gjresearch.py 新增 capability_describe 动态 capability_version 缓存与重刷、data.table_detail 公开字段自动解析缓存、payload.result 解包及 321 表真实期货/宏观表名对齐，已于 macOS 本机实测验证。**
+> **2026-12-06（设置中心全 11 页重构）：核对设置中心重构与模型/本机集成兼容修复不影响 ETF 周报生产契约。**

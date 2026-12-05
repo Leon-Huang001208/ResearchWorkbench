@@ -28,13 +28,9 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
   const key = moduleKey(route);
   let rows = [], selected = '';
   if (route.page === 'progress' || key === 'settings') {
-    const settingsRows = [
-      ...settingsSections
-        .filter(s => !s.adminOnly || account?.role === 'admin')
-        .map(s => [s.id, s.label, `#/settings/${s.id}`, s.group || '', s.icon || 'settings']),
-      ['operations', '运行与用量', '#/operations', '运行时与协作', 'activity'],
-      ['progress', '研发进展', '#/progress', '项目', 'milestones'],
-    ];
+    const settingsRows = settingsSections
+      .filter(s => !s.adminOnly || account?.role === 'admin')
+      .map(s => [s.id, s.label, `#/settings/${s.id}`, s.group || '', s.icon || 'settings']);
     const requested = route.page === 'progress'
       ? 'progress'
       : route.page === 'operations'

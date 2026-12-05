@@ -70,10 +70,10 @@ export function createSourceConnections({
 
   return {
     /** Remove local configuration and credentials; historical snapshots stay readable. */
-    async remove(sourceId) {
+    async remove(sourceId, { skipConfirm = false } = {}) {
       const name = label(sourceId);
       const message = `移除 ${name} 的本机配置与凭据？${sharedImpactNote(sourceId)}历史快照不会删除。`;
-      if (confirm(() => globalThis.confirm?.(message)) !== true) return 'cancelled';
+      if (!skipConfirm && confirm(() => globalThis.confirm?.(message)) !== true) return 'cancelled';
 
       const result = await controller.action(
         () => api.deleteSourceConfiguration(sourceId),
@@ -94,11 +94,28 @@ export function createSourceConnections({
      * Toggle automatic probing for one source.
      * @param {{sourceId: string, currentlyEnabled: boolean}} input
      */
-    async setConsent({ sourceId, currentlyEnabled }) {
+    async setConsent({ sourceId, currentlyEnabled, skipConfirm = false }) {
       const next = !currentlyEnabled;
       const name = label(sourceId);
-      if (!confirmAutoProbeConsent(message => globalThis.confirm?.(message) === true, name, next)) {
+      if (!skipConfirm && !confirmAutoProbeConsent(message => globalThis.confirm?.(message) === true, name, next)) {
         return 'cancelled';
+      }
+
+      if (skipConfirm) {
+        try {
+          await api.setIntegrationConsent(`data:${sourceId}`, next);
+          const sources = getCatalog()?.connections?.sources;
+          if (Array.isArray(sources)) {
+            const target = sources.find(item => item?.id === sourceId);
+            if (target) target.auto_probe_consent = next;
+          }
+          render();
+          return 'updated';
+        } catch (error) {
+          log('integration_consent_toggle_failed', { source_id: sourceId, status: error?.status });
+          render();
+          return 'failed';
+        }
       }
 
       const result = await controller.action(

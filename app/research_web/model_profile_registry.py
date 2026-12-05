@@ -109,7 +109,6 @@ def validate_registry(value):
                     or parsed.username is not None
                     or parsed.password is not None
                     or parsed.port == 0
-                    or (parsed.scheme == "http" and not local)
                     or (item["credential_mode"] == "none" and not local)
                 ):
                     raise ValueError()

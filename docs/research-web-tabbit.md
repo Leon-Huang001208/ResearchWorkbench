@@ -364,3 +364,4 @@ FinGPT 的 web 检索范围同时约束 tabbit_tabs 附加与 tabbit_browser 调
 
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：`runtime/guard.mjs` 补齐 4 个既有核心工具名及 `derivatives_data` / `industry_alt_data` 只读工具白名单，Tabbit 运行时边界保持不变。**
+> **2026-12-06（设置中心全 11 页重构）：`local_integrations/manager.py` 将 Wind Excel 验证证据 TTL 延长至 24 小时，Tabbit 独立开关与授权边界保持不变。**

@@ -9,6 +9,7 @@ import {
   StatusBanner,
   type Tone,
 } from './components';
+import { ShellIcon } from './icons';
 import { SafeMarkdown, sanitizeHref } from './workspace-utils';
 import type {
   OperationsWorkspaceProps,
@@ -1157,278 +1158,295 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
   );
 }
 
+function parseStorageBytes(sizeLabel: string): number {
+  const m = String(sizeLabel || '').trim().match(/^([\d.]+)\s*(B|KB|MB|GB|TB)$/i);
+  if (!m) return 0;
+  const n = Number(m[1]);
+  const unit = m[2].toUpperCase();
+  const mult: Record<string, number> = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
+  return Number.isFinite(n) ? n * (mult[unit] || 1) : 0;
+}
+
+function formatStorageBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${Math.round(bytes)} B`;
+}
+
 function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
   const ops = props.operations;
   const range = ops?.range || '7d';
   const data = ops?.data || null;
+  const [errorsExpanded, setErrorsExpanded] = useState(false);
+  const [showEmptyDirs, setShowEmptyDirs] = useState(false);
+
+  const sortedStorage = [...(data?.storage || [])].sort(
+    (a, b) => parseStorageBytes(b.sizeLabel) - parseStorageBytes(a.sizeLabel),
+  );
+  const totalStorageBytes = sortedStorage.reduce(
+    (sum, item) => sum + parseStorageBytes(item.sizeLabel),
+    0,
+  );
+  const maxStorageBytes = sortedStorage.length ? parseStorageBytes(sortedStorage[0].sizeLabel) : 0;
+  const nonEmptyStorage = sortedStorage.filter((item) => parseStorageBytes(item.sizeLabel) > 0);
+  const emptyStorageCount = sortedStorage.length - nonEmptyStorage.length;
+  const visibleStorage = showEmptyDirs ? sortedStorage : nonEmptyStorage;
 
   return (
-    <div className="rwb-ops-stack" data-operations-workspace="">
-      <header className="page-header rwb-ops-header">
-        <div>
-          <span className="eyebrow">OPERATIONS & USAGE</span>
-          <h1>运行与用量</h1>
-          <p className="muted">
-            只读聚合 DSH、DataHub、报告运行、服务状态和项目数据目录；不提供停止、重启或删除操作。
-          </p>
-        </div>
-        <Button
-          variant="secondary"
-          data-operations-refresh=""
-          data-refresh=""
-          disabled={Boolean(props.busy || props.loading)}
-          onClick={() => props.onRefresh?.()}
-        >
-          刷新真实指标
-        </Button>
-      </header>
-
+    <div className="rwb-settings-stack" data-operations-workspace="">
       {renderNoticeStack(props.notices, props.error, props.message)}
 
-      <div className="range-tabs" role="group" aria-label="统计范围">
-        {(
-          [
-            ['today', '今天'],
-            ['7d', '7 天'],
-            ['30d', '30 天'],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            className={range === id ? 'active' : undefined}
-            data-operations-range={id}
-            aria-pressed={range === id}
-            onClick={() => props.onOperationsRangeChange?.(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
       {!data ? (
-        <StateView
-          variant={props.loading ? 'loading' : 'empty'}
-          title={props.loading ? '读取运行指标中…' : '暂无指标数据'}
-        >
-          <p>请刷新获取 DSH、DataHub 与服务健康快照。</p>
-        </StateView>
+        <div className="rwb-sp-group">
+          <div className="rwb-sp-group-header">
+            <h2 className="rwb-sp-group-title">服务状态</h2>
+            <button
+              type="button"
+              className="rwb-sp-btn"
+              data-operations-refresh=""
+              data-refresh=""
+              disabled={Boolean(props.busy || props.loading)}
+              onClick={() => props.onRefresh?.()}
+            >
+              {props.loading ? '刷新中…' : '刷新指标'}
+            </button>
+          </div>
+          <div className="rwb-sp-card">
+            <div className="rwb-sp-row">
+              <div className="rwb-sp-row-copy">
+                <span className="rwb-sp-row-title">{props.loading ? '读取运行指标中…' : '暂无指标数据'}</span>
+                <span className="rwb-sp-row-desc">点击右上角「刷新指标」获取服务健康、DataHub 与存储状态。</span>
+              </div>
+            </div>
+          </div>
+        </div>
       ) : (
         <>
-          <GlassCard title="模型用量" subtitle="没有原生 usage 的历史不会记作零">
-            <div className="rwb-ops-metrics-grid">
-              <div className="rwb-ops-metric-card">
-                <span>总 Token</span>
-                <strong>{data.usage.tokensTotal}</strong>
-                <small>
-                  {data.usage.tokensKnown
-                    ? `输入 ${data.usage.tokensInput || '未知'} · 输出 ${data.usage.tokensOutput || '未知'}`
-                    : '原生 usage 未提供'}
-                </small>
-              </div>
-              <div className="rwb-ops-metric-card">
-                <span>会话 / 回合</span>
-                <strong>
-                  {data.usage.sessions} / {data.usage.turns}
-                </strong>
-              </div>
-              <div className="rwb-ops-metric-card">
-                <span>平均耗时</span>
-                <strong>{data.usage.averageDurationMs || '未知'}</strong>
-              </div>
-              <div className="rwb-ops-metric-card">
-                <span>费用</span>
-                <strong>{data.usage.cost}</strong>
-                <small>仅在配置模型单价后计算</small>
+          <div className="rwb-sp-group">
+            <div className="rwb-sp-group-header">
+              <h2 className="rwb-sp-group-title">
+                服务状态
+                {data.services.length > 0 ? (
+                  <span className="rwb-sp-group-count">{data.services.length}</span>
+                ) : null}
+              </h2>
+              <div className="rwb-sp-ops-header-right">
+                {data.lastSuccessfulCommunication ? (
+                  <span className="rwb-sp-ops-meta">最近通信 {data.lastSuccessfulCommunication}</span>
+                ) : null}
+                <button
+                  type="button"
+                  className="rwb-sp-btn"
+                  data-operations-refresh=""
+                  data-refresh=""
+                  disabled={Boolean(props.busy || props.loading)}
+                  onClick={() => props.onRefresh?.()}
+                >
+                  {props.loading ? '刷新中…' : '刷新指标'}
+                </button>
               </div>
             </div>
-            <div className="rwb-ops-list">
-              {data.usage.models.length ? (
-                data.usage.models.map((item) => (
-                  <div key={item.model} className="rwb-ops-list-row">
-                    <strong>{item.model}</strong>
-                    <span className="muted">{item.sessions}</span>
-                  </div>
-                ))
-              ) : (
-                <p className="muted small">当前范围没有模型分布。</p>
-              )}
-            </div>
-          </GlassCard>
-
-          <GlassCard title="Agent 与工具" subtitle="实际 DSH 活动">
-            <div className="rwb-ops-metrics-grid">
-              <div className="rwb-ops-metric-card">
-                <span>Claw / 子 Agent</span>
-                <strong>
-                  {data.tools.clawTasks} / {data.tools.subagentsTotal}
-                </strong>
-              </div>
-              <div className="rwb-ops-metric-card">
-                <span>子 Agent 成功率</span>
-                <strong>{data.tools.subagentsSuccessRate}</strong>
-                <small>失败率 {data.tools.subagentsFailureRate}</small>
-              </div>
-              <div className="rwb-ops-metric-card">
-                <span>工具调用</span>
-                <strong>{data.tools.calls}</strong>
-              </div>
-              <div className="rwb-ops-metric-card">
-                <span>审批允许 / 拒绝</span>
-                <strong>
-                  {data.tools.approved} / {data.tools.denied}
-                </strong>
-              </div>
-            </div>
-            <div className="rwb-ops-list">
-              {data.tools.items.length ? (
-                data.tools.items.map((item) => (
-                  <div key={item.name} className="rwb-ops-list-row">
-                    <strong>{item.name}</strong>
-                    <span className="muted">
-                      {item.calls} 次 · 失败 {item.failures} · 均时 {item.averageDuration}
-                    </span>
-                  </div>
-                ))
-              ) : (
-                <p className="muted small">当前范围没有可归集的工具活动。</p>
-              )}
-            </div>
-          </GlassCard>
-
-          <GlassCard title="报告运行" subtitle="执行状态与文件交付分开统计">
-            <div className="rwb-ops-metrics-grid">
-              <div className="rwb-ops-metric-card">
-                <span>运行 / 活动</span>
-                <strong>
-                  {data.reports.runs} / {data.reports.active}
-                </strong>
-              </div>
-              <div className="rwb-ops-metric-card">
-                <span>完成 / 交付不完整</span>
-                <strong>
-                  {data.reports.completed} / {data.reports.deliveryIncomplete}
-                </strong>
-              </div>
-              <div className="rwb-ops-metric-card">
-                <span>Excel 刷新 / 快照</span>
-                <strong>
-                  {data.reports.excelRefreshes} / {data.reports.datasetSnapshots}
-                </strong>
-              </div>
-              <div className="rwb-ops-metric-card">
-                <span>子 Agent / 产物</span>
-                <strong>
-                  {data.reports.subagents} / {data.reports.artifacts}
-                </strong>
-                <small>
-                  {data.reports.artifactBytes} · 已启用日程 {data.reports.enabledSchedules}
-                </small>
-              </div>
-            </div>
-          </GlassCard>
-
-          <GlassCard title="DataHub" subtitle="查询与不可变快照">
-            <div className="rwb-ops-metrics-grid">
-              <div className="rwb-ops-metric-card">
-                <span>调用</span>
-                <strong>{data.datahub.calls}</strong>
-              </div>
-              <div className="rwb-ops-metric-card">
-                <span>快照</span>
-                <strong>{data.datahub.snapshotsCount}</strong>
-              </div>
-              <div className="rwb-ops-metric-card">
-                <span>返回行数</span>
-                <strong>{data.datahub.snapshotRows}</strong>
-              </div>
-              <div className="rwb-ops-metric-card">
-                <span>快照体积</span>
-                <strong>{data.datahub.snapshotBytes}</strong>
-              </div>
-            </div>
-            <div className="rwb-ops-list">
-              {data.datahub.sources.length ? (
-                data.datahub.sources.map((item) => (
-                  <div key={item.source} className="rwb-ops-list-row">
-                    <strong>{item.source}</strong>
-                    <span className="muted">{item.snapshots}</span>
-                  </div>
-                ))
-              ) : (
-                <p className="muted small">当前范围没有 DataHub 快照。</p>
-              )}
-            </div>
-            <div className="rwb-ops-subblock">
-              <h3>最近失败 · 仅显示安全化错误码</h3>
-              {data.datahub.recentErrors.length ? (
-                <div className="rwb-ops-list">
-                  {data.datahub.recentErrors.map((errItem, idx) => (
-                    <div key={`${errItem.capability}-${idx}`} className="rwb-ops-list-row">
-                      <strong>{errItem.capability}</strong>
-                      <span className="muted">
-                        {errItem.failureCode}
-                        {errItem.source ? ` · ${errItem.source}` : ''}
+            <div className="rwb-sp-card">
+              {data.services.length ? (
+                <div className="rwb-sp-ops-svc-grid">
+                  {data.services.map((svc) => (
+                    <div key={svc.id} className="rwb-sp-ops-svc-cell">
+                      <div className="rwb-sp-ds-left">
+                        <span className="rwb-sp-ds-avatar" aria-hidden="true">
+                          <ShellIcon
+                            name={svc.id === 'web' ? 'globe' : 'cpu'}
+                            className="rwb-sp-ds-svg-icon"
+                          />
+                        </span>
+                        <div className="rwb-sp-row-copy">
+                          <span className="rwb-sp-row-title">{svc.label}</span>
+                          <span className="rwb-sp-row-desc">
+                            {[
+                              `端口 ${svc.port}`,
+                              svc.processRunning ? '进程运行中' : '进程未确认',
+                            ].join(' · ')}
+                          </span>
+                        </div>
+                      </div>
+                      <span
+                        className={`rwb-sp-status-pill ${svc.healthPassed ? 'is-live' : 'is-danger'}`}
+                      >
+                        <span
+                          className={`rwb-sp-dot ${svc.healthPassed ? 'is-live' : 'is-danger'}`}
+                          aria-hidden="true"
+                        />
+                        <span>{svc.healthPassed ? '健康' : '异常'}</span>
                       </span>
                     </div>
                   ))}
                 </div>
               ) : (
-                <p className="muted small">当前范围没有 DataHub 失败记录。</p>
+                <div className="rwb-sp-row">
+                  <div className="rwb-sp-row-copy">
+                    <span className="rwb-sp-row-desc">服务状态尚未读取。</span>
+                  </div>
+                </div>
               )}
             </div>
-          </GlassCard>
+          </div>
 
-          <GlassCard title="服务状态" subtitle="进程存在与健康检查分别显示">
-            {data.services.length ? (
-              <div className="rwb-ops-service-grid">
-                {data.services.map((svc) => (
-                  <article key={svc.id} className="rwb-ops-service-card">
-                    <div className="rwb-ops-service-head">
-                      <span className={`tiny-dot ${svc.healthPassed ? 'active' : ''}`} />
-                      <strong>{svc.label}</strong>
-                    </div>
-                    <dl className="rwb-ops-service-dl">
-                      <dt>端口</dt>
-                      <dd>{String(svc.port)}</dd>
-                      <dt>进程</dt>
-                      <dd>{svc.processRunning ? '存在' : '未确认'}</dd>
-                      <dt>健康</dt>
-                      <dd>{svc.healthPassed ? '通过' : '未通过'}</dd>
-                      <dt>持续时间</dt>
-                      <dd>{svc.uptimeLabel}</dd>
-                    </dl>
-                  </article>
+          <div className="rwb-sp-group">
+            <div className="rwb-sp-group-header">
+              <h2 className="rwb-sp-group-title">DataHub 与缓存</h2>
+              <div className="rwb-sp-seg-group" role="group" aria-label="统计范围">
+                {(
+                  [
+                    ['today', '今天'],
+                    ['7d', '7 天'],
+                    ['30d', '30 天'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`rwb-sp-seg-btn${range === id ? ' is-active' : ''}`}
+                    data-operations-range={id}
+                    aria-pressed={range === id}
+                    onClick={() => props.onOperationsRangeChange?.(id)}
+                  >
+                    {label}
+                  </button>
                 ))}
               </div>
-            ) : (
-              <p className="muted small">服务状态尚未读取。</p>
-            )}
-            {data.lastSuccessfulCommunication ? (
-              <p className="muted small">最近成功通信：{data.lastSuccessfulCommunication}</p>
-            ) : null}
-          </GlassCard>
+            </div>
+            <div className="rwb-sp-card">
+              <div className="rwb-sp-ops-stats">
+                <div className="rwb-sp-ops-stat">
+                  <span className="rwb-sp-ops-stat-label">查询调用</span>
+                  <strong className="rwb-sp-ops-stat-val">{data.datahub.calls}</strong>
+                </div>
+                <div className="rwb-sp-ops-stat">
+                  <span className="rwb-sp-ops-stat-label">快照数</span>
+                  <strong className="rwb-sp-ops-stat-val">{data.datahub.snapshotsCount}</strong>
+                </div>
+                <div className="rwb-sp-ops-stat">
+                  <span className="rwb-sp-ops-stat-label">返回行数</span>
+                  <strong className="rwb-sp-ops-stat-val">{data.datahub.snapshotRows}</strong>
+                </div>
+                <div className="rwb-sp-ops-stat">
+                  <span className="rwb-sp-ops-stat-label">快照体积</span>
+                  <strong className="rwb-sp-ops-stat-val">{data.datahub.snapshotBytes}</strong>
+                </div>
+              </div>
 
-          <GlassCard title="存储占用" subtitle="只扫描 Research Workbench 数据目录">
-            {data.storage.length ? (
-              <div className="rwb-ops-storage-list">
-                {data.storage.map((item) => (
-                  <div key={item.name} className="rwb-ops-storage-row">
-                    <div>
-                      <strong>{item.name}</strong>
-                      <small className="muted">
-                        {item.files} · 最近 24 小时 {item.last24hLabel}
-                      </small>
-                    </div>
-                    <b>{item.sizeLabel}</b>
+              {data.datahub.sources.length > 0 ? (
+                <div className="rwb-sp-chip-row">
+                  <div className="rwb-sp-row-copy">
+                    <span className="rwb-sp-row-title">来源快照分布</span>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <p className="muted small">存储状态尚未读取。</p>
-            )}
-            <p className="muted small">这里只提示占用，不会直接清理文件。</p>
-          </GlassCard>
+                  <div className="rwb-sp-ops-source-chips">
+                    {data.datahub.sources.map((item) => (
+                      <span key={item.source} className="rwb-sp-ops-source-chip">
+                        <span>{item.source}</span>
+                        <span className="rwb-sp-ops-source-count">{item.snapshots}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {data.datahub.recentErrors.length > 0 ? (
+                <div className={`rwb-sp-ds-item${errorsExpanded ? ' is-open' : ''}`}>
+                  <button
+                    type="button"
+                    className="rwb-sp-row rwb-sp-ds-row"
+                    aria-expanded={errorsExpanded}
+                    onClick={() => setErrorsExpanded((prev) => !prev)}
+                  >
+                    <div className="rwb-sp-row-copy">
+                      <span className="rwb-sp-row-title">最近失败记录</span>
+                      <span className="rwb-sp-row-desc">仅显示脱敏错误码与来源，点击展开查看。</span>
+                    </div>
+                    <div className="rwb-sp-ds-right">
+                      <span className="rwb-sp-status-pill is-danger">
+                        <span className="rwb-sp-dot is-danger" aria-hidden="true" />
+                        <span>{data.datahub.recentErrors.length} 条</span>
+                      </span>
+                      <ShellIcon
+                        name="chevronDown"
+                        className={`rwb-sp-collapsible-chevron${errorsExpanded ? ' is-rotated' : ''}`}
+                      />
+                    </div>
+                  </button>
+                  {errorsExpanded ? (
+                    <div className="rwb-sp-subpanel">
+                      {data.datahub.recentErrors.map((errItem, idx) => (
+                        <div key={`${errItem.capability}-${idx}`} className="rwb-sp-row">
+                          <div className="rwb-sp-row-copy">
+                            <span className="rwb-sp-row-title">{errItem.capability}</span>
+                            <span className="rwb-sp-row-desc">{errItem.source || '未知来源'}</span>
+                          </div>
+                          <span className="rwb-sp-mp-model-tag">{errItem.failureCode}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="rwb-sp-group">
+            <div className="rwb-sp-group-header">
+              <h2 className="rwb-sp-group-title">
+                本地存储占用
+                {totalStorageBytes > 0 ? (
+                  <span className="rwb-sp-group-count">{formatStorageBytes(totalStorageBytes)}</span>
+                ) : null}
+              </h2>
+              {emptyStorageCount > 0 ? (
+                <button
+                  type="button"
+                  className="rwb-sp-ds-group-toggle"
+                  onClick={() => setShowEmptyDirs((prev) => !prev)}
+                >
+                  {showEmptyDirs ? '隐藏空目录' : `显示 ${emptyStorageCount} 个空目录`}
+                </button>
+              ) : null}
+            </div>
+            <div className="rwb-sp-card">
+              {visibleStorage.length ? (
+                visibleStorage.map((item) => {
+                  const bytes = parseStorageBytes(item.sizeLabel);
+                  const pct =
+                    maxStorageBytes > 0 && bytes > 0
+                      ? Math.max(4, Math.round((bytes / maxStorageBytes) * 100))
+                      : 0;
+                  return (
+                    <div key={item.name} className="rwb-sp-ops-storage-row">
+                      <div className="rwb-sp-ops-storage-top">
+                        <div className="rwb-sp-row-copy">
+                          <span className="rwb-sp-row-title">{item.name}</span>
+                          <span className="rwb-sp-row-desc">
+                            {item.files} · 最近 24h {item.last24hLabel}
+                          </span>
+                        </div>
+                        <span className="rwb-sp-ops-size">{item.sizeLabel}</span>
+                      </div>
+                      {pct > 0 ? (
+                        <div className="rwb-sp-ops-bar-track" aria-hidden="true">
+                          <div className="rwb-sp-ops-bar-fill" style={{ width: `${pct}%` }} />
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="rwb-sp-row">
+                  <div className="rwb-sp-row-copy">
+                    <span className="rwb-sp-row-desc">暂无本地存储数据。</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
         </>
       )}
     </div>
