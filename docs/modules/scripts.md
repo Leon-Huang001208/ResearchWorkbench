@@ -184,6 +184,22 @@ Update this section when:
   frontend build contracts, DSH identity/build/Corepack shim, ownership marker, safe environment or public setup flags change.
 - `rwb web doctor`, clean-install CI, or the user-facing installation contract changes.
 
+### `scripts/dev_preview.py` & `scripts/dev_preview.sh`
+
+Purpose:
+
+- Orchestrates an isolated local Research Web Dev Preview stack (`http://127.0.0.1:18088` Web + `127.0.0.1:13081` DSH by default) running concurrently alongside the production resident service (`8088`/`3081`) without touching `~/.research-workbench/**`, production LaunchAgents, or production `app/research_web/main.py` contracts.
+- Uses stdlib-only top-level imports and `os.execve` to re-exec into a healthy Python 3.12 interpreter (`--python`/`RWB_DEV_PYTHON`, `<repo>/.venv/bin/python`, or `scripts/research_web_test_env.py --check --json`), explicitly rejecting interpreters inside `~/.research-workbench/current` or `releases/`.
+- Enforces fail-closed path and port isolation: rejects `dev_home` inside `~/.research-workbench`, rejects `8088`/`3081`/`8089` or equal Web/DSH ports, enforces `0700` non-symlink private directories under `~/.research-workbench-dev`, sets `RESEARCH_HOME`, `RESEARCH_DATA_HOME`, `RESEARCH_CREDENTIAL_HOME`, `LOG_DIR`, `RESEARCH_WEB_INTERNAL_URL`, and `RESEARCH_RUN_MODE=web-prod` while clearing `RESEARCH_CONFIG_FILE` and resident/desktop env vars so `.env` overrides never leak into dev subprocesses.
+- Provisions DSH via APFS CoW (`/bin/cp -cR`) from the pinned production cache (or explicit `--dsh-source` / `--provision-dsh`), validates Node 24.x (`runtimes/research_web.json`), runs `launch_runtime`, exchanges `bootstrap_token` for `dsh-auth-...` cookie and atomically rewrites `auth.json` before launching `uvicorn`.
+- Provides `DevPreviewMiddleware`, a pure ASGI `(scope, receive, send)` wrapper around `app.research_web.main:create_app()` that rewrites `GET /` (`[DEV :<port>]` title + CSP-safe `DEV PREVIEW :<port>` corner pill, stripping `accept-encoding`/`pathsend` and recomputing `content-length`) and merges `dev_preview: true` / `dev_ports` / `dev_home` into `GET /api/research/resident` while passing SSE, WebSockets, and `lifespan` through unbuffered.
+- Runs `uvicorn --factory --reload` over `app`, `core`, `data_layer`, `services`, `research_workbench_entrypoint`, and `scripts`, plus a `watchfiles` watcher (`_watch`) syncing `app/research_web/ui_frontend/` to `~/.research-workbench-dev/frontend-cache/ui_frontend/` and atomically swapping `app/research_web/ui/shell-dist/` via `app/research_web/.shell-build-*` (keeping `node_modules/` outside the repo and `qa-dist` unbuilt).
+- Manages child process groups (`start_new_session=True`, `<dev_home>/run/dev-preview.json`) with command-marker verification before `PGID` termination on `stop`, `restart`, or startup rollback. Exposes `start`, `stop`, `restart`, `status`, `doctor`, `build-ui`, and `logs` via `./scripts/dev_preview.sh`. See [Research Web 双网页开发实时预览指南](../research-web-dev-preview.md) and `tests/scripts/test_dev_preview.py`.
+
+Update this section when:
+
+- Dev Preview CLI subcommands, default ports, isolation guards, DSH/frontend build mechanics, or `DevPreviewMiddleware` markers change.
+
 ## Desktop launch and packaging (Retired 2026-12-03)
 
 `scripts/desktop/` (13 scripts including `backend_launcher.py`, `build_sidecar.py`, `run_preview.js`, `sidecar_launcher.py`, etc.) and `scripts/run_asset_search_e2e.sh` were retired and removed on **2026-12-03** in Phase 4 (`ui-phase4-retirement-20261203`) alongside `src-tauri/` and `desktop/`. See [desktop_packaging 退役说明](../desktop_packaging.md).
