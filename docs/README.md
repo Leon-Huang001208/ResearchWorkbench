@@ -82,6 +82,7 @@ Research Web 当前安装说明区分 Native 与 Docker：两者复用产品数�
 - [参考入口](REFERENCE.md)：当前 CLI、API Atlas、生成索引与兼容平台参考。
 - [文件指南兼容入口](FILE_GUIDE.md)：旧文件级手册的退役说明与替代入口。
 - [Research Web 文档门禁](research-web-documentation.md)：架构清单、图文检查和安全 Web 入口。
+- [Research Web 双网页开发实时预览](research-web-dev-preview.md)：开发预览版（`127.0.0.1:18088` / `13081`）与正式常驻版（`8088` / `3081`）的并行访问入口、目录/凭据/Keychain/环境变量隔离边界、前端与后端实时重载机制及 `./scripts/dev_preview.sh` 启停维护命令。
 - [前端工作流](frontend/FRONTEND_WORKFLOW.md)：历史前端约定兼容参考；现役 Research Web 以 `app/research_web/ui/`、`app/research_web/ui_frontend/` 和其专项文档为准（`app/web/` 已于 2026-12-03 整体退役）。
 
 ## 运维

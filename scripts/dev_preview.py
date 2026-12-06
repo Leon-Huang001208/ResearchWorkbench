@@ -1,0 +1,2237 @@
+#!/usr/bin/env python3
+"""Isolated local Dev Preview supervisor and pure ASGI wrapper for Research Web."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import errno
+import fcntl
+import gzip
+import hashlib
+import http.client
+import json
+import logging
+import os
+import re
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+PROD_HOME = Path.home() / ".research-workbench"
+DEFAULT_DEV_HOME = Path.home() / ".research-workbench-dev"
+DEFAULT_WEB_PORT = 18088
+DEFAULT_RUNTIME_PORT = 13081
+FORBIDDEN_PORTS = frozenset({8088, 3081, 8089})
+DEFAULT_PROD_NODE = PROD_HOME / "toolchain" / "node-v24.19.0-darwin-arm64" / "bin" / "node"
+DEFAULT_PROD_NPM_CACHE = PROD_HOME / "runtime" / "npm-cache"
+STATE_FILENAME = "dev-preview.json"
+STARTUP_TIMEOUT_SECONDS = 45.0
+BOOTSTRAP_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
+TITLE_ORIGINAL = "<title>Research Workbench · Research</title>"
+FRONTEND_SUFFIXES = frozenset({".css", ".json", ".md", ".mjs", ".ts", ".tsx", ".txt"})
+RELOAD_DIRS = (
+    "app",
+    "core",
+    "data_layer",
+    "services",
+    "research_workbench_entrypoint",
+    "scripts",
+)
+SUBPROCESS_MARKERS: dict[str, tuple[str, ...]] = {
+    "runtime": ("app.research_web.launch_runtime", "apps/cli/lib/bin.js"),
+    "web": ("uvicorn", "scripts.dev_preview:dev_app"),
+    "watch": ("dev_preview.py", "_watch"),
+}
+
+log = logging.getLogger("scripts.dev_preview")
+
+
+class DevPreviewError(RuntimeError):
+    """Fail-closed operational error with a stable machine-readable code."""
+
+    def __init__(self, code: str, message: str, *, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.details = details or {}
+
+
+@dataclass(frozen=True, slots=True)
+class DevPaths:
+    dev_home: Path
+    data_home: Path
+    credential_home: Path
+    log_dir: Path
+    run_dir: Path
+    runtime_state_dir: Path
+    frontend_cache_dir: Path
+    frontend_mirror_dir: Path
+    state_file: Path
+
+
+def _configure_cli_logging(log_dir: Path | None = None) -> None:
+    root = logging.getLogger("scripts.dev_preview")
+    if root.handlers:
+        return
+    root.setLevel(logging.INFO)
+    root.propagate = False
+    formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+    stderr_handler = logging.StreamHandler(sys.stderr)
+    stderr_handler.setFormatter(formatter)
+    root.addHandler(stderr_handler)
+    if log_dir is not None:
+        with contextlib.suppress(OSError):
+            log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            file_handler = logging.FileHandler(log_dir / "supervisor.log", encoding="utf-8")
+            file_handler.setFormatter(formatter)
+            root.addHandler(file_handler)
+
+
+def _load_runtime_contract_facts(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
+    contract_path = repo_root / "runtimes" / "research_web.json"
+    try:
+        data = json.loads(contract_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise DevPreviewError(
+            "runtime_contract_unreadable",
+            f"无法读取运行时契约文件: {contract_path}",
+        ) from exc
+    if not isinstance(data, dict) or not isinstance(data.get("dsh"), dict):
+        raise DevPreviewError("runtime_contract_invalid", "运行时契约格式无效")
+    return data
+
+
+def _pinned_dsh_commit(repo_root: Path = REPO_ROOT) -> str:
+    commit = _load_runtime_contract_facts(repo_root)["dsh"].get("commit")
+    if not isinstance(commit, str) or not re.fullmatch(r"[a-f0-9]{40}", commit):
+        raise DevPreviewError("runtime_contract_invalid", "DSH 固定提交号无效")
+    return commit
+
+
+def _pinned_dsh_closure_files(repo_root: Path = REPO_ROOT) -> int:
+    count = _load_runtime_contract_facts(repo_root)["dsh"].get("closure_files")
+    if type(count) is not int or count <= 0:
+        raise DevPreviewError("runtime_contract_invalid", "DSH 闭包文件数配置无效")
+    return count
+
+
+def validate_dev_home(
+    dev_home: Path | str,
+    *,
+    prod_home: Path | str = PROD_HOME,
+    create: bool = False,
+) -> Path:
+    """Validate and optionally initialize an isolated dev home outside production."""
+    raw_dev = Path(dev_home).expanduser()
+    if raw_dev.is_symlink():
+        raise DevPreviewError("dev_home_symlink_rejected", f"开发目录不可为符号链接: {raw_dev}")
+    resolved_prod = Path(prod_home).expanduser().resolve()
+    resolved_dev = raw_dev.resolve()
+    home_dir = Path.home().resolve()
+
+    if resolved_dev == resolved_prod or resolved_dev.is_relative_to(resolved_prod):
+        raise DevPreviewError(
+            "dev_home_collides_with_prod",
+            f"开发目录 {resolved_dev} 不可指向或位于正式目录 {resolved_prod} 内",
+        )
+    if resolved_dev == home_dir or resolved_prod.is_relative_to(resolved_dev):
+        raise DevPreviewError(
+            "dev_home_too_broad",
+            f"开发目录 {resolved_dev} 不可包含用户主目录或正式目录",
+        )
+
+    managed_names = ("research-web", "credentials", "run", "logs")
+    if create:
+        _ensure_private_dir(resolved_dev)
+        for name in managed_names:
+            _ensure_private_dir(resolved_dev / name)
+        _ensure_private_dir(resolved_dev / "frontend-cache")
+        _ensure_private_dir(resolved_dev / "runtime")
+    else:
+        if resolved_dev.exists():
+            _check_existing_private_dir(resolved_dev, require_0700=True)
+        for name in managed_names:
+            subdir = resolved_dev / name
+            if subdir.is_symlink() or subdir.exists():
+                _check_existing_private_dir(subdir, require_0700=True)
+    return resolved_dev
+
+
+def _check_existing_private_dir(path: Path, *, require_0700: bool = True) -> None:
+    if path.is_symlink():
+        raise DevPreviewError("unsafe_dev_directory", f"目录不可为符号链接: {path}")
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode):
+        raise DevPreviewError("unsafe_dev_directory", f"路径不是目录: {path}")
+    if os.name != "nt":
+        if info.st_uid != os.getuid():
+            raise DevPreviewError("unsafe_dev_directory", f"目录属主不匹配: {path}")
+        if require_0700 and stat.S_IMODE(info.st_mode) & 0o077:
+            raise DevPreviewError(
+                "unsafe_dev_directory_mode",
+                f"目录权限必须为 0700（当前 {oct(stat.S_IMODE(info.st_mode))}）: {path}",
+            )
+
+
+def _ensure_private_dir(path: Path) -> Path:
+    if path.is_symlink():
+        raise DevPreviewError("unsafe_dev_directory", f"目录不可为符号链接: {path}")
+    if path.exists() and not path.is_dir():
+        raise DevPreviewError("unsafe_dev_directory", f"路径已存在且不是目录: {path}")
+    try:
+        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except (FileExistsError, NotADirectoryError, OSError) as exc:
+        raise DevPreviewError("unsafe_dev_directory", f"无法创建私有目录 {path}: {exc}") from exc
+    _check_existing_private_dir(path, require_0700=False)
+    if os.name != "nt":
+        current_mode = stat.S_IMODE(path.lstat().st_mode)
+        if current_mode != 0o700:
+            os.chmod(path, 0o700)
+    return path
+
+
+def build_dev_paths(dev_home: Path) -> DevPaths:
+    return DevPaths(
+        dev_home=dev_home,
+        data_home=dev_home / "research-web",
+        credential_home=dev_home / "credentials",
+        log_dir=dev_home / "logs",
+        run_dir=dev_home / "run",
+        runtime_state_dir=dev_home / "research-web" / "runtime",
+        frontend_cache_dir=dev_home / "frontend-cache",
+        frontend_mirror_dir=dev_home / "frontend-cache" / "ui_frontend",
+        state_file=dev_home / "run" / STATE_FILENAME,
+    )
+
+
+def validate_ports(web_port: int, runtime_port: int) -> None:
+    for label, port in (("web_port", web_port), ("runtime_port", runtime_port)):
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise DevPreviewError("invalid_port", f"{label} 超出有效范围 (1-65535): {port}")
+        if port in FORBIDDEN_PORTS:
+            raise DevPreviewError(
+                "port_collides_with_prod",
+                f"{label}={port} 与正式上线版保留端口 {sorted(FORBIDDEN_PORTS)} 冲突",
+            )
+    if web_port == runtime_port:
+        raise DevPreviewError(
+            "port_collision",
+            f"web_port ({web_port}) 与 runtime_port ({runtime_port}) 不可相同",
+        )
+
+
+def is_port_in_use(port: int, host: str = "127.0.0.1") -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as conn_sock:
+        conn_sock.settimeout(0.25)
+        if conn_sock.connect_ex((host, port)) == 0:
+            return True
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as bind_sock:
+        bind_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            bind_sock.bind((host, port))
+        except OSError as exc:
+            if exc.errno in {errno.EADDRINUSE, errno.EACCES}:
+                return True
+            raise
+    return False
+
+
+def _is_forbidden_prod_python(candidate: Path, *, prod_home: Path = PROD_HOME) -> bool:
+    raw_prod = Path(os.path.abspath(Path(prod_home).expanduser()))
+    resolved_prod = raw_prod.resolve()
+    forbidden_slots: list[Path] = []
+    for base in (raw_prod, resolved_prod):
+        for slot_name in ("current", "releases"):
+            slot = base / slot_name
+            forbidden_slots.append(Path(os.path.abspath(slot)))
+            with contextlib.suppress(OSError):
+                forbidden_slots.append(slot.resolve())
+
+    def _in_forbidden_slot(path: Path) -> bool:
+        abs_path = Path(os.path.abspath(path))
+        variants = [abs_path]
+        with contextlib.suppress(OSError):
+            variants.append(abs_path.parent.resolve() / abs_path.name)
+        with contextlib.suppress(OSError):
+            variants.append(abs_path.resolve())
+        for variant in variants:
+            for slot in forbidden_slots:
+                if variant == slot or variant.is_relative_to(slot):
+                    return True
+        return False
+
+    current = Path(os.path.abspath(candidate.expanduser()))
+    visited: set[str] = set()
+    for _ in range(40):
+        if _in_forbidden_slot(current):
+            return True
+        key = str(current)
+        if key in visited:
+            break
+        visited.add(key)
+        # Check intermediate ancestor symlinks in current as well.
+        prefix = Path(current.anchor) if current.anchor else Path(".")
+        for part in current.parts[1:] if current.anchor else current.parts:
+            prefix = prefix / part
+            if prefix.is_symlink() and _in_forbidden_slot(prefix):
+                return True
+        if not current.is_symlink():
+            break
+        try:
+            target = os.readlink(current)
+        except OSError:
+            break
+        current = Path(os.path.abspath(current.parent / target))
+    return _in_forbidden_slot(current)
+
+
+def _probe_python_interpreter(python_path: Path) -> bool:
+    if not python_path.is_file() or not os.access(python_path, os.X_OK):
+        return False
+    probe = (
+        "import sys; "
+        "assert sys.version_info[:2] == (3, 12); "
+        "import uvicorn, watchfiles, fastapi, numpy, pandas, matplotlib, openpyxl"
+    )
+    try:
+        completed = subprocess.run(
+            [str(python_path), "-B", "-c", probe],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+            check=False,
+        )
+        return completed.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def resolve_dev_python(
+    explicit_python: str | Path | None = None,
+    *,
+    repo_root: Path = REPO_ROOT,
+    prod_home: Path = PROD_HOME,
+    environ: Mapping[str, str] | None = None,
+) -> Path:
+    """Resolve the dev Python 3.12 interpreter without coupling to prod release slots."""
+    env = os.environ if environ is None else environ
+    configured = explicit_python or env.get("RWB_DEV_PYTHON")
+    if configured:
+        candidate = Path(configured).expanduser()
+        if _is_forbidden_prod_python(candidate, prod_home=prod_home):
+            raise DevPreviewError(
+                "forbidden_prod_python",
+                f"禁止将开发预览绑定到正式 release slot 解释器: {candidate}",
+            )
+        if not _probe_python_interpreter(candidate):
+            raise DevPreviewError(
+                "invalid_dev_python",
+                f"指定的 Python 解释器不可用或缺少 Web/预览依赖: {candidate}",
+            )
+        return candidate.absolute()
+
+    venv_python = repo_root / ".venv" / "bin" / "python"
+    if venv_python.exists() and _probe_python_interpreter(venv_python):
+        return venv_python.absolute()
+
+    helper = repo_root / "scripts" / "research_web_test_env.py"
+    if not helper.is_file():
+        raise DevPreviewError("test_env_helper_missing", f"缺少环境检查脚本: {helper}")
+    try:
+        completed = subprocess.run(
+            [sys.executable, str(helper), "--check", "--json"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        payload = json.loads(completed.stdout)
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+        raise DevPreviewError(
+            "dev_python_discovery_failed",
+            "无法通过 scripts/research_web_test_env.py 发现共享 Python 3.12 环境",
+        ) from exc
+    if completed.returncode != 0 or not isinstance(payload, dict) or not payload.get("healthy"):
+        raise DevPreviewError(
+            "dev_python_unhealthy",
+            "共享 Python 3.12 测试环境缺失或不健康；请先核对 scripts/research_web_test_env.py",
+            details={"test_env": payload if isinstance(payload, dict) else {}},
+        )
+    resolved = Path(str(payload["python"]))
+    if _is_forbidden_prod_python(resolved, prod_home=prod_home):
+        raise DevPreviewError(
+            "forbidden_prod_python", f"拒绝使用正式 release slot 解释器: {resolved}"
+        )
+    return resolved.absolute()
+
+
+def build_dev_env(
+    paths: DevPaths,
+    *,
+    web_port: int,
+    runtime_port: int,
+    dsh_source: Path,
+    base_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Build an isolated environment for dev preview child processes."""
+    env = dict(os.environ if base_env is None else base_env)
+    for key in (
+        "RESEARCH_CONFIG_FILE",
+        "RESEARCH_RESIDENT_HOME",
+        "RESEARCH_RESIDENT_REVISION",
+        "RWB_RELEASE_MANAGED",
+        "RESEARCH_DESKTOP",
+        "RWB_TENANT_MODE",
+        "RWB_TENANT_SERVICE_ONLY",
+        "RWB_DSH_STAGED",
+        "RWB_MODEL_BACKEND",
+    ):
+        env.pop(key, None)
+
+    for key in (
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+    ):
+        value = env.get(key)
+        if value and urlsplit(value).scheme.lower() not in {"http", "https"}:
+            env.pop(key, None)
+
+    env.update(
+        {
+            "RESEARCH_HOME": str(paths.dev_home),
+            "RESEARCH_DATA_HOME": str(paths.data_home),
+            "RESEARCH_CREDENTIAL_HOME": str(paths.credential_home),
+            "LOG_DIR": str(paths.log_dir),
+            "RESEARCH_RUNTIME_URL": f"http://127.0.0.1:{runtime_port}",
+            "RESEARCH_RUNTIME_AUTH": str(paths.runtime_state_dir / "auth.json"),
+            "RESEARCH_DSH_SOURCE": str(dsh_source),
+            "RESEARCH_WEB_INTERNAL_URL": f"http://127.0.0.1:{web_port}",
+            "RESEARCH_RUN_MODE": "web-prod",
+            "PYTHONUNBUFFERED": "1",
+            "RWB_DEV_PREVIEW": "1",
+            "RWB_DEV_PREVIEW_HOME": str(paths.dev_home),
+            "RWB_DEV_PREVIEW_WEB_PORT": str(web_port),
+            "RWB_DEV_PREVIEW_RUNTIME_PORT": str(runtime_port),
+        }
+    )
+    return env
+
+
+def _validate_node24_binary(node: Path, *, repo_root: Path = REPO_ROOT) -> str:
+    """Enforce the reviewed package's Node engine floor without importing core.settings."""
+    node_contract = _load_runtime_contract_facts(repo_root).get("node", {})
+    node_major = int(node_contract.get("major", 24))
+    node_min_minor = int(node_contract.get("minimum_minor", 0))
+    try:
+        version = subprocess.check_output([str(node), "--version"], text=True, timeout=5).strip()
+        match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", version)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise DevPreviewError("node24_probe_failed", f"无法确认 Node.js 版本: {node}") from exc
+    if match is None:
+        raise DevPreviewError("node24_invalid_version", f"Node.js 版本格式无效: {version}")
+    major, minor, _ = map(int, match.groups())
+    if not ((major == node_major and minor >= node_min_minor) or (major == 22 and minor >= 19)):
+        raise DevPreviewError(
+            "node24_unsupported",
+            f"Node.js {version} 不满足 22.19.x+ 或 {node_major}.{node_min_minor}.x+ 要求",
+        )
+    return version.removeprefix("v")
+
+
+def resolve_node24(
+    *,
+    prod_home: Path = PROD_HOME,
+    environ: Mapping[str, str] | None = None,
+    repo_root: Path = REPO_ROOT,
+) -> tuple[Path, str]:
+    """Locate and validate Node 24.x (preferring pinned toolchain over system Node)."""
+    env = os.environ if environ is None else environ
+    candidates: list[Path] = []
+    if configured := env.get("RESEARCH_NODE_BINARY"):
+        candidates.append(Path(configured).expanduser())
+    prod_node = prod_home / "toolchain" / "node-v24.19.0-darwin-arm64" / "bin" / "node"
+    candidates.append(prod_node)
+    if which_node := shutil.which("node"):
+        candidates.append(Path(which_node))
+
+    last_error = "未找到可用的 Node.js 24.x"
+    seen: set[str] = set()
+    for candidate in candidates:
+        key = str(candidate)
+        if key in seen or not candidate.is_file():
+            continue
+        seen.add(key)
+        try:
+            version = _validate_node24_binary(candidate, repo_root=repo_root)
+            return candidate.resolve(), version
+        except DevPreviewError as exc:
+            last_error = f"{candidate}: {exc.message}"
+    raise DevPreviewError("node24_unavailable", last_error)
+
+
+def _resolve_npm_cli(node_bin: Path) -> Path:
+    candidates = [
+        node_bin.parent.parent / "lib" / "node_modules" / "npm" / "bin" / "npm-cli.js",
+        node_bin.parent / "node_modules" / "npm" / "bin" / "npm-cli.js",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    npm_which = shutil.which("npm")
+    if npm_which:
+        resolved = Path(npm_which).resolve()
+        if resolved.is_file():
+            return resolved
+    raise DevPreviewError("npm_unavailable", f"未找到与 {node_bin} 配套的 npm-cli.js")
+
+
+def calculate_build_closure(source: Path) -> tuple[str, int]:
+    """Hash the platform-neutral DSH runtime build closure (matches launch_runtime)."""
+    digest = hashlib.sha256()
+    count = 0
+    for root in (source / "packages", source / "apps" / "cli", source / "vendor"):
+        for path in sorted(root.rglob("*")):
+            if (
+                path.is_file()
+                and "node_modules" not in path.parts
+                and ("lib" in path.parts or path.suffix in {".yml", ".json", ".ts"})
+            ):
+                digest.update(path.relative_to(source).as_posix().encode())
+                digest.update(path.read_bytes())
+                count += 1
+    return digest.hexdigest(), count
+
+
+def _verify_dsh_tree(
+    source: Path,
+    *,
+    pinned_commit: str,
+    expected_closure_files: int,
+) -> dict[str, Any]:
+
+    if source.is_symlink() or not source.is_dir():
+        raise DevPreviewError("dsh_source_invalid", f"DSH 目录无效或为符号链接: {source}")
+    resolved = source.resolve()
+    bin_js = resolved / "apps" / "cli" / "lib" / "bin.js"
+    pkg_json = resolved / "package.json"
+    if not bin_js.is_file() or not pkg_json.is_file():
+        raise DevPreviewError("dsh_build_missing", f"DSH 构建产物缺失: {bin_js}")
+    try:
+        commit = subprocess.check_output(
+            ["/usr/bin/git", "-C", str(resolved), "rev-parse", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        ).strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise DevPreviewError("dsh_git_invalid", f"无法读取 DSH Git HEAD: {resolved}") from exc
+    if commit != pinned_commit:
+        raise DevPreviewError(
+            "dsh_commit_mismatch",
+            f"DSH 提交号 {commit} 与固定版本 {pinned_commit} 不符",
+        )
+    closure_sha256, closure_files = calculate_build_closure(resolved)
+    if closure_files != expected_closure_files:
+        raise DevPreviewError(
+            "dsh_closure_mismatch",
+            f"DSH 闭包文件数 {closure_files} 与期望 {expected_closure_files} 不符",
+        )
+    marker = resolved / ".rwb-dsh-source.json"
+    if marker.is_file():
+        try:
+            attestation = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise DevPreviewError("dsh_marker_invalid", f"DSH 校验文件无效: {marker}") from exc
+        if (
+            attestation.get("closure_sha256") != closure_sha256
+            or attestation.get("closure_files") != closure_files
+        ):
+            raise DevPreviewError("dsh_closure_mismatch", "DSH 闭包摘要与标记不一致")
+    return {
+        "path": resolved,
+        "commit": commit,
+        "closure_sha256": closure_sha256,
+        "closure_files": closure_files,
+    }
+
+
+def resolve_or_provision_dsh(
+    paths: DevPaths,
+    *,
+    explicit_source: Path | None = None,
+    provision_dsh: bool = False,
+    node_bin: Path | None = None,
+    repo_root: Path = REPO_ROOT,
+    prod_home: Path = PROD_HOME,
+) -> Path:
+    """Resolve dev DSH source, cloning via APFS CoW from prod cache if needed."""
+    pinned_commit = _pinned_dsh_commit(repo_root)
+    expected_files = _pinned_dsh_closure_files(repo_root)
+
+    if explicit_source is not None:
+        verified = _verify_dsh_tree(
+            explicit_source,
+            pinned_commit=pinned_commit,
+            expected_closure_files=expected_files,
+        )
+        return verified["path"]
+
+    dev_dsh_root = _ensure_private_dir(paths.dev_home / "runtime" / "dsh")
+    dev_dsh = dev_dsh_root / pinned_commit
+    if dev_dsh.exists():
+        verified = _verify_dsh_tree(
+            dev_dsh,
+            pinned_commit=pinned_commit,
+            expected_closure_files=expected_files,
+        )
+        return verified["path"]
+
+    prod_dsh = prod_home / "runtime" / "dsh" / pinned_commit
+    if prod_dsh.exists():
+        _verify_dsh_tree(
+            prod_dsh,
+            pinned_commit=pinned_commit,
+            expected_closure_files=expected_files,
+        )
+        staging = dev_dsh_root / f".{pinned_commit}.cow-staging-{os.getpid()}-{int(time.time())}"
+        if staging.exists():
+            shutil.rmtree(staging)
+        try:
+            cow = subprocess.run(
+                ["/bin/cp", "-cR", str(prod_dsh), str(staging)],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            if cow.returncode != 0:
+                if staging.exists():
+                    shutil.rmtree(staging, ignore_errors=True)
+                shutil.copytree(prod_dsh, staging, symlinks=True)
+            _verify_dsh_tree(
+                staging,
+                pinned_commit=pinned_commit,
+                expected_closure_files=expected_files,
+            )
+            staging.replace(dev_dsh)
+            log.info("dsh_cow_provisioned source=%s target=%s", prod_dsh, dev_dsh)
+            return dev_dsh.resolve()
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+
+    if provision_dsh:
+        from scripts.setup_web import SetupWebInstaller
+
+        installer = SetupWebInstaller(
+            project_root=repo_root,
+            data_home=paths.dev_home,
+            node_executable=node_bin,
+        )
+        installer.provision_dsh()
+        verified = _verify_dsh_tree(
+            dev_dsh,
+            pinned_commit=pinned_commit,
+            expected_closure_files=expected_files,
+        )
+        return verified["path"]
+
+    raise DevPreviewError(
+        "dsh_source_missing",
+        (
+            f"开发目录 {dev_dsh} 与正式缓存 {prod_dsh} 均未找到固定 DSH ({pinned_commit})。"
+            "请传入 --dsh-source <path> 或 --provision-dsh 以显式构建。"
+        ),
+    )
+
+
+def _atomic_write_json(path: Path, payload: object, *, mode: int = 0o600) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
+    descriptor_open = True
+    try:
+        if os.name != "nt":
+            os.fchmod(fd, mode)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            descriptor_open = False
+            json.dump(payload, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        if os.name == "nt":
+            os.chmod(tmp_name, mode)
+        os.replace(tmp_name, path)
+    except Exception:
+        if descriptor_open:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        with contextlib.suppress(OSError):
+            Path(tmp_name).unlink(missing_ok=True)
+        raise
+
+
+def exchange_bootstrap_token_for_cookie(
+    *,
+    runtime_port: int,
+    bootstrap_token: str,
+    timeout: float = 2.0,
+) -> str:
+    """Exchange a DSH bootstrap token for an authenticated session cookie without redirects."""
+    if not BOOTSTRAP_TOKEN_RE.fullmatch(bootstrap_token):
+        raise DevPreviewError("runtime_bootstrap_token_invalid", "DSH bootstrap_token 格式无效")
+    connection = http.client.HTTPConnection("127.0.0.1", runtime_port, timeout=timeout)
+    try:
+        connection.request("GET", f"/?token={bootstrap_token}")
+        response = connection.getresponse()
+        response.read(4096)
+        raw_cookie = response.getheader("Set-Cookie")
+        if response.status != 303 or raw_cookie is None:
+            raise DevPreviewError(
+                "runtime_cookie_exchange_failed",
+                f"DSH token 换取 cookie 失败: status={response.status}",
+            )
+        cookie = raw_cookie.split(";", 1)[0]
+        if (
+            not cookie.startswith("dsh-auth-")
+            or "\r" in cookie
+            or "\n" in cookie
+            or len(cookie) > 4096
+        ):
+            raise DevPreviewError("runtime_cookie_invalid", "DSH 返回了无效的认证 Cookie")
+        return cookie
+    except (OSError, http.client.HTTPException) as exc:
+        raise DevPreviewError(
+            "runtime_cookie_exchange_failed",
+            f"连接 DSH 认证端点失败: {exc}",
+        ) from exc
+    finally:
+        connection.close()
+
+
+def write_exchanged_runtime_auth(
+    *,
+    auth_path: Path,
+    runtime_port: int,
+    cookie: str,
+    expected_cwd: Path,
+    dsh_source: Path,
+    pinned_commit: str,
+) -> dict[str, str]:
+    """Atomically rewrite auth.json with cookie metadata and without bootstrap_token."""
+    try:
+        package = json.loads((dsh_source / "package.json").read_text(encoding="utf-8"))
+        version = str(package["version"])
+    except (OSError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        raise DevPreviewError(
+            "dsh_package_json_invalid", f"无法读取 DSH package.json: {exc}"
+        ) from exc
+
+    record = {
+        "authority": f"127.0.0.1:{runtime_port}",
+        "cookie": cookie,
+        "cwd": str(expected_cwd.resolve()),
+        "source_commit": pinned_commit,
+        "version": version,
+    }
+    _atomic_write_json(auth_path, record, mode=0o600)
+    return record
+
+
+def wait_and_exchange_runtime_auth(
+    *,
+    runtime_proc: subprocess.Popen[Any],
+    auth_path: Path,
+    runtime_port: int,
+    expected_cwd: Path,
+    dsh_source: Path,
+    pinned_commit: str,
+    timeout: float = STARTUP_TIMEOUT_SECONDS,
+) -> dict[str, str]:
+    """Poll auth.json for bootstrap_token, exchange for cookie, and rewrite auth.json."""
+    from app.research_web.runtime_auth import RuntimeAuthFileError, read_runtime_auth_record
+
+    deadline = time.monotonic() + timeout
+    expected_authority = f"127.0.0.1:{runtime_port}"
+    expected_cwd_str = str(expected_cwd.resolve())
+
+    while time.monotonic() < deadline:
+        if runtime_proc.poll() is not None:
+            raise DevPreviewError(
+                "runtime_process_exited",
+                f"DSH Runtime 进程提前退出 (code={runtime_proc.returncode})",
+            )
+        try:
+            record = read_runtime_auth_record(auth_path)
+        except (FileNotFoundError, RuntimeAuthFileError, OSError, json.JSONDecodeError):
+            time.sleep(0.15)
+            continue
+
+        if (
+            isinstance(record, dict)
+            and record.get("authority") == expected_authority
+            and record.get("cwd") == expected_cwd_str
+            and record.get("source_commit") == pinned_commit
+            and isinstance(record.get("bootstrap_token"), str)
+            and BOOTSTRAP_TOKEN_RE.fullmatch(record["bootstrap_token"])
+        ):
+            cookie = exchange_bootstrap_token_for_cookie(
+                runtime_port=runtime_port,
+                bootstrap_token=record["bootstrap_token"],
+            )
+            return write_exchanged_runtime_auth(
+                auth_path=auth_path,
+                runtime_port=runtime_port,
+                cookie=cookie,
+                expected_cwd=expected_cwd,
+                dsh_source=dsh_source,
+                pinned_commit=pinned_commit,
+            )
+        time.sleep(0.15)
+
+    raise DevPreviewError(
+        "runtime_bootstrap_timeout",
+        f"等待 DSH Runtime 在 {timeout:.0f}s 内生成 bootstrap_token 超时",
+    )
+
+
+def sync_frontend_mirror(source: Path, mirror: Path) -> dict[str, int]:
+    """Mirror ui_frontend source into external cache, handling additions, edits, and deletions."""
+    if source.is_symlink() or not source.is_dir():
+        raise DevPreviewError("frontend_source_missing", f"前端源码目录无效: {source}")
+    if mirror.is_symlink():
+        raise DevPreviewError("frontend_mirror_unsafe", f"前端缓存目录不可为符号链接: {mirror}")
+    mirror.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+    desired_dirs: set[Path] = {Path(".")}
+    desired_files: dict[Path, Path] = {}
+    for root, dirs, files in os.walk(source, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d != "node_modules" and not d.startswith("."))
+        rel_root = Path(root).relative_to(source)
+        for d in dirs:
+            src_dir = Path(root) / d
+            if src_dir.is_symlink():
+                raise DevPreviewError(
+                    "frontend_source_unsafe", f"前端源码不可含符号链接: {src_dir}"
+                )
+            desired_dirs.add(rel_root / d)
+        for name in sorted(files):
+            if name.startswith("."):
+                continue
+            src_file = Path(root) / name
+            if src_file.is_symlink() or not src_file.is_file():
+                raise DevPreviewError(
+                    "frontend_source_unsafe", f"前端源码不可含符号链接: {src_file}"
+                )
+            desired_files[rel_root / name] = src_file
+
+    removed = 0
+    copied = 0
+
+    for root, dirs, files in os.walk(mirror, topdown=False, followlinks=False):
+        rel_root = Path(root).relative_to(mirror)
+        if rel_root == Path("."):
+            dirs[:] = [d for d in dirs if d != "node_modules"]
+        elif rel_root.parts[0] == "node_modules":
+            continue
+
+        for name in files:
+            rel_file = rel_root / name
+            dst_file = Path(root) / name
+            if rel_file not in desired_files or dst_file.is_symlink():
+                dst_file.unlink()
+                removed += 1
+
+        for name in dirs:
+            if rel_root == Path(".") and name == "node_modules":
+                continue
+            rel_dir = rel_root / name
+            dst_dir = Path(root) / name
+            if rel_dir not in desired_dirs or dst_dir.is_symlink():
+                if dst_dir.is_symlink():
+                    dst_dir.unlink()
+                else:
+                    shutil.rmtree(dst_dir)
+                removed += 1
+
+    for rel_dir in sorted(desired_dirs):
+        if rel_dir == Path("."):
+            continue
+        dst_dir = mirror / rel_dir
+        if dst_dir.is_symlink() or dst_dir.is_file():
+            dst_dir.unlink()
+        dst_dir.mkdir(parents=True, exist_ok=True)
+
+    for rel_file, src_file in sorted(desired_files.items()):
+        dst_file = mirror / rel_file
+        if dst_file.is_symlink() or dst_file.is_dir():
+            if dst_file.is_dir() and not dst_file.is_symlink():
+                shutil.rmtree(dst_file)
+            else:
+                dst_file.unlink()
+        src_bytes = src_file.read_bytes()
+        needs_write = True
+        if dst_file.is_file():
+            with contextlib.suppress(OSError):
+                if dst_file.read_bytes() == src_bytes:
+                    needs_write = False
+        if needs_write:
+            dst_file.write_bytes(src_bytes)
+            copied += 1
+
+    return {"copied": copied, "removed": removed, "total": len(desired_files)}
+
+
+@contextlib.contextmanager
+def _build_file_lock(lock_path: Path) -> Iterator[None]:
+    lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def build_shell_ui(
+    paths: DevPaths,
+    *,
+    node_bin: Path | None = None,
+    repo_root: Path = REPO_ROOT,
+    prod_home: Path = PROD_HOME,
+) -> dict[str, Any]:
+    """Sync ui_frontend to external cache, run tsc + vite build, and atomically swap shell-dist."""
+    from app.research_web.shell_assets import (
+        SHELL_ASSET_PATH,
+        SHELL_BUNDLE_FILES,
+        SHELL_FRONTEND,
+        SHELL_MANIFEST,
+        shell_assets_root,
+        shell_build_manifest,
+    )
+
+    component = repo_root / "app" / "research_web"
+    source = component / SHELL_FRONTEND
+    target = component / SHELL_ASSET_PATH
+    if target.parent.is_symlink() or not target.parent.is_dir():
+        raise DevPreviewError("shell_assets_target_unsafe", f"前端输出父目录无效: {target.parent}")
+    if target.is_symlink() or (target.exists() and not target.is_dir()):
+        raise DevPreviewError("shell_assets_target_unsafe", f"前端输出目录无效: {target}")
+
+    if node_bin is None:
+        node_bin, _ = resolve_node24(prod_home=prod_home)
+    npm_cli = _resolve_npm_cli(node_bin)
+
+    npm_cache = prod_home / "runtime" / "npm-cache"
+    if not npm_cache.is_dir():
+        npm_cache = _ensure_private_dir(paths.frontend_cache_dir / "npm-cache")
+    npm_logs = _ensure_private_dir(paths.frontend_cache_dir / "npm-logs")
+
+    node_env = {
+        "PATH": f"{node_bin.parent}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
+        "LANG": "en_US.UTF-8",
+        "HOME": str(paths.frontend_cache_dir),
+        "npm_config_cache": str(npm_cache),
+        "npm_config_logs_dir": str(npm_logs),
+        "npm_config_update_notifier": "false",
+    }
+
+    lock_path = paths.run_dir / "frontend-build.lock"
+    with _build_file_lock(lock_path):
+        sync_stats = sync_frontend_mirror(source, paths.frontend_mirror_dir)
+        mirror = paths.frontend_mirror_dir
+        lockfile = mirror / "package-lock.json"
+        if not lockfile.is_file():
+            raise DevPreviewError(
+                "frontend_lockfile_missing", f"缺少 package-lock.json: {lockfile}"
+            )
+        lock_sha256 = hashlib.sha256(lockfile.read_bytes()).hexdigest()
+        stamp_file = paths.frontend_cache_dir / "package-lock.sha256"
+        tsc_bin = mirror / "node_modules" / "typescript" / "bin" / "tsc"
+        vite_bin = mirror / "node_modules" / "vite" / "bin" / "vite.js"
+        installed_stamp = (
+            stamp_file.read_text(encoding="utf-8").strip() if stamp_file.is_file() else ""
+        )
+        ran_npm_ci = False
+        if not (
+            (mirror / "node_modules").is_dir()
+            and tsc_bin.is_file()
+            and vite_bin.is_file()
+            and installed_stamp == lock_sha256
+        ):
+            ran_npm_ci = True
+            ci_proc = subprocess.run(
+                [
+                    str(node_bin),
+                    str(npm_cli),
+                    "ci",
+                    "--ignore-scripts",
+                    "--no-audit",
+                    "--no-fund",
+                ],
+                cwd=mirror,
+                env=node_env,
+                capture_output=True,
+                text=True,
+                timeout=240,
+                check=False,
+            )
+            if ci_proc.returncode != 0:
+                raise DevPreviewError(
+                    "shell_dependency_install_failed",
+                    f"前端依赖安装失败 (npm ci code={ci_proc.returncode})",
+                    details={"stderr": ci_proc.stderr[-2000:], "stdout": ci_proc.stdout[-2000:]},
+                )
+            stamp_file.write_text(lock_sha256 + "\n", encoding="utf-8")
+
+        if not tsc_bin.is_file() or not vite_bin.is_file():
+            raise DevPreviewError("shell_build_tools_missing", "tsc 或 vite 构建工具缺失")
+
+        with tempfile.TemporaryDirectory(prefix=".shell-build-", dir=component) as temporary:
+            staging = Path(temporary)
+            assets = staging / "assets"
+            assets.mkdir(mode=0o755)
+
+            tsc_proc = subprocess.run(
+                [str(node_bin), str(tsc_bin), "--noEmit"],
+                cwd=mirror,
+                env=node_env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            if tsc_proc.returncode != 0:
+                raise DevPreviewError(
+                    "shell_typecheck_failed",
+                    "前端 TypeScript 类型检查失败",
+                    details={"stderr": tsc_proc.stderr[-2000:], "stdout": tsc_proc.stdout[-2000:]},
+                )
+
+            vite_proc = subprocess.run(
+                [str(node_bin), str(vite_bin), "build", "--outDir", str(assets)],
+                cwd=mirror,
+                env=node_env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            if vite_proc.returncode != 0:
+                raise DevPreviewError(
+                    "shell_vite_build_failed",
+                    "前端 Vite 打包失败",
+                    details={
+                        "stderr": vite_proc.stderr[-2000:],
+                        "stdout": vite_proc.stdout[-2000:],
+                    },
+                )
+
+            produced = {path.name for path in assets.iterdir()}
+            if produced != set(SHELL_BUNDLE_FILES):
+                raise DevPreviewError(
+                    "shell_build_asset_set_invalid",
+                    f"前端构建产物集合不匹配: {sorted(produced)}",
+                )
+            mirror_manifest = shell_build_manifest(mirror, assets)
+            repo_manifest = shell_build_manifest(source, assets)
+            if mirror_manifest != repo_manifest:
+                raise DevPreviewError(
+                    "shell_source_changed",
+                    "前端源码在构建过程中发生变更，已放弃发布",
+                )
+            compact_manifest = json.dumps(repo_manifest, sort_keys=True, separators=(",", ":"))
+            manifest_bytes = compact_manifest.encode("utf-8")
+            if len(manifest_bytes) > 1024:
+                raise DevPreviewError(
+                    "shell_manifest_too_large",
+                    f"build.json 字节数 {len(manifest_bytes)} 超过 1024 上限",
+                )
+            (assets / SHELL_MANIFEST).write_bytes(manifest_bytes)
+
+            previous = staging / "previous"
+            try:
+                if target.exists():
+                    target.replace(previous)
+                assets.replace(target)
+            except OSError as exc:
+                if previous.exists() and not target.exists():
+                    with contextlib.suppress(OSError):
+                        previous.replace(target)
+                raise DevPreviewError(
+                    "shell_frontend_publish_failed",
+                    f"原子替换 shell-dist 失败: {exc}",
+                ) from exc
+
+        verified_root = shell_assets_root(component)
+        if verified_root is None:
+            raise DevPreviewError("shell_assets_verification_failed", "shell-dist 发布后校验失败")
+
+    return {
+        "ok": True,
+        "target": str(target),
+        "source_sha256": repo_manifest["source_sha256"],
+        "manifest_bytes": len(manifest_bytes),
+        "ran_npm_ci": ran_npm_ci,
+        "sync": sync_stats,
+    }
+
+
+def _frontend_watch_filter(_change: object, raw_path: str) -> bool:
+    path = Path(raw_path)
+    if any(part.startswith(".") or part == "node_modules" for part in path.parts):
+        return False
+    return path.suffix in FRONTEND_SUFFIXES
+
+
+def run_frontend_watch(paths: DevPaths, *, repo_root: Path = REPO_ROOT) -> int:
+    """Watch app/research_web/ui_frontend/ and rebuild shell-dist on changes."""
+    import watchfiles
+
+    _configure_cli_logging(paths.log_dir)
+    source = repo_root / "app" / "research_web" / "ui_frontend"
+    node_bin, _ = resolve_node24()
+    stop_event = threading.Event()
+
+    def _handle_signal(signum: int, _frame: Any) -> None:
+        log.info("frontend_watch_stopping signal=%s", signum)
+        stop_event.set()
+
+    signal.signal(signal.SIGTERM, _handle_signal)
+    signal.signal(signal.SIGINT, _handle_signal)
+
+    log.info("frontend_watch_started source=%s", source)
+    for changes in watchfiles.watch(
+        source,
+        watch_filter=_frontend_watch_filter,
+        debounce=350,
+        stop_event=stop_event,
+    ):
+        if stop_event.is_set():
+            break
+        changed_files = sorted(str(item[1]) for item in changes)
+        log.info("frontend_watch_rebuild_triggered files=%s", changed_files[:10])
+        try:
+            result = build_shell_ui(paths, node_bin=node_bin, repo_root=repo_root)
+            log.info(
+                "frontend_watch_rebuild_succeeded source_sha256=%s",
+                result["source_sha256"],
+            )
+        except Exception as exc:  # noqa: BLE001 - keep watcher alive across transient edit errors
+            log.error("frontend_watch_rebuild_failed error=%s", exc)
+    log.info("frontend_watch_stopped")
+    return 0
+
+
+class DevPreviewMiddleware:
+    """Pure ASGI wrapper distinguishing Dev Preview without buffering SSE/WS/lifespan."""
+
+    def __init__(
+        self,
+        app: Callable[..., Awaitable[None]],
+        *,
+        web_port: int,
+        runtime_port: int,
+        dev_home: Path,
+    ) -> None:
+        self.app = app
+        self.web_port = web_port
+        self.runtime_port = runtime_port
+        self.dev_home = dev_home
+
+    def _inject_html(self, body: bytes) -> bytes:
+        html = body.decode("utf-8", errors="replace")
+        dev_title = f"<title>Research Workbench · Research [DEV :{self.web_port}]</title>"
+        if TITLE_ORIGINAL in html:
+            html = html.replace(TITLE_ORIGINAL, dev_title, 1)
+        else:
+            html = re.sub(
+                r"<title[^>]*>.*?</title>",
+                lambda match: (
+                    dev_title
+                    if "Research Workbench · Research" in match.group(0)
+                    else f"<title>Research Workbench · Research [DEV :{self.web_port}]</title>"
+                ),
+                html,
+                count=1,
+                flags=re.IGNORECASE | re.DOTALL,
+            )
+
+        badge = (
+            "<style data-rwb-dev-badge>"
+            ".rwb-dev-preview-pill{"
+            "position:fixed;right:12px;bottom:12px;z-index:2147483647;"
+            "pointer-events:none;padding:4px 10px;border-radius:999px;"
+            'font:600 11px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;'
+            "letter-spacing:0.04em;color:#fff7ed;"
+            "background:rgba(194,65,12,0.92);"
+            "border:1px solid rgba(255,237,213,0.45);"
+            "box-shadow:0 4px 12px rgba(0,0,0,0.22);"
+            "}"
+            "</style>"
+            f'<div class="rwb-dev-preview-pill" aria-hidden="true">DEV PREVIEW :{self.web_port}</div>'
+        )
+        lower = html.lower()
+        body_close = lower.rfind("</body>")
+        if body_close != -1:
+            html = html[:body_close] + badge + html[body_close:]
+        else:
+            html = html + badge
+        return html.encode("utf-8")
+
+    def _merge_resident_json(self, body: bytes) -> bytes:
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return body
+        if not isinstance(payload, dict):
+            return body
+        payload["dev_preview"] = True
+        payload["dev_ports"] = {"web": self.web_port, "runtime": self.runtime_port}
+        payload["dev_home"] = str(self.dev_home)
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    async def __call__(
+        self,
+        scope: dict[str, Any],
+        receive: Callable[[], Awaitable[dict[str, Any]]],
+        send: Callable[[dict[str, Any]], Awaitable[None]],
+    ) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        method = str(scope.get("method", "GET")).upper()
+        path = str(scope.get("path", ""))
+        if method != "GET" or path not in {"/", "/api/research/resident"}:
+            await self.app(scope, receive, send)
+            return
+
+        filtered_headers = [
+            (key, value)
+            for key, value in scope.get("headers", [])
+            if key.lower() != b"accept-encoding"
+        ]
+        new_scope = {**scope, "headers": filtered_headers}
+        extensions = scope.get("extensions")
+        if isinstance(extensions, dict) and "http.response.pathsend" in extensions:
+            new_scope["extensions"] = {
+                key: value for key, value in extensions.items() if key != "http.response.pathsend"
+            }
+
+        start_message: dict[str, Any] | None = None
+        body_chunks: list[bytes] = []
+        response_sent = False
+
+        async def _flush() -> None:
+            nonlocal start_message, response_sent
+            if start_message is None or response_sent:
+                return
+            status = int(start_message.get("status", 500))
+            headers = list(start_message.get("headers", []))
+            raw_body = b"".join(body_chunks)
+
+            content_type = b""
+            content_encoding = b""
+            for key, value in headers:
+                low_key = key.lower()
+                if low_key == b"content-type":
+                    content_type = value.lower()
+                elif low_key == b"content-encoding":
+                    content_encoding = value.lower()
+
+            decompressed = False
+            if b"gzip" in content_encoding and raw_body:
+                with contextlib.suppress(OSError, EOFError):
+                    raw_body = gzip.decompress(raw_body)
+                    decompressed = True
+
+            modified = False
+            new_body = raw_body
+            if status == 200:
+                if path == "/" and b"text/html" in content_type:
+                    new_body = self._inject_html(raw_body)
+                    modified = True
+                elif path == "/api/research/resident" and b"application/json" in content_type:
+                    new_body = self._merge_resident_json(raw_body)
+                    modified = True
+
+            if modified or decompressed:
+                updated_headers = [
+                    (key, value)
+                    for key, value in headers
+                    if key.lower() not in {b"content-length", b"etag", b"content-encoding"}
+                ]
+                updated_headers.append((b"content-length", str(len(new_body)).encode("ascii")))
+                start_message = {**start_message, "headers": updated_headers}
+
+            await send(start_message)
+            await send({"type": "http.response.body", "body": new_body, "more_body": False})
+            response_sent = True
+
+        async def send_wrapper(message: dict[str, Any]) -> None:
+            nonlocal start_message, response_sent
+            msg_type = message.get("type")
+            if msg_type == "http.response.start":
+                start_message = message
+                return
+            if msg_type == "http.response.body":
+                body_chunks.append(message.get("body", b""))
+                if not message.get("more_body", False):
+                    await _flush()
+                return
+            if start_message is not None and not response_sent:
+                await send(start_message)
+                start_message = None
+                response_sent = True
+            await send(message)
+
+        await self.app(new_scope, receive, send_wrapper)
+
+
+def dev_app() -> DevPreviewMiddleware:
+    """Uvicorn --factory entrypoint wrapping app.research_web.main:create_app."""
+    os.environ.setdefault("RESEARCH_RUN_MODE", "web-prod")
+    os.environ.pop("RESEARCH_CONFIG_FILE", None)
+
+    web_port = int(os.environ.get("RWB_DEV_PREVIEW_WEB_PORT", str(DEFAULT_WEB_PORT)))
+    runtime_port = int(os.environ.get("RWB_DEV_PREVIEW_RUNTIME_PORT", str(DEFAULT_RUNTIME_PORT)))
+    dev_home = Path(os.environ.get("RWB_DEV_PREVIEW_HOME", str(DEFAULT_DEV_HOME))).expanduser()
+
+    from app.research_web.main import create_app
+
+    inner_app = create_app()
+    return DevPreviewMiddleware(
+        inner_app,
+        web_port=web_port,
+        runtime_port=runtime_port,
+        dev_home=dev_home,
+    )
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _pgid_alive(pgid: int) -> bool:
+    if pgid <= 1:
+        return False
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _pid_command(pid: int) -> str | None:
+    if pid <= 0:
+        return None
+    try:
+        completed = subprocess.run(
+            ["/bin/ps", "-ww", "-p", str(pid), "-o", "command="],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if completed.returncode != 0:
+            return None
+        cmd = completed.stdout.strip()
+        return cmd or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _pid_matches_marker(pid: int, marker: str | Iterable[str]) -> bool:
+    if not _pid_alive(pid):
+        return False
+    cmd = _pid_command(pid)
+    if not cmd:
+        return False
+    if isinstance(marker, str):
+        return marker in cmd
+    return any(item in cmd for item in marker)
+
+
+def _terminate_process_group(
+    pid: int,
+    pgid: int,
+    marker: str | Iterable[str],
+    *,
+    term_timeout: float = 5.0,
+    kill_timeout: float = 2.0,
+) -> bool:
+    """Safely terminate an owned process group after verifying PID command identity."""
+    if not _pid_matches_marker(pid, marker):
+        return False
+    if pgid <= 1 or pgid == os.getpgid(0):
+        return False
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(pgid, signal.SIGTERM)
+    deadline = time.monotonic() + term_timeout
+    while time.monotonic() < deadline:
+        if not _pgid_alive(pgid):
+            return True
+        time.sleep(0.1)
+    if _pgid_alive(pgid):
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(pgid, signal.SIGKILL)
+        kill_deadline = time.monotonic() + kill_timeout
+        while time.monotonic() < kill_deadline:
+            if not _pgid_alive(pgid):
+                return True
+            time.sleep(0.1)
+    return not _pgid_alive(pgid)
+
+
+def _read_state_file(state_file: Path) -> dict[str, Any] | None:
+    if not state_file.exists():
+        return None
+    if state_file.is_symlink():
+        raise DevPreviewError(
+            "state_file_symlink_rejected", f"状态文件不可为符号链接: {state_file}"
+        )
+    try:
+        data = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise DevPreviewError(
+            "state_file_corrupt", f"无法解析状态文件 {state_file}: {exc}"
+        ) from exc
+    if not isinstance(data, dict):
+        raise DevPreviewError("state_file_corrupt", f"状态文件格式无效: {state_file}")
+    return data
+
+
+def _recorded_processes_alive(state: dict[str, Any]) -> dict[str, bool]:
+    processes = state.get("processes", {})
+    result: dict[str, bool] = {}
+    if not isinstance(processes, dict):
+        return result
+    for role, info in processes.items():
+        if not isinstance(info, dict):
+            continue
+        pid = info.get("pid")
+        markers: str | Iterable[str] | None = info.get("markers")
+        if markers is None:
+            raw_marker = info.get("marker")
+            if isinstance(raw_marker, str) and raw_marker:
+                markers = tuple(dict.fromkeys([raw_marker, *SUBPROCESS_MARKERS.get(role, ())]))
+            else:
+                markers = SUBPROCESS_MARKERS.get(role, ())
+        result[role] = isinstance(pid, int) and bool(markers) and _pid_matches_marker(pid, markers)
+    return result
+
+
+def _http_get(
+    port: int,
+    path: str,
+    *,
+    host: str = "127.0.0.1",
+    timeout: float = 2.0,
+) -> tuple[int, dict[str, str], bytes]:
+    connection = http.client.HTTPConnection(host, port, timeout=timeout)
+    try:
+        connection.request("GET", path, headers={"Host": f"{host}:{port}"})
+        response = connection.getresponse()
+        body = response.read(2 * 1024 * 1024)
+        headers = {k.lower(): v for k, v in response.getheaders()}
+        return response.status, headers, body
+    finally:
+        connection.close()
+
+
+def _probe_web_endpoints(
+    web_port: int,
+    *,
+    require_shell_dist: bool = True,
+) -> dict[str, Any]:
+    report: dict[str, Any] = {
+        "index_ok": False,
+        "resident_ok": False,
+        "runtime_ok": False,
+        "shell_ok": False,
+        "ready": False,
+    }
+    try:
+        status, _, body = _http_get(web_port, "/")
+        text = body.decode("utf-8", errors="replace")
+        report["index_status"] = status
+        report["index_ok"] = (
+            status == 200
+            and "Research Workbench · Research" in text
+            and f"[DEV :{web_port}]" in text
+        )
+    except (OSError, http.client.HTTPException) as exc:
+        report["index_error"] = str(exc)
+
+    try:
+        status, _, body = _http_get(web_port, "/api/research/resident")
+        report["resident_status"] = status
+        if status == 200:
+            resident = json.loads(body.decode("utf-8"))
+            report["resident"] = resident
+            report["resident_ok"] = (
+                isinstance(resident, dict) and resident.get("dev_preview") is True
+            )
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        report["resident_error"] = str(exc)
+
+    try:
+        status, _, body = _http_get(web_port, "/api/research/runtime")
+        report["runtime_status"] = status
+        if status == 200:
+            runtime_doc = json.loads(body.decode("utf-8"))
+            report["runtime"] = {
+                "connected": runtime_doc.get("connected"),
+                "health_check_passed": runtime_doc.get("health_check_passed"),
+                "version": runtime_doc.get("version"),
+                "owned_runtime": runtime_doc.get("owned_runtime"),
+            }
+            report["runtime_ok"] = (
+                isinstance(runtime_doc, dict) and runtime_doc.get("connected") is True
+            )
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        report["runtime_error"] = str(exc)
+
+    try:
+        status, _, _ = _http_get(web_port, "/static/shell-dist/shell.js")
+        report["shell_status"] = status
+        report["shell_ok"] = status == 200
+    except (OSError, http.client.HTTPException) as exc:
+        report["shell_error"] = str(exc)
+
+    report["ready"] = (
+        report["index_ok"]
+        and report["resident_ok"]
+        and report["runtime_ok"]
+        and (report["shell_ok"] if require_shell_dist else True)
+    )
+    return report
+
+
+def _wait_for_web_ready(
+    *,
+    web_proc: subprocess.Popen[Any],
+    runtime_proc: subprocess.Popen[Any],
+    web_port: int,
+    require_shell_dist: bool,
+    timeout: float = STARTUP_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    last_probe: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        if runtime_proc.poll() is not None:
+            raise DevPreviewError(
+                "runtime_process_exited",
+                f"DSH Runtime 在就绪前退出 (code={runtime_proc.returncode})",
+            )
+        if web_proc.poll() is not None:
+            raise DevPreviewError(
+                "web_process_exited",
+                f"Web 服务在就绪前退出 (code={web_proc.returncode})",
+            )
+        last_probe = _probe_web_endpoints(web_port, require_shell_dist=require_shell_dist)
+        if last_probe["ready"]:
+            return last_probe
+        time.sleep(0.35)
+
+    raise DevPreviewError(
+        "web_readiness_timeout",
+        f"Web 服务未在 {timeout:.0f}s 内通过就绪探针",
+        details={"probe": last_probe},
+    )
+
+
+def _tail_text(path: Path, lines: int = 40) -> str:
+    if not path.is_file():
+        return ""
+    try:
+        content = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    return "\n".join(content[-lines:])
+
+
+def _spawn_logged_process(
+    command: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    log_path: Path,
+) -> subprocess.Popen[Any]:
+    log_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    stream = log_path.open("ab", buffering=0)
+    try:
+        return subprocess.Popen(
+            command,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            close_fds=True,
+        )
+    finally:
+        stream.close()
+
+
+def _rollback_spawned(spawned: list[tuple[str, subprocess.Popen[Any], tuple[str, ...]]]) -> None:
+    for role, proc, marker in reversed(spawned):
+        try:
+            pgid = os.getpgid(proc.pid)
+        except OSError:
+            pgid = proc.pid
+        terminated = _terminate_process_group(proc.pid, pgid, marker)
+        if not terminated and proc.poll() is None:
+            with contextlib.suppress(OSError):
+                proc.kill()
+        log.warning("startup_rollback_terminated role=%s pid=%s", role, proc.pid)
+
+
+def cmd_start(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    dev_home = validate_dev_home(args.home, create=True)
+    paths = build_dev_paths(dev_home)
+    _configure_cli_logging(paths.log_dir)
+    validate_ports(args.web_port, args.runtime_port)
+
+    existing = _read_state_file(paths.state_file)
+    if existing is not None:
+        liveness = _recorded_processes_alive(existing)
+        if any(liveness.values()):
+            raise DevPreviewError(
+                "dev_preview_already_running",
+                "开发预览服务已在运行；请先执行 stop 或 restart",
+                details={"liveness": liveness, "state_file": str(paths.state_file)},
+            )
+        old_web = int(existing.get("web_port", args.web_port))
+        old_runtime = int(existing.get("runtime_port", args.runtime_port))
+        for port in {args.web_port, args.runtime_port, old_web, old_runtime}:
+            if is_port_in_use(port):
+                raise DevPreviewError(
+                    "port_in_use",
+                    f"发现残留状态文件且端口 {port} 被未受管进程占用，已拒绝启动",
+                )
+        paths.state_file.unlink(missing_ok=True)
+        log.info("cleaned_stale_state_file path=%s", paths.state_file)
+
+    for port in (args.web_port, args.runtime_port):
+        if is_port_in_use(port):
+            raise DevPreviewError("port_in_use", f"端口 127.0.0.1:{port} 已被占用")
+
+    target_python = resolve_dev_python(args.python)
+    node_bin, node_version = resolve_node24()
+    dsh_source = resolve_or_provision_dsh(
+        paths,
+        explicit_source=Path(args.dsh_source).expanduser() if args.dsh_source else None,
+        provision_dsh=bool(args.provision_dsh),
+        node_bin=node_bin,
+    )
+    pinned_commit = _pinned_dsh_commit()
+
+    ui_build: dict[str, Any] | None = None
+    if not args.no_build_ui:
+        from app.research_web.shell_assets import shell_assets_root
+
+        if shell_assets_root(REPO_ROOT / "app" / "research_web") is None:
+            ui_build = build_shell_ui(paths, node_bin=node_bin)
+        else:
+            ui_build = {"ok": True, "reused": True}
+
+    dev_env = build_dev_env(
+        paths,
+        web_port=args.web_port,
+        runtime_port=args.runtime_port,
+        dsh_source=dsh_source,
+    )
+
+    auth_path = paths.runtime_state_dir / "auth.json"
+    _ensure_private_dir(paths.runtime_state_dir)
+    if auth_path.is_symlink():
+        raise DevPreviewError(
+            "runtime_auth_symlink_rejected", f"auth.json 不可为符号链接: {auth_path}"
+        )
+    auth_path.unlink(missing_ok=True)
+
+    spawned: list[tuple[str, subprocess.Popen[Any], tuple[str, ...]]] = []
+    try:
+        runtime_cmd = [
+            str(target_python),
+            "-m",
+            "app.research_web.launch_runtime",
+            "--source",
+            str(dsh_source),
+            "--data",
+            str(paths.data_home),
+            "--state",
+            str(paths.runtime_state_dir),
+            "--node",
+            str(node_bin),
+            "--port",
+            str(args.runtime_port),
+            "--datahub-url",
+            f"http://127.0.0.1:{args.web_port}",
+            "--research-tools",
+        ]
+        runtime_proc = _spawn_logged_process(
+            runtime_cmd,
+            cwd=REPO_ROOT,
+            env=dev_env,
+            log_path=paths.log_dir / "runtime.log",
+        )
+        spawned.append(("runtime", runtime_proc, SUBPROCESS_MARKERS["runtime"]))
+        wait_and_exchange_runtime_auth(
+            runtime_proc=runtime_proc,
+            auth_path=auth_path,
+            runtime_port=args.runtime_port,
+            expected_cwd=paths.runtime_state_dir / "work",
+            dsh_source=dsh_source,
+            pinned_commit=pinned_commit,
+        )
+
+        web_cmd = [
+            str(target_python),
+            "-m",
+            "uvicorn",
+            "scripts.dev_preview:dev_app",
+            "--factory",
+            "--app-dir",
+            str(REPO_ROOT),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(args.web_port),
+            "--reload",
+        ]
+        for reload_dir in RELOAD_DIRS:
+            web_cmd.extend(["--reload-dir", reload_dir])
+
+        web_proc = _spawn_logged_process(
+            web_cmd,
+            cwd=REPO_ROOT,
+            env=dev_env,
+            log_path=paths.log_dir / "web.log",
+        )
+        spawned.append(("web", web_proc, SUBPROCESS_MARKERS["web"]))
+
+        probe = _wait_for_web_ready(
+            web_proc=web_proc,
+            runtime_proc=runtime_proc,
+            web_port=args.web_port,
+            require_shell_dist=not args.no_build_ui,
+        )
+
+        watch_proc: subprocess.Popen[Any] | None = None
+        if not args.no_watch:
+            watch_cmd = [
+                str(target_python),
+                str(Path(__file__).resolve()),
+                "_watch",
+                "--home",
+                str(paths.dev_home),
+                "--python",
+                str(target_python),
+            ]
+            watch_env = dict(dev_env)
+            watch_env["RWB_DEV_PYTHON"] = str(target_python)
+            watch_env["_RWB_DEV_PREVIEW_REEXECED"] = "1"
+            watch_proc = _spawn_logged_process(
+                watch_cmd,
+                cwd=REPO_ROOT,
+                env=watch_env,
+                log_path=paths.log_dir / "watch.log",
+            )
+            spawned.append(("watch", watch_proc, SUBPROCESS_MARKERS["watch"]))
+
+        processes_record: dict[str, Any] = {
+            "runtime": {
+                "pid": runtime_proc.pid,
+                "pgid": os.getpgid(runtime_proc.pid),
+                "marker": "apps/cli/lib/bin.js",
+                "markers": list(SUBPROCESS_MARKERS["runtime"]),
+            },
+            "web": {
+                "pid": web_proc.pid,
+                "pgid": os.getpgid(web_proc.pid),
+                "marker": "uvicorn",
+                "markers": list(SUBPROCESS_MARKERS["web"]),
+            },
+        }
+        if watch_proc is not None:
+            processes_record["watch"] = {
+                "pid": watch_proc.pid,
+                "pgid": os.getpgid(watch_proc.pid),
+                "marker": "dev_preview.py",
+                "markers": list(SUBPROCESS_MARKERS["watch"]),
+            }
+
+        state_payload = {
+            "schema_version": 1,
+            "dev_home": str(paths.dev_home),
+            "data_home": str(paths.data_home),
+            "credential_home": str(paths.credential_home),
+            "log_dir": str(paths.log_dir),
+            "dsh_source": str(dsh_source),
+            "node": str(node_bin),
+            "node_version": node_version,
+            "python": str(target_python),
+            "web_port": args.web_port,
+            "runtime_port": args.runtime_port,
+            "started_at": datetime.now(UTC).isoformat(),
+            "processes": processes_record,
+        }
+        _atomic_write_json(paths.state_file, state_payload, mode=0o600)
+    except Exception as exc:
+        _rollback_spawned(spawned)
+        paths.state_file.unlink(missing_ok=True)
+        if isinstance(exc, DevPreviewError):
+            exc.details.setdefault(
+                "runtime_log_tail", _tail_text(paths.log_dir / "runtime.log", 25)
+            )
+            exc.details.setdefault("web_log_tail", _tail_text(paths.log_dir / "web.log", 25))
+            raise
+        raise DevPreviewError(
+            "dev_preview_start_failed",
+            f"开发预览启动失败: {exc}",
+            details={
+                "runtime_log_tail": _tail_text(paths.log_dir / "runtime.log", 25),
+                "web_log_tail": _tail_text(paths.log_dir / "web.log", 25),
+            },
+        ) from exc
+
+    result = {
+        "status": "running",
+        "url": f"http://127.0.0.1:{args.web_port}",
+        "runtime_url": f"http://127.0.0.1:{args.runtime_port}",
+        "dev_home": str(paths.dev_home),
+        "state_file": str(paths.state_file),
+        "processes": processes_record,
+        "ui_build": ui_build,
+        "probe": probe,
+    }
+
+    if args.foreground:
+        stop_requested = False
+
+        def _fg_signal(_signum: int, _frame: Any) -> None:
+            nonlocal stop_requested
+            stop_requested = True
+
+        signal.signal(signal.SIGTERM, _fg_signal)
+        signal.signal(signal.SIGINT, _fg_signal)
+        try:
+            while not stop_requested:
+                if runtime_proc.poll() is not None or web_proc.poll() is not None:
+                    break
+                time.sleep(0.5)
+        finally:
+            _rollback_spawned(spawned)
+            paths.state_file.unlink(missing_ok=True)
+        return (0 if stop_requested else 1), result
+
+    return 0, result
+
+
+def cmd_stop(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    dev_home = validate_dev_home(args.home, create=False)
+    paths = build_dev_paths(dev_home)
+    _configure_cli_logging(paths.log_dir if paths.log_dir.is_dir() else None)
+
+    state = _read_state_file(paths.state_file)
+    if state is None:
+        return 0, {
+            "status": "stopped",
+            "already_stopped": True,
+            "dev_home": str(paths.dev_home),
+        }
+
+    processes = state.get("processes", {})
+    terminated: dict[str, bool] = {}
+    for role in ("watch", "web", "runtime"):
+        info = processes.get(role) if isinstance(processes, dict) else None
+        if not isinstance(info, dict):
+            continue
+        pid = info.get("pid")
+        pgid = info.get("pgid")
+        markers: tuple[str, ...] | str = ()
+        if isinstance(info.get("markers"), list):
+            markers = tuple(str(item) for item in info["markers"] if item)
+        elif isinstance(info.get("marker"), str) and info["marker"]:
+            markers = tuple(dict.fromkeys([info["marker"], *SUBPROCESS_MARKERS.get(role, ())]))
+        else:
+            markers = SUBPROCESS_MARKERS.get(role, ())
+        if isinstance(pid, int) and isinstance(pgid, int) and markers:
+            terminated[role] = _terminate_process_group(pid, pgid, markers)
+
+    ports_to_wait = [
+        int(p)
+        for p in (state.get("web_port"), state.get("runtime_port"))
+        if isinstance(p, int) and 1 <= p <= 65535
+    ]
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and any(is_port_in_use(p) for p in ports_to_wait):
+        time.sleep(0.15)
+
+    residual_ports = [p for p in ports_to_wait if is_port_in_use(p)]
+    if residual_ports:
+        raise DevPreviewError(
+            "stop_residual_ports",
+            f"停止后端口仍被占用: {residual_ports}",
+            details={"terminated": terminated, "residual_ports": residual_ports},
+        )
+    paths.state_file.unlink(missing_ok=True)
+    return 0, {
+        "status": "stopped",
+        "already_stopped": False,
+        "dev_home": str(paths.dev_home),
+        "terminated": terminated,
+    }
+
+
+def cmd_restart(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    cmd_stop(args)
+    return cmd_start(args)
+
+
+def cmd_status(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    dev_home = validate_dev_home(args.home, create=False)
+    paths = build_dev_paths(dev_home)
+    validate_ports(args.web_port, args.runtime_port)
+
+    state = _read_state_file(paths.state_file)
+    web_port = int(state.get("web_port", args.web_port)) if state else args.web_port
+    runtime_port = int(state.get("runtime_port", args.runtime_port)) if state else args.runtime_port
+    liveness = _recorded_processes_alive(state) if state else {}
+    web_listening = is_port_in_use(web_port)
+    runtime_listening = is_port_in_use(runtime_port)
+    probe = (
+        _probe_web_endpoints(web_port, require_shell_dist=True)
+        if web_listening
+        else {"ready": False}
+    )
+
+    running = bool(state) and any(liveness.values())
+    healthy = (
+        running
+        and bool(liveness.get("runtime"))
+        and bool(liveness.get("web"))
+        and web_listening
+        and runtime_listening
+        and bool(probe.get("ready"))
+    )
+    payload = {
+        "status": "healthy" if healthy else ("degraded" if running else "stopped"),
+        "healthy": healthy,
+        "dev_home": str(paths.dev_home),
+        "url": f"http://127.0.0.1:{web_port}",
+        "runtime_url": f"http://127.0.0.1:{runtime_port}",
+        "state_present": state is not None,
+        "processes": liveness,
+        "ports": {"web": web_listening, "runtime": runtime_listening},
+        "probe": probe,
+    }
+    return (0 if healthy else 1), payload
+
+
+def cmd_doctor(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    checks: dict[str, dict[str, Any]] = {}
+    all_ok = True
+
+    try:
+        dev_home = validate_dev_home(args.home, create=False)
+        paths = build_dev_paths(dev_home)
+        checks["path_isolation"] = {"ok": True, "dev_home": str(dev_home)}
+    except DevPreviewError as exc:
+        all_ok = False
+        checks["path_isolation"] = {"ok": False, "code": exc.code, "message": exc.message}
+        return 1, {"healthy": False, "checks": checks}
+
+    try:
+        validate_ports(args.web_port, args.runtime_port)
+        checks["port_isolation"] = {
+            "ok": True,
+            "web_port": args.web_port,
+            "runtime_port": args.runtime_port,
+        }
+    except DevPreviewError as exc:
+        all_ok = False
+        checks["port_isolation"] = {"ok": False, "code": exc.code, "message": exc.message}
+
+    try:
+        py = resolve_dev_python(args.python)
+        checks["python_env"] = {"ok": True, "python": str(py)}
+    except DevPreviewError as exc:
+        all_ok = False
+        checks["python_env"] = {"ok": False, "code": exc.code, "message": exc.message}
+
+    try:
+        node_bin, node_ver = resolve_node24()
+        checks["node_toolchain"] = {"ok": True, "node": str(node_bin), "version": node_ver}
+    except DevPreviewError as exc:
+        all_ok = False
+        checks["node_toolchain"] = {"ok": False, "code": exc.code, "message": exc.message}
+
+    pinned_commit = _pinned_dsh_commit()
+    expected_files = _pinned_dsh_closure_files()
+    dev_dsh = paths.dev_home / "runtime" / "dsh" / pinned_commit
+    prod_dsh = PROD_HOME / "runtime" / "dsh" / pinned_commit
+    try:
+        if dev_dsh.exists():
+            info = _verify_dsh_tree(
+                dev_dsh, pinned_commit=pinned_commit, expected_closure_files=expected_files
+            )
+            checks["dsh_source"] = {
+                "ok": True,
+                "location": "dev_home",
+                "path": str(info["path"]),
+                "commit": info["commit"],
+            }
+        elif prod_dsh.exists():
+            info = _verify_dsh_tree(
+                prod_dsh, pinned_commit=pinned_commit, expected_closure_files=expected_files
+            )
+            checks["dsh_source"] = {
+                "ok": True,
+                "location": "prod_cow_available",
+                "path": str(info["path"]),
+                "commit": info["commit"],
+            }
+        else:
+            all_ok = False
+            checks["dsh_source"] = {
+                "ok": False,
+                "code": "dsh_source_missing",
+                "message": "需要 --dsh-source 或 --provision-dsh",
+            }
+    except DevPreviewError as exc:
+        all_ok = False
+        checks["dsh_source"] = {"ok": False, "code": exc.code, "message": exc.message}
+
+    try:
+        from app.research_web.shell_assets import shell_assets_diagnostic
+
+        shell_diag = shell_assets_diagnostic(REPO_ROOT / "app" / "research_web")
+        checks["shell_assets"] = {"ok": True, **shell_diag}
+    except Exception as exc:  # noqa: BLE001
+        all_ok = False
+        checks["shell_assets"] = {"ok": False, "message": str(exc)}
+
+    prod_resident: dict[str, Any] = {"reachable": False}
+    try:
+        status, _, body = _http_get(8088, "/api/research/resident", timeout=1.5)
+        if status == 200:
+            doc = json.loads(body.decode("utf-8"))
+            prod_resident = {
+                "reachable": True,
+                "enabled": doc.get("enabled"),
+                "revision": doc.get("revision"),
+                "active": doc.get("active"),
+            }
+    except (OSError, http.client.HTTPException, ValueError):
+        pass
+    checks["production_resident"] = prod_resident
+
+    state = _read_state_file(paths.state_file)
+    checks["dev_service"] = {
+        "state_present": state is not None,
+        "processes": _recorded_processes_alive(state) if state else {},
+    }
+    return (0 if all_ok else 1), {"healthy": all_ok, "checks": checks}
+
+
+def cmd_build_ui(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    dev_home = validate_dev_home(args.home, create=True)
+    paths = build_dev_paths(dev_home)
+    _configure_cli_logging(paths.log_dir)
+    result = build_shell_ui(paths)
+    return 0, result
+
+
+def cmd_logs(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    dev_home = validate_dev_home(args.home, create=False)
+    paths = build_dev_paths(dev_home)
+    roles = ("web", "runtime", "watch", "supervisor") if args.role == "all" else (args.role,)
+    output: dict[str, str] = {}
+    for role in roles:
+        log_path = paths.log_dir / f"{role}.log"
+        output[role] = _tail_text(log_path, args.tail)
+    return 0, {"dev_home": str(paths.dev_home), "logs": output}
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Research Workbench isolated Dev Preview CLI")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def add_home_flag(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--home", default=str(DEFAULT_DEV_HOME), help="Dev Preview RESEARCH_HOME")
+
+    def add_port_flags(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--web-port", type=int, default=DEFAULT_WEB_PORT)
+        p.add_argument("--runtime-port", type=int, default=DEFAULT_RUNTIME_PORT)
+
+    def add_json_flag(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    p_start = sub.add_parser("start", help="Start isolated Dev Preview stack")
+    add_home_flag(p_start)
+    add_port_flags(p_start)
+    p_start.add_argument("--python", default=None, help="Explicit Python 3.12 interpreter")
+    p_start.add_argument("--dsh-source", default=None, help="Explicit built DSH directory")
+    p_start.add_argument("--provision-dsh", action="store_true")
+    p_start.add_argument("--foreground", action="store_true")
+    p_start.add_argument("--no-watch", action="store_true")
+    p_start.add_argument("--no-build-ui", action="store_true")
+    add_json_flag(p_start)
+
+    p_stop = sub.add_parser("stop", help="Stop Dev Preview stack via owned PGIDs")
+    add_home_flag(p_stop)
+    add_json_flag(p_stop)
+
+    p_restart = sub.add_parser("restart", help="Restart Dev Preview stack")
+    add_home_flag(p_restart)
+    add_port_flags(p_restart)
+    p_restart.add_argument("--python", default=None, help="Explicit Python 3.12 interpreter")
+    p_restart.add_argument("--dsh-source", default=None, help="Explicit built DSH directory")
+    p_restart.add_argument("--provision-dsh", action="store_true")
+    p_restart.add_argument("--foreground", action="store_true")
+    p_restart.add_argument("--no-watch", action="store_true")
+    p_restart.add_argument("--no-build-ui", action="store_true")
+    add_json_flag(p_restart)
+
+    p_status = sub.add_parser("status", help="Inspect Dev Preview runtime & HTTP health")
+    add_home_flag(p_status)
+    add_port_flags(p_status)
+    add_json_flag(p_status)
+
+    p_doctor = sub.add_parser("doctor", help="Diagnose Dev Preview prerequisites & isolation")
+    add_home_flag(p_doctor)
+    add_port_flags(p_doctor)
+    p_doctor.add_argument("--python", default=None, help="Explicit Python 3.12 interpreter")
+    add_json_flag(p_doctor)
+
+    p_build = sub.add_parser(
+        "build-ui", help="Build shell-dist from ui_frontend via external cache"
+    )
+    add_home_flag(p_build)
+    add_json_flag(p_build)
+
+    p_logs = sub.add_parser("logs", help="Show tail of Dev Preview logs")
+    add_home_flag(p_logs)
+    p_logs.add_argument(
+        "--role",
+        choices=("all", "web", "runtime", "watch", "supervisor"),
+        default="all",
+    )
+    p_logs.add_argument("--tail", type=int, default=100)
+
+    p_watch = sub.add_parser("_watch", help=argparse.SUPPRESS)
+    add_home_flag(p_watch)
+    p_watch.add_argument("--python", default=None, help="Explicit Python 3.12 interpreter")
+
+    return parser
+
+
+def _maybe_reexec_python(args: argparse.Namespace, raw_argv: list[str]) -> None:
+    if args.command in {"stop", "status", "logs"}:
+        return
+    if os.environ.get("_RWB_DEV_PREVIEW_REEXECED") == "1":
+        return
+    explicit = getattr(args, "python", None)
+    try:
+        target = resolve_dev_python(explicit)
+    except DevPreviewError:
+        if args.command == "doctor":
+            return
+        raise
+    current = Path(os.path.abspath(sys.executable))
+    if current != Path(os.path.abspath(target)):
+        env = os.environ.copy()
+        env["_RWB_DEV_PREVIEW_REEXECED"] = "1"
+        os.execve(str(target), [str(target), str(Path(__file__).absolute()), *raw_argv], env)
+
+
+def _format_human(command: str, payload: dict[str, Any]) -> str:
+    if command == "logs":
+        sections = []
+        for role, text in payload.get("logs", {}).items():
+            sections.append(f"=== {role}.log ===\n{text or '(empty)'}")
+        return "\n\n".join(sections)
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    parser = _build_parser()
+    args = parser.parse_args(raw_argv)
+
+    try:
+        _maybe_reexec_python(args, raw_argv)
+        if args.command == "_watch":
+            dev_home = validate_dev_home(args.home, create=True)
+            return run_frontend_watch(build_dev_paths(dev_home))
+
+        dispatch = {
+            "start": cmd_start,
+            "stop": cmd_stop,
+            "restart": cmd_restart,
+            "status": cmd_status,
+            "doctor": cmd_doctor,
+            "build-ui": cmd_build_ui,
+            "logs": cmd_logs,
+        }
+        code, payload = dispatch[args.command](args)
+    except DevPreviewError as exc:
+        err_payload = {
+            "ok": False,
+            "error": {"code": exc.code, "message": exc.message, **exc.details},
+        }
+        if getattr(args, "json", False):
+            print(json.dumps(err_payload, ensure_ascii=False))
+        else:
+            print(f"[{exc.code}] {exc.message}", file=sys.stderr)
+            if exc.details:
+                print(json.dumps(exc.details, ensure_ascii=False, indent=2), file=sys.stderr)
+        return 2
+
+    if getattr(args, "json", False):
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        print(_format_human(args.command, payload))
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

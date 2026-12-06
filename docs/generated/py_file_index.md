@@ -27615,6 +27615,121 @@ Functions:
   - 主函数
 
 
+## `scripts/dev_preview.py`
+
+Module docstring:
+> Isolated local Dev Preview supervisor and pure ASGI wrapper for Research Web.
+
+Imports:
+- `__future__`
+- `argparse`
+- `collections.abc`
+- `contextlib`
+- `dataclasses`
+- `datetime`
+- `errno`
+- `fcntl`
+- `gzip`
+- `hashlib`
+- `http.client`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `re`
+- `shutil`
+- `signal`
+- `socket`
+- `stat`
+- `subprocess`
+- `sys`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `urllib.parse`
+
+Classes:
+- `DevPreviewError`
+  - Fail-closed operational error with a stable machine-readable code.
+  - methods: __init__
+- `DevPaths`
+- `DevPreviewMiddleware`
+  - Pure ASGI wrapper distinguishing Dev Preview without buffering SSE/WS/lifespan.
+  - methods: __init__, _inject_html, _merge_resident_json, __call__
+
+Functions:
+- `_configure_cli_logging`
+- `_load_runtime_contract_facts`
+- `_pinned_dsh_commit`
+- `_pinned_dsh_closure_files`
+- `validate_dev_home`
+  - Validate and optionally initialize an isolated dev home outside production.
+- `_check_existing_private_dir`
+- `_ensure_private_dir`
+- `build_dev_paths`
+- `validate_ports`
+- `is_port_in_use`
+- `_is_forbidden_prod_python`
+- `_probe_python_interpreter`
+- `resolve_dev_python`
+  - Resolve the dev Python 3.12 interpreter without coupling to prod release slots.
+- `build_dev_env`
+  - Build an isolated environment for dev preview child processes.
+- `_validate_node24_binary`
+  - Enforce the reviewed package's Node engine floor without importing core.settings.
+- `resolve_node24`
+  - Locate and validate Node 24.x (preferring pinned toolchain over system Node).
+- `_resolve_npm_cli`
+- `calculate_build_closure`
+  - Hash the platform-neutral DSH runtime build closure (matches launch_runtime).
+- `_verify_dsh_tree`
+- `resolve_or_provision_dsh`
+  - Resolve dev DSH source, cloning via APFS CoW from prod cache if needed.
+- `_atomic_write_json`
+- `exchange_bootstrap_token_for_cookie`
+  - Exchange a DSH bootstrap token for an authenticated session cookie without redirects.
+- `write_exchanged_runtime_auth`
+  - Atomically rewrite auth.json with cookie metadata and without bootstrap_token.
+- `wait_and_exchange_runtime_auth`
+  - Poll auth.json for bootstrap_token, exchange for cookie, and rewrite auth.json.
+- `sync_frontend_mirror`
+  - Mirror ui_frontend source into external cache, handling additions, edits, and deletions.
+- `_build_file_lock`
+- `build_shell_ui`
+  - Sync ui_frontend to external cache, run tsc + vite build, and atomically swap shell-dist.
+- `_frontend_watch_filter`
+- `run_frontend_watch`
+  - Watch app/research_web/ui_frontend/ and rebuild shell-dist on changes.
+- `dev_app`
+  - Uvicorn --factory entrypoint wrapping app.research_web.main:create_app.
+- `_pid_alive`
+- `_pgid_alive`
+- `_pid_command`
+- `_pid_matches_marker`
+- `_terminate_process_group`
+  - Safely terminate an owned process group after verifying PID command identity.
+- `_read_state_file`
+- `_recorded_processes_alive`
+- `_http_get`
+- `_probe_web_endpoints`
+- `_wait_for_web_ready`
+- `_tail_text`
+- `_spawn_logged_process`
+- `_rollback_spawned`
+- `cmd_start`
+- `cmd_stop`
+- `cmd_restart`
+- `cmd_status`
+- `cmd_doctor`
+- `cmd_build_ui`
+- `cmd_logs`
+- `_build_parser`
+- `_maybe_reexec_python`
+- `_format_human`
+- `main`
+
+
 ## `scripts/diag_zq_login.py`
 
 Module docstring:
