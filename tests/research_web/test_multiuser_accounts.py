@@ -299,3 +299,40 @@ def test_corrupt_foreign_keys_and_clock_fail_closed(tmp_path):
         db.execute("UPDATE sessions SET user_id='missing-account'")
     with error_code("account_store_failed", 503):
         AccountStore(store.root)
+
+
+def test_eight_char_password_minimum_and_self_service_password_and_session_management(tmp_path):
+    now = [1000.0]
+    store = AccountStore(tmp_path / "accounts", clock=lambda: now[0])
+    with error_code("invalid_password", 400):
+        store.create_user("shortpw", "1234567")
+    alice = store.create_user("alice", "12345678")
+    assert alice.username == "alice"
+
+    token1, _ = store.login("alice", "12345678")
+    token2, _ = store.login("alice", "12345678")
+    token3, _ = store.login("alice", "12345678")
+    assert store.active_session_count(alice.id) == 3
+
+    revoked = store.revoke_other_sessions(alice.id, token2)
+    assert revoked == 2
+    assert store.active_session_count(alice.id) == 1
+    assert store.authenticate(token1) is None
+    assert store.authenticate(token2) == alice
+    assert store.authenticate(token3) is None
+
+    token4, _ = store.login("alice", "12345678")
+    assert store.active_session_count(alice.id) == 2
+
+    with error_code("invalid_credentials", 401):
+        store.change_password(alice.id, "wrongpass", "newpass88", keep_token=token2)
+    with error_code("invalid_password", 400):
+        store.change_password(alice.id, "12345678", "short7!", keep_token=token2)
+
+    revoked_pw = store.change_password(alice.id, "12345678", "newpass88", keep_token=token2)
+    assert revoked_pw == 1
+    assert store.authenticate(token2) == alice
+    assert store.authenticate(token4) is None
+    with error_code("invalid_credentials", 401):
+        store.login("alice", "12345678")
+    assert store.login("alice", "newpass88")[1] == alice

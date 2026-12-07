@@ -1,5 +1,7 @@
 # 研究框架
 
+> **2026-12-07 壳层导航与样式统一核对**：本次一级图标 Dock、`workspace-polish.css` 与「研究 Agent」悬浮桥接升级保留全部内置研究框架的静态挂载、同源主题同步及证据边界，不新增或改动框架定义。
+
 > **2026-12-04 Batch 3 嵌入框架深浅色主题同步**：为 7 个缺失 `data-theme` 支持的内置框架（`bond-framework`、`elnino`、`fund-track-selection`、`gold-cycle`、`inference-chips-42`、`memory-chips-60`、`model-hardware-chain`）注入 `rwb-embed-theme` / `rwb-embed-theme-sync` 同源主题监听，并在 `SimulationWorkspace.tsx` 加载时推送 `rwb:theme` 保持深浅色一致，不改变框架清单或静态挂载边界。
 
 Fed RSS 跟踪复用既有 Discovery、DataHub 与 Automation。报告按本轮明确要求使用 `source_ids` 呈现绑定的标题、发布日期、链接和 RSS 摘要；正文财务数值仍绑定观测。冻结资料工具按同一快照与 `offset` 续读，不把尚未要求的全文或其他来源扩成研究任务，也不注册额外研究框架或调度器。

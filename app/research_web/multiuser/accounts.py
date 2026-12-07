@@ -102,7 +102,7 @@ def _username(value: str) -> str:
 
 
 def _password(value: str) -> bytes:
-    if not isinstance(value, str) or not 12 <= len(value) <= 1024:
+    if not isinstance(value, str) or not 8 <= len(value) <= 1024:
         raise AccountError("invalid_password")
     try:
         encoded = value.encode("utf-8")
@@ -371,6 +371,77 @@ class AccountStore:
         except (OSError, ValueError) as exc:
             self._failed(exc)
         log.info("multiuser_account_password_reset", account_id=user_id)
+
+    def change_password(
+        self, user_id: str, current_password: str, new_password: str, *, keep_token: str = ""
+    ) -> int:
+        try:
+            current_encoded = _password(current_password)
+        except AccountError:
+            current_encoded = b""
+        new_encoded = _password(new_password)
+        keep_hash = self._token_hash(keep_token)
+        revoked = 0
+        try:
+            salt = secrets.token_bytes(SCRYPT_SALT_BYTES)
+            derived = _derive(new_encoded, salt)
+            with self._connection() as db:
+                row = self._find(db, user_id)
+                if not current_encoded or not self._verify(row, current_encoded):
+                    raise AccountError("invalid_credentials", 401)
+                db.execute(
+                    "UPDATE accounts SET salt=?,password_hash=?,scrypt_n=?,scrypt_r=?,scrypt_p=? WHERE id=?",
+                    (salt, derived, SCRYPT_N, SCRYPT_R, SCRYPT_P, user_id),
+                )
+                if keep_hash:
+                    cur = db.execute(
+                        "DELETE FROM sessions WHERE user_id=? AND token_hash!=?",
+                        (user_id, keep_hash),
+                    )
+                else:
+                    cur = db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+                revoked = max(0, int(cur.rowcount or 0))
+                self._revoke_oauth(db, user_id)
+                db.execute(
+                    "DELETE FROM login_failures WHERE bucket=?", (self._bucket(row["username"]),)
+                )
+        except AccountError:
+            raise
+        except (OSError, ValueError) as exc:
+            self._failed(exc)
+        log.info("multiuser_account_password_changed", account_id=user_id, revoked=revoked)
+        return revoked
+
+    def active_session_count(self, user_id: str) -> int:
+        now = self._now()
+        try:
+            with self._connection() as db:
+                row = db.execute(
+                    "SELECT COUNT(*) FROM sessions WHERE user_id=? AND expires_at>?",
+                    (user_id, now),
+                ).fetchone()
+                return int(row[0]) if row else 0
+        except (OSError, ValueError) as exc:
+            self._failed(exc)
+
+    def revoke_other_sessions(self, user_id: str, current_token: str) -> int:
+        keep_hash = self._token_hash(current_token)
+        now = self._now()
+        try:
+            with self._connection() as db:
+                db.execute("DELETE FROM sessions WHERE expires_at<=?", (now,))
+                if keep_hash:
+                    cur = db.execute(
+                        "DELETE FROM sessions WHERE user_id=? AND token_hash!=?",
+                        (user_id, keep_hash),
+                    )
+                else:
+                    cur = db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+                revoked = max(0, int(cur.rowcount or 0))
+        except (OSError, ValueError) as exc:
+            self._failed(exc)
+        log.info("multiuser_account_other_sessions_revoked", account_id=user_id, revoked=revoked)
+        return revoked
 
     @staticmethod
     def _bucket(username: str) -> str:

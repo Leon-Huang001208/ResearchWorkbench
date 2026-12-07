@@ -81,6 +81,7 @@ function mapCapabilityEntry(item) {
     name: safeText(item.name || item.id),
     description: safeText(item.description || ''),
     category: safeText(item.category || '未分类'),
+    instituteGroup: safeText(item.instituteGroup || item.institute_group || item.raw?.institute_group || ''),
     source: safeText(item.source || '内置'),
     sourceKey: item.sourceKey === 'mine' ? 'mine' : 'builtin',
     status: safeText(item.status || 'disabled'),

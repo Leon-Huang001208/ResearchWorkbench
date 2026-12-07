@@ -176,7 +176,7 @@ STRATEGY_VALIDATION_PAYLOAD = "4983949df4aac654dd95415be1d5d6a654170ff5"
 LOCAL_KNOWLEDGE_MODE = "reviewed-local-knowledge-v1"
 LOCAL_KNOWLEDGE_PREVIOUS = "33b3044dd68197106c5018e31482762cb1e02ea1"
 LOCAL_KNOWLEDGE_PAYLOAD = "1df9843f51c9dd90946e6d31969b4cca89eff26b"
-LOCAL_KNOWLEDGE_ORIGIN = "https://mac-mini-1.tail947973.ts.net:9443"
+LOCAL_KNOWLEDGE_ORIGIN = "https://mac-mini.tail947973.ts.net:9443"
 # The reviewed installer only adds the isolated QA asset build. Executor
 # selection remains bound to each entrypoint's preserved alphadesk_qa setting.
 LOCAL_KNOWLEDGE_SETUP_BLOBS = (

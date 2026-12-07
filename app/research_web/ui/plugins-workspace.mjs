@@ -55,7 +55,7 @@ export function createPluginWorkspace({ root, user = null, fetcher = globalThis.
   const mcpComponents = () => list((state.runtimeItems.find(item => item.digest === state.selected) || selected())?.components).filter(component => component.kind === 'mcp' && component.selection);
   const mcpKey = () => mcpComponents().find(component => component.key === state.mcpKey)?.key || mcpComponents()[0]?.key;
   function resetMCP() { state.mcpKey = ''; state.mcpPreview = null; state.mcpSnapshot = null; state.mcpApprovals = []; state.approvalSessionId = ''; state.mcpCredential = null; state.mcpCandidate = null; state.mcpEvaluationPreview = null; state.mcpEvaluationCutoff = ''; state.mcpBudget = null; }
-  function paint() { if (panel?.isConnected) { state.sourcePrefix = sourcePrefix(); panel.innerHTML = renderPluginWorkspace(state); } }
+  function paint() { if (panel?.isConnected && (typeof panel.hasAttribute !== 'function' || panel.hasAttribute('data-plugin-workspace'))) { state.sourcePrefix = sourcePrefix(); panel.innerHTML = renderPluginWorkspace(state); } }
   async function request(path, method = 'GET', body) {
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), 180000);

@@ -1513,6 +1513,7 @@ export interface CapabilityWorkspaceEntry {
   name: string;
   description: string;
   category: string;
+  instituteGroup?: string;
   source: string;
   sourceKey: 'builtin' | 'mine';
   status: string;

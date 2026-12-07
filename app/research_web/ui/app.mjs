@@ -121,12 +121,23 @@ let warehousePanel = null;
 let knowledgeSettingsPanel = null;
 const conversationNavigation = createConversationNavigation({ api, notify: () => render(), changed: () => loadCatalog(['sessions']) });
 const root = document.querySelector('#app');
-const workbench = await import('/static/shell-dist/shell.js').then(({ createWorkbench }) => {
+const workbench = await import('/static/shell-dist/shell.js').then(async ({ createWorkbench }) => {
   const mounted = createWorkbench(root);
-  const css = document.createElement('link');
-  css.rel = 'stylesheet';
-  css.href = '/static/shell-dist/shell.css';
-  document.head.append(css);
+  await new Promise((resolve) => {
+    const css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = '/static/shell-dist/shell.css';
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    css.addEventListener('load', done, { once: true });
+    css.addEventListener('error', done, { once: true });
+    window.setTimeout(done, 800);
+    document.head.append(css);
+  });
   return mounted;
 }).catch(() => {
   safeLog('workbench_shell_unavailable');
@@ -1401,7 +1412,9 @@ function render() {
     const noticesHtml = notice(state.error) + visibleErrors.map(([name, error]) => notice(`${catalogLabel(name)}：${error}`)).join('')
       + notice(success, 'success');
     const preserveFinGPT = isNativeFinGPTEntry(state.route);
-    const isSettingsPage = Boolean(workbench && state.route.page === 'settings');
+    const isSettingsPage = Boolean(
+      workbench && (state.route.page === 'settings' || (state.route.page === 'account' && globalThis.__RWB_ACCOUNT__)),
+    );
     const isReactFinGPTPage = Boolean(
       workbench &&
         !preserveFinGPT &&
@@ -1441,9 +1454,7 @@ function render() {
       workbench && (state.route.page === 'operations' || state.route.page === 'research-bots' || isClawViewsPage),
     );
     const isReactProgressPage = Boolean(workbench && state.route.page === 'progress');
-    const isReactAccountHistoryPage = Boolean(
-      workbench && (state.route.page === 'account' || state.route.page === 'history'),
-    );
+    const isReactAccountHistoryPage = Boolean(workbench && state.route.page === 'history');
     const isReactManaged =
       isSettingsPage ||
       isReactFinGPTPage ||
@@ -1662,7 +1673,9 @@ function render() {
   if (assetMetricsOpen) assetBridge.setMetricsDrawer(true, false);
   if (assetFocus?.isConnected) assetFocus.focus({ preventScroll: true });
   if (documentForm && freshDocumentForm && documentForm.dataset.documentBusy !== "true" && !sessionActions.documentEditorBusy && documentForm.dataset.documentRevision === freshDocumentForm.dataset.documentRevision) freshDocumentForm.replaceWith(documentForm);
-  const modelPanelMount = root.querySelector('[data-model-profiles-root]');
+  const modelPanelMount = root.querySelector(
+    '[data-model-profiles-root]:not([data-model-profiles-native="true"])',
+  );
   const warehouseMount = root.querySelector('[data-research-warehouse-root]');
   if (warehouseMount) {
     if (!warehousePanel) warehousePanel = createWarehousePanel({api,logger:safeLog,onValidated:()=>loadCatalog(['connections','dataCatalog'])});

@@ -6272,6 +6272,20 @@
       "prefix": ""
     },
     {
+      "method": "POST",
+      "path": "/api/server/me/password",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/me/password",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/me/sessions/revoke-others",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/me/sessions/revoke-others",
+      "prefix": ""
+    },
+    {
       "method": "GET",
       "path": "/api/server/plugins/candidate/seek-alpha",
       "source": "app/research_web/multiuser/plugin_routes.py",

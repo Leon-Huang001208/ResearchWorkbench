@@ -24,9 +24,9 @@
   - `com.research-workbench.resident`（enabled，`StartInterval: 60`，执行旧版 `controller.pyz tick`，且当前 `state.json` 为 `blocked` on `f7cfd22d`）
   - `~/Library/LaunchAgents/` 下存在 48 个历史 `com.research-workbench.model-recovery.<hash>.plist` 与 4 个历史 `com.research-workbench.gateway-recovery.<hash>.plist` 残留文件。
 - **必须保留的网关与集成参数**（来自 `~/.research-workbench/server/resident.json`）：
-  - `origin`: `"https://mac-mini-1.tail947973.ts.net"`
-  - `weknora_origin`: `"https://mac-mini-1.tail947973.ts.net:9443"`
-  - `weknora_oauth_origin`: `"https://mac-mini-1.tail947973.ts.net:9443"`
+  - `origin`: `"https://mac-mini.tail947973.ts.net"`
+  - `weknora_origin`: `"https://mac-mini.tail947973.ts.net:9443"`
+  - `weknora_oauth_origin`: `"https://mac-mini.tail947973.ts.net:9443"`
   - `weknora_cookie_isolated`: `true`
   - `alphadesk_qa`: `true`
   - `mcp_readonly_enabled`: `true`
@@ -38,7 +38,7 @@
 ## 2. 切换前关键前置说明（必读）
 
 1. **必须先停用旧版 `com.research-workbench.resident`（60 秒轮询 `controller.pyz tick`）**：否则旧定时器会持续竞争 `supervisor.lock` 并按旧 `quarantine.json` / `state.json` 覆写状态。
-2. **必须预先写入 `~/.research-workbench/resident/service.json`（权限 `0600`）**：`rwb resident deploy` 在 `service.json` 缺失时不会从旧 `server/resident.json` 自动回填 `origin`、`weknora_origin`、`weknora_oauth_origin`、`weknora_cookie_isolated` 和 `max_additional_instances`。若不预填，首次切换会把 `origin` 重置为 `http://127.0.0.1:8089` 并清空 Tailscale/WeKnora 配置，导致 `Host: mac-mini-1.tail947973.ts.net` 健康检查失败。
+2. **必须预先写入 `~/.research-workbench/resident/service.json`（权限 `0600`）**：`rwb resident deploy` 在 `service.json` 缺失时不会从旧 `server/resident.json` 自动回填 `origin`、`weknora_origin`、`weknora_oauth_origin`、`weknora_cookie_isolated` 和 `max_additional_instances`。若不预填，首次切换会把 `origin` 重置为 `http://127.0.0.1:8089` 并清空 Tailscale/WeKnora 配置，导致 `Host: mac-mini.tail947973.ts.net` 健康检查失败。
 3. **首次从旧布局迁移时的回滚策略**：因为迁移前不存在 `~/.research-workbench/current`，首次切换必须直接部署包含 F9 解耦改造的目标 `master` 提交 `TARGET_SHA` 作为首个不可变 `current` slot（旧提交 `1b37a7a7` 不含 F9 解耦，`deploy.py` 不传递 `RESEARCH_RESIDENT_REVISION`，故不能通过 `rwb resident deploy` 部署 `1b37a7a7`）。首次切换完成时仅存在 `current` 而尚无 `previous`；若首次切换出现异常，请按第 7.2 节（场景 B）执行旧版 `d744029a5` 完整恢复流程。待后续部署第二个 F9 之后的新版本时，系统会自动生成 `~/.research-workbench/previous`，届时即可使用第 7.1 节（场景 A）的一键 `rwb resident rollback`。
 
 ---
@@ -53,7 +53,7 @@ lsof -nP -iTCP:8088,3081,8089 -sTCP:LISTEN
 
 # 2) 检查 8088 与 8089 健康及空闲状态（要求 active == false）
 curl -fsS http://127.0.0.1:8088/api/research/resident | python3 -m json.tool
-curl -fsS -H "Host: mac-mini-1.tail947973.ts.net" http://127.0.0.1:8089/api/server/health | python3 -m json.tool
+curl -fsS -H "Host: mac-mini.tail947973.ts.net" http://127.0.0.1:8089/api/server/health | python3 -m json.tool
 
 python3 - <<'PY'
 import json, urllib.request
@@ -236,7 +236,7 @@ fi
 
 # 2) 验证 8088 / 3081 / 8089 均指向同一 TARGET_SHA 且配置完整
 curl -fsS http://127.0.0.1:8088/api/research/resident | python3 -m json.tool
-curl -fsS -H "Host: mac-mini-1.tail947973.ts.net" http://127.0.0.1:8089/api/server/health | python3 -m json.tool
+curl -fsS -H "Host: mac-mini.tail947973.ts.net" http://127.0.0.1:8089/api/server/health | python3 -m json.tool
 lsof -nP -iTCP:8088,3081,8089 -sTCP:LISTEN
 ```
 
@@ -263,7 +263,7 @@ SOURCE_REPO="${SOURCE_REPO:-$HOME/Developer/ResearchWorkbench-release-source}"
 
 "${SOURCE_REPO}/rwb" resident status --home ~/.research-workbench --web-port 8088 --runtime-port 3081 --gateway-port 8089 --json
 curl -fsS http://127.0.0.1:8088/api/research/resident | python3 -m json.tool
-curl -fsS -H "Host: mac-mini-1.tail947973.ts.net" http://127.0.0.1:8089/api/server/health | python3 -m json.tool
+curl -fsS -H "Host: mac-mini.tail947973.ts.net" http://127.0.0.1:8089/api/server/health | python3 -m json.tool
 ```
 
 ### 7.2 场景 B：首次 F9 迁移回滚或退回旧版 `d744029a5` 布局的应急恢复
@@ -307,5 +307,5 @@ launchctl bootstrap "gui/${UID_NUM}" ~/Library/LaunchAgents/com.research-workben
 
 # 4) 验证已恢复至 1b37a7a759836dcfa5a90d4ad60a5f1d3b4794cf
 curl -fsS http://127.0.0.1:8088/api/research/resident | python3 -m json.tool
-curl -fsS -H "Host: mac-mini-1.tail947973.ts.net" http://127.0.0.1:8089/api/server/health | python3 -m json.tool
+curl -fsS -H "Host: mac-mini.tail947973.ts.net" http://127.0.0.1:8089/api/server/health | python3 -m json.tool
 ```

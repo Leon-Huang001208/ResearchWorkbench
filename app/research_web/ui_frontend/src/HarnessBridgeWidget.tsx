@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ShellIcon } from './icons';
 
 export interface InstituteGroupOption {
@@ -23,7 +24,77 @@ const DEFAULT_INSTITUTE_GROUPS: InstituteGroupOption[] = [
   { id: 'investors', name: '买方大师视角库', division: '思维视角' },
 ];
 
+const MODULE_LABELS: Record<string, string> = {
+  market: '市场',
+  assets: '资产',
+  intel: '情报',
+  aihot: 'AI 资讯',
+  frameworks: '逻辑',
+  simulation: '策略',
+  skills: '能力',
+  settings: '设置',
+};
+
+const QUICK_PROMPTS_BY_MODULE: Record<string, string[]> = {
+  market: ['总结今日大盘与资金主线', '梳理近期关键财经事件', '排查异常波动板块'],
+  assets: ['拆解当前标的财报与估值', '分析主力资金与技术形态', '对比同行业可比公司'],
+  intel: ['提炼今日高确定性线索', '梳理主题催化与潜在风险', '归纳事件时间线脉络'],
+  aihot: ['提炼今日 AI 行业核心变化', '梳理重点公司映射标的'],
+  frameworks: ['按买方框架复盘当前逻辑', '检验核心假设与证伪条件'],
+  simulation: ['评估当前策略回撤与胜率', '拆解调仓规则与风险敞口'],
+  skills: ['推荐适合当前研究的技能组合', '检查数据源覆盖与缺口'],
+};
+
 const ENDPOINT_STORAGE_KEY = 'rwb.harness_bridge.endpoint.v1';
+const POSITION_STORAGE_KEY = 'rwb.harness_bridge.pos.v1';
+const FAB_SIZE = 48;
+const VIEWPORT_MARGIN = 14;
+const DRAG_THRESHOLD_PX = 5;
+
+interface FabPosition {
+  x: number;
+  y: number;
+}
+
+function clampFabPosition(pos: FabPosition): FabPosition {
+  if (typeof window === 'undefined') return pos;
+  const maxX = Math.max(VIEWPORT_MARGIN, window.innerWidth - FAB_SIZE - VIEWPORT_MARGIN);
+  const maxY = Math.max(VIEWPORT_MARGIN, window.innerHeight - FAB_SIZE - VIEWPORT_MARGIN);
+  return {
+    x: Math.round(Math.min(Math.max(VIEWPORT_MARGIN, pos.x), maxX)),
+    y: Math.round(Math.min(Math.max(VIEWPORT_MARGIN, pos.y), maxY)),
+  };
+}
+
+function defaultFabPosition(): FabPosition {
+  if (typeof window === 'undefined') return { x: 1200, y: 720 };
+  return clampFabPosition({
+    x: window.innerWidth - FAB_SIZE - 18,
+    y: window.innerHeight - FAB_SIZE - 18,
+  });
+}
+
+function readStoredPosition(): FabPosition {
+  try {
+    const raw = window.localStorage.getItem(POSITION_STORAGE_KEY);
+    if (!raw) return defaultFabPosition();
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.x === 'number' && typeof parsed?.y === 'number') {
+      return clampFabPosition({ x: parsed.x, y: parsed.y });
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+  return defaultFabPosition();
+}
+
+function saveStoredPosition(pos: FabPosition) {
+  try {
+    window.localStorage.setItem(POSITION_STORAGE_KEY, JSON.stringify(pos));
+  } catch {
+    /* ignore storage errors */
+  }
+}
 
 export interface PageContextSnapshot {
   hash: string;
@@ -67,7 +138,7 @@ export function buildHarnessTaskPayload({
 
 export function formatClipboardTaskBrief(payload: ReturnType<typeof buildHarnessTaskPayload>): string {
   const lines = [
-    `【RWB 研究所派单】${payload.institute_group_label} (${payload.institute_group})`,
+    `【研究 Agent 任务】${payload.institute_group_label} (${payload.institute_group})`,
     `页面上下文：${payload.page_context.hash}` +
       (payload.page_context.asset ? ` | 标的：${payload.page_context.asset}` : ''),
     `研究问题：${payload.prompt}`,
@@ -88,19 +159,111 @@ export function HarnessBridgeWidget() {
   const [open, setOpen] = useState(false);
   const [groups, setGroups] = useState<InstituteGroupOption[]>(DEFAULT_INSTITUTE_GROUPS);
   const [selectedGroupId, setSelectedGroupId] = useState('strategy');
+  const [roleMenuOpen, setRoleMenuOpen] = useState(false);
+  const [roleMenuPos, setRoleMenuPos] = useState<{ top: number; left: number; width: number } | null>(null);
+  const roleTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const roleMenuRef = useRef<HTMLDivElement | null>(null);
   const [prompt, setPrompt] = useState('');
   const [endpoint, setEndpoint] = useState(() =>
     typeof window !== 'undefined' ? readStoredEndpoint() : '',
   );
+  const [showConfig, setShowConfig] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [context, setContext] = useState<PageContextSnapshot>(() => readPageContext());
+  const [pos, setPos] = useState<FabPosition>(() => readStoredPosition());
+  const [dragging, setDragging] = useState(false);
+  const dragStateRef = React.useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressNextClickRef = React.useRef(false);
 
   useEffect(() => {
-    const sync = () => setContext(readPageContext());
+    const sync = () => {
+      setContext(readPageContext());
+      setRoleMenuOpen(false);
+    };
+    const onResize = () => {
+      setPos((prev) => clampFabPosition(prev));
+      setRoleMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (roleMenuOpen) {
+          e.stopPropagation();
+          setRoleMenuOpen(false);
+        } else {
+          setOpen(false);
+        }
+      }
+    };
     window.addEventListener('hashchange', sync);
-    return () => window.removeEventListener('hashchange', sync);
-  }, []);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('hashchange', sync);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [roleMenuOpen]);
+
+  useEffect(() => {
+    if (!open) setRoleMenuOpen(false);
+  }, [open]);
+
+  useEffect(() => {
+    if (!roleMenuOpen) return;
+    const onPointerDownOutside = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (
+        (roleTriggerRef.current && roleTriggerRef.current.contains(target)) ||
+        (roleMenuRef.current && roleMenuRef.current.contains(target))
+      ) {
+        return;
+      }
+      setRoleMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDownOutside, true);
+    return () => window.removeEventListener('pointerdown', onPointerDownOutside, true);
+  }, [roleMenuOpen]);
+
+  const groupedOptions = useMemo(() => {
+    const map = new Map<string, InstituteGroupOption[]>();
+    for (const item of groups) {
+      const list = map.get(item.division) || [];
+      list.push(item);
+      map.set(item.division, list);
+    }
+    return Array.from(map.entries());
+  }, [groups]);
+
+  const toggleRoleMenu = () => {
+    if (roleMenuOpen) {
+      setRoleMenuOpen(false);
+      return;
+    }
+    const trigger = roleTriggerRef.current;
+    if (trigger) {
+      const rect = trigger.getBoundingClientRect();
+      const menuHeight = 256;
+      const spaceBelow = window.innerHeight - rect.bottom - 12;
+      const top =
+        spaceBelow >= menuHeight || spaceBelow >= rect.top
+          ? rect.bottom + 6
+          : Math.max(12, rect.top - Math.min(menuHeight, rect.top - 12) - 6);
+      setRoleMenuPos({
+        top,
+        left: Math.max(12, Math.min(rect.left, window.innerWidth - Math.max(rect.width, 224) - 12)),
+        width: Math.max(rect.width, 224),
+      });
+    }
+    setRoleMenuOpen(true);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -120,6 +283,16 @@ export function HarnessBridgeWidget() {
     [groups, selectedGroupId],
   );
 
+  const contextBadge = useMemo(() => {
+    const modName = MODULE_LABELS[context.module] || context.module;
+    return context.asset ? `${modName} · ${context.asset}` : modName;
+  }, [context.module, context.asset]);
+
+  const quickPrompts = useMemo(
+    () => QUICK_PROMPTS_BY_MODULE[context.module] || QUICK_PROMPTS_BY_MODULE.market,
+    [context.module],
+  );
+
   const saveEndpoint = (nextValue: string) => {
     setEndpoint(nextValue);
     try {
@@ -131,32 +304,33 @@ export function HarnessBridgeWidget() {
 
   const handleCopyBrief = async () => {
     if (!prompt.trim()) {
-      setStatusMessage('请先输入要派发的研究问题。');
+      setStatusMessage('先输入要交给 Agent 的研究问题。');
       return;
     }
     const payload = buildHarnessTaskPayload({ group: selectedGroup, prompt, context });
     const text = formatClipboardTaskBrief(payload);
     try {
       await navigator.clipboard.writeText(text);
-      setStatusMessage('已复制结构化任务单，可直接粘贴到 Paperclip / Claude Code / Codex / Antigravity。');
+      setStatusMessage('已复制 Agent 任务指令，可直接粘贴到任意外部 Agent。');
     } catch {
-      setStatusMessage('浏览器限制了剪贴板写入，请手动复制问题文本。');
+      setStatusMessage('浏览器限制了剪贴板写入，请手动复制文本。');
     }
   };
 
   const handleDispatch = async () => {
     if (!prompt.trim()) {
-      setStatusMessage('请先输入要派发的研究问题。');
+      setStatusMessage('先输入要交给 Agent 的研究问题。');
       return;
     }
     const target = endpoint.trim();
     if (!target || !/^https?:\/\//i.test(target)) {
-      setStatusMessage('未配置有效的外部编排器 HTTP 地址，已切换提示：可直接点「复制任务单」或先填写 Paperclip API 地址。');
+      setShowConfig(true);
+      setStatusMessage('尚未配置外部 Agent 接口地址，可在此填写 Webhook 或点左下角复制指令。');
       return;
     }
     const payload = buildHarnessTaskPayload({ group: selectedGroup, prompt, context });
     setBusy(true);
-    setStatusMessage('正在向外部编排器派单…');
+    setStatusMessage('正在发送给研究 Agent…');
     try {
       const resp = await fetch(target, {
         method: 'POST',
@@ -164,106 +338,217 @@ export function HarnessBridgeWidget() {
         body: JSON.stringify(payload),
       });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      setStatusMessage(`已成功派单至外部编排器（${selectedGroup.name}）。`);
+      setStatusMessage(`已发送至 ${selectedGroup.name} Agent。`);
       setPrompt('');
     } catch (err) {
       setStatusMessage(
-        `派单失败（${err instanceof Error ? err.message : '网络错误'}），可使用「复制任务单」降级发送。`,
+        `发送失败（${err instanceof Error ? err.message : '网络错误'}），可先点复制指令继续。`,
       );
     } finally {
       setBusy(false);
     }
   };
 
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: pos.x,
+      originY: pos.y,
+      moved: false,
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
+      drag.moved = true;
+      setDragging(true);
+    }
+    if (drag.moved) {
+      setPos(clampFabPosition({ x: drag.originX + dx, y: drag.originY + dy }));
+    }
+  };
+
+  const finishPointerDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    if (drag.moved) {
+      const finalPos = clampFabPosition({
+        x: drag.originX + (e.clientX - drag.startX),
+        y: drag.originY + (e.clientY - drag.startY),
+      });
+      setPos(finalPos);
+      saveStoredPosition(finalPos);
+      suppressNextClickRef.current = true;
+    }
+    dragStateRef.current = null;
+    setDragging(false);
+  };
+
+  const handleFabClick = () => {
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      return;
+    }
+    setOpen((prev) => !prev);
+  };
+
+  const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !busy) {
+      e.preventDefault();
+      void handleDispatch();
+    }
+  };
+
+  const placeDrawerBelow = typeof window !== 'undefined' && pos.y < window.innerHeight * 0.45;
+  const placeDrawerRight = typeof window !== 'undefined' && pos.x < window.innerWidth * 0.45;
+
   return (
-    <div className="rwb-harness-bridge" data-harness-bridge="1">
+    <div
+      className={`rwb-harness-bridge ${dragging ? 'is-dragging' : ''} ${placeDrawerBelow ? 'drawer-below' : 'drawer-above'} ${placeDrawerRight ? 'drawer-align-left' : 'drawer-align-right'}`}
+      data-harness-bridge="1"
+      style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
+    >
       {open ? (
         <section
-          className="rwb-harness-drawer"
+          className="rwb-harness-drawer rwb-agent-popover"
           role="dialog"
-          aria-label="外部 Harness 研究所派单"
+          aria-label="研究 Agent"
         >
-          <header className="rwb-harness-head">
-            <div>
-              <strong>研究所外部 Harness 桥接</strong>
-              <span className="rwb-harness-sub">
-                上下文：{context.module}
-                {context.asset ? ` · ${context.asset}` : ''}
+          <header className="rwb-agent-head">
+            <div className="rwb-agent-title-wrap">
+              <span className="rwb-agent-avatar" aria-hidden="true">
+                <ShellIcon name="robot" />
               </span>
+              <div className="rwb-agent-title-text">
+                <strong>研究 Agent</strong>
+                <span className="rwb-agent-context-pill">{contextBadge}</span>
+              </div>
             </div>
             <button
               type="button"
-              className="icon-button"
+              className="rwb-agent-close"
               onClick={() => setOpen(false)}
-              aria-label="关闭派单抽屉"
+              aria-label="关闭研究 Agent"
+              title="关闭 (ESC)"
             >
-              ×
+              <ShellIcon name="close" />
             </button>
           </header>
 
-          <div className="rwb-harness-body">
-            <label className="rwb-harness-field">
-              <span>派发给研究所分组</span>
-              <select
-                value={selectedGroupId}
-                onChange={(e) => setSelectedGroupId(e.target.value)}
-                aria-label="选择研究所分组"
+          <div className="rwb-agent-body">
+            <div className="rwb-agent-role-row">
+              <span className="rwb-agent-role-label">研究方向</span>
+              <button
+                ref={roleTriggerRef}
+                type="button"
+                className={`rwb-agent-role-trigger ${roleMenuOpen ? 'is-open' : ''}`.trim()}
+                aria-haspopup="listbox"
+                aria-expanded={roleMenuOpen}
+                aria-label="选择研究方向"
+                onClick={toggleRoleMenu}
               >
-                {groups.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.division} · {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <span className="rwb-agent-role-value">
+                  <span className="rwb-agent-role-div">{selectedGroup.division}</span>
+                  <span className="rwb-agent-role-sep" aria-hidden="true">·</span>
+                  <span className="rwb-agent-role-name">{selectedGroup.name}</span>
+                </span>
+                <span className="rwb-agent-select-chevron" aria-hidden="true">
+                  <ShellIcon name="chevronDown" />
+                </span>
+              </button>
+            </div>
 
-            <label className="rwb-harness-field">
-              <span>研究问题 / 任务指令</span>
+            <div className="rwb-agent-chips" aria-label="快捷提问">
+              {quickPrompts.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  className="rwb-agent-chip"
+                  onClick={() => {
+                    setPrompt(item);
+                    setStatusMessage('');
+                  }}
+                >
+                  {item}
+                </button>
+              ))}
+            </div>
+
+            <div className="rwb-agent-composer">
               <textarea
-                rows={4}
+                rows={3}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder="例如：结合最新财报、龙虎榜资金和缠论形态，按 7 维共振拆解当前标的逻辑…"
+                onKeyDown={handleTextareaKeyDown}
+                placeholder="输入研究问题或分析指令…（⌘↵ 发送）"
+                aria-label="向研究 Agent 提问"
               />
-            </label>
+              <div className="rwb-agent-composer-bar">
+                <div className="rwb-agent-composer-tools">
+                  <button
+                    type="button"
+                    className={`rwb-agent-tool-btn ${showConfig || endpoint.trim() ? 'is-configured' : ''}`.trim()}
+                    onClick={() => setShowConfig((prev) => !prev)}
+                    aria-expanded={showConfig}
+                    title="配置外部 Agent 接口（Webhook / Paperclip）"
+                  >
+                    <ShellIcon name="plug" />
+                    <span>{endpoint.trim() ? '已连接口' : '接口'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="rwb-agent-tool-btn"
+                    onClick={handleCopyBrief}
+                    disabled={busy}
+                    title="复制结构化任务指令"
+                  >
+                    <ShellIcon name="copy" />
+                    <span>复制</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="rwb-agent-send-btn"
+                  onClick={handleDispatch}
+                  disabled={busy}
+                >
+                  <ShellIcon name="send" />
+                  <span>{busy ? '发送中…' : '发送'}</span>
+                </button>
+              </div>
+            </div>
 
-            <details className="rwb-harness-config">
-              <summary>外部编排器连接（Paperclip / Webhook，可选）</summary>
-              <input
-                type="url"
-                value={endpoint}
-                onChange={(e) => saveEndpoint(e.target.value)}
-                placeholder="例如：http://127.0.0.1:3100/api/tasks"
-                aria-label="外部编排器地址"
-              />
-            </details>
+            {showConfig ? (
+              <div className="rwb-agent-endpoint-box">
+                <label className="rwb-agent-endpoint-label" htmlFor="rwb-agent-endpoint-input">
+                  外部 Agent 接口地址（Webhook / Paperclip）
+                </label>
+                <input
+                  id="rwb-agent-endpoint-input"
+                  type="url"
+                  value={endpoint}
+                  onChange={(e) => saveEndpoint(e.target.value)}
+                  placeholder="http://127.0.0.1:3100/api/tasks"
+                />
+              </div>
+            ) : null}
 
             {statusMessage ? (
-              <p className="rwb-harness-status" role="status">
+              <p className="rwb-agent-status" role="status">
                 {statusMessage}
               </p>
             ) : null}
-
-            <div className="rwb-harness-actions">
-              <button
-                type="button"
-                className="rwb-button"
-                data-variant="secondary"
-                onClick={handleCopyBrief}
-                disabled={busy}
-              >
-                复制结构化任务单
-              </button>
-              <button
-                type="button"
-                className="rwb-button"
-                data-variant="primary"
-                onClick={handleDispatch}
-                disabled={busy}
-              >
-                {busy ? '派单中…' : '派单给外部 Harness'}
-              </button>
-            </div>
           </div>
         </section>
       ) : null}
@@ -273,13 +558,62 @@ export function HarnessBridgeWidget() {
         className="rwb-harness-fab"
         data-harness-bridge-trigger="1"
         aria-expanded={open}
-        aria-label="打开外部 Harness 研究所派单"
-        title="派单给外部研究所 Agent（Paperclip / Claude / Codex）"
-        onClick={() => setOpen((prev) => !prev)}
+        aria-label="研究 Agent（点击打开，按住可拖动）"
+        title="研究 Agent（点击打开 · 按住可拖动）"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={finishPointerDrag}
+        onPointerCancel={finishPointerDrag}
+        onClick={handleFabClick}
       >
-        <ShellIcon name="chat" />
-        <span>问研究所</span>
+        <ShellIcon name="robot" />
       </button>
+
+      {roleMenuOpen && roleMenuPos && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              ref={roleMenuRef}
+              className="rwb-agent-role-menu"
+              role="listbox"
+              aria-label="选择研究方向"
+              style={{
+                top: `${roleMenuPos.top}px`,
+                left: `${roleMenuPos.left}px`,
+                width: `${roleMenuPos.width}px`,
+              }}
+            >
+              {groupedOptions.map(([division, items]) => (
+                <div key={division} className="rwb-agent-role-group">
+                  <div className="rwb-agent-role-group-title">{division}</div>
+                  {items.map((item) => {
+                    const selected = item.id === selectedGroup.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        className={`rwb-agent-role-option ${selected ? 'is-selected' : ''}`.trim()}
+                        onClick={() => {
+                          setSelectedGroupId(item.id);
+                          setRoleMenuOpen(false);
+                        }}
+                      >
+                        <span className="rwb-agent-role-option-label">{item.name}</span>
+                        {selected ? (
+                          <span className="rwb-agent-role-option-check" aria-hidden="true">
+                            <ShellIcon name="check" />
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

@@ -1,66 +1,132 @@
 import type { ReactNode } from 'react';
 
 const ICON_ELEMENTS: Record<string, ReactNode> = {
+  /* Upgraded primary dock module icons (crisp geometry + subtle duotone fill) */
+  navMarket: (
+    <>
+      <rect x="4" y="13.5" width="3.5" height="6.5" rx="1.1" fill="currentColor" fillOpacity="0.14" />
+      <rect x="10.25" y="10.5" width="3.5" height="9.5" rx="1.1" fill="currentColor" fillOpacity="0.18" />
+      <rect x="16.5" y="7" width="3.5" height="13" rx="1.1" fill="currentColor" fillOpacity="0.24" />
+      <path d="M4.5 9.5 10 6l3.5 1.8L19.5 3.8" />
+      <path d="M16.5 3.8h3v3" />
+    </>
+  ),
+  navAssets: (
+    <>
+      <path d="M6.25 4v3.25m0 8.25v4.5M12 3.5v4m0 8.5v4.5M17.75 5v3m0 7.5v4.5" />
+      <rect x="4.5" y="7.25" width="3.5" height="8.25" rx="1" fill="currentColor" fillOpacity="0.14" />
+      <rect x="10.25" y="7.5" width="3.5" height="8.5" rx="1" fill="currentColor" fillOpacity="0.26" />
+      <rect x="16" y="8" width="3.5" height="7.5" rx="1" fill="currentColor" fillOpacity="0.14" />
+    </>
+  ),
+  navIntel: (
+    <>
+      <circle cx="12" cy="12" r="2.25" fill="currentColor" fillOpacity="0.22" />
+      <path d="M8.1 8.1a5.5 5.5 0 0 0 0 7.8M15.9 8.1a5.5 5.5 0 0 1 0 7.8" />
+      <path d="M5.3 5.3a9.5 9.5 0 0 0 0 13.4M18.7 5.3a9.5 9.5 0 0 1 0 13.4" strokeOpacity="0.65" />
+    </>
+  ),
+  navLogic: (
+    <>
+      <circle cx="12" cy="5.5" r="2.75" fill="currentColor" fillOpacity="0.16" />
+      <circle cx="6" cy="18" r="2.5" fill="currentColor" fillOpacity="0.14" />
+      <circle cx="18" cy="18" r="2.5" fill="currentColor" fillOpacity="0.14" />
+      <path d="M10.8 8 7.2 15.6M13.2 8l3.6 7.6M8.5 18h7" />
+    </>
+  ),
+  navStrategy: (
+    <>
+      <circle cx="12" cy="12" r="8.75" fill="currentColor" fillOpacity="0.09" />
+      <polygon points="15.6 8.4 13.7 13.7 8.4 15.6 10.3 10.3 15.6 8.4" fill="currentColor" fillOpacity="0.22" />
+      <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" />
+    </>
+  ),
+  navCapability: (
+    <>
+      <rect x="3.5" y="3.5" width="7" height="7" rx="2" fill="currentColor" fillOpacity="0.13" />
+      <rect x="3.5" y="13.5" width="7" height="7" rx="2" fill="currentColor" fillOpacity="0.13" />
+      <rect x="13.5" y="13.5" width="7" height="7" rx="2" fill="currentColor" fillOpacity="0.13" />
+      <rect x="14.5" y="4.5" width="5.5" height="5.5" rx="1.4" transform="rotate(45 17.25 7.25)" fill="currentColor" fillOpacity="0.22" />
+    </>
+  ),
+  pieChart: (
+    <>
+      <path d="M12 3.5A8.5 8.5 0 1 0 20.5 12H12V3.5Z" fill="currentColor" fillOpacity="0.12" />
+      <path d="M14.5 3.8A8.5 8.5 0 0 1 20.2 9.5H14.5V3.8Z" fill="currentColor" fillOpacity="0.24" />
+    </>
+  ),
   globe: (
     <>
-      <circle cx="12" cy="12" r="9" />
-      <ellipse cx="12" cy="12" rx="4" ry="9" />
-      <path d="M3 12h18M5 6.5h14M5 17.5h14" />
+      <circle cx="12" cy="12" r="8.5" fill="currentColor" fillOpacity="0.1" />
+      <ellipse cx="12" cy="12" rx="3.75" ry="8.5" />
+      <path d="M3.8 12h16.4" />
     </>
   ),
   candles: (
     <>
-      <path d="M6 3v4m0 9v5M12 3v8m0 7v3M18 3v2m0 8v8" />
-      <rect x="4" y="7" width="4" height="9" rx=".5" />
-      <rect x="10" y="11" width="4" height="7" rx=".5" />
-      <rect x="16" y="5" width="4" height="8" rx=".5" />
+      <path d="M6.5 4v3m0 8v5M12 3.5v4.5m0 8.5V20M17.5 5v2.5m0 7.5v5" />
+      <rect x="4.75" y="7" width="3.5" height="8" rx="1" fill="currentColor" fillOpacity="0.12" />
+      <rect x="10.25" y="8" width="3.5" height="8.5" rx="1" fill="currentColor" fillOpacity="0.24" />
+      <rect x="15.75" y="7.5" width="3.5" height="7.5" rx="1" fill="currentColor" fillOpacity="0.12" />
     </>
   ),
   robot: (
     <>
-      <rect x="5" y="7" width="14" height="12" rx="3" />
-      <path d="M12 3v4M2 12v3m20-3v3M9 12h.01m6 0h.01M9 16h6" />
+      <path d="M12 4.25v2.25" />
+      <circle cx="12" cy="3.5" r="0.9" fill="currentColor" stroke="none" />
+      <rect x="4" y="6.75" width="16" height="12.5" rx="4.5" fill="currentColor" fillOpacity="0.12" />
+      <rect x="7.25" y="10.25" width="9.5" height="5.25" rx="2.5" fill="currentColor" fillOpacity="0.18" stroke="none" />
+      <circle cx="9.75" cy="12.85" r="1.05" fill="currentColor" stroke="none" />
+      <circle cx="14.25" cy="12.85" r="1.05" fill="currentColor" stroke="none" />
+      <path d="M2.25 11.75v2.5M21.75 11.75v2.5" strokeOpacity="0.55" />
     </>
   ),
   radar: (
     <>
-      <circle cx="12" cy="12" r="9" />
-      <circle cx="12" cy="12" r="5" />
-      <path d="m12 12 7-7M12 3v2M3 12h2M12 19v2M19 12h2" />
-      <circle cx="10" cy="14" r="1" />
+      <circle cx="12" cy="12" r="2" fill="currentColor" fillOpacity="0.25" />
+      <path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7" />
+      <path d="M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8" strokeOpacity="0.6" />
     </>
   ),
   newspaper: (
     <>
-      <path d="M5 4h16v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8h2v10M5 8V4" />
-      <path d="M9 8h8M9 12h3M9 16h3M15 12h3M15 16h3" />
+      <rect x="4" y="4.5" width="16" height="15" rx="2.5" fill="currentColor" fillOpacity="0.1" />
+      <path d="M8 9h8M8 12.75h5M8 16h8" />
     </>
   ),
   network: (
     <>
-      <rect x="9" y="3" width="6" height="5" rx="1" />
-      <rect x="2" y="16" width="6" height="5" rx="1" />
-      <rect x="16" y="16" width="6" height="5" rx="1" />
-      <path d="M12 8v4M5 16v-4h14v4" />
+      <circle cx="12" cy="5.5" r="2.5" fill="currentColor" fillOpacity="0.16" />
+      <circle cx="6" cy="17.5" r="2.25" fill="currentColor" fillOpacity="0.14" />
+      <circle cx="18" cy="17.5" r="2.25" fill="currentColor" fillOpacity="0.14" />
+      <path d="M10.9 7.8 7.1 15.4M13.1 7.8l3.8 7.6M8.25 17.5h7.5" />
     </>
   ),
   flask: (
     <>
-      <path d="M9 3h6M10 3v7l-6 9a1.3 1.3 0 0 0 1 2h14a1.3 1.3 0 0 0 1-2l-6-9V3M7 15h10" />
-      <path d="M10 18h.01M14 17h.01" />
+      <path d="M9.5 3.5h5M10.25 3.5v5.1L5.2 17.4a2.2 2.2 0 0 0 1.9 3.3h9.8a2.2 2.2 0 0 0 1.9-3.3l-5.05-8.8V3.5" />
+      <path d="M7.2 14.75h9.6" />
     </>
   ),
   calendarClock: (
     <>
-      <path d="M8 2v4M16 2v4M3 9h18M11 21H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5" />
-      <circle cx="17" cy="17" r="5" />
-      <path d="M17 14v3l2 1" />
+      <path d="M8 3v3M15 3v3M3.5 9.5h15M10.5 19.5H6a2.5 2.5 0 0 1-2.5-2.5V7.5A2.5 2.5 0 0 1 6 5h10a2.5 2.5 0 0 1 2.5 2.5v3" />
+      <circle cx="16.75" cy="16.75" r="4.25" fill="currentColor" fillOpacity="0.14" />
+      <path d="M16.75 14.75v2l1.4 0.9" />
     </>
   ),
   gauge: (
     <>
-      <path d="M4 18a9 9 0 1 1 16 0H4ZM12 12l4-4M5 12h1M7 6l1 1M12 3v2M18 12h1" />
-      <circle cx="12" cy="12" r="1" />
+      <path d="M5.2 17.5a8.5 8.5 0 1 1 13.6 0" />
+      <path d="m12 13.5 4.2-4.2" />
+      <circle cx="12" cy="13.5" r="1.75" fill="currentColor" fillOpacity="0.22" />
+    </>
+  ),
+  logout: (
+    <>
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <polyline points="16 17 21 12 16 7" />
+      <line x1="21" y1="12" x2="9" y2="12" />
     </>
   ),
   milestones: (
@@ -104,7 +170,11 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
   refresh: <path d="M20 4v6h-6M4 20v-6h6M5.6 8a7 7 0 0 1 11.6-3L20 10M4 14l2.8 5A7 7 0 0 0 18.4 16" />,
   shareUp: <path d="M12 16V3m-5 5 5-5 5 5M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7" />,
   download: <path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />,
-  book: <path d="M12 5v16M12 5C9 2 5 2 2 3v16c3-1 7-1 10 2 3-3 7-3 10-2V3c-3-1-7-1-10 2Z" />,
+  book: (
+    <>
+      <path d="M12 6.5v14M12 6.5c-2.6-2-6.2-2.2-8.5-1.4v13.2c2.3-.8 5.9-.6 8.5 1.7 2.6-2.3 6.2-2.5 8.5-1.7V5.1c-2.3-.8-5.9-.6-8.5 1.4Z" fill="currentColor" fillOpacity="0.1" />
+    </>
+  ),
   terminal: (
     <>
       <rect x="3" y="4" width="18" height="16" rx="3" />
@@ -127,22 +197,23 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
   layers: <path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5" />,
   grid: (
     <>
-      <rect x="3" y="3" width="6" height="6" rx="1" />
-      <rect x="15" y="3" width="6" height="6" rx="1" />
-      <rect x="3" y="15" width="6" height="6" rx="1" />
-      <path d="M15 18h6M18 15v6" />
+      <rect x="3.5" y="3.5" width="7" height="7" rx="2" fill="currentColor" fillOpacity="0.12" />
+      <rect x="3.5" y="13.5" width="7" height="7" rx="2" fill="currentColor" fillOpacity="0.12" />
+      <rect x="13.5" y="13.5" width="7" height="7" rx="2" fill="currentColor" fillOpacity="0.12" />
+      <rect x="14.5" y="4.5" width="5.5" height="5.5" rx="1.4" transform="rotate(45 17.25 7.25)" fill="currentColor" fillOpacity="0.22" />
     </>
   ),
   history: <path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2" />,
   settings: (
     <>
       <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.74v-.51a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
-      <circle cx="12" cy="12" r="3" />
+      <circle cx="12" cy="12" r="3" fill="currentColor" fillOpacity="0.16" />
     </>
   ),
   sidebar: (
     <>
-      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H9v16H5.5A2.5 2.5 0 0 1 3 17.5v-11Z" fill="currentColor" fillOpacity="0.16" stroke="none" />
       <path d="M9 4v16" />
     </>
   ),
@@ -156,19 +227,24 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
   arrow: <path d="M12 19V5m-6 6 6-6 6 6" />,
   chevron: <path d="m7 10 5 5 5-5" />,
-  document: <path d="M14 3H5v18h14V8l-5-5ZM14 3v6h5M8 13h8M8 17h6" />,
+  document: (
+    <>
+      <path d="M14 3.5H7A2.5 2.5 0 0 0 4.5 6v12A2.5 2.5 0 0 0 7 20.5h10a2.5 2.5 0 0 0 2.5-2.5V9l-5.5-5.5Z" fill="currentColor" fillOpacity="0.1" />
+      <path d="M14 3.5V9h5.5M8.5 13h7M8.5 16.5h4.5" />
+    </>
+  ),
   company: <path d="M4 21V8h9v13M13 4h7v17M2 21h20M7 11h3M7 15h3M16 8h1M16 12h1M16 16h1" />,
   industry: <path d="M3 20V9l6 4V9l6 4V4h5v16H3ZM7 17h1M12 17h1M17 17h1" />,
   chart: <path d="M4 3v17h17M8 16v-5M13 16V7M18 16v-8" />,
   sliders: <path d="M3 6h7m4 0h7M3 12h12m4 0h2M3 18h3m4 0h11M10 3v6M15 9v6M6 15v6" />,
   slidersHorizontal: (
     <>
-      <line x1="4" y1="8" x2="10" y2="8" />
-      <line x1="14" y1="8" x2="20" y2="8" />
-      <circle cx="12" cy="8" r="2" />
-      <line x1="4" y1="16" x2="8" y2="16" />
-      <line x1="12" y1="16" x2="20" y2="16" />
-      <circle cx="10" cy="16" r="2" />
+      <line x1="4" y1="8.5" x2="9.5" y2="8.5" />
+      <line x1="14.5" y1="8.5" x2="20" y2="8.5" />
+      <circle cx="12" cy="8.5" r="2.25" fill="currentColor" fillOpacity="0.18" />
+      <line x1="4" y1="15.5" x2="7.5" y2="15.5" />
+      <line x1="12.5" y1="15.5" x2="20" y2="15.5" />
+      <circle cx="10" cy="15.5" r="2.25" fill="currentColor" fillOpacity="0.18" />
     </>
   ),
   palette: (
@@ -194,16 +270,14 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
   ),
   plug: (
     <>
-      <path d="M12 22v-5" />
-      <path d="M9 8V2" />
-      <path d="M15 8V2" />
-      <path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
+      <path d="M12 21v-4.5M9 8V3.5M15 8V3.5" />
+      <path d="M6.5 8h11v4a5.5 5.5 0 0 1-11 0V8Z" fill="currentColor" fillOpacity="0.14" />
     </>
   ),
   spark: (
     <>
-      <path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z" />
-      <path d="M19 3v4M17 5h4M5 17v4M3 19h4" />
+      <path d="m12 3 2.1 5.4L19.5 10.5l-5.4 2.1L12 18l-2.1-5.4-5.4-2.1 5.4-2.1L12 3Z" fill="currentColor" fillOpacity="0.18" />
+      <path d="M19 4v3M17.5 5.5h3M5.5 17v3M4 18.5h3" />
     </>
   ),
   cpu: (
@@ -214,7 +288,7 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
     </>
   ),
   flame: (
-    <path d="M12 3c.5 3.2-1.8 4.9-3.2 6.6A5.8 5.8 0 0 0 7 14a5 5 0 0 0 10 0c0-2.5-1.3-4.6-2.4-6.1-.4 1.3-1.2 2.1-2.1 2.4.5-2.1.4-4.7-.5-7.3Z" />
+    <path d="M12.2 3.2c.4 3.1-1.8 4.8-3.2 6.4A5.7 5.7 0 0 0 7 14a5 5 0 0 0 10 0c0-2.5-1.3-4.6-2.5-6.1-.4 1.3-1.2 2.1-2.1 2.4.6-2.1.5-4.6-.2-7.1Z" fill="currentColor" fillOpacity="0.16" />
   ),
   sun: (
     <>
@@ -275,7 +349,7 @@ export function ShellIcon({ name, className = 'ui-icon' }: { name: string; class
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.5"
+      strokeWidth="1.65"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"

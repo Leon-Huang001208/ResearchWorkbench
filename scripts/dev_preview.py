@@ -43,6 +43,22 @@ DEFAULT_PROD_NPM_CACHE = PROD_HOME / "runtime" / "npm-cache"
 STATE_FILENAME = "dev-preview.json"
 STARTUP_TIMEOUT_SECONDS = 45.0
 BOOTSTRAP_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
+DEV_PRIVATE_ORIGIN_ENV = "RWB_DEV_PREVIEW_PRIVATE_ORIGIN"
+DEV_PRIVATE_ORIGIN_RE = re.compile(
+    r"^https://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.tail[a-z0-9]+\.ts\.net)(?::(\d{1,5}))?$"
+)
+HOST_HEADER_RE = re.compile(
+    r"^(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::([1-9]\d{0,4}))?$"
+)
+LOOPBACK_HOST_NAMES = frozenset({"127.0.0.1", "localhost", "::1", "testserver"})
+STAGE2_BUFFERED_ROUTES = frozenset(
+    {
+        ("GET", "/"),
+        ("GET", "/api/research/resident"),
+        ("GET", "/api/research/runtime"),
+        ("POST", "/api/research/runtime/refresh"),
+    }
+)
 TITLE_ORIGINAL = "<title>Research Workbench · Research</title>"
 FRONTEND_SUFFIXES = frozenset({".css", ".json", ".md", ".mjs", ".ts", ".tsx", ".txt"})
 RELOAD_DIRS = (
@@ -383,12 +399,61 @@ def resolve_dev_python(
     return resolved.absolute()
 
 
+def validate_dev_private_origin(raw: str | None) -> str | None:
+    """Validate and normalize an optional Tailscale HTTPS dev preview origin."""
+    if raw is None or raw == "":
+        return None
+    if not isinstance(raw, str):
+        raise DevPreviewError("invalid_private_origin", "私网访问来源格式无效")
+    match = DEV_PRIVATE_ORIGIN_RE.fullmatch(raw)
+    if match is None:
+        raise DevPreviewError(
+            "invalid_private_origin",
+            "私网访问来源必须为 https://<device>.tail<id>.ts.net[:port] 格式且不含路径、查询或凭据",
+        )
+    host, port_str = match.group(1), match.group(2)
+    if port_str is not None:
+        if port_str.startswith("0"):
+            raise DevPreviewError("invalid_private_origin", "私网访问来源端口格式无效")
+        port = int(port_str)
+        if not 1 <= port <= 65535:
+            raise DevPreviewError(
+                "invalid_private_origin", "私网访问来源端口超出有效范围 (1-65535)"
+            )
+        if port != 443:
+            return f"https://{host}:{port}"
+    return f"https://{host}"
+
+
+def resolve_dev_private_origin(
+    explicit_origin: str | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+    state: Mapping[str, Any] | None = None,
+) -> str | None:
+    """Resolve dev private origin from CLI flag, env var, or optional persisted state."""
+    env = os.environ if environ is None else environ
+    if explicit_origin is not None:
+        return validate_dev_private_origin(explicit_origin)
+    env_origin = env.get(DEV_PRIVATE_ORIGIN_ENV)
+    if env_origin is not None and (env_origin != "" or state is None):
+        return validate_dev_private_origin(env_origin)
+    if state is not None:
+        state_origin = state.get("private_origin")
+        if state_origin is not None:
+            if not isinstance(state_origin, str):
+                raise DevPreviewError("invalid_private_origin", "状态文件中的私网访问来源格式无效")
+            return validate_dev_private_origin(state_origin)
+    return None
+
+
 def build_dev_env(
     paths: DevPaths,
     *,
     web_port: int,
     runtime_port: int,
     dsh_source: Path,
+    private_origin: str | None = None,
     base_env: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """Build an isolated environment for dev preview child processes."""
@@ -397,6 +462,8 @@ def build_dev_env(
         "RESEARCH_CONFIG_FILE",
         "RESEARCH_RESIDENT_HOME",
         "RESEARCH_RESIDENT_REVISION",
+        "RESEARCH_WEB_PRIVATE_ORIGIN",
+        DEV_PRIVATE_ORIGIN_ENV,
         "RWB_RELEASE_MANAGED",
         "RESEARCH_DESKTOP",
         "RWB_TENANT_MODE",
@@ -418,6 +485,7 @@ def build_dev_env(
         if value and urlsplit(value).scheme.lower() not in {"http", "https"}:
             env.pop(key, None)
 
+    validated_origin = validate_dev_private_origin(private_origin)
     env.update(
         {
             "RESEARCH_HOME": str(paths.dev_home),
@@ -436,6 +504,8 @@ def build_dev_env(
             "RWB_DEV_PREVIEW_RUNTIME_PORT": str(runtime_port),
         }
     )
+    if validated_origin is not None:
+        env[DEV_PRIVATE_ORIGIN_ENV] = validated_origin
     return env
 
 
@@ -1156,11 +1226,74 @@ class DevPreviewMiddleware:
         web_port: int,
         runtime_port: int,
         dev_home: Path,
+        private_origin: str | None = None,
     ) -> None:
         self.app = app
         self.web_port = web_port
         self.runtime_port = runtime_port
         self.dev_home = dev_home
+        self.private_origin = validate_dev_private_origin(private_origin)
+        if self.private_origin is not None:
+            parsed = urlsplit(self.private_origin)
+            assert parsed.hostname is not None
+            self._expected_host: str | None = parsed.hostname
+            self._expected_port: int | None = parsed.port or 443
+            self._expected_authority: str | None = (
+                self._expected_host
+                if self._expected_port == 443
+                else f"{self._expected_host}:{self._expected_port}"
+            )
+            self._base_private_origin: str | None = f"https://{self._expected_host}"
+        else:
+            self._expected_host = None
+            self._expected_port = None
+            self._expected_authority = None
+            self._base_private_origin = None
+
+    @staticmethod
+    def _parse_host_header(headers: Iterable[tuple[bytes, bytes]]) -> tuple[str, str] | None:
+        host_values = [value for key, value in headers if key.lower() == b"host"]
+        if len(host_values) != 1:
+            return None
+        try:
+            raw_host = host_values[0].decode("ascii")
+        except UnicodeDecodeError:
+            return None
+        if not raw_host or HOST_HEADER_RE.fullmatch(raw_host) is None:
+            return None
+        try:
+            parsed = urlsplit(f"//{raw_host}")
+            port = parsed.port
+        except ValueError:
+            return None
+        if (
+            parsed.username is not None
+            or parsed.password is not None
+            or parsed.path != ""
+            or parsed.query != ""
+            or parsed.fragment != ""
+            or not parsed.hostname
+        ):
+            return None
+        if port is not None and not 1 <= port <= 65535:
+            return None
+        return raw_host, parsed.hostname.lower()
+
+    @staticmethod
+    async def _send_json_error(
+        send: Callable[[dict[str, Any]], Awaitable[None]],
+        status_code: int,
+        payload: dict[str, Any],
+    ) -> None:
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        headers = [
+            (b"content-type", b"application/json"),
+            (b"content-length", str(len(body)).encode("ascii")),
+            (b"cache-control", b"no-store"),
+            (b"x-content-type-options", b"nosniff"),
+        ]
+        await send({"type": "http.response.start", "status": status_code, "headers": headers})
+        await send({"type": "http.response.body", "body": body, "more_body": False})
 
     def _inject_html(self, body: bytes) -> bytes:
         html = body.decode("utf-8", errors="replace")
@@ -1180,10 +1313,29 @@ class DevPreviewMiddleware:
                 flags=re.IGNORECASE | re.DOTALL,
             )
 
+        account_styles = (
+            '<link rel="stylesheet" href="/server-static/profile.css">'
+            '<link rel="stylesheet" href="/server-static/account-menu.css">'
+            '<link rel="stylesheet" href="/server-static/account-workspace.css">'
+        )
+        head_close = html.lower().find("</head>")
+        if head_close != -1:
+            html = html[:head_close] + account_styles + html[head_close:]
+        else:
+            html = account_styles + html
+
+        app_script = '<script type="module" src="/static/app.mjs"></script>'
+        if app_script in html:
+            html = html.replace(
+                app_script,
+                '<script type="module" src="/server-static/dev-session.mjs"></script>',
+                1,
+            )
+
         badge = (
             "<style data-rwb-dev-badge>"
             ".rwb-dev-preview-pill{"
-            "position:fixed;right:12px;bottom:12px;z-index:2147483647;"
+            "position:fixed;left:72px;bottom:12px;z-index:2147483647;"
             "pointer-events:none;padding:4px 10px;border-radius:999px;"
             'font:600 11px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;'
             "letter-spacing:0.04em;color:#fff7ed;"
@@ -1212,7 +1364,48 @@ class DevPreviewMiddleware:
         payload["dev_preview"] = True
         payload["dev_ports"] = {"web": self.web_port, "runtime": self.runtime_port}
         payload["dev_home"] = str(self.dev_home)
+        if self.private_origin is not None:
+            payload["dev_private_origin"] = self.private_origin
         return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    def _rewrite_runtime_json(self, body: bytes) -> tuple[bytes, bool]:
+        if self.private_origin is None:
+            return body, False
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return body, False
+        if not isinstance(payload, dict):
+            return body, False
+        web_access = payload.get("web_access")
+        if isinstance(web_access, dict) and web_access.get("mode") == "tailscale":
+            payload["web_access"] = {"mode": "tailscale", "origin": self.private_origin}
+            return (
+                json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                True,
+            )
+        return body, False
+
+    def _rewrite_runtime_refresh_json(self, body: bytes) -> tuple[bytes, bool]:
+        if self.private_origin is None:
+            return body, False
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return body, False
+        if not isinstance(payload, dict):
+            return body, False
+        runtime_doc = payload.get("runtime")
+        if not isinstance(runtime_doc, dict):
+            return body, False
+        web_access = runtime_doc.get("web_access")
+        if isinstance(web_access, dict) and web_access.get("mode") == "tailscale":
+            runtime_doc["web_access"] = {"mode": "tailscale", "origin": self.private_origin}
+            return (
+                json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                True,
+            )
+        return body, False
 
     async def __call__(
         self,
@@ -1224,19 +1417,261 @@ class DevPreviewMiddleware:
             await self.app(scope, receive, send)
             return
 
-        method = str(scope.get("method", "GET")).upper()
-        path = str(scope.get("path", ""))
-        if method != "GET" or path not in {"/", "/api/research/resident"}:
-            await self.app(scope, receive, send)
+        working_scope = scope
+        if self.private_origin is not None:
+            assert self._expected_host is not None
+            assert self._expected_port is not None
+            assert self._expected_authority is not None
+            assert self._base_private_origin is not None
+            headers = list(scope.get("headers", []))
+            parsed_host = self._parse_host_header(headers)
+            if parsed_host is None:
+                await self._send_json_error(
+                    send, 400, {"error": {"code": "private_transport_denied"}}
+                )
+                return
+            raw_host, host_name = parsed_host
+            if host_name in LOOPBACK_HOST_NAMES:
+                working_scope = scope
+            elif host_name == self._expected_host:
+                client = scope.get("client")
+                peer_ok = client is None or (
+                    isinstance(client, (tuple, list))
+                    and len(client) >= 1
+                    and client[0] in {"127.0.0.1", "::1"}
+                )
+                xfp_values = [
+                    value.decode("latin-1")
+                    for key, value in headers
+                    if key.lower() == b"x-forwarded-proto"
+                ]
+                xfp_first = xfp_values[0].split(",", 1)[0].strip().lower() if xfp_values else ""
+                tls_ok = str(scope.get("scheme", "")).lower() == "https" or xfp_first == "https"
+                raw_host_lower = raw_host.lower()
+                if self._expected_port == 443:
+                    authority_ok = raw_host_lower in {
+                        self._expected_host,
+                        f"{self._expected_host}:443",
+                    }
+                else:
+                    authority_ok = raw_host_lower == self._expected_authority
+
+                if not (peer_ok and tls_ok and authority_ok):
+                    await self._send_json_error(
+                        send, 400, {"error": {"code": "private_transport_denied"}}
+                    )
+                    return
+
+                origin_values = [
+                    value.decode("latin-1") for key, value in headers if key.lower() == b"origin"
+                ]
+                if self._expected_port != 443 and any(
+                    origin == self._base_private_origin for origin in origin_values
+                ):
+                    await self._send_json_error(
+                        send,
+                        403,
+                        {"error": {"code": "origin_denied", "message": "跨站请求被拒绝"}},
+                    )
+                    return
+
+                rewrite_origin = len(origin_values) == 1 and origin_values[0] == self.private_origin
+                rewritten_headers: list[tuple[bytes, bytes]] = []
+                for key, value in headers:
+                    low_key = key.lower()
+                    if low_key == b"host":
+                        rewritten_headers.append((key, self._expected_host.encode("ascii")))
+                    elif low_key == b"origin" and rewrite_origin:
+                        rewritten_headers.append((key, self._base_private_origin.encode("ascii")))
+                    else:
+                        rewritten_headers.append((key, value))
+                working_scope = {**scope, "scheme": "https", "headers": rewritten_headers}
+            else:
+                working_scope = scope
+
+        method = str(working_scope.get("method", "GET")).upper()
+        path = str(working_scope.get("path", ""))
+
+        if method == "GET" and path == "/server-static/dev-session.mjs":
+            js_content = (
+                b"import { mountLegacyAccountMenu } from './account-menu.mjs';\n"
+                b"import { mountLegacyAccountWorkspace } from './account-workspace.mjs';\n"
+                b"import { safeLog } from '/static/core.mjs';\n"
+                b"const user = { id: 'dev-admin', username: 'admin', role: 'admin', active: true, primary: true };\n"
+                b"globalThis.__RWB_USER_ID__ = user.id;\n"
+                b"globalThis.__RWB_FINGPT_WORKSPACE__ = false;\n"
+                b"globalThis.__RWB_USER_ROLE__ = user.role;\n"
+                b"globalThis.__RWB_ACCOUNT__ = Object.freeze({ username: user.username, role: user.role, primary: true });\n"
+                b"document.documentElement.dataset.rwbPrimary = 'true';\n"
+                b"await import('/static/app.mjs');\n"
+                b"mountLegacyAccountMenu({ root: document.querySelector('#app'), user, logger: safeLog });\n"
+                b"mountLegacyAccountWorkspace({ root: document.querySelector('#app'), user, logger: safeLog });\n"
+            )
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 200,
+                    "headers": [
+                        (b"content-type", b"text/javascript; charset=utf-8"),
+                        (b"cache-control", b"no-store"),
+                        (b"content-length", str(len(js_content)).encode("ascii")),
+                    ],
+                }
+            )
+            await send({"type": "http.response.body", "body": js_content, "more_body": False})
+            return
+
+        if method == "GET" and path.startswith("/server-static/"):
+            rel = path[len("/server-static/") :]
+            if rel and "/" not in rel and "\\" not in rel and ".." not in rel:
+                server_static_dir = (REPO_ROOT / "app" / "research_web" / "ui" / "server").resolve()
+                target = (server_static_dir / rel).resolve()
+                if target.parent == server_static_dir and target.is_file():
+                    mime = (
+                        b"text/css; charset=utf-8"
+                        if rel.endswith(".css")
+                        else (
+                            b"text/javascript; charset=utf-8"
+                            if rel.endswith((".js", ".mjs"))
+                            else b"application/octet-stream"
+                        )
+                    )
+                    content = target.read_bytes()
+                    await send(
+                        {
+                            "type": "http.response.start",
+                            "status": 200,
+                            "headers": [
+                                (b"content-type", mime),
+                                (b"cache-control", b"no-store"),
+                                (b"content-length", str(len(content)).encode("ascii")),
+                            ],
+                        }
+                    )
+                    await send({"type": "http.response.body", "body": content, "more_body": False})
+                    return
+
+        dev_user = {
+            "id": "dev-admin",
+            "username": "admin",
+            "role": "admin",
+            "enabled": True,
+            "active": True,
+            "primary": True,
+        }
+        if method == "GET" and path == "/api/server/me":
+            await self._send_json_error(
+                send,
+                200,
+                {
+                    "user": dev_user,
+                    "primary": True,
+                    "fingpt_workspace": False,
+                    "active_sessions": 1,
+                    "dev_preview": True,
+                },
+            )
+            return
+        if method == "POST" and path == "/api/server/me/password":
+            chunks: list[bytes] = []
+            while True:
+                msg = await receive()
+                chunks.append(msg.get("body", b""))
+                if not msg.get("more_body", False):
+                    break
+            try:
+                body = json.loads(b"".join(chunks).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                body = {}
+            cur_pw = str(body.get("current_password") or "")
+            new_pw = str(body.get("new_password") or "")
+            if not cur_pw:
+                await self._send_json_error(
+                    send,
+                    401,
+                    {"error": {"code": "invalid_credentials", "message": "请输入当前密码"}},
+                )
+                return
+            if len(new_pw) < 8:
+                await self._send_json_error(
+                    send,
+                    400,
+                    {"error": {"code": "invalid_password", "message": "新密码至少需要 8 个字符"}},
+                )
+                return
+            await self._send_json_error(
+                send, 200, {"ok": True, "revoked_sessions": 0, "dev_preview": True}
+            )
+            return
+        if method == "POST" and path == "/api/server/me/sessions/revoke-others":
+            await self._send_json_error(
+                send, 200, {"ok": True, "revoked": 0, "active_sessions": 1, "dev_preview": True}
+            )
+            return
+        if method == "GET" and path == "/api/server/users":
+            await self._send_json_error(
+                send,
+                200,
+                {
+                    "items": [dev_user],
+                    "primary_user_id": "dev-admin",
+                    "dev_preview": True,
+                },
+            )
+            return
+        if method == "GET" and path == "/api/server/discovery-tracking-status":
+            await self._send_json_error(
+                send,
+                200,
+                {
+                    "status": "resident_owned",
+                    "mode": "multiuser",
+                    "paused": False,
+                    "detail": "开发预览模拟主账号态（仅本地预览，不影响正式服务）",
+                    "dev_preview": True,
+                },
+            )
+            return
+        if method == "POST" and path == "/api/server/logout":
+            await self._send_json_error(send, 200, {"ok": True, "dev_preview": True})
+            return
+        if path == "/api/server/plugins/candidate/seek-alpha":
+            rewritten = dict(working_scope)
+            rewritten["path"] = "/api/research/plugins/candidates/seek-alpha"
+            await self.app(rewritten, receive, send)
+            return
+        if path.startswith(("/api/server/plugins/shared", "/api/server/plugins/personal")):
+            suffix = path.split("/api/server/plugins/", 1)[1]
+            rest = suffix.split("/", 1)[1] if "/" in suffix else ""
+            if rest == "pending-native-reviews":
+                await self._send_json_error(send, 200, {"items": [], "dev_preview": True})
+                return
+            rewritten = dict(working_scope)
+            rewritten["path"] = f"/api/research/plugins/{rest}" if rest else "/api/research/plugins"
+            await self.app(rewritten, receive, send)
+            return
+        if method == "GET" and path == "/auth":
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 302,
+                    "headers": [(b"location", b"/"), (b"content-length", b"0")],
+                }
+            )
+            await send({"type": "http.response.body", "body": b"", "more_body": False})
+            return
+
+        if (method, path) not in STAGE2_BUFFERED_ROUTES:
+            await self.app(working_scope, receive, send)
             return
 
         filtered_headers = [
             (key, value)
-            for key, value in scope.get("headers", [])
+            for key, value in working_scope.get("headers", [])
             if key.lower() != b"accept-encoding"
         ]
-        new_scope = {**scope, "headers": filtered_headers}
-        extensions = scope.get("extensions")
+        new_scope = {**working_scope, "headers": filtered_headers}
+        extensions = working_scope.get("extensions")
         if isinstance(extensions, dict) and "http.response.pathsend" in extensions:
             new_scope["extensions"] = {
                 key: value for key, value in extensions.items() if key != "http.response.pathsend"
@@ -1272,12 +1707,25 @@ class DevPreviewMiddleware:
             modified = False
             new_body = raw_body
             if status == 200:
-                if path == "/" and b"text/html" in content_type:
+                if (method, path) == ("GET", "/") and b"text/html" in content_type:
                     new_body = self._inject_html(raw_body)
                     modified = True
-                elif path == "/api/research/resident" and b"application/json" in content_type:
+                elif (method, path) == (
+                    "GET",
+                    "/api/research/resident",
+                ) and b"application/json" in content_type:
                     new_body = self._merge_resident_json(raw_body)
                     modified = True
+                elif (method, path) == (
+                    "GET",
+                    "/api/research/runtime",
+                ) and b"application/json" in content_type:
+                    new_body, modified = self._rewrite_runtime_json(raw_body)
+                elif (method, path) == (
+                    "POST",
+                    "/api/research/runtime/refresh",
+                ) and b"application/json" in content_type:
+                    new_body, modified = self._rewrite_runtime_refresh_json(raw_body)
 
             if modified or decompressed:
                 updated_headers = [
@@ -1320,6 +1768,13 @@ def dev_app() -> DevPreviewMiddleware:
     web_port = int(os.environ.get("RWB_DEV_PREVIEW_WEB_PORT", str(DEFAULT_WEB_PORT)))
     runtime_port = int(os.environ.get("RWB_DEV_PREVIEW_RUNTIME_PORT", str(DEFAULT_RUNTIME_PORT)))
     dev_home = Path(os.environ.get("RWB_DEV_PREVIEW_HOME", str(DEFAULT_DEV_HOME))).expanduser()
+    private_origin = validate_dev_private_origin(os.environ.get(DEV_PRIVATE_ORIGIN_ENV))
+
+    if private_origin is not None:
+        parsed = urlsplit(private_origin)
+        os.environ["RESEARCH_WEB_PRIVATE_ORIGIN"] = f"https://{parsed.hostname}"
+    else:
+        os.environ.pop("RESEARCH_WEB_PRIVATE_ORIGIN", None)
 
     from app.research_web.main import create_app
 
@@ -1329,6 +1784,7 @@ def dev_app() -> DevPreviewMiddleware:
         web_port=web_port,
         runtime_port=runtime_port,
         dev_home=dev_home,
+        private_origin=private_origin,
     )
 
 
@@ -1627,6 +2083,7 @@ def cmd_start(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     paths = build_dev_paths(dev_home)
     _configure_cli_logging(paths.log_dir)
     validate_ports(args.web_port, args.runtime_port)
+    private_origin = resolve_dev_private_origin(getattr(args, "private_origin", None))
 
     existing = _read_state_file(paths.state_file)
     if existing is not None:
@@ -1676,6 +2133,7 @@ def cmd_start(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         web_port=args.web_port,
         runtime_port=args.runtime_port,
         dsh_source=dsh_source,
+        private_origin=private_origin,
     )
 
     auth_path = paths.runtime_state_dir / "auth.json"
@@ -1734,6 +2192,7 @@ def cmd_start(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
             "127.0.0.1",
             "--port",
             str(args.web_port),
+            "--no-proxy-headers",
             "--reload",
         ]
         for reload_dir in RELOAD_DIRS:
@@ -1810,6 +2269,7 @@ def cmd_start(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
             "python": str(target_python),
             "web_port": args.web_port,
             "runtime_port": args.runtime_port,
+            "private_origin": private_origin,
             "started_at": datetime.now(UTC).isoformat(),
             "processes": processes_record,
         }
@@ -1842,6 +2302,8 @@ def cmd_start(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         "ui_build": ui_build,
         "probe": probe,
     }
+    if private_origin is not None:
+        result["private_url"] = private_origin
 
     if args.foreground:
         stop_requested = False
@@ -1922,6 +2384,8 @@ def cmd_stop(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
 
 
 def cmd_restart(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    validate_ports(args.web_port, args.runtime_port)
+    resolve_dev_private_origin(getattr(args, "private_origin", None))
     cmd_stop(args)
     return cmd_start(args)
 
@@ -1932,6 +2396,10 @@ def cmd_status(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     validate_ports(args.web_port, args.runtime_port)
 
     state = _read_state_file(paths.state_file)
+    private_origin = resolve_dev_private_origin(
+        getattr(args, "private_origin", None),
+        state=state,
+    )
     web_port = int(state.get("web_port", args.web_port)) if state else args.web_port
     runtime_port = int(state.get("runtime_port", args.runtime_port)) if state else args.runtime_port
     liveness = _recorded_processes_alive(state) if state else {}
@@ -1952,7 +2420,7 @@ def cmd_status(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         and runtime_listening
         and bool(probe.get("ready"))
     )
-    payload = {
+    payload: dict[str, Any] = {
         "status": "healthy" if healthy else ("degraded" if running else "stopped"),
         "healthy": healthy,
         "dev_home": str(paths.dev_home),
@@ -1963,6 +2431,8 @@ def cmd_status(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         "ports": {"web": web_listening, "runtime": runtime_listening},
         "probe": probe,
     }
+    if private_origin is not None:
+        payload["private_url"] = private_origin
     return (0 if healthy else 1), payload
 
 
@@ -1989,6 +2459,21 @@ def cmd_doctor(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     except DevPreviewError as exc:
         all_ok = False
         checks["port_isolation"] = {"ok": False, "code": exc.code, "message": exc.message}
+
+    validated_private_origin: str | None = None
+    explicit_origin = getattr(args, "private_origin", None)
+    if explicit_origin is not None or DEV_PRIVATE_ORIGIN_ENV in os.environ:
+        raw_origin = (
+            explicit_origin
+            if explicit_origin is not None
+            else os.environ.get(DEV_PRIVATE_ORIGIN_ENV)
+        )
+        try:
+            validated_private_origin = validate_dev_private_origin(raw_origin)
+            checks["private_origin"] = {"ok": True, "private_origin": validated_private_origin}
+        except DevPreviewError as exc:
+            all_ok = False
+            checks["private_origin"] = {"ok": False, "code": exc.code, "message": exc.message}
 
     try:
         py = resolve_dev_python(args.python)
@@ -2069,7 +2554,10 @@ def cmd_doctor(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         "state_present": state is not None,
         "processes": _recorded_processes_alive(state) if state else {},
     }
-    return (0 if all_ok else 1), {"healthy": all_ok, "checks": checks}
+    payload: dict[str, Any] = {"healthy": all_ok, "checks": checks}
+    if validated_private_origin is not None:
+        payload["private_url"] = validated_private_origin
+    return (0 if all_ok else 1), payload
 
 
 def cmd_build_ui(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
@@ -2102,12 +2590,20 @@ def _build_parser() -> argparse.ArgumentParser:
         p.add_argument("--web-port", type=int, default=DEFAULT_WEB_PORT)
         p.add_argument("--runtime-port", type=int, default=DEFAULT_RUNTIME_PORT)
 
+    def add_private_origin_flag(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--private-origin",
+            default=None,
+            help="Optional Tailscale HTTPS origin (e.g. https://mac-mini.tail947973.ts.net:18088)",
+        )
+
     def add_json_flag(p: argparse.ArgumentParser) -> None:
         p.add_argument("--json", action="store_true", help="Emit JSON output")
 
     p_start = sub.add_parser("start", help="Start isolated Dev Preview stack")
     add_home_flag(p_start)
     add_port_flags(p_start)
+    add_private_origin_flag(p_start)
     p_start.add_argument("--python", default=None, help="Explicit Python 3.12 interpreter")
     p_start.add_argument("--dsh-source", default=None, help="Explicit built DSH directory")
     p_start.add_argument("--provision-dsh", action="store_true")
@@ -2123,6 +2619,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_restart = sub.add_parser("restart", help="Restart Dev Preview stack")
     add_home_flag(p_restart)
     add_port_flags(p_restart)
+    add_private_origin_flag(p_restart)
     p_restart.add_argument("--python", default=None, help="Explicit Python 3.12 interpreter")
     p_restart.add_argument("--dsh-source", default=None, help="Explicit built DSH directory")
     p_restart.add_argument("--provision-dsh", action="store_true")
@@ -2134,11 +2631,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p_status = sub.add_parser("status", help="Inspect Dev Preview runtime & HTTP health")
     add_home_flag(p_status)
     add_port_flags(p_status)
+    add_private_origin_flag(p_status)
     add_json_flag(p_status)
 
     p_doctor = sub.add_parser("doctor", help="Diagnose Dev Preview prerequisites & isolation")
     add_home_flag(p_doctor)
     add_port_flags(p_doctor)
+    add_private_origin_flag(p_doctor)
     p_doctor.add_argument("--python", default=None, help="Explicit Python 3.12 interpreter")
     add_json_flag(p_doctor)
 

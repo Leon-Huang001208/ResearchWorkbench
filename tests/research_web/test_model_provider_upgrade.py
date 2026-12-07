@@ -4107,7 +4107,7 @@ def test_target_manifest_preserves_old_lock_except_authorized_v5_combination(pro
     if profile == upgrade.FINGPT_MODE:
         expected["alphadesk_qa"] = True
     if profile == "reviewed-local-knowledge-v1":
-        expected["weknora_origin"] = "https://mac-mini-1.tail947973.ts.net:9443"
+        expected["weknora_origin"] = "https://mac-mini.tail947973.ts.net:9443"
     if profile in {
         upgrade.ASSET_V5_MODE,
         upgrade.ASSET_V6_MODE,
@@ -7221,14 +7221,14 @@ def test_local_knowledge_configuration_binds_origin_and_keeps_mcp_and_qa(enabled
     assert target == {
         **old_manifest,
         "code_commit": "new",
-        "weknora_origin": "https://mac-mini-1.tail947973.ts.net:9443",
+        "weknora_origin": "https://mac-mini.tail947973.ts.net:9443",
     }
     gateway = upgrade.gateway_configuration(state)
     assert gateway == {
         **old_gateway,
         "revision": "new",
         "binding": {"revision": "new"},
-        "weknora_origin": "https://mac-mini-1.tail947973.ts.net:9443",
+        "weknora_origin": "https://mac-mini.tail947973.ts.net:9443",
     }
     assert upgrade.gateway_configuration(state, previous=True) == old_gateway
     assert not upgrade.gateway_configuration_matches(
@@ -7257,7 +7257,7 @@ def test_local_knowledge_transaction_restores_origin_and_all_account_state(real_
     with BirthFence(home / "server", uid, transaction=state["transaction"]) as fence:
         result = upgrade.execute(make(fence), state)
     assert result["status"] == ("deployed" if fail is None else "rolled_back")
-    expected_origin = "https://mac-mini-1.tail947973.ts.net:9443"
+    expected_origin = "https://mac-mini.tail947973.ts.net:9443"
     manifest = upgrade.read_json(home / "install/manifest.json")
     gateway = upgrade.read_json(home / "server/resident.json")
     if fail:

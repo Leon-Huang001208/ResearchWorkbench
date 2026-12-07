@@ -2,7 +2,7 @@
 const messages = {
   invalid_credentials:'账号或密码不正确。', login_rate_limited:'登录尝试过多，请稍后再试。',
   username_exists:'这个账号已存在。', invalid_username:'账号需为3—64位字母、数字、下划线、点或短横线，并以字母开头。',
-  invalid_password:'密码至少需要12个字符。', last_active_admin:'不能停用最后一个管理员。',
+  invalid_password:'密码至少需要8个字符。', last_active_admin:'不能停用最后一个管理员。',
   primary_account_protected:'原常驻实例由原监督器管理，不能在此停止或停用。',
   login_required:'登录已过期，请重新登录。', forbidden:'没有管理用户的权限。',
 };

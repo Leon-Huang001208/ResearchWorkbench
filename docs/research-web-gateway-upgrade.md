@@ -108,7 +108,7 @@ fresh apply 沿原 BirthFence SQLite EX、安装作用域及 Operations，在最
 
 该入口复用 v4 三锁、BirthFence、空闲检查、全账号原件保全和恢复，保持既有模型、MCP 与
 `alphadesk_qa` 配置。主安装清单及网关配置新增固定 `weknora_origin`，值为
-`https://mac-mini-1.tail947973.ts.net:9443`；两端启动读取持久值，字段缺失保持旧行为。
+`https://mac-mini.tail947973.ts.net:9443`；两端启动读取持久值，字段缺失保持旧行为。
 安装合同只允许 `scripts/setup_web.py` 的固定 before/after blob，文件模式均须为 `100755`；
 其他安装锁、运行时和入口合同继续保持严格一致。构建使用隔离源码中的既有 QA 资产构建及 wheel 流程，
 不因此切换研究执行器。

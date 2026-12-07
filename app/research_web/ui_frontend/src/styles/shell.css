@@ -1732,102 +1732,1666 @@
   overflow: auto;
 }
 
+@property --rwb-orb-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes rwb-orb-shimmer {
+  from {
+    --rwb-orb-angle: 0deg;
+  }
+  to {
+    --rwb-orb-angle: 360deg;
+  }
+}
+
 .rwb-harness-bridge {
   position: fixed;
-  right: var(--space-4);
-  bottom: var(--space-4);
-  z-index: 45;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--space-2);
+  z-index: 240;
+  inline-size: 3rem;
+  block-size: 3rem;
 }
 
 .rwb-harness-fab {
+  position: relative;
+  inline-size: 3rem;
+  block-size: 3rem;
+  width: 3rem;
+  height: 3rem;
+  padding: 0;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-pill, 99rem);
-  border: 1px solid var(--line);
-  background: var(--accent, var(--primary, var(--surface)));
-  color: var(--accent-contrast, var(--surface));
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: var(--shadow-md, 0 0.5rem 1.5rem rgba(0, 0, 0, 0.18));
+  justify-content: center;
+  border-radius: 99rem;
+  border: 1px solid transparent;
+  background:
+    radial-gradient(
+      120% 100% at 50% 0%,
+      color-mix(in srgb, var(--text) 14%, var(--surface)) 0%,
+      color-mix(in srgb, var(--surface) 92%, var(--canvas)) 54%,
+      color-mix(in srgb, var(--canvas) 96%, var(--surface)) 100%
+    ) padding-box,
+    conic-gradient(
+      from var(--rwb-orb-angle),
+      color-mix(in srgb, var(--text) 12%, var(--line)) 0deg,
+      color-mix(in srgb, var(--text) 12%, var(--line)) 210deg,
+      color-mix(in srgb, var(--text) 48%, var(--accent)) 285deg,
+      color-mix(in srgb, var(--accent) 42%, var(--text)) 320deg,
+      color-mix(in srgb, var(--text) 12%, var(--line)) 360deg
+    ) border-box;
+  color: color-mix(in srgb, var(--text) 92%, var(--muted));
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  box-shadow:
+    0 0.75rem 1.75rem -0.25rem color-mix(in srgb, var(--canvas) 84%, transparent),
+    0 0.25rem 0.625rem color-mix(in srgb, var(--canvas) 62%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--text) 16%, transparent),
+    inset 0 -0.25rem 0.5rem color-mix(in srgb, var(--canvas) 68%, transparent);
+  animation: rwb-orb-shimmer 7.5s linear infinite;
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 180ms ease;
+}
+
+.rwb-harness-fab .ui-icon {
+  inline-size: 1.375rem;
+  block-size: 1.375rem;
+  width: 1.375rem;
+  height: 1.375rem;
+  color: inherit;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+
+.rwb-harness-fab:hover {
+  transform: translateY(-0.125rem) scale(1.06);
+  color: var(--text);
+  box-shadow:
+    0 1rem 2.25rem -0.25rem color-mix(in srgb, var(--canvas) 90%, transparent),
+    0 0.375rem 0.875rem color-mix(in srgb, var(--canvas) 68%, transparent),
+    0 0 1.25rem -0.25rem color-mix(in srgb, var(--accent) 32%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--text) 24%, transparent),
+    inset 0 -0.25rem 0.5rem color-mix(in srgb, var(--canvas) 62%, transparent);
+}
+
+.rwb-harness-fab:hover .ui-icon {
+  transform: scale(1.06);
+}
+
+.rwb-harness-fab:active {
+  transform: scale(0.95);
+}
+
+.rwb-harness-bridge.is-dragging .rwb-harness-fab {
+  cursor: grabbing;
+  transform: scale(1.08);
+  color: var(--text);
+  box-shadow:
+    0 1.25rem 2.75rem -0.25rem color-mix(in srgb, var(--canvas) 92%, transparent),
+    0 0 1.5rem -0.25rem color-mix(in srgb, var(--accent) 36%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--text) 24%, transparent);
+  transition: none;
+}
+
+.rwb-harness-fab[aria-expanded='true'] {
+  color: var(--text);
+  box-shadow:
+    0 0.75rem 1.75rem -0.25rem color-mix(in srgb, var(--canvas) 86%, transparent),
+    0 0 1.125rem -0.25rem color-mix(in srgb, var(--accent) 32%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--text) 22%, transparent);
 }
 
 .rwb-harness-drawer {
-  width: min(24rem, calc(100vw - 2rem));
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg, 0.75rem);
-  background: var(--surface);
+  position: absolute;
+  width: min(23.5rem, calc(100vw - 2rem));
+  border: 1px solid color-mix(in srgb, var(--text) 13%, var(--line));
+  border-radius: 0.9375rem;
+  background: color-mix(in srgb, var(--surface) 95%, var(--canvas));
+  -webkit-backdrop-filter: blur(1.25rem) saturate(1.15);
+  backdrop-filter: blur(1.25rem) saturate(1.15);
   color: var(--text);
-  box-shadow: var(--shadow-lg, 0 1rem 2.5rem rgba(0, 0, 0, 0.24));
+  box-shadow:
+    0 1.25rem 3rem color-mix(in srgb, var(--canvas) 72%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--text) 8%, transparent);
   overflow: hidden;
+  animation: rwb-agent-pop 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.rwb-harness-head {
+@keyframes rwb-agent-pop {
+  from {
+    opacity: 0;
+    transform: translateY(0.375rem) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.rwb-harness-bridge.drawer-above .rwb-harness-drawer {
+  bottom: calc(100% + 0.625rem);
+}
+
+.rwb-harness-bridge.drawer-below .rwb-harness-drawer {
+  top: calc(100% + 0.625rem);
+}
+
+.rwb-harness-bridge.drawer-align-right .rwb-harness-drawer {
+  right: 0;
+}
+
+.rwb-harness-bridge.drawer-align-left .rwb-harness-drawer {
+  left: 0;
+}
+
+.rwb-agent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.75rem 0.875rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
+}
+
+.rwb-agent-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5625rem;
+  min-width: 0;
+}
+
+.rwb-agent-avatar {
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rwb-agent-avatar .ui-icon {
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
+.rwb-agent-title-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4375rem;
+  min-width: 0;
+}
+
+.rwb-agent-title-text strong {
+  font-size: 0.84375rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.rwb-agent-context-pill {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 0.125rem 0.4375rem;
+  border-radius: 99rem;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 10.5rem;
+}
+
+.rwb-agent-close {
+  inline-size: 1.625rem;
+  block-size: 1.625rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.4375rem;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.rwb-agent-close .ui-icon {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+}
+
+.rwb-agent-close:hover {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text);
+}
+
+.rwb-agent-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6875rem;
+  padding: 0.75rem 0.875rem 0.8125rem;
+}
+
+.rwb-agent-role-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+}
+
+.rwb-agent-role-label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.rwb-agent-role-trigger {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 1.9375rem;
+  padding: 0 0.625rem;
+  border-radius: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--line) 92%, transparent);
+  background: color-mix(in srgb, var(--text) 3%, var(--canvas));
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.78125rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  cursor: pointer;
+  outline: none;
+  box-shadow: none;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.rwb-agent-role-trigger:hover,
+.rwb-agent-role-trigger.is-open {
+  border-color: color-mix(in srgb, var(--text) 22%, var(--line));
+  background: color-mix(in srgb, var(--text) 5.5%, var(--canvas));
+}
+
+.rwb-agent-role-trigger:focus,
+.rwb-agent-role-trigger:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--text) 28%, var(--line));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.rwb-agent-role-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.rwb-agent-role-div {
+  color: var(--muted);
+  font-weight: 400;
+  flex-shrink: 0;
+}
+
+.rwb-agent-role-sep {
+  color: color-mix(in srgb, var(--muted) 55%, transparent);
+  flex-shrink: 0;
+}
+
+.rwb-agent-role-name {
+  color: var(--text);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rwb-agent-select-chevron {
+  flex: 0 0 auto;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  transition: transform 150ms ease, color 120ms ease;
+}
+
+.rwb-agent-role-trigger.is-open .rwb-agent-select-chevron {
+  transform: rotate(180deg);
+  color: var(--text);
+}
+
+.rwb-agent-select-chevron .ui-icon {
+  inline-size: 0.8125rem;
+  block-size: 0.8125rem;
+}
+
+.rwb-agent-role-menu {
+  position: fixed;
+  z-index: 275;
+  max-height: 16rem;
+  overflow-y: auto;
+  padding: 0.375rem;
+  border-radius: 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--text) 13%, var(--line));
+  background: color-mix(in srgb, var(--surface) 95%, var(--canvas));
+  -webkit-backdrop-filter: blur(1.125rem) saturate(1.15);
+  backdrop-filter: blur(1.125rem) saturate(1.15);
+  box-shadow:
+    0 1rem 2.5rem color-mix(in srgb, var(--canvas) 76%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--text) 8%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  animation: rwb-agent-pop 120ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.rwb-agent-role-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.0625rem;
+}
+
+.rwb-agent-role-group-title {
+  padding: 0.1875rem 0.5rem 0.125rem;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: color-mix(in srgb, var(--muted) 72%, transparent);
+}
+
+.rwb-agent-role-option {
+  width: 100%;
+  min-height: 1.875rem;
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-radius: 0.4375rem;
+  background: transparent;
+  color: color-mix(in srgb, var(--text) 84%, var(--muted));
+  font-family: inherit;
+  font-size: 0.78125rem;
+  font-weight: 400;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.rwb-agent-role-option:hover,
+.rwb-agent-role-option:focus-visible {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text);
+}
+
+.rwb-agent-role-option.is-selected {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.rwb-agent-role-option-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rwb-agent-role-option-check {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text);
+  flex-shrink: 0;
+}
+
+.rwb-agent-role-option-check .ui-icon {
+  inline-size: 0.8125rem;
+  block-size: 0.8125rem;
+}
+
+.rwb-agent-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3125rem;
+}
+
+.rwb-agent-chip {
+  padding: 0.25rem 0.5625rem;
+  border-radius: 99rem;
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  background: color-mix(in srgb, var(--text) 2.5%, transparent);
+  color: color-mix(in srgb, var(--text) 78%, var(--muted));
+  font-size: 0.71875rem;
+  font-weight: 400;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.rwb-agent-chip:hover {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  border-color: color-mix(in srgb, var(--text) 16%, var(--line));
+  color: var(--text);
+}
+
+.rwb-agent-composer {
+  display: flex;
+  flex-direction: column;
+  border-radius: 0.6875rem;
+  border: 1px solid color-mix(in srgb, var(--line) 94%, transparent);
+  background: color-mix(in srgb, var(--text) 2%, var(--canvas));
+  overflow: hidden;
+  transition: border-color 130ms ease, box-shadow 130ms ease;
+}
+
+.rwb-agent-composer:focus-within {
+  border-color: color-mix(in srgb, var(--text) 28%, var(--line));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+.rwb-agent-composer textarea {
+  width: 100%;
+  min-height: 4.5rem;
+  padding: 0.625rem 0.75rem 0.375rem;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  resize: none;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.rwb-agent-composer textarea::placeholder {
+  color: color-mix(in srgb, var(--muted) 72%, transparent);
+}
+
+.rwb-agent-composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.375rem 0.5rem 0.4375rem;
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+.rwb-agent-composer-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.rwb-agent-tool-btn {
+  height: 1.6875rem;
+  padding: 0 0.5rem;
+  border: 0;
+  border-radius: 0.4375rem;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.71875rem;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.rwb-agent-tool-btn .ui-icon {
+  inline-size: 0.8125rem;
+  block-size: 0.8125rem;
+}
+
+.rwb-agent-tool-btn:hover:not(:disabled),
+.rwb-agent-tool-btn.is-configured {
+  background: color-mix(in srgb, var(--text) 6.5%, transparent);
+  color: var(--text);
+}
+
+.rwb-agent-send-btn {
+  height: 1.75rem;
+  padding: 0 0.75rem;
+  border: 0;
+  border-radius: 0.4375rem;
+  background: var(--text);
+  color: var(--canvas);
+  font-size: 0.75rem;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  cursor: pointer;
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.rwb-agent-send-btn .ui-icon {
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
+}
+
+.rwb-agent-send-btn:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.rwb-agent-send-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.rwb-agent-endpoint-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3125rem;
+  padding: 0.5625rem 0.625rem;
+  border-radius: 0.5625rem;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  background: color-mix(in srgb, var(--text) 2.5%, transparent);
+}
+
+.rwb-agent-endpoint-label {
+  font-size: 0.6875rem;
+  color: var(--muted);
+}
+
+.rwb-agent-endpoint-box input {
+  width: 100%;
+  height: 1.8125rem;
+  padding: 0 0.5rem;
+  border-radius: 0.4375rem;
+  border: 1px solid color-mix(in srgb, var(--line) 92%, transparent);
+  background: var(--canvas);
+  color: var(--text);
+  font-size: 0.75rem;
+}
+
+.rwb-agent-endpoint-box input:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--text) 28%, var(--line));
+}
+
+.rwb-agent-status {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* ==========================================================================
+   Minimalist Icon Dock Sidebar, Hover Flyout & Calm Neutral Workspace Shell
+   ========================================================================== */
+
+#app .app-shell.rwb-single-sidebar-shell,
+#app .app-shell.rwb-single-sidebar-shell.wide-page {
+  grid-template-columns: 3.75rem minmax(0, 1fr);
+  grid-template-rows: 3rem minmax(0, 1fr);
+}
+
+#app .app-shell.rwb-single-sidebar-shell.context-open {
+  grid-template-columns: 3.75rem minmax(0, 1fr) 20.625rem;
+}
+
+#app .app-shell.rwb-single-sidebar-shell.sidebar-collapsed,
+#app .app-shell.rwb-single-sidebar-shell.sidebar-collapsed.wide-page {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+
+#app .app-shell.rwb-single-sidebar-shell.sidebar-collapsed.context-open {
+  grid-template-columns: 0 minmax(0, 1fr) 20.625rem;
+}
+
+#app .app-shell.rwb-single-sidebar-shell.sidebar-collapsed .navigation-column {
+  display: none;
+}
+
+#app .app-shell.rwb-single-sidebar-shell .navigation-column {
+  display: flex;
+  flex-direction: row;
+  padding-bottom: 0;
+  background: color-mix(in srgb, var(--hover) 24%, var(--canvas));
+  border-inline-end: 1px solid var(--line);
+}
+
+#app .app-shell.rwb-single-sidebar-shell .navigation-column .primary-rail.rwb-icon-dock {
+  flex: 0 0 3.75rem;
+  width: 3.75rem;
+  max-width: 3.75rem;
+  min-width: 3.75rem;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  overflow: visible;
+}
+
+.rwb-dock-top {
+  width: 100%;
+  height: 3rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+#app .app-shell.rwb-single-sidebar-shell .rwb-dock-top .rail-brand.rwb-dock-brand {
+  inline-size: 2.25rem;
+  block-size: 2.25rem;
+  width: 2.25rem;
+  height: 2.25rem;
+  min-height: 2.25rem;
+  padding: 0;
+  margin: 0;
+  border-radius: 0.625rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+  text-decoration: none;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease;
+}
+
+#app .app-shell.rwb-single-sidebar-shell .rwb-dock-top .rail-brand.rwb-dock-brand:hover {
+  transform: scale(1.08);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+#app .app-shell.rwb-single-sidebar-shell .rwb-dock-top .brand-mark {
+  inline-size: 1.375rem;
+  block-size: 1.375rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#app .app-shell.rwb-single-sidebar-shell .rwb-dock-top .brand-mark img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+}
+
+#app .app-shell.rwb-single-sidebar-shell .rwb-dock-top .brand-name {
+  display: none;
+}
+
+.rwb-dock-utility {
+  width: 100%;
+  padding: 0.25rem 0 0.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.rwb-dock-sep {
+  inline-size: 1.375rem;
+  block-size: 1px;
+  background: color-mix(in srgb, var(--line) 85%, transparent);
+  margin: 0.125rem 0 0.5rem;
+  flex-shrink: 0;
+}
+
+#app .app-shell.rwb-single-sidebar-shell .navigation-column .primary-rail .search-trigger.rwb-dock-icon-btn,
+#app .app-shell.rwb-single-sidebar-shell .rwb-dock-footer .rail-link.rail-settings {
+  inline-size: 2.375rem;
+  block-size: 2.375rem;
+  width: 2.375rem;
+  height: 2.375rem;
+  min-width: 2.375rem;
+  min-height: 2.375rem;
+  max-width: 2.375rem;
+  padding: 0;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: 0.625rem;
+  background: transparent;
+  color: color-mix(in srgb, var(--muted) 84%, transparent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    box-shadow 180ms ease;
+}
+
+#app .app-shell.rwb-single-sidebar-shell .navigation-column .primary-rail .search-trigger.rwb-dock-icon-btn .ui-icon,
+#app .app-shell.rwb-single-sidebar-shell .rwb-dock-footer .rail-link.rail-settings .ui-icon {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  width: 1.125rem;
+  height: 1.125rem;
+  flex: 0 0 auto;
+}
+
+#app .app-shell.rwb-single-sidebar-shell .rwb-dock-footer .rail-link.rail-settings .rail-label {
+  display: none;
+}
+
+#app .app-shell.rwb-single-sidebar-shell .navigation-column .primary-rail .search-trigger.rwb-dock-icon-btn:hover,
+#app .app-shell.rwb-single-sidebar-shell .rwb-dock-footer .rail-link.rail-settings:hover {
+  transform: scale(1.1);
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  border-color: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+  box-shadow: 0 0.25rem 0.75rem color-mix(in srgb, var(--canvas) 45%, transparent);
+}
+
+#app .app-shell.rwb-single-sidebar-shell .rwb-dock-footer .rail-link.rail-settings.active {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+}
+
+#app .app-shell.rwb-single-sidebar-shell .navigation-column .primary-rail .primary-nav.rwb-dock-modules {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0.125rem 0 0.75rem;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.4375rem;
+  overflow: visible;
+}
+
+#app .app-shell.rwb-single-sidebar-shell .navigation-column .primary-rail .primary-nav.rwb-dock-modules::-webkit-scrollbar {
+  display: none;
+}
+
+.rwb-dock-module-btn {
+  position: relative;
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: 0 0 auto;
+  border-radius: 0.6875rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: color-mix(in srgb, var(--muted) 86%, transparent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  transform-origin: center center;
+  transition:
+    transform 210ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    box-shadow 200ms ease;
+}
+
+.rwb-dock-module-btn::before {
+  content: '';
+  position: absolute;
+  left: -0.625rem;
+  top: 50%;
+  inline-size: 0.1875rem;
+  block-size: 0;
+  border-radius: 0 1rem 1rem 0;
+  background: var(--text);
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: block-size 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease;
+}
+
+.rwb-dock-module-btn.is-active::before {
+  block-size: 1.125rem;
+  opacity: 0.88;
+}
+
+.rwb-dock-module-btn.is-active {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  border-color: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+}
+
+.rwb-dock-module-btn:hover,
+.rwb-dock-module-btn.is-hovered {
+  transform: scale(1.14);
+  background: color-mix(in srgb, var(--text) 13%, transparent);
+  border-color: color-mix(in srgb, var(--text) 14%, transparent);
+  color: var(--text);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text) 16%, transparent),
+    0 0.375rem 1rem color-mix(in srgb, var(--canvas) 52%, transparent);
+  z-index: 2;
+}
+
+.rwb-dock-module-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rwb-dock-module-glyph .ui-icon {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+#app .app-shell.rwb-single-sidebar-shell .navigation-column .primary-rail .navigation-footer.rwb-dock-footer {
+  margin-top: auto;
+  padding: 0.5rem 0 0.625rem;
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 100%;
+  flex-shrink: 0;
+}
+
+/* Hover Flyout Card (portal to document.body) */
+@keyframes rwb-dock-flyout-in {
+  from {
+    opacity: 0;
+    transform: translateX(-0.375rem) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.rwb-dock-flyout {
+  position: fixed;
+  z-index: 260;
+  min-width: 10.75rem;
+  max-width: 14.5rem;
+  padding: 0.375rem;
+  border-radius: 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--text) 12%, var(--line));
+  background: color-mix(in srgb, var(--surface) 92%, var(--canvas));
+  -webkit-backdrop-filter: blur(1rem) saturate(1.15);
+  backdrop-filter: blur(1rem) saturate(1.15);
+  box-shadow:
+    0 0.75rem 2rem color-mix(in srgb, var(--canvas) 72%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--text) 8%, transparent);
+  animation: rwb-dock-flyout-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Invisible hover bridge between dock icon and flyout card */
+.rwb-dock-flyout::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1rem;
+  width: 1rem;
+}
+
+.rwb-dock-flyout-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.5rem 0.5rem;
+  margin-bottom: 0.25rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+}
+
+.rwb-dock-flyout-head-icon {
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  border-radius: 0.4375rem;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rwb-dock-flyout-head-icon .ui-icon {
+  inline-size: 0.9375rem;
+  block-size: 0.9375rem;
+}
+
+.rwb-dock-flyout-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.rwb-dock-flyout-count {
+  margin-inline-start: auto;
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--muted) 70%, transparent);
+  padding: 0.0625rem 0.375rem;
+  border-radius: 99rem;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+.rwb-dock-flyout-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.rwb-dock-flyout-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5625rem;
+  min-height: 2rem;
+  padding: 0.3125rem 0.5625rem;
+  border-radius: 0.5rem;
+  color: color-mix(in srgb, var(--text) 78%, var(--muted));
+  font-size: 0.8125rem;
+  font-weight: 400;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, transform 140ms ease;
+}
+
+.rwb-dock-flyout-item .ui-icon {
+  inline-size: 0.9375rem;
+  block-size: 0.9375rem;
+  flex-shrink: 0;
+  color: color-mix(in srgb, var(--muted) 82%, transparent);
+  transition: color 120ms ease;
+}
+
+.rwb-dock-flyout-item:hover {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text);
+  transform: translateX(0.0625rem);
+}
+
+.rwb-dock-flyout-item:hover .ui-icon {
+  color: var(--text);
+}
+
+.rwb-dock-flyout-item.active,
+.rwb-dock-flyout-item[aria-current='page'] {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.rwb-dock-flyout-item.active .ui-icon,
+.rwb-dock-flyout-item[aria-current='page'] .ui-icon {
+  color: var(--text);
+}
+
+.rwb-dock-flyout-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rwb-dock-flyout-dot {
+  inline-size: 0.375rem;
+  block-size: 0.375rem;
+  border-radius: 99rem;
+  background: var(--text);
+  opacity: 0.82;
+  flex-shrink: 0;
+}
+
+/* Minimal tooltip pill for Brand / Search / Settings */
+.rwb-dock-tooltip {
+  position: fixed;
+  z-index: 260;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3125rem 0.625rem;
+  border-radius: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--text) 12%, var(--line));
+  background: color-mix(in srgb, var(--surface) 94%, var(--canvas));
+  -webkit-backdrop-filter: blur(0.75rem);
+  backdrop-filter: blur(0.75rem);
+  box-shadow: 0 0.5rem 1.25rem color-mix(in srgb, var(--canvas) 68%, transparent);
+  color: var(--text);
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.rwb-dock-tooltip-kbd {
+  font-size: 0.6875rem;
+  color: var(--muted);
+  padding: 0.0625rem 0.3125rem;
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+/* Sleek 3rem Topbar with unified sidebar toggle + in-app back/forward + minimalist breadcrumb */
+#app .app-shell.rwb-single-sidebar-shell .topbar.rwb-topbar,
+#app > .app-shell.rwb-single-sidebar-shell.sidebar-collapsed .topbar.rwb-topbar,
+#app > .app-shell.rwb-single-sidebar-shell.sidebar-collapsed .topbar.rwb-topbar:has(.runtime-status) {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 3rem;
+  min-height: 3rem;
+  padding: 0 1rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--canvas);
+}
+
+.topbar-nav-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  flex-shrink: 0;
+}
+
+.rwb-topbar-nav-btn {
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  width: 1.75rem;
+  height: 1.75rem;
+  min-width: 1.75rem;
+  min-height: 1.75rem;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: color-mix(in srgb, var(--muted) 80%, transparent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.rwb-topbar-nav-btn .ui-icon {
+  inline-size: 0.9375rem;
+  block-size: 0.9375rem;
+  width: 0.9375rem;
+  height: 0.9375rem;
+  flex: 0 0 auto;
+}
+
+.rwb-topbar-nav-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text);
+}
+
+.rwb-topbar-nav-btn:disabled {
+  opacity: 0.28;
+  cursor: default;
+}
+
+.topbar-nav-sep {
+  inline-size: 1px;
+  block-size: 0.875rem;
+  background: color-mix(in srgb, var(--line) 90%, transparent);
+  margin: 0 0.125rem;
+  flex-shrink: 0;
+}
+
+#app .app-shell .topbar-breadcrumb {
+  gap: var(--space-1-5);
+  font-size: 0.8125rem;
+}
+
+#app .app-shell .topbar-crumb-module {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+#app .app-shell .topbar-crumb-sep {
+  color: color-mix(in srgb, var(--muted) 60%, transparent);
+  font-size: 0.75rem;
+}
+
+#app .app-shell .topbar-crumb-section {
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rwb-dock-module-btn,
+  .rwb-dock-flyout,
+  .rwb-dock-flyout-item,
+  .rwb-cmdk-dialog,
+  .rwb-cmdk-backdrop,
+  .rwb-harness-fab,
+  .rwb-harness-fab::before,
+  .rwb-harness-drawer,
+  .rwb-agent-role-menu {
+    animation: none;
+    transition: none;
+  }
+
+  .rwb-dock-module-btn:hover,
+  .rwb-dock-module-btn.is-hovered {
+    transform: none;
+  }
+}
+
+/* ==========================================================================
+   Centered Command Palette (⌘K Search Dialog)
+   ========================================================================== */
+
+@keyframes rwb-cmdk-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes rwb-cmdk-pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -0.5rem) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+.rwb-cmdk-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 280;
+  background: color-mix(in srgb, var(--canvas) 56%, transparent);
+  -webkit-backdrop-filter: blur(0.25rem);
+  backdrop-filter: blur(0.25rem);
+  animation: rwb-cmdk-fade 140ms ease both;
+}
+
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog {
+  position: fixed;
+  top: 14vh;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  width: min(36rem, calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
+  margin: 0;
+  padding: 0;
+  border-radius: 0.875rem;
+  border: 1px solid color-mix(in srgb, var(--text) 14%, var(--line));
+  background: color-mix(in srgb, var(--surface) 94%, var(--canvas));
+  -webkit-backdrop-filter: blur(1.25rem) saturate(1.15);
+  backdrop-filter: blur(1.25rem) saturate(1.15);
+  box-shadow:
+    0 1.5rem 3.5rem color-mix(in srgb, var(--canvas) 78%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--text) 9%, transparent);
+  z-index: 290;
+  overflow: hidden;
+  animation: rwb-cmdk-pop 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog[hidden] {
+  display: none;
+}
+
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog .global-search.rwb-cmdk-shell,
+#app .app-shell .topbar.search-open .search-popover.rwb-cmdk-dialog .global-search.rwb-cmdk-shell {
+  position: static;
+  inset: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.rwb-cmdk-input-row {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.75rem 0.9375rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+}
+
+.rwb-cmdk-search-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: color-mix(in srgb, var(--muted) 80%, transparent);
+  flex-shrink: 0;
+}
+
+.rwb-cmdk-search-icon .ui-icon {
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog #global-search,
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog #global-search:hover,
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog #global-search:focus,
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog #global-search:focus-visible {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 1.75rem;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.9375rem;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog #global-search::placeholder {
+  color: color-mix(in srgb, var(--muted) 68%, transparent);
+}
+
+.rwb-cmdk-esc-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.4375rem;
+  padding: 0 0.4375rem;
+  border-radius: 0.375rem;
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.rwb-cmdk-esc-btn:hover {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  border-color: color-mix(in srgb, var(--text) 16%, var(--line));
+  color: var(--text);
+}
+
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog .global-results.rwb-cmdk-body {
+  position: static;
+  inset: auto;
+  width: 100%;
+  max-height: min(24rem, 54vh);
+  overflow-y: auto;
+  padding: 0.5rem;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.rwb-cmdk-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.rwb-cmdk-group-title {
+  padding: 0.25rem 0.5625rem 0.1875rem;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: color-mix(in srgb, var(--muted) 72%, transparent);
+}
+
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog .rwb-cmdk-item {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.375rem 0.5625rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: color-mix(in srgb, var(--text) 88%, var(--muted));
+  font-size: 0.8125rem;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog .rwb-cmdk-item:hover,
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog .rwb-cmdk-item:focus,
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog .rwb-cmdk-item:focus-visible {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+  outline: none;
+  box-shadow: none;
+}
+
+.rwb-cmdk-item-icon {
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  border-radius: 0.4375rem;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: color-mix(in srgb, var(--muted) 90%, transparent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rwb-cmdk-item-icon .ui-icon {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+}
+
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog .rwb-cmdk-item:hover .rwb-cmdk-item-icon,
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog .rwb-cmdk-item:focus .rwb-cmdk-item-icon {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+}
+
+.rwb-cmdk-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog .rwb-cmdk-item-main strong {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: inherit;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog .rwb-cmdk-item-desc,
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog .rwb-cmdk-item-main .native-search-snippet {
+  font-size: 0.75rem;
+  color: color-mix(in srgb, var(--muted) 78%, transparent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#app .app-shell .topbar .search-popover.rwb-cmdk-dialog .rwb-cmdk-item-tag {
+  flex: 0 0 auto;
+  font-size: 0.6875rem;
+  color: color-mix(in srgb, var(--muted) 74%, transparent);
+  padding: 0.125rem 0.4375rem;
+  border-radius: 0.375rem;
+  background: color-mix(in srgb, var(--text) 4.5%, transparent);
+}
+
+.rwb-cmdk-status,
+.rwb-cmdk-empty {
+  margin: 0;
+  padding: 0.5rem 0.625rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.rwb-cmdk-empty {
+  padding: 1.5rem 0.75rem;
+  text-align: center;
+}
+
+.rwb-cmdk-footer {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  padding: 0.5rem 0.9375rem;
+  border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  background: color-mix(in srgb, var(--text) 2%, transparent);
+  font-size: 0.6875rem;
+  color: color-mix(in srgb, var(--muted) 74%, transparent);
+}
+
+.rwb-cmdk-footer kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.125rem;
+  padding: 0.0625rem 0.3125rem;
+  margin-inline-end: 0.25rem;
+  border-radius: 0.25rem;
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.65625rem;
+}
+
+/* Market & Workspace Page Header — targeting REAL .market-page-head classes */
+#app .app-shell #main .market-page-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border-bottom: 1px solid var(--line);
-}
-
-.rwb-harness-sub {
-  display: block;
-  font-size: 0.78rem;
-  color: var(--muted);
-  margin-top: 2px;
-}
-
-.rwb-harness-body {
-  display: flex;
-  flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-3);
+  padding-bottom: var(--space-3);
+  margin-bottom: var(--space-4);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
 }
 
-.rwb-harness-field {
+#app .app-shell #main .market-page-title h1 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+#app .app-shell #main .market-page-title .rwb-muted,
+#app .app-shell #main .market-page-title p {
+  margin: 0.25rem 0 0;
+  font-size: 0.8125rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+#app .app-shell #main .market-page-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+#app .app-shell #main .market-page-actions button {
+  min-height: 1.875rem;
+  block-size: 1.875rem;
+  padding: 0 0.625rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+  color: var(--text);
+  font-size: 0.75rem;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+#app .app-shell #main .market-page-actions button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  border-color: color-mix(in srgb, var(--text) 16%, var(--line));
+}
+
+#app .app-shell #main .market-page-actions button .ui-icon {
+  inline-size: 0.8125rem;
+  block-size: 0.8125rem;
+  color: var(--muted);
+}
+
+/* Calm T3 Code Empty State (solid subtle hairline, muted copy) */
+#app .app-shell #main .rwb-state[data-variant='empty'] {
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--text) 2%, transparent);
+  padding: 2rem 1.25rem;
+  text-align: center;
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  font-size: 0.85rem;
+  align-items: center;
+  gap: 0.25rem;
 }
 
-.rwb-harness-field select,
-.rwb-harness-field textarea,
-.rwb-harness-config input {
-  width: 100%;
-  padding: var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--bg, var(--surface));
-  color: var(--text);
-  font: inherit;
-}
-
-.rwb-harness-config {
-  font-size: 0.8rem;
+#app .app-shell #main .rwb-state[data-variant='empty'] h2,
+#app .app-shell #main .rwb-state[data-variant='empty'] h3,
+#app .app-shell #main .rwb-state[data-variant='empty'] strong {
+  font-size: 0.8125rem;
+  font-weight: 500;
   color: var(--muted);
-}
-
-.rwb-harness-config summary {
-  cursor: pointer;
-  margin-bottom: var(--space-1);
-}
-
-.rwb-harness-status {
   margin: 0;
-  font-size: 0.82rem;
-  color: var(--muted);
 }
 
-.rwb-harness-actions {
+#app .app-shell #main .rwb-state[data-variant='empty'] p {
+  font-size: 0.75rem;
+  color: color-mix(in srgb, var(--muted) 72%, transparent);
+  margin: 0;
+}
+
+/* Market Event Timeline: calm neutral surfaces & consistent 1.875rem controls */
+#app .app-shell #main .md-timeline-panel {
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--text) 2%, transparent);
+}
+
+#app .app-shell #main .md-timeline-controls {
   display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
+  align-items: center;
+  gap: var(--space-1-5);
   flex-wrap: wrap;
+}
+
+#app .app-shell #main .md-timeline-controls > button,
+#app .app-shell #main .md-timeline-controls .rwb-btn {
+  min-height: 1.875rem;
+  block-size: 1.875rem;
+  padding: 0 0.625rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+  color: var(--text);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+#app .app-shell #main .md-timeline-controls > button:hover:not(:disabled),
+#app .app-shell #main .md-timeline-controls .rwb-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+#app .app-shell #main .md-jump-date-form {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-inline-start: var(--space-1);
+}
+
+#app .app-shell #main .md-jump-date {
+  min-height: 1.875rem;
+  block-size: 1.875rem;
+  padding: 0 0.5rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+  color: var(--text);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+#app .app-shell #main .md-jump-date:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--text) 28%, var(--line));
+}
+
+#app .app-shell #main .md-chart-points button,
+#app .app-shell #main .md-time-day {
+  min-height: 1.875rem;
+  padding: 0.25rem 0.625rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+#app .app-shell #main .md-chart-points button:hover,
+#app .app-shell #main .md-time-day:hover {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text);
+}
+
+#app .app-shell #main .md-chart-points button.active,
+#app .app-shell #main .md-chart-points button[aria-pressed='true'],
+#app .app-shell #main .md-time-day.active,
+#app .app-shell #main .md-time-day[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--text) 20%, var(--line));
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+  font-weight: 500;
+}
+
+@media (max-width: 65.625rem) {
+  #app .app-shell.rwb-single-sidebar-shell,
+  #app .app-shell.rwb-single-sidebar-shell.wide-page,
+  #app .app-shell.rwb-single-sidebar-shell.context-open {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 3rem minmax(0, 1fr);
+  }
 }

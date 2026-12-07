@@ -9,7 +9,7 @@ import pytest
 
 from research_workbench_entrypoint import bootstrap, server
 
-PERSISTED_ORIGIN = "https://mac-mini-1.tail947973.ts.net:9443"
+PERSISTED_ORIGIN = "https://mac-mini.tail947973.ts.net:9443"
 
 
 @pytest.fixture

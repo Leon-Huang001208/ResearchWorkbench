@@ -409,15 +409,75 @@ function ModuleSecondarySidebar(props: ModuleSidebarProps) {
             <p className="small muted">未找到匹配的设置项</p>
           )
         ) : (
-          props.links.map((link) => (
-            <a
-              key={`${link.href}::${link.label}`}
-              href={link.href}
-              aria-current={link.active ? 'page' : undefined}
-            >
-              {link.label}
-            </a>
-          ))
+          props.links.map((link) => {
+            const hrefLower = String(link.href || '').toLowerCase();
+            const inferredIcon =
+              (link.icon && hasShellIcon(link.icon) && link.icon) ||
+              (hrefLower.includes('/market/dashboard') || hrefLower === '#/market'
+                ? 'gauge'
+                : hrefLower.includes('/market/quotes')
+                  ? 'candles'
+                  : hrefLower.includes('/market/cn')
+                    ? 'globe'
+                    : hrefLower.includes('/market/sectors')
+                      ? 'network'
+                      : hrefLower.includes('/market/calendar')
+                        ? 'calendarClock'
+                        : hrefLower.includes('/market/workbench')
+                          ? 'slidersHorizontal'
+                          : hrefLower.includes('/assets/funds')
+                            ? 'database'
+                            : hrefLower.includes('/assets/indexes')
+                              ? 'gauge'
+                              : hrefLower.includes('/assets/bonds')
+                                ? 'document'
+                                : hrefLower.includes('/assets')
+                                  ? 'candles'
+                                  : hrefLower.includes('/intel/hot')
+                                    ? 'flame'
+                                    : hrefLower.includes('/intel/signals')
+                                      ? 'radar'
+                                      : hrefLower.includes('/intel/search')
+                                        ? 'search'
+                                        : hrefLower.includes('/intel/dossiers')
+                                          ? 'book'
+                                          : hrefLower.includes('/aihot')
+                                            ? 'newspaper'
+                                            : hrefLower.includes('/intel')
+                                              ? 'radar'
+                                              : hrefLower.includes('/frameworks')
+                                                ? 'network'
+                                                : hrefLower.includes('/simulation/etf')
+                                                  ? 'flask'
+                                                  : hrefLower.includes('/simulation/strategies')
+                                                    ? 'slidersHorizontal'
+                                                    : hrefLower.includes('/simulation/events')
+                                                      ? 'calendarClock'
+                                                      : hrefLower.includes('/simulation/scores')
+                                                        ? 'gauge'
+                                                        : hrefLower.includes('kind=connector')
+                                                          ? 'plug'
+                                                          : hrefLower.includes('kind=plugin')
+                                                            ? 'grid'
+                                                            : hrefLower.includes('view=mine')
+                                                              ? 'user'
+                                                              : hrefLower.includes('/skills')
+                                                                ? 'spark'
+                                                                : hrefLower.includes('/history')
+                                                                  ? 'calendarClock'
+                                                                  : 'document');
+            const iconName = hasShellIcon(inferredIcon) ? inferredIcon : 'document';
+            return (
+              <a
+                key={`${link.href}::${link.label}`}
+                href={link.href}
+                aria-current={link.active ? 'page' : undefined}
+              >
+                <ShellIcon name={iconName} />
+                <span>{link.label}</span>
+              </a>
+            );
+          })
         )}
         {props.emptyText ? <p className="small muted">{props.emptyText}</p> : null}
       </nav>
