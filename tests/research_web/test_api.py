@@ -446,7 +446,11 @@ def test_ordinary_task_receives_truthful_capability_and_data_readiness(api, monk
         ),
     )
 
-    client, native, _ = api
+    client, native, service = api
+    mc_row = service.capabilities.row("market-commentary")
+    mc_row["draft"]["metadata"]["data_requirements"] = []
+    mc_row["versions"][str(mc_row["version"])]["metadata"]["data_requirements"] = []
+    service.capabilities.save()
     sid = client.post("/api/research/sessions", json={}).json()["id"]
     response = client.post(
         f"/api/research/sessions/{sid}/messages",
