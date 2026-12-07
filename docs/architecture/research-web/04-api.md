@@ -679,7 +679,12 @@ MCP staging、安装 payload、清单与确认令牌目录的 Windows mode 修�
 | POST | `/api/research/assets/observations/{observation_id}/blocks/{block}/refresh` | `app/research_web/asset_routes.py` |
 | GET | `/api/research/watchlists` | `app/research_web/asset_routes.py` |
 | POST | `/api/research/watchlists` | `app/research_web/asset_routes.py` |
+| PUT | `/api/research/watchlists/order` | `app/research_web/asset_routes.py` |
+| PATCH | `/api/research/watchlists/{watchlist_id}` | `app/research_web/asset_routes.py` |
+| DELETE | `/api/research/watchlists/{watchlist_id}` | `app/research_web/asset_routes.py` |
 | POST | `/api/research/watchlists/{watchlist_id}/items` | `app/research_web/asset_routes.py` |
+| PUT | `/api/research/watchlists/{watchlist_id}/items/order` | `app/research_web/asset_routes.py` |
+| DELETE | `/api/research/watchlists/{watchlist_id}/items/{asset}` | `app/research_web/asset_routes.py` |
 | POST | `/api/research/watchlists/{watchlist_id}/imports/preview` | `app/research_web/asset_routes.py` |
 | POST | `/api/research/watchlists/{watchlist_id}/imports/{import_id}/confirm` | `app/research_web/asset_routes.py` |
 | GET | `/api/research/asset-notes` | `app/research_web/asset_routes.py` |

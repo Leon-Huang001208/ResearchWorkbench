@@ -265,3 +265,5 @@ MCP 手册按「数据工具（DataHub Tools）」统一命名列出七个 Wind 
 
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：静态文档中心同步扩展至 9 域 63 业务工具与 10 个 `rwb_*` 协议配套工具，并更新 `DOCUMENT_NAMES` 与 `datahub-tools-catalog.json`。**
+
+<!-- sync-note 2026-12-07: 连接器 63 工具文档与在线调试、69 个公开内置技能（含 6 产业 Agent 专属技能）、Inbound MCP 只读技能发现（list_skills/get_skill_guide）、工具路由优先级与进程内最近调用遥测、Harness 多视角组合、设置中心「历史归档」（#/settings/legacy）及自选分组管理接口已同步核对。 -->

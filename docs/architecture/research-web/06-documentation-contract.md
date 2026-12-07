@@ -173,3 +173,5 @@ Skill 参考（「Skills（研究技能）」）通过既有文档中心生成 `
 
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：同步更新静态文档允许清单与 9 域 63 工具契约页面，验证 `check_documentation_governance.mjs` 与 `test_documentation_center.py` 全部通过。**
+
+<!-- sync-note 2026-12-07: 连接器 63 工具文档与在线调试、69 个公开内置技能（含 6 产业 Agent 专属技能）、Inbound MCP 只读技能发现（list_skills/get_skill_guide）、工具路由优先级与进程内最近调用遥测、Harness 多视角组合、设置中心「历史归档」（#/settings/legacy）及自选分组管理接口已同步核对。 -->
