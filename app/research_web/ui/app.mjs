@@ -1115,6 +1115,7 @@ function buildSettingsModel() {
     onSaveChartPreferences: saveSettingsChartPreferences,
     operationsProps: section === 'operations' ? getPhase3Builders().buildOperationsModel('operations') : null,
     progressProps: section === 'progress' ? getPhase3Builders().buildProgressModel() : null,
+    onMountPluginHost: () => { pluginWorkspace.sync(); },
   };
 }
 
@@ -1727,7 +1728,14 @@ function render() {
   if (!focusFromOverlay && !paintFocusedElement) {
     if (focusId) {
       const replacement = document.getElementById(focusId);
-      if (replacement && !replacement.disabled) { replacement.focus({ preventScroll: true }); if (selection && selection.start !== null) replacement.setSelectionRange?.(selection.start, selection.end); }
+      if (
+        replacement &&
+        !replacement.disabled &&
+        !(replacement === document.activeElement && inReactPhase3OwnedDom(replacement))
+      ) {
+        replacement.focus({ preventScroll: true });
+        if (selection && selection.start !== null) replacement.setSelectionRange?.(selection.start, selection.end);
+      }
     }
     else if (modelPanelFocus && modelSettingsPanel) {
       const replacement = modelPanelFocus.node.isConnected ? modelPanelFocus.node : [...modelSettingsPanel.element.querySelectorAll('[data-mp-action]')].find(node=>node.dataset.mpAction===modelPanelFocus.action&&node.dataset.profile===modelPanelFocus.profile);
@@ -2224,6 +2232,7 @@ async function showRoute() {
   sidebarCollapsed = isNativeFinGPTEntry(requestedRoute) ? true : ['claw','fingpt'].includes(requestedRoute.page) ? conversationNavigation.state(requestedRoute.page).view.collapsed : modulePreferences.get(moduleKey(requestedRoute));
   sessionActions.cancelProjectMenuTimers();
   let previousSkillsView = capabilityState.view;
+  const previousSkillsKind = capabilityState.kindFilter;
   if (requestedRoute.page === 'skills') {
     const previousKind = capabilityState.kindFilter;
     const nextKind = requestedRoute.capabilityKind || 'skill';
@@ -2251,7 +2260,12 @@ async function showRoute() {
   if (state.route.page === 'progress') return progress.open();
   if (state.route.settingsSectionFallback) safeLog('settings_section_fallback');
   if (['fingpt', 'claw', 'qa', 'specialist'].includes(state.route.page)) researchDraftRoute = { ...state.route };
-  document.querySelector('#main')?.scrollTo({ top: 0 });
+  const stayedOnConnectorModalToggle =
+    state.route.page === 'skills' &&
+    previousSkillsKind === 'connector' &&
+    state.route.capabilityKind === 'connector' &&
+    (capabilityState.view === 'market' || previousSkillsView === 'market');
+  if (!stayedOnConnectorModalToggle) document.querySelector('#main')?.scrollTo({ top: 0 });
   await loadWorkflowVersion();
   if (['claw', 'fingpt'].includes(state.route.page)) { sidebarCollapsed = conversationNavigation.state(state.route.page).view.collapsed; await conversationNavigation.load(state.route.page, true); }
   if (state.route.page === 'history') await loadCatalog([state.route.historyView === 'deleted' ? 'deletedSessions' : 'sessions']);
@@ -2292,17 +2306,33 @@ async function showRoute() {
   }
   if (state.route.page === 'skills') {
     const nextKind = state.route.capabilityKind || 'skill';
+    const stayedOnConnector = previousSkillsKind === 'connector' && nextKind === 'connector';
     capabilityState.view = state.route.capabilityView || 'library';
     capabilityState.kindFilter = nextKind;
     capabilityState.context = state.route.capabilityContext || '';
     capabilityState.dataView = capabilityState.context === 'data' && capabilityState.view === 'connections' ? 'sources' : 'capabilities';
     if (['skill', 'workflow'].includes(nextKind)) capabilityState.kind = nextKind;
-    if (nextKind === 'connector') await mcpController.loadRuntimeInventory();
-    if (nextKind !== 'plugin') await loadCatalog(['capabilities', 'tools', 'reportWorkflows', 'dataCatalog', 'connections', 'sessions']);
-    else render();
-    if (nextKind === 'skill' && capabilityState.view === 'plans') await loadCatalog(['automations', 'automationRuns', 'deliveryChannels']);
-    if (nextKind === 'connector' && capabilityState.view === 'market') await mcpController.loadMarketplace({ reloadRegistries: !mcpController.state.registries.length });
-    else if (previousSkillsView === 'market') mcpController.resetOnContextChange({ resetDetailOnly: true });
+    if (nextKind === 'connector' && capabilityState.view === 'market') {
+      const marketTasks = [
+        mcpController.loadMarketplace({ reloadRegistries: !mcpController.state.registries.length }),
+      ];
+      if (!stayedOnConnector) marketTasks.push(mcpController.loadRuntimeInventory());
+      if (!stayedOnConnector || !catalog.tools?.length) {
+        marketTasks.push(loadCatalog(['capabilities', 'tools', 'reportWorkflows', 'dataCatalog', 'connections', 'sessions']));
+      }
+      await Promise.all(marketTasks);
+    } else {
+      if (nextKind === 'connector' && (!stayedOnConnector || previousSkillsView !== 'market')) {
+        await mcpController.loadRuntimeInventory();
+      }
+      if (nextKind !== 'plugin' && !(stayedOnConnector && previousSkillsView === 'market' && catalog.tools?.length)) {
+        await loadCatalog(['capabilities', 'tools', 'reportWorkflows', 'dataCatalog', 'connections', 'sessions']);
+      } else {
+        render();
+      }
+      if (nextKind === 'skill' && capabilityState.view === 'plans') await loadCatalog(['automations', 'automationRuns', 'deliveryChannels']);
+      if (previousSkillsView === 'market') mcpController.resetOnContextChange({ resetDetailOnly: true });
+    }
   }
   if (state.route.page === 'claw') {
     try { const projects = await api.clawProjects(); if (ticket === pageGeneration) clawActions.workspace.projects = projects.items || []; }
@@ -2483,8 +2513,12 @@ function handleInput(event) {
   }
 }
 root.addEventListener('input', handleInput);
-root.addEventListener('compositionstart', event => { composingInput = event.target; });
+root.addEventListener('compositionstart', event => {
+  if (inReactPhase3OwnedDom(event.target)) return;
+  composingInput = event.target;
+});
 root.addEventListener('compositionend', event => {
+  if (inReactPhase3OwnedDom(event.target)) return;
   composingInput = null;
   handleInput(event);
   if (renderAfterComposition) { renderAfterComposition = false; render(); }

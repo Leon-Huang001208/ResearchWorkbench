@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { hasShellIcon, ShellIcon } from './icons';
 
@@ -106,7 +106,6 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     items: [
       { id: 'skill', label: '技能', href: '#/skills?kind=skill', icon: 'spark' },
       { id: 'connector', label: '连接器', href: '#/skills?kind=connector', icon: 'plug' },
-      { id: 'plugin', label: '插件', href: '#/skills?kind=plugin', icon: 'grid' },
     ],
   },
 ];
@@ -160,6 +159,9 @@ interface FlyoutState {
   group: ModuleGroupDef;
   top: number;
   left: number;
+  gliding: boolean;
+  direction: 1 | -1 | 0;
+  closing: boolean;
 }
 
 interface TooltipState {
@@ -220,35 +222,72 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
     normalizeRouteHash(typeof window !== 'undefined' ? window.location?.hash || '' : ''),
   );
   const [overlay, setOverlay] = useState<DockOverlayState>(null);
+  const [flyoutHeight, setFlyoutHeight] = useState<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
+  const unmountTimerRef = useRef<number | null>(null);
+  const flyoutBodyRef = useRef<HTMLDivElement | null>(null);
 
   const clearCloseTimer = useCallback(() => {
-    if (closeTimerRef.current !== null) {
+    if (closeTimerRef.current !== null && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
+    }
+    if (unmountTimerRef.current !== null && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+      window.clearTimeout(unmountTimerRef.current);
+      unmountTimerRef.current = null;
     }
   }, []);
 
   const scheduleClose = useCallback(() => {
     clearCloseTimer();
-    closeTimerRef.current = window.setTimeout(() => {
+    if (typeof window === 'undefined' || typeof window.setTimeout !== 'function') {
       setOverlay(null);
+      return;
+    }
+    closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = null;
+      setOverlay((prev) => {
+        if (!prev) return null;
+        if (prev.kind === 'module') {
+          if (
+            typeof window !== 'undefined' &&
+            typeof window.matchMedia === 'function' &&
+            (window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+              document.documentElement?.dataset?.motion === 'reduced')
+          ) {
+            return null;
+          }
+          unmountTimerRef.current = window.setTimeout(() => {
+            unmountTimerRef.current = null;
+            setOverlay(null);
+            setFlyoutHeight(null);
+          }, 135);
+          return { ...prev, closing: true };
+        }
+        return null;
+      });
     }, 150);
   }, [clearCloseTimer]);
 
   const closeImmediately = useCallback(() => {
     clearCloseTimer();
     setOverlay(null);
+    setFlyoutHeight(null);
   }, [clearCloseTimer]);
 
   useEffect(() => {
     const syncHash = () => {
       setCurrentHash(normalizeRouteHash(typeof window !== 'undefined' ? window.location?.hash || '' : ''));
+      clearCloseTimer();
       setOverlay(null);
+      setFlyoutHeight(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOverlay(null);
+      if (e.key === 'Escape') {
+        clearCloseTimer();
+        setOverlay(null);
+        setFlyoutHeight(null);
+      }
     };
     syncHash();
     window?.addEventListener?.('hashchange', syncHash);
@@ -260,18 +299,52 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
     };
   }, [clearCloseTimer]);
 
+  const flyoutPageKey = overlay?.kind === 'module' ? overlay.group.page : null;
+  useLayoutEffect(() => {
+    if (!flyoutPageKey || !flyoutBodyRef.current) return;
+    const nextHeight = flyoutBodyRef.current.offsetHeight;
+    if (nextHeight > 0) {
+      setFlyoutHeight(nextHeight);
+    }
+  }, [flyoutPageKey]);
+
   const openModuleFlyout = useCallback(
     (group: ModuleGroupDef, el: HTMLElement) => {
       clearCloseTimer();
       const rect = el.getBoundingClientRect();
-      const estimatedHeight = 52 + group.items.length * 36;
+      const railRect = el.closest('.rwb-icon-dock')?.getBoundingClientRect();
+      const estimatedHeight = 46 + group.items.length * 34;
       const maxTop = Math.max(12, window.innerHeight - estimatedHeight - 16);
-      const top = Math.max(12, Math.min(rect.top - 8, maxTop));
-      setOverlay({
-        kind: 'module',
-        group,
-        top,
-        left: rect.right + 12,
+      const top = Math.max(12, Math.min(Math.round(rect.top), maxTop));
+      const anchorRight = railRect ? railRect.right : rect.right;
+      setOverlay((prev) => {
+        const nextLeft = Math.round(anchorRight + 8);
+        if (prev?.kind === 'module') {
+          if (prev.group.page === group.page && prev.top === top && prev.left === nextLeft && !prev.closing) {
+            return prev;
+          }
+          const prevIdx = MODULE_GROUPS.findIndex((g) => g.page === prev.group.page);
+          const nextIdx = MODULE_GROUPS.findIndex((g) => g.page === group.page);
+          const direction: 1 | -1 | 0 = nextIdx > prevIdx ? 1 : nextIdx < prevIdx ? -1 : 0;
+          return {
+            kind: 'module',
+            group,
+            top,
+            left: nextLeft,
+            gliding: true,
+            direction,
+            closing: false,
+          };
+        }
+        return {
+          kind: 'module',
+          group,
+          top,
+          left: nextLeft,
+          gliding: false,
+          direction: 0,
+          closing: false,
+        };
       });
     },
     [clearCloseTimer],
@@ -281,12 +354,14 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
     (label: string, el: HTMLElement, kbd?: string) => {
       clearCloseTimer();
       const rect = el.getBoundingClientRect();
+      const railRect = el.closest('.rwb-icon-dock')?.getBoundingClientRect();
+      const anchorRight = railRect ? railRect.right : rect.right;
       setOverlay({
         kind: 'tooltip',
         label,
         kbd,
-        top: rect.top + rect.height / 2,
-        left: rect.right + 12,
+        top: Math.round(rect.top + rect.height / 2),
+        left: Math.round(anchorRight + 8),
       });
     },
     [clearCloseTimer],
@@ -379,37 +454,53 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
         ? createPortal(
             overlay.kind === 'module' ? (
               <div
-                className="rwb-dock-flyout"
+                key="rwb-dock-flyout"
+                className={`rwb-dock-flyout${overlay.gliding ? ' is-gliding' : ''}${overlay.closing ? ' is-closing' : ''}`}
                 role="menu"
                 aria-label={`${overlay.group.title}子功能`}
-                style={{ top: `${overlay.top}px`, left: `${overlay.left}px` }}
-                onMouseEnter={clearCloseTimer}
+                style={{ top: 0, left: `${overlay.left}px`, transform: `translate3d(0, ${overlay.top}px, 0)` }}
+                onMouseEnter={() => {
+                  clearCloseTimer();
+                  setOverlay((prev) => (prev?.kind === 'module' && prev.closing ? { ...prev, closing: false } : prev));
+                }}
                 onMouseLeave={scheduleClose}
               >
-                <div className="rwb-dock-flyout-head">
-                  <span className="rwb-dock-flyout-head-icon" aria-hidden="true">
-                    <ShellIcon name={overlay.group.icon} />
-                  </span>
-                  <span className="rwb-dock-flyout-title">{overlay.group.title}</span>
-                  <span className="rwb-dock-flyout-count">{overlay.group.items.length}</span>
-                </div>
-                <div className="rwb-dock-flyout-list">
-                  {overlay.group.items.map((item) => {
-                    const active = isSubItemActive(item, currentHash, activeModule, overlay.group.page);
-                    return (
-                      <a
-                        key={item.href}
-                        href={item.href}
-                        role="menuitem"
-                        className={`rwb-dock-flyout-item ${active ? 'active' : ''}`.trim()}
-                        aria-current={active ? 'page' : undefined}
-                        onClick={closeImmediately}
-                      >
-                        <span className="rwb-dock-flyout-label">{item.label}</span>
-                        {active ? <span className="rwb-dock-flyout-dot" aria-hidden="true" /> : null}
-                      </a>
-                    );
-                  })}
+                <div className={`rwb-dock-flyout-surface${overlay.closing ? ' is-closing' : ''}`}>
+                  <div
+                    className={`rwb-dock-flyout-viewport${overlay.gliding ? ' is-gliding' : ''}`}
+                    style={flyoutHeight !== null ? { height: `${flyoutHeight}px` } : undefined}
+                  >
+                    <div
+                      ref={flyoutBodyRef}
+                      key={overlay.group.page}
+                      className={`rwb-dock-flyout-body${overlay.gliding ? (overlay.direction >= 0 ? ' is-shift-down' : ' is-shift-up') : ''}`}
+                    >
+                      <div className="rwb-dock-flyout-head">
+                        <span className="rwb-dock-flyout-head-icon" aria-hidden="true">
+                          <ShellIcon name={overlay.group.icon} />
+                        </span>
+                        <span className="rwb-dock-flyout-title">{overlay.group.title}</span>
+                      </div>
+                      <div className="rwb-dock-flyout-list">
+                        {overlay.group.items.map((item) => {
+                          const active = isSubItemActive(item, currentHash, activeModule, overlay.group.page);
+                          return (
+                            <a
+                              key={item.href}
+                              href={item.href}
+                              role="menuitem"
+                              className={`rwb-dock-flyout-item ${active ? 'active' : ''}`.trim()}
+                              aria-current={active ? 'page' : undefined}
+                              onClick={closeImmediately}
+                            >
+                              <span className="rwb-dock-flyout-label">{item.label}</span>
+                              {active ? <span className="rwb-dock-flyout-dot" aria-hidden="true" /> : null}
+                            </a>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             ) : (

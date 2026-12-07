@@ -617,3 +617,4 @@ AlphaDesk 收到 Host 固定且已验证的能力资源。原目录批准、资�
 
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：`capabilities/tools.py` 补齐 `derivatives_data` 与 `industry_alt_data` 数据域属性；新增 `llm_wiki`、`model_updater`、`research_skills`（4 个垂直投研技能）、`framework_evolution`（13 套清洗版投资框架）与 `quant_audit`（R1–R10 合规审计与单次 OOS 门禁）。**
+> **2026-12-07（连接器 9 域 63 工具与插件收归设置）：`capabilities/tools.py` 在工具摘要透出 `domain`、`capability` 与 `business_fields`，连接器页按真实 9 域 63 工具展示并配定高毛玻璃「添加 MCP」弹窗；插件管理收归「设置 → 插件与沙箱」（`#/settings/plugins`），原 `#/skills?kind=plugin` 路由继续兼容。**

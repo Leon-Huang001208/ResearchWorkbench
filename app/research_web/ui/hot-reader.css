@@ -8,7 +8,7 @@
   --surface:var(--reader-surface); --text:var(--reader-ink); --muted:var(--reader-secondary);
   --line:var(--reader-line); --blue:var(--reader-accent); --blue-soft:var(--reader-accent-soft); --hover:var(--reader-day);
   background:var(--reader-bg); color:var(--reader-ink); border-radius:14px; padding:24px;
-  min-width:0; font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  min-width:0; font-family:inherit;
 }
 [data-theme="dark"] .hot-reader {
   --reader-bg:#13191c; --reader-surface:#1a2226; --reader-day:#182024;

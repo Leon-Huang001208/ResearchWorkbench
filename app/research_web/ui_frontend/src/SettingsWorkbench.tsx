@@ -32,6 +32,7 @@ export type SettingsSectionId =
   | 'hot'
   | 'docs'
   | 'operations'
+  | 'plugins'
   | 'progress';
 
 export interface SettingsSectionMeta {
@@ -275,6 +276,7 @@ export interface SettingsWorkbenchProps {
   onSaveChartPreferences?: (payload: ChartPreferencesData) => Promise<{ ok: boolean; error?: string }>;
   operationsProps?: OperationsWorkspaceProps | null;
   progressProps?: ProgressWorkspaceProps | null;
+  onMountPluginHost?: (el: HTMLElement | null) => void;
 }
 
 const THEME_OPTIONS: ReadonlyArray<readonly [string, string]> = [
@@ -554,7 +556,7 @@ function readExtraAppearance() {
     const lightPreset = localStorage.getItem('rwb_theme_preset_light') || legacyPreset;
     const darkPreset = localStorage.getItem('rwb_theme_preset_dark') || legacyPreset;
     const contrastPct = Number(localStorage.getItem('rwb_contrast_pct')) || 100;
-    const glassOpacity = Number(localStorage.getItem('rwb_glass_opacity')) || 80;
+    const glassOpacity = Number(localStorage.getItem('rwb_glass_opacity')) || 60;
     const rawUiFont = localStorage.getItem('rwb_ui_font') || 'system';
     const rawMonoFont = localStorage.getItem('rwb_mono_font') || 'sf-mono';
     const marketColor = localStorage.getItem('rwb_market_color') === 'intl' ? 'intl' : 'cn';
@@ -574,7 +576,7 @@ function readExtraAppearance() {
       lightPreset: 'zinc',
       darkPreset: 'zinc',
       contrastPct: 100,
-      glassOpacity: 80,
+      glassOpacity: 60,
       uiFont: 'system',
       monoFont: 'sf-mono',
       marketColor: 'cn' as const,
@@ -758,11 +760,15 @@ function AppearanceSettingsTab({
   const [extra, setExtra] = useState(readExtraAppearance);
   const [resetMessage, setResetMessage] = useState('');
   const contrastSyncTimerRef = useRef<number | null>(null);
+  const glassSyncTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       if (contrastSyncTimerRef.current !== null) {
         window.clearTimeout(contrastSyncTimerRef.current);
+      }
+      if (glassSyncTimerRef.current !== null) {
+        window.clearTimeout(glassSyncTimerRef.current);
       }
     };
   }, []);
@@ -805,7 +811,7 @@ function AppearanceSettingsTab({
       lightPreset: 'zinc',
       darkPreset: 'zinc',
       contrastPct: 100,
-      glassOpacity: 80,
+      glassOpacity: 60,
       uiFont: 'system',
       monoFont: 'sf-mono',
       marketColor: 'cn',
@@ -834,6 +840,25 @@ function AppearanceSettingsTab({
     }, 250);
   };
 
+  const resolveGlassTier = (pct: number): 'clear' | 'frosted' | 'solid' =>
+    pct >= 100 ? 'solid' : pct <= 65 ? 'clear' : 'frosted';
+
+  const updateGlassFromSlider = (pct: number) => {
+    setExtra((prev) => ({ ...prev, glassOpacity: pct }));
+    const nextGlass = resolveGlassTier(pct);
+    if (nextGlass === appearance.glass) return;
+    setResetMessage('');
+    api?.appearance?.set?.('glass', nextGlass);
+    setAppearance(readAppearanceState());
+    if (glassSyncTimerRef.current !== null) {
+      window.clearTimeout(glassSyncTimerRef.current);
+    }
+    glassSyncTimerRef.current = window.setTimeout(() => {
+      glassSyncTimerRef.current = null;
+      void onUpdateAppearance?.({ glass: nextGlass });
+    }, 250);
+  };
+
   const syncLabel =
     appearanceSync?.message ||
     (appearanceSync?.status === 'synced'
@@ -855,7 +880,7 @@ function AppearanceSettingsTab({
     extra.lightPreset !== 'zinc' ||
     extra.darkPreset !== 'zinc' ||
     extra.contrastPct !== 100 ||
-    extra.glassOpacity !== 80 ||
+    extra.glassOpacity !== 60 ||
     extra.uiFont !== 'system' ||
     extra.monoFont !== 'sf-mono' ||
     extra.marketColor !== 'cn' ||
@@ -1044,7 +1069,6 @@ function AppearanceSettingsTab({
                   onClick={() => updateContrastFromSlider(100)}
                 />
               </div>
-              <span className="rwb-sp-row-desc">调整界面颜色和边框的对比度。</span>
             </div>
             <div className="rwb-sp-row-control rwb-sp-slider-control">
               <span className="rwb-sp-slider-pill">{extra.contrastPct}%</span>
@@ -1071,12 +1095,11 @@ function AppearanceSettingsTab({
                   毛玻璃不透明度
                 </label>
                 <FieldResetButton
-                  visible={extra.glassOpacity !== 80}
+                  visible={extra.glassOpacity !== 60}
                   label="毛玻璃不透明度"
-                  onClick={() => setExtra((prev) => ({ ...prev, glassOpacity: 80 }))}
+                  onClick={() => updateGlassFromSlider(60)}
                 />
               </div>
-              <span className="rwb-sp-row-desc">数值越高，菜单、对话框和浮层越不透明。</span>
             </div>
             <div className="rwb-sp-row-control rwb-sp-slider-control">
               <span className="rwb-sp-slider-pill">{extra.glassOpacity}%</span>
@@ -1090,8 +1113,7 @@ function AppearanceSettingsTab({
                 style={{ '--slider-pct': `${((extra.glassOpacity - 50) / 50) * 100}%` } as Record<string, string>}
                 value={extra.glassOpacity}
                 onChange={(event) => {
-                  const pct = Number(event.target.value);
-                  setExtra((prev) => ({ ...prev, glassOpacity: pct }));
+                  updateGlassFromSlider(Number(event.target.value));
                 }}
               />
             </div>
@@ -1107,7 +1129,6 @@ function AppearanceSettingsTab({
                   onClick={() => setExtra((prev) => ({ ...prev, marketColor: 'cn' }))}
                 />
               </div>
-              <span className="rwb-sp-row-desc">行情报价、收益变动与热力矩阵的正负涨跌颜色习惯。</span>
             </div>
             <div className="rwb-sp-row-control">
               <SettingsSelect
@@ -1131,7 +1152,6 @@ function AppearanceSettingsTab({
                   onClick={() => setExtra((prev) => ({ ...prev, tabularNums: true }))}
                 />
               </div>
-              <span className="rwb-sp-row-desc">让表格、报价与财务指标中的数字保持竖向对齐，便于快速扫视对比。</span>
             </div>
             <div className="rwb-sp-row-control">
               <ToggleSwitch
@@ -7229,6 +7249,7 @@ export function SettingsWorkbench({
   onSaveChartPreferences,
   operationsProps,
   progressProps,
+  onMountPluginHost,
 }: SettingsWorkbenchProps) {
   const visibleSections = sections.filter(
     (item) => item.id !== 'docs' && (!item.adminOnly || account?.role === 'admin'),
@@ -7247,6 +7268,7 @@ export function SettingsWorkbench({
   const railAccountRef = useRef<HTMLDivElement | null>(null);
   const navSearchRef = useRef<HTMLInputElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const pluginHostRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (scrollContainerRef.current) {
@@ -7254,6 +7276,15 @@ export function SettingsWorkbench({
     }
     setRailAccountOpen(false);
   }, [activeId]);
+
+  useEffect(() => {
+    if (activeId !== 'plugins') {
+      onMountPluginHost?.(null);
+      return;
+    }
+    onMountPluginHost?.(pluginHostRef.current);
+    return () => onMountPluginHost?.(null);
+  }, [activeId, onMountPluginHost]);
 
   useEffect(() => {
     if (!railAccountOpen) return;
@@ -7277,8 +7308,15 @@ export function SettingsWorkbench({
     }
   };
 
+  const [modalClosing, setModalClosing] = useState(false);
+  const closeModalTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (closeModalTimerRef.current !== null) window.clearTimeout(closeModalTimerRef.current);
+  }, []);
+
   const closeSettingsModal = () => {
-    if (!globalThis.location) return;
+    if (!globalThis.location || modalClosing) return;
     let returnHash = '#/market';
     try {
       const saved = globalThis.sessionStorage?.getItem('rwb.last_non_settings_hash') || '';
@@ -7288,7 +7326,19 @@ export function SettingsWorkbench({
     } catch {
       /* ignore storage errors */
     }
-    globalThis.location.hash = returnHash;
+    if (
+      typeof window === 'undefined' ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ||
+      document.documentElement?.dataset?.motion === 'reduced'
+    ) {
+      globalThis.location.hash = returnHash;
+      return;
+    }
+    setModalClosing(true);
+    closeModalTimerRef.current = window.setTimeout(() => {
+      closeModalTimerRef.current = null;
+      globalThis.location.hash = returnHash;
+    }, 170);
   };
 
   useEffect(() => {
@@ -7331,6 +7381,7 @@ export function SettingsWorkbench({
     hot: '热点 事件 新闻 采集 后台 引擎 ai研判 频率 保留 时区',
     model: '模型 服务商 deepseek openai gpt minimax 阿里云 api key llm',
     operations: '运行 用量 服务状态 健康 端口 web dsh 8088 3081 datahub 快照 缓存 本地存储 磁盘 日志',
+    plugins: '插件 沙箱 zip 扩展 权限 审批 指纹 plugin sandbox',
     progress: '研发 进展 里程碑 更新日志 changelog 版本',
     docs: '项目文档 文档中心 架构 api 接口 技能目录 paperclip docs',
   };
@@ -7387,14 +7438,14 @@ export function SettingsWorkbench({
 
   return (
     <div
-      className="settings-layout rwb-settings-modal-backdrop"
+      className={`settings-layout rwb-settings-modal-backdrop${modalClosing ? ' is-closing' : ''}`}
       data-settings-modal-backdrop=""
       onClick={(event) => {
         if (event.target === event.currentTarget) closeSettingsModal();
       }}
     >
       <div
-        className="rwb-settings-modal"
+        className={`rwb-settings-modal${modalClosing ? ' is-closing' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-label="设置"
@@ -7532,7 +7583,7 @@ export function SettingsWorkbench({
 
           <div className="rwb-sp-settings-scroll" ref={scrollContainerRef}>
             <div className="rwb-sp-settings-content">
-              {activeMeta?.description && !['appearance', 'general', 'account', 'users', 'data', 'knowledge', 'channels', 'chart', 'local', 'hot', 'model', 'operations', 'progress'].includes(activeId) ? (
+              {activeMeta?.description && !['appearance', 'general', 'account', 'users', 'data', 'knowledge', 'channels', 'chart', 'local', 'hot', 'model', 'operations', 'plugins', 'progress'].includes(activeId) ? (
                 <p className="rwb-sp-section-intro">{activeMeta.description}</p>
               ) : null}
 
@@ -7702,6 +7753,16 @@ export function SettingsWorkbench({
                 ) : (
                   <StateView variant="loading" title="正在读取运行与用量…" />
                 )
+              ) : null}
+
+              {activeId === 'plugins' ? (
+                <div className="rwb-sp-plugins-host" data-settings-plugins-group="">
+                  <div
+                    ref={pluginHostRef}
+                    className="plugin-workspace"
+                    data-plugin-workspace=""
+                  />
+                </div>
               ) : null}
 
               {activeId === 'progress' ? (

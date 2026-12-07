@@ -1,10 +1,10 @@
 /* T3-Code-inspired frosted-glass workbench appearance. Business selectors & brand assets stay intact. */
 :root {
-  --canvas: #ffffff; --surface: #ffffff; --sidebar: #f7f7f8;
-  --text: #18181b; --muted: #71717a; --placeholder: #a1a1aa;
-  --line: #e4e4e7; --control-line: #d4d4d8; --hover: #efeff1; --selected: #ffffff;
-  --blue: #2563eb; --blue-soft: #eff6ff; --navy: #18181b; --gold: #52525b;
-  --action: #18181b; --on-action: #ffffff; --action-hover: #27272a; --action-pressed: #09090b;
+  --canvas: #fafafa; --surface: #ffffff; --sidebar: #f3f3f5;
+  --text: #111114; --muted: #6c6c78; --placeholder: #9c9ca8;
+  --line: #e6e6eb; --control-line: #d4d4dc; --hover: #ededf1; --selected: #ffffff;
+  --blue: #2563eb; --blue-soft: #eff6ff; --navy: #111114; --gold: #52525b;
+  --action: #111114; --on-action: #ffffff; --action-hover: #27272a; --action-pressed: #09090b;
   --disabled: #f4f4f5; --disabled-text: #a1a1aa; --focus: #3b82f6;
   --danger: #b42318; --danger-bg: #fef3f2; --danger-line: #fecdca;
   --green: #067647; --success-bg: #ecfdf3; --success-line: #abefc6;
@@ -15,14 +15,17 @@
   /* Aliases referenced by ported modules and chart fallbacks. */
   --accent: var(--blue); --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  font-size: calc(var(--text-lg) * var(--glass-font-scale, 1));
+  font-size: var(--text-lg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 :root[data-theme='dark'] {
-  --canvas: #0f0f11; --surface: #161619; --sidebar: #131316;
-  --text: #f4f4f5; --muted: #a1a1aa; --placeholder: #71717a;
-  --line: #27272a; --control-line: #3f3f46; --hover: #1f1f23; --selected: #27272a;
-  --blue: #60a5fa; --blue-soft: #1e293b; --navy: #1f1f23; --gold: #e4e4e7;
-  --action: #f4f4f5; --on-action: #0f0f11; --action-hover: #ffffff; --action-pressed: #d4d4d8;
+  --canvas: #0a0a0c; --surface: #141418; --sidebar: #0e0e11;
+  --text: #f4f4f5; --muted: #8f8f9b; --placeholder: #686874;
+  --line: #232329; --control-line: #34343d; --hover: #1b1b21; --selected: #23232b;
+  --blue: #60a5fa; --blue-soft: #1e293b; --navy: #1b1b21; --gold: #e4e4e7;
+  --action: #f4f4f5; --on-action: #09090b; --action-hover: #ffffff; --action-pressed: #d4d4d8;
   --disabled: #1f1f23; --disabled-text: #71717a; --focus: #60a5fa;
   --danger: #fda29b; --danger-bg: #361c1e; --danger-line: #6b2d30;
   --green: #6ce9a6; --success-bg: #132e22; --success-line: #22543d;
@@ -54,7 +57,7 @@ button, a { transition: background 150ms, color 150ms, border-color 150ms; }
 input, select, textarea { background-color: var(--surface); color: var(--text); border-color: var(--control-line); }
 button:disabled, select:disabled, textarea:disabled { opacity: 1; color: var(--disabled-text); }
 .button:disabled, .button.primary:disabled { background: var(--disabled); border-color: var(--line); color: var(--disabled-text); }
-h1 { font-size: 32px; font-weight: 600; letter-spacing: -.035em; }
+h1 { font-size: var(--text-2xl); font-weight: 600; letter-spacing: 0; }
 p { text-wrap: pretty; }
 .app-shell, .app-shell.wide-page { grid-template-columns: 256px minmax(0, 1fr); grid-template-rows: 64px minmax(0, 1fr); grid-template-areas: 'navigation top' 'navigation main'; min-height: 0; }
 .app-shell.context-open { grid-template-columns: 256px minmax(0, 1fr) 330px; grid-template-areas: 'navigation top top' 'navigation main context'; }
@@ -496,7 +499,7 @@ body { line-height: 1.5; }
 .page-content:has(> .landing) { padding: 0 0 40px; max-width: none; }
 .landing { width: min(800px, calc(100% - 88px)); max-width: 800px; padding-top: 0; margin: clamp(90px, 15vh, 170px) auto 40px; }
 .greeting { margin-bottom: 29px; }
-.landing h1 { margin: 0 0 10px; text-align: left; font-size: 32px; font-weight: 570; line-height: 1.35; letter-spacing: -1px; }
+.landing h1 { margin: 0 0 10px; text-align: left; font-size: var(--text-4xl); font-weight: 600; line-height: 1.35; letter-spacing: 0; }
 .landing-subtitle { margin: 0; text-align: left; font-size: 14px; line-height: 1.5; }
 .mode-label { display: inline-flex; align-items: center; gap: 7px; margin-bottom: 18px; font-size: 13px; color: var(--muted); }
 .mode-label .ui-icon { width: 17px; height: 17px; }

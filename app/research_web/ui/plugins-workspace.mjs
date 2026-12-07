@@ -25,25 +25,70 @@ export function renderPluginWorkspace(state) {
   const selectedMCP = mcp.find(component => component.key === state.mcpKey) || mcp[0];
   const localMCPBlocked = selectedMCP?.selection?.package_index != null && (selectedMCP.sandbox_available === false || selectedMCP.reason === 'mcp_managed_local_process_isolation_required');
   const tools = list(state.mcpSnapshot?.capabilities?.tools);
-  return `<section class="plugin-workspace" aria-label="插件管理" aria-busy="${Boolean(busy)}">
-    <p class="muted"><a href="${state.user ? `/api/server/plugins/candidate/seek-alpha?rwb_user=${encodeURIComponent(state.user.id)}` : '/api/research/plugins/candidates/seek-alpha'}" download>下载小创候选包</a>：可导入预览；真实 Registry 身份尚待确认，当前不可安装或调用。</p>
-    <div class="section-heading"><div><h2>插件</h2><p class="muted">固定版本与内容摘要审核后，复用现有 DSH、Skill、Workflow 和 MCP。账号与密钥属于当前用户。</p></div>${button('reload', busy ? '处理中…' : '刷新插件状态', busy)}</div>
-    ${state.user ? `<div class="button-row"><label>审批范围 <select data-plugin-scope ${busy ? 'disabled' : ''}><option value="shared" ${state.scope === 'shared' ? 'selected' : ''}>管理员共享</option><option value="personal" ${state.scope === 'personal' ? 'selected' : ''}>当前用户个人</option></select></label>${button('refresh-runtime', '空闲时应用到当前实例', busy)}</div>` : ''}
-    <p role="status" aria-live="polite" class="muted">${e(state.message || '')}</p>${state.error ? `<p role="alert" class="notice error">${e(state.error)}</p>` : ''}
-    ${admin ? `<form data-plugin-import class="plugin-import"><label>导入固定版本插件 ZIP <input name="file" type="file" accept=".zip,application/zip" ${busy ? 'disabled' : ''}></label>${state.file ? `<span class="muted">已选择：${e(state.file.name)}</span>` : ''}<button class="button primary" type="submit" ${busy ? 'disabled' : ''}>安全预览，不执行代码</button></form>` : '<p class="muted">仅管理员可导入、审核和分发插件。你可以查看支持状态，并为已批准的 MCP 配置自己的凭据与会话授权。</p>'}
-    <div class="plugin-layout"><nav aria-label="插件版本" class="plugin-versions">${state.items.length ? state.items.map(row => `<button type="button" class="plugin-version ${row.digest === state.selected ? 'selected' : ''}" data-plugin-select="${e(row.digest)}" ${busy ? 'disabled' : ''}><strong>${e(row.name)}</strong><span>v${e(row.version)} · ${row.enabled ? (state.user ? '批准分发' : '已启用投影') : row.state === 'superseded' ? '旧会话保留' : row.review ? '已审核' : '待审核'}</span><small>${e(row.digest.slice(0, 16))}</small></button>`).join('') : '<p class="muted">尚无插件。导入后可逐项查看权限与不支持的组件。</p>'}</nav>
-    <div class="plugin-detail">${item ? `<h3>${e(item.name)} <span class="muted">v${e(item.version)}</span></h3><p class="plugin-digest">SHA-256 ${e(item.digest)}</p><p class="muted">${runtime ? '以下就绪状态来自当前 Host。' : state.user ? '此版本是审批仓记录，尚未在当前 Host 发现。' : '发布投影与 DSH 发现分开记录；下一次研究会话会核对原生加载。'}</p>
-      <table class="plugin-components"><thead><tr><th>组件</th><th>兼容程度</th><th>当前执行状态</th></tr></thead><tbody>${list(projected.components).map(component => `<tr><td>${e(component.kind)} / ${e(component.key)}</td><td>${e(support[component.support] || '未知')}</td><td><span data-plugin-reason="${e(component.reason || '')}">${component.ready ? 'Host 已加载并授权' : e(reasons[component.reason] || component.reason || '尚未就绪')}</span>${component.issues?.length ? `<ul>${component.issues.map(issue => `<li>${e(issue.code)}：${e(issue.message)}</li>`).join('')}</ul>` : ''}</td></tr>`).join('')}</tbody></table>
-      <details><summary>检查原始文件与内容摘要（${list(item.file_inventory).length} 个）</summary><ul class="plugin-files">${list(item.file_inventory).map(file => `<li><a href="${e(state.sourcePrefix + '/' + item.digest + '/files/' + file.path.split('/').map(encodeURIComponent).join('/'))}" download>${e(file.path)}</a> · ${file.bytes} B <code>${e(file.sha256)}</code></li>`).join('')}</ul></details>
-      ${admin ? `<fieldset ${busy ? 'disabled' : ''}><legend>本版本请求的权限</legend>${grants.map((grant, index) => `<label class="plugin-grant"><input type="checkbox" data-plugin-grant="${index}" ${state.grants.has(grant) ? 'checked' : ''}> <code>${e(grant)}</code></label>`).join('') || '<p>此包没有可执行组件权限。</p>'}<div class="button-row">${button('select-grants', '选择本版本全部权限', busy)}${button('review', '审核并授权所选权限', busy || !allGranted)}</div><p class="muted">授权绑定本包摘要与全部权限。版本、脚本、依赖或新权限变化需要重新审核；安装不会运行包内安装脚本。</p></fieldset>
-      <div class="button-row">${button('enable', state.items.some(row => row.name === item.name && row.enabled && row.digest !== item.digest) ? '回滚到此已审版本' : '启用此已审版本', busy || !item.review)}${button('disable', '撤权并停用', busy || !(item.approved_for_sessions || item.enabled))}${button('uninstall', '卸载本版本', busy)}</div>` : ''}
-      ${mcp.length ? `<hr><h3>此插件的 MCP</h3><label>组件 <select data-plugin-mcp ${busy ? 'disabled' : ''}>${mcp.map(component => `<option value="${e(component.key)}" ${component.key === selectedMCP?.key ? 'selected' : ''}>${e(component.key)}</option>`).join('')}</select></label><p class="muted">包审批、原生安装确认、实际字节/schema 审批、启用和会话授权各自保留。macOS 受管本地 MCP 仅开放离线 Python，安装包只读、独立临时目录可写，禁止网络、子进程与供应商凭据；其他本地运行方式保持停用。固定远程端点保留原审核流程。服务器 OAuth 回调尚未适配；需要 OAuth 的连接保持未就绪。</p><div class="button-row">${button('mcp-preview', '生成原生安装预览', busy || localMCPBlocked || !item.review)}${button('mcp-probe', '探测已安装组件', busy || localMCPBlocked)}${button('mcp-status', '查看当前工具与审批快照', busy)}${button('mcp-enable', '空闲时启用 MCP', busy || localMCPBlocked)}${button('mcp-disable', '停用 MCP', busy)}</div>
-      ${state.mcpPreview && !localMCPBlocked ? `<form data-plugin-mcp-install><h4>确认此固定安装计划</h4><pre>${e(JSON.stringify(state.mcpPreview.plan, null, 2))}</pre>${list(state.mcpPreview.plan?.environment_names).map(name => `<label>${e(name)} <input type="password" name="${e(name)}" autocomplete="off" required ${busy ? 'disabled' : ''}></label>`).join('')}<button class="button primary" type="submit" ${busy ? 'disabled' : ''}>确认原生安装</button></form>` : ''}
-      ${state.mcpSnapshot ? `<h4>实际安装与工具快照</h4><pre>${e(JSON.stringify(state.mcpSnapshot.fingerprint, null, 2))}</pre>${!state.user && admin ? button('mcp-review', '审核并锁定这份工具 schema', busy) : ''}${tools.map(tool => `<article class="plugin-tool"><strong>${e(tool.name)}</strong><p>${e(tool.description || '')}</p><code>${e(tool.schema_sha256 || 'schema 尚未登记')}</code>${admin ? `<label>人工风险分类 <select data-plugin-risk="${e(tool.name)}" ${busy ? 'disabled' : ''}>${['read_only', 'private_data', 'external_write_high_risk'].map(risk => `<option value="${risk}" ${tool.risk_tier === risk ? 'selected' : ''}>${risk}</option>`).join('')}</select></label>${button('mcp-classify', '保存此工具风险分类', busy, `data-tool="${e(tool.name)}"`)}` : ''}<form data-plugin-authorize data-tool="${e(tool.name)}"><label>授权到已有会话 <select name="session_id" required ${busy ? 'disabled' : ''}><option value="">选择当前用户的研究会话</option>${state.sessions.map(session => `<option value="${e(session.id)}">${e(session.title || session.id)}</option>`).join('')}</select></label><button class="button" type="submit" ${busy || !tool.schema_sha256 ? 'disabled' : ''}>授予这个会话的固定工具权限</button></form></article>`).join('')}` : ''}` : ''}
-      ${renderMCPCredentials(state, selectedMCP)}
-      ${mcp.length ? renderCallApprovals(state) : ''}
-    ` : ''}</div></div>
-    ${state.user?.role === 'admin' ? `<section><h3>待审的个人 MCP 实际快照</h3>${state.pending.map(review => `<article class="plugin-tool"><p>用户 ${e(review.owner)} · 组件 ${e(review.component)}</p><pre>${e(JSON.stringify(review.snapshot, null, 2))}</pre>${button('approve-native', '批准这份固定快照', busy, `data-review="${e(review.id)}"`)}</article>`).join('') || '<p class="muted">暂无待审快照。用户探测组件后，由服务器生成锁定用户和安装的待审记录。</p>'}</section>` : ''}
+  return `<section class="plugin-workspace rwb-sp-plugins" aria-label="插件管理" aria-busy="${Boolean(busy)}">
+    <div class="rwb-sp-group">
+      <div class="rwb-sp-group-header">
+        <h2 class="rwb-sp-group-title">扩展包导入与同步</h2>
+        ${button('reload', busy ? '处理中…' : '刷新状态', busy)}
+      </div>
+      <div class="rwb-sp-card">
+        ${state.user ? `<div class="rwb-sp-row">
+          <div class="rwb-sp-row-copy">
+            <span class="rwb-sp-row-title">审批范围</span>
+            <span class="rwb-sp-row-desc">管理员共享对所有用户生效；个人范围仅对当前账号生效。</span>
+          </div>
+          <div class="rwb-sp-row-control">
+            <fieldset class="rwb-segments">
+              <legend class="sr-only">审批范围</legend>
+              <div role="radiogroup" aria-label="审批范围">
+                <label><input type="radio" name="plugin-scope" data-plugin-scope value="shared" ${state.scope === 'shared' ? 'checked' : ''} ${busy ? 'disabled' : ''}><span>管理员共享</span></label>
+                <label><input type="radio" name="plugin-scope" data-plugin-scope value="personal" ${state.scope === 'personal' ? 'checked' : ''} ${busy ? 'disabled' : ''}><span>个人</span></label>
+              </div>
+            </fieldset>
+            ${button('refresh-runtime', '应用到当前实例', busy)}
+          </div>
+        </div>` : ''}
+        ${admin ? `<form data-plugin-import class="rwb-sp-row plugin-import">
+          <div class="rwb-sp-row-copy">
+            <span class="rwb-sp-row-title">导入固定版本插件 ZIP</span>
+            <span class="rwb-sp-row-desc">${state.file ? `已选择：${e(state.file.name)}` : '仅做离线拆包与权限指纹预览，不执行包内任何脚本。'}</span>
+          </div>
+          <div class="rwb-sp-row-control">
+            <label class="rwb-sp-file-trigger"><span>${state.file ? '重新选择' : '选择 ZIP'}</span><input name="file" type="file" accept=".zip,application/zip" ${busy ? 'disabled' : ''}></label>
+            <button class="button primary" type="submit" ${busy ? 'disabled' : ''}>安全预览</button>
+          </div>
+        </form>` : '<div class="rwb-sp-row"><div class="rwb-sp-row-copy"><span class="rwb-sp-row-desc">仅管理员可导入、审核和分发插件。你可以查看支持状态，并为已批准的 MCP 配置自己的凭据与会话授权。</span></div></div>'}
+        ${state.message ? `<div class="rwb-sp-row rwb-sp-plugin-status-row"><p role="status" aria-live="polite" class="rwb-sp-row-desc">${e(state.message)}</p></div>` : '<p role="status" aria-live="polite" class="sr-only"></p>'}
+        ${state.error ? `<div class="rwb-sp-row rwb-sp-plugin-status-row"><p role="alert" class="notice error">${e(state.error)}</p></div>` : ''}
+      </div>
+    </div>
+
+    <div class="rwb-sp-group">
+      <div class="rwb-sp-group-header">
+        <h2 class="rwb-sp-group-title">已导入扩展包</h2>
+      </div>
+      <div class="rwb-sp-card rwb-sp-plugin-inventory-card">
+        <div class="plugin-layout${state.items.length ? '' : ' is-empty'}"><nav aria-label="插件版本" class="plugin-versions">${state.items.length ? state.items.map(row => `<button type="button" class="plugin-version ${row.digest === state.selected ? 'selected' : ''}" data-plugin-select="${e(row.digest)}" ${busy ? 'disabled' : ''}><strong>${e(row.name)}</strong><span>v${e(row.version)} · ${row.enabled ? (state.user ? '批准分发' : '已启用投影') : row.state === 'superseded' ? '旧会话保留' : row.review ? '已审核' : '待审核'}</span><small>${e(row.digest.slice(0, 16))}</small></button>`).join('') : '<p class="rwb-sp-row-desc rwb-sp-plugin-empty">尚无插件。导入固定版本 ZIP 后，可逐项查看权限、SHA-256 指纹与组件支持状态。</p>'}</nav>
+        <div class="plugin-detail">${item ? `<h3>${e(item.name)} <span class="muted">v${e(item.version)}</span></h3><p class="plugin-digest">SHA-256 ${e(item.digest)}</p><p class="muted">${runtime ? '以下就绪状态来自当前 Host。' : state.user ? '此版本是审批仓记录，尚未在当前 Host 发现。' : '发布投影与 DSH 发现分开记录；下一次研究会话会核对原生加载。'}</p>
+          <table class="plugin-components"><thead><tr><th>组件</th><th>兼容程度</th><th>当前执行状态</th></tr></thead><tbody>${list(projected.components).map(component => `<tr><td>${e(component.kind)} / ${e(component.key)}</td><td>${e(support[component.support] || '未知')}</td><td><span data-plugin-reason="${e(component.reason || '')}">${component.ready ? 'Host 已加载并授权' : e(reasons[component.reason] || component.reason || '尚未就绪')}</span>${component.issues?.length ? `<ul>${component.issues.map(issue => `<li>${e(issue.code)}：${e(issue.message)}</li>`).join('')}</ul>` : ''}</td></tr>`).join('')}</tbody></table>
+          <details><summary>检查原始文件与内容摘要（${list(item.file_inventory).length} 个）</summary><ul class="plugin-files">${list(item.file_inventory).map(file => `<li><a href="${e(state.sourcePrefix + '/' + item.digest + '/files/' + file.path.split('/').map(encodeURIComponent).join('/'))}" download>${e(file.path)}</a> · ${file.bytes} B <code>${e(file.sha256)}</code></li>`).join('')}</ul></details>
+          ${admin ? `<fieldset ${busy ? 'disabled' : ''}><legend>本版本请求的权限</legend>${grants.map((grant, index) => `<label class="plugin-grant"><input type="checkbox" data-plugin-grant="${index}" ${state.grants.has(grant) ? 'checked' : ''}> <code>${e(grant)}</code></label>`).join('') || '<p>此包没有可执行组件权限。</p>'}<div class="button-row">${button('select-grants', '选择本版本全部权限', busy)}${button('review', '审核并授权所选权限', busy || !allGranted)}</div><p class="muted">授权绑定本包摘要与全部权限。版本、脚本、依赖或新权限变化需要重新审核；安装不会运行包内安装脚本。</p></fieldset>
+          <div class="button-row">${button('enable', state.items.some(row => row.name === item.name && row.enabled && row.digest !== item.digest) ? '回滚到此已审版本' : '启用此已审版本', busy || !item.review)}${button('disable', '撤权并停用', busy || !(item.approved_for_sessions || item.enabled))}${button('uninstall', '卸载本版本', busy)}</div>` : ''}
+          ${mcp.length ? `<hr><h3>此插件的 MCP</h3><label>组件 <select data-plugin-mcp ${busy ? 'disabled' : ''}>${mcp.map(component => `<option value="${e(component.key)}" ${component.key === selectedMCP?.key ? 'selected' : ''}>${e(component.key)}</option>`).join('')}</select></label><p class="muted">包审批、原生安装确认、实际字节/schema 审批、启用和会话授权各自保留。macOS 受管本地 MCP 仅开放离线 Python，安装包只读、独立临时目录可写，禁止网络、子进程与供应商凭据；其他本地运行方式保持停用。固定远程端点保留原审核流程。服务器 OAuth 回调尚未适配；需要 OAuth 的连接保持未就绪。</p><div class="button-row">${button('mcp-preview', '生成原生安装预览', busy || localMCPBlocked || !item.review)}${button('mcp-probe', '探测已安装组件', busy || localMCPBlocked)}${button('mcp-status', '查看当前工具与审批快照', busy)}${button('mcp-enable', '空闲时启用 MCP', busy || localMCPBlocked)}${button('mcp-disable', '停用 MCP', busy)}</div>
+          ${state.mcpPreview && !localMCPBlocked ? `<form data-plugin-mcp-install><h4>确认此固定安装计划</h4><pre>${e(JSON.stringify(state.mcpPreview.plan, null, 2))}</pre>${list(state.mcpPreview.plan?.environment_names).map(name => `<label>${e(name)} <input type="password" name="${e(name)}" autocomplete="off" required ${busy ? 'disabled' : ''}></label>`).join('')}<button class="button primary" type="submit" ${busy ? 'disabled' : ''}>确认原生安装</button></form>` : ''}
+          ${state.mcpSnapshot ? `<h4>实际安装与工具快照</h4><pre>${e(JSON.stringify(state.mcpSnapshot.fingerprint, null, 2))}</pre>${!state.user && admin ? button('mcp-review', '审核并锁定这份工具 schema', busy) : ''}${tools.map(tool => `<article class="plugin-tool"><strong>${e(tool.name)}</strong><p>${e(tool.description || '')}</p><code>${e(tool.schema_sha256 || 'schema 尚未登记')}</code>${admin ? `<label>人工风险分类 <select data-plugin-risk="${e(tool.name)}" ${busy ? 'disabled' : ''}>${['read_only', 'private_data', 'external_write_high_risk'].map(risk => `<option value="${risk}" ${tool.risk_tier === risk ? 'selected' : ''}>${risk}</option>`).join('')}</select></label>${button('mcp-classify', '保存此工具风险分类', busy, `data-tool="${e(tool.name)}"`)}` : ''}<form data-plugin-authorize data-tool="${e(tool.name)}"><label>授权到已有会话 <select name="session_id" required ${busy ? 'disabled' : ''}><option value="">选择当前用户的研究会话</option>${state.sessions.map(session => `<option value="${e(session.id)}">${e(session.title || session.id)}</option>`).join('')}</select></label><button class="button" type="submit" ${busy || !tool.schema_sha256 ? 'disabled' : ''}>授予这个会话的固定工具权限</button></form></article>`).join('')}` : ''}` : ''}
+          ${renderMCPCredentials(state, selectedMCP)}
+          ${mcp.length ? renderCallApprovals(state) : ''}
+        ` : ''}</div></div>
+      </div>
+    </div>
+
+    ${state.user?.role === 'admin' ? `<div class="rwb-sp-group">
+      <div class="rwb-sp-group-header">
+        <h2 class="rwb-sp-group-title">待审的个人 MCP 实际快照</h2>
+      </div>
+      <div class="rwb-sp-card">${state.pending.map(review => `<div class="rwb-sp-row rwb-sp-row-stacked"><div class="rwb-sp-row-top"><div class="rwb-sp-row-copy"><span class="rwb-sp-row-title">用户 ${e(review.owner)} · ${e(review.component)}</span></div><div class="rwb-sp-row-control">${button('approve-native', '批准这份固定快照', busy, `data-review="${e(review.id)}"`)}</div></div><pre class="rwb-sp-plugin-pre">${e(JSON.stringify(review.snapshot, null, 2))}</pre></div>`).join('') || '<div class="rwb-sp-row"><div class="rwb-sp-row-copy"><span class="rwb-sp-row-desc">暂无待审快照。用户探测组件后，由服务器生成锁定用户和安装的待审记录。</span></div></div>'}</div>
+    </div>` : ''}
   </section>`;
 }
 
@@ -113,7 +158,7 @@ export function createPluginWorkspace({ root, user = null, fetcher = globalThis.
     if (!panel?.contains(event.target)) return;
     event.stopImmediatePropagation();
     if (state.busy) return;
-    if (event.target.matches('[data-plugin-import] input[type="file"]')) state.file = event.target.files?.[0] || null;
+    if (event.target.matches('[data-plugin-import] input[type="file"]')) { state.file = event.target.files?.[0] || null; paint(); }
     if (event.target.matches('[data-plugin-grant]')) {
       const grant = selected()?.permissions[Number(event.target.dataset.pluginGrant)];
       if (grant) { if (event.target.checked) state.grants.add(grant); else state.grants.delete(grant); }

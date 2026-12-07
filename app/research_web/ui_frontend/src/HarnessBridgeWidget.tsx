@@ -157,12 +157,16 @@ function readStoredEndpoint(): string {
 
 export function HarnessBridgeWidget() {
   const [open, setOpen] = useState(false);
+  const [drawerRendered, setDrawerRendered] = useState(false);
+  const [drawerClosing, setDrawerClosing] = useState(false);
+  const drawerCloseTimerRef = useRef<number | null>(null);
   const [groups, setGroups] = useState<InstituteGroupOption[]>(DEFAULT_INSTITUTE_GROUPS);
   const [selectedGroupId, setSelectedGroupId] = useState('strategy');
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
   const [roleMenuPos, setRoleMenuPos] = useState<{ top: number; left: number; width: number } | null>(null);
   const roleTriggerRef = useRef<HTMLButtonElement | null>(null);
   const roleMenuRef = useRef<HTMLDivElement | null>(null);
+  const bridgeRef = useRef<HTMLDivElement | null>(null);
   const [prompt, setPrompt] = useState('');
   const [endpoint, setEndpoint] = useState(() =>
     typeof window !== 'undefined' ? readStoredEndpoint() : '',
@@ -195,42 +199,79 @@ export function HarnessBridgeWidget() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (roleMenuOpen) {
+          e.preventDefault();
           e.stopPropagation();
           setRoleMenuOpen(false);
-        } else {
+        } else if (open) {
+          e.preventDefault();
+          e.stopPropagation();
           setOpen(false);
         }
       }
     };
     window.addEventListener('hashchange', sync);
     window.addEventListener('resize', onResize);
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     return () => {
       window.removeEventListener('hashchange', sync);
       window.removeEventListener('resize', onResize);
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [roleMenuOpen]);
+  }, [open, roleMenuOpen]);
 
   useEffect(() => {
-    if (!open) setRoleMenuOpen(false);
-  }, [open]);
-
-  useEffect(() => {
-    if (!roleMenuOpen) return;
-    const onPointerDownOutside = (e: PointerEvent) => {
-      const target = e.target as Node | null;
+    if (open) {
+      if (drawerCloseTimerRef.current !== null) {
+        window.clearTimeout(drawerCloseTimerRef.current);
+        drawerCloseTimerRef.current = null;
+      }
+      setDrawerRendered(true);
+      setDrawerClosing(false);
+    } else if (drawerRendered) {
+      setRoleMenuOpen(false);
       if (
-        (roleTriggerRef.current && roleTriggerRef.current.contains(target)) ||
-        (roleMenuRef.current && roleMenuRef.current.contains(target))
+        typeof window === 'undefined' ||
+        window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ||
+        document.documentElement?.dataset?.motion === 'reduced'
       ) {
+        setDrawerRendered(false);
+        setDrawerClosing(false);
         return;
       }
+      setDrawerClosing(true);
+      drawerCloseTimerRef.current = window.setTimeout(() => {
+        drawerCloseTimerRef.current = null;
+        setDrawerRendered(false);
+        setDrawerClosing(false);
+      }, 165);
+    }
+  }, [open, drawerRendered]);
+
+  useEffect(() => () => {
+    if (drawerCloseTimerRef.current !== null) window.clearTimeout(drawerCloseTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDownOutside = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      const inRoleMenu = Boolean(roleMenuRef.current && roleMenuRef.current.contains(target));
+      const inRoleTrigger = Boolean(roleTriggerRef.current && roleTriggerRef.current.contains(target));
+      const inBridge = Boolean(bridgeRef.current && bridgeRef.current.contains(target));
+      if (inRoleMenu) return;
+      if (inBridge) {
+        if (roleMenuOpen && !inRoleTrigger) {
+          setRoleMenuOpen(false);
+        }
+        return;
+      }
+      e.stopPropagation();
       setRoleMenuOpen(false);
+      setOpen(false);
     };
     window.addEventListener('pointerdown', onPointerDownOutside, true);
     return () => window.removeEventListener('pointerdown', onPointerDownOutside, true);
-  }, [roleMenuOpen]);
+  }, [open, roleMenuOpen]);
 
   const groupedOptions = useMemo(() => {
     const map = new Map<string, InstituteGroupOption[]>();
@@ -414,17 +455,33 @@ export function HarnessBridgeWidget() {
   const placeDrawerRight = typeof window !== 'undefined' && pos.x < window.innerWidth * 0.45;
 
   return (
-    <div
-      className={`rwb-harness-bridge ${dragging ? 'is-dragging' : ''} ${placeDrawerBelow ? 'drawer-below' : 'drawer-above'} ${placeDrawerRight ? 'drawer-align-left' : 'drawer-align-right'}`}
-      data-harness-bridge="1"
-      style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
-    >
-      {open ? (
-        <section
-          className="rwb-harness-drawer rwb-agent-popover"
-          role="dialog"
-          aria-label="研究 Agent"
-        >
+    <>
+      {drawerRendered && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              className={`rwb-agent-backdrop${drawerClosing ? ' is-closing' : ''}`}
+              aria-hidden="true"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                setRoleMenuOpen(false);
+                setOpen(false);
+              }}
+            />,
+            document.body,
+          )
+        : null}
+      <div
+        ref={bridgeRef}
+        className={`rwb-harness-bridge ${dragging ? 'is-dragging' : ''} ${placeDrawerBelow ? 'drawer-below' : 'drawer-above'} ${placeDrawerRight ? 'drawer-align-left' : 'drawer-align-right'}`}
+        data-harness-bridge="1"
+        style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
+      >
+        {drawerRendered ? (
+          <section
+            className={`rwb-harness-drawer rwb-agent-popover${drawerClosing ? ' is-closing' : ''}`}
+            role="dialog"
+            aria-label="研究 Agent"
+          >
           <header className="rwb-agent-head">
             <div className="rwb-agent-title-wrap">
               <span className="rwb-agent-avatar" aria-hidden="true">
@@ -614,6 +671,7 @@ export function HarnessBridgeWidget() {
             document.body,
           )
         : null}
-    </div>
+      </div>
+    </>
   );
 }

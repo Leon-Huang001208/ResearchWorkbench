@@ -1706,7 +1706,20 @@ export interface SkillsWorkspaceProps {
   };
   categories?: string[];
   entries: CapabilityWorkspaceEntry[];
-  tools?: Array<{ id: string; name: string; description?: string; selectable?: boolean }>;
+  tools?: Array<{
+    id: string;
+    name: string;
+    description?: string;
+    selectable?: boolean;
+    source?: string;
+    domain?: string;
+    capability?: string;
+    availability?: string;
+    businessFields?: string[];
+    dataSources?: string[];
+    publicSources?: string[];
+    credentialSources?: string[];
+  }>;
   dataCatalog?: {
     summary: {
       capabilities: number;
