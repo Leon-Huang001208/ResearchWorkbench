@@ -90,7 +90,9 @@ DEFAULTS: dict[str, str] = {
     "path:watchlist_id": "自选列表 ID",
     "path:workflow_id": "报告 Workflow ID",
     "query:admission_state": "事件准入状态筛选（如 confirmed）",
+    "query:anchor": "日历锚定日期（YYYY-MM-DD）；省略时以当日为基准",
     "query:as_of": "评分时点（含时区的 ISO 8601 时间）；省略时使用当前 UTC 时间",
+    "query:asset": "按关联标的代码或资产标识筛选",
     "query:automation_id": "按自动化任务 ID 筛选",
     "query:before": "上一页返回的 next_before 运行 ID；返回该运行之后的较早记录",
     "query:category": "分类筛选",
@@ -190,6 +192,12 @@ PREFIX_OVERRIDES: tuple[tuple[str, str, str, str], ...] = (
     ("query", "code", "/api/research/mcp/oauth/", "OAuth 授权码"),
     ("query", "kind", "/api/research/dossiers/", "信号或时间线类型筛选"),
     ("query", "kind", "/api/research/capabilities", "能力类型筛选"),
+    (
+        "query",
+        "kind",
+        "/api/research/discovery/",
+        "研报或公告条目类型（如 report、announcement 等）",
+    ),
     ("query", "page", "/api/research/aihot/topics/", "页码（从 1 开始）"),
     (
         "query",
