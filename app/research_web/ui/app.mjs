@@ -2249,9 +2249,6 @@ async function showRoute() {
     capabilityState.context = requestedRoute.capabilityContext || '';
     capabilityState.dataView = capabilityState.context === 'data' && capabilityState.view === 'connections' ? 'sources' : 'capabilities';
     if (['skill', 'workflow'].includes(nextKind)) capabilityState.kind = nextKind;
-    if (nextKind === 'connector' && capabilityState.view === 'market' && !mcpController.state.registries.length) {
-      mcpController.state.loading = true;
-    }
   }
   await controller.open(requestedRoute);
   if (ticket !== pageGeneration) return;

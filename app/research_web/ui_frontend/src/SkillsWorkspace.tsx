@@ -1676,7 +1676,7 @@ function MCPMarketSection({ props }: { props: SkillsWorkspaceComponentProps }) {
                   </StatusBanner>
                 ) : null}
 
-                {market.loading && !market.items.length ? (
+                {(market.loading || (!market.registries.length && !market.error)) && !market.items.length ? (
                   <div className="rwb-connector-empty" role="status" aria-live="polite">
                     <p>正在读取 MCP 目录…</p>
                   </div>
