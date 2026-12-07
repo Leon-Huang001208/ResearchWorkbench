@@ -12,3 +12,19 @@ description: 聚焦单家公司业绩、指引、公开一致预期差和机构�
 5. 区分已披露事实、管理层观点、新增证据和研究推断。梳理指引变化、机构分歧、一次性项目、会计口径变化、反向证据及下一验证节点。
 6. 默认在聊天中交付业绩桥、指引变化、预期差、分歧、风险与待核查项。只有用户明确要求文件且当前 Runtime 暴露文件工具时才生成并核验产物。
 7. 只给条件化、非个性化研究判断，不根据个人情况给出仓位或交易建议。
+
+## 规范数据工具（DataHub）
+本能力已整合「财报披露监控」与「业绩预告监控」职责，覆盖单家公司财报披露、预告区间中值、管理层指引与机构预期差。
+
+优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
+- `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
+- `web_search`：检索公开权威原文、官方公告与新闻线索（搜索摘要不算原文）
+- `get_stock_financials`：获取 A 股财务摘要/利润表/比率/东财主要指标，或美股 .US 报表与比率
+- `get_stock_fundamentals`：获取股票多期财务基本面与业绩指标，支持结构化参数或自然语言提问
+- `get_stock_disclosure`：分页读取东财公告列表或按公告编号读取正文首页 HTML
+- `get_company_announcements`：按关键词、股票代码或日期范围检索上市公司公告（岗底斯）
+- `get_earnings_transcript`：免密钥检索美股或港股上市公司业绩电话会纪要公开内容。
+- `search_research_reports`：按沪深 A 股与北京时间发布日查询岗底斯内资研报列表
+- `read_research_report`：按研报编号读取国内研报全文 Markdown 或外资研报长摘要（通过 GJ-Research MCP）。
+- `get_stock_price_indicators`：获取指定股票的截面行情与估值指标（支持 windcode+indexes 或 assets+fields）
+- `get_stock_fund_flow`：获取沪深个股资金流（区间少于 60 天）

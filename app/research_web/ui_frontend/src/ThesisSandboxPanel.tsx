@@ -230,20 +230,19 @@ export function ThesisSandboxPanel() {
 
   return (
     <GlassCard
-      title="Living Thesis · 逻辑推演与情景沙盒"
-      subtitle="维护核心投资假设、乐观/基准/悲观概率权重、关键指标阈值与证伪条件（本地持久保存，可一键导出）"
+      title="逻辑与情景沙盒"
       className="rwb-thesis-sandbox"
       data-thesis-sandbox=""
       actions={
         <div className="rwb-resonance-actions">
           <Badge tone={totalProb === 100 ? 'success' : 'warning'}>
-            概率合计 {totalProb}%
+            合计 {totalProb}%
           </Badge>
           <Button type="button" variant="ghost" size="sm" onClick={handleResetActive}>
             恢复模板
           </Button>
           <Button type="button" variant="secondary" size="sm" onClick={handleCopyMarkdown}>
-            {copied ? '已复制逻辑卡' : '复制 Markdown 逻辑卡'}
+            {copied ? '已复制' : '复制逻辑卡'}
           </Button>
         </div>
       }
@@ -272,23 +271,36 @@ export function ThesisSandboxPanel() {
 
       <div className="rwb-thesis-layout">
         <div className="rwb-thesis-core">
-          <label>
-            <span className="rwb-thesis-label">核心逻辑 (Core Thesis)</span>
+          <label className="rwb-thesis-core-box">
+            <span className="rwb-thesis-label">核心逻辑 · Core Thesis</span>
             <textarea
               className="rwb-input rwb-thesis-textarea"
               value={active.coreThesis}
               onChange={(e) => updateActive((cur) => ({ ...cur, coreThesis: e.target.value }))}
             />
           </label>
-          <label>
-            <span className="rwb-thesis-label">失效底线 (Kill Switch / 证伪条件)</span>
-            <input
-              type="text"
-              className="rwb-input"
+          <label className="rwb-thesis-core-box is-kill-switch">
+            <span className="rwb-thesis-label">失效底线 · Kill Switch</span>
+            <textarea
+              className="rwb-input rwb-thesis-textarea"
               value={active.killSwitch}
               onChange={(e) => updateActive((cur) => ({ ...cur, killSwitch: e.target.value }))}
             />
           </label>
+        </div>
+
+        <div className="rwb-scenario-prob-bar" aria-hidden="true">
+          {active.scenarios.map((scenario) => {
+            const denom = totalProb > 0 ? totalProb : 100;
+            const widthPct = Math.max(0, (scenario.probability / denom) * 100);
+            return (
+              <span
+                key={scenario.id}
+                className={`rwb-prob-seg is-${scenario.id}`}
+                style={{ width: `${widthPct}%` }}
+              />
+            );
+          })}
         </div>
 
         <div className="rwb-scenario-grid">
@@ -297,12 +309,12 @@ export function ThesisSandboxPanel() {
               <div className="rwb-scenario-head">
                 <strong>{scenario.label}</strong>
                 <label className="rwb-scenario-prob">
-                  <span>概率</span>
                   <input
                     type="number"
                     min={0}
                     max={100}
                     step={5}
+                    aria-label={`${scenario.label}概率`}
                     className="rwb-input"
                     value={scenario.probability}
                     onChange={(e) => {
@@ -318,40 +330,51 @@ export function ThesisSandboxPanel() {
                   <span>%</span>
                 </label>
               </div>
-              <input
-                type="text"
-                className="rwb-input"
-                value={scenario.outcome}
-                placeholder="情景推演结果"
-                onChange={(e) =>
-                  updateActive((cur) => ({
-                    ...cur,
-                    scenarios: cur.scenarios.map((s) =>
-                      s.id === scenario.id ? { ...s, outcome: e.target.value } : s,
-                    ),
-                  }))
-                }
-              />
-              <input
-                type="text"
-                className="rwb-input"
-                value={scenario.trigger}
-                placeholder="关键触发条件"
-                onChange={(e) =>
-                  updateActive((cur) => ({
-                    ...cur,
-                    scenarios: cur.scenarios.map((s) =>
-                      s.id === scenario.id ? { ...s, trigger: e.target.value } : s,
-                    ),
-                  }))
-                }
-              />
+              <div className="rwb-scenario-field">
+                <span className="rwb-scenario-key">结果</span>
+                <input
+                  type="text"
+                  className="rwb-input"
+                  value={scenario.outcome}
+                  placeholder="情景推演结果"
+                  onChange={(e) =>
+                    updateActive((cur) => ({
+                      ...cur,
+                      scenarios: cur.scenarios.map((s) =>
+                        s.id === scenario.id ? { ...s, outcome: e.target.value } : s,
+                      ),
+                    }))
+                  }
+                />
+              </div>
+              <div className="rwb-scenario-field">
+                <span className="rwb-scenario-key">触发</span>
+                <input
+                  type="text"
+                  className="rwb-input"
+                  value={scenario.trigger}
+                  placeholder="关键触发条件"
+                  onChange={(e) =>
+                    updateActive((cur) => ({
+                      ...cur,
+                      scenarios: cur.scenarios.map((s) =>
+                        s.id === scenario.id ? { ...s, trigger: e.target.value } : s,
+                      ),
+                    }))
+                  }
+                />
+              </div>
             </div>
           ))}
         </div>
 
         <div className="rwb-indicator-list">
-          <span className="rwb-thesis-label">核心指标追踪与验证状态</span>
+          <div className="rwb-indicator-head">
+            <span>观测指标</span>
+            <span>当前读数</span>
+            <span>触发阈值</span>
+            <span>状态</span>
+          </div>
           {active.indicators.map((ind) => (
             <div key={ind.id} className="rwb-indicator-row" data-thesis-indicator={ind.id}>
               <input
@@ -399,7 +422,8 @@ export function ThesisSandboxPanel() {
                 }
               />
               <select
-                className="rwb-select"
+                className="rwb-select rwb-indicator-status"
+                data-indicator-status={ind.status}
                 aria-label="验证状态"
                 value={ind.status}
                 onChange={(e) => {

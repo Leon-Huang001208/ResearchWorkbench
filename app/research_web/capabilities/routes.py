@@ -31,7 +31,13 @@ async def catalog(request: Request, kind: str | None = None):
 
 @router.get("/tools")
 def tools(request: Request):
-    return tool_catalog(request.app.state.research.store.root)
+    service = request.app.state.research
+    telemetry = (
+        service.datahub.get_tool_telemetry()
+        if hasattr(service, "datahub") and hasattr(service.datahub, "get_tool_telemetry")
+        else None
+    )
+    return tool_catalog(service.store.root, tool_telemetry=telemetry)
 
 
 @router.get("/workflows")

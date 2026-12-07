@@ -6147,6 +6147,41 @@
       "prefix": "/api/research"
     },
     {
+      "method": "PUT",
+      "path": "/api/research/watchlists/order",
+      "source": "app/research_web/asset_routes.py",
+      "declaredPath": "/watchlists/order",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/watchlists/{watchlist_id}",
+      "source": "app/research_web/asset_routes.py",
+      "declaredPath": "/watchlists/{watchlist_id}",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/research/watchlists/{watchlist_id}",
+      "source": "app/research_web/asset_routes.py",
+      "declaredPath": "/watchlists/{watchlist_id}",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/watchlists/{watchlist_id}/items/order",
+      "source": "app/research_web/asset_routes.py",
+      "declaredPath": "/watchlists/{watchlist_id}/items/order",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/research/watchlists/{watchlist_id}/items/{asset}",
+      "source": "app/research_web/asset_routes.py",
+      "declaredPath": "/watchlists/{watchlist_id}/items/{asset}",
+      "prefix": "/api/research"
+    },
+    {
       "method": "POST",
       "path": "/api/research/watchlists/{watchlist_id}/imports/preview",
       "source": "app/research_web/asset_routes.py",

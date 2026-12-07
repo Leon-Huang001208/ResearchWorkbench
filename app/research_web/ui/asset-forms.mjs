@@ -10,6 +10,20 @@
 const WIND_MAX_DAYS = 60;
 const DAY_MS = 86400000;
 
+function normalizeCnCode(raw) {
+  const text = String(raw || '').trim().toUpperCase();
+  if (!text) return '';
+  if (/^[0-9]{6}\.(SH|SZ|BJ|OF)$/.test(text)) return text;
+  const prefixed = text.match(/^(SH|SZ|BJ|OF)([0-9]{6})$/);
+  if (prefixed) return `${prefixed[2]}.${prefixed[1]}`;
+  if (/^[0-9]{6}$/.test(text)) {
+    if (text.startsWith('6') || text.startsWith('5')) return `${text}.SH`;
+    if (text.startsWith('8') || text.startsWith('4') || text.startsWith('92')) return `${text}.BJ`;
+    return `${text}.SZ`;
+  }
+  return text;
+}
+
 /**
  * Wind only serves daily stock bars up to 60 calendar days inclusive.
  * Returns an error string when the request violates that, otherwise null.
@@ -158,15 +172,51 @@ export function createAssetForms({
       }
     },
 
-    /** Add the current asset to a local watchlist. */
+    /** Add an asset to a local watchlist (auto-resolves pinyin/name and creates a default list if needed). */
     addWatchlistItem(form) {
       return postAndRefresh({
         form,
-        send: values => api.addWatchlistItem(String(values.get('watchlist_id')), {
-          asset: String(values.get('asset')),
-          asset_type: assetState.observation?.asset_type || 'stock',
-          name: String(assetState.rows?.overview?.[0]?.name || values.get('asset')),
-        }),
+        send: async (values) => {
+          const rawInput = String(values.get('asset') || '').trim();
+          if (!rawInput) throw new Error('请输入标的代码、名称或简拼。');
+          let asset = normalizeCnCode(rawInput);
+          let name = String(values.get('name') || '').trim();
+
+          const needsLookup = !/^[0-9]{6}\.(SH|SZ|BJ|OF)$/.test(asset) || !name || name === asset;
+          if (needsLookup && typeof api.searchAssets === 'function') {
+            try {
+              const found = await api.searchAssets(rawInput, { limit: 5 });
+              const first = Array.isArray(found?.items) ? found.items[0] : null;
+              if (first?.asset) {
+                asset = first.asset;
+                if (!name || name === rawInput || name === asset) {
+                  name = first.name || asset;
+                }
+              }
+            } catch {
+              // Fall back to normalized code when directory lookup is unavailable.
+            }
+          }
+          if (!/^[0-9]{6}\.(SH|SZ|BJ|OF)$/.test(asset)) {
+            throw new Error(`未找到匹配标的「${rawInput}」，请输入 6 位代码或有效简称。`);
+          }
+
+          let watchlistId = String(values.get('watchlist_id') || '').trim();
+          if (!watchlistId) {
+            watchlistId = String(assetState.watchlists?.[0]?.id || '').trim();
+          }
+          if (!watchlistId && typeof api.createWatchlist === 'function') {
+            const created = await api.createWatchlist({ name: '我的自选' });
+            watchlistId = String(created?.id || '').trim();
+          }
+          if (!watchlistId) throw new Error('请先创建自选分组。');
+
+          return api.addWatchlistItem(watchlistId, {
+            asset,
+            asset_type: assetState.observation?.asset_type || 'stock',
+            name: name || String(assetState.rows?.overview?.[0]?.name || asset),
+          });
+        },
         okMessage: '已加入本地自选列表。',
         logEvent: 'asset_watchlist_update_failed',
       });

@@ -1,0 +1,465 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  DEFAULT_ASSET_SYMBOL,
+  createAssetDataHubController,
+  isCnEquitySymbol,
+  normalizeAssetSymbol,
+  normalizeKlineRows,
+} from '../../app/research_web/ui/asset-datahub.mjs';
+import { createAssetPageBridge } from '../../app/research_web/ui/asset-page-bridge.mjs';
+import { createAssetSearchController } from '../../app/research_web/ui/asset-search.mjs';
+import { estimateChips } from '../../app/research_web/ui/asset-chips.mjs';
+import { assetWorkspaceModel } from '../../app/research_web/ui/shell-bridge.mjs';
+
+test('normalizeAssetSymbol and isCnEquitySymbol handle raw A-share codes and prefixes', () => {
+  assert.equal(normalizeAssetSymbol('600519'), '600519.SH');
+  assert.equal(normalizeAssetSymbol('510300'), '510300.SH');
+  assert.equal(normalizeAssetSymbol('000001'), '000001.SZ');
+  assert.equal(normalizeAssetSymbol('300750'), '300750.SZ');
+  assert.equal(normalizeAssetSymbol('920001'), '920001.BJ');
+  assert.equal(normalizeAssetSymbol('sh600519'), '600519.SH');
+  assert.equal(normalizeAssetSymbol('SZ000858'), '000858.SZ');
+  assert.equal(normalizeAssetSymbol('600519.sh'), '600519.SH');
+  assert.equal(normalizeAssetSymbol(''), '');
+  assert.equal(isCnEquitySymbol('600519.SH'), true);
+  assert.equal(isCnEquitySymbol('AAPL'), false);
+});
+
+test('normalizeKlineRows unifies history and sina_recent schemas in ascending date order', () => {
+  const rows = normalizeKlineRows(
+    [
+      { day: '2026-12-05', open: '1490', high: '1510', low: '1485', close: '1505', volume: '120000' },
+      { date: '2026-12-04T00:00:00', open: 1470, high: 1495, low: 1468, close: 1490, volume: 110000, turnover: 1630000000 },
+    ],
+    '600519.SH',
+  );
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].date, '2026-12-04');
+  assert.equal(rows[0].amount, 1630000000);
+  assert.equal(rows[1].date, '2026-12-05');
+  assert.equal(rows[1].close, 1505);
+  assert.equal(rows[1].asset, '600519.SH');
+});
+
+test('createAssetDataHubController routes core + all topics via unified DataHub tools with kline fallback and cache', async () => {
+  const calls = [];
+  const today = new Date();
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+  let historyAvailable = false;
+  const api = {
+    request: async (path, { method, body }) => {
+      assert.equal(method, 'POST');
+      const match = path.match(/^\/data\/tools\/([^/]+)\/execute$/);
+      assert.ok(match, `unexpected path: ${path}`);
+      const tool = decodeURIComponent(match[1]);
+      const args = body.arguments || {};
+      calls.push({ tool, scope: body.scope, refresh: body.refresh, args });
+      if (tool === 'get_stock_quote') {
+        assert.equal(body.scope, 'market');
+        return {
+          data_success: true,
+          status: 'complete',
+          provider: 'tinysoft',
+          as_of: '2026-12-06',
+          rows: [{ '代码': 'SH600519', '简称': '贵州茅台', '时间': '2026-12-06', yclose: 1480, open: 1485, high: 1512, low: 1482, close: 1508, vol: 2350000, amount: 3520000000 }],
+        };
+      }
+      if (tool === 'get_stock_kline') {
+        assert.equal(body.scope, 'market');
+        if (args.view === 'history') {
+          assert.ok(args.end_date < todayStr, 'daily history end_date must be prior session');
+          if (!historyAvailable) {
+            return { data_success: false, status: 'failed', rows: [], limitations: ['upstream_timeout'] };
+          }
+          return {
+            data_success: true,
+            status: 'complete',
+            provider: 'ext_finance_mcp',
+            rows: Array.from({ length: 40 }, (_, i) => ({
+              date: `2026-10-${String((i % 28) + 1).padStart(2, '0')}`,
+              open: 1470 + i,
+              high: 1490 + i,
+              low: 1465 + i,
+              close: 1480 + i,
+              volume: 1800000,
+              turnover: 2600000000,
+            })),
+          };
+        }
+        if (args.view === 'sina_recent') {
+          return {
+            data_success: true,
+            status: 'complete',
+            provider: 'ext_sina',
+            rows: [{ day: '2026-12-05', open: 1475, high: 1490, low: 1470, close: 1480, volume: 1800000 }],
+          };
+        }
+      }
+      if (tool === 'get_stock_company_profile') {
+        assert.equal(body.scope, 'market');
+        return {
+          data_success: true,
+          status: 'complete',
+          provider: 'ext_eastmoney',
+          rows: [{ SECUCODE: '600519.SH', SECURITY_NAME_ABBR: '贵州茅台', ORG_NAME: '贵州茅台酒股份有限公司', EM2016: '白酒', INDUSTRYCSRC1: '酒、饮料和精制茶制造业', TRADE_MARKET: '上海证券交易所主板', CHAIRMAN: '张德芹', EMP_NUM: 33347, REG_CAPITAL: 125619.78, ORG_PROFILE: '主要业务是茅台酒及系列酒的生产与销售。' }],
+        };
+      }
+      if (tool === 'get_stock_financials') {
+        assert.equal(body.scope, 'market');
+        assert.equal(args.dataset, 'financial_highlights');
+        return {
+          data_success: true,
+          status: 'complete',
+          provider: 'ext_eastmoney',
+          rows: [{ REPORTDATE: '2026-09-30', TOTAL_OPERATE_INCOME: 123123000000, PARENT_NETPROFIT: 60828000000, WEIGHTAVG_ROE: 26.42 }],
+        };
+      }
+      if (tool === 'get_stock_margin_trading') {
+        assert.equal(body.scope, 'market');
+        return {
+          data_success: true,
+          status: 'complete',
+          provider: 'tinysoft',
+          rows: [{ asset: '600519.SH', date: '2026-12-05', financing_balance: 18500000000, financing_buy: 620000000, financing_repay: 590000000, securities_lending_volume: 42000 }],
+        };
+      }
+      if (tool === 'get_stock_fund_flow') {
+        assert.equal(body.scope, 'market');
+        return { data_success: false, status: 'failed', rows: [], limitations: ['akshare_unavailable'] };
+      }
+      if (tool === 'get_stock_equity_holders') {
+        assert.equal(body.scope, 'market');
+        if (args.dataset === 'latest_top10_summary') {
+          return { data_success: true, status: 'complete', provider: 'tinysoft', rows: [{ report_period: '2026-09-30', top10_pct: 75.42, top10_quantity: 947400000 }] };
+        }
+        return { data_success: true, status: 'complete', provider: 'tinysoft', rows: [{ rank: 1, shareholder_name: '中国贵州茅台酒厂(集团)有限责任公司', share_ratio: 54.07, holding_quantity: 679211576, change_ratio: 0, holder_category: '国有法人' }] };
+      }
+      if (tool === 'get_stock_news') {
+        assert.equal(body.scope, 'intel');
+        return { data_success: true, status: 'complete', provider: 'ext_golddata', rows: [{ id: 'n1', title: '茅台渠道调研跟踪', publisher: '财联社', published_at: '2026-12-06 09:30', summary: '批价企稳回升', url: 'https://example.com/news/1' }] };
+      }
+      if (tool === 'get_company_announcements') {
+        assert.equal(body.scope, 'intel');
+        return { data_success: true, status: 'complete', provider: 'ext_finance_mcp', rows: [{ id: 'a1', title: '关于2026年中期分红实施公告', publisher: '上交所', document_date: '2026-12-01', url: 'https://example.com/ann/1' }] };
+      }
+      if (tool === 'search_research_reports') {
+        assert.equal(body.scope, 'intel');
+        return { data_success: true, status: 'complete', provider: 'ext_finance_mcp', rows: [{ id: 'r1', title: '贵州茅台三季报点评：稳健筑底', publisher: '中信证券', document_date: '2026-11-28', url: 'https://example.com/rep/1' }] };
+      }
+      throw new Error(`unexpected tool: ${tool}`);
+    },
+  };
+
+  let changes = 0;
+  const controller = createAssetDataHubController({ api, onChange: () => { changes += 1; } });
+
+  await controller.activate({ asset: '600519', assetType: 'stock', assetView: 'overview' });
+  assert.equal(controller.state.symbol, DEFAULT_ASSET_SYMBOL);
+  assert.equal(controller.state.data.quote['简称'], '贵州茅台');
+  assert.equal(controller.state.data.klineRows.length, 1);
+  assert.equal(controller.state.data.klineMeta.provider, 'ext_sina');
+  assert.equal(controller.state.data.klineDegraded, true);
+  assert.equal(controller.state.data.financials.length, 1);
+  assert.ok(changes > 0);
+
+  // Degraded kline recovers automatically once history succeeds, then full cache hits.
+  historyAvailable = true;
+  await controller.activate({ asset: '600519.SH', assetType: 'stock', assetView: 'overview' });
+  assert.equal(controller.state.data.klineRows.length, 40);
+  assert.equal(controller.state.data.klineMeta.provider, 'ext_finance_mcp');
+  assert.equal(controller.state.data.klineDegraded, false);
+
+  const countAfterRecovery = calls.length;
+  // Cache hit on same symbol + overview should not issue new DataHub calls.
+  await controller.activate({ asset: '600519.SH', assetType: 'stock', assetView: 'overview' });
+  assert.equal(calls.length, countAfterRecovery);
+
+  for (const topic of ['capital', 'holders', 'news', 'announcements', 'research']) {
+    await controller.activate({ asset: '600519.SH', assetType: 'stock', assetView: topic });
+  }
+  assert.equal(controller.state.data.margin.length, 1);
+  assert.equal(controller.state.data.errors.fundFlow, 'akshare_unavailable');
+  assert.equal(controller.state.data.holdersSummary.top10_pct, 75.42);
+  assert.equal(controller.state.data.holdersDetails.length, 1);
+  assert.equal(controller.state.data.news.length, 1);
+  assert.equal(controller.state.data.announcements.length, 1);
+  assert.equal(controller.state.data.research.length, 1);
+
+  // Force refresh bypasses cache.
+  const countBeforeRefresh = calls.length;
+  await controller.activate({ asset: '600519.SH', assetType: 'stock', assetView: 'news' }, { refresh: true });
+  assert.ok(calls.length > countBeforeRefresh);
+});
+
+test('createAssetPageBridge uses DataHub + personal endpoints without touching retired observation/news APIs', async () => {
+  const called = [];
+  const api = {
+    watchlists: async () => { called.push('watchlists'); return { items: [{ id: 'w1', name: '核心自选', items: [] }] }; },
+    notes: async () => { called.push('notes'); return { items: [] }; },
+    alerts: async () => { called.push('alerts'); return { items: [] }; },
+    notifications: async () => { called.push('notifications'); return { items: [] }; },
+    chartPreferences: async () => { called.push('chartPreferences'); return { panels: ['volume', 'macd'] }; },
+    assetObservations: async () => { throw new Error('retired assetObservations must not be called'); },
+    assetNews: async () => { throw new Error('retired assetNews must not be called'); },
+    executeDataTool: async (tool) => {
+      called.push(`tool:${tool}`);
+      return { data_success: true, status: 'complete', provider: 'tinysoft', rows: [] };
+    },
+  };
+  const bridge = createAssetPageBridge({
+    api,
+    root: { querySelector: () => null },
+    getState: () => ({ route: { page: 'assets', section: 'assets', asset: '600519.SH', assetView: 'overview' } }),
+    render: () => {},
+    safeLog: () => {},
+    document: { addEventListener: () => {} },
+    window: { addEventListener: () => {} },
+    location: { hash: '' },
+  });
+
+  await bridge.loadPersonal();
+  assert.equal(bridge.state.watchlists.length, 1);
+  assert.ok(called.includes('watchlists'));
+  assert.ok(called.includes('chartPreferences'));
+  assert.equal('assetWorkspace' in bridge, false);
+  assert.equal('assetNews' in bridge, false);
+});
+
+test('assetWorkspaceModel projects all 8 topics strictly from assetDataHubState and ignores legacy assetState.rows', () => {
+  const sharedData = {
+    symbol: '600519.SH',
+    assetType: 'stock',
+    quote: { '代码': 'SH600519', '简称': '贵州茅台', '时间': '2026-12-06', yclose: 1480, open: 1485, high: 1512, low: 1482, close: 1508, vol: 2350000, amount: 3520000000 },
+    quoteMeta: { provider: 'tinysoft', asOf: '2026-12-06' },
+    klineRows: [{ date: '2026-12-05', open: 1475, high: 1490, low: 1470, close: 1480, volume: 1800000 }],
+    klineMeta: { provider: 'ext_finance_mcp', asOf: '2026-12-05' },
+    profile: { SECUCODE: '600519.SH', SECURITY_NAME_ABBR: '贵州茅台', ORG_NAME: '贵州茅台酒股份有限公司', EM2016: '白酒', INDUSTRYCSRC1: '酒、饮料和精制茶制造业', TRADE_MARKET: '上海证券交易所主板', CHAIRMAN: '张德芹', PRESIDENT: '王莉', SECRETARY: '蒋焰', EMP_NUM: 33347, REG_CAPITAL: 125619.78, ORG_WEB: 'www.moutaichina.com', ADDRESS: '贵州省仁怀市茅台镇', ORG_PROFILE: '公司主要从事茅台酒及系列酒的生产与销售。' },
+    financials: [{ REPORTDATE: '2026-09-30', TOTAL_OPERATE_INCOME: 123123000000, PARENT_NETPROFIT: 60828000000, WEIGHTAVG_ROE: 26.42 }],
+    margin: [{ date: '2026-12-05', financing_balance: 18500000000, financing_buy: 620000000, financing_repay: 590000000, securities_lending_volume: 42000 }],
+    fundFlow: [],
+    holdersSummary: { report_period: '2026-09-30', top10_pct: 75.42, top10_quantity: 947400000 },
+    holdersDetails: [{ rank: 1, shareholder_name: '茅台集团', share_ratio: 54.07, holding_quantity: 679211576, change_ratio: 0, holder_category: '国有法人' }],
+    holdersMeta: { provider: 'tinysoft' },
+    news: [{ id: 'n1', title: '茅台渠道调研跟踪', publisher: '财联社', published_at: '2026-12-06', summary: '批价企稳', url: 'https://example.com/n1' }],
+    announcements: [{ id: 'a1', title: '中期分红实施公告', publisher: '上交所', document_date: '2026-12-01', url: 'https://example.com/a1' }],
+    research: [{ id: 'r1', title: '三季报点评', publisher: '中信证券', document_date: '2026-11-28', url: 'https://example.com/r1' }],
+    errors: { fundFlow: '上游资金流暂不可用' },
+  };
+
+  const make = (view) =>
+    assetWorkspaceModel({
+      section: 'assets',
+      route: { asset: '600519.SH', assetType: 'stock', assetView: view },
+      assetDataHubState: { symbol: '600519.SH', assetType: 'stock', loading: false, topicLoading: false, data: sharedData },
+    });
+
+  const overview = make('overview');
+  assert.equal(overview.assetName, '贵州茅台');
+  assert.equal(overview.quoteMetrics[0].value, '1508.00');
+  assert.equal(overview.quoteMetrics[1].tone, 'up');
+  assert.ok(overview.windMetrics.length >= 10);
+  assert.deepEqual(overview.topicBlocks.map((b) => b.id), ['overview-profile', 'overview-financials']);
+  assert.equal(overview.terminalSnapshot.price, '1508.00');
+  assert.equal(overview.terminalSnapshot.tone, 'up');
+  assert.ok(overview.terminalSnapshot.quoteCells.some((c) => c.label === '振幅'));
+  assert.ok(overview.terminalSnapshot.quoteCells.some((c) => c.label === '52周高'));
+  assert.equal(overview.terminalSnapshot.financialMatrix.periods[0], '2026Q3');
+  assert.equal(overview.terminalSnapshot.financialMatrix.rows[0].values[0], '1231.23亿');
+  assert.equal(overview.terminalSnapshot.profileRows[0].value, '白酒');
+
+  assert.equal(make('financials').topicBlocks[0].rows[0].cells.revenue, '1231.23亿');
+  const capital = make('capital');
+  assert.equal(capital.topicBlocks[0].id, 'capital-margin');
+  assert.equal(capital.topicBlocks[0].rows[0].cells.financingBalance, '185.00亿');
+  assert.equal(capital.topicBlocks[1].emptyText, '上游资金流暂不可用');
+
+  const holders = make('holders');
+  assert.equal(holders.topicBlocks[0].metrics[1].value, '75.42%');
+  assert.equal(holders.topicBlocks[1].rows[0].cells.name, '茅台集团');
+
+  assert.equal(make('news').topicBlocks[0].items[0].title, '茅台渠道调研跟踪');
+  assert.equal(make('announcements').topicBlocks[0].items[0].title, '中期分红实施公告');
+  assert.deepEqual(make('materials').topicBlocks.map((b) => b.id), ['materials-profile', 'materials-intro']);
+  assert.equal(make('research').topicBlocks[0].items[0].title, '三季报点评');
+
+  // Legacy assetState.rows is ignored (retired).
+  const retiredCheck = assetWorkspaceModel({
+    section: 'assets',
+    route: { asset: '600519.SH', assetType: 'stock', assetView: 'overview' },
+    assetState: { rows: { overview: [{ name: 'LEGACY', price: 999 }] } },
+    assetDataHubState: null,
+  });
+  assert.equal(retiredCheck.assetName, '600519.SH');
+  assert.equal(retiredCheck.quoteMetrics.length, 0);
+});
+
+test('createAssetSearchController supports pressing Enter right after typing gzmt pinyin abbreviation', async () => {
+  const selected = [];
+  const controller = createAssetSearchController({
+    api: {
+      searchAssets: async (query) => {
+        assert.equal(query, 'gzmt');
+        return {
+          status: 'ready',
+          total_count: 5582,
+          items: [{ asset: '600519.SH', name: '贵州茅台', asset_type: 'stock', exchange: 'SH' }],
+        };
+      },
+    },
+    onSelect: (item) => selected.push(item),
+    debounceMs: 500,
+  });
+
+  controller.schedule('gzmt');
+  // Press Enter immediately before the debounce timer fires.
+  assert.equal(controller.key('Enter'), true);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0].asset, '600519.SH');
+  controller.dispose();
+});
+
+test('createAssetPageBridge enriches kline bars with vwap and turnover_rate_pct so estimateChips reaches ready', async () => {
+  const bars = Array.from({ length: 12 }, (_, idx) => ({
+    asset: '600519.SH',
+    date: `2026-11-${String(10 + idx).padStart(2, '0')}`,
+    open: 1480 + idx,
+    high: 1505 + idx,
+    low: 1475 + idx,
+    close: 1495 + idx,
+    volume: 3500000,
+    turnover: 3500000 * (1492 + idx),
+  }));
+  const bridge = createAssetPageBridge({
+    api: {
+      request: async (path) => {
+        if (path.includes('get_stock_kline')) return { data_success: true, status: 'complete', provider: 'ext_finance_mcp', rows: bars };
+        if (path.includes('get_stock_company_profile')) return { data_success: true, status: 'complete', provider: 'ext_eastmoney', rows: [{ SECUCODE: '600519.SH', SECURITY_NAME_ABBR: '贵州茅台', REG_CAPITAL: 125008.16 }] };
+        return { data_success: true, status: 'complete', provider: 'tinysoft', rows: [] };
+      },
+    },
+    root: { querySelector: () => null },
+    getState: () => ({ route: { page: 'assets', section: 'assets', asset: '600519.SH', assetView: 'overview' } }),
+    render: () => {},
+    safeLog: () => {},
+    document: { addEventListener: () => {} },
+    window: { addEventListener: () => {} },
+    location: { hash: '' },
+  });
+
+  await bridge.assetDataHub.activate({ asset: '600519.SH', assetType: 'stock', assetView: 'overview' });
+  bridge.configureTerminal();
+  const chartRows = bridge.assetChart.getState?.()?.bars || [];
+  // Verify estimateChips succeeds when supplied the bridge's configured bars or equivalent enriched bars.
+  const sampleBars = chartRows.length
+    ? chartRows
+    : bars.map((b) => ({ ...b, vwap: b.turnover / b.volume, turnover_rate_pct: (b.volume / (125008.16 * 1e4)) * 100 }));
+  const chip = estimateChips(sampleBars);
+  assert.equal(chip.status, 'ready');
+  assert.ok(chip.peak > 1470 && chip.peak < 1530);
+});
+
+test('assetWorkspaceModel enters landing hub state cleanly when route.asset is omitted and projects live watchlist quotes', () => {
+  const noop = () => {};
+  const landing = assetWorkspaceModel({
+    section: 'assets',
+    route: { page: 'assets', section: 'assets', asset: '', assetView: 'overview' },
+    assetDataHubState: {
+      symbol: '600519.SH',
+      data: { symbol: '600519.SH', quote: { close: 1530 } },
+      watchlistQuotes: {
+        '600519.SH': { '简称': '贵州茅台', yclose: 1500, open: 1510, high: 1545, low: 1500, close: 1530, amount: 5500000000, vol: 3600000 },
+      },
+      previewSymbol: '600519.SH',
+      previewBars: [{ date: '2026-12-04', open: 1500, high: 1530, low: 1495, close: 1530 }],
+    },
+    assetState: {
+      watchlists: [{ id: 'w1', name: '核心自选', items: [{ asset: '600519.SH', name: '贵州茅台' }] }],
+    },
+    onSearchAssets: noop,
+    onAddWatchlistSymbol: noop,
+    onRemoveWatchlistItem: noop,
+    onDeleteWatchlist: noop,
+  });
+  assert.equal(landing.symbol, '');
+  assert.equal(landing.landingMode, 'watchlist');
+  assert.equal(landing.terminalSnapshot, null);
+  const searchLanding = assetWorkspaceModel({
+    section: 'assets',
+    landingMode: 'search',
+    route: { page: 'assets', section: 'assets', asset: '', assetView: 'overview' },
+  });
+  assert.equal(searchLanding.landingMode, 'search');
+  assert.equal(landing.watchlistItems.length, 1);
+  assert.equal(landing.watchlistItems[0].listId, 'w1');
+  assert.equal(landing.watchlistItems[0].price, '1530.00');
+  assert.equal(landing.watchlistItems[0].changePct, '+2.00%');
+  assert.equal(landing.watchlistItems[0].amplitude, '3.00%');
+  assert.equal(landing.watchlistItems[0].amount, '55.00亿');
+  assert.equal(landing.watchlistPreview.symbol, '600519.SH');
+  assert.equal(landing.onSearchAssets, noop);
+  assert.equal(landing.onAddWatchlistSymbol, noop);
+  assert.equal(landing.onRemoveWatchlistItem, noop);
+  assert.equal(landing.onDeleteWatchlist, noop);
+});
+
+test('createAssetDataHubController fetches watchlist quotes strictly sequentially to avoid Tinysoft session contention', async () => {
+  let inflight = 0;
+  let maxInflight = 0;
+  const controller = createAssetDataHubController({
+    api: {
+      request: async (_path, { body }) => {
+        inflight += 1;
+        maxInflight = Math.max(maxInflight, inflight);
+        await new Promise((r) => setTimeout(r, 5));
+        inflight -= 1;
+        const sym = body.arguments.assets[0];
+        return {
+          data_success: true,
+          status: 'complete',
+          provider: 'tinysoft',
+          rows: [{ '简称': sym, yclose: 100, open: 101, high: 105, low: 99, close: 103, vol: 1000000, amount: 102000000 }],
+        };
+      },
+    },
+  });
+  await controller.loadWatchlistQuotes(['600519.SH', '300750.SZ', '600036.SH']);
+  assert.equal(maxInflight, 1);
+  assert.equal(Object.keys(controller.state.watchlistQuotes).length, 3);
+});
+
+test('createAssetDataHubController deduplicates concurrent loadPreviewKline calls and prevents render loops', async () => {
+  let klineCalls = 0;
+  let changeEvents = 0;
+  const controller = createAssetDataHubController({
+    api: {
+      request: async () => {
+        klineCalls += 1;
+        await new Promise((r) => setTimeout(r, 10));
+        return {
+          data_success: true,
+          status: 'complete',
+          provider: 'tinysoft',
+          rows: [{ date: '2026-12-04', open: 1500, high: 1530, low: 1495, close: 1525, volume: 1000 }],
+        };
+      },
+    },
+    onChange: () => {
+      changeEvents += 1;
+      // Simulate a re-render re-invoking loadPreviewKline for the same symbol while in-flight.
+      void controller.loadPreviewKline('600519.SH');
+    },
+  });
+  await Promise.all([
+    controller.loadPreviewKline('600519.SH'),
+    controller.loadPreviewKline('600519.SH'),
+    controller.loadPreviewKline('600519.SH'),
+  ]);
+  assert.equal(klineCalls, 1);
+  assert.equal(controller.state.previewSymbol, '600519.SH');
+  assert.equal(controller.state.previewBars.length, 1);
+  assert.ok(changeEvents <= 2, `expected bounded changeEvents, got ${changeEvents}`);
+});

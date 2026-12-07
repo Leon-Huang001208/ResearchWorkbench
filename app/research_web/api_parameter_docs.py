@@ -27,6 +27,7 @@ DEFAULTS: dict[str, str] = {
     "path:alert_id": "资产提醒 ID",
     "path:approval_id": "MCP 审批 ID",
     "path:artifact_id": "历史报告产物 ID",
+    "path:asset": "自选列表内的标的代码或资产标识",
     "path:automation_id": "自动化任务 ID",
     "path:batch_id": "批次 ID",
     "path:block": "资产观察区块名（overview、history、valuation 等）",

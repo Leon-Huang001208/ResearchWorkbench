@@ -15,3 +15,16 @@ description: 分析产业链、供需、竞争格局与关键指标并生成可�
 5. 按 templates/report.md 整合报告，使用 resources/research_helpers.py 生成可打开的 DOCX/HTML/XLSX底稿。
    XLSX必须包含数据集原始解析记录、公式或计算说明、`dataset_id`/`manifest_sha256`；DOCX/HTML引用同一 `dataset_id`、`manifest_sha256` 和日期。inputs/datasets只读材料不能充当报告。CSV公式文本已转义、JSON保留原值，写Excel时外部文本不作为公式执行。
 6. 返回实际文件名、主要结论、数据缺口与下一步验证问题；文件未生成时明确未完成原因。
+
+## 规范数据工具（DataHub）
+优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
+- `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
+- `get_index_basicinfo`：获取东财行业/概念板块列表及成分股（board_id），或 question 问答
+- `get_index_technicals`：获取东财行业/概念板块资金流向，或 question 问答
+- `get_industry_classification_snapshot`：获取采用新浪分类的沪深行业分组原生列表
+- `get_industry_chain_metrics`：免密钥获取 AI 与半导体七层供应链及行业景气度中观指标
+- `get_stock_financials`：获取 A 股财务摘要/利润表/比率/东财主要指标，或美股 .US 报表与比率
+- `search_research_reports`：按沪深 A 股与北京时间发布日查询岗底斯内资研报列表
+- `read_research_report`：按研报编号读取国内研报全文 Markdown 或外资研报长摘要（通过 GJ-Research MCP）。
+- `get_financial_news`：获取最近 1–100 条财经电报快讯快照（支持可选关键词与 top_k）
+- `get_economic_series`：获取中国 CPI/GDP/PMI/M2、美国 FRED/SOFR/TGA 或世界银行全球 CPI 序列

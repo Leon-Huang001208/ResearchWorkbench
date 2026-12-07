@@ -14,11 +14,11 @@ const CHART_OVERLAY_DEFS: ReadonlyArray<{
   label: string;
   hint: string;
 }> = [
-  { id: 'ma_system', label: 'MA 均线系统', hint: '观察 5/10/20/60 日均线排列与乖离率' },
-  { id: 'volume_anomaly', label: '放量/缩量异动', hint: '识别高位放量滞涨与缩量回踩支撑' },
-  { id: 'platform_breakout', label: '平台突破位', hint: '标注箱体上沿、前高压力与突破有效性' },
-  { id: 'chanlun_stroke', label: '缠论分型/笔', hint: '辅助判别顶底分型、中枢震荡与背驰点' },
-  { id: 'event_markers', label: '财报/政策节点', hint: '对照公告、业绩预告与政策催化时间窗' },
+  { id: 'ma_system', label: 'MA 均线', hint: '观察 5/10/20/60 日均线排列与乖离率' },
+  { id: 'volume_anomaly', label: '量能异动', hint: '识别高位放量滞涨与缩量回踩支撑' },
+  { id: 'platform_breakout', label: '平台突破', hint: '标注箱体上沿、前高压力与突破有效性' },
+  { id: 'chanlun_stroke', label: '缠论笔', hint: '辅助判别顶底分型、中枢震荡与背驰点' },
+  { id: 'event_markers', label: '事件节点', hint: '对照公告、业绩预告与政策催化时间窗' },
 ];
 
 export type ResonanceStance = 'bullish' | 'neutral' | 'bearish' | 'unknown';
@@ -34,6 +34,7 @@ export type ResonanceDimensionId =
 
 interface ResonanceDimensionDef {
   id: ResonanceDimensionId;
+  index: string;
   title: string;
   tag: string;
   placeholder: string;
@@ -42,56 +43,63 @@ interface ResonanceDimensionDef {
 const RESONANCE_DIMENSIONS: ReadonlyArray<ResonanceDimensionDef> = [
   {
     id: 'fundamental',
-    title: '1. 基本面与经营变化',
+    index: '01',
+    title: '基本面与经营',
     tag: '公司阿尔法',
-    placeholder: '营收/利润增速、毛利率、新订单/产能拐点、估值分位…',
+    placeholder: '营收/利润增速、毛利率、订单拐点与估值分位…',
   },
   {
     id: 'prosperity',
-    title: '2. 行业景气度变化',
+    index: '02',
+    title: '行业景气度',
     tag: '中观贝塔',
-    placeholder: '高频量价、库存周期、下游 CapEx 斜率、同业交叉验证…',
+    placeholder: '高频量价、库存周期、CapEx 斜率与同业验证…',
   },
   {
     id: 'capital',
-    title: '3. 资金面与筹码结构',
+    index: '03',
+    title: '资金与筹码',
     tag: '资金博弈',
-    placeholder: '主力净流向、机构/北向持仓、两融余额、龙虎榜席位与套牢盘…',
+    placeholder: '主力净流向、机构/北向持仓、两融与套牢盘…',
   },
   {
     id: 'policy',
-    title: '4. 政策与事件催化',
+    index: '04',
+    title: '政策与事件',
     tag: '事件窗口',
-    placeholder: '产业政策定调、监管变化、财报/回购/并购/解禁时间线…',
+    placeholder: '产业政策、监管定调、财报/回购/解禁窗口…',
   },
   {
     id: 'sentiment',
-    title: '5. 情绪与题材炒作',
+    index: '05',
+    title: '情绪与题材',
     tag: '主线情绪',
-    placeholder: '市场主线共振度、游资接力阶段、交易拥挤度与预期差…',
+    placeholder: '主线共振度、接力阶段、拥挤度与预期差…',
   },
   {
     id: 'technical',
-    title: '6. 量化与技术形态',
+    index: '06',
+    title: '量价与技术',
     tag: '量价择时',
-    placeholder: '均线趋势、平台突破/缠论结构、相对强弱动量与波动率…',
+    placeholder: '均线趋势、平台突破/缠论结构与相对动量…',
   },
   {
     id: 'macro_risk',
-    title: '7. 系统性风险约束',
+    index: '07',
+    title: '系统性风险',
     tag: '风险底线',
-    placeholder: '大盘 ERP/市场宽度、宏观流动性、汇率利率或板块联动回撤…',
+    placeholder: '大盘 ERP/市场宽度、宏观流动性与板块联动回撤…',
   },
 ];
 
 const STANCE_META: Record<
   ResonanceStance,
-  { label: string; tone: 'success' | 'neutral' | 'danger' | 'warning' }
+  { label: string; shortLabel: string; tone: 'success' | 'neutral' | 'danger' | 'warning' }
 > = {
-  bullish: { label: '正向', tone: 'success' },
-  neutral: { label: '中性', tone: 'neutral' },
-  bearish: { label: '负向/警惕', tone: 'danger' },
-  unknown: { label: '待核验', tone: 'warning' },
+  bullish: { label: '正向', shortLabel: '正向', tone: 'success' },
+  neutral: { label: '中性', shortLabel: '中性', tone: 'neutral' },
+  bearish: { label: '负向/警惕', shortLabel: '警惕', tone: 'danger' },
+  unknown: { label: '待核验', shortLabel: '待验', tone: 'warning' },
 };
 
 interface DimensionEntry {
@@ -166,12 +174,10 @@ export function KlineOverlayToolbar({
     );
   };
 
-  const activeHints = CHART_OVERLAY_DEFS.filter((item) => activeOverlays.includes(item.id));
-
   return (
     <div className="rwb-kline-overlay-bar" data-kline-overlay-bar="">
       <div className="rwb-kline-overlay-head">
-        <span className="rwb-kline-overlay-title">K 线形态与择时图层</span>
+        <span className="rwb-kline-overlay-title">形态图层</span>
         <div className="rwb-kline-overlay-chips" role="group" aria-label="K 线形态叠加开关">
           {CHART_OVERLAY_DEFS.map((item) => {
             const active = activeOverlays.includes(item.id);
@@ -182,6 +188,7 @@ export function KlineOverlayToolbar({
                 className={`rwb-overlay-chip${active ? ' is-active' : ''}`}
                 aria-pressed={active}
                 data-kline-overlay={item.id}
+                title={item.hint}
                 onClick={() => toggleOverlay(item.id)}
               >
                 {item.label}
@@ -190,20 +197,6 @@ export function KlineOverlayToolbar({
           })}
         </div>
       </div>
-      {activeHints.length > 0 ? (
-        <div className="rwb-kline-overlay-hints">
-          {activeHints.map((item) => (
-            <span key={item.id} className="rwb-kline-hint-item">
-              <strong>{item.label}：</strong>
-              {item.hint}
-            </span>
-          ))}
-        </div>
-      ) : (
-        <div className="rwb-kline-overlay-hints rwb-muted">
-          当前仅显示原始价格走势，可按需开启上方形态与择时图层。
-        </div>
-      )}
     </div>
   );
 }
@@ -221,6 +214,7 @@ export function StockResonancePanel({
     ...readJsonStorage<Partial<ResonanceState>>(storageKey, {}),
   }));
   const [copied, setCopied] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
 
   useEffect(() => {
     setEntries({
@@ -318,80 +312,82 @@ export function StockResonancePanel({
 
   return (
     <GlassCard
-      title="个股 7 维共振研判面板"
-      subtitle="按基本面、景气度、资金、政策、情绪、量化技术与系统性风险独立核验，避免单一逻辑掩盖分歧"
+      title="七维共振研判"
       className="rwb-resonance-card"
       data-stock-resonance-panel=""
       actions={
         <div className="rwb-resonance-actions">
+          <div className="rwb-resonance-tally" aria-label="七维方向分布">
+            <span className="is-bullish">多 <strong>{summary.bullish}</strong></span>
+            <span className="is-neutral">中 <strong>{summary.neutral}</strong></span>
+            <span className="is-bearish">空 <strong>{summary.bearish}</strong></span>
+            <span className="is-unknown">待 <strong>{summary.unknown}</strong></span>
+          </div>
           <Badge tone={summary.tone}>{summary.label}</Badge>
           <Button type="button" variant="ghost" size="sm" onClick={handleReset}>
             重置
           </Button>
           <Button type="button" variant="secondary" size="sm" onClick={handleCopyBrief}>
-            {copied ? '已复制简报' : '复制 7 维简报'}
+            {copied ? '已复制' : '复制简报'}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed((prev) => !prev)}
+          >
+            {collapsed ? '展开' : '收起'}
           </Button>
         </div>
       }
     >
-      <div className="rwb-resonance-stats">
-        <span>
-          正向 <strong>{summary.bullish}</strong>
-        </span>
-        <span>
-          中性 <strong>{summary.neutral}</strong>
-        </span>
-        <span>
-          负向/警惕 <strong>{summary.bearish}</strong>
-        </span>
-        <span>
-          待核验 <strong>{summary.unknown}</strong>
-        </span>
-      </div>
-
-      <div className="rwb-resonance-grid">
-        {RESONANCE_DIMENSIONS.map((def) => {
-          const entry = entries[def.id];
-          return (
-            <div
-              key={def.id}
-              className={`rwb-resonance-item is-${entry.stance}`}
-              data-resonance-dim={def.id}
-            >
-              <div className="rwb-resonance-item-head">
-                <div>
-                  <strong>{def.title}</strong>
+      {collapsed ? null : (
+        <div className="rwb-resonance-grid">
+          {RESONANCE_DIMENSIONS.map((def) => {
+            const entry = entries[def.id];
+            return (
+              <div
+                key={def.id}
+                className={`rwb-resonance-item is-${entry.stance}`}
+                data-resonance-dim={def.id}
+              >
+                <div className="rwb-resonance-item-head">
+                  <div className="rwb-resonance-title-wrap">
+                    <span className="rwb-resonance-idx">{def.index}</span>
+                    <strong>{def.title}</strong>
+                  </div>
                   <span className="rwb-resonance-tag">{def.tag}</span>
                 </div>
-                <Badge tone={STANCE_META[entry.stance].tone} size="sm">
-                  {STANCE_META[entry.stance].label}
-                </Badge>
-              </div>
 
-              <div className="rwb-stance-group" role="group" aria-label={`${def.title}方向选择`}>
-                {(['bullish', 'neutral', 'bearish', 'unknown'] as const).map((stance) => (
-                  <button
-                    key={stance}
-                    type="button"
-                    className={`rwb-stance-btn${entry.stance === stance ? ' is-selected' : ''}`}
-                    onClick={() => updateDimension(def.id, { stance })}
-                  >
-                    {STANCE_META[stance].label}
-                  </button>
-                ))}
-              </div>
+                <div className="rwb-stance-group" role="group" aria-label={`${def.title}方向选择`}>
+                  {(['bullish', 'neutral', 'bearish', 'unknown'] as const).map((stance) => (
+                    <button
+                      key={stance}
+                      type="button"
+                      data-stance={stance}
+                      aria-pressed={entry.stance === stance}
+                      className={`rwb-stance-btn${entry.stance === stance ? ' is-selected' : ''}`}
+                      onClick={() => updateDimension(def.id, { stance })}
+                    >
+                      {STANCE_META[stance].shortLabel}
+                    </button>
+                  ))}
+                </div>
 
-              <input
-                type="text"
-                className="rwb-input rwb-resonance-note"
-                value={entry.note}
-                placeholder={def.placeholder}
-                onChange={(e) => updateDimension(def.id, { note: e.target.value })}
-              />
-            </div>
-          );
-        })}
-      </div>
+                <input
+                  type="text"
+                  className="rwb-input rwb-resonance-note"
+                  value={entry.note}
+                  placeholder={def.placeholder}
+                  aria-label={`${def.title}事实备注`}
+                  onChange={(e) => updateDimension(def.id, { note: e.target.value })}
+                />
+              </div>
+            );
+          })}
+        </div>
+      )}
     </GlassCard>
   );
 }

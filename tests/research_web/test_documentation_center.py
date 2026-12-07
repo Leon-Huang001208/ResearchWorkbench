@@ -294,7 +294,7 @@ def test_skill_categories_open_from_index_sidebar_search_and_direct_reader():
     source = (ROOT / "docs/manual/skill-reference.md").read_text()
     entries = json.loads(source.split("```json\n", 1)[1].rsplit("```", 1)[0])
     packages = seed_packages()
-    assert len(packages) == 99
+    assert len(packages) == 105
     assert entries.keys() == {cid for cid, _ in packages}
     empty_catalog = {"sources": [], "bindings": []}
     missing_contract_cids = set()
@@ -334,17 +334,8 @@ def test_skill_categories_open_from_index_sidebar_search_and_direct_reader():
             ], cid
         expected[metadata["category"]][cid] = entry
 
-    assert missing_contract_cids == (
-        {
-            "document-reading",
-            "company-research",
-            "market-commentary",
-            "factor-database-research",
-            "framework-research",
-        }
-        | (RECEIPT_GATED_SKILLS - {"chanlun"})
-    )
-    assert len(missing_contract_cids) == 22
+    assert missing_contract_cids == set(RECEIPT_GATED_SKILLS)
+    assert len(missing_contract_cids) == 9
 
     parent = "reference-skills.html"
     index = (ARTIFACTS / parent).read_text()
@@ -510,13 +501,13 @@ def test_one_snapshot_preserves_all_operation_anchors():
         for method, path in headers:
             snapshot_ops.add(f"{method} {path}")
 
-    assert len(operations) == 454
+    assert len(operations) == 459
     assert snapshot_ops == live_ops
     assert snapshot["summary"] == {
-        "operations": 454,
+        "operations": 459,
         "parameters": live_params,
         "named_response_schemas": 9,
-        "untyped_response_operations": 445,
+        "untyped_response_operations": 450,
     }
     datahub_domain = next(d for d in snapshot["domains"] if d["slug"] == "datahub")
     for route in (
@@ -528,7 +519,7 @@ def test_one_snapshot_preserves_all_operation_anchors():
     assert operations == document("api-manual.html").operations
     api_manual = (ARTIFACTS / "api-manual.html").read_text()
     assert (
-        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 445 个操作的响应结构尚未登记"
+        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 450 个操作的响应结构尚未登记"
         in api_manual
     )
 

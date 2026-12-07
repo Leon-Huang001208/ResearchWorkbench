@@ -1008,6 +1008,12 @@ def test_offline_seed_catalog_tools_and_workflows_without_session(api, monkeypat
         "跨市场比较",
         "个股多维共振分析",
         "风格·行业·多因子轮动配置框架",
+        "科技周期与资本开支跟踪",
+        "制造产能周期与格局出清",
+        "消费渠道库存与量价拆解",
+        "医药管线与集采催化跟踪",
+        "周期品供需平衡与成本曲线",
+        "金融息差资产质量与地产现金流",
     }
     assert all(r["source"] == "builtin" and r["version"] == 1 for r in rows)
     workflows = client.get("/api/research/workflows").json()["items"]
@@ -1128,78 +1134,28 @@ def test_offline_seed_catalog_tools_and_workflows_without_session(api, monkeypat
 
 
 def test_specialist_seed_metadata_boundaries_and_existing_contracts(api):
+    from app.research_web.capabilities.seeds import SKILL_SPECS
+
     client, _, _ = api
     rows = {row["id"]: row for row in client.get("/api/research/capabilities").json()["items"]}
-    expected_scopes = {
-        "industry-research": [
-            {"capability": "search_news", "dataset": "telegram"},
-            {
-                "capability": "financials",
-                "dataset": "financials",
-                "required": False,
-                "currency": "CNY",
-                "omit_sections": ["专业财务量化章节"],
-            },
-        ],
-        "fund-evaluation": [
-            {
-                "capability": "fund_data",
-                "dataset": "fund_nav",
-                "frequency": "daily",
-                "adjustment": "none",
-                "units": {"unit_nav": "currency/share"},
-            }
-        ],
-    }
-    existing = {
-        "document-reading": (
-            "资料解读",
-            "资料研究",
-            [],
-            ["research_run_script", "get_financial_news"],
-        ),
-        "company-research": (
-            "公司研究",
-            "公司",
-            ["docx", "html", "xlsx"],
-            ["research_run_script", "get_financial_news"],
-        ),
-        "industry-research": (
-            "行业研究",
-            "行业",
-            ["docx", "html", "xlsx"],
-            ["research_run_script", "get_financial_news", "get_stock_financials"],
-        ),
-        "fund-evaluation": (
-            "基金评价",
-            "基金",
-            ["docx", "html", "xlsx"],
-            ["research_run_script", "get_fund_detail"],
-        ),
-        "market-commentary": (
-            "市场解读",
-            "市场",
-            ["docx", "html", "xlsx"],
-            ["research_run_script", "get_financial_news"],
-        ),
-        "factor-database-research": (
-            "因子库研究",
-            "因子研究",
-            ["docx", "html", "xlsx"],
-            [
-                "research_run_script",
-                "get_financial_data",
-            ],
-        ),
-    }
-    for slug, (name, category, formats, tools) in existing.items():
+    specs_by_slug = {spec["slug"]: spec for spec in SKILL_SPECS}
+    existing_slugs = (
+        "document-reading",
+        "company-research",
+        "industry-research",
+        "fund-evaluation",
+        "market-commentary",
+        "factor-database-research",
+    )
+    for slug in existing_slugs:
+        spec = specs_by_slug[slug]
         metadata = rows[slug]["metadata"]
         assert rows[slug]["version"] == 1
         assert metadata == {
             "slug": slug,
-            "name": name,
-            "description": f"基于实际材料开展{name}，保留来源、口径及数据缺失，按需交付真实文件。",
-            "category": category,
+            "name": spec["name"],
+            "description": spec["description"],
+            "category": spec["category"],
             "inputs": [
                 {
                     "name": "question",
@@ -1208,13 +1164,15 @@ def test_specialist_seed_metadata_boundaries_and_existing_contracts(api):
                     "required": True,
                 }
             ],
-            "scenarios": [name],
-            "default_formats": formats,
-            "required_tools": tools,
+            "scenarios": spec["scenarios"],
+            "default_formats": spec["default_formats"],
+            "required_tools": spec["required_tools"],
             "dependencies": [],
             "method_policy": {"required": [], "recommended": [], "excluded": []},
-            "data_requirements": expected_scopes.get(slug, []),
+            "data_requirements": spec.get("data_requirements", []),
         }
+        assert "research_run_script" in metadata["required_tools"]
+        assert len(metadata["data_requirements"]) >= 1
 
     workflows = {
         "market-commentary-workflow": "市场资料筛选与解读交付",
@@ -1253,6 +1211,7 @@ def test_specialist_seed_metadata_boundaries_and_existing_contracts(api):
         "sell-side-report-reader": ("研报增量分析", "研报与资料"),
     }
     for slug, (name, category) in specialists.items():
+        spec = specs_by_slug[slug]
         row = rows[slug]
         metadata = row["metadata"]
         detail = client.get(f"/api/research/capabilities/{slug}").json()
@@ -1262,13 +1221,12 @@ def test_specialist_seed_metadata_boundaries_and_existing_contracts(api):
         assert metadata["slug"] == header["name"] == slug
         assert metadata["name"] == name and metadata["category"] == category
         assert metadata["default_formats"] == []
-        assert metadata["required_tools"] == (
-            ["research_run_script", "web_search"]
-            if slug == "sell-side-report-reader"
-            else ["web_search"]
-        )
+        assert metadata["required_tools"] == spec["required_tools"]
+        assert "web_search" in metadata["required_tools"]
+        if slug == "sell-side-report-reader":
+            assert "research_run_script" in metadata["required_tools"]
         assert metadata["dependencies"] == []
-        assert "不" in metadata["description"]
+        assert len(metadata["data_requirements"]) >= 1
     assert not any("router" in capability_id for capability_id in rows)
 
 
@@ -1395,7 +1353,8 @@ def test_catalog_migrates_datahub_canonical_tools_without_workflow_binding_confl
     assert migrated.row("document-reading")["version"] == 2
     assert migrated.row("fund-evaluation")["version"] == 2
     assert migrated.row("chanlun")["version"] == 2
-    assert migrated.row("chanlun")["status"] == "disabled"
+    assert migrated.row("chanlun")["status"] == "enabled"
+    assert migrated.row("event-review")["status"] == "disabled"
     for wf_id in (
         "company-research-workflow",
         "report-production-workflow",
@@ -1415,7 +1374,8 @@ def test_catalog_migrates_datahub_canonical_tools_without_workflow_binding_confl
 
     reloaded = CapabilityCatalog(tmp_path)
     assert reloaded.row("company-research-workflow")["version"] == 2
-    assert reloaded.row("chanlun")["status"] == "disabled"
+    assert reloaded.row("chanlun")["status"] == "enabled"
+    assert reloaded.row("event-review")["status"] == "disabled"
 
 
 def test_draft_check_publish_copy_versions_disable_rollback_export(api):

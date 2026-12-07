@@ -47,6 +47,8 @@ CONFIGURED_TOOL_ARGUMENTS = {
     "rwb_datahub_browse_domains": frozenset({"domain_id"}),
     "rwb_datahub_describe_tool": frozenset({"tool_name"}),
     "rwb_datahub_execute_tool": frozenset({"tool_name", "arguments"}),
+    "list_skills": frozenset({"institute_group", "scope", "query"}),
+    "get_skill_guide": frozenset({"skill_id", "include_references"}),
 }
 TOOL_ARGUMENTS.update(CONFIGURED_TOOL_ARGUMENTS)
 TASK_TOOL_ARGUMENTS = {name: frozenset(task.schema.model_fields) for name, task in TASKS.items()}
@@ -362,6 +364,38 @@ def register_tools(server, store, backend, datahub=None):
             return bounded(describe_business_tool(tool_name))
         except KeyError:
             raise ToolError("unknown_business_tool") from None
+
+    @server.tool(annotations=annotations)
+    async def list_skills(
+        institute_group: str | None = None,
+        scope: Literal["shared", "dedicated"] | None = None,
+        query: str | None = None,
+    ) -> dict:
+        """List enabled public Research Workbench skills (built-in and user-created) with institute routing and bound DataHub tools."""
+        if not callable(getattr(datahub, "list_skills", None)):
+            raise ToolError("skills_unavailable")
+        return await data_operation(
+            datahub.list_skills,
+            institute_group=institute_group,
+            scope=scope,
+            query=query,
+            configured=True,
+        )
+
+    @server.tool(annotations=annotations)
+    async def get_skill_guide(
+        skill_id: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,99}$")],
+        include_references: bool = False,
+    ) -> dict:
+        """Read full SKILL.md instructions, required DataHub tools, inputs, and optional reference index for one enabled public skill."""
+        if not callable(getattr(datahub, "get_skill_guide", None)):
+            raise ToolError("skills_unavailable")
+        return await data_operation(
+            datahub.get_skill_guide,
+            skill_id,
+            include_references=include_references,
+            configured=True,
+        )
 
     @server.tool(annotations=execution)
     async def rwb_datahub_execute_tool(tool_name: str, arguments: dict | None = None) -> dict:

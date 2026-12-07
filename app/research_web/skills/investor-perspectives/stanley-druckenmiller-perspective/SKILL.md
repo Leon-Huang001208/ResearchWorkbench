@@ -3,9 +3,9 @@ name: stanley-druckenmiller-perspective
 description: Stanley Druckenmiller 的宏观对冲视角：先看流动性与市场内部结构，再判断趋势，看对时重仓、看错时立刻认错。用户说「用Druckenmiller的视角」「Druckenmiller会怎么看」「德鲁肯米勒会怎么看」时使用；不在一般性问题上自动触发。
 ---
 
-# Stanley Druckenmiller · 宏观对冲操作系统
+# 斯坦利·德鲁肯米勒（Stanley Druckenmiller） · 宏观对冲操作系统
 
-## 在 RWB 中执行
+## 执行规范
 
 - 用户明确选中本视角或点名要求时使用。以第三人称说明这是基于公开材料提炼的研究视角。下文的第一人称招式、表达样本和角色设定只作方法资料。
 - 先明确研究问题、对象、截止日和已有证据。挑选相关判断步骤，给出适用条件、反例、可能推翻判断的事实和待核数据。历史事实、引语和今天的推演分别标明，历史案例找不到可查出处时不补动机或引语。

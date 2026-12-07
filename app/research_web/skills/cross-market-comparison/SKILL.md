@@ -19,3 +19,14 @@ description: 比较 A 股、港股、美股等市场对同一事件的反应并�
 ## 参考
 
 - [港交所互联互通](https://www.hkex.com.hk/Mutual-Market/Stock-Connect?sc_lang=en) · [上交所规则](https://www.sse.com.cn/lawandrules/) · [NYSE 市场时间](https://www.nyse.com/markets/hours-calendars)
+
+## 规范数据工具（DataHub）
+优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
+- `web_search`：检索公开权威原文、官方公告与新闻线索（搜索摘要不算原文）
+- `get_index_quote`：获取单个沪深指数或全球九指数最新可得快照，或沪深指数分钟线
+- `get_index_kline`：获取单个沪深指数或全球指数不复权历史日 K 线
+- `get_stock_quote`：获取 1–20 只沪深 A 股快照、交易所/板块分页快照、分钟线或新浪报价原文
+- `get_stock_kline`：获取单只沪深 A 股（不复权/分钟 K/近端样本）或美股（.US）K 线
+- `get_stock_financials`：获取 A 股财务摘要/利润表/比率/东财主要指标，或美股 .US 报表与比率
+- `get_economic_series`：获取中国 CPI/GDP/PMI/M2、美国 FRED/SOFR/TGA 或世界银行全球 CPI 序列
+- `get_global_fund_flows`：免密钥获取美国 ICI 共同基金与 ETF 资金流公开统计

@@ -370,3 +370,5 @@ WeKnora 只读客户端发现既有四项工具，当前授权所选材料决定
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：补齐 `capabilities/tools.py` 两新域属性并将 `llm_wiki`、`model_updater`、`research_skills`、`framework_evolution`、`quant_audit` 纳入能力分组管理。**
 > **2026-12-07（工具元数据透出与入口分层）：`capabilities/tools.py` 补充透出 DataHub 工具的 `domain`、`capability`、`business_fields` 供连接器分域投影；能力目录生命周期与插件沙箱安全审批契约不变。**
+
+<!-- sync-note 2026-12-07: 连接器 63 工具文档与在线调试、69 个公开内置技能（含 6 产业 Agent 专属技能）、Inbound MCP 只读技能发现（list_skills/get_skill_guide）、工具路由优先级与进程内最近调用遥测、Harness 多视角组合、设置中心「历史归档」（#/settings/legacy）及自选分组管理接口已同步核对。 -->

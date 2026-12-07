@@ -167,6 +167,7 @@ class DataHub:
         self.max_retained_probes = max(1, int(max_retained_probes))
         self._monotonic = monotonic_clock
         self.cache_hits: dict[tuple[str, str], bool] = {}
+        self.tool_telemetry: dict[str, dict[str, Any]] = {}
         self.closed = False
         self.admission = admission
         self.warehouse = warehouse
@@ -1279,6 +1280,50 @@ class DataHub:
                 raise asyncio.CancelledError
         return outcome
 
+    def _record_tool_telemetry(
+        self,
+        tool_name: str,
+        *,
+        started_monotonic: float,
+        result: dict[str, Any] | None = None,
+        error_code: str | None = None,
+    ) -> None:
+        if not tool_name:
+            return
+        latency_ms = max(1, round((self._monotonic() - started_monotonic) * 1000))
+        if isinstance(result, dict):
+            raw_status = str(result.get("status") or "")
+            if result.get("data_success"):
+                status = "ok"
+            elif raw_status in {"completed", "complete", "snapshot", "empty", "partial"}:
+                status = "degraded"
+            else:
+                status = "error"
+            source = str(result.get("source") or result.get("provider") or "")
+            cache_hit = bool(result.get("cache_hit"))
+            row_count = int(result.get("row_count") or 0)
+            resolved_error = str(error_code or result.get("error_code") or "")
+        else:
+            status = "error"
+            source = ""
+            cache_hit = False
+            row_count = 0
+            resolved_error = str(error_code or "execution_failed")
+        self.tool_telemetry[tool_name] = {
+            "tool_name": tool_name,
+            "last_source": source,
+            "last_status": status,
+            "last_latency_ms": latency_ms,
+            "last_cache_hit": cache_hit,
+            "last_row_count": row_count,
+            "last_at": datetime.now(UTC).isoformat(),
+            "last_error_code": resolved_error,
+        }
+
+    def get_tool_telemetry(self) -> dict[str, dict[str, Any]]:
+        """Return a shallow snapshot of each tool's most recent DataHub execution."""
+        return {name: dict(entry) for name, entry in self.tool_telemetry.items()}
+
     async def execute_tool(
         self,
         sid: str,
@@ -1291,6 +1336,7 @@ class DataHub:
         """Validate one 7-domain business tool invocation and execute via DataHub.query."""
         from .task_contracts import business_query
 
+        started = self._monotonic()
         if not isinstance(arguments, dict):
             raise StoreError("工具参数必须是对象", "invalid_data_query", 400)
         payload = dict(arguments)
@@ -1316,7 +1362,13 @@ class DataHub:
                 query = BusinessQuery.model_validate({**query.model_dump(), **overrides})
             except ValueError as exc:
                 raise StoreError("业务工具覆盖字段校验失败", "invalid_data_query", 400) from exc
-        return await self.query(sid, call_id, query)
+        try:
+            outcome = await self.query(sid, call_id, query)
+        except StoreError as exc:
+            self._record_tool_telemetry(tool_name, started_monotonic=started, error_code=exc.code)
+            raise
+        self._record_tool_telemetry(tool_name, started_monotonic=started, result=outcome)
+        return outcome
 
     async def query_system(
         self,
@@ -1331,6 +1383,7 @@ class DataHub:
         """System/workspace-scoped DataHub query under datahub_system/{scope_key}."""
         from .task_contracts import business_query
 
+        started = self._monotonic()
         if scope_key not in SYSTEM_SCOPES:
             raise StoreError("系统数据域未登记", "invalid_system_scope", 400)
         payload = dict(arguments or {})
@@ -1359,7 +1412,13 @@ class DataHub:
                 query = BusinessQuery.model_validate({**query.model_dump(), **merged_overrides})
             except ValueError as exc:
                 raise StoreError("系统业务工具覆盖字段校验失败", "invalid_data_query", 400) from exc
-        return await self.query(scope_key, effective_call_id, query, _system_scope=True)
+        try:
+            outcome = await self.query(scope_key, effective_call_id, query, _system_scope=True)
+        except StoreError as exc:
+            self._record_tool_telemetry(tool_name, started_monotonic=started, error_code=exc.code)
+            raise
+        self._record_tool_telemetry(tool_name, started_monotonic=started, result=outcome)
+        return outcome
 
     def _cached_system_index_snapshot(self, sid: str, query: BusinessQuery) -> dict:
         """Zero-write cache-only lookup for system index_set queries when refresh=False."""

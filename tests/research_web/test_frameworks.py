@@ -212,6 +212,10 @@ def test_framework_explain_and_explicit_verify_use_separate_dsh_presets(framewor
 
 def test_builtin_framework_verify_missing_data_contract_fails_closed(framework_api):
     client, native, service = framework_api
+    fw_row = service.capabilities.row("framework-research")
+    fw_row["draft"]["metadata"]["data_requirements"] = []
+    fw_row["versions"][str(fw_row["version"])]["metadata"]["data_requirements"] = []
+    service.capabilities.save()
     readiness = service.capability_readiness("framework-research")
     assert readiness["admitted"] is False
     assert {item["code"] for item in readiness["missing"]} == {"data_contract_missing"}
@@ -381,7 +385,11 @@ def test_embed_resources_are_same_origin_and_host_csp_is_unchanged(framework_api
 
 
 def test_framework_verify_retains_real_data_admission_gate(framework_api):
-    client, native, _ = framework_api
+    client, native, service = framework_api
+    fw_row = service.capabilities.row("framework-research")
+    fw_row["draft"]["metadata"]["data_requirements"] = []
+    fw_row["versions"][str(fw_row["version"])]["metadata"]["data_requirements"] = []
+    service.capabilities.save()
     revision = client.get("/api/research/frameworks/gold/data").json()["snapshot"]["revision"]
     sid = client.post(
         "/api/research/frameworks/gold/sessions", json={"snapshot_revision": revision}

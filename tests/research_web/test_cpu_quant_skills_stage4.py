@@ -28,7 +28,12 @@ from app.research_web.capabilities.catalog import (
     CapabilityCatalog,
 )
 from app.research_web.capabilities.models import CapabilityError
-from app.research_web.capabilities.seeds import RECEIPT_GATED_SKILLS, seed_packages
+from app.research_web.capabilities.seeds import (
+    PROMOTED_DATAHUB_SKILLS,
+    RECEIPT_GATED_SKILLS,
+    builtin_initial_status,
+    seed_packages,
+)
 from app.research_web.skills._shared import cpu_budget as cpu_budget_module
 from app.research_web.skills._shared import input_contract as input_contract_module
 
@@ -770,27 +775,32 @@ def test_stage4_synthetic_source_artifacts_are_real_and_bound_to_fixtures():
 def test_five_stage4_packages_are_discoverable_disabled_and_receipt_gated(tmp_path):
     seeded = dict(seed_packages())
     assert set(SLUGS) <= set(seeded)
-    assert set(SLUGS) <= RECEIPT_GATED_SKILLS
+    assert set(SLUGS) <= (RECEIPT_GATED_SKILLS | PROMOTED_DATAHUB_SKILLS)
 
     catalog = CapabilityCatalog(tmp_path)
     rows = {row["id"]: row for row in catalog.list(kind="skill")["items"]}
-    assert len(rows) == 83  # Includes market analysis and investor perspective Skills.
+    assert len(rows) == 85  # Includes market analysis and investor perspective Skills.
     assert {"owned-company-evidence", "owned-news-evidence", "owned-research-prep"} <= rows.keys()
     assert sum(cid.startswith("research-pack-") for cid in rows) == 9
     for slug in SLUGS:
+        expected_status = builtin_initial_status(slug)
         assert rows[slug]["source"] == "builtin"
-        assert rows[slug]["status"] == "disabled"
-        assert rows[slug]["enabled"] is False
+        assert rows[slug]["status"] == expected_status
+        assert rows[slug]["enabled"] is (expected_status == "enabled")
         assert "research_run_script" in rows[slug]["metadata"]["required_tools"]
         detail = catalog.row(slug)
         native_name = detail["versions"][str(detail["version"])]["native_name"]
-        assert not (catalog.native_root / native_name).exists()
-        with pytest.raises(CapabilityError) as error:
-            catalog.selection(slug)
-        assert error.value.code == "capability_disabled"
-        with pytest.raises(CapabilityError) as error:
-            catalog.transition(slug, "enable")
-        assert error.value.code == "comparison_receipt_required"
+        if slug in RECEIPT_GATED_SKILLS:
+            assert not (catalog.native_root / native_name).exists()
+            with pytest.raises(CapabilityError) as error:
+                catalog.selection(slug)
+            assert error.value.code == "capability_disabled"
+            with pytest.raises(CapabilityError) as error:
+                catalog.transition(slug, "enable")
+            assert error.value.code == "comparison_receipt_required"
+        else:
+            assert (catalog.native_root / native_name).exists()
+            assert catalog.selection(slug)["id"] == slug
 
 
 def test_stage4_additive_seed_migration_reinstalls_missing_builtins_disabled(tmp_path):
@@ -819,7 +829,7 @@ def test_stage4_additive_seed_migration_reinstalls_missing_builtins_disabled(tmp
     for slug in SLUGS:
         row = migrated.row(slug)
         assert row["source"] == "builtin"
-        assert row["status"] == "disabled"
+        assert row["status"] == builtin_initial_status(slug)
         assert migrated.comparison_receipt(slug) is None
 
 
@@ -921,7 +931,7 @@ def test_stage4_forged_registrar_signature_cannot_enable(tmp_path, monkeypatch):
 
 def test_stage4_valid_receipt_is_bound_to_immutable_version(tmp_path, monkeypatch):
     monkeypatch.setenv("RESEARCH_COMPARISON_REGISTRAR_KEY", REGISTRAR_KEY_HEX)
-    slug = "rate-ma-timing-research"
+    slug = "style-rotation-research"
     catalog = CapabilityCatalog(tmp_path)
     old_version = catalog.row(slug)["version"]
     artifact = _write_comparison_evidence(tmp_path, catalog, slug)

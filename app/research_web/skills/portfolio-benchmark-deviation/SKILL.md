@@ -6,6 +6,19 @@ description: 依据已提供组合与基准持仓，计算行业权重差及市�
 
 运行 `scripts/calculate.py <relative-input.json>`。复写公式口径为：组合/基准分别归一化权重；行业偏离为两者行业权重差；市值、PE TTM、净利润同比增速用加权均值之差除以基准证券的非加权样本标准差。
 
-样本限定每侧最多 50 个证券；parameters 必须显式给出报告截止期、因子截止日期和行业映射版本，每条记录也必须显式携带与顶层完全相同的 `report_period`、`factor_date` 和 `industry_mapping_version`。同一 canonical `asset_id` 在组合与基准中必须映射到完全一致的行业、因子值和上述三个截止口径，任一混合值固定返回 `data_not_equivalent`。全部记录必须属于同一快照且日期等于因子日期。转换后每行 `0 < weight <= 1`、每侧总权重不超过 1，不支持隐式杠杆。当前 DataHub 的指数成分、组合持仓、因子和行业映射未形成经核验的联合契约，相关工具均为 `callable=false`；只接受 provider 与全部 dataset refs 一致的 synthetic/user_input。基准样本少于 2 或标准差为 0 时失败关闭，不以 0 代替。仅读取安全相对 JSON，不读取或执行 Excel/VBA/公式；完整 UTF-8 输出上限 64 KiB且成功 stdout 无换行。
+样本限定每侧最多 50 个证券；parameters 必须显式给出报告截止期、因子截止日期和行业映射版本，每条记录也必须显式携带与顶层完全相同的 `report_period`、`factor_date` 和 `industry_mapping_version`。同一 canonical `asset_id` 在组合与基准中必须映射到完全一致的行业、因子值和上述三个截止口径，任一混合值固定返回 `data_not_equivalent`。全部记录必须属于同一快照且日期等于因子日期。转换后每行 `0 < weight <= 1`、每侧总权重不超过 1，不支持隐式杠杆。基准样本少于 2 或标准差为 0 时失败关闭，不以 0 代替。仅读取安全相对 JSON，不读取或执行 Excel/VBA/公式；完整 UTF-8 输出上限 64 KiB且成功 stdout 无换行。
 
-解释条件：指标必须同日、同报告期与同口径。反例是 PE 为负或极端值造成标准差放大，z-score 低不代表经济偏离小；不同持仓日不能混成一个组合。失效条件包括行业映射版本变化、基准成分滞后、报告期错位、因子缺失/替换、总权重超过 100% 和样本分散度为零。结果是 research signal，不是交易建议；普通 JSON 自报不构成 receipt，真实宿主签名对照未验证前保持 disabled。
+解释条件：指标必须同日、同报告期与同口径。反例是 PE 为负或极端值造成标准差放大，z-score 低不代表经济偏离小；不同持仓日不能混成一个组合。失效条件包括行业映射版本变化、基准成分滞后、报告期错位、因子缺失/替换、总权重超过 100% 和样本分散度为零。结果仅为 research signal，不构成交易建议。
+
+## 规范数据工具（DataHub）
+本技能支持 **双模式执行**：
+1. **在线拉数 + 确定性计算**：优先通过下方当前 Runtime 已暴露的规范 DataHub 工具获取原始序列/持仓/估值数据，核对日期、币种、复权及口径后整理为符合 `references/input-schema.json` 的输入 JSON（`provider="user_input"`），再运行 `scripts/calculate.py` 输出可复现结果。
+2. **本地结构化文件直算**：用户已上传符合契约的 JSON/数据文件时，直接校验口径并执行 `scripts/calculate.py`。
+
+优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
+- `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
+- `get_index_basicinfo`：获取东财行业/概念板块列表及成分股（board_id），或 question 问答
+- `get_stock_price_indicators`：获取指定股票的截面行情与估值指标（支持 windcode+indexes 或 assets+fields）
+- `get_stock_financials`：获取 A 股财务摘要/利润表/比率/东财主要指标，或美股 .US 报表与比率
+- `get_industry_classification_snapshot`：获取采用新浪分类的沪深行业分组原生列表
+- `get_financial_data`：受严格参数校验约束的只读单表/库表结构查询或已配置外部结构化取数

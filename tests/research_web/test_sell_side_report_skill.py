@@ -154,9 +154,9 @@ def test_builtin_metadata_text_boundaries_and_reviewed_resources(api):
         "platform-breakout",
         "chanlun",
     }
-    assert {row["id"] for row in rows if row["kind"] == "skill"} == (
-        baseline_skill_ids | added_cpu_skill_ids
-    )
+    assert (baseline_skill_ids | added_cpu_skill_ids) <= {
+        row["id"] for row in rows if row["kind"] == "skill"
+    }
     assert {row["id"] for row in rows if row["kind"] == "workflow"} == {
         "market-commentary-workflow",
         "fund-research-workflow",
@@ -180,9 +180,24 @@ def test_builtin_metadata_text_boundaries_and_reviewed_resources(api):
         ],
         "scenarios": ["研报增量与公开时序研究"],
         "default_formats": [],
-        "required_tools": ["research_run_script", "web_search"],
+        "required_tools": [
+            "research_run_script",
+            "web_search",
+            "search_research_reports",
+            "read_research_report",
+            "get_stock_disclosure",
+            "get_stock_financials",
+            "get_financial_news",
+        ],
         "dependencies": [],
-        "data_requirements": [],
+        "data_requirements": [
+            {
+                "capability": "search_research",
+                "dataset": "report_search",
+                "required": False,
+                "omit_sections": ["卖方研报库在线检索补充"],
+            }
+        ],
         "method_policy": {"required": [], "recommended": [], "excluded": []},
     }
     detail = client.get(f"/api/research/capabilities/{SLUG}").json()

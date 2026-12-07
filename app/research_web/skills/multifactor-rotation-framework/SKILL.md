@@ -24,3 +24,17 @@ description: 整合风格轮动、行业轮动、多因子轮动与 ETF 配置�
 - 给出 **宏观状态 → 风格倾向 → 行业优先/回避象限 → 因子与 ETF 映射** 的完整链路；
 - 每个结论必须附带 **数据截止日、冲突反例、拥挤度风险与失效触发条件**；
 - 明确标注本输出为研究配置信号，非自动调仓或交易执行指令。
+
+## 规范数据工具（DataHub）
+本能力已整合「行业景气度」「行业象限监控」「行业拥挤度」与「风格轮动研究」职责，统一输出透明轮动信号。
+
+优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
+- `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
+- `get_index_kline`：获取单个沪深指数或全球指数不复权历史日 K 线
+- `get_index_quote`：获取单个沪深指数或全球九指数最新可得快照，或沪深指数分钟线
+- `get_index_basicinfo`：获取东财行业/概念板块列表及成分股（board_id），或 question 问答
+- `get_index_technicals`：获取东财行业/概念板块资金流向，或 question 问答
+- `get_industry_classification_snapshot`：获取采用新浪分类的沪深行业分组原生列表
+- `get_stock_market_snapshot`：分页获取新浪沪深 A 股全市场行情快照原生字段
+- `get_economic_series`：获取中国 CPI/GDP/PMI/M2、美国 FRED/SOFR/TGA 或世界银行全球 CPI 序列
+- `get_global_fund_flows`：免密钥获取美国 ICI 共同基金与 ETF 资金流公开统计

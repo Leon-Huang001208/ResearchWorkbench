@@ -8,6 +8,59 @@ export interface InstituteGroupOption {
   division: string;
 }
 
+export interface HarnessAttachedSkill {
+  id: string;
+  name: string;
+  role: 'primary' | 'perspective';
+  instituteGroup?: string;
+  requiredTools?: string[];
+  inputs?: Array<{ name: string; label?: string; required?: boolean }>;
+}
+
+export interface HarnessAttachedTool {
+  id: string;
+  name: string;
+  domain?: string;
+  sampleParams?: Record<string, unknown>;
+}
+
+interface PerspectiveOption {
+  id: string;
+  name: string;
+}
+
+const PERSPECTIVE_PRESETS: Array<{ id: string; label: string; ids: string[] }> = [
+  {
+    id: 'value-defense',
+    label: '价值防错组合',
+    ids: ['warren-buffett-perspective', 'charlie-munger-perspective', 'seth-klarman-perspective'],
+  },
+  {
+    id: 'cycle-odds',
+    label: '周期赔率组合',
+    ids: ['howard-marks-perspective', 'ray-dalio-perspective', 'george-soros-perspective'],
+  },
+  {
+    id: 'growth-trading',
+    label: '成长与交易组合',
+    ids: ['peter-lynch-perspective', 'stanley-druckenmiller-perspective', 'paul-tudor-jones-perspective'],
+  },
+];
+
+const FALLBACK_PERSPECTIVES: PerspectiveOption[] = [
+  { id: 'warren-buffett-perspective', name: '沃伦·巴菲特（Warren Buffett）' },
+  { id: 'charlie-munger-perspective', name: '查理·芒格（Charlie Munger）' },
+  { id: 'seth-klarman-perspective', name: '赛思·克拉曼（Seth Klarman）' },
+  { id: 'howard-marks-perspective', name: '霍华德·马克斯（Howard Marks）' },
+  { id: 'ray-dalio-perspective', name: '瑞·达利欧（Ray Dalio）' },
+  { id: 'george-soros-perspective', name: '乔治·索罗斯（George Soros）' },
+  { id: 'peter-lynch-perspective', name: '彼得·林奇（Peter Lynch）' },
+  { id: 'stanley-druckenmiller-perspective', name: '斯坦利·德鲁肯米勒（Stanley Druckenmiller）' },
+  { id: 'paul-tudor-jones-perspective', name: '保罗·都铎·琼斯（Paul Tudor Jones）' },
+];
+
+const MAX_PERSPECTIVES = 3;
+
 const DEFAULT_INSTITUTE_GROUPS: InstituteGroupOption[] = [
   { id: 'macro', name: '宏观经济', division: '总量研究' },
   { id: 'geopolitics', name: '地缘政治与政策', division: '总量研究' },
@@ -120,19 +173,31 @@ export function buildHarnessTaskPayload({
   group,
   prompt,
   context,
+  primarySkill = null,
+  perspectives = [],
+  attachedTools = [],
 }: {
   group: InstituteGroupOption;
   prompt: string;
   context: PageContextSnapshot;
+  primarySkill?: HarnessAttachedSkill | null;
+  perspectives?: HarnessAttachedSkill[];
+  attachedTools?: HarnessAttachedTool[];
 }) {
+  const attachedSkills: HarnessAttachedSkill[] = [
+    ...(primarySkill ? [primarySkill] : []),
+    ...perspectives,
+  ];
   return {
     schema_version: 'rwb-harness-dispatch-v1',
     institute_group: group.id,
     institute_group_label: `${group.division} · ${group.name}`,
     page_context: context,
     prompt: prompt.trim(),
+    ...(attachedSkills.length ? { attached_skills: attachedSkills } : {}),
+    ...(attachedTools.length ? { attached_tools: attachedTools } : {}),
     mcp_hint:
-      '优先通过 RWB Inbound MCP 调用现役 DataHub 业务工具与对应研究所 Skill 完成核验并沉淀结果。',
+      '优先通过 RWB Inbound MCP 调用 list_skills / get_skill_guide 与现役 DataHub 业务工具完成核验并沉淀结果。',
   };
 }
 
@@ -142,8 +207,50 @@ export function formatClipboardTaskBrief(payload: ReturnType<typeof buildHarness
     `页面上下文：${payload.page_context.hash}` +
       (payload.page_context.asset ? ` | 标的：${payload.page_context.asset}` : ''),
     `研究问题：${payload.prompt}`,
-    `执行指引：${payload.mcp_hint}`,
   ];
+  const skills = payload.attached_skills || [];
+  const primary = skills.find((s) => s.role === 'primary');
+  const reviewPerspectives = skills.filter((s) => s.role === 'perspective');
+  const tools = payload.attached_tools || [];
+
+  if (primary && reviewPerspectives.length > 0) {
+    const bound = (primary.requiredTools || []).slice(0, 12);
+    lines.push(
+      `阶段 1（主分析）：通过 RWB Inbound MCP 调用 get_skill_guide("${primary.id}") 加载「${primary.name}」方法论` +
+        (bound.length ? `，并优先使用绑定工具（${bound.join(', ')}）核验真实数据。` : '并核验真实数据。'),
+    );
+    lines.push(
+      `阶段 2（多视角审视）：依次调用 ${reviewPerspectives.map((p) => `get_skill_guide("${p.id}")`).join('、')}，从「${reviewPerspectives.map((p) => p.name).join(' / ')}」视角输出独立质疑、证伪条件与赔率评估。`,
+    );
+  } else if (primary) {
+    const bound = (primary.requiredTools || []).slice(0, 12);
+    lines.push(`优先加载技能：get_skill_guide("${primary.id}")（${primary.name}）`);
+    if (bound.length) {
+      lines.push(`建议绑定工具：${bound.join(', ')}`);
+    }
+    if (primary.inputs?.length) {
+      lines.push(
+        `输入字段提示：${primary.inputs.map((i) => `${i.label || i.name}${i.required ? '(必填)' : '(可选)'}`).join('、')}`,
+      );
+    }
+  } else if (reviewPerspectives.length > 0) {
+    lines.push(
+      `审视视角：依次调用 ${reviewPerspectives.map((p) => `get_skill_guide("${p.id}")`).join('、')}（${reviewPerspectives.map((p) => p.name).join(' / ')}）`,
+    );
+  }
+
+  if (tools.length > 0) {
+    const toolLines = tools.map((t) => {
+      const sample =
+        t.sampleParams && Object.keys(t.sampleParams).length > 0
+          ? ` 参数=${JSON.stringify(t.sampleParams)}`
+          : '';
+      return `${t.id}（${t.name}）${sample}`;
+    });
+    lines.push(`指定数据工具：${toolLines.join('；')}`);
+  }
+
+  lines.push(`执行指引：${payload.mcp_hint}`);
   return lines.join('\n');
 }
 
@@ -168,6 +275,12 @@ export function HarnessBridgeWidget() {
   const roleMenuRef = useRef<HTMLDivElement | null>(null);
   const bridgeRef = useRef<HTMLDivElement | null>(null);
   const [prompt, setPrompt] = useState('');
+  const [primarySkill, setPrimarySkill] = useState<HarnessAttachedSkill | null>(null);
+  const [perspectives, setPerspectives] = useState<HarnessAttachedSkill[]>([]);
+  const [attachedTools, setAttachedTools] = useState<HarnessAttachedTool[]>([]);
+  const [investorCatalog, setInvestorCatalog] = useState<PerspectiveOption[]>(FALLBACK_PERSPECTIVES);
+  const [perspectiveMenuOpen, setPerspectiveMenuOpen] = useState(false);
+  const [perspectiveQuery, setPerspectiveQuery] = useState('');
   const [endpoint, setEndpoint] = useState(() =>
     typeof window !== 'undefined' ? readStoredEndpoint() : '',
   );
@@ -209,13 +322,58 @@ export function HarnessBridgeWidget() {
         }
       }
     };
+    const onHarnessOpen = (e: Event) => {
+      const detail = (e as CustomEvent<{
+        groupId?: string;
+        prompt?: string;
+        statusMessage?: string;
+        attachSkill?: HarnessAttachedSkill;
+        attachTool?: HarnessAttachedTool;
+      }>).detail || {};
+      setContext(readPageContext());
+      if (detail.attachSkill) {
+        const incoming = detail.attachSkill;
+        if (incoming.role === 'perspective') {
+          setPerspectives((prev) => {
+            if (prev.some((p) => p.id === incoming.id)) return prev;
+            return [...prev, incoming].slice(-MAX_PERSPECTIVES);
+          });
+        } else {
+          setPrimarySkill(incoming);
+          if (detail.groupId) setSelectedGroupId(detail.groupId);
+        }
+      } else if (detail.groupId) {
+        setSelectedGroupId(detail.groupId);
+      }
+      if (detail.attachTool) {
+        const incomingTool = detail.attachTool;
+        setAttachedTools((prev) => {
+          const rest = prev.filter((t) => t.id !== incomingTool.id);
+          return [...rest, incomingTool].slice(-5);
+        });
+      }
+      if (typeof detail.prompt === 'string' && detail.prompt.trim()) {
+        setPrompt((prev) => {
+          if (detail.attachSkill?.role === 'perspective' && prev.trim()) {
+            return prev;
+          }
+          return detail.prompt || prev;
+        });
+      }
+      setStatusMessage(detail.statusMessage || '');
+      setRoleMenuOpen(false);
+      setPerspectiveMenuOpen(false);
+      setOpen(true);
+    };
     window.addEventListener('hashchange', sync);
     window.addEventListener('resize', onResize);
     window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('rwb:harness-open', onHarnessOpen);
     return () => {
       window.removeEventListener('hashchange', sync);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('rwb:harness-open', onHarnessOpen);
     };
   }, [open, roleMenuOpen]);
 
@@ -307,6 +465,18 @@ export function HarnessBridgeWidget() {
   };
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    (window as unknown as Record<string, unknown>).__RWB_HARNESS_HAS_PRIMARY_SKILL__ = Boolean(primarySkill);
+    if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      window.dispatchEvent(
+        new CustomEvent('rwb:harness-state', {
+          detail: { hasPrimarySkill: Boolean(primarySkill), primarySkillId: primarySkill?.id || '' },
+        }),
+      );
+    }
+  }, [primarySkill]);
+
+  useEffect(() => {
     if (!open) return;
     setContext(readPageContext());
     fetch('/api/research/capabilities?kind=skill', { credentials: 'same-origin' })
@@ -315,9 +485,62 @@ export function HarnessBridgeWidget() {
         if (Array.isArray(data?.institute_groups) && data.institute_groups.length > 0) {
           setGroups(data.institute_groups);
         }
+        if (Array.isArray(data?.items)) {
+          const masters: PerspectiveOption[] = data.items
+            .filter(
+              (item: Record<string, unknown>) =>
+                item &&
+                item.enabled === true &&
+                item.catalog_visibility !== 'internal' &&
+                String(item.institute_group || '').startsWith('investors'),
+            )
+            .map((item: Record<string, unknown>) => ({
+              id: String(item.id || ''),
+              name: String(item.name || item.id || ''),
+            }))
+            .filter((item: PerspectiveOption) => Boolean(item.id));
+          if (masters.length > 0) {
+            setInvestorCatalog(masters);
+          }
+        }
       })
       .catch(() => {});
   }, [open]);
+
+  const togglePerspective = (option: PerspectiveOption) => {
+    setPerspectives((prev) => {
+      if (prev.some((p) => p.id === option.id)) {
+        return prev.filter((p) => p.id !== option.id);
+      }
+      if (prev.length >= MAX_PERSPECTIVES) {
+        setStatusMessage(`最多同时叠加 ${MAX_PERSPECTIVES} 个大师审视视角，请先移除一个。`);
+        return prev;
+      }
+      return [...prev, { id: option.id, name: option.name, role: 'perspective', instituteGroup: 'investors' }];
+    });
+  };
+
+  const applyPerspectivePreset = (preset: { label: string; ids: string[] }) => {
+    const byId = new Map(investorCatalog.map((item) => [item.id, item]));
+    const next: HarnessAttachedSkill[] = preset.ids
+      .map((id) => byId.get(id))
+      .filter((item): item is PerspectiveOption => Boolean(item))
+      .slice(0, MAX_PERSPECTIVES)
+      .map((item) => ({ id: item.id, name: item.name, role: 'perspective', instituteGroup: 'investors' }));
+    if (next.length > 0) {
+      setPerspectives(next);
+      setStatusMessage(`已套用「${preset.label}」`);
+      setPerspectiveMenuOpen(false);
+    }
+  };
+
+  const filteredInvestors = useMemo(() => {
+    const q = perspectiveQuery.trim().toLowerCase();
+    if (!q) return investorCatalog;
+    return investorCatalog.filter(
+      (item) => item.name.toLowerCase().includes(q) || item.id.toLowerCase().includes(q),
+    );
+  }, [investorCatalog, perspectiveQuery]);
 
   const selectedGroup = useMemo(
     () => groups.find((item) => item.id === selectedGroupId) || groups[0],
@@ -348,7 +571,14 @@ export function HarnessBridgeWidget() {
       setStatusMessage('先输入要交给 Agent 的研究问题。');
       return;
     }
-    const payload = buildHarnessTaskPayload({ group: selectedGroup, prompt, context });
+    const payload = buildHarnessTaskPayload({
+      group: selectedGroup,
+      prompt,
+      context,
+      primarySkill,
+      perspectives,
+      attachedTools,
+    });
     const text = formatClipboardTaskBrief(payload);
     try {
       await navigator.clipboard.writeText(text);
@@ -369,7 +599,14 @@ export function HarnessBridgeWidget() {
       setStatusMessage('尚未配置外部 Agent 接口地址，可在此填写 Webhook 或点左下角复制指令。');
       return;
     }
-    const payload = buildHarnessTaskPayload({ group: selectedGroup, prompt, context });
+    const payload = buildHarnessTaskPayload({
+      group: selectedGroup,
+      prompt,
+      context,
+      primarySkill,
+      perspectives,
+      attachedTools,
+    });
     setBusy(true);
     setStatusMessage('正在发送给研究 Agent…');
     try {
@@ -542,6 +779,55 @@ export function HarnessBridgeWidget() {
               ))}
             </div>
 
+            {primarySkill || perspectives.length > 0 || attachedTools.length > 0 ? (
+              <div className="rwb-agent-attachments" aria-label="已挂载能力与工具">
+                {primarySkill ? (
+                  <span className="rwb-agent-attach-chip is-primary">
+                    <span>
+                      主技能 · {primarySkill.name}
+                      {primarySkill.requiredTools?.length
+                        ? ` (${primarySkill.requiredTools.length} 工具)`
+                        : ''}
+                    </span>
+                    <button
+                      type="button"
+                      className="rwb-agent-attach-remove"
+                      aria-label={`移除主技能 ${primarySkill.name}`}
+                      onClick={() => setPrimarySkill(null)}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ) : null}
+                {perspectives.map((p) => (
+                  <span key={`p-${p.id}`} className="rwb-agent-attach-chip is-perspective">
+                    <span>视角 · {p.name.replace(/（.*）/, '')}</span>
+                    <button
+                      type="button"
+                      className="rwb-agent-attach-remove"
+                      aria-label={`移除视角 ${p.name}`}
+                      onClick={() => setPerspectives((prev) => prev.filter((item) => item.id !== p.id))}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+                {attachedTools.map((t) => (
+                  <span key={`t-${t.id}`} className="rwb-agent-attach-chip is-tool">
+                    <span>工具 · {t.id}</span>
+                    <button
+                      type="button"
+                      className="rwb-agent-attach-remove"
+                      aria-label={`移除工具 ${t.id}`}
+                      onClick={() => setAttachedTools((prev) => prev.filter((item) => item.id !== t.id))}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : null}
+
             <div className="rwb-agent-composer">
               <textarea
                 rows={3}
@@ -555,8 +841,24 @@ export function HarnessBridgeWidget() {
                 <div className="rwb-agent-composer-tools">
                   <button
                     type="button"
+                    className={`rwb-agent-tool-btn ${perspectiveMenuOpen || perspectives.length > 0 ? 'is-configured' : ''}`.trim()}
+                    onClick={() => {
+                      setPerspectiveMenuOpen((prev) => !prev);
+                      setShowConfig(false);
+                    }}
+                    aria-expanded={perspectiveMenuOpen}
+                    title="叠加买方大师审视视角（最多 3 位）"
+                  >
+                    <ShellIcon name="layers" />
+                    <span>{perspectives.length ? `视角 (${perspectives.length}/3)` : '+ 审视视角'}</span>
+                  </button>
+                  <button
+                    type="button"
                     className={`rwb-agent-tool-btn ${showConfig || endpoint.trim() ? 'is-configured' : ''}`.trim()}
-                    onClick={() => setShowConfig((prev) => !prev)}
+                    onClick={() => {
+                      setShowConfig((prev) => !prev);
+                      setPerspectiveMenuOpen(false);
+                    }}
                     aria-expanded={showConfig}
                     title="配置外部 Agent 接口（Webhook / Paperclip）"
                   >
@@ -585,6 +887,47 @@ export function HarnessBridgeWidget() {
                 </button>
               </div>
             </div>
+
+            {perspectiveMenuOpen ? (
+              <div className="rwb-agent-perspective-box" aria-label="选择审视视角">
+                <div className="rwb-agent-preset-row">
+                  {PERSPECTIVE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="rwb-agent-preset-btn"
+                      onClick={() => applyPerspectivePreset(preset)}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="search"
+                  className="rwb-agent-perspective-search"
+                  value={perspectiveQuery}
+                  onChange={(e) => setPerspectiveQuery(e.target.value)}
+                  placeholder="搜索 33 位买方大师视角…"
+                  aria-label="搜索买方大师视角"
+                />
+                <div className="rwb-agent-perspective-list">
+                  {filteredInvestors.map((master) => {
+                    const active = perspectives.some((p) => p.id === master.id);
+                    return (
+                      <button
+                        key={master.id}
+                        type="button"
+                        className={`rwb-agent-perspective-item ${active ? 'is-active' : ''}`.trim()}
+                        onClick={() => togglePerspective(master)}
+                      >
+                        <span>{master.name}</span>
+                        {active ? <ShellIcon name="check" /> : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
 
             {showConfig ? (
               <div className="rwb-agent-endpoint-box">

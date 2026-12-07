@@ -21,3 +21,13 @@ description: 用《乌合之众》、信息级联和投资者注意力分析题�
 - Gustave Le Bon, *The Crowd*（1895），用于思想史背景。[原文](https://www.gutenberg.org/ebooks/445)
 - Bikhchandani、Hirshleifer 与 Welch（1992），信息级联模型。[论文](https://doi.org/10.1086/261849)
 - Barber 与 Odean（2008），注意力与股票买入选择的实证研究。[论文](https://doi.org/10.1093/rfs/hhm079)
+
+## 规范数据工具（DataHub）
+优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
+- `web_search`：检索公开权威原文、官方公告与新闻线索（搜索摘要不算原文）
+- `get_financial_news`：获取最近 1–100 条财经电报快讯快照（支持可选关键词与 top_k）
+- `get_intel_feed`：读取 Golddata 情报雷达、精选事件、报告、雷达及财经快讯流
+- `get_stock_limit_up_pool`：获取指定交易日的东财沪深 A 股涨停池
+- `get_stock_billboard`：按证券分页获取东财个股龙虎榜上榜日期、原因与净买入
+- `get_stock_fund_flow`：获取沪深个股资金流（区间少于 60 天）
+- `get_index_technicals`：获取东财行业/概念板块资金流向，或 question 问答

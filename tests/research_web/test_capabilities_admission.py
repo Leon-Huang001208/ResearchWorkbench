@@ -549,8 +549,25 @@ def test_native_auto_skill_resources_are_snapshotted_before_plain_send(api):
         "stock-resonance-analysis",
         "multifactor-rotation-framework",
     }
+    industry_agent_skills = {
+        "tech-capex-cycle",
+        "manufacturing-capacity-cycle",
+        "consumer-channel-pricing",
+        "healthcare-pipeline-catalysts",
+        "commodity-supply-demand-curve",
+        "financials-nim-asset-quality",
+    }
+    from app.research_web.capabilities.seeds import PROMOTED_DATAHUB_SKILLS
+
     assert len(investors) == 33
-    assert actual_nonpack == original_nonpack | owned | investors | market_analysis
+    assert actual_nonpack == (
+        original_nonpack
+        | owned
+        | investors
+        | market_analysis
+        | set(PROMOTED_DATAHUB_SKILLS)
+        | industry_agent_skills
+    )
     for cid in market_analysis:
         assert (root / "resources/capabilities" / cid / "1/SKILL.md").is_file()
     for cid in investors:
@@ -592,14 +609,9 @@ def test_native_auto_skill_resources_are_snapshotted_before_plain_send(api):
         "macro-asset-research",
         "sell-side-report-reader",
     } <= capability_ids
-    assert {
-        "daily-market-brief",
-        "policy-sentinel",
-        "event-review",
-        "etf-flow-monitor",
-        "earnings-report-monitor",
-        "earnings-preview-monitor",
-    }.isdisjoint(capability_ids)
+    from app.research_web.capabilities.seeds import RECEIPT_GATED_SKILLS
+
+    assert set(RECEIPT_GATED_SKILLS).isdisjoint(capability_ids)
     assert "factor-database-research" in capability_ids
     assert "report-production-workflow" in capability_ids
 

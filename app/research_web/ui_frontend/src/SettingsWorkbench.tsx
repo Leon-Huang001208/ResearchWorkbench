@@ -33,7 +33,8 @@ export type SettingsSectionId =
   | 'docs'
   | 'operations'
   | 'plugins'
-  | 'progress';
+  | 'progress'
+  | 'legacy';
 
 export interface SettingsSectionMeta {
   id: SettingsSectionId;
@@ -1410,6 +1411,8 @@ function GeneralSettingsTab({
         'rwb_confirm_delete',
         'rwb-chart-presets-',
         'rwb.harness.bridge.',
+        'rwb.harness_bridge.',
+        'rwb.skill_usage.',
       ];
       const keysToRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i += 1) {
@@ -7583,7 +7586,7 @@ export function SettingsWorkbench({
 
           <div className="rwb-sp-settings-scroll" ref={scrollContainerRef}>
             <div className="rwb-sp-settings-content">
-              {activeMeta?.description && !['appearance', 'general', 'account', 'users', 'data', 'knowledge', 'channels', 'chart', 'local', 'hot', 'model', 'operations', 'plugins', 'progress'].includes(activeId) ? (
+              {activeMeta?.description && !['appearance', 'general', 'account', 'users', 'data', 'knowledge', 'channels', 'chart', 'local', 'hot', 'model', 'operations', 'plugins', 'progress', 'legacy'].includes(activeId) ? (
                 <p className="rwb-sp-section-intro">{activeMeta.description}</p>
               ) : null}
 
@@ -7771,6 +7774,93 @@ export function SettingsWorkbench({
                 ) : (
                   <StateView variant="loading" title="正在读取研发进展…" />
                 )
+              ) : null}
+
+              {activeId === 'legacy' ? (
+                <div className="rwb-settings-stack" data-settings-legacy-archive="">
+                  <StatusBanner tone="info">
+                    以下旧版模块已退出主导航与日常研究流程，现役研究统一由右下角 Harness Agent 承载；旧页面与历史数据仍完整保留，仅作归档回看。
+                  </StatusBanner>
+
+                  <div className="rwb-sp-group">
+                    <div className="rwb-sp-group-header">
+                      <h2 className="rwb-sp-group-title">旧版对话与协作工作台</h2>
+                    </div>
+                    <div className="rwb-sp-card">
+                      {[
+                        {
+                          title: 'FinGPT 机构投研对话',
+                          desc: '已退出主流程的旧版单会话投研对话页面，保留历史对话回看。',
+                          href: '#/fingpt',
+                        },
+                        {
+                          title: 'Claw 协作会话',
+                          desc: '已退出主流程的旧版多步任务协作工作区，保留历史执行记录。',
+                          href: '#/claw',
+                        },
+                        {
+                          title: 'Claw 项目空间',
+                          desc: '保留历史 Claw 项目分组、会话归档与跨会话文件引用。',
+                          href: '#/claw?view=projects',
+                        },
+                        {
+                          title: '历史研究与回收站',
+                          desc: '集中浏览、搜索或恢复过往 FinGPT 与 Claw 会话记录。',
+                          href: '#/history',
+                        },
+                      ].map((entry) => (
+                        <div className="rwb-sp-row" key={entry.href}>
+                          <div className="rwb-sp-row-copy">
+                            <span className="rwb-sp-row-title">{entry.title}</span>
+                            <span className="rwb-sp-row-desc">{entry.desc}</span>
+                          </div>
+                          <div className="rwb-sp-row-control">
+                            <a className="rwb-button" href={entry.href}>
+                              打开归档
+                            </a>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rwb-sp-group">
+                    <div className="rwb-sp-group-header">
+                      <h2 className="rwb-sp-group-title">旧版报告与自动化工作流</h2>
+                    </div>
+                    <div className="rwb-sp-card">
+                      {[
+                        {
+                          title: '报告生产中心（Reports）',
+                          desc: '保留历史周报与 Workflow 生产交付记录、版本与验收结果。',
+                          href: '#/reports',
+                        },
+                        {
+                          title: '旧版定时计划（Automations）',
+                          desc: '保留历史版本锁定的定时任务定义与运行记录。',
+                          href: '#/automations',
+                        },
+                        {
+                          title: '旧版研究机器人（Research Bots）',
+                          desc: '保留历史机器人配置与运行状态回看。',
+                          href: '#/research-bots',
+                        },
+                      ].map((entry) => (
+                        <div className="rwb-sp-row" key={entry.href}>
+                          <div className="rwb-sp-row-copy">
+                            <span className="rwb-sp-row-title">{entry.title}</span>
+                            <span className="rwb-sp-row-desc">{entry.desc}</span>
+                          </div>
+                          <div className="rwb-sp-row-control">
+                            <a className="rwb-button" href={entry.href}>
+                              打开归档
+                            </a>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
               ) : null}
             </div>
           </div>

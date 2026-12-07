@@ -20,3 +20,15 @@ description: 分析财报、政策、宏观数据等相对事前预期的新增�
 
 - MacKinlay（1997），事件研究方法与识别。[论文](https://www.jstor.org/stable/2729691)
 - Jarociński 与 Karadi（2020），政策意外与央行信息冲击。[论文](https://doi.org/10.1257/mac.20180090)
+
+## 规范数据工具（DataHub）
+优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
+- `web_search`：检索公开权威原文、官方公告与新闻线索（搜索摘要不算原文）
+- `get_stock_disclosure`：分页读取东财公告列表或按公告编号读取正文首页 HTML
+- `get_company_announcements`：按关键词、股票代码或日期范围检索上市公司公告（岗底斯）
+- `get_earnings_transcript`：免密钥检索美股或港股上市公司业绩电话会纪要公开内容。
+- `search_research_reports`：按沪深 A 股与北京时间发布日查询岗底斯内资研报列表
+- `read_research_report`：按研报编号读取国内研报全文 Markdown 或外资研报长摘要（通过 GJ-Research MCP）。
+- `get_stock_kline`：获取单只沪深 A 股（不复权/分钟 K/近端样本）或美股（.US）K 线
+- `get_stock_quote`：获取 1–20 只沪深 A 股快照、交易所/板块分页快照、分钟线或新浪报价原文
+- `get_prediction_market_odds`：免密钥获取 Polymarket 预测市场事件概率与隐含预期

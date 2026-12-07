@@ -99,6 +99,10 @@ def test_trusted_weekly_real_sender_has_independent_admission(weekly):
 def test_generic_report_keeps_missing_data_contract_rejection(tmp_path):
     native = NativeFixture()
     service = ResearchService(native, Store(tmp_path / "state"))
+    company_row = service.capabilities.row("company-research")
+    company_row["draft"]["metadata"]["data_requirements"] = []
+    company_row["versions"][str(company_row["version"])]["metadata"]["data_requirements"] = []
+    service.capabilities.save()
     row = service.store.create("claw", "离线测试")
     row.update(created=True, model="deepseek-flash", model_provider="deepseek-official")
     service.connected = {"mux", "host"}

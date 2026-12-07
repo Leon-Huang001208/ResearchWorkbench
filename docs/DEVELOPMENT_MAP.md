@@ -1006,3 +1006,4 @@ OpenBB 首类 SDK 来源复用既有 DataHub 子进程边界：`providers_openbb
 
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：在 `app/research_web/` 新增 `finboard`、`llm_wiki`、`model_updater`、`research_skills`、`framework_evolution` 与 `quant_audit` 六个子模块并登记于 `architecture-map.json`。**
+> **2026-12-07（连接器/技能库/MCP/自选股升级）：登记 `test_mcp_skills_and_telemetry.py` 与 `test_watchlist_delete.py` 至 `scripts/select_ci_pytest_shard.py` 与 `scripts/ci_scope.py`，同步补齐 `app/research_web/api_parameter_docs.py` 的 `path:asset` 参数文档。**

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Badge,
@@ -115,6 +115,133 @@ function skillHash(kind: SkillsKindFilter, view: SkillsViewFilter): string {
   }
   if (view !== 'library') params.set('view', view);
   return `#/skills?${params.toString()}`;
+}
+
+const SKILL_USAGE_STORAGE_KEY = 'rwb.skill_usage.v1';
+
+interface SkillUsageRecord {
+  count?: number;
+  lastUsedAt?: number;
+  pinned?: boolean;
+}
+
+function readSkillUsageMap(): Record<string, SkillUsageRecord> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(SKILL_USAGE_STORAGE_KEY) || '{}');
+    return raw && typeof raw === 'object' ? (raw as Record<string, SkillUsageRecord>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSkillUsageMap(map: Record<string, SkillUsageRecord>) {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(SKILL_USAGE_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+function parseExampleArguments(exampleText: string): Record<string, unknown> {
+  if (!exampleText) return {};
+  const trimmed = exampleText.trim();
+  const candidates = [trimmed];
+  const braceMatch = trimmed.match(/\{[\s\S]*\}/);
+  if (braceMatch && braceMatch[0] !== trimmed) candidates.push(braceMatch[0]);
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const obj =
+          parsed.arguments && typeof parsed.arguments === 'object' && !Array.isArray(parsed.arguments)
+            ? (parsed.arguments as Record<string, unknown>)
+            : (parsed as Record<string, unknown>);
+        const clean: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(obj)) {
+          if (k !== 'request_id') clean[k] = v;
+        }
+        return clean;
+      }
+    } catch {
+      /* continue */
+    }
+  }
+  return {};
+}
+
+function buildSchemaExampleJson(schema?: Record<string, unknown>): string {
+  const props =
+    schema && typeof schema.properties === 'object' && schema.properties
+      ? (schema.properties as Record<string, { type?: string; default?: unknown }>)
+      : null;
+  if (!props || !Object.keys(props).length) return '{}';
+  const sample: Record<string, unknown> = {};
+  for (const [key, def] of Object.entries(props)) {
+    if (key === 'request_id') continue;
+    if (def?.default !== undefined) {
+      sample[key] = def.default;
+    } else if (def?.type === 'integer' || def?.type === 'number') {
+      sample[key] = 10;
+    } else if (def?.type === 'boolean') {
+      sample[key] = false;
+    } else if (def?.type === 'array') {
+      sample[key] = [];
+    } else if (def?.type === 'object') {
+      sample[key] = {};
+    } else {
+      sample[key] = '';
+    }
+  }
+  return JSON.stringify(sample, null, 2);
+}
+
+function formatRelativeAge(iso?: string): string {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return '刚刚';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  return `${Math.floor(diffSec / 86400)} 天前`;
+}
+
+function coerceDebugFieldValue(raw: string, typeHint: string): unknown {
+  const trimmed = raw.trim();
+  const low = (typeHint || '').toLowerCase();
+  if (low.includes('bool')) {
+    return trimmed === 'true' || trimmed === '1';
+  }
+  if (low.includes('int') || low.includes('num') || low.includes('float')) {
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : trimmed;
+  }
+  if (low.includes('array') || low.includes('list') || low.includes('object') || low.includes('dict')) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return low.includes('array') || low.includes('list')
+        ? trimmed.split(',').map((s) => s.trim()).filter(Boolean)
+        : trimmed;
+    }
+  }
+  return trimmed;
+}
+
+interface ToolLiveDebugResult {
+  ok: boolean;
+  source: string;
+  latencyMs: number;
+  cacheHit: boolean;
+  rowCount: number;
+  rows: Array<Record<string, unknown>>;
+  raw: unknown;
+  limitations: string[];
+  exportUrl: string | null;
+  errorMessage: string;
+  at: string;
 }
 
 interface InstituteGroupMeta {
@@ -270,8 +397,217 @@ const DATAHUB_TOOL_TITLES: Record<string, string> = {
   get_global_fund_flows: '美国 ICI 基金资金流',
 };
 
+const DATAHUB_SOURCE_LABELS: Record<string, string> = {
+  eastmoney_market: '东方财富',
+  eastmoney: '东方财富',
+  ext_eastmoney: '东方财富',
+  ext_eastmoney_market: '东方财富',
+  ext_finance_mcp: '金融 MCP',
+  finance_mcp: '金融 MCP',
+  tinysoft: '天软 Tinysoft',
+  wind: 'Wind 万得',
+  ifind: '同花顺 iFinD',
+  akshare: 'AkShare',
+  baostock: 'BaoStock',
+  sina: '新浪财经',
+  sina_market: '新浪财经',
+  ext_sina: '新浪财经',
+  tencent: '腾讯证券',
+  tencent_market: '腾讯证券',
+  ext_tencent: '腾讯证券',
+  ext_gjresearch: '国金研报 MCP',
+  gjresearch: '国金研报 MCP',
+  ext_weknora: 'WeKnora 知识库',
+  weknora: 'WeKnora 知识库',
+  cls: '财联社',
+  ext_cls: '财联社',
+  cninfo: '巨潮资讯',
+  ext_cninfo: '巨潮资讯',
+  sec_edgar: 'SEC EDGAR',
+  ext_sec: 'SEC EDGAR',
+  fred: '美联储 FRED',
+  ext_fred: '美联储 FRED',
+  ext_nyfed: '纽约联储',
+  ext_treasury: '美国财政部',
+  ext_worldbank: '世界银行',
+  ext_akshare: 'AkShare',
+  ext_earnings_transcripts: '业绩电话会公开源',
+  ext_macro: '公开宏观数据源',
+  local_market_store: '本地行情库',
+  market_store: '本地行情库',
+  warehouse: '本地研究数据仓',
+  local_postgres: '本地研究数据仓',
+  mysql: '外部 MySQL',
+  openbb: 'OpenBB',
+};
+
+function resolveSourceDisplayName(sourceId: string): string {
+  const key = sourceId.trim().toLowerCase();
+  return DATAHUB_SOURCE_LABELS[key] || sourceId;
+}
+
+function classifyProviderAccess(credential: string): { label: string; isFree: boolean } {
+  const raw = credential.trim();
+  if (!raw || /免费|公开|免密钥|无需/.test(raw)) {
+    return { label: '免费公开', isFree: true };
+  }
+  return { label: raw.replace(/（credential_required）|\(credential_required\)/g, '').trim() || '需配置凭据', isFree: false };
+}
+
+function parseFieldChips(fieldsText: string): string[] {
+  if (!fieldsText || /依上游|视来源|见返回|无/.test(fieldsText)) return [];
+  return fieldsText
+    .split(/[,，、;；]/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && s.length <= 36);
+}
+
+const RUNTIME_TOOL_META: Record<
+  string,
+  {
+    name: string;
+    domain: string;
+    summary: string;
+    access: string;
+    isFree: boolean;
+    capabilities: Array<{ title: string; coverage: string; limits?: string }>;
+    example?: string;
+  }
+> = {
+  research_run_script: {
+    name: '受控 Python 沙箱计算',
+    domain: '运行时内置工具',
+    summary: '在隔离会话沙箱中运行确定性计算脚本、数据校验与 Office/Markdown 文件生成。',
+    access: '运行时内置',
+    isFree: true,
+    capabilities: [
+      {
+        title: '受控本地沙箱执行',
+        coverage: '仅可读取本会话已准入的输入材料、只读数据集与能力包脚本，向 outputs/ 生成 DOCX、HTML、XLSX、CSV 与 Markdown 交付物。',
+        limits: '禁止越权访问宿主目录、禁用未授权外网请求；需遵循会话审批策略。',
+      },
+    ],
+    example: '{\n  "code": "print(\'deterministic calculation\')"\n}',
+  },
+  web_search: {
+    name: '公开网页检索',
+    domain: '运行时内置工具',
+    summary: '检索公开权威原文、官方政策、公告与新闻线索（搜索摘要仅作定位，不替代原文）。',
+    access: '运行时内置',
+    isFree: true,
+    capabilities: [
+      {
+        title: '原生搜索提供方',
+        coverage: '按关键词检索公开网页、官方发布与新闻报道线索，用于补充公告原文与交叉核验。',
+        limits: '单次最多四条查询，不开放任意 URL 直接抓取；关键事实须核验原文。',
+      },
+    ],
+    example: '{\n  "query": "美联储 FOMC 最新利率决议 声明全文"\n}',
+  },
+};
+
+function renderInlineGuideText(text: string): ReactNode[] {
+  const parts: ReactNode[] = [];
+  const pattern = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let idx = 0;
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(text.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('`') && token.endsWith('`')) {
+      parts.push(
+        <code key={`code-${idx++}`} className="rwb-tool-doc-chip">
+          {token.slice(1, -1)}
+        </code>,
+      );
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      parts.push(<strong key={`strong-${idx++}`}>{token.slice(2, -2)}</strong>);
+    }
+    lastIndex = pattern.lastIndex;
+  }
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex));
+  }
+  return parts;
+}
+
+function renderSkillGuideContent(markdown: string): ReactNode {
+  const lines = markdown.split(/\r?\n/);
+  const blocks: ReactNode[] = [];
+  let listItems: Array<{ ordered: boolean; num?: string; text: string }> = [];
+  let keyIdx = 0;
+
+  const flushList = () => {
+    if (!listItems.length) return;
+    const isOrdered = listItems[0].ordered;
+    const items = listItems;
+    listItems = [];
+    blocks.push(
+      isOrdered ? (
+        <ol key={`ol-${keyIdx++}`} className="rwb-skill-guide-list is-ordered">
+          {items.map((it, i) => (
+            <li key={`li-${i}`}>{renderInlineGuideText(it.text)}</li>
+          ))}
+        </ol>
+      ) : (
+        <ul key={`ul-${keyIdx++}`} className="rwb-skill-guide-list">
+          {items.map((it, i) => (
+            <li key={`li-${i}`}>{renderInlineGuideText(it.text)}</li>
+          ))}
+        </ul>
+      ),
+    );
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList();
+      continue;
+    }
+    if (/^#\s+/.test(line)) {
+      flushList();
+      // Skip duplicating the top H1 title already shown in modal header
+      continue;
+    }
+    if (/^#{2,3}\s+/.test(line)) {
+      flushList();
+      blocks.push(
+        <h4 key={`h-${keyIdx++}`} className="rwb-skill-guide-heading">
+          {line.replace(/^#{2,3}\s+/, '')}
+        </h4>,
+      );
+      continue;
+    }
+    const orderedMatch = line.match(/^(\d+)[.、]\s+(.*)$/);
+    if (orderedMatch) {
+      if (listItems.length && !listItems[0].ordered) flushList();
+      listItems.push({ ordered: true, num: orderedMatch[1], text: orderedMatch[2] });
+      continue;
+    }
+    const bulletMatch = line.match(/^[-*•]\s+(.*)$/);
+    if (bulletMatch) {
+      if (listItems.length && listItems[0].ordered) flushList();
+      listItems.push({ ordered: false, text: bulletMatch[1] });
+      continue;
+    }
+    flushList();
+    blocks.push(
+      <p key={`p-${keyIdx++}`} className="rwb-skill-guide-para">
+        {renderInlineGuideText(line)}
+      </p>,
+    );
+  }
+  flushList();
+  return blocks;
+}
+
 function resolveDataToolTitle(tool: { id: string; name: string }): string {
   if (DATAHUB_TOOL_TITLES[tool.id]) return DATAHUB_TOOL_TITLES[tool.id];
+  if (RUNTIME_TOOL_META[tool.id]) return RUNTIME_TOOL_META[tool.id].name;
   const raw = (tool.name || tool.id).trim();
   const stripped = raw.replace(/^[^·]+·\s*/, '').trim();
   return stripped || tool.id;
@@ -330,14 +666,14 @@ function CapabilityCard({
         ? { 'data-use-skill': item.id, 'data-skill-shortcut': item.id }
         : {};
 
-  const isHealthy = item.available || item.status === 'enabled';
+  const isHealthy = Boolean(item.available);
   const statusTone: Tone = isHealthy
     ? 'success'
     : ['invalid', 'blocked_dependencies'].includes(item.status)
       ? 'danger'
       : 'neutral';
 
-  const statusText = item.statusLabel || (isHealthy ? '已启用' : item.status);
+  const statusText = item.statusLabel || (isHealthy ? '可用' : '暂不可用');
   const shortDesc = summarizeSkillCardDesc(item.description);
 
   return (
@@ -1404,7 +1740,8 @@ function DataCatalogSection({
                         size="sm"
                         disabled={props.busy || !ready}
                         data-use-data-tool={capItem.toolId}
-                        onClick={() =>
+                        onClick={(e) => {
+                          e.stopPropagation();
                           props.onUseEntry?.({
                             id: capItem.id,
                             kind: 'data',
@@ -1417,10 +1754,10 @@ function DataCatalogSection({
                             statusLabel: ready ? '当前可调用' : '暂无可调用来源',
                             available: ready,
                             toolId: capItem.toolId,
-                          })
-                        }
+                          });
+                        }}
                       >
-                        放入研究草稿
+                        带入 Harness Agent
                       </Button>
                     </div>
                   </div>
@@ -2651,10 +2988,97 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [creationGoal, setCreationGoal] = useState(props.creationDraft?.goal || '');
   const [copyName, setCopyName] = useState(props.copyDraft?.name || '');
-  const [copySlug, setCopySlug] = useState(props.copyDraft?.slug || '');
   const [selectedInstituteGroup, setSelectedInstituteGroup] = useState<string>('all');
   const [selectedConnectorSection, setSelectedConnectorSection] = useState<string>('all');
+  const [connectorStatusFilter, setConnectorStatusFilter] = useState<'all' | 'ready' | 'pending'>('all');
   const [activeDataToolId, setActiveDataToolId] = useState<string | null>(null);
+  const [toolDocTab, setToolDocTab] = useState<'overview' | 'params' | 'example'>('params');
+  const [copiedExampleId, setCopiedExampleId] = useState<string | null>(null);
+  const [skillDocTab, setSkillDocTab] = useState<'guide' | 'contract' | 'tools' | 'manage'>('guide');
+  const [copiedSkillGuideId, setCopiedSkillGuideId] = useState<string | null>(null);
+  const [skillUsageMap, setSkillUsageMap] = useState<Record<string, SkillUsageRecord>>(() =>
+    readSkillUsageMap(),
+  );
+  const [harnessHasPrimarySkill, setHarnessHasPrimarySkill] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? Boolean((window as unknown as Record<string, unknown>).__RWB_HARNESS_HAS_PRIMARY_SKILL__)
+      : false,
+  );
+  const [debugInputMode, setDebugInputMode] = useState<'form' | 'json'>('form');
+  const [debugFormValues, setDebugFormValues] = useState<Record<string, string>>({});
+  const [debugJsonText, setDebugJsonText] = useState<string>('{}');
+  const [debugRefresh, setDebugRefresh] = useState<boolean>(false);
+  const [debugBusy, setDebugBusy] = useState<boolean>(false);
+  const [debugResult, setDebugResult] = useState<ToolLiveDebugResult | null>(null);
+  const [debugResultView, setDebugResultView] = useState<'table' | 'json'>('table');
+  const [liveTelemetryMap, setLiveTelemetryMap] = useState<
+    Record<string, { lastSource: string; lastStatus: string; lastLatencyMs: number; lastCacheHit: boolean; lastAt: string }>
+  >({});
+  const previewDialogId = props.previewDialog?.id || null;
+  useEffect(() => {
+    setSkillDocTab('guide');
+    setCopiedSkillGuideId(null);
+  }, [previewDialogId]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onUsageUpdated = () => setSkillUsageMap(readSkillUsageMap());
+    const onHarnessState = (e: Event) => {
+      const detail = (e as CustomEvent<{ hasPrimarySkill?: boolean }>).detail || {};
+      setHarnessHasPrimarySkill(Boolean(detail.hasPrimarySkill));
+    };
+    window.addEventListener('rwb:skill-usage-updated', onUsageUpdated);
+    window.addEventListener('rwb:harness-state', onHarnessState);
+    return () => {
+      window.removeEventListener('rwb:skill-usage-updated', onUsageUpdated);
+      window.removeEventListener('rwb:harness-state', onHarnessState);
+    };
+  }, []);
+  useEffect(() => {
+    if (!activeDataToolId) {
+      setDebugResult(null);
+      setDebugBusy(false);
+      return;
+    }
+    const found = (props.tools || []).find((t) => t.id === activeDataToolId);
+    const parsedExample = parseExampleArguments(found?.doc?.example || '');
+    const initialForm: Record<string, string> = {};
+    for (const p of found?.doc?.parameters || []) {
+      if (p.name === 'request_id') continue;
+      const val = parsedExample[p.name];
+      initialForm[p.name] =
+        val === undefined || val === null
+          ? ''
+          : typeof val === 'string'
+            ? val
+            : JSON.stringify(val);
+    }
+    setDebugFormValues(initialForm);
+    setDebugJsonText(
+      Object.keys(parsedExample).length
+        ? JSON.stringify(parsedExample, null, 2)
+        : buildSchemaExampleJson(found?.parameters),
+    );
+    setDebugInputMode('form');
+    setDebugRefresh(false);
+    setDebugResult(null);
+    setDebugResultView('table');
+    setDebugBusy(false);
+  }, [activeDataToolId]);
+
+  const toggleSkillPin = (skillId: string) => {
+    setSkillUsageMap((prev) => {
+      const current = prev[skillId] || {};
+      const next = {
+        ...prev,
+        [skillId]: {
+          ...current,
+          pinned: !current.pinned,
+        },
+      };
+      writeSkillUsageMap(next);
+      return next;
+    });
+  };
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const createMenuRef = useRef<HTMLDivElement | null>(null);
   const [queryDraft, setQueryDraft] = useState(props.filters.query || '');
@@ -2710,9 +3134,13 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
   }, [props.creationDraft?.goal]);
 
   useEffect(() => {
-    setCopyName(props.copyDraft?.name || '');
-    setCopySlug(props.copyDraft?.slug || '');
-  }, [props.copyDraft?.name, props.copyDraft?.slug]);
+    if (props.formMode === 'copy' && props.copyDraft) {
+      setCopyName(
+        props.copyDraft.name ||
+          (props.copyDraft.sourceName ? `${props.copyDraft.sourceName}（自定义）` : ''),
+      );
+    }
+  }, [props.formMode, props.copyDraft?.id, props.copyDraft?.name, props.copyDraft?.sourceName]);
 
   const isPluginView = baseKind === 'plugin' && !props.formMode;
   useEffect(() => {
@@ -2815,39 +3243,38 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
           }}
         >
           <div className="rwb-editor-card-wrap">
-            <GlassCard className="capability-editor" title={`复制 ${props.copyDraft.sourceName}`}>
+            <GlassCard className="capability-editor" title={`复制并定制 · ${props.copyDraft.sourceName}`}>
               <form
                 id="cap-copy-form"
                 className="rwb-stack-sm"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  props.onSubmitCopy?.({ name: copyName, slug: copySlug });
+                  const trimmed = copyName.trim();
+                  if (!trimmed) return;
+                  props.onSubmitCopy?.({ name: trimmed, slug: '' });
                 }}
               >
+                <p className="rwb-muted-sm">
+                  将基于「{props.copyDraft.sourceName}」创建一份属于你的独立副本，创建后立即进入编辑器自由修改指令与绑定工具。
+                </p>
+                {props.error ? <StatusBanner tone="danger">{props.error}</StatusBanner> : null}
                 <label className="rwb-field">
-                  <span>副本名称</span>
+                  <span>新技能名称</span>
                   <input
                     name="copy-name"
                     required
+                    maxLength={120}
+                    placeholder="输入自定义技能名称"
                     value={copyName}
                     onChange={(e) => setCopyName(e.target.value)}
                   />
                 </label>
-                <label className="rwb-field">
-                  <span>副本标识符 (slug)</span>
-                  <input
-                    name="copy-slug"
-                    required
-                    value={copySlug}
-                    onChange={(e) => setCopySlug(e.target.value)}
-                  />
-                </label>
                 <div className="rwb-action-row">
-                  <Button type="submit" variant="primary" disabled={props.busy}>
-                    创建副本草稿
-                  </Button>
                   <Button data-cap-cancel-edit="" disabled={props.busy} onClick={props.onCancelForm}>
                     取消
+                  </Button>
+                  <Button type="submit" variant="primary" disabled={props.busy || !copyName.trim()}>
+                    {props.busy ? '创建中…' : '创建并开始编辑'}
                   </Button>
                 </div>
               </form>
@@ -3019,9 +3446,13 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                                 key={`detail-req-tool-${toolId}`}
                                 size="sm"
                                 data-tool-detail={toolId}
-                                onClick={() => props.onManageEntry?.(toolId)}
+                                onClick={() => {
+                                  setToolDocTab('params');
+                                  setCopiedExampleId(null);
+                                  setActiveDataToolId(toolId);
+                                }}
                               >
-                                {toolId}
+                                {DATAHUB_TOOL_TITLES[toolId] || RUNTIME_TOOL_META[toolId]?.name || toolId}
                               </Button>
                             ))}
                           </div>
@@ -3069,7 +3500,8 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                     disabled={props.busy || !selectable}
                     data-use-skill={rawDetail.kind !== 'method' ? md.id : undefined}
                     data-use-method={rawDetail.kind === 'method' ? md.id : undefined}
-                    onClick={() => {
+                    onClick={(e) => {
+                      e.stopPropagation();
                       const entry: CapabilityWorkspaceEntry = matchedEntry || {
                         id: md.id,
                         kind: (rawDetail.kind === 'workflow'
@@ -3089,7 +3521,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                       props.onUseEntry?.(entry);
                     }}
                   >
-                    放入研究草稿
+                    带入 Harness Agent
                   </Button>
                   <Button
                     data-cap-copy=""
@@ -3375,7 +3807,8 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                       variant="primary"
                       data-use-tool={md.id}
                       disabled={props.busy}
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
                         const entry: CapabilityWorkspaceEntry = matchedEntry || {
                           id: md.id,
                           kind: 'tool',
@@ -3391,7 +3824,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                         props.onUseEntry?.(entry);
                       }}
                     >
-                      放入研究草稿（仍需原生审批）
+                      带入 Harness Agent
                     </Button>
                   </div>
                 ) : (
@@ -3473,7 +3906,8 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                       variant="primary"
                       data-use-data-tool={String(rawDetail.tool_id || '')}
                       disabled={props.busy}
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
                         const entry: CapabilityWorkspaceEntry = matchedEntry || {
                           id: md.id,
                           kind: 'data',
@@ -3490,7 +3924,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                         props.onUseEntry?.(entry);
                       }}
                     >
-                      放入研究草稿
+                      带入 Harness Agent
                     </Button>
                   </div>
                 ) : (
@@ -3752,19 +4186,80 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
           const allDataTools = (props.tools || []).filter(
             (tool) => Boolean(tool.domain) && DATAHUB_DOMAIN_BY_ID.has(tool.domain || ''),
           );
+          const externalMcpTools = (props.tools || []).filter(
+            (tool) =>
+              !tool.domain &&
+              Boolean(tool.selectable) &&
+              !RUNTIME_TOOL_META[tool.id] &&
+              tool.executionSurface !== 'workflow_backend',
+          );
+          const isToolCallableNow = (tool: (typeof allDataTools)[number]) => {
+            if (Array.isArray(tool.sourceBindings) && tool.sourceBindings.length > 0) {
+              return tool.sourceBindings.some((b) => b.callable);
+            }
+            return (
+              tool.availability === 'public_ready' ||
+              tool.availability === 'ready' ||
+              tool.availability === 'available'
+            );
+          };
           const normQuery = (queryDraft || props.filters.query || '').trim().toLowerCase();
-          const filteredDataTools = normQuery
+          const queryMatchedDataTools = normQuery
             ? allDataTools.filter((tool) => {
                 const title = resolveDataToolTitle(tool).toLowerCase();
                 const domName = (DATAHUB_DOMAIN_BY_ID.get(tool.domain || '')?.name || '').toLowerCase();
+                const docSummary = (tool.doc?.summary || '').toLowerCase();
+                const docOverview = (tool.doc?.overview || '').toLowerCase();
                 return (
                   title.includes(normQuery) ||
                   tool.id.toLowerCase().includes(normQuery) ||
+                  docSummary.includes(normQuery) ||
+                  docOverview.includes(normQuery) ||
                   (tool.description || '').toLowerCase().includes(normQuery) ||
                   domName.includes(normQuery)
                 );
               })
             : allDataTools;
+          const readyDataToolCount = queryMatchedDataTools.filter(isToolCallableNow).length;
+          const pendingDataTools = queryMatchedDataTools.filter((t) => !isToolCallableNow(t));
+          const pendingDataToolCount = pendingDataTools.length;
+          const filteredDataTools =
+            connectorStatusFilter === 'ready'
+              ? queryMatchedDataTools.filter(isToolCallableNow)
+              : connectorStatusFilter === 'pending'
+                ? pendingDataTools
+                : queryMatchedDataTools;
+          const unlockBySource = (() => {
+            const counts = new Map<string, { id: string; name: string; count: number }>();
+            for (const tool of pendingDataTools) {
+              const sources = tool.sourceBindings?.length
+                ? tool.sourceBindings.filter((b) => b.implemented && !b.callable)
+                : (tool.credentialSources || []).map((sid) => ({
+                    sourceId: sid,
+                    sourceName: resolveSourceDisplayName(sid),
+                  }));
+              const seen = new Set<string>();
+              for (const s of sources) {
+                if (!s.sourceId || seen.has(s.sourceId)) continue;
+                seen.add(s.sourceId);
+                const prev = counts.get(s.sourceId);
+                counts.set(s.sourceId, {
+                  id: s.sourceId,
+                  name: resolveSourceDisplayName(s.sourceId) || s.sourceName || s.sourceId,
+                  count: (prev?.count || 0) + 1,
+                });
+              }
+            }
+            return [...counts.values()].sort((a, b) => b.count - a.count).slice(0, 6);
+          })();
+          const filteredExternalMcpTools = normQuery
+            ? externalMcpTools.filter(
+                (tool) =>
+                  tool.id.toLowerCase().includes(normQuery) ||
+                  tool.name.toLowerCase().includes(normQuery) ||
+                  (tool.description || '').toLowerCase().includes(normQuery),
+              )
+            : externalMcpTools;
 
           const domainCounts = new Map<string, number>();
           const toolsByDomain = new Map<string, typeof filteredDataTools>();
@@ -3797,13 +4292,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
               ? filteredDataTools
               : toolsByDomain.get(selectedConnectorSection) || [];
           const showGroupedDomains = selectedConnectorSection === 'all' && !normQuery;
-
-          const activeDataTool = activeDataToolId
-            ? allDataTools.find((t) => t.id === activeDataToolId) || null
-            : null;
-          const activeDataToolAvail = activeDataTool
-            ? resolveDataToolAvailability(activeDataTool.availability)
-            : null;
 
           const domainDivisions: Array<{ key: DataDomainMeta['division']; label: string }> = [
             { key: 'assets', label: '资产与行情' },
@@ -3902,6 +4390,32 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                         />
                       </div>
 
+                      {!isMcpTab ? (
+                        <div className="rwb-skills-source-seg" role="group" aria-label="接口可用状态筛选">
+                          <button
+                            type="button"
+                            className={`rwb-skills-seg-btn${connectorStatusFilter === 'all' ? ' is-active' : ''}`}
+                            onClick={() => setConnectorStatusFilter('all')}
+                          >
+                            全部 {queryMatchedDataTools.length}
+                          </button>
+                          <button
+                            type="button"
+                            className={`rwb-skills-seg-btn${connectorStatusFilter === 'ready' ? ' is-active' : ''}`}
+                            onClick={() => setConnectorStatusFilter('ready')}
+                          >
+                            立即可调 {readyDataToolCount}
+                          </button>
+                          <button
+                            type="button"
+                            className={`rwb-skills-seg-btn${connectorStatusFilter === 'pending' ? ' is-active' : ''}`}
+                            onClick={() => setConnectorStatusFilter('pending')}
+                          >
+                            待配置 {pendingDataToolCount}
+                          </button>
+                        </div>
+                      ) : null}
+
                       <div className="rwb-skills-source-seg" role="group" aria-label="连接器视图">
                         <button
                           type="button"
@@ -3998,8 +4512,25 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                     </section>
                   ) : props.loading && !allDataTools.length ? (
                     <StateView variant="loading" title="正在读取数据接口目录…" />
-                  ) : visibleDataTools.length ? (
-                    showGroupedDomains ? (
+                  ) : visibleDataTools.length || (!isMcpTab && filteredExternalMcpTools.length && connectorStatusFilter !== 'pending') ? (
+                    <>
+                    {connectorStatusFilter === 'pending' && unlockBySource.length > 0 ? (
+                      <div className="rwb-connector-unlock-strip" role="status">
+                        <span className="rwb-connector-unlock-label">补齐凭据即可解锁：</span>
+                        <div className="rwb-connector-unlock-items">
+                          {unlockBySource.map((src) => (
+                            <a
+                              key={src.id}
+                              className="rwb-connector-unlock-link"
+                              href={sanitizeHref(`#/settings/data?connection=${encodeURIComponent(src.id)}`)}
+                            >
+                              配置 {src.name}（+{src.count}）
+                            </a>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                    {showGroupedDomains ? (
                       <div className="rwb-skills-section-list" data-mcp-workbench="">
                         {DATAHUB_DOMAINS_CATALOG.map((dom) => {
                           const items = toolsByDomain.get(dom.id) || [];
@@ -4015,7 +4546,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                                 {items.map((tool) => {
                                   const avail = resolveDataToolAvailability(tool.availability);
                                   const title = resolveDataToolTitle(tool);
-                                  const desc = summarizeSkillCardDesc(tool.description);
+                                  const desc = tool.doc?.summary || summarizeSkillCardDesc(tool.description);
                                   return (
                                     <article
                                       key={tool.id}
@@ -4024,10 +4555,17 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                                       className="capability-workspace-card rwb-skill-card"
                                       data-cap-tone={avail.tone}
                                       data-tool-detail={tool.id}
-                                      onClick={() => !props.busy && setActiveDataToolId(tool.id)}
+                                      onClick={() => {
+                                        if (props.busy) return;
+                                        setToolDocTab('params');
+                                        setCopiedExampleId(null);
+                                        setActiveDataToolId(tool.id);
+                                      }}
                                       onKeyDown={(e) => {
                                         if (!props.busy && (e.key === 'Enter' || e.key === ' ')) {
                                           e.preventDefault();
+                                          setToolDocTab('params');
+                                          setCopiedExampleId(null);
                                           setActiveDataToolId(tool.id);
                                         }
                                       }}
@@ -4049,7 +4587,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                                           </span>
                                         </div>
                                       </div>
-                                      <p className="rwb-skill-card-desc" title={tool.description || undefined}>
+                                      <p className="rwb-skill-card-desc" title={desc || undefined}>
                                         {desc}
                                       </p>
                                     </article>
@@ -4059,13 +4597,65 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                             </section>
                           );
                         })}
+                        {filteredExternalMcpTools.length > 0 && connectorStatusFilter !== 'pending' ? (
+                          <section className="rwb-skills-group-block">
+                            <header className="rwb-skills-group-head">
+                              <div className="rwb-skills-group-title">
+                                <h2>外部 MCP 工具</h2>
+                              </div>
+                            </header>
+                            <div className="rwb-skills-grid rwb-skills-card-grid">
+                              {filteredExternalMcpTools.map((tool) => (
+                                <article
+                                  key={tool.id}
+                                  role="button"
+                                  tabIndex={props.busy ? -1 : 0}
+                                  className="capability-workspace-card rwb-skill-card"
+                                  data-cap-tone="success"
+                                  data-tool-detail={tool.id}
+                                  onClick={() => {
+                                    if (props.busy) return;
+                                    setToolDocTab('params');
+                                    setCopiedExampleId(null);
+                                    setActiveDataToolId(tool.id);
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (!props.busy && (e.key === 'Enter' || e.key === ' ')) {
+                                      e.preventDefault();
+                                      setToolDocTab('params');
+                                      setCopiedExampleId(null);
+                                      setActiveDataToolId(tool.id);
+                                    }
+                                  }}
+                                >
+                                  <div className="rwb-skill-card-head">
+                                    <div className="rwb-skill-card-ident">
+                                      <h3 className="rwb-skill-card-title" title={`${tool.name} (${tool.id})`}>
+                                        {tool.name}
+                                      </h3>
+                                    </div>
+                                    <div className="rwb-skill-card-status">
+                                      <span className="rwb-cap-status-dot is-success" title="外部 MCP" aria-label="外部 MCP" />
+                                      <span className="rwb-skill-card-arrow" aria-hidden="true">
+                                        <ShellIcon name="arrowRight" />
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <p className="rwb-skill-card-desc" title={tool.description || undefined}>
+                                    {summarizeSkillCardDesc(tool.description || '外部 MCP 服务器提供的扩展工具')}
+                                  </p>
+                                </article>
+                              ))}
+                            </div>
+                          </section>
+                        ) : null}
                       </div>
                     ) : (
                       <div className="rwb-skills-grid rwb-skills-card-grid" data-mcp-workbench="">
                         {visibleDataTools.map((tool) => {
                           const avail = resolveDataToolAvailability(tool.availability);
                           const title = resolveDataToolTitle(tool);
-                          const desc = summarizeSkillCardDesc(tool.description);
+                          const desc = tool.doc?.summary || summarizeSkillCardDesc(tool.description);
                           return (
                             <article
                               key={tool.id}
@@ -4074,10 +4664,17 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                               className="capability-workspace-card rwb-skill-card"
                               data-cap-tone={avail.tone}
                               data-tool-detail={tool.id}
-                              onClick={() => !props.busy && setActiveDataToolId(tool.id)}
+                              onClick={() => {
+                                if (props.busy) return;
+                                setToolDocTab('params');
+                                setCopiedExampleId(null);
+                                setActiveDataToolId(tool.id);
+                              }}
                               onKeyDown={(e) => {
                                 if (!props.busy && (e.key === 'Enter' || e.key === ' ')) {
                                   e.preventDefault();
+                                  setToolDocTab('params');
+                                  setCopiedExampleId(null);
                                   setActiveDataToolId(tool.id);
                                 }
                               }}
@@ -4099,107 +4696,20 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                                   </span>
                                 </div>
                               </div>
-                              <p className="rwb-skill-card-desc" title={tool.description || undefined}>
+                              <p className="rwb-skill-card-desc" title={desc || undefined}>
                                 {desc}
                               </p>
                             </article>
                           );
                         })}
                       </div>
-                    )
+                    )}
+                    </>
                   ) : (
                     <StateView title="没有匹配的数据接口">
                       <p>调整搜索词或切换业务域查看。</p>
                     </StateView>
                   )}
-
-                  {activeDataTool && activeDataToolAvail ? (
-                    <GlassModal
-                      open={true}
-                      className="capability-preview-dialog"
-                      title={resolveDataToolTitle(activeDataTool)}
-                      closeLabel="关闭"
-                      onClose={() => setActiveDataToolId(null)}
-                      footer={
-                        <div className="rwb-action-row">
-                          <a
-                            className="rwb-button"
-                            href={sanitizeHref('#/settings/data')}
-                            onClick={() => setActiveDataToolId(null)}
-                          >
-                            配置数据源
-                          </a>
-                          <Button
-                            variant="primary"
-                            disabled={props.busy || !activeDataTool.selectable}
-                            onClick={() => {
-                              const target = activeDataTool;
-                              setActiveDataToolId(null);
-                              props.onUseEntry?.({
-                                id: target.id,
-                                kind: 'tool',
-                                name: resolveDataToolTitle(target),
-                                description: target.description || '',
-                                source: 'DataHub',
-                                sourceKey: 'builtin',
-                                category: DATAHUB_DOMAIN_BY_ID.get(target.domain || '')?.name || '数据接口',
-                                status: target.availability || 'available',
-                                statusLabel: activeDataToolAvail.label,
-                                available: Boolean(target.selectable),
-                                formats: [],
-                                toolId: target.id,
-                              });
-                            }}
-                          >
-                            带入研究会话
-                          </Button>
-                        </div>
-                      }
-                    >
-                      <div className="rwb-stack-sm">
-                        <div className="rwb-action-row">
-                          <Badge tone={activeDataToolAvail.tone} size="sm">
-                            {activeDataToolAvail.label}
-                          </Badge>
-                          <Badge size="sm">
-                            {DATAHUB_DOMAIN_BY_ID.get(activeDataTool.domain || '')?.name || activeDataTool.domain}
-                          </Badge>
-                          <code className="rwb-mono-sm">{activeDataTool.id}</code>
-                        </div>
-                        <p>{activeDataTool.description || '暂无说明'}</p>
-                        <dl className="rwb-detail-facts">
-                          <div>
-                            <dt>公开可用来源</dt>
-                            <dd>
-                              {activeDataTool.publicSources?.length
-                                ? activeDataTool.publicSources.join('、')
-                                : '无免密钥公开源'}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt>需配置来源</dt>
-                            <dd>
-                              {activeDataTool.credentialSources?.length
-                                ? activeDataTool.credentialSources.join('、')
-                                : '无'}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt>业务参数</dt>
-                            <dd className="rwb-mono-sm">
-                              {activeDataTool.businessFields?.length
-                                ? activeDataTool.businessFields.join(', ')
-                                : '无额外参数'}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt>底层能力域</dt>
-                            <dd className="rwb-mono-sm">{activeDataTool.capability || '—'}</dd>
-                          </div>
-                        </dl>
-                      </div>
-                    </GlassModal>
-                  ) : null}
                 </div>
               </div>
             </div>
@@ -4442,6 +4952,43 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                     </div>
                   </header>
 
+                  {showGroupedSections ? (() => {
+                    const quickAccessSkills = props.entries
+                      .filter((entry) => {
+                        const rec = skillUsageMap[entry.id];
+                        return Boolean(rec && (rec.pinned || Number(rec.lastUsedAt || 0) > 0));
+                      })
+                      .sort((a, b) => {
+                        const ra = skillUsageMap[a.id] || {};
+                        const rb = skillUsageMap[b.id] || {};
+                        if (Boolean(ra.pinned) !== Boolean(rb.pinned)) return ra.pinned ? -1 : 1;
+                        return Number(rb.lastUsedAt || 0) - Number(ra.lastUsedAt || 0);
+                      })
+                      .slice(0, 6);
+                    if (!quickAccessSkills.length) return null;
+                    return (
+                      <div className="rwb-skill-quick-strip" aria-label="最近与常用技能">
+                        <span className="rwb-skill-quick-label">最近与常用</span>
+                        <div className="rwb-skill-quick-list">
+                          {quickAccessSkills.map((entry) => {
+                            const pinned = Boolean(skillUsageMap[entry.id]?.pinned);
+                            return (
+                              <button
+                                key={`quick-${entry.id}`}
+                                type="button"
+                                className="rwb-skill-quick-pill"
+                                onClick={() => !props.busy && props.onPreviewEntry?.(entry)}
+                              >
+                                {pinned ? <span className="rwb-skill-quick-star" aria-hidden="true">★</span> : null}
+                                <span>{entry.name.replace(/（.*）/, '')}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })() : null}
+
                   {props.loading && !props.entries.length ? (
                     <StateView variant="loading" title="正在读取能力目录…" />
                   ) : visibleEntries.length ? (
@@ -4494,9 +5041,11 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                       }
                     >
                       <p>
-                        {activeGroupMeta
-                          ? '可点击右上角「新建技能」或「导入」为该研究组补充专属能力，或查看公共研究底座通用技能。'
-                          : '调整搜索关键词或来源筛选重试。'}
+                        {activeGroupMeta?.division === 'industry_6'
+                          ? '该产业 Agent 默认可直接调用公共研究底座的全部共用技能与买方大师视角；后续可在研究实践中点击右上角「新建技能」或「导入」逐步沉淀行业专属能力。'
+                          : activeGroupMeta
+                            ? '可点击右上角「新建技能」或「导入」为该研究 Agent 补充专属能力，或查看公共研究底座共用技能。'
+                            : '调整搜索关键词或来源筛选重试。'}
                       </p>
                     </StateView>
                   )}
@@ -4507,147 +5056,1272 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
         })() : null}
       </div>
 
-      {props.previewDialog ? (
-        <GlassModal
-          open
-          size="lg"
-          className="capability-preview-dialog"
-          title={props.previewDialog.name}
-          onClose={() => props.onClosePreview?.()}
-          footer={
-            <div className="rwb-action-row">
-              <Button data-cap-close="" onClick={() => props.onClosePreview?.()}>
-                取消
-              </Button>
-              <Button
-                data-cap-manage={props.previewDialog.id}
-                onClick={() => props.onManageEntry?.(props.previewDialog!.id)}
-              >
-                进入管理
-              </Button>
-              <Button
-                variant="primary"
-                disabled={props.busy || !props.previewDialog.available}
-                data-use-skill={
-                  props.previewDialog.kind === 'skill' || props.previewDialog.kind === 'workflow'
-                    ? props.previewDialog.id
-                    : undefined
-                }
-                data-use-method={
-                  props.previewDialog.kind === 'method' ? props.previewDialog.id : undefined
-                }
-                data-use-tool={
-                  props.previewDialog.kind === 'tool' ? props.previewDialog.id : undefined
-                }
-                data-use-data-tool={
-                  props.previewDialog.kind === 'data' ? props.previewDialog.toolId || '' : undefined
-                }
-                onClick={() => props.onUseEntry?.(props.previewDialog!)}
-              >
-                立即使用
-              </Button>
-            </div>
+      {props.previewDialog ? (() => {
+        const dlg = props.previewDialog;
+        const resolvedGroup = INSTITUTE_GROUP_BY_ID.get(resolveEntryInstituteGroup(dlg));
+        const scopeLabel =
+          dlg.skillScopeLabel ||
+          (dlg.skillScope === 'shared'
+            ? '全 Agent 共用'
+            : resolvedGroup
+              ? `${resolvedGroup.name} Agent 专属`
+              : `${KIND_LABELS[dlg.kind]} · ${dlg.source}`);
+        const INPUT_TYPE_LABELS: Record<string, string> = {
+          text: '文本',
+          file: '文件',
+          date: '日期',
+          number: '数值',
+        };
+        const toolCatalogById = new Map((props.tools || []).map((t) => [t.id, t]));
+        const boundTools = dlg.tools || [];
+        const declaredInputs = props.previewDialog.inputs || [];
+        const rawGuide = (dlg.instructions || '').trim();
+        const cleanGuide = rawGuide
+          ? rawGuide.replace(/^---\s*\n[\s\S]*?\n---\s*\n?/, '').trim()
+          : '';
+        const canEditSkill = !dlg.builtin && dlg.kind !== 'method' && dlg.kind !== 'tool' && dlg.kind !== 'data';
+        const isCapabilityItem = ['skill', 'workflow', 'method'].includes(dlg.kind);
+        const buildPreviewExportHref = (capId: string, version: number): string | null => {
+          if (!/^[a-z0-9-]{1,100}$/.test(capId) || !Number.isInteger(version) || version <= 0) {
+            return null;
           }
-        >
-          <div className="rwb-stack-sm">
-            <div className="rwb-action-row">
-              <Badge size="sm">
-                {KIND_LABELS[props.previewDialog.kind]} · {props.previewDialog.source}
-              </Badge>
-              <Badge tone={props.previewDialog.available ? 'success' : 'danger'} size="sm">
-                {props.previewDialog.statusLabel}
-              </Badge>
-            </div>
-            <p>{props.previewDialog.description || '尚未提供简介'}</p>
-            <dl className="rwb-detail-facts">
-              <div>
-                <dt>适用场景</dt>
-                <dd>{props.previewDialog.scenarios?.join('、') || '未声明'}</dd>
+          const url = sanitizeHref(`/api/research/capabilities/${capId}/versions/${version}/export`);
+          return url && url !== '#' ? url : null;
+        };
+        return (
+          <GlassModal
+            open
+            size="lg"
+            className="capability-preview-dialog rwb-tool-doc-dialog rwb-skill-doc-dialog"
+            title={
+              <span className="rwb-tool-doc-title-inline">
+                <span>{dlg.name}</span>
+                <code className="rwb-tool-doc-title-id">{dlg.id}</code>
+              </span>
+            }
+            closeLabel="×"
+            onClose={() => props.onClosePreview?.()}
+            footer={
+              <div className="rwb-tool-doc-footer">
+                {canEditSkill ? (
+                  <Button
+                    data-cap-edit=""
+                    disabled={props.busy}
+                    onClick={() => props.onCapabilityAction?.(dlg.id, 'edit')}
+                  >
+                    编辑草稿
+                  </Button>
+                ) : (
+                  <span />
+                )}
+                <div className="rwb-action-row">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="rwb-skill-pin-btn"
+                    onClick={() => toggleSkillPin(dlg.id)}
+                  >
+                    {skillUsageMap[dlg.id]?.pinned ? '★ 已收藏' : '☆ 收藏'}
+                  </Button>
+                  <Button data-cap-close="" onClick={() => props.onClosePreview?.()}>
+                    取消
+                  </Button>
+                  <Button
+                    variant="primary"
+                    disabled={props.busy || !dlg.available}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      props.onUseEntry?.(dlg);
+                    }}
+                  >
+                    {String(dlg.instituteGroup || '').startsWith('investors') && harnessHasPrimarySkill
+                      ? '叠加到当前任务'
+                      : '带入 Harness Agent'}
+                  </Button>
+                </div>
               </div>
-              <div>
-                <dt>输入</dt>
-                <dd>
-                  {props.previewDialog.inputs?.length
-                    ? props.previewDialog.inputs
-                        .map(
-                          (input) =>
-                            `${input.label || input.name || '参数'}（${input.type || '参数'}${
-                              input.required ? ' · 必填' : ''
-                            }）`,
-                        )
-                        .join('、')
-                    : '未声明'}
-                </dd>
+            }
+          >
+            <div className="rwb-tool-doc-body">
+              <div className="rwb-tool-doc-hero">
+                {!dlg.available ? (
+                  <div className="rwb-tool-doc-meta">
+                    <span className="rwb-tool-doc-status is-danger">
+                      <span className="rwb-cap-status-dot is-danger" aria-hidden="true" />
+                      <span>{dlg.statusLabel || '暂不可用'}</span>
+                    </span>
+                  </div>
+                ) : null}
+                <p className="rwb-tool-doc-summary">{dlg.description || '尚未提供简介'}</p>
               </div>
-              <div>
-                <dt>输出</dt>
-                <dd>
-                  {props.previewDialog.formats?.join('、') ||
-                    (props.previewDialog.kind === 'data' ? '结构化数据' : '无需文件')}
-                </dd>
+
+              <div className="rwb-skills-source-seg rwb-tool-doc-tabs" role="tablist" aria-label="技能详情视图">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={skillDocTab === 'guide'}
+                  className={`rwb-skills-seg-btn${skillDocTab === 'guide' ? ' is-active' : ''}`}
+                  onClick={() => setSkillDocTab('guide')}
+                >
+                  说明
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={skillDocTab === 'contract'}
+                  className={`rwb-skills-seg-btn${skillDocTab === 'contract' ? ' is-active' : ''}`}
+                  onClick={() => setSkillDocTab('contract')}
+                >
+                  输入要求{declaredInputs.length ? ` · ${declaredInputs.length}` : ''}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={skillDocTab === 'tools'}
+                  className={`rwb-skills-seg-btn${skillDocTab === 'tools' ? ' is-active' : ''}`}
+                  onClick={() => setSkillDocTab('tools')}
+                >
+                  绑定工具{boundTools.length ? ` · ${boundTools.length}` : ''}
+                </button>
+                {isCapabilityItem ? (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={skillDocTab === 'manage'}
+                    className={`rwb-skills-seg-btn${skillDocTab === 'manage' ? ' is-active' : ''}`}
+                    data-cap-manage-tab={dlg.id}
+                    onClick={() => {
+                      setSkillDocTab('manage');
+                      if (!dlg.versions?.length) {
+                        props.onCapabilityVersionAction?.(dlg.id, 'versions');
+                      }
+                    }}
+                  >
+                    管理
+                  </button>
+                ) : null}
               </div>
-              <div>
-                <dt>所需工具</dt>
-                <dd>
-                  {props.previewDialog.tools?.length ? (
-                    <div className="rwb-action-row">
-                      {props.previewDialog.tools.map((toolId) => {
+
+              {skillDocTab === 'guide' ? (
+                <div className="rwb-tool-doc-section">
+                  {cleanGuide ? (
+                    <div className="rwb-tool-doc-code-card rwb-skill-guide-card">
+                      <div className="rwb-tool-doc-example-head">
+                        <span>方法论与执行步骤</span>
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                              void navigator.clipboard.writeText(cleanGuide);
+                              setCopiedSkillGuideId(dlg.id);
+                            }
+                          }}
+                        >
+                          {copiedSkillGuideId === dlg.id ? '已复制' : '复制'}
+                        </Button>
+                      </div>
+                      <div className="rwb-skill-guide-body">{renderSkillGuideContent(cleanGuide)}</div>
+                    </div>
+                  ) : (
+                    <p className="rwb-tool-doc-muted">暂无内置执行说明书，可点击左下角「进入管理」查看完整包文件。</p>
+                  )}
+                </div>
+              ) : null}
+
+              {skillDocTab === 'contract' ? (
+                <div className="rwb-tool-doc-section">
+                  {declaredInputs.length ? (
+                    <div className="rwb-tool-doc-param-list">
+                      {declaredInputs.map((input, idx) => (
+                        <div key={`${input.name || 'input'}-${idx}`} className="rwb-tool-doc-param-row">
+                          <div className="rwb-tool-doc-param-head">
+                            <code className="rwb-tool-doc-param-name">{input.name || `input_${idx + 1}`}</code>
+                            <span className="rwb-tool-doc-param-type">
+                              {INPUT_TYPE_LABELS[input.type || ''] || input.type || '参数'}
+                            </span>
+                            <span className={`rwb-tool-doc-req-badge${input.required ? ' is-required' : ''}`}>
+                              {input.required ? '必填' : '可选'}
+                            </span>
+                          </div>
+                          <p className="rwb-tool-doc-param-desc">{input.label || input.name || '研究输入'}</p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="rwb-tool-doc-muted">无需额外结构化表单输入，直接发送研究问题即可。</p>
+                  )}
+
+                  <div className="rwb-tool-doc-block">
+                    <h3>交付与运行约定</h3>
+                    <div className="rwb-tool-doc-param-list">
+                      <div className="rwb-tool-doc-param-row">
+                        <div className="rwb-skill-doc-kv">
+                          <span className="rwb-skill-doc-row-label">适用场景</span>
+                          <span className="rwb-skill-doc-row-value">
+                            {dlg.scenarios?.join(' · ') || '通用研究'}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="rwb-tool-doc-param-row">
+                        <div className="rwb-skill-doc-kv">
+                          <span className="rwb-skill-doc-row-label">默认输出</span>
+                          <span className="rwb-skill-doc-row-value">
+                            {dlg.formats?.length
+                              ? dlg.formats.map((f) => f.toUpperCase()).join(' / ')
+                              : dlg.kind === 'data'
+                                ? '结构化数据'
+                                : '对话正文直接交付（按需导出文件）'}
+                          </span>
+                        </div>
+                      </div>
+                      {dlg.dependencies?.length ? (
+                        <div className="rwb-tool-doc-param-row">
+                          <div className="rwb-skill-doc-kv">
+                            <span className="rwb-skill-doc-row-label">额外依赖</span>
+                            <span className="rwb-skill-doc-row-value">{dlg.dependencies.join('、')}</span>
+                          </div>
+                        </div>
+                      ) : null}
+                      {dlg.kind === 'method' ? (
+                        <div className="rwb-tool-doc-param-row">
+                          <div className="rwb-skill-doc-kv">
+                            <span className="rwb-skill-doc-row-label">关联业务能力</span>
+                            <span className="rwb-skill-doc-row-value">
+                              {props.previewDialog.linkedCapabilities?.length
+                                ? props.previewDialog.linkedCapabilities
+                                    .map(
+                                      (value) =>
+                                        `${value.name}（${value.source === 'required' ? '必需' : '推荐'}）`,
+                                    )
+                                    .join('、')
+                                : '尚未进入默认策略，可手动选择'}
+                            </span>
+                          </div>
+                        </div>
+                      ) : null}
+                      {dlg.reason ? (
+                        <div className="rwb-tool-doc-param-row">
+                          <div className="rwb-skill-doc-kv">
+                            <span className="rwb-skill-doc-row-label">
+                              {dlg.available ? '数据降级说明' : '暂不可用原因'}
+                            </span>
+                            <span className={`rwb-skill-doc-row-value${dlg.available ? ' is-muted' : ' is-warn'}`}>
+                              {dlg.reason}
+                            </span>
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              {skillDocTab === 'tools' ? (
+                <div className="rwb-tool-doc-section">
+                  {boundTools.length ? (
+                    <div className="rwb-tool-doc-provider-list">
+                      {boundTools.map((toolId, idx) => {
                         const matched =
                           props.entries.find((item) => item.kind === 'tool' && item.id === toolId) ||
                           null;
-                        const matchedTool = (props.tools || []).find((tool) => tool.id === toolId) || null;
+                        const matchedTool = toolCatalogById.get(toolId) || null;
+                        const builtinMeta = RUNTIME_TOOL_META[toolId] || null;
+                        const isDataHub = Boolean(matchedTool?.doc || DATAHUB_TOOL_TITLES[toolId]);
+                        const canOpenInspector = Boolean(matchedTool || builtinMeta);
+                        const displayName =
+                          DATAHUB_TOOL_TITLES[toolId] ||
+                          builtinMeta?.name ||
+                          (matchedTool ? resolveDataToolTitle(matchedTool) : null) ||
+                          matched?.name ||
+                          toolId;
+                        const avail = isDataHub && matchedTool
+                          ? resolveDataToolAvailability(matchedTool.availability)
+                          : { tone: 'success' as Tone, label: builtinMeta?.access || '运行时内置' };
+                        const isFreeAccess = isDataHub && matchedTool
+                          ? matchedTool.availability === 'public' || matchedTool.availability === 'available'
+                          : Boolean(builtinMeta?.isFree ?? true);
+                        const domainName = isDataHub && matchedTool?.domain
+                          ? DATAHUB_DOMAIN_BY_ID.get(matchedTool.domain)?.name || ''
+                          : builtinMeta?.domain || '';
+                        const summary =
+                          matchedTool?.doc?.summary ||
+                          builtinMeta?.summary ||
+                          matchedTool?.description ||
+                          matched?.description ||
+                          '';
+                        const openTool = () => {
+                          if (canOpenInspector) {
+                            setToolDocTab('params');
+                            setCopiedExampleId(null);
+                            setActiveDataToolId(toolId);
+                          } else if (matched) {
+                            props.onPreviewEntry?.(matched);
+                          } else {
+                            props.onManageEntry?.(toolId);
+                          }
+                        };
                         return (
-                          <Button
+                          <article
                             key={`preview-tool-${toolId}`}
-                            size="sm"
+                            role="button"
+                            tabIndex={0}
+                            className={`rwb-tool-doc-provider-card rwb-skill-tool-card${canOpenInspector ? ' is-clickable' : ''}`}
                             data-tool-detail={toolId}
-                            onClick={() => {
-                              if (matched) {
-                                props.onPreviewEntry?.(matched);
-                              } else {
-                                props.onManageEntry?.(toolId);
+                            onClick={openTool}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                openTool();
                               }
                             }}
                           >
-                            {matched?.name || matchedTool?.name || toolId}
-                          </Button>
+                            <div className="rwb-tool-doc-provider-head">
+                              <div className="rwb-tool-doc-provider-ident">
+                                <span className="rwb-tool-doc-rank">{idx + 1}</span>
+                                <strong className="rwb-tool-doc-provider-name">{displayName}</strong>
+                                <code className="rwb-tool-doc-provider-id">{toolId}</code>
+                                {domainName ? (
+                                  <span className="rwb-tool-doc-priority-note">{domainName}</span>
+                                ) : null}
+                              </div>
+                              <div className="rwb-skill-tool-card-right">
+                                <span className={`rwb-tool-doc-access-pill${isFreeAccess ? ' is-free' : ''}`}>
+                                  {avail.label}
+                                </span>
+                                {canOpenInspector ? (
+                                  <span className="rwb-skill-tool-card-arrow" aria-hidden="true">→</span>
+                                ) : null}
+                              </div>
+                            </div>
+                            {summary ? (
+                              <p className="rwb-tool-doc-provider-coverage">{summary}</p>
+                            ) : null}
+                          </article>
                         );
                       })}
                     </div>
                   ) : (
-                    '无显式工具要求'
+                    <p className="rwb-tool-doc-muted">
+                      无显式外部工具依赖，可直接结合对话上下文与用户上传资料开展分析。
+                    </p>
                   )}
-                </dd>
-              </div>
-              <div>
-                <dt>依赖</dt>
-                <dd>{props.previewDialog.dependencies?.join('、') || '无额外依赖'}</dd>
-              </div>
-              {props.previewDialog.kind === 'method' ? (
-                <div>
-                  <dt>关联业务能力</dt>
-                  <dd>
-                    {props.previewDialog.linkedCapabilities?.length
-                      ? props.previewDialog.linkedCapabilities
-                          .map(
-                            (value) =>
-                              `${value.name}（${value.source === 'required' ? '必需' : '推荐'}）`,
-                          )
-                          .join('、')
-                      : '尚未进入默认策略，可手动选择'}
-                  </dd>
                 </div>
               ) : null}
-              <div>
-                <dt>状态说明</dt>
-                <dd>
-                  {props.previewDialog.reason || '可加入草稿；实际调用仍按会话权限与运行时状态核验'}
-                </dd>
+
+              {skillDocTab === 'manage' && isCapabilityItem ? (
+                <div className="rwb-tool-doc-section">
+                  {(canEditSkill || (dlg.version && dlg.kind !== 'method')) ? (
+                    <div className="rwb-tool-doc-param-list">
+                      {canEditSkill ? (
+                        <div className="rwb-tool-doc-param-row">
+                          <div className="rwb-skill-manage-row">
+                            <div className="rwb-skill-manage-info">
+                              <strong>编辑与校验草稿</strong>
+                              <p className="rwb-tool-doc-param-desc">
+                                修改指令、输入字段与工具声明；通过静态校验后可发布为不可变新版本。
+                              </p>
+                            </div>
+                            <div className="rwb-action-row">
+                              <Button
+                                size="sm"
+                                data-cap-edit=""
+                                disabled={props.busy}
+                                onClick={() => props.onCapabilityAction?.(dlg.id, 'edit')}
+                              >
+                                编辑
+                              </Button>
+                              <Button
+                                size="sm"
+                                data-cap-action="check"
+                                disabled={props.busy}
+                                onClick={() => props.onCapabilityAction?.(dlg.id, 'check')}
+                              >
+                                检查
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                data-cap-action="publish"
+                                disabled={props.busy || !dlg.checksValid}
+                                onClick={() => props.onCapabilityAction?.(dlg.id, 'publish')}
+                              >
+                                发布
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      <div className="rwb-tool-doc-param-row">
+                        <div className="rwb-skill-manage-row">
+                          <div className="rwb-skill-manage-info">
+                            <strong>归属与标识</strong>
+                            <p className="rwb-tool-doc-param-desc">
+                              {scopeLabel} · {dlg.statusLabel || (dlg.available ? '可用' : '暂不可用')}
+                            </p>
+                          </div>
+                          <code className="rwb-tool-doc-id">{dlg.id}</code>
+                        </div>
+                      </div>
+
+                      {dlg.version && dlg.kind !== 'method' ? (
+                        <div className="rwb-tool-doc-param-row">
+                          <div className="rwb-skill-manage-row">
+                            <div className="rwb-skill-manage-info">
+                              <strong>启停状态</strong>
+                              <p className="rwb-tool-doc-param-desc">
+                                {dlg.enabled
+                                  ? '当前已启用，可在研究会话与 Agent 路由中直接调用。'
+                                  : '当前已停用，不会被 Agent 自动加载或新建会话选用。'}
+                              </p>
+                            </div>
+                            <Button
+                              size="sm"
+                              variant={dlg.enabled ? 'danger' : 'secondary'}
+                              data-cap-action={dlg.enabled ? 'disable' : 'enable'}
+                              disabled={props.busy}
+                              onClick={() =>
+                                props.onCapabilityAction?.(dlg.id, dlg.enabled ? 'disable' : 'enable')
+                              }
+                            >
+                              {dlg.enabled ? '停用' : '启用'}
+                            </Button>
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  <div className="rwb-tool-doc-block">
+                    <div className="rwb-skill-manage-head">
+                      <h3>历史版本与导出</h3>
+                      <Button
+                        size="sm"
+                        data-cap-versions=""
+                        disabled={props.busy}
+                        onClick={() => props.onCapabilityVersionAction?.(dlg.id, 'versions')}
+                      >
+                        刷新版本
+                      </Button>
+                    </div>
+                    {dlg.versions?.length ? (
+                      <div className="rwb-tool-doc-param-list">
+                        {dlg.versions.map((ver) => {
+                          const exportHref = buildPreviewExportHref(dlg.id, ver.version);
+                          return (
+                            <div key={`preview-ver-${ver.version}`} className="rwb-tool-doc-param-row">
+                              <div className="rwb-skill-manage-row">
+                                <div className="rwb-tool-doc-param-head">
+                                  <code className="rwb-tool-doc-param-name">v{ver.version}</code>
+                                  {ver.current ? (
+                                    <span className="rwb-tool-doc-access-pill is-free">当前版本</span>
+                                  ) : null}
+                                </div>
+                                <div className="rwb-action-row">
+                                  <Button
+                                    size="sm"
+                                    data-cap-version={String(ver.version)}
+                                    disabled={props.busy}
+                                    onClick={() =>
+                                      props.onCapabilityVersionAction?.(
+                                        dlg.id,
+                                        'versionDetail',
+                                        ver.version,
+                                      )
+                                    }
+                                  >
+                                    查看快照
+                                  </Button>
+                                  {exportHref ? (
+                                    <a
+                                      className="rwb-button rwb-button--sm"
+                                      download
+                                      href={exportHref}
+                                    >
+                                      导出 ZIP
+                                    </a>
+                                  ) : null}
+                                  {!ver.current && !dlg.builtin ? (
+                                    <Button
+                                      size="sm"
+                                      data-cap-rollback={String(ver.version)}
+                                      disabled={props.busy}
+                                      onClick={() =>
+                                        props.onCapabilityVersionAction?.(
+                                          dlg.id,
+                                          'rollback',
+                                          ver.version,
+                                        )
+                                      }
+                                    >
+                                      回滚
+                                    </Button>
+                                  ) : null}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="rwb-tool-doc-muted">
+                        {dlg.version ? '正在读取或点击「刷新版本」加载不可变版本记录。' : '尚未发布不可变版本。'}
+                      </p>
+                    )}
+
+                    {dlg.versionDetail ? (
+                      <div className="rwb-tool-doc-code-card">
+                        <div className="rwb-tool-doc-example-head">
+                          <span>只读版本快照 v{String(dlg.versionDetail.version || '')}</span>
+                        </div>
+                        <pre className="rwb-tool-doc-code">
+                          <code>
+                            {String(
+                              dlg.versionDetail.instructions ||
+                                JSON.stringify(dlg.versionDetail.metadata || {}, null, 2),
+                            )}
+                          </code>
+                        </pre>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </GlassModal>
+        );
+      })() : null}
+
+      {(() => {
+        if (!activeDataToolId) return null;
+        const catalogTool = (props.tools || []).find((t) => t.id === activeDataToolId) || null;
+        const runtimeMeta = RUNTIME_TOOL_META[activeDataToolId] || null;
+        if (!catalogTool && !runtimeMeta) return null;
+        const activeDataTool = catalogTool || {
+          id: activeDataToolId,
+          name: runtimeMeta!.name,
+          description: runtimeMeta!.summary,
+          selectable: false,
+          availability: 'available',
+        };
+        const isDataHubTool = Boolean(activeDataTool.doc || DATAHUB_TOOL_TITLES[activeDataTool.id]);
+        const isExternalMcpTool = !isDataHubTool && !runtimeMeta;
+        const activeDataToolAvail = isDataHubTool
+          ? resolveDataToolAvailability(activeDataTool.availability)
+          : isExternalMcpTool
+            ? { tone: 'success' as Tone, label: '外部 MCP 工具' }
+            : { tone: 'success' as Tone, label: runtimeMeta?.access || '运行时内置' };
+        const doc = activeDataTool.doc || null;
+        const rawSchemaProps =
+          !doc && catalogTool && typeof (catalogTool as { parameters?: { properties?: Record<string, { type?: string; description?: string }>; required?: string[] } }).parameters?.properties === 'object'
+            ? (catalogTool as { parameters?: { properties?: Record<string, { type?: string; description?: string }>; required?: string[] } }).parameters!
+            : null;
+        const fallbackParams = rawSchemaProps?.properties
+          ? Object.entries(rawSchemaProps.properties).map(([pName, pDef]) => ({
+              name: pName,
+              type: pDef?.type || 'string',
+              required: (rawSchemaProps.required || []).includes(pName) ? '必填' : '可选',
+              description: pDef?.description || (isExternalMcpTool ? '外部 MCP 工具参数' : '运行时工具参数'),
+              constraint: '',
+            }))
+          : [];
+        const visibleParams = doc
+          ? (doc.parameters || []).filter((p) => p.name !== 'request_id')
+          : fallbackParams;
+        const providers = doc?.providers || [];
+        const liveBindings = activeDataTool.sourceBindings || [];
+        const bindingBySource = new Map(liveBindings.map((b) => [b.sourceId, b]));
+        const orderedProviders = providers.length
+          ? [...providers].sort((a, b) => {
+              const pa = bindingBySource.get(a.sourceId)?.priority ?? (Number(a.priority.match(/^\d+/)?.[0]) || 99);
+              const pb = bindingBySource.get(b.sourceId)?.priority ?? (Number(b.priority.match(/^\d+/)?.[0]) || 99);
+              return pa - pb;
+            })
+          : [];
+        const liveLastRun = liveTelemetryMap[activeDataTool.id] || activeDataTool.lastRun || null;
+        const returns = doc?.returns || [];
+        const domainName = isDataHubTool
+          ? DATAHUB_DOMAIN_BY_ID.get(activeDataTool.domain || '')?.name || activeDataTool.domain || '数据接口'
+          : isExternalMcpTool
+            ? activeDataTool.source || '外部 MCP 服务器'
+            : runtimeMeta?.domain || '运行时内置工具';
+        const exampleText =
+          doc?.example ||
+          runtimeMeta?.example ||
+          (isExternalMcpTool ? buildSchemaExampleJson(activeDataTool.parameters) : '');
+
+        const collectDebugArguments = (): { ok: true; args: Record<string, unknown> } | { ok: false; error: string } => {
+          if (debugInputMode === 'json') {
+            try {
+              const parsed = JSON.parse(debugJsonText || '{}');
+              if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                return { ok: false, error: 'JSON 根节点必须是对象（{ ... }）' };
+              }
+              return { ok: true, args: parsed as Record<string, unknown> };
+            } catch (err) {
+              return { ok: false, error: `JSON 语法错误：${err instanceof Error ? err.message : '解析失败'}` };
+            }
+          }
+          const built: Record<string, unknown> = {};
+          for (const param of visibleParams) {
+            const rawVal = debugFormValues[param.name] ?? '';
+            if (rawVal.trim() === '') continue;
+            built[param.name] = coerceDebugFieldValue(rawVal, param.type);
+          }
+          return { ok: true, args: built };
+        };
+
+        const runToolLiveTest = async () => {
+          if (!isDataHubTool || debugBusy) return;
+          const collected = collectDebugArguments();
+          if (!collected.ok) {
+            setDebugResult({
+              ok: false,
+              source: '',
+              latencyMs: 0,
+              cacheHit: false,
+              rowCount: 0,
+              rows: [],
+              raw: null,
+              limitations: [],
+              exportUrl: null,
+              errorMessage: collected.error,
+              at: new Date().toISOString(),
+            });
+            return;
+          }
+          setDebugBusy(true);
+          const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          try {
+            const resp = await fetch(`/api/research/data/tools/${encodeURIComponent(activeDataTool.id)}/execute`, {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                arguments: collected.args,
+                refresh: debugRefresh,
+              }),
+            });
+            const latencyMs = Math.max(
+              1,
+              Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0),
+            );
+            const data = await resp.json().catch(() => ({}));
+            const nowIso = new Date().toISOString();
+            if (!resp.ok) {
+              const errMsg =
+                data?.error?.message || data?.detail || data?.message || `HTTP ${resp.status}`;
+              setDebugResult({
+                ok: false,
+                source: '',
+                latencyMs,
+                cacheHit: false,
+                rowCount: 0,
+                rows: [],
+                raw: data,
+                limitations: [],
+                exportUrl: null,
+                errorMessage: String(errMsg),
+                at: nowIso,
+              });
+              setLiveTelemetryMap((prev) => ({
+                ...prev,
+                [activeDataTool.id]: {
+                  lastSource: '',
+                  lastStatus: 'error',
+                  lastLatencyMs: latencyMs,
+                  lastCacheHit: false,
+                  lastAt: nowIso,
+                },
+              }));
+              return;
+            }
+            const rows: Array<Record<string, unknown>> = Array.isArray(data.rows) ? data.rows : [];
+            const hitSource = String(data.source || data.provider || '');
+            const cacheHit = Boolean(data.cache_hit);
+            const okStatus = Boolean(data.data_success);
+            setDebugResult({
+              ok: okStatus,
+              source: hitSource,
+              latencyMs,
+              cacheHit,
+              rowCount: Number(data.row_count ?? rows.length),
+              rows,
+              raw: data,
+              limitations: Array.isArray(data.limitations) ? data.limitations.map(String) : [],
+              exportUrl: typeof data.export_url === 'string' ? data.export_url : null,
+              errorMessage: okStatus ? '' : String(data.status || '数据返回为空或受限'),
+              at: nowIso,
+            });
+            setLiveTelemetryMap((prev) => ({
+              ...prev,
+              [activeDataTool.id]: {
+                lastSource: hitSource,
+                lastStatus: okStatus ? 'ok' : 'degraded',
+                lastLatencyMs: latencyMs,
+                lastCacheHit: cacheHit,
+                lastAt: nowIso,
+              },
+            }));
+          } catch (err) {
+            const latencyMs = Math.max(
+              1,
+              Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0),
+            );
+            setDebugResult({
+              ok: false,
+              source: '',
+              latencyMs,
+              cacheHit: false,
+              rowCount: 0,
+              rows: [],
+              raw: null,
+              limitations: [],
+              exportUrl: null,
+              errorMessage: err instanceof Error ? err.message : '网络请求失败',
+              at: new Date().toISOString(),
+            });
+          } finally {
+            setDebugBusy(false);
+          }
+        };
+        return (
+          <GlassModal
+            open={true}
+            className="capability-preview-dialog rwb-tool-doc-dialog"
+            title={
+              <span className="rwb-tool-doc-title-inline">
+                <span>{resolveDataToolTitle(activeDataTool)}</span>
+                <code className="rwb-tool-doc-title-id">{activeDataTool.id}</code>
+              </span>
+            }
+            closeLabel="×"
+            onClose={() => setActiveDataToolId(null)}
+            footer={
+              <div className="rwb-tool-doc-footer">
+                {isDataHubTool ? (
+                  <a
+                    className="rwb-button"
+                    href={sanitizeHref('#/settings/data')}
+                    onClick={() => setActiveDataToolId(null)}
+                  >
+                    配置数据源
+                  </a>
+                ) : (
+                  <Button onClick={() => setActiveDataToolId(null)}>关闭</Button>
+                )}
+                <Button
+                  variant="primary"
+                  disabled={props.busy || !activeDataTool.selectable}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const target = activeDataTool;
+                    const collected = isDataHubTool ? collectDebugArguments() : null;
+                    setActiveDataToolId(null);
+                    props.onUseEntry?.({
+                      id: target.id,
+                      kind: 'tool',
+                      name: resolveDataToolTitle(target),
+                      description: target.doc?.summary || runtimeMeta?.summary || target.description || '',
+                      source: isDataHubTool ? 'DataHub' : isExternalMcpTool ? '外部 MCP' : '运行时内置',
+                      sourceKey: 'builtin',
+                      category: domainName,
+                      status: target.availability || 'available',
+                      statusLabel: activeDataToolAvail.label,
+                      available: Boolean(target.selectable),
+                      formats: [],
+                      toolId: target.id,
+                      ...(collected && collected.ok && Object.keys(collected.args).length > 0
+                        ? { sampleParams: collected.args }
+                        : {}),
+                    });
+                  }}
+                >
+                  带入 Harness Agent
+                </Button>
               </div>
-            </dl>
-          </div>
-        </GlassModal>
-      ) : null}
+            }
+          >
+            <div className="rwb-tool-doc-body">
+              <div className="rwb-tool-doc-hero">
+                {!activeDataTool.selectable ? (
+                  <div className="rwb-tool-doc-meta">
+                    <span className={`rwb-tool-doc-status is-${activeDataToolAvail.tone}`}>
+                      <span className={`rwb-cap-status-dot is-${activeDataToolAvail.tone}`} aria-hidden="true" />
+                      <span>{activeDataToolAvail.label}</span>
+                    </span>
+                    <span className="rwb-tool-doc-sep" aria-hidden="true">·</span>
+                    <span className="rwb-tool-doc-domain">{domainName}</span>
+                  </div>
+                ) : null}
+                <p className="rwb-tool-doc-summary">
+                  {doc?.summary || runtimeMeta?.summary || activeDataTool.description || '暂无说明'}
+                </p>
+              </div>
+
+              <div className="rwb-skills-source-seg rwb-tool-doc-tabs" role="tablist" aria-label="接口详情视图">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={toolDocTab === 'params'}
+                  className={`rwb-skills-seg-btn${toolDocTab === 'params' ? ' is-active' : ''}`}
+                  onClick={() => setToolDocTab('params')}
+                >
+                  输入参数{visibleParams.length ? ` · ${visibleParams.length}` : ''}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={toolDocTab === 'overview'}
+                  className={`rwb-skills-seg-btn${toolDocTab === 'overview' ? ' is-active' : ''}`}
+                  onClick={() => setToolDocTab('overview')}
+                >
+                  {isDataHubTool
+                    ? `数据源${orderedProviders.length ? ` · ${orderedProviders.length}` : ''}`
+                    : isExternalMcpTool
+                      ? '来源'
+                      : '能力与约束'}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={toolDocTab === 'example'}
+                  className={`rwb-skills-seg-btn${toolDocTab === 'example' ? ' is-active' : ''}`}
+                  onClick={() => setToolDocTab('example')}
+                >
+                  {isDataHubTool ? '在线调试' : '调用示例'}
+                </button>
+              </div>
+
+              {toolDocTab === 'overview' ? (
+                <div className="rwb-tool-doc-section">
+                  {isDataHubTool && liveLastRun ? (
+                    <div className="rwb-tool-telemetry-line" role="status">
+                      <span
+                        className={`rwb-cap-status-dot is-${liveLastRun.lastStatus === 'ok' ? 'success' : liveLastRun.lastStatus === 'degraded' ? 'neutral' : 'danger'}`}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        最近调用：
+                        {liveLastRun.lastSource ? `命中 ${resolveSourceDisplayName(liveLastRun.lastSource)}` : '执行异常'}
+                        {liveLastRun.lastLatencyMs ? ` · ${liveLastRun.lastLatencyMs}ms` : ''}
+                        {liveLastRun.lastCacheHit ? ' · 缓存命中' : ' · 实时拉取'}
+                        {liveLastRun.lastAt ? ` · ${formatRelativeAge(liveLastRun.lastAt)}` : ''}
+                      </span>
+                    </div>
+                  ) : null}
+                  {orderedProviders.length ? (
+                    <div className="rwb-tool-doc-provider-list">
+                      {orderedProviders.map((prov, idx) => {
+                        const displayName = resolveSourceDisplayName(prov.sourceId);
+                        const access = classifyProviderAccess(prov.credential);
+                        const chips = parseFieldChips(prov.fields);
+                        const binding = bindingBySource.get(prov.sourceId);
+                        const rankNum = binding ? String(binding.priority) : prov.priority.match(/^\d+/)?.[0] || String(idx + 1);
+                        const rankLabel = idx === 0 ? '首选' : idx === 1 ? '备选' : '兜底';
+                        const isPrimary = Boolean(binding?.isPrimary);
+                        const needsConfig = binding ? !binding.callable : !access.isFree;
+                        return (
+                          <article key={`${prov.sourceId}-${idx}`} className="rwb-tool-doc-provider-card">
+                            <div className="rwb-tool-doc-provider-head">
+                              <div className="rwb-tool-doc-provider-ident">
+                                <span className="rwb-tool-doc-rank">#{rankNum}</span>
+                                <strong className="rwb-tool-doc-provider-name">{displayName}</strong>
+                                <span className="rwb-tool-doc-priority-note">{rankLabel}</span>
+                                {isPrimary ? (
+                                  <span className="rwb-tool-primary-pill">当前主源</span>
+                                ) : null}
+                              </div>
+                              <div className="rwb-action-row">
+                                {needsConfig ? (
+                                  <a
+                                    className="rwb-tool-config-link"
+                                    href={sanitizeHref(`#/settings/data?connection=${encodeURIComponent(prov.sourceId)}`)}
+                                    onClick={() => setActiveDataToolId(null)}
+                                  >
+                                    去配置此源
+                                  </a>
+                                ) : null}
+                                <span className={`rwb-tool-doc-access-pill${access.isFree ? ' is-free' : ''}`}>
+                                  {access.label}
+                                </span>
+                              </div>
+                            </div>
+
+                            {prov.coverage ? (
+                              <p className="rwb-tool-doc-provider-coverage">{prov.coverage}</p>
+                            ) : null}
+
+                            {chips.length ? (
+                              <div className="rwb-tool-doc-chips">
+                                {chips.slice(0, 12).map((field) => (
+                                  <code key={field} className="rwb-tool-doc-chip">
+                                    {field}
+                                  </code>
+                                ))}
+                                {chips.length > 12 ? (
+                                  <span className="rwb-tool-doc-chip-more">+{chips.length - 12}</span>
+                                ) : null}
+                              </div>
+                            ) : prov.fields ? (
+                              <p className="rwb-tool-doc-provider-note">返回字段：{prov.fields}</p>
+                            ) : null}
+
+                            {prov.limitations && prov.limitations !== '—' ? (
+                              <p className="rwb-tool-doc-provider-limit">{prov.limitations}</p>
+                            ) : null}
+                          </article>
+                        );
+                      })}
+                    </div>
+                  ) : isExternalMcpTool ? (
+                    <div className="rwb-tool-doc-provider-list">
+                      <article className="rwb-tool-doc-provider-card">
+                        <div className="rwb-tool-doc-provider-head">
+                          <div className="rwb-tool-doc-provider-ident">
+                            <span className="rwb-tool-doc-rank">MCP</span>
+                            <strong className="rwb-tool-doc-provider-name">{domainName}</strong>
+                          </div>
+                          <span className="rwb-tool-doc-access-pill is-free">外部 MCP 已接入</span>
+                        </div>
+                        <p className="rwb-tool-doc-provider-coverage">
+                          此工具由已安装的外部 MCP 服务器提供，带入 Harness Agent 后按当前 MCP 审批策略执行。
+                        </p>
+                      </article>
+                    </div>
+                  ) : runtimeMeta?.capabilities.length ? (
+                    <div className="rwb-tool-doc-provider-list">
+                      {runtimeMeta.capabilities.map((cap, idx) => (
+                        <article key={`rt-cap-${idx}`} className="rwb-tool-doc-provider-card">
+                          <div className="rwb-tool-doc-provider-head">
+                            <div className="rwb-tool-doc-provider-ident">
+                              <span className="rwb-tool-doc-rank">{idx + 1}</span>
+                              <strong className="rwb-tool-doc-provider-name">{cap.title}</strong>
+                            </div>
+                            <span className="rwb-tool-doc-access-pill is-free">{runtimeMeta.access}</span>
+                          </div>
+                          <p className="rwb-tool-doc-provider-coverage">{cap.coverage}</p>
+                          {cap.limits ? <p className="rwb-tool-doc-provider-limit">{cap.limits}</p> : null}
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <dl className="rwb-detail-facts">
+                      <div>
+                        <dt>公开可用来源</dt>
+                        <dd>
+                          {activeDataTool.publicSources?.length
+                            ? activeDataTool.publicSources.map(resolveSourceDisplayName).join('、')
+                            : '无免密钥公开源'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>需配置来源</dt>
+                        <dd>
+                          {activeDataTool.credentialSources?.length
+                            ? activeDataTool.credentialSources.map(resolveSourceDisplayName).join('、')
+                            : '无'}
+                        </dd>
+                      </div>
+                    </dl>
+                  )}
+                </div>
+              ) : null}
+
+              {toolDocTab === 'params' ? (
+                <div className="rwb-tool-doc-section">
+                  {visibleParams.length ? (
+                    <div className="rwb-tool-doc-param-list">
+                      {visibleParams.map((param) => {
+                        const isRequired = param.required.includes('必填') && !param.required.includes('条件');
+                        const isCondRequired = param.required.includes('条件必填');
+                        return (
+                          <div key={param.name} className="rwb-tool-doc-param-row">
+                            <div className="rwb-tool-doc-param-head">
+                              <code className="rwb-tool-doc-param-name">{param.name}</code>
+                              <span className="rwb-tool-doc-param-type">{param.type}</span>
+                              <span
+                                className={`rwb-tool-doc-req-badge${isRequired ? ' is-required' : isCondRequired ? ' is-cond' : ''}`}
+                              >
+                                {param.required || '可选'}
+                              </span>
+                            </div>
+                            <p className="rwb-tool-doc-param-desc">{param.description}</p>
+                            {param.constraint ? (
+                              <p className="rwb-tool-doc-param-constraint">{param.constraint}</p>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="rwb-tool-doc-muted">该工具由 Agent 运行时按会话策略自动装配参数。</p>
+                  )}
+
+                  {returns.length ? (
+                    <div className="rwb-tool-doc-block">
+                      <h3>返回结构</h3>
+                      <div className="rwb-tool-doc-param-list">
+                        {returns.map((ret) => (
+                          <div key={ret.name} className="rwb-tool-doc-param-row">
+                            <div className="rwb-tool-doc-param-head">
+                              <code className="rwb-tool-doc-param-name">{ret.name}</code>
+                              <span className="rwb-tool-doc-param-type">{ret.type}</span>
+                              {ret.unit ? <span className="rwb-tool-doc-req-badge">{ret.unit}</span> : null}
+                            </div>
+                            <p className="rwb-tool-doc-param-desc">{ret.description}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {toolDocTab === 'example' ? (
+                <div className="rwb-tool-doc-section">
+                  {isDataHubTool ? (
+                    <>
+                      <div className="rwb-tool-doc-code-card rwb-tool-debug-card">
+                        <div className="rwb-tool-debug-head">
+                          <div className="rwb-skills-source-seg" role="group" aria-label="参数编辑模式">
+                            <button
+                              type="button"
+                              className={`rwb-skills-seg-btn${debugInputMode === 'form' ? ' is-active' : ''}`}
+                              onClick={() => setDebugInputMode('form')}
+                            >
+                              表单
+                            </button>
+                            <button
+                              type="button"
+                              className={`rwb-skills-seg-btn${debugInputMode === 'json' ? ' is-active' : ''}`}
+                              onClick={() => {
+                                const current = collectDebugArguments();
+                                if (current.ok && Object.keys(current.args).length > 0) {
+                                  setDebugJsonText(JSON.stringify(current.args, null, 2));
+                                }
+                                setDebugInputMode('json');
+                              }}
+                            >
+                              JSON
+                            </button>
+                          </div>
+                          <div className="rwb-tool-debug-actions">
+                            <label className="rwb-tool-debug-refresh">
+                              <input
+                                type="checkbox"
+                                checked={debugRefresh}
+                                onChange={(e) => setDebugRefresh(e.target.checked)}
+                              />
+                              <span>跳过缓存</span>
+                            </label>
+                            <Button
+                              size="sm"
+                              onClick={() => {
+                                const current = collectDebugArguments();
+                                const text = current.ok
+                                  ? JSON.stringify(current.args, null, 2)
+                                  : exampleText;
+                                if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                                  void navigator.clipboard.writeText(text);
+                                  setCopiedExampleId(activeDataTool.id);
+                                }
+                              }}
+                            >
+                              {copiedExampleId === activeDataTool.id ? '已复制' : '复制参数'}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              disabled={debugBusy || !activeDataTool.selectable}
+                              onClick={() => void runToolLiveTest()}
+                            >
+                              {debugBusy ? '试跑中…' : '试跑一次'}
+                            </Button>
+                          </div>
+                        </div>
+
+                        <div className="rwb-tool-debug-body">
+                          {debugInputMode === 'form' ? (
+                            visibleParams.length ? (() => {
+                              const sortedParams = [...visibleParams].sort((a, b) => {
+                                const aReq = a.required.includes('必填') && !a.required.includes('条件') ? 0 : 1;
+                                const bReq = b.required.includes('必填') && !b.required.includes('条件') ? 0 : 1;
+                                if (aReq !== bReq) return aReq - bReq;
+                                const aHas = (debugFormValues[a.name] ?? '').trim() !== '' ? 0 : 1;
+                                const bHas = (debugFormValues[b.name] ?? '').trim() !== '' ? 0 : 1;
+                                return aHas - bHas;
+                              });
+                              return (
+                                <div className="rwb-tool-debug-form">
+                                  {sortedParams.map((param) => {
+                                    const isReq = param.required.includes('必填') && !param.required.includes('条件');
+                                    const cleanType = (param.type || 'string')
+                                      .replace(/\s*\|\s*(?:null|none)\b/gi, '')
+                                      .trim();
+                                    const isWide = /^(question|query|prompt|keywords|filter|expression)$/i.test(param.name);
+                                    const currentVal = debugFormValues[param.name] ?? '';
+                                    return (
+                                      <label
+                                        key={`dbg-${param.name}`}
+                                        className={`rwb-tool-debug-field${isWide ? ' is-wide' : ''}`}
+                                      >
+                                        <span className="rwb-tool-debug-field-head">
+                                          <code>{param.name}</code>
+                                          {isReq ? (
+                                            <span className="rwb-tool-doc-req-badge is-required">必填</span>
+                                          ) : null}
+                                          <span className="rwb-tool-debug-type">{cleanType}</span>
+                                        </span>
+                                        <input
+                                          type="text"
+                                          className={currentVal.trim() ? 'is-filled' : undefined}
+                                          value={currentVal}
+                                          placeholder={param.description || param.name}
+                                          onChange={(e) =>
+                                            setDebugFormValues((prev) => ({
+                                              ...prev,
+                                              [param.name]: e.target.value,
+                                            }))
+                                          }
+                                        />
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              );
+                            })() : (
+                              <p className="rwb-tool-doc-muted">此接口无需额外参数，直接点击「试跑一次」即可。</p>
+                            )
+                          ) : (
+                            <textarea
+                              className="rwb-tool-debug-json"
+                              rows={7}
+                              value={debugJsonText}
+                              onChange={(e) => setDebugJsonText(e.target.value)}
+                              aria-label="JSON 调试参数"
+                            />
+                          )}
+                        </div>
+                      </div>
+
+                      {debugResult ? (
+                        <div className="rwb-tool-debug-result">
+                          <div className="rwb-tool-debug-receipt">
+                            <span className={`rwb-cap-status-dot is-${debugResult.ok ? 'success' : 'danger'}`} aria-hidden="true" />
+                            <span>
+                              {debugResult.ok
+                                ? `命中 ${resolveSourceDisplayName(debugResult.source) || 'DataHub'}`
+                                : debugResult.errorMessage || '调用受限'}
+                            </span>
+                            <span>· {debugResult.latencyMs}ms</span>
+                            {debugResult.source ? (
+                              <span>· {debugResult.cacheHit ? '缓存命中' : '实时拉取'}</span>
+                            ) : null}
+                            <span>· 共 {debugResult.rowCount} 行</span>
+                            <div className="rwb-tool-debug-receipt-actions">
+                              {debugResult.exportUrl ? (
+                                <a
+                                  className="rwb-tool-config-link"
+                                  href={sanitizeHref(debugResult.exportUrl)}
+                                  download
+                                >
+                                  导出 CSV
+                                </a>
+                              ) : null}
+                              <button
+                                type="button"
+                                className="rwb-tool-config-link"
+                                onClick={() =>
+                                  setDebugResultView((prev) => (prev === 'table' ? 'json' : 'table'))
+                                }
+                              >
+                                {debugResultView === 'table' ? '看 JSON' : '看表格'}
+                              </button>
+                            </div>
+                          </div>
+
+                          {debugResult.limitations.length ? (
+                            <p className="rwb-tool-doc-provider-limit">
+                              口径说明：{debugResult.limitations.join('；')}
+                            </p>
+                          ) : null}
+
+                          {debugResultView === 'table' && debugResult.rows.length > 0 ? (() => {
+                            const sampleRows = debugResult.rows.slice(0, 20);
+                            const cols = Object.keys(sampleRows[0] || {}).slice(0, 10);
+                            return (
+                              <div className="rwb-tool-debug-table-wrap">
+                                <table className="rwb-tool-debug-table">
+                                  <thead>
+                                    <tr>
+                                      {cols.map((col) => (
+                                        <th key={col}>{col}</th>
+                                      ))}
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {sampleRows.map((row, rIdx) => (
+                                      <tr key={`row-${rIdx}`}>
+                                        {cols.map((col) => {
+                                          const v = row[col];
+                                          const text =
+                                            v === null || v === undefined
+                                              ? '—'
+                                              : typeof v === 'object'
+                                                ? JSON.stringify(v)
+                                                : String(v);
+                                          return <td key={col}>{text}</td>;
+                                        })}
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            );
+                          })() : (
+                            <pre className="rwb-tool-doc-code">
+                              <code>
+                                {JSON.stringify(
+                                  debugResult.rows.length > 0 ? debugResult.rows.slice(0, 20) : debugResult.raw,
+                                  null,
+                                  2,
+                                )}
+                              </code>
+                            </pre>
+                          )}
+                        </div>
+                      ) : null}
+                    </>
+                  ) : exampleText ? (
+                    <div className="rwb-tool-doc-code-card">
+                      <div className="rwb-tool-doc-example-head">
+                        <span>JSON 请求示例</span>
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                              void navigator.clipboard.writeText(exampleText);
+                              setCopiedExampleId(activeDataTool.id);
+                            }
+                          }}
+                        >
+                          {copiedExampleId === activeDataTool.id ? '已复制' : '复制'}
+                        </Button>
+                      </div>
+                      <pre className="rwb-tool-doc-code">
+                        <code>{exampleText}</code>
+                      </pre>
+                    </div>
+                  ) : (
+                    <p className="rwb-tool-doc-muted">暂无调用示例。</p>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          </GlassModal>
+        );
+      })()}
 
       {props.mcpServerDialog ? (
         <MCPServerModal

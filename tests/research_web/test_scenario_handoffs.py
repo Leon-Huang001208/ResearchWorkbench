@@ -185,6 +185,8 @@ def test_foreign_observation_and_forged_subject_fail_before_creation(api):
 
 def test_disabled_technicals_stays_blocked_and_cannot_use_alternate_capability(api):
     client, service = api
+    disabled = client.post("/api/research/capabilities/chanlun/disable")
+    assert disabled.status_code == 200, disabled.text
     body = scenario_body("technicals")
     before = len(service.store.data["sessions"])
     response = client.post(

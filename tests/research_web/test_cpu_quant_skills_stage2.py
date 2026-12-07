@@ -85,6 +85,10 @@ REQUIRED_TOOLS = {
     "etf-flow-monitor": [
         "research_run_script",
         "get_fund_detail",
+        "get_fund_kline",
+        "get_fund_quote",
+        "get_fund_info",
+        "get_global_fund_flows",
         "get_financial_data",
     ],
     "earnings-report-monitor": [
@@ -231,17 +235,22 @@ def test_six_unique_builtin_packages_are_admitted_discoverable_and_disabled(tmp_
         for cid, row in rows.items()
         if not str(row.get("category", "")).startswith("投资大师 · ")
     }
-    assert len(core_rows) == 50  # Includes the eight market analysis Skills.
+    assert len(core_rows) == 52  # Includes the ten market analysis Skills.
     assert {"owned-company-evidence", "owned-news-evidence", "owned-research-prep"} <= rows.keys()
     assert sum(cid.startswith("research-pack-") for cid in rows) == 9
+    from app.research_web.capabilities.seeds import RECEIPT_GATED_SKILLS, builtin_initial_status
+
     for slug in SLUGS:
         row = rows[slug]
         assert row["source"] == "builtin"
-        assert row["status"] == "disabled"
+        assert row["status"] == builtin_initial_status(slug)
         assert row["metadata"]["required_tools"] == REQUIRED_TOOLS[slug]
-        with pytest.raises(CapabilityError) as error:
-            catalog.selection(slug)
-        assert error.value.code == "capability_disabled"
+        if slug in RECEIPT_GATED_SKILLS:
+            with pytest.raises(CapabilityError) as error:
+                catalog.selection(slug)
+            assert error.value.code == "capability_disabled"
+        else:
+            assert catalog.selection(slug)["id"] == slug
         detail = catalog.detail(slug)
         header = yaml.safe_load(detail["draft"]["instructions"].split("---", 2)[1])
         assert header["name"] == slug
@@ -394,7 +403,10 @@ def test_comparison_business_values_use_numeric_tolerance_and_exact_labels():
     assert compare(expected, wrong_label) is False
 
 
-@pytest.mark.parametrize("slug", SLUGS)
+@pytest.mark.parametrize(
+    "slug",
+    tuple(slug for slug in SLUGS if slug != "etf-flow-monitor"),
+)
 def test_receipt_gated_skills_require_persistent_bound_macos_comparison(
     slug, tmp_path, monkeypatch
 ):
@@ -501,7 +513,10 @@ def test_comparison_receipt_rejects_wrong_version_digest_time_or_result(
         assert error.value.code == "invalid_comparison_evidence"
 
 
-@pytest.mark.parametrize("slug", SLUGS)
+@pytest.mark.parametrize(
+    "slug",
+    tuple(slug for slug in SLUGS if slug != "etf-flow-monitor"),
+)
 def test_known_initial_stage2_builtin_is_migrated_to_current_disabled_version(slug, tmp_path):
     catalog = CapabilityCatalog(tmp_path)
     row = catalog.row(slug)

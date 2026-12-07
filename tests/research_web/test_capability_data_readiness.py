@@ -81,8 +81,8 @@ def test_unknown_semantics_and_legacy_data_dependencies_are_not_claimed_availabl
         assert preflight["missing"] == [{"code": "data_contract_missing"}]
 
 
-def test_all_22_unverified_builtin_seeds_remain_data_contract_missing():
-    from app.research_web.capabilities.seeds import SKILL_SPECS
+def test_all_retired_unverified_builtin_seeds_remain_data_contract_missing():
+    from app.research_web.capabilities.seeds import RECEIPT_GATED_SKILLS, SKILL_SPECS
     from app.research_web.datahub.catalog import build_catalog
 
     live_catalog = build_catalog()
@@ -98,15 +98,20 @@ def test_all_22_unverified_builtin_seeds_remain_data_contract_missing():
         )["missing"]
         == [{"code": "data_contract_missing"}]
     }
-    assert len(unverified_slugs) == 22
-    assert {
+    assert unverified_slugs == set(RECEIPT_GATED_SKILLS)
+    assert len(unverified_slugs) == 9
+    for active_slug in (
         "document-reading",
         "company-research",
+        "industry-research",
+        "fund-evaluation",
         "market-commentary",
         "factor-database-research",
         "framework-research",
-    } < unverified_slugs
-    assert "chanlun" not in unverified_slugs
+        "rate-ma-timing-research",
+        "chanlun",
+    ):
+        assert active_slug not in unverified_slugs
 
 
 def test_optional_dependency_has_a_declared_limited_scope_and_revocation_is_fresh():

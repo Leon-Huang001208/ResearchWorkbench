@@ -19,3 +19,17 @@ description: 基于公开未复权净值进行声明范围内的有限评价与�
 6. 缺少数据仍可交付“受限评价”，单列未完成指标和原因，不能以模型猜测替代。
 
 模板见 templates/report.md；计算与生成示例见 scripts/workflow.py。仅做研究分析，不执行交易或承诺收益。
+
+## 规范数据工具（DataHub）
+优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
+- `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
+- `search_funds`：基金筛选（qa_only，当前仅支持 question 走 ext_finance_mcp 问答）
+- `get_fund_detail`：获取单只公募基金净值、档案、分红或已披露持仓（eastmoney_fund）
+- `get_fund_info`：获取基金基本档案、管理人/托管人与费率结构（eastmoney_fund 或 question 问答）
+- `get_fund_kline`：获取基金日线或历史净值走势（eastmoney_fund，支持 6 位基金代码）
+- `get_fund_quote`：获取基金最新净值快照（eastmoney_fund，支持 6 位基金代码）
+- `get_fund_financials`：获取基金单位净值、累计净值与分红拆分记录（eastmoney_fund 或 question 问答）
+- `get_fund_holdings`：获取基金定期披露的重仓股票与持仓明细（eastmoney_fund 或 question 问答）
+- `get_fund_performance`：基金业绩与排名（qa_only，当前仅支持 question 走 ext_finance_mcp 问答）
+- `get_fund_holders`：基金持有人户数与份额结构（qa_only，当前仅支持 question 走 ext_finance_mcp 问答）
+- `get_fund_company_info`：基金管理公司档案与管理规模（qa_only，当前仅支持 question 走 ext_finance_mcp 问答）
