@@ -162,6 +162,7 @@ class DataHub:
         self._probe_waiters: dict[str, int] = {}
         self._probe_completion_order: dict[str, int] = {}
         self._probe_completion_counter = 0
+        self._probe_listeners: list[Any] = []
         self.probe_ttl_seconds = max(0.01, float(probe_ttl_seconds))
         self.max_retained_probes = max(1, int(max_retained_probes))
         self._monotonic = monotonic_clock
@@ -543,8 +544,26 @@ class DataHub:
         finally:
             if record.get("status") in {"completed", "cancelled", "failed"}:
                 self._mark_probe_terminal(probe_id)
+            if record.get("status") == "completed":
+                self._notify_probe_listeners(source_id, record)
             self.probe_tasks.pop(probe_id, None)
             self._prune_probes()
+
+    def add_probe_listener(self, listener) -> None:
+        if callable(listener) and listener not in self._probe_listeners:
+            self._probe_listeners.append(listener)
+
+    def _notify_probe_listeners(self, source_id: str, record: dict) -> None:
+        snapshot = dict(record)
+        for listener in list(self._probe_listeners):
+            try:
+                listener(source_id, snapshot)
+            except Exception as exc:  # noqa: BLE001 - listener faults must not break probes.
+                log.warning(
+                    "datahub_probe_listener_failed",
+                    source=source_id,
+                    error_type=type(exc).__name__,
+                )
 
     def _mark_probe_terminal(self, probe_id: str) -> None:
         self._probe_completion_counter += 1

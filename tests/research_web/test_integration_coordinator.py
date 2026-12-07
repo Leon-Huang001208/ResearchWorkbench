@@ -1300,3 +1300,133 @@ def test_persisted_status_restores_with_real_complete_datahub_catalog(tmp_path, 
     assert restored._data_restored is True
     assert "bea_archive" in {source["id"] for source in restored._data_sources()}
     assert restored.batch_tasks == {}
+
+
+@pytest.mark.asyncio
+async def test_single_source_probe_clears_stale_vendor_auth_failure_and_persists(
+    tmp_path, monkeypatch
+):
+    from app.research_web.datahub import DataHub, catalog, connections, providers
+    from app.research_web.store import Store
+
+    monkeypatch.setattr(connections.os, "environ", {})
+    monkeypatch.setattr(
+        connections,
+        "default_credential_backend",
+        lambda: SimpleNamespace(get_password=lambda *_args: None),
+    )
+    monkeypatch.setattr(catalog, "_dependency_status", lambda *_: (True, None))
+
+    hub = DataHub(Store(tmp_path / "host"))
+    state_root = tmp_path / "integrations"
+    config_state = {
+        "rev": [1, 1, 1, 2],
+        "health": "unavailable",
+        "failure_code": "vendor_auth_failed",
+    }
+    status_payload = {"configured": True, "secret_configured": True}
+    monkeypatch.setattr(hub.connections, "statuses", lambda: {"tinysoft": dict(status_payload)})
+    monkeypatch.setattr(
+        hub.connections,
+        "source_status",
+        lambda source_id: (
+            dict(status_payload) if source_id == "tinysoft" else {"configured": False}
+        ),
+    )
+    monkeypatch.setattr(
+        hub.connections,
+        "configuration_revision",
+        lambda source_id: list(config_state["rev"]) if source_id == "tinysoft" else None,
+    )
+
+    async def fake_probe(source_id, **_kwargs):
+        if source_id == "tinysoft":
+            return {
+                "health": config_state["health"],
+                "failure_code": config_state["failure_code"],
+            }
+        return {"health": "healthy", "failure_code": None}
+
+    monkeypatch.setattr(providers, "probe", fake_probe)
+
+    coordinator = IntegrationCoordinator(state_root, hub, FakeLocalIntegrations(), FakeTabbit())
+    coordinator.set_auto_probe_consent("data:tinysoft", True)
+
+    # First: a failed single-source probe persists vendor_auth_failed.
+    failed = await hub.run_probe("tinysoft", "probe-tinysoft-fail-1")
+    assert failed["health"] == "unavailable"
+    item_failed = next(
+        item for item in coordinator.status("data")["items"] if item["source_id"] == "tinysoft"
+    )
+    assert item_failed["error_code"] == "vendor_auth_failed"
+    assert item_failed["runtime_callable"] is False
+
+    # Second: updating the secret changes configuration revision -> old error_code must not linger.
+    config_state["rev"] = [1, 2, 2, 2]
+    item_after_save = next(
+        item for item in coordinator.status("data")["items"] if item["source_id"] == "tinysoft"
+    )
+    assert item_after_save["stale"] is True
+    assert item_after_save.get("error_code") is None
+    assert item_after_save["runtime_callable"] is False
+
+    # Third: single-source probe succeeds -> coordinator immediately becomes available & persists.
+    config_state["health"] = "healthy"
+    config_state["failure_code"] = None
+    passed = await hub.run_probe("tinysoft", "probe-tinysoft-pass-2")
+    assert passed["health"] == "healthy"
+    item_passed = next(
+        item for item in coordinator.status("data")["items"] if item["source_id"] == "tinysoft"
+    )
+    assert item_passed["probe_state"] == "healthy"
+    assert item_passed.get("error_code") is None
+    assert item_passed["stale"] is False
+    assert item_passed["runtime_callable"] is True
+    assert item_passed["bucket"] == "available"
+    assert item_passed["last_success_at"] == passed["last_checked_at"]
+    await coordinator.close()
+
+    # Fourth: reloaded coordinator restores the persisted healthy single-source probe.
+    reloaded = IntegrationCoordinator(state_root, hub, FakeLocalIntegrations(), FakeTabbit())
+    reloaded.load()
+    item_reloaded = next(
+        item for item in reloaded.status("data")["items"] if item["source_id"] == "tinysoft"
+    )
+    assert item_reloaded["probe_state"] == "healthy"
+    assert item_reloaded.get("error_code") is None
+    assert item_reloaded["stale"] is False
+    assert item_reloaded["runtime_callable"] is True
+    assert item_reloaded["bucket"] == "available"
+    await reloaded.close()
+
+
+def test_data_statuses_prefers_fresh_readiness_over_stale_coordinator_error(tmp_path):
+    source = data_source("tinysoft", auth="terminal", fee="account")
+    source["readiness"].update(
+        health="healthy",
+        failure_code=None,
+        last_checked_at="2026-12-07T02:56:21+00:00",
+    )
+    coordinator = IntegrationCoordinator(
+        tmp_path / "integrations",
+        FakeDataHub([source]),
+        FakeLocalIntegrations(),
+        FakeTabbit(),
+    )
+    coordinator.set_auto_probe_consent("data:tinysoft", True)
+    coordinator.records["data:tinysoft"] = {
+        "fingerprint": "stale-old-fingerprint",
+        "last_attempt_at": "2026-12-07T00:27:21+00:00",
+        "probe_health": "unavailable",
+        "error_code": "vendor_auth_failed",
+        "stale": True,
+    }
+
+    item = coordinator.status("data")["items"][0]
+    assert item["probe_state"] == "healthy"
+    assert item.get("error_code") is None
+    assert item["stale"] is False
+    assert item["runtime_callable"] is True
+    assert item["bucket"] == "available"
+    assert item["last_attempt_at"] == "2026-12-07T02:56:21+00:00"
+    assert item["last_success_at"] == "2026-12-07T02:56:21+00:00"

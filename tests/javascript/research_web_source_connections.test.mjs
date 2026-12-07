@@ -67,7 +67,7 @@ test('removing a source clears the selection and reloads dependent catalogs', as
   assert.equal(outcome, 'removed');
   assert.equal(h.s.success, '本机配置和系统凭据已移除；历史快照保持可读。');
   assert.equal(h.s.selected, null);
-  assert.deepEqual(h.s.loads[0], ['connections', 'dataCatalog', 'tools']);
+  assert.deepEqual(h.s.loads[0], ['connections', 'dataCatalog', 'tools', 'integrations']);
 });
 
 test('removing a source forwards its sourceId to clearSelectedConfiguration', async () => {
@@ -127,6 +127,7 @@ test('a probe reports health and always clears the busy flag', async () => {
   assert.equal(await h.sc.probe('wind'), 'done');
   assert.equal(h.s.success, 'Wind检测通过。');
   assert.deepEqual(h.s.busy, [true, false], 'busy must be released in finally');
+  assert.deepEqual(h.s.loads.at(-1), ['connections', 'dataCatalog', 'integrations']);
   assert.equal(h.s.configLoads.at(-1), 'wind');
 });
 
