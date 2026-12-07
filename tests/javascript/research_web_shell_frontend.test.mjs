@@ -189,10 +189,19 @@ test('R1 workspace source contracts, shell-bridge models, and app.mjs routing ho
   const assetCapModel = bridge.assetWorkspaceModel({
     section: 'assets',
     route: { asset: '600519.SH', assetType: 'stock', assetView: 'capital' },
-    assetState: { rows: { activity: [{ date: '2026-10-10', main_force_inflow: 120 }] } },
+    assetDataHubState: {
+      symbol: '600519.SH',
+      data: {
+        symbol: '600519.SH',
+        margin: [{ date: '2026-10-10', financing_balance: 15000000000, financing_buy: 500000000, financing_repay: 480000000, securities_lending_volume: 12000 }],
+        fundFlow: [{ date: '2026-10-10', main_force_inflow: 120000000 }],
+        errors: {},
+      },
+    },
   });
-  assert.equal(assetCapModel.topicBlocks.length, 1);
-  assert.equal(assetCapModel.topicBlocks[0].id, 'capital-activity');
+  assert.equal(assetCapModel.topicBlocks.length, 2);
+  assert.equal(assetCapModel.topicBlocks[0].id, 'capital-margin');
+  assert.equal(assetCapModel.topicBlocks[1].id, 'capital-flow');
 
   const appSource = read('app/research_web/ui/app.mjs');
   assert.match(appSource, /state\.route\.page === 'fingpt' && state\.route\.clawView !== 'projects'/);

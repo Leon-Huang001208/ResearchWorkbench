@@ -1,228 +1,330 @@
 /**
- * Asset observation workspace, terminal chart/intraday/minute-k/capital-flow bridge.
+ * Asset workspace DataHub + terminal K-line chart + personal metadata bridge.
+ * Legacy `/assets/observations` and `asset-news` pipelines have been retired;
+ * all market/fundamental/intel data flows through `asset-datahub.mjs`.
  */
 import { createAssetChartController } from './asset-chart.mjs';
-import { createAssetWorkspaceController } from './asset-controller.mjs';
-import { createAssetIntraday } from './asset-intraday.mjs';
-import { createAssetMinuteK } from './asset-minute-k.mjs';
-import { assetHref, selectAssetObservation } from './asset-navigation.mjs';
-import { createAssetNewsController, renderAssetNews } from './asset-news.mjs';
-import { projectAssetObservation } from './asset-projection.mjs';
+import { createAssetDataHubController, normalizeAssetSymbol } from './asset-datahub.mjs';
+import { normalizeChipSettings } from './asset-chips.mjs';
+import { normalizeFavorites, normalizeIndicatorSettings, validIndicatorIds } from './asset-indicator-library.mjs';
+import { assetHref } from './asset-navigation.mjs';
 import { mountAssetSearch } from './asset-search.mjs';
-import { mountCapitalFlow, updateAssetSummary, updateAssetTopic } from './asset-workspace.mjs';
 
 const emptyAssetHistory = Object.freeze([]);
+const DEFAULT_PREFERENCES = Object.freeze({ panels: ['volume', 'macd'] });
+
+function toNum(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
+function deriveShareBasis(profile, holdersSummary) {
+  const regCapitalWan = toNum(profile?.REG_CAPITAL);
+  if (regCapitalWan !== null && regCapitalWan > 0) {
+    // A-share par value is 1 RMB/share, so REG_CAPITAL (in 10,000 RMB) * 10,000 approximates total shares.
+    return regCapitalWan * 1e4;
+  }
+  const top10Qty = toNum(holdersSummary?.top10_quantity);
+  const top10Pct = toNum(holdersSummary?.top10_pct);
+  if (top10Qty !== null && top10Qty > 0 && top10Pct !== null && top10Pct > 1 && top10Pct <= 100) {
+    return top10Qty / (top10Pct / 100);
+  }
+  return null;
+}
+
+function enrichBarsForChips(bars, { profile, holdersSummary } = {}) {
+  if (!Array.isArray(bars) || !bars.length) return emptyAssetHistory;
+  const shares = deriveShareBasis(profile, holdersSummary);
+  return bars.map((bar) => {
+    const open = toNum(bar.open);
+    const high = toNum(bar.high);
+    const low = toNum(bar.low);
+    const close = toNum(bar.close);
+    const volume = toNum(bar.volume);
+    const amount = toNum(bar.amount ?? bar.turnover);
+    let vwap = toNum(bar.vwap);
+    if (vwap === null && amount !== null && volume !== null && volume > 0) {
+      const candidate = amount / volume;
+      if (low !== null && high !== null && candidate >= low * 0.98 && candidate <= high * 1.02) {
+        vwap = Math.min(high, Math.max(low, candidate));
+      }
+    }
+    if (vwap === null && open !== null && high !== null && low !== null && close !== null) {
+      vwap = (open + high + low + close) / 4;
+    }
+    let turnoverRatePct = toNum(bar.turnover_rate_pct);
+    if (turnoverRatePct === null && shares !== null && shares > 0 && volume !== null && volume >= 0) {
+      turnoverRatePct = (volume / shares) * 100;
+    }
+    return {
+      ...bar,
+      ...(vwap !== null ? { vwap } : {}),
+      ...(turnoverRatePct !== null ? { turnover_rate_pct: turnoverRatePct } : {}),
+    };
+  });
+}
+
+function buildTerminalQuote(quote, bars = []) {
+  const latestBar = Array.isArray(bars) && bars.length ? bars.at(-1) : null;
+  const prevBar = Array.isArray(bars) && bars.length > 1 ? bars.at(-2) : null;
+  const close = toNum(quote?.close ?? quote?.price ?? quote?.['收盘']) ?? toNum(latestBar?.close);
+  const yclose = toNum(quote?.yclose ?? quote?.prev_close ?? quote?.['昨收']) ?? toNum(prevBar?.close);
+  const open = toNum(quote?.open ?? quote?.['开盘']) ?? toNum(latestBar?.open);
+  const high = toNum(quote?.high ?? quote?.['最高']) ?? toNum(latestBar?.high);
+  const low = toNum(quote?.low ?? quote?.['最低']) ?? toNum(latestBar?.low);
+  const volume = toNum(quote?.vol ?? quote?.volume ?? quote?.['成交量']) ?? toNum(latestBar?.volume);
+  const amount = toNum(quote?.amount ?? quote?.turnover ?? quote?.['成交额']) ?? toNum(latestBar?.amount);
+  const change = close !== null && yclose !== null ? close - yclose : toNum(quote?.change);
+  const changePct =
+    close !== null && yclose !== null && yclose !== 0
+      ? ((close - yclose) / yclose) * 100
+      : toNum(quote?.change_pct ?? quote?.pct_chg);
+  return {
+    close,
+    yclose,
+    open,
+    high,
+    low,
+    volume,
+    amount,
+    change,
+    change_pct: changePct,
+    date: String(quote?.['时间'] || quote?.date || latestBar?.date || '').slice(0, 10),
+  };
+}
+
+function normalizePreferencesPayload(data) {
+  if (!data || typeof data !== 'object') return { ...DEFAULT_PREFERENCES };
+  const panels = Array.isArray(data.panels) ? validIndicatorIds(data.panels) : DEFAULT_PREFERENCES.panels;
+  return {
+    panels: panels.length ? panels : DEFAULT_PREFERENCES.panels,
+    ...(data.chip_settings ? { chip_settings: normalizeChipSettings(data.chip_settings) } : {}),
+    ...(Object.hasOwn(data, 'favorites') ? { favorites: normalizeFavorites(data.favorites) } : {}),
+    ...(Object.hasOwn(data, 'indicator_settings')
+      ? { indicator_settings: normalizeIndicatorSettings(data.indicator_settings) }
+      : {}),
+  };
+}
 
 export function createAssetPageBridge({
   api,
   root,
   getState,
-  getPageGeneration,
-  getWorkbenchBusy,
-  setWorkbenchBusy,
-  getAssetResearchState,
-  syncAssetResearch,
-  notice,
-  getSuccess,
   render,
   safeLog,
   document = globalThis.document,
   window = globalThis.window,
   location = globalThis.location,
 }) {
-  let assetState = { observations: [], observation: null, rows: {}, watchlists: [], notes: [], alerts: [], notifications: [] };
-  let assetCapitalFlow = null;
+  const personalState = {
+    watchlists: [],
+    notes: [],
+    alerts: [],
+    notifications: [],
+    errors: {},
+    preferences: { ...DEFAULT_PREFERENCES },
+  };
   let assetSearch = null;
+  let mountedSearchSlot = null;
   let assetTopicNavigation = 0;
   let configuredAssetHistory = null;
   let configuredAssetSignature = '';
+  let personalAccount = String(globalThis.__RWB_USER_ID__ || 'single-user');
+  let personalReadVersion = 0;
+  let preferencesLoaded = false;
 
   const isAssetPage = () => {
     const route = getState().route;
     return ['assets', 'workbench'].includes(route.page) && route.section === 'assets' && route.assetView !== 'dossiers';
   };
 
-  const assetIntraday = createAssetIntraday({ api });
+  async function savePreferences(panels, chipSettings, extra = {}) {
+    const next = normalizePreferencesPayload({
+      ...personalState.preferences,
+      ...extra,
+      ...(panels ? { panels } : {}),
+      ...(chipSettings !== undefined ? { chip_settings: chipSettings } : {}),
+    });
+    personalState.preferences = next;
+    if (typeof api.saveChartPreferences !== 'function') return;
+    try {
+      const saved = await api.saveChartPreferences(next);
+      if (saved && typeof saved === 'object') {
+        personalState.preferences = normalizePreferencesPayload(saved);
+      }
+    } catch (error) {
+      safeLog?.('asset_chart_preferences_save_failed', { status: error?.code || 'request_failed' });
+    }
+  }
+
   const assetChartOptions = {
     onIndicatorPreferencesChange: (preferences) => {
-      void assetWorkspace.savePreferences(preferences.panels, assetState.preferences.chip_settings, preferences);
+      void savePreferences(preferences.panels, personalState.preferences.chip_settings, preferences);
     },
     onPanelsChange: (panels) => {
-      void assetWorkspace.savePreferences(panels);
+      void savePreferences(panels);
     },
     onChipSettingsChange: (settings) => {
-      void assetWorkspace.savePreferences(assetState.preferences.panels, settings);
-    },
-    onHistoryRequest: (request) => {
-      if (request.action === 'cancel') return assetWorkspace.stopHistory();
-      return assetWorkspace.startHistory(
-        request.scope || 'recent',
-        request.adjustment || 'none',
-        request.action === 'retry' ? assetState.historyJob?.id : undefined,
-        request.source,
-        request.includeChipInputs === true,
-      );
+      void savePreferences(personalState.preferences.panels, settings);
     },
   };
   const assetChart = createAssetChartController(assetChartOptions);
-  const assetMinuteK = createAssetMinuteK({ api, intraday: assetIntraday, chartOptions: assetChartOptions });
 
-  const assetWorkspace = createAssetWorkspaceController({
+  const assetDataHub = createAssetDataHubController({
     api,
     onChange: () => {
-      assetState = assetWorkspace.state;
-      if (isAssetPage() && !paintAssetWorkspace()) render();
-    },
-  });
-  assetState = assetWorkspace.state;
-
-  const assetNews = createAssetNewsController({
-    onChange: () => {
-      const route = getState().route;
-      if (!isAssetPage() || assetNews.state.asset !== route.asset || assetNews.state.view !== route.assetView) return;
-      const slot = root.querySelector('[data-asset-news-slot]');
-      if (!slot) return;
-      const active = document.activeElement;
-      const focused = slot.contains(active);
-      const selected = active?.dataset?.assetNewsSelect;
-      const action =
-        selected !== undefined
-          ? `[data-asset-news-select="${selected}"]`
-          : active?.hasAttribute?.('data-asset-news-more')
-            ? '[data-asset-news-more]'
-            : '[data-asset-news-refresh]';
-      const scroll = slot.querySelector('.asset-news-list')?.scrollTop || 0;
-      const previousRows = slot.querySelectorAll('[data-asset-news-select]').length;
-      slot.innerHTML = renderAssetNews(assetNews.state);
-      const list = slot.querySelector('.asset-news-list');
-      if (list) list.scrollTop = scroll;
-      if (focused) {
-        (
-          slot.querySelector(action) ||
-          slot.querySelector(`[data-asset-news-select="${previousRows}"]`) ||
-          slot.querySelector('[data-asset-news-refresh]')
-        )?.focus({ preventScroll: true });
-      }
+      if (isAssetPage()) render();
     },
   });
 
-  window.addEventListener('blur', () => assetChart.cancel());
-  window.addEventListener('pointerup', () => assetChart.cancel());
-  window.addEventListener('pointercancel', () => assetChart.cancel());
-
-  function topicProps() {
-    return {
-      ...assetState,
-      research: getAssetResearchState(),
-      route: getState().route,
-      news: assetNews.state,
-      busy: getWorkbenchBusy(),
-    };
-  }
-
-  function mountTopicIndicators(page) {
-    const observation = selectAssetObservation(
-      assetState.observation ? [assetState.observation] : [],
-      getState().route,
-    );
-    assetCapitalFlow?.dispose();
-    assetCapitalFlow = mountCapitalFlow(
-      page,
-      projectAssetObservation(observation ? assetState.rows : {}, observation || {}),
-    );
-  }
-
-  function paintAssetTopic() {
-    const page = root.querySelector('[data-asset-identity]');
-    if (page?.dataset?.rwbReactAsset === 'true') {
-      mountTopicIndicators(page);
-      const newsSlot = page.querySelector('[data-asset-news-slot]');
-      if (newsSlot) newsSlot.innerHTML = renderAssetNews(assetNews.state);
-      return true;
+  const refreshWatchlists = async (event) => {
+    const current = String(globalThis.__RWB_USER_ID__ || 'single-user');
+    if (event?.detail?.account && event.detail.account !== current) return;
+    if (typeof api.watchlists !== 'function') return;
+    try {
+      const result = await api.watchlists();
+      personalState.watchlists = Array.isArray(result?.items) ? result.items : [];
+      delete personalState.errors.watchlists;
+      if (isAssetPage()) render();
+    } catch (error) {
+      personalState.errors.watchlists = '自选列表读取失败，请刷新核对。';
+      safeLog?.('asset_watchlists_refresh_failed', { status: error?.code || 'request_failed' });
+      if (isAssetPage()) render();
     }
-    if (!updateAssetTopic(page, topicProps())) return false;
-    mountTopicIndicators(page);
-    return true;
+  };
+  for (const eventName of ['rwb-watchlists-changed', 'rwb-watchlist-import-committed']) {
+    document?.addEventListener?.(eventName, refreshWatchlists);
   }
 
-  function terminalMetadata(observation = assetState.observation) {
+  window?.addEventListener?.('blur', () => assetChart.cancel());
+  window?.addEventListener?.('pointerup', () => assetChart.cancel());
+  window?.addEventListener?.('pointercancel', () => assetChart.cancel());
+
+  async function loadPersonal({ reload = false } = {}) {
+    const account = String(globalThis.__RWB_USER_ID__ || 'single-user');
+    if (account !== personalAccount) {
+      personalAccount = account;
+      preferencesLoaded = false;
+      personalState.watchlists = [];
+      personalState.notes = [];
+      personalState.alerts = [];
+      personalState.notifications = [];
+      personalState.errors = {};
+      personalState.preferences = { ...DEFAULT_PREFERENCES };
+    }
+    const version = ++personalReadVersion;
+    const tasks = [
+      typeof api.watchlists === 'function'
+        ? api.watchlists().then((res) => {
+            if (version !== personalReadVersion) return;
+            personalState.watchlists = Array.isArray(res?.items) ? res.items : [];
+            delete personalState.errors.watchlists;
+          }).catch((error) => {
+            if (version !== personalReadVersion) return;
+            personalState.errors.watchlists = error?.message || '自选列表读取失败';
+            safeLog?.('asset_watchlists_load_failed', { status: error?.code || 'request_failed' });
+          })
+        : null,
+      typeof api.notes === 'function'
+        ? api.notes().then((res) => {
+            if (version !== personalReadVersion) return;
+            personalState.notes = Array.isArray(res?.items) ? res.items : [];
+          }).catch((error) => {
+            safeLog?.('asset_notes_load_failed', { status: error?.code || 'request_failed' });
+          })
+        : null,
+      typeof api.alerts === 'function'
+        ? api.alerts().then((res) => {
+            if (version !== personalReadVersion) return;
+            personalState.alerts = Array.isArray(res?.items) ? res.items : [];
+          }).catch((error) => {
+            safeLog?.('asset_alerts_load_failed', { status: error?.code || 'request_failed' });
+          })
+        : null,
+      typeof api.notifications === 'function'
+        ? api.notifications().then((res) => {
+            if (version !== personalReadVersion) return;
+            personalState.notifications = Array.isArray(res?.items) ? res.items : [];
+          }).catch((error) => {
+            safeLog?.('asset_notifications_load_failed', { status: error?.code || 'request_failed' });
+          })
+        : null,
+      (!preferencesLoaded || reload) && typeof api.chartPreferences === 'function'
+        ? api.chartPreferences().then((res) => {
+            if (version !== personalReadVersion) return;
+            personalState.preferences = normalizePreferencesPayload(res);
+            preferencesLoaded = true;
+          }).catch((error) => {
+            safeLog?.('asset_chart_preferences_load_failed', { status: error?.code || 'request_failed' });
+          })
+        : null,
+    ].filter(Boolean);
+    await Promise.allSettled(tasks);
+  }
+
+  function activeDataHubSnapshot() {
     const route = getState().route;
-    const dataset = observation?.blocks?.history?.dataset;
-    const history = dataset?.asset_history;
-    const historySource =
-      history?.source ||
-      (history?.canonical_version === 'asset-history-1'
-        ? 'tinysoft'
-        : history?.canonical_version === 'asset-history-raw-2'
-          ? 'unknown'
-          : observation?.request_parameters?.section_sources?.history ||
-            observation?.request_parameters?.source ||
-            observation?.source ||
-            'tinysoft');
+    const expected = normalizeAssetSymbol(route.asset || assetDataHub.state.symbol || '');
+    const snap = assetDataHub.state.data;
+    if (!expected || !snap || normalizeAssetSymbol(snap.symbol) !== expected) return null;
+    return snap;
+  }
+
+  function terminalMetadata() {
+    const route = getState().route;
+    const dh = activeDataHubSnapshot();
+    const resolvedAsset = normalizeAssetSymbol(route.asset || dh?.symbol || assetDataHub.state.symbol || '');
+    const dhQuote = dh?.quote || null;
+    const bars = dh?.klineRows || emptyAssetHistory;
     return {
-      ...dataset,
       accountIdentity: String(globalThis.__RWB_USER_ID__ || 'single-user'),
-      frequency: observation?.request_parameters?.frequency || 'daily',
-      adjustment: dataset?.asset_history?.adjustment || observation?.request_parameters?.adjustment || 'qfq',
-      assetIdentity: `${observation?.asset_type || route.assetType || 'stock'}:${observation?.asset || route.asset || ''}`,
-      historyJob: assetState.historyJob,
-      historySource,
-      canLoadHistory: Boolean(observation?.id) && historySource !== 'unknown',
-      asset: observation?.asset,
-      name: assetState.rows.overview?.[0]?.name || assetState.rows.overview?.[0]?.['简称'],
-      currentQuote: projectAssetObservation(assetState.rows, observation || {}).basic,
+      frequency: 'daily',
+      adjustment: 'none',
+      assetIdentity: `${route.assetType || 'stock'}:${resolvedAsset}`,
+      historySource: dh?.klineMeta?.provider || 'datahub',
+      canLoadHistory: false,
+      asset: resolvedAsset,
+      name:
+        dhQuote?.['简称'] ||
+        dhQuote?.name ||
+        dh?.profile?.SECURITY_NAME_ABBR ||
+        resolvedAsset,
+      currentQuote: buildTerminalQuote(dhQuote, bars),
+      fields: {
+        volume: { unit: '股' },
+        amount: { unit: '元' },
+      },
     };
   }
 
   function configureTerminal() {
     const route = getState().route;
-    const observation = selectAssetObservation(assetState.observation ? [assetState.observation] : [], route);
-    const key = `${observation?.asset_type || route.assetType}:${observation?.asset || route.asset}:${observation?.blocks?.history?.dataset?.dataset_id || ''}`;
-    const rows = observation ? assetState.rows.history || emptyAssetHistory : emptyAssetHistory;
-    const metadata = terminalMetadata(observation);
+    const dh = activeDataHubSnapshot();
+    const rawRows = dh?.klineRows?.length ? dh.klineRows : emptyAssetHistory;
+    const rows = rawRows.length
+      ? enrichBarsForChips(rawRows, { profile: dh?.profile, holdersSummary: dh?.holdersSummary })
+      : emptyAssetHistory;
+    const resolvedAsset = normalizeAssetSymbol(route.asset || dh?.symbol || assetDataHub.state.symbol || '');
+    const shareBasis = deriveShareBasis(dh?.profile, dh?.holdersSummary);
+    const key = `${route.assetType || 'stock'}:${resolvedAsset}:${dh?.klineMeta?.asOf || ''}`;
+    const metadata = terminalMetadata();
     const signature = JSON.stringify({
       key,
+      rowCount: rows.length,
+      shareBasis: shareBasis ? Math.round(shareBasis) : 0,
       accountIdentity: metadata.accountIdentity,
-      dataset: observation?.blocks?.history?.dataset,
-      frequency: metadata.frequency,
-      adjustment: metadata.adjustment,
       historySource: metadata.historySource,
-      historyJob: metadata.historyJob,
-      panels: assetState.preferences?.panels,
-      chipSettings: assetState.preferences?.chip_settings,
-      favorites: assetState.preferences?.favorites,
-      indicatorSettings: assetState.preferences?.indicator_settings,
+      panels: personalState.preferences?.panels,
+      chipSettings: personalState.preferences?.chip_settings,
+      favorites: personalState.preferences?.favorites,
+      indicatorSettings: personalState.preferences?.indicator_settings,
     });
-    if (configuredAssetHistory === rows && configuredAssetSignature === signature) return;
-    if (assetChart.configure(rows, key, metadata, assetState.preferences) !== false) {
-      configuredAssetHistory = rows;
+    if (configuredAssetHistory === rawRows && configuredAssetSignature === signature) return;
+    if (assetChart.configure(rows, key, metadata, personalState.preferences) !== false) {
+      configuredAssetHistory = rawRows;
       configuredAssetSignature = signature;
     }
-  }
-
-  function paintAssetWorkspace() {
-    const route = getState().route;
-    const state = getState();
-    const page = root.querySelector('[data-asset-identity]');
-    if (page?.dataset?.rwbReactAsset === 'true') return false;
-    if (!updateAssetSummary(page, topicProps()) || !paintAssetTopic()) return false;
-    configureTerminal();
-    syncAssetResearch();
-    assetIntraday.mount(
-      page,
-      selectAssetObservation(assetState.observation ? [assetState.observation] : [], route),
-      String(globalThis.__RWB_USER_ID__ || 'single-user'),
-    );
-    assetMinuteK.mount(
-      page,
-      selectAssetObservation(assetState.observation ? [assetState.observation] : [], route),
-      String(globalThis.__RWB_USER_ID__ || 'single-user'),
-      assetState.preferences,
-    );
-    assetSearch?.update({ asset: route.asset || assetState.observation?.asset || '' });
-    const notices = page.querySelector('[data-asset-workspace-notices]');
-    if (notices) notices.insertAdjacentHTML('afterbegin', `${notice(state.error)}${notice(getSuccess(), 'success')}`);
-    return true;
   }
 
   function setMetricsDrawer(open, focus = true) {
@@ -244,82 +346,65 @@ export function createAssetPageBridge({
 
   function mountIndicators(keepTerminal = false) {
     if (!isAssetPage()) return;
-    const route = getState().route;
     const page = root.querySelector('[data-asset-identity]');
     if (!page) return;
     try {
       configureTerminal();
-      if (!keepTerminal) assetChart.mount(page.querySelector('[data-asset-chart-slot]'));
-      assetIntraday.mount(
-        page,
-        selectAssetObservation(assetState.observation ? [assetState.observation] : [], route),
-        String(globalThis.__RWB_USER_ID__ || 'single-user'),
-      );
-      assetMinuteK.mount(
-        page,
-        selectAssetObservation(assetState.observation ? [assetState.observation] : [], route),
-        String(globalThis.__RWB_USER_ID__ || 'single-user'),
-        assetState.preferences,
-      );
-      mountTopicIndicators(page);
-      const newsSlot = page.querySelector('[data-asset-news-slot]');
-      if (newsSlot && !newsSlot.childElementCount) {
-        newsSlot.innerHTML = renderAssetNews(assetNews.state);
+      const chartSlot = page.querySelector('[data-asset-chart-slot]');
+      if (chartSlot && (!keepTerminal || !chartSlot.childElementCount)) {
+        assetChart.mount(chartSlot);
       }
     } catch (error) {
-      safeLog('asset_indicators_mount_failed', { error: error.name });
+      safeLog?.('asset_indicators_mount_failed', { error: error?.name || 'error' });
     }
   }
 
   function mountSearchSlot() {
     const route = getState().route;
     const assetSearchSlot = root.querySelector('[data-asset-search-slot]');
-    if (assetSearchSlot) {
-      assetSearch = mountAssetSearch(assetSearchSlot, {
-        api,
-        account: () => globalThis.__RWB_USER_ID__ || 'local',
-        asset: route.asset || assetState.observation?.asset || '',
-        onSelect: (item) => {
-          location.hash = assetHref(item.asset, 'stock', route.assetView || 'overview');
-        },
-      });
+    const currentAsset = normalizeAssetSymbol(route.asset || assetDataHub.state.symbol || '');
+    if (!assetSearchSlot) {
+      assetSearch?.dispose();
+      assetSearch = null;
+      mountedSearchSlot = null;
+      return;
     }
+    if (
+      assetSearch &&
+      mountedSearchSlot === assetSearchSlot &&
+      assetSearchSlot.querySelector?.('#asset-search-input')
+    ) {
+      assetSearch.update({ asset: currentAsset });
+      return;
+    }
+    assetSearch?.dispose();
+    mountedSearchSlot = assetSearchSlot;
+    assetSearch = mountAssetSearch(assetSearchSlot, {
+      api,
+      account: () => globalThis.__RWB_USER_ID__ || 'local',
+      asset: currentAsset,
+      onSelect: (item) => {
+        location.hash = assetHref(normalizeAssetSymbol(item.asset), 'stock', route.assetView || 'overview');
+      },
+    });
   }
 
-  function disposeBeforePaint(persistentAssetTerminal) {
-    assetSearch?.dispose();
-    assetSearch = null;
-    if (!persistentAssetTerminal) {
-      assetMinuteK.dispose();
-      assetIntraday.dispose();
+  function disposeBeforePaint(keepAssetChartAlive) {
+    if (!keepAssetChartAlive) {
+      assetSearch?.dispose();
+      assetSearch = null;
+      mountedSearchSlot = null;
       assetChart.dispose();
     }
-    assetCapitalFlow?.dispose();
-    assetCapitalFlow = null;
   }
 
-  async function pollObservation(record, ticket) {
-    const deadline = Date.now() + 240000;
-    while (
-      record.status === 'running' &&
-      Date.now() < deadline &&
-      ticket === getPageGeneration() &&
-      isAssetPage()
-    ) {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      if (ticket !== getPageGeneration() || !isAssetPage()) return record;
-      record = await api.assetObservation(record.id);
-      if (ticket !== getPageGeneration()) return record;
-      assetState.observation = record;
-      render();
-    }
-    return record;
+  function cancel() {
+    assetChart.cancel();
+    assetDataHub.cancel();
   }
 
-  async function handleClick(event, loadAssetWorkspace) {
+  async function handleClick(event) {
     if (!isAssetPage()) return false;
-    const state = getState();
-    const route = state.route;
     if (event.target.closest?.('[data-asset-metrics-toggle]')) {
       setMetricsDrawer(!root.querySelector('.asset-wind-metrics')?.classList.contains('is-open'));
       return true;
@@ -329,57 +414,6 @@ export function createAssetPageBridge({
       return true;
     }
     if (assetChart.handle(event)) return true;
-    if (event.target.closest?.('[data-asset-news-refresh]')) {
-      await assetNews.activate(route, { refresh: true });
-      return true;
-    }
-    const newsRow = event.target.closest?.('[data-asset-news-select]');
-    if (newsRow) {
-      assetNews.select(Number(newsRow.dataset.assetNewsSelect));
-      return true;
-    }
-    if (event.target.closest?.('[data-asset-news-more]')) {
-      assetNews.more();
-      return true;
-    }
-    const loadBlock = event.target.closest?.('[data-asset-block-load]');
-    if (loadBlock) {
-      event.preventDefault();
-      delete assetState.errors.topic;
-      try {
-        await assetWorkspace.loadBlock(loadBlock.dataset.assetBlockLoad, { refresh: true });
-      } catch (error) {
-        assetState.errors.topic = error.message || '区块读取失败，请重试。';
-        safeLog('asset_block_load_failed', { status: 'error' });
-        paintAssetTopic();
-      }
-      return true;
-    }
-    const refreshBlock = event.target.closest?.('[data-asset-block-refresh]');
-    if (refreshBlock && assetState.observation && !getWorkbenchBusy()) {
-      const ticket = getPageGeneration();
-      setWorkbenchBusy(true);
-      state.error = '';
-      render();
-      try {
-        const record = await api.refreshAssetBlock(
-          assetState.observation.id,
-          refreshBlock.dataset.assetBlockRefresh,
-          crypto.randomUUID(),
-        );
-        await pollObservation(record, ticket);
-        if (ticket === getPageGeneration()) await loadAssetWorkspace();
-      } catch (error) {
-        if (ticket === getPageGeneration()) state.error = error.message;
-        safeLog('asset_block_refresh_failed');
-      } finally {
-        if (ticket === getPageGeneration() && isAssetPage()) {
-          setWorkbenchBusy(false);
-          render();
-        }
-      }
-      return true;
-    }
     return false;
   }
 
@@ -420,10 +454,7 @@ export function createAssetPageBridge({
 
   return {
     get state() {
-      return assetState;
-    },
-    set state(val) {
-      assetState = val;
+      return personalState;
     },
     get topicNavigation() {
       return assetTopicNavigation;
@@ -432,21 +463,15 @@ export function createAssetPageBridge({
       assetTopicNavigation = val;
     },
     isAssetPage,
-    assetWorkspace,
-    assetNews,
+    assetDataHub,
     assetChart,
-    assetIntraday,
-    assetMinuteK,
-    topicProps,
-    mountTopicIndicators,
-    paintAssetTopic,
-    paintAssetWorkspace,
+    loadPersonal,
     configureTerminal,
     setMetricsDrawer,
     mountIndicators,
     mountSearchSlot,
     disposeBeforePaint,
-    pollObservation,
+    cancel,
     handleClick,
     handleKeydown,
   };

@@ -348,3 +348,143 @@ class DataHubBackend(FrozenBackend):
         return await self._request(
             backend, "POST", "/api/research/data/queries/" + canonical_id(query_id) + "/cancel"
         )
+
+    async def list_skills(
+        self,
+        record,
+        *,
+        institute_group: str | None = None,
+        scope: str | None = None,
+        query: str | None = None,
+    ) -> dict:
+        """List enabled public skills (built-in and user-created) for this account."""
+        if CONFIGURED_DATA_SCOPE not in record.scopes:
+            raise ReadError("access_denied")
+        backend = await self._backend(record.user_id)
+        payload = await self._request(backend, "GET", "/api/research/capabilities?kind=skill")
+        raw_items = payload.get("items") if isinstance(payload, dict) else []
+        if not isinstance(raw_items, list):
+            raise ReadError("skills_catalog_invalid")
+        group_filter = (institute_group or "").strip().lower()
+        scope_filter = (scope or "").strip().lower()
+        query_filter = (query or "").strip().lower()
+        skills: list[dict] = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            if item.get("kind") != "skill" or item.get("enabled") is not True:
+                continue
+            if item.get("catalog_visibility") == "internal":
+                continue
+            meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+            item_group = str(item.get("institute_group") or "").strip()
+            item_scope = str(item.get("skill_scope") or "").strip()
+            if group_filter:
+                if group_filter == "investors":
+                    if not item_group.startswith("investors"):
+                        continue
+                elif item_group.lower() != group_filter:
+                    continue
+            if scope_filter and item_scope.lower() != scope_filter:
+                continue
+            item_id = str(item.get("id") or "")
+            item_name = str(item.get("name") or item_id)
+            item_desc = str(item.get("description") or "")
+            if query_filter:
+                haystack = f"{item_id} {item_name} {item_desc} {item_group}".lower()
+                if query_filter not in haystack:
+                    continue
+            skills.append(
+                {
+                    "id": item_id,
+                    "name": item_name,
+                    "description": item_desc,
+                    "builtin": bool(item.get("builtin")),
+                    "institute_group": item_group,
+                    "institute_group_name": str(item.get("institute_group_name") or ""),
+                    "skill_scope": item_scope,
+                    "skill_scope_label": str(item.get("skill_scope_label") or ""),
+                    "required_tools": list(meta.get("required_tools") or []),
+                    "inputs": [
+                        {
+                            "name": str(inp.get("name") or ""),
+                            "label": str(inp.get("label") or ""),
+                            "type": str(inp.get("type") or "text"),
+                            "required": bool(inp.get("required")),
+                        }
+                        for inp in (meta.get("inputs") or [])
+                        if isinstance(inp, dict)
+                    ],
+                }
+            )
+        log.info("mcp_skills_listed", count=len(skills))
+        return {"total": len(skills), "skills": skills[:120]}
+
+    async def get_skill_guide(
+        self,
+        record,
+        skill_id: str,
+        *,
+        include_references: bool = False,
+    ) -> dict:
+        """Read full SKILL.md guide, bound tools, and optional reference index for one enabled public skill."""
+        if CONFIGURED_DATA_SCOPE not in record.scopes:
+            raise ReadError("access_denied")
+        clean_id = str(skill_id or "").strip()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,99}", clean_id):
+            raise ReadError("invalid_skill_id")
+        backend = await self._backend(record.user_id)
+        item = await self._request(backend, "GET", f"/api/research/capabilities/{clean_id}")
+        if (
+            not isinstance(item, dict)
+            or item.get("kind") != "skill"
+            or item.get("enabled") is not True
+            or item.get("catalog_visibility") == "internal"
+        ):
+            raise ReadError("skill_not_found")
+        draft = item.get("draft") if isinstance(item.get("draft"), dict) else {}
+        current_ver = (
+            item.get("current_version") if isinstance(item.get("current_version"), dict) else {}
+        )
+        meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+        instructions = str(
+            current_ver.get("instructions")
+            or draft.get("instructions")
+            or item.get("instructions")
+            or ""
+        )
+        files = current_ver.get("files") or draft.get("files") or []
+        ref_paths: list[str] = []
+        ref_excerpts: dict[str, str] = {}
+        budget_left = 12000
+        if isinstance(files, list):
+            for entry in files:
+                if not isinstance(entry, dict):
+                    continue
+                rel_path = str(entry.get("path") or "")
+                if not rel_path.startswith("references/"):
+                    continue
+                ref_paths.append(rel_path)
+                if include_references and budget_left > 0 and isinstance(entry.get("content"), str):
+                    text = entry["content"][:budget_left]
+                    ref_excerpts[rel_path] = text
+                    budget_left -= len(text)
+        result = {
+            "id": str(item.get("id") or clean_id),
+            "name": str(item.get("name") or clean_id),
+            "description": str(item.get("description") or ""),
+            "builtin": bool(item.get("builtin")),
+            "institute_group": str(item.get("institute_group") or ""),
+            "institute_group_name": str(item.get("institute_group_name") or ""),
+            "skill_scope": str(item.get("skill_scope") or ""),
+            "skill_scope_label": str(item.get("skill_scope_label") or ""),
+            "required_tools": list(meta.get("required_tools") or []),
+            "inputs": list(meta.get("inputs") or []),
+            "default_formats": list(meta.get("default_formats") or []),
+            "instructions": instructions,
+            "references": ref_paths,
+        }
+        if include_references:
+            result["reference_contents"] = ref_excerpts
+        log.info("mcp_skill_guide_read", skill_id=clean_id, include_references=include_references)
+        return result

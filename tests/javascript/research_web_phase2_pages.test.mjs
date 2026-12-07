@@ -706,9 +706,18 @@ test('shell-bridge workspace models project FinGPT, Market (6 views), and Assets
     accountNamespace: 'acct-9',
     draftInstanceId: 'acct-9:assets',
     route: { page: 'assets', asset: '600519.SH', assetType: 'stock', assetView: 'capital' },
+    assetDataHubState: {
+      symbol: '600519.SH',
+      assetType: 'stock',
+      data: {
+        symbol: '600519.SH',
+        quote: { '简称': '贵州茅台', close: 1520, yclose: 1502 },
+        margin: [{ date: '2026-12-03', financing_balance: 18500000000, financing_buy: 600000000, financing_repay: 550000000, securities_lending_volume: 50000 }],
+        fundFlow: [],
+        errors: { fundFlow: '上游资金流暂不可用' },
+      },
+    },
     assetState: {
-      observation: { id: 'obs-1', asset: '600519.SH', asset_type: 'stock' },
-      rows: { overview: [{ name: '贵州茅台', price: 1520, change_pct: 1.2 }], capital: [{ date: '2026-12-03', net: 500 }] },
       watchlists: [{ id: 'w1', name: '核心持仓' }],
       notes: [{ id: 'n1', asset: '600519.SH', title: '研判', detail: '现金流充沛' }],
       alerts: [{ id: 'al1', asset: '600519.SH', field: 'price', operator: 'gte', threshold: 1600, enabled: true }],
@@ -727,8 +736,10 @@ test('shell-bridge workspace models project FinGPT, Market (6 views), and Assets
     },
   });
   assert.equal(aw.assetIdentity, 'stock:600519.SH');
+  assert.equal(aw.assetName, '贵州茅台');
   assert.equal(aw.activeTopic, 'capital');
   assert.equal(aw.topicTabs.length, 8);
+  assert.equal(aw.topicBlocks[0].id, 'capital-margin');
   assert.equal(aw.topicBlocks[0].rows.length, 1);
   assert.equal(aw.watchlistNames[0], '核心持仓');
   assert.equal(aw.personalNotes[0].detail, '现金流充沛');
@@ -1071,7 +1082,6 @@ test('AssetWorkspace isolates <rwb-watchlist-import> per account/draft, supports
     assert.ok(container.querySelector('[data-asset-identity="stock:600519.SH"]'));
     assert.ok(container.querySelector('[data-asset-chart-slot]'));
     assert.ok(container.querySelector('[data-asset-topic-slot]'));
-    assert.ok(container.querySelector('[data-asset-research-slot]'));
     assert.ok(container.querySelector('[data-asset-workspace-notices]'));
     assert.equal(env.chartJsCalls.created, 1);
     assert.equal(container.querySelector('[data-capital-flow-canvas]').getAttribute('data-chart-ready'), 'true');

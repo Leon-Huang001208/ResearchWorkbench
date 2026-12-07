@@ -20,3 +20,14 @@ description: 解释竞价、盘口深度、买卖价差、成交冲击、跳空�
 
 - Kyle（1985），信息、噪声交易与价格冲击。[论文](https://doi.org/10.2307/1913210)
 - 核对实际证券的市场规则和历史有效日期。[上交所规则](https://www.sse.com.cn/lawandrules/) · [港交所市场运作](https://www.hkex.com.hk/Services/Trading/Securities/Overview?sc_lang=en)
+
+## 规范数据工具（DataHub）
+优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
+- `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
+- `get_stock_quote`：获取 1–20 只沪深 A 股快照、交易所/板块分页快照、分钟线或新浪报价原文
+- `get_stock_kline`：获取单只沪深 A 股（不复权/分钟 K/近端样本）或美股（.US）K 线
+- `get_stock_market_snapshot`：分页获取新浪沪深 A 股全市场行情快照原生字段
+- `get_stock_limit_up_pool`：获取指定交易日的东财沪深 A 股涨停池
+- `get_stock_billboard`：按证券分页获取东财个股龙虎榜上榜日期、原因与净买入
+- `get_stock_technicals`：默认取近 60 个日历日内个股资金流向（dataset="fund_flow"，必填 start_date/end_date）；技术指标（MACD/RSI/BOLL）待接入
+- `get_option_chain`：获取期权日行情、隐含波动率（IV）、希腊字母与 PCR 数据

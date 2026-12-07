@@ -11,3 +11,20 @@ description: 基于实际市场资讯与数据快照筛选重要事件、解释�
 4. 将事实、来源原文摘要和分析判断分开。每个数字注明日期、单位及来源；无法从快照核对的内容标为待验证。
 5. 需要文件时，使用 `templates/report.md` 和 `scripts/workflow.py` 生成 DOCX、HTML、XLSX。三种文件必须引用同一数据集编号、哈希和截止时间；文件未生成则说明未完成原因。
 6. 返回实际文件名、主要市场事件、可能影响、反向证据、数据缺口与下一步核对项。不提供个性化交易指令。
+
+## 规范数据工具（DataHub）
+本能力已整合「每日市场简报」结构化复盘职责，覆盖大盘指数、全市场涨跌、涨停池、龙虎榜、资金流、两融与财经快讯。
+
+优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
+- `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
+- `get_index_quote`：获取单个沪深指数或全球九指数最新可得快照，或沪深指数分钟线
+- `get_index_kline`：获取单个沪深指数或全球指数不复权历史日 K 线
+- `get_index_technicals`：获取东财行业/概念板块资金流向，或 question 问答
+- `get_stock_market_snapshot`：分页获取新浪沪深 A 股全市场行情快照原生字段
+- `get_stock_limit_up_pool`：获取指定交易日的东财沪深 A 股涨停池
+- `get_stock_billboard`：按证券分页获取东财个股龙虎榜上榜日期、原因与净买入
+- `get_stock_fund_flow`：获取沪深个股资金流（区间少于 60 天）
+- `get_stock_margin_trading`：获取沪深个股融资融券
+- `get_financial_news`：获取最近 1–100 条财经电报快讯快照（支持可选关键词与 top_k）
+- `get_intel_feed`：读取 Golddata 情报雷达、精选事件、报告、雷达及财经快讯流
+- `get_trading_calendar`：查询 CN 权威已发布开闭市交易日历

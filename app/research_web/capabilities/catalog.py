@@ -37,6 +37,7 @@ from .seeds import (
     LEGACY_DATA_SCOPE_DRAFTS,
     LEGACY_STAGE2_SCRIPT_SHA256,
     LEGACY_STAGE3_SCRIPT_SHA256,
+    PROMOTED_DATAHUB_SKILLS,
     RECEIPT_GATED_SKILLS,
     builtin_initial_status,
     seed_packages,
@@ -292,6 +293,7 @@ class CapabilityCatalog:
             self._migrate_data_scope_builtins(builtins)
             self._migrate_pack_runtime_relocations(builtins)
             self._migrate_datahub_canonical_tools(builtins)
+            self._migrate_swarm_skill_overhaul(builtins)
             self._audit_enabled_receipt_gates()
         except (OSError, ValueError, KeyError, TypeError) as exc:
             log.error("capability_catalog_unreadable", error_type=type(exc).__name__)
@@ -719,6 +721,72 @@ class CapabilityCatalog:
                 log.error(
                     "capability_datahub_canonical_tools_migration_failed",
                     capability_id=row["id"],
+                    error_type=type(exc).__name__,
+                )
+
+    def _migrate_swarm_skill_overhaul(self, builtins):
+        """Upgrade untouched pre-overhaul built-in skills to canonical 63 DataHub tools."""
+
+        if self.data.get("pending"):
+            return
+        marker = "## 规范数据工具（DataHub）"
+        for cid, seed in builtins.items():
+            if cid in RECEIPT_GATED_SKILLS:
+                continue
+            row = self.data["items"].get(cid)
+            if (
+                not row
+                or row.get("source") != "builtin"
+                or row.get("kind") != "skill"
+                or row.get("has_draft")
+                or not row.get("version")
+            ):
+                continue
+            active = row["versions"].get(str(row["version"]))
+            if not active:
+                continue
+            seed_instructions = str(seed.get("instructions") or "")
+            active_instructions = str(active.get("instructions") or "")
+            needs_overhaul = (
+                (marker in seed_instructions and marker not in active_instructions)
+                or (cid == "framework-research" and not active["metadata"].get("data_requirements"))
+                or (
+                    cid.endswith("-perspective")
+                    and (
+                        active["metadata"].get("name") != seed["metadata"].get("name")
+                        or "## 在 RWB 中执行" in active_instructions
+                    )
+                )
+            )
+            needs_promotion = cid in PROMOTED_DATAHUB_SKILLS and row.get("status") == "disabled"
+            if not needs_overhaul and not needs_promotion:
+                continue
+            seed_paths = {item.get("path") for item in seed.get("files", [])}
+            active_paths = {item.get("path") for item in active.get("files", [])}
+            if active_paths - seed_paths:
+                continue
+            original = copy.deepcopy(row)
+            try:
+                row["draft"] = self._draft(copy.deepcopy(seed))
+                row.update(has_draft=True, checks=None, updated_at=time.time())
+                target_status = "enabled" if cid in PROMOTED_DATAHUB_SKILLS else row["status"]
+                self.publish(
+                    cid,
+                    _allow_builtin_migration=True,
+                    _status=target_status,
+                )
+                log.info(
+                    "capability_swarm_skill_overhaul_migrated",
+                    capability_id=cid,
+                    version=row["version"],
+                    promoted=cid in PROMOTED_DATAHUB_SKILLS,
+                )
+            except (OSError, CapabilityError, ValueError, TypeError) as exc:
+                self.data["items"][cid] = original
+                self.save()
+                log.error(
+                    "capability_swarm_skill_overhaul_migration_failed",
+                    capability_id=cid,
                     error_type=type(exc).__name__,
                 )
 

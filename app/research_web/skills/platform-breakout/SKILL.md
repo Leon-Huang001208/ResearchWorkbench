@@ -8,4 +8,15 @@ description: 对单标的或最多 50 个明确观察标的执行先验窗口平
 
 每次接受一个标的或最多 50 个明确观察标的，每标的最多 1,000 行、合计最多 50,000 行；禁止全市场多年分钟扫描。日期须逐标的严格递增，最新日期等于截止日，OHLC、证券身份、交易日历、单位与前复权口径必须等价。历史不足返回 `insufficient_history`，重复日期和不等价数据失败关闭。
 
-输出是研究信号，不是交易或下单指令；样本、条件、反例、失效条件与数据截止日全部保留。原候选 Skill 制品在指定来源树中不可用，provenance 明确 `source unavailable`，未补造完整 SHA-256；因此 DataHub 映射 `callable=false`、catalog 初始 disabled，只有真实外部宿主登记器的 v2 HMAC receipt 才能启用。
+输出是研究信号，不是交易或下单指令；样本、条件、反例、失效条件与数据截止日全部保留。
+
+## 规范数据工具（DataHub）
+本技能支持 **双模式执行**：
+1. **在线拉数 + 确定性计算**：优先通过下方当前 Runtime 已暴露的规范 DataHub 工具获取原始序列/持仓/估值数据，核对日期、币种、复权及口径后整理为符合 `references/input-schema.json` 的输入 JSON（`provider="user_input"`），再运行 `scripts/calculate.py` 输出可复现结果。
+2. **本地结构化文件直算**：用户已上传符合契约的 JSON/数据文件时，直接校验口径并执行 `scripts/calculate.py`。
+
+优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
+- `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
+- `get_stock_kline`：获取单只沪深 A 股（不复权/分钟 K/近端样本）或美股（.US）K 线
+- `get_stock_quote`：获取 1–20 只沪深 A 股快照、交易所/板块分页快照、分钟线或新浪报价原文
+- `get_trading_calendar`：查询 CN 权威已发布开闭市交易日历

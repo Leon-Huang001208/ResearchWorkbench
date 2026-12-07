@@ -9,12 +9,15 @@ import re
 from pathlib import Path
 from typing import Any
 
+from core.observability import get_logger
+
 from .. import RUNTIME_CONTRACT
 from ..datahub.catalog import build_catalog
 from ..datahub.connections import MySQLConnectionStore
 from ..datahub.task_contracts import TASKS, dsh_schema_document, tool_availability_detail
 from .models import CapabilityError
 
+log = get_logger(__name__)
 PIN = RUNTIME_CONTRACT.dsh_commit
 LEGACY_TO_CANONICAL_DEFAULT: dict[str, str] = {
     "datahub_search_assets": "search_assets",
@@ -436,7 +439,11 @@ WORKFLOW_TOOL_DECLARATIONS = {
 }
 
 
-def tool_catalog(data_root: Path | None = None):
+def tool_catalog(
+    data_root: Path | None = None,
+    *,
+    tool_telemetry: dict[str, dict[str, Any]] | None = None,
+):
     runtime_dir = Path(__file__).parents[1] / "runtime"
     guard = (runtime_dir / "guard.mjs").read_text(encoding="utf-8")
     match = re.search(
@@ -458,6 +465,19 @@ def tool_catalog(data_root: Path | None = None):
     manifest_tools = manifest.get("tools")
     if not isinstance(manifest_tools, dict):
         raise CapabilityError("原生工具 schema 声明不可核对", "tool_registry_unavailable", 503)
+    doc_tools: dict[str, Any] = {}
+    docs_path = runtime_dir / "datahub-tools-docs.json"
+    if docs_path.is_file():
+        try:
+            docs_payload = json.loads(docs_path.read_text(encoding="utf-8"))
+            if isinstance(docs_payload.get("tools"), dict):
+                doc_tools = docs_payload["tools"]
+        except (OSError, json.JSONDecodeError) as exc:
+            log.warning(
+                "datahub_tool_docs_load_failed",
+                path=str(docs_path),
+                error_type=type(exc).__name__,
+            )
     if "...DATAHUB_TOOLS" in match[1]:
         allowed.update(manifest_tools)
     items = []
@@ -510,6 +530,8 @@ def tool_catalog(data_root: Path | None = None):
     statuses = MySQLConnectionStore(data_root).statuses() if data_root is not None else None
     data_catalog = build_catalog(connection_statuses=statuses)
     capabilities = {item["id"]: item for item in data_catalog["capabilities"]}
+    source_by_id = {item["id"]: item for item in data_catalog["sources"]}
+    telemetry_map = tool_telemetry if isinstance(tool_telemetry, dict) else {}
     for tool_id, task in TASKS.items():
         if tool_id not in allowed or tool_id not in manifest_tools:
             continue
@@ -519,6 +541,44 @@ def tool_catalog(data_root: Path | None = None):
         manifest_entry = (
             manifest_tools.get(tool_id) if isinstance(manifest_tools.get(tool_id), dict) else {}
         )
+        doc_entry = doc_tools.get(tool_id) if isinstance(doc_tools.get(tool_id), dict) else None
+        raw_bindings = sorted(
+            (
+                binding
+                for binding in data_catalog["bindings"]
+                if binding["capability_id"] == task.capability
+            ),
+            key=lambda b: (int(b.get("priority", 99)), str(b.get("source_id") or "")),
+        )
+        primary_assigned = False
+        source_bindings = []
+        for binding in raw_bindings:
+            src_id = str(binding.get("source_id") or "")
+            src_info = source_by_id.get(src_id, {})
+            readiness = (
+                src_info.get("readiness") if isinstance(src_info.get("readiness"), dict) else {}
+            )
+            implemented = bool(binding.get("implemented", True))
+            callable_now = bool(
+                implemented and readiness.get("callable") and readiness.get("allowed")
+            )
+            is_primary = callable_now and not primary_assigned
+            if is_primary:
+                primary_assigned = True
+            source_bindings.append(
+                {
+                    "source_id": src_id,
+                    "source_name": str(src_info.get("name") or src_id),
+                    "priority": int(binding.get("priority", 99)),
+                    "datasets": list(binding.get("datasets") or []),
+                    "implemented": implemented,
+                    "callable": callable_now,
+                    "is_primary": is_primary,
+                    "health": str(readiness.get("health") or "unknown"),
+                    "fee": str(src_info.get("fee") or ""),
+                }
+            )
+        last_run = telemetry_map.get(tool_id)
         items.append(
             {
                 "id": tool_id,
@@ -528,6 +588,7 @@ def tool_catalog(data_root: Path | None = None):
                 "capability": task.capability,
                 "business_fields": list(manifest_entry.get("business_fields") or []),
                 "description": task.description,
+                "doc": doc_entry,
                 "selectable": selectable,
                 "read_only": True,
                 "parameters": dsh_schema_document(task.schema),
@@ -542,10 +603,10 @@ def tool_catalog(data_root: Path | None = None):
                 "availability_detail": availability_detail,
                 "execution_surface": "dsh_native",
                 "data_sources": {
-                    binding["source_id"]: binding["datasets"]
-                    for binding in data_catalog["bindings"]
-                    if binding["capability_id"] == task.capability
+                    binding["source_id"]: binding["datasets"] for binding in raw_bindings
                 },
+                "source_bindings": source_bindings,
+                "last_run": dict(last_run) if isinstance(last_run, dict) else None,
             }
         )
     for tool_id, (name, description, fields) in WORKFLOW_TOOL_DECLARATIONS.items():

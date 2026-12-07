@@ -16,9 +16,26 @@
         "required": true
       }
     ],
-    "required_tools": [],
+    "required_tools": [
+      "web_search",
+      "get_financial_news",
+      "get_intel_feed",
+      "get_stock_limit_up_pool",
+      "get_stock_billboard",
+      "get_stock_fund_flow",
+      "get_index_technicals"
+    ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "search_news",
+        "dataset": "telegram",
+        "required": false,
+        "omit_sections": [
+          "市场叙事与题材热度实时补充"
+        ]
+      }
+    ],
     "purpose": "分析《乌合之众》、信息级联、题材扩散和盘中退潮。",
     "materials": "观察时间、主题成分、消息与同期行情。",
     "example": "题材只剩龙头在涨，叙事还在扩散吗？",
@@ -26,10 +43,19 @@
     "limits": "可用所提供的资料独立分析，额外取数依赖会话授权；缺关键证据时输出条件式判断。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "available",
+      "status": "limited",
       "admitted": true,
-      "missing": [],
-      "omitted_sections": []
+      "missing": [
+        {
+          "capability": "search_news",
+          "dataset": "telegram",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "市场叙事与题材热度实时补充"
+      ]
     }
   },
   "behavioral-finance-analysis": {
@@ -44,9 +70,25 @@
         "required": true
       }
     ],
-    "required_tools": [],
+    "required_tools": [
+      "web_search",
+      "get_stock_kline",
+      "get_stock_equity_holders",
+      "get_stock_fund_flow",
+      "get_stock_margin_trading",
+      "get_financial_news"
+    ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "历史价格锚点与回撤序列补充"
+        ]
+      }
+    ],
     "purpose": "分析锚定、近期偏差、处置效应和过度自信。",
     "materials": "决策及其时间、当时证据、可用交易或预测记录。",
     "example": "这次高开会不会让我锚定在原来的看多结论？",
@@ -54,10 +96,19 @@
     "limits": "可用所提供的资料独立分析，额外取数依赖会话授权；缺关键证据时输出条件式判断。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "available",
+      "status": "limited",
       "admitted": true,
-      "missing": [],
-      "omitted_sections": []
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "历史价格锚点与回撤序列补充"
+      ]
     }
   },
   "market-game-theory": {
@@ -72,9 +123,26 @@
         "required": true
       }
     ],
-    "required_tools": [],
+    "required_tools": [
+      "web_search",
+      "get_stock_billboard",
+      "get_stock_equity_holders",
+      "get_futures_positions",
+      "get_option_chain",
+      "get_prediction_market_odds",
+      "get_financial_news"
+    ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "search_news",
+        "dataset": "telegram",
+        "required": false,
+        "omit_sections": [
+          "博弈参与者公开动向补充"
+        ]
+      }
+    ],
     "purpose": "用纳什均衡、占优策略、囚徒困境、智猪博弈及其他博弈推演行动。",
     "materials": "参与者、候选行动、收益与约束证据。",
     "example": "各家基金拥挤持仓退出会构成囚徒困境吗？",
@@ -82,10 +150,19 @@
     "limits": "可用所提供的资料独立分析，额外取数依赖会话授权；缺关键证据时输出条件式判断。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "available",
+      "status": "limited",
       "admitted": true,
-      "missing": [],
-      "omitted_sections": []
+      "missing": [
+        {
+          "capability": "search_news",
+          "dataset": "telegram",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "博弈参与者公开动向补充"
+      ]
     }
   },
   "market-microstructure-analysis": {
@@ -100,9 +177,27 @@
         "required": true
       }
     ],
-    "required_tools": [],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_quote",
+      "get_stock_kline",
+      "get_stock_market_snapshot",
+      "get_stock_limit_up_pool",
+      "get_stock_billboard",
+      "get_stock_technicals",
+      "get_option_chain"
+    ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "market_snapshot",
+        "dataset": "quotes",
+        "required": false,
+        "omit_sections": [
+          "盘口与涨停池实时行情补充"
+        ]
+      }
+    ],
     "purpose": "研究盘口、竞价、流动性和成交冲击。",
     "materials": "交易市场、时间窗、分钟线或盘口、当日规则。",
     "example": "这次放量炸板是重新定价还是流动性突然收缩？",
@@ -110,10 +205,19 @@
     "limits": "可用所提供的资料独立分析，额外取数依赖会话授权；缺关键证据时输出条件式判断。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "available",
+      "status": "limited",
       "admitted": true,
-      "missing": [],
-      "omitted_sections": []
+      "missing": [
+        {
+          "capability": "market_snapshot",
+          "dataset": "quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "盘口与涨停池实时行情补充"
+      ]
     }
   },
   "flows-positioning-analysis": {
@@ -128,9 +232,27 @@
         "required": true
       }
     ],
-    "required_tools": [],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_fund_flow",
+      "get_stock_margin_trading",
+      "get_index_technicals",
+      "get_global_fund_flows",
+      "get_futures_positions",
+      "get_option_chain",
+      "get_stock_billboard"
+    ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "market_activity",
+        "dataset": "fund_flow",
+        "required": false,
+        "omit_sections": [
+          "个股与板块资金流实时补充"
+        ]
+      }
+    ],
     "purpose": "研究指数调仓、ETF 申赎、去杠杆、回补和对冲压力。",
     "materials": "资金事件、流向或仓位、口径与披露时间。",
     "example": "调仓生效日哪类资金可能在尾盘集中交易？",
@@ -138,10 +260,19 @@
     "limits": "可用所提供的资料独立分析，额外取数依赖会话授权；缺关键证据时输出条件式判断。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "available",
+      "status": "limited",
       "admitted": true,
-      "missing": [],
-      "omitted_sections": []
+      "missing": [
+        {
+          "capability": "market_activity",
+          "dataset": "fund_flow",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "个股与板块资金流实时补充"
+      ]
     }
   },
   "expectation-gap-analysis": {
@@ -156,9 +287,28 @@
         "required": true
       }
     ],
-    "required_tools": [],
+    "required_tools": [
+      "web_search",
+      "get_stock_disclosure",
+      "get_company_announcements",
+      "get_earnings_transcript",
+      "search_research_reports",
+      "read_research_report",
+      "get_stock_kline",
+      "get_stock_quote",
+      "get_prediction_market_odds"
+    ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "search_research",
+        "dataset": "report_search",
+        "required": false,
+        "omit_sections": [
+          "卖方一致预期研报检索补充"
+        ]
+      }
+    ],
     "purpose": "研究事前共识、公告新增信息与事件窗口定价。",
     "materials": "原始披露、同口径事前预期、证券及基准表现。",
     "example": "财报超预期但指引下修，怎样解释高开回落？",
@@ -166,10 +316,19 @@
     "limits": "可用所提供的资料独立分析，额外取数依赖会话授权；缺关键证据时输出条件式判断。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "available",
+      "status": "limited",
       "admitted": true,
-      "missing": [],
-      "omitted_sections": []
+      "missing": [
+        {
+          "capability": "search_research",
+          "dataset": "report_search",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "卖方一致预期研报检索补充"
+      ]
     }
   },
   "political-policy-analysis": {
@@ -184,9 +343,26 @@
         "required": true
       }
     ],
-    "required_tools": [],
+    "required_tools": [
+      "web_search",
+      "get_financial_news",
+      "get_intel_feed",
+      "get_economic_calendar",
+      "get_prediction_market_odds",
+      "search_announcements",
+      "get_company_announcements"
+    ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "search_news",
+        "dataset": "telegram",
+        "required": false,
+        "omit_sections": [
+          "政策快讯与日程实时补充"
+        ]
+      }
+    ],
     "purpose": "研究选举、立法和监管的权责、执行及市场传导。",
     "materials": "发布原件、现行规则、市场敞口、明示假设。",
     "example": "这项补贴从草案到执行，谁真正拿到钱？",
@@ -194,10 +370,19 @@
     "limits": "可用所提供的资料独立分析，额外取数依赖会话授权；缺关键证据时输出条件式判断。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "available",
+      "status": "limited",
       "admitted": true,
-      "missing": [],
-      "omitted_sections": []
+      "missing": [
+        {
+          "capability": "search_news",
+          "dataset": "telegram",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "政策快讯与日程实时补充"
+      ]
     }
   },
   "cross-market-comparison": {
@@ -212,9 +397,27 @@
         "required": true
       }
     ],
-    "required_tools": [],
+    "required_tools": [
+      "web_search",
+      "get_index_quote",
+      "get_index_kline",
+      "get_stock_quote",
+      "get_stock_kline",
+      "get_stock_financials",
+      "get_economic_series",
+      "get_global_fund_flows"
+    ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "quotes",
+        "required": false,
+        "omit_sections": [
+          "跨市场指数行情实时对比"
+        ]
+      }
+    ],
     "purpose": "对照 A 股、港股、美股在制度、参与者和信息环境上的差异。",
     "materials": "配对证券、时间窗、汇率、基准及市场规则。",
     "example": "同一家公司 A/H 股对同一个政策为何反应不同？",
@@ -222,10 +425,19 @@
     "limits": "可用所提供的资料独立分析，额外取数依赖会话授权；缺关键证据时输出条件式判断。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "available",
+      "status": "limited",
       "admitted": true,
-      "missing": [],
-      "omitted_sections": []
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "跨市场指数行情实时对比"
+      ]
     }
   },
   "document-reading": {
@@ -242,10 +454,22 @@
     ],
     "required_tools": [
       "research_run_script",
-      "get_financial_news"
+      "get_financial_news",
+      "get_stock_disclosure",
+      "read_research_report",
+      "get_earnings_transcript"
     ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "search_news",
+        "dataset": "telegram",
+        "required": false,
+        "omit_sections": [
+          "实时财经快讯补充"
+        ]
+      }
+    ],
     "purpose": "从指定材料提取事实、观点和待查问题，适合已有原件的阅读任务。",
     "materials": "提供原件、希望定位的段落或指标、时点及交付范围。",
     "example": "对照这两版产品公告，逐条指出条款变化和原文位置。",
@@ -253,14 +477,19 @@
     "limits": "种子缺少 `data_requirements`，当前准入返回 `data_contract_missing`。缺少原文时只能列出待补材料。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "unverified",
-      "admitted": false,
+      "status": "limited",
+      "admitted": true,
       "missing": [
         {
-          "code": "data_contract_missing"
+          "capability": "search_news",
+          "dataset": "telegram",
+          "required": false,
+          "code": "data_dependency_unavailable"
         }
       ],
-      "omitted_sections": []
+      "omitted_sections": [
+        "实时财经快讯补充"
+      ]
     }
   },
   "company-research": {
@@ -277,6 +506,19 @@
     ],
     "required_tools": [
       "research_run_script",
+      "search_assets",
+      "get_stock_basicinfo",
+      "get_stock_company_profile",
+      "get_stock_quote",
+      "get_stock_kline",
+      "get_stock_financials",
+      "get_stock_fundamentals",
+      "get_stock_equity_holders",
+      "get_stock_disclosure",
+      "get_stock_news",
+      "search_research_reports",
+      "read_research_report",
+      "get_earnings_transcript",
       "get_financial_news"
     ],
     "default_formats": [
@@ -284,7 +526,23 @@
       "html",
       "xlsx"
     ],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "company_profile",
+        "required": false,
+        "omit_sections": [
+          "公司F10档案实时补充"
+        ]
+      },
+      {
+        "capability": "financials",
+        "dataset": "financials",
+        "required": false,
+        "omit_sections": [
+          "多期财务报表在线拉取"
+        ]
+      }
+    ],
     "purpose": "研究一家公司的业务、财务、竞争力、估值和风险，适合完整的公司专题。",
     "materials": "指定证券和市场、报告期、估值基准日、关联材料及需要的章节。",
     "example": "用上传的年报和同业数据，拆解公司 A 的收入结构、利润率变化和估值差异。",
@@ -292,14 +550,26 @@
     "limits": "种子缺少 `data_requirements`，当前准入返回 `data_contract_missing`。孤立的一次财报节点可用业绩与一致预期。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "unverified",
-      "admitted": false,
+      "status": "limited",
+      "admitted": true,
       "missing": [
         {
-          "code": "data_contract_missing"
+          "capability": "company_profile",
+          "dataset": null,
+          "required": false,
+          "code": "data_dependency_unavailable"
+        },
+        {
+          "capability": "financials",
+          "dataset": "financials",
+          "required": false,
+          "code": "data_dependency_unavailable"
         }
       ],
-      "omitted_sections": []
+      "omitted_sections": [
+        "公司F10档案实时补充",
+        "多期财务报表在线拉取"
+      ]
     }
   },
   "industry-research": {
@@ -316,8 +586,15 @@
     ],
     "required_tools": [
       "research_run_script",
+      "get_index_basicinfo",
+      "get_index_technicals",
+      "get_industry_classification_snapshot",
+      "get_industry_chain_metrics",
+      "get_stock_financials",
+      "search_research_reports",
+      "read_research_report",
       "get_financial_news",
-      "get_stock_financials"
+      "get_economic_series"
     ],
     "default_formats": [
       "docx",
@@ -327,13 +604,16 @@
     "data_requirements": [
       {
         "capability": "search_news",
-        "dataset": "telegram"
+        "dataset": "telegram",
+        "required": false,
+        "omit_sections": [
+          "实时电报动态补充"
+        ]
       },
       {
         "capability": "financials",
         "dataset": "financials",
         "required": false,
-        "currency": "CNY",
         "omit_sections": [
           "专业财务量化章节"
         ]
@@ -346,13 +626,13 @@
     "limits": "依赖授权的 `search_news` 电报数据，专业财务段为可选且要求 CNY 口径。不得混用不同统计边界。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "unavailable",
-      "admitted": false,
+      "status": "limited",
+      "admitted": true,
       "missing": [
         {
           "capability": "search_news",
           "dataset": "telegram",
-          "required": true,
+          "required": false,
           "code": "data_dependency_unavailable"
         },
         {
@@ -363,6 +643,7 @@
         }
       ],
       "omitted_sections": [
+        "实时电报动态补充",
         "专业财务量化章节"
       ]
     }
@@ -381,7 +662,16 @@
     ],
     "required_tools": [
       "research_run_script",
-      "get_fund_detail"
+      "search_funds",
+      "get_fund_detail",
+      "get_fund_info",
+      "get_fund_kline",
+      "get_fund_quote",
+      "get_fund_financials",
+      "get_fund_holdings",
+      "get_fund_performance",
+      "get_fund_holders",
+      "get_fund_company_info"
     ],
     "default_formats": [
       "docx",
@@ -392,11 +682,15 @@
       {
         "capability": "fund_data",
         "dataset": "fund_nav",
+        "required": false,
         "frequency": "daily",
         "adjustment": "none",
         "units": {
           "unit_nav": "currency/share"
-        }
+        },
+        "omit_sections": [
+          "在线实时基金净值自动拉取（可改用上传净值表）"
+        ]
       }
     ],
     "purpose": "评价指定基金的净值表现、风险和策略特征。",
@@ -406,17 +700,19 @@
     "limits": "要求日频不复权 `fund_nav`，`unit_nav` 单位为 `currency/share`。未获分红数据时不可推定完整总回报。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "unavailable",
-      "admitted": false,
+      "status": "limited",
+      "admitted": true,
       "missing": [
         {
           "capability": "fund_data",
           "dataset": "fund_nav",
-          "required": true,
+          "required": false,
           "code": "data_dependency_unavailable"
         }
       ],
-      "omitted_sections": []
+      "omitted_sections": [
+        "在线实时基金净值自动拉取（可改用上传净值表）"
+      ]
     }
   },
   "market-commentary": {
@@ -433,14 +729,41 @@
     ],
     "required_tools": [
       "research_run_script",
-      "get_financial_news"
+      "get_index_quote",
+      "get_index_kline",
+      "get_index_technicals",
+      "get_stock_market_snapshot",
+      "get_stock_limit_up_pool",
+      "get_stock_billboard",
+      "get_stock_fund_flow",
+      "get_stock_margin_trading",
+      "get_financial_news",
+      "get_intel_feed",
+      "get_trading_calendar"
     ],
     "default_formats": [
       "docx",
       "html",
       "xlsx"
     ],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "search_news",
+        "dataset": "telegram",
+        "required": false,
+        "omit_sections": [
+          "实时财经电报与情报补充"
+        ]
+      },
+      {
+        "capability": "index_data",
+        "dataset": "quotes",
+        "required": false,
+        "omit_sections": [
+          "大盘指数实时行情快照"
+        ]
+      }
+    ],
     "purpose": "把指定市场的一段行情和已确认资讯组织成市场解读。",
     "materials": "填写市场、交易日或区间、指数基准、快照时刻和已有新闻材料。",
     "example": "解读指定交易日 A 股收盘表现，比较主要指数与行业宽度，并跟踪三条有出处的消息。",
@@ -448,14 +771,26 @@
     "limits": "种子缺少 `data_requirements`，当前准入返回 `data_contract_missing`。同向发生的消息和行情不足以证明因果。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "unverified",
-      "admitted": false,
+      "status": "limited",
+      "admitted": true,
       "missing": [
         {
-          "code": "data_contract_missing"
+          "capability": "search_news",
+          "dataset": "telegram",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        },
+        {
+          "capability": "index_data",
+          "dataset": "quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
         }
       ],
-      "omitted_sections": []
+      "omitted_sections": [
+        "实时财经电报与情报补充",
+        "大盘指数实时行情快照"
+      ]
     }
   },
   "factor-database-research": {
@@ -472,14 +807,28 @@
     ],
     "required_tools": [
       "research_run_script",
-      "get_financial_data"
+      "get_financial_data",
+      "get_stock_kline",
+      "get_stock_financials",
+      "get_stock_price_indicators",
+      "get_risk_metrics",
+      "get_trading_calendar"
     ],
     "default_formats": [
       "docx",
       "html",
       "xlsx"
     ],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "table_query",
+        "dataset": "single_table_select",
+        "required": false,
+        "omit_sections": [
+          "数据库因子表直连查询"
+        ]
+      }
+    ],
     "purpose": "在已知数据库中检查因子定义、覆盖与样本，回答可溯源的因子问题。",
     "materials": "提供库、表或因子名、日期区间、证券范围和允许查询的字段。",
     "example": "核对估值因子的计算口径和缺值率，再比较两个行业在指定日的分布。",
@@ -487,14 +836,19 @@
     "limits": "种子缺少 `data_requirements`，当前准入返回 `data_contract_missing`。字段可读与查询可执行须分别核对。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "unverified",
-      "admitted": false,
+      "status": "limited",
+      "admitted": true,
       "missing": [
         {
-          "code": "data_contract_missing"
+          "capability": "table_query",
+          "dataset": "single_table_select",
+          "required": false,
+          "code": "data_dependency_unavailable"
         }
       ],
-      "omitted_sections": []
+      "omitted_sections": [
+        "数据库因子表直连查询"
+      ]
     }
   },
   "sell-side-report-reader": {
@@ -511,10 +865,24 @@
     ],
     "required_tools": [
       "research_run_script",
-      "web_search"
+      "web_search",
+      "search_research_reports",
+      "read_research_report",
+      "get_stock_disclosure",
+      "get_stock_financials",
+      "get_financial_news"
     ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "search_research",
+        "dataset": "report_search",
+        "required": false,
+        "omit_sections": [
+          "卖方研报库在线检索补充"
+        ]
+      }
+    ],
     "purpose": "识别研报相对公开信息的新增内容，核对发布时间、可信度和可证伪假设。",
     "materials": "提供研报原件、作者及日期、可比较旧版报告或更早的公告。",
     "example": "把这份盈利预测上调报告和前版及最新公告逐条对照，指出真正新增的证据。",
@@ -522,10 +890,19 @@
     "limits": "缺原件时保留缺口，转载时间不能替代首发时间。一般资料提取可用资料解读。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "available",
+      "status": "limited",
       "admitted": true,
-      "missing": [],
-      "omitted_sections": []
+      "missing": [
+        {
+          "capability": "search_research",
+          "dataset": "report_search",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "卖方研报库在线检索补充"
+      ]
     }
   },
   "finance-news-event-research": {
@@ -541,10 +918,29 @@
       }
     ],
     "required_tools": [
-      "web_search"
+      "research_run_script",
+      "web_search",
+      "get_financial_news",
+      "get_intel_feed",
+      "get_stock_news",
+      "get_stock_disclosure",
+      "get_company_announcements",
+      "get_stock_events",
+      "get_stock_kline",
+      "get_stock_billboard",
+      "get_prediction_market_odds"
     ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "search_news",
+        "dataset": "telegram",
+        "required": false,
+        "omit_sections": [
+          "实时财经事件快讯补充"
+        ]
+      }
+    ],
     "purpose": "核验单个有时间戳的金融事件并分析条件传导。",
     "materials": "指定事件、已知首次发布时间、原始出处及关心的标的或变量。",
     "example": "针对某次关税公告核对正文和生效日，推演对进口成本的影响并写明前提。",
@@ -552,10 +948,19 @@
     "limits": "适合单事件，跨事件盘点使用市场解读。价格同步变化不能单独证明该事件的影响。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "available",
+      "status": "limited",
       "admitted": true,
-      "missing": [],
-      "omitted_sections": []
+      "missing": [
+        {
+          "capability": "search_news",
+          "dataset": "telegram",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "实时财经事件快讯补充"
+      ]
     }
   },
   "industry-chain-research": {
@@ -571,10 +976,27 @@
       }
     ],
     "required_tools": [
-      "web_search"
+      "web_search",
+      "get_industry_chain_metrics",
+      "get_index_basicinfo",
+      "get_industry_classification_snapshot",
+      "get_stock_company_profile",
+      "get_stock_financials",
+      "search_research_reports",
+      "read_research_report",
+      "get_commodity_spot"
     ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "industry_alt_data",
+        "dataset": "fred_semi_ip",
+        "required": false,
+        "omit_sections": [
+          "中观产业链高频指标补充"
+        ]
+      }
+    ],
     "purpose": "定位产业链中的价值流、瓶颈、阶段和受益或受损环节。",
     "materials": "给出主题、分析边界、地域、周期和待核对的产能、成本、价格来源。",
     "example": "绘制指定电池技术的上中下游，比较量产瓶颈和议价权，并列出反证。",
@@ -582,10 +1004,19 @@
     "limits": "主题相关度不能直接替代企业收入敞口。需要全面供需或竞争格局时用行业研究。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "available",
+      "status": "limited",
       "admitted": true,
-      "missing": [],
-      "omitted_sections": []
+      "missing": [
+        {
+          "capability": "industry_alt_data",
+          "dataset": "fred_semi_ip",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "中观产业链高频指标补充"
+      ]
     }
   },
   "earnings-consensus-research": {
@@ -601,10 +1032,29 @@
       }
     ],
     "required_tools": [
-      "web_search"
+      "research_run_script",
+      "web_search",
+      "get_stock_financials",
+      "get_stock_fundamentals",
+      "get_stock_disclosure",
+      "get_company_announcements",
+      "get_earnings_transcript",
+      "search_research_reports",
+      "read_research_report",
+      "get_stock_price_indicators",
+      "get_stock_fund_flow"
     ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "financials",
+        "dataset": "financials",
+        "required": false,
+        "omit_sections": [
+          "多期财务与业绩数据在线拉取"
+        ]
+      }
+    ],
     "purpose": "解释一家公司实际业绩、管理层指引与可比一致预期之间的差异。",
     "materials": "给定证券、报告期、实际披露、机构预期及各自可得日期、币种和指标。",
     "example": "比较公司 A 本季调整后 EPS 与披露前同口径预测，拆出一次性项目和机构分歧。",
@@ -612,10 +1062,19 @@
     "limits": "披露后更新的预测不能计入披露前预期。缺可比样本时保留空缺。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "available",
+      "status": "limited",
       "admitted": true,
-      "missing": [],
-      "omitted_sections": []
+      "missing": [
+        {
+          "capability": "financials",
+          "dataset": "financials",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "多期财务与业绩数据在线拉取"
+      ]
     }
   },
   "macro-asset-research": {
@@ -631,10 +1090,29 @@
       }
     ],
     "required_tools": [
-      "web_search"
+      "web_search",
+      "get_economic_series",
+      "get_economic_data",
+      "get_economic_calendar",
+      "get_index_kline",
+      "get_index_quote",
+      "get_bond_market_data",
+      "get_commodity_spot",
+      "get_commodity_fundamentals",
+      "get_global_fund_flows",
+      "get_financial_news"
     ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "factor_macro",
+        "dataset": "cn_macro_data",
+        "required": false,
+        "omit_sections": [
+          "中美宏观时序数据在线拉取"
+        ]
+      }
+    ],
     "purpose": "分析政策、经济制度、流动性向多类资产传导的情景。",
     "materials": "明确地区、政策或宏观变量、截止日、资产清单和所用指标频率。",
     "example": "用最近一次政策声明和此前曲线快照分析利率、汇率与权益的条件传导。",
@@ -642,10 +1120,19 @@
     "limits": "在缺少同步数据时保留期限和发布日期差异。表面相关不能证明传导机制。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "available",
+      "status": "limited",
       "admitted": true,
-      "missing": [],
-      "omitted_sections": []
+      "missing": [
+        {
+          "capability": "factor_macro",
+          "dataset": "cn_macro_data",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "中美宏观时序数据在线拉取"
+      ]
     }
   },
   "framework-research": {
@@ -667,7 +1154,16 @@
       "search_research_reports"
     ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "search_news",
+        "dataset": "telegram",
+        "required": false,
+        "omit_sections": [
+          "实时新闻增量补证"
+        ]
+      }
+    ],
     "purpose": "对已选研究框架中的判断补证据、反证和适用边界。",
     "materials": "从框架入口选择已绑定的版本和快照，注明待验证的观点、截止日和研究对象。",
     "example": "核查已选框架中「补库存领先利润改善」这一判断，补正反证与范围。",
@@ -675,14 +1171,19 @@
     "limits": "需要服务端绑定框架与快照，搜索工具是否可用由当前数据和工具授权决定。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "unverified",
-      "admitted": false,
+      "status": "limited",
+      "admitted": true,
       "missing": [
         {
-          "code": "data_contract_missing"
+          "capability": "search_news",
+          "dataset": "telegram",
+          "required": false,
+          "code": "data_dependency_unavailable"
         }
       ],
-      "omitted_sections": []
+      "omitted_sections": [
+        "实时新闻增量补证"
+      ]
     }
   },
   "daily-market-brief": {
@@ -859,19 +1360,38 @@
     "category": "基金",
     "inputs": [
       {
-        "name": "input_file",
-        "label": "ETF 份额与分类输入",
-        "type": "file",
+        "name": "question",
+        "label": "目标 ETF / 分类口径与区间",
+        "type": "text",
         "required": true
+      },
+      {
+        "name": "input_file",
+        "label": "ETF 份额与分类输入（可选）",
+        "type": "file",
+        "required": false
       }
     ],
     "required_tools": [
       "research_run_script",
       "get_fund_detail",
+      "get_fund_kline",
+      "get_fund_quote",
+      "get_fund_info",
+      "get_global_fund_flows",
       "get_financial_data"
     ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "fund_data",
+        "dataset": "fund_nav",
+        "required": false,
+        "omit_sections": [
+          "在线自动拉取 ETF 净值与份额（可改用结构化文件输入）"
+        ]
+      }
+    ],
     "purpose": "用 ETF 份额变动和 NAV 估算资金流。",
     "materials": "逐 ETF 提供正数的当期份额、前期份额、NAV 和价格，并填入类型、行业和主题标签。币种为 CNY，NAV 和价格单位为 `CNY_per_share`。",
     "example": "汇总所给 ETF 在同一交易日的估算净流入，并按已提供主题分组。",
@@ -887,16 +1407,21 @@
     "parameters": [
       "currency"
     ],
-    "initial_status": "disabled",
+    "initial_status": "enabled",
     "data_readiness": {
-      "status": "unverified",
-      "admitted": false,
+      "status": "limited",
+      "admitted": true,
       "missing": [
         {
-          "code": "data_contract_missing"
+          "capability": "fund_data",
+          "dataset": "fund_nav",
+          "required": false,
+          "code": "data_dependency_unavailable"
         }
       ],
-      "omitted_sections": []
+      "omitted_sections": [
+        "在线自动拉取 ETF 净值与份额（可改用结构化文件输入）"
+      ]
     }
   },
   "earnings-report-monitor": {
@@ -1000,18 +1525,37 @@
     "category": "基金",
     "inputs": [
       {
-        "name": "input_file",
-        "label": "基金指标输入",
-        "type": "file",
+        "name": "question",
+        "label": "筛选类别、目标指标与权重",
+        "type": "text",
         "required": true
+      },
+      {
+        "name": "input_file",
+        "label": "基金指标输入（可选）",
+        "type": "file",
+        "required": false
       }
     ],
     "required_tools": [
       "research_run_script",
-      "get_fund_detail"
+      "search_funds",
+      "get_fund_detail",
+      "get_fund_info",
+      "get_fund_performance",
+      "get_fund_kline"
     ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "fund_data",
+        "dataset": "fund_profile",
+        "required": false,
+        "omit_sections": [
+          "在线拉取候选基金档案与业绩（可改用结构化文件输入）"
+        ]
+      }
+    ],
     "purpose": "用明确指标与权重为已给定基金候选做可重复排序。",
     "materials": "提供单一基金类别、`top_n`，以及年化回报、最大回撤、波动率、费率、基金经理年限五项候选值、目标值和正数权重。",
     "example": "按五项指标对同类基金排序，取前五并核对波动率和费率对匹配距离的贡献。",
@@ -1030,16 +1574,21 @@
       "targets",
       "metric_weights"
     ],
-    "initial_status": "disabled",
+    "initial_status": "enabled",
     "data_readiness": {
-      "status": "unverified",
-      "admitted": false,
+      "status": "limited",
+      "admitted": true,
       "missing": [
         {
-          "code": "data_contract_missing"
+          "capability": "fund_data",
+          "dataset": "fund_profile",
+          "required": false,
+          "code": "data_dependency_unavailable"
         }
       ],
-      "omitted_sections": []
+      "omitted_sections": [
+        "在线拉取候选基金档案与业绩（可改用结构化文件输入）"
+      ]
     }
   },
   "fund-penetration": {
@@ -1048,18 +1597,36 @@
     "category": "基金",
     "inputs": [
       {
-        "name": "input_file",
-        "label": "基金层级持仓",
-        "type": "file",
+        "name": "question",
+        "label": "基金代码、报告期与穿透要求",
+        "type": "text",
         "required": true
+      },
+      {
+        "name": "input_file",
+        "label": "基金层级持仓（可选）",
+        "type": "file",
+        "required": false
       }
     ],
     "required_tools": [
       "research_run_script",
-      "get_fund_holdings"
+      "get_fund_holdings",
+      "get_fund_detail",
+      "get_fund_info",
+      "search_assets"
     ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "fund_data",
+        "dataset": "fund_holdings",
+        "required": false,
+        "omit_sections": [
+          "在线拉取基金定期披露持仓（可改用层级持仓文件输入）"
+        ]
+      }
+    ],
     "purpose": "把多层基金权重穿透到可识别的底层资产。",
     "materials": "给出 `root_fund_id`、最大深度、各层持仓及权重单位，注明快照日期。",
     "example": "穿透一个 FOF 到二级基金层，合并重复出现的同一股票。",
@@ -1076,16 +1643,21 @@
       "root_fund_id",
       "max_depth"
     ],
-    "initial_status": "disabled",
+    "initial_status": "enabled",
     "data_readiness": {
-      "status": "unverified",
-      "admitted": false,
+      "status": "limited",
+      "admitted": true,
       "missing": [
         {
-          "code": "data_contract_missing"
+          "capability": "fund_data",
+          "dataset": "fund_holdings",
+          "required": false,
+          "code": "data_dependency_unavailable"
         }
       ],
-      "omitted_sections": []
+      "omitted_sections": [
+        "在线拉取基金定期披露持仓（可改用层级持仓文件输入）"
+      ]
     }
   },
   "portfolio-overlap": {
@@ -1094,19 +1666,36 @@
     "category": "组合",
     "inputs": [
       {
-        "name": "input_file",
-        "label": "两个组合持仓",
-        "type": "file",
+        "name": "question",
+        "label": "待对比的两个组合或基金代码",
+        "type": "text",
         "required": true
+      },
+      {
+        "name": "input_file",
+        "label": "两个组合持仓（可选）",
+        "type": "file",
+        "required": false
       }
     ],
     "required_tools": [
       "research_run_script",
       "get_fund_holdings",
-      "get_financial_data"
+      "get_fund_detail",
+      "get_financial_data",
+      "search_assets"
     ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "fund_data",
+        "dataset": "fund_holdings",
+        "required": false,
+        "omit_sections": [
+          "在线拉取基金披露持仓（可改用组合持仓文件输入）"
+        ]
+      }
+    ],
     "purpose": "衡量两个组合持仓的共同暴露。",
     "materials": "提供同一快照两组持仓、组合 ID、资产统一标识和正权重。",
     "example": "比较两个模型组合在同一日的重合度，列出共同权重最高的五项资产。",
@@ -1123,16 +1712,21 @@
       "left_portfolio_id",
       "right_portfolio_id"
     ],
-    "initial_status": "disabled",
+    "initial_status": "enabled",
     "data_readiness": {
-      "status": "unverified",
-      "admitted": false,
+      "status": "limited",
+      "admitted": true,
       "missing": [
         {
-          "code": "data_contract_missing"
+          "capability": "fund_data",
+          "dataset": "fund_holdings",
+          "required": false,
+          "code": "data_dependency_unavailable"
         }
       ],
-      "omitted_sections": []
+      "omitted_sections": [
+        "在线拉取基金披露持仓（可改用组合持仓文件输入）"
+      ]
     }
   },
   "portfolio-benchmark-deviation": {
@@ -1141,19 +1735,37 @@
     "category": "组合",
     "inputs": [
       {
-        "name": "input_file",
-        "label": "组合与基准持仓因子",
-        "type": "file",
+        "name": "question",
+        "label": "组合持仓、对比基准与截止日",
+        "type": "text",
         "required": true
+      },
+      {
+        "name": "input_file",
+        "label": "组合与基准持仓因子（可选）",
+        "type": "file",
+        "required": false
       }
     ],
     "required_tools": [
       "research_run_script",
       "get_index_basicinfo",
+      "get_stock_price_indicators",
+      "get_stock_financials",
+      "get_industry_classification_snapshot",
       "get_financial_data"
     ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "basicinfo",
+        "required": false,
+        "omit_sections": [
+          "在线拉取基准成分与行业分类（可改用组合因子文件输入）"
+        ]
+      }
+    ],
     "purpose": "检查组合相对于指定基准的行业结构和因子偏离。",
     "materials": "提供组合与基准 ID、报告期、因子日期、行业映射版本、证券权重和因子数据。",
     "example": "计算模拟组合相对基准的行业主动权重，并核对估值偏离来自哪些已覆盖持仓。",
@@ -1173,16 +1785,21 @@
       "factor_date",
       "industry_mapping_version"
     ],
-    "initial_status": "disabled",
+    "initial_status": "enabled",
     "data_readiness": {
-      "status": "unverified",
-      "admitted": false,
+      "status": "limited",
+      "admitted": true,
       "missing": [
         {
-          "code": "data_contract_missing"
+          "capability": "index_data",
+          "dataset": "basicinfo",
+          "required": false,
+          "code": "data_dependency_unavailable"
         }
       ],
-      "omitted_sections": []
+      "omitted_sections": [
+        "在线拉取基准成分与行业分类（可改用组合因子文件输入）"
+      ]
     }
   },
   "industry-prosperity": {
@@ -1331,19 +1948,38 @@
     "category": "量化研究",
     "inputs": [
       {
-        "name": "input_file",
-        "label": "指数与利率日频序列",
-        "type": "file",
+        "name": "question",
+        "label": "目标资产/利率期限、均线窗口与截止日",
+        "type": "text",
         "required": true
+      },
+      {
+        "name": "input_file",
+        "label": "指数与利率日频序列（可选）",
+        "type": "file",
+        "required": false
       }
     ],
     "required_tools": [
       "research_run_script",
+      "get_economic_series",
+      "get_economic_data",
+      "get_bond_market_data",
+      "get_bond_basicinfo",
       "get_index_kline",
-      "get_economic_series"
+      "get_futures_kline"
     ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "factor_macro",
+        "dataset": "cn_macro_data",
+        "required": false,
+        "omit_sections": [
+          "在线拉取国债收益率与宏观利率序列（可改用结构化文件输入）"
+        ]
+      }
+    ],
     "purpose": "研究利率方向信号和滞后敞口。",
     "materials": "给定利率序列及身份、均线窗口、乖离阈值和敞口步长。",
     "example": "用已给国债收益率计算 20 日均线乖离，检查持久信号从哪天进入敞口。",
@@ -1362,16 +1998,21 @@
       "deviation_threshold",
       "position_step"
     ],
-    "initial_status": "disabled",
+    "initial_status": "enabled",
     "data_readiness": {
-      "status": "unverified",
-      "admitted": false,
+      "status": "limited",
+      "admitted": true,
       "missing": [
         {
-          "code": "data_contract_missing"
+          "capability": "factor_macro",
+          "dataset": "cn_macro_data",
+          "required": false,
+          "code": "data_dependency_unavailable"
         }
       ],
-      "omitted_sections": []
+      "omitted_sections": [
+        "在线拉取国债收益率与宏观利率序列（可改用结构化文件输入）"
+      ]
     }
   },
   "equity-risk-premium-timing": {
@@ -1380,19 +2021,37 @@
     "category": "量化研究",
     "inputs": [
       {
-        "name": "input_file",
-        "label": "指数估值与债券收益率序列",
-        "type": "file",
+        "name": "question",
+        "label": "目标宽基指数、利率基准与分位窗口",
+        "type": "text",
         "required": true
+      },
+      {
+        "name": "input_file",
+        "label": "指数估值与债券收益率序列（可选）",
+        "type": "file",
+        "required": false
       }
     ],
     "required_tools": [
       "research_run_script",
       "get_index_fundamentals",
-      "get_economic_series"
+      "get_index_kline",
+      "get_economic_series",
+      "get_economic_data",
+      "get_bond_market_data"
     ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "factor_macro",
+        "dataset": "cn_macro_data",
+        "required": false,
+        "omit_sections": [
+          "在线拉取无风险收益率与指数估值序列（可改用结构化文件输入）"
+        ]
+      }
+    ],
     "purpose": "以可比估值和利率序列研究股权风险溢价历史位置。",
     "materials": "提供对齐的 PE TTM、十年国债收益率（百分数）及分位窗口和上下阈值。",
     "example": "计算指数 ERP 的历史滚动分位，并标出低于 20%、高于 80% 的日期。",
@@ -1411,16 +2070,21 @@
       "lower_quantile",
       "upper_quantile"
     ],
-    "initial_status": "disabled",
+    "initial_status": "enabled",
     "data_readiness": {
-      "status": "unverified",
-      "admitted": false,
+      "status": "limited",
+      "admitted": true,
       "missing": [
         {
-          "code": "data_contract_missing"
+          "capability": "factor_macro",
+          "dataset": "cn_macro_data",
+          "required": false,
+          "code": "data_dependency_unavailable"
         }
       ],
-      "omitted_sections": []
+      "omitted_sections": [
+        "在线拉取无风险收益率与指数估值序列（可改用结构化文件输入）"
+      ]
     }
   },
   "style-rotation-research": {
@@ -1479,18 +2143,35 @@
     "category": "量化研究",
     "inputs": [
       {
-        "name": "input_file",
-        "label": "有限观察列表前复权日线",
-        "type": "file",
+        "name": "question",
+        "label": "观察列表标的、平台窗口与截止日",
+        "type": "text",
         "required": true
+      },
+      {
+        "name": "input_file",
+        "label": "有限观察列表前复权日线（可选）",
+        "type": "file",
+        "required": false
       }
     ],
     "required_tools": [
       "research_run_script",
-      "get_stock_kline"
+      "get_stock_kline",
+      "get_stock_quote",
+      "get_trading_calendar"
     ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "在线拉取观察列表日线行情（可改用前复权日线文件输入）"
+        ]
+      }
+    ],
     "purpose": "按预先界定的平台支撑、阻力和收盘确认检查突破。",
     "materials": "提供有限标的名单、价格观察序列、`lookback`、确认缓冲与阻力触碰次数。",
     "example": "检查给定 10 只证券是否在前置 20 个交易日的平台上发生收盘突破。",
@@ -1508,16 +2189,21 @@
       "confirmation_buffer_pct",
       "minimum_resistance_touches"
     ],
-    "initial_status": "disabled",
+    "initial_status": "enabled",
     "data_readiness": {
-      "status": "unverified",
-      "admitted": false,
+      "status": "limited",
+      "admitted": true,
       "missing": [
         {
-          "code": "data_contract_missing"
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
         }
       ],
-      "omitted_sections": []
+      "omitted_sections": [
+        "在线拉取观察列表日线行情（可改用前复权日线文件输入）"
+      ]
     }
   },
   "chanlun": {
@@ -1526,27 +2212,39 @@
     "category": "量化研究",
     "inputs": [
       {
-        "name": "input_file",
-        "label": "单标的前复权日线",
-        "type": "file",
+        "name": "question",
+        "label": "目标证券代码与分析区间",
+        "type": "text",
         "required": true
+      },
+      {
+        "name": "input_file",
+        "label": "单标的前复权日线（可选）",
+        "type": "file",
+        "required": false
       }
     ],
     "required_tools": [
       "research_run_script",
-      "get_stock_kline"
+      "get_stock_kline",
+      "get_stock_quote",
+      "get_trading_calendar"
     ],
     "default_formats": [],
     "data_requirements": [
       {
         "capability": "market_bars",
         "dataset": "daily_quotes",
+        "required": false,
         "frequency": "daily",
         "adjustment": "qfq",
         "currency": "CNY",
         "units": {
           "close": "currency_per_share"
-        }
+        },
+        "omit_sections": [
+          "在线自动拉取前复权日线（未配置前复权源时可改用本地前复权日线文件）"
+        ]
       }
     ],
     "purpose": "对单一标的日线提取确认分型和交替笔。",
@@ -1565,24 +2263,26 @@
       "pivot_span",
       "minimum_separation_bars"
     ],
-    "initial_status": "disabled",
+    "initial_status": "enabled",
     "data_readiness": {
-      "status": "unavailable",
-      "admitted": false,
+      "status": "limited",
+      "admitted": true,
       "missing": [
         {
           "capability": "market_bars",
           "dataset": "daily_quotes",
-          "required": true,
+          "required": false,
           "code": "data_dependency_unavailable"
         }
       ],
-      "omitted_sections": []
+      "omitted_sections": [
+        "在线自动拉取前复权日线（未配置前复权源时可改用本地前复权日线文件）"
+      ]
     }
   },
   "benjamin-graham-perspective": {
     "kind": "skill",
-    "name": "Benjamin Graham",
+    "name": "本杰明·格雷厄姆（Benjamin Graham）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -1612,7 +2312,7 @@
   },
   "bill-ackman-perspective": {
     "kind": "skill",
-    "name": "Bill Ackman",
+    "name": "比尔·阿克曼（Bill Ackman）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -1642,7 +2342,7 @@
   },
   "chris-hohn-perspective": {
     "kind": "skill",
-    "name": "Chris Hohn",
+    "name": "克里斯·霍恩（Chris Hohn）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -1702,7 +2402,7 @@
   },
   "david-tepper-perspective": {
     "kind": "skill",
-    "name": "David Tepper",
+    "name": "大卫·泰珀（David Tepper）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -1822,7 +2522,7 @@
   },
   "george-soros-perspective": {
     "kind": "skill",
-    "name": "George Soros",
+    "name": "乔治·索罗斯（George Soros）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -1852,7 +2552,7 @@
   },
   "howard-marks-perspective": {
     "kind": "skill",
-    "name": "Howard Marks",
+    "name": "霍华德·马克斯（Howard Marks）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -1882,7 +2582,7 @@
   },
   "jesse-livermore-perspective": {
     "kind": "skill",
-    "name": "Jesse Livermore",
+    "name": "杰西·利弗莫尔（Jesse Livermore）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -1942,7 +2642,7 @@
   },
   "jim-simons-perspective": {
     "kind": "skill",
-    "name": "Jim Simons",
+    "name": "吉姆·西蒙斯（Jim Simons）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -1972,7 +2672,7 @@
   },
   "joel-greenblatt-perspective": {
     "kind": "skill",
-    "name": "Joel Greenblatt",
+    "name": "乔尔·格林布拉特（Joel Greenblatt）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -2002,7 +2702,7 @@
   },
   "john-bogle-perspective": {
     "kind": "skill",
-    "name": "John Bogle",
+    "name": "约翰·博格（John Bogle）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -2032,7 +2732,7 @@
   },
   "john-templeton-perspective": {
     "kind": "skill",
-    "name": "John Templeton",
+    "name": "约翰·邓普顿（John Templeton）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -2092,7 +2792,7 @@
   },
   "michael-burry-perspective": {
     "kind": "skill",
-    "name": "Michael Burry",
+    "name": "迈克尔·伯里（Michael Burry）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -2122,7 +2822,7 @@
   },
   "munger-perspective": {
     "kind": "skill",
-    "name": "Charlie Munger",
+    "name": "查理·芒格（Charlie Munger）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -2152,7 +2852,7 @@
   },
   "paul-tudor-jones-perspective": {
     "kind": "skill",
-    "name": "Paul Tudor Jones",
+    "name": "保罗·都铎·琼斯（Paul Tudor Jones）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -2182,7 +2882,7 @@
   },
   "peter-lynch-perspective": {
     "kind": "skill",
-    "name": "Peter Lynch",
+    "name": "彼得·林奇（Peter Lynch）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -2212,7 +2912,7 @@
   },
   "philip-fisher-perspective": {
     "kind": "skill",
-    "name": "Philip Fisher",
+    "name": "菲利普·费雪（Philip Fisher）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -2242,7 +2942,7 @@
   },
   "prem-watsa-perspective": {
     "kind": "skill",
-    "name": "Prem Watsa",
+    "name": "普雷姆·瓦特萨（Prem Watsa）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -2302,7 +3002,7 @@
   },
   "ray-dalio-perspective": {
     "kind": "skill",
-    "name": "Ray Dalio",
+    "name": "瑞·达利欧（Ray Dalio）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -2332,7 +3032,7 @@
   },
   "seth-klarman-perspective": {
     "kind": "skill",
-    "name": "Seth Klarman",
+    "name": "赛思·克拉曼（Seth Klarman）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -2362,7 +3062,7 @@
   },
   "stanley-druckenmiller-perspective": {
     "kind": "skill",
-    "name": "Stanley Druckenmiller",
+    "name": "斯坦利·德鲁肯米勒（Stanley Druckenmiller）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -2392,7 +3092,7 @@
   },
   "taleb-perspective": {
     "kind": "skill",
-    "name": "Nassim Nicholas Taleb",
+    "name": "纳西姆·塔勒布（Nassim Nicholas Taleb）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -2422,7 +3122,7 @@
   },
   "walter-schloss-perspective": {
     "kind": "skill",
-    "name": "Walter Schloss",
+    "name": "沃尔特·施洛斯（Walter Schloss）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -2452,7 +3152,7 @@
   },
   "warren-buffett-perspective": {
     "kind": "skill",
-    "name": "Warren Buffett",
+    "name": "沃伦·巴菲特（Warren Buffett）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -2482,7 +3182,7 @@
   },
   "william-oneil-perspective": {
     "kind": "skill",
-    "name": "William J. O’Neil（威廉·欧奈尔）",
+    "name": "威廉·欧奈尔（William J. O’Neil）",
     "category": "投资大师 · 国外",
     "inputs": [
       {
@@ -3511,9 +4211,40 @@
         "required": true
       }
     ],
-    "required_tools": [],
+    "required_tools": [
+      "research_run_script",
+      "search_assets",
+      "get_stock_quote",
+      "get_stock_kline",
+      "get_stock_price_indicators",
+      "get_stock_financials",
+      "get_stock_fund_flow",
+      "get_stock_margin_trading",
+      "get_stock_billboard",
+      "get_stock_equity_holders",
+      "get_stock_events",
+      "get_stock_news",
+      "get_risk_metrics"
+    ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "market_snapshot",
+        "dataset": "quotes",
+        "required": false,
+        "omit_sections": [
+          "实时行情快照补充"
+        ]
+      },
+      {
+        "capability": "market_activity",
+        "dataset": "fund_flow",
+        "required": false,
+        "omit_sections": [
+          "个股资金筹码实时补充"
+        ]
+      }
+    ],
     "purpose": "将个股投资逻辑按基本面、行业景气度、资金筹码、政策催化、情绪题材、量化技术与系统性风险七个维度分立核验并研判共振结构。",
     "materials": "目标股票代码或名称、关注周期、已有财报/公告/盘口/新闻线索或当前会话授权的 DataHub 只读数据。",
     "example": "对 600519.SH 做七维共振拆解，区分当前是基本面驱动还是情绪/资金博弈，并给出证伪条件。",
@@ -3521,10 +4252,26 @@
     "limits": "严格区分事实、假设与未知，不凭记忆补造未查询的财务或资金数据，不构成下单指令。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "available",
+      "status": "limited",
       "admitted": true,
-      "missing": [],
-      "omitted_sections": []
+      "missing": [
+        {
+          "capability": "market_snapshot",
+          "dataset": "quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        },
+        {
+          "capability": "market_activity",
+          "dataset": "fund_flow",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "实时行情快照补充",
+        "个股资金筹码实时补充"
+      ]
     }
   },
   "multifactor-rotation-framework": {
@@ -3539,9 +4286,28 @@
         "required": true
       }
     ],
-    "required_tools": [],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_index_quote",
+      "get_index_basicinfo",
+      "get_index_technicals",
+      "get_industry_classification_snapshot",
+      "get_stock_market_snapshot",
+      "get_economic_series",
+      "get_global_fund_flows"
+    ],
     "default_formats": [],
-    "data_requirements": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "风格与行业指数日频序列拉取"
+        ]
+      }
+    ],
     "purpose": "整合风格轮动、行业景气拥挤度四象限、多因子轮动与 ETF 配置罗盘维度，输出透明的资产与行业轮动研究结论。",
     "materials": "分析截止日、比较基准及当前会话授权的宏观、风格指数、行业景气/拥挤度或 ETF 资金流数据。",
     "example": "结合当前利率趋势、ERP、行业拥挤度与 ETF 资金流，梳理未来一季度的风格倾向与行业优先/回避象限。",
@@ -3549,10 +4315,385 @@
     "limits": "仅基于可核验数据与透明规则输出研究配置信号，不伪造未接入的外部模型得分或自动调仓指令。",
     "initial_status": "enabled",
     "data_readiness": {
-      "status": "available",
+      "status": "limited",
       "admitted": true,
-      "missing": [],
-      "omitted_sections": []
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "风格与行业指数日频序列拉取"
+      ]
+    }
+  },
+  "tech-capex-cycle": {
+    "kind": "skill",
+    "name": "科技周期与资本开支跟踪",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "search_assets",
+      "get_stock_financials",
+      "get_stock_fundamentals",
+      "get_industry_classification_snapshot",
+      "get_industry_chain_metrics",
+      "get_earnings_transcript",
+      "search_announcements",
+      "search_research_reports",
+      "get_financial_news"
+    ],
+    "default_formats": [
+      "docx",
+      "html",
+      "xlsx"
+    ],
+    "data_requirements": [
+      {
+        "capability": "financials",
+        "dataset": "financials",
+        "required": false,
+        "omit_sections": [
+          "多期资本开支与存货周转在线拉取"
+        ]
+      }
+    ],
+    "purpose": "跟踪云厂商与半导体资本开支周期、库存与稼动率、产品代际渗透率与估值弹性。",
+    "materials": "目标科技子赛道或核心标的代码、分析窗口及当前会话授权的财务、产业链与纪要数据。",
+    "example": "跟踪当前 AI 算力与半导体设备资本开支周期，对比龙头存货周转、稼动率与估值弹性。",
+    "output": "周期定位结论、资本开支与库存证据表、产业链弹性对比与证伪清单。",
+    "limits": "依赖公开财务、纪要与授权产业链数据，缺口如实标注，不虚构未披露订单指引。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "financials",
+          "dataset": "financials",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "多期资本开支与存货周转在线拉取"
+      ]
+    }
+  },
+  "manufacturing-capacity-cycle": {
+    "kind": "skill",
+    "name": "制造产能周期与格局出清",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "search_assets",
+      "get_stock_financials",
+      "get_stock_fundamentals",
+      "get_industry_classification_snapshot",
+      "get_industry_chain_metrics",
+      "get_stock_fund_flow",
+      "search_announcements",
+      "search_research_reports",
+      "get_financial_news"
+    ],
+    "default_formats": [
+      "docx",
+      "html",
+      "xlsx"
+    ],
+    "data_requirements": [
+      {
+        "capability": "financials",
+        "dataset": "financials",
+        "required": false,
+        "omit_sections": [
+          "在建工程与资本开支多期拉取"
+        ]
+      }
+    ],
+    "purpose": "分析制造业与新能源行业的在建工程周期、产能利用率、单位盈利与行业出清拐点。",
+    "materials": "目标细分制造赛道、龙头与二三线样本及多期财务与公告数据。",
+    "example": "拆解锂电与光伏主材龙头在建工程占比、现金流压力与单位盈利剪刀差，判断供给侧出清位置。",
+    "output": "供给周期定位、龙头与二三线财务/单位盈利对比表、出清触发指标与证伪清单。",
+    "limits": "区分名义产能与有效产能，不把单周价格反弹等同于周期反转。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "financials",
+          "dataset": "financials",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "在建工程与资本开支多期拉取"
+      ]
+    }
+  },
+  "consumer-channel-pricing": {
+    "kind": "skill",
+    "name": "消费渠道库存与量价拆解",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "search_assets",
+      "get_stock_financials",
+      "get_stock_fundamentals",
+      "get_industry_classification_snapshot",
+      "get_industry_chain_metrics",
+      "get_economic_series",
+      "get_earnings_transcript",
+      "search_research_reports",
+      "get_financial_news"
+    ],
+    "default_formats": [
+      "docx",
+      "html",
+      "xlsx"
+    ],
+    "data_requirements": [
+      {
+        "capability": "financials",
+        "dataset": "financials",
+        "required": false,
+        "omit_sections": [
+          "预收款与现金流质量多期拉取"
+        ]
+      }
+    ],
+    "purpose": "拆解消费品与服务业的量价结构、批价与渠道库存周期、动销与预收款验证。",
+    "materials": "目标消费品类或品牌代码、分析窗口及多期财报、合同负债与宏观消费数据。",
+    "example": "对头部白酒品牌做量价结构拆解，并结合合同负债、收现比与批价趋势核验渠道库存位置。",
+    "output": "量价拆解表、渠道库存与现金流核验表、情景假设与高频跟踪指标。",
+    "limits": "如实区分终端真实动销与向渠道压货的表观增长，不脱离需求大盘外推提价。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "financials",
+          "dataset": "financials",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "预收款与现金流质量多期拉取"
+      ]
+    }
+  },
+  "healthcare-pipeline-catalysts": {
+    "kind": "skill",
+    "name": "医药管线与集采催化跟踪",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "search_assets",
+      "get_stock_financials",
+      "get_stock_fundamentals",
+      "get_stock_disclosure",
+      "get_stock_events",
+      "search_announcements",
+      "get_industry_classification_snapshot",
+      "search_research_reports",
+      "get_financial_news"
+    ],
+    "default_formats": [
+      "docx",
+      "html",
+      "xlsx"
+    ],
+    "data_requirements": [
+      {
+        "capability": "financials",
+        "dataset": "financials",
+        "required": false,
+        "omit_sections": [
+          "研发投入与现金跑道在线拉取"
+        ]
+      }
+    ],
+    "purpose": "跟踪创新药与医疗器械的研发管线进度、临床读出与获批催化、医保谈判与集采降价影响。",
+    "materials": "目标药企或器械公司代码、核心管线/产品信息及临床进展与政策公告。",
+    "example": "梳理目标创新药企未来 12 个月关键临床读出与医保谈判节点，并核验现金跑道与集采敞口。",
+    "output": "管线里程碑时间表、政策/集采影响评估、财务与现金跑道核验表及证伪节点。",
+    "limits": "仅作投资研究与透明敏感性分析，不虚构精确 rNPV，不构成任何医疗建议。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "financials",
+          "dataset": "financials",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "研发投入与现金跑道在线拉取"
+      ]
+    }
+  },
+  "commodity-supply-demand-curve": {
+    "kind": "skill",
+    "name": "周期品供需平衡与成本曲线",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_commodity_spot",
+      "get_commodity_fundamentals",
+      "get_futures_kline",
+      "get_futures_positions",
+      "get_stock_financials",
+      "get_stock_fundamentals",
+      "get_industry_chain_metrics",
+      "get_economic_series",
+      "get_financial_news"
+    ],
+    "default_formats": [
+      "docx",
+      "html",
+      "xlsx"
+    ],
+    "data_requirements": [
+      {
+        "capability": "financials",
+        "dataset": "financials",
+        "required": false,
+        "omit_sections": [
+          "资源标的现金流与分红在线拉取"
+        ]
+      }
+    ],
+    "purpose": "构建大宗商品供需平衡表、行业成本曲线支撑、库存与期限结构及资源股股息定价分析。",
+    "materials": "商品品种、定价基准、资源标的代码及现货/期货、库存与资源企业财报数据。",
+    "example": "分析当前铜与煤炭的全球供需平衡、90 分位现金成本支撑及头部资源股的股息率安全边际。",
+    "output": "供需平衡与库存证据表、成本曲线与标的盈利弹性测算、股息/估值锚与风险清单。",
+    "limits": "不作短期期货高频交易建议，成本曲线与储量假设须标注来源与口径。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "financials",
+          "dataset": "financials",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "资源标的现金流与分红在线拉取"
+      ]
+    }
+  },
+  "financials-nim-asset-quality": {
+    "kind": "skill",
+    "name": "金融息差资产质量与地产现金流",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "search_assets",
+      "get_stock_financials",
+      "get_stock_fundamentals",
+      "get_bond_market_data",
+      "get_bond_financial_data",
+      "get_economic_series",
+      "get_industry_classification_snapshot",
+      "search_announcements",
+      "get_financial_news"
+    ],
+    "default_formats": [
+      "docx",
+      "html",
+      "xlsx"
+    ],
+    "data_requirements": [
+      {
+        "capability": "financials",
+        "dataset": "financials",
+        "required": false,
+        "omit_sections": [
+          "金融与地产多期财报在线拉取"
+        ]
+      }
+    ],
+    "purpose": "拆解银行净息差与资产质量、险企利差与 NBV、券商杠杆及地产销售回款与债务现金流。",
+    "materials": "目标金融或地产机构代码、同业样本及财报、国债利率曲线与信用/宏观金融序列。",
+    "example": "对比主要国有行与股份行的净息差、不良与拨备覆盖率变化，结合国债收益率曲线评估 PB-ROE 与股息安全边际。",
+    "output": "子行业核心指标对比表、利率/信用压力情景、股息与估值锚及风险清单。",
+    "limits": "采用金融子行业专有报表口径，输出非个性化研究判断，不构成信贷或投保建议。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "financials",
+          "dataset": "financials",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "金融与地产多期财报在线拉取"
+      ]
     }
   }
 }

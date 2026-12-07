@@ -410,7 +410,7 @@ def render_skill_entry(capability_id, entry):
             scope.extend(f"`{key}={unit}`" for key, unit in requirement.get("units", {}).items())
             required = "是" if requirement.get("required", True) else "否"
             lines.append(
-                f"| `{requirement['capability']}` / `{requirement['dataset']}` | "
+                f"| `{requirement['capability']}` / `{requirement.get('dataset') or '默认'}` | "
                 f"{required} | {', '.join(scope) or '按当前数据授权'} |"
             )
     formats = ", ".join(f"`{value}`" for value in entry["default_formats"])

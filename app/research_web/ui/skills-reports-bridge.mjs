@@ -75,13 +75,18 @@ function formatDateTime(value) {
 }
 
 function mapCapabilityEntry(item) {
+  const raw = item.raw || item;
   return {
     id: safeText(item.id),
     kind: VALID_KINDS.has(item.kind) ? item.kind : 'skill',
     name: safeText(item.name || item.id),
     description: safeText(item.description || ''),
     category: safeText(item.category || '未分类'),
-    instituteGroup: safeText(item.instituteGroup || item.institute_group || item.raw?.institute_group || ''),
+    instituteGroup: safeText(item.instituteGroup || raw.institute_group || ''),
+    instituteGroupLabel: safeText(item.instituteGroupLabel || raw.institute_group_label || ''),
+    instituteDivision: safeText(item.instituteDivision || raw.institute_division || ''),
+    skillScope: raw.skill_scope === 'dedicated' ? 'dedicated' : raw.skill_scope === 'shared' ? 'shared' : undefined,
+    skillScopeLabel: safeText(item.skillScopeLabel || raw.skill_scope_label || ''),
     source: safeText(item.source || '内置'),
     sourceKey: item.sourceKey === 'mine' ? 'mine' : 'builtin',
     status: safeText(item.status || 'disabled'),
@@ -108,7 +113,7 @@ function mapCapabilityEntry(item) {
   };
 }
 
-function mapPreviewFromCapability(detail, capabilities = []) {
+function mapPreviewFromCapability(detail, capabilities = [], extra = {}) {
   const { available, reason, statusLabel } = capabilityUseEligibility(detail);
   const linked =
     detail.kind === 'method'
@@ -131,6 +136,11 @@ function mapPreviewFromCapability(detail, capabilities = []) {
     name: safeText(detail.name || detail.id),
     description: safeText(detail.description || ''),
     category: safeText(detail.category || '未分类'),
+    instituteGroup: safeText(detail.institute_group || detail.instituteGroup || ''),
+    instituteGroupLabel: safeText(detail.institute_group_label || detail.instituteGroupLabel || ''),
+    instituteDivision: safeText(detail.institute_division || detail.instituteDivision || ''),
+    skillScope: detail.skill_scope === 'dedicated' ? 'dedicated' : detail.skill_scope === 'shared' ? 'shared' : undefined,
+    skillScopeLabel: safeText(detail.skill_scope_label || detail.skillScopeLabel || ''),
     source: detail.builtin ? '内置' : '我的',
     sourceKey: detail.builtin ? 'builtin' : 'mine',
     status: safeText(detail.status || (available ? 'enabled' : 'disabled')),
@@ -149,6 +159,22 @@ function mapPreviewFromCapability(detail, capabilities = []) {
     dependencies: asArray(detail.metadata?.dependencies).map((d) => safeText(d)),
     linkedCapabilities: linked,
     reason: reason ? safeText(reason) : undefined,
+    instructions: safeText(detail.draft?.instructions || detail.instructions || ''),
+    builtin: Boolean(detail.builtin),
+    enabled: Boolean(detail.enabled),
+    hasDraft: Boolean(detail.has_draft),
+    checksValid: Boolean(detail.checks?.valid),
+    checksStatus: safeText(detail.checks?.status || ''),
+    checksIssues: asArray(detail.checks?.issues).map((iss) => ({
+      code: safeText(iss?.code),
+      message: safeText(iss?.message),
+      path: iss?.path ? safeText(iss.path) : undefined,
+    })),
+    versions: asArray(extra.versions).map((v) => ({
+      version: Number(v?.version || 0),
+      current: Boolean(v?.current),
+    })),
+    versionDetail: extra.versionDetail || null,
   };
 }
 
@@ -464,7 +490,7 @@ export function skillsWorkspaceModel({
       (kind !== baseKind ? kind : ''),
   );
   const rawCapabilities = asArray(catalog?.capabilities).filter(
-    (item) => !item?.metadata?.report_workflow,
+    (item) => !item?.metadata?.report_workflow && item?.catalog_visibility !== 'internal',
   );
   const rawTools = asArray(catalog?.tools);
   const dcRaw = dataCatalogState || catalog?.dataCatalog || {};
@@ -813,9 +839,13 @@ export function skillsWorkspaceModel({
     : '';
 
   let previewDialog = null;
-  if (formMode !== 'manage') {
-    if (cap.detail) previewDialog = mapPreviewFromCapability(cap.detail, catalog?.capabilities);
-    else if (cap.tool) previewDialog = mapToolPreview(cap.tool);
+  if (!formMode) {
+    if (cap.detail) {
+      previewDialog = mapPreviewFromCapability(cap.detail, catalog?.capabilities, {
+        versions: cap.versions,
+        versionDetail: cap.versionDetail,
+      });
+    } else if (cap.tool) previewDialog = mapToolPreview(cap.tool);
     else if (cap.dataDetail && cap.dataDetailKind === 'capability') {
       previewDialog = mapDataCapabilityPreview(cap.dataDetail);
     }
@@ -914,11 +944,66 @@ export function skillsWorkspaceModel({
       domain: safeText(t.domain || ''),
       capability: safeText(t.capability || ''),
       availability: safeText(t.availability || ''),
+      executionSurface: safeText(t.execution_surface || ''),
+      parameters: t.parameters && typeof t.parameters === 'object' ? t.parameters : undefined,
       businessFields: asArray(t.business_fields).map((f) => safeText(f)),
       dataSources:
         t.data_sources && typeof t.data_sources === 'object' ? Object.keys(t.data_sources) : [],
       publicSources: asArray(t.availability_detail?.public_sources).map((s) => safeText(s)),
       credentialSources: asArray(t.availability_detail?.credential_sources).map((s) => safeText(s)),
+      sourceBindings: asArray(t.source_bindings).map((b) => ({
+        sourceId: safeText(b?.source_id || ''),
+        sourceName: safeText(b?.source_name || b?.source_id || ''),
+        priority: Number(b?.priority || 99),
+        datasets: asArray(b?.datasets).map((d) => safeText(d)),
+        implemented: b?.implemented !== false,
+        callable: Boolean(b?.callable),
+        isPrimary: Boolean(b?.is_primary),
+        health: safeText(b?.health || 'unknown'),
+        fee: safeText(b?.fee || ''),
+      })),
+      lastRun:
+        t.last_run && typeof t.last_run === 'object'
+          ? {
+              toolName: safeText(t.last_run.tool_name || t.id),
+              lastSource: safeText(t.last_run.last_source || ''),
+              lastStatus: safeText(t.last_run.last_status || ''),
+              lastLatencyMs: Number(t.last_run.last_latency_ms || 0),
+              lastCacheHit: Boolean(t.last_run.last_cache_hit),
+              lastRowCount: Number(t.last_run.last_row_count || 0),
+              lastAt: safeText(t.last_run.last_at || ''),
+              lastErrorCode: safeText(t.last_run.last_error_code || ''),
+            }
+          : null,
+      doc:
+        t.doc && typeof t.doc === 'object'
+          ? {
+              summary: safeText(t.doc.summary || ''),
+              overview: safeText(t.doc.overview || ''),
+              parameters: asArray(t.doc.parameters).map((p) => ({
+                name: safeText(p?.name || ''),
+                type: safeText(p?.type || ''),
+                required: safeText(p?.required || ''),
+                constraint: safeText(p?.constraint || ''),
+                description: safeText(p?.description || ''),
+              })),
+              returns: asArray(t.doc.returns).map((r) => ({
+                name: safeText(r?.name || ''),
+                type: safeText(r?.type || ''),
+                unit: safeText(r?.unit || ''),
+                description: safeText(r?.description || ''),
+              })),
+              providers: asArray(t.doc.providers).map((p) => ({
+                priority: safeText(p?.priority || ''),
+                sourceId: safeText(p?.source_id || p?.sourceId || ''),
+                credential: safeText(p?.credential || ''),
+                coverage: safeText(p?.coverage || ''),
+                fields: safeText(p?.fields || ''),
+                limitations: safeText(p?.limitations || ''),
+              })),
+              example: safeText(t.doc.example || ''),
+            }
+          : null,
     })),
     dataCatalog,
     connections,

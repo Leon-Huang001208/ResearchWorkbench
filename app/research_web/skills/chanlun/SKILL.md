@@ -4,10 +4,17 @@ description: 对单一标的日线执行确定性的严格分型与非递归笔�
 ---
 # 缠论确定性结构研究
 
-本版本硬依赖Wind已验证daily_quotes日频、qfq前复权、CNY及close=currency_per_share；不以分钟线、未复权值或不同单位替代。真实比较回执仍为独立启用门。脚本只能从本任务已准入的不可变resource_path读取，历史全集或disabled包目录不可作为执行授权。
-
 运行 `scripts/calculate.py <relative-input.json>`。每次只接受一个标的、最多 5,000 根日线。本版本只实现公开透明的“严格局部分型 → 交替确认笔”子集：中心高点/低点必须严格超过指定跨度两侧；同型候选仅保留唯一更极端者；异型候选必须满足最小间隔。相等极值平台、同一中心同时为顶底或过近反向分型均返回 `ambiguous_structure`，不得主观消歧。
 
 算法单次顺序扫描，不递归、不枚举组合，也不声称覆盖中枢、背驰等完整缠论体系。历史少于确认跨度返回 `insufficient_history`；日期、证券身份、OHLC、provider、单位和前复权必须等价。所有记录必须属于同一非空 `asset_id`，结果顶层必填并原样回传该唯一身份；任一记录身份不同均返回 `data_not_equivalent`。输出还包含样本、条件、歧义反例、失效条件与截止日，是研究结构信号，不是交易或下单指令。
 
-原候选 Skill/template 在指定来源树中不可用，provenance 明确 `source unavailable`，未猜测完整 SHA-256；当前 DataHub 映射 `callable=false`、catalog 初始 disabled。只有真实 macOS Wind/Excel 外部宿主登记器签发并绑定当前不可变版本的 v2 HMAC comparison receipt 才能启用。
+## 规范数据工具（DataHub）
+本技能支持 **双模式执行**：
+1. **在线拉数 + 确定性计算**：优先通过下方当前 Runtime 已暴露的规范 DataHub 工具获取原始序列/持仓/估值数据，核对日期、币种、复权及口径后整理为符合 `references/input-schema.json` 的输入 JSON（`provider="user_input"`），再运行 `scripts/calculate.py` 输出可复现结果。
+2. **本地结构化文件直算**：用户已上传符合契约的 JSON/数据文件时，直接校验口径并执行 `scripts/calculate.py`。
+
+优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
+- `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
+- `get_stock_kline`：获取单只沪深 A 股（不复权/分钟 K/近端样本）或美股（.US）K 线
+- `get_stock_quote`：获取 1–20 只沪深 A 股快照、交易所/板块分页快照、分钟线或新浪报价原文
+- `get_trading_calendar`：查询 CN 权威已发布开闭市交易日历

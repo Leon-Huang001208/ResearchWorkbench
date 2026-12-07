@@ -3349,6 +3349,9 @@ Classes:
   - methods: unique_panels
 - `WatchlistCreate`
 - `WatchlistItem`
+- `WatchlistReorder`
+- `WatchlistRename`
+- `WatchlistItemsReorder`
 - `WatchlistImportPreview`
   - methods: exact_version
 - `WatchlistImportConfirm`
@@ -3378,7 +3381,12 @@ Functions:
 - `load_observation_block`
 - `watchlists`
 - `create_watchlist`
+- `reorder_watchlists`
+- `rename_watchlist`
+- `delete_watchlist`
 - `add_watchlist_item`
+- `reorder_watchlist_items`
+- `delete_watchlist_item`
 - `preview_watchlist_import`
 - `confirm_watchlist_import`
 - `notes`
@@ -3418,7 +3426,7 @@ Classes:
 - `AssetWorkspaceError`
   - methods: __init__
 - `AssetWorkspace`
-  - methods: __init__, _mark_cancelled, _track_task, public_observation, chart_preferences, set_chart_preferences, create_observation, refresh_block, _reserve_load_key, load_block, _parameters, _source, _requested_range, _run_block, _run, observation, list_observations, create_watchlist, add_watchlist_item, preview_watchlist_import, confirm_watchlist_import, create_note, patch_note, create_alert, patch_alert, evaluate_alerts, close
+  - methods: __init__, _mark_cancelled, _track_task, public_observation, chart_preferences, set_chart_preferences, create_observation, refresh_block, _reserve_load_key, load_block, _parameters, _source, _requested_range, _run_block, _run, observation, list_observations, create_watchlist, delete_watchlist, rename_watchlist, add_watchlist_item, delete_watchlist_item, reorder_watchlists, reorder_watchlist_items, preview_watchlist_import, confirm_watchlist_import, create_note, patch_note, create_alert, patch_alert, evaluate_alerts, close
 
 Functions:
 - `_recent_range`
@@ -3744,7 +3752,7 @@ Imports:
 
 Classes:
 - `CapabilityCatalog`
-  - methods: __init__, _from_template_clone, _installed_module_distributions, _stock_distribution_projection_supported, _stock_meta_path_resolvers_supported, _project_installed_module_distributions, _metadata_package_path, _replace_script_tool, _contains_legacy_tool, _workflow_bindings_stale, _contains_legacy_datahub_tool, _migrate_datahub_canonical_tools, _migrate_legacy_tool_ids, _migrate_data_scope_builtins, _record_script_digest, _migrate_stage2_builtins, _migrate_stage3_builtins, _migrate_known_builtins, _withdraw_native_projections, _audit_enabled_receipt_gates, _pack_read_equivalence_ready, _migrate_pack_runtime_relocations, save, _receipt_key, _sha256_file, _comparison_path, _strict_sha256, _verified_result_digest, _comparison_registrar_key, _verify_registrar_signature, _comparison_results_equal, _verify_comparison_evidence, _validate_comparison_receipt, record_comparison_receipt, comparison_receipt, _require_comparison_receipt, row, assert_consistent, version_path, summary, list, data_readiness, detail, _unique, _draft, _create, create, edit, copy, import_bytes, validate, check, _compile, publish, _write_bundle, _activate, transition, selection, snapshot, versions, version_detail, prepare_native_root, snapshot_catalog, export
+  - methods: __init__, _from_template_clone, _installed_module_distributions, _stock_distribution_projection_supported, _stock_meta_path_resolvers_supported, _project_installed_module_distributions, _metadata_package_path, _replace_script_tool, _contains_legacy_tool, _workflow_bindings_stale, _contains_legacy_datahub_tool, _migrate_datahub_canonical_tools, _migrate_swarm_skill_overhaul, _migrate_legacy_tool_ids, _migrate_data_scope_builtins, _record_script_digest, _migrate_stage2_builtins, _migrate_stage3_builtins, _migrate_known_builtins, _withdraw_native_projections, _audit_enabled_receipt_gates, _pack_read_equivalence_ready, _migrate_pack_runtime_relocations, save, _receipt_key, _sha256_file, _comparison_path, _strict_sha256, _verified_result_digest, _comparison_registrar_key, _verify_registrar_signature, _comparison_results_equal, _verify_comparison_evidence, _validate_comparison_receipt, record_comparison_receipt, comparison_receipt, _require_comparison_receipt, row, assert_consistent, version_path, summary, list, data_readiness, detail, _unique, _draft, _create, create, edit, copy, import_bytes, validate, check, _compile, publish, _write_bundle, _activate, transition, selection, snapshot, versions, version_detail, prepare_native_root, snapshot_catalog, export
 
 Functions:
 - `_function_fingerprint`
@@ -3765,7 +3773,7 @@ Imports:
 
 Functions:
 - `resolve_institute_metadata`
-  - Return canonical institute group and catalog visibility metadata for a built-in package.
+  - Return canonical institute group, Swarm scope, and catalog visibility metadata.
 
 
 ## `app/research_web/capabilities/methods.py`
@@ -4169,6 +4177,7 @@ Module docstring:
 > Offline read-only projection of the pinned composition and final-veto registry.
 
 Imports:
+- `core.observability`
 - `datahub.catalog`
 - `datahub.connections`
 - `datahub.task_contracts`
@@ -4453,7 +4462,7 @@ Imports:
 
 Classes:
 - `DataHub`
-  - methods: __init__, _storage, authenticate, _latest_probes, admission_catalog, catalog, _record_execution_health, _latest_execution_health, _fetch_with_execution_health, connection_center, directory_fingerprint, asset_directory, _asset_directory, source_configuration_digest, catalog_capability, catalog_source, start_probe, _probe, add_probe_listener, _notify_probe_listeners, _mark_probe_terminal, _prune_probes, probe, run_probe, restore_probe_statuses, detail, summaries, copy_for_upgrade, copy_selected, list, rows, short, _authorize_query, _can_plan_wind_gaps, _warehouse_read, _local_store_read, _execute_business, execute_tool, query_system, _cached_system_index_snapshot, query, _wait_query, collect_report_weekly, _report_weekly_run_context, register_report_weekly_inputs, _query, cancel, close
+  - methods: __init__, _storage, authenticate, _latest_probes, admission_catalog, catalog, _record_execution_health, _latest_execution_health, _fetch_with_execution_health, connection_center, directory_fingerprint, asset_directory, _asset_directory, source_configuration_digest, catalog_capability, catalog_source, start_probe, _probe, add_probe_listener, _notify_probe_listeners, _mark_probe_terminal, _prune_probes, probe, run_probe, restore_probe_statuses, detail, summaries, copy_for_upgrade, copy_selected, list, rows, short, _authorize_query, _can_plan_wind_gaps, _warehouse_read, _local_store_read, _execute_business, _record_tool_telemetry, get_tool_telemetry, execute_tool, query_system, _cached_system_index_snapshot, query, _wait_query, collect_report_weekly, _report_weekly_run_context, register_report_weekly_inputs, _query, cancel, close
 
 Functions:
 - `summarize_large_result`
@@ -10506,7 +10515,7 @@ Classes:
   - methods: __init__, _get, read
 - `DataHubBackend`
   - Opt-in public queries on an already-running account Host/DataHub.
-  - methods: _backend, _request, _context, configured_catalog, configured_query, task_query, _submit_business_query, _owned_query, status, cancel
+  - methods: _backend, _request, _context, configured_catalog, configured_query, task_query, _submit_business_query, _owned_query, status, cancel, list_skills, get_skill_guide
 
 Functions:
 - `canonical_id`
@@ -27931,6 +27940,35 @@ Imports:
 Functions:
 - `main`
   - 修正事件数据
+
+
+## `scripts/generate_datahub_tool_docs.py`
+
+Module docstring:
+> Generate structured DataHub tool documentation from docs/manual/pages/reference-mcp.md.
+
+Imports:
+- `__future__`
+- `argparse`
+- `json`
+- `pathlib`
+- `re`
+- `sys`
+- `typing`
+
+Functions:
+- `_strip_md`
+  - Convert light inline markdown (backticks, bold, escaped pipes) to clean display text.
+- `_parse_md_table`
+  - Parse the first markdown pipe table inside a section block into rows of cells.
+- `_extract_subsection`
+- `_extract_code_block`
+- `_extract_overview`
+  - Extract the prose paragraph between the signature code block and the first #### heading.
+- `_clean_card_summary`
+  - Clean one-line business summary for compact UI cards.
+- `build_docs_payload`
+- `main`
 
 
 ## `scripts/generate_py_file_index.py`

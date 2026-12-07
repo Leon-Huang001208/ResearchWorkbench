@@ -1514,6 +1514,10 @@ export interface CapabilityWorkspaceEntry {
   description: string;
   category: string;
   instituteGroup?: string;
+  instituteGroupLabel?: string;
+  instituteDivision?: string;
+  skillScope?: 'shared' | 'dedicated';
+  skillScopeLabel?: string;
   source: string;
   sourceKey: 'builtin' | 'mine';
   status: string;
@@ -1524,10 +1528,20 @@ export interface CapabilityWorkspaceEntry {
   scenarios?: string[];
   inputs?: Array<{ name?: string; label?: string; type?: string; required?: boolean }>;
   tools?: string[];
+  sampleParams?: Record<string, unknown>;
   dependencies?: string[];
   linkedCapabilities?: Array<{ id: string; name: string; source: 'required' | 'recommended' }>;
   reason?: string;
   toolId?: string;
+  instructions?: string;
+  builtin?: boolean;
+  enabled?: boolean;
+  hasDraft?: boolean;
+  checksValid?: boolean;
+  checksStatus?: string;
+  checksIssues?: Array<{ code: string; message: string; path?: string }>;
+  versions?: Array<{ version: number; current?: boolean }>;
+  versionDetail?: Record<string, unknown> | null;
 }
 
 export interface DataCatalogCapabilityCard {
@@ -1715,10 +1729,59 @@ export interface SkillsWorkspaceProps {
     domain?: string;
     capability?: string;
     availability?: string;
+    executionSurface?: string;
+    parameters?: Record<string, unknown>;
     businessFields?: string[];
     dataSources?: string[];
     publicSources?: string[];
     credentialSources?: string[];
+    sourceBindings?: Array<{
+      sourceId: string;
+      sourceName: string;
+      priority: number;
+      datasets: string[];
+      implemented: boolean;
+      callable: boolean;
+      isPrimary: boolean;
+      health: string;
+      fee: string;
+    }>;
+    lastRun?: {
+      toolName: string;
+      lastSource: string;
+      lastStatus: string;
+      lastLatencyMs: number;
+      lastCacheHit: boolean;
+      lastRowCount: number;
+      lastAt: string;
+      lastErrorCode: string;
+    } | null;
+    doc?: {
+      summary: string;
+      overview: string;
+      parameters: Array<{
+        name: string;
+        type: string;
+        required: string;
+        constraint: string;
+        description: string;
+      }>;
+      returns: Array<{
+        name: string;
+        type: string;
+        unit: string;
+        description: string;
+      }>;
+      providers: Array<{
+        priority: string;
+        sourceId: string;
+        credential: string;
+        coverage: string;
+        fields: string;
+        limitations: string;
+      }>;
+      example: string;
+    } | null;
   }>;
   dataCatalog?: {
     summary: {

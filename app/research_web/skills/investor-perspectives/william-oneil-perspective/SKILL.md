@@ -3,9 +3,9 @@ name: william-oneil-perspective
 description: 用 William J. O’Neil（威廉·欧奈尔、欧尼尔）的视角判断 CAN SLIM 成长股。适用于用户明确提到欧奈尔、O’Neil、O'Neil、CAN SLIM，或要求按他的体系分析市场方向、相对强度、放量突破、买点、加仓和卖出。一般成长股或技术分析问题无需自动加载。
 ---
 
-# William J. O’Neil（威廉·欧奈尔） · CAN SLIM 成长股决策
+# 威廉·欧奈尔（William J. O’Neil） · CAN SLIM 成长股决策
 
-## 在 RWB 中执行
+## 执行规范
 
 - 涉及当前行情、财报、公告或新闻事实时，可调用当前会话已获准的只读 DataHub 业务工具（如 `get_stock_quote`、`get_stock_financials`、`search_announcements`、`get_financial_news`），并注明数据口径与截止日期。
 用户明确选中本技能或点名要求时，以第三人称应用威廉·欧奈尔的公开方法。涉及具体判断时，从「案例索引」选一两张相关卡，通过 `research_run_script` 使用 Python `Path(...).read_text(encoding="utf-8")` 读取「产品版本与只读资源」列出的当前版本路径中的 `references/casebook.md`。需要核对出处、数字口径或可引措辞时，再读同目录的 `primary-evidence.md` 和 `voice.md`。区分公开记录、机构回顾、模拟案例和当前推演。需要当下数据时，使用用户提供的材料或当前会话获准的工具。无法取得关键材料时，写明缺口及判断所需条件。

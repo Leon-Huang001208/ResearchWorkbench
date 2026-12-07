@@ -96,7 +96,7 @@ function AssetTable({
   rows: MarketTableRow[];
   ariaLabel?: string;
 }) {
-  if (!rows.length) return <div className="rwb-muted">暂无明细行</div>;
+  if (!rows.length) return <div className="asset-empty-inline">暂无明细</div>;
   return (
     <div
       className="market-table-scroll"
@@ -190,9 +190,908 @@ function WatchlistImportHost({
   );
 }
 
-export function AssetWorkspace(props: AssetWorkspaceProps) {
+interface TerminalCell {
+  label: string;
+  value: string;
+  tone?: string;
+}
+
+interface TerminalMiniBar {
+  label: string;
+  revenueText: string;
+  profitText: string;
+  revPct: number;
+  profitPct: number;
+  profitNegative?: boolean;
+}
+
+interface AssetTerminalSnapshot {
+  symbol?: string;
+  price?: string;
+  change?: string;
+  changePct?: string;
+  tone?: string;
+  quoteDate?: string;
+  provider?: string;
+  quoteCells?: TerminalCell[];
+  returns?: TerminalCell[];
+  financialMatrix?: {
+    periods: string[];
+    rows: Array<{ label: string; values: string[] }>;
+  } | null;
+  miniBars?: TerminalMiniBar[];
+  profileRows?: Array<{ label: string; value: string }>;
+}
+
+interface RecentAssetEntry {
+  symbol: string;
+  name: string;
+}
+
+const MAX_RECENT_ASSETS = 50;
+
+function recentStorageKey(accountNamespace: string): string {
+  return `rwb.asset.recent.v1:${accountNamespace || 'single-user'}`;
+}
+
+function readRecentAssets(accountNamespace: string): RecentAssetEntry[] {
+  try {
+    const raw = globalThis.localStorage?.getItem(recentStorageKey(accountNamespace));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => item && typeof item.symbol === 'string' && item.symbol.trim())
+      .slice(0, MAX_RECENT_ASSETS)
+      .map((item) => ({
+        symbol: String(item.symbol).trim(),
+        name: String(item.name || item.symbol).trim(),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function writeRecentAssets(accountNamespace: string, items: RecentAssetEntry[]): void {
+  try {
+    globalThis.localStorage?.setItem(
+      recentStorageKey(accountNamespace),
+      JSON.stringify(items.slice(0, MAX_RECENT_ASSETS)),
+    );
+  } catch {
+    // Ignore storage quota or disabled storage errors.
+  }
+}
+
+function reorderListByTarget(
+  ids: string[],
+  sourceId: string,
+  targetId: string,
+  pos: 'before' | 'after',
+): string[] | null {
+  if (!sourceId || !targetId || sourceId === targetId) return null;
+  const withoutSource = ids.filter((id) => id !== sourceId);
+  if (withoutSource.length === ids.length) return null;
+  const targetIdx = withoutSource.indexOf(targetId);
+  if (targetIdx < 0) return null;
+  const insertAt = pos === 'after' ? targetIdx + 1 : targetIdx;
+  const next = [...withoutSource.slice(0, insertAt), sourceId, ...withoutSource.slice(insertAt)];
+  if (next.every((id, i) => id === ids[i])) return null;
+  return next;
+}
+
+interface WatchlistLiveItem {
+  symbol: string;
+  name: string;
+  market?: string;
+  price?: string;
+  priceNum?: number | null;
+  change?: string;
+  changeNum?: number | null;
+  changePct?: string;
+  changePctNum?: number | null;
+  amplitude?: string;
+  amplitudeNum?: number | null;
+  open?: string;
+  openNum?: number | null;
+  yclose?: string;
+  high?: string;
+  highNum?: number | null;
+  low?: string;
+  lowNum?: number | null;
+  volume?: string;
+  volumeNum?: number | null;
+  amount?: string;
+  amountNum?: number | null;
+  tone?: string;
+  active?: boolean;
+  listId?: string;
+  listName?: string;
+}
+
+interface AssetSearchCandidate {
+  asset: string;
+  name?: string;
+  exchange?: string;
+  asset_type?: string;
+}
+
+interface PreviewKlineBar {
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume?: number;
+}
+
+function WatchlistMiniChart({ bars, tone }: { bars: PreviewKlineBar[]; tone?: string }) {
+  if (!bars || bars.length < 2) {
+    return <div className="asset-wl-chart-empty">正在加载近期日线走势…</div>;
+  }
+  const w = 320;
+  const h = 152;
+  const padX = 6;
+  const padTop = 12;
+  const priceBottom = 112;
+  const volTop = 120;
+  const volBottom = 148;
+  const closes = bars.map((b) => Number(b.close)).filter(Number.isFinite);
+  if (closes.length < 2) return null;
+  const minVal = Math.min(...closes);
+  const maxVal = Math.max(...closes);
+  const span = Math.max(maxVal - minVal, maxVal * 0.005 || 1);
+  const toX = (i: number) => padX + (i / (closes.length - 1)) * (w - padX * 2);
+  const toY = (v: number) => padTop + (1 - (v - minVal) / span) * (priceBottom - padTop);
+  const linePoints = closes.map((v, i) => `${toX(i).toFixed(1)},${toY(v).toFixed(1)}`).join(' ');
+  const areaPoints = `${padX},${priceBottom} ${linePoints} ${(w - padX).toFixed(1)},${priceBottom}`;
+  const ma5Points = closes
+    .map((_, i) => {
+      const start = Math.max(0, i - 4);
+      const slice = closes.slice(start, i + 1);
+      const avg = slice.reduce((a, b) => a + b, 0) / slice.length;
+      return `${toX(i).toFixed(1)},${toY(avg).toFixed(1)}`;
+    })
+    .join(' ');
+  const vols = bars.map((b) => Math.max(0, Number(b.volume) || 0));
+  const maxVol = Math.max(...vols, 1);
+  const barW = Math.max(1.5, ((w - padX * 2) / bars.length) * 0.65);
+  const strokeClass = tone === 'down' ? 'is-down' : 'is-up';
+  const midY = (padTop + priceBottom) / 2;
+  return (
+    <div className="asset-wl-chart-box">
+      <div className="asset-wl-chart-bounds">
+        <span>高 {maxVal.toFixed(2)}</span>
+        <span>{bars[0]?.date?.slice(5)} ~ {bars[bars.length - 1]?.date?.slice(5)}</span>
+        <span>低 {minVal.toFixed(2)}</span>
+      </div>
+      <svg className={`asset-wl-mini-svg ${strokeClass}`} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label="近期日线与成交量走势">
+        <line className="wl-grid" x1={padX} y1={padTop} x2={w - padX} y2={padTop} />
+        <line className="wl-grid" x1={padX} y1={midY} x2={w - padX} y2={midY} />
+        <line className="wl-grid" x1={padX} y1={priceBottom} x2={w - padX} y2={priceBottom} />
+        <polygon className="wl-area" points={areaPoints} />
+        <polyline className="wl-ma5" points={ma5Points} fill="none" />
+        <polyline className="wl-line" points={linePoints} fill="none" />
+        {bars.map((b, i) => {
+          const vh = Math.max(1, (vols[i] / maxVol) * (volBottom - volTop));
+          const up = Number(b.close) >= Number(b.open ?? b.close);
+          return (
+            <rect
+              key={b.date || i}
+              className={up ? 'wl-vol-up' : 'wl-vol-down'}
+              x={(toX(i) - barW / 2).toFixed(1)}
+              y={(volBottom - vh).toFixed(1)}
+              width={barW.toFixed(1)}
+              height={vh.toFixed(1)}
+            />
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+function WatchlistDayRange({ low, high, open, price, tone }: { low?: string; high?: string; open?: string; price?: string; tone?: string }) {
+  const l = Number(low);
+  const h = Number(high);
+  const p = Number(price);
+  const o = Number(open);
+  if (!Number.isFinite(l) || !Number.isFinite(h) || !Number.isFinite(p) || h <= l) return null;
+  const pct = Math.max(0, Math.min(100, ((p - l) / (h - l)) * 100));
+  const openPct = Number.isFinite(o) ? Math.max(0, Math.min(100, ((o - l) / (h - l)) * 100)) : null;
+  return (
+    <div className="asset-wl-range" aria-label={`日内区间 ${low} 至 ${high}`}>
+      <div className="asset-wl-range-head">
+        <span>日内区间</span>
+        <span>{low} – {high}</span>
+      </div>
+      <div className="asset-wl-range-track">
+        <span className={`asset-wl-range-fill${tone && tone !== 'flat' ? ` tone-${tone}` : ''}`} style={{ width: `${pct}%` }} />
+        {openPct !== null ? <span className="asset-wl-range-open" style={{ left: `${openPct}%` }} title={`今开 ${open}`} /> : null}
+        <span className={`asset-wl-range-dot${tone && tone !== 'flat' ? ` tone-${tone}` : ''}`} style={{ left: `${pct}%` }} title={`现价 ${price}`} />
+      </div>
+    </div>
+  );
+}
+
+type AssetWorkspaceExtendedProps = AssetWorkspaceProps & {
+  landingMode?: 'watchlist' | 'search';
+  terminalSnapshot?: AssetTerminalSnapshot | null;
+  watchlistLoading?: boolean;
+  watchlistQuotesBySymbol?: Record<string, WatchlistLiveItem>;
+  watchlistPreview?: { symbol?: string; bars?: PreviewKlineBar[] } | null;
+  onPreviewSymbol?: (symbol: string) => void;
+  onSearchAssets?: (query: string, options?: { limit?: number }) => Promise<{ items?: AssetSearchCandidate[] }>;
+  onCreateWatchlist?: (name: string) => Promise<{ ok?: boolean; id?: string; name?: string; error?: string } | void>;
+  onAddWatchlistSymbol?: (payload: { watchlistId?: string; asset: string; name?: string }) => Promise<{ ok?: boolean; error?: string } | void>;
+  onRemoveWatchlistItem?: (watchlistId: string, asset: string) => Promise<{ ok?: boolean; error?: string } | void>;
+  onDeleteWatchlist?: (watchlistId: string) => Promise<{ ok?: boolean; error?: string } | void>;
+  onRenameWatchlist?: (watchlistId: string, name: string) => Promise<{ ok?: boolean; error?: string } | void>;
+  onReorderWatchlists?: (watchlistIds: string[]) => Promise<{ ok?: boolean; error?: string } | void>;
+  onReorderWatchlistItems?: (watchlistId: string, assets: string[]) => Promise<{ ok?: boolean; error?: string } | void>;
+};
+
+function WatchlistManagerModal({
+  open,
+  onClose,
+  watchlists,
+  liveWatchlist,
+  initialGroupId,
+  queryAssetCandidates,
+  onCreateWatchlist,
+  onRenameWatchlist,
+  onDeleteWatchlist,
+  onReorderWatchlists,
+  onAddWatchlistSymbol,
+  onRemoveWatchlistItem,
+  onReorderWatchlistItems,
+}: {
+  open: boolean;
+  onClose: () => void;
+  watchlists: Array<{ id: string; name: string }>;
+  liveWatchlist: WatchlistLiveItem[];
+  initialGroupId: string;
+  queryAssetCandidates: (q: string) => Promise<AssetSearchCandidate[]>;
+  onCreateWatchlist?: AssetWorkspaceExtendedProps['onCreateWatchlist'];
+  onRenameWatchlist?: AssetWorkspaceExtendedProps['onRenameWatchlist'];
+  onDeleteWatchlist?: AssetWorkspaceExtendedProps['onDeleteWatchlist'];
+  onReorderWatchlists?: AssetWorkspaceExtendedProps['onReorderWatchlists'];
+  onAddWatchlistSymbol?: AssetWorkspaceExtendedProps['onAddWatchlistSymbol'];
+  onRemoveWatchlistItem?: AssetWorkspaceExtendedProps['onRemoveWatchlistItem'];
+  onReorderWatchlistItems?: AssetWorkspaceExtendedProps['onReorderWatchlistItems'];
+}) {
+  const [activeGroupId, setActiveGroupId] = useState(initialGroupId || watchlists[0]?.id || '');
+  const [selectedSyms, setSelectedSyms] = useState<string[]>([]);
+  const [creating, setCreating] = useState(false);
+  const [createName, setCreateName] = useState('');
+  const [renamingId, setRenamingId] = useState('');
+  const [renameText, setRenameText] = useState('');
+  const [quickQuery, setQuickQuery] = useState('');
+  const [quickSuggestions, setQuickSuggestions] = useState<AssetSearchCandidate[]>([]);
+  const [quickActiveIdx, setQuickActiveIdx] = useState(0);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickError, setQuickError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [dragGrpId, setDragGrpId] = useState('');
+  const [dragOverGrp, setDragOverGrp] = useState<{ id: string; pos: 'before' | 'after' } | null>(null);
+  const [dragSym, setDragSym] = useState('');
+  const [dragOverSym, setDragOverSym] = useState<{ symbol: string; pos: 'before' | 'after' } | null>(null);
+  const quickReqRef = useRef(0);
+
+  useEffect(() => {
+    if (!open) return;
+    setActiveGroupId(initialGroupId || watchlists[0]?.id || '');
+    setSelectedSyms([]);
+    setCreating(false);
+    setCreateName('');
+    setRenamingId('');
+    setRenameText('');
+    setQuickQuery('');
+    setQuickSuggestions([]);
+    setQuickOpen(false);
+    setQuickError('');
+  }, [open, initialGroupId]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !creating && !renamingId && !quickOpen) {
+        onClose();
+      }
+    };
+    globalThis.addEventListener?.('keydown', onKey);
+    return () => globalThis.removeEventListener?.('keydown', onKey);
+  }, [open, creating, renamingId, quickOpen, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const q = quickQuery.trim();
+    if (!q) {
+      setQuickSuggestions([]);
+      setQuickOpen(false);
+      setQuickActiveIdx(0);
+      return;
+    }
+    const reqId = ++quickReqRef.current;
+    const timer = globalThis.setTimeout(() => {
+      void queryAssetCandidates(q)
+        .then((items) => {
+          if (reqId !== quickReqRef.current) return;
+          setQuickSuggestions(items);
+          setQuickActiveIdx(0);
+          setQuickOpen(true);
+        })
+        .catch(() => {
+          if (reqId !== quickReqRef.current) return;
+          setQuickSuggestions([]);
+          setQuickOpen(false);
+        });
+    }, 120);
+    return () => globalThis.clearTimeout(timer);
+  }, [open, quickQuery]);
+
+  if (!open) return null;
+
+  const activeGroup = watchlists.find((w) => w.id === activeGroupId) || watchlists[0] || null;
+  const activeGroupIdx = activeGroup ? watchlists.findIndex((w) => w.id === activeGroup.id) : -1;
+  const groupItems = activeGroup
+    ? liveWatchlist.filter((item) =>
+        item.listId ? item.listId === activeGroup.id : item.listName === activeGroup.name,
+      )
+    : [];
+  const validSelected = selectedSyms.filter((s) => groupItems.some((item) => item.symbol === s));
+
+  const moveGroup = (delta: -1 | 1) => {
+    if (!activeGroup || activeGroupIdx < 0 || !onReorderWatchlists) return;
+    const nextIdx = activeGroupIdx + delta;
+    if (nextIdx < 0 || nextIdx >= watchlists.length) return;
+    const ids = watchlists.map((w) => w.id);
+    const [moved] = ids.splice(activeGroupIdx, 1);
+    ids.splice(nextIdx, 0, moved);
+    void onReorderWatchlists(ids);
+  };
+
+  const commitCreateGroup = async () => {
+    const clean = createName.trim();
+    if (!clean || busy) return;
+    setBusy(true);
+    try {
+      const res = await onCreateWatchlist?.(clean);
+      if (res && res.ok !== false && res.id) {
+        setActiveGroupId(res.id);
+        setSelectedSyms([]);
+      }
+      setCreating(false);
+      setCreateName('');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const commitRenameGroup = async (id: string, prevName: string) => {
+    const clean = renameText.trim();
+    setRenamingId('');
+    setRenameText('');
+    if (!clean || clean === prevName || !onRenameWatchlist) return;
+    await onRenameWatchlist(id, clean);
+  };
+
+  const handleDeleteGroup = async () => {
+    if (!activeGroup || !onDeleteWatchlist || busy) return;
+    const nextGroup = watchlists.find((w) => w.id !== activeGroup.id);
+    setActiveGroupId(nextGroup?.id || '');
+    setSelectedSyms([]);
+    await onDeleteWatchlist(activeGroup.id);
+  };
+
+  const moveSelectedItems = (mode: 'top' | 'up' | 'down' | 'bottom') => {
+    if (!activeGroup || !validSelected.length || !onReorderWatchlistItems) return;
+    const sel = new Set(validSelected);
+    const symbols = groupItems.map((i) => i.symbol);
+    let next: string[];
+    if (mode === 'top') {
+      next = [...symbols.filter((s) => sel.has(s)), ...symbols.filter((s) => !sel.has(s))];
+    } else if (mode === 'bottom') {
+      next = [...symbols.filter((s) => !sel.has(s)), ...symbols.filter((s) => sel.has(s))];
+    } else if (mode === 'up') {
+      next = [...symbols];
+      for (let i = 1; i < next.length; i += 1) {
+        if (sel.has(next[i]) && !sel.has(next[i - 1])) {
+          const tmp = next[i - 1];
+          next[i - 1] = next[i];
+          next[i] = tmp;
+        }
+      }
+    } else {
+      next = [...symbols];
+      for (let i = next.length - 2; i >= 0; i -= 1) {
+        if (sel.has(next[i]) && !sel.has(next[i + 1])) {
+          const tmp = next[i + 1];
+          next[i + 1] = next[i];
+          next[i] = tmp;
+        }
+      }
+    }
+    if (next.some((s, i) => s !== symbols[i])) {
+      void onReorderWatchlistItems(activeGroup.id, next);
+    }
+  };
+
+  const handleDeleteSelectedItems = async () => {
+    if (!activeGroup || !validSelected.length || !onRemoveWatchlistItem || busy) return;
+    setBusy(true);
+    try {
+      for (const sym of validSelected) {
+        await onRemoveWatchlistItem(activeGroup.id, sym);
+      }
+      setSelectedSyms([]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClearGroupItems = async () => {
+    if (!activeGroup || !groupItems.length || !onRemoveWatchlistItem || busy) return;
+    setBusy(true);
+    try {
+      for (const item of groupItems) {
+        await onRemoveWatchlistItem(activeGroup.id, item.symbol);
+      }
+      setSelectedSyms([]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const commitQuickAdd = async (candidate: AssetSearchCandidate) => {
+    if (!candidate?.asset || !onAddWatchlistSymbol || busy) return;
+    setBusy(true);
+    setQuickError('');
+    try {
+      const res = await onAddWatchlistSymbol({
+        watchlistId: activeGroup?.id || '',
+        asset: candidate.asset,
+        name: candidate.name || candidate.asset,
+      });
+      if (res && res.ok === false) {
+        setQuickError(res.error || '添加失败');
+        return;
+      }
+      setQuickQuery('');
+      setQuickSuggestions([]);
+      setQuickOpen(false);
+      setQuickActiveIdx(0);
+    } catch (err) {
+      setQuickError(err instanceof Error ? err.message : '添加失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleQuickAddEnter = async () => {
+    if (busy) return;
+    if (quickOpen && quickSuggestions[quickActiveIdx]) {
+      await commitQuickAdd(quickSuggestions[quickActiveIdx]);
+      return;
+    }
+    const q = quickQuery.trim();
+    if (!q) return;
+    const items = await queryAssetCandidates(q);
+    await commitQuickAdd(items[0] || { asset: q, name: q });
+  };
+
+  return (
+    <div
+      className="asset-wl-mgr-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="板块管理"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="asset-wl-mgr-modal">
+        <header className="asset-wl-mgr-header">
+          <strong>板块管理</strong>
+          <button type="button" className="asset-wl-mgr-close" aria-label="关闭板块管理" onClick={onClose}>
+            ×
+          </button>
+        </header>
+
+        <div className="asset-wl-mgr-toolbar">
+          <div className="asset-wl-mgr-tools-left">
+            <button
+              type="button"
+              className="asset-wl-mgr-tbtn"
+              onClick={() => {
+                setCreating((v) => !v);
+                setCreateName('');
+              }}
+            >
+              {creating ? '取消' : '新建'}
+            </button>
+            <button
+              type="button"
+              className="asset-wl-mgr-tbtn"
+              disabled={!activeGroup || activeGroupIdx <= 0}
+              onClick={() => moveGroup(-1)}
+            >
+              上移
+            </button>
+            <button
+              type="button"
+              className="asset-wl-mgr-tbtn"
+              disabled={!activeGroup || activeGroupIdx < 0 || activeGroupIdx >= watchlists.length - 1}
+              onClick={() => moveGroup(1)}
+            >
+              下移
+            </button>
+            <button
+              type="button"
+              className="asset-wl-mgr-tbtn"
+              disabled={!activeGroup || !onRenameWatchlist}
+              onClick={() => {
+                if (!activeGroup) return;
+                setRenamingId(activeGroup.id);
+                setRenameText(activeGroup.name);
+              }}
+            >
+              更名
+            </button>
+            <button
+              type="button"
+              className="asset-wl-mgr-tbtn is-danger"
+              disabled={!activeGroup || !onDeleteWatchlist || busy}
+              onClick={() => void handleDeleteGroup()}
+            >
+              删除
+            </button>
+          </div>
+          <div className="asset-wl-mgr-tools-right">
+            <button
+              type="button"
+              className="asset-wl-mgr-tbtn is-danger"
+              disabled={!validSelected.length || !onRemoveWatchlistItem || busy}
+              onClick={() => void handleDeleteSelectedItems()}
+            >
+              删除品种{validSelected.length > 0 ? ` (${validSelected.length})` : ''}
+            </button>
+            <button
+              type="button"
+              className="asset-wl-mgr-tbtn is-danger"
+              disabled={!groupItems.length || !onRemoveWatchlistItem || busy}
+              onClick={() => void handleClearGroupItems()}
+            >
+              清空板块
+            </button>
+            <button
+              type="button"
+              className="asset-wl-mgr-tbtn"
+              disabled={!groupItems.length}
+              onClick={() => {
+                const sel = new Set(validSelected);
+                setSelectedSyms(groupItems.filter((i) => !sel.has(i.symbol)).map((i) => i.symbol));
+              }}
+            >
+              反向选择
+            </button>
+          </div>
+        </div>
+
+        <div className="asset-wl-mgr-body">
+          <div className="asset-wl-mgr-left">
+            <div className="asset-wl-mgr-colhead">自定义板块 ({watchlists.length})</div>
+            {creating ? (
+              <form
+                className="asset-wl-create-capsule"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void commitCreateGroup();
+                }}
+              >
+                <input
+                  type="text"
+                  className="asset-wl-create-input"
+                  value={createName}
+                  onChange={(e) => setCreateName(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setCreating(false);
+                      setCreateName('');
+                    }
+                  }}
+                  maxLength={80}
+                  placeholder="板块名称，回车创建"
+                  autoFocus
+                />
+              </form>
+            ) : null}
+            <div className="asset-wl-mgr-list">
+              {watchlists.map((wl) => {
+                const isActive = activeGroup?.id === wl.id;
+                const isRenaming = renamingId === wl.id;
+                const canDrag = Boolean(onReorderWatchlists) && watchlists.length > 1 && !isRenaming;
+                const dropCls =
+                  dragOverGrp?.id === wl.id && dragGrpId && dragGrpId !== wl.id ? ` is-drop-${dragOverGrp.pos}` : '';
+                const count = liveWatchlist.filter((item) =>
+                  item.listId ? item.listId === wl.id : item.listName === wl.name,
+                ).length;
+                return (
+                  <div
+                    key={wl.id}
+                    role="button"
+                    tabIndex={0}
+                    className={`asset-wl-mgr-row${isActive ? ' is-active' : ''}${dragGrpId === wl.id ? ' is-dragging' : ''}${dropCls}`}
+                    draggable={canDrag}
+                    onClick={() => {
+                      if (isRenaming) return;
+                      setActiveGroupId(wl.id);
+                      setSelectedSyms([]);
+                      setQuickError('');
+                    }}
+                    onDoubleClick={() => {
+                      if (!onRenameWatchlist) return;
+                      setRenamingId(wl.id);
+                      setRenameText(wl.name);
+                    }}
+                    onDragStart={(e) => {
+                      if (!canDrag) return;
+                      setDragGrpId(wl.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', wl.id);
+                    }}
+                    onDragOver={(e) => {
+                      if (!canDrag || !dragGrpId || dragGrpId === wl.id) return;
+                      e.preventDefault();
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const pos: 'before' | 'after' = e.clientY >= rect.top + rect.height / 2 ? 'after' : 'before';
+                      setDragOverGrp((prev) => (prev?.id === wl.id && prev.pos === pos ? prev : { id: wl.id, pos }));
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        setDragOverGrp((prev) => (prev?.id === wl.id ? null : prev));
+                      }
+                    }}
+                    onDrop={(e) => {
+                      if (!canDrag || !dragGrpId) return;
+                      e.preventDefault();
+                      const pos = dragOverGrp?.id === wl.id ? dragOverGrp.pos : 'before';
+                      const nextIds = reorderListByTarget(watchlists.map((w) => w.id), dragGrpId, wl.id, pos);
+                      setDragGrpId('');
+                      setDragOverGrp(null);
+                      if (nextIds) void onReorderWatchlists?.(nextIds);
+                    }}
+                    onDragEnd={() => {
+                      setDragGrpId('');
+                      setDragOverGrp(null);
+                    }}
+                  >
+                    {isRenaming ? (
+                      <input
+                        type="text"
+                        className="asset-wl-rename-input"
+                        value={renameText}
+                        maxLength={80}
+                        autoFocus
+                        onClick={(e) => e.stopPropagation()}
+                        onFocus={(e) => e.currentTarget.select()}
+                        onChange={(e) => setRenameText(e.currentTarget.value)}
+                        onBlur={() => void commitRenameGroup(wl.id, wl.name)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void commitRenameGroup(wl.id, wl.name);
+                          } else if (e.key === 'Escape') {
+                            e.stopPropagation();
+                            setRenamingId('');
+                            setRenameText('');
+                          }
+                        }}
+                      />
+                    ) : (
+                      <>
+                        <span className="asset-wl-group-label">{wl.name}</span>
+                        <span className="asset-wl-group-count">{count}</span>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+              {!watchlists.length ? <div className="asset-wl-mgr-empty">暂无板块，点击上方「新建」创建。</div> : null}
+            </div>
+          </div>
+
+          <div className="asset-wl-mgr-right">
+            <div className="asset-wl-mgr-colhead">
+              {activeGroup ? `${activeGroup.name} (${groupItems.length})` : '板块成份'}
+            </div>
+            <div className="asset-wl-mgr-right-split">
+              <div className="asset-wl-mgr-list">
+                {groupItems.map((item) => {
+                  const checked = validSelected.includes(item.symbol);
+                  const canDrag = Boolean(onReorderWatchlistItems) && groupItems.length > 1;
+                  const dropCls =
+                    dragOverSym?.symbol === item.symbol && dragSym && dragSym !== item.symbol
+                      ? ` is-drop-${dragOverSym.pos}`
+                      : '';
+                  return (
+                    <div
+                      key={item.symbol}
+                      role="option"
+                      aria-selected={checked}
+                      className={`asset-wl-mgr-row asset-wl-mgr-stock${checked ? ' is-active' : ''}${dragSym === item.symbol ? ' is-dragging' : ''}${dropCls}`}
+                      draggable={canDrag}
+                      onClick={() => {
+                        setSelectedSyms((prev) =>
+                          prev.includes(item.symbol) ? prev.filter((s) => s !== item.symbol) : [...prev, item.symbol],
+                        );
+                      }}
+                      onDragStart={(e) => {
+                        if (!canDrag) return;
+                        setDragSym(item.symbol);
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', item.symbol);
+                      }}
+                      onDragOver={(e) => {
+                        if (!canDrag || !dragSym || dragSym === item.symbol) return;
+                        e.preventDefault();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const pos: 'before' | 'after' = e.clientY >= rect.top + rect.height / 2 ? 'after' : 'before';
+                        setDragOverSym((prev) =>
+                          prev?.symbol === item.symbol && prev.pos === pos ? prev : { symbol: item.symbol, pos },
+                        );
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                          setDragOverSym((prev) => (prev?.symbol === item.symbol ? null : prev));
+                        }
+                      }}
+                      onDrop={(e) => {
+                        if (!canDrag || !dragSym || !activeGroup) return;
+                        e.preventDefault();
+                        const pos = dragOverSym?.symbol === item.symbol ? dragOverSym.pos : 'before';
+                        const next = reorderListByTarget(groupItems.map((i) => i.symbol), dragSym, item.symbol, pos);
+                        setDragSym('');
+                        setDragOverSym(null);
+                        if (next) void onReorderWatchlistItems?.(activeGroup.id, next);
+                      }}
+                      onDragEnd={() => {
+                        setDragSym('');
+                        setDragOverSym(null);
+                      }}
+                    >
+                      <span className="asset-wl-mgr-code">{item.symbol}</span>
+                      <span className="asset-wl-mgr-name">[{item.name}]</span>
+                    </div>
+                  );
+                })}
+                {!groupItems.length ? <div className="asset-wl-mgr-empty">当前板块暂无成份股，在下方快速添加。</div> : null}
+              </div>
+
+              <div className="asset-wl-mgr-rail" aria-label="排序控制">
+                <button
+                  type="button"
+                  className="asset-wl-mgr-rail-btn"
+                  title="置顶"
+                  aria-label="置顶所选品种"
+                  disabled={!validSelected.length || !onReorderWatchlistItems}
+                  onClick={() => moveSelectedItems('top')}
+                >
+                  ⤒
+                </button>
+                <button
+                  type="button"
+                  className="asset-wl-mgr-rail-btn"
+                  title="上移"
+                  aria-label="上移所选品种"
+                  disabled={!validSelected.length || !onReorderWatchlistItems}
+                  onClick={() => moveSelectedItems('up')}
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  className="asset-wl-mgr-rail-btn"
+                  title="下移"
+                  aria-label="下移所选品种"
+                  disabled={!validSelected.length || !onReorderWatchlistItems}
+                  onClick={() => moveSelectedItems('down')}
+                >
+                  ↓
+                </button>
+                <button
+                  type="button"
+                  className="asset-wl-mgr-rail-btn"
+                  title="置底"
+                  aria-label="置底所选品种"
+                  disabled={!validSelected.length || !onReorderWatchlistItems}
+                  onClick={() => moveSelectedItems('bottom')}
+                >
+                  ⤓
+                </button>
+              </div>
+            </div>
+
+            <div className="asset-wl-mgr-footer">
+              <span className="asset-wl-mgr-foot-lbl">快速添加证券</span>
+              <div className="asset-wl-mgr-quick-wrap">
+                <input
+                  type="text"
+                  className="asset-wl-mgr-quick-input"
+                  value={quickQuery}
+                  onChange={(e) => {
+                    setQuickQuery(e.currentTarget.value);
+                    if (quickError) setQuickError('');
+                  }}
+                  onFocus={() => {
+                    if (quickSuggestions.length > 0) setQuickOpen(true);
+                  }}
+                  onBlur={() => {
+                    globalThis.setTimeout(() => setQuickOpen(false), 120);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown') {
+                      if (!quickSuggestions.length) return;
+                      e.preventDefault();
+                      setQuickOpen(true);
+                      setQuickActiveIdx((prev) => (prev + 1) % quickSuggestions.length);
+                    } else if (e.key === 'ArrowUp') {
+                      if (!quickSuggestions.length) return;
+                      e.preventDefault();
+                      setQuickOpen(true);
+                      setQuickActiveIdx((prev) => (prev - 1 + quickSuggestions.length) % quickSuggestions.length);
+                    } else if (e.key === 'Escape') {
+                      e.stopPropagation();
+                      setQuickOpen(false);
+                    } else if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleQuickAddEnter();
+                    }
+                  }}
+                  placeholder="代码 / 名称 / 简拼（如 600519、gzmt）"
+                  disabled={busy}
+                  autoComplete="off"
+                />
+                {quickError ? <span className="asset-wl-add-err">{quickError}</span> : null}
+                {quickOpen ? (
+                  <div className="asset-wl-suggest-popup is-upward" role="listbox" aria-label="快速添加候选">
+                    {quickSuggestions.length > 0 ? (
+                      quickSuggestions.map((cand, idx) => (
+                        <button
+                          key={cand.asset}
+                          type="button"
+                          role="option"
+                          aria-selected={idx === quickActiveIdx}
+                          className={`asset-wl-suggest-item${idx === quickActiveIdx ? ' is-active' : ''}`}
+                          onMouseEnter={() => setQuickActiveIdx(idx)}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            void commitQuickAdd(cand);
+                          }}
+                        >
+                          <span className="asset-wl-suggest-name">{cand.name || cand.asset}</span>
+                          <span className="asset-wl-suggest-code">{cand.asset}</span>
+                          {cand.exchange ? <span className="asset-wl-suggest-ex">{cand.exchange}</span> : null}
+                        </button>
+                      ))
+                    ) : (
+                      <div className="asset-wl-suggest-empty">未找到匹配标的</div>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
   const {
     section,
+    landingMode = 'watchlist',
     accountNamespace,
     draftInstanceId,
     symbol,
@@ -203,7 +1102,6 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
     observationId = '',
     activeTopic,
     title,
-    subtitle,
     notices = [],
     loading = false,
     error = null,
@@ -214,9 +1112,12 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
     watchlistNames = [],
     activeListName = '',
     watchlistItems = [],
+    watchlistLoading = false,
+    watchlistQuotesBySymbol = {},
+    watchlistPreview = null,
     quoteMetrics = [],
     windMetrics = [],
-    windMetricsOpen = false,
+    terminalSnapshot = null,
     topicTabs,
     topicBlocks = [],
     topicLoading = false,
@@ -239,16 +1140,63 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
     onSelectTopic,
     onToggleListDrawer,
     onToggleMoreMenu,
-    onToggleWindMetrics,
     onWorkbenchSearch,
     onHandoffToFinGPT,
     onImportWatchlist,
     onRefresh,
+    onPreviewSymbol,
+    onSearchAssets,
+    onCreateWatchlist,
+    onAddWatchlistSymbol,
+    onRemoveWatchlistItem,
+    onDeleteWatchlist,
+    onRenameWatchlist,
+    onReorderWatchlists,
+    onReorderWatchlistItems,
   } = props;
 
   const [drawerOpen, setDrawerOpen] = useState(Boolean(listDrawerOpen));
   const [menuOpen, setMenuOpen] = useState(Boolean(moreMenuOpen));
   const [wbQuery, setWbQuery] = useState(workbenchQuery);
+  const [selectedListFilter, setSelectedListFilter] = useState<string>('');
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [renamingGroupId, setRenamingGroupId] = useState('');
+  const [renameGroupDraft, setRenameGroupDraft] = useState('');
+  const [managerOpen, setManagerOpen] = useState(false);
+  const [addQuery, setAddQuery] = useState('');
+  const [addSuggestions, setAddSuggestions] = useState<AssetSearchCandidate[]>([]);
+  const [addActiveIdx, setAddActiveIdx] = useState(0);
+  const [addOpen, setAddOpen] = useState(false);
+  const [addBusy, setAddBusy] = useState(false);
+  const [addError, setAddError] = useState('');
+  const [dragRowSymbol, setDragRowSymbol] = useState<string>('');
+  const [dragOverRow, setDragOverRow] = useState<{ symbol: string; pos: 'before' | 'after' } | null>(null);
+  const [dragGroupId, setDragGroupId] = useState<string>('');
+  const [dragOverGroup, setDragOverGroup] = useState<{ id: string; pos: 'before' | 'after' } | null>(null);
+  const addReqIdRef = useRef(0);
+  const addInputRef = useRef<HTMLInputElement | null>(null);
+  const [sortBy, setSortBy] = useState<{
+    key:
+      | 'index'
+      | 'symbol'
+      | 'name'
+      | 'priceNum'
+      | 'changeNum'
+      | 'changePctNum'
+      | 'amplitudeNum'
+      | 'openNum'
+      | 'highNum'
+      | 'lowNum'
+      | 'volumeNum'
+      | 'amountNum';
+    dir: 'asc' | 'desc';
+  }>({
+    key: 'index',
+    dir: 'asc',
+  });
+  const [selectedWlSymbol, setSelectedWlSymbol] = useState<string>('');
+  const [recentAssets, setRecentAssets] = useState<RecentAssetEntry[]>(() => readRecentAssets(accountNamespace));
 
   useEffect(() => {
     setDrawerOpen(Boolean(listDrawerOpen));
@@ -262,6 +1210,105 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
     setWbQuery(workbenchQuery);
   }, [workbenchQuery]);
 
+  useEffect(() => {
+    setRecentAssets(readRecentAssets(accountNamespace));
+  }, [accountNamespace]);
+
+  useEffect(() => {
+    if (section !== 'assets' || !symbol) return;
+    const cleanSym = String(symbol).trim();
+    if (!cleanSym) return;
+    const displayName = assetName && assetName !== '资产工作台' ? assetName : cleanSym;
+    setRecentAssets((prev) => {
+      const existing = prev.find((item) => item.symbol === cleanSym);
+      const bestName =
+        displayName !== cleanSym ? displayName : existing?.name || displayName;
+      const next = [{ symbol: cleanSym, name: bestName }, ...prev.filter((item) => item.symbol !== cleanSym)].slice(0, MAX_RECENT_ASSETS);
+      writeRecentAssets(accountNamespace, next);
+      return next;
+    });
+  }, [section, symbol, assetName, accountNamespace]);
+
+  const navigateToStock = (targetSymbol: string) => {
+    if (!targetSymbol) return;
+    if (onSelectSymbol) {
+      onSelectSymbol(targetSymbol);
+    } else if (globalThis.location) {
+      globalThis.location.hash = `#/assets?asset=${encodeURIComponent(targetSymbol)}&asset_type=stock&view=overview`;
+    }
+  };
+
+  // Auto-load mini daily chart whenever the highlighted watchlist symbol changes on the landing hub.
+  const landingActiveSymbol = (() => {
+    if (section !== 'assets' || symbol) return '';
+    const live = watchlistItems as WatchlistLiveItem[];
+    const activeWl =
+      selectedListFilter === '__recent__'
+        ? null
+        : watchlists.find((w) => w.id === selectedListFilter) || watchlists[0] || null;
+    const list =
+      selectedListFilter === '__recent__'
+        ? recentAssets.map((r) => r.symbol)
+        : activeWl
+          ? live
+              .filter((i) => (i.listId ? i.listId === activeWl.id : i.listName === activeWl.name))
+              .map((i) => i.symbol)
+          : [];
+    if (!list.length) return '';
+    return list.includes(selectedWlSymbol) ? selectedWlSymbol : list[0];
+  })();
+
+  const onPreviewSymbolRef = useRef(onPreviewSymbol);
+  onPreviewSymbolRef.current = onPreviewSymbol;
+
+  useEffect(() => {
+    if (!landingActiveSymbol) return;
+    onPreviewSymbolRef.current?.(landingActiveSymbol);
+  }, [landingActiveSymbol]);
+
+  const queryAssetCandidates = async (rawQuery: string): Promise<AssetSearchCandidate[]> => {
+    const q = rawQuery.trim();
+    if (!q) return [];
+    if (onSearchAssets) {
+      const res = await onSearchAssets(q, { limit: 8 });
+      return Array.isArray(res?.items) ? res.items : [];
+    }
+    if (typeof globalThis.fetch === 'function') {
+      const resp = await globalThis.fetch(`/api/research/assets/search?q=${encodeURIComponent(q)}&limit=8`);
+      if (!resp.ok) return [];
+      const data = await resp.json();
+      return Array.isArray(data?.items) ? data.items : [];
+    }
+    return [];
+  };
+
+  useEffect(() => {
+    if (section !== 'assets' || symbol) return;
+    const q = addQuery.trim();
+    if (!q) {
+      setAddSuggestions([]);
+      setAddOpen(false);
+      setAddActiveIdx(0);
+      return;
+    }
+    const reqId = ++addReqIdRef.current;
+    const timer = globalThis.setTimeout(() => {
+      void queryAssetCandidates(q)
+        .then((items) => {
+          if (reqId !== addReqIdRef.current) return;
+          setAddSuggestions(items);
+          setAddActiveIdx(0);
+          setAddOpen(true);
+        })
+        .catch(() => {
+          if (reqId !== addReqIdRef.current) return;
+          setAddSuggestions([]);
+          setAddOpen(false);
+        });
+    }, 120);
+    return () => globalThis.clearTimeout(timer);
+  }, [section, symbol, addQuery]);
+
   if (section !== 'assets') {
     return (
       <section
@@ -270,9 +1317,10 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
         data-asset-section={section}
       >
         <header className="asset-page-head">
-          <div>
-            <h1>{title}</h1>
-            {subtitle ? <p className="rwb-muted">{subtitle}</p> : null}
+          <div className="asset-title-group">
+            <div className="asset-title-row">
+              <h1>{title}</h1>
+            </div>
           </div>
           <div className="asset-head-actions">
             <button
@@ -282,10 +1330,10 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
               onClick={onRefresh ? () => onRefresh() : undefined}
             >
               <ShellIcon name="refresh" />
-              <span>刷新目录与查询状态</span>
+              <span>刷新</span>
             </button>
             <a
-              className="rwb-btn"
+              className="rwb-btn rwb-btn-primary"
               href={sanitizeHref(workbenchHandoffHref) || '#/fingpt'}
               data-workbench-handoff="fingpt"
               data-source-session={workbenchSourceSession}
@@ -294,19 +1342,21 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
                 onHandoffToFinGPT
                   ? (e) => {
                       e.preventDefault();
+                      e.stopPropagation();
                       onHandoffToFinGPT(section);
                     }
                   : undefined
               }
             >
               <ShellIcon name="chat" />
-              <span>交给 FinGPT 研究</span>
+              <span>深度研究</span>
             </a>
           </div>
         </header>
 
         <nav className="asset-topic-tabs" aria-label="资产工作台子视图">
-          <a href="#/assets" className="asset-topic-tab">个股/ETF</a>
+          <a href="#/assets" className="asset-topic-tab">自选</a>
+          <a href="#/assets/search" className="asset-topic-tab">搜索</a>
           <a href="#/assets/indexes" className={`asset-topic-tab${section === 'indexes' ? ' is-active' : ''}`}>指数</a>
           <a href="#/assets/funds" className={`asset-topic-tab${section === 'funds' ? ' is-active' : ''}`}>基金</a>
           <a href="#/assets/bonds" className={`asset-topic-tab${section === 'bonds' ? ' is-active' : ''}`}>债券</a>
@@ -335,7 +1385,7 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
             />
           </div>
           {section === 'bonds' ? (
-            <p className="rwb-muted">债券查询待接入。档案、行情和收益率数据将按已核验的来源逐项开放。</p>
+            <p className="asset-inline-note">债券数据源待接入，后续按已核验来源开放。</p>
           ) : null}
           {workbenchCapabilities.length > 0 ? (
             <div className="workbench-query-list">
@@ -347,8 +1397,8 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
                   data-capability={cap.id}
                 >
                   <div className="workbench-form-grid">
-                    <strong>{cap.name}</strong>
-                    <label>
+                    <strong className="workbench-cap-name">{cap.name}</strong>
+                    <label className="workbench-field">
                       <span>来源</span>
                       <select name="source" className="rwb-select" defaultValue="auto">
                         {(cap.sources?.length ? cap.sources : [{ value: 'auto', label: '自动选择' }]).map((opt) => (
@@ -360,11 +1410,11 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
                     </label>
                     {section === 'funds' ? (
                       <>
-                        <label>
-                          <span>基金代码</span>
+                        <label className="workbench-field">
+                          <span>代码</span>
                           <input name="code" className="rwb-input" pattern="[0-9]{6}" defaultValue="000001" required />
                         </label>
-                        <label>
+                        <label className="workbench-field">
                           <span>数据集</span>
                           <select name="dataset" className="rwb-select" defaultValue="nav">
                             <option value="nav">历史净值</option>
@@ -375,13 +1425,13 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
                         </label>
                       </>
                     ) : (
-                      <label>
-                        <span>指数代码</span>
+                      <label className="workbench-field">
+                        <span>代码</span>
                         <input
                           name={cap.id === 'market_bars' ? 'asset' : 'index'}
                           className="rwb-input"
                           defaultValue={symbol || '000300.SH'}
-                          placeholder="例如 000300.SH"
+                          placeholder="000300.SH"
                           required
                         />
                       </label>
@@ -395,12 +1445,12 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
                             <input type="hidden" name="adjustment" value="none" />
                           </>
                         ) : null}
-                        <label>
-                          <span>开始日期</span>
+                        <label className="workbench-field">
+                          <span>起日</span>
                           <input name="start_date" type="date" className="rwb-input" />
                         </label>
-                        <label>
-                          <span>结束日期</span>
+                        <label className="workbench-field">
+                          <span>止日</span>
                           <input name="end_date" type="date" className="rwb-input" />
                         </label>
                       </>
@@ -409,8 +1459,8 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
                     )}
                   </div>
                   <div className="workbench-form-actions">
-                    <Button type="submit" variant="primary" disabled={cap.callable === false}>
-                      {cap.callable === false ? '当前没有可调用来源' : '查询并生成快照'}
+                    <Button type="submit" variant="primary" size="sm" disabled={cap.callable === false}>
+                      {cap.callable === false ? '暂无可用源' : '查询快照'}
                     </Button>
                   </div>
                 </form>
@@ -427,8 +1477,8 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
                 name={section === 'funds' ? 'code' : 'index'}
                 value={wbQuery || (section === 'funds' ? '000001' : '000300.SH')}
               />
-              <Button type="submit" variant="primary">
-                查询并生成快照
+              <Button type="submit" variant="primary" size="sm">
+                查询快照
               </Button>
             </form>
           )}
@@ -495,12 +1545,842 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
           </GlassCard>
         ) : (
           <StateView variant="empty" title="暂无匹配资产">
-            <p>请调整搜索关键字或前往 FinGPT 发起检索。</p>
+            <p>请调整搜索关键字或使用右下角 Harness Agent 发起检索。</p>
           </StateView>
         )}
       </section>
     );
   }
+
+  if (!symbol) {
+    const liveWatchlist = watchlistItems as WatchlistLiveItem[];
+    const liveBySymbol = new Map<string, WatchlistLiveItem>();
+    for (const item of liveWatchlist) {
+      if (!liveBySymbol.has(item.symbol)) liveBySymbol.set(item.symbol, item);
+    }
+    const groupCounts = new Map<string, number>();
+    for (const item of liveWatchlist) {
+      const key = item.listId || item.listName || '';
+      if (key) groupCounts.set(key, (groupCounts.get(key) || 0) + 1);
+    }
+    const isRecentTab = selectedListFilter === '__recent__';
+    const activeWatchlist = isRecentTab
+      ? null
+      : watchlists.find((w) => w.id === selectedListFilter) || watchlists[0] || null;
+    const recentLiveItems: WatchlistLiveItem[] = recentAssets.map((r) => {
+      const matched = liveBySymbol.get(r.symbol) || watchlistQuotesBySymbol[r.symbol];
+      return matched ? { ...matched, name: matched.name || r.name, listName: '最近浏览' } : { symbol: r.symbol, name: r.name, listName: '最近浏览' };
+    });
+    const filteredBase = isRecentTab
+      ? recentLiveItems
+      : activeWatchlist
+        ? liveWatchlist.filter((item) =>
+            item.listId ? item.listId === activeWatchlist.id : item.listName === activeWatchlist.name,
+          )
+        : [];
+    const dedupedWatchlist: WatchlistLiveItem[] = [];
+    const seenSym = new Set<string>();
+    for (const item of filteredBase) {
+      if (seenSym.has(item.symbol)) continue;
+      seenSym.add(item.symbol);
+      dedupedWatchlist.push(item);
+    }
+    const sortKey = sortBy.key;
+    const sortedWatchlist =
+      sortKey === 'index'
+        ? sortBy.dir === 'desc'
+          ? [...dedupedWatchlist].reverse()
+          : dedupedWatchlist
+        : [...dedupedWatchlist].sort((a, b) => {
+            if (sortKey === 'symbol') {
+              const av = a.symbol || '';
+              const bv = b.symbol || '';
+              return sortBy.dir === 'desc' ? bv.localeCompare(av) : av.localeCompare(bv);
+            }
+            if (sortKey === 'name') {
+              const av = a.name || '';
+              const bv = b.name || '';
+              return sortBy.dir === 'desc' ? bv.localeCompare(av, 'zh-CN') : av.localeCompare(bv, 'zh-CN');
+            }
+            const av = a[sortKey];
+            const bv = b[sortKey];
+            if (av == null && bv == null) return 0;
+            if (av == null) return 1;
+            if (bv == null) return -1;
+            return sortBy.dir === 'desc' ? bv - av : av - bv;
+          });
+    const activePreviewItem =
+      sortedWatchlist.find((item) => item.symbol === selectedWlSymbol) || sortedWatchlist[0] || null;
+    const activePreviewBars =
+      activePreviewItem && watchlistPreview?.symbol === activePreviewItem.symbol
+        ? watchlistPreview.bars || []
+        : [];
+    const targetWatchlistId = activeWatchlist?.id || watchlists[0]?.id || '';
+    const activeGroupTitle = isRecentTab ? '最近浏览' : activeWatchlist?.name || '我的自选';
+
+    type WatchlistSortKey = typeof sortBy.key;
+    const toggleSort = (key: WatchlistSortKey) => {
+      setSortBy((prev) => {
+        if (key === 'index') {
+          if (prev.key !== 'index') return { key: 'index', dir: 'asc' };
+          return { key: 'index', dir: prev.dir === 'asc' ? 'desc' : 'asc' };
+        }
+        if (prev.key !== key) return { key, dir: 'desc' };
+        if (prev.dir === 'desc') return { key, dir: 'asc' };
+        return { key: 'index', dir: 'asc' };
+      });
+    };
+    const sortArrow = (key: WatchlistSortKey) => {
+      if (sortBy.key !== key) return '';
+      if (key === 'index' && sortBy.dir === 'asc') return '';
+      return sortBy.dir === 'desc' ? ' ↓' : ' ↑';
+    };
+
+    const commitAddCandidate = async (candidate: AssetSearchCandidate) => {
+      if (addBusy || !candidate?.asset) return;
+      if (!onAddWatchlistSymbol) return;
+      setAddBusy(true);
+      setAddError('');
+      try {
+        const res = await onAddWatchlistSymbol({
+          watchlistId: targetWatchlistId,
+          asset: candidate.asset,
+          name: candidate.name || candidate.asset,
+        });
+        if (res && res.ok === false) {
+          setAddError(res.error || '加入自选失败');
+          return;
+        }
+        setAddQuery('');
+        setAddSuggestions([]);
+        setAddOpen(false);
+        setAddActiveIdx(0);
+        setSelectedWlSymbol(candidate.asset);
+      } catch (err) {
+        setAddError(err instanceof Error ? err.message : '加入自选失败');
+      } finally {
+        setAddBusy(false);
+      }
+    };
+
+    const handleInlineAddSubmit = async () => {
+      if (addBusy) return;
+      if (addOpen && addSuggestions[addActiveIdx]) {
+        await commitAddCandidate(addSuggestions[addActiveIdx]);
+        return;
+      }
+      const q = addQuery.trim();
+      if (!q) return;
+      setAddBusy(true);
+      setAddError('');
+      try {
+        const items = await queryAssetCandidates(q);
+        const picked = items[0] || { asset: q, name: q };
+        if (onAddWatchlistSymbol) {
+          const res = await onAddWatchlistSymbol({
+            watchlistId: targetWatchlistId,
+            asset: picked.asset,
+            name: picked.name || picked.asset,
+          });
+          if (res && res.ok === false) {
+            setAddError(res.error || '加入自选失败');
+            return;
+          }
+          setAddQuery('');
+          setAddSuggestions([]);
+          setAddOpen(false);
+          setAddActiveIdx(0);
+          setSelectedWlSymbol(picked.asset);
+        }
+      } catch (err) {
+        setAddError(err instanceof Error ? err.message : '加入自选失败');
+      } finally {
+        setAddBusy(false);
+      }
+    };
+
+    const handleRemoveRow = async (item: WatchlistLiveItem) => {
+      if (!onRemoveWatchlistItem) return;
+      const lid = item.listId || targetWatchlistId;
+      if (lid) await onRemoveWatchlistItem(lid, item.symbol);
+    };
+
+    if (landingMode === 'search') {
+      return (
+        <section
+          className="asset-landing-page is-search-mode"
+          data-rwb-react-asset="true"
+          data-asset-landing="true"
+          data-asset-subpage="search"
+        >
+          <div className="asset-subnav-bar">
+            <nav className="asset-subnav-links" aria-label="资产子页面">
+              <a href="#/assets" className="asset-subnav-tab">自选</a>
+              <a href="#/assets/search" className="asset-subnav-tab is-active">搜索</a>
+              <a href="#/assets/indexes" className="asset-subnav-tab">指数</a>
+              <a href="#/assets/funds" className="asset-subnav-tab">基金</a>
+              <a href="#/assets/bonds" className="asset-subnav-tab">债券</a>
+            </nav>
+          </div>
+
+          <div className="asset-landing-top is-search-mode">
+            <header className="asset-landing-hero">
+              <h1>个股研究</h1>
+              <p className="asset-landing-subtitle">
+                行情、K 线、筹码、财务、资金、公告与研报，一页看全。
+              </p>
+              <div
+                className="asset-landing-search"
+                data-asset-search-slot=""
+                data-placeholder="输入代码 / 名称 / 拼音，如 600519、茅台、gzmt"
+              />
+              <nav className="asset-landing-links" aria-label="跨品类资产入口">
+                <a href="#/assets">进入自选行情</a>
+                <a href="#/assets/indexes">指数研究</a>
+                <a href="#/assets/funds">基金与 ETF</a>
+                <a href="#/assets/bonds">债券研究</a>
+              </nav>
+            </header>
+
+            <section className="asset-landing-recent-bar" aria-label="最近浏览">
+              <div className="asset-landing-sec-head">
+                <span className="asset-landing-sec-title">最近浏览</span>
+                {recentAssets.length > 0 ? (
+                  <button
+                    type="button"
+                    className="asset-landing-action-btn"
+                    data-asset-recent-clear=""
+                    onClick={() => {
+                      setRecentAssets([]);
+                      writeRecentAssets(accountNamespace, []);
+                    }}
+                  >
+                    清空
+                  </button>
+                ) : null}
+              </div>
+              {recentAssets.length > 0 ? (
+                <div className="asset-recent-chips">
+                  {recentAssets.slice(0, 12).map((item) => (
+                    <button
+                      key={item.symbol}
+                      type="button"
+                      className="asset-recent-chip"
+                      data-asset-recent-item={item.symbol}
+                      onClick={() => navigateToStock(item.symbol)}
+                    >
+                      <span className="asset-recent-name">{item.name}</span>
+                      <span className="asset-recent-code">{item.symbol}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="asset-recent-empty">暂无浏览记录，在上方输入代码、名称或简拼即可进入个股页。</p>
+              )}
+            </section>
+          </div>
+        </section>
+      );
+    }
+
+    return (
+      <section
+        className="asset-landing-page is-watchlist-mode"
+        data-rwb-react-asset="true"
+        data-asset-landing="true"
+        data-asset-subpage="watchlist"
+      >
+        <div className="asset-subnav-bar">
+          <nav className="asset-subnav-links" aria-label="资产子页面">
+            <a href="#/assets" className="asset-subnav-tab is-active">自选</a>
+            <a href="#/assets/search" className="asset-subnav-tab">搜索</a>
+            <a href="#/assets/indexes" className="asset-subnav-tab">指数</a>
+            <a href="#/assets/funds" className="asset-subnav-tab">基金</a>
+            <a href="#/assets/bonds" className="asset-subnav-tab">债券</a>
+          </nav>
+          <div
+            className="asset-subnav-search"
+            data-asset-search-slot=""
+            data-placeholder="搜索代码 / 简称 / 简拼，回车直达个股"
+          />
+        </div>
+
+        <section className="asset-wl-terminal" aria-label="自选股实时行情终端">
+          <aside className="asset-wl-sidebar" aria-label="自选分组">
+            <div className="asset-wl-side-head">
+              <span>自定义板块</span>
+              <div className="asset-wl-side-actions">
+                <button
+                  type="button"
+                  className="asset-wl-side-add is-muted"
+                  title="打开板块管理"
+                  onClick={() => setManagerOpen(true)}
+                >
+                  管理
+                </button>
+                <button
+                  type="button"
+                  className={`asset-wl-side-add${creatingGroup ? ' is-open' : ''}`}
+                  title={creatingGroup ? '取消新建' : '新建自选板块'}
+                  onClick={() => {
+                    setCreatingGroup((v) => !v);
+                    setNewGroupName('');
+                  }}
+                >
+                  {creatingGroup ? '取消' : '+ 新建'}
+                </button>
+              </div>
+            </div>
+            {creatingGroup ? (
+              <form
+                className="asset-wl-create-capsule"
+                data-asset-watchlist-create={onCreateWatchlist ? undefined : ''}
+                onSubmit={(e) => {
+                  if (onCreateWatchlist) {
+                    e.preventDefault();
+                    const clean = newGroupName.trim();
+                    if (!clean) return;
+                    setCreatingGroup(false);
+                    setNewGroupName('');
+                    void onCreateWatchlist(clean).then((res) => {
+                      if (res && res.ok !== false && res.id) setSelectedListFilter(res.id);
+                    });
+                    return;
+                  }
+                  globalThis.setTimeout(() => {
+                    setCreatingGroup(false);
+                    setNewGroupName('');
+                  }, 0);
+                }}
+              >
+                <input
+                  name="name"
+                  type="text"
+                  className="asset-wl-create-input"
+                  value={newGroupName}
+                  onChange={(e) => setNewGroupName(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setCreatingGroup(false);
+                      setNewGroupName('');
+                    }
+                  }}
+                  required
+                  maxLength={80}
+                  placeholder="板块名称，回车创建"
+                  aria-label="新建自选分组名称"
+                  autoFocus
+                />
+              </form>
+            ) : null}
+            <nav className="asset-wl-group-list">
+              {watchlists.map((wl) => {
+                const isActive = !isRecentTab && activeWatchlist?.id === wl.id;
+                const count = groupCounts.get(wl.id) ?? groupCounts.get(wl.name) ?? 0;
+                const isRenaming = renamingGroupId === wl.id;
+                const canDragGroup = Boolean(onReorderWatchlists) && watchlists.length > 1 && !isRenaming;
+                const groupDropCls =
+                  dragOverGroup?.id === wl.id && dragGroupId && dragGroupId !== wl.id
+                    ? ` is-drop-${dragOverGroup.pos}`
+                    : '';
+                const commitSidebarRename = () => {
+                  const clean = renameGroupDraft.trim();
+                  setRenamingGroupId('');
+                  setRenameGroupDraft('');
+                  if (clean && clean !== wl.name) void onRenameWatchlist?.(wl.id, clean);
+                };
+                return (
+                  <div
+                    key={wl.id}
+                    className={`asset-wl-group-item${isActive ? ' is-active' : ''}${dragGroupId === wl.id ? ' is-dragging' : ''}${groupDropCls}`}
+                    draggable={canDragGroup}
+                    onDragStart={(e) => {
+                      if (!canDragGroup) return;
+                      setDragGroupId(wl.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', wl.id);
+                    }}
+                    onDragOver={(e) => {
+                      if (!canDragGroup || !dragGroupId || dragGroupId === wl.id) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const pos: 'before' | 'after' = e.clientY >= rect.top + rect.height / 2 ? 'after' : 'before';
+                      setDragOverGroup((prev) => (prev?.id === wl.id && prev.pos === pos ? prev : { id: wl.id, pos }));
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        setDragOverGroup((prev) => (prev?.id === wl.id ? null : prev));
+                      }
+                    }}
+                    onDrop={(e) => {
+                      if (!canDragGroup || !dragGroupId) return;
+                      e.preventDefault();
+                      const pos = dragOverGroup?.id === wl.id ? dragOverGroup.pos : 'before';
+                      const nextIds = reorderListByTarget(
+                        watchlists.map((w) => w.id),
+                        dragGroupId,
+                        wl.id,
+                        pos,
+                      );
+                      setDragGroupId('');
+                      setDragOverGroup(null);
+                      if (nextIds) void onReorderWatchlists?.(nextIds);
+                    }}
+                    onDragEnd={() => {
+                      setDragGroupId('');
+                      setDragOverGroup(null);
+                    }}
+                  >
+                    {isRenaming ? (
+                      <div className="asset-wl-group-btn">
+                        <input
+                          type="text"
+                          className="asset-wl-rename-input"
+                          value={renameGroupDraft}
+                          maxLength={80}
+                          autoFocus
+                          onFocus={(e) => e.currentTarget.select()}
+                          onChange={(e) => setRenameGroupDraft(e.currentTarget.value)}
+                          onBlur={commitSidebarRename}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              commitSidebarRename();
+                            } else if (e.key === 'Escape') {
+                              setRenamingGroupId('');
+                              setRenameGroupDraft('');
+                            }
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        className={`asset-wl-group-btn${isActive ? ' is-active' : ''}`}
+                        title={onRenameWatchlist ? '单击切换，双击改名，拖动调整顺序' : '单击切换，拖动调整顺序'}
+                        onClick={() => {
+                          setSelectedListFilter(wl.id);
+                          setAddError('');
+                        }}
+                        onDoubleClick={() => {
+                          if (!onRenameWatchlist) return;
+                          setRenamingGroupId(wl.id);
+                          setRenameGroupDraft(wl.name);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedListFilter(wl.id);
+                            setAddError('');
+                          }
+                        }}
+                      >
+                        <span className="asset-wl-group-label">{wl.name}</span>
+                        <span className="asset-wl-group-count">{count}</span>
+                      </div>
+                    )}
+                    {onDeleteWatchlist && !isRenaming ? (
+                      <button
+                        type="button"
+                        className="asset-wl-group-del"
+                        data-watchlist-delete={wl.id}
+                        draggable={false}
+                        title={`删除板块「${wl.name}」`}
+                        aria-label={`删除板块 ${wl.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (activeWatchlist?.id === wl.id) {
+                            const nextWl = watchlists.find((w) => w.id !== wl.id);
+                            setSelectedListFilter(nextWl?.id || '');
+                          }
+                          void onDeleteWatchlist(wl.id);
+                        }}
+                      >
+                        ×
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })}
+              <button
+                type="button"
+                className={`asset-wl-group-btn asset-wl-group-recent${isRecentTab ? ' is-active' : ''}`}
+                onClick={() => {
+                  setSelectedListFilter('__recent__');
+                  setAddError('');
+                }}
+              >
+                <span>最近浏览</span>
+                <span className="asset-wl-group-count">{recentAssets.length}</span>
+              </button>
+            </nav>
+          </aside>
+
+          <div className="asset-wl-main">
+            <div className="asset-wl-toolbar">
+              <div className="asset-wl-toolbar-title">
+                <strong>{activeGroupTitle}</strong>
+                <span className="asset-count-pill">{sortedWatchlist.length}</span>
+                {watchlistLoading ? <span className="asset-wl-syncing">行情同步中…</span> : null}
+              </div>
+            </div>
+
+            <div className="asset-wl-table-wrap market-table-scroll" tabIndex={0} role="region" aria-label="自选股实时行情表">
+              <table className="asset-wl-table">
+                <thead>
+                  <tr>
+                    <th scope="col" className="col-idx">
+                      <button type="button" className="asset-wl-sort" onClick={() => toggleSort('index')} title="恢复原始排序或倒序">
+                        序号{sortArrow('index')}
+                      </button>
+                    </th>
+                    <th scope="col" className="col-code">
+                      <button type="button" className="asset-wl-sort" onClick={() => toggleSort('symbol')}>
+                        代码{sortArrow('symbol')}
+                      </button>
+                    </th>
+                    <th scope="col" className="col-name">
+                      <button type="button" className="asset-wl-sort" onClick={() => toggleSort('name')}>
+                        名称{sortArrow('name')}
+                      </button>
+                    </th>
+                    <th scope="col" className="col-num">
+                      <button type="button" className="asset-wl-sort" onClick={() => toggleSort('priceNum')}>
+                        现价{sortArrow('priceNum')}
+                      </button>
+                    </th>
+                    <th scope="col" className="col-num">
+                      <button type="button" className="asset-wl-sort" onClick={() => toggleSort('changeNum')}>
+                        涨跌{sortArrow('changeNum')}
+                      </button>
+                    </th>
+                    <th scope="col" className="col-num">
+                      <button type="button" className="asset-wl-sort" onClick={() => toggleSort('changePctNum')}>
+                        涨跌幅{sortArrow('changePctNum')}
+                      </button>
+                    </th>
+                    <th scope="col" className="col-num">
+                      <button type="button" className="asset-wl-sort" onClick={() => toggleSort('amplitudeNum')}>
+                        振幅{sortArrow('amplitudeNum')}
+                      </button>
+                    </th>
+                    <th scope="col" className="col-num">
+                      <button type="button" className="asset-wl-sort" onClick={() => toggleSort('openNum')}>
+                        今开{sortArrow('openNum')}
+                      </button>
+                    </th>
+                    <th scope="col" className="col-num">
+                      <button type="button" className="asset-wl-sort" onClick={() => toggleSort('highNum')}>
+                        最高{sortArrow('highNum')}
+                      </button>
+                    </th>
+                    <th scope="col" className="col-num">
+                      <button type="button" className="asset-wl-sort" onClick={() => toggleSort('lowNum')}>
+                        最低{sortArrow('lowNum')}
+                      </button>
+                    </th>
+                    <th scope="col" className="col-num">
+                      <button type="button" className="asset-wl-sort" onClick={() => toggleSort('volumeNum')}>
+                        成交量{sortArrow('volumeNum')}
+                      </button>
+                    </th>
+                    <th scope="col" className="col-num">
+                      <button type="button" className="asset-wl-sort" onClick={() => toggleSort('amountNum')}>
+                        成交额{sortArrow('amountNum')}
+                      </button>
+                    </th>
+                    {!isRecentTab && onRemoveWatchlistItem ? (
+                      <th scope="col" className="col-act" aria-label="操作" />
+                    ) : null}
+                  </tr>
+                </thead>
+                <tbody>
+                  {sortedWatchlist.length > 0 ? (
+                    sortedWatchlist.map((item, idx) => {
+                      const isSelected = activePreviewItem?.symbol === item.symbol;
+                      const toneCls = item.tone && item.tone !== 'flat' ? ` tone-${item.tone}` : '';
+                      const canDragRow = !isRecentTab && Boolean(onReorderWatchlistItems) && sortedWatchlist.length > 1;
+                      const rowDropCls =
+                        dragOverRow?.symbol === item.symbol && dragRowSymbol && dragRowSymbol !== item.symbol
+                          ? ` is-drop-${dragOverRow.pos}`
+                          : '';
+                      return (
+                        <tr
+                          key={`${item.listName || 'default'}:${item.symbol}`}
+                          className={`asset-wl-row${isSelected ? ' is-selected' : ''}${dragRowSymbol === item.symbol ? ' is-dragging' : ''}${rowDropCls}`}
+                          data-watchlist-symbol={item.symbol}
+                          draggable={canDragRow}
+                          title={canDragRow ? '单击预览走势，双击进入详情，拖动可调整顺序' : '单击预览走势，双击进入个股详情'}
+                          tabIndex={0}
+                          onDragStart={(e) => {
+                            if (!canDragRow) return;
+                            setDragRowSymbol(item.symbol);
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('text/plain', item.symbol);
+                          }}
+                          onDragOver={(e) => {
+                            if (!canDragRow || !dragRowSymbol || dragRowSymbol === item.symbol) return;
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = 'move';
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const pos: 'before' | 'after' = e.clientY >= rect.top + rect.height / 2 ? 'after' : 'before';
+                            setDragOverRow((prev) => (prev?.symbol === item.symbol && prev.pos === pos ? prev : { symbol: item.symbol, pos }));
+                          }}
+                          onDragLeave={(e) => {
+                            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                              setDragOverRow((prev) => (prev?.symbol === item.symbol ? null : prev));
+                            }
+                          }}
+                          onDrop={(e) => {
+                            if (!canDragRow || !dragRowSymbol || !targetWatchlistId) return;
+                            e.preventDefault();
+                            const pos = dragOverRow?.symbol === item.symbol ? dragOverRow.pos : 'before';
+                            const nextOrder = reorderListByTarget(
+                              sortedWatchlist.map((row) => row.symbol),
+                              dragRowSymbol,
+                              item.symbol,
+                              pos,
+                            );
+                            setDragRowSymbol('');
+                            setDragOverRow(null);
+                            if (nextOrder) {
+                              if (sortBy.key !== 'index') setSortBy({ key: 'index', dir: 'asc' });
+                              void onReorderWatchlistItems?.(targetWatchlistId, nextOrder);
+                            }
+                          }}
+                          onDragEnd={() => {
+                            setDragRowSymbol('');
+                            setDragOverRow(null);
+                          }}
+                          onClick={() => {
+                            setSelectedWlSymbol(item.symbol);
+                            onPreviewSymbol?.(item.symbol);
+                          }}
+                          onDoubleClick={() => navigateToStock(item.symbol)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              navigateToStock(item.symbol);
+                            }
+                          }}
+                        >
+                          <td className="col-idx">{idx + 1}</td>
+                          <td className="col-code">
+                            <span className="asset-wl-code-text">{item.symbol}</span>
+                          </td>
+                          <td className="col-name">
+                            <span className="asset-wl-name-text">{item.name}</span>
+                          </td>
+                          <td className={`col-num${toneCls}`}>{item.price || '--'}</td>
+                          <td className={`col-num${toneCls}`}>{item.change || '--'}</td>
+                          <td className={`col-num${toneCls}`}>{item.changePct || '--'}</td>
+                          <td className="col-num">{item.amplitude || '--'}</td>
+                          <td className="col-num">{item.open || '--'}</td>
+                          <td className="col-num">{item.high || '--'}</td>
+                          <td className="col-num">{item.low || '--'}</td>
+                          <td className="col-num">{item.volume || '--'}</td>
+                          <td className="col-num">{item.amount || '--'}</td>
+                          {!isRecentTab && onRemoveWatchlistItem ? (
+                            <td className="col-act">
+                              <button
+                                type="button"
+                                className="asset-wl-del-btn"
+                                data-watchlist-remove={item.symbol}
+                                title={`移出自选 ${item.name}`}
+                                aria-label={`移出自选 ${item.name}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleRemoveRow(item);
+                                }}
+                              >
+                                ×
+                              </button>
+                            </td>
+                          ) : null}
+                        </tr>
+                      );
+                    })
+                  ) : (
+                    <tr className="asset-wl-empty-row">
+                      <td colSpan={!isRecentTab && onRemoveWatchlistItem ? 13 : 12} className="asset-wl-empty-cell">
+                        {isRecentTab
+                          ? '暂无浏览记录。'
+                          : '当前板块暂无自选股，在下方输入代码、名称或简拼（如 600519、gzmt）回车即可加入。'}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+              {!isRecentTab ? (
+                <div className="asset-wl-add-wrap">
+                  <form
+                    className="asset-wl-inline-add"
+                    data-watchlist-item=""
+                    data-react-managed={onAddWatchlistSymbol ? 'true' : undefined}
+                    onSubmit={(e) => {
+                      if (!onAddWatchlistSymbol) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void handleInlineAddSubmit();
+                    }}
+                  >
+                    <input type="hidden" name="watchlist_id" value={targetWatchlistId} />
+                    <span className="asset-wl-plus" aria-hidden="true">+</span>
+                    <input
+                      ref={addInputRef}
+                      name="asset"
+                      type="text"
+                      className="asset-wl-add-input"
+                      value={addQuery}
+                      onChange={(e) => {
+                        setAddQuery(e.currentTarget.value);
+                        if (addError) setAddError('');
+                      }}
+                      onFocus={() => {
+                        if (addSuggestions.length > 0) setAddOpen(true);
+                      }}
+                      onBlur={() => {
+                        globalThis.setTimeout(() => setAddOpen(false), 120);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'ArrowDown') {
+                          if (!addSuggestions.length) return;
+                          e.preventDefault();
+                          setAddOpen(true);
+                          setAddActiveIdx((prev) => (prev + 1) % addSuggestions.length);
+                        } else if (e.key === 'ArrowUp') {
+                          if (!addSuggestions.length) return;
+                          e.preventDefault();
+                          setAddOpen(true);
+                          setAddActiveIdx((prev) => (prev - 1 + addSuggestions.length) % addSuggestions.length);
+                        } else if (e.key === 'Escape') {
+                          setAddOpen(false);
+                        } else if (e.key === 'Enter' && onAddWatchlistSymbol) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          void handleInlineAddSubmit();
+                        }
+                      }}
+                      autoComplete="off"
+                      required
+                      disabled={addBusy}
+                      placeholder="添加自选：输入代码 / 名称 / 简拼（如 600519、gzmt）选择或回车加入"
+                      aria-label="添加自选股"
+                      aria-expanded={addOpen}
+                      aria-autocomplete="list"
+                    />
+                    {addError ? (
+                      <span className="asset-wl-add-err" role="alert">
+                        {addError}
+                      </span>
+                    ) : null}
+                  </form>
+                  {addOpen ? (
+                    <div className="asset-wl-suggest-popup" role="listbox" aria-label="自选股候选列表">
+                      {addSuggestions.length > 0 ? (
+                        addSuggestions.map((cand, idx) => (
+                          <button
+                            key={cand.asset}
+                            type="button"
+                            role="option"
+                            aria-selected={idx === addActiveIdx}
+                            className={`asset-wl-suggest-item${idx === addActiveIdx ? ' is-active' : ''}`}
+                            data-watchlist-suggest={cand.asset}
+                            onMouseEnter={() => setAddActiveIdx(idx)}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              void commitAddCandidate(cand);
+                            }}
+                          >
+                            <span className="asset-wl-suggest-name">{cand.name || cand.asset}</span>
+                            <span className="asset-wl-suggest-code">{cand.asset}</span>
+                            {cand.exchange ? <span className="asset-wl-suggest-ex">{cand.exchange}</span> : null}
+                          </button>
+                        ))
+                      ) : (
+                        <div className="asset-wl-suggest-empty">未找到匹配标的</div>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          <aside className="asset-wl-preview" aria-label="选中标的走势预览">
+            {activePreviewItem ? (
+              <>
+                <div className="asset-wl-preview-head">
+                  <div>
+                    <strong>{activePreviewItem.name}</strong>
+                    <span className="asset-recent-code">{activePreviewItem.symbol}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="asset-rail-link"
+                    onClick={() => navigateToStock(activePreviewItem.symbol)}
+                  >
+                    进入详情 ↗
+                  </button>
+                </div>
+                <div className="asset-wl-preview-price">
+                  <strong className={`asset-rail-price${activePreviewItem.tone && activePreviewItem.tone !== 'flat' ? ` tone-${activePreviewItem.tone}` : ''}`}>
+                    {activePreviewItem.price || '--'}
+                  </strong>
+                  <span className={`asset-rail-delta${activePreviewItem.tone && activePreviewItem.tone !== 'flat' ? ` tone-${activePreviewItem.tone}` : ''}`}>
+                    {activePreviewItem.change || ''} {activePreviewItem.changePct || ''}
+                  </span>
+                </div>
+                <WatchlistDayRange
+                  low={activePreviewItem.low}
+                  high={activePreviewItem.high}
+                  open={activePreviewItem.open}
+                  price={activePreviewItem.price}
+                  tone={activePreviewItem.tone}
+                />
+                <WatchlistMiniChart bars={activePreviewBars} tone={activePreviewItem.tone} />
+                <div className="asset-rail-kv asset-wl-preview-kv">
+                  <div className="asset-rail-kv-row"><span className="asset-rail-k">今开</span><strong className="asset-rail-v">{activePreviewItem.open || '--'}</strong></div>
+                  <div className="asset-rail-kv-row"><span className="asset-rail-k">昨收</span><strong className="asset-rail-v">{activePreviewItem.yclose || '--'}</strong></div>
+                  <div className="asset-rail-kv-row"><span className="asset-rail-k">最高</span><strong className="asset-rail-v">{activePreviewItem.high || '--'}</strong></div>
+                  <div className="asset-rail-kv-row"><span className="asset-rail-k">最低</span><strong className="asset-rail-v">{activePreviewItem.low || '--'}</strong></div>
+                  <div className="asset-rail-kv-row"><span className="asset-rail-k">成交量</span><strong className="asset-rail-v">{activePreviewItem.volume || '--'}</strong></div>
+                  <div className="asset-rail-kv-row"><span className="asset-rail-k">成交额</span><strong className="asset-rail-v">{activePreviewItem.amount || '--'}</strong></div>
+                  <div className="asset-rail-kv-row"><span className="asset-rail-k">振幅</span><strong className="asset-rail-v">{activePreviewItem.amplitude || '--'}</strong></div>
+                </div>
+              </>
+            ) : (
+              <div className="asset-wl-preview-empty">
+                添加自选股后，点击任意行可在此查看实时盘口与近期日线走势，双击直达完整 K 线与深度研究页。
+              </div>
+            )}
+          </aside>
+        </section>
+
+        <WatchlistManagerModal
+          open={managerOpen}
+          onClose={() => setManagerOpen(false)}
+          watchlists={watchlists}
+          liveWatchlist={liveWatchlist}
+          initialGroupId={activeWatchlist?.id || watchlists[0]?.id || ''}
+          queryAssetCandidates={queryAssetCandidates}
+          onCreateWatchlist={onCreateWatchlist}
+          onRenameWatchlist={onRenameWatchlist}
+          onDeleteWatchlist={onDeleteWatchlist}
+          onReorderWatchlists={onReorderWatchlists}
+          onAddWatchlistSymbol={onAddWatchlistSymbol}
+          onRemoveWatchlistItem={onRemoveWatchlistItem}
+          onReorderWatchlistItems={onReorderWatchlistItems}
+        />
+      </section>
+    );
+  }
+
+  const matchedWatchlistEntries = (watchlistItems as WatchlistLiveItem[]).filter((item) => item.symbol === symbol);
+  const isInWatchlist = matchedWatchlistEntries.length > 0;
+  const defaultWatchlistId = watchlists[0]?.id || '';
 
   return (
     <section
@@ -513,54 +2393,44 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
       <header className="asset-page-head">
         <div className="asset-title-group">
           <div className="asset-title-row">
+            <a className="asset-back-link" href="#/assets" title="返回自选行情">
+              ← 自选
+            </a>
             <h1>{assetName || title}</h1>
-            {symbol ? <Badge tone="info">{symbol}</Badge> : null}
-            {marketLabel ? <Badge>{marketLabel}</Badge> : null}
+            {symbol ? <span className="asset-code-chip">{symbol}</span> : null}
+            {marketLabel ? <span className="asset-market-chip">{marketLabel}</span> : null}
           </div>
-          {subtitle ? <p className="rwb-muted">{subtitle}</p> : null}
         </div>
 
         <div className="asset-head-controls">
           <div className="asset-search-host" data-asset-search-slot="" />
-          <form className="asset-select-form" data-asset-select="">
-            <input
-              type="search"
-              name="asset"
-              className="rwb-input"
-              defaultValue={symbol}
-              placeholder="代码如 600519.SH"
-            />
-            <select name="asset_type" className="rwb-select" defaultValue={assetType}>
-              <option value="stock">股票</option>
-              <option value="etf">ETF</option>
-              <option value="index">指数</option>
-              <option value="fund">基金</option>
-            </select>
-            <Button type="submit" variant="ghost">
-              切换标的
-            </Button>
-          </form>
-          <form className="asset-observation-form" data-asset-observation="">
+          <form className="asset-quick-star-form" data-watchlist-item="">
             <input type="hidden" name="asset" value={symbol} />
-            <input type="hidden" name="asset_type" value={assetType} />
-            <Button type="submit" variant="ghost" disabled={!symbol}>
-              采集观察快照
-            </Button>
+            <input type="hidden" name="name" value={assetName || symbol} />
+            <input type="hidden" name="watchlist_id" value={defaultWatchlistId} />
+            <button
+              type={isInWatchlist && onRemoveWatchlistItem ? 'button' : 'submit'}
+              className={`rwb-btn rwb-btn-ghost asset-star-btn${isInWatchlist ? ' is-starred' : ''}`}
+              disabled={!symbol || (isInWatchlist && !onRemoveWatchlistItem)}
+              title={isInWatchlist ? '点击移出自选股' : '加入自选股'}
+              onClick={
+                isInWatchlist && onRemoveWatchlistItem
+                  ? () => {
+                      const listIds = Array.from(
+                        new Set(matchedWatchlistEntries.map((entry) => entry.listId).filter(Boolean) as string[]),
+                      );
+                      void (async () => {
+                        for (const lid of listIds) {
+                          await onRemoveWatchlistItem(lid, symbol);
+                        }
+                      })();
+                    }
+                  : undefined
+              }
+            >
+              {isInWatchlist ? '★ 已自选' : '☆ 加自选'}
+            </button>
           </form>
-          <Button
-            type="button"
-            variant="ghost"
-            data-asset-list-toggle=""
-            aria-expanded={drawerOpen}
-            onClick={() => {
-              const next = !drawerOpen;
-              setDrawerOpen(next);
-              onToggleListDrawer?.(next);
-            }}
-          >
-            <ShellIcon name="layers" />
-            <span>自选清单</span>
-          </Button>
           <a
             className="rwb-btn rwb-btn-primary"
             href={sanitizeHref(fingptHandoffHref) || '#/fingpt'}
@@ -569,6 +2439,7 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
               onHandoffToFinGPT
                 ? (e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     onHandoffToFinGPT(symbol);
                   }
                 : undefined
@@ -581,8 +2452,12 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
             <Button
               type="button"
               variant="ghost"
+              size="sm"
+              className="asset-icon-action"
               data-asset-more-toggle=""
               aria-expanded={menuOpen}
+              aria-label="更多操作"
+              title="自选列表、刷新数据与研究档案"
               onClick={() => {
                 const next = !menuOpen;
                 setMenuOpen(next);
@@ -591,21 +2466,51 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
             >
               <ShellIcon name="more" />
             </Button>
-            {menuOpen ? (
-              <div className="asset-more-menu" role="menu">
+            <div className="asset-more-menu" role="menu" hidden={!menuOpen}>
+              <form className="asset-select-form" data-asset-select="" hidden>
+                <input type="hidden" name="asset" defaultValue={symbol} />
+                <input type="hidden" name="asset_type" defaultValue={assetType} />
+              </form>
+              <button
+                type="button"
+                role="menuitem"
+                className="asset-more-item"
+                data-asset-list-toggle=""
+                aria-expanded={drawerOpen}
+                onClick={() => {
+                  const next = !drawerOpen;
+                  setDrawerOpen(next);
+                  setMenuOpen(false);
+                  onToggleListDrawer?.(next);
+                }}
+              >
+                <ShellIcon name="layers" />
+                <span>{drawerOpen ? '收起自选列表' : '自选列表'}</span>
+              </button>
+              <form className="asset-observation-form" data-asset-observation="">
+                <input type="hidden" name="asset" value={symbol} />
+                <input type="hidden" name="asset_type" value={assetType} />
                 <button
-                  type="button"
+                  type="submit"
+                  role="menuitem"
                   className="asset-more-item"
                   data-asset-action="refresh"
-                  onClick={onRefresh ? () => onRefresh() : undefined}
+                  disabled={!symbol}
+                  onClick={() => setMenuOpen(false)}
                 >
-                  刷新标的数据
+                  <ShellIcon name="refresh" />
+                  <span>刷新数据</span>
                 </button>
-                <a className="asset-more-item" href={`#/assets/${encodeURIComponent(symbol)}?view=dossiers`}>
-                  查看标的研究档案
-                </a>
-              </div>
-            ) : null}
+              </form>
+              <a
+                className="asset-more-item"
+                href={`#/assets/${encodeURIComponent(symbol)}?view=dossiers`}
+                onClick={() => setMenuOpen(false)}
+              >
+                <ShellIcon name="file" />
+                <span>研究档案</span>
+              </a>
+            </div>
           </div>
         </div>
       </header>
@@ -718,47 +2623,191 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
         </StateView>
       ) : (
         <>
-          {quoteMetrics.length > 0 ? (
-            <div className="asset-quote-metrics">
-              {quoteMetrics.map((m) => (
-                <GlassSurface key={m.label} className="rwb-card market-metric-card">
-                  <span className="rwb-muted">{m.label}</span>
-                  <strong className={m.tone && m.tone !== 'default' ? `tone-${m.tone}` : undefined}>{m.value}</strong>
-                  {m.change ? <span className="rwb-muted">{m.change}</span> : null}
-                </GlassSurface>
-              ))}
-            </div>
-          ) : null}
+          <div className={`asset-wind-cockpit${terminalSnapshot || quoteMetrics.length > 0 || windMetrics.length > 0 ? ' has-rail' : ''}`}>
+            <GlassSurface className="rwb-card asset-chart-card asset-cockpit-main">
+              <KlineOverlayToolbar symbol={symbol} />
+              <div className="asset-chart-slot" data-asset-chart-slot="" />
+            </GlassSurface>
 
-          {windMetrics.length > 0 ? (
-            <details className="asset-wind-metrics" open={windMetricsOpen}>
-              <summary
-                onClick={
-                  onToggleWindMetrics
-                    ? (e) => {
-                        e.preventDefault();
-                        onToggleWindMetrics();
-                      }
-                    : undefined
-                }
-              >
-                Wind 指标扩展（{windMetrics.length} 项）
-              </summary>
-              <div className="asset-wind-grid">
-                {windMetrics.map((m) => (
-                  <div key={m.label} className="asset-wind-cell">
-                    <span className="rwb-muted">{m.label}</span>
-                    <strong>{m.value}</strong>
+            {terminalSnapshot || quoteMetrics.length > 0 || windMetrics.length > 0 ? (
+              <GlassSurface className="rwb-card asset-cockpit-rail" aria-label="标的报价与基本面概览">
+                {terminalSnapshot ? (
+                  <>
+                    <div className="asset-rail-hero">
+                      <div className="asset-rail-price-block">
+                        <strong
+                          className={`asset-rail-price${terminalSnapshot.tone && terminalSnapshot.tone !== 'flat' ? ` tone-${terminalSnapshot.tone}` : ''}`}
+                        >
+                          {terminalSnapshot.price || '--'}
+                        </strong>
+                        {terminalSnapshot.change || terminalSnapshot.changePct ? (
+                          <div
+                            className={`asset-rail-delta${terminalSnapshot.tone && terminalSnapshot.tone !== 'flat' ? ` tone-${terminalSnapshot.tone}` : ''}`}
+                          >
+                            {terminalSnapshot.change ? <span>{terminalSnapshot.change}</span> : null}
+                            {terminalSnapshot.changePct ? <span>{terminalSnapshot.changePct}</span> : null}
+                          </div>
+                        ) : null}
+                      </div>
+                      <div className="asset-rail-stamp">
+                        {terminalSnapshot.quoteDate ? <span>{terminalSnapshot.quoteDate}</span> : null}
+                        {terminalSnapshot.provider ? (
+                          <span className="asset-rail-source">{terminalSnapshot.provider}</span>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    {terminalSnapshot.returns?.length ? (
+                      <div className="asset-rail-section asset-rail-returns" aria-label="区间涨跌幅">
+                        {terminalSnapshot.returns.map((item) => (
+                          <div key={item.label} className="asset-rail-return-cell">
+                            <span className="asset-rail-k">{item.label}</span>
+                            <strong
+                              className={`asset-rail-v${item.tone && item.tone !== 'flat' ? ` tone-${item.tone}` : ''}`}
+                            >
+                              {item.value}
+                            </strong>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    {terminalSnapshot.quoteCells?.length ? (
+                      <div className="asset-rail-section asset-rail-kv" aria-label="盘口与行情指标">
+                        {terminalSnapshot.quoteCells.map((cell) => (
+                          <div key={cell.label} className="asset-rail-kv-row">
+                            <span className="asset-rail-k">{cell.label}</span>
+                            <strong
+                              className={`asset-rail-v${cell.tone && cell.tone !== 'flat' ? ` tone-${cell.tone}` : ''}`}
+                            >
+                              {cell.value}
+                            </strong>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    {terminalSnapshot.financialMatrix ? (
+                      <div className="asset-rail-section asset-rail-fin" aria-label="核心财务摘要">
+                        <div className="asset-rail-sec-head">
+                          <span>财务摘要</span>
+                          <button
+                            type="button"
+                            className="asset-rail-link"
+                            onClick={() => {
+                              if (onSelectTopic) onSelectTopic('financials');
+                              else {
+                                const finTab = topicTabs.find((t) => t.id === 'financials');
+                                if (finTab?.href && globalThis.location) globalThis.location.hash = finTab.href;
+                              }
+                            }}
+                          >
+                            明细 ↗
+                          </button>
+                        </div>
+                        <table className="asset-rail-fin-table">
+                          <thead>
+                            <tr>
+                              <th scope="col">指标</th>
+                              {terminalSnapshot.financialMatrix.periods.map((p) => (
+                                <th key={p} scope="col">{p}</th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {terminalSnapshot.financialMatrix.rows.map((row) => (
+                              <tr key={row.label}>
+                                <td>{row.label}</td>
+                                {row.values.map((val, idx) => (
+                                  <td key={`${row.label}-${idx}`}>{val}</td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+
+                        {terminalSnapshot.miniBars?.length ? (
+                          <div className="asset-rail-bars-wrap">
+                            <div className="asset-rail-bars-legend">
+                              <span className="legend-rev">营业总收入</span>
+                              <span className="legend-profit">归母净利润</span>
+                            </div>
+                            <div className="asset-rail-bars" role="img" aria-label="近六期营收与净利润趋势">
+                              {terminalSnapshot.miniBars.map((bar) => (
+                                <div
+                                  key={bar.label}
+                                  className="asset-rail-bar-col"
+                                  title={`${bar.label}｜营收 ${bar.revenueText}｜归母净利 ${bar.profitText}`}
+                                >
+                                  <div className="asset-rail-bar-pair">
+                                    <span className="asset-bar-rev" style={{ height: `${bar.revPct}%` }} />
+                                    <span
+                                      className={`asset-bar-profit${bar.profitNegative ? ' is-neg' : ''}`}
+                                      style={{ height: `${bar.profitPct}%` }}
+                                    />
+                                  </div>
+                                  <span className="asset-rail-bar-lbl">{bar.label}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {terminalSnapshot.profileRows?.length ? (
+                      <div className="asset-rail-section asset-rail-profile" aria-label="公司概况">
+                        {terminalSnapshot.profileRows.map((row) => (
+                          <div key={row.label} className="asset-rail-profile-row">
+                            <span className="asset-rail-k">{row.label}</span>
+                            <span className="asset-rail-pv" title={row.value}>{row.value}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  <div className="asset-rail-section asset-rail-kv">
+                    {[...quoteMetrics, ...windMetrics].map((m) => (
+                      <div key={m.label} className="asset-rail-kv-row">
+                        <span className="asset-rail-k">{m.label}</span>
+                        <strong className={`asset-rail-v${m.tone && m.tone !== 'default' ? ` tone-${m.tone}` : ''}`}>
+                          {m.value}
+                        </strong>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            </details>
-          ) : null}
+                )}
 
-          <GlassSurface className="rwb-card asset-chart-card">
-            <KlineOverlayToolbar symbol={symbol} />
-            <div className="asset-chart-slot" data-asset-chart-slot="" />
-          </GlassSurface>
+                <div className="asset-rail-quick-tabs" aria-label="快速专题切换">
+                  {(
+                    [
+                      { id: 'overview', label: '基本' },
+                      { id: 'financials', label: '财务' },
+                      { id: 'capital', label: '资金' },
+                      { id: 'materials', label: 'F10' },
+                      { id: 'news', label: '资讯' },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`asset-rail-qbtn${activeTopic === item.id ? ' is-active' : ''}`}
+                      onClick={() => {
+                        if (onSelectTopic) onSelectTopic(item.id);
+                        else {
+                          const targetTab = topicTabs.find((t) => t.id === item.id);
+                          if (targetTab?.href && globalThis.location) globalThis.location.hash = targetTab.href;
+                        }
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </GlassSurface>
+            ) : null}
+          </div>
 
           <nav className="asset-topic-tabs" role="tablist" aria-label="标的专题视角">
             {topicTabs.map((tab) => {
@@ -803,68 +2852,74 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
               </StateView>
             ) : topicBlocks.length > 0 ? (
               <div className="asset-topic-blocks">
-                {topicBlocks.map((block) => (
-                  <GlassCard
-                    key={block.id}
-                    title={block.title}
-                    subtitle={block.subtitle}
-                    className="asset-topic-block"
-                    data-topic-block={block.id}
-                  >
-                    {block.metrics?.length ? (
-                      <div className="asset-block-metrics">
-                        {block.metrics.map((m) => (
-                          <div key={m.label} className="asset-block-metric">
-                            <span className="rwb-muted">{m.label}</span>
-                            <strong className={m.tone && m.tone !== 'default' ? `tone-${m.tone}` : undefined}>
-                              {m.value}
-                            </strong>
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
-                    {block.chart ? <CapitalFlowChart block={block} /> : null}
-                    {block.columns?.length && block.rows?.length ? (
-                      <AssetTable
-                        columns={block.columns}
-                        rows={block.rows}
-                        ariaLabel={block.title || '资产专题数据表格'}
-                      />
-                    ) : null}
-                    {block.items?.length ? (
-                      <div className="asset-topic-list">
-                        {block.items.map((item, idx) => {
-                          const safeItemHref = sanitizeHref(item.href);
-                          return (
-                            <div key={item.id || `${block.id}-item-${idx}`} className="asset-topic-item">
-                              <div className="asset-topic-item-head">
-                                {safeItemHref ? (
-                                  <a
-                                    href={safeItemHref}
-                                    target={/^https?:/i.test(safeItemHref) ? '_blank' : undefined}
-                                    rel={/^https?:/i.test(safeItemHref) ? 'noopener noreferrer' : undefined}
-                                  >
-                                    {item.title}
-                                  </a>
-                                ) : (
-                                  <strong>{item.title}</strong>
-                                )}
-                                {item.meta ? <span className="rwb-muted">{item.meta}</span> : null}
-                              </div>
-                              {item.summary ? <p className="rwb-muted">{item.summary}</p> : null}
+                {topicBlocks.map((block) => {
+                  const isWide = Boolean(
+                    topicBlocks.length === 1 ||
+                      block.chart ||
+                      ((block.columns?.length || 0) >= 5 && block.rows?.length),
+                  );
+                  return (
+                    <GlassCard
+                      key={block.id}
+                      title={block.title}
+                      className={`asset-topic-block${isWide ? ' is-wide' : ''}`}
+                      data-topic-block={block.id}
+                    >
+                      {block.metrics?.length ? (
+                        <div className="asset-block-metrics">
+                          {block.metrics.map((m) => (
+                            <div key={m.label} className="asset-block-metric">
+                              <span className="asset-kpi-label">{m.label}</span>
+                              <strong className={`asset-mono-val${m.tone && m.tone !== 'default' ? ` tone-${m.tone}` : ''}`}>
+                                {m.value}
+                              </strong>
                             </div>
-                          );
-                        })}
-                      </div>
-                    ) : null}
-                    {!block.metrics?.length &&
-                    !block.chart &&
-                    !(block.columns?.length && block.rows?.length) &&
-                    !block.items?.length ? (
-                      <div className="rwb-muted">{block.emptyText || '暂无该分栏数据'}</div>
-                    ) : null}
-                  </GlassCard>
-                ))}
+                          ))}
+                        </div>
+                      ) : null}
+                      {block.chart ? <CapitalFlowChart block={block} /> : null}
+                      {block.columns?.length && block.rows?.length ? (
+                        <AssetTable
+                          columns={block.columns}
+                          rows={block.rows}
+                          ariaLabel={block.title || '资产专题数据表格'}
+                        />
+                      ) : null}
+                      {block.items?.length ? (
+                        <div className="asset-topic-list">
+                          {block.items.map((item, idx) => {
+                            const safeItemHref = sanitizeHref(item.href);
+                            return (
+                              <div key={item.id || `${block.id}-item-${idx}`} className="asset-topic-item">
+                                <div className="asset-topic-item-head">
+                                  {safeItemHref ? (
+                                    <a
+                                      href={safeItemHref}
+                                      target={/^https?:/i.test(safeItemHref) ? '_blank' : undefined}
+                                      rel={/^https?:/i.test(safeItemHref) ? 'noopener noreferrer' : undefined}
+                                    >
+                                      {item.title}
+                                    </a>
+                                  ) : (
+                                    <strong>{item.title}</strong>
+                                  )}
+                                  {item.meta ? <span className="asset-item-meta">{item.meta}</span> : null}
+                                </div>
+                                {item.summary ? <p className="asset-item-summary">{item.summary}</p> : null}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                      {!block.metrics?.length &&
+                      !block.chart &&
+                      !(block.columns?.length && block.rows?.length) &&
+                      !block.items?.length ? (
+                        <div className="asset-empty-inline">{block.emptyText || '暂无数据'}</div>
+                      ) : null}
+                    </GlassCard>
+                  );
+                })}
               </div>
             ) : (
               <StateView variant="empty" title="暂无专题内容">
@@ -873,12 +2928,13 @@ export function AssetWorkspace(props: AssetWorkspaceProps) {
             )}
           </div>
 
-          <div className="asset-research-slot" data-asset-research-slot="" />
-
           <StockResonancePanel symbol={symbol} assetName={assetName || title} />
 
           <details className="asset-personal-details" data-asset-personal="" open={personalNotes.length > 0 || alerts.length > 0}>
-            <summary>个人研究 · 自选、笔记与提醒（{personalNotes.length}）</summary>
+            <summary>
+              <span>自选、笔记与提醒</span>
+              <span className="asset-count-pill">{personalNotes.length + alerts.length}</span>
+            </summary>
             <div className="asset-personal-forms">
               {watchlists.length > 0 ? (
                 <form className="asset-personal-form" data-watchlist-item="">

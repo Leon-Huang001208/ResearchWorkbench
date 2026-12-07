@@ -1,3 +1,4 @@
+import { normalizeAssetSymbol } from './asset-datahub.mjs';
 import {
   completionStamp,
   orderedProjects,
@@ -1098,14 +1099,287 @@ export function marketWorkspaceModel({
   };
 }
 
+function toFiniteNum(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
+function formatPrice(value) {
+  const num = toFiniteNum(value);
+  return num === null ? '--' : num.toFixed(2);
+}
+
+function formatSignedPrice(value) {
+  const num = toFiniteNum(value);
+  if (num === null) return '';
+  return `${num > 0 ? '+' : ''}${num.toFixed(2)}`;
+}
+
+function formatRatioPct(value) {
+  const num = toFiniteNum(value);
+  return num === null ? '--' : `${num.toFixed(2)}%`;
+}
+
+function formatAmountYuan(value, signed = false) {
+  const num = toFiniteNum(value);
+  if (num === null) return '--';
+  const sign = signed && num > 0 ? '+' : num < 0 ? '-' : '';
+  const abs = Math.abs(num);
+  if (abs >= 1e8) return `${sign}${(abs / 1e8).toFixed(2)}亿`;
+  if (abs >= 1e4) return `${sign}${(abs / 1e4).toFixed(2)}万`;
+  return `${sign}${abs.toFixed(2)}元`;
+}
+
+function formatVolumeLots(shares) {
+  const num = toFiniteNum(shares);
+  if (num === null) return '--';
+  const lots = num / 100;
+  if (Math.abs(lots) >= 1e4) return `${(lots / 1e4).toFixed(2)}万手`;
+  return `${lots.toFixed(0)}手`;
+}
+
+function formatShareQty(shares) {
+  const num = toFiniteNum(shares);
+  if (num === null) return '--';
+  const abs = Math.abs(num);
+  const sign = num < 0 ? '-' : '';
+  if (abs >= 1e8) return `${sign}${(abs / 1e8).toFixed(2)}亿股`;
+  if (abs >= 1e4) return `${sign}${(abs / 1e4).toFixed(2)}万股`;
+  return `${sign}${abs.toLocaleString('zh-CN')}股`;
+}
+
+function formatDateText(value) {
+  const text = safeText(value).trim();
+  return text ? text.slice(0, 10) : '--';
+}
+
+function formatMetaLine(...parts) {
+  return parts.map((p) => safeText(p).trim()).filter(Boolean).join(' · ');
+}
+
+function formatPeriodShort(reportDate) {
+  const text = formatDateText(reportDate);
+  if (text === '--' || text.length < 10) return text;
+  const year = text.slice(0, 4);
+  const md = text.slice(5, 10);
+  if (md === '12-31') return `${year}`;
+  if (md === '09-30') return `${year}Q3`;
+  if (md === '06-30') return `${year}H1`;
+  if (md === '03-31') return `${year}Q1`;
+  return text.slice(2, 7);
+}
+
+function formatBarPeriodShort(reportDate) {
+  const text = formatDateText(reportDate);
+  if (text === '--' || text.length < 10) return text;
+  const yy = text.slice(2, 4);
+  const md = text.slice(5, 10);
+  if (md === '12-31') return `${yy}年`;
+  if (md === '09-30') return `${yy}Q3`;
+  if (md === '06-30') return `${yy}H1`;
+  if (md === '03-31') return `${yy}Q1`;
+  return text.slice(2, 7);
+}
+
+function computeReturnPct(currentClose, baseClose) {
+  if (currentClose === null || baseClose === null || baseClose === 0) return null;
+  return ((currentClose - baseClose) / baseClose) * 100;
+}
+
+function buildTerminalSnapshot({
+  symbol,
+  quote,
+  profile,
+  klineRows,
+  financials,
+  closeNum,
+  ycloseNum,
+  openNum,
+  highNum,
+  lowNum,
+  volNum,
+  amountNum,
+  changeNum,
+  changePctNum,
+  quoteDate,
+  provider,
+}) {
+  const hasAny = Boolean(closeNum !== null || klineRows.length || financials.length || profile);
+  if (!hasAny) return null;
+
+  const refPrice = closeNum ?? toFiniteNum(klineRows[klineRows.length - 1]?.close);
+  const amplitudeNum =
+    highNum !== null && lowNum !== null && ycloseNum !== null && ycloseNum > 0
+      ? ((highNum - lowNum) / ycloseNum) * 100
+      : null;
+  const avgPriceNum =
+    amountNum !== null && volNum !== null && volNum > 0 ? amountNum / volNum : null;
+
+  let high52 = null;
+  let low52 = null;
+  for (const bar of klineRows) {
+    const h = toFiniteNum(bar?.high ?? bar?.close);
+    const l = toFiniteNum(bar?.low ?? bar?.close);
+    if (h !== null && (high52 === null || h > high52)) high52 = h;
+    if (l !== null && (low52 === null || l < low52)) low52 = l;
+  }
+  if (highNum !== null && (high52 === null || highNum > high52)) high52 = highNum;
+  if (lowNum !== null && (low52 === null || lowNum < low52)) low52 = lowNum;
+
+  const quoteCells = [];
+  if (openNum !== null) {
+    quoteCells.push({
+      label: '今开',
+      value: formatPrice(openNum),
+      tone: ycloseNum !== null ? toneFromNumber(openNum - ycloseNum) : 'flat',
+    });
+  }
+  if (ycloseNum !== null) quoteCells.push({ label: '昨收', value: formatPrice(ycloseNum) });
+  if (highNum !== null) {
+    quoteCells.push({
+      label: '最高',
+      value: formatPrice(highNum),
+      tone: ycloseNum !== null ? toneFromNumber(highNum - ycloseNum) : 'flat',
+    });
+  }
+  if (lowNum !== null) {
+    quoteCells.push({
+      label: '最低',
+      value: formatPrice(lowNum),
+      tone: ycloseNum !== null ? toneFromNumber(lowNum - ycloseNum) : 'flat',
+    });
+  }
+  if (volNum !== null) quoteCells.push({ label: '成交量', value: formatVolumeLots(volNum) });
+  if (amountNum !== null) quoteCells.push({ label: '成交额', value: formatAmountYuan(amountNum) });
+  if (amplitudeNum !== null) quoteCells.push({ label: '振幅', value: formatRatioPct(amplitudeNum) });
+  if (avgPriceNum !== null && avgPriceNum > 0 && (refPrice === null || Math.abs(avgPriceNum - refPrice) / refPrice < 0.25)) {
+    quoteCells.push({
+      label: '均价',
+      value: formatPrice(avgPriceNum),
+      tone: ycloseNum !== null ? toneFromNumber(avgPriceNum - ycloseNum) : 'flat',
+    });
+  }
+  if (high52 !== null) quoteCells.push({ label: '52周高', value: formatPrice(high52) });
+  if (low52 !== null) quoteCells.push({ label: '52周低', value: formatPrice(low52) });
+
+  const returns = [];
+  if (refPrice !== null && klineRows.length >= 2) {
+    const n = klineRows.length;
+    const latestBarDate = formatDateText(klineRows[n - 1]?.date);
+    const sameLatestDate = latestBarDate !== '--' && quoteDate === latestBarDate;
+    const baseAtSessionsBack = (sessions) => {
+      const idx = Math.max(0, n - 1 - (sameLatestDate ? sessions : Math.max(0, sessions - 1)));
+      return toFiniteNum(klineRows[idx]?.close);
+    };
+    const windows = [
+      { label: '5日', sessions: 5 },
+      { label: '20日', sessions: 20 },
+      { label: '60日', sessions: 60 },
+    ];
+    for (const w of windows) {
+      if (n > w.sessions) {
+        const pct = computeReturnPct(refPrice, baseAtSessionsBack(w.sessions));
+        if (pct !== null) returns.push({ label: w.label, value: formatPct(pct), tone: toneFromNumber(pct) });
+      }
+    }
+    const currentYear = (quoteDate !== '--' ? quoteDate : latestBarDate).slice(0, 4);
+    const prevYearBar = [...klineRows].reverse().find((b) => formatDateText(b?.date).slice(0, 4) < currentYear);
+    const ytdBase = prevYearBar ? toFiniteNum(prevYearBar.close) : toFiniteNum(klineRows[0]?.close);
+    const ytdLabel = prevYearBar ? '今年来' : '近一年';
+    const ytdPct = computeReturnPct(refPrice, ytdBase);
+    if (ytdPct !== null) {
+      returns.push({ label: ytdLabel, value: formatPct(ytdPct), tone: toneFromNumber(ytdPct) });
+    }
+  }
+
+  const recentThree = financials.slice(0, 3);
+  const financialMatrix = recentThree.length
+    ? {
+        periods: recentThree.map((r) => formatPeriodShort(r?.REPORTDATE || r?.report_date)),
+        rows: [
+          {
+            label: '营业收入',
+            values: recentThree.map((r) => formatAmountYuan(r?.TOTAL_OPERATE_INCOME ?? r?.revenue)),
+          },
+          {
+            label: '归母净利',
+            values: recentThree.map((r) => formatAmountYuan(r?.PARENT_NETPROFIT ?? r?.net_profit)),
+          },
+          {
+            label: '加权ROE',
+            values: recentThree.map((r) => formatRatioPct(r?.WEIGHTAVG_ROE ?? r?.roe)),
+          },
+        ],
+      }
+    : null;
+
+  const recentSix = [...financials.slice(0, 6)].reverse();
+  const maxFinVal = recentSix.reduce((max, row) => {
+    const rev = Math.abs(toFiniteNum(row?.TOTAL_OPERATE_INCOME ?? row?.revenue) ?? 0);
+    const net = Math.abs(toFiniteNum(row?.PARENT_NETPROFIT ?? row?.net_profit) ?? 0);
+    return Math.max(max, rev, net);
+  }, 0);
+  const miniBars =
+    recentSix.length >= 2 && maxFinVal > 0
+      ? recentSix.map((row) => {
+          const rev = toFiniteNum(row?.TOTAL_OPERATE_INCOME ?? row?.revenue) ?? 0;
+          const net = toFiniteNum(row?.PARENT_NETPROFIT ?? row?.net_profit) ?? 0;
+          return {
+            label: formatBarPeriodShort(row?.REPORTDATE || row?.report_date),
+            revenueText: formatAmountYuan(rev),
+            profitText: formatAmountYuan(net),
+            revPct: Math.max(6, Math.round((Math.abs(rev) / maxFinVal) * 100)),
+            profitPct: Math.max(4, Math.round((Math.abs(net) / maxFinVal) * 100)),
+            profitNegative: net < 0,
+          };
+        })
+      : [];
+
+  const profileRows = [];
+  if (profile?.EM2016) profileRows.push({ label: '所属行业', value: safeText(profile.EM2016) });
+  if (profile?.INDUSTRYCSRC1) profileRows.push({ label: '证监会行业', value: safeText(profile.INDUSTRYCSRC1) });
+  if (profile?.CHAIRMAN) profileRows.push({ label: '董事长', value: safeText(profile.CHAIRMAN) });
+  if (profile?.EMP_NUM != null) {
+    const emp = toFiniteNum(profile.EMP_NUM);
+    profileRows.push({
+      label: '员工人数',
+      value: emp !== null ? `${emp.toLocaleString('zh-CN')}人` : safeText(profile.EMP_NUM),
+    });
+  }
+  if (profile?.REG_CAPITAL != null) {
+    const cap = toFiniteNum(profile.REG_CAPITAL);
+    profileRows.push({
+      label: '注册资本',
+      value: cap !== null ? formatAmountYuan(cap * 1e4) : safeText(profile.REG_CAPITAL),
+    });
+  }
+
+  return {
+    symbol,
+    price: formatPrice(refPrice),
+    change: formatSignedPrice(changeNum),
+    changePct: changePctNum !== null ? formatPct(changePctNum) : '',
+    tone: toneFromNumber(changePctNum),
+    quoteDate: quoteDate !== '--' ? quoteDate : '',
+    provider: safeText(provider),
+    quoteCells,
+    returns,
+    financialMatrix,
+    miniBars,
+    profileRows,
+  };
+}
+
 export function assetWorkspaceModel({
   section = 'assets',
+  landingMode = 'watchlist',
   accountNamespace = 'single-user',
   draftInstanceId = 'default',
   route = {},
   state = {},
   assetState = {},
-  assetNewsState = null,
+  assetDataHubState = null,
   workbenchQueries = [],
   dataCatalog = {},
   notices = [],
@@ -1113,11 +1387,18 @@ export function assetWorkspaceModel({
   onSelectSymbol = undefined,
   onRefresh = undefined,
   onHandoffToFinGPT = undefined,
+  onPreviewSymbol = undefined,
+  onSearchAssets = undefined,
+  onCreateWatchlist = undefined,
+  onAddWatchlistSymbol = undefined,
+  onRemoveWatchlistItem = undefined,
+  onDeleteWatchlist = undefined,
+  onRenameWatchlist = undefined,
+  onReorderWatchlists = undefined,
+  onReorderWatchlistItems = undefined,
 } = {}) {
-  const observation = assetState.observation || null;
-  const rows = assetState.rows || {};
-  const symbol = safeText(route?.asset || observation?.asset || '');
-  const assetType = safeText(route?.assetType || observation?.asset_type || 'stock');
+  const symbol = normalizeAssetSymbol(route?.asset || '');
+  const assetType = safeText(route?.assetType || assetDataHubState?.assetType || 'stock');
   const activeTopic = ['overview', 'financials', 'capital', 'holders', 'news', 'announcements', 'materials', 'research'].includes(
     route?.assetView,
   )
@@ -1136,68 +1417,459 @@ export function assetWorkspaceModel({
     { id: 'research', label: '研报', href: makeTopicHref('research'), active: activeTopic === 'research' },
   ];
 
-  const overviewRow = asArray(rows.overview)[0] || {};
-  const assetName = safeText(overviewRow.name || overviewRow['简称'] || observation?.name || symbol || '资产工作台');
+  const rawDh = assetDataHubState?.data || null;
+  const dh = symbol && rawDh && normalizeAssetSymbol(rawDh.symbol) === symbol ? rawDh : null;
+  const dhErrors = dh?.errors || {};
+  const quote = dh?.quote || null;
+  const profile = dh?.profile || null;
+  const klineRows = asArray(dh?.klineRows);
+  const latestBar = klineRows.length ? klineRows[klineRows.length - 1] : null;
+  const prevBar = klineRows.length > 1 ? klineRows[klineRows.length - 2] : null;
+  const financials = asArray(dh?.financials);
+  const latestFin = financials[0] || null;
+  const marginRows = asArray(dh?.margin);
+  const fundFlowRows = asArray(dh?.fundFlow);
+  const holdersSummary = dh?.holdersSummary || null;
+  const holdersDetails = asArray(dh?.holdersDetails);
+  const newsRows = asArray(dh?.news);
+  const announcementRows = asArray(dh?.announcements);
+  const researchRows = asArray(dh?.research);
+
+  const closeNum = toFiniteNum(quote?.close ?? quote?.price ?? quote?.['收盘']) ?? toFiniteNum(latestBar?.close);
+  const ycloseNum = toFiniteNum(quote?.yclose ?? quote?.prev_close ?? quote?.['昨收']) ?? toFiniteNum(prevBar?.close);
+  const openNum = toFiniteNum(quote?.open ?? quote?.['开盘']) ?? toFiniteNum(latestBar?.open);
+  const highNum = toFiniteNum(quote?.high ?? quote?.['最高']) ?? toFiniteNum(latestBar?.high);
+  const lowNum = toFiniteNum(quote?.low ?? quote?.['最低']) ?? toFiniteNum(latestBar?.low);
+  const volNum = toFiniteNum(quote?.vol ?? quote?.volume ?? quote?.['成交量']) ?? toFiniteNum(latestBar?.volume);
+  const amountNum = toFiniteNum(quote?.amount ?? quote?.turnover ?? quote?.['成交额']) ?? toFiniteNum(latestBar?.amount);
+  const changeNum = closeNum !== null && ycloseNum !== null ? closeNum - ycloseNum : toFiniteNum(quote?.change);
+  const changePctNum =
+    closeNum !== null && ycloseNum !== null && ycloseNum !== 0
+      ? ((closeNum - ycloseNum) / ycloseNum) * 100
+      : toFiniteNum(quote?.change_pct ?? quote?.pct_chg);
+
+  const assetName = safeText(
+    quote?.['简称'] || quote?.name || profile?.SECURITY_NAME_ABBR || symbol || '资产工作台',
+  );
+  const marketLabel = safeText(
+    profile?.SECURITY_TYPE ||
+      profile?.TRADE_MARKET ||
+      (symbol.endsWith('.SH') ? '上交所' : symbol.endsWith('.SZ') ? '深交所' : symbol.endsWith('.BJ') ? '北交所' : ''),
+  );
+
   const quoteMetrics = [];
-  if (overviewRow.price != null) quoteMetrics.push({ label: '最新价', value: safeText(overviewRow.price) });
-  if (overviewRow.change_pct != null) {
+  if (closeNum !== null) {
     quoteMetrics.push({
-      label: '涨跌幅',
-      value: formatPct(overviewRow.change_pct),
-      tone: toneFromNumber(overviewRow.change_pct),
+      label: '最新价',
+      value: formatPrice(closeNum),
+      tone: toneFromNumber(changePctNum),
     });
   }
-  if (overviewRow.pe_ttm != null) quoteMetrics.push({ label: 'PE(TTM)', value: safeText(overviewRow.pe_ttm) });
-  if (overviewRow.pb != null) quoteMetrics.push({ label: 'PB', value: safeText(overviewRow.pb) });
+  if (changePctNum !== null) {
+    quoteMetrics.push({
+      label: '涨跌幅',
+      value: formatPct(changePctNum),
+      change: formatSignedPrice(changeNum),
+      tone: toneFromNumber(changePctNum),
+    });
+  }
+  if (openNum !== null || ycloseNum !== null) {
+    quoteMetrics.push({
+      label: '今开 / 昨收',
+      value: `${formatPrice(openNum)} / ${formatPrice(ycloseNum)}`,
+    });
+  }
+  if (highNum !== null || lowNum !== null) {
+    quoteMetrics.push({
+      label: '日内区间',
+      value: `${formatPrice(lowNum)} - ${formatPrice(highNum)}`,
+    });
+  }
+  if (amountNum !== null || volNum !== null) {
+    quoteMetrics.push({
+      label: '成交额',
+      value: formatAmountYuan(amountNum),
+      change: volNum !== null ? formatVolumeLots(volNum) : undefined,
+    });
+  }
+  if (latestFin && toFiniteNum(latestFin.WEIGHTAVG_ROE) !== null) {
+    quoteMetrics.push({
+      label: '加权 ROE',
+      value: formatRatioPct(latestFin.WEIGHTAVG_ROE),
+      change: formatDateText(latestFin.REPORTDATE),
+    });
+  } else if (profile?.EM2016) {
+    quoteMetrics.push({
+      label: '所属行业',
+      value: safeText(profile.EM2016),
+    });
+  }
+
+  const windMetrics = [];
+  if (ycloseNum !== null) windMetrics.push({ label: '昨收', value: formatPrice(ycloseNum) });
+  if (openNum !== null) windMetrics.push({ label: '今开', value: formatPrice(openNum) });
+  if (highNum !== null) windMetrics.push({ label: '最高', value: formatPrice(highNum) });
+  if (lowNum !== null) windMetrics.push({ label: '最低', value: formatPrice(lowNum) });
+  if (volNum !== null) windMetrics.push({ label: '成交量', value: formatVolumeLots(volNum) });
+  if (amountNum !== null) windMetrics.push({ label: '成交额', value: formatAmountYuan(amountNum) });
+  if (profile?.EM2016) windMetrics.push({ label: '东财行业', value: safeText(profile.EM2016) });
+  if (profile?.INDUSTRYCSRC1) windMetrics.push({ label: '证监会行业', value: safeText(profile.INDUSTRYCSRC1) });
+  if (latestFin?.REPORTDATE) windMetrics.push({ label: '最新报告期', value: formatDateText(latestFin.REPORTDATE) });
+  if (latestFin && toFiniteNum(latestFin.TOTAL_OPERATE_INCOME) !== null) {
+    windMetrics.push({ label: '营业总收入', value: formatAmountYuan(latestFin.TOTAL_OPERATE_INCOME) });
+  }
+  if (latestFin && toFiniteNum(latestFin.PARENT_NETPROFIT) !== null) {
+    windMetrics.push({ label: '归母净利润', value: formatAmountYuan(latestFin.PARENT_NETPROFIT) });
+  }
+  if (latestFin && toFiniteNum(latestFin.WEIGHTAVG_ROE) !== null) {
+    windMetrics.push({ label: '加权 ROE', value: formatRatioPct(latestFin.WEIGHTAVG_ROE) });
+  }
+  const quoteDate = formatDateText(quote?.['时间'] || quote?.date || dh?.quoteMeta?.asOf || latestBar?.date);
+  if (quoteDate !== '--') windMetrics.push({ label: '行情日期', value: quoteDate });
+  if (dh?.quoteMeta?.provider || dh?.klineMeta?.provider) {
+    windMetrics.push({
+      label: '数据来源',
+      value: safeText(dh?.quoteMeta?.provider || dh?.klineMeta?.provider),
+    });
+  }
+
+  const terminalSnapshot = buildTerminalSnapshot({
+    symbol,
+    quote,
+    profile,
+    klineRows,
+    financials,
+    closeNum,
+    ycloseNum,
+    openNum,
+    highNum,
+    lowNum,
+    volNum,
+    amountNum,
+    changeNum,
+    changePctNum,
+    quoteDate,
+    provider: dh?.quoteMeta?.provider || dh?.klineMeta?.provider || '',
+  });
 
   const topicBlocks = [];
-  const pushTableBlock = (id, title, list) => {
-    const arr = asArray(list);
-    if (!arr.length) return;
-    const keys = Object.keys(arr[0]).slice(0, 6);
-    topicBlocks.push({
-      id,
-      title,
-      columns: keys.map((k) => ({ key: k, label: k })),
-      rows: arr.slice(0, 50).map((row, idx) => ({
-        id: `${id}-${idx}`,
-        cells: Object.fromEntries(keys.map((k) => [k, safeText(row?.[k], '--')])),
-      })),
-    });
-  };
 
-  if (activeTopic === 'capital') {
-    pushTableBlock('capital-activity', '资金流向明细', rows.activity || rows.capital);
-    pushTableBlock('capital-margin', '融资融券明细', rows.margin);
-  } else if (activeTopic === 'holders') {
-    pushTableBlock('holders-summary', '股东结构汇总', rows.holders);
-    pushTableBlock('holders-details', '十大股东明细', rows.holder_details);
-  } else if (activeTopic === 'announcements') {
-    pushTableBlock('announcements-list', '公司公告与事件', rows.events || rows.announcements);
-  } else if (activeTopic === 'news') {
-    const newsItems = asArray(assetNewsState?.items);
-    if (newsItems.length) {
+  if (activeTopic === 'overview') {
+    const profileMetrics = [];
+    if (profile?.SECURITY_NAME_ABBR || assetName) {
+      profileMetrics.push({ label: '证券简称', value: safeText(profile?.SECURITY_NAME_ABBR || assetName) });
+    }
+    if (profile?.EM2016) profileMetrics.push({ label: '东财行业', value: safeText(profile.EM2016) });
+    if (profile?.INDUSTRYCSRC1) profileMetrics.push({ label: '证监会行业', value: safeText(profile.INDUSTRYCSRC1) });
+    if (profile?.TRADE_MARKET) profileMetrics.push({ label: '上市板块', value: safeText(profile.TRADE_MARKET) });
+    if (profile?.CHAIRMAN) profileMetrics.push({ label: '董事长', value: safeText(profile.CHAIRMAN) });
+    if (profile?.EMP_NUM != null) {
+      const emp = toFiniteNum(profile.EMP_NUM);
+      profileMetrics.push({ label: '员工人数', value: emp !== null ? `${emp.toLocaleString('zh-CN')}人` : safeText(profile.EMP_NUM) });
+    }
+    const profileText = safeText(profile?.ORG_PROFILE).trim();
+    topicBlocks.push({
+      id: 'overview-profile',
+      title: '公司概况',
+      metrics: profileMetrics,
+      ...(profileText
+        ? {
+            items: [
+              {
+                id: 'profile-summary',
+                title: safeText(profile?.ORG_NAME || assetName),
+                meta: formatMetaLine(profile?.SECUCODE || symbol, profile?.ORG_WEB),
+                summary: profileText.length > 220 ? `${profileText.slice(0, 220)}…` : profileText,
+              },
+            ],
+          }
+        : {}),
+      ...(!profileMetrics.length && !profileText ? { emptyText: safeText(dhErrors.profile || '暂无公司概况') } : {}),
+    });
+
+    const finMetrics = latestFin
+      ? [
+          { label: '最新报告期', value: formatDateText(latestFin.REPORTDATE) },
+          { label: '营业总收入', value: formatAmountYuan(latestFin.TOTAL_OPERATE_INCOME) },
+          { label: '归母净利润', value: formatAmountYuan(latestFin.PARENT_NETPROFIT) },
+          { label: '加权 ROE', value: formatRatioPct(latestFin.WEIGHTAVG_ROE) },
+        ]
+      : [];
+    topicBlocks.push({
+      id: 'overview-financials',
+      title: '核心财务摘要',
+      metrics: finMetrics,
+      ...(financials.length
+        ? {
+            columns: [
+              { key: 'reportDate', label: '报告期' },
+              { key: 'revenue', label: '营业总收入', align: 'right' },
+              { key: 'netProfit', label: '归母净利润', align: 'right' },
+              { key: 'roe', label: '加权 ROE', align: 'right' },
+            ],
+            rows: financials.slice(0, 4).map((row, idx) => ({
+              id: `ov-fin-${idx}`,
+              cells: {
+                reportDate: formatDateText(row?.REPORTDATE || row?.report_date),
+                revenue: formatAmountYuan(row?.TOTAL_OPERATE_INCOME ?? row?.revenue),
+                netProfit: formatAmountYuan(row?.PARENT_NETPROFIT ?? row?.net_profit),
+                roe: formatRatioPct(row?.WEIGHTAVG_ROE ?? row?.roe),
+              },
+            })),
+          }
+        : { emptyText: safeText(dhErrors.financials || '暂无财务摘要') }),
+    });
+  } else if (activeTopic === 'financials') {
+    topicBlocks.push({
+      id: 'financials-highlights',
+      title: '核心财务指标',
+      ...(financials.length
+        ? {
+            metrics: latestFin
+              ? [
+                  { label: '最新报告期', value: formatDateText(latestFin.REPORTDATE) },
+                  { label: '营业总收入', value: formatAmountYuan(latestFin.TOTAL_OPERATE_INCOME) },
+                  { label: '归母净利润', value: formatAmountYuan(latestFin.PARENT_NETPROFIT) },
+                  { label: '加权 ROE', value: formatRatioPct(latestFin.WEIGHTAVG_ROE) },
+                ]
+              : [],
+            columns: [
+              { key: 'reportDate', label: '报告期' },
+              { key: 'revenue', label: '营业总收入', align: 'right' },
+              { key: 'netProfit', label: '归母净利润', align: 'right' },
+              { key: 'roe', label: '加权 ROE', align: 'right' },
+            ],
+            rows: financials.slice(0, 20).map((row, idx) => ({
+              id: `fin-${idx}`,
+              cells: {
+                reportDate: formatDateText(row?.REPORTDATE || row?.report_date),
+                revenue: formatAmountYuan(row?.TOTAL_OPERATE_INCOME ?? row?.revenue),
+                netProfit: formatAmountYuan(row?.PARENT_NETPROFIT ?? row?.net_profit),
+                roe: formatRatioPct(row?.WEIGHTAVG_ROE ?? row?.roe),
+              },
+            })),
+          }
+        : { emptyText: safeText(dhErrors.financials || '暂无财务指标数据') }),
+    });
+  } else if (activeTopic === 'capital') {
+    const latestMargin = marginRows.length ? marginRows[marginRows.length - 1] : null;
+    topicBlocks.push({
+      id: 'capital-margin',
+      title: '融资融券明细',
+      ...(marginRows.length
+        ? {
+            metrics: latestMargin
+              ? [
+                  { label: '最新交易日', value: formatDateText(latestMargin.date) },
+                  { label: '融资余额', value: formatAmountYuan(latestMargin.financing_balance) },
+                  { label: '当日融资买入', value: formatAmountYuan(latestMargin.financing_buy) },
+                  { label: '融券余量', value: formatShareQty(latestMargin.securities_lending_volume) },
+                ]
+              : [],
+            columns: [
+              { key: 'date', label: '交易日' },
+              { key: 'financingBalance', label: '融资余额', align: 'right' },
+              { key: 'financingBuy', label: '融资买入', align: 'right' },
+              { key: 'financingRepay', label: '融资偿还', align: 'right' },
+              { key: 'lendingVol', label: '融券余量', align: 'right' },
+            ],
+            rows: [...marginRows]
+              .reverse()
+              .slice(0, 30)
+              .map((row, idx) => ({
+                id: `margin-${idx}`,
+                cells: {
+                  date: formatDateText(row?.date),
+                  financingBalance: formatAmountYuan(row?.financing_balance),
+                  financingBuy: formatAmountYuan(row?.financing_buy),
+                  financingRepay: formatAmountYuan(row?.financing_repay),
+                  lendingVol: formatShareQty(row?.securities_lending_volume),
+                },
+              })),
+          }
+        : { emptyText: safeText(dhErrors.margin || '近 30 日暂无融资融券数据') }),
+    });
+
+    if (fundFlowRows.length) {
+      const flowKeys = Object.keys(fundFlowRows[0]).filter((k) => k !== 'asset').slice(0, 6);
+      const flowLabels = {
+        date: '交易日',
+        main_force_inflow: '主力净流入',
+        main_net_inflow: '主力净流入',
+        super_large_inflow: '超大单净流入',
+        large_inflow: '大单净流入',
+        medium_inflow: '中单净流入',
+        small_inflow: '小单净流入',
+      };
       topicBlocks.push({
-        id: 'news-items',
-        title: '相关资讯',
-        items: newsItems.slice(0, 30).map((item, idx) => ({
-          id: safeText(item?.id || `news-${idx}`),
-          title: safeText(item?.title || '资讯'),
-          meta: safeText(item?.published_at || item?.source || ''),
-          summary: safeText(item?.summary || ''),
-          href: item?.url || item?.href ? safeText(item.url || item.href) : undefined,
+        id: 'capital-flow',
+        title: '主力资金流向',
+        columns: flowKeys.map((k) => ({
+          key: k,
+          label: flowLabels[k] || k,
+          align: k === 'date' ? undefined : 'right',
+        })),
+        rows: fundFlowRows.slice(0, 30).map((row, idx) => ({
+          id: `flow-${idx}`,
+          cells: Object.fromEntries(
+            flowKeys.map((k) => [
+              k,
+              k === 'date'
+                ? formatDateText(row?.[k])
+                : toFiniteNum(row?.[k]) !== null
+                  ? formatAmountYuan(row?.[k], true)
+                  : safeText(row?.[k], '--'),
+            ]),
+          ),
         })),
       });
+    } else {
+      topicBlocks.push({
+        id: 'capital-flow',
+        title: '主力资金流向',
+        emptyText: safeText(dhErrors.fundFlow || '上游主力资金流向暂不可用'),
+      });
     }
-  } else {
-    const topicLabel = topicTabs.find((t) => t.id === activeTopic)?.label || '专题';
-    pushTableBlock(`${activeTopic}-table`, `${topicLabel}明细`, rows[activeTopic]);
+  } else if (activeTopic === 'holders') {
+    const summaryMetrics = holdersSummary
+      ? [
+          { label: '最新报告期', value: formatDateText(holdersSummary.report_period) },
+          { label: '前十持股占比', value: formatRatioPct(holdersSummary.top10_pct) },
+          { label: '前十持股数量', value: formatShareQty(holdersSummary.top10_quantity) },
+          ...(dh?.holdersMeta?.provider ? [{ label: '数据来源', value: safeText(dh.holdersMeta.provider) }] : []),
+        ]
+      : [];
+    topicBlocks.push({
+      id: 'holders-summary',
+      title: '前十大股东汇总',
+      metrics: summaryMetrics,
+      ...(!summaryMetrics.length ? { emptyText: safeText(dhErrors.holdersSummary || '暂无前十大股东汇总') } : {}),
+    });
+
+    topicBlocks.push({
+      id: 'holders-details',
+      title: '十大股东明细',
+      ...(holdersDetails.length
+        ? {
+            columns: [
+              { key: 'rank', label: '排名' },
+              { key: 'name', label: '股东名称' },
+              { key: 'ratio', label: '持股比例', align: 'right' },
+              { key: 'quantity', label: '持股数量', align: 'right' },
+              { key: 'change', label: '较上期变动', align: 'right' },
+              { key: 'category', label: '股东性质' },
+            ],
+            rows: holdersDetails.slice(0, 20).map((row, idx) => ({
+              id: `holder-${idx}`,
+              cells: {
+                rank: safeText(row?.rank ?? idx + 1),
+                name: safeText(row?.shareholder_name || '--'),
+                ratio: formatRatioPct(row?.share_ratio),
+                quantity: formatShareQty(row?.holding_quantity),
+                change: row?.change_ratio != null ? formatPct(row.change_ratio) : '--',
+                category: safeText(row?.holder_category || (row?.is_state_owned ? '国有法人' : '--')),
+              },
+            })),
+          }
+        : { emptyText: safeText(dhErrors.holdersDetails || '暂无十大股东明细') }),
+    });
+  } else if (activeTopic === 'news') {
+    topicBlocks.push({
+      id: 'news-items',
+      title: '相关资讯',
+      ...(newsRows.length
+        ? {
+            items: newsRows.slice(0, 30).map((item, idx) => ({
+              id: safeText(item?.id || `news-${idx}`),
+              title: safeText(item?.title || '个股资讯'),
+              meta: formatMetaLine(item?.publisher || item?.source, item?.published_at),
+              summary: safeText(item?.summary || ''),
+              href: item?.url || item?.href ? safeText(item.url || item.href) : undefined,
+            })),
+          }
+        : { emptyText: safeText(dhErrors.news || '暂无相关个股资讯') }),
+    });
+  } else if (activeTopic === 'announcements') {
+    topicBlocks.push({
+      id: 'announcements-items',
+      title: '公司公告',
+      ...(announcementRows.length
+        ? {
+            items: announcementRows.slice(0, 30).map((item, idx) => ({
+              id: safeText(item?.id || `ann-${idx}`),
+              title: safeText(item?.title || '公司公告'),
+              meta: formatMetaLine(item?.publisher, formatDateText(item?.document_date || item?.published_at)),
+              summary: safeText(item?.summary || ''),
+              href: item?.url || item?.href ? safeText(item.url || item.href) : undefined,
+            })),
+          }
+        : { emptyText: safeText(dhErrors.announcements || '近 30 日暂无公司公告') }),
+    });
+  } else if (activeTopic === 'materials') {
+    const f10Metrics = profile
+      ? [
+          profile.ORG_NAME && { label: '公司全称', value: safeText(profile.ORG_NAME) },
+          (profile.SECUCODE || symbol) && { label: '证券代码', value: safeText(profile.SECUCODE || symbol) },
+          profile.TRADE_MARKET && { label: '上市板块', value: safeText(profile.TRADE_MARKET) },
+          profile.EM2016 && { label: '东财行业', value: safeText(profile.EM2016) },
+          profile.INDUSTRYCSRC1 && { label: '证监会行业', value: safeText(profile.INDUSTRYCSRC1) },
+          profile.CHAIRMAN && { label: '董事长', value: safeText(profile.CHAIRMAN) },
+          profile.PRESIDENT && { label: '总经理', value: safeText(profile.PRESIDENT) },
+          profile.SECRETARY && { label: '董事会秘书', value: safeText(profile.SECRETARY) },
+          profile.EMP_NUM != null && {
+            label: '员工人数',
+            value: toFiniteNum(profile.EMP_NUM) !== null ? `${Number(profile.EMP_NUM).toLocaleString('zh-CN')}人` : safeText(profile.EMP_NUM),
+          },
+          profile.REG_CAPITAL != null && {
+            label: '注册资本',
+            value: toFiniteNum(profile.REG_CAPITAL) !== null ? formatAmountYuan(Number(profile.REG_CAPITAL) * 1e4) : safeText(profile.REG_CAPITAL),
+          },
+          profile.ORG_WEB && { label: '公司官网', value: safeText(profile.ORG_WEB) },
+          profile.ADDRESS && { label: '办公地址', value: safeText(profile.ADDRESS) },
+        ].filter(Boolean)
+      : [];
+    topicBlocks.push({
+      id: 'materials-profile',
+      title: 'F10 公司档案',
+      metrics: f10Metrics,
+      ...(!f10Metrics.length ? { emptyText: safeText(dhErrors.profile || '暂无 F10 公司档案') } : {}),
+    });
+    if (profile?.ORG_PROFILE) {
+      topicBlocks.push({
+        id: 'materials-intro',
+        title: '公司简介',
+        items: [
+          {
+            id: 'materials-org-profile',
+            title: safeText(profile.ORG_NAME || assetName),
+            meta: formatMetaLine(profile.LEGAL_PERSON ? `法人：${profile.LEGAL_PERSON}` : '', profile.ORG_WEB),
+            summary: safeText(profile.ORG_PROFILE),
+          },
+        ],
+      });
+    }
+  } else if (activeTopic === 'research') {
+    topicBlocks.push({
+      id: 'research-items',
+      title: '机构研报',
+      ...(researchRows.length
+        ? {
+            items: researchRows.slice(0, 30).map((item, idx) => ({
+              id: safeText(item?.id || `res-${idx}`),
+              title: safeText(item?.title || '机构研报'),
+              meta: formatMetaLine(item?.publisher, formatDateText(item?.document_date || item?.published_at)),
+              summary: safeText(item?.summary || ''),
+              href: item?.url || item?.href ? safeText(item.url || item.href) : undefined,
+            })),
+          }
+        : { emptyText: safeText(dhErrors.research || '近 30 日暂无机构研报') }),
+    });
   }
 
   const lists = asArray(assetState.watchlists).length ? asArray(assetState.watchlists) : asArray(state.watchlists);
   const rawWatchlistItems = asArray(assetState.watchlistItems).length
     ? asArray(assetState.watchlistItems)
-    : lists.flatMap((l) => asArray(l?.items).map((item) => ({ ...item, listName: l?.name })));
+    : lists.flatMap((l) => asArray(l?.items).map((item) => ({ ...item, listId: l?.id, listName: l?.name })));
 
   const resolvedSection = ['assets', 'indexes', 'funds', 'bonds'].includes(section) ? section : 'assets';
   const sectionCapabilities = asArray(dataCatalog?.capabilities).filter((cap) => {
@@ -1212,52 +1884,153 @@ export function assetWorkspaceModel({
     latestSectionQuery?.previewRows || state.workbench?.items || state.workbench?.rows,
   );
   const personalNotesRaw = asArray(assetState.personalNotes || assetState.notes).filter(
-    (n) => !symbol || !n?.asset || n.asset === symbol,
+    (n) => !symbol || !n?.asset || normalizeAssetSymbol(n.asset) === symbol,
   );
-  const alertsRaw = asArray(assetState.alerts).filter((a) => !symbol || !a?.asset || a.asset === symbol);
+  const alertsRaw = asArray(assetState.alerts).filter(
+    (a) => !symbol || !a?.asset || normalizeAssetSymbol(a.asset) === symbol,
+  );
   const notificationsRaw = asArray(assetState.notifications).filter(
-    (nt) => !symbol || !nt?.asset || nt.asset === symbol,
+    (nt) => !symbol || !nt?.asset || normalizeAssetSymbol(nt.asset) === symbol,
   );
 
   return {
     section: resolvedSection,
+    landingMode: landingMode === 'search' ? 'search' : 'watchlist',
     accountNamespace: safeText(accountNamespace || 'single-user'),
     draftInstanceId: safeText(draftInstanceId || `${accountNamespace || 'single-user'}:${resolvedSection}`),
     symbol,
     assetType,
     assetIdentity: `${assetType}:${symbol}`,
     assetName,
-    marketLabel: safeText(overviewRow.market || observation?.market || ''),
-    observationId: safeText(observation?.id || ''),
+    marketLabel,
+    observationId: '',
     activeTopic,
     title: resolvedSection === 'assets' ? assetName : resolvedSection === 'indexes' ? '指数研究工作台' : resolvedSection === 'funds' ? '基金与 ETF 工作台' : '债券研究工作台',
-    subtitle: resolvedSection === 'assets' ? 'K 线图谱、财务资金专题与研究笔记联动' : '跨品类标的检索与 FinGPT 协同研究',
+    subtitle: resolvedSection === 'assets' ? 'K 线图谱、财务资金专题与研究笔记联动' : '跨品类标的检索与深度研究协同',
     notices,
-    loading: Boolean(assetState.loading),
-    error: assetState.error ? safeText(assetState.error) : assetState.errors?.workspace ? safeText(assetState.errors.workspace) : null,
+    loading: Boolean(assetDataHubState?.loading),
+    error: assetDataHubState?.error ? safeText(assetDataHubState.error) : null,
     listDrawerOpen: Boolean(assetState.listDrawerOpen),
     moreMenuOpen: Boolean(assetState.moreMenuOpen),
     listsJson: JSON.stringify(lists.map((l) => ({ id: l?.id, name: l?.name }))),
     watchlists: lists.map((l) => ({ id: safeText(l?.id), name: safeText(l?.name || l?.id) })),
     watchlistNames: lists.map((l) => safeText(l?.name || l?.id)).filter(Boolean),
     activeListName: safeText(assetState.activeListName || lists[0]?.name || ''),
-    watchlistItems: rawWatchlistItems.map((w) => ({
-      symbol: safeText(w?.symbol || w?.asset),
-      name: safeText(w?.name || w?.symbol || w?.asset),
-      market: safeText(w?.market),
-      price: w?.price != null ? safeText(w.price) : undefined,
-      changePct: w?.change_pct != null ? formatPct(w.change_pct) : undefined,
-      tone: toneFromNumber(w?.change_pct),
-      active: (w?.symbol || w?.asset) === symbol,
-      listName: safeText(w?.listName || ''),
-    })),
+    watchlistItems: rawWatchlistItems.map((w) => {
+      const sym = normalizeAssetSymbol(w?.symbol || w?.asset);
+      const live = sym ? assetDataHubState?.watchlistQuotes?.[sym] || null : null;
+      const closeVal = toFiniteNum(live?.close ?? live?.price ?? w?.price);
+      const ycloseVal = toFiniteNum(live?.yclose ?? live?.prev_close);
+      const openVal = toFiniteNum(live?.open);
+      const highVal = toFiniteNum(live?.high);
+      const lowVal = toFiniteNum(live?.low);
+      const volVal = toFiniteNum(live?.vol ?? live?.volume);
+      const amountVal = toFiniteNum(live?.amount ?? live?.turnover);
+      const changeVal =
+        closeVal !== null && ycloseVal !== null ? closeVal - ycloseVal : toFiniteNum(live?.change);
+      const changePctVal =
+        closeVal !== null && ycloseVal !== null && ycloseVal !== 0
+          ? ((closeVal - ycloseVal) / ycloseVal) * 100
+          : toFiniteNum(live?.change_pct ?? w?.change_pct);
+      const ampVal =
+        highVal !== null && lowVal !== null && ycloseVal !== null && ycloseVal > 0
+          ? ((highVal - lowVal) / ycloseVal) * 100
+          : null;
+      return {
+        symbol: safeText(sym || w?.symbol || w?.asset),
+        name: safeText(live?.['简称'] || live?.name || w?.name || sym || w?.symbol || w?.asset),
+        market: safeText(w?.market),
+        price: closeVal !== null ? formatPrice(closeVal) : w?.price != null ? safeText(w.price) : undefined,
+        priceNum: closeVal,
+        change: changeVal !== null ? formatSignedPrice(changeVal) : undefined,
+        changeNum: changeVal,
+        changePct: changePctVal !== null ? formatPct(changePctVal) : undefined,
+        changePctNum: changePctVal,
+        amplitude: ampVal !== null ? formatRatioPct(ampVal) : undefined,
+        amplitudeNum: ampVal,
+        open: openVal !== null ? formatPrice(openVal) : undefined,
+        openNum: openVal,
+        yclose: ycloseVal !== null ? formatPrice(ycloseVal) : undefined,
+        high: highVal !== null ? formatPrice(highVal) : undefined,
+        highNum: highVal,
+        low: lowVal !== null ? formatPrice(lowVal) : undefined,
+        lowNum: lowVal,
+        volume: volVal !== null ? formatVolumeLots(volVal) : undefined,
+        volumeNum: volVal,
+        amount: amountVal !== null ? formatAmountYuan(amountVal) : undefined,
+        amountNum: amountVal,
+        tone: toneFromNumber(changePctVal),
+        active: sym === symbol,
+        listId: safeText(w?.listId || w?.watchlist_id || ''),
+        listName: safeText(w?.listName || ''),
+      };
+    }),
+    watchlistLoading: Boolean(assetDataHubState?.watchlistLoading),
+    watchlistQuotesBySymbol: Object.fromEntries(
+      Object.entries(assetDataHubState?.watchlistQuotes || {}).map(([rawSym, live]) => {
+        const sym = normalizeAssetSymbol(rawSym);
+        const closeVal = toFiniteNum(live?.close ?? live?.price);
+        const ycloseVal = toFiniteNum(live?.yclose ?? live?.prev_close);
+        const openVal = toFiniteNum(live?.open);
+        const highVal = toFiniteNum(live?.high);
+        const lowVal = toFiniteNum(live?.low);
+        const volVal = toFiniteNum(live?.vol ?? live?.volume);
+        const amountVal = toFiniteNum(live?.amount ?? live?.turnover);
+        const changeVal =
+          closeVal !== null && ycloseVal !== null ? closeVal - ycloseVal : toFiniteNum(live?.change);
+        const changePctVal =
+          closeVal !== null && ycloseVal !== null && ycloseVal !== 0
+            ? ((closeVal - ycloseVal) / ycloseVal) * 100
+            : toFiniteNum(live?.change_pct);
+        const ampVal =
+          highVal !== null && lowVal !== null && ycloseVal !== null && ycloseVal > 0
+            ? ((highVal - lowVal) / ycloseVal) * 100
+            : null;
+        return [
+          sym,
+          {
+            symbol: sym,
+            name: safeText(live?.['简称'] || live?.name || sym),
+            price: closeVal !== null ? formatPrice(closeVal) : undefined,
+            priceNum: closeVal,
+            change: changeVal !== null ? formatSignedPrice(changeVal) : undefined,
+            changeNum: changeVal,
+            changePct: changePctVal !== null ? formatPct(changePctVal) : undefined,
+            changePctNum: changePctVal,
+            amplitude: ampVal !== null ? formatRatioPct(ampVal) : undefined,
+            amplitudeNum: ampVal,
+            open: openVal !== null ? formatPrice(openVal) : undefined,
+            openNum: openVal,
+            yclose: ycloseVal !== null ? formatPrice(ycloseVal) : undefined,
+            high: highVal !== null ? formatPrice(highVal) : undefined,
+            highNum: highVal,
+            low: lowVal !== null ? formatPrice(lowVal) : undefined,
+            lowNum: lowVal,
+            volume: volVal !== null ? formatVolumeLots(volVal) : undefined,
+            volumeNum: volVal,
+            amount: amountVal !== null ? formatAmountYuan(amountVal) : undefined,
+            amountNum: amountVal,
+            tone: toneFromNumber(changePctVal),
+          },
+        ];
+      }),
+    ),
+    watchlistPreview: {
+      symbol: safeText(assetDataHubState?.previewSymbol || ''),
+      bars: asArray(assetDataHubState?.previewBars),
+    },
     quoteMetrics,
-    windMetrics: asArray(assetState.windMetrics),
+    windMetrics,
     windMetricsOpen: Boolean(assetState.windMetricsOpen),
+    terminalSnapshot,
     topicTabs,
     topicBlocks,
-    topicLoading: Boolean(assetState.topicLoading),
-    topicError: assetState.topicError ? safeText(assetState.topicError) : assetState.errors?.topic ? safeText(assetState.errors.topic) : null,
+    topicLoading: Boolean(assetDataHubState?.topicLoading),
+    topicError: assetDataHubState?.topicError
+      ? safeText(assetDataHubState.topicError)
+      : assetState.errors?.topic
+        ? safeText(assetState.errors.topic)
+        : null,
     personalNotes: personalNotesRaw.map((n, idx) => ({
       id: safeText(n?.id || `note-${idx}`),
       title: safeText(n?.title || n?.asset || '观察笔记'),
@@ -1318,6 +2091,15 @@ export function assetWorkspaceModel({
     onSelectSymbol,
     onRefresh,
     onHandoffToFinGPT,
+    onPreviewSymbol,
+    onSearchAssets,
+    onCreateWatchlist,
+    onAddWatchlistSymbol,
+    onRemoveWatchlistItem,
+    onDeleteWatchlist,
+    onRenameWatchlist,
+    onReorderWatchlists,
+    onReorderWatchlistItems,
   };
 }
 
@@ -1387,7 +2169,7 @@ export function createPhase3ModelBuilders(ctx) {
         setWorkbenchQueries([...getWorkbenchQueries().filter(item => item.id !== record.id), record]);
         render();
       }
-      if (record.status === 'completed') setSuccess('真实数据快照已生成，可交给 FinGPT 或 Claw。');
+      if (record.status === 'completed') setSuccess('真实数据快照已生成，可带入 Harness Agent 继续研究。');
       else if (record.status === 'failed') state.error = `查询失败：${record.failure_code || '未知错误'}`;
     } catch (error) {
       if (current()) state.error = error.message;
@@ -1797,12 +2579,15 @@ export function createPhase3ModelBuilders(ctx) {
             void intelController.load();
           } else if (action === 'handoff') {
             const title = intelController.state.detail?.event?.title || intelController.state.detail?.title || '';
-            const dest = qaActive() ? 'qa' : 'fingpt';
-            ctx.history.pushState(null, '', `#/${dest}`);
-            void showRoute().then(() => {
-              if (title) controller.setDraft(`请基于外部情报「${title}」核查相关研究依据与后续影响。`);
-              render();
-            });
+            if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+              window.dispatchEvent(new CustomEvent('rwb:harness-open', {
+                detail: {
+                  groupId: 'macro',
+                  prompt: title ? `请基于外部情报「${title}」核查相关研究依据与后续影响。` : '请基于当前外部情报展开深度研究：',
+                  statusMessage: title ? `已载入情报：${title}` : '已载入外部情报上下文',
+                },
+              }));
+            }
           }
         },
         onDiscoveryAction: (action, id) => void disClick(action, id),
@@ -1842,7 +2627,19 @@ export function createPhase3ModelBuilders(ctx) {
           else if (action === 'close-preview') { dossierController.state.preview = null; dossierController.state.previewError = ''; render(); }
           else if (action === 'confirm-import' && dossierController.state.review) void dossierController.submit(dossierController.state.review.name, dossierController.state.review.values, { expectedRevision: dossierController.state.review.revision });
           else if (action === 'edit-import') { dossierController.state.review = null; render(); }
-          else if (action === 'handoff') void dossierController.prepare({ mode: payload?.mode, action: payload?.action || dossierController.state.forms?.handoff?.action || 'update_view' });
+          else if (action === 'handoff') {
+            const title = dossierController.state.detail?.title || dossierController.state.detail?.symbol || '当前研究档案';
+            const method = payload?.action || dossierController.state.forms?.handoff?.action || 'update_view';
+            if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+              window.dispatchEvent(new CustomEvent('rwb:harness-open', {
+                detail: {
+                  groupId: 'strategy',
+                  prompt: `请基于研究档案「${title}」（动作：${method}）核查原始证据并更新研究判断：`,
+                  statusMessage: `已带入档案：${title}`,
+                },
+              }));
+            }
+          }
           else if (action === 'more') void dossierController.load({ more: true });
           else if (action === 'timeline-more') void dossierClick('timeline-more');
         },
@@ -1860,7 +2657,20 @@ export function createPhase3ModelBuilders(ctx) {
           } else void dossierController.submit(formName, values);
         },
         onSearchSubmit: (payload) => void runWorkbenchSearchQuery(state.route.section || 'market', payload),
-        onSearchHandoff: (mode) => void handoffWorkbenchSearchQuery(mode, state.route.section || 'market'),
+        onSearchHandoff: () => {
+          const sec = state.route.section || 'market';
+          const latest = [...getWorkbenchQueries()].filter(q => q?.section === sec).sort((a, b) => (b?.created_at || 0) - (a?.created_at || 0))[0];
+          const queryLabel = latest?.query?.query || latest?.dataset?.title || sec;
+          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('rwb:harness-open', {
+              detail: {
+                groupId: 'common',
+                prompt: `请基于主题检索结果「${queryLabel}」核验原始来源并梳理关键结论：`,
+                statusMessage: `已带入主题检索：${queryLabel}`,
+              },
+            }));
+          }
+        },
         onAihotAction: (action, payload = {}) => {
           if (action === 'refresh') void aihotController.refresh();
           else if (action === 'load-month' && payload.month) void aihotController.loadMonth(payload.month);
@@ -1877,12 +2687,17 @@ export function createPhase3ModelBuilders(ctx) {
           }
           else if (action === 'brief' || action === 'handoff') {
             const itemTitle = aihotController.state.detail?.title || aihotController.state.report?.title || 'AI 热点资讯';
-            const dest = qaActive() ? 'qa' : 'fingpt';
-            ctx.history.pushState(null, '', `#/${dest}`);
-            void showRoute().then(() => {
-              controller.setDraft(action === 'brief' ? `请整理「${itemTitle}」的研究简报与核查要点。` : `请基于「${itemTitle}」继续深入研究并核实原文来源。`);
-              render();
-            });
+            if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+              window.dispatchEvent(new CustomEvent('rwb:harness-open', {
+                detail: {
+                  groupId: 'tech',
+                  prompt: action === 'brief'
+                    ? `请整理「${itemTitle}」的研究简报与核查要点。`
+                    : `请基于「${itemTitle}」继续深入研究并核实原文来源。`,
+                  statusMessage: `已载入 AI 资讯：${itemTitle}`,
+                },
+              }));
+            }
           }
         },
       },
@@ -2048,10 +2863,82 @@ export function createPhase3ModelBuilders(ctx) {
         onClosePreview: () => { if (!capabilityActions.closePreview({ restoreFocus: false })) capabilityController.close(); },
         onUseEntry: (entry) => {
           if (!entry?.id) return;
-          if (entry.kind === 'method') void capabilityActions.handleClick({ useMethod: entry.id });
-          else if (entry.kind === 'tool') void capabilityActions.handleClick({ useTool: entry.id });
-          else if (entry.kind === 'data') void capabilityActions.handleClick({ useDataTool: entry.toolId || entry.id });
-          else void capabilityActions.handleClick({ useSkill: entry.id });
+          if (!capabilityActions.closePreview({ restoreFocus: false })) capabilityController.close();
+          const isTool = entry.kind === 'tool' || entry.kind === 'data';
+          const toolId = entry.toolId || entry.id;
+          const isInvestor = String(entry.instituteGroup || '').startsWith('investors');
+          const groupId = isTool
+            ? 'common'
+            : (entry.instituteGroup && entry.instituteGroup !== 'investors_cn' && entry.instituteGroup !== 'investors_global'
+              ? entry.instituteGroup
+              : isInvestor
+                ? 'investors'
+                : 'common');
+          const promptText = isTool
+            ? `请调用数据接口「${entry.name || toolId}」（${toolId}）获取真实数据并完成分析：`
+            : isInvestor
+              ? `请结合「${entry.name || entry.id}」投资视角审视当前研究标的与核心假设：`
+              : `请使用技能「${entry.name || entry.id}」（${entry.id}）开展研究：`;
+          if (!isTool && typeof window !== 'undefined' && window.localStorage) {
+            try {
+              const key = 'rwb.skill_usage.v1';
+              const raw = JSON.parse(window.localStorage.getItem(key) || '{}');
+              const prev = raw && typeof raw === 'object' && raw[entry.id] && typeof raw[entry.id] === 'object' ? raw[entry.id] : {};
+              raw[entry.id] = {
+                ...prev,
+                count: Number(prev.count || 0) + 1,
+                lastUsedAt: Date.now(),
+              };
+              window.localStorage.setItem(key, JSON.stringify(raw));
+              window.dispatchEvent(new CustomEvent('rwb:skill-usage-updated'));
+            } catch {
+              /* ignore storage errors */
+            }
+          }
+          const detailPayload = {
+            groupId,
+            prompt: promptText,
+            statusMessage: isTool
+              ? `已挂载接口：${entry.name || toolId}`
+              : isInvestor
+                ? `已叠加审视视角：${entry.name || entry.id}`
+                : `已挂载主技能：${entry.name || entry.id}`,
+          };
+          if (isTool) {
+            detailPayload.attachTool = {
+              id: toolId,
+              name: entry.name || toolId,
+              domain: entry.category || '',
+              ...(entry.sampleParams && typeof entry.sampleParams === 'object'
+                ? { sampleParams: entry.sampleParams }
+                : {}),
+            };
+          } else {
+            const fullCap = (catalog.capabilities || []).find((c) => c.id === entry.id);
+            const rawTools = Array.isArray(entry.tools) && entry.tools.length
+              ? entry.tools
+              : Array.isArray(fullCap?.metadata?.required_tools)
+                ? fullCap.metadata.required_tools
+                : [];
+            const rawInputs = Array.isArray(fullCap?.metadata?.inputs)
+              ? fullCap.metadata.inputs.map((i) => ({
+                  name: String(i.name || ''),
+                  label: String(i.label || ''),
+                  required: Boolean(i.required),
+                }))
+              : [];
+            detailPayload.attachSkill = {
+              id: entry.id,
+              name: entry.name || entry.id,
+              role: isInvestor ? 'perspective' : 'primary',
+              instituteGroup: entry.instituteGroup || '',
+              requiredTools: rawTools,
+              inputs: rawInputs,
+            };
+          }
+          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('rwb:harness-open', { detail: detailPayload }));
+          }
         },
         onManageEntry: async (id) => {
           if (!id) return;
@@ -2083,7 +2970,13 @@ export function createPhase3ModelBuilders(ctx) {
         },
         onCreateCapability: (mode) => capabilityController.create(mode),
         onImportCapabilityFile: (file) => void capabilityController.import(file),
-        onCancelForm: () => { cap.form = ''; cap.editor = null; capabilityController.close(); },
+        onCancelForm: () => {
+          const hadDetail = Boolean(cap.detail?.id) && (cap.form === 'copy' || cap.form === 'editor');
+          cap.form = '';
+          cap.editor = null;
+          if (hadDetail) { cap.error = ''; render(); }
+          else capabilityController.close();
+        },
         onSaveEditorDraft: (draft) => { syncEditorToState(draft); void capabilityController.save(); },
         onEditorAction: (action, payload = {}) => {
           if (!cap.editor) return;
@@ -2123,11 +3016,20 @@ export function createPhase3ModelBuilders(ctx) {
           const result = await controller.createCapabilitySession(cap.kind, cap.goal.trim());
           if (result?.id) { capabilityController.close(); await showRoute(); await loadCatalog(['sessions']); }
         },
-        onSubmitCopy: (payload) => { cap.copy = { name: payload?.name || '', slug: payload?.slug || '' }; void capabilityController.copy(); },
+        onSubmitCopy: async (payload) => {
+          cap.copy = { name: String(payload?.name || '').trim() };
+          const copied = await capabilityController.copy();
+          if (copied?.id) capabilityController.edit();
+        },
         onCapabilityAction: async (id, action) => {
           if (id && cap.detail?.id !== id) await capabilityController.open(id);
           if (action === 'edit') capabilityController.edit();
-          else if (action === 'copy') { cap.form = 'copy'; cap.copy = {}; render(); }
+          else if (action === 'copy') {
+            cap.error = '';
+            cap.form = 'copy';
+            cap.copy = { name: cap.detail?.name ? `${cap.detail.name}（自定义）` : '' };
+            render();
+          }
           else if (['check', 'publish', 'enable', 'disable'].includes(action)) void capabilityController.action(action);
         },
         onCapabilityVersionAction: async (id, action, version) => {

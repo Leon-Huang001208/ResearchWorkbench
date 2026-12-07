@@ -13,11 +13,11 @@ function resultHTML(state) {
   return `<div class="asset-search-popup"><div id="${listId}" role="listbox" aria-label="匹配的A股">${(state.items || []).map((item, index) => `<button type="button" role="option" id="${optionId(index)}" data-asset-search-result="${index}" aria-selected="${state.selected === index}"><strong>${e(item.name)}</strong><span>${e(item.asset)} · ${e(({ SH: '上海', SZ: '深圳', BJ: '北京' })[item.exchange] || item.exchange)}</span></button>`).join('')}</div>${note ? `<p role="status">${e(note)}</p>` : ''}${['error', 'unavailable'].includes(state.status) ? '<button type="button" class="button small" data-asset-search-retry>重试目录查询</button>' : ''}</div>`;
 }
 
-export function renderAssetSearch(state = {}) {
-  return `<div class="asset-code-search"><label class="sr-only" for="asset-search-input">搜索A股：代码、名称或拼音首字母</label><input id="asset-search-input" type="search" maxlength="80" role="combobox" aria-autocomplete="list" aria-controls="${listId}" aria-expanded="${Boolean(state.open && state.query)}"${state.selected >= 0 ? ` aria-activedescendant="${optionId(state.selected)}"` : ''} autocomplete="off" spellcheck="false" placeholder="代码 / 名称 / 简拼" value="${e(state.query || '')}"><div data-asset-search-results>${resultHTML(state)}</div></div>`;
+export function renderAssetSearch(state = {}, { placeholder = '代码 / 名称 / 简拼' } = {}) {
+  return `<div class="asset-code-search"><label class="sr-only" for="asset-search-input">搜索A股：代码、名称或拼音首字母</label><input id="asset-search-input" type="search" maxlength="80" role="combobox" aria-autocomplete="list" aria-controls="${listId}" aria-expanded="${Boolean(state.open && state.query)}"${state.selected >= 0 ? ` aria-activedescendant="${optionId(state.selected)}"` : ''} autocomplete="off" spellcheck="false" placeholder="${e(placeholder)}" value="${e(state.query || '')}"><div data-asset-search-results>${resultHTML(state)}</div></div>`;
 }
 
-export function createAssetSearchController({ api, onChange = () => {}, onSelect = () => {}, account = () => globalThis.__RWB_USER_ID__ || 'local', debounceMs = 200, pollMs = 500, maxPollMs = 60000 } = {}) {
+export function createAssetSearchController({ api, onChange = () => {}, onSelect = () => {}, account = () => globalThis.__RWB_USER_ID__ || 'local', debounceMs = 120, pollMs = 500, maxPollMs = 60000 } = {}) {
   const state = { query: '', items: [], status: 'idle', open: false, selected: -1, error: '', totalCount: 0 };
   let owner = account(); let generation = 0; let abort; let timer; let disposed = false;
   const current = ticket => !disposed && ticket === generation && owner === account();
@@ -71,6 +71,16 @@ export function createAssetSearchController({ api, onChange = () => {}, onSelect
   function key(value) {
     if (!ensureOwner() || disposed) return false;
     if (value === 'Escape') { state.open = false; notify(); return true; }
+    if (value === 'Enter' && state.query) {
+      if (state.items.length) {
+        select(Math.max(0, state.selected));
+        return true;
+      }
+      void search(state.query).then(() => {
+        if (!disposed && state.open && state.items.length) select(0);
+      });
+      return true;
+    }
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter'].includes(value) || !state.items.length) return false;
     if (value === 'Enter') { select(Math.max(0, state.selected)); return true; }
     state.open = true;
@@ -85,9 +95,10 @@ export function createAssetSearchController({ api, onChange = () => {}, onSelect
   return { state, search, schedule, key, select, close() { state.open = false; notify(); }, dispose() { cancel(); disposed = true; state.items = []; state.open = false; } };
 }
 
-export function mountAssetSearch(slot, { asset = '', onSelect, api, account } = {}) {
+export function mountAssetSearch(slot, { asset = '', onSelect, api, account, placeholder } = {}) {
   let currentAsset = asset;
-  slot.innerHTML = renderAssetSearch();
+  const resolvedPlaceholder = placeholder || slot?.dataset?.placeholder || '代码 / 名称 / 简拼';
+  slot.innerHTML = renderAssetSearch({}, { placeholder: resolvedPlaceholder });
   const input = slot.querySelector('input'); const results = slot.querySelector('[data-asset-search-results]');
   const controller = createAssetSearchController({ api, onSelect, account, onChange(state) {
     results.innerHTML = resultHTML(state);

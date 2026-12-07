@@ -12,3 +12,17 @@ description: 研究宏观制度、政策、流动性及其跨资产传导。Use 
 5. 并列处理增长与通胀信号冲突、政策目标冲突和不同期限资产反应。给出基准、再通胀、衰退或流动性收紧等适用情景时，列触发条件、观察指标与失效信号，不编造精确概率。
 6. 默认在聊天中交付制度与政策背景、证据表、跨资产矩阵、冲突、情景和待核查项。只有用户明确要求文件且当前 Runtime 暴露文件工具时才生成并核验产物。
 7. 输出非个性化研究判断，不把跨资产含义转成个人配置或交易指令。
+
+## 规范数据工具（DataHub）
+优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
+- `web_search`：检索公开权威原文、官方公告与新闻线索（搜索摘要不算原文）
+- `get_economic_series`：获取中国 CPI/GDP/PMI/M2、美国 FRED/SOFR/TGA 或世界银行全球 CPI 序列
+- `get_economic_data`：获取标准中美/全球宏观序列、官方外部宏观数据集（source+dataset）或 factor_macro 指标
+- `get_economic_calendar`：筛选 Forex Factory 跨市场经济事件或 FOMC / BLS 官方发布日程
+- `get_index_kline`：获取单个沪深指数或全球指数不复权历史日 K 线
+- `get_index_quote`：获取单个沪深指数或全球九指数最新可得快照，或沪深指数分钟线
+- `get_bond_market_data`：获取债券行情与估值数据（需已配置债券供应商）
+- `get_commodity_spot`：获取大宗商品与黄金现货价格行情数据
+- `get_commodity_fundamentals`：免密钥获取全球大宗商品官方价格指标、CFTC 持仓与供需库存数据
+- `get_global_fund_flows`：免密钥获取美国 ICI 共同基金与 ETF 资金流公开统计
+- `get_financial_news`：获取最近 1–100 条财经电报快讯快照（支持可选关键词与 top_k）

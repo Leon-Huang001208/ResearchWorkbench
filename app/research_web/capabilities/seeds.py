@@ -30,37 +30,95 @@ SKILL_SPECS = (
         "category": "资料研究",
         "scenarios": ["资料解读"],
         "default_formats": [],
-        "required_tools": ["research_run_script", "get_financial_news"],
+        "required_tools": [
+            "research_run_script",
+            "get_financial_news",
+            "get_stock_disclosure",
+            "read_research_report",
+            "get_earnings_transcript",
+        ],
+        "data_requirements": [
+            {
+                "capability": "search_news",
+                "dataset": "telegram",
+                "required": False,
+                "omit_sections": ["实时财经快讯补充"],
+            }
+        ],
         "evidence_protocol": False,
     },
     {
         "slug": "company-research",
         "name": "公司研究",
-        "description": "基于实际材料开展公司研究，保留来源、口径及数据缺失，按需交付真实文件。",
+        "description": "基于实际材料与规范数据开展公司业务、财务、竞争力与风险深度研究，保留来源口径并按需交付真实文件。",
         "category": "公司",
         "scenarios": ["公司研究"],
         "default_formats": ["docx", "html", "xlsx"],
-        "required_tools": ["research_run_script", "get_financial_news"],
+        "required_tools": [
+            "research_run_script",
+            "search_assets",
+            "get_stock_basicinfo",
+            "get_stock_company_profile",
+            "get_stock_quote",
+            "get_stock_kline",
+            "get_stock_financials",
+            "get_stock_fundamentals",
+            "get_stock_equity_holders",
+            "get_stock_disclosure",
+            "get_stock_news",
+            "search_research_reports",
+            "read_research_report",
+            "get_earnings_transcript",
+            "get_financial_news",
+        ],
+        "data_requirements": [
+            {
+                "capability": "company_profile",
+                "required": False,
+                "omit_sections": ["公司F10档案实时补充"],
+            },
+            {
+                "capability": "financials",
+                "dataset": "financials",
+                "required": False,
+                "omit_sections": ["多期财务报表在线拉取"],
+            },
+        ],
         "evidence_protocol": False,
     },
     {
         "slug": "industry-research",
         "data_requirements": [
-            {"capability": "search_news", "dataset": "telegram"},
+            {
+                "capability": "search_news",
+                "dataset": "telegram",
+                "required": False,
+                "omit_sections": ["实时电报动态补充"],
+            },
             {
                 "capability": "financials",
                 "dataset": "financials",
                 "required": False,
-                "currency": "CNY",
                 "omit_sections": ["专业财务量化章节"],
             },
         ],
         "name": "行业研究",
-        "description": "基于实际材料开展行业研究，保留来源、口径及数据缺失，按需交付真实文件。",
+        "description": "基于实际材料与规范行业/产业链数据开展供需、竞争格局与景气研究，按需交付真实文件。",
         "category": "行业",
         "scenarios": ["行业研究"],
         "default_formats": ["docx", "html", "xlsx"],
-        "required_tools": ["research_run_script", "get_financial_news", "get_stock_financials"],
+        "required_tools": [
+            "research_run_script",
+            "get_index_basicinfo",
+            "get_index_technicals",
+            "get_industry_classification_snapshot",
+            "get_industry_chain_metrics",
+            "get_stock_financials",
+            "search_research_reports",
+            "read_research_report",
+            "get_financial_news",
+            "get_economic_series",
+        ],
         "evidence_protocol": False,
     },
     {
@@ -69,39 +127,93 @@ SKILL_SPECS = (
             {
                 "capability": "fund_data",
                 "dataset": "fund_nav",
+                "required": False,
                 "frequency": "daily",
                 "adjustment": "none",
                 "units": {"unit_nav": "currency/share"},
+                "omit_sections": ["在线实时基金净值自动拉取（可改用上传净值表）"],
             }
         ],
         "name": "基金评价",
-        "description": "基于实际材料开展基金评价，保留来源、口径及数据缺失，按需交付真实文件。",
+        "description": "基于净值、业绩、费率、持仓与基金经理档案开展系统化公募基金评价，按需交付真实文件。",
         "category": "基金",
         "scenarios": ["基金评价"],
         "default_formats": ["docx", "html", "xlsx"],
-        "required_tools": ["research_run_script", "get_fund_detail"],
+        "required_tools": [
+            "research_run_script",
+            "search_funds",
+            "get_fund_detail",
+            "get_fund_info",
+            "get_fund_kline",
+            "get_fund_quote",
+            "get_fund_financials",
+            "get_fund_holdings",
+            "get_fund_performance",
+            "get_fund_holders",
+            "get_fund_company_info",
+        ],
         "evidence_protocol": False,
     },
     {
         "slug": "market-commentary",
         "name": "市场解读",
-        "description": "基于实际材料开展市场解读，保留来源、口径及数据缺失，按需交付真实文件。",
+        "description": "整合大盘指数、全市场涨跌、涨停池、龙虎榜、资金流、两融与快讯证据，输出每日市场简报与全景解读。",
         "category": "市场",
-        "scenarios": ["市场解读"],
+        "scenarios": ["市场解读", "每日市场证据简报"],
         "default_formats": ["docx", "html", "xlsx"],
-        "required_tools": ["research_run_script", "get_financial_news"],
+        "required_tools": [
+            "research_run_script",
+            "get_index_quote",
+            "get_index_kline",
+            "get_index_technicals",
+            "get_stock_market_snapshot",
+            "get_stock_limit_up_pool",
+            "get_stock_billboard",
+            "get_stock_fund_flow",
+            "get_stock_margin_trading",
+            "get_financial_news",
+            "get_intel_feed",
+            "get_trading_calendar",
+        ],
+        "data_requirements": [
+            {
+                "capability": "search_news",
+                "dataset": "telegram",
+                "required": False,
+                "omit_sections": ["实时财经电报与情报补充"],
+            },
+            {
+                "capability": "index_data",
+                "dataset": "quotes",
+                "required": False,
+                "omit_sections": ["大盘指数实时行情快照"],
+            },
+        ],
         "evidence_protocol": False,
     },
     {
         "slug": "factor-database-research",
         "name": "因子库研究",
-        "description": "基于实际材料开展因子库研究，保留来源、口径及数据缺失，按需交付真实文件。",
+        "description": "直连因子库与规范行情/财务/风险指标，开展因子构建、分层检验与归因研究，按需交付真实文件。",
         "category": "因子研究",
         "scenarios": ["因子库研究"],
         "default_formats": ["docx", "html", "xlsx"],
         "required_tools": [
             "research_run_script",
             "get_financial_data",
+            "get_stock_kline",
+            "get_stock_financials",
+            "get_stock_price_indicators",
+            "get_risk_metrics",
+            "get_trading_calendar",
+        ],
+        "data_requirements": [
+            {
+                "capability": "table_query",
+                "dataset": "single_table_select",
+                "required": False,
+                "omit_sections": ["数据库因子表直连查询"],
+            }
         ],
         "evidence_protocol": False,
     },
@@ -112,47 +224,141 @@ SKILL_SPECS = (
         "category": "研报与资料",
         "scenarios": ["研报增量与公开时序研究"],
         "default_formats": [],
-        "required_tools": ["research_run_script", "web_search"],
+        "required_tools": [
+            "research_run_script",
+            "web_search",
+            "search_research_reports",
+            "read_research_report",
+            "get_stock_disclosure",
+            "get_stock_financials",
+            "get_financial_news",
+        ],
+        "data_requirements": [
+            {
+                "capability": "search_research",
+                "dataset": "report_search",
+                "required": False,
+                "omit_sections": ["卖方研报库在线检索补充"],
+            }
+        ],
         "evidence_protocol": True,
     },
     {
         "slug": "finance-news-event-research",
         "name": "金融事件研究",
-        "description": "聚焦单一、有时间戳的金融事件，核验事实并分析传导链；不用于多事件市场复盘或盘前综述。",
+        "description": "聚焦单一、有时间戳的金融事件，核验公告与快讯事实，评估事件窗口反应、传导链与失效信号。",
         "category": "事件与政策",
-        "scenarios": ["单一金融事件影响研究"],
+        "scenarios": ["单一金融事件影响研究", "标的事件窗口复盘"],
         "default_formats": [],
-        "required_tools": ["web_search"],
+        "required_tools": [
+            "research_run_script",
+            "web_search",
+            "get_financial_news",
+            "get_intel_feed",
+            "get_stock_news",
+            "get_stock_disclosure",
+            "get_company_announcements",
+            "get_stock_events",
+            "get_stock_kline",
+            "get_stock_billboard",
+            "get_prediction_market_odds",
+        ],
+        "data_requirements": [
+            {
+                "capability": "search_news",
+                "dataset": "telegram",
+                "required": False,
+                "omit_sections": ["实时财经事件快讯补充"],
+            }
+        ],
         "evidence_protocol": True,
     },
     {
         "slug": "industry-chain-research",
         "name": "产业链与主题研究",
-        "description": "聚焦价值流、瓶颈、阶段和受益/受损映射；不替代覆盖供需、竞争格局与关键指标的通用行业报告。",
+        "description": "聚焦价值流、瓶颈、中观高频景气阶段与受益/受损映射；不替代覆盖供需与竞争格局的通用行业报告。",
         "category": "行业与主题",
         "scenarios": ["产业链与主题传导研究"],
         "default_formats": [],
-        "required_tools": ["web_search"],
+        "required_tools": [
+            "web_search",
+            "get_industry_chain_metrics",
+            "get_index_basicinfo",
+            "get_industry_classification_snapshot",
+            "get_stock_company_profile",
+            "get_stock_financials",
+            "search_research_reports",
+            "read_research_report",
+            "get_commodity_spot",
+        ],
+        "data_requirements": [
+            {
+                "capability": "industry_alt_data",
+                "dataset": "fred_semi_ip",
+                "required": False,
+                "omit_sections": ["中观产业链高频指标补充"],
+            }
+        ],
         "evidence_protocol": True,
     },
     {
         "slug": "earnings-consensus-research",
         "name": "业绩与一致预期",
-        "description": "聚焦单家公司业绩、指引、预期差和机构分歧；不替代业务、财务、竞争力、估值与风险俱全的完整公司研究。",
+        "description": "聚焦单家公司财报披露、业绩预告区间、管理层指引、预期差与机构分歧；支持财务与电话会纪要交叉核验。",
         "category": "公司与业绩",
-        "scenarios": ["业绩与一致预期差研究"],
+        "scenarios": ["业绩与一致预期差研究", "财报披露与业绩预告跟踪"],
         "default_formats": [],
-        "required_tools": ["web_search"],
+        "required_tools": [
+            "research_run_script",
+            "web_search",
+            "get_stock_financials",
+            "get_stock_fundamentals",
+            "get_stock_disclosure",
+            "get_company_announcements",
+            "get_earnings_transcript",
+            "search_research_reports",
+            "read_research_report",
+            "get_stock_price_indicators",
+            "get_stock_fund_flow",
+        ],
+        "data_requirements": [
+            {
+                "capability": "financials",
+                "dataset": "financials",
+                "required": False,
+                "omit_sections": ["多期财务与业绩数据在线拉取"],
+            }
+        ],
         "evidence_protocol": True,
     },
     {
         "slug": "macro-asset-research",
         "name": "宏观与跨资产",
-        "description": "研究宏观制度、政策、流动性及其跨资产传导；不用于单一公司、产业链或日常多事件复盘。",
+        "description": "结合中美宏观指标、经济日历、债券利率、大宗商品与全球资金流，研究宏观制度与跨资产传导。",
         "category": "宏观与资产",
         "scenarios": ["宏观政策与跨资产传导研究"],
         "default_formats": [],
-        "required_tools": ["web_search"],
+        "required_tools": [
+            "web_search",
+            "get_economic_series",
+            "get_economic_data",
+            "get_economic_calendar",
+            "get_index_kline",
+            "get_index_quote",
+            "get_bond_market_data",
+            "get_commodity_spot",
+            "get_commodity_fundamentals",
+            "get_global_fund_flows",
+            "get_financial_news",
+        ],
+        "data_requirements": [
+            {
+                "capability": "factor_macro",
+                "dataset": "cn_macro_data",
+                "required": False,
+                "omit_sections": ["中美宏观时序数据在线拉取"],
+            }
+        ],
         "evidence_protocol": True,
     },
     {
@@ -167,6 +373,14 @@ SKILL_SPECS = (
             "get_economic_series",
             "get_financial_news",
             "search_research_reports",
+        ],
+        "data_requirements": [
+            {
+                "capability": "search_news",
+                "dataset": "telegram",
+                "required": False,
+                "omit_sections": ["实时新闻增量补证"],
+            }
         ],
         "evidence_protocol": True,
     },
@@ -229,19 +443,42 @@ SKILL_SPECS = (
     {
         "slug": "etf-flow-monitor",
         "name": "ETF 资金流监控",
-        "description": "由 ETF 份额变化和 NAV 估算资金流，严格按用户提供的类型、行业和主题分类汇总。",
+        "description": "通过规范基金与全球资金流数据或结构化文件，由 ETF 份额变化和 NAV 估算并按分类汇总资金流。",
         "category": "基金",
         "scenarios": ["ETF 份额资金流监控"],
         "default_formats": [],
         "required_tools": [
             "research_run_script",
             "get_fund_detail",
+            "get_fund_kline",
+            "get_fund_quote",
+            "get_fund_info",
+            "get_global_fund_flows",
             "get_financial_data",
+        ],
+        "data_requirements": [
+            {
+                "capability": "fund_data",
+                "dataset": "fund_nav",
+                "required": False,
+                "omit_sections": ["在线自动拉取 ETF 净值与份额（可改用结构化文件输入）"],
+            }
         ],
         "evidence_protocol": False,
         "cpu_profile": True,
         "inputs": [
-            {"name": "input_file", "label": "ETF 份额与分类输入", "type": "file", "required": True}
+            {
+                "name": "question",
+                "label": "目标 ETF / 分类口径与区间",
+                "type": "text",
+                "required": True,
+            },
+            {
+                "name": "input_file",
+                "label": "ETF 份额与分类输入（可选）",
+                "type": "file",
+                "required": False,
+            },
         ],
     },
     {
@@ -286,57 +523,159 @@ SKILL_SPECS = (
     {
         "slug": "fund-matcher",
         "name": "基金匹配",
-        "description": "按明确类别、目标指标与权重对已提供候选基金做确定性距离排序。",
+        "description": "结合规范基金档案与业绩数据或候选表，按明确类别、目标指标与权重做确定性距离排序。",
         "category": "基金",
         "scenarios": ["基金候选匹配"],
         "default_formats": [],
-        "required_tools": ["research_run_script", "get_fund_detail"],
+        "required_tools": [
+            "research_run_script",
+            "search_funds",
+            "get_fund_detail",
+            "get_fund_info",
+            "get_fund_performance",
+            "get_fund_kline",
+        ],
+        "data_requirements": [
+            {
+                "capability": "fund_data",
+                "dataset": "fund_profile",
+                "required": False,
+                "omit_sections": ["在线拉取候选基金档案与业绩（可改用结构化文件输入）"],
+            }
+        ],
         "evidence_protocol": False,
         "cpu_profile": True,
         "inputs": [
-            {"name": "input_file", "label": "基金指标输入", "type": "file", "required": True}
+            {
+                "name": "question",
+                "label": "筛选类别、目标指标与权重",
+                "type": "text",
+                "required": True,
+            },
+            {
+                "name": "input_file",
+                "label": "基金指标输入（可选）",
+                "type": "file",
+                "required": False,
+            },
         ],
     },
     {
         "slug": "fund-penetration",
         "name": "基金持仓穿透",
-        "description": "统一权重单位并穿透基金层级，检测循环并聚合重复底层暴露。",
+        "description": "拉取基金定期披露持仓或读取层级持仓表，统一权重单位、检测循环并聚合底层资产真实暴露。",
         "category": "基金",
         "scenarios": ["基金持仓穿透"],
         "default_formats": [],
-        "required_tools": ["research_run_script", "get_fund_holdings"],
+        "required_tools": [
+            "research_run_script",
+            "get_fund_holdings",
+            "get_fund_detail",
+            "get_fund_info",
+            "search_assets",
+        ],
+        "data_requirements": [
+            {
+                "capability": "fund_data",
+                "dataset": "fund_holdings",
+                "required": False,
+                "omit_sections": ["在线拉取基金定期披露持仓（可改用层级持仓文件输入）"],
+            }
+        ],
         "evidence_protocol": False,
         "cpu_profile": True,
         "inputs": [
-            {"name": "input_file", "label": "基金层级持仓", "type": "file", "required": True}
+            {
+                "name": "question",
+                "label": "基金代码、报告期与穿透要求",
+                "type": "text",
+                "required": True,
+            },
+            {
+                "name": "input_file",
+                "label": "基金层级持仓（可选）",
+                "type": "file",
+                "required": False,
+            },
         ],
     },
     {
         "slug": "portfolio-overlap",
         "name": "组合重合度",
-        "description": "归一化两个组合的持仓权重，计算逐资产共同权重与总体重合度。",
+        "description": "拉取两只基金/组合披露持仓或读取结构化持仓表，归一化权重并计算逐资产共同权重与总体重合度。",
         "category": "组合",
         "scenarios": ["组合持仓重合分析"],
         "default_formats": [],
-        "required_tools": ["research_run_script", "get_fund_holdings", "get_financial_data"],
+        "required_tools": [
+            "research_run_script",
+            "get_fund_holdings",
+            "get_fund_detail",
+            "get_financial_data",
+            "search_assets",
+        ],
+        "data_requirements": [
+            {
+                "capability": "fund_data",
+                "dataset": "fund_holdings",
+                "required": False,
+                "omit_sections": ["在线拉取基金披露持仓（可改用组合持仓文件输入）"],
+            }
+        ],
         "evidence_protocol": False,
         "cpu_profile": True,
         "inputs": [
-            {"name": "input_file", "label": "两个组合持仓", "type": "file", "required": True}
+            {
+                "name": "question",
+                "label": "待对比的两个组合或基金代码",
+                "type": "text",
+                "required": True,
+            },
+            {
+                "name": "input_file",
+                "label": "两个组合持仓（可选）",
+                "type": "file",
+                "required": False,
+            },
         ],
     },
     {
         "slug": "portfolio-benchmark-deviation",
         "name": "组合基准偏离",
-        "description": "计算组合相对基准的行业权重差及市值、估值、增速标准差偏离。",
+        "description": "结合指数成分、行业分类与财务指标，计算组合相对基准的行业权重差及市值、估值、增速标准差偏离。",
         "category": "组合",
         "scenarios": ["组合基准偏离监控"],
         "default_formats": [],
-        "required_tools": ["research_run_script", "get_index_basicinfo", "get_financial_data"],
+        "required_tools": [
+            "research_run_script",
+            "get_index_basicinfo",
+            "get_stock_price_indicators",
+            "get_stock_financials",
+            "get_industry_classification_snapshot",
+            "get_financial_data",
+        ],
+        "data_requirements": [
+            {
+                "capability": "index_data",
+                "dataset": "basicinfo",
+                "required": False,
+                "omit_sections": ["在线拉取基准成分与行业分类（可改用组合因子文件输入）"],
+            }
+        ],
         "evidence_protocol": False,
         "cpu_profile": True,
         "inputs": [
-            {"name": "input_file", "label": "组合与基准持仓因子", "type": "file", "required": True}
+            {
+                "name": "question",
+                "label": "组合持仓、对比基准与截止日",
+                "type": "text",
+                "required": True,
+            },
+            {
+                "name": "input_file",
+                "label": "组合与基准持仓因子（可选）",
+                "type": "file",
+                "required": False,
+            },
         ],
     },
     {
@@ -384,42 +723,82 @@ SKILL_SPECS = (
     {
         "slug": "rate-ma-timing-research",
         "name": "利率均线择时研究",
-        "description": "按显式均线、乖离阈值和前一日持久信号研究利率方向与滞后敞口；仅输出研究信号。",
+        "description": "结合宏观利率/债券行情与资产指数序列，按显式均线、乖离阈值和滞后信号研究利率择时；仅输出研究信号。",
         "category": "量化研究",
         "scenarios": ["利率均线择时研究"],
         "default_formats": [],
         "required_tools": [
             "research_run_script",
-            "get_index_kline",
             "get_economic_series",
+            "get_economic_data",
+            "get_bond_market_data",
+            "get_bond_basicinfo",
+            "get_index_kline",
+            "get_futures_kline",
+        ],
+        "data_requirements": [
+            {
+                "capability": "factor_macro",
+                "dataset": "cn_macro_data",
+                "required": False,
+                "omit_sections": ["在线拉取国债收益率与宏观利率序列（可改用结构化文件输入）"],
+            }
         ],
         "evidence_protocol": False,
         "cpu_profile": True,
         "inputs": [
-            {"name": "input_file", "label": "指数与利率日频序列", "type": "file", "required": True}
+            {
+                "name": "question",
+                "label": "目标资产/利率期限、均线窗口与截止日",
+                "type": "text",
+                "required": True,
+            },
+            {
+                "name": "input_file",
+                "label": "指数与利率日频序列（可选）",
+                "type": "file",
+                "required": False,
+            },
         ],
     },
     {
         "slug": "equity-risk-premium-timing",
         "name": "股权风险溢价择时研究",
-        "description": "由显式 PE TTM 与债券收益率计算股权风险溢价和滚动经验分位；仅输出研究信号。",
+        "description": "结合指数估值与国债收益率序列，计算股权风险溢价（ERP）及滚动经验分位；仅输出研究信号。",
         "category": "量化研究",
         "scenarios": ["股权风险溢价择时研究"],
         "default_formats": [],
         "required_tools": [
             "research_run_script",
             "get_index_fundamentals",
+            "get_index_kline",
             "get_economic_series",
+            "get_economic_data",
+            "get_bond_market_data",
+        ],
+        "data_requirements": [
+            {
+                "capability": "factor_macro",
+                "dataset": "cn_macro_data",
+                "required": False,
+                "omit_sections": ["在线拉取无风险收益率与指数估值序列（可改用结构化文件输入）"],
+            }
         ],
         "evidence_protocol": False,
         "cpu_profile": True,
         "inputs": [
             {
-                "name": "input_file",
-                "label": "指数估值与债券收益率序列",
-                "type": "file",
+                "name": "question",
+                "label": "目标宽基指数、利率基准与分位窗口",
+                "type": "text",
                 "required": True,
-            }
+            },
+            {
+                "name": "input_file",
+                "label": "指数估值与债券收益率序列（可选）",
+                "type": "file",
+                "required": False,
+            },
         ],
     },
     {
@@ -444,20 +823,39 @@ SKILL_SPECS = (
     {
         "slug": "platform-breakout",
         "name": "平台突破研究",
-        "description": "对显式有限观察列表使用前置窗口阻力、支撑、触碰次数与收盘确认分类平台突破。",
+        "description": "拉取观察列表日线或读取结构化前复权序列，使用前置窗口阻力、支撑、触碰次数与收盘确认分类平台突破。",
         "category": "量化研究",
         "scenarios": ["有限观察列表平台突破研究"],
         "default_formats": [],
-        "required_tools": ["research_run_script", "get_stock_kline"],
+        "required_tools": [
+            "research_run_script",
+            "get_stock_kline",
+            "get_stock_quote",
+            "get_trading_calendar",
+        ],
+        "data_requirements": [
+            {
+                "capability": "market_bars",
+                "dataset": "daily_quotes",
+                "required": False,
+                "omit_sections": ["在线拉取观察列表日线行情（可改用前复权日线文件输入）"],
+            }
+        ],
         "evidence_protocol": False,
         "cpu_profile": True,
         "inputs": [
             {
-                "name": "input_file",
-                "label": "有限观察列表前复权日线",
-                "type": "file",
+                "name": "question",
+                "label": "观察列表标的、平台窗口与截止日",
+                "type": "text",
                 "required": True,
-            }
+            },
+            {
+                "name": "input_file",
+                "label": "有限观察列表前复权日线（可选）",
+                "type": "file",
+                "required": False,
+            },
         ],
     },
     {
@@ -466,44 +864,245 @@ SKILL_SPECS = (
             {
                 "capability": "market_bars",
                 "dataset": "daily_quotes",
+                "required": False,
                 "frequency": "daily",
                 "adjustment": "qfq",
                 "currency": "CNY",
                 "units": {"close": "currency_per_share"},
+                "omit_sections": [
+                    "在线自动拉取前复权日线（未配置前复权源时可改用本地前复权日线文件）"
+                ],
             }
         ],
         "name": "缠论确认分型与笔研究",
-        "description": "对单一标的日线做非递归严格分型和交替笔扫描；仅实现确认分型与笔的受限研究子集。",
+        "description": "对单一标的日线做非递归严格分型和交替笔扫描；支持规范行情拉数或本地前复权日线输入。",
         "category": "量化研究",
         "scenarios": ["单标的确认分型与笔研究"],
         "default_formats": [],
-        "required_tools": ["research_run_script", "get_stock_kline"],
+        "required_tools": [
+            "research_run_script",
+            "get_stock_kline",
+            "get_stock_quote",
+            "get_trading_calendar",
+        ],
         "evidence_protocol": False,
         "cpu_profile": True,
         "inputs": [
-            {"name": "input_file", "label": "单标的前复权日线", "type": "file", "required": True}
+            {
+                "name": "question",
+                "label": "目标证券代码与分析区间",
+                "type": "text",
+                "required": True,
+            },
+            {
+                "name": "input_file",
+                "label": "单标的前复权日线（可选）",
+                "type": "file",
+                "required": False,
+            },
         ],
+    },
+    {
+        "slug": "tech-capex-cycle",
+        "name": "科技周期与资本开支跟踪",
+        "description": "跟踪云厂商与半导体资本开支周期、库存与稼动率、产品代际渗透率与估值弹性。",
+        "category": "行业",
+        "scenarios": ["科技周期研究", "资本开支与算力链跟踪"],
+        "default_formats": ["docx", "html", "xlsx"],
+        "required_tools": [
+            "research_run_script",
+            "search_assets",
+            "get_stock_financials",
+            "get_stock_fundamentals",
+            "get_industry_classification_snapshot",
+            "get_industry_chain_metrics",
+            "get_earnings_transcript",
+            "search_announcements",
+            "search_research_reports",
+            "get_financial_news",
+        ],
+        "data_requirements": [
+            {
+                "capability": "financials",
+                "dataset": "financials",
+                "required": False,
+                "omit_sections": ["多期资本开支与存货周转在线拉取"],
+            }
+        ],
+        "evidence_protocol": False,
+    },
+    {
+        "slug": "manufacturing-capacity-cycle",
+        "name": "制造产能周期与格局出清",
+        "description": "分析制造业与新能源行业的在建工程周期、产能利用率、单位盈利与行业出清拐点。",
+        "category": "行业",
+        "scenarios": ["制造产能周期", "行业出清与供给收缩研究"],
+        "default_formats": ["docx", "html", "xlsx"],
+        "required_tools": [
+            "research_run_script",
+            "search_assets",
+            "get_stock_financials",
+            "get_stock_fundamentals",
+            "get_industry_classification_snapshot",
+            "get_industry_chain_metrics",
+            "get_stock_fund_flow",
+            "search_announcements",
+            "search_research_reports",
+            "get_financial_news",
+        ],
+        "data_requirements": [
+            {
+                "capability": "financials",
+                "dataset": "financials",
+                "required": False,
+                "omit_sections": ["在建工程与资本开支多期拉取"],
+            }
+        ],
+        "evidence_protocol": False,
+    },
+    {
+        "slug": "consumer-channel-pricing",
+        "name": "消费渠道库存与量价拆解",
+        "description": "拆解消费品与服务业的量价结构、批价与渠道库存周期、动销与预收款验证。",
+        "category": "行业",
+        "scenarios": ["消费量价拆解", "渠道库存与动销验证"],
+        "default_formats": ["docx", "html", "xlsx"],
+        "required_tools": [
+            "research_run_script",
+            "search_assets",
+            "get_stock_financials",
+            "get_stock_fundamentals",
+            "get_industry_classification_snapshot",
+            "get_industry_chain_metrics",
+            "get_economic_series",
+            "get_earnings_transcript",
+            "search_research_reports",
+            "get_financial_news",
+        ],
+        "data_requirements": [
+            {
+                "capability": "financials",
+                "dataset": "financials",
+                "required": False,
+                "omit_sections": ["预收款与现金流质量多期拉取"],
+            }
+        ],
+        "evidence_protocol": False,
+    },
+    {
+        "slug": "healthcare-pipeline-catalysts",
+        "name": "医药管线与集采催化跟踪",
+        "description": "跟踪创新药与医疗器械的研发管线进度、临床读出与获批催化、医保谈判与集采降价影响。",
+        "category": "行业",
+        "scenarios": ["医药管线跟踪", "集采与医保催化研究"],
+        "default_formats": ["docx", "html", "xlsx"],
+        "required_tools": [
+            "research_run_script",
+            "search_assets",
+            "get_stock_financials",
+            "get_stock_fundamentals",
+            "get_stock_disclosure",
+            "get_stock_events",
+            "search_announcements",
+            "get_industry_classification_snapshot",
+            "search_research_reports",
+            "get_financial_news",
+        ],
+        "data_requirements": [
+            {
+                "capability": "financials",
+                "dataset": "financials",
+                "required": False,
+                "omit_sections": ["研发投入与现金跑道在线拉取"],
+            }
+        ],
+        "evidence_protocol": False,
+    },
+    {
+        "slug": "commodity-supply-demand-curve",
+        "name": "周期品供需平衡与成本曲线",
+        "description": "构建大宗商品供需平衡表、行业成本曲线支撑、库存与期限结构及资源股股息定价分析。",
+        "category": "行业",
+        "scenarios": ["大宗商品供需平衡", "资源股成本曲线与股息定价"],
+        "default_formats": ["docx", "html", "xlsx"],
+        "required_tools": [
+            "research_run_script",
+            "get_commodity_spot",
+            "get_commodity_fundamentals",
+            "get_futures_kline",
+            "get_futures_positions",
+            "get_stock_financials",
+            "get_stock_fundamentals",
+            "get_industry_chain_metrics",
+            "get_economic_series",
+            "get_financial_news",
+        ],
+        "data_requirements": [
+            {
+                "capability": "financials",
+                "dataset": "financials",
+                "required": False,
+                "omit_sections": ["资源标的现金流与分红在线拉取"],
+            }
+        ],
+        "evidence_protocol": False,
+    },
+    {
+        "slug": "financials-nim-asset-quality",
+        "name": "金融息差资产质量与地产现金流",
+        "description": "拆解银行净息差与资产质量、险企利差与 NBV、券商杠杆及地产销售回款与债务现金流。",
+        "category": "行业",
+        "scenarios": ["银行息差与资产质量", "险企与地产现金流研究"],
+        "default_formats": ["docx", "html", "xlsx"],
+        "required_tools": [
+            "research_run_script",
+            "search_assets",
+            "get_stock_financials",
+            "get_stock_fundamentals",
+            "get_bond_market_data",
+            "get_bond_financial_data",
+            "get_economic_series",
+            "get_industry_classification_snapshot",
+            "search_announcements",
+            "get_financial_news",
+        ],
+        "data_requirements": [
+            {
+                "capability": "financials",
+                "dataset": "financials",
+                "required": False,
+                "omit_sections": ["金融与地产多期财报在线拉取"],
+            }
+        ],
+        "evidence_protocol": False,
     },
 )
 
+# Retired overlapping calculator stubs remain receipt-gated and hidden from the public catalog.
+# The 9 standalone quant/fixed-income/fund skills have been promoted to live DataHub dual-mode skills.
 RECEIPT_GATED_SKILLS = frozenset(
     {
         "daily-market-brief",
         "policy-sentinel",
         "event-review",
-        "etf-flow-monitor",
         "earnings-report-monitor",
         "earnings-preview-monitor",
+        "industry-prosperity",
+        "industry-quadrant-monitor",
+        "industry-crowding-monitor",
+        "style-rotation-research",
+    }
+)
+
+PROMOTED_DATAHUB_SKILLS = frozenset(
+    {
+        "etf-flow-monitor",
         "fund-matcher",
         "fund-penetration",
         "portfolio-overlap",
         "portfolio-benchmark-deviation",
-        "industry-prosperity",
-        "industry-quadrant-monitor",
-        "industry-crowding-monitor",
         "rate-ma-timing-research",
         "equity-risk-premium-timing",
-        "style-rotation-research",
         "platform-breakout",
         "chanlun",
     }
@@ -726,60 +1325,248 @@ MARKET_ANALYSIS_SPECS = (
         "name": "群体心理与叙事传播",
         "description": "分析《乌合之众》、信息级联、题材扩散和盘中退潮。",
         "category": "市场",
+        "required_tools": [
+            "web_search",
+            "get_financial_news",
+            "get_intel_feed",
+            "get_stock_limit_up_pool",
+            "get_stock_billboard",
+            "get_stock_fund_flow",
+            "get_index_technicals",
+        ],
+        "data_requirements": [
+            {
+                "capability": "search_news",
+                "dataset": "telegram",
+                "required": False,
+                "omit_sections": ["市场叙事与题材热度实时补充"],
+            }
+        ],
     },
     {
         "slug": "behavioral-finance-analysis",
         "name": "行为金融与决策偏差",
         "description": "分析锚定、近期偏差、处置效应和过度自信。",
         "category": "研究框架",
+        "required_tools": [
+            "web_search",
+            "get_stock_kline",
+            "get_stock_equity_holders",
+            "get_stock_fund_flow",
+            "get_stock_margin_trading",
+            "get_financial_news",
+        ],
+        "data_requirements": [
+            {
+                "capability": "market_bars",
+                "dataset": "daily_quotes",
+                "required": False,
+                "omit_sections": ["历史价格锚点与回撤序列补充"],
+            }
+        ],
     },
     {
         "slug": "market-game-theory",
         "name": "市场博弈论",
         "description": "用纳什均衡、占优策略、囚徒困境、智猪博弈及其他博弈推演行动。",
         "category": "研究框架",
+        "required_tools": [
+            "web_search",
+            "get_stock_billboard",
+            "get_stock_equity_holders",
+            "get_futures_positions",
+            "get_option_chain",
+            "get_prediction_market_odds",
+            "get_financial_news",
+        ],
+        "data_requirements": [
+            {
+                "capability": "search_news",
+                "dataset": "telegram",
+                "required": False,
+                "omit_sections": ["博弈参与者公开动向补充"],
+            }
+        ],
     },
     {
         "slug": "market-microstructure-analysis",
         "name": "市场微观结构",
         "description": "研究盘口、竞价、流动性和成交冲击。",
         "category": "市场",
+        "required_tools": [
+            "research_run_script",
+            "get_stock_quote",
+            "get_stock_kline",
+            "get_stock_market_snapshot",
+            "get_stock_limit_up_pool",
+            "get_stock_billboard",
+            "get_stock_technicals",
+            "get_option_chain",
+        ],
+        "data_requirements": [
+            {
+                "capability": "market_snapshot",
+                "dataset": "quotes",
+                "required": False,
+                "omit_sections": ["盘口与涨停池实时行情补充"],
+            }
+        ],
     },
     {
         "slug": "flows-positioning-analysis",
         "name": "资金流与仓位约束",
         "description": "研究指数调仓、ETF 申赎、去杠杆、回补和对冲压力。",
         "category": "市场",
+        "required_tools": [
+            "research_run_script",
+            "get_stock_fund_flow",
+            "get_stock_margin_trading",
+            "get_index_technicals",
+            "get_global_fund_flows",
+            "get_futures_positions",
+            "get_option_chain",
+            "get_stock_billboard",
+        ],
+        "data_requirements": [
+            {
+                "capability": "market_activity",
+                "dataset": "fund_flow",
+                "required": False,
+                "omit_sections": ["个股与板块资金流实时补充"],
+            }
+        ],
     },
     {
         "slug": "expectation-gap-analysis",
         "name": "预期差与事件定价",
         "description": "研究事前共识、公告新增信息与事件窗口定价。",
         "category": "事件与政策",
+        "required_tools": [
+            "web_search",
+            "get_stock_disclosure",
+            "get_company_announcements",
+            "get_earnings_transcript",
+            "search_research_reports",
+            "read_research_report",
+            "get_stock_kline",
+            "get_stock_quote",
+            "get_prediction_market_odds",
+        ],
+        "data_requirements": [
+            {
+                "capability": "search_research",
+                "dataset": "report_search",
+                "required": False,
+                "omit_sections": ["卖方一致预期研报检索补充"],
+            }
+        ],
     },
     {
         "slug": "political-policy-analysis",
         "name": "政治与政策分析",
-        "description": "研究选举、立法和监管的权责、执行及市场传导。",
+        "description": "研究选举、立法、监管权责、政策时间线跟踪与市场传导。",
         "category": "事件与政策",
+        "required_tools": [
+            "web_search",
+            "get_financial_news",
+            "get_intel_feed",
+            "get_economic_calendar",
+            "get_prediction_market_odds",
+            "search_announcements",
+            "get_company_announcements",
+        ],
+        "data_requirements": [
+            {
+                "capability": "search_news",
+                "dataset": "telegram",
+                "required": False,
+                "omit_sections": ["政策快讯与日程实时补充"],
+            }
+        ],
     },
     {
         "slug": "cross-market-comparison",
         "name": "跨市场比较",
         "description": "对照 A 股、港股、美股在制度、参与者和信息环境上的差异。",
         "category": "市场",
+        "required_tools": [
+            "web_search",
+            "get_index_quote",
+            "get_index_kline",
+            "get_stock_quote",
+            "get_stock_kline",
+            "get_stock_financials",
+            "get_economic_series",
+            "get_global_fund_flows",
+        ],
+        "data_requirements": [
+            {
+                "capability": "index_data",
+                "dataset": "quotes",
+                "required": False,
+                "omit_sections": ["跨市场指数行情实时对比"],
+            }
+        ],
     },
     {
         "slug": "stock-resonance-analysis",
         "name": "个股多维共振分析",
         "description": "按基本面、景气度、资金筹码、政策催化、情绪题材、量化技术与系统性风险七维拆解个股投资逻辑与共振结构。",
         "category": "研究框架",
+        "required_tools": [
+            "research_run_script",
+            "search_assets",
+            "get_stock_quote",
+            "get_stock_kline",
+            "get_stock_price_indicators",
+            "get_stock_financials",
+            "get_stock_fund_flow",
+            "get_stock_margin_trading",
+            "get_stock_billboard",
+            "get_stock_equity_holders",
+            "get_stock_events",
+            "get_stock_news",
+            "get_risk_metrics",
+        ],
+        "data_requirements": [
+            {
+                "capability": "market_snapshot",
+                "dataset": "quotes",
+                "required": False,
+                "omit_sections": ["实时行情快照补充"],
+            },
+            {
+                "capability": "market_activity",
+                "dataset": "fund_flow",
+                "required": False,
+                "omit_sections": ["个股资金筹码实时补充"],
+            },
+        ],
     },
     {
         "slug": "multifactor-rotation-framework",
         "name": "风格·行业·多因子轮动配置框架",
         "description": "整合风格轮动、行业景气拥挤度四象限、多因子轮动与 ETF 配置罗盘维度输出透明研究信号。",
         "category": "研究框架",
+        "required_tools": [
+            "research_run_script",
+            "get_index_kline",
+            "get_index_quote",
+            "get_index_basicinfo",
+            "get_index_technicals",
+            "get_industry_classification_snapshot",
+            "get_stock_market_snapshot",
+            "get_economic_series",
+            "get_global_fund_flows",
+        ],
+        "data_requirements": [
+            {
+                "capability": "index_data",
+                "dataset": "daily_quotes",
+                "required": False,
+                "omit_sections": ["风格与行业指数日频序列拉取"],
+            }
+        ],
     },
 )
 
@@ -793,11 +1580,12 @@ def seed_packages():
             _skill_package(
                 root,
                 {
-                    **spec,
                     "scenarios": [spec["name"]],
                     "default_formats": [],
                     "required_tools": [],
+                    "data_requirements": [],
                     "evidence_protocol": True,
+                    **spec,
                 },
                 protocol,
             )

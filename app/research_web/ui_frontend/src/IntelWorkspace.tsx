@@ -4491,8 +4491,8 @@ function DossierWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                   <div className="button-row">
                     <Button
                       size="sm"
-                      variant="secondary"
-                      data-dossier-handoff="fingpt"
+                      variant="primary"
+                      data-dossier-handoff="harness"
                       disabled={busy}
                       onClick={() =>
                         props.onDossierAction?.('handoff', {
@@ -4501,21 +4501,7 @@ function DossierWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                         })
                       }
                     >
-                      准备 FinGPT 草稿
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      data-dossier-handoff="claw"
-                      disabled={busy}
-                      onClick={() =>
-                        props.onDossierAction?.('handoff', {
-                          mode: 'claw',
-                          action: handoffMethod,
-                        })
-                      }
-                    >
-                      准备 Claw 草稿
+                      带入 Harness Agent
                     </Button>
                   </div>
                 </section>
@@ -4612,18 +4598,11 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
         </p>
         <div className="button-row">
           <Button
-            variant="secondary"
+            variant="primary"
             disabled={!canHandoff}
             onClick={() => props.onSearchHandoff?.('fingpt')}
           >
-            交给 FinGPT
-          </Button>
-          <Button
-            variant="primary"
-            disabled={!canHandoff}
-            onClick={() => props.onSearchHandoff?.('claw')}
-          >
-            交给 Claw
+            带入 Harness Agent
           </Button>
         </div>
       </GlassCard>
@@ -4762,7 +4741,7 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
           </>
         ) : (
           <StateView variant="empty" title="尚未查询">
-            <p>选择参数后生成会话隔离的数据快照，再交给 FinGPT 或 Claw。</p>
+            <p>选择参数后生成数据快照，再带入 Harness Agent 继续研究。</p>
           </StateView>
         )}
       </section>

@@ -811,6 +811,11 @@ class AssetWorkspace:
 
     def create_watchlist(self, name: str, polling_minutes: int | None) -> dict:
         with self.watchlist_lock:
+            existing_orders = [
+                entry["order"]
+                for entry in self.store.data["watchlists"].values()
+                if isinstance(entry.get("order"), int)
+            ]
             row: dict[str, Any] = {
                 "id": str(uuid4()),
                 "name": name.strip(),
@@ -819,6 +824,8 @@ class AssetWorkspace:
                 "created_at": time.time(),
                 "updated_at": time.time(),
             }
+            if existing_orders:
+                row["order"] = max(existing_orders) + 1
             self.store.data["watchlists"][row["id"]] = row
             try:
                 self.store.save()
@@ -827,6 +834,37 @@ class AssetWorkspace:
                 log.error("asset_watchlist_create_failed")
                 raise
             return row
+
+    def delete_watchlist(self, watchlist_id: str) -> dict:
+        with self.watchlist_lock:
+            original = _uuid_record(self.store.data["watchlists"], watchlist_id, "自选列表")
+            self.store.data["watchlists"].pop(watchlist_id, None)
+            try:
+                self.store.save()
+            except Exception:
+                self.store.data["watchlists"][watchlist_id] = original
+                log.error("asset_watchlist_delete_failed")
+                raise
+            log.info("asset_watchlist_deleted", watchlist_id=watchlist_id)
+            return {"deleted": True, "id": watchlist_id}
+
+    def rename_watchlist(self, watchlist_id: str, name: str) -> dict:
+        with self.watchlist_lock:
+            original = _uuid_record(self.store.data["watchlists"], watchlist_id, "自选列表")
+            clean = name.strip()
+            if not clean:
+                raise AssetWorkspaceError("自选板块名称不能为空")
+            watchlist = copy.deepcopy(original)
+            watchlist["name"] = clean
+            self.store.data["watchlists"][watchlist_id] = watchlist
+            try:
+                self.store.save()
+            except Exception:
+                self.store.data["watchlists"][watchlist_id] = original
+                log.error("asset_watchlist_rename_failed")
+                raise
+            log.info("asset_watchlist_renamed", watchlist_id=watchlist_id)
+            return watchlist
 
     def add_watchlist_item(self, watchlist_id: str, item: dict) -> dict:
         with self.watchlist_lock:
@@ -852,6 +890,100 @@ class AssetWorkspace:
                 log.error("asset_watchlist_write_failed")
                 raise
             return row
+
+    def delete_watchlist_item(self, watchlist_id: str, asset: str) -> dict:
+        with self.watchlist_lock:
+            original = _uuid_record(self.store.data["watchlists"], watchlist_id, "自选列表")
+            target = asset.strip().upper()
+            if not target or not any(
+                str(entry.get("asset", "")).upper() == target for entry in original["items"]
+            ):
+                raise AssetWorkspaceError("自选列表中未找到该资产", 404)
+            watchlist = copy.deepcopy(original)
+            watchlist["items"] = [
+                entry
+                for entry in watchlist["items"]
+                if str(entry.get("asset", "")).upper() != target
+            ]
+            watchlist["updated_at"] = time.time()
+            self.store.data["watchlists"][watchlist_id] = watchlist
+            try:
+                self.store.save()
+            except Exception:
+                self.store.data["watchlists"][watchlist_id] = original
+                log.error("asset_watchlist_item_delete_failed")
+                raise
+            log.info("asset_watchlist_item_deleted", watchlist_id=watchlist_id, asset=target)
+            return {"deleted": True, "watchlist_id": watchlist_id, "asset": target}
+
+    def reorder_watchlists(self, watchlist_ids: list[str]) -> dict:
+        with self.watchlist_lock:
+            watchlists = self.store.data["watchlists"]
+            before = copy.deepcopy(watchlists)
+            ordered_ids: list[str] = []
+            seen: set[str] = set()
+            for raw_id in watchlist_ids:
+                wid = str(raw_id or "").strip()
+                if wid and wid in watchlists and wid not in seen:
+                    ordered_ids.append(wid)
+                    seen.add(wid)
+            remaining = [row for wid, row in watchlists.items() if wid not in seen]
+            remaining.sort(
+                key=lambda row: (
+                    row.get("order") is None,
+                    row.get("order", 0) if isinstance(row.get("order"), int) else 0,
+                    -row["updated_at"],
+                )
+            )
+            ordered_ids.extend(row["id"] for row in remaining)
+            for idx, wid in enumerate(ordered_ids):
+                watchlists[wid]["order"] = idx
+            try:
+                self.store.save()
+            except Exception:
+                self.store.data["watchlists"] = before
+                log.error("asset_watchlists_reorder_failed")
+                raise
+            log.info("asset_watchlists_reordered", count=len(ordered_ids))
+            return {"reordered": True, "watchlist_ids": ordered_ids}
+
+    def reorder_watchlist_items(self, watchlist_id: str, assets: list[str]) -> dict:
+        with self.watchlist_lock:
+            original = _uuid_record(self.store.data["watchlists"], watchlist_id, "自选列表")
+            watchlist = copy.deepcopy(original)
+            by_asset: dict[str, list[dict]] = {}
+            for entry in watchlist["items"]:
+                key = str(entry.get("asset", "")).upper()
+                by_asset.setdefault(key, []).append(entry)
+            reordered: list[dict] = []
+            used: set[str] = set()
+            for raw_asset in assets:
+                key = str(raw_asset or "").strip().upper()
+                if key and key in by_asset and key not in used:
+                    reordered.extend(by_asset[key])
+                    used.add(key)
+            for entry in watchlist["items"]:
+                key = str(entry.get("asset", "")).upper()
+                if key not in used:
+                    reordered.append(entry)
+            watchlist["items"] = reordered
+            self.store.data["watchlists"][watchlist_id] = watchlist
+            try:
+                self.store.save()
+            except Exception:
+                self.store.data["watchlists"][watchlist_id] = original
+                log.error("asset_watchlist_items_reorder_failed")
+                raise
+            log.info(
+                "asset_watchlist_items_reordered",
+                watchlist_id=watchlist_id,
+                count=len(reordered),
+            )
+            return {
+                "reordered": True,
+                "watchlist_id": watchlist_id,
+                "assets": [entry["asset"] for entry in reordered],
+            }
 
     def preview_watchlist_import(self, watchlist_id: str, body: dict) -> dict:
         with self.watchlist_lock:

@@ -24,6 +24,7 @@ export const settingsSections = Object.freeze([
   { id: 'operations', label: '运行与用量', group: '运行时与协作', icon: 'gauge', eyebrow: 'OPERATIONS & USAGE', description: '查看本机服务健康、DataHub 缓存与本地存储占用。' },
   { id: 'plugins', label: '插件与沙箱', group: '运行时与协作', icon: 'grid', eyebrow: 'PLUGINS & SANDBOX', description: '导入固定版本扩展包，逐项审核权限、指纹与沙箱状态。' },
   { id: 'progress', label: '研发进展', group: '项目', icon: 'milestones', eyebrow: 'PRODUCT PROGRESS', description: '查看项目研发里程碑概览与更新日志。' },
+  { id: 'legacy', label: '历史归档', group: '项目', icon: 'archive', eyebrow: 'LEGACY ARCHIVE', description: '集中收纳已退出主流程的旧版工作区与历史记录入口，仅作归档回看与兼容保留。' },
 ]);
 
 export const intelTabs = [

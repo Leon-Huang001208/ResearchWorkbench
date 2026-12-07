@@ -46,6 +46,8 @@ import { createSessionActions } from './session-actions.mjs';
 import { createCapabilityActions } from './capability-actions.mjs';
 import { createClawActions } from './claw-actions.mjs';
 import { createAssetPageBridge } from './asset-page-bridge.mjs';
+import { mountGlobalQuickSearch } from './global-quick-search.mjs';
+import { normalizeAssetSymbol } from './asset-datahub.mjs';
 import { readWorkbenchQuery, renderWorkbench, startWorkbenchQuery } from './workbench.mjs';
 import { readAssetObservation } from './asset-workspace.mjs';
 import { assetHref, assetTopicKey } from './asset-navigation.mjs';
@@ -56,7 +58,6 @@ import { createStrategyValidation } from './strategy-validation.mjs';
 import { createDiscoveryController, renderDiscovery } from './discovery.mjs';
 import { packResults } from './pack-ui.mjs';
 import { createScenarioController, renderScenarioPanel, scenarioLaunchContext } from './scenarios.mjs';
-import { createAssetResearchController, renderAssetResearch } from './asset-research.mjs';
 import { createDossierController, renderDossiers, isDossierRoute } from './dossiers.mjs';
 
 import { createMarketWorkspace, renderMarketWorkspace } from './market-dashboard.mjs';
@@ -79,6 +80,19 @@ let lastBoundFrameworkSlug = '';
 let lastBoundFrameworkRevision = '';
 const REACT_WORKSPACE_SELECTOR = '[data-rwb-react-intel], [data-rwb-react-simulation], [data-rwb-react-skills], [data-rwb-react-reports], [data-rwb-react-operations], [data-rwb-react-claw-views], [data-rwb-react-progress], [data-rwb-react-account-history], [data-rwb-react-overlays]';
 const inReactPhase3OwnedDom = (target) => Boolean(target?.closest?.(REACT_WORKSPACE_SELECTOR) && !target?.closest?.('[data-plugin-workspace]'));
+const isReactPhase3OwnedEvent = (event) => {
+  if (inReactPhase3OwnedDom(event?.target)) return true;
+  const path = typeof event?.composedPath === 'function' ? event.composedPath() : null;
+  if (Array.isArray(path)) {
+    let inReact = false;
+    for (const node of path) {
+      if (node?.matches?.('[data-plugin-workspace]')) return false;
+      if (node?.matches?.(REACT_WORKSPACE_SELECTOR)) inReact = true;
+    }
+    if (inReact) return true;
+  }
+  return event?.target?.isConnected === false;
+};
 const reactOverlays = { rename: null, del: null, purge: null, doc: null };
 function bindFrameworkIframe(el, slug = state.route.frameworkSlug || '', revision = frameworkState.data?.snapshot?.revision || '') {
   if (!el) {
@@ -155,7 +169,16 @@ const pluginWorkspace = createPluginWorkspace({ root, user: globalThis.__RWB_ACC
 const disclosureState = createDisclosureState({ logger: safeLog });
 const nativeSessionSearch = createSessionSearch({ search: (query, mode) => api.searchSessions(query, mode), notify: updateGlobalSearchResults, logger: safeLog });
 
+function dispatchHarnessOpen({ groupId = 'common', prompt = '', statusMessage = '' } = {}) {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('rwb:harness-open', {
+      detail: { groupId, prompt, statusMessage },
+    }));
+  }
+}
+
 function buildTopbarModel() {
+  const isLegacySessionPage = ['fingpt', 'claw', 'qa', 'specialist', 'history'].includes(state.route.page);
   return topbarModel({
     secondaryOpen: sidebarOpen,
     route: state.route,
@@ -167,7 +190,7 @@ function buildTopbarModel() {
     runtimeLabel: runtimeLabel(catalog),
     runtime: catalog.runtime,
     search: globalSearch,
-    sessions: visibleSessions(),
+    sessions: isLegacySessionPage ? visibleSessions() : [],
     skills: searchableCapabilityList(),
     searchOpen,
     nativeSearch: state.route.page === 'claw' ? nativeSessionSearch.state : null,
@@ -410,8 +433,19 @@ const eventResearch = {
   handle: event => (event.target?.closest?.('.strategy-validation') ? strategyController : event.target?.closest?.('.event-lab') ? eventLabController : null)?.handle(event) || false,
 };
 const scenarioController = createScenarioController({ api, changed: () => render(), onOpen: async result => { if (controller.openScenarioHandoff(result)) await showRoute(); } });
-const assetResearch = createAssetResearchController({api,changed:()=>paintAssetResearch(),onResearch:context=>scenarioController.open(context)});
-const discoveryController = createDiscoveryController({ api, onChange: () => { if (state.route.page === 'intel' && state.route.intelTab === 'discovery') render(); }, onNavigate: (mode, sessionId) => { if (sessionId && ['fingpt', 'claw'].includes(mode)) location.hash = `#/${mode}?session=${encodeURIComponent(sessionId)}`; } });
+const discoveryController = createDiscoveryController({
+  api,
+  onChange: () => { if (state.route.page === 'intel' && state.route.intelTab === 'discovery') render(); },
+  onNavigate: () => {
+    const draft = discoveryController.state.draft || {};
+    const question = String(draft.question || '').trim();
+    dispatchHarnessOpen({
+      groupId: 'strategy',
+      prompt: question || '请基于今日发现中已选线索与主题，核查原始证据并展开研究：',
+      statusMessage: '已带入今日发现研究上下文',
+    });
+  },
+});
 let dossierDraftOpening = 0;
 let dossierDraftOpeningGeneration = 0;
 const dossierController = createDossierController({ api, onChange: () => { if (isDossierRoute(state.route)) render(); }, onNavigate: hash => { location.hash = hash; }, onDraft: async result => {
@@ -443,34 +477,19 @@ const assetBridge = createAssetPageBridge({
   api,
   root,
   getState: () => state,
-  getPageGeneration: () => pageGeneration,
-  getWorkbenchBusy: () => workbenchBusy,
-  setWorkbenchBusy: value => { workbenchBusy = value; },
-  getAssetResearchState: () => assetResearch.state,
-  syncAssetResearch: () => syncAssetResearch(),
-  notice: (message, kind) => notice(message, kind),
-  getSuccess: () => success,
   render: () => render(),
   safeLog,
 });
 const isAssetPage = () => assetBridge.isAssetPage();
-function paintAssetResearch() {
-  const slot=root.querySelector('[data-asset-research-slot]'); if(!slot || !isAssetPage())return;
-  const html=renderAssetResearch(assetResearch.state);
-  if (slot.dataset.renderedHtml === html && slot.firstElementChild) return;
-  const active=document.activeElement, focus=slot.contains(active)?active.id:null;
-  const actionKey=slot.contains(active)&&!focus?active.getAttribute?.('data-asset-research-action'):null;
-  const selection=focus && ['INPUT','TEXTAREA'].includes(active.tagName)?{start:active.selectionStart,end:active.selectionEnd}:null;
-  slot.innerHTML=html;
-  slot.dataset.renderedHtml=html;
-  if(focus){const replacement=document.getElementById(focus);replacement?.focus({preventScroll:true});if(selection?.start!==null && selection?.start!==undefined)replacement?.setSelectionRange?.(selection.start,selection.end);}
-  else if(actionKey){slot.querySelector(`[data-asset-research-action="${actionKey}"]`)?.focus({preventScroll:true});}
-}
-function syncAssetResearch() {
-  if(!isAssetPage()){assetResearch.deactivate();return;}
-  void assetResearch.activate(assetBridge.state.observation,state.route,assetBridge.state.observations);
-  paintAssetResearch();
-}
+
+mountGlobalQuickSearch({
+  api,
+  onSelect: (item) => {
+    const sym = normalizeAssetSymbol(item?.asset || '');
+    if (!sym) return;
+    location.hash = assetHref(sym, 'stock', 'overview');
+  },
+});
 
 const aihotController = createAihotController({ onChange: () => { if (state.route.page === 'aihot') render(); } });
 const capabilityController = createCapabilityController({ api, onChange: () => render(), onCatalogChange: () => loadCatalog(['capabilities']) });
@@ -593,14 +612,14 @@ const sourceConnections = createSourceConnections({
 const assetForms = createAssetForms({
   api,
   assetState: assetBridge.state,
-  assetWorkspace: assetBridge.assetWorkspace,
-  assetNews: assetBridge.assetNews,
+  assetWorkspace: { cancel: () => assetBridge.cancel() },
+  assetNews: { activate: async () => {} },
   getState: () => state,
   isBusy: () => workbenchBusy,
   setBusy: value => { workbenchBusy = value; },
   owner: () => workbenchOwner(),
   generation: () => pageGeneration,
-  pollObservation: (record, ticket) => assetBridge.pollObservation(record, ticket),
+  pollObservation: async (record) => record,
   loadWorkspace: () => loadAssetWorkspace(workbenchOwner(), { reload: true }),
   render: () => render(),
   setSuccess: value => { success = value; },
@@ -1215,7 +1234,7 @@ async function loadReportPage(ticket = pageGeneration) {
 
 function workbenchPage() {
   if(state.route.section==='hot')return renderHotWorkspace(hotController.state);
-  return renderWorkbench({ section: state.route.section || 'assets', catalog: catalog.dataCatalog, queries: workbenchQueries, queryDraft: state.route.section === 'indexes' ? { index_data: workbenchDrafts.get('index_data'), market_bars: workbenchDrafts.get('market_bars') } : workbenchDrafts.get(state.route.section), busy: workbenchBusy, assetState: { ...assetBridge.state, research:assetResearch.state, route: state.route, news: assetBridge.assetNews.state, chart: assetBridge.assetChart.getState() }, etfState });
+  return renderWorkbench({ section: state.route.section || 'assets', catalog: catalog.dataCatalog, queries: workbenchQueries, queryDraft: state.route.section === 'indexes' ? { index_data: workbenchDrafts.get('index_data'), market_bars: workbenchDrafts.get('market_bars') } : workbenchDrafts.get(state.route.section), busy: workbenchBusy, assetState: { ...assetBridge.state, route: state.route, chart: assetBridge.assetChart.getState() }, etfState });
 }
 
 function operationsPage() {
@@ -1351,7 +1370,6 @@ function getPhase3Builders() {
 
 function render() {
   if (composingInput?.isConnected !== false && composingInput) { renderAfterComposition = true; return; }
-  if (assetBridge.topicNavigation === pageGeneration && isAssetPage() && assetBridge.paintAssetWorkspace()) return;
   accountWorkspace.captureFocus();
   if (!document.hidden && state.route.sessionId === state.detail?.id) conversationNavigation.markSeen(state.detail);
   // Keep the user's own dirty DOM form through unrelated catalog renders.
@@ -1360,17 +1378,13 @@ function render() {
   const dirtyHotForms = [...root.querySelectorAll('[data-hot-form][data-hot-dirty]')].filter(item => !item.closest?.('[data-rwb-react-intel]'));
   const documentForm = workbench ? null : root.querySelector('#document-edit-form');
   const assetPage = root.querySelector('[data-asset-identity]');
-  const assetIdentity = `${state.route.assetType || assetBridge.state.observation?.asset_type || 'stock'}:${state.route.asset || assetBridge.state.observation?.asset || ''}`;
-  const keepAssetForms = isAssetPage() && assetPage?.dataset.assetIdentity === assetIdentity;
-  const persistentAssetTerminal = keepAssetForms ? assetPage.querySelector('[data-asset-chart-slot]') : null;
-  const assetFormSelectors = ['[data-asset-select]', '[data-asset-observation]', '[data-asset-note]', '[data-asset-alert]', '[data-watchlist-item]', '[data-asset-watchlist-create]'];
-  const assetForms =
-    keepAssetForms && assetPage?.dataset?.rwbReactAsset !== 'true'
-      ? assetFormSelectors.map(selector => [selector, assetPage.querySelector(selector)]).filter(([, node]) => node)
-      : [];
-  const assetFocus = keepAssetForms && assetForms.some(([, form]) => form.contains(document.activeElement)) ? document.activeElement : null;
-  const assetMetricsOpen = keepAssetForms && assetPage.querySelector('.asset-wind-metrics')?.classList.contains('is-open');
-  const assetDetails = keepAssetForms ? ['.asset-list-drawer', '.asset-personal-details', '.asset-source-summary', '.asset-identity-switch', '.asset-research-menu', ...(assetPage.dataset.assetView === (state.route.assetView || 'overview') ? ['.asset-chart-details', ...(assetPage.dataset.observationId ? ['.asset-query-controls'] : [])] : [])].map(selector => [selector, assetPage.querySelector(selector)?.open]) : [];
+  const resolvedAssetSymbol = normalizeAssetSymbol(
+    state.route.asset || assetBridge.assetDataHub.state.symbol || '',
+  );
+  const assetIdentity = `${state.route.assetType || 'stock'}:${resolvedAssetSymbol}`;
+  const keepAssetChartAlive = Boolean(isAssetPage() && assetPage?.dataset.assetIdentity === assetIdentity);
+  const assetMetricsOpen = keepAssetChartAlive && assetPage.querySelector('.asset-wind-metrics')?.classList.contains('is-open');
+  const assetDetails = keepAssetChartAlive ? ['.asset-list-drawer', '.asset-personal-details', '.asset-source-summary', '.asset-identity-switch', '.asset-research-menu'].map(selector => [selector, assetPage.querySelector(selector)?.open]) : [];
   const active = document.activeElement; const focusId = active?.id;
   const focusFromOverlay = Boolean(active?.closest?.('[data-rwb-react-overlays]'));
   const scenarioNumberFocus = !workbench && active?.tagName === 'INPUT' && active.type === 'number' && active.closest?.('.scenario-panel') ? active : null;
@@ -1401,7 +1415,7 @@ function render() {
     if (name === 'workbenchQueries') return isDataWorkspaceRoute(state.route) && !['assets', 'etf-paper'].includes(state.route.section);
     return true;
   });
-  assetBridge.disposeBeforePaint(persistentAssetTerminal);
+  assetBridge.disposeBeforePaint(keepAssetChartAlive);
   marketController.paint(state.route.page, () => {
     const className = ['app-shell', state.route.page === 'claw' && 'claw-shell', !hasContext && 'wide-page',
       sidebarCollapsed ? 'sidebar-collapsed' : 'has-secondary', sidebarOpen && 'navigation-open',
@@ -1580,28 +1594,261 @@ function render() {
         assets: isReactAssetPage
           ? assetWorkspaceModel({
               section: state.route.section || 'assets',
+              landingMode: /^#\/assets\/search(?:[/?#]|$)/i.test(String(location.hash || '')) ? 'search' : 'watchlist',
               accountNamespace,
               draftInstanceId: `${accountNamespace}:${state.route.section || 'assets'}`,
               route: state.route,
               state,
               assetState: assetBridge.state,
-              assetNewsState: assetBridge.assetNews.state,
+              assetDataHubState: assetBridge.assetDataHub.state,
               workbenchQueries,
               dataCatalog: catalog.dataCatalog,
               notices,
               onSelectTopic: (topic) => {
                 location.hash = assetHref(
-                  state.route.asset || assetBridge.state.observation?.asset || '',
-                  state.route.assetType || assetBridge.state.observation?.asset_type || 'stock',
+                  state.route.asset || assetBridge.assetDataHub.state.symbol || '',
+                  state.route.assetType || 'stock',
                   topic,
                 );
               },
               onSelectSymbol: (sym) => {
-                location.hash = assetHref(sym, 'stock', state.route.assetView || 'overview');
+                location.hash = assetHref(normalizeAssetSymbol(sym), 'stock', state.route.assetView || 'overview');
               },
               onRefresh: () => {
                 if (isDataWorkspaceRoute(state.route)) void loadWorkbench();
                 else void loadAssetWorkspace(workbenchOwner(), { reload: true }).then(() => render());
+              },
+              onPreviewSymbol: (sym) => {
+                void assetBridge.assetDataHub.loadPreviewKline?.(sym);
+              },
+              onSearchAssets: (query, options = {}) => api.searchAssets(query, options),
+              onCreateWatchlist: async (name) => {
+                const current = workbenchOwner();
+                const cleanName = String(name || '').trim();
+                if (!cleanName) return { ok: false, error: '请输入板块名称。' };
+                try {
+                  const created = await api.createWatchlist({ name: cleanName });
+                  if (!current()) return { ok: false };
+                  state.error = '';
+                  success = '';
+                  await loadAssetWorkspace(workbenchOwner(), { reload: true });
+                  render();
+                  return { ok: true, id: created?.id || '', name: created?.name || cleanName };
+                } catch (error) {
+                  const message = error?.message || '新建板块失败。';
+                  if (current()) {
+                    success = '';
+                    state.error = message;
+                    render();
+                  }
+                  safeLog('asset_watchlist_create_failed', { code: error?.code || 'request_failed' });
+                  return { ok: false, error: message };
+                }
+              },
+              onAddWatchlistSymbol: async ({ watchlistId = '', asset = '', name = '' } = {}) => {
+                const current = workbenchOwner();
+                const sym = normalizeAssetSymbol(asset);
+                if (!sym) return { ok: false, error: '请输入有效的证券代码或名称。' };
+                try {
+                  let listId = String(watchlistId || '').trim() || assetBridge.state.watchlists?.[0]?.id || '';
+                  if (!listId) {
+                    const created = await api.createWatchlist({ name: '我的自选' });
+                    listId = created?.id || '';
+                  }
+                  if (!listId) throw new Error('未能获取目标自选板块。');
+                  await api.addWatchlistItem(listId, {
+                    asset: sym,
+                    asset_type: 'stock',
+                    name: String(name || sym).trim() || sym,
+                  });
+                  if (!current()) return { ok: false };
+                  state.error = '';
+                  success = '';
+                  await loadAssetWorkspace(workbenchOwner(), { reload: true });
+                  render();
+                  return { ok: true };
+                } catch (error) {
+                  const message = error?.message || '加入自选失败。';
+                  if (current()) {
+                    success = '';
+                    state.error = message;
+                    render();
+                  }
+                  safeLog('asset_watchlist_item_add_failed', { code: error?.code || 'request_failed' });
+                  return { ok: false, error: message };
+                }
+              },
+              onRemoveWatchlistItem: async (watchlistId, asset) => {
+                const current = workbenchOwner();
+                const listId = String(watchlistId || '').trim();
+                const sym = normalizeAssetSymbol(asset);
+                if (!listId || !sym) return { ok: false };
+                try {
+                  await api.request(
+                    `/watchlists/${encodeURIComponent(listId)}/items/${encodeURIComponent(sym)}`,
+                    { method: 'DELETE', userAction: true },
+                  );
+                  if (!current()) return { ok: false };
+                  state.error = '';
+                  success = '';
+                  await loadAssetWorkspace(workbenchOwner(), { reload: true });
+                  render();
+                  return { ok: true };
+                } catch (error) {
+                  const message = error?.message || '移出自选失败。';
+                  if (current()) {
+                    success = '';
+                    state.error = message;
+                    render();
+                  }
+                  safeLog('asset_watchlist_item_delete_failed', { code: error?.code || 'request_failed' });
+                  return { ok: false, error: message };
+                }
+              },
+              onDeleteWatchlist: async (watchlistId) => {
+                const current = workbenchOwner();
+                const listId = String(watchlistId || '').trim();
+                if (!listId) return { ok: false };
+                try {
+                  await api.request(`/watchlists/${encodeURIComponent(listId)}`, {
+                    method: 'DELETE',
+                    userAction: true,
+                  });
+                  if (!current()) return { ok: false };
+                  state.error = '';
+                  success = '';
+                  await loadAssetWorkspace(workbenchOwner(), { reload: true });
+                  render();
+                  return { ok: true };
+                } catch (error) {
+                  const message = error?.message || '删除自选板块失败。';
+                  if (current()) {
+                    success = '';
+                    state.error = message;
+                    render();
+                  }
+                  safeLog('asset_watchlist_delete_failed', { code: error?.code || 'request_failed' });
+                  return { ok: false, error: message };
+                }
+              },
+              onRenameWatchlist: async (watchlistId, name) => {
+                const current = workbenchOwner();
+                const listId = String(watchlistId || '').trim();
+                const cleanName = String(name || '').trim();
+                if (!listId || !cleanName) return { ok: false };
+                const existing = Array.isArray(assetBridge.state.watchlists) ? assetBridge.state.watchlists : [];
+                assetBridge.state.watchlists = existing.map((wl) =>
+                  String(wl?.id || '') === listId ? { ...wl, name: cleanName } : wl,
+                );
+                render();
+                try {
+                  await api.request(`/watchlists/${encodeURIComponent(listId)}`, {
+                    method: 'PATCH',
+                    body: { name: cleanName },
+                    userAction: true,
+                  });
+                  return { ok: true };
+                } catch (error) {
+                  safeLog('asset_watchlist_rename_failed', { code: error?.code || 'request_failed' });
+                  if (current()) {
+                    await loadAssetWorkspace(workbenchOwner(), { reload: true });
+                    render();
+                  }
+                  return { ok: false, error: error?.message || '重命名板块失败。' };
+                }
+              },
+              onReorderWatchlists: async (watchlistIds) => {
+                const current = workbenchOwner();
+                const ids = Array.isArray(watchlistIds) ? watchlistIds.map((id) => String(id || '').trim()).filter(Boolean) : [];
+                if (!ids.length) return { ok: false };
+                const existing = Array.isArray(assetBridge.state.watchlists) ? assetBridge.state.watchlists : [];
+                const byId = new Map(existing.map((w) => [String(w?.id || ''), w]));
+                const reordered = [];
+                const seen = new Set();
+                for (const id of ids) {
+                  if (byId.has(id) && !seen.has(id)) {
+                    reordered.push(byId.get(id));
+                    seen.add(id);
+                  }
+                }
+                for (const w of existing) {
+                  const id = String(w?.id || '');
+                  if (!seen.has(id)) reordered.push(w);
+                }
+                assetBridge.state.watchlists = reordered;
+                render();
+                try {
+                  await api.request('/watchlists/order', {
+                    method: 'PUT',
+                    body: { watchlist_ids: ids },
+                    userAction: true,
+                  });
+                  return { ok: true };
+                } catch (error) {
+                  safeLog('asset_watchlists_reorder_failed', { code: error?.code || 'request_failed' });
+                  if (current()) {
+                    await loadAssetWorkspace(workbenchOwner(), { reload: true });
+                    render();
+                  }
+                  return { ok: false, error: error?.message || '调整板块顺序失败。' };
+                }
+              },
+              onReorderWatchlistItems: async (watchlistId, assets) => {
+                const current = workbenchOwner();
+                const listId = String(watchlistId || '').trim();
+                const orderedAssets = Array.isArray(assets) ? assets.map((a) => normalizeAssetSymbol(a)).filter(Boolean) : [];
+                if (!listId || !orderedAssets.length) return { ok: false };
+                const existing = Array.isArray(assetBridge.state.watchlists) ? assetBridge.state.watchlists : [];
+                assetBridge.state.watchlists = existing.map((wl) => {
+                  if (String(wl?.id || '') !== listId) return wl;
+                  const items = Array.isArray(wl.items) ? wl.items : [];
+                  const bySym = new Map();
+                  for (const entry of items) {
+                    const sym = normalizeAssetSymbol(entry?.asset || entry?.symbol);
+                    if (!bySym.has(sym)) bySym.set(sym, []);
+                    bySym.get(sym).push(entry);
+                  }
+                  const nextItems = [];
+                  const used = new Set();
+                  for (const sym of orderedAssets) {
+                    if (bySym.has(sym) && !used.has(sym)) {
+                      nextItems.push(...bySym.get(sym));
+                      used.add(sym);
+                    }
+                  }
+                  for (const entry of items) {
+                    const sym = normalizeAssetSymbol(entry?.asset || entry?.symbol);
+                    if (!used.has(sym)) nextItems.push(entry);
+                  }
+                  return { ...wl, items: nextItems };
+                });
+                render();
+                try {
+                  await api.request(`/watchlists/${encodeURIComponent(listId)}/items/order`, {
+                    method: 'PUT',
+                    body: { assets: orderedAssets },
+                    userAction: true,
+                  });
+                  return { ok: true };
+                } catch (error) {
+                  safeLog('asset_watchlist_items_reorder_failed', { code: error?.code || 'request_failed' });
+                  if (current()) {
+                    await loadAssetWorkspace(workbenchOwner(), { reload: true });
+                    render();
+                  }
+                  return { ok: false, error: error?.message || '调整自选顺序失败。' };
+                }
+              },
+              onHandoffToFinGPT: (target) => {
+                const label = String(target || state.route.asset || assetBridge.assetDataHub.state.symbol || '').trim();
+                const isSymbol = Boolean(label) && !['assets', 'indexes', 'funds', 'bonds'].includes(label);
+                dispatchHarnessOpen({
+                  groupId: 'strategy',
+                  prompt: isSymbol
+                    ? `请针对标的「${label}」展开基本面、估值、资金流与风险深度研究：`
+                    : '请结合当前资产观察页面展开深度研究：',
+                  statusMessage: isSymbol ? `已带入标的：${label}` : '已带入当前资产上下文',
+                });
               },
             })
           : null,
@@ -1646,7 +1893,6 @@ function render() {
     if (promptNode.value !== nextDraft) promptNode.value = nextDraft;
   }
   if (active?.isConnected && active.closest('[data-qa-app]')) active.focus({ preventScroll: true });
-  syncAssetResearch();
   if (!root.querySelector('[data-rwb-react-intel], [data-rwb-react-simulation]')) eventResearch.restore(root);
   if (!workbench) {
     root.querySelector('.app-shell').inert = scenarioController.state.open;
@@ -1668,11 +1914,8 @@ function render() {
     node.setAttribute('aria-expanded', contextExpanded ? 'true' : 'false');
   });
   const freshDocumentForm = workbench ? null : root.querySelector('#document-edit-form');
-  if (persistentAssetTerminal) root.querySelector('[data-asset-chart-slot]')?.replaceWith(persistentAssetTerminal);
-  for (const [selector, form] of assetForms) root.querySelector(selector)?.replaceWith(form);
   for (const [selector, open] of assetDetails) { const details = root.querySelector(selector); if (details && open !== undefined) details.open = open; }
   if (assetMetricsOpen) assetBridge.setMetricsDrawer(true, false);
-  if (assetFocus?.isConnected) assetFocus.focus({ preventScroll: true });
   if (documentForm && freshDocumentForm && documentForm.dataset.documentBusy !== "true" && !sessionActions.documentEditorBusy && documentForm.dataset.documentRevision === freshDocumentForm.dataset.documentRevision) freshDocumentForm.replaceWith(documentForm);
   const modelPanelMount = root.querySelector(
     '[data-model-profiles-root]:not([data-model-profiles-native="true"])',
@@ -1773,7 +2016,7 @@ function render() {
       for (const background of root.querySelectorAll('.discovery-page > *, .navigation-column, .topbar')) background.inert = false;
     }
   }
-  assetBridge.mountIndicators(Boolean(persistentAssetTerminal));
+  assetBridge.mountIndicators(keepAssetChartAlive);
   assetBridge.mountSearchSlot();
   document.title = `${state.route.page === 'skills' && state.route.capabilityView === 'plans' ? '定时任务' : state.detail?.title || ({ fingpt: 'FinGPT', qa: 'FinGPT', specialist: '专业协作', claw: 'Claw', reports: '报告生产', market: '全市场概览', assets: '资产观察', simulation: '策略模拟', frameworks: '研究框架', history: '研究历史', skills: '能力中心', operations: '运行与用量', intel: '研究情报', aihot: 'AI 资讯', settings: '设置', account: '账号资料', progress: '研发进展' })[state.route.page] || '资产观察'} · Research Workbench`;
 }
@@ -2079,7 +2322,7 @@ async function loadWorkbench() {
   if (section === 'bonds') return;
   if (section === 'assets') {
     delete catalog.errors.artifacts;
-    await Promise.all([loadCatalog(['dataCatalog']), loadAssetWorkspace(current), assetBridge.assetNews.activate(state.route)]);
+    await Promise.all([loadCatalog(['dataCatalog']), loadAssetWorkspace(current)]);
     if (current()) render();
     return;
   }
@@ -2110,15 +2353,51 @@ async function loadWorkbench() {
 
 async function loadAssetWorkspace(current = workbenchOwner(), { reload = false } = {}) {
   const ticket = pageGeneration;
-  if (reload && typeof assetBridge.assetWorkspace.load === 'function') {
-    await assetBridge.assetWorkspace.load(state.route);
-  }
-  await assetBridge.assetWorkspace.activateView(state.route, { refresh: false });
+  await assetBridge.loadPersonal({ reload });
   if (ticket !== pageGeneration || !current() || !isAssetPage()) return;
-  assetBridge.state = assetBridge.assetWorkspace.state;
-  const observation = assetBridge.state.observation;
+  const routeSymbol = normalizeAssetSymbol(state.route.asset || '');
+  if (!routeSymbol) {
+    assetBridge.assetDataHub.clearActive?.();
+    workbenchContext = {};
+    delete catalog.errors.assetWorkspace;
+    const wlSymbols = (assetBridge.state.watchlists || []).flatMap((list) =>
+      (list?.items || []).map((item) => item?.asset || item?.symbol).filter(Boolean),
+    );
+    let recentSymbols = [];
+    try {
+      const acct = String(globalThis.__RWB_USER_ID__ || state.account?.id || 'single-user');
+      const raw = globalThis.localStorage?.getItem(`rwb.asset.recent.v1:${acct}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) recentSymbols = parsed.map((r) => r?.symbol).filter(Boolean);
+    } catch {
+      recentSymbols = [];
+    }
+    const allSymbols = [...new Set([...wlSymbols, ...recentSymbols])];
+    if (allSymbols.length) {
+      const firstPreview = wlSymbols[0] || recentSymbols[0];
+      void Promise.resolve(assetBridge.assetDataHub.loadWatchlistQuotes?.(allSymbols, { refresh: reload })).finally(() => {
+        if (firstPreview && (!assetBridge.assetDataHub.state.previewSymbol || reload)) {
+          void assetBridge.assetDataHub.loadPreviewKline?.(firstPreview);
+        }
+      });
+    }
+    return;
+  }
+  await assetBridge.assetDataHub.activate(state.route, {
+    fallbackSymbol: routeSymbol,
+    refresh: reload,
+  });
+  if (ticket !== pageGeneration || !current() || !isAssetPage()) return;
   assetBridge.configureTerminal();
-  workbenchContext = observation ? { section: 'assets', asset: observation.asset, asset_type: observation.asset_type, source: observation.source, requested_at: observation.created_at, completed_at: observation.updated_at, dataset_ids: observation.dataset_ids || [], blocks: Object.fromEntries(Object.entries(observation.blocks || {}).map(([name, block]) => [name, { status: block.status, as_of: block.dataset?.as_of || null, provider: block.dataset?.provider || null }])) } : {};
+  const dh = assetBridge.assetDataHub.state.data;
+  workbenchContext = dh?.symbol
+    ? {
+        section: 'assets',
+        asset: dh.symbol,
+        asset_type: dh.assetType || 'stock',
+        source: dh.quoteMeta?.provider || dh.klineMeta?.provider || 'datahub',
+      }
+    : {};
   delete catalog.errors.assetWorkspace;
 }
 
@@ -2163,19 +2442,20 @@ async function showRoute() {
     if (location.hash !== '#/fingpt') history.replaceState(null, '', '#/fingpt');
   }
   const assetPage = root.querySelector('[data-asset-identity]');
-  const requestedAssetIdentity = `${requestedRoute.assetType || 'stock'}:${requestedRoute.asset || assetBridge.state.observation?.asset || ''}`;
+  const requestedAssetSymbol = normalizeAssetSymbol(
+    requestedRoute.asset || assetBridge.assetDataHub.state.symbol || '',
+  );
+  const requestedAssetIdentity = `${requestedRoute.assetType || 'stock'}:${requestedAssetSymbol}`;
   const sameAssetPage = isAssetPage() && requestedRoute.assetView !== 'dossiers' && ['assets', 'workbench'].includes(requestedRoute.page) && requestedRoute.section === 'assets' && assetPage?.dataset.assetIdentity === requestedAssetIdentity;
   if (sameAssetPage && requestedRoute.assetView !== state.route.assetView) {
     const ticket = ++pageGeneration;
-    const reactAsset = assetPage?.dataset?.rwbReactAsset === 'true';
     assetBridge.topicNavigation = ticket;
     state.route = requestedRoute;
     state.error = ''; workbenchBusy = false;
     delete assetBridge.state.errors.topic;
-    if (reactAsset) render();
-    else assetBridge.paintAssetTopic();
+    render();
     try {
-      await Promise.all([assetBridge.assetWorkspace.activateView?.(requestedRoute, { refresh: false }), assetBridge.assetNews.activate(requestedRoute)]);
+      await assetBridge.assetDataHub.activate(requestedRoute, { fallbackSymbol: requestedAssetSymbol });
     } catch (error) {
       if (ticket === pageGeneration) {
         assetBridge.state.errors ||= {};
@@ -2185,8 +2465,7 @@ async function showRoute() {
     } finally {
       if (ticket === pageGeneration) {
         assetBridge.topicNavigation = 0;
-        if (reactAsset) render();
-        else assetBridge.paintAssetWorkspace();
+        render();
       }
     }
     return;
@@ -2213,12 +2492,11 @@ async function showRoute() {
   dossierController.cancel();
 
   marketController.cancel();
-  assetBridge.assetNews.cancel(); assetBridge.assetChart.cancel();
+  assetBridge.cancel();
   aihotController.cancel();
   localIntegrationPollingGuard.invalidate(); officeAutoPollingGuard.invalidate(); officeConsentConfirmation = '';
   localVerificationTarget = '';
   quickCategory = '';
-  assetBridge.assetWorkspace.cancel({ stopHistory: !sameAssetPage });
   if(!(requestedRoute.page==='intel'&&requestedRoute.intelTab==='hot'||requestedRoute.page==='settings'&&requestedRoute.settingsSection==='hot'))hotController.deactivate();
   if (requestedRoute.page !== 'frameworks' || requestedRoute.frameworkSlug !== state.route.frameworkSlug) {
     closeFrameworkStream(); closeFrameworkStream = () => {};
@@ -2447,7 +2725,6 @@ function handleInput(event) {
   if (inReactPhase3OwnedDom(event.target)) return;
   if (event.target.closest?.('[data-bot-form]')) { void researchBots.handle(event); return; }
   if (eventResearch.handleInput(event)) return;
-  if (event.target.closest?.('[data-asset-research]')) { void assetResearch.handle(event); return; }
   if (event.target.closest?.('.scenario-panel')) { void scenarioController.handle(event); return; }
   if (event.target.closest?.('.discovery-page')) { void discoveryController.handle(event); return; }
   if (event.target.closest?.('[data-dossier-workspace]')) { void dossierController.handle(event); return; }
@@ -2591,7 +2868,7 @@ root.addEventListener('keydown', (event) => {
   if (isAssetPage() && nextAssetTopic) {
     event.preventDefault();
     root.querySelector(`[data-asset-tab="${nextAssetTopic}"]`)?.focus({ preventScroll: true });
-    location.hash = assetHref(state.route.asset || assetBridge.state.observation?.asset || '', state.route.assetType || 'stock', nextAssetTopic);
+    location.hash = assetHref(state.route.asset || assetBridge.assetDataHub.state.symbol || '', state.route.assetType || 'stock', nextAssetTopic);
     return;
   }
   const projectDialog = event.target.closest?.('.nav-project-dialog');
@@ -2751,7 +3028,6 @@ root.addEventListener('change', async (event) => {
     await showRoute(); return;
   }
 
-  if(event.target.closest?.('[data-asset-research]') && await assetResearch.handle(event))return;
   if (event.target.closest?.('.scenario-panel') && await scenarioController.handle(event)) return;
   if (event.target.closest?.('.discovery-page') && await discoveryController.handle(event)) return;
   if (event.target.closest?.('[data-dossier-workspace]') && await dossierController.handle(event)) return;
@@ -2897,13 +3173,23 @@ root.addEventListener('submit', async (event) => {
   if (state.route.page === 'market' && await marketController.handleSubmit(event)) return;
   if (event.target.matches?.('[data-asset-select]')) {
     event.preventDefault(); const data = new FormData(event.target);
-    location.hash = assetHref(String(data.get('asset') || '').trim(), String(data.get('asset_type') || 'stock'), state.route.assetView || 'overview'); return;
+    location.hash = assetHref(normalizeAssetSymbol(String(data.get('asset') || '').trim()), String(data.get('asset_type') || 'stock'), state.route.assetView || 'overview'); return;
   }
   if (event.target.matches?.('[data-asset-list-filter]')) { event.preventDefault(); return; }
   if (event.target.matches?.('[data-asset-watchlist-create]')) {
     event.preventDefault(); const name = String(new FormData(event.target).get('name') || '').trim(); if (!name) return;
-    try { await api.createWatchlist({ name }); await loadAssetWorkspace(workbenchOwner(), { reload: true }); }
-    catch (error) { state.error = error.message; safeLog('asset_watchlist_create_failed'); } render(); return;
+    try {
+      await api.createWatchlist({ name });
+      event.target.reset?.();
+      state.error = '';
+      success = '';
+      await loadAssetWorkspace(workbenchOwner(), { reload: true });
+    } catch (error) {
+      state.error = error.message;
+      safeLog('asset_watchlist_create_failed');
+    }
+    render();
+    return;
   }
 
   if(event.target.matches?.('[data-news-form]')) {
@@ -2956,10 +3242,16 @@ root.addEventListener('submit', async (event) => {
     return;
   }
   if (event.target.matches('[data-asset-observation]')) {
-    await assetForms.createObservation(event.target);
+    const formData = new FormData(event.target);
+    const nextAsset = normalizeAssetSymbol(formData.get('asset') || state.route.asset || assetBridge.assetDataHub.state.symbol || '');
+    await assetBridge.assetDataHub.activate(
+      { ...state.route, asset: nextAsset || state.route.asset },
+      { fallbackSymbol: nextAsset, refresh: true },
+    );
+    render();
     return;
   }
-  if (event.target.matches('[data-watchlist-item]')) {
+  if (event.target.matches('[data-watchlist-item]') && !event.target.hasAttribute('data-react-managed')) {
     await assetForms.addWatchlistItem(event.target);
     return;
   }
@@ -3086,11 +3378,10 @@ root.addEventListener('pointerdown', event => {
   if (form && questionAdvanceKey === questionStateKey(form.dataset.qSession, form.dataset.questionForm) && (event.detail > 1 || performance.now() < questionAdvanceUntil)) event.preventDefault();
 });
 root.addEventListener('click', async (event) => {
-  if (inReactPhase3OwnedDom(event.target)) return;
+  if (isReactPhase3OwnedEvent(event)) return;
   if (event.target.closest?.('[data-research-bots]') && await researchBots.handle(event)) return;
   if (sidebarOpen && closesSecondaryDrawer(event)) { sidebarOpen=false; render(); focusSidebarControl(document,true); return; }
   if (eventResearch.owns(event) && await eventResearch.handle(event)) return;
-  if(event.target.closest?.('[data-asset-research]') && await assetResearch.handle(event))return;
   if (event.target.closest?.('.scenario-panel') && await scenarioController.handle(event)) return;
   const packConfigure = event.target.closest?.('[data-pack-configure]');
   if (packConfigure?.dataset?.packConfigure) {
@@ -3100,7 +3391,8 @@ root.addEventListener('click', async (event) => {
   }
   const scenarioAction = event.target.closest?.('[data-scenario-open], [data-workbench-handoff]');
   if (scenarioAction) {
-    const launch = scenarioLaunchContext({ assetPage:assetBridge.isAssetPage(), route:state.route, observation:assetBridge.state.observation, observations:assetBridge.state.observations, detail:state.detail, draft:state.draft, researchAsOf:state.researchAsOf }, scenarioAction.dataset);
+    const activeAsset = normalizeAssetSymbol(state.route.asset || assetBridge.assetDataHub.state.symbol || '');
+    const launch = scenarioLaunchContext({ assetPage:assetBridge.isAssetPage(), route:state.route, observation: activeAsset ? { asset: activeAsset, asset_type: state.route.assetType || 'stock' } : null, observations: [], detail:state.detail, draft:state.draft, researchAsOf:state.researchAsOf }, scenarioAction.dataset);
     if (launch) {
       event.preventDefault();
       if (launch.error) { state.error = launch.error; render(); }
@@ -3110,7 +3402,7 @@ root.addEventListener('click', async (event) => {
   }
   if (event.target.closest?.('[data-dossier-workspace]') && await dossierController.handle(event)) return;
   if (state.route.page === 'market' && await marketController.handleClick(event)) return;
-  if (await assetBridge.handleClick(event, () => loadAssetWorkspace(workbenchOwner(), { reload: true }))) return;
+  if (await assetBridge.handleClick(event)) return;
 
   const commandTrigger = event.target.closest?.('[data-cm-open]');
   if (state.route.page === 'claw' && commandTrigger && Object.hasOwn(commandTrigger.dataset, 'cmOpen')) {
@@ -3570,7 +3862,15 @@ root.addEventListener('click', async (event) => {
     }
   }
   if (await sessionActions.handleClick({ event, data, button, clickedNavigationRect })) return;
-  if ('skillShortcut' in data) { await capabilityActions.selectCapability(data.skillShortcut); return; }
+  if ('skillShortcut' in data) {
+    if (['fingpt', 'claw', 'qa', 'specialist'].includes(state.route.page)) {
+      await capabilityActions.selectCapability(data.skillShortcut);
+    } else {
+      closeGlobalSearch();
+      await capabilityActions.handleClick({ skillDetail: data.skillShortcut });
+    }
+    return;
+  }
   if (await capabilityActions.handleClick(data)) return;
   if ('tabbitRefresh' in data) { await loadCatalog(['tabbit']); return; }
   if ('tabbitSelect' in data) { selectTabbit(data.tabbitSelect); return; }

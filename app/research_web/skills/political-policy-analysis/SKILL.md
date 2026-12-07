@@ -19,3 +19,15 @@ description: 拆解政策、选举、监管或立法的决策主体、执行节�
 ## 参考
 
 - 按辖区查发布原件及适用效力。[中国政府网政策文件库](https://www.gov.cn/zhengce/zhengcewenjianku/) · [美国 Federal Register](https://www.federalregister.gov/) · [香港电子版法例](https://www.elegislation.gov.hk/)
+
+## 规范数据工具（DataHub）
+本能力已整合「政策哨兵」时间线追踪职责，覆盖政策发布时间线、权责主体、命中条款与受影响行业/标的传导。
+
+优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
+- `web_search`：检索公开权威原文、官方公告与新闻线索（搜索摘要不算原文）
+- `get_financial_news`：获取最近 1–100 条财经电报快讯快照（支持可选关键词与 top_k）
+- `get_intel_feed`：读取 Golddata 情报雷达、精选事件、报告、雷达及财经快讯流
+- `get_economic_calendar`：筛选 Forex Factory 跨市场经济事件或 FOMC / BLS 官方发布日程
+- `get_prediction_market_odds`：免密钥获取 Polymarket 预测市场事件概率与隐含预期
+- `search_announcements`：按沪深 A 股与北京时间发布日查询岗底斯公告列表
+- `get_company_announcements`：按关键词、股票代码或日期范围检索上市公司公告（岗底斯）

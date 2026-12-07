@@ -155,6 +155,21 @@ class WatchlistItem(BaseModel):
     name: str = Field(min_length=1, max_length=120)
 
 
+class WatchlistReorder(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    watchlist_ids: list[str] = Field(min_length=1, max_length=200)
+
+
+class WatchlistRename(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=80)
+
+
+class WatchlistItemsReorder(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    assets: list[str] = Field(min_length=1, max_length=2000)
+
+
 class WatchlistImportPreview(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     schema_version: Literal[1]
@@ -384,7 +399,13 @@ async def load_observation_block(
 @router.get("/watchlists")
 async def watchlists(request: Request):
     rows = list(request.app.state.research.store.data["watchlists"].values())
-    rows.sort(key=lambda row: row["updated_at"], reverse=True)
+    rows.sort(
+        key=lambda row: (
+            row.get("order") is None,
+            row.get("order", 0) if isinstance(row.get("order"), int) else 0,
+            -row["updated_at"],
+        )
+    )
     return {"items": rows}
 
 
@@ -395,11 +416,38 @@ async def create_watchlist(body: WatchlistCreate, request: Request):
     )
 
 
+@router.put("/watchlists/order")
+async def reorder_watchlists(body: WatchlistReorder, request: Request):
+    return request.app.state.research.asset_workspace.reorder_watchlists(body.watchlist_ids)
+
+
+@router.patch("/watchlists/{watchlist_id}")
+async def rename_watchlist(watchlist_id: str, body: WatchlistRename, request: Request):
+    return request.app.state.research.asset_workspace.rename_watchlist(watchlist_id, body.name)
+
+
+@router.delete("/watchlists/{watchlist_id}")
+async def delete_watchlist(watchlist_id: str, request: Request):
+    return request.app.state.research.asset_workspace.delete_watchlist(watchlist_id)
+
+
 @router.post("/watchlists/{watchlist_id}/items", status_code=201)
 async def add_watchlist_item(watchlist_id: str, body: WatchlistItem, request: Request):
     return request.app.state.research.asset_workspace.add_watchlist_item(
         watchlist_id, body.model_dump()
     )
+
+
+@router.put("/watchlists/{watchlist_id}/items/order")
+async def reorder_watchlist_items(watchlist_id: str, body: WatchlistItemsReorder, request: Request):
+    return request.app.state.research.asset_workspace.reorder_watchlist_items(
+        watchlist_id, body.assets
+    )
+
+
+@router.delete("/watchlists/{watchlist_id}/items/{asset}")
+async def delete_watchlist_item(watchlist_id: str, asset: str, request: Request):
+    return request.app.state.research.asset_workspace.delete_watchlist_item(watchlist_id, asset)
 
 
 @router.post("/watchlists/{watchlist_id}/imports/preview")

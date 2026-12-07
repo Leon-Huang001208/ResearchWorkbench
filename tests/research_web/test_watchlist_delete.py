@@ -1,0 +1,148 @@
+"""Tests for deleting watchlists and individual watchlist items."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.research_web.main import create_app
+from app.research_web.service import ResearchService
+from app.research_web.store import Store
+from tests.research_web.test_asset_workspace import (  # noqa: F401
+    NativeFixture,
+    isolated_host_credentials,
+)
+
+
+@pytest.fixture
+def watchlist_client(tmp_path):
+    service = ResearchService(NativeFixture(), Store(tmp_path / "watchlist-delete"))
+    app = create_app(service)
+    app.state.research = service
+    return TestClient(app), service
+
+
+def test_delete_watchlist_item_and_watchlist_routes(watchlist_client):
+    client, _service = watchlist_client
+
+    created = client.post("/api/research/watchlists", json={"name": "测试板块"})
+    assert created.status_code == 201
+    wid = created.json()["id"]
+
+    added = client.post(
+        f"/api/research/watchlists/{wid}/items",
+        json={"asset": "600519.SH", "asset_type": "stock", "name": "贵州茅台"},
+    )
+    assert added.status_code == 201
+
+    added2 = client.post(
+        f"/api/research/watchlists/{wid}/items",
+        json={"asset": "000858.SZ", "asset_type": "stock", "name": "五粮液"},
+    )
+    assert added2.status_code == 201
+
+    # Delete single item (case-insensitive asset match)
+    deleted_item = client.delete(f"/api/research/watchlists/{wid}/items/600519.sh")
+    assert deleted_item.status_code == 200
+    assert deleted_item.json() == {
+        "deleted": True,
+        "watchlist_id": wid,
+        "asset": "600519.SH",
+    }
+
+    lists = client.get("/api/research/watchlists").json()["items"]
+    assert len(lists) == 1
+    assert [row["asset"] for row in lists[0]["items"]] == ["000858.SZ"]
+
+    # Deleting missing item returns 404
+    missing_item = client.delete(f"/api/research/watchlists/{wid}/items/600519.SH")
+    assert missing_item.status_code == 404
+
+    # Delete whole watchlist
+    deleted_list = client.delete(f"/api/research/watchlists/{wid}")
+    assert deleted_list.status_code == 200
+    assert deleted_list.json() == {"deleted": True, "id": wid}
+    assert client.get("/api/research/watchlists").json()["items"] == []
+
+    # Deleting missing watchlist returns 400 (consistent with _uuid_record)
+    missing_list = client.delete(f"/api/research/watchlists/{wid}")
+    assert missing_list.status_code == 400
+
+
+def test_delete_watchlist_rolls_back_on_save_failure(watchlist_client, monkeypatch):
+    client, service = watchlist_client
+
+    created = client.post("/api/research/watchlists", json={"name": "保护板块"})
+    wid = created.json()["id"]
+    client.post(
+        f"/api/research/watchlists/{wid}/items",
+        json={"asset": "600519.SH", "asset_type": "stock", "name": "贵州茅台"},
+    )
+
+    def fail_save():
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(service.store, "save", fail_save)
+
+    with pytest.raises(RuntimeError, match="disk full"):
+        service.asset_workspace.delete_watchlist_item(wid, "600519.SH")
+    assert len(service.store.data["watchlists"][wid]["items"]) == 1
+
+    with pytest.raises(RuntimeError, match="disk full"):
+        service.asset_workspace.delete_watchlist(wid)
+    assert wid in service.store.data["watchlists"]
+
+
+def test_reorder_watchlists_and_items(watchlist_client):
+    client, _service = watchlist_client
+
+    w1 = client.post("/api/research/watchlists", json={"name": "板块A"}).json()["id"]
+    w2 = client.post("/api/research/watchlists", json={"name": "板块B"}).json()["id"]
+    w3 = client.post("/api/research/watchlists", json={"name": "板块C"}).json()["id"]
+
+    reordered_lists = client.put(
+        "/api/research/watchlists/order",
+        json={"watchlist_ids": [w3, w1, w2]},
+    )
+    assert reordered_lists.status_code == 200
+    assert reordered_lists.json() == {"reordered": True, "watchlist_ids": [w3, w1, w2]}
+
+    listed = client.get("/api/research/watchlists").json()["items"]
+    assert [row["id"] for row in listed] == [w3, w1, w2]
+
+    for sym, name in [
+        ("600519.SH", "贵州茅台"),
+        ("000858.SZ", "五粮液"),
+        ("600000.SH", "浦发银行"),
+    ]:
+        assert (
+            client.post(
+                f"/api/research/watchlists/{w1}/items",
+                json={"asset": sym, "asset_type": "stock", "name": name},
+            ).status_code
+            == 201
+        )
+
+    reordered_items = client.put(
+        f"/api/research/watchlists/{w1}/items/order",
+        json={"assets": ["600000.sh", "600519.SH"]},
+    )
+    assert reordered_items.status_code == 200
+    assert reordered_items.json() == {
+        "reordered": True,
+        "watchlist_id": w1,
+        "assets": ["600000.SH", "600519.SH", "000858.SZ"],
+    }
+
+    listed_after = client.get("/api/research/watchlists").json()["items"]
+    assert [row["id"] for row in listed_after] == [w3, w1, w2]
+    w1_row = next(row for row in listed_after if row["id"] == w1)
+    assert [item["asset"] for item in w1_row["items"]] == [
+        "600000.SH",
+        "600519.SH",
+        "000858.SZ",
+    ]
+
+    renamed = client.patch(f"/api/research/watchlists/{w1}", json={"name": "核心持仓"})
+    assert renamed.status_code == 200
+    assert renamed.json()["name"] == "核心持仓"
+    listed_renamed = client.get("/api/research/watchlists").json()["items"]
+    assert next(row for row in listed_renamed if row["id"] == w1)["name"] == "核心持仓"

@@ -26,3 +26,19 @@ description: 将个股投资逻辑拆解为基本面、行业景气度、资金�
 3. **关键观测信号与失效条件**：给出下一阶段最先能证伪当前判断的 2—3 个可观测指标（财报节点、量价关键位、资金流拐点或政策落地信号）。
 
 输出为研究研判框架，不构成具体下单指令或收益承诺。
+
+## 规范数据工具（DataHub）
+优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
+- `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
+- `search_assets`：按代码或中文简称检索沪深 A 股证券身份
+- `get_stock_quote`：获取 1–20 只沪深 A 股快照、交易所/板块分页快照、分钟线或新浪报价原文
+- `get_stock_kline`：获取单只沪深 A 股（不复权/分钟 K/近端样本）或美股（.US）K 线
+- `get_stock_price_indicators`：获取指定股票的截面行情与估值指标（支持 windcode+indexes 或 assets+fields）
+- `get_stock_financials`：获取 A 股财务摘要/利润表/比率/东财主要指标，或美股 .US 报表与比率
+- `get_stock_fund_flow`：获取沪深个股资金流（区间少于 60 天）
+- `get_stock_margin_trading`：获取沪深个股融资融券
+- `get_stock_billboard`：按证券分页获取东财个股龙虎榜上榜日期、原因与净买入
+- `get_stock_equity_holders`：获取股东户数、最新前十名股东或历史前十大流通股东（支持自然语言）
+- `get_stock_events`：获取停复牌、分红送转等股票事件数据
+- `get_stock_news`：按沪深 A 股代码读取 Golddata 当前关联资讯快照
+- `get_risk_metrics`：获取股票波动率、回撤、Beta 等风险度量

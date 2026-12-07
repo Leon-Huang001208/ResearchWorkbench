@@ -26,7 +26,7 @@
 .asset-observation-page .asset-header-actions summary { font-size:13px; }
 .asset-observation-page .asset-code-search>input { min-height:36px; padding:6px 10px; border-radius:4px; font-size:13px; background:transparent; }
 .asset-observation-page .asset-header-actions [data-asset-search-slot] { width:220px; }
-.asset-observation-page .asset-wind-grid { grid-template-columns:minmax(0,1fr) 240px; gap:12px; margin-bottom:12px; }
+.asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-grid { grid-template-columns:minmax(0,1fr) 240px; gap:12px; margin-bottom:12px; }
 .asset-observation-page .asset-market-terminal,
 .asset-observation-page .asset-block,
 .asset-observation-page .panel-card,
@@ -74,7 +74,7 @@
 .asset-market-terminal .asset-indicator-method,
 .asset-market-terminal .asset-range-summary { display:none; }
 .asset-market-terminal .asset-panel-controls { padding:0; }
-.asset-observation-page .asset-wind-metrics { padding:4px 0 0 12px; border-left:1px solid var(--line); }
+.asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-metrics { padding:4px 0 0 12px; border-left:1px solid var(--line); }
 .asset-wind-metrics>header { display:none; }
 .asset-wind-metrics .asset-summary-metrics { gap:16px; }
 .asset-wind-metrics .asset-summary-metrics h2 { font-size:13px; color:var(--text); margin:0 0 4px; }
@@ -82,7 +82,7 @@
 .asset-wind-metrics .metric-item dt { font-size:12px; }
 .asset-wind-metrics .metric-item dd { font-size:13px; text-align:right; font-weight:500; }
 .asset-wind-metrics .asset-group-note { display:none; }
-.asset-observation-page .asset-topic-tabs { margin:0 0 12px; padding:0; gap:24px; border-bottom:1px solid var(--line); }
+.asset-observation-page:not([data-rwb-react-asset="true"]) .asset-topic-tabs { margin:0 0 12px; padding:0; gap:24px; border-bottom:1px solid var(--line); }
 .asset-observation-page .asset-topic-tabs a { font-size:13px; border-radius:0; padding:8px 0; }
 .asset-observation-page .asset-topic-tabs a.active { background:transparent; box-shadow:inset 0 -2px var(--text); }
 .asset-observation-page .asset-secondary[data-asset-topic-slot] { min-height:0; }
@@ -123,15 +123,15 @@
 .asset-data-body .asset-group-note { display:block; font-size:12px; }
 .asset-report-meta { font-size:12px; color:var(--muted); margin:4px 0 8px; }
 @media(min-width:1280px) {
-  .asset-observation-page .asset-wind-grid { grid-template-columns:minmax(0,1fr) 240px; }
-  .asset-observation-page .asset-wind-metrics { display:block; position:static; inset:auto; width:auto; box-shadow:none; background:transparent; z-index:auto; overflow:visible; }
-  .asset-observation-page .asset-metrics-trigger { display:none; }
+  .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-grid { grid-template-columns:minmax(0,1fr) 240px; }
+  .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-metrics { display:block; position:static; inset:auto; width:auto; box-shadow:none; background:transparent; z-index:auto; overflow:visible; }
+  .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-metrics-trigger { display:none; }
 }
 @media(max-width:1279px) {
-  .asset-observation-page .asset-wind-grid { grid-template-columns:minmax(0,1fr); }
-  .asset-observation-page .asset-metrics-trigger { display:inline-flex; }
-  .asset-observation-page .asset-wind-metrics { padding:16px; }
-  .asset-observation-page .asset-wind-metrics>header { display:flex; }
+  .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-grid { grid-template-columns:minmax(0,1fr); }
+  .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-metrics-trigger { display:inline-flex; }
+  .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-metrics { padding:16px; }
+  .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-metrics>header { display:flex; }
 }
 @media(max-width:959px) {
   .asset-market-terminal .kline-btn,.asset-market-terminal .asset-chart-adjustment,
@@ -160,14 +160,14 @@
 }
 
 @media(min-width:1280px) {
- .asset-observation-page .asset-wind-grid { grid-template-columns:minmax(0,1fr) 240px; row-gap:0; }
- .asset-observation-page .asset-market-full,
- .asset-observation-page [data-asset-chart-slot],
- .asset-observation-page .asset-market-terminal { display:contents; }
- .asset-observation-page .asset-chart-toolbar { grid-column:1/-1; grid-row:1; }
- .asset-observation-page .asset-history-readout { grid-column:1/-1; grid-row:2; }
- .asset-observation-page .kline-terminal-layout { grid-column:1; grid-row:3; }
- .asset-observation-page .asset-wind-metrics { grid-column:2; grid-row:3; padding-top:4px; }
+ .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-grid { grid-template-columns:minmax(0,1fr) 240px; row-gap:0; }
+ .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-market-full,
+ .asset-observation-page:not([data-rwb-react-asset="true"]) [data-asset-chart-slot],
+ .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-market-terminal { display:contents; }
+ .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-chart-toolbar { grid-column:1/-1; grid-row:1; }
+ .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-history-readout { grid-column:1/-1; grid-row:2; }
+ .asset-observation-page:not([data-rwb-react-asset="true"]) .kline-terminal-layout { grid-column:1; grid-row:3; }
+ .asset-observation-page:not([data-rwb-react-asset="true"]) .asset-wind-metrics { grid-column:2; grid-row:3; padding-top:4px; }
 }
 
 /* Match A-share candles: color values, keep labels and unrelated status colors intact. */

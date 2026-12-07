@@ -148,6 +148,41 @@ test('a stale page after create does not touch shared state', async () => {
   assert.equal(h.s.success, '', 'no success message for an abandoned page');
 });
 
+test('watchlist add resolves pinyin abbreviation and auto-creates default list when none exists', async () => {
+  const createdLists = [];
+  const addedItems = [];
+  const forms = createAssetForms({
+    api: {
+      searchAssets: async (query) => {
+        assert.equal(query, 'gzmt');
+        return { status: 'ready', items: [{ asset: '600519.SH', name: '贵州茅台', asset_type: 'stock' }] };
+      },
+      createWatchlist: async (body) => {
+        createdLists.push(body);
+        return { id: 'wl-auto-1', name: body.name };
+      },
+      addWatchlistItem: async (id, body) => {
+        addedItems.push({ id, body });
+        return {};
+      },
+    },
+    assetState: { watchlists: [] },
+    assetWorkspace: { cancel() {} },
+    assetNews: { activate() {} },
+    getState: () => ({ route: { page: 'assets' } }),
+    isBusy: () => false, setBusy() {}, owner: () => () => true, generation: () => 1,
+    pollObservation: async r => r, loadWorkspace: async () => {}, render() {},
+    setSuccess() {}, setError(msg) { throw new Error(`unexpected error: ${msg}`); },
+    replaceUrl() {}, assetHref: () => '#', readObservation: () => ({}), newId: () => 'x',
+  });
+  const form = fakeForm({ watchlist_id: '', asset: 'gzmt' });
+  await withFormData(form.fields, async () => {
+    assert.equal(await forms.addWatchlistItem(form), 'saved');
+  });
+  assert.deepEqual(createdLists, [{ name: '我的自选' }]);
+  assert.deepEqual(addedItems, [{ id: 'wl-auto-1', body: { asset: '600519.SH', asset_type: 'stock', name: '贵州茅台' } }]);
+});
+
 test('watchlist, note and alert share the post-then-refresh shape', async () => {
   const h = harness();
   const form = fakeForm({ watchlist_id: 'w1', asset: '000001.SZ', text: ' hello ', field: 'price', operator: '>', threshold: '10' });

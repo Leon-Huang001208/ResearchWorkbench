@@ -334,17 +334,8 @@ def test_skill_categories_open_from_index_sidebar_search_and_direct_reader():
             ], cid
         expected[metadata["category"]][cid] = entry
 
-    assert missing_contract_cids == (
-        {
-            "document-reading",
-            "company-research",
-            "market-commentary",
-            "factor-database-research",
-            "framework-research",
-        }
-        | (RECEIPT_GATED_SKILLS - {"chanlun"})
-    )
-    assert len(missing_contract_cids) == 22
+    assert missing_contract_cids == set(RECEIPT_GATED_SKILLS)
+    assert len(missing_contract_cids) == 9
 
     parent = "reference-skills.html"
     index = (ARTIFACTS / parent).read_text()

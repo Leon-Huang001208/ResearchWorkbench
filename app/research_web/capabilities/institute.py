@@ -126,6 +126,13 @@ SKILL_INSTITUTE_MAP: dict[str, str] = {
     "platform-breakout": "quant",
     "chanlun": "quant",
     "multifactor-rotation-framework": "quant",
+    # 产业研究（6 个产业 Agent 首批专属技能）
+    "tech-capex-cycle": "tech",
+    "manufacturing-capacity-cycle": "manufacturing",
+    "consumer-channel-pricing": "consumer",
+    "healthcare-pipeline-catalysts": "healthcare",
+    "commodity-supply-demand-curve": "energy_materials",
+    "financials-nim-asset-quality": "financials",
     # 公共研究底座（跨行业通用的公司/行业/财报/研报/资料/框架能力）
     "document-reading": "common",
     "company-research": "common",
@@ -139,9 +146,31 @@ SKILL_INSTITUTE_MAP: dict[str, str] = {
     "framework-research": "common",
 }
 
-# Internal scaffolding packages hidden from default user-facing skill views
-# (9 research-pack-* + 3 owned-* + 4 empty workflow templates + 10 stub reasoning methods).
+# Internal scaffolding packages hidden from default user-facing skill views:
+# - 9 research-pack-* + 3 owned-* + 4 empty workflow templates + 10 stub reasoning methods
+# - framework-research (framework-page-only scoped verifier)
+# - 9 retired overlapping calculator stubs whose responsibilities are consolidated into main skills
 INTERNAL_CAPABILITY_PREFIXES: tuple[str, ...] = ("research-pack-", "owned-")
+
+RETIRED_OVERLAPPING_SKILLS: frozenset[str] = frozenset(
+    {
+        "daily-market-brief",
+        "policy-sentinel",
+        "event-review",
+        "earnings-report-monitor",
+        "earnings-preview-monitor",
+        "industry-prosperity",
+        "industry-quadrant-monitor",
+        "industry-crowding-monitor",
+        "style-rotation-research",
+    }
+)
+
+INTERNAL_EXPLICIT_SLUGS: frozenset[str] = (
+    frozenset({"framework-research"}) | RETIRED_OVERLAPPING_SKILLS
+)
+
+SHARED_INSTITUTE_GROUPS: frozenset[str] = frozenset({"common", "investors"})
 
 
 def resolve_institute_metadata(
@@ -150,8 +179,12 @@ def resolve_institute_metadata(
     kind: str = "skill",
     category: str = "",
 ) -> dict[str, str]:
-    """Return canonical institute group and catalog visibility metadata for a built-in package."""
-    if kind in {"workflow", "method"} or slug.startswith(INTERNAL_CAPABILITY_PREFIXES):
+    """Return canonical institute group, Swarm scope, and catalog visibility metadata."""
+    if (
+        kind in {"workflow", "method"}
+        or slug.startswith(INTERNAL_CAPABILITY_PREFIXES)
+        or slug in INTERNAL_EXPLICIT_SLUGS
+    ):
         visibility = "internal"
     else:
         visibility = "public"
@@ -162,9 +195,21 @@ def resolve_institute_metadata(
         group_id = SKILL_INSTITUTE_MAP.get(slug, "common")
 
     group = INSTITUTE_GROUP_BY_ID[group_id]
+    if group_id == "common":
+        skill_scope = "shared"
+        skill_scope_label = "全 Agent 共用"
+    elif group_id == "investors":
+        skill_scope = "shared"
+        skill_scope_label = "跨 Agent 审视视角"
+    else:
+        skill_scope = "dedicated"
+        skill_scope_label = f"{group['name']} Agent 专属"
+
     return {
         "institute_group": group_id,
         "institute_group_label": group["name"],
         "institute_division": group["division"],
+        "skill_scope": skill_scope,
+        "skill_scope_label": skill_scope_label,
         "catalog_visibility": visibility,
     }

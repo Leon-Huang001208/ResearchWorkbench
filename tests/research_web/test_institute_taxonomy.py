@@ -39,16 +39,24 @@ def test_institute_taxonomy_covers_five_macro_six_industry_common_and_investors(
         assert item["institute_group_label"]
         assert item["catalog_visibility"] in {"public", "internal"}
 
-    # 9 research-pack-* + 3 owned-* + 4 workflows + 10 methods = 26 internal scaffolding items
-    assert len(internal_ids) == 26
+    # 9 research-pack-* + 3 owned-* + 4 workflows + 10 methods + framework-research + 9 retired overlapping = 36 internal items
+    assert len(internal_ids) == 36
     assert sum(1 for cid in internal_ids if cid.startswith("research-pack-")) == 9
     assert sum(1 for cid in internal_ids if cid.startswith("owned-")) == 3
+    assert "framework-research" in internal_ids
+    assert "daily-market-brief" in internal_ids
 
     by_id = {item["id"]: item for item in items}
     assert by_id["stock-resonance-analysis"]["institute_group"] == "common"
+    assert by_id["stock-resonance-analysis"]["skill_scope"] == "shared"
     assert by_id["stock-resonance-analysis"]["catalog_visibility"] == "public"
     assert by_id["multifactor-rotation-framework"]["institute_group"] == "quant"
+    assert by_id["multifactor-rotation-framework"]["skill_scope"] == "dedicated"
     assert by_id["multifactor-rotation-framework"]["catalog_visibility"] == "public"
+    assert by_id["rate-ma-timing-research"]["institute_group"] == "fixed_income"
+    assert by_id["rate-ma-timing-research"]["skill_scope"] == "dedicated"
+    assert by_id["rate-ma-timing-research"]["catalog_visibility"] == "public"
+    assert by_id["warren-buffett-perspective"]["skill_scope"] == "shared"
 
 
 def test_investor_perspectives_unified_third_person_and_industry_skill_cleaned():

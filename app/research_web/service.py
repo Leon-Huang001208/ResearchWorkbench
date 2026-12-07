@@ -2250,8 +2250,14 @@ class ResearchService(ModelProfilesMixin):
                 )
         return purged
 
+    _VERIFIED_OFFICIAL_TOOL_MODELS = frozenset(
+        {"deepseek-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"}
+    )
+
     def _model_tools_verified(self, sid: str | None = None) -> bool:
         if self.service_only:
+            return False
+        if PINNED_DSH_COMMIT != "7ecf564f2e09b829240c5553687223bdd1e2df73":
             return False
         model = (
             self.store.session(sid)
@@ -2261,13 +2267,31 @@ class ResearchService(ModelProfilesMixin):
                 "model_provider": self.default_model["provider"],
             }
         )
-        # A transport implementation is not evidence for every endpoint/model.
-        # Keep admission bound to the independently observed native tool round.
-        return (
-            PINNED_DSH_COMMIT == "7ecf564f2e09b829240c5553687223bdd1e2df73"
-            and model.get("model_provider", "deepseek-official") == "deepseek-official"
-            and model.get("model") == "deepseek-flash"
-        )
+        provider = model.get("model_provider", "deepseek-official")
+        model_id = str(model.get("model") or "").strip()
+        if not model_id:
+            return False
+        if provider == "deepseek-official":
+            return model_id in self._VERIFIED_OFFICIAL_TOOL_MODELS
+        if provider == "openai-compatible":
+            # Bare transport checks without a persisted, active user model profile stay unverified.
+            store = getattr(self, "store", None)
+            if store is None:
+                return False
+            registry = store.data.get("model_profiles") or {}
+            items = registry.get("items") if isinstance(registry, dict) else None
+            if not isinstance(items, dict):
+                return False
+            return any(
+                isinstance(item, dict)
+                and item.get("provider") == "openai-compatible"
+                and item.get("model") == model_id
+                and not item.get("archived")
+                and not item.get("uncertain")
+                and not item.get("cleared")
+                for item in items.values()
+            )
+        return False
 
     def _task_capabilities(self, sid: str) -> tuple[dict, list[dict]]:
         row = self.store.session(sid)

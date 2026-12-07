@@ -218,8 +218,8 @@ test('capability center renders every built-in Skill and disables receipt-gated 
   const fixture = productCapabilityFixture();
   const builtinResearchSkills = fixture.items;
   const ownedIDs=['owned-company-evidence','owned-news-evidence','owned-research-prep'];
-  assert.equal(fixture.expected_skill_count,42);
-  assert.equal(fixture.baseline_skill_ids.length,39);
+  assert.equal(fixture.expected_skill_count,48);
+  assert.equal(fixture.baseline_skill_ids.length,45);
   assert.deepEqual(fixture.owned_method_ids,ownedIDs);
   assert.equal(fixture.owned_method_version,'1.0.0');
   const investors = builtinResearchSkills.filter(item => item.category.startsWith('投资大师 · '));
@@ -246,7 +246,7 @@ test('capability center renders every built-in Skill and disables receipt-gated 
   assert.equal(new Set(builtinResearchSkills.map(item => item.id)).size, builtinResearchSkills.length);
   assert.equal(builtinResearchSkills.every(item => item.kind === 'skill' && item.builtin), true);
   const receiptGated = new Set(fixture.receipt_gated);
-  assert.equal(receiptGated.size,18);
+  assert.equal(receiptGated.size, 9);
   assert.deepEqual(builtinResearchSkills.filter(item => !item.enabled).map(item => item.id).sort(), [...receiptGated].sort());
 
   const catalog = renderCapabilityCatalog({ items: builtinResearchSkills, kind: 'skill' });

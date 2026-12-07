@@ -28,7 +28,12 @@ from app.research_web.capabilities.catalog import (
     CapabilityCatalog,
 )
 from app.research_web.capabilities.models import CapabilityError
-from app.research_web.capabilities.seeds import RECEIPT_GATED_SKILLS, seed_packages
+from app.research_web.capabilities.seeds import (
+    PROMOTED_DATAHUB_SKILLS,
+    RECEIPT_GATED_SKILLS,
+    builtin_initial_status,
+    seed_packages,
+)
 from app.research_web.sandbox import child_environment
 from app.research_web.skills._shared import cpu_budget as cpu_budget_module
 from app.research_web.skills._shared import input_contract as input_contract_module
@@ -273,7 +278,7 @@ def test_industry_crowding_uses_rolling_preaggregated_turnover_share_and_percent
 def test_seven_stage3_packages_are_discoverable_disabled_and_receipt_gated(tmp_path):
     seeded = dict(seed_packages())
     assert set(SLUGS) <= set(seeded)
-    assert set(SLUGS) <= RECEIPT_GATED_SKILLS
+    assert set(SLUGS) <= (RECEIPT_GATED_SKILLS | PROMOTED_DATAHUB_SKILLS)
 
     catalog = CapabilityCatalog(tmp_path)
     rows = {row["id"]: row for row in catalog.list(kind="skill")["items"]}
@@ -282,23 +287,28 @@ def test_seven_stage3_packages_are_discoverable_disabled_and_receipt_gated(tmp_p
         for cid, row in rows.items()
         if not str(row.get("category", "")).startswith("投资大师 · ")
     }
-    assert len(core_rows) == 50  # Includes the eight market analysis Skills.
+    assert len(core_rows) == 52  # Includes the ten market analysis Skills.
     assert {"owned-company-evidence", "owned-news-evidence", "owned-research-prep"} <= rows.keys()
     assert sum(cid.startswith("research-pack-") for cid in rows) == 9
     for slug in SLUGS:
+        expected_status = builtin_initial_status(slug)
         assert rows[slug]["source"] == "builtin"
-        assert rows[slug]["status"] == "disabled"
-        assert rows[slug]["enabled"] is False
+        assert rows[slug]["status"] == expected_status
+        assert rows[slug]["enabled"] is (expected_status == "enabled")
         assert "research_run_script" in rows[slug]["metadata"]["required_tools"]
         detail = catalog.row(slug)
         native_name = detail["versions"][str(detail["version"])]["native_name"]
-        assert not (catalog.native_root / native_name).exists()
-        with pytest.raises(CapabilityError) as error:
-            catalog.selection(slug)
-        assert error.value.code == "capability_disabled"
-        with pytest.raises(CapabilityError) as error:
-            catalog.transition(slug, "enable")
-        assert error.value.code == "comparison_receipt_required"
+        if slug in RECEIPT_GATED_SKILLS:
+            assert not (catalog.native_root / native_name).exists()
+            with pytest.raises(CapabilityError) as error:
+                catalog.selection(slug)
+            assert error.value.code == "capability_disabled"
+            with pytest.raises(CapabilityError) as error:
+                catalog.transition(slug, "enable")
+            assert error.value.code == "comparison_receipt_required"
+        else:
+            assert (catalog.native_root / native_name).exists()
+            assert catalog.selection(slug)["id"] == slug
 
 
 def _version_script_digest(catalog: CapabilityCatalog, slug: str, version: int) -> str:
@@ -429,6 +439,11 @@ def test_known_initial_stage3_builtin_is_migrated_without_reusing_receipt_or_pro
     row["status"] = "enabled"
     native_name = row["versions"][str(old_version)]["native_name"]
     native = catalog.native_root / native_name
+    if native.exists():
+        native.chmod(0o700)
+        for item in native.rglob("*"):
+            item.chmod(0o700)
+        shutil.rmtree(native)
     native.mkdir()
     (native / "SKILL.md").write_text("unsafe initial projection", encoding="utf-8")
     catalog.data["comparison_receipts"][f"{slug}:{old_version}"] = {
@@ -441,19 +456,31 @@ def test_known_initial_stage3_builtin_is_migrated_without_reusing_receipt_or_pro
     upgraded = CapabilityCatalog(tmp_path)
     migrated = upgraded.row(slug)
 
-    assert migrated["version"] == old_version + 1
-    assert migrated["status"] == "disabled"
+    assert migrated["version"] >= old_version + 1
+    assert migrated["status"] == builtin_initial_status(slug)
     assert upgraded.comparison_receipt(slug) is None
-    assert not native.exists()
-    migrated_native_name = migrated["versions"][str(migrated["version"])]["native_name"]
-    assert not (upgraded.native_root / migrated_native_name).exists()
+    if slug in RECEIPT_GATED_SKILLS:
+        assert not native.exists()
+        migrated_native_name = migrated["versions"][str(migrated["version"])]["native_name"]
+        assert not (upgraded.native_root / migrated_native_name).exists()
+    else:
+        assert (upgraded.native_root / native_name / "SKILL.md").read_text(
+            encoding="utf-8"
+        ) != "unsafe initial projection"
 
 
 @pytest.mark.parametrize("slug", tuple(PARENT_STAGE3_SCRIPT_DIGESTS))
 def test_direct_parent_stage3_builtin_is_migrated_without_reusing_valid_v2_receipt(
     slug, tmp_path, monkeypatch
 ):
+    from app.research_web.capabilities import catalog as catalog_module
+
     monkeypatch.setenv("RESEARCH_COMPARISON_REGISTRAR_KEY", REGISTRAR_KEY_HEX)
+    monkeypatch.setattr(
+        catalog_module,
+        "RECEIPT_GATED_SKILLS",
+        RECEIPT_GATED_SKILLS | {slug},
+    )
     catalog = CapabilityCatalog(tmp_path)
     row = catalog.row(slug)
     old_version = row["version"]
@@ -471,7 +498,7 @@ def test_direct_parent_stage3_builtin_is_migrated_without_reusing_valid_v2_recei
     row["status"] = "enabled"
     old_native_name = row["versions"][str(old_version)]["native_name"]
     old_native = catalog.native_root / old_native_name
-    old_native.mkdir()
+    old_native.mkdir(exist_ok=True)
     (old_native / "SKILL.md").write_text("direct parent projection", encoding="utf-8")
     catalog.save()
 
