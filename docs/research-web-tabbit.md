@@ -1,5 +1,7 @@
 # Research Web Tabbit 集成
 
+> **2026-12-08 DataHub 运行时工具清单同步核对**：`runtime/datahub-tools-schema.json` 同步 `get_stock_kline.adjustment` 复权选项定义，不涉及 Tabbit Profile、页面授权、claim、一次性正文 token 或浏览器审批边界。
+
 股市分析 Skill 可使用用户提供的材料。需要打开外部公告或网页时，适用现有浏览器和来源审批。
 
 知识单轮的可信 caller 由原生执行元数据注入，正式读取要求获准根会话当前首 turn；这个身份检查不授权 Tabbit、任意 URL、浏览器工具或目录访问。普通浏览器审批、来源工具和 current 资料读取保留原边界，正式 scope 失败不借浏览器或 current 降级，见[单轮资料合同](research-web-weknora.md#host-批准范围的单轮研究)。

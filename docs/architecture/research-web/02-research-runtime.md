@@ -1,5 +1,7 @@
 # 研究协议、执行状态与恢复
 
+> **2026-12-08 运行时工具清单与情报聚合契约同步**：`runtime/datahub-tools-schema.json` 同步 `get_stock_kline.adjustment`（`none` / `qfq` / `hfq`）枚举定义，总工具数仍维持 63 项；新增情报中心只读聚合端点及 OpenAPI 参数文档不改变 DSH 执行协议、会话恢复状态机或 Automation 调度边界。
+
 > **2026-12-07 账号会话撤销与技能前端升级核对**：本次多用户账号自助改密与撤销其他设备会话仅操作浏览器会话与 OAuth 令牌，不自动取消正在执行的研究会话或修改 DSH 协议/恢复状态机；技能工作区前端展示升级保持原能力执行与 Automation 定时任务调度契约不变。
 
 > **2026-12-03 Phase 2 DSH 52 工具收敛与状态投影**：内部 DSH 运行时（`runtime/public-data.mjs`、`guard.mjs`、`research-tools.mjs`、`launch_runtime.py`）与 HTTP/MCP/`./rwb data` CLI 统一注册同一套 **52 个 Wind 七域规范业务工具**（通过 `datahub-tools-schema.json` 的 DSH 子集投影加载，不再注册旧 `datahub_*` 主动工具），`live_acceptance_control` 与 `guard.mjs` 验收工具切换为 `get_fund_detail`；`projection.py` 同步识别 52 工具与 `rwb_query_latest_cls_news` 以准确投影失败状态，`automation/service.py` 拒绝新建旧 `datahub_*` 工具但保留已锁定 SHA256 任务的只读启用/重放。
