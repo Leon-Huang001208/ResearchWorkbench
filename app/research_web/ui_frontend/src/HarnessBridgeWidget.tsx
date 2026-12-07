@@ -467,11 +467,13 @@ export function HarnessBridgeWidget() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     (window as unknown as Record<string, unknown>).__RWB_HARNESS_HAS_PRIMARY_SKILL__ = Boolean(primarySkill);
-    window.dispatchEvent(
-      new CustomEvent('rwb:harness-state', {
-        detail: { hasPrimarySkill: Boolean(primarySkill), primarySkillId: primarySkill?.id || '' },
-      }),
-    );
+    if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      window.dispatchEvent(
+        new CustomEvent('rwb:harness-state', {
+          detail: { hasPrimarySkill: Boolean(primarySkill), primarySkillId: primarySkill?.id || '' },
+        }),
+      );
+    }
   }, [primarySkill]);
 
   useEffect(() => {

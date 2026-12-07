@@ -48,6 +48,19 @@ export function isCnEquitySymbol(symbol) {
   return /^[0-9]{6}\.(SH|SZ|BJ)$/.test(String(symbol || '').trim().toUpperCase());
 }
 
+/** Read recently viewed asset symbols from browser storage without coupling app.mjs to storage globals. */
+export function readRecentAssetSymbols(accountId = 'single-user') {
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage || typeof storage.getItem !== 'function') return [];
+    const raw = storage.getItem(`rwb.asset.recent.v1:${String(accountId || 'single-user')}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.map((row) => row?.symbol).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
 function extractRows(result) {
   if (!result || typeof result !== 'object') return [];
   if (Array.isArray(result.rows)) return result.rows;

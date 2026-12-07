@@ -47,7 +47,7 @@ import { createCapabilityActions } from './capability-actions.mjs';
 import { createClawActions } from './claw-actions.mjs';
 import { createAssetPageBridge } from './asset-page-bridge.mjs';
 import { mountGlobalQuickSearch } from './global-quick-search.mjs';
-import { normalizeAssetSymbol } from './asset-datahub.mjs';
+import { normalizeAssetSymbol, readRecentAssetSymbols } from './asset-datahub.mjs';
 import { readWorkbenchQuery, renderWorkbench, startWorkbenchQuery } from './workbench.mjs';
 import { readAssetObservation } from './asset-workspace.mjs';
 import { assetHref, assetTopicKey } from './asset-navigation.mjs';
@@ -2363,15 +2363,8 @@ async function loadAssetWorkspace(current = workbenchOwner(), { reload = false }
     const wlSymbols = (assetBridge.state.watchlists || []).flatMap((list) =>
       (list?.items || []).map((item) => item?.asset || item?.symbol).filter(Boolean),
     );
-    let recentSymbols = [];
-    try {
-      const acct = String(globalThis.__RWB_USER_ID__ || state.account?.id || 'single-user');
-      const raw = globalThis.localStorage?.getItem(`rwb.asset.recent.v1:${acct}`);
-      const parsed = raw ? JSON.parse(raw) : [];
-      if (Array.isArray(parsed)) recentSymbols = parsed.map((r) => r?.symbol).filter(Boolean);
-    } catch {
-      recentSymbols = [];
-    }
+    const acct = String(globalThis.__RWB_USER_ID__ || state.account?.id || 'single-user');
+    const recentSymbols = readRecentAssetSymbols(acct);
     const allSymbols = [...new Set([...wlSymbols, ...recentSymbols])];
     if (allSymbols.length) {
       const firstPreview = wlSymbols[0] || recentSymbols[0];

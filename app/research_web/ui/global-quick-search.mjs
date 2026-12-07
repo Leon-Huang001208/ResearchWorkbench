@@ -30,7 +30,14 @@ export function mountGlobalQuickSearch({
   win = globalThis.window,
   debounceMs = 120,
 } = {}) {
-  if (!doc?.body || !api?.searchAssets) return { dispose() {} };
+  if (
+    !doc?.body ||
+    typeof doc.body.appendChild !== 'function' ||
+    typeof doc.createElement !== 'function' ||
+    !api?.searchAssets
+  ) {
+    return { dispose() {} };
+  }
 
   const existing = doc.getElementById('rwb-global-quick-search');
   if (existing) existing.remove();
