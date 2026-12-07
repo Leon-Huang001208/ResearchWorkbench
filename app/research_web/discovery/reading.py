@@ -89,12 +89,54 @@ def make_datahub_reader(datahub, *, scope_key: str = "discovery"):
     return read
 
 
-async def build_feed(reader, previous, horizon, acquired, event_limit=60):
-    results = await asyncio.gather(
+def make_cls_reader(datahub, *, scope_key: str = "discovery", limit: int = 60):
+    async def read_cls():
+        try:
+            result = await datahub.query_system(
+                scope_key,
+                "get_financial_news",
+                {"limit": limit},
+                refresh=True,
+            )
+        except StoreError as exc:
+            raise RuntimeFailure(exc.code, exc.status, exc.message) from exc
+        if not result.get("data_success") and result.get("status") not in {
+            "partial",
+            "snapshot",
+            "complete",
+        }:
+            codes = result.get("limitations") or []
+            code = str(codes[0]) if codes else "cls_upstream_unavailable"
+            raise RuntimeFailure(code, 502, "财联社快讯暂不可用")
+        rows = result.get("rows")
+        if not isinstance(rows, list):
+            dataset_id = result.get("dataset_id")
+            if isinstance(dataset_id, str) and dataset_id:
+                try:
+                    raw_rows = datahub.snapshots.read(scope_key, dataset_id, "rows.json")
+                    parsed = json.loads(raw_rows)
+                    rows = parsed if isinstance(parsed, list) else []
+                except (StoreError, ValueError, TypeError):
+                    rows = []
+            else:
+                rows = list(result.get("sample") or [])
+        return rows
+
+    return read_cls
+
+
+def _dedupe_title_key(title: str) -> str:
+    return "".join(ch for ch in (title or "").casefold() if ch.isalnum())[:80]
+
+
+async def build_feed(reader, previous, horizon, acquired, event_limit=60, *, cls_reader=None):
+    tasks = [
         reader("/intelligence", {"impact": "medium_high", "view": "compact"}),
         reader("/radar"),
-        return_exceptions=True,
-    )
+    ]
+    if cls_reader is not None:
+        tasks.append(cls_reader())
+    results = await asyncio.gather(*tasks, return_exceptions=True)
     for value in results:
         if isinstance(value, asyncio.CancelledError):
             raise value
@@ -102,86 +144,147 @@ async def build_feed(reader, previous, horizon, acquired, event_limit=60):
     acquired = datetime.now(UTC).isoformat()
     old = previous or {}
     values, proofs, freshness, errors = {}, {}, {}, []
-    for lane, response in zip(("events", "news"), results):
+    source_health: dict[str, dict[str, Any]] = {}
+    events_response = results[0]
+    radar_response = results[1]
+    cls_response = results[2] if cls_reader is not None else None
+
+    # Lane 1: Golddata events
+    try:
+        if isinstance(events_response, BaseException):
+            raise events_response
+        if not isinstance(events_response, dict) or not isinstance(
+            events_response.get("reading"), list
+        ):
+            raise TypeError("events_schema_invalid")
+        logical = {
+            x["id"]: x.get("name", x["id"])
+            for x in objects(events_response.get("logics"))
+            if isinstance(x.get("id"), str)
+        }
+        counters = {x.get("id") for x in objects(events_response.get("challenges"))}
+        ordered = sorted(
+            objects(events_response["reading"]),
+            key=lambda x: stamp(x.get("first_public_at")) or "",
+            reverse=True,
+        )
+        selected, seen = [], set()
+        for event in ordered:
+            item = theme(event, acquired, logical, event.get("id") in counters)
+            if item is None or item["id"] in seen or item["id"].startswith("news-"):
+                continue
+            seen.add(item["id"])
+            item.update(
+                source_kind="event",
+                published_at=stamp(event.get("first_public_at")),
+                event_updated_at=stamp(event.get("updated_at")),
+                judgment_as_of=stamp(event.get("judgment_as_of")),
+                publisher=SOURCE_LABEL,
+            )
+            selected.append(item)
+            proofs[item["id"]] = projection(event)
+            if len(selected) >= event_limit:
+                break
+        daily = events_response.get("daily_reading")
+        if isinstance(daily, dict) and daily.get("analysis_error"):
+            errors.append(
+                {
+                    "code": "upstream_judgment_unverified",
+                    "message": "上游精选判断有核验缺口，不能作为已验证结论。",
+                }
+            )
+        meta = {
+            "source_as_of": stamp(events_response.get("as_of")),
+            "cache_status": (
+                "expired"
+                if events_response.get("cache_stale") is True
+                else (
+                    "not_expired" if events_response.get("cache_stale") is False else "not_reported"
+                )
+            ),
+        }
+        bounded = len(ordered) > len(selected)
+        values["events"] = selected
+        freshness["events"] = {
+            **meta,
+            "status": "ready" if selected else "empty",
+            "retrieved_at": acquired,
+            "last_attempt_at": attempted,
+            "latest_published_at": max((x.get("published_at") or "" for x in selected), default="")
+            or None,
+            "bounded": bounded,
+        }
+        source_health["golddata_events"] = {
+            "label": "Golddata 事件",
+            "status": freshness["events"]["status"],
+            "count": len(selected),
+            "retrieved_at": acquired,
+        }
+    except (
+        HTTPException,
+        DiscoveryError,
+        RuntimeFailure,
+        OSError,
+        ValueError,
+        TypeError,
+        TimeoutError,
+    ) as exc:
+        values["events"] = copy.deepcopy(old.get("events", old.get("themes", [])))
+        previous_meta = copy.deepcopy(old.get("freshness", {}).get("events", {}))
+        freshness["events"] = {
+            **previous_meta,
+            "status": "unavailable",
+            "retrieved_at": previous_meta.get(
+                "retrieved_at", old.get("retrieved_at") if values["events"] else None
+            ),
+            "last_attempt_at": attempted,
+        }
+        source_health["golddata_events"] = {
+            "label": "Golddata 事件",
+            "status": "unavailable",
+            "count": 0,
+            "retrieved_at": freshness["events"].get("retrieved_at"),
+        }
+        errors.append(
+            {
+                "code": "discovery_events_unavailable",
+                "message": "本次事件研判读取失败，保留上次资料。",
+            }
+        )
+        log.warning("discovery_read_lane_failed", lane="events", error_type=type(exc).__name__)
+
+    # Lane 2: Real-time News (Golddata Radar + optional CLS 7x24 with independent graceful degradation)
+    merged_records: dict[str, dict[str, Any]] = {}
+    seen_urls: set[str] = set()
+    seen_titles: set[str] = set()
+    radar_meta: dict[str, Any] = {}
+    radar_ok = False
+    cls_ok = False
+
+    # 2a. CLS 7x24 (when configured)
+    if cls_reader is not None:
         try:
-            if isinstance(response, BaseException):
-                raise response
-            if lane == "events":
-                if not isinstance(response, dict) or not isinstance(response.get("reading"), list):
-                    raise ValueError("events_schema_invalid")
-                logical = {
-                    x["id"]: x.get("name", x["id"])
-                    for x in objects(response.get("logics"))
-                    if isinstance(x.get("id"), str)
-                }
-                counters = {x.get("id") for x in objects(response.get("challenges"))}
-                ordered = sorted(
-                    objects(response["reading"]),
-                    key=lambda x: stamp(x.get("first_public_at")) or "",
-                    reverse=True,
-                )
-                selected, seen = [], set()
-                for event in ordered:
-                    item = theme(event, acquired, logical, event.get("id") in counters)
-                    if item is None or item["id"] in seen or item["id"].startswith("news-"):
-                        continue
-                    seen.add(item["id"])
-                    item.update(
-                        source_kind="event",
-                        published_at=stamp(event.get("first_public_at")),
-                        event_updated_at=stamp(event.get("updated_at")),
-                        judgment_as_of=stamp(event.get("judgment_as_of")),
-                        publisher=SOURCE_LABEL,
-                    )
-                    selected.append(item)
-                    proofs[item["id"]] = projection(event)
-                    if len(selected) >= event_limit:
-                        break
-                daily = response.get("daily_reading")
-                if isinstance(daily, dict) and daily.get("analysis_error"):
-                    errors.append(
-                        {
-                            "code": "upstream_judgment_unverified",
-                            "message": "上游精选判断有核验缺口，不能作为已验证结论。",
-                        }
-                    )
-                meta = {
-                    "source_as_of": stamp(response.get("as_of")),
-                    "cache_status": (
-                        "expired"
-                        if response.get("cache_stale") is True
-                        else (
-                            "not_expired"
-                            if response.get("cache_stale") is False
-                            else "not_reported"
-                        )
-                    ),
-                }
-                bounded = len(ordered) > len(selected)
-            else:
-                records = news.collect(response)
-                ordered = sorted(
-                    records.values(), key=lambda x: x["published_at"] or "", reverse=True
-                )
-                selected = [news.theme(x, acquired) for x in ordered[: news.MAX_NEWS]]
-                for item in selected:
-                    proofs[item["id"]] = {
-                        "source_kind": "news",
-                        "content_sha256": item["materials"][0]["content_sha256"],
-                    }
-                meta = news.observation(response)
-                bounded = len(ordered) > len(selected)
-            values[lane] = selected
-            freshness[lane] = {
-                **meta,
-                "status": "ready" if selected else "empty",
+            if isinstance(cls_response, BaseException):
+                raise cls_response
+            cls_records = news.collect_cls(cls_response)
+            cls_ok = True
+            for rec in sorted(
+                cls_records.values(), key=lambda x: x["published_at"] or "", reverse=True
+            ):
+                url = rec["identity"].get("url")
+                tkey = _dedupe_title_key(rec["record"].get("title", ""))
+                if (url and url in seen_urls) or (tkey and tkey in seen_titles):
+                    continue
+                if url:
+                    seen_urls.add(url)
+                if tkey:
+                    seen_titles.add(tkey)
+                merged_records[rec["id"]] = rec
+            source_health["cls"] = {
+                "label": "财联社 7×24",
+                "status": "ready" if cls_records else "empty",
+                "count": len(cls_records),
                 "retrieved_at": acquired,
-                "last_attempt_at": attempted,
-                "latest_published_at": max(
-                    (x.get("published_at") or "" for x in selected), default=""
-                )
-                or None,
-                "bounded": bounded,
             }
         except (
             HTTPException,
@@ -192,46 +295,127 @@ async def build_feed(reader, previous, horizon, acquired, event_limit=60):
             TypeError,
             TimeoutError,
         ) as exc:
-            # Read failures remain lane-specific. Old bytes never acquire a new read timestamp.
-            values[lane] = copy.deepcopy(
-                old.get(lane, old.get("themes", []) if lane == "events" else [])
-            )
-            previous_meta = copy.deepcopy(old.get("freshness", {}).get(lane, {}))
-            freshness[lane] = {
-                **previous_meta,
+            source_health["cls"] = {
+                "label": "财联社 7×24",
                 "status": "unavailable",
-                "retrieved_at": previous_meta.get(
-                    "retrieved_at", old.get("retrieved_at") if values[lane] else None
-                ),
-                "last_attempt_at": attempted,
+                "count": 0,
+                "retrieved_at": None,
             }
+            log.warning("discovery_cls_lane_failed", error_type=type(exc).__name__)
+
+    # 2b. Golddata Radar
+    try:
+        if isinstance(radar_response, BaseException):
+            raise radar_response
+        radar_records = news.collect(radar_response)
+        radar_meta = news.observation(radar_response)
+        radar_ok = True
+        for rec in sorted(
+            radar_records.values(), key=lambda x: x["published_at"] or "", reverse=True
+        ):
+            url = rec["identity"].get("url")
+            tkey = _dedupe_title_key(rec["record"].get("title", ""))
+            if (
+                rec["id"] in merged_records
+                or (url and url in seen_urls)
+                or (tkey and tkey in seen_titles)
+            ):
+                continue
+            if url:
+                seen_urls.add(url)
+            if tkey:
+                seen_titles.add(tkey)
+            merged_records[rec["id"]] = rec
+        source_health["golddata_radar"] = {
+            "label": "Golddata 雷达",
+            "status": "ready" if radar_records else "empty",
+            "count": len(radar_records),
+            "retrieved_at": acquired,
+        }
+    except (
+        HTTPException,
+        DiscoveryError,
+        RuntimeFailure,
+        OSError,
+        ValueError,
+        TypeError,
+        TimeoutError,
+    ) as exc:
+        source_health["golddata_radar"] = {
+            "label": "Golddata 雷达",
+            "status": "unavailable",
+            "count": 0,
+            "retrieved_at": None,
+        }
+        log.warning("discovery_read_lane_failed", lane="news", error_type=type(exc).__name__)
+
+    if radar_ok or cls_ok:
+        ordered_news = sorted(
+            merged_records.values(), key=lambda x: x["published_at"] or "", reverse=True
+        )
+        selected_news = [news.theme(x, acquired) for x in ordered_news[: news.MAX_NEWS]]
+        for item in selected_news:
+            proofs[item["id"]] = {
+                "source_kind": "news",
+                "content_sha256": item["materials"][0]["content_sha256"],
+            }
+        bounded_news = len(ordered_news) > len(selected_news)
+        values["news"] = selected_news
+        freshness["news"] = {
+            **radar_meta,
+            "status": "ready" if selected_news else "empty",
+            "retrieved_at": acquired,
+            "last_attempt_at": attempted,
+            "latest_published_at": max(
+                (x.get("published_at") or "" for x in selected_news), default=""
+            )
+            or None,
+            "bounded": bounded_news,
+        }
+        if not radar_ok and cls_ok:
             errors.append(
                 {
-                    "code": "discovery_" + lane + "_unavailable",
-                    "message": (
-                        "本次原始资讯读取失败，保留上次资料。"
-                        if lane == "news"
-                        else "本次事件研判读取失败，保留上次资料。"
-                    ),
+                    "code": "discovery_radar_unavailable",
+                    "message": "Golddata 雷达暂不可用，当前仅展示财联社 7×24 实时电报。",
                 }
             )
-            log.warning("discovery_read_lane_failed", lane=lane, error_type=type(exc).__name__)
-    if all(x["status"] == "unavailable" for x in freshness.values()) and not previous:
+    else:
+        values["news"] = copy.deepcopy(old.get("news", []))
+        previous_meta = copy.deepcopy(old.get("freshness", {}).get("news", {}))
+        freshness["news"] = {
+            **previous_meta,
+            "status": "unavailable",
+            "retrieved_at": previous_meta.get(
+                "retrieved_at", old.get("retrieved_at") if values["news"] else None
+            ),
+            "last_attempt_at": attempted,
+        }
+        errors.append(
+            {
+                "code": "discovery_news_unavailable",
+                "message": "本次原始资讯读取失败，保留上次资料。",
+            }
+        )
+
+    freshness["sources"] = source_health
+    lane_statuses = [freshness["events"]["status"], freshness["news"]["status"]]
+    if all(status == "unavailable" for status in lane_statuses) and not previous:
         raise DiscoveryError("发现来源暂不可用，请稍后重试", "discovery_source_unavailable", 502)
     themes = values["news"] + values["events"]
-    any_ready = any(x["status"] in {"ready", "empty"} for x in freshness.values())
+    any_ready = any(status in {"ready", "empty"} for status in lane_statuses)
     value = {
         "feed_id": str(uuid4()),
         "horizon": horizon,
         "cutoff": acquired,
         "retrieved_at": acquired if any_ready else old.get("retrieved_at"),
         "source": SOURCE,
-        "source_label": SOURCE_LABEL,
+        "source_label": "财联社 7×24 · Golddata" if cls_ok else SOURCE_LABEL,
         "source_as_of": freshness["events"].get("source_as_of"),
         # Legacy aggregate flag remains conservative; modern UI uses the individual lanes.
         "stale": any(
-            x["status"] == "unavailable" or x.get("cache_status") == "expired"
-            for x in freshness.values()
+            freshness[lane]["status"] == "unavailable"
+            or freshness[lane].get("cache_status") == "expired"
+            for lane in ("events", "news")
         ),
         "state": "stale" if not any_ready else "ready" if themes else "empty",
         "themes": themes,
@@ -239,7 +423,7 @@ async def build_feed(reader, previous, horizon, acquired, event_limit=60):
         "freshness": freshness,
         "errors": errors,
         "source_policy": SOURCE_POLICY,
-        "bounded": any(x.get("bounded") for x in freshness.values()),
+        "bounded": any(freshness[lane].get("bounded") for lane in ("events", "news")),
         "limitations": [
             "原始资讯先展示；未关联研判不证明上游没有分析。",
             "资讯发布时间、事件更新时间、研判截止与Host读取时间分别保存；未知时间不补造。",

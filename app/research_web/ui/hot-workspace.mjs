@@ -69,7 +69,7 @@ export function renderHotWorkspace(state, { settings = false } = {}) {
 }
 
 export function createHotController({ api, onChange = () => {}, isActive = () => true, uuid = () => crypto.randomUUID() }) {
-  const state = { view:'events', status:null, config:null, channels:[], plans:[], planRuns:[], selectedPlan:'', editPlan:'', editPlanVersion:0, planDraft:null, follows:[], sources:[], events:[], detail:null, filters:{sort:'recent'}, cutoff:'', offset:0, hasMore:false, loading:false, busy:false, error:'', message:'', pending:null, editChannel:'', editVersion:0, channelDraft:null, selectedMaterialIds:[], selectionKey:'', briefs:[], brief:null, briefCutoff:'', briefOffset:0, briefHasMore:false, researchDraft:null, researchRows:[], researchOffset:0, researchHasMore:false };
+  const state = { view:'events', status:null, config:null, insights:null, insightsLoading:false, insightsError:'', watchlists:[], channels:[], plans:[], planRuns:[], selectedPlan:'', editPlan:'', editPlanVersion:0, planDraft:null, follows:[], sources:[], events:[], detail:null, filters:{sort:'recent'}, cutoff:'', offset:0, hasMore:false, loading:false, busy:false, error:'', message:'', pending:null, editChannel:'', editVersion:0, channelDraft:null, selectedMaterialIds:[], selectionKey:'', briefs:[], brief:null, briefCutoff:'', briefOffset:0, briefHasMore:false, researchDraft:null, researchRows:[], researchOffset:0, researchHasMore:false };
   let generation = 0, detailGeneration = 0, briefGeneration = 0, planGeneration = 0, lastRoute = {page:'workbench',section:'hot'};
   const current = (ticket) => ticket === generation && isActive();
   async function loadEvents(ticket, append = false) {
@@ -96,10 +96,29 @@ export function createHotController({ api, onChange = () => {}, isActive = () =>
     const selection = ++briefGeneration, data = await api.hotBrief(id,{version});
     if (current(ticket) && selection === briefGeneration) {state.brief = data;onChange();}
   }
+  async function loadInsights(ticket, refresh = false) {
+    if (typeof api.hotInsights !== 'function') return;
+    state.insightsLoading = true; state.insightsError = ''; onChange();
+    try {
+      const [insightsRes, watchRes] = await Promise.all([
+        api.hotInsights(refresh),
+        typeof api.watchlists === 'function' ? api.watchlists().catch(() => null) : Promise.resolve(null),
+      ]);
+      if (!current(ticket)) return;
+      if (insightsRes && typeof insightsRes === 'object') state.insights = insightsRes;
+      if (watchRes && Array.isArray(watchRes.items)) state.watchlists = watchRes.items;
+    } catch (error) {
+      safeLog('hot_insights_read_failed');
+      if (current(ticket)) state.insightsError = error.message || '热点洞察读取失败。';
+    } finally {
+      if (current(ticket)) { state.insightsLoading = false; onChange(); }
+    }
+  }
   async function activate(route) {
     lastRoute = route; detailGeneration++; briefGeneration++; planGeneration++;state.planRuns=[];state.selectedPlan=''; state.brief = null; const ticket = ++generation; state.view = route.page === 'settings' ? 'configuration' : route.hotView || 'events'; state.loading = true; state.error = ''; state.detail = null; onChange();
+    const insightsTask = route.page !== 'settings' ? loadInsights(ticket, false) : Promise.resolve();
     try {
-      if (state.view === 'research') { const data=await api.hotResearchResults({limit:10,offset:0}); if(current(ticket)){state.researchRows=data.items;state.researchOffset=0;state.researchHasMore=data.hasMore;} return; }
+      if (state.view === 'research') { const data=await api.hotResearchResults({limit:10,offset:0}); if(current(ticket)){state.researchRows=data.items;state.researchOffset=0;state.researchHasMore=data.hasMore;} await insightsTask; return; }
       const [status, configuration] = await Promise.all([api.hotStatus(), api.hotConfiguration()]);
       if (!current(ticket)) return;
       state.status = status; state.config = configuration.config;
@@ -111,6 +130,7 @@ export function createHotController({ api, onChange = () => {}, isActive = () =>
         else if (state.view === 'sources') { const sources = await api.hotSources(); if (current(ticket)) state.sources = sources.items; }
         else if (state.view === 'events') { await loadEvents(ticket); if (route.hotEventId) await selectDetail(route.hotEventId, ticket); }
       } else { state.channels = []; state.sources = []; state.events = []; state.briefs = []; state.cutoff = ''; state.hasMore = false; }
+      await insightsTask;
     } catch (error) { safeLog('hot_read_failed'); if (current(ticket)) state.error = error.message || '热点读取失败。'; }
     finally { if (current(ticket)) { state.loading = false; onChange(); } }
   }
@@ -193,6 +213,7 @@ export function createHotController({ api, onChange = () => {}, isActive = () =>
         catch(error){safeLog('hot_result_page_failed');if(current(ticket))state.error=error.message||'研究分页读取失败。';}
         finally{if(current(ticket)){state.loading=false;onChange();}}return;
       }
+      if (action === 'refresh-insights') return await loadInsights(generation, true);
       if (action === 'refresh') return await activate(lastRoute);
       if (action === 'feed-channel' || action === 'feed-sort') {
         if(state.loading||state.busy||state.pending)return;

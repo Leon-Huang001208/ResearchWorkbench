@@ -188,20 +188,39 @@ test('same-asset tab route is handled before full-page reset and never scrolls a
   assert.doesNotMatch(bridge.slice(bridge.indexOf('function mountIndicators('), bridge.indexOf('function mountSearchSlot(')), /scrollIntoView/);
 });
 
-test('non-history updates never reconfigure the existing chart or its selected date and viewport', async () => {
+async function buildBridgeSandbox({ assetDataHub, personalState, getState, assetChart }) {
   const bridge = await readFile(new URL('../../app/research_web/ui/asset-page-bridge.mjs', import.meta.url), 'utf8');
-  const source = bridge.slice(bridge.indexOf('function activeDataHubSnapshot()'), bridge.indexOf('function setMetricsDrawer('));
-  const { normalizeAssetSymbol } = await import('../../app/research_web/ui/asset-datahub.mjs');
+  const functions = bridge.slice(bridge.indexOf('function activeDataHubSnapshot()'), bridge.indexOf('function setMetricsDrawer('));
+  const { normalizeAssetSymbol, detectAssetType, lookupCatalogAsset } = await import('../../app/research_web/ui/asset-datahub.mjs');
+  const toNum = (v) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
+  return new Function(
+    'assetDataHub', 'personalState', 'getState', 'assetChart', 'normalizeAssetSymbol', 'detectAssetType', 'lookupCatalogAsset', 'appendLiveQuoteBar', 'toNum', 'computeEightMonthVisibleBars', 'enrichBarsForChips', 'deriveShareBasis', 'buildTerminalQuote',
+    `const emptyAssetHistory = Object.freeze([]); let configuredAssetHistory = null; let configuredAssetSignature = ''; ${functions}; return { metadata: terminalMetadata, configure: configureTerminal };`,
+  )(
+    assetDataHub,
+    personalState,
+    getState,
+    assetChart,
+    normalizeAssetSymbol,
+    detectAssetType,
+    lookupCatalogAsset,
+    (rows) => rows,
+    toNum,
+    () => 120,
+    (rows) => rows,
+    () => 0,
+    () => null,
+  );
+}
+
+test('non-history updates never reconfigure the existing chart or its selected date and viewport', async () => {
   const bars = [{ date: '2026-10-20', close: 10 }];
   const assetDataHub = { state: { symbol: '600519.SH', data: { symbol: '600519.SH', klineRows: bars, klineMeta: { provider: 'tinysoft', asOf: '2026-10-20' }, quote: { name: '贵州茅台' } } } };
   const personalState = { preferences: { panels: ['volume', 'macd'] } };
   const state = { route: route('overview') };
   const chartState = { selectedDate: '2026-10-20', start: 12, end: 80 }; let configurations = 0;
   const chart = { configure() { configurations++; return chartState; } };
-  const configure = new Function(
-    'assetDataHub', 'personalState', 'getState', 'assetChart', 'normalizeAssetSymbol', 'enrichBarsForChips', 'deriveShareBasis', 'buildTerminalQuote',
-    `const emptyAssetHistory = Object.freeze([]); let configuredAssetHistory = null; let configuredAssetSignature = ''; ${source}; return configureTerminal;`
-  )(assetDataHub, personalState, () => state, chart, normalizeAssetSymbol, rows => rows, () => 0, () => null);
+  const { configure } = await buildBridgeSandbox({ assetDataHub, personalState, getState: () => state, assetChart: chart });
   configure(); assert.equal(configurations, 1);
   state.route = route('financials');
   assetDataHub.state.data = { ...assetDataHub.state.data, financials: [{ revenue: 0 }] };
@@ -238,21 +257,15 @@ test('same-asset route executes only topic loaders and preserves the main scroll
 
 test('actual app metadata reflects active DataHub kline provider and reconfigures on provider changes', async () => {
   const { createAssetChartController } = await import('../../app/research_web/ui/asset-chart.mjs');
-  const { normalizeAssetSymbol } = await import('../../app/research_web/ui/asset-datahub.mjs');
-  const bridge = await readFile(new URL('../../app/research_web/ui/asset-page-bridge.mjs', import.meta.url), 'utf8');
-  const functions = bridge.slice(bridge.indexOf('function activeDataHubSnapshot()'), bridge.indexOf('function setMetricsDrawer('));
   let configurations = 0;
   const chart = createAssetChartController();
   const assetDataHub = { state: { symbol: '600519.SH', data: { symbol: '600519.SH', klineRows: [{ date: '2026-10-20', open: 10, high: 12, low: 9, close: 11 }], klineMeta: { provider: 'tinysoft', asOf: '2026-10-20' }, quote: { name: '贵州茅台' } } } };
   const personalState = { preferences: { panels: [] } };
   const wrapped = { configure(...args) { configurations++; return chart.configure(...args); } };
   const stateObj = { route: route('overview') };
-  const { metadata, configure } = new Function(
-    'assetDataHub', 'personalState', 'getState', 'assetChart', 'normalizeAssetSymbol', 'enrichBarsForChips', 'deriveShareBasis', 'buildTerminalQuote',
-    `const emptyAssetHistory = Object.freeze([]); let configuredAssetHistory = null; let configuredAssetSignature = ''; ${functions}; return { metadata: terminalMetadata, configure: configureTerminal };`
-  )(assetDataHub, personalState, () => stateObj, wrapped, normalizeAssetSymbol, rows => rows, () => 0, () => null);
+  const { metadata, configure } = await buildBridgeSandbox({ assetDataHub, personalState, getState: () => stateObj, assetChart: wrapped });
   configure(); assert.equal(metadata().historySource, 'tinysoft'); assert.equal(chart.getState().historySource, 'tinysoft');
-  assert.equal(metadata().canLoadHistory, false);
+  assert.equal(metadata().canLoadHistory, true);
   assetDataHub.state.data.klineMeta = { provider: 'akshare', asOf: '2026-10-20' };
   configure(); assert.equal(configurations, 2); assert.equal(metadata().historySource, 'akshare'); assert.equal(chart.getState().historySource, 'akshare');
   assetDataHub.state.data.klineMeta = {};
@@ -262,17 +275,11 @@ test('actual app metadata reflects active DataHub kline provider and reconfigure
 
 test('actual app rejects stale DataHub snapshot from another symbol', async () => {
   const { createAssetChartController } = await import('../../app/research_web/ui/asset-chart.mjs');
-  const { normalizeAssetSymbol } = await import('../../app/research_web/ui/asset-datahub.mjs');
-  const bridge = await readFile(new URL('../../app/research_web/ui/asset-page-bridge.mjs', import.meta.url), 'utf8');
-  const functions = bridge.slice(bridge.indexOf('function activeDataHubSnapshot()'), bridge.indexOf('function setMetricsDrawer('));
   const chart = createAssetChartController();
   const assetDataHub = { state: { symbol: '600519.SH', data: { symbol: '000001.SZ', klineRows: [{ date: '2026-10-20', open: 10, high: 12, low: 9, close: 11 }], klineMeta: { provider: 'tinysoft', asOf: '2026-10-20' } } } };
   const personalState = { preferences: { panels: [] } };
   const stateObj = { route: route('overview') };
-  const { metadata, configure } = new Function(
-    'assetDataHub', 'personalState', 'getState', 'assetChart', 'normalizeAssetSymbol', 'enrichBarsForChips', 'deriveShareBasis', 'buildTerminalQuote',
-    `const emptyAssetHistory = Object.freeze([]); let configuredAssetHistory = null; let configuredAssetSignature = ''; ${functions}; return { metadata: terminalMetadata, configure: configureTerminal };`
-  )(assetDataHub, personalState, () => stateObj, chart, normalizeAssetSymbol, rows => rows, () => 0, () => null);
+  const { metadata, configure } = await buildBridgeSandbox({ assetDataHub, personalState, getState: () => stateObj, assetChart: chart });
   configure();
   assert.equal(metadata().historySource, 'datahub');
   assert.equal(metadata().asset, '600519.SH');
@@ -281,17 +288,11 @@ test('actual app rejects stale DataHub snapshot from another symbol', async () =
 
 test('actual app chart reconfigures cleanly when switching symbols or populating empty kline history', async () => {
   const { createAssetChartController } = await import('../../app/research_web/ui/asset-chart.mjs');
-  const { normalizeAssetSymbol } = await import('../../app/research_web/ui/asset-datahub.mjs');
-  const bridge = await readFile(new URL('../../app/research_web/ui/asset-page-bridge.mjs', import.meta.url), 'utf8');
-  const functions = bridge.slice(bridge.indexOf('function activeDataHubSnapshot()'), bridge.indexOf('function setMetricsDrawer('));
   const chart = createAssetChartController();
   const assetDataHub = { state: { symbol: '600519.SH', data: { symbol: '600519.SH', klineRows: [], klineMeta: { provider: 'tinysoft', asOf: '' } } } };
   const personalState = { preferences: { panels: [] } };
   const state = { route: route('overview') };
-  const configure = new Function(
-    'assetDataHub', 'personalState', 'getState', 'assetChart', 'normalizeAssetSymbol', 'enrichBarsForChips', 'deriveShareBasis', 'buildTerminalQuote',
-    `const emptyAssetHistory = Object.freeze([]); let configuredAssetHistory = null; let configuredAssetSignature = ''; ${functions}; return configureTerminal;`
-  )(assetDataHub, personalState, () => state, chart, normalizeAssetSymbol, rows => rows, () => 0, () => null);
+  const { configure } = await buildBridgeSandbox({ assetDataHub, personalState, getState: () => state, assetChart: chart });
   configure();
   assert.equal(chart.getState().historySource, 'tinysoft');
   const rows = Array.from({ length: 160 }, (_, index) => ({ date: new Date(Date.UTC(2026, 0, index + 1)).toISOString().slice(0, 10), open: 10, high: 12, low: 9, close: 11 }));
@@ -314,17 +315,16 @@ test('old overview URLs render the real financial topic without an empty overvie
 
 test('actual app applies settings-only preference loads and rollbacks without resetting chart state', async () => {
   const { createAssetChartController } = await import('../../app/research_web/ui/asset-chart.mjs');
-  const { normalizeAssetSymbol } = await import('../../app/research_web/ui/asset-datahub.mjs');
-  const bridge = await readFile(new URL('../../app/research_web/ui/asset-page-bridge.mjs', import.meta.url), 'utf8');
-  const functions = bridge.slice(bridge.indexOf('function activeDataHubSnapshot()'), bridge.indexOf('function setMetricsDrawer('));
   const assetDataHub = { state: { symbol: '600519.SH', data: { symbol: '600519.SH', klineRows: [{ asset: '600519.SH', date: '2026-10-20', open: 10, high: 12, low: 9, close: 11 }], klineMeta: { provider: 'tinysoft', asOf: '2026-10-20' } } } };
   const personalState = { preferences: { panels: ['volume', 'macd'] } };
   const chart = createAssetChartController(); let calls = 0;
   const stateObj = { route: route('financials') };
-  const configure = new Function(
-    'assetDataHub', 'personalState', 'getState', 'assetChart', 'normalizeAssetSymbol', 'enrichBarsForChips', 'deriveShareBasis', 'buildTerminalQuote',
-    `const emptyAssetHistory=Object.freeze([]);let configuredAssetHistory=null;let configuredAssetSignature='';${functions};return configureTerminal;`
-  )(assetDataHub, personalState, () => stateObj, { configure(...args) { calls++; return chart.configure(...args); } }, normalizeAssetSymbol, rows => rows, () => 0, () => null);
+  const { configure } = await buildBridgeSandbox({
+    assetDataHub,
+    personalState,
+    getState: () => stateObj,
+    assetChart: { configure(...args) { calls++; return chart.configure(...args); } },
+  });
   configure(); const before = chart.getState();
   personalState.preferences.chip_settings = { algorithm: 'uniform', decay: .8 }; configure();
   assert.equal(chart.getState().chipSettings.decay, .8); assert.equal(chart.getState().chipSettings.algorithm, 'uniform');

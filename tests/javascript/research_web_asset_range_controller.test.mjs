@@ -14,9 +14,11 @@ function fixture(displayBars=daily) {
   return {controller,context,nodes};
 }
 const event=(x,y=40,button=2)=>({clientX:x,clientY:y,button,preventDefault(){this.prevented=true;},stopImmediatePropagation(){this.stopped=true;}});
-test('right drag only, strict threshold and main plot boundary',()=>{
+test('right drag only, instant open on down, live update on move and lock on release within main plot boundary',()=>{
  const {controller:c}=fixture(); assert.equal(c.begin(event(20,40,0)),false);assert.equal(c.begin(event(20,400)),false);
- assert.equal(c.begin(event(20)),true); c.end(event(24));assert.equal(c.getState().selection,null);
+ assert.equal(c.begin(event(20)),true);assert.deepEqual(c.getState().selection,{startDate:'2026-01-01',endDate:'2026-01-01'});
+ c.move(event(80));assert.deepEqual(c.getState().selection,{startDate:'2026-01-01',endDate:'2026-01-04'});
+ c.end(event(24));assert.deepEqual(c.getState().selection,{startDate:'2026-01-01',endDate:'2026-01-01'});assert.equal(c.getState().gesture,null);
  c.begin(event(20));c.end(event(26));assert.equal(c.getState().result.range.count,1);
 });
 test('reverse drag clamps to loaded visible bars and replaces single range',()=>{
@@ -79,10 +81,10 @@ test('matching lost pointer capture cancels either gesture, normal release prese
  c.handle({...event(30,40,0),type:'pointerdown',pointerId:7,target});c.end({...event(50),pointerId:7});
  assert.deepEqual(c.getState().selection,original);assert.equal(c.capture({...event(60),type:'mousemove'}),false);
 });
-test('critical price and extrema definitions are visible with a keyboard native disclosure',()=>{
+test('critical price and extrema definitions are kept in compact row tooltips without footer disclosure',()=>{
  const {controller:c,nodes}=fixture();c.open();const markup=nodes.get('[data-asset-range-card]').innerHTML;
  assert.match(markup,/<dt>原始均价<\/dt>/);assert.match(markup,/<dt>极值回撤<\/dt>/);assert.match(markup,/<dt>极值上涨<\/dt>/);
- assert.match(markup,/<details[^>]*><summary>统计口径与公式<\/summary>/);assert.match(markup,/不按时间顺序/);assert.match(markup,/不作为复权均价/);
+ assert.doesNotMatch(markup,/统计口径与公式/);assert.match(markup,/不按时间顺序/);assert.match(markup,/不作为复权均价/);
 });
 
 function mountedChart() {
@@ -149,11 +151,10 @@ test('floating card fits visible desktop bottom and mobile flow has no height ca
  const bounded=createRangeController({host,getContext:()=>context,logger:()=>{}});bounded.open();assert.equal(card.style.maxHeight,'537px');assert.equal(bounded.getState().position.y,0);
  hostView.matchMedia=()=>({matches:true});bounded.render();assert.equal(card.style.maxHeight,'none');bounded.dispose();c.dispose();
 });
-test('collapsed fields stay compact while disclosure retains missing reasons and coverage',()=>{
+test('range fields stay compact while hover tooltips retain missing reasons and coverage',()=>{
  const {controller:c,nodes}=fixture();c.open();const markup=nodes.get('[data-asset-range-card]').innerHTML;
- const [visible,details]=markup.split('<details class="asset-range-method">');
- assert.doesNotMatch(visible,/<small>/);assert.match(visible,/>未取得<\/dd>/);
- assert.match(details,/行业分类及基准未核实/);assert.match(details,/覆盖：0\/8条/);
+ assert.doesNotMatch(markup,/<small>/);assert.doesNotMatch(markup,/asset-range-method/);assert.match(markup,/>未取得<\/dd>/);
+ assert.match(markup,/行业分类及基准未核实/);assert.match(markup,/0\/8条/);
 });
 test('range signed values and extrema use existing rise/fall classes, neutral and unknown stay neutral',()=>{
  const {controller:c,nodes,context}=fixture();
@@ -190,12 +191,12 @@ test('range card rise/fall selectors consume the same theme tokens as existing W
  }
 });
 test('secondary pointer and compatibility mouse cannot move, complete or cancel primary selection',()=>{
- const {controller:c}=fixture();c.begin({...event(30),type:'pointerdown',pointerId:1});const start=c.getState().gesture;
+ const {controller:c}=fixture();c.begin({...event(30),type:'pointerdown',pointerId:1});const start=c.getState().gesture;const initial=c.getState().selection;
  for(const type of ['pointermove','pointerup','pointercancel'])assert.equal(c.capture({...event(120),type,pointerId:2}),false);
- assert.deepEqual(c.getState().gesture,start);
+ assert.deepEqual(c.getState().gesture,start);assert.deepEqual(c.getState().selection,initial);
  for(const type of ['mousemove','mouseup'])assert.equal(c.capture({...event(120),type}),true);
- assert.deepEqual(c.getState().gesture,start);assert.equal(c.getState().selection,null);
- c.capture({...event(120),type:'pointerup',pointerId:1});assert.ok(c.getState().selection);
+ assert.deepEqual(c.getState().gesture,start);assert.deepEqual(c.getState().selection,initial);
+ c.capture({...event(120),type:'pointerup',pointerId:1});assert.equal(c.getState().gesture,null);assert.equal(c.getState().selection.endDate,'2026-01-06');
  assert.equal(c.capture({...event(120),type:'mouseup'}),false);
 });
 test('floating drag ignores foreign pointer and fallback mouse, while real mouse fallback remains usable',()=>{
@@ -252,7 +253,6 @@ test('mobile range controls have 44px targets without changing desktop sizing',(
  const mobile=css.slice(css.lastIndexOf('@media(max-width:619px)'));
  assert.match(mobile,/\.asset-range-card button\s*\{[^}]*min-width:44px;[^}]*min-height:44px;/);
  assert.match(mobile,/\.asset-range-card input\s*\{[^}]*min-height:44px;/);
- assert.match(mobile,/\.asset-range-method summary\s*\{[^}]*min-height:44px;[^}]*display:flex;[^}]*align-items:center;/);
  assert.match(css.slice(0,css.lastIndexOf('@media(max-width:619px)')),/\.asset-range-card button\s*\{[^}]*min-width:30px;[^}]*min-height:30px;/);
 });
 for(const foreignType of ['pointerup','pointercancel'])test(`app global cancel after foreign ${foreignType} leaves owned range gesture active`,()=>{
@@ -260,8 +260,8 @@ for(const foreignType of ['pointerup','pointercancel'])test(`app global cancel a
  const down=f.handlers.get('pointerdown').find(item=>item.options===true).handler;
  const dispatch=event=>{const capture=f.windowHandlers.get(event.type).find(item=>item.options===true).handler;const handled=capture(event);if(!event.stopped)c.cancel();return handled;};
  const layer=f.nodes.get('[data-asset-range-layer]'),card=f.nodes.get('[data-asset-range-card]');
- down({...event(30),type:'pointerdown',pointerId:1});assert.equal(layer.hidden,false);
- assert.equal(dispatch({...event(120),type:foreignType,pointerId:2}),false);assert.equal(layer.hidden,false);assert.equal(card.hidden,true);
+ down({...event(30),type:'pointerdown',pointerId:1});assert.equal(layer.hidden,false);assert.equal(card.hidden,false);const previewMarkup=card.innerHTML;
+ assert.equal(dispatch({...event(120),type:foreignType,pointerId:2}),false);assert.equal(layer.hidden,false);assert.equal(card.hidden,false);assert.equal(card.innerHTML,previewMarkup);
  const owned={...event(120),type:'pointerup',pointerId:1,stopPropagation(){this.stopped=true;},stopImmediatePropagation(){this.stopped=true;}};
  assert.equal(dispatch(owned),true);assert.equal(card.hidden,false);assert.match(card.innerHTML,/区间统计/);c.dispose();
 });
@@ -326,5 +326,104 @@ test('aria-modal drawer or modal-focused window Esc stays with its existing moda
   f.windowHandlers.get('keydown')[0].handler(escape);c.handle(escape);
   assert.equal(escape.defaultPrevented,undefined);assert.equal(f.nodes.get('[data-asset-range-card]').hidden,false);
  }
+ c.dispose();
+});
+test('selection box aligns left and right edges directly onto start and end K-line centers and supports pan/resize/close',()=>{
+ const {controller:c,nodes}=fixture();
+ c.setDates('2026-01-03','2026-01-05');
+ const box=nodes.get('[data-asset-range-selection]');
+ // pixelAt(2)=60, pixelAt(4)=100 -> edges sit directly on bar 2 and bar 4 centers.
+ assert.equal(box.style.left,'60px');
+ assert.equal(box.style.width,'40px');
+ assert.match(box.innerHTML,/data-asset-range-box-move/);
+ assert.match(box.innerHTML,/data-asset-range-resize="left"/);
+ assert.match(box.innerHTML,/data-asset-range-resize="right"/);
+ assert.match(box.innerHTML,/data-asset-range-close/);
+ let captured=null,released=null;
+ const makeNode=(extra={})=>({setPointerCapture:id=>{captured=id;},releasePointerCapture:id=>{released=id;},...extra});
+ const moveNode=makeNode();
+ const moveTarget={closest:s=>s==='[data-asset-range-selection]'?box:s==='[data-asset-range-box-move]'?moveNode:null};
+ assert.equal(c.capture({...event(60,40,0),type:'pointerdown',pointerId:11,target:moveTarget}),true);
+ assert.equal(captured,11);
+ c.capture({...event(100,40,0),type:'pointermove',pointerId:11,target:moveTarget});
+ assert.deepEqual(c.getState().selection,{startDate:'2026-01-05',endDate:'2026-01-07'});
+ c.capture({...event(100,40,0),type:'pointerup',pointerId:11,target:moveTarget});
+ assert.equal(released,11);
+ const leftNode=makeNode({dataset:{assetRangeResize:'left'}});
+ const leftTarget={closest:s=>s==='[data-asset-range-selection]'?box:s==='[data-asset-range-resize]'?leftNode:null};
+ assert.equal(c.capture({...event(100,40,0),type:'pointerdown',pointerId:12,target:leftTarget}),true);
+ c.capture({...event(60,40,0),type:'pointermove',pointerId:12,target:leftTarget});
+ assert.deepEqual(c.getState().selection,{startDate:'2026-01-03',endDate:'2026-01-07'});
+ c.capture({...event(60,40,0),type:'pointerup',pointerId:12,target:leftTarget});
+ const rightNode=makeNode({dataset:{assetRangeResize:'right'}});
+ const rightTarget={closest:s=>s==='[data-asset-range-selection]'?box:s==='[data-asset-range-resize]'?rightNode:null};
+ assert.equal(c.capture({...event(140,40,0),type:'pointerdown',pointerId:13,target:rightTarget}),true);
+ c.capture({...event(160,40,0),type:'pointermove',pointerId:13,target:rightTarget});
+ assert.deepEqual(c.getState().selection,{startDate:'2026-01-03',endDate:'2026-01-08'});
+ c.capture({...event(160,40,0),type:'pointerup',pointerId:13,target:rightTarget});
+ const closeTarget={closest:s=>s==='[data-asset-range-close]'?{}:s==='[data-asset-range-selection]'?box:null};
+ assert.equal(c.handle({type:'click',target:closeTarget,preventDefault(){},stopImmediatePropagation(){}}),true);
+ assert.equal(c.getState().selection,null);
+ c.dispose();
+});
+test('stats card portals to body and drags full-viewport outside chart stage bounds',()=>{
+ const {nodes,context}=fixture();
+ const card=nodes.get('[data-asset-range-card]');
+ card.getBoundingClientRect=()=>({width:440,height:420});
+ const cardListeners=[];
+ card.addEventListener=(name,fn,options)=>cardListeners.push({name,fn,options});
+ card.removeEventListener=(name,fn)=>{const i=cardListeners.findIndex(item=>item.name===name&&item.fn===fn);if(i>=0)cardListeners.splice(i,1);};
+ const bodyChildren=[];
+ const body={appendChild(el){el.parentNode=body;bodyChildren.push(el);},removeChild(el){const i=bodyChildren.indexOf(el);if(i>=0)bodyChildren.splice(i,1);el.parentNode=null;}};
+ const hostView={innerWidth:1440,innerHeight:900,matchMedia:()=>({matches:false})};
+ const host={querySelector:key=>nodes.get(key),getBoundingClientRect:()=>({left:300,top:200,width:700,height:500}),ownerDocument:{defaultView:hostView,body}};
+ const c=createRangeController({host,getContext:()=>context,logger:()=>{}});
+ c.open();
+ assert.equal(bodyChildren.includes(card),true);
+ const header={setPointerCapture(){},releasePointerCapture(){}};
+ const target={closest:s=>s==='[data-asset-range-drag]'?header:s==='[data-asset-range-card]'?{matches:()=>true}:null};
+ const down=cardListeners.find(item=>item.name==='pointerdown').fn;
+ down({...event(350,240,0),type:'pointerdown',pointerId:21,target});
+ // Drag far to the top-left (outside chart stage left=300, top=200) and then far bottom-right.
+ c.capture({...event(0,0,0),type:'pointermove',pointerId:21,target});
+ assert.deepEqual(c.getState().position,{x:8,y:8});
+ c.capture({...event(2500,2500,0),type:'pointermove',pointerId:21,target});
+ assert.deepEqual(c.getState().position,{x:1440-440-8,y:900-420-8});
+ c.capture({...event(2500,2500,0),type:'pointerup',pointerId:21,target});
+ c.dispose();
+ assert.equal(bodyChildren.length,0);
+ assert.equal(cardListeners.length,0);
+});
+test('date steppers move start and end dates by one trading day and full metadata computes all 20 metrics',()=>{
+ const {controller:c,context}=fixture();
+ context.daily=daily.map((row,i)=>({...row,open:10+i,high:12+i,low:9+i,close:11+i,volume:1000+i*100,amount:(1000+i*100)*(11+i),turnover_rate_pct:1.25}));
+ context.displayBars=context.daily;
+ context.metadata={
+  frequency:'daily',adjustment:'none',currency:'CNY',canonicalVersion:'datahub-daily-v1',assetIdentity:'stock:600519.SH',
+  asset_history:{canonical_version:'datahub-daily-v1',adjustment:'none',source:'tinysoft',coverage:{scanned_ranges:[{start_date:'2026-01-01',end_date:'2026-01-08'}],complete:true}},
+  fields:{open:{unit:'元/股',currency:'CNY'},high:{unit:'元/股',currency:'CNY'},low:{unit:'元/股',currency:'CNY'},close:{unit:'元/股',currency:'CNY'},vwap:{unit:'元/股',currency:'CNY'},volume:{unit:'股'},amount:{unit:'元',currency:'CNY'},turnover_rate_pct:{unit:'%'}},
+ };
+ c.setDates('2026-01-03','2026-01-06');
+ const metrics=c.getState().result.metrics;
+ for(const key of ['changePct','changeAmount','annualizedPct','previousClose','open','close','high','low','meanPrice','amplitudePct','amount','volume','turnoverPct','dailyTurnoverPct','upCount','downCount','flatCount','maxVolume','minVolume','maxDrawdownPct','maxRisePct']){
+  assert.equal(metrics[key].status,'ok',`expected ${key} to compute`);
+ }
+ assert.equal(metrics.industryComparisonPct.status,'unknown');
+ const stepBtn=spec=>({closest:s=>s==='[data-asset-range-step]'?{dataset:{assetRangeStep:spec}}:null});
+ assert.equal(c.handle({type:'click',target:stepBtn('start:-1'),preventDefault(){},stopImmediatePropagation(){}}),true);
+ assert.deepEqual(c.getState().selection,{startDate:'2026-01-02',endDate:'2026-01-06'});
+ assert.equal(c.handle({type:'click',target:stepBtn('end:1'),preventDefault(){},stopImmediatePropagation(){}}),true);
+ assert.deepEqual(c.getState().selection,{startDate:'2026-01-02',endDate:'2026-01-07'});
+ c.dispose();
+});
+test('right-drag released outside plot suppresses trailing contextmenu without blocking later outside contextmenu',()=>{
+ const {controller:c}=fixture();
+ c.begin({...event(40,40),type:'pointerdown',pointerId:31});
+ c.capture({...event(500,500),type:'pointerup',pointerId:31});
+ const trailing={...event(500,500),type:'contextmenu'};
+ assert.equal(c.capture(trailing),true);
+ assert.equal(trailing.prevented,true);
+ const later={...event(500,500),type:'contextmenu'};
+ assert.equal(c.capture(later),false);
  c.dispose();
 });

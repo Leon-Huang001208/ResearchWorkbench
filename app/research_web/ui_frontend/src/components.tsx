@@ -744,9 +744,106 @@ export function StatusBanner({
   );
 }
 
+export type StateViewLoadingLayout = 'feed' | 'cards' | 'table' | 'split' | 'detail';
+
+function StateLoadingSkeleton({ layout }: { layout: StateViewLoadingLayout }) {
+  if (layout === 'cards') {
+    return (
+      <div className="rwb-skel-grid" aria-hidden="true">
+        {[0, 1, 2, 3, 4, 5].map((idx) => (
+          <div key={idx} className="rwb-skel-card">
+            <div className="rwb-skel-row">
+              <span className="rwb-skel-bar is-badge" />
+              <span className="rwb-skel-bar is-badge-sm" />
+            </div>
+            <div className={`rwb-skel-bar is-title is-w${(idx % 3) + 1}`} />
+            <div className="rwb-skel-bar is-line" />
+            <div className="rwb-skel-bar is-line is-short" />
+          </div>
+        ))}
+      </div>
+    );
+  }
+  if (layout === 'table') {
+    return (
+      <div className="rwb-skel-table" aria-hidden="true">
+        <div className="rwb-skel-table-head">
+          <span className="rwb-skel-bar is-col-sm" />
+          <span className="rwb-skel-bar is-col-md" />
+          <span className="rwb-skel-bar is-col-lg" />
+          <span className="rwb-skel-bar is-col-sm" />
+        </div>
+        {[0, 1, 2, 3, 4, 5].map((idx) => (
+          <div key={idx} className="rwb-skel-table-row">
+            <span className="rwb-skel-bar is-col-sm" />
+            <span className="rwb-skel-bar is-col-md" />
+            <span className={`rwb-skel-bar is-col-lg is-w${(idx % 3) + 1}`} />
+            <span className="rwb-skel-bar is-col-sm" />
+          </div>
+        ))}
+      </div>
+    );
+  }
+  if (layout === 'split') {
+    return (
+      <div className="rwb-skel-split" aria-hidden="true">
+        <div className="rwb-skel-split-main">
+          <div className="rwb-skel-bar is-hero-title" />
+          <div className="rwb-skel-bar is-chart" />
+          <div className="rwb-skel-bar is-line" />
+          <div className="rwb-skel-bar is-line is-short" />
+        </div>
+        <div className="rwb-skel-split-side">
+          {[0, 1, 2, 3, 4].map((idx) => (
+            <div key={idx} className="rwb-skel-side-row">
+              <span className="rwb-skel-bar is-title is-w2" />
+              <span className="rwb-skel-bar is-badge-sm" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  if (layout === 'detail') {
+    return (
+      <div className="rwb-skel-detail" aria-hidden="true">
+        <div className="rwb-skel-row">
+          <span className="rwb-skel-bar is-badge" />
+          <span className="rwb-skel-bar is-badge-sm" />
+        </div>
+        <div className="rwb-skel-bar is-hero-title" />
+        <div className="rwb-skel-bar is-line" />
+        <div className="rwb-skel-bar is-line" />
+        <div className="rwb-skel-bar is-line is-short" />
+        <div className="rwb-skel-detail-block">
+          <div className="rwb-skel-bar is-title is-w2" />
+          <div className="rwb-skel-bar is-line" />
+          <div className="rwb-skel-bar is-line is-short" />
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="rwb-skel-feed" aria-hidden="true">
+      {[0, 1, 2, 3].map((idx) => (
+        <div key={idx} className="rwb-skel-feed-row">
+          <div className="rwb-skel-row">
+            <span className="rwb-skel-bar is-badge-sm" />
+            <span className="rwb-skel-bar is-badge" />
+          </div>
+          <div className={`rwb-skel-bar is-title is-w${(idx % 3) + 1}`} />
+          <div className="rwb-skel-bar is-line" />
+          <div className="rwb-skel-bar is-line is-short" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function StateView({
   title,
   variant = 'empty',
+  layout,
   icon,
   children,
   action,
@@ -756,32 +853,51 @@ export function StateView({
 }: Omit<ComponentPropsWithoutRef<'div'>, 'title'> & {
   title: ReactNode;
   variant?: 'empty' | 'loading' | 'error';
+  layout?: StateViewLoadingLayout;
   icon?: ReactNode;
   children?: ReactNode;
   action?: ReactNode;
   busy?: boolean;
 }) {
   const isBusy = Boolean(busy || variant === 'loading');
+  const resolvedLayout: StateViewLoadingLayout = layout || 'feed';
   return (
     <div
       {...props}
       className={joinClasses('rwb-state', className)}
       data-variant={variant}
+      data-loading-layout={variant === 'loading' ? resolvedLayout : undefined}
       data-busy={isBusy || undefined}
       role={variant === 'error' ? 'alert' : isBusy ? 'status' : undefined}
       aria-busy={isBusy || undefined}
       aria-live={variant === 'error' ? 'assertive' : isBusy ? 'polite' : undefined}
     >
-      {icon ? (
-        <div className="rwb-state-icon" aria-hidden="true">
-          {icon}
-        </div>
-      ) : null}
-      <p>
-        <strong>{title}</strong>
-      </p>
-      {children}
-      {action ? <div className="rwb-state-action">{action}</div> : null}
+      {variant === 'loading' ? (
+        <>
+          <div className="rwb-state-loading-head">
+            <span className="rwb-state-pulse" aria-hidden="true" />
+            <p className="rwb-state-loading-title">
+              <strong>{title}</strong>
+            </p>
+            {children ? <div className="rwb-state-loading-sub">{children}</div> : null}
+          </div>
+          <StateLoadingSkeleton layout={resolvedLayout} />
+          {action ? <div className="rwb-state-action">{action}</div> : null}
+        </>
+      ) : (
+        <>
+          {icon ? (
+            <div className="rwb-state-icon" aria-hidden="true">
+              {icon}
+            </div>
+          ) : null}
+          <p>
+            <strong>{title}</strong>
+          </p>
+          {children}
+          {action ? <div className="rwb-state-action">{action}</div> : null}
+        </>
+      )}
     </div>
   );
 }

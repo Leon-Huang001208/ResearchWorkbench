@@ -2014,9 +2014,7 @@ function MCPMarketSection({ props }: { props: SkillsWorkspaceComponentProps }) {
                 ) : null}
 
                 {(market.loading || (!market.registries.length && !market.error)) && !market.items.length ? (
-                  <div className="rwb-connector-empty" role="status" aria-live="polite">
-                    <p>正在读取 MCP 目录…</p>
-                  </div>
+                  <StateView variant="loading" layout="cards" title="正在读取 MCP 目录…" />
                 ) : market.items.length ? (
                   <div className="rwb-market-card-grid">
                     {market.items.map((item) => {
@@ -4511,7 +4509,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                       )}
                     </section>
                   ) : props.loading && !allDataTools.length ? (
-                    <StateView variant="loading" title="正在读取数据接口目录…" />
+                    <StateView variant="loading" layout="cards" title="正在读取数据接口目录…" />
                   ) : visibleDataTools.length || (!isMcpTab && filteredExternalMcpTools.length && connectorStatusFilter !== 'pending') ? (
                     <>
                     {connectorStatusFilter === 'pending' && unlockBySource.length > 0 ? (
@@ -4990,7 +4988,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                   })() : null}
 
                   {props.loading && !props.entries.length ? (
-                    <StateView variant="loading" title="正在读取能力目录…" />
+                    <StateView variant="loading" layout="cards" title="正在读取能力目录…" />
                   ) : visibleEntries.length ? (
                     showGroupedSections ? (
                       <div className="rwb-skills-section-list">

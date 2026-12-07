@@ -212,6 +212,7 @@ interface AssetTerminalSnapshot {
   changePct?: string;
   tone?: string;
   quoteDate?: string;
+  marketStamp?: string;
   provider?: string;
   quoteCells?: TerminalCell[];
   returns?: TerminalCell[];
@@ -327,7 +328,11 @@ interface PreviewKlineBar {
 
 function WatchlistMiniChart({ bars, tone }: { bars: PreviewKlineBar[]; tone?: string }) {
   if (!bars || bars.length < 2) {
-    return <div className="asset-wl-chart-empty">正在加载近期日线走势…</div>;
+    return (
+      <div className="asset-wl-chart-empty rwb-inline-skel-chart" role="status" aria-label="正在加载近期日线走势">
+        <div className="rwb-skel-bar is-chart" />
+      </div>
+    );
   }
   const w = 320;
   const h = 152;
@@ -471,6 +476,11 @@ function WatchlistManagerModal({
   const [quickActiveIdx, setQuickActiveIdx] = useState(0);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickError, setQuickError] = useState('');
+  const [pendingConfirm, setPendingConfirm] = useState<
+    | { kind: 'delete_group'; id: string; name: string; count: number }
+    | { kind: 'clear_group'; id: string; name: string; count: number }
+    | null
+  >(null);
   const [busy, setBusy] = useState(false);
   const [dragGrpId, setDragGrpId] = useState('');
   const [dragOverGrp, setDragOverGrp] = useState<{ id: string; pos: 'before' | 'after' } | null>(null);
@@ -490,18 +500,24 @@ function WatchlistManagerModal({
     setQuickSuggestions([]);
     setQuickOpen(false);
     setQuickError('');
+    setPendingConfirm(null);
   }, [open, initialGroupId]);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !creating && !renamingId && !quickOpen) {
+      if (e.key !== 'Escape') return;
+      if (pendingConfirm) {
+        setPendingConfirm(null);
+        return;
+      }
+      if (!creating && !renamingId && !quickOpen) {
         onClose();
       }
     };
     globalThis.addEventListener?.('keydown', onKey);
     return () => globalThis.removeEventListener?.('keydown', onKey);
-  }, [open, creating, renamingId, quickOpen, onClose]);
+  }, [open, creating, renamingId, quickOpen, pendingConfirm, onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -742,7 +758,15 @@ function WatchlistManagerModal({
               type="button"
               className="asset-wl-mgr-tbtn is-danger"
               disabled={!activeGroup || !onDeleteWatchlist || busy}
-              onClick={() => void handleDeleteGroup()}
+              onClick={() => {
+                if (!activeGroup) return;
+                setPendingConfirm({
+                  kind: 'delete_group',
+                  id: activeGroup.id,
+                  name: activeGroup.name,
+                  count: groupItems.length,
+                });
+              }}
             >
               删除
             </button>
@@ -760,7 +784,15 @@ function WatchlistManagerModal({
               type="button"
               className="asset-wl-mgr-tbtn is-danger"
               disabled={!groupItems.length || !onRemoveWatchlistItem || busy}
-              onClick={() => void handleClearGroupItems()}
+              onClick={() => {
+                if (!activeGroup) return;
+                setPendingConfirm({
+                  kind: 'clear_group',
+                  id: activeGroup.id,
+                  name: activeGroup.name,
+                  count: groupItems.length,
+                });
+              }}
             >
               清空板块
             </button>
@@ -777,6 +809,39 @@ function WatchlistManagerModal({
             </button>
           </div>
         </div>
+
+        {pendingConfirm ? (
+          <div className="asset-wl-mgr-confirm" role="alertdialog" aria-label="确认操作">
+            <span className="asset-wl-mgr-confirm-text">
+              {pendingConfirm.kind === 'delete_group'
+                ? `确认删除板块「${pendingConfirm.name}」？${pendingConfirm.count > 0 ? `内含 ${pendingConfirm.count} 只自选股将一并移除。` : '删除后无法恢复。'}`
+                : `确认清空板块「${pendingConfirm.name}」内的全部 ${pendingConfirm.count} 只自选股？`}
+            </span>
+            <div className="asset-wl-mgr-confirm-actions">
+              <button
+                type="button"
+                className="asset-wl-mgr-confirm-cancel"
+                disabled={busy}
+                onClick={() => setPendingConfirm(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="asset-wl-mgr-confirm-ok"
+                disabled={busy}
+                onClick={() => {
+                  const target = pendingConfirm;
+                  setPendingConfirm(null);
+                  if (target.kind === 'delete_group') void handleDeleteGroup();
+                  else void handleClearGroupItems();
+                }}
+              >
+                {pendingConfirm.kind === 'delete_group' ? '确认删除' : '确认清空'}
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         <div className="asset-wl-mgr-body">
           <div className="asset-wl-mgr-left">
@@ -828,6 +893,7 @@ function WatchlistManagerModal({
                       setActiveGroupId(wl.id);
                       setSelectedSyms([]);
                       setQuickError('');
+                      setPendingConfirm(null);
                     }}
                     onDoubleClick={() => {
                       if (!onRenameWatchlist) return;
@@ -1106,7 +1172,6 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
     loading = false,
     error = null,
     listDrawerOpen = false,
-    moreMenuOpen = false,
     listsJson = '[]',
     watchlists = [],
     watchlistNames = [],
@@ -1122,9 +1187,6 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
     topicBlocks = [],
     topicLoading = false,
     topicError = null,
-    personalNotes = [],
-    alerts = [],
-    notifications = [],
     searchPlaceholder = '筛选指数、基金或债券代码/名称',
     workbenchQuery = '',
     workbenchHandoffHref = '#/fingpt',
@@ -1139,7 +1201,6 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
     onSelectSymbol,
     onSelectTopic,
     onToggleListDrawer,
-    onToggleMoreMenu,
     onWorkbenchSearch,
     onHandoffToFinGPT,
     onImportWatchlist,
@@ -1156,7 +1217,6 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
   } = props;
 
   const [drawerOpen, setDrawerOpen] = useState(Boolean(listDrawerOpen));
-  const [menuOpen, setMenuOpen] = useState(Boolean(moreMenuOpen));
   const [wbQuery, setWbQuery] = useState(workbenchQuery);
   const [selectedListFilter, setSelectedListFilter] = useState<string>('');
   const [creatingGroup, setCreatingGroup] = useState(false);
@@ -1164,6 +1224,11 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
   const [renamingGroupId, setRenamingGroupId] = useState('');
   const [renameGroupDraft, setRenameGroupDraft] = useState('');
   const [managerOpen, setManagerOpen] = useState(false);
+  const [confirmDeleteGroup, setConfirmDeleteGroup] = useState<{ id: string; name: string; count: number } | null>(null);
+  const [starMenuOpen, setStarMenuOpen] = useState(false);
+  const [starNewGroup, setStarNewGroup] = useState('');
+  const [starBusyId, setStarBusyId] = useState('');
+  const starWrapRef = useRef<HTMLDivElement | null>(null);
   const [addQuery, setAddQuery] = useState('');
   const [addSuggestions, setAddSuggestions] = useState<AssetSearchCandidate[]>([]);
   const [addActiveIdx, setAddActiveIdx] = useState(0);
@@ -1203,16 +1268,35 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
   }, [listDrawerOpen]);
 
   useEffect(() => {
-    setMenuOpen(Boolean(moreMenuOpen));
-  }, [moreMenuOpen]);
-
-  useEffect(() => {
     setWbQuery(workbenchQuery);
   }, [workbenchQuery]);
 
   useEffect(() => {
     setRecentAssets(readRecentAssets(accountNamespace));
   }, [accountNamespace]);
+
+  useEffect(() => {
+    setStarMenuOpen(false);
+    setStarNewGroup('');
+  }, [symbol]);
+
+  useEffect(() => {
+    if (!starMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (starWrapRef.current && !starWrapRef.current.contains(e.target as Node | null)) {
+        setStarMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setStarMenuOpen(false);
+    };
+    globalThis.document?.addEventListener('mousedown', onPointerDown);
+    globalThis.addEventListener?.('keydown', onKeyDown);
+    return () => {
+      globalThis.document?.removeEventListener('mousedown', onPointerDown);
+      globalThis.removeEventListener?.('keydown', onKeyDown);
+    };
+  }, [starMenuOpen]);
 
   useEffect(() => {
     if (section !== 'assets' || !symbol) return;
@@ -1532,7 +1616,7 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
             <p>{error}</p>
           </StateView>
         ) : loading ? (
-          <StateView variant="loading" title="正在加载资产研究工作台">
+          <StateView variant="loading" layout="table" title="正在加载资产研究工作台">
             <p>正在同步行情与研究清单。</p>
           </StateView>
         ) : workbenchColumns.length > 0 && workbenchRows.length > 0 ? (
@@ -1717,29 +1801,20 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
             <nav className="asset-subnav-links" aria-label="资产子页面">
               <a href="#/assets" className="asset-subnav-tab">自选</a>
               <a href="#/assets/search" className="asset-subnav-tab is-active">搜索</a>
-              <a href="#/assets/indexes" className="asset-subnav-tab">指数</a>
-              <a href="#/assets/funds" className="asset-subnav-tab">基金</a>
-              <a href="#/assets/bonds" className="asset-subnav-tab">债券</a>
             </nav>
           </div>
 
           <div className="asset-landing-top is-search-mode">
             <header className="asset-landing-hero">
-              <h1>个股研究</h1>
+              <h1>全市场资产看盘</h1>
               <p className="asset-landing-subtitle">
-                行情、K 线、筹码、财务、资金、公告与研报，一页看全。
+                个股、指数、ETF、公募基金、债券与期货商品统一入口，K 线与净值趋势线一页看全。
               </p>
               <div
                 className="asset-landing-search"
                 data-asset-search-slot=""
-                data-placeholder="输入代码 / 名称 / 拼音，如 600519、茅台、gzmt"
+                data-placeholder="输入代码 / 名称 / 拼音，如 600519、沪深300、510300、110011"
               />
-              <nav className="asset-landing-links" aria-label="跨品类资产入口">
-                <a href="#/assets">进入自选行情</a>
-                <a href="#/assets/indexes">指数研究</a>
-                <a href="#/assets/funds">基金与 ETF</a>
-                <a href="#/assets/bonds">债券研究</a>
-              </nav>
             </header>
 
             <section className="asset-landing-recent-bar" aria-label="最近浏览">
@@ -1794,14 +1869,11 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
           <nav className="asset-subnav-links" aria-label="资产子页面">
             <a href="#/assets" className="asset-subnav-tab is-active">自选</a>
             <a href="#/assets/search" className="asset-subnav-tab">搜索</a>
-            <a href="#/assets/indexes" className="asset-subnav-tab">指数</a>
-            <a href="#/assets/funds" className="asset-subnav-tab">基金</a>
-            <a href="#/assets/bonds" className="asset-subnav-tab">债券</a>
           </nav>
           <div
             className="asset-subnav-search"
             data-asset-search-slot=""
-            data-placeholder="搜索代码 / 简称 / 简拼，回车直达个股"
+            data-placeholder="搜索代码 / 简称 / 简拼（个股·指数·ETF·基金·债券），回车直达"
           />
         </div>
 
@@ -1991,11 +2063,7 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
                         aria-label={`删除板块 ${wl.name}`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          if (activeWatchlist?.id === wl.id) {
-                            const nextWl = watchlists.find((w) => w.id !== wl.id);
-                            setSelectedListFilter(nextWl?.id || '');
-                          }
-                          void onDeleteWatchlist(wl.id);
+                          setConfirmDeleteGroup({ id: wl.id, name: wl.name, count });
                         }}
                       >
                         ×
@@ -2374,13 +2442,217 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
           onRemoveWatchlistItem={onRemoveWatchlistItem}
           onReorderWatchlistItems={onReorderWatchlistItems}
         />
+
+        {confirmDeleteGroup ? (
+          <div
+            className="asset-wl-mgr-backdrop"
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="确认删除板块"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setConfirmDeleteGroup(null);
+            }}
+          >
+            <div className="asset-wl-confirm-card">
+              <strong className="asset-wl-confirm-title">删除板块</strong>
+              <p className="asset-wl-confirm-desc">
+                确认删除板块「{confirmDeleteGroup.name}」吗？
+                {confirmDeleteGroup.count > 0
+                  ? `内含的 ${confirmDeleteGroup.count} 只自选股也将从该板块移除。`
+                  : '删除后无法恢复。'}
+              </p>
+              <div className="asset-wl-mgr-confirm-actions">
+                <button
+                  type="button"
+                  className="asset-wl-mgr-confirm-cancel"
+                  onClick={() => setConfirmDeleteGroup(null)}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="asset-wl-mgr-confirm-ok"
+                  onClick={() => {
+                    const target = confirmDeleteGroup;
+                    setConfirmDeleteGroup(null);
+                    if (activeWatchlist?.id === target.id) {
+                      const nextWl = watchlists.find((w) => w.id !== target.id);
+                      setSelectedListFilter(nextWl?.id || '');
+                    }
+                    void onDeleteWatchlist?.(target.id);
+                  }}
+                >
+                  确认删除
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
       </section>
     );
   }
 
   const matchedWatchlistEntries = (watchlistItems as WatchlistLiveItem[]).filter((item) => item.symbol === symbol);
+  const starredListIds = new Set(
+    matchedWatchlistEntries.map((entry) => entry.listId).filter(Boolean) as string[],
+  );
   const isInWatchlist = matchedWatchlistEntries.length > 0;
   const defaultWatchlistId = watchlists[0]?.id || '';
+  const detailGroupCounts = new Map<string, number>();
+  for (const item of watchlistItems as WatchlistLiveItem[]) {
+    const key = item.listId || item.listName || '';
+    if (key) detailGroupCounts.set(key, (detailGroupCounts.get(key) || 0) + 1);
+  }
+
+  const detailActionControls = (
+    <div className="asset-rail-meta-actions" role="group" aria-label="标的快捷操作">
+      <div className="asset-star-wrap" ref={starWrapRef}>
+        <form className="asset-quick-star-form" data-watchlist-item="" hidden>
+          <input type="hidden" name="asset" value={symbol} />
+          <input type="hidden" name="name" value={assetName || symbol} />
+          <input type="hidden" name="watchlist_id" value={defaultWatchlistId} />
+        </form>
+        <button
+          type="button"
+          className={`rwb-btn rwb-btn-ghost asset-star-btn${isInWatchlist ? ' is-starred' : ''}`}
+          disabled={!symbol}
+          aria-expanded={starMenuOpen}
+          aria-haspopup="menu"
+          title={isInWatchlist ? '管理所在自选板块' : '加入自选板块'}
+          onClick={() => {
+            if (!symbol) return;
+            if (!watchlists.length && onAddWatchlistSymbol) {
+              void onAddWatchlistSymbol({ watchlistId: '', asset: symbol, name: assetName || symbol });
+              return;
+            }
+            setStarMenuOpen((v) => !v);
+          }}
+        >
+          {isInWatchlist ? '★ 已自选' : '☆ 加自选'}
+        </button>
+        {starMenuOpen ? (
+          <div className="asset-star-popover" role="menu" aria-label="选择自选板块">
+            <div className="asset-star-pop-head">加入自选板块</div>
+            <div className="asset-star-pop-list">
+              {watchlists.map((wl) => {
+                const checked = starredListIds.has(wl.id);
+                const count = detailGroupCounts.get(wl.id) ?? detailGroupCounts.get(wl.name) ?? 0;
+                const busy = starBusyId === wl.id;
+                return (
+                  <button
+                    key={wl.id}
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={checked}
+                    className={`asset-star-pop-item${checked ? ' is-checked' : ''}`}
+                    disabled={busy}
+                    onClick={() => {
+                      if (!symbol || busy) return;
+                      setStarBusyId(wl.id);
+                      const task = checked
+                        ? onRemoveWatchlistItem?.(wl.id, symbol)
+                        : onAddWatchlistSymbol?.({
+                            watchlistId: wl.id,
+                            asset: symbol,
+                            name: assetName || symbol,
+                          });
+                      void Promise.resolve(task).finally(() => setStarBusyId(''));
+                    }}
+                  >
+                    <span className={`asset-star-check${checked ? ' is-checked' : ''}`} aria-hidden="true">
+                      {checked ? '✓' : ''}
+                    </span>
+                    <span className="asset-star-pop-name">{wl.name}</span>
+                    <span className="asset-wl-group-count">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {onCreateWatchlist && onAddWatchlistSymbol ? (
+              <form
+                className="asset-star-pop-create"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const clean = starNewGroup.trim();
+                  if (!clean || starBusyId) return;
+                  setStarBusyId('__create__');
+                  setStarNewGroup('');
+                  void onCreateWatchlist(clean)
+                    .then((res) => {
+                      if (res && res.ok !== false && res.id) {
+                        return onAddWatchlistSymbol({
+                          watchlistId: res.id,
+                          asset: symbol,
+                          name: assetName || symbol,
+                        });
+                      }
+                      return undefined;
+                    })
+                    .finally(() => setStarBusyId(''));
+                }}
+              >
+                <input
+                  type="text"
+                  className="asset-wl-create-input"
+                  value={starNewGroup}
+                  onChange={(e) => setStarNewGroup(e.currentTarget.value)}
+                  maxLength={80}
+                  placeholder="+ 新建板块并加入，回车确认"
+                  aria-label="新建板块并加入当前股票"
+                  disabled={Boolean(starBusyId)}
+                />
+              </form>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+      <a
+        className="rwb-btn rwb-btn-primary asset-rail-research-btn"
+        href={sanitizeHref(fingptHandoffHref) || '#/fingpt'}
+        data-asset-handoff="fingpt"
+        onClick={
+          onHandoffToFinGPT
+            ? (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onHandoffToFinGPT(symbol);
+              }
+            : undefined
+        }
+      >
+        <ShellIcon name="chat" />
+        <span>发起深研</span>
+      </a>
+      <form className="asset-observation-form" data-asset-observation="">
+        <input type="hidden" name="asset" value={symbol} />
+        <input type="hidden" name="asset_type" value={assetType} />
+        <button
+          type="submit"
+          className="rwb-btn rwb-btn-ghost asset-icon-action"
+          data-asset-action="refresh"
+          disabled={!symbol}
+          aria-label="刷新数据"
+          title="刷新数据"
+        >
+          <svg
+            className="ui-icon asset-refresh-svg"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+            <path d="M21 3v5h-5" />
+            <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+            <path d="M8 16H3v5" />
+          </svg>
+        </button>
+      </form>
+    </div>
+  );
 
   return (
     <section
@@ -2390,130 +2662,26 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
       data-asset-view={activeTopic}
       data-observation-id={observationId}
     >
-      <header className="asset-page-head">
-        <div className="asset-title-group">
-          <div className="asset-title-row">
-            <a className="asset-back-link" href="#/assets" title="返回自选行情">
-              ← 自选
-            </a>
-            <h1>{assetName || title}</h1>
-            {symbol ? <span className="asset-code-chip">{symbol}</span> : null}
-            {marketLabel ? <span className="asset-market-chip">{marketLabel}</span> : null}
-          </div>
-        </div>
+      <form className="asset-select-form" data-asset-select="" hidden>
+        <input type="hidden" name="asset" defaultValue={symbol} />
+        <input type="hidden" name="asset_type" defaultValue={assetType} />
+      </form>
 
-        <div className="asset-head-controls">
-          <div className="asset-search-host" data-asset-search-slot="" />
-          <form className="asset-quick-star-form" data-watchlist-item="">
-            <input type="hidden" name="asset" value={symbol} />
-            <input type="hidden" name="name" value={assetName || symbol} />
-            <input type="hidden" name="watchlist_id" value={defaultWatchlistId} />
-            <button
-              type={isInWatchlist && onRemoveWatchlistItem ? 'button' : 'submit'}
-              className={`rwb-btn rwb-btn-ghost asset-star-btn${isInWatchlist ? ' is-starred' : ''}`}
-              disabled={!symbol || (isInWatchlist && !onRemoveWatchlistItem)}
-              title={isInWatchlist ? '点击移出自选股' : '加入自选股'}
-              onClick={
-                isInWatchlist && onRemoveWatchlistItem
-                  ? () => {
-                      const listIds = Array.from(
-                        new Set(matchedWatchlistEntries.map((entry) => entry.listId).filter(Boolean) as string[]),
-                      );
-                      void (async () => {
-                        for (const lid of listIds) {
-                          await onRemoveWatchlistItem(lid, symbol);
-                        }
-                      })();
-                    }
-                  : undefined
-              }
-            >
-              {isInWatchlist ? '★ 已自选' : '☆ 加自选'}
-            </button>
-          </form>
-          <a
-            className="rwb-btn rwb-btn-primary"
-            href={sanitizeHref(fingptHandoffHref) || '#/fingpt'}
-            data-asset-handoff="fingpt"
-            onClick={
-              onHandoffToFinGPT
-                ? (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    onHandoffToFinGPT(symbol);
-                  }
-                : undefined
-            }
-          >
-            <ShellIcon name="chat" />
-            <span>发起深研</span>
-          </a>
-          <div className="asset-more-wrap">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="asset-icon-action"
-              data-asset-more-toggle=""
-              aria-expanded={menuOpen}
-              aria-label="更多操作"
-              title="自选列表、刷新数据与研究档案"
-              onClick={() => {
-                const next = !menuOpen;
-                setMenuOpen(next);
-                onToggleMoreMenu?.(next);
-              }}
-            >
-              <ShellIcon name="more" />
-            </Button>
-            <div className="asset-more-menu" role="menu" hidden={!menuOpen}>
-              <form className="asset-select-form" data-asset-select="" hidden>
-                <input type="hidden" name="asset" defaultValue={symbol} />
-                <input type="hidden" name="asset_type" defaultValue={assetType} />
-              </form>
-              <button
-                type="button"
-                role="menuitem"
-                className="asset-more-item"
-                data-asset-list-toggle=""
-                aria-expanded={drawerOpen}
-                onClick={() => {
-                  const next = !drawerOpen;
-                  setDrawerOpen(next);
-                  setMenuOpen(false);
-                  onToggleListDrawer?.(next);
-                }}
-              >
-                <ShellIcon name="layers" />
-                <span>{drawerOpen ? '收起自选列表' : '自选列表'}</span>
-              </button>
-              <form className="asset-observation-form" data-asset-observation="">
-                <input type="hidden" name="asset" value={symbol} />
-                <input type="hidden" name="asset_type" value={assetType} />
-                <button
-                  type="submit"
-                  role="menuitem"
-                  className="asset-more-item"
-                  data-asset-action="refresh"
-                  disabled={!symbol}
-                  onClick={() => setMenuOpen(false)}
-                >
-                  <ShellIcon name="refresh" />
-                  <span>刷新数据</span>
-                </button>
-              </form>
-              <a
-                className="asset-more-item"
-                href={`#/assets/${encodeURIComponent(symbol)}?view=dossiers`}
-                onClick={() => setMenuOpen(false)}
-              >
-                <ShellIcon name="file" />
-                <span>研究档案</span>
+      {!terminalSnapshot || error || loading ? (
+        <header className="asset-page-head">
+          <div className="asset-title-group">
+            <div className="asset-title-row">
+              <a className="asset-back-link" href="#/assets" title="返回自选行情">
+                ← 自选
               </a>
+              <h1>{assetName || title}</h1>
+              {symbol ? <span className="asset-code-chip">{symbol}</span> : null}
+              {marketLabel ? <span className="asset-market-chip">{marketLabel}</span> : null}
             </div>
           </div>
-        </div>
-      </header>
+          <div className="asset-head-controls">{detailActionControls}</div>
+        </header>
+      ) : null}
 
       <div className="asset-notices" data-asset-workspace-notices="">
         {notices.map((n, idx) => (
@@ -2618,7 +2786,7 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
           <p>{error}</p>
         </StateView>
       ) : loading ? (
-        <StateView variant="loading" title="正在加载标的工作台">
+        <StateView variant="loading" layout="split" title="正在加载标的工作台">
           <p>正在同步 {symbol || '标的'} 行情与研究数据。</p>
         </StateView>
       ) : (
@@ -2634,26 +2802,33 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
                 {terminalSnapshot ? (
                   <>
                     <div className="asset-rail-hero">
-                      <div className="asset-rail-price-block">
-                        <strong
-                          className={`asset-rail-price${terminalSnapshot.tone && terminalSnapshot.tone !== 'flat' ? ` tone-${terminalSnapshot.tone}` : ''}`}
-                        >
-                          {terminalSnapshot.price || '--'}
-                        </strong>
-                        {terminalSnapshot.change || terminalSnapshot.changePct ? (
-                          <div
-                            className={`asset-rail-delta${terminalSnapshot.tone && terminalSnapshot.tone !== 'flat' ? ` tone-${terminalSnapshot.tone}` : ''}`}
+                      <div className="asset-rail-hero-top">
+                        <div className="asset-rail-price-block">
+                          <strong
+                            className={`asset-rail-price${terminalSnapshot.tone && terminalSnapshot.tone !== 'flat' ? ` tone-${terminalSnapshot.tone}` : ''}`}
                           >
-                            {terminalSnapshot.change ? <span>{terminalSnapshot.change}</span> : null}
-                            {terminalSnapshot.changePct ? <span>{terminalSnapshot.changePct}</span> : null}
-                          </div>
-                        ) : null}
+                            {terminalSnapshot.price || '--'}
+                          </strong>
+                          {terminalSnapshot.change || terminalSnapshot.changePct ? (
+                            <div
+                              className={`asset-rail-delta${terminalSnapshot.tone && terminalSnapshot.tone !== 'flat' ? ` tone-${terminalSnapshot.tone}` : ''}`}
+                            >
+                              {terminalSnapshot.change ? <span>{terminalSnapshot.change}</span> : null}
+                              {terminalSnapshot.changePct ? <span>{terminalSnapshot.changePct}</span> : null}
+                            </div>
+                          ) : null}
+                        </div>
+                        <div className="asset-rail-identity" aria-label="标的简称与代码">
+                          {assetName || title ? <strong className="asset-rail-name">{assetName || title}</strong> : null}
+                          {symbol ? <span className="asset-rail-code">{symbol}</span> : null}
+                        </div>
                       </div>
-                      <div className="asset-rail-stamp">
-                        {terminalSnapshot.quoteDate ? <span>{terminalSnapshot.quoteDate}</span> : null}
-                        {terminalSnapshot.provider ? (
-                          <span className="asset-rail-source">{terminalSnapshot.provider}</span>
-                        ) : null}
+                      <div className="asset-rail-meta">
+                        <div className="asset-rail-meta-stamp">
+                          {terminalSnapshot.marketStamp ? <span>{terminalSnapshot.marketStamp}</span> : null}
+                          {terminalSnapshot.quoteDate ? <span>{terminalSnapshot.quoteDate}</span> : null}
+                        </div>
+                        {detailActionControls}
                       </div>
                     </div>
 
@@ -2779,32 +2954,6 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
                   </div>
                 )}
 
-                <div className="asset-rail-quick-tabs" aria-label="快速专题切换">
-                  {(
-                    [
-                      { id: 'overview', label: '基本' },
-                      { id: 'financials', label: '财务' },
-                      { id: 'capital', label: '资金' },
-                      { id: 'materials', label: 'F10' },
-                      { id: 'news', label: '资讯' },
-                    ] as const
-                  ).map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className={`asset-rail-qbtn${activeTopic === item.id ? ' is-active' : ''}`}
-                      onClick={() => {
-                        if (onSelectTopic) onSelectTopic(item.id);
-                        else {
-                          const targetTab = topicTabs.find((t) => t.id === item.id);
-                          if (targetTab?.href && globalThis.location) globalThis.location.hash = targetTab.href;
-                        }
-                      }}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
               </GlassSurface>
             ) : null}
           </div>
@@ -2847,7 +2996,7 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
                 <p>{topicError}</p>
               </StateView>
             ) : topicLoading ? (
-              <StateView variant="loading" title="正在加载专题视图">
+              <StateView variant="loading" layout="cards" title="正在加载专题视图">
                 <p>正在同步财务、资金或公告数据。</p>
               </StateView>
             ) : topicBlocks.length > 0 ? (
@@ -2929,100 +3078,8 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
           </div>
 
           <StockResonancePanel symbol={symbol} assetName={assetName || title} />
-
-          <details className="asset-personal-details" data-asset-personal="" open={personalNotes.length > 0 || alerts.length > 0}>
-            <summary>
-              <span>自选、笔记与提醒</span>
-              <span className="asset-count-pill">{personalNotes.length + alerts.length}</span>
-            </summary>
-            <div className="asset-personal-forms">
-              {watchlists.length > 0 ? (
-                <form className="asset-personal-form" data-watchlist-item="">
-                  <input type="hidden" name="asset" value={symbol} />
-                  <label>
-                    <span>加入列表</span>
-                    <select name="watchlist_id" className="rwb-select">
-                      {watchlists.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <Button type="submit" variant="ghost" disabled={!symbol}>
-                    加入自选
-                  </Button>
-                </form>
-              ) : null}
-              <form className="asset-personal-form" data-asset-note="">
-                <input type="hidden" name="asset" value={symbol} />
-                <label>
-                  <span>观察笔记</span>
-                  <textarea
-                    name="text"
-                    className="rwb-input"
-                    maxLength={10000}
-                    required
-                    placeholder="记录判断、待验证事项和后续动作"
-                  />
-                </label>
-                <Button type="submit" variant="primary" disabled={!symbol}>
-                  保存笔记
-                </Button>
-              </form>
-              <form className="asset-personal-form" data-asset-alert="">
-                <input type="hidden" name="asset" value={symbol} />
-                <div className="mini-form">
-                  <select name="field" className="rwb-select">
-                    <option value="price">价格</option>
-                    <option value="change_pct">涨跌幅</option>
-                    <option value="volume">成交量</option>
-                  </select>
-                  <select name="operator" className="rwb-select">
-                    <option value="gte">≥</option>
-                    <option value="lte">≤</option>
-                    <option value="gt">＞</option>
-                    <option value="lt">＜</option>
-                  </select>
-                  <input name="threshold" type="number" step="any" className="rwb-input" required placeholder="阈值" />
-                </div>
-                <Button type="submit" variant="ghost" disabled={!symbol}>
-                  添加提醒
-                </Button>
-              </form>
-            </div>
-            {personalNotes.length > 0 ? (
-              <div className="asset-personal-list">
-                {personalNotes.map((note) => (
-                  <div key={note.id} className="asset-personal-item">
-                    <div className="asset-personal-head">
-                      <strong>{note.title}</strong>
-                      {note.updatedAt ? <span className="rwb-muted">{note.updatedAt}</span> : null}
-                    </div>
-                    <p className="rwb-muted">{note.detail}</p>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-            {alerts.length > 0 ? (
-              <div className="asset-personal-list">
-                {alerts.map((al, idx) => (
-                  <p key={al.id || `alert-${idx}`} className="personal-entry">
-                    {al.field} {al.operator} {String(al.threshold)} · {al.conditionActive ? '已触发' : '监控中'}
-                  </p>
-                ))}
-              </div>
-            ) : null}
-            {notifications.length > 0 ? (
-              <div className="asset-personal-list">
-                {notifications.slice(0, 3).map((nt, idx) => (
-                  <StatusBanner key={nt.id || `notif-${idx}`} tone="warning">
-                    已触发：{nt.field} = {String(nt.value)}
-                  </StatusBanner>
-                ))}
-              </div>
-            ) : null}
-          </details>
+          <form data-asset-note="" hidden />
+          <form data-asset-alert="" hidden />
         </>
       )}
     </section>

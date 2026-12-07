@@ -2,10 +2,12 @@
 
 from fastapi import APIRouter, Query, Request
 
+from ..calendar_insights import CalendarInsightsService
 from ..store import StoreError
 from . import initial_batch, models, sources
 
 router = APIRouter(prefix="/api/research/events", tags=["events"])
+_calendar_insights = CalendarInsightsService()
 
 
 def _service(request):
@@ -41,6 +43,17 @@ async def timeline(
         q=q,
         limit=limit,
         cursor=cursor,
+    )
+
+
+@router.get("/calendar-feed")
+async def calendar_feed(
+    request: Request,
+    anchor: str | None = Query(None, max_length=20),
+    refresh: bool = False,
+):
+    return await _calendar_insights.get_feed(
+        request.app.state.research, anchor_date=anchor, refresh=refresh
     )
 
 

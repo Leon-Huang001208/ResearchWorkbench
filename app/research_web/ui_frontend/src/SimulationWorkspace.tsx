@@ -374,7 +374,7 @@ function FrameworkDetailView({
   if (frameworks.status === 'loading' && !detail) {
     return (
       <section className="framework-loading" role="status">
-        <StateView variant="loading" title={`正在读取${matchedItem?.name || '框架详情'}…`} busy>
+        <StateView variant="loading" layout="detail" title={`正在读取${matchedItem?.name || '框架详情'}…`} busy>
           <p>正在校验最新研究快照与交互协议。</p>
         </StateView>
       </section>

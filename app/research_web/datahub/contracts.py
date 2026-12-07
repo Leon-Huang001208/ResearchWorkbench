@@ -447,13 +447,16 @@ def stock_kline_query(
     start_date: str,
     end_date: str,
     *,
+    adjustment: Literal["none", "qfq", "hfq"] = "none",
     source: str = "auto",
     refresh: bool = False,
 ) -> BusinessQuery:
-    """Shared completed raw daily-stock contract for asset pages and MCP tools."""
+    """Shared completed daily-stock contract for asset pages and MCP tools."""
     from .providers import ProviderError, cn_stock_identity
 
     try:
+        if adjustment not in {"none", "qfq", "hfq"}:
+            raise ValueError("invalid_adjustment")
         if cn_stock_identity(asset) != asset:
             raise ValueError("invalid_asset")
         start, end = date.fromisoformat(start_date), date.fromisoformat(end_date)
@@ -476,17 +479,17 @@ def stock_kline_query(
         capability="market_bars",
         source=source,
         refresh=refresh,
-        required_semantics=RAW_STOCK_SEMANTICS,
+        required_semantics=RAW_STOCK_SEMANTICS if adjustment == "none" else None,
         parameters={
             "asset": asset,
             "asset_type": "stock",
             "start_date": start_date,
             "end_date": end_date,
             "frequency": "daily",
-            "adjustment": "none",
+            "adjustment": adjustment,
         },
     )
-    log.info("stock_kline_contract_validated")
+    log.info("stock_kline_contract_validated", adjustment=adjustment)
     return query
 
 

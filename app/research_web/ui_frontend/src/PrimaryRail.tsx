@@ -48,6 +48,9 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
       { id: 'dashboard', label: '综合总览', href: '#/market', icon: 'gauge' },
       { id: 'overview', label: '行情分析', href: '#/market?view=overview', icon: 'candles' },
       { id: 'quotes', label: '沪深北行情', href: '#/market?view=quotes', icon: 'globe' },
+      { id: 'indexes', label: '指数看板', href: '#/assets/indexes', icon: 'gauge' },
+      { id: 'funds', label: '基金与 ETF', href: '#/assets/funds', icon: 'pieChart' },
+      { id: 'bonds', label: '债券与商品', href: '#/assets/bonds', icon: 'document' },
       { id: 'sectors', label: '板块与资金', href: '#/market?view=sectors', icon: 'network' },
       { id: 'calendar', label: '财经日历', href: '#/market?view=calendar', icon: 'calendarClock' },
       { id: 'workbench', label: '研究工作台', href: '#/market?view=workbench', icon: 'slidersHorizontal' },
@@ -58,13 +61,7 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     title: '资产',
     href: '#/assets',
     icon: 'navAssets',
-    items: [
-      { id: 'assets', label: '个股', href: '#/assets', icon: 'candles' },
-      { id: 'indexes', label: '指数', href: '#/assets/indexes', icon: 'gauge' },
-      { id: 'funds', label: '基金', href: '#/assets/funds', icon: 'pieChart' },
-      { id: 'bonds', label: '债券', href: '#/assets/bonds', icon: 'document' },
-      { id: 'dossiers', label: '研究档案', href: '#/assets?view=dossiers', icon: 'book' },
-    ],
+    items: [{ id: 'assets', label: '全市场看盘', href: '#/assets', icon: 'candles' }],
   },
   {
     page: 'intel',
@@ -72,11 +69,10 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     href: '#/intel/discovery',
     icon: 'navIntel',
     items: [
-      { id: 'discovery', label: '今日发现', href: '#/intel/discovery', icon: 'radar' },
-      { id: 'signals', label: '机会与风险', href: '#/intel/signals', icon: 'flame' },
-      { id: 'search', label: '主题检索', href: '#/intel/search', icon: 'search' },
-      { id: 'timeline', label: '事件时间线', href: '#/intel/timeline', icon: 'calendarClock' },
-      { id: 'aihot', label: 'AI 资讯', href: '#/aihot/daily', icon: 'newspaper' },
+      { id: 'discovery', label: '实时资讯', href: '#/intel/discovery', icon: 'radar' },
+      { id: 'hot', label: '热点洞察', href: '#/intel/hot', icon: 'flame' },
+      { id: 'search', label: '研究洞察', href: '#/intel/search', icon: 'search' },
+      { id: 'timeline', label: '事件日历', href: '#/intel/timeline', icon: 'calendarClock' },
     ],
   },
   {
@@ -84,7 +80,10 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     title: '逻辑',
     href: '#/frameworks',
     icon: 'navLogic',
-    items: [{ id: 'frameworks', label: '研究框架', href: '#/frameworks', icon: 'network' }],
+    items: [
+      { id: 'frameworks', label: '研究框架', href: '#/frameworks', icon: 'network' },
+      { id: 'dossiers', label: '研究档案', href: '#/assets?view=dossiers', icon: 'book' },
+    ],
   },
   {
     page: 'simulation',
@@ -110,7 +109,10 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
   },
 ];
 
-function resolveActiveModule(page: string, links: RailLinkItem[]): string {
+function resolveActiveModule(page: string, links: RailLinkItem[], currentHash = ''): string {
+  const h = (currentHash || '').trim();
+  if (/^#\/assets(?:\?.*&|\?)view=dossiers(?:&|$)/i.test(h)) return 'frameworks';
+  if (/^#\/assets\/(?:indexes|funds|bonds)(?:[/?#]|$)/i.test(h)) return 'market';
   const activeLink = links.find((l) => l.active);
   if (activeLink) {
     const match = MODULE_GROUPS.find((g) => activeLink.href.startsWith(g.href.split('?')[0]));
@@ -145,7 +147,12 @@ function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: s
   if (item.href === '#/skills?kind=skill') {
     return h === '#/skills' || h.startsWith('#/skills?kind=skill');
   }
-  return h === item.href || h.startsWith(`${item.href}&`) || h.startsWith(`${item.href}/`);
+  return (
+    h === item.href ||
+    h.startsWith(`${item.href}?`) ||
+    h.startsWith(`${item.href}&`) ||
+    h.startsWith(`${item.href}/`)
+  );
 }
 
 function normalizeRouteHash(raw: string): string {
@@ -217,10 +224,10 @@ function RailLink({
 }
 
 export function PrimaryRail({ page, links }: PrimaryRailProps) {
-  const activeModule = resolveActiveModule(page, links);
   const [currentHash, setCurrentHash] = useState(() =>
     normalizeRouteHash(typeof window !== 'undefined' ? window.location?.hash || '' : ''),
   );
+  const activeModule = resolveActiveModule(page, links, currentHash);
   const [overlay, setOverlay] = useState<DockOverlayState>(null);
   const [flyoutHeight, setFlyoutHeight] = useState<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
@@ -415,6 +422,7 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
         {MODULE_GROUPS.map((group) => {
           const isCurrent = activeModule === group.page;
           const isHovered = hoveredModulePage === group.page;
+          const hasFlyout = group.items.length > 1;
           const iconName = hasShellIcon(group.icon) ? group.icon : 'document';
           return (
             <a
@@ -423,10 +431,10 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
               className={`rwb-dock-module-btn ${isCurrent ? 'is-active' : ''} ${isHovered ? 'is-hovered' : ''}`.trim()}
               aria-label={group.title}
               aria-current={isCurrent ? 'page' : undefined}
-              aria-expanded={isHovered}
-              onMouseEnter={(e) => openModuleFlyout(group, e.currentTarget)}
+              aria-expanded={hasFlyout ? isHovered : undefined}
+              onMouseEnter={(e) => (hasFlyout ? openModuleFlyout(group, e.currentTarget) : openSimpleTooltip(group.title, e.currentTarget))}
               onMouseLeave={scheduleClose}
-              onFocus={(e) => openModuleFlyout(group, e.currentTarget)}
+              onFocus={(e) => (hasFlyout ? openModuleFlyout(group, e.currentTarget) : openSimpleTooltip(group.title, e.currentTarget))}
               onClick={closeImmediately}
             >
               <span className="rwb-dock-module-glyph" aria-hidden="true">

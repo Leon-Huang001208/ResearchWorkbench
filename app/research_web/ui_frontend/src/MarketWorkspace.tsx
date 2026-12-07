@@ -480,7 +480,7 @@ export function MarketWorkspace(props: MarketWorkspaceProps) {
       ) : null}
 
       {loading && !error ? (
-        <StateView variant="loading" title="正在加载市场数据">
+        <StateView variant="loading" layout="cards" title="正在加载市场数据">
           <p>正在聚合行情、板块与日历时间线。</p>
         </StateView>
       ) : null}

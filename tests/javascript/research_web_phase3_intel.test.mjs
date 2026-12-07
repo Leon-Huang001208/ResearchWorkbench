@@ -37,7 +37,7 @@ test('resolveIntelView and intelNavTabs map all Domain 1 routes cleanly', () => 
   assert.ok(intelTabsOut.some((t) => t.id === 'timeline' && t.href === '#/intel/timeline'));
 
   const assetDossierTabs = intelNavTabs('dossiers', parseRoute('#/assets?view=dossiers'));
-  assert.equal(assetDossierTabs.find((t) => t.id === 'dossiers')?.active, true);
+  assert.equal(assetDossierTabs.find((t) => t.id === 'assets')?.active, true);
   assert.equal(intelNavTabs('aihot', parseRoute('#/aihot/daily')).length, 0);
 });
 
@@ -899,4 +899,188 @@ test('Gate 2 Shard 2 follow-up: aihot.management detail/preview/banners, hot.sou
   assert.match(tsx, /mgmt\.preview/);
   assert.match(tsx, /采集运行、内容、统计与审计历史/);
   assert.match(tsx, /本次免费试抓结果/);
+});
+
+test('R1/R2 discovery overhaul: dark theme tokens, searchQuery route, discovery projections, and IntelWorkspace hooks', () => {
+  const tokensCss = read('app/research_web/ui/tokens.css');
+  const darkBlock = tokensCss.match(/:root\[data-theme='dark'\]\s*\{([\s\S]*?)\}/)?.[1] || '';
+  const darkHighContrastBlock =
+    tokensCss.match(/:root\[data-theme='dark'\]\[data-contrast='high'\]\s*\{([\s\S]*?)\}/)?.[1] || '';
+  for (const token of [
+    '--color-well:',
+    '--color-well-border:',
+    '--color-wash:',
+    '--color-wash-strong:',
+    '--color-wash-border:',
+    '--color-selected-wash:',
+    '--color-hover-wash:',
+  ]) {
+    assert.ok(darkBlock.includes(token), `dark theme block must define ${token}`);
+    assert.ok(
+      darkHighContrastBlock.includes(token),
+      `dark high-contrast block must define ${token}`,
+    );
+  }
+  const lightBlock = tokensCss.slice(0, tokensCss.indexOf(":root[data-theme='dark']"));
+  assert.match(lightBlock, /--color-well:\s*#f4f4f5/);
+  assert.match(lightBlock, /--color-selected-wash:\s*#e4e4e7/);
+  assert.equal(tokensCss.includes('--color-up: var(--color-danger)'), false);
+
+  const plainSearchRoute = parseRoute('#/intel/search?kind=news');
+  assert.equal('searchQuery' in plainSearchRoute, false);
+  const blankSearchRoute = parseRoute('#/intel/search?kind=news&q=%20%20');
+  assert.equal('searchQuery' in blankSearchRoute, false);
+  const qSearchRoute = parseRoute('#/intel/search?kind=news&q=%E5%82%A8%E8%83%BD');
+  assert.equal(qSearchRoute.searchQuery, '储能');
+  const longTopic = 'A'.repeat(150);
+  const longSearchRoute = parseRoute(`#/intel/search?kind=research&q=${longTopic}`);
+  assert.equal(longSearchRoute.searchQuery.length, 120);
+
+  const searchWithoutQ = projectSearch({
+    route: plainSearchRoute,
+    workbench: { queryDraft: { parameters: { query: '既有查询', limit: 20 } } },
+  });
+  assert.equal(searchWithoutQ.routeQuery, '');
+  assert.equal(searchWithoutQ.query, '既有查询');
+
+  const searchWithQ = projectSearch({
+    route: qSearchRoute,
+    workbench: { queryDraft: { parameters: { query: '既有查询', limit: 20 } } },
+  });
+  assert.equal(searchWithQ.routeQuery, '储能');
+  assert.equal(searchWithQ.query, '既有查询');
+
+  const newsItem = {
+    id: 'news-1',
+    name: '储能出海',
+    title: '海外大储订单超预期',
+    category: '制造',
+    source_kind: 'news',
+    publisher: '财联社',
+    published_at: '2026-12-07T08:00:00Z',
+    assets: ['300750.sz', '300750.SZ', ' 300274.sz '],
+    related_events: [
+      {
+        event_id: 'ev-1',
+        title: '全球储能装机上修',
+        judgment_as_of: '2026-12-07T06:00:00Z',
+        judgment: { description: '欧美需求高增', next: '核验四季度出货' },
+        matched_url: 'https://example.com/ev1',
+        event_updated_at: '2026-12-07T07:00:00Z',
+      },
+      {
+        event_id: 'ev-xss-js',
+        title: '危险 JS 链接测试',
+        matched_url: 'javascript:alert(1)',
+      },
+      {
+        event_id: 'ev-xss-data',
+        title: '危险 Data 链接测试',
+        matched_url: 'data:text/html,<script>alert(1)</script>',
+      },
+    ],
+    materials: [{ id: 'mat-1', title: '报道原文', url: 'https://example.com/n1' }],
+  };
+  const eventItem = {
+    id: 'ev-1',
+    name: '全球储能装机上修',
+    title: '全球储能装机上修',
+    source_kind: 'event',
+    judgment_as_of: '2026-12-07T06:00:00Z',
+    materials: [],
+  };
+
+  const projectedArrayTracks = projectDiscovery({
+    view: 'news',
+    horizon: 'medium',
+    selected: 'news-1',
+    feed: {
+      feed_id: 'f-disc',
+      news: [newsItem],
+      events: [eventItem],
+      freshness: {
+        news: { status: 'ready', retrieved_at: '2026-12-07T08:05:00Z' },
+        events: { status: 'ready', cache_status: 'expired', source_as_of: '2026-12-07T05:00:00Z' },
+      },
+    },
+    tracks: [
+      {
+        id: 'tr-arr-1',
+        theme_id: 'news-1',
+        enabled: true,
+        schedule: { kind: 'weekly', hour: 9, minute: 5 },
+        runs: [{ execution_status: 'completed', quality_status: 'passed' }],
+      },
+    ],
+    handoffs: [
+      {
+        handoff_id: 'ho-claw',
+        theme_id: 'news-1',
+        title: '储能核验',
+        state: 'snapshot_ready',
+        target_mode: 'claw',
+        session_id: 'sess-claw-1',
+      },
+      {
+        handoff_id: 'ho-fin',
+        theme_id: 'news-1',
+        title: '储能研判',
+        state: 'running',
+        target_mode: 'fingpt',
+        session_id: 'sess-fin-1',
+      },
+    ],
+  });
+
+  assert.equal(projectedArrayTracks.associationCandidates.length, 1);
+  assert.equal(projectedArrayTracks.associationCandidates[0].id, 'ev-1');
+  assert.deepEqual(projectedArrayTracks.themes[0].assets, ['300750.SZ', '300274.SZ']);
+  assert.equal(projectedArrayTracks.themes[0].relatedEvents.length, 3);
+  assert.equal(projectedArrayTracks.themes[0].relatedEvents[0].next, '核验四季度出货');
+  assert.equal(projectedArrayTracks.themes[0].relatedEvents[0].matchedUrl, 'https://example.com/ev1');
+  assert.equal(projectedArrayTracks.themes[0].relatedEvents[1].matchedUrl, undefined);
+  assert.equal(projectedArrayTracks.themes[0].relatedEvents[2].matchedUrl, undefined);
+  assert.equal(projectedArrayTracks.themes[0].trackSummary.id, 'tr-arr-1');
+  assert.equal(projectedArrayTracks.themes[0].trackSummary.enabled, true);
+  assert.equal(projectedArrayTracks.themes[0].trackSummary.scheduleLabel, '每周五 09:05');
+  assert.equal(projectedArrayTracks.freshness.events.cacheStatus, 'expired');
+  assert.equal(projectedArrayTracks.handoffs[0].sessionHref, '#/claw?session=sess-claw-1');
+  assert.equal(projectedArrayTracks.handoffs[1].sessionHref, '#/fingpt?session=sess-fin-1');
+
+  const projectedObjTracks = projectDiscovery({
+    view: 'news',
+    selected: 'news-1',
+    feed: { feed_id: 'f-obj', news: [newsItem], events: [] },
+    tracks: {
+      items: [
+        {
+          id: 'tr-obj-1',
+          theme_id: 'news-1',
+          enabled: false,
+          frequency: 'daily',
+          time: '08:45',
+        },
+      ],
+    },
+  });
+  assert.equal(projectedObjTracks.associationCandidates.length, 0);
+  assert.equal(projectedObjTracks.themes[0].trackSummary.id, 'tr-obj-1');
+  assert.equal(projectedObjTracks.themes[0].trackSummary.enabled, false);
+  assert.equal(projectedObjTracks.themes[0].trackSummary.scheduleLabel, '每天 08:45');
+
+  const tsx = read('app/research_web/ui_frontend/src/IntelWorkspace.tsx');
+  for (const marker of [
+    'data-discovery-filter-reset',
+    'data-discovery-freshness',
+    'discovery.freshness',
+    'data-discovery-action="harness-analyze"',
+    "'rwb:harness-open'",
+    '#/assets?',
+    '#/intel/search?kind=research&q=',
+    '宏观经济',
+    '大科技',
+    '制造与新能源',
+  ]) {
+    assert.ok(tsx.includes(marker), `IntelWorkspace.tsx must include ${marker}`);
+  }
 });

@@ -2,7 +2,7 @@
 export const ASSET_VIEWS = ['overview', 'financials', 'capital', 'holders', 'news', 'announcements', 'materials'];
 export const ASSET_TOPICS = ASSET_VIEWS.filter(view => view !== 'overview');
 export const assetTopicView = view => ASSET_TOPICS.includes(view) ? view : 'financials';
-export const ASSET_TYPES = ['stock', 'etf', 'index', 'fund', 'theme'];
+export const ASSET_TYPES = ['stock', 'etf', 'index', 'fund', 'bond', 'futures', 'commodity', 'theme'];
 export function assetTopicKey(key, view = 'overview') {
   const index = ASSET_TOPICS.indexOf(assetTopicView(view));
   if (key === 'Home') return ASSET_TOPICS[0];

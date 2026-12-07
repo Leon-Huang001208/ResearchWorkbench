@@ -292,7 +292,9 @@ class StockKline(TaskArguments):
     end_date: str | None = Field(default=None, description="history 必填，YYYY-MM-DD。")
     frequency: Literal["daily"] = "daily"
     period: str | None = Field(default=None, description="Wind 周期代码，如 1/3/5/6/7/10/11/12。")
-    adjustment: Literal["none"] = Field(default="none", description="仅 history 使用。")
+    adjustment: Literal["none", "qfq", "hfq"] = Field(
+        default="none", description="仅 history 使用：none 不复权 / qfq 前复权 / hfq 后复权。"
+    )
     aftime: Literal["0", "1"] | None = None
     issusp: Literal["0", "1"] | None = None
     afdate: str | None = None
@@ -850,7 +852,7 @@ TASKS = {
             "get_stock_kline",
             "market_bars",
             StockKline,
-            "默认 history 取沪深不复权或美股日 K，必填起止日期（支持 start_date/begin_date）；sina_recent 取新浪原生近端日线；tencent_qfq_recent 取腾讯原生近端前复权日线。",
+            "默认 history 取沪深（支持 none 不复权 / qfq 前复权 / hfq 后复权）或美股日 K，必填起止日期（支持 start_date/begin_date）；sina_recent 取新浪原生近端日线；tencent_qfq_recent 取腾讯原生近端前复权日线。",
         ),
         (
             "get_stock_quote",
@@ -2499,6 +2501,7 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
                 source=query.source,
             )
             return request_id, query
+        adj = values.get("adjustment", "none")
         freq = _normalize_period(values.get("period"))
         has_wind_only = freq != "daily" or any(k in values for k in ("aftime", "issusp", "afdate"))
         if has_wind_only:
@@ -2511,7 +2514,7 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
                 "start_date": start_val,
                 "end_date": end_val,
                 "frequency": freq,
-                "adjustment": "none",
+                "adjustment": adj,
             }
             for k in ("count", "aftime", "issusp", "afdate"):
                 if k in values:
@@ -2521,7 +2524,7 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
             )
         if "count" in values:
             raise ValueError("stock_tool_parameter_mismatch")
-        return request_id, stock_kline_query(target, start_val, end_val)
+        return request_id, stock_kline_query(target, start_val, end_val, adjustment=adj)
 
     if capability == "market_snapshot":
         target = values.get("windcode")

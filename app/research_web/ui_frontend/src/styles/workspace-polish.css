@@ -29,10 +29,11 @@ dialog.rwb-dialog a:hover {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--text) 8%, transparent);
 }
 
-/* 2. Unified Compact Institutional Page Canvas & Headers Across All Six Hubs (A + B + C) */
+/* 2. Unified Full-Width Institutional Page Canvas & Headers Across All Six Hubs (A + B + C) */
 #app .app-shell #main .page-content:not(:has(.rwb-skills-split)) {
-  max-width: 92rem;
-  padding: 1rem 1.375rem 2.25rem;
+  max-width: none;
+  width: 100%;
+  padding: 1rem 1.5rem 5rem;
 }
 
 #app .app-shell #main :is(
@@ -113,8 +114,7 @@ dialog.rwb-dialog a:hover {
   .capability-workspace-card,
   .market-metric-card,
   .sim-metric-card,
-  .d-focus,
-  .d-summary
+  .d-focus
 ) {
   border: 1px solid color-mix(in srgb, var(--text) 7.5%, transparent);
   border-radius: 0.6875rem;
@@ -151,8 +151,7 @@ dialog.rwb-dialog a:hover {
   .capability-workspace-card,
   .market-metric-card,
   .sim-metric-card,
-  .d-focus,
-  .d-summary
+  .d-focus
 ) {
   background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 58%), transparent);
   -webkit-backdrop-filter: blur(1.5rem) saturate(1.7);
@@ -170,8 +169,7 @@ dialog.rwb-dialog a:hover {
   .capability-workspace-card,
   .market-metric-card,
   .sim-metric-card,
-  .d-focus,
-  .d-summary
+  .d-focus
 ) {
   background: var(--surface);
   -webkit-backdrop-filter: none;
@@ -260,7 +258,7 @@ dialog.rwb-dialog a:hover {
   color: var(--text);
 }
 
-#app .app-shell #main :is(.rwb-input, .rwb-select, .intel-filters input, .intel-filters select, .d-filters input, .d-filters select, .hot-filters input, .hot-filters select) {
+#app .app-shell #main :is(.rwb-input, .rwb-select, .intel-filters input, .intel-filters select, .hot-filters input, .hot-filters select) {
   min-height: 1.75rem;
   padding: 0.25rem 0.5625rem;
   border-radius: 0.4375rem;
@@ -280,7 +278,6 @@ dialog.rwb-dialog a:hover {
   .asset-topic-tabs,
   .hot-tabs,
   .workbench-tabs,
-  .d-detail-tabs,
   .intel-industry-tabs,
   .rwb-data-toolbar
 ) {
@@ -303,7 +300,6 @@ dialog.rwb-dialog a:hover {
   .hot-tabs button,
   .workbench-tabs a,
   .workbench-tabs button,
-  .d-detail-tabs button,
   .intel-industry-tabs button
 ) {
   min-height: 1.5625rem;
@@ -325,7 +321,6 @@ dialog.rwb-dialog a:hover {
   .hot-tabs button,
   .workbench-tabs a,
   .workbench-tabs button,
-  .d-detail-tabs button,
   .intel-industry-tabs button
 ):hover {
   background: color-mix(in srgb, var(--text) 5%, transparent);
@@ -340,7 +335,6 @@ dialog.rwb-dialog a:hover {
   .hot-tabs button[aria-pressed='true'],
   .workbench-tabs a[aria-current='page'],
   .workbench-tabs button[aria-pressed='true'],
-  .d-detail-tabs button[aria-selected='true'],
   .intel-industry-tabs button[aria-pressed='true']
 ) {
   background: color-mix(in srgb, var(--text) 10%, transparent);

@@ -447,6 +447,7 @@ def resolve(
                     cn_stock_identity(asset)
             except ProviderError:
                 reason = unsupported_code = "data_not_equivalent"
+                unsupported_source = source_id
                 log.warning("datahub_wind_stock_identity_rejected")
         if (
             reason is None
@@ -464,6 +465,7 @@ def resolve(
                 )
             except ProviderError as exc:
                 reason = unsupported_code = str(exc)
+                unsupported_source = source_id
                 log.warning("datahub_query_semantics_rejected", source=source_id, reason=reason)
         if reason is None and source_id == "tinysoft" and query.capability == "factor_macro":
             try:
@@ -585,7 +587,7 @@ def resolve(
                     else (
                         "OpenBB 请求口径不受支持"
                         if unsupported_source == "openbb"
-                        else f"{ {'wind': 'Wind', 'baostock': 'BaoStock'}.get(source_id, 'AKShare')} 请求口径不受支持"
+                        else f"{ {'wind': 'Wind', 'baostock': 'BaoStock', 'ext_finance_mcp': '华安金融数据MCP', 'akshare': 'AKShare'}.get(unsupported_source or source_id, 'AKShare')} 请求口径不受支持"
                     )
                 )
             )

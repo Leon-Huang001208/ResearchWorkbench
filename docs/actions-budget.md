@@ -793,3 +793,4 @@ A 股 MCP 工具拆分新增的八个参考页登记在 `documentation_paths()`�
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：核对当前公开仓库下 PR #409 单合入策略，避免堆叠 PR 重复消耗 Actions 额度，额度规则不变。**
 > **2026-12-07（连接器/技能库/MCP/自选股升级）：`scripts/select_ci_pytest_shard.py` 登记新增 `test_mcp_skills_and_telemetry.py` 与 `test_watchlist_delete.py`（`FULL_CI_SELECTORS` 290 → 292），`scripts/ci_scope.py` 补充对应域与精确映射，复用既有 4 路分片拓扑，不新增 job、runner、依赖或超时。**
+> **2026-12-08（情报中心 4 页与全站骨架升级）：`scripts/select_ci_pytest_shard.py` 登记新增 `test_calendar_insights.py`、`test_hot_insights.py` 与 `test_research_insights.py`（`FULL_CI_SELECTORS` 292 → 295），复用既有 4 路分片拓扑，不新增 job、runner、依赖或超时。**

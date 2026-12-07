@@ -313,7 +313,7 @@ const INDICATOR_DEFS: ReadonlyArray<{
   { id: 'volume', name: '成交量', fields: [{ key: 'short', label: '短期', min: 1, max: 250, step: 1, integer: true, def: 5 }, { key: 'long', label: '长期', min: 1, max: 250, step: 1, integer: true, def: 10 }] },
   { id: 'macd', name: 'MACD', fields: [{ key: 'fast', label: '快线', min: 1, max: 250, step: 1, integer: true, def: 12 }, { key: 'slow', label: '慢线', min: 2, max: 250, step: 1, integer: true, def: 26 }, { key: 'signal', label: '信号线', min: 1, max: 250, step: 1, integer: true, def: 9 }] },
   { id: 'kdj', name: 'KDJ', fields: [{ key: 'period', label: '周期', min: 1, max: 250, step: 1, integer: true, def: 9 }, { key: 'k', label: 'K', min: 1, max: 250, step: 1, integer: true, def: 3 }, { key: 'd', label: 'D', min: 1, max: 250, step: 1, integer: true, def: 3 }] },
-  { id: 'rsi', name: 'RSI', fields: [{ key: 'period', label: '周期', min: 1, max: 250, step: 1, integer: true, def: 14 }] },
+  { id: 'rsi', name: 'RSI', fields: [{ key: 'short', label: '短', min: 1, max: 248, step: 1, integer: true, def: 6 }, { key: 'middle', label: '中', min: 2, max: 249, step: 1, integer: true, def: 12 }, { key: 'long', label: '长', min: 3, max: 250, step: 1, integer: true, def: 24 }] },
   { id: 'boll', name: 'BOLL', fields: [{ key: 'period', label: '周期', min: 2, max: 250, step: 1, integer: true, def: 20 }, { key: 'deviation', label: '倍数', min: 0.1, max: 10, step: 0.1, integer: false, def: 2 }] },
   { id: 'wr', name: 'W&R', fields: [{ key: 'long', label: '长期', min: 2, max: 250, step: 1, integer: true, def: 10 }, { key: 'short', label: '短期', min: 1, max: 249, step: 1, integer: true, def: 6 }] },
   { id: 'sar', name: 'SAR', fields: [{ key: 'step', label: '步长', min: 0.001, max: 1, step: 0.001, integer: false, def: 0.02 }, { key: 'maximum', label: '极值', min: 0.001, max: 1, step: 0.001, integer: false, def: 0.2 }] },
@@ -4048,6 +4048,9 @@ function ChartPreferencesTab({
     if (!(ind.bias.short < ind.bias.middle && ind.bias.middle < ind.bias.long)) {
       return 'BIAS 周期必须满足 短 < 中 < 长';
     }
+    if (!(ind.rsi.short < ind.rsi.middle && ind.rsi.middle < ind.rsi.long)) {
+      return 'RSI 周期必须满足 短 < 中 < 长';
+    }
     if (ind.sar.step > ind.sar.maximum) return 'SAR 步长不能超过极值';
     const c = draft.chip_settings;
     if (!Number.isFinite(c.ageShort) || !Number.isFinite(c.ageMiddle) || !Number.isFinite(c.ageLong) || !(c.ageShort < c.ageMiddle && c.ageMiddle < c.ageLong)) {
@@ -7754,7 +7757,7 @@ export function SettingsWorkbench({
                 operationsProps ? (
                   <OperationsWorkspace {...operationsProps} />
                 ) : (
-                  <StateView variant="loading" title="正在读取运行与用量…" />
+                  <StateView variant="loading" layout="cards" title="正在读取运行与用量…" />
                 )
               ) : null}
 
@@ -7772,7 +7775,7 @@ export function SettingsWorkbench({
                 progressProps ? (
                   <ProgressWorkspace {...progressProps} />
                 ) : (
-                  <StateView variant="loading" title="正在读取研发进展…" />
+                  <StateView variant="loading" layout="feed" title="正在读取研发进展…" />
                 )
               ) : null}
 

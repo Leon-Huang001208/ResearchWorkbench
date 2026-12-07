@@ -20,7 +20,7 @@ from ..store import StoreError
 from . import fed, news
 from .handoff import ensure_session, trusted_context, write_context
 from .models import DiscoveryError, Prepare
-from .reading import make_datahub_reader
+from .reading import make_cls_reader, make_datahub_reader
 from .sources import (
     SOURCE,
     SOURCE_LABEL,
@@ -47,10 +47,20 @@ def now():
 
 
 class DiscoveryService:
-    def __init__(self, research, reader=None):
+    def __init__(self, research, reader=None, cls_reader=None):
         self.research = research
         self.store = research.store
-        self.reader = reader or make_datahub_reader(research.datahub)
+        self._default_reader = reader or make_datahub_reader(research.datahub)
+        self.reader = self._default_reader
+        self.cls_reader = (
+            cls_reader
+            if cls_reader is not None
+            else (
+                make_cls_reader(research.datahub)
+                if reader is None and hasattr(research.datahub, "query_system")
+                else None
+            )
+        )
         self.lock = asyncio.Lock()
         self._feed_lock = asyncio.Lock()
         self._feeds = OrderedDict()
@@ -155,8 +165,14 @@ class DiscoveryService:
             )
             if previous and not refresh and time.monotonic() - previous["time"] < CACHE_SECONDS:
                 return copy.deepcopy(previous["public"])
+            active_cls = self.cls_reader if self.reader is self._default_reader else None
             value, proofs = await build_feed(
-                self.reader, previous["public"] if previous else None, horizon, now(), MAX_THEMES
+                self.reader,
+                previous["public"] if previous else None,
+                horizon,
+                now(),
+                MAX_THEMES,
+                cls_reader=active_cls,
             )
             if previous:
                 for item in value["themes"]:
@@ -234,8 +250,48 @@ class DiscoveryService:
             raise DiscoveryError("关联范围不可核验", "discovery_association_invalid", 409)
         try:
             async with asyncio.timeout(25):
-                payload = await self.reader("/radar")
-                item = news.observed(news.collect(payload), identifier)
+                records = {}
+                obs = {
+                    "cache_status": "not_reported",
+                    "source_as_of": None,
+                    "source_generated_at_label": "",
+                    "coverage": {},
+                }
+                radar_err = None
+                try:
+                    payload = await self.reader("/radar")
+                    records.update(news.collect(payload))
+                    obs = news.observation(payload)
+                except (
+                    HTTPException,
+                    DiscoveryError,
+                    RuntimeFailure,
+                    OSError,
+                    ValueError,
+                    TypeError,
+                    TimeoutError,
+                ) as exc:
+                    radar_err = exc
+                active_cls = self.cls_reader if self.reader is self._default_reader else None
+                if identifier not in records and active_cls is not None:
+                    try:
+                        cls_rows = await active_cls()
+                        records.update(news.collect_cls(cls_rows))
+                    except (
+                        HTTPException,
+                        DiscoveryError,
+                        RuntimeFailure,
+                        OSError,
+                        ValueError,
+                        TypeError,
+                        TimeoutError,
+                    ) as exc:
+                        log.warning(
+                            "discovery_cls_observation_failed", error_type=type(exc).__name__
+                        )
+                if not records and radar_err is not None:
+                    raise radar_err
+                item = news.observed(records, identifier)
                 details = await asyncio.gather(
                     *(self.reader("/intelligence/events/" + event_id) for event_id in associations)
                 )
@@ -246,7 +302,7 @@ class DiscoveryService:
                 return {
                     "news": item,
                     "associations": linked,
-                    "observation": news.observation(payload),
+                    "observation": obs,
                 }
         except DiscoveryError:
             raise

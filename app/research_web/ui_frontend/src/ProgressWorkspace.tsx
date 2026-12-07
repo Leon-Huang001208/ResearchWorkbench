@@ -199,14 +199,9 @@ export function ProgressWorkspace(props: ProgressWorkspaceProps) {
       {props.invalid ? (
         <StatusBanner tone="danger">进展地址无效，请从进展概览重新打开。</StatusBanner>
       ) : props.loading ? (
-        <div className="rwb-sp-card">
-          <div className="rwb-sp-row">
-            <div className="rwb-sp-row-copy">
-              <span className="rwb-sp-row-title">正在读取版本内的进展记录…</span>
-              <span className="rwb-sp-row-desc">正在校验随本版本提供的研发进展数据。</span>
-            </div>
-          </div>
-        </div>
+        <StateView variant="loading" layout="feed" title="正在读取版本内的进展记录…">
+          <p>正在校验随本版本提供的研发进展数据。</p>
+        </StateView>
       ) : props.error ? (
         <StateView
           variant="error"

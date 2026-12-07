@@ -138,7 +138,7 @@ export function intelNavTabs(view, route = {}) {
       id,
       label,
       href,
-      active: id === 'dossiers',
+      active: id === 'dossiers' || assetTabs.length === 1,
     }));
   }
   const activeId =
@@ -154,14 +154,12 @@ export function intelNavTabs(view, route = {}) {
               ? 'timeline'
               : route?.intelTab || 'discovery';
   const tabs = [
-    ['discovery', '今日发现', '#/intel/discovery'],
-    ['signals', '机会与风险', '#/intel/signals'],
-    ['search', '主题检索', '#/intel/search'],
+    ['discovery', '实时资讯', '#/intel/discovery'],
+    ['hot', '热点洞察', '#/intel/hot'],
+    ['search', '研究洞察', '#/intel/search'],
     ...intelTabs.map(([id, label]) => [id, label, `#/intel/${id}`]),
+    ...(activeId === 'signals' ? [['signals', '机会与风险', '#/intel/signals']] : []),
   ];
-  if (view === 'hot' || route?.intelTab === 'hot' || route?.section === 'hot') {
-    tabs.splice(1, 0, ['hot', '本地热点与事件', '#/intel/hot']);
-  }
   return tabs.map(([id, label, href]) => ({
     id,
     label,
@@ -505,24 +503,93 @@ function mapDiscoveryMaterial(item) {
   };
 }
 
-function mapDiscoveryTheme(item) {
+function mapDiscoveryTheme(item, tracksList = []) {
   if (!item || typeof item !== 'object') return null;
-  const rawAssets = asArray(item.assets).map((asset) =>
-    typeof asset === 'string' ? asset : safeText(asset?.asset || asset?.code),
-  ).filter(Boolean);
+  const rawAssets = [
+    ...new Set(
+      asArray(item.assets)
+        .map((asset) =>
+          typeof asset === 'string' ? asset : safeText(asset?.asset || asset?.code),
+        )
+        .map((code) => code.trim().toUpperCase())
+        .filter(Boolean),
+    ),
+  ];
   const rawChains = asArray(item.chains || item.chain).map((c) => ({
     title: safeText(c?.title),
     summary: safeText(c?.summary || c?.reason),
     steps: asArray(c?.steps).map((s) => safeText(s)).filter(Boolean),
   }));
+  const relatedEvents = asArray(item.related_events)
+    .filter((row) => row && typeof row === 'object')
+    .map((row) => ({
+      eventId: safeText(row.event_id || row.id) || undefined,
+      title: safeText(row.title || '已关联事件'),
+      judgmentAsOf: row.judgment_as_of ? intelTime(row.judgment_as_of) : undefined,
+      description:
+        safeText(row.judgment?.description || row.judgment?.change || row.description) ||
+        undefined,
+      next: safeText(row.judgment?.next || row.next) || undefined,
+      matchedUrl: sanitizeIntelHref(row.matched_url) || undefined,
+      eventUpdatedAt: row.event_updated_at ? intelTime(row.event_updated_at) : undefined,
+    }));
+  const themeId = safeText(item.id);
+  const matchedTrack =
+    asArray(tracksList).find((t) => t && safeText(t.theme_id) === themeId) ||
+    (item.track && typeof item.track === 'object' ? item.track : null);
+  const trackSummary = matchedTrack
+    ? {
+        id: safeText(matchedTrack.id || matchedTrack.track_id || matchedTrack.automation_id),
+        enabled: Boolean(matchedTrack.enabled === true || matchedTrack.status === 'enabled'),
+        scheduleLabel: `${
+          matchedTrack.schedule?.kind === 'weekly' || matchedTrack.frequency === 'weekly'
+            ? '每周五'
+            : '每天'
+        } ${safeText(
+          matchedTrack.time ||
+            (matchedTrack.schedule
+              ? `${String(matchedTrack.schedule.hour ?? 8).padStart(2, '0')}:${String(
+                  matchedTrack.schedule.minute ?? 30,
+                ).padStart(2, '0')}`
+              : '08:30'),
+        )}`.trim(),
+        executionStatus: safeText(
+          asArray(matchedTrack.runs)[0]?.execution_status ||
+            asArray(matchedTrack.runs)[0]?.status ||
+            matchedTrack.latest_run?.execution_status ||
+            matchedTrack.latest_run?.status ||
+            '未运行',
+        ),
+        qualityStatus: safeText(
+          asArray(matchedTrack.runs)[0]?.quality_status ||
+            matchedTrack.latest_run?.quality_status ||
+            '未检查',
+        ),
+      }
+    : undefined;
   return {
-    id: safeText(item.id),
+    id: themeId,
     name: safeText(item.name || item.title),
     title: safeText(item.title || item.name || '未命名主题'),
     category: safeText(item.category) || undefined,
+    sectorBucket: safeText(item.sector_bucket || item.category || '综合') || '综合',
+    sourceChannel: safeText(item.source_channel) || undefined,
+    priorityScore: typeof item.priority_score === 'number' ? item.priority_score : undefined,
+    highPriority: Boolean(item.high_priority),
+    isGlobal: Boolean(item.is_global),
     description: safeText(item.description || item.change) || undefined,
+    change: safeText(item.change) || undefined,
+    state: safeText(item.state) || undefined,
     publisher: safeText(item.publisher || asArray(item.materials)[0]?.publisher) || undefined,
     publishedAt: intelTime(item.published_at || asArray(item.materials)[0]?.published_at),
+    publishedAtRaw:
+      safeText(item.published_at || asArray(item.materials)[0]?.published_at) || undefined,
+    acquiredAt: item.acquired_at
+      ? intelTime(item.acquired_at)
+      : asArray(item.materials)[0]?.acquired_at
+        ? intelTime(asArray(item.materials)[0].acquired_at)
+        : undefined,
+    judgmentAsOf: item.judgment_as_of ? intelTime(item.judgment_as_of) : undefined,
     priority: item.priority ?? item.importance ?? undefined,
     sourceKind: safeText(item.source_kind || item.sourceKind || 'event'),
     actionable: item.actionable !== false,
@@ -532,11 +599,14 @@ function mapDiscoveryTheme(item) {
     counterPoints: asArray(item.counterPoints || item.counter).map((v) => safeText(v)).filter(Boolean),
     conditions: asArray(item.conditions || item.invalidation).map((v) => safeText(v)).filter(Boolean),
     materials: asArray(item.materials).map(mapDiscoveryMaterial),
+    relatedEvents,
+    trackSummary,
   };
 }
 
 export function projectDiscovery(discoveryState = {}) {
   const s = discoveryState || {};
+  const tracksList = Array.isArray(s.tracks) ? s.tracks : asArray(s.tracks?.items);
   const lane = Array.isArray(s.feed?.news)
     ? s.view === 'events'
       ? asArray(s.feed.events)
@@ -550,8 +620,56 @@ export function projectDiscovery(discoveryState = {}) {
       ? s.associatedFeeds[selectedRaw.id].themes[0]
       : selectedRaw;
   const themes = filtered
-    .map((item) => mapDiscoveryTheme(item?.id === selectedRaw?.id ? associatedTheme : item))
+    .map((item) =>
+      mapDiscoveryTheme(item?.id === selectedRaw?.id ? associatedTheme : item, tracksList),
+    )
     .filter(Boolean);
+  const associationCandidates = asArray(s.feed?.events)
+    .filter((x) => x && x.source_kind !== 'news')
+    .map((x) => ({
+      id: safeText(x.id),
+      name: safeText(x.name || x.title),
+      title: safeText(x.title || x.name || '未命名事件'),
+      judgmentAsOf: x.judgment_as_of ? intelTime(x.judgment_as_of) : undefined,
+    }))
+    .filter((x) => Boolean(x.id));
+  const freshnessRaw = s.feed?.freshness;
+  const freshness =
+    freshnessRaw && typeof freshnessRaw === 'object'
+      ? {
+          news: freshnessRaw.news
+            ? {
+                status: safeText(freshnessRaw.news.status) || undefined,
+                retrievedAt: freshnessRaw.news.retrieved_at
+                  ? intelTime(freshnessRaw.news.retrieved_at)
+                  : undefined,
+                latestPublishedAt: freshnessRaw.news.latest_published_at
+                  ? intelTime(freshnessRaw.news.latest_published_at)
+                  : undefined,
+                cacheStatus: safeText(freshnessRaw.news.cache_status) || undefined,
+              }
+            : undefined,
+          events: freshnessRaw.events
+            ? {
+                status: safeText(freshnessRaw.events.status) || undefined,
+                sourceAsOf: freshnessRaw.events.source_as_of
+                  ? intelTime(freshnessRaw.events.source_as_of)
+                  : undefined,
+                cacheStatus: safeText(freshnessRaw.events.cache_status) || undefined,
+              }
+            : undefined,
+          sources:
+            freshnessRaw.sources && typeof freshnessRaw.sources === 'object'
+              ? Object.entries(freshnessRaw.sources).map(([id, info]) => ({
+                  id: safeText(id),
+                  label: safeText(info?.label || id),
+                  status: safeText(info?.status || 'unknown'),
+                  count: Number(info?.count || 0),
+                  retrievedAt: info?.retrieved_at ? intelTime(info.retrieved_at) : undefined,
+                }))
+              : undefined,
+        }
+      : undefined;
 
   const publishers = [
     ...new Set(
@@ -582,7 +700,7 @@ export function projectDiscovery(discoveryState = {}) {
     drawer = {
       kind,
       key: safeText(d.key) || undefined,
-      theme: mapDiscoveryTheme(d.theme || associatedTheme) || undefined,
+      theme: mapDiscoveryTheme(d.theme || associatedTheme, tracksList) || undefined,
       researchDraft: rDraft
         ? {
             key: safeText(rDraft.key || d.key),
@@ -692,6 +810,22 @@ export function projectDiscovery(discoveryState = {}) {
       id: safeText(w?.id),
       name: safeText(w?.name || w?.id),
     })),
+    watchlistItems: [
+      ...new Map(
+        asArray(s.watchlists)
+          .flatMap((w) =>
+            asArray(w?.items).map((entry) => ({
+              asset: safeText(entry?.asset || entry?.code).trim().toUpperCase(),
+              name: safeText(entry?.name || entry?.asset || entry?.code).trim(),
+              assetType: safeText(entry?.asset_type || 'stock'),
+              watchlistId: safeText(w?.id),
+              watchlistName: safeText(w?.name || w?.id),
+            })),
+          )
+          .filter((entry) => Boolean(entry.asset))
+          .map((entry) => [entry.asset, entry]),
+      ).values(),
+    ],
     themes,
     selectedId: safeText(selectedRaw?.id || s.selected || ''),
     activeTab: ['evidence', 'counter', 'conditions', 'history'].includes(s.tab)
@@ -699,19 +833,31 @@ export function projectDiscovery(discoveryState = {}) {
       : 'evidence',
     chainIndex: Number(s.chain || 0),
     emptyState: !themes.length ? discoveryEmptyState(s) : null,
+    associationCandidates,
+    freshness,
     associationEvent: safeText(s.associationEvent) || undefined,
     associationBusy: Boolean(s.associationBusy),
     associationError: safeText(s.associationError) || undefined,
     tracksAvailable: s.tracksAvailable ?? null,
     tracksError: safeText(s.tracksError) || undefined,
     schedulerState: safeText(s.schedulerState) || undefined,
-    handoffs: asArray(s.handoffs).map((h) => ({
-      handoffId: safeText(h?.handoff_id || h?.handoffId),
-      title: safeText(h?.question || h?.title || '研究交接'),
-      state: safeText(h?.state),
-      targetMode: safeText(h?.target_mode || h?.targetMode || 'fingpt'),
-      updatedAt: h?.updated_at ? intelTime(h.updated_at) : undefined,
-    })),
+    handoffs: asArray(s.handoffs).map((h) => {
+      const targetMode = safeText(h?.target_mode || h?.targetMode || 'fingpt');
+      const sessionId = safeText(h?.session_id || h?.sessionId);
+      return {
+        handoffId: safeText(h?.handoff_id || h?.handoffId),
+        themeId: safeText(h?.theme_id || h?.themeId) || undefined,
+        title: safeText(h?.question || h?.title || '研究交接'),
+        state: safeText(h?.state),
+        targetMode,
+        updatedAt: h?.updated_at ? intelTime(h.updated_at) : undefined,
+        ...(sessionId
+          ? {
+              sessionHref: `#/${targetMode === 'claw' ? 'claw' : 'fingpt'}?session=${encodeURIComponent(sessionId)}`,
+            }
+          : {}),
+      };
+    }),
     historyError: safeText(s.historyError) || undefined,
     scenarios: asArray(s.scenarios).map((sc) => ({
       id: safeText(sc?.id),
@@ -793,6 +939,102 @@ function mapHotDetail(detail, timezone, channels = []) {
   };
 }
 
+function mapHotInsights(raw, timezone) {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    asOf: raw.as_of ? hotTime(raw.as_of, timezone) : undefined,
+    retrievedAt: raw.retrieved_at ? hotTime(raw.retrieved_at, timezone) : undefined,
+    cacheStale: Boolean(raw.cache_stale),
+    sourceLabel: safeText(raw.source_label || 'Golddata 主线研判'),
+    aihotAvailable: Boolean(raw.aihot_status?.available),
+    channels: asArray(raw.channels).map((ch) => ({
+      id: safeText(ch?.id),
+      label: safeText(ch?.label || ch?.id),
+      count: Number(ch?.count || 0),
+    })),
+    briefings: asArray(raw.briefings).map((b) => ({
+      id: safeText(b?.id),
+      title: safeText(b?.title),
+      badge: safeText(b?.badge) || undefined,
+      summary: safeText(b?.summary),
+      href: sanitizeIntelHref(b?.href),
+      items: asArray(b?.items).map((it) => ({
+        eventId: safeText(it?.event_id) || undefined,
+        title: safeText(it?.title),
+        quote: safeText(it?.quote) || undefined,
+        reason: safeText(it?.reason) || undefined,
+        kind: safeText(it?.kind) || undefined,
+      })),
+    })),
+    clusters: asArray(raw.clusters).map((c) => ({
+      id: safeText(c?.id),
+      rank: safeText(c?.rank || '01'),
+      name: safeText(c?.name),
+      title: safeText(c?.title || c?.name),
+      group: safeText(c?.group) || undefined,
+      channelBuckets: asArray(c?.channel_buckets).map((x) => safeText(x)).filter(Boolean),
+      heatScore: Number(c?.heat_score || 60),
+      status: safeText(c?.status) || undefined,
+      supportLevel: safeText(c?.support_level) || undefined,
+      activityLabel: safeText(c?.activity_label) || undefined,
+      activitySummary: safeText(c?.activity_summary) || undefined,
+      thesis: safeText(c?.thesis),
+      recentChange: safeText(c?.recent_change) || undefined,
+      chainRaw: safeText(c?.chain_raw) || undefined,
+      chainSteps: asArray(c?.chain_steps).map((x) => safeText(x)).filter(Boolean),
+      market: c?.market && typeof c.market === 'object'
+        ? {
+            asOf: safeText(c.market.as_of) || undefined,
+            benchmark: safeText(c.market.benchmark) || undefined,
+            proxyCode: safeText(c.market.proxy_code) || undefined,
+            proxyName: safeText(c.market.proxy_name) || undefined,
+            return1d: typeof c.market.return_1d === 'number' ? c.market.return_1d : null,
+            return5d: typeof c.market.return_5d === 'number' ? c.market.return_5d : null,
+            return20d: typeof c.market.return_20d === 'number' ? c.market.return_20d : null,
+            excess1d: typeof c.market.excess_1d === 'number' ? c.market.excess_1d : null,
+            excess5d: typeof c.market.excess_5d === 'number' ? c.market.excess_5d : null,
+            excess20d: typeof c.market.excess_20d === 'number' ? c.market.excess_20d : null,
+          }
+        : undefined,
+      beneficiaries: asArray(c?.beneficiaries).map((b) => ({
+        symbol: safeText(b?.symbol),
+        rawSymbol: safeText(b?.raw_symbol) || undefined,
+        name: safeText(b?.name || b?.symbol),
+        market: safeText(b?.market) || undefined,
+        role: safeText(b?.role) || undefined,
+        isCore: Boolean(b?.is_core),
+        pct1d: typeof b?.pct_1d === 'number' ? b.pct_1d : null,
+        pct5d: typeof b?.pct_5d === 'number' ? b.pct_5d : null,
+        price: typeof b?.price === 'number' ? b.price : null,
+        currency: safeText(b?.currency) || undefined,
+        logic: safeText(b?.logic) || undefined,
+        source: safeText(b?.source) || undefined,
+      })),
+      divergences: asArray(c?.divergences).map((d) => ({
+        thesis: safeText(d?.thesis),
+        verify: safeText(d?.verify),
+        kind: safeText(d?.kind || 'neutral'),
+      })),
+      milestones: asArray(c?.milestones).map((m) => ({
+        window: safeText(m?.window),
+        event: safeText(m?.event),
+        check: safeText(m?.check),
+      })),
+      relatedEvents: asArray(c?.related_events).map((ev) => ({
+        id: safeText(ev?.id),
+        title: safeText(ev?.title),
+        publishedAt: ev?.published_at ? hotTime(ev.published_at, timezone) : undefined,
+        impact: safeText(ev?.impact) || undefined,
+        kind: safeText(ev?.kind || '动态'),
+        summary: safeText(ev?.summary) || undefined,
+        source: safeText(ev?.source) || undefined,
+      })),
+      docCount: Number(c?.doc_count || 0),
+      updatedAt: c?.updated_at ? hotTime(c.updated_at, timezone) : undefined,
+    })),
+  };
+}
+
 export function projectHot(hotState = {}) {
   const s = hotState || {};
   const timezone = safeText(s.config?.timezone || 'Asia/Shanghai');
@@ -815,6 +1057,22 @@ export function projectHot(hotState = {}) {
     timezone,
     cutoff: s.cutoff ? hotTime(s.cutoff, timezone) : undefined,
     hasMore: Boolean(s.hasMore),
+    insights: mapHotInsights(s.insights, timezone),
+    insightsLoading: Boolean(s.insightsLoading),
+    insightsError: safeText(s.insightsError) || undefined,
+    watchlistItems: [
+      ...new Map(
+        asArray(s.watchlists)
+          .flatMap((w) =>
+            asArray(w?.items).map((entry) => ({
+              asset: safeText(entry?.asset || entry?.code).trim().toUpperCase(),
+              name: safeText(entry?.name || entry?.asset || entry?.code).trim(),
+            })),
+          )
+          .filter((entry) => Boolean(entry.asset))
+          .map((entry) => [entry.asset, entry]),
+      ).values(),
+    ],
     filters: {
       channelId: safeText(s.filters?.channelId) || undefined,
       sort: safeText(s.filters?.sort || 'recent'),
@@ -1385,6 +1643,7 @@ export function projectSearch({ route = {}, catalog = {}, workbench = {} } = {})
     ],
     selectedSource,
     sourceFallbackNotice: selectedSource !== requestedSource,
+    routeQuery: safeText(route?.searchQuery || ''),
     query: safeText(parameters.query || ''),
     limit: Number(parameters.limit ?? 20),
     handoffSessionId: safeText(latest?.session_id) || undefined,
@@ -1702,14 +1961,14 @@ export function intelWorkspaceModel({
 
   const titles = {
     intel: ['研究情报', '跨来源阅读资讯，追踪事件变化与原文证据。'],
-    discovery: ['今日发现', '研究情报 / 今日发现 · 核对原始资料后再启动研究。'],
-    hot: ['本地热点与事件', '共享事实与原文，按研究方向判断重要性。'],
+    discovery: ['实时资讯', '研究情报 / 实时资讯 · 财联社 7×24 与 Golddata 多源实时聚合。'],
+    hot: ['热点洞察', '研究情报 / 热点洞察 · 主线产业链拆解、预期差与验证节点。'],
     dossiers:
       route?.page === 'intel' && route?.intelTab === 'signals'
         ? ['机会与风险', '关注对象的证据变化与待验证信号；扫描不会自动改写观点。']
         : ['长期研究档案', '跨会话积累判断、原始证据与受控研究成果。'],
-    timeline: ['事件时间线', '候选可浏览，确认并冻结后才能正式研究。'],
-    search: ['主题检索', '按新闻、研报和公告检索研究主题，保存来源与截止时间后继续研究。'],
+    timeline: ['事件日历', '研究情报 / 事件日历 · 全球宏观日程、自选股大事与历史事件回测。'],
+    search: ['研究洞察', '研究情报 / 研究洞察 · 卖方研报、公司公告、业绩纪要与本地知识库。'],
     aihot: ['AI 资讯', '本机自主资讯库 · 按日报、周报、月报与热点榜浏览。'],
   };
   const [title, subtitle] = titles[view] || titles.intel;

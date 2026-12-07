@@ -1,4 +1,4 @@
-#main:has(.market-page) .page-content { max-width: 1760px; width: 100%; }
+#main:has(.market-page) .page-content { max-width: none; width: 100%; }
 .market-page { --market-up: #de4f55; --market-down: #15956b; --market-flat: #87939f; --market-chart-line: var(--line); min-width: 0; }
 .market-page h1, .market-page h2, .market-page h3, .market-page p { margin: 0; }
 .market-page h1 { font-size: 27px; font-weight: 680; letter-spacing: -.6px; }

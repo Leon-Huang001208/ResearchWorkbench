@@ -47,10 +47,10 @@ test('Wind panel chrome has one plus entry, close buttons and bottom-only date l
   assert.equal((html.match(/data-asset-chart-action="indicator-add"/g) || []).length, 1);
   assert.doesNotMatch(html, /indicator-add-after-|data-asset-chart-action="indicator-manager"|＋副图|指标…/);
   assert.match(html, /aria-label="移除 MACD"[^>]*>×<\/button>/);
-  assert.doesNotMatch(html, /data-asset-chart-action="panel-choose-(?:kdj|rsi|boll|wr|sar)"/);
+  assert.match(html, /data-asset-chart-action="panel-toggle-kdj"/);
   for (const panels of [[], ['volume'], ['volume', 'macd', 'rsi']]) {
     const panelHTML = renderMarketTerminal(rows(80), { panels });
-    assert.equal((panelHTML.match(/data-asset-chart-action="panel-choose-/g) || []).length, panels.length);
+    assert.equal((panelHTML.match(/data-asset-chart-action="panel-toggle-[^"]+" aria-pressed="true"/g) || []).length, panels.length);
     const option = buildMarketChartOption(enrichMarketBars(rows(80)), { panels });
     assert.deepEqual(option.xAxis.map(axis => axis.axisLabel.show), option.xAxis.map((_, i) => i === panels.length));
     assert.deepEqual(option.xAxis.map(axis => axis.axisPointer.label.show), option.xAxis.map((_, i) => i === panels.length));
@@ -465,7 +465,7 @@ test('both terminal canvases are transparent and explicit themes keep neutral la
     assert.equal(option.dataZoom[1].moveHandleStyle.color, muted);
     assert.equal(option.dataZoom[1].emphasis.handleStyle.color, text);
     assert.equal(chips.xAxis.axisLabel.show, false); assert.equal(chips.yAxis.axisLabel.show, false);
-    assert.equal(option.series.at(-1).markLine.label.color, muted);
+    assert.equal(option.series.find(s => s.yAxisIndex === 4 && s.markLine).markLine.label.color, muted);
     assert.equal(chips.series[0].markLine.label.color, text);
     assert.deepEqual(option.grid, fallback.grid); assert.deepEqual(option.legend, fallback.legend);
     assert.deepEqual(option.series.map(s => s.data), fallback.series.map(s => s.data));
@@ -725,7 +725,7 @@ test('real pinned ECharts creates every series view and survives controls, keybo
   const viewsAreReady = () => {
     assert.deepEqual(errors, []);
     const series = charts.at(-2).getModel().getSeries();
-    assert.equal(series.length, 10 + c.getState().panels.reduce((sum, id) => sum + ({ volume: 3, macd: 3, kdj: 3, rsi: 1 })[id], 0));
+    assert.equal(series.length, 10 + c.getState().panels.reduce((sum, id) => sum + ({ volume: 3, macd: 3, kdj: 3, rsi: 3 })[id], 0));
     assert.ok(series.every(model => charts.at(-2).getViewOfSeriesModel(model)), 'every series must have an actual ECharts view');
   };
   try {
@@ -834,4 +834,99 @@ test('minute chart releases drag on window blur and outside pointer completion',
     assert.equal(c.getState().activeIndex,200,signal);
     c.dispose();assert.equal([...events.values()].reduce((sum,set)=>sum+set.size,0),0);
   }
+});
+
+test('viewport-locked chart compresses sub-panels while preserving main K-line height and supports vertical scaling', () => {
+  const bars = enrichMarketBars(rows(200));
+  const one = buildMarketChartOption(bars, { start: 80, end: 200, panels: ['volume'], stageHeight: 620 });
+  const two = buildMarketChartOption(bars, { start: 80, end: 200, panels: ['volume', 'macd'], stageHeight: 620 });
+  const four = buildMarketChartOption(bars, { start: 80, end: 200, panels: ['volume', 'macd', 'kdj', 'rsi'], stageHeight: 620 });
+
+  // Main K-line height stays identical as sub-indicators grow from 1 -> 2 -> 4
+  assert.equal(one.grid[0].height, two.grid[0].height);
+  assert.equal(two.grid[0].height, four.grid[0].height);
+  // Sub-panels compress cleanly within the fixed stage height
+  assert.ok(one.grid[1].height > two.grid[1].height);
+  assert.ok(two.grid[1].height > four.grid[1].height);
+  assert.ok(four.grid[4].top + four.grid[4].height <= 620 - 40);
+
+  // User-adjusted mainHeightRatio enlarges/shrinks main K-line height
+  const tallMain = buildMarketChartOption(bars, { start: 80, end: 200, panels: ['volume', 'macd'], stageHeight: 620, mainHeightRatio: 0.72 });
+  const shortMain = buildMarketChartOption(bars, { start: 80, end: 200, panels: ['volume', 'macd'], stageHeight: 620, mainHeightRatio: 0.36 });
+  assert.ok(tallMain.grid[0].height > two.grid[0].height);
+  assert.ok(shortMain.grid[0].height < two.grid[0].height);
+
+  // Vertical priceScale zooms candles in (>1 narrows domain) and out (<1 widens domain) around center
+  const normalSpan = two.yAxis[0].max - two.yAxis[0].min;
+  const zoomedIn = buildMarketChartOption(bars, { start: 80, end: 200, panels: ['volume', 'macd'], stageHeight: 620, priceScale: 2 });
+  const zoomedOut = buildMarketChartOption(bars, { start: 80, end: 200, panels: ['volume', 'macd'], stageHeight: 620, priceScale: 0.5 });
+  near(zoomedIn.yAxis[0].max - zoomedIn.yAxis[0].min, normalSpan / 2, 1e-6);
+  near(zoomedOut.yAxis[0].max - zoomedOut.yAxis[0].min, normalSpan * 2, 1e-6);
+
+  // Render markup exposes resizer & price-scale handles
+  const html = renderMarketTerminal(rows(120), { panels: ['volume', 'macd'], stageHeight: 620 }, { frequency: 'day' });
+  assert.match(html, /data-asset-main-resizer/);
+  assert.match(html, /data-asset-price-scale/);
+
+  // Interactive drag + double-click reset on both resizer and price scale handles
+  const f = fakeDOM();
+  const slotEvents = new Map();
+  const winEvents = new Map();
+  const origSlotAdd = f.node.addEventListener.bind(f.node);
+  f.node.addEventListener = (name, fn, opts) => {
+    origSlotAdd(name, fn, opts);
+    if (!slotEvents.has(name)) slotEvents.set(name, []);
+    slotEvents.get(name).push(fn);
+  };
+  const win = f.node.ownerDocument.defaultView;
+  win.addEventListener = (name, fn) => {
+    if (!winEvents.has(name)) winEvents.set(name, []);
+    winEvents.get(name).push(fn);
+  };
+  win.removeEventListener = () => {};
+  const c = createAssetChartController();
+  c.configure(rows(160), 'drag-reset', { frequency: 'daily' });
+  c.mount(f.node);
+  f.flush();
+
+  const resizerTarget = { closest: (sel) => (sel === '[data-asset-main-resizer]' ? { classList: { add() {}, remove() {} } } : null) };
+  const priceTarget = { closest: (sel) => (sel === '[data-asset-price-scale]' ? { classList: { add() {}, remove() {} } } : null) };
+  const fireSlot = (name, ev) => (slotEvents.get(name) || []).forEach((fn) => fn(ev));
+  const fireWin = (name, ev) => (winEvents.get(name) || []).forEach((fn) => fn(ev));
+
+  // Drag resizer down -> ratio increases; rapid second tap -> resets to null
+  let preventedOnDown = false;
+  fireSlot('pointerdown', { button: 0, clientY: 300, target: resizerTarget, preventDefault() { preventedOnDown = true; }, stopPropagation() {} });
+  assert.equal(preventedOnDown, false);
+  fireWin('pointermove', { clientY: 380, preventDefault() {} });
+  fireWin('pointerup', {});
+  assert.ok(c.getState().mainHeightRatio > 0.6);
+  fireSlot('dblclick', { target: resizerTarget, preventDefault() {}, stopPropagation() {} });
+  assert.equal(c.getState().mainHeightRatio, null);
+
+  // Drag price axis up -> priceScale > 1; rapid second tap resets to 1
+  fireSlot('pointerdown', { button: 0, clientY: 200, target: priceTarget, preventDefault() { preventedOnDown = true; }, stopPropagation() {} });
+  assert.equal(preventedOnDown, false);
+  fireWin('pointermove', { clientY: 120, preventDefault() {} });
+  fireWin('pointerup', {});
+  assert.ok(c.getState().priceScale > 1.2);
+  fireSlot('pointerdown', { button: 0, clientY: 200, detail: 2, target: priceTarget, stopPropagation() {} });
+  assert.equal(c.getState().priceScale, 1);
+
+  // Bottom strip panel-toggle opens closed indicators and closes open ones; RSI renders 3 Wind lines (6,12,24)
+  assert.deepEqual(c.getState().panels, ['volume', 'macd']);
+  c.handle(click('panel-toggle-rsi'));
+  assert.deepEqual(c.getState().panels, ['volume', 'macd', 'rsi']);
+  const rsiOption = buildMarketChartOption(enrichMarketBars(rows(100)), { start: 20, end: 100, panels: ['rsi'] });
+  assert.deepEqual(rsiOption.series.filter(s => s.yAxisIndex === 1).map(s => s.name), ['RSI RSI1', 'RSI RSI2', 'RSI RSI3']);
+  c.handle(click('panel-toggle-rsi'));
+  assert.deepEqual(c.getState().panels, ['volume', 'macd']);
+
+  // Volume and MACD sub-panel Y-axes auto-fit tightly to visible window, ignoring old out-of-view spikes
+  const spiked = enrichMarketBars(rows(200, (i) => (i === 20 ? 300 : 100 + (i % 5))).map((r, i) => ({ ...r, volume: i === 20 ? 5000000 : 100000 })));
+  const recentOpt = buildMarketChartOption(spiked, { start: 120, end: 200, panels: ['volume', 'macd'] });
+  assert.equal(recentOpt.yAxis[1].min, 0);
+  assert.ok(recentOpt.yAxis[1].max < 200000, `expected visible volume max < 200000, got ${recentOpt.yAxis[1].max}`);
+  assert.ok(recentOpt.yAxis[2].max < 5 && recentOpt.yAxis[2].min > -5, `expected visible MACD axis tight, got [${recentOpt.yAxis[2].min}, ${recentOpt.yAxis[2].max}]`);
+  c.dispose();
 });

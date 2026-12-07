@@ -84,3 +84,5 @@ raw跟踪继续复用discovery-tracking-v1与原Automation，不更换调度器�
 AlphaDesk 跟踪读取原冻结选材和摘要，不扩展批准的在线来源范围。按原质量门、版本绑定和去重规则决定通知。
 
 AlphaDesk 隔离费用验收会拒绝尚未核价的在线跟踪刷新；真实跟踪需先绑定已知费用的来源。
+
+<!-- sync-note 2026-12-08: 实时资讯分类器 `classify_sector` 与技能研究所分类 1:1 对齐（总量 3 组 + 产业 6 组 + 其他）并由热点洞察复用；新增只读研究聚合模块 `research_insights.py` 及 `GET /api/research/discovery/research-docs`、`/detail` 端点，支持卖方研报/公告/纪要按需精读与手动触发 Harness 对比。 -->

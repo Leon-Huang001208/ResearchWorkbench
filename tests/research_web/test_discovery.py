@@ -1155,3 +1155,93 @@ async def test_news_association_transport_metadata_does_not_trigger_novelty(news
         target = archive[path[0]][0] if path[0] == "articles" else archive[path[0]]
         target[path[1]] = value
         assert news.fingerprint(changed) != original
+
+
+@pytest.mark.asyncio
+async def test_cls_and_golddata_merge_dedup_rules_and_degradation(tmp_path):
+    research = Research(tmp_path / "cls_user")
+
+    async def reader(path, params=None):
+        if path == "/intelligence":
+            return {
+                "as_of": "2026-12-07T08:00:00Z",
+                "cache_stale": False,
+                "logics": [],
+                "reading": [],
+            }
+        if path == "/radar":
+            return {
+                "industries": [
+                    {
+                        "name": "科技",
+                        "items": [
+                            {
+                                "title": "重复标题测试",
+                                "summary": "Golddata 摘要",
+                                "source": "公开来源",
+                                "url": "https://example.com/dup",
+                                "ts": "2026-12-07T08:00:00+00:00",
+                            },
+                            {
+                                "title": "NVIDIA raises 2027 AI capex guidance to 50 billion",
+                                "summary": "Cloud demand expands",
+                                "source": "Reuters",
+                                "url": "https://example.com/nvda",
+                                "ts": "2026-12-07T09:00:00+00:00",
+                            },
+                        ],
+                    }
+                ]
+            }
+        raise AssertionError(path)
+
+    async def cls_reader():
+        return [
+            {
+                "id": "2555001",
+                "title": "",
+                "content": "【重复标题测试】财联社12月7日电，贵州茅台（600519）发布业绩预告，净利润超预期增长。",
+                "published_at": "2026-12-07T10:00:00+00:00",
+                "source_url": "https://www.cls.cn/detail/2555001",
+                "source": "cls",
+            }
+        ]
+
+    service = DiscoveryService(research, reader=reader, cls_reader=cls_reader)
+    feed = await service.feed("medium", refresh=True)
+    assert feed["source_label"] == "财联社 7×24 · Golddata"
+    assert len(feed["news"]) == 2
+    assert feed["freshness"]["sources"]["cls"]["status"] == "ready"
+    assert feed["freshness"]["sources"]["golddata_radar"]["status"] == "ready"
+    cls_item = next(item for item in feed["news"] if item["source_channel"] == "cls")
+    assert cls_item["title"] == "重复标题测试"
+    assert cls_item["high_priority"] is True
+    assert "600519.SH" in cls_item["assets"]
+    assert cls_item["sector_bucket"] == "大消费"
+
+    # Regression checks for Skill institute-aligned zero-false-positive classification
+    from app.research_web.discovery.news import classify_sector
+
+    assert (
+        classify_sector("GAC expands battery swap push in Thailand", "", "汽车 / 新能源车")
+        == "制造与新能源"
+    )
+    assert classify_sector("财联社12月8日电，罗素2000指数下跌1.3%", "", "") == "策略研究"
+    assert classify_sector("大宗交易：三友科技成交536.90万元", "", "财经 / 宏观") == "策略研究"
+    assert classify_sector("英伟达、微软、OpenAI联手组建联盟 推进AI智能体互通", "", "") == "大科技"
+    assert (
+        classify_sector("伊朗海军表示，一艘油轮在霍尔木兹海峡东部触雷后起火", "", "")
+        == "地缘与政策"
+    )
+
+    async def failing_radar(path, params=None):
+        if path == "/radar":
+            raise HTTPException(502, detail="radar_down")
+        return await reader(path, params)
+
+    degraded_service = DiscoveryService(research, reader=failing_radar, cls_reader=cls_reader)
+    degraded_feed = await degraded_service.feed("medium", refresh=True)
+    assert len(degraded_feed["news"]) == 1
+    assert degraded_feed["freshness"]["news"]["status"] == "ready"
+    assert degraded_feed["freshness"]["sources"]["golddata_radar"]["status"] == "unavailable"
+    assert degraded_feed["freshness"]["sources"]["cls"]["status"] == "ready"

@@ -885,7 +885,23 @@ class DataHub:
                     system_scope=system_scope,
                 )
             except StoreError as exc:
-                if exc.code in {"data_capability_unavailable", "data_capability_not_integrated"}:
+                if exc.code in {
+                    "data_capability_unavailable",
+                    "data_capability_not_integrated",
+                    "data_not_equivalent",
+                    "data_outside_declared_scope",
+                    "workload_too_large",
+                    "invalid_date_range",
+                    "invalid_adjustment",
+                    "invalid_frequency",
+                    "invalid_asset",
+                    "invalid_asset_code",
+                }:
+                    log.info(
+                        "datahub_warehouse_probe_exhausted",
+                        source=source,
+                        code=exc.code,
+                    )
                     break
                 raise
         return None, initial

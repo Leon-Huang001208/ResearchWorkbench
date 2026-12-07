@@ -1,4 +1,4 @@
-import { normalizeAssetSymbol } from './asset-datahub.mjs';
+import { detectAssetType, lookupCatalogAsset, normalizeAssetSymbol } from './asset-datahub.mjs';
 import {
   completionStamp,
   orderedProjects,
@@ -1355,6 +1355,19 @@ function buildTerminalSnapshot({
     });
   }
 
+  const symUpper = String(symbol || '').toUpperCase();
+  const marketStamp = symUpper.endsWith('.SH')
+    ? 'SSE CNY'
+    : symUpper.endsWith('.SZ')
+      ? 'SZSE CNY'
+      : symUpper.endsWith('.BJ')
+        ? 'BSE CNY'
+        : symUpper.endsWith('.HK')
+          ? 'HKEX HKD'
+          : symUpper.endsWith('.US')
+            ? 'US USD'
+            : '';
+
   return {
     symbol,
     price: formatPrice(refPrice),
@@ -1362,6 +1375,7 @@ function buildTerminalSnapshot({
     changePct: changePctNum !== null ? formatPct(changePctNum) : '',
     tone: toneFromNumber(changePctNum),
     quoteDate: quoteDate !== '--' ? quoteDate : '',
+    marketStamp,
     provider: safeText(provider),
     quoteCells,
     returns,
@@ -1398,7 +1412,7 @@ export function assetWorkspaceModel({
   onReorderWatchlistItems = undefined,
 } = {}) {
   const symbol = normalizeAssetSymbol(route?.asset || '');
-  const assetType = safeText(route?.assetType || assetDataHubState?.assetType || 'stock');
+  const assetType = detectAssetType(symbol, safeText(route?.assetType || assetDataHubState?.assetType || 'stock'));
   const activeTopic = ['overview', 'financials', 'capital', 'holders', 'news', 'announcements', 'materials', 'research'].includes(
     route?.assetView,
   )
@@ -1449,7 +1463,7 @@ export function assetWorkspaceModel({
       : toFiniteNum(quote?.change_pct ?? quote?.pct_chg);
 
   const assetName = safeText(
-    quote?.['简称'] || quote?.name || profile?.SECURITY_NAME_ABBR || symbol || '资产工作台',
+    quote?.['简称'] || quote?.name || profile?.SECURITY_NAME_ABBR || lookupCatalogAsset(symbol)?.name || symbol || '资产工作台',
   );
   const marketLabel = safeText(
     profile?.SECURITY_TYPE ||
@@ -1526,12 +1540,6 @@ export function assetWorkspaceModel({
   }
   const quoteDate = formatDateText(quote?.['时间'] || quote?.date || dh?.quoteMeta?.asOf || latestBar?.date);
   if (quoteDate !== '--') windMetrics.push({ label: '行情日期', value: quoteDate });
-  if (dh?.quoteMeta?.provider || dh?.klineMeta?.provider) {
-    windMetrics.push({
-      label: '数据来源',
-      value: safeText(dh?.quoteMeta?.provider || dh?.klineMeta?.provider),
-    });
-  }
 
   const terminalSnapshot = buildTerminalSnapshot({
     symbol,
@@ -1549,7 +1557,7 @@ export function assetWorkspaceModel({
     changeNum,
     changePctNum,
     quoteDate,
-    provider: dh?.quoteMeta?.provider || dh?.klineMeta?.provider || '',
+    provider: '',
   });
 
   const topicBlocks = [];
@@ -1736,7 +1744,6 @@ export function assetWorkspaceModel({
           { label: '最新报告期', value: formatDateText(holdersSummary.report_period) },
           { label: '前十持股占比', value: formatRatioPct(holdersSummary.top10_pct) },
           { label: '前十持股数量', value: formatShareQty(holdersSummary.top10_quantity) },
-          ...(dh?.holdersMeta?.provider ? [{ label: '数据来源', value: safeText(dh.holdersMeta.provider) }] : []),
         ]
       : [];
     topicBlocks.push({
