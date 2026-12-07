@@ -3033,7 +3033,7 @@ root.addEventListener('submit', async (event) => {
     if (result) {
       delete sourceAuthCheckOverrides[sourceId];
       success = `${catalog.connections.sources.find((item) => item.id === sourceId)?.name || sourceId} 配置已保存；秘密不会回填。`;
-      await loadCatalog(['connections', 'dataCatalog', 'tools']);
+      await loadCatalog(['connections', 'dataCatalog', 'tools', 'integrations']);
       await loadConnectionConfiguration(sourceId);
     }
   }
@@ -3041,7 +3041,7 @@ root.addEventListener('submit', async (event) => {
     const values = new FormData(event.target); const sourceIds = values.getAll('source_ids').map(String);
     if (!sourceIds.length || values.get('confirm') !== 'on') { state.error = '请选择迁移目标并完成二次确认。'; render(); return; }
     const result = await controller.action(() => api.migrateConnections({ source_ids: sourceIds, confirm: true }), { refreshAfter: false });
-    if (result) { migrationOpen = false; success = '旧配置已写入系统凭据库并完成回读验证。'; await loadCatalog(['connections', 'dataCatalog', 'tools']); }
+    if (result) { migrationOpen = false; success = '旧配置已写入系统凭据库并完成回读验证。'; await loadCatalog(['connections', 'dataCatalog', 'tools', 'integrations']); }
   }
 });
 

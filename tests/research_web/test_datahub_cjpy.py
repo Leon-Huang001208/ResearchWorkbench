@@ -15,6 +15,18 @@ from app.research_web.datahub.contracts import stock_quote_query
 from app.research_web.store import Store, StoreError
 
 
+def test_effective_token_normalizes_bare_uuid_with_braces_and_redacts_both():
+    bare = "01234567-89AB-CDEF-0123-456789ABCDEF"
+    braced = f"{{{bare}}}"
+    assert provider._effective_token(bare) == braced
+    assert provider._effective_token(f"  {bare}\n") == braced
+    assert provider._effective_token(braced) == braced
+    assert provider._effective_token("custom-non-uuid-token") == "custom-non-uuid-token"
+    assert provider._contains_secret({"msg": f"echo {braced}"}, braced) is True
+    assert provider._contains_secret({"msg": f"echo {bare}"}, braced) is True
+    assert provider._contains_secret({"msg": "clean"}, braced) is False
+
+
 @pytest.mark.asyncio
 async def test_intraday_workspace_broker_provider_and_frozen_units(tmp_path, monkeypatch, sdk):
     from app.research_web.asset_routes import ObservationRequest

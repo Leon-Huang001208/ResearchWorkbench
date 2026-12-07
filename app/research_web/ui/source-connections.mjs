@@ -83,7 +83,7 @@ export function createSourceConnections({
 
       setSuccess('本机配置和系统凭据已移除；历史快照保持可读。');
       clearSelectedConfiguration(sourceId);
-      await loadCatalog(['connections', 'dataCatalog', 'tools']);
+      await loadCatalog(['connections', 'dataCatalog', 'tools', 'integrations']);
       // Clearing the selection means the detail panel reloads against a gone source;
       // this refresh keeps the panel from showing the removed configuration.
       await loadConnectionConfiguration(sourceId);
@@ -151,7 +151,7 @@ export function createSourceConnections({
             ? `${name}检测通过。`
             : `${name}检测完成，请根据状态说明处理。`,
         );
-        await loadCatalog(['connections', 'dataCatalog']);
+        await loadCatalog(['connections', 'dataCatalog', 'integrations']);
         await loadConnectionConfiguration(sourceId);
         return 'done';
       } catch (error) {

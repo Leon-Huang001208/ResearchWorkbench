@@ -81,6 +81,28 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _parse_iso_timestamp(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _is_newer_timestamp(candidate: object, baseline: object) -> bool:
+    if not candidate:
+        return False
+    if not baseline:
+        return True
+    cand_dt = _parse_iso_timestamp(candidate)
+    base_dt = _parse_iso_timestamp(baseline)
+    if cand_dt is not None and base_dt is not None:
+        return cand_dt > base_dt
+    return isinstance(candidate, str) and isinstance(baseline, str) and candidate > baseline
+
+
 def _fingerprint(value: object) -> str:
     payload = json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -130,6 +152,9 @@ class IntegrationCoordinator:
             }
         )
         self._office_tasks: dict[str, str] = {}
+        add_probe_listener = getattr(self.datahub, "add_probe_listener", None)
+        if callable(add_probe_listener):
+            add_probe_listener(self.record_data_probe)
 
     def load(self, *, restore_data: bool = True) -> None:
         """Restore safe evidence; changed configuration makes that evidence stale."""
@@ -894,6 +919,65 @@ class IntegrationCoordinator:
             return "system_fault", "vendor"
         return "user_action", "user"
 
+    def record_data_probe(self, source_id: str, result: dict) -> None:
+        """Sync a completed single-source DataHub probe into unified status state."""
+
+        if not isinstance(result, dict) or result.get("status") != "completed":
+            return
+        with self._state_lock:
+            if self.closed:
+                return
+            if not self._loaded:
+                self.load(restore_data=False)
+            source = next(
+                (item for item in self._data_sources() if item.get("id") == source_id),
+                None,
+            )
+            if source is None:
+                return
+            digest_reader = getattr(self.datahub, "source_configuration_digest", None)
+            if "configuration_digest" in result and callable(digest_reader):
+                try:
+                    current_digest = digest_reader(source_id)
+                except Exception as exc:  # noqa: BLE001 - retain compatibility with older hubs.
+                    log.warning(
+                        "integration_single_probe_digest_failed",
+                        source_id=source_id,
+                        error_type=type(exc).__name__,
+                    )
+                    return
+                if result.get("configuration_digest") != current_digest:
+                    return
+            item_id = f"data:{source_id}"
+            health = result.get("health", "unavailable")
+            attempted = result.get("last_checked_at") or result.get("completed_at") or _now()
+            failure_code = result.get("failure_code")
+            vendor = self._needs_consent(source)
+            consented = self.consents.get(item_id, False)
+            record = self.records.setdefault(item_id, {})
+            record.update(
+                fingerprint=self._data_fingerprint(source),
+                last_attempt_at=attempted,
+                probe_health=health,
+                duration_ms=result.get("duration_ms"),
+            )
+            if vendor and not consented:
+                record["error_code"] = failure_code or "auto_probe_consent_required"
+                record["stale"] = bool(record.get("last_success_at"))
+            else:
+                record["error_code"] = failure_code
+                record["stale"] = False
+            if health in {"healthy", "degraded"}:
+                record["last_success_at"] = attempted
+            try:
+                self._persist_sync()
+            except Exception as exc:  # noqa: BLE001 - keep probes isolated
+                log.warning(
+                    "integration_single_probe_persist_failed",
+                    source_id=source_id,
+                    error_type=type(exc).__name__,
+                )
+
     def _data_statuses(self) -> list[dict]:
         values = []
         for source in self._data_sources():
@@ -908,12 +992,40 @@ class IntegrationCoordinator:
             )
             consent_required = self._needs_consent(source)
             authorized = configured and (not consent_required or self.consents.get(item_id, False))
-            health = readiness.get("health") or record.get("probe_health") or "untested"
-            error_code = record.get("error_code") or readiness.get("failure_code")
-            stale = bool(record.get("stale")) or (
-                bool(record.get("fingerprint"))
-                and record.get("fingerprint") != self._data_fingerprint(source)
+            current_fingerprint = self._data_fingerprint(source)
+            fingerprint_changed = bool(record.get("fingerprint")) and (
+                record.get("fingerprint") != current_fingerprint
             )
+            readiness_health = readiness.get("health")
+            readiness_checked = readiness.get("last_checked_at")
+            record_attempted = record.get("last_attempt_at")
+            live_readiness = bool(
+                readiness_health in {"healthy", "degraded", "unavailable"}
+                and readiness_checked
+                and (
+                    fingerprint_changed or _is_newer_timestamp(readiness_checked, record_attempted)
+                )
+            )
+            if live_readiness:
+                health = readiness_health
+                error_code = readiness.get("failure_code")
+                stale = bool(record.get("stale")) and not authorized
+                last_attempt_at = readiness_checked
+                last_success_at = (
+                    readiness_checked
+                    if health in {"healthy", "degraded"}
+                    else record.get("last_success_at")
+                )
+            else:
+                health = readiness_health or record.get("probe_health") or "untested"
+                stale = bool(record.get("stale")) or fingerprint_changed
+                error_code = (
+                    readiness.get("failure_code")
+                    if fingerprint_changed
+                    else (record.get("error_code") or readiness.get("failure_code"))
+                )
+                last_attempt_at = record_attempted or readiness_checked
+                last_success_at = record.get("last_success_at")
             runtime_callable = bool(
                 implemented
                 and configured
@@ -963,9 +1075,8 @@ class IntegrationCoordinator:
                     "bucket": bucket,
                     "responsibility": responsibility,
                     "capabilities": source.get("capabilities", []),
-                    "last_attempt_at": record.get("last_attempt_at")
-                    or readiness.get("last_checked_at"),
-                    "last_success_at": record.get("last_success_at"),
+                    "last_attempt_at": last_attempt_at,
+                    "last_success_at": last_success_at,
                     "stale": stale,
                     "error_code": error_code,
                     "details": {

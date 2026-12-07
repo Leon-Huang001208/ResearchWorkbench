@@ -162,11 +162,19 @@ def canonical_vendor_code(value: str) -> str:
     raise ProviderError("invalid_asset_code")
 
 
+_BARE_UUID_RE = re.compile(
+    r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+)
+
+
 def _effective_token(token: str | None) -> str:
     value = token if token is not None else os.environ.get("CJ_KEY", "")
     value = value.strip()
     if not value:
         raise ProviderError("blocked_config")
+    if _BARE_UUID_RE.fullmatch(value):
+        value = f"{{{value}}}"
+        log.info("tinysoft_token_braces_normalized")
     return value
 
 
@@ -211,7 +219,11 @@ def _rows(value: Any) -> list[dict]:
 
 def _contains_secret(value: Any, secret: str) -> bool:
     if isinstance(value, str):
-        return secret in value
+        if secret in value:
+            return True
+        if len(secret) > 2 and secret.startswith("{") and secret.endswith("}"):
+            return secret[1:-1] in value
+        return False
     if isinstance(value, dict):
         return any(
             _contains_secret(str(key), secret) or _contains_secret(item, secret)

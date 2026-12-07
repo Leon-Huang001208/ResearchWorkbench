@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "根目录 README.md 已涵盖 6 大核心模块、安装入口与常驻/开发预览运行架构，本次恢复 Mac mini Tailscale 主机名引用（统一为 mac-mini）及 Dev Preview 可选私网 HTTPS 入口未改变项目定位或公开快速启动入口，无需修改 README.md。",
-  "reason": "2026-12-06 核对 README.md 与本次 model_provider_upgrade.py 的 LOCAL_KNOWLEDGE_ORIGIN 主机名修正及 dev_preview.py 私网预览支持完全一致。"
+  "summary": "根目录 README.md 已涵盖核心数据源、安装入口与运行架构，本次修复单源探测同步集成协调器状态、前端补刷 integrations 及天软 36 位裸 UUID 自动补齐花括号容错均属于既有 DataHub/集成状态缺陷修复，未改变项目定位或公开启动入口，无需修改 README.md。",
+  "reason": "2026-12-07 核对 README.md 与本次 Tinysoft 探测状态同步及 UUID 容错修复完全一致。"
 }

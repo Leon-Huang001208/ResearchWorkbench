@@ -4453,7 +4453,7 @@ Imports:
 
 Classes:
 - `DataHub`
-  - methods: __init__, _storage, authenticate, _latest_probes, admission_catalog, catalog, _record_execution_health, _latest_execution_health, _fetch_with_execution_health, connection_center, directory_fingerprint, asset_directory, _asset_directory, source_configuration_digest, catalog_capability, catalog_source, start_probe, _probe, _mark_probe_terminal, _prune_probes, probe, run_probe, restore_probe_statuses, detail, summaries, copy_for_upgrade, copy_selected, list, rows, short, _authorize_query, _can_plan_wind_gaps, _warehouse_read, _local_store_read, _execute_business, execute_tool, query_system, _cached_system_index_snapshot, query, _wait_query, collect_report_weekly, _report_weekly_run_context, register_report_weekly_inputs, _query, cancel, close
+  - methods: __init__, _storage, authenticate, _latest_probes, admission_catalog, catalog, _record_execution_health, _latest_execution_health, _fetch_with_execution_health, connection_center, directory_fingerprint, asset_directory, _asset_directory, source_configuration_digest, catalog_capability, catalog_source, start_probe, _probe, add_probe_listener, _notify_probe_listeners, _mark_probe_terminal, _prune_probes, probe, run_probe, restore_probe_statuses, detail, summaries, copy_for_upgrade, copy_selected, list, rows, short, _authorize_query, _can_plan_wind_gaps, _warehouse_read, _local_store_read, _execute_business, execute_tool, query_system, _cached_system_index_snapshot, query, _wait_query, collect_report_weekly, _report_weekly_run_context, register_report_weekly_inputs, _query, cancel, close
 
 Functions:
 - `summarize_large_result`
@@ -8663,10 +8663,12 @@ Classes:
   - Raised when unsafe persisted state cannot be atomically sanitized.
 - `IntegrationCoordinator`
   - Coordinate bounded probes while retaining only safe status evidence.
-  - methods: __init__, load, _restore_data_probe_statuses, start, start_batch, _scopes_overlap, wait_batch, batch, _public_batch, _prune_batches, _register_idempotency_key, _run_batch, _probe_data, _probe_local, _verify_consented_office, set_auto_probe_consent, status, _data_sources, _data_fingerprint, _local_fingerprint, _needs_consent, _data_failure_ownership, _data_statuses, _local_statuses, _persist, _persist_sync, _safe_tabbit_snapshot, _project_tabbit_snapshot, close
+  - methods: __init__, load, _restore_data_probe_statuses, start, start_batch, _scopes_overlap, wait_batch, batch, _public_batch, _prune_batches, _register_idempotency_key, _run_batch, _probe_data, _probe_local, _verify_consented_office, set_auto_probe_consent, status, _data_sources, _data_fingerprint, _local_fingerprint, _needs_consent, _data_failure_ownership, record_data_probe, _data_statuses, _local_statuses, _persist, _persist_sync, _safe_tabbit_snapshot, _project_tabbit_snapshot, close
 
 Functions:
 - `_now`
+- `_parse_iso_timestamp`
+- `_is_newer_timestamp`
 - `_fingerprint`
 
 
