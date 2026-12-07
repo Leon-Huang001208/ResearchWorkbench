@@ -7,7 +7,7 @@
 | 维度 | 正式上线版（Production Resident） | 开发实时预览版（Dev Preview） |
 | --- | --- | --- |
 | 代码来源 | `/Users/leon/.research-workbench/current`（不可变 release slot） | `/Users/leon/Developer/ResearchWorkbench-main`（实时 Git 检出目录） |
-| Web 访问入口 | `http://127.0.0.1:8088`（私网网关 `127.0.0.1:8089` / Tailscale HTTPS） | `http://127.0.0.1:18088`（仅本机回环地址） |
+| Web 访问入口 | `http://127.0.0.1:8088`（私网网关 `127.0.0.1:8089` / `https://mac-mini.tail947973.ts.net`） | `http://127.0.0.1:18088`（默认回环；启用 `--private-origin` 时经 Tailscale Serve 暴露 `https://mac-mini.tail947973.ts.net:18088`） |
 | DSH Runtime | `http://127.0.0.1:3081` | `http://127.0.0.1:13081` |
 | 浏览器标题 | `Research Workbench · Research` | `Research Workbench · Research [DEV :18088]` |
 | 页面视觉角标 | 无 | 右下角非交互提示角标 `DEV PREVIEW :18088`（`pointer-events: none`） |
@@ -45,7 +45,7 @@
 
 - **文件凭据隔离**：`RESEARCH_CREDENTIAL_HOME` 指向 `~/.research-workbench-dev/credentials`，使 `PrivateFileCredentialBackend` 管理的 DataHub、AI-News、WeKnora/MCP 秘钥与正式目录完全物理隔离。
 - **macOS Keychain 隔离**：`app/research_web/model_credentials.py` 按 `sha256(str(data_home.resolve()))` 划分 Keychain 服务命名空间（`org.research-workbench.model.<hash>`），因此仅通过独立的 `RESEARCH_DATA_HOME` 即可让开发预览的模型密钥与正式版完全隔离，互不覆盖。
-- **运行环境与 `.env` 屏蔽**：`build_dev_env()` 显式写入 `RESEARCH_RUN_MODE=web-prod` 并移除 `RESEARCH_CONFIG_FILE`（阻止 `core/settings/runtime.py::initialize_runtime_environment()` 自动 `load_dotenv(..., override=True)` 覆写开发环境变量）；同时清除 `RESEARCH_RESIDENT_HOME`、`RESEARCH_RESIDENT_REVISION`、`RWB_RELEASE_MANAGED`、`RESEARCH_DESKTOP`、`RWB_TENANT_MODE`、`RWB_TENANT_SERVICE_ONLY`、`RWB_DSH_STAGED`、`RWB_MODEL_BACKEND` 以及非 `http`/`https` 代理变量，并设置 `RESEARCH_WEB_INTERNAL_URL=http://127.0.0.1:<web_port>` 防止 MCP 内部回调落入 `8088`。
+- **运行环境与 `.env` 屏蔽**：`build_dev_env()` 显式写入 `RESEARCH_RUN_MODE=web-prod` 并移除 `RESEARCH_CONFIG_FILE`（阻止 `core/settings/runtime.py::initialize_runtime_environment()` 自动 `load_dotenv(..., override=True)` 覆写开发环境变量）；同时清除 `RESEARCH_RESIDENT_HOME`、`RESEARCH_RESIDENT_REVISION`、`RESEARCH_WEB_PRIVATE_ORIGIN`、`RWB_DEV_PREVIEW_PRIVATE_ORIGIN`、`RWB_RELEASE_MANAGED`、`RESEARCH_DESKTOP`、`RWB_TENANT_MODE`、`RWB_TENANT_SERVICE_ONLY`、`RWB_DSH_STAGED`、`RWB_MODEL_BACKEND` 以及非 `http`/`https` 代理变量，并设置 `RESEARCH_WEB_INTERNAL_URL=http://127.0.0.1:<web_port>` 防止 MCP 内部回调落入 `8088`。当配置了 `--private-origin` / `RWB_DEV_PREVIEW_PRIVATE_ORIGIN` 时，经 `validate_dev_private_origin()` 校验为合法 `https://<device>.tail<id>.ts.net[:port]`（并将 `:443` 规范化去除）后写入 `RWB_DEV_PREVIEW_PRIVATE_ORIGIN`，在 `dev_app()` 内向 `create_app()` 注入无端口 `RESEARCH_WEB_PRIVATE_ORIGIN=https://<device>.tail<id>.ts.net`，不放宽 `app/research_web/main.py` 既有私网校验契约。
 
 ### 2.3 运行时与解释器解耦
 
@@ -71,7 +71,9 @@
 
 - 前端构建所需的 `node_modules` 与 `npm-cache` 全部保存在 `~/.research-workbench-dev/frontend-cache/`（复用已存在的 `~/.research-workbench/runtime/npm-cache`），不在仓库 `app/research_web/ui_frontend/` 内产生未跟踪的 `node_modules/`。
 - 编译产物 `app/research_web/ui/shell-dist/` 与临时构建目录 `.shell-build-*/` 均已在 `.gitignore` 中忽略，不会污染 `git status`。
-- `DevPreviewMiddleware` 为纯 ASGI `(scope, receive, send)` 包装器，仅拦截 `GET /` 与 `GET /api/research/resident`（移除 `accept-encoding` 与 `pathsend` 扩展并重算 `content-length`、清理过期 `etag`），对 SSE 流、WebSocket、文件下载及 `lifespan` 事件完全透传，不引入缓冲阻塞。
+- `DevPreviewMiddleware` 为纯 ASGI `(scope, receive, send)` 包装器，分两阶段运行：
+  1. **Stage 1（私网传输与 Origin 转换，仅在启用 `private_origin` 时对全部 HTTP 请求生效）**：以 IPv6 方括号感知方式解析 `Host` 头（非法格式直接返回 `400 private_transport_denied`）；回环域名（`127.0.0.1`、`localhost`、`::1`、`testserver`）原样透传；目标 Tailnet 域名要求回环对端（`127.0.0.1` / `::1`）、`https` scheme 或 `X-Forwarded-Proto` 首段为 `https`（大小写不敏感）且与配置 authority 精确匹配，否则返回 `400 private_transport_denied`；若 `expected_port != 443` 且请求携带无端口 `Origin` 则返回 `403 origin_denied`；通过后将 `scope["scheme"]` 改写为 `"https"`、`Host` 改写为无端口 Tailnet 主机名、匹配端口的 `Origin` 改写为无端口 `base_private_origin`（其余外部 `Origin` 原样交由 `inner_app` 拒绝）。
+  2. **Stage 2（选择性响应增强）**：仅缓冲 `GET /`（注入 `[DEV :<port>]` 标题与 CSP 安全角标）、`GET /api/research/resident`（注入 `dev_preview: true`、`dev_ports`、`dev_home` 及配置时的 `dev_private_origin`）、`GET /api/research/runtime` 与 `POST /api/research/runtime/refresh`（配置 `private_origin` 时将 `web_access.origin` 还原为带端口的 `private_origin`），移除 `accept-encoding` 与 `pathsend` 扩展并重算 `content-length`、清理过期 `etag`；SSE 流、WebSocket、静态资源、上传下载与其他 API 完全透传，不引入缓冲阻塞。
 
 ---
 
@@ -85,6 +87,9 @@
 
 # 2. 启动开发实时预览（后台守护进程模式，默认 Web :18088 / DSH :13081）
 ./scripts/dev_preview.sh start
+
+# 2b. 如需同时通过 Tailscale Serve HTTPS 访问开发预览（DSH 13081 仍仅限回环）
+./scripts/dev_preview.sh restart --private-origin https://mac-mini.tail947973.ts.net:18088 --json
 
 # 3. 查看运行状态与健康探针结果
 ./scripts/dev_preview.sh status --json
@@ -104,6 +109,7 @@
 
 - `--home <PATH>`：覆盖默认开发目录 `/Users/leon/.research-workbench-dev`（严禁指向或落入 `~/.research-workbench`）。
 - `--web-port <PORT>` / `--runtime-port <PORT>`：自定义 Web（默认 `18088`）与 DSH（默认 `13081`）端口（严禁 `8088`、`3081`、`8089`）。
+- `--private-origin <ORIGIN>`：可选 Tailscale HTTPS 访问来源（如 `https://mac-mini.tail947973.ts.net:18088`；亦可通过环境变量 `RWB_DEV_PREVIEW_PRIVATE_ORIGIN` 指定），支持 `start`/`restart`/`status`/`doctor`，并将状态持久化至 `dev-preview.json` 与 JSON 输出的 `private_url` 字段。
 - `--python <PATH>`：显式指定兼容的 Python 3.12 解释器（同样禁止正式 release slot）。
 - `--dsh-source <PATH>` / `--provision-dsh`：首次缺少本地 DSH 源码或正式缓存时显式指定路径或调用 `SetupWebInstaller.provision_dsh()` 构建。
 - `--foreground`：前台阻塞运行（收到 `SIGINT`/`SIGTERM` 时自动清理子进程组）。

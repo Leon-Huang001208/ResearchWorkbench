@@ -21,9 +21,10 @@ from typing import Any
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from starlette.middleware.gzip import GZipMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.research_web import runtime_auth, shell_assets
 
@@ -1103,3 +1104,1087 @@ class TestProcessStateAndCLI:
                 os.killpg(owned_pgid, 9)
             except ProcessLookupError:
                 pass
+
+
+class TestDevPrivateOriginAndEnv:
+    """Verify Tailscale private origin validation, env isolation, CLI precedence, and dev_app()."""
+
+    @pytest.mark.parametrize(
+        ("raw_origin", "expected"),
+        [
+            (None, None),
+            ("", None),
+            ("https://mac-mini.tail947973.ts.net", "https://mac-mini.tail947973.ts.net"),
+            (
+                "https://mac-mini.tail947973.ts.net:18088",
+                "https://mac-mini.tail947973.ts.net:18088",
+            ),
+            ("https://mac-mini.tail947973.ts.net:443", "https://mac-mini.tail947973.ts.net"),
+            ("https://a.tail1.ts.net:1", "https://a.tail1.ts.net:1"),
+            (
+                "https://dev-box-1.tail9abc.ts.net:65535",
+                "https://dev-box-1.tail9abc.ts.net:65535",
+            ),
+        ],
+    )
+    def test_validate_dev_private_origin_accepts_and_normalizes(
+        self, raw_origin: str | None, expected: str | None
+    ) -> None:
+        mod = _load_dev_preview()
+        assert mod.validate_dev_private_origin(raw_origin) == expected
+
+    @pytest.mark.parametrize(
+        "bad_origin",
+        [
+            "http://mac-mini.tail947973.ts.net",
+            "ws://mac-mini.tail947973.ts.net:18088",
+            "HTTPS://mac-mini.tail947973.ts.net",
+            "https://Mac-Mini.tail947973.ts.net",
+            "https://mac-mini.TAIL947973.ts.net",
+            "https://user:secret-pass@mac-mini.tail947973.ts.net:18088",
+            "https://user@mac-mini.tail947973.ts.net",
+            "https://mac-mini.tail947973.ts.net/app",
+            "https://mac-mini.tail947973.ts.net?token=secret-canary",
+            "https://mac-mini.tail947973.ts.net#frag",
+            "https://mac-mini.tail947973.ts.net/",
+            "https://mac-mini.tail947973.ts.net:18088/",
+            "https://evil.test",
+            "https://*.ts.net",
+            "https://mac-mini.ts.net",
+            "https://mac-mini.tail-1.ts.net",
+            "https://mac-mini.tail947973.ts.net:0",
+            "https://mac-mini.tail947973.ts.net:0443",
+            "https://mac-mini.tail947973.ts.net:018088",
+            "https://mac-mini.tail947973.ts.net:65536",
+            "https://mac-mini.tail947973.ts.net:99999",
+            " https://mac-mini.tail947973.ts.net",
+            "https://mac-mini.tail947973.ts.net ",
+            123,
+        ],
+    )
+    def test_validate_dev_private_origin_rejects_invalid_and_redacts_secrets(
+        self, bad_origin: Any
+    ) -> None:
+        mod = _load_dev_preview()
+        with pytest.raises(mod.DevPreviewError) as exc_info:
+            mod.validate_dev_private_origin(bad_origin)
+        assert exc_info.value.code == "invalid_private_origin"
+        assert "secret-canary" not in exc_info.value.message
+        assert "secret-pass" not in exc_info.value.message
+        assert "secret-canary" not in str(exc_info.value)
+        assert "secret-pass" not in str(exc_info.value)
+
+    def test_build_dev_env_strips_research_web_origin_and_toggles_dev_origin(
+        self, tmp_path: Path
+    ) -> None:
+        mod = _load_dev_preview()
+        dev_home = (tmp_path / "dev-home").resolve()
+        dev_home.mkdir(mode=0o700)
+        paths = mod.build_dev_paths(dev_home)
+        dsh_source = tmp_path.resolve() / "dsh"
+        inherited = {
+            "RESEARCH_WEB_PRIVATE_ORIGIN": "https://legacy.tail947973.ts.net",
+            "RWB_DEV_PREVIEW_PRIVATE_ORIGIN": "https://stale.tail947973.ts.net:18088",
+        }
+
+        env_enabled = mod.build_dev_env(
+            paths,
+            web_port=18088,
+            runtime_port=13081,
+            dsh_source=dsh_source,
+            private_origin="https://mac-mini.tail947973.ts.net:18088",
+            base_env=inherited,
+        )
+        assert "RESEARCH_WEB_PRIVATE_ORIGIN" not in env_enabled
+        assert (
+            env_enabled["RWB_DEV_PREVIEW_PRIVATE_ORIGIN"]
+            == "https://mac-mini.tail947973.ts.net:18088"
+        )
+
+        env_port443 = mod.build_dev_env(
+            paths,
+            web_port=18088,
+            runtime_port=13081,
+            dsh_source=dsh_source,
+            private_origin="https://mac-mini.tail947973.ts.net:443",
+            base_env=inherited,
+        )
+        assert "RESEARCH_WEB_PRIVATE_ORIGIN" not in env_port443
+        assert env_port443["RWB_DEV_PREVIEW_PRIVATE_ORIGIN"] == "https://mac-mini.tail947973.ts.net"
+
+        for disabled in (None, ""):
+            env_disabled = mod.build_dev_env(
+                paths,
+                web_port=18088,
+                runtime_port=13081,
+                dsh_source=dsh_source,
+                private_origin=disabled,
+                base_env=inherited,
+            )
+            assert "RESEARCH_WEB_PRIVATE_ORIGIN" not in env_disabled
+            assert "RWB_DEV_PREVIEW_PRIVATE_ORIGIN" not in env_disabled
+
+    def test_parser_and_resolve_precedence_for_private_origin(self) -> None:
+        mod = _load_dev_preview()
+        parser = mod._build_parser()
+        for subcommand in ("start", "restart", "status", "doctor"):
+            parsed = parser.parse_args(
+                [subcommand, "--private-origin", "https://mac-mini.tail947973.ts.net:18088"]
+            )
+            assert parsed.private_origin == "https://mac-mini.tail947973.ts.net:18088"
+
+        state = {"private_origin": "https://from-state.tail947973.ts.net:18088"}
+        env_set = {"RWB_DEV_PREVIEW_PRIVATE_ORIGIN": "https://from-env.tail947973.ts.net:18088"}
+        env_empty = {"RWB_DEV_PREVIEW_PRIVATE_ORIGIN": ""}
+
+        assert (
+            mod.resolve_dev_private_origin(
+                "https://from-cli.tail947973.ts.net:18088",
+                environ=env_set,
+                state=state,
+            )
+            == "https://from-cli.tail947973.ts.net:18088"
+        )
+        assert mod.resolve_dev_private_origin("", environ=env_set, state=state) is None
+        assert (
+            mod.resolve_dev_private_origin(None, environ=env_set, state=state)
+            == "https://from-env.tail947973.ts.net:18088"
+        )
+        assert (
+            mod.resolve_dev_private_origin(None, environ=env_empty, state=state)
+            == "https://from-state.tail947973.ts.net:18088"
+        )
+        assert mod.resolve_dev_private_origin(None, environ=env_empty, state=None) is None
+        assert (
+            mod.resolve_dev_private_origin(None, environ={}, state=state)
+            == "https://from-state.tail947973.ts.net:18088"
+        )
+
+    def test_cmd_start_persists_private_origin_and_propagates_env(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        mod = _load_dev_preview()
+        dev_home = tmp_path.resolve() / "dev-home"
+        dsh_source = tmp_path.resolve() / "dsh"
+        dsh_source.mkdir(mode=0o700)
+        node_bin = tmp_path.resolve() / "node"
+        target_python = Path(sys.executable).absolute()
+        web_port, runtime_port = _two_free_ports()
+
+        monkeypatch.setenv("RESEARCH_WEB_PRIVATE_ORIGIN", "https://prod.tail947973.ts.net")
+        spawned_calls: list[tuple[list[str], dict[str, str]]] = []
+        fake_pid = 92000
+
+        def fake_spawn(
+            command: list[str], *, cwd: Path, env: dict[str, str], log_path: Path
+        ) -> SimpleNamespace:
+            nonlocal fake_pid
+            fake_pid += 1
+            spawned_calls.append((list(command), dict(env)))
+            return SimpleNamespace(pid=fake_pid, returncode=None, poll=lambda: None)
+
+        monkeypatch.setattr(mod, "resolve_dev_python", lambda _p: target_python)
+        monkeypatch.setattr(mod, "resolve_node24", lambda: (node_bin, "24.19.0"))
+        monkeypatch.setattr(mod, "resolve_or_provision_dsh", lambda *a, **kw: dsh_source)
+        monkeypatch.setattr(mod, "_pinned_dsh_commit", lambda: "a" * 40)
+        monkeypatch.setattr(mod, "wait_and_exchange_runtime_auth", lambda *a, **kw: {})
+        monkeypatch.setattr(mod, "_wait_for_web_ready", lambda *a, **kw: {"ready": True})
+        monkeypatch.setattr(mod, "_spawn_logged_process", fake_spawn)
+        monkeypatch.setattr(mod.os, "getpgid", lambda pid: pid)
+
+        args = SimpleNamespace(
+            home=str(dev_home),
+            web_port=web_port,
+            runtime_port=runtime_port,
+            private_origin="https://mac-mini.tail947973.ts.net:18088",
+            python=sys.executable,
+            dsh_source=None,
+            provision_dsh=False,
+            foreground=False,
+            no_watch=False,
+            no_build_ui=True,
+            json=True,
+        )
+        code, payload = mod.cmd_start(args)
+        assert code == 0
+        assert payload["private_url"] == "https://mac-mini.tail947973.ts.net:18088"
+
+        state = json.loads((dev_home / "run" / "dev-preview.json").read_text(encoding="utf-8"))
+        assert state["private_origin"] == "https://mac-mini.tail947973.ts.net:18088"
+        assert len(spawned_calls) == 3
+        for _cmd, env in spawned_calls:
+            assert "RESEARCH_WEB_PRIVATE_ORIGIN" not in env
+            assert (
+                env["RWB_DEV_PREVIEW_PRIVATE_ORIGIN"] == "https://mac-mini.tail947973.ts.net:18088"
+            )
+
+        web_cmds = [cmd for cmd, _env in spawned_calls if "uvicorn" in cmd]
+        assert len(web_cmds) == 1
+        assert "--no-proxy-headers" in web_cmds[0]
+
+    def test_cmd_start_spawns_uvicorn_with_no_proxy_headers(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Prevent uvicorn from rewriting loopback peer scope['client'] via X-Forwarded-For."""
+        mod = _load_dev_preview()
+        dev_home = tmp_path.resolve() / "dev-home"
+        dsh_source = tmp_path.resolve() / "dsh"
+        dsh_source.mkdir(mode=0o700)
+        node_bin = tmp_path.resolve() / "node"
+        target_python = Path(sys.executable).absolute()
+        web_port, runtime_port = _two_free_ports()
+
+        spawned_cmds: list[list[str]] = []
+        fake_pid = 93000
+
+        def fake_spawn(
+            command: list[str], *, cwd: Path, env: dict[str, str], log_path: Path
+        ) -> SimpleNamespace:
+            nonlocal fake_pid
+            fake_pid += 1
+            spawned_cmds.append(list(command))
+            return SimpleNamespace(pid=fake_pid, returncode=None, poll=lambda: None)
+
+        monkeypatch.setattr(mod, "resolve_dev_python", lambda _p: target_python)
+        monkeypatch.setattr(mod, "resolve_node24", lambda: (node_bin, "24.19.0"))
+        monkeypatch.setattr(mod, "resolve_or_provision_dsh", lambda *a, **kw: dsh_source)
+        monkeypatch.setattr(mod, "_pinned_dsh_commit", lambda: "a" * 40)
+        monkeypatch.setattr(mod, "wait_and_exchange_runtime_auth", lambda *a, **kw: {})
+        monkeypatch.setattr(mod, "_wait_for_web_ready", lambda *a, **kw: {"ready": True})
+        monkeypatch.setattr(mod, "_spawn_logged_process", fake_spawn)
+        monkeypatch.setattr(mod.os, "getpgid", lambda pid: pid)
+
+        args = SimpleNamespace(
+            home=str(dev_home),
+            web_port=web_port,
+            runtime_port=runtime_port,
+            private_origin=None,
+            python=sys.executable,
+            dsh_source=None,
+            provision_dsh=False,
+            foreground=False,
+            no_watch=True,
+            no_build_ui=True,
+            json=True,
+        )
+        code, _payload = mod.cmd_start(args)
+        assert code == 0
+        web_cmds = [cmd for cmd in spawned_cmds if "uvicorn" in cmd]
+        assert len(web_cmds) == 1
+        assert "scripts.dev_preview:dev_app" in web_cmds[0]
+        assert "--no-proxy-headers" in web_cmds[0]
+        assert "--proxy-headers" not in web_cmds[0]
+
+    def test_cmd_status_cli_resolves_state_env_and_flag_precedence(self, tmp_path: Path) -> None:
+        dev_home = tmp_path.resolve() / "dev-home"
+        run_dir = dev_home / "run"
+        run_dir.mkdir(parents=True, mode=0o700)
+        os.chmod(dev_home, 0o700)
+        web_port, runtime_port = _two_free_ports()
+
+        (run_dir / "dev-preview.json").write_text(
+            json.dumps(
+                {
+                    "dev_home": str(dev_home),
+                    "web_port": web_port,
+                    "runtime_port": runtime_port,
+                    "private_origin": "https://mac-mini.tail947973.ts.net:18088",
+                    "processes": {},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        # Fallback to state["private_origin"] when CLI/env are absent
+        res_state = _run_cli(
+            "status",
+            "--home",
+            str(dev_home),
+            "--web-port",
+            str(web_port),
+            "--runtime-port",
+            str(runtime_port),
+            "--json",
+            env={"RWB_DEV_PREVIEW_PRIVATE_ORIGIN": ""},
+        )
+        assert json.loads(res_state.stdout)["private_url"] == (
+            "https://mac-mini.tail947973.ts.net:18088"
+        )
+
+        # Env overrides state
+        res_env = _run_cli(
+            "status",
+            "--home",
+            str(dev_home),
+            "--web-port",
+            str(web_port),
+            "--runtime-port",
+            str(runtime_port),
+            "--json",
+            env={"RWB_DEV_PREVIEW_PRIVATE_ORIGIN": "https://env-node.tail947973.ts.net:18443"},
+        )
+        assert json.loads(res_env.stdout)["private_url"] == (
+            "https://env-node.tail947973.ts.net:18443"
+        )
+
+        # Explicit CLI flag overrides env and state
+        res_cli = _run_cli(
+            "status",
+            "--home",
+            str(dev_home),
+            "--web-port",
+            str(web_port),
+            "--runtime-port",
+            str(runtime_port),
+            "--private-origin",
+            "https://cli-node.tail947973.ts.net:443",
+            "--json",
+            env={"RWB_DEV_PREVIEW_PRIVATE_ORIGIN": "https://env-node.tail947973.ts.net:18443"},
+        )
+        assert json.loads(res_cli.stdout)["private_url"] == "https://cli-node.tail947973.ts.net"
+
+        # Explicit empty --private-origin disables private_url even with env and state
+        res_off = _run_cli(
+            "status",
+            "--home",
+            str(dev_home),
+            "--web-port",
+            str(web_port),
+            "--runtime-port",
+            str(runtime_port),
+            "--private-origin",
+            "",
+            "--json",
+            env={"RWB_DEV_PREVIEW_PRIVATE_ORIGIN": "https://env-node.tail947973.ts.net:18443"},
+        )
+        assert "private_url" not in json.loads(res_off.stdout)
+
+    def test_cmd_doctor_validates_private_origin_from_cli_and_env(self, tmp_path: Path) -> None:
+        dev_home = tmp_path.resolve() / "dev-home"
+        web_port, runtime_port = _two_free_ports()
+
+        # Without CLI flag or env -> private_origin check and private_url omitted
+        clean_env = os.environ.copy()
+        clean_env.pop("RWB_DEV_PREVIEW_PRIVATE_ORIGIN", None)
+        res_none = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT_PY),
+                "doctor",
+                "--home",
+                str(dev_home),
+                "--web-port",
+                str(web_port),
+                "--runtime-port",
+                str(runtime_port),
+                "--python",
+                sys.executable,
+                "--json",
+            ],
+            cwd=REPO_ROOT,
+            env=clean_env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        payload_none = json.loads(res_none.stdout)
+        assert "private_origin" not in payload_none["checks"]
+        assert "private_url" not in payload_none
+
+        # Valid CLI --private-origin (with :443 normalization) overrides invalid env
+        res_cli = _run_cli(
+            "doctor",
+            "--home",
+            str(dev_home),
+            "--web-port",
+            str(web_port),
+            "--runtime-port",
+            str(runtime_port),
+            "--python",
+            sys.executable,
+            "--private-origin",
+            "https://mac-mini.tail947973.ts.net:443",
+            "--json",
+            env={"RWB_DEV_PREVIEW_PRIVATE_ORIGIN": "http://invalid.example"},
+        )
+        payload_cli = json.loads(res_cli.stdout)
+        assert payload_cli["checks"]["private_origin"] == {
+            "ok": True,
+            "private_origin": "https://mac-mini.tail947973.ts.net",
+        }
+        assert payload_cli["private_url"] == "https://mac-mini.tail947973.ts.net"
+
+        # Valid env var when CLI flag omitted
+        res_env = _run_cli(
+            "doctor",
+            "--home",
+            str(dev_home),
+            "--web-port",
+            str(web_port),
+            "--runtime-port",
+            str(runtime_port),
+            "--python",
+            sys.executable,
+            "--json",
+            env={"RWB_DEV_PREVIEW_PRIVATE_ORIGIN": "https://mac-mini.tail947973.ts.net:18088"},
+        )
+        payload_env = json.loads(res_env.stdout)
+        assert payload_env["checks"]["private_origin"] == {
+            "ok": True,
+            "private_origin": "https://mac-mini.tail947973.ts.net:18088",
+        }
+        assert payload_env["private_url"] == "https://mac-mini.tail947973.ts.net:18088"
+
+        # Invalid private origin fails doctor without echoing query secrets
+        res_bad = _run_cli(
+            "doctor",
+            "--home",
+            str(dev_home),
+            "--web-port",
+            str(web_port),
+            "--runtime-port",
+            str(runtime_port),
+            "--python",
+            sys.executable,
+            "--private-origin",
+            "https://mac-mini.tail947973.ts.net:18088?token=secret-canary",
+            "--json",
+        )
+        assert res_bad.returncode == 1
+        payload_bad = json.loads(res_bad.stdout)
+        assert payload_bad["healthy"] is False
+        assert payload_bad["checks"]["private_origin"]["ok"] is False
+        assert payload_bad["checks"]["private_origin"]["code"] == "invalid_private_origin"
+        assert "private_url" not in payload_bad
+        assert "secret-canary" not in res_bad.stdout
+
+    def test_dev_app_sets_portless_inner_origin_and_wraps_real_create_app(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        mod = _load_dev_preview()
+        dev_home = (tmp_path / "dev-home").resolve()
+        dev_home.mkdir(mode=0o700)
+        monkeypatch.setenv("RWB_DEV_PREVIEW_HOME", str(dev_home))
+        monkeypatch.setenv("RWB_DEV_PREVIEW_WEB_PORT", "18088")
+        monkeypatch.setenv("RWB_DEV_PREVIEW_RUNTIME_PORT", "13081")
+        monkeypatch.setenv(
+            "RWB_DEV_PREVIEW_PRIVATE_ORIGIN", "https://mac-mini.tail947973.ts.net:18088"
+        )
+        monkeypatch.setenv("RESEARCH_WEB_PRIVATE_ORIGIN", "https://stale.tail947973.ts.net")
+
+        wrapped = mod.dev_app()
+        assert os.environ["RESEARCH_WEB_PRIVATE_ORIGIN"] == "https://mac-mini.tail947973.ts.net"
+        assert wrapped.private_origin == "https://mac-mini.tail947973.ts.net:18088"
+
+        async def _check_real_app() -> None:
+            transport = httpx.ASGITransport(app=wrapped)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="https://mac-mini.tail947973.ts.net:18088"
+            ) as client:
+                root_resp = await client.get("/", headers={"X-Forwarded-Proto": "https"})
+                assert root_resp.status_code == 200
+                assert "<title>Research Workbench · Research [DEV :18088]</title>" in root_resp.text
+                assert "DEV PREVIEW :18088" in root_resp.text
+
+                bad_origin = await client.post(
+                    "/api/research/sessions",
+                    json={},
+                    headers={"Origin": "https://evil.test"},
+                )
+                assert bad_origin.status_code == 403
+                assert bad_origin.json()["error"]["code"] == "origin_denied"
+
+                bad_host = await client.get(
+                    "/",
+                    headers={"Host": "evil.test"},
+                )
+                assert bad_host.status_code == 400
+                assert bad_host.text == "Invalid host header"
+
+        asyncio.run(_check_real_app())
+
+        # When RWB_DEV_PREVIEW_PRIVATE_ORIGIN is cleared, RESEARCH_WEB_PRIVATE_ORIGIN is popped
+        monkeypatch.delenv("RWB_DEV_PREVIEW_PRIVATE_ORIGIN", raising=False)
+        monkeypatch.setenv("RESEARCH_WEB_PRIVATE_ORIGIN", "https://stale.tail947973.ts.net")
+        wrapped_loopback = mod.dev_app()
+        assert "RESEARCH_WEB_PRIVATE_ORIGIN" not in os.environ
+        assert wrapped_loopback.private_origin is None
+
+
+class TestDevPreviewTailscaleMiddleware:
+    """Verify DevPreviewMiddleware Stage 1 transport/origin guards and Stage 2 buffering."""
+
+    @staticmethod
+    def _build_tailscale_app(
+        tmp_path: Path,
+        *,
+        private_origin: str | None = "https://mac-mini.tail947973.ts.net:18088",
+        runtime_mode: str = "tailscale",
+        observed_scopes: list[dict[str, Any]] | None = None,
+        chunk_gate: asyncio.Event | None = None,
+        use_trusted_host: bool = True,
+    ):
+        mod = _load_dev_preview()
+        expected_host = "mac-mini.tail947973.ts.net"
+        inner_origin = f"https://{expected_host}"
+
+        inner = FastAPI()
+        if use_trusted_host:
+            inner.add_middleware(
+                TrustedHostMiddleware,
+                allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver", expected_host],
+            )
+        inner.add_middleware(GZipMiddleware, minimum_size=1024)
+
+        @inner.middleware("http")
+        async def mimic_local_boundary(request: Request, call_next):
+            host = request.headers.get("host", "")
+            origin = request.headers.get("origin")
+            remote_host = host.split(":", 1)[0].casefold() == expected_host
+            if remote_host and (
+                host.casefold() not in {expected_host, f"{expected_host}:443"}
+                or request.url.scheme != "https"
+            ):
+                return JSONResponse(
+                    {"error": {"code": "private_transport_denied"}}, status_code=400
+                )
+            own = inner_origin if remote_host else f"{request.url.scheme}://{host}"
+            if (origin and origin != own) or request.headers.get("sec-fetch-site") == "cross-site":
+                return JSONResponse(
+                    {"error": {"code": "origin_denied", "message": "跨站请求被拒绝"}},
+                    status_code=403,
+                )
+            return await call_next(request)
+
+        @inner.get("/")
+        async def root() -> HTMLResponse:
+            padding = "<!-- " + ("x" * 1500) + " -->"
+            html = (
+                "<!doctype html><html><head>"
+                "<title>Research Workbench · Research</title>"
+                f"</head><body><div>ok</div>{padding}</body></html>"
+            )
+            return HTMLResponse(content=html, headers={"ETag": '"root-etag"'})
+
+        @inner.get("/api/research/resident")
+        async def resident() -> JSONResponse:
+            return JSONResponse(
+                content={"enabled": False, "revision": "0" * 40, "pad": "r" * 1500},
+                headers={"ETag": '"resident-etag"'},
+            )
+
+        @inner.get("/api/research/runtime")
+        async def runtime() -> JSONResponse:
+            web_access = (
+                {"mode": "tailscale", "origin": inner_origin}
+                if runtime_mode == "tailscale"
+                else {"mode": "loopback", "origin": None}
+            )
+            return JSONResponse(
+                content={"connected": True, "web_access": web_access, "pad": "t" * 1500},
+                headers={"ETag": '"runtime-etag"'},
+            )
+
+        @inner.post("/api/research/runtime/refresh")
+        async def runtime_refresh() -> JSONResponse:
+            web_access = (
+                {"mode": "tailscale", "origin": inner_origin}
+                if runtime_mode == "tailscale"
+                else {"mode": "loopback", "origin": None}
+            )
+            return JSONResponse(
+                content={
+                    "refreshed": True,
+                    "runtime": {"connected": True, "web_access": web_access},
+                    "pad": "f" * 1500,
+                },
+                headers={"ETag": '"refresh-etag"'},
+            )
+
+        @inner.post("/api/research/sessions")
+        async def create_session() -> JSONResponse:
+            return JSONResponse(
+                content={"id": "sess-1", "pad": "s" * 1500},
+                status_code=201,
+                headers={"ETag": '"session-etag"'},
+            )
+
+        @inner.get("/api/events")
+        async def events() -> StreamingResponse:
+            async def generate():
+                yield b"data: chunk-1\n\n"
+                if chunk_gate is not None:
+                    await chunk_gate.wait()
+                yield b"data: chunk-2\n\n"
+
+            return StreamingResponse(generate(), media_type="text/event-stream")
+
+        async def spy_inner(scope, receive, send):
+            if observed_scopes is not None:
+                observed_scopes.append(scope)
+            await inner(scope, receive, send)
+
+        return mod.DevPreviewMiddleware(
+            spy_inner,
+            web_port=18088,
+            runtime_port=13081,
+            dev_home=tmp_path.resolve() / "dev-home",
+            private_origin=private_origin,
+        )
+
+    @staticmethod
+    def _send_raw_http(
+        app: Any,
+        *,
+        method: str = "GET",
+        path: str = "/api/research/runtime",
+        scheme: str = "http",
+        client: tuple[str, int] | None = ("127.0.0.1", 50000),
+        headers: list[tuple[bytes, bytes]] | None = None,
+    ) -> tuple[int, dict[str, str], bytes]:
+        async def _run() -> tuple[int, dict[str, str], bytes]:
+            sent: list[dict[str, Any]] = []
+
+            async def receive() -> dict[str, Any]:
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            async def send(msg: dict[str, Any]) -> None:
+                sent.append(msg)
+
+            scope: dict[str, Any] = {
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": method,
+                "scheme": scheme,
+                "path": path,
+                "raw_path": path.encode("ascii"),
+                "query_string": b"",
+                "headers": headers or [],
+            }
+            if client is not None:
+                scope["client"] = client
+            await app(scope, receive, send)
+            start = sent[0]
+            resp_headers = {
+                k.lower().decode("ascii"): v.decode("latin-1") for k, v in start["headers"]
+            }
+            body = b"".join(m.get("body", b"") for m in sent[1:])
+            return int(start["status"]), resp_headers, body
+
+        return asyncio.run(_run())
+
+    @pytest.mark.parametrize(
+        "loopback_host",
+        [b"[::1]", b"[::1]:18088", b"127.0.0.1:18088", b"localhost", b"testserver"],
+    )
+    def test_stage1_loopback_and_ipv6_hosts_pass_through_untouched(
+        self, tmp_path: Path, loopback_host: bytes
+    ) -> None:
+        observed: list[dict[str, Any]] = []
+        wrapped = self._build_tailscale_app(
+            tmp_path, observed_scopes=observed, use_trusted_host=False
+        )
+        status, _headers, body = self._send_raw_http(
+            wrapped,
+            method="POST",
+            path="/api/research/sessions",
+            scheme="http",
+            headers=[
+                (b"host", loopback_host),
+                (b"origin", b"http://" + loopback_host),
+            ],
+        )
+        assert status == 201
+        assert json.loads(body)["id"] == "sess-1"
+        assert len(observed) == 1
+        assert observed[0]["scheme"] == "http"
+        inner_headers = {k.lower(): v for k, v in observed[0]["headers"]}
+        assert inner_headers[b"host"] == loopback_host
+        assert inner_headers[b"origin"] == b"http://" + loopback_host
+
+    @pytest.mark.parametrize(
+        "bad_headers",
+        [
+            [],
+            [(b"host", b"127.0.0.1"), (b"host", b"localhost")],
+            [(b"host", b"user@127.0.0.1")],
+            [(b"host", b"127.0.0.1/path")],
+            [(b"host", b"127.0.0.1?q=1")],
+            [(b"host", b"127.0.0.1#frag")],
+            [(b"host", b"127.0.0.1:0")],
+            [(b"host", b"mac-mini.tail947973.ts.net:0")],
+            [(b"host", b"mac-mini.tail947973.ts.net:65536")],
+            [(b"host", b"bad host")],
+            [(b"host", b"bad\xffhost")],
+        ],
+    )
+    def test_stage1_malformed_host_headers_fail_closed_400(
+        self, tmp_path: Path, bad_headers: list[tuple[bytes, bytes]]
+    ) -> None:
+        observed: list[dict[str, Any]] = []
+        wrapped = self._build_tailscale_app(tmp_path, observed_scopes=observed)
+        status, _headers, body = self._send_raw_http(
+            wrapped,
+            method="GET",
+            path="/api/research/runtime",
+            scheme="https",
+            headers=bad_headers,
+        )
+        assert status == 400
+        assert json.loads(body) == {"error": {"code": "private_transport_denied"}}
+        assert observed == []
+
+    @pytest.mark.parametrize(
+        ("scheme", "client", "host", "xfp"),
+        [
+            ("http", ("100.64.93.120", 40000), b"mac-mini.tail947973.ts.net:18088", b"https"),
+            ("https", ("192.168.1.50", 40000), b"mac-mini.tail947973.ts.net:18088", None),
+            ("http", ("127.0.0.1", 40000), b"mac-mini.tail947973.ts.net:18088", None),
+            ("http", ("127.0.0.1", 40000), b"mac-mini.tail947973.ts.net:18088", b"http"),
+            ("http", ("127.0.0.1", 40000), b"mac-mini.tail947973.ts.net:18088", b"http, https"),
+            ("https", ("127.0.0.1", 40000), b"mac-mini.tail947973.ts.net:443", None),
+            ("https", ("127.0.0.1", 40000), b"mac-mini.tail947973.ts.net", None),
+            ("https", ("127.0.0.1", 40000), b"mac-mini.tail947973.ts.net:8088", None),
+        ],
+    )
+    def test_stage1_rejects_non_loopback_non_tls_or_wrong_port_tailnet_requests(
+        self,
+        tmp_path: Path,
+        scheme: str,
+        client: tuple[str, int],
+        host: bytes,
+        xfp: bytes | None,
+    ) -> None:
+        observed: list[dict[str, Any]] = []
+        wrapped = self._build_tailscale_app(tmp_path, observed_scopes=observed)
+        headers: list[tuple[bytes, bytes]] = [(b"host", host)]
+        if xfp is not None:
+            headers.append((b"x-forwarded-proto", xfp))
+        status, _resp_headers, body = self._send_raw_http(
+            wrapped,
+            method="GET",
+            path="/api/research/runtime",
+            scheme=scheme,
+            client=client,
+            headers=headers,
+        )
+        assert status == 400
+        assert json.loads(body) == {"error": {"code": "private_transport_denied"}}
+        assert observed == []
+
+    @pytest.mark.parametrize(
+        ("scheme", "client", "xfp"),
+        [
+            ("https", ("127.0.0.1", 50000), None),
+            ("http", ("127.0.0.1", 50000), b"HTTPS, http"),
+            ("http", ("::1", 50000), b" https , http "),
+        ],
+    )
+    def test_stage1_accepts_loopback_tls_and_case_insensitive_xfp_and_rewrites_scope(
+        self,
+        tmp_path: Path,
+        scheme: str,
+        client: tuple[str, int],
+        xfp: bytes | None,
+    ) -> None:
+        observed: list[dict[str, Any]] = []
+        wrapped = self._build_tailscale_app(tmp_path, observed_scopes=observed)
+        headers: list[tuple[bytes, bytes]] = [
+            (b"host", b"mac-mini.tail947973.ts.net:18088"),
+            (b"origin", b"https://mac-mini.tail947973.ts.net:18088"),
+        ]
+        if xfp is not None:
+            headers.append((b"x-forwarded-proto", xfp))
+
+        status, _resp_headers, body = self._send_raw_http(
+            wrapped,
+            method="POST",
+            path="/api/research/sessions",
+            scheme=scheme,
+            client=client,
+            headers=headers,
+        )
+        assert status == 201
+        assert json.loads(body)["id"] == "sess-1"
+        assert observed[0]["scheme"] == "https"
+        inner_headers = {k.lower(): v for k, v in observed[0]["headers"]}
+        assert inner_headers[b"host"] == b"mac-mini.tail947973.ts.net"
+        assert inner_headers[b"origin"] == b"https://mac-mini.tail947973.ts.net"
+
+    def test_stage1_portless_443_mode_accepts_bare_and_443_host_and_rejects_18088(
+        self, tmp_path: Path
+    ) -> None:
+        wrapped = self._build_tailscale_app(
+            tmp_path, private_origin="https://mac-mini.tail947973.ts.net:443"
+        )
+        for valid_host in (b"mac-mini.tail947973.ts.net", b"mac-mini.tail947973.ts.net:443"):
+            status, _headers, body = self._send_raw_http(
+                wrapped,
+                method="POST",
+                path="/api/research/sessions",
+                scheme="http",
+                client=("127.0.0.1", 50000),
+                headers=[
+                    (b"host", valid_host),
+                    (b"x-forwarded-proto", b"https"),
+                    (b"origin", b"https://mac-mini.tail947973.ts.net"),
+                ],
+            )
+            assert status == 201
+            assert json.loads(body)["id"] == "sess-1"
+
+        bad_status, _headers, bad_body = self._send_raw_http(
+            wrapped,
+            method="GET",
+            path="/api/research/runtime",
+            scheme="https",
+            client=("127.0.0.1", 50000),
+            headers=[(b"host", b"mac-mini.tail947973.ts.net:18088")],
+        )
+        assert bad_status == 400
+        assert json.loads(bad_body) == {"error": {"code": "private_transport_denied"}}
+
+    def test_stage1_rejects_base_origin_without_port_and_passes_foreign_origin_to_inner_app(
+        self, tmp_path: Path
+    ) -> None:
+        observed: list[dict[str, Any]] = []
+        wrapped = self._build_tailscale_app(tmp_path, observed_scopes=observed)
+
+        # Missing :18088 on Origin -> immediate Stage 1 fail-closed 403 origin_denied
+        status_missing_port, _h1, body_missing_port = self._send_raw_http(
+            wrapped,
+            method="POST",
+            path="/api/research/sessions",
+            scheme="http",
+            client=("127.0.0.1", 50000),
+            headers=[
+                (b"host", b"mac-mini.tail947973.ts.net:18088"),
+                (b"x-forwarded-proto", b"https"),
+                (b"origin", b"https://mac-mini.tail947973.ts.net"),
+            ],
+        )
+        assert status_missing_port == 403
+        assert json.loads(body_missing_port) == {
+            "error": {"code": "origin_denied", "message": "跨站请求被拒绝"}
+        }
+        assert observed == []
+
+        # Foreign Origin -> passed untouched so inner app rejects with 403 origin_denied
+        status_foreign, _h2, body_foreign = self._send_raw_http(
+            wrapped,
+            method="POST",
+            path="/api/research/sessions",
+            scheme="http",
+            client=("127.0.0.1", 50000),
+            headers=[
+                (b"host", b"mac-mini.tail947973.ts.net:18088"),
+                (b"x-forwarded-proto", b"https"),
+                (b"origin", b"https://evil.test"),
+            ],
+        )
+        assert status_foreign == 403
+        assert json.loads(body_foreign)["error"]["code"] == "origin_denied"
+        assert len(observed) == 1
+        assert dict(observed[0]["headers"])[b"origin"] == b"https://evil.test"
+
+    def test_stage1_unknown_host_passes_through_unmodified_to_inner_app(
+        self, tmp_path: Path
+    ) -> None:
+        observed: list[dict[str, Any]] = []
+        wrapped = self._build_tailscale_app(tmp_path, observed_scopes=observed)
+        status, _headers, body = self._send_raw_http(
+            wrapped,
+            method="GET",
+            path="/",
+            scheme="http",
+            client=("127.0.0.1", 50000),
+            headers=[(b"host", b"evil.test")],
+        )
+        assert status == 400
+        assert body == b"Invalid host header"
+        assert len(observed) == 1
+        assert dict(observed[0]["headers"])[b"host"] == b"evil.test"
+
+    def test_stage2_selectively_buffers_and_enriches_tailscale_targets(
+        self, tmp_path: Path
+    ) -> None:
+        wrapped = self._build_tailscale_app(tmp_path)
+        ts_headers = {
+            "Host": "mac-mini.tail947973.ts.net:18088",
+            "X-Forwarded-Proto": "https",
+            "Origin": "https://mac-mini.tail947973.ts.net:18088",
+            "Accept-Encoding": "gzip",
+        }
+
+        async def _run() -> None:
+            transport = httpx.ASGITransport(app=wrapped)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://127.0.0.1:18088"
+            ) as client:
+                root_resp = await client.get("/", headers=ts_headers)
+                assert root_resp.status_code == 200
+                assert "content-encoding" not in root_resp.headers
+                assert "etag" not in root_resp.headers
+                assert int(root_resp.headers["content-length"]) == len(root_resp.content)
+                assert "<title>Research Workbench · Research [DEV :18088]</title>" in root_resp.text
+                assert "DEV PREVIEW :18088" in root_resp.text
+
+                res_resp = await client.get("/api/research/resident", headers=ts_headers)
+                assert res_resp.status_code == 200
+                assert "etag" not in res_resp.headers
+                assert res_resp.json()["dev_private_origin"] == (
+                    "https://mac-mini.tail947973.ts.net:18088"
+                )
+
+                rt_resp = await client.get("/api/research/runtime", headers=ts_headers)
+                assert rt_resp.status_code == 200
+                assert "content-encoding" not in rt_resp.headers
+                assert "etag" not in rt_resp.headers
+                assert int(rt_resp.headers["content-length"]) == len(rt_resp.content)
+                assert rt_resp.json()["web_access"] == {
+                    "mode": "tailscale",
+                    "origin": "https://mac-mini.tail947973.ts.net:18088",
+                }
+
+                ref_resp = await client.post("/api/research/runtime/refresh", headers=ts_headers)
+                assert ref_resp.status_code == 200
+                assert "content-encoding" not in ref_resp.headers
+                assert "etag" not in ref_resp.headers
+                assert int(ref_resp.headers["content-length"]) == len(ref_resp.content)
+                assert ref_resp.json()["runtime"]["web_access"] == {
+                    "mode": "tailscale",
+                    "origin": "https://mac-mini.tail947973.ts.net:18088",
+                }
+
+                # Non-target POST route bypasses Stage 2 unbuffered (keeps ETag & gzip)
+                sess_resp = await client.post("/api/research/sessions", headers=ts_headers)
+                assert sess_resp.status_code == 201
+                assert sess_resp.headers.get("etag") == '"session-etag"'
+                assert sess_resp.headers.get("content-encoding") == "gzip"
+                assert sess_resp.json()["id"] == "sess-1"
+
+        asyncio.run(_run())
+
+    def test_stage2_does_not_rewrite_non_tailscale_runtime_and_leaves_sse_unbuffered(
+        self, tmp_path: Path
+    ) -> None:
+        async def _run() -> None:
+            loopback_wrapped = self._build_tailscale_app(
+                tmp_path, private_origin=None, runtime_mode="loopback"
+            )
+            transport = httpx.ASGITransport(app=loopback_wrapped)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://127.0.0.1:18088"
+            ) as client:
+                resident_data = (await client.get("/api/research/resident")).json()
+                assert "dev_private_origin" not in resident_data
+                rt_data = (await client.get("/api/research/runtime")).json()
+                assert rt_data["web_access"] == {"mode": "loopback", "origin": None}
+                ref_data = (await client.post("/api/research/runtime/refresh")).json()
+                assert ref_data["runtime"]["web_access"] == {"mode": "loopback", "origin": None}
+
+            # SSE stream under Tailscale mode must still flush chunk-1 before chunk-2 unblocks
+            gate = asyncio.Event()
+            disconnect = asyncio.Event()
+            ts_wrapped = self._build_tailscale_app(tmp_path, chunk_gate=gate)
+            sent: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+            sent_request = False
+
+            async def receive() -> dict[str, Any]:
+                nonlocal sent_request
+                if not sent_request:
+                    sent_request = True
+                    return {"type": "http.request", "body": b"", "more_body": False}
+                await disconnect.wait()
+                return {"type": "http.disconnect"}
+
+            async def send(message: dict[str, Any]) -> None:
+                await sent.put(message)
+
+            scope = {
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": "GET",
+                "scheme": "http",
+                "client": ("127.0.0.1", 50000),
+                "path": "/api/events",
+                "raw_path": b"/api/events",
+                "query_string": b"",
+                "headers": [
+                    (b"host", b"mac-mini.tail947973.ts.net:18088"),
+                    (b"x-forwarded-proto", b"https"),
+                ],
+            }
+            task = asyncio.create_task(ts_wrapped(scope, receive, send))
+            try:
+                start_msg = await asyncio.wait_for(sent.get(), timeout=2.0)
+                assert start_msg["status"] == 200
+                first_chunk = await asyncio.wait_for(sent.get(), timeout=2.0)
+                assert first_chunk["body"] == b"data: chunk-1\n\n"
+                assert first_chunk.get("more_body", False) is True
+
+                gate.set()
+                chunks: list[bytes] = []
+                while True:
+                    msg = await asyncio.wait_for(sent.get(), timeout=2.0)
+                    chunks.append(msg.get("body", b""))
+                    if not msg.get("more_body", False):
+                        break
+                assert b"data: chunk-2\n\n" in b"".join(chunks)
+                await asyncio.wait_for(task, timeout=2.0)
+            finally:
+                gate.set()
+                disconnect.set()
+                if not task.done():
+                    task.cancel()
+
+        asyncio.run(_run())
+
+    def test_dev_preview_account_and_plugin_proxy_routes(self, tmp_path: Path) -> None:
+        observed: list[dict[str, Any]] = []
+        wrapped = self._build_tailscale_app(tmp_path, observed_scopes=observed)
+
+        async def _run() -> None:
+            transport = httpx.ASGITransport(app=wrapped)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://127.0.0.1:18088"
+            ) as client:
+                me = await client.get("/api/server/me")
+                assert me.status_code == 200
+                assert me.json()["active_sessions"] == 1
+                assert me.json()["dev_preview"] is True
+
+                bad_pw = await client.post(
+                    "/api/server/me/password",
+                    json={"current_password": "old", "new_password": "short"},
+                )
+                assert bad_pw.status_code == 400
+
+                ok_pw = await client.post(
+                    "/api/server/me/password",
+                    json={"current_password": "old", "new_password": "newpass88"},
+                )
+                assert ok_pw.status_code == 200
+                assert ok_pw.json()["ok"] is True
+
+                revoked = await client.post("/api/server/me/sessions/revoke-others")
+                assert revoked.status_code == 200
+                assert revoked.json()["active_sessions"] == 1
+
+                pending = await client.get("/api/server/plugins/shared/pending-native-reviews")
+                assert pending.status_code == 200
+                assert pending.json()["items"] == []
+
+                await client.get("/api/server/plugins/shared")
+                assert observed[-1]["path"] == "/api/research/plugins"
+
+                await client.get("/api/server/plugins/personal/demo-id")
+                assert observed[-1]["path"] == "/api/research/plugins/demo-id"
+
+                await client.get("/api/server/plugins/candidate/seek-alpha")
+                assert observed[-1]["path"] == "/api/research/plugins/candidates/seek-alpha"
+
+        asyncio.run(_run())

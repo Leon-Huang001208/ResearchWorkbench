@@ -1,5 +1,7 @@
 # 安全边界与验证方法
 
+> **2026-12-07 账号自助安全管理边界**：多用户网关新增已登录成员自助改密（`POST /api/server/me/password`，校验当前密码并强制至少 8 字符，更新 scrypt 派生哈希并撤销其他会话）与撤销其他设备会话（`POST /api/server/me/sessions/revoke-others`）；两项接口均沿用同源 Origin 校验、严格 Pydantic 字段校验（拒绝多余字段、不回显密码）及会话 Cookie 身份绑定，不放宽租户隔离或管理员权限边界。
+
 股市分析 Skill 的内置证据规范与博弈模型卡按版本固化。外部行情和公告仍按会话授权及来源口径验证。
 
 `rwb resident deploy` 与 `WebServiceManager` 强化了本地交付安全边界：源码目录须通过干净工作树与已验收身份核验，发布槽位目录以 `0o700` 权限克隆并将 `.rwb-release.json` 写入槽位局部 `.git/info/exclude`，所有 `Phase 2` 切换强制持有 `supervisor.lock` 与 `admission.lock`、校验 `<home>/resident/deploy-journal.json` 状态并在失败时自动回滚至 `<home>/previous`；同时保留未授权操作上下文下的 `test_resident_fingpt_cannot_restart_outside_its_operator_context` 拒绝约束及空 `weknora_origin`/`weknora_oauth_origin` 拒绝入库规则。

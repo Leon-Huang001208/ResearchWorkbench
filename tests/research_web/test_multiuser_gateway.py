@@ -809,3 +809,50 @@ def test_delivery_channel_delete_and_test_require_primary_admin_at_gateway(serve
         ).status_code
         == 200
     )
+
+
+def test_me_password_change_and_revoke_other_sessions(server):
+    browser, store, _, (_, alice, _), _ = server
+    other_token, _ = store.login("alice", "a safe alice password")
+    login(browser)
+    current_token = browser.cookies.get("rwb_session")
+
+    me_resp = browser.get("/api/server/me")
+    assert me_resp.status_code == 200
+    assert me_resp.json()["active_sessions"] == 2
+
+    bad_pw = browser.post(
+        "/api/server/me/password",
+        json={"current_password": "wrong password", "new_password": "newpass88"},
+        headers={"Origin": "http://localhost"},
+    )
+    assert bad_pw.status_code == 401
+
+    short_pw = browser.post(
+        "/api/server/me/password",
+        json={"current_password": "a safe alice password", "new_password": "short7!"},
+        headers={"Origin": "http://localhost"},
+    )
+    assert short_pw.status_code == 422
+
+    ok_pw = browser.post(
+        "/api/server/me/password",
+        json={"current_password": "a safe alice password", "new_password": "newpass88"},
+        headers={"Origin": "http://localhost"},
+    )
+    assert ok_pw.status_code == 200
+    assert ok_pw.json() == {"ok": True, "revoked_sessions": 1}
+    assert store.authenticate(other_token) is None
+    assert store.authenticate(current_token) == alice
+
+    second_token, _ = store.login("alice", "newpass88")
+    assert browser.get("/api/server/me").json()["active_sessions"] == 2
+
+    revoked = browser.post(
+        "/api/server/me/sessions/revoke-others",
+        headers={"Origin": "http://localhost"},
+    )
+    assert revoked.status_code == 200
+    assert revoked.json() == {"ok": True, "revoked": 1, "active_sessions": 1}
+    assert store.authenticate(second_token) is None
+    assert store.authenticate(current_token) == alice

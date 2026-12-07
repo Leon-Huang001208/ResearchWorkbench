@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "根目录 README.md 已涵盖 6 大核心模块、设置中心概览、DataHub 与快速安装/启动入口，本次设置中心 11 子页原生组件重构及模型/本机集成兼容修复未改变公开安装入口或架构定位，无需修改 README.md。",
-  "reason": "2026-12-06 核对 README.md 与本次设置弹窗全量重构、远端 HTTP 兼容模型端点支持及 Wind 24h TTL 调整完全一致。"
+  "summary": "根目录 README.md 已涵盖 6 大核心模块、安装入口与常驻/开发预览运行架构，本次恢复 Mac mini Tailscale 主机名引用（统一为 mac-mini）及 Dev Preview 可选私网 HTTPS 入口未改变项目定位或公开快速启动入口，无需修改 README.md。",
+  "reason": "2026-12-06 核对 README.md 与本次 model_provider_upgrade.py 的 LOCAL_KNOWLEDGE_ORIGIN 主机名修正及 dev_preview.py 私网预览支持完全一致。"
 }

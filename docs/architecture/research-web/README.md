@@ -1,5 +1,7 @@
 # Research Workbench Research Web 当前架构
 
+2026-12-07 壳层交互升级、账号自助安全管理与技能工作区重做：一级侧栏升级为 60px 纯图标 Dock + 悬停子菜单，顶栏引入应用内历史导航栈与居中 `⌘K` 命令面板，设置弹窗内嵌账号与安全面板（配套网关新增 `POST /api/server/me/password`、`POST /api/server/me/sessions/revoke-others` 及 `GET /api/server/me` 活跃会话数投影），技能工作区升级为通高研究所分栏 + 3 列卡片画廊；核心进程拓扑、租户隔离、Automation 调度与安装契约保持不变。
+
 2026-12-02 Mac mini 本地常驻交付重构（F7–F10）：`research_workbench_entrypoint/resident/deploy.py` 引入 `<home>/releases/<sha8>-<ts>/` 不可变发布槽位与 `<home>/resident/service.json` 单源配置，`WebServiceManager`、`/api/research/resident`、`automation/service.py`、`admission.py`、`LegacyBinding` 与 `gateway.py` 协同读取 `<home>/current`、`.rwb-release.json` 与 `deploy-journal.json` 维护围栏，API 图册与相关文档已同步更新。
 
 2026-11-25 文档中心源码阅读检查点为 `5faef0d924cf0b7f5d03cc0a0ceffeeefa9a6a2c`：

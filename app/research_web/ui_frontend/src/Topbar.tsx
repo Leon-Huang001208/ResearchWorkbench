@@ -1,6 +1,63 @@
-import { useLayoutEffect, useRef } from 'react';
-import { Badge, Button } from './components';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Button } from './components';
 import { ShellIcon } from './icons';
+
+interface AppNavHistoryState {
+  entries: string[];
+  index: number;
+  navigating: boolean;
+}
+
+const MAX_NAV_HISTORY = 100;
+
+function normalizeRouteHash(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed || trimmed === '#' || trimmed === '#/') return '#/market';
+  return trimmed.startsWith('#') ? trimmed : `#${trimmed}`;
+}
+
+let appNavHistory: AppNavHistoryState | null = null;
+
+function getAppNavHistory(): AppNavHistoryState {
+  if (!appNavHistory) {
+    const initial = normalizeRouteHash(
+      typeof window !== 'undefined' ? window.location?.hash || '' : '',
+    );
+    appNavHistory = { entries: [initial], index: 0, navigating: false };
+  }
+  return appNavHistory;
+}
+
+function recordAppNavHash(nextHash: string): AppNavHistoryState {
+  const hist = getAppNavHistory();
+  const normalized = normalizeRouteHash(nextHash);
+  if (hist.navigating) {
+    hist.navigating = false;
+    if (hist.entries[hist.index] !== normalized) {
+      hist.entries[hist.index] = normalized;
+    }
+    return hist;
+  }
+  if (hist.entries[hist.index] === normalized) {
+    return hist;
+  }
+  if (hist.index > 0 && hist.entries[hist.index - 1] === normalized) {
+    hist.index -= 1;
+    return hist;
+  }
+  if (hist.index < hist.entries.length - 1 && hist.entries[hist.index + 1] === normalized) {
+    hist.index += 1;
+    return hist;
+  }
+  const truncated = hist.entries.slice(0, hist.index + 1);
+  truncated.push(normalized);
+  if (truncated.length > MAX_NAV_HISTORY) {
+    truncated.shift();
+  }
+  hist.entries = truncated;
+  hist.index = truncated.length - 1;
+  return hist;
+}
 
 export interface SearchSessionResult {
   id: string;
@@ -49,6 +106,98 @@ export interface TopbarProps {
   searchResults: SearchResultsModel;
 }
 
+const RECENT_VISITS_KEY = 'rwb.cmdk.recent.v1';
+const MAX_RECENT_VISITS = 5;
+
+interface RecentVisitEntry {
+  href: string;
+  label: string;
+  group: string;
+}
+
+interface AssetSearchHit {
+  asset: string;
+  code: string;
+  name: string;
+  asset_type?: string;
+  exchange?: string;
+}
+
+function readRecentVisits(): RecentVisitEntry[] {
+  try {
+    const raw = window.localStorage.getItem(RECENT_VISITS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is RecentVisitEntry => Boolean(item?.href && item?.label))
+      .slice(0, MAX_RECENT_VISITS);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentVisit(entry: RecentVisitEntry): RecentVisitEntry[] {
+  const prev = readRecentVisits().filter((item) => item.href !== entry.href);
+  const next = [entry, ...prev].slice(0, MAX_RECENT_VISITS);
+  try {
+    window.localStorage.setItem(RECENT_VISITS_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore storage errors */
+  }
+  return next;
+}
+
+function buildAssetOverviewHref(asset: string, assetType = 'stock'): string {
+  const params = new URLSearchParams({
+    view: 'overview',
+    asset: asset.trim().toUpperCase(),
+    asset_type: ['stock', 'etf', 'index', 'fund', 'theme'].includes(assetType) ? assetType : 'stock',
+  });
+  return `#/assets?${params.toString()}`;
+}
+
+function detectDirectSymbolQuery(raw: string): { symbol: string; assetType: string } | null {
+  const clean = raw.trim().toUpperCase();
+  if (/^\d{6}(\.(SH|SZ|BJ))?$/.test(clean)) {
+    const isEtf = /^(51|56|58|15|16)/.test(clean);
+    return { symbol: clean, assetType: isEtf ? 'etf' : 'stock' };
+  }
+  if (/^[A-Z]{2,5}(\.[A-Z]{1,3})?$/.test(clean)) {
+    return { symbol: clean, assetType: 'stock' };
+  }
+  return null;
+}
+
+function assetTypeLabel(assetType?: string): string {
+  if (assetType === 'etf') return 'ETF';
+  if (assetType === 'index') return '指数';
+  if (assetType === 'fund') return '基金';
+  if (assetType === 'bond') return '债券';
+  return '个股';
+}
+
+const QUICK_COMMANDS: Array<{
+  id: string;
+  label: string;
+  group: string;
+  href: string;
+  icon: string;
+  keywords: string;
+}> = [
+  { id: 'market-dashboard', label: '综合总览', group: '市场', href: '#/market', icon: 'gauge', keywords: '市场 看板 指数 大盘 综合总览' },
+  { id: 'market-quotes', label: '沪深北行情', group: '市场', href: '#/market?view=quotes', icon: 'globe', keywords: '行情 股票 沪深北 A股' },
+  { id: 'market-sectors', label: '板块与资金', group: '市场', href: '#/market?view=sectors', icon: 'network', keywords: '板块 行业 资金 流向' },
+  { id: 'assets-stocks', label: '个股', group: '资产', href: '#/assets', icon: 'candles', keywords: '资产 个股 K线 证券' },
+  { id: 'assets-funds', label: '基金', group: '资产', href: '#/assets/funds', icon: 'pieChart', keywords: '基金 ETF 公募' },
+  { id: 'intel-discovery', label: '今日发现', group: '情报', href: '#/intel/discovery', icon: 'radar', keywords: '情报 今日发现 新闻 线索' },
+  { id: 'intel-aihot', label: 'AI 资讯', group: '情报', href: '#/aihot/daily', icon: 'newspaper', keywords: 'AI 资讯 日报 热点' },
+  { id: 'frameworks', label: '研究框架', group: '逻辑', href: '#/frameworks', icon: 'navLogic', keywords: '逻辑 研究框架 思维 复盘' },
+  { id: 'simulation-etf', label: 'ETF 模拟', group: '策略', href: '#/simulation/etf', icon: 'navStrategy', keywords: '策略 ETF 模拟 回测 组合' },
+  { id: 'skills', label: '能力中心', group: '能力', href: '#/skills?kind=skill', icon: 'navCapability', keywords: '能力 技能 连接器 插件 MCP' },
+  { id: 'settings', label: '系统设置', group: '系统', href: '#/settings/general', icon: 'settings', keywords: '设置 模型 数据源 账号 主题' },
+];
+
 export function Topbar({
   secondaryOpen,
   searchOpen,
@@ -61,6 +210,96 @@ export function Topbar({
   searchResults,
 }: TopbarProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const [navState, setNavState] = useState(() => {
+    const hist = getAppNavHistory();
+    return { canBack: hist.index > 0, canForward: hist.index < hist.entries.length - 1 };
+  });
+  const [recentVisits, setRecentVisits] = useState<RecentVisitEntry[]>(() =>
+    typeof window !== 'undefined' ? readRecentVisits() : [],
+  );
+  const [assetHits, setAssetHits] = useState<AssetSearchHit[]>([]);
+  const [assetSearching, setAssetSearching] = useState(false);
+
+  useEffect(() => {
+    const syncHash = () => {
+      const hist = recordAppNavHash(typeof window !== 'undefined' ? window.location?.hash || '' : '');
+      setNavState({
+        canBack: hist.index > 0,
+        canForward: hist.index < hist.entries.length - 1,
+      });
+    };
+    syncHash();
+    window?.addEventListener?.('hashchange', syncHash);
+    return () => window?.removeEventListener?.('hashchange', syncHash);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.location) return;
+    const hash = normalizeRouteHash(window.location.hash || '');
+    if (hash.startsWith('#/settings') || hash.startsWith('#/account')) return;
+    const params = new URLSearchParams(hash.split('?')[1] || '');
+    const assetParam = params.get('asset');
+    const label = assetParam
+      ? `${assetParam.toUpperCase()}${breadcrumb?.sectionLabel ? ` · ${breadcrumb.sectionLabel}` : ''}`
+      : breadcrumb?.sectionLabel || breadcrumb?.moduleLabel || '';
+    const group = breadcrumb?.moduleLabel || '页面';
+    if (!label) return;
+    setRecentVisits(saveRecentVisit({ href: hash, label, group }));
+  }, [breadcrumb?.moduleLabel, breadcrumb?.sectionLabel]);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!searchOpen || q.length < 1) {
+      setAssetHits([]);
+      setAssetSearching(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setAssetSearching(true);
+      fetch(`/api/research/assets/search?q=${encodeURIComponent(q)}&limit=6`, {
+        credentials: 'same-origin',
+        signal: controller.signal,
+      })
+        .then((resp) => (resp.ok ? resp.json() : null))
+        .then((data) => {
+          if (controller.signal.aborted) return;
+          const items = Array.isArray(data?.items) ? data.items : [];
+          setAssetHits(
+            items
+              .filter((item: unknown): item is AssetSearchHit =>
+                Boolean(item && typeof item === 'object' && 'asset' in item && 'name' in item),
+              )
+              .slice(0, 6),
+          );
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setAssetHits([]);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setAssetSearching(false);
+        });
+    }, 180);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchOpen, searchQuery]);
+
+  const navigateHistory = (delta: -1 | 1) => {
+    const hist = getAppNavHistory();
+    const targetIndex = hist.index + delta;
+    if (targetIndex < 0 || targetIndex >= hist.entries.length) return;
+    const targetHash = hist.entries[targetIndex];
+    hist.index = targetIndex;
+    setNavState({
+      canBack: hist.index > 0,
+      canForward: hist.index < hist.entries.length - 1,
+    });
+    if (normalizeRouteHash(window?.location?.hash || '') === targetHash) return;
+    hist.navigating = true;
+    if (window?.location) window.location.hash = targetHash;
+  };
 
   useLayoutEffect(() => {
     const input = inputRef.current;
@@ -74,98 +313,148 @@ export function Topbar({
 
   const searchLabel = searchResults.isClawNative
     ? '搜索Claw会话标题、正文和能力'
-    : '搜索会话标题和能力名称或简介';
+    : '输入股票代码、页面名称、会话或能力';
   const searchPlaceholder = searchResults.isClawNative
-    ? '搜索Claw标题、正文或能力…'
-    : '搜索会话标题、能力名称或简介…';
-  const hasAnyResults = searchResults.sessions.length > 0 || searchResults.capabilities.length > 0;
-  const searchExpanded = Boolean(searchQuery.trim() || searchResults.isClawNative);
+    ? '搜索 Claw 标题、正文或能力…'
+    : '输入股票代码/名称直达，或搜索页面、会话与能力…';
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+  const directSymbol = trimmedQuery ? detectDirectSymbolQuery(searchQuery) : null;
+  const showDirectSymbolFallback = Boolean(
+    directSymbol &&
+      !assetHits.some(
+        (hit) =>
+          hit.asset.toUpperCase() === directSymbol.symbol ||
+          hit.code.toUpperCase() === directSymbol.symbol,
+      ),
+  );
+  const matchedCommands = trimmedQuery
+    ? QUICK_COMMANDS.filter(
+        (cmd) =>
+          cmd.label.toLowerCase().includes(trimmedQuery) ||
+          cmd.group.toLowerCase().includes(trimmedQuery) ||
+          cmd.keywords.toLowerCase().includes(trimmedQuery),
+      )
+    : QUICK_COMMANDS.slice(0, 6);
+  const visibleRecent = !trimmedQuery ? recentVisits : [];
+  const hasAnyResults =
+    visibleRecent.length > 0 ||
+    assetHits.length > 0 ||
+    showDirectSymbolFallback ||
+    searchResults.sessions.length > 0 ||
+    searchResults.capabilities.length > 0 ||
+    matchedCommands.length > 0;
+  const searchExpanded = Boolean(searchOpen);
 
   return (
     <header className={`topbar rwb-topbar ${searchOpen ? 'search-open' : ''}`.trim()}>
-      {hasSidebarControl ? (
-        <>
+      <div className="topbar-nav-controls" aria-label="侧栏与页面历史">
+        {hasSidebarControl ? (
           <button
             type="button"
-            className="icon-button sidebar-reopen"
+            className="rwb-topbar-nav-btn rwb-sidebar-toggle"
             data-toggle-sidebar=""
-            aria-label="展开二级导航"
-            aria-controls="module-secondary-navigation"
-            aria-expanded="false"
-          >
-            <ShellIcon name="sidebar" />
-          </button>
-          <button
-            type="button"
-            className="icon-button menu-toggle"
-            data-toggle-sidebar=""
-            aria-label="打开二级导航"
+            aria-label="切换侧边栏"
+            title="收起/展开侧边栏"
             aria-controls="module-secondary-navigation"
             aria-expanded={secondaryOpen}
           >
             <ShellIcon name="sidebar" />
           </button>
+        ) : null}
+        <button
+          type="button"
+          className="rwb-topbar-nav-btn"
+          aria-label="后退"
+          title={navState.canBack ? '后退' : '已是应用内第一页'}
+          disabled={!navState.canBack}
+          onClick={() => navigateHistory(-1)}
+        >
+          <ShellIcon name="chevronLeft" />
+        </button>
+        <button
+          type="button"
+          className="rwb-topbar-nav-btn"
+          aria-label="前进"
+          title={navState.canForward ? '前进' : '已是应用内最新页'}
+          disabled={!navState.canForward}
+          onClick={() => navigateHistory(1)}
+        >
+          <ShellIcon name="chevronRight" />
+        </button>
+      </div>
+
+      {breadcrumb?.moduleLabel ? (
+        <>
+          <span className="topbar-nav-sep" aria-hidden="true" />
+          <nav className="topbar-breadcrumb" aria-label="当前位置">
+            <span className="topbar-crumb-module">
+              {breadcrumb.moduleLabel}
+            </span>
+            {breadcrumb.sectionLabel ? (
+              <>
+                <span className="topbar-crumb-sep" aria-hidden="true">/</span>
+                <span className="topbar-crumb-section">{breadcrumb.sectionLabel}</span>
+              </>
+            ) : null}
+          </nav>
         </>
       ) : null}
 
-      {breadcrumb?.moduleLabel ? (
-        <nav className="topbar-breadcrumb" aria-label="当前位置">
-          <Badge tone="neutral" size="sm" className="topbar-crumb-module">
-            {breadcrumb.moduleLabel}
-          </Badge>
-          {breadcrumb.sectionLabel ? (
-            <>
-              <span className="topbar-crumb-sep" aria-hidden="true">/</span>
-              <span className="topbar-crumb-section">{breadcrumb.sectionLabel}</span>
-            </>
-          ) : null}
-        </nav>
+      {searchOpen ? (
+        <div className="rwb-cmdk-backdrop" data-close-search="" aria-hidden="true" />
       ) : null}
 
       <div
-        className="search-popover"
+        className="search-popover rwb-cmdk-dialog"
         role="dialog"
-        aria-label="搜索会话与能力"
+        aria-modal="true"
+        aria-label="命令面板与全局搜索"
         hidden={!searchOpen}
       >
-        <button
-          type="button"
-          className="icon-button search-close"
-          data-close-search=""
-          aria-label="关闭搜索"
-        >
-          <ShellIcon name="close" />
-        </button>
-        <div className="global-search">
-          <label className="sr-only" htmlFor="global-search">{searchLabel}</label>
-          <ShellIcon name="search" />
-          <input
-            ref={inputRef}
-            id="global-search"
-            data-global-search=""
-            type="search"
-            defaultValue={searchQuery}
-            placeholder={searchPlaceholder}
-            maxLength={searchResults.isClawNative ? 500 : undefined}
-            autoComplete="off"
-            role="combobox"
-            aria-expanded={searchExpanded}
-            aria-controls="global-search-results"
-          />
+        <div className="global-search rwb-cmdk-shell">
+          <div className="rwb-cmdk-input-row">
+            <label className="sr-only" htmlFor="global-search">{searchLabel}</label>
+            <span className="rwb-cmdk-search-icon" aria-hidden="true">
+              <ShellIcon name="search" />
+            </span>
+            <input
+              ref={inputRef}
+              id="global-search"
+              data-global-search=""
+              type="search"
+              defaultValue={searchQuery}
+              placeholder={searchPlaceholder}
+              maxLength={searchResults.isClawNative ? 500 : undefined}
+              autoComplete="off"
+              role="combobox"
+              aria-expanded={searchExpanded}
+              aria-controls="global-search-results"
+            />
+            <button
+              type="button"
+              className="rwb-cmdk-esc-btn"
+              data-close-search=""
+              aria-label="关闭搜索"
+              title="关闭 (ESC)"
+            >
+              <span>ESC</span>
+            </button>
+          </div>
+
           <div
-            className="global-results"
+            className="global-results rwb-cmdk-body"
             id="global-search-results"
             role="listbox"
             aria-label="搜索结果"
           >
             {searchResults.heading ? (
-              <p className="small muted">{searchResults.heading}</p>
+              <p className="rwb-cmdk-status">{searchResults.heading}</p>
             ) : null}
             {searchResults.pending ? (
-              <p className="small muted" role="status">正在搜索 Claw 正文…</p>
+              <p className="rwb-cmdk-status" role="status">正在搜索 Claw 正文…</p>
             ) : null}
             {searchResults.error ? (
-              <p className="small muted" role="status">
+              <p className="rwb-cmdk-status" role="status">
                 {searchResults.error}{' '}
                 <button type="button" className="text-button" data-retry-native-search="">
                   重试正文搜索
@@ -173,48 +462,181 @@ export function Topbar({
               </p>
             ) : null}
             {!searchResults.pending && searchResults.unavailableCount > 0 ? (
-              <p className="small muted" role="status">
+              <p className="rwb-cmdk-status" role="status">
                 部分历史未搜索：{searchResults.unavailableCount} 个会话格式暂不支持或原生不可见；当前结果不代表全部历史。
               </p>
             ) : null}
             {searchResults.hasMore ? (
-              <p className="small muted">结果可能不完整，请缩小关键词。</p>
+              <p className="rwb-cmdk-status">结果可能不完整，请缩小关键词。</p>
             ) : null}
-            {!hasAnyResults && searchResults.emptyText && !searchResults.pending && !searchResults.error ? (
-              <p className="muted small">{searchResults.emptyText}</p>
+
+            {visibleRecent.length > 0 ? (
+              <div className="rwb-cmdk-group">
+                <div className="rwb-cmdk-group-title">最近访问</div>
+                {visibleRecent.map((item) => (
+                  <a
+                    key={`recent:${item.href}`}
+                    role="option"
+                    href={item.href}
+                    className="rwb-cmdk-item"
+                    data-global-result="recent"
+                    data-global-result-key={`recent:${item.href}`}
+                    data-close-search=""
+                  >
+                    <span className="rwb-cmdk-item-icon" aria-hidden="true">
+                      <ShellIcon name="history" />
+                    </span>
+                    <span className="rwb-cmdk-item-main">
+                      <strong>{item.label}</strong>
+                    </span>
+                    <span className="rwb-cmdk-item-tag">{item.group}</span>
+                  </a>
+                ))}
+              </div>
             ) : null}
-            {searchResults.sessions.map((session) => (
-              <a
-                key={`session:${session.id}`}
-                role="option"
-                href={session.href}
-                data-global-result="session"
-                data-global-result-key={`session:${session.id}`}
-                data-session-id={session.id}
-              >
-                <strong>{session.title}</strong>
-                <span>会话 · {session.pageLabel}</span>
-                {session.snippet ? (
-                  <span className="native-search-snippet">{session.snippet}</span>
+
+            {(assetHits.length > 0 || showDirectSymbolFallback || assetSearching) ? (
+              <div className="rwb-cmdk-group">
+                <div className="rwb-cmdk-group-title">
+                  {assetSearching ? '正在检索资产标的…' : '资产标的直达'}
+                </div>
+                {assetHits.map((hit) => {
+                  const href = buildAssetOverviewHref(hit.asset, hit.asset_type);
+                  return (
+                    <a
+                      key={`asset:${hit.asset}`}
+                      role="option"
+                      href={href}
+                      className="rwb-cmdk-item"
+                      data-global-result="asset"
+                      data-global-result-key={`asset:${hit.asset}`}
+                      data-close-search=""
+                    >
+                      <span className="rwb-cmdk-item-icon" aria-hidden="true">
+                        <ShellIcon name="navAssets" />
+                      </span>
+                      <span className="rwb-cmdk-item-main">
+                        <strong>{hit.name}</strong>
+                        <span className="rwb-cmdk-item-desc">{hit.asset}</span>
+                      </span>
+                      <span className="rwb-cmdk-item-tag">{assetTypeLabel(hit.asset_type)}</span>
+                    </a>
+                  );
+                })}
+                {showDirectSymbolFallback && directSymbol ? (
+                  <a
+                    key={`asset-direct:${directSymbol.symbol}`}
+                    role="option"
+                    href={buildAssetOverviewHref(directSymbol.symbol, directSymbol.assetType)}
+                    className="rwb-cmdk-item"
+                    data-global-result="asset"
+                    data-global-result-key={`asset-direct:${directSymbol.symbol}`}
+                    data-close-search=""
+                  >
+                    <span className="rwb-cmdk-item-icon" aria-hidden="true">
+                      <ShellIcon name="navAssets" />
+                    </span>
+                    <span className="rwb-cmdk-item-main">
+                      <strong>直达标的 {directSymbol.symbol}</strong>
+                      <span className="rwb-cmdk-item-desc">打开资产观察与行情研究页</span>
+                    </span>
+                    <span className="rwb-cmdk-item-tag">{assetTypeLabel(directSymbol.assetType)}</span>
+                  </a>
                 ) : null}
-              </a>
-            ))}
-            {searchResults.capabilities.map((cap) => {
-              const attrProps = { [cap.detailAttr]: cap.id };
-              return (
-                <button
-                  key={`${cap.kind}:${cap.id}`}
-                  type="button"
-                  role="option"
-                  data-global-result={cap.kind}
-                  data-global-result-key={`${cap.kind}:${cap.id}`}
-                  {...attrProps}
-                >
-                  <strong>{cap.name}</strong>
-                  <span>{cap.description}</span>
-                </button>
-              );
-            })}
+              </div>
+            ) : null}
+
+            {matchedCommands.length > 0 ? (
+              <div className="rwb-cmdk-group">
+                <div className="rwb-cmdk-group-title">{trimmedQuery ? '页面与功能' : '快速跳转'}</div>
+                {matchedCommands.map((cmd) => (
+                  <a
+                    key={`cmd:${cmd.id}`}
+                    role="option"
+                    href={cmd.href}
+                    className="rwb-cmdk-item"
+                    data-global-result="command"
+                    data-global-result-key={`cmd:${cmd.id}`}
+                    data-close-search=""
+                  >
+                    <span className="rwb-cmdk-item-icon" aria-hidden="true">
+                      <ShellIcon name={cmd.icon} />
+                    </span>
+                    <span className="rwb-cmdk-item-main">
+                      <strong>{cmd.label}</strong>
+                    </span>
+                    <span className="rwb-cmdk-item-tag">{cmd.group}</span>
+                  </a>
+                ))}
+              </div>
+            ) : null}
+
+            {searchResults.sessions.length > 0 ? (
+              <div className="rwb-cmdk-group">
+                <div className="rwb-cmdk-group-title">研究会话</div>
+                {searchResults.sessions.map((session) => (
+                  <a
+                    key={`session:${session.id}`}
+                    role="option"
+                    href={session.href}
+                    className="rwb-cmdk-item"
+                    data-global-result="session"
+                    data-global-result-key={`session:${session.id}`}
+                    data-session-id={session.id}
+                  >
+                    <span className="rwb-cmdk-item-icon" aria-hidden="true">
+                      <ShellIcon name="chat" />
+                    </span>
+                    <span className="rwb-cmdk-item-main">
+                      <strong>{session.title}</strong>
+                      {session.snippet ? (
+                        <span className="native-search-snippet">{session.snippet}</span>
+                      ) : null}
+                    </span>
+                    <span className="rwb-cmdk-item-tag">{session.pageLabel}</span>
+                  </a>
+                ))}
+              </div>
+            ) : null}
+
+            {searchResults.capabilities.length > 0 ? (
+              <div className="rwb-cmdk-group">
+                <div className="rwb-cmdk-group-title">能力与工具</div>
+                {searchResults.capabilities.map((cap) => {
+                  const attrProps = { [cap.detailAttr]: cap.id };
+                  return (
+                    <button
+                      key={`${cap.kind}:${cap.id}`}
+                      type="button"
+                      role="option"
+                      className="rwb-cmdk-item"
+                      data-global-result={cap.kind}
+                      data-global-result-key={`${cap.kind}:${cap.id}`}
+                      {...attrProps}
+                    >
+                      <span className="rwb-cmdk-item-icon" aria-hidden="true">
+                        <ShellIcon name={cap.kind === 'skill' ? 'spark' : cap.kind === 'data' ? 'database' : 'plug'} />
+                      </span>
+                      <span className="rwb-cmdk-item-main">
+                        <strong>{cap.name}</strong>
+                        {cap.description ? <span className="rwb-cmdk-item-desc">{cap.description}</span> : null}
+                      </span>
+                      <span className="rwb-cmdk-item-tag">{cap.kind}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+
+            {!hasAnyResults && !searchResults.pending && !searchResults.error ? (
+              <p className="rwb-cmdk-empty">{searchResults.emptyText || '未找到匹配的页面、会话或能力'}</p>
+            ) : null}
+          </div>
+
+          <div className="rwb-cmdk-footer" aria-hidden="true">
+            <span><kbd>↑↓</kbd> 选择</span>
+            <span><kbd>↵</kbd> 打开</span>
+            <span><kbd>ESC</kbd> 关闭</span>
           </div>
         </div>
       </div>

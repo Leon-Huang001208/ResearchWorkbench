@@ -8,6 +8,9 @@ import { settingsSections } from './navigation-catalog.mjs';
 const sectionIds = new Set(settingsSections.map((section) => section.id));
 
 export function resolveSettingsSection(route = {}, sources = [], account = null) {
+  if (route.settingsSection === 'account' || route.page === 'account') {
+    return account ? 'account' : 'general';
+  }
   const requested = sectionIds.has(route.settingsSection) ? route.settingsSection : 'general';
   if (requested === 'users' && account?.role !== 'admin') return 'general';
   if (!route.legacySettingsConnection || !route.connectionId) return requested;

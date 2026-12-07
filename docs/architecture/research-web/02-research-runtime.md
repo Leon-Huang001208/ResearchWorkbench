@@ -1,5 +1,7 @@
 # 研究协议、执行状态与恢复
 
+> **2026-12-07 账号会话撤销与技能前端升级核对**：本次多用户账号自助改密与撤销其他设备会话仅操作浏览器会话与 OAuth 令牌，不自动取消正在执行的研究会话或修改 DSH 协议/恢复状态机；技能工作区前端展示升级保持原能力执行与 Automation 定时任务调度契约不变。
+
 > **2026-12-03 Phase 2 DSH 52 工具收敛与状态投影**：内部 DSH 运行时（`runtime/public-data.mjs`、`guard.mjs`、`research-tools.mjs`、`launch_runtime.py`）与 HTTP/MCP/`./rwb data` CLI 统一注册同一套 **52 个 Wind 七域规范业务工具**（通过 `datahub-tools-schema.json` 的 DSH 子集投影加载，不再注册旧 `datahub_*` 主动工具），`live_acceptance_control` 与 `guard.mjs` 验收工具切换为 `get_fund_detail`；`projection.py` 同步识别 52 工具与 `rwb_query_latest_cls_news` 以准确投影失败状态，`automation/service.py` 拒绝新建旧 `datahub_*` 工具但保留已锁定 SHA256 任务的只读启用/重放。
 
 股市分析 Skill 支持事件推演和盘中更新。会话按现有能力版本保留分析指令和参考资源，新增证据沿该会话的现有路径读取。

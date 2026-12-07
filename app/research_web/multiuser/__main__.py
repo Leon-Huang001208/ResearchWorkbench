@@ -396,7 +396,7 @@ def _doctor(arguments: argparse.Namespace, root: Path) -> int:
 def _confirmed_password() -> str:
     if not sys.stdin.isatty():
         raise ServerCommandError("password_tty_required")
-    first = getpass.getpass("新密码（至少12字符）: ")
+    first = getpass.getpass("新密码（至少8字符）: ")
     second = getpass.getpass("再次输入密码: ")
     if first != second:
         raise ServerCommandError("password_confirmation_mismatch")

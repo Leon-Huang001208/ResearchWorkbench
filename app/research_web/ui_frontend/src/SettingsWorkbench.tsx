@@ -22,6 +22,7 @@ export type SettingsSectionId =
   | 'general'
   | 'appearance'
   | 'chart'
+  | 'account'
   | 'users'
   | 'model'
   | 'data'
@@ -1551,35 +1552,450 @@ function GeneralSettingsTab({
           </div>
         </div>
       </div>
+    </div>
+  );
+}
 
-      {account ? (
-        <div className="rwb-sp-group">
-          <div className="rwb-sp-group-header">
-            <h2 className="rwb-sp-group-title">账号授权</h2>
-          </div>
-          <div className="rwb-sp-card">
-            <div className="rwb-sp-row" data-settings-authorized-apps="">
+function formatAccountBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function AccountSettingsTab({
+  account,
+}: {
+  account: NonNullable<SettingsWorkbenchProps['account']>;
+}) {
+  const [signingOut, setSigningOut] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const [actionNotice, setActionNotice] = useState('');
+  const [pwOpen, setPwOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
+  const [revokeBusy, setRevokeBusy] = useState(false);
+  const [stats, setStats] = useState<{
+    loading: boolean;
+    activeSessions: number | null;
+    researchSessions: number | null;
+    artifactFiles: number | null;
+    totalBytes: number | null;
+  }>({
+    loading: true,
+    activeSessions: null,
+    researchSessions: null,
+    artifactFiles: null,
+    totalBytes: null,
+  });
+
+  const initial = Array.from(String(account.username || 'A'))[0]?.toLocaleUpperCase() || 'A';
+  const roleLabel = account.role === 'admin' ? '管理员' : '普通用户';
+
+  useEffect(() => {
+    let alive = true;
+    const loadStats = async () => {
+      const [meRes, sessRes, storageRes] = await Promise.allSettled([
+        fetch('/api/server/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)),
+        fetch('/api/research/sessions', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)),
+        fetch('/api/research/operations/storage', { credentials: 'same-origin' }).then((r) =>
+          r.ok ? r.json() : null,
+        ),
+      ]);
+      if (!alive) return;
+      const meData = meRes.status === 'fulfilled' ? meRes.value : null;
+      const sessData = sessRes.status === 'fulfilled' ? sessRes.value : null;
+      const storageData = storageRes.status === 'fulfilled' ? storageRes.value : null;
+      const sessionList = Array.isArray(sessData?.items)
+        ? sessData.items
+        : Array.isArray(sessData?.sessions)
+          ? sessData.sessions
+          : Array.isArray(sessData)
+            ? sessData
+            : null;
+      const categories = Array.isArray(storageData?.categories) ? storageData.categories : [];
+      const artifactCat = categories.find(
+        (c: { id?: string }) => c?.id === 'artifacts' || c?.id === 'report_projects',
+      );
+      const totalBytes = categories.reduce(
+        (acc: number, c: { bytes?: number }) => acc + (Number(c?.bytes) || 0),
+        0,
+      );
+      setStats({
+        loading: false,
+        activeSessions:
+          typeof meData?.active_sessions === 'number' ? meData.active_sessions : 1,
+        researchSessions: sessionList ? sessionList.length : 0,
+        artifactFiles:
+          typeof artifactCat?.files === 'number'
+            ? categories
+                .filter((c: { id?: string }) => c?.id === 'artifacts' || c?.id === 'report_projects')
+                .reduce((acc: number, c: { files?: number }) => acc + (Number(c?.files) || 0), 0)
+            : 0,
+        totalBytes,
+      });
+    };
+    void loadStats();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const handleLogout = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    setActionError('');
+    try {
+      const res = await fetch('/api/server/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      if (!res.ok) throw new Error('退出登录失败，请重试。');
+      globalThis.location?.assign?.('/auth');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '退出登录失败，请重试。');
+      setSigningOut(false);
+    }
+  };
+
+  const handlePasswordSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (pwBusy) return;
+    setActionError('');
+    setActionNotice('');
+    if (!currentPassword) {
+      setActionError('请输入当前密码。');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setActionError('新密码至少需要 8 个字符。');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setActionError('两次输入的新密码不一致。');
+      return;
+    }
+    setPwBusy(true);
+    try {
+      const res = await fetch('/api/server/me/password', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const code = data?.error?.code || data?.code || '';
+        throw new Error(
+          code === 'invalid_credentials'
+            ? '当前密码不正确。'
+            : data?.error?.message || '修改密码失败，请重试。',
+        );
+      }
+      setPwOpen(false);
+      const revoked = Number(data?.revoked_sessions || 0);
+      setActionNotice(
+        revoked > 0
+          ? `密码已更新，并已撤销 ${revoked} 个其他设备的登录会话。`
+          : '密码已更新，当前设备保持登录状态。',
+      );
+      setStats((prev) => ({ ...prev, activeSessions: 1 }));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '修改密码失败，请重试。');
+    } finally {
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPwBusy(false);
+    }
+  };
+
+  const handleRevokeOthers = async () => {
+    if (revokeBusy) return;
+    setRevokeBusy(true);
+    setActionError('');
+    setActionNotice('');
+    try {
+      const res = await fetch('/api/server/me/sessions/revoke-others', {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error?.message || '撤销其他会话失败，请重试。');
+      const revoked = Number(data?.revoked || 0);
+      setStats((prev) => ({
+        ...prev,
+        activeSessions: typeof data?.active_sessions === 'number' ? data.active_sessions : 1,
+      }));
+      setActionNotice(
+        revoked > 0 ? `已撤销 ${revoked} 个其他设备的登录会话。` : '当前仅有本设备在线，无需撤销其他会话。',
+      );
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '撤销其他会话失败，请重试。');
+    } finally {
+      setRevokeBusy(false);
+    }
+  };
+
+  return (
+    <div className="rwb-settings-stack" data-settings-account-tab="true">
+      {actionError ? (
+        <StatusBanner tone="danger" title="操作未完成">
+          {actionError}
+        </StatusBanner>
+      ) : null}
+      {actionNotice ? (
+        <StatusBanner tone="success" title="已完成">
+          {actionNotice}
+        </StatusBanner>
+      ) : null}
+
+      <div className="rwb-sp-group">
+        <div className="rwb-sp-group-header">
+          <h2 className="rwb-sp-group-title">账号与安全</h2>
+        </div>
+        <div className="rwb-sp-card">
+          <div className="rwb-sp-row">
+            <div className="rwb-sp-account-identity">
+              <span className="rwb-sp-account-avatar" aria-hidden="true">
+                {initial}
+              </span>
               <div className="rwb-sp-row-copy">
-                <span className="rwb-sp-row-title">已授权应用</span>
+                <span className="rwb-sp-row-title rwb-sp-account-name-line">
+                  <span>{account.username}</span>
+                  <span className="rwb-sp-status-pill is-configured">{roleLabel}</span>
+                </span>
                 <span className="rwb-sp-row-desc">
-                  管理已获准通过只读 MCP 访问当前账号的外部应用，支持随时撤销授权。
+                  当前登录账号{account.primary ? ' · 原常驻实例主账号' : ''}
+                </span>
+              </div>
+            </div>
+            <div className="rwb-sp-row-control">
+              <button
+                type="button"
+                className="rwb-sp-btn is-danger"
+                disabled={signingOut}
+                onClick={() => void handleLogout()}
+              >
+                {signingOut ? '退出中…' : '退出登录'}
+              </button>
+            </div>
+          </div>
+
+          <div className="rwb-sp-row">
+            <div className="rwb-sp-row-copy">
+              <span className="rwb-sp-row-title">登录密码</span>
+              <span className="rwb-sp-row-desc">
+                支持自助修改当前账号密码（至少 8 位），保存后自动撤销其他设备登录。
+              </span>
+            </div>
+            <div className="rwb-sp-row-control">
+              <button
+                type="button"
+                className="rwb-sp-btn"
+                onClick={() => {
+                  setPwOpen((prev) => !prev);
+                  setActionError('');
+                  setActionNotice('');
+                }}
+              >
+                {pwOpen ? '收起' : '修改密码'}
+              </button>
+            </div>
+          </div>
+
+          {pwOpen ? (
+            <form
+              className="rwb-sp-subpanel rwb-sp-account-pw-form"
+              onSubmit={(e) => void handlePasswordSubmit(e)}
+            >
+              <div className="rwb-sp-row">
+                <div className="rwb-sp-row-copy">
+                  <span className="rwb-sp-row-title">当前密码</span>
+                  <span className="rwb-sp-row-desc">验证当前账号身份后才允许更新。</span>
+                </div>
+                <div className="rwb-sp-row-control">
+                  <input
+                    type="password"
+                    className="rwb-sp-input rwb-sp-account-pw-input"
+                    aria-label="当前密码"
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    disabled={pwBusy}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    placeholder="输入当前密码"
+                    required
+                  />
+                </div>
+              </div>
+              <div className="rwb-sp-row">
+                <div className="rwb-sp-row-copy">
+                  <span className="rwb-sp-row-title">新密码</span>
+                  <span className="rwb-sp-row-desc">至少 8 个字符，保存后仅本地哈希存储。</span>
+                </div>
+                <div className="rwb-sp-row-control">
+                  <input
+                    type="password"
+                    className="rwb-sp-input rwb-sp-account-pw-input"
+                    aria-label="新密码"
+                    autoComplete="new-password"
+                    minLength={8}
+                    maxLength={1024}
+                    value={newPassword}
+                    disabled={pwBusy}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="输入至少 8 位新密码"
+                    required
+                  />
+                </div>
+              </div>
+              <div className="rwb-sp-row">
+                <div className="rwb-sp-row-copy">
+                  <span className="rwb-sp-row-title">确认新密码</span>
+                  <span className="rwb-sp-row-desc">再次输入新密码以避免拼写错误。</span>
+                </div>
+                <div className="rwb-sp-row-control">
+                  <input
+                    type="password"
+                    className="rwb-sp-input rwb-sp-account-pw-input"
+                    aria-label="确认新密码"
+                    autoComplete="new-password"
+                    minLength={8}
+                    maxLength={1024}
+                    value={confirmPassword}
+                    disabled={pwBusy}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="再次输入新密码"
+                    required
+                  />
+                </div>
+              </div>
+              <div className="rwb-sp-row rwb-sp-account-pw-footer">
+                <div className="rwb-sp-account-pw-actions">
+                  <button
+                    type="button"
+                    className="rwb-sp-btn"
+                    disabled={pwBusy}
+                    onClick={() => {
+                      setPwOpen(false);
+                      setCurrentPassword('');
+                      setNewPassword('');
+                      setConfirmPassword('');
+                    }}
+                  >
+                    取消
+                  </button>
+                  <button type="submit" className="rwb-sp-btn is-primary" disabled={pwBusy}>
+                    {pwBusy ? '保存中…' : '保存新密码'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          ) : null}
+
+          <div className="rwb-sp-row">
+            <div className="rwb-sp-row-copy">
+              <span className="rwb-sp-row-title">登录设备</span>
+              <span className="rwb-sp-row-desc">
+                {stats.loading
+                  ? '正在读取在线设备数…'
+                  : `当前在线 ${stats.activeSessions ?? 1} 台设备 · 退出登录不会停止正在运行的研究。`}
+              </span>
+            </div>
+            <div className="rwb-sp-row-control">
+              <button
+                type="button"
+                className="rwb-sp-btn"
+                disabled={revokeBusy}
+                onClick={() => void handleRevokeOthers()}
+              >
+                {revokeBusy ? '处理中…' : '撤销其他设备'}
+              </button>
+            </div>
+          </div>
+
+          <div className="rwb-sp-row" data-settings-authorized-apps="">
+            <div className="rwb-sp-row-copy">
+              <span className="rwb-sp-row-title">对外只读 MCP 授权</span>
+              <span className="rwb-sp-row-desc">
+                管理已授予当前账号只读 MCP 或 DataHub 访问权限的外部客户端。
+              </span>
+            </div>
+            <div className="rwb-sp-row-control">
+              {account.mcp_readonly_enabled === true ? (
+                <a className="rwb-sp-btn" href="/mcp/applications">
+                  管理已授权应用 ↗
+                </a>
+              ) : (
+                <span className="rwb-sp-status-pill is-muted">未开启入站 MCP</span>
+              )}
+            </div>
+          </div>
+
+          {account.role === 'admin' ? (
+            <div className="rwb-sp-row">
+              <div className="rwb-sp-row-copy">
+                <span className="rwb-sp-row-title">成员与权限管理</span>
+                <span className="rwb-sp-row-desc">
+                  邀请新成员、停用账号或重置其他用户的登录密码。
                 </span>
               </div>
               <div className="rwb-sp-row-control">
-                {account.mcp_readonly_enabled === true ? (
-                  <a className="rwb-sp-btn" href="/mcp/applications">
-                    管理已授权应用 ↗
-                  </a>
-                ) : (
-                  <a className="rwb-sp-btn" href="#/account">
-                    前往账号页查看
-                  </a>
-                )}
+                <a className="rwb-sp-btn" href="#/settings/users">
+                  前往用户管理
+                </a>
               </div>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="rwb-sp-group">
+        <div className="rwb-sp-group-header">
+          <h2 className="rwb-sp-group-title">个人空间</h2>
+        </div>
+        <div className="rwb-sp-card">
+          <div className="rwb-sp-account-stats-grid">
+            <div className="rwb-sp-account-stat">
+              <span className="rwb-sp-account-stat-label">研究会话</span>
+              <strong className="rwb-sp-account-stat-value">
+                {stats.loading ? '—' : `${stats.researchSessions ?? 0} 个`}
+              </strong>
+            </div>
+            <div className="rwb-sp-account-stat">
+              <span className="rwb-sp-account-stat-label">报告与产物</span>
+              <strong className="rwb-sp-account-stat-value">
+                {stats.loading ? '—' : `${stats.artifactFiles ?? 0} 份`}
+              </strong>
+            </div>
+            <div className="rwb-sp-account-stat">
+              <span className="rwb-sp-account-stat-label">空间占用</span>
+              <strong className="rwb-sp-account-stat-value">
+                {stats.loading ? '—' : formatAccountBytes(stats.totalBytes ?? 0)}
+              </strong>
+            </div>
+          </div>
+          <div className="rwb-sp-row">
+            <div className="rwb-sp-row-copy">
+              <span className="rwb-sp-row-title">研究历史与归档</span>
+              <span className="rwb-sp-row-desc">
+                会话、附件和报告保存在服务器的个人空间中，可随时回溯历史记录。
+              </span>
+            </div>
+            <div className="rwb-sp-row-control">
+              <a className="rwb-sp-btn" href="#/history">
+                打开研究历史
+              </a>
             </div>
           </div>
         </div>
-      ) : null}
+      </div>
     </div>
   );
 }
@@ -2397,7 +2813,11 @@ function ModelSettingsTab({
   };
 
   return (
-    <div className="rwb-settings-stack" data-model-profiles-root="true">
+    <div
+      className="rwb-settings-stack"
+      data-model-profiles-root="true"
+      data-model-profiles-native="true"
+    >
       {runtimeError ? (
         <StatusBanner
           tone="danger"
@@ -6814,11 +7234,17 @@ export function SettingsWorkbench({
     (item) => item.id !== 'docs' && (!item.adminOnly || account?.role === 'admin'),
   );
   const normalizedSection = section === 'docs' ? 'general' : section;
-  const activeMeta = visibleSections.find((item) => item.id === normalizedSection) || visibleSections[0];
+  const isAccountSection = normalizedSection === 'account' && Boolean(account);
+  const activeMeta = isAccountSection
+    ? { id: 'account', label: '账号', description: '', refreshable: false }
+    : visibleSections.find((item) => item.id === normalizedSection) || visibleSections[0];
   const activeId = activeMeta?.id || 'general';
   const showTabbit = !localCategory || ['all', 'browsers'].includes(localCategory);
 
   const [navFilter, setNavFilter] = useState('');
+  const [railAccountOpen, setRailAccountOpen] = useState(false);
+  const [railSigningOut, setRailSigningOut] = useState(false);
+  const railAccountRef = useRef<HTMLDivElement | null>(null);
   const navSearchRef = useRef<HTMLInputElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -6826,12 +7252,43 @@ export function SettingsWorkbench({
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
+    setRailAccountOpen(false);
   }, [activeId]);
 
-  const closeSettingsModal = () => {
-    if (globalThis.location) {
-      globalThis.location.hash = '#/market';
+  useEffect(() => {
+    if (!railAccountOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (railAccountRef.current && !railAccountRef.current.contains(event.target as Node)) {
+        setRailAccountOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [railAccountOpen]);
+
+  const handleRailLogout = async () => {
+    if (railSigningOut) return;
+    setRailSigningOut(true);
+    try {
+      await fetch('/api/server/logout', { method: 'POST', credentials: 'same-origin' });
+      globalThis.location?.assign?.('/auth');
+    } catch {
+      setRailSigningOut(false);
     }
+  };
+
+  const closeSettingsModal = () => {
+    if (!globalThis.location) return;
+    let returnHash = '#/market';
+    try {
+      const saved = globalThis.sessionStorage?.getItem('rwb.last_non_settings_hash') || '';
+      if (saved && saved.startsWith('#/') && !/^#\/(settings|account)(\/|\?|$)/.test(saved)) {
+        returnHash = saved;
+      }
+    } catch {
+      /* ignore storage errors */
+    }
+    globalThis.location.hash = returnHash;
   };
 
   useEffect(() => {
@@ -6991,6 +7448,59 @@ export function SettingsWorkbench({
               <p className="small muted">未找到匹配的设置项</p>
             )}
           </nav>
+
+          {account ? (
+            <div className="rwb-settings-modal-rail-footer" ref={railAccountRef}>
+              {railAccountOpen ? (
+                <div className="rwb-sp-rail-account-popover" role="menu" aria-label="账号菜单">
+                  <div className="rwb-sp-rail-popover-header">
+                    <span className="rwb-sp-rail-avatar-circle" aria-hidden="true">
+                      {Array.from(String(account.username || 'A'))[0]?.toLocaleUpperCase() || 'A'}
+                    </span>
+                    <div className="rwb-sp-rail-popover-meta">
+                      <strong>{account.username}</strong>
+                      <small>{account.role === 'admin' ? '管理员' : '普通用户'}</small>
+                    </div>
+                  </div>
+                  <div className="rwb-sp-rail-popover-divider" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="rwb-sp-rail-popover-item"
+                    onClick={() => {
+                      setRailAccountOpen(false);
+                      if (globalThis.location) {
+                        globalThis.location.hash = '#/settings/account';
+                      }
+                    }}
+                  >
+                    <ShellIcon name="user" />
+                    <span>管理账号</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="rwb-sp-rail-popover-item is-danger"
+                    disabled={railSigningOut}
+                    onClick={() => void handleRailLogout()}
+                  >
+                    <ShellIcon name="logout" />
+                    <span>{railSigningOut ? '退出中…' : '退出登录'}</span>
+                  </button>
+                </div>
+              ) : null}
+              <button
+                type="button"
+                className={`rwb-sp-rail-avatar-btn ${activeId === 'account' || railAccountOpen ? 'is-active' : ''}`.trim()}
+                aria-label={`账号菜单：${account.username}`}
+                aria-expanded={railAccountOpen}
+                aria-haspopup="menu"
+                onClick={() => setRailAccountOpen((prev) => !prev)}
+              >
+                {Array.from(String(account.username || 'A'))[0]?.toLocaleUpperCase() || 'A'}
+              </button>
+            </div>
+          ) : null}
         </aside>
 
         <section className="settings-page rwb-settings-modal-main" data-settings-section={activeId}>
@@ -7001,9 +7511,10 @@ export function SettingsWorkbench({
               <strong>{activeMeta?.label || '通用'}</strong>
             </div>
             <div className="rwb-sp-topbar-actions">
-              {activeMeta?.refreshable && activeMeta.id !== 'data' ? (
+              {activeMeta?.refreshable &&
+              !['data', 'channels', 'local', 'model'].includes(activeMeta.id) ? (
                 <Button size="sm" variant="secondary" data-refresh="" pending={busy}>
-                  {activeMeta.id === 'local' ? '重新检测全部' : '刷新状态'}
+                  刷新状态
                 </Button>
               ) : null}
               <button
@@ -7021,7 +7532,7 @@ export function SettingsWorkbench({
 
           <div className="rwb-sp-settings-scroll" ref={scrollContainerRef}>
             <div className="rwb-sp-settings-content">
-              {activeMeta?.description && !['appearance', 'general', 'data', 'knowledge', 'channels', 'chart', 'local', 'hot', 'model', 'operations', 'progress'].includes(activeId) ? (
+              {activeMeta?.description && !['appearance', 'general', 'account', 'users', 'data', 'knowledge', 'channels', 'chart', 'local', 'hot', 'model', 'operations', 'progress'].includes(activeId) ? (
                 <p className="rwb-sp-section-intro">{activeMeta.description}</p>
               ) : null}
 
@@ -7047,6 +7558,10 @@ export function SettingsWorkbench({
                   appearanceSync={appearanceSync}
                   onUpdateAppearance={onUpdateAppearance}
                 />
+              ) : null}
+
+              {activeId === 'account' && account ? (
+                <AccountSettingsTab account={account} />
               ) : null}
 
               {activeId === 'users' ? (

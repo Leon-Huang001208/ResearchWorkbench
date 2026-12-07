@@ -145,6 +145,11 @@ class UserStatus(StrictBody):
     enabled: bool = Field(strict=True)
 
 
+class ChangePassword(StrictBody):
+    current_password: str = Field(min_length=1, max_length=1024)
+    new_password: str = Field(min_length=8, max_length=1024)
+
+
 class NewPassword(StrictBody):
     password: str = Field(max_length=1024)
 
@@ -625,6 +630,9 @@ def create_gateway(
 
     @app.get("/api/server/me")
     async def me(request: Request):
+        active_sessions = await asyncio.to_thread(
+            accounts.active_session_count, request.state.user.id
+        )
         return {
             "fingpt_workspace": fingpt is not None,
             "user": {
@@ -632,7 +640,35 @@ def create_gateway(
                 **({"mcp_readonly_enabled": True} if facade is not None else {}),
             },
             "primary": request.state.user.id == getattr(pool, "primary_user_id", None),
+            "active_sessions": active_sessions,
         }
+
+    @app.post("/api/server/me/password")
+    async def change_own_password(body: ChangePassword, request: Request):
+        if request.state.user is None:
+            return error("login_required", 401)
+        revoked = await asyncio.to_thread(
+            accounts.change_password,
+            request.state.user.id,
+            body.current_password,
+            body.new_password,
+            keep_token=request.cookies.get(COOKIE, ""),
+        )
+        return {"ok": True, "revoked_sessions": revoked}
+
+    @app.post("/api/server/me/sessions/revoke-others")
+    async def revoke_other_sessions(request: Request):
+        if request.state.user is None:
+            return error("login_required", 401)
+        revoked = await asyncio.to_thread(
+            accounts.revoke_other_sessions,
+            request.state.user.id,
+            request.cookies.get(COOKIE, ""),
+        )
+        active_sessions = await asyncio.to_thread(
+            accounts.active_session_count, request.state.user.id
+        )
+        return {"ok": True, "revoked": revoked, "active_sessions": active_sessions}
 
     @app.get("/api/server/health")
     async def health():

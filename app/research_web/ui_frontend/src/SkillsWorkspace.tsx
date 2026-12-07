@@ -116,14 +116,100 @@ function skillHash(kind: SkillsKindFilter, view: SkillsViewFilter): string {
   return `#/skills?${params.toString()}`;
 }
 
+interface InstituteGroupMeta {
+  id: string;
+  name: string;
+  shortName: string;
+  division: 'macro_5' | 'industry_6' | 'foundation';
+  divisionLabel: string;
+  icon: string;
+  description: string;
+}
+
+const INSTITUTE_GROUPS_CATALOG: InstituteGroupMeta[] = [
+  { id: 'macro', name: '宏观经济', shortName: '宏观经济', division: 'macro_5', divisionLabel: '总量研究', icon: 'globe', description: '经济增长、通胀（CPI/PPI）、财政与货币政策、社融流动性与跨资产宏观传导。' },
+  { id: 'geopolitics', name: '地缘政治与政策', shortName: '地缘与政策', division: 'macro_5', divisionLabel: '总量研究', icon: 'radar', description: '全球地缘冲突、大国博弈、关税制裁、选举与国内政策定调及事件时间线传导。' },
+  { id: 'strategy', name: '策略研究', shortName: '策略研究', division: 'macro_5', divisionLabel: '总量研究', icon: 'navStrategy', description: '大盘择时、ERP、风格轮动、行业景气与拥挤度比较、市场心理与预期差定价。' },
+  { id: 'fixed_income', name: '固定收益', shortName: '固定收益', division: 'macro_5', divisionLabel: '总量研究', icon: 'layers', description: '利率债收益率曲线、资金面、利率均线择时、信用债排雷与可转债研究。' },
+  { id: 'quant', name: '金工量化', shortName: '金工量化', division: 'macro_5', divisionLabel: '总量研究', icon: 'navAssets', description: '多因子研究、形态学/缠论择时、公募基金评价、持仓穿透、组合重合度与 ETF 资金流。' },
+  { id: 'tech', name: '大科技（TMT）', shortName: '大科技', division: 'industry_6', divisionLabel: '产业研究', icon: 'cpu', description: '电子行业、信息技术、通信、文化传媒及 AI 产业链。' },
+  { id: 'manufacturing', name: '大制造与新能源', shortName: '制造与新能源', division: 'industry_6', divisionLabel: '产业研究', icon: 'industry', description: '机械设备、电气电力新能源、汽车零配、国防军工与机器人。' },
+  { id: 'consumer', name: '大消费', shortName: '大消费', division: 'industry_6', divisionLabel: '产业研究', icon: 'flame', description: '食品饮料、家用电器、农林牧渔、纺织服装、造纸轻工、商业贸易、餐旅服劳。' },
+  { id: 'healthcare', name: '医药保健', shortName: '医药保健', division: 'industry_6', divisionLabel: '产业研究', icon: 'activity', description: '化学原料药、化学制剂、中药、医疗器械、生物制品、医药流通与医疗服务。' },
+  { id: 'energy_materials', name: '能源材料与基建公用', shortName: '能源与基建', division: 'industry_6', divisionLabel: '产业研究', icon: 'database', description: '煤炭开采、石油化工、基础化工、黑色金属、有色金属、建筑材料、公用事业与交运物流。' },
+  { id: 'financials', name: '大金融与地产', shortName: '金融与地产', division: 'industry_6', divisionLabel: '产业研究', icon: 'company', description: '银行、非银金融（证券/保险/其他金融）与房地产。' },
+  { id: 'common', name: '公共研究底座', shortName: '公共底座', division: 'foundation', divisionLabel: '底座与视角', icon: 'book', description: '跨组通用的公司财报、行业通用研究、卖方研报脱水、上传资料精读与框架补证。' },
+  { id: 'investors', name: '买方大师视角库', shortName: '大师视角库', division: 'foundation', divisionLabel: '底座与视角', icon: 'spark', description: '投资大师公开方法论视角，统一第三人称框架应用，可叠加于各组结论交叉审视。' },
+];
+
+const INSTITUTE_GROUP_BY_ID = new Map(INSTITUTE_GROUPS_CATALOG.map((g) => [g.id, g]));
+
+function resolveEntryInstituteGroup(item: CapabilityWorkspaceEntry): string {
+  const direct = (item.instituteGroup || '').trim();
+  if (direct && INSTITUTE_GROUP_BY_ID.has(direct)) return direct;
+  const hay = `${item.name} ${item.category} ${item.id}`.toLowerCase();
+  if (/宏观|macro|流动性|通胀/.test(hay)) return 'macro';
+  if (/地缘|政策|事件|geopolit/.test(hay)) return 'geopolitics';
+  if (/策略|市场|择时|情绪|轮动|erp|心理|拥挤/.test(hay)) return 'strategy';
+  if (/固收|债券|利率|信用|可转债|fixed/.test(hay)) return 'fixed_income';
+  if (/量化|因子|基金|缠论|etf|组合|quant/.test(hay)) return 'quant';
+  if (/大师|perspective|巴菲特|芒格|达利欧|霍华德|彼得林奇|费雪|索罗斯|克拉曼/.test(hay)) return 'investors';
+  return 'common';
+}
+
+function resolveSkillCardIcon(item: CapabilityWorkspaceEntry, groupId: string): string {
+  const hay = `${item.id} ${item.name} ${item.category || ''}`.toLowerCase();
+  if (item.kind === 'tool') return 'plug';
+  if (item.kind === 'data') return 'database';
+  if (groupId === 'investors' || /视角|perspective/.test(hay)) return 'spark';
+  if (/简报|研报|新闻|资讯|daily|brief|report/.test(hay)) return 'newspaper';
+  if (/景气|拥挤|温度|情绪|心理|叙事/.test(hay)) return 'gauge';
+  if (/象限|轮动|择时|erp|溢价/.test(hay)) return 'navStrategy';
+  if (/博弈|行为|偏差|决策|预期差/.test(hay)) return 'navLogic';
+  if (/微观|盘口|资金流|仓位|流动性/.test(hay)) return 'activity';
+  if (/跨市场|全球|宏观|汇率|国际/.test(hay)) return 'globe';
+  if (/地缘|政策|事件|冲突|关税/.test(hay)) return 'radar';
+  if (/公司|财报|业绩|财务|估值|一致预期/.test(hay)) return 'company';
+  if (/行业|产业|供应链|主题/.test(hay)) return 'industry';
+  if (/基金|etf|组合|持仓/.test(hay)) return 'pieChart';
+  if (/因子|量化|缠论|形态|回测|k线/.test(hay)) return 'candles';
+  if (/市场|大盘|行情/.test(hay)) return 'navMarket';
+  if (/框架|验证|实验|研究方法/.test(hay)) return 'flask';
+  if (/定时|跟踪|监控|披露/.test(hay)) return 'calendarClock';
+  if (/资料|文档|精读/.test(hay)) return 'book';
+  if (item.kind === 'workflow') return 'layers';
+  return INSTITUTE_GROUP_BY_ID.get(groupId)?.icon || 'document';
+}
+
+function resolveSkillFooterBadge(
+  item: CapabilityWorkspaceEntry,
+  groupMeta: InstituteGroupMeta | undefined,
+): string {
+  const rawCat = (item.category || '').trim();
+  if (
+    rawCat &&
+    rawCat !== '通用' &&
+    rawCat !== '默认' &&
+    rawCat !== groupMeta?.name &&
+    rawCat !== groupMeta?.shortName
+  ) {
+    return rawCat;
+  }
+  if (item.kind === 'workflow') return '步骤模板';
+  if (groupMeta?.id === 'investors') return '投资框架';
+  if (groupMeta) return groupMeta.divisionLabel;
+  return '研究技能';
+}
+
 function CapabilityCard({
   item,
   busy,
+  showGroupTag = false,
   onPreview,
-  onUse,
 }: {
   item: CapabilityWorkspaceEntry;
   busy?: boolean;
+  showGroupTag?: boolean;
   onPreview?: (entry: CapabilityWorkspaceEntry) => void;
   onUse?: (entry: CapabilityWorkspaceEntry) => void;
 }) {
@@ -134,68 +220,90 @@ function CapabilityCard({
         ? { 'data-data-capability-detail': item.id }
         : { 'data-skill-detail': item.id };
 
-  const useProps =
-    item.kind === 'tool'
-      ? { 'data-use-tool': item.id }
-      : item.kind === 'data'
-        ? { 'data-use-data-tool': item.toolId || '' }
-        : item.kind === 'method'
-          ? { 'data-use-method': item.id, 'data-skill-shortcut': item.id }
-          : { 'data-use-skill': item.id, 'data-skill-shortcut': item.id };
+  const shortcutProps =
+    item.kind === 'method'
+      ? { 'data-use-method': item.id, 'data-skill-shortcut': item.id }
+      : item.kind === 'skill' || item.kind === 'workflow'
+        ? { 'data-use-skill': item.id, 'data-skill-shortcut': item.id }
+        : {};
 
-  const badgeTone: Tone = item.available
+  const isHealthy = item.available || item.status === 'enabled';
+  const statusTone: Tone = isHealthy
     ? 'success'
     : ['invalid', 'blocked_dependencies'].includes(item.status)
       ? 'danger'
       : 'neutral';
 
+  const statusText = item.statusLabel || (isHealthy ? '已启用' : item.status);
+  const groupId = resolveEntryInstituteGroup(item);
+  const groupMeta = INSTITUTE_GROUP_BY_ID.get(groupId);
+  const iconName = resolveSkillCardIcon(item, groupId);
+  const formats = (item.formats || []).slice(0, 3);
+  const footerBadge = resolveSkillFooterBadge(item, groupMeta);
+
   return (
-    <GlassCard
-      compact
-      elevated
-      className="capability-workspace-card"
-      title={item.name}
-      subtitle={`${KIND_LABELS[item.kind]} · ${item.source}`}
-      actions={
-        <span className="skill-icon" aria-hidden="true">
-          <ShellIcon name={entryIconName(item.kind, item.id)} />
-        </span>
-      }
-      footer={
-        <div className="rwb-cap-card-footer">
-          <Badge tone={badgeTone} size="sm">
-            {item.statusLabel || item.status}
-          </Badge>
-          <div className="rwb-action-row">
-            <Button
-              size="sm"
-              disabled={busy}
-              data-cap-preview-trigger={`${item.kind}:${item.id}`}
-              {...detailProps}
-              onClick={() => onPreview?.(item)}
-            >
-              快览
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={busy || !item.available}
-              {...useProps}
-              onClick={() => onUse?.(item)}
-            >
-              立即使用
-            </Button>
-          </div>
-        </div>
-      }
+    <article
+      role="button"
+      tabIndex={busy ? -1 : 0}
+      className="capability-workspace-card rwb-skill-card"
+      data-cap-tone={statusTone}
+      data-cap-preview-trigger={`${item.kind}:${item.id}`}
+      {...detailProps}
+      {...shortcutProps}
+      onClick={() => !busy && onPreview?.(item)}
+      onKeyDown={(e) => {
+        if (!busy && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          onPreview?.(item);
+        }
+      }}
     >
-      <p className="rwb-cap-desc">{item.description || '尚未提供简介'}</p>
-      <div className="capability-card-meta">
-        <Badge size="sm">{item.category}</Badge>
-        {item.version ? <Badge size="sm">v{String(item.version)}</Badge> : null}
-        {item.formats?.length ? <Badge size="sm">{item.formats.join('、')}</Badge> : null}
+      <div className="rwb-skill-card-top">
+        <span className="rwb-skill-card-icon" aria-hidden="true">
+          <ShellIcon name={iconName} />
+        </span>
+        <div className="rwb-skill-card-status">
+          {item.sourceKey === 'mine' ? (
+            <span className="rwb-skill-mine-pill">自定义</span>
+          ) : null}
+          <span
+            className={`rwb-cap-status-dot is-${statusTone}`}
+            title={statusText}
+            aria-label={statusText}
+          />
+        </div>
       </div>
-    </GlassCard>
+
+      <div className="rwb-skill-card-body">
+        <h3 className="rwb-skill-card-title" title={item.name}>
+          {item.name}
+        </h3>
+        <p className="rwb-skill-card-desc" title={item.description || undefined}>
+          {item.description || '尚未提供简介'}
+        </p>
+      </div>
+
+      <div className="rwb-skill-card-foot">
+        <div className="rwb-skill-card-tags">
+          {showGroupTag && groupMeta ? (
+            <span className="rwb-cap-group-tag">{groupMeta.shortName}</span>
+          ) : null}
+          {formats.length ? (
+            formats.map((fmt) => (
+              <span key={fmt} className="rwb-skill-format-chip">
+                {fmt.toUpperCase()}
+              </span>
+            ))
+          ) : !showGroupTag ? (
+            <span className="rwb-skill-domain-label">{footerBadge}</span>
+          ) : null}
+        </div>
+        <span className="rwb-skill-card-cta" aria-hidden="true">
+          <span>详情</span>
+          <ShellIcon name="arrowRight" />
+        </span>
+      </div>
+    </article>
   );
 }
 
@@ -2249,6 +2357,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
   const [creationGoal, setCreationGoal] = useState(props.creationDraft?.goal || '');
   const [copyName, setCopyName] = useState(props.copyDraft?.name || '');
   const [copySlug, setCopySlug] = useState(props.copyDraft?.slug || '');
+  const [selectedInstituteGroup, setSelectedInstituteGroup] = useState<string>('all');
 
   useEffect(() => {
     setCreationGoal(props.creationDraft?.goal || '');
@@ -3157,33 +3266,35 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
       {props.error ? <StatusBanner tone="danger">{props.error}</StatusBanner> : null}
       {props.message ? <StatusBanner tone="success">{props.message}</StatusBanner> : null}
 
-      <header className="capability-workspace-header">
-        <div>
-          <h1>{props.title}</h1>
-          {props.subtitle ? <p className="rwb-muted-sm">{props.subtitle}</p> : null}
-        </div>
-        <div className="rwb-action-row">
-          {isPlans ? (
-            <a className="rwb-button" href={sanitizeHref('#/skills')}>
-              能力中心
-            </a>
-          ) : (
-            <>
-              <a className="rwb-button" href={sanitizeHref('#/automations')}>
-                <ShellIcon name="activity" />
-                <span>定时任务</span>
+      {!showSkillCatalog ? (
+        <header className="capability-workspace-header">
+          <div>
+            <h1>{props.title}</h1>
+            {props.subtitle ? <p className="rwb-muted-sm">{props.subtitle}</p> : null}
+          </div>
+          <div className="rwb-action-row">
+            {isPlans ? (
+              <a className="rwb-button" href={sanitizeHref('#/skills')}>
+                能力中心
               </a>
-              <Button
-                data-cap-refresh=""
-                disabled={props.busy || props.loading}
-                onClick={props.onRefresh}
-              >
-                刷新状态
-              </Button>
-            </>
-          )}
-        </div>
-      </header>
+            ) : (
+              <>
+                <a className="rwb-button" href={sanitizeHref('#/automations')}>
+                  <ShellIcon name="activity" />
+                  <span>定时任务</span>
+                </a>
+                <Button
+                  data-cap-refresh=""
+                  disabled={props.busy || props.loading}
+                  onClick={props.onRefresh}
+                >
+                  刷新状态
+                </Button>
+              </>
+            )}
+          </div>
+        </header>
+      ) : null}
 
       {!isPlans ? (
         <>
@@ -3254,18 +3365,21 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
         tabIndex={0}
       >
         {isPlans ? (
-          <PlansSection props={props} />
+          <PlansSection key="skills-plans" props={props} />
         ) : isPluginView ? (
-          <div
-            ref={pluginHostRef}
-            className="plugin-workspace"
-            data-plugin-workspace=""
-          />
+          <div key="skills-plugin-host">
+            <div
+              ref={pluginHostRef}
+              className="plugin-workspace"
+              data-plugin-workspace=""
+            />
+          </div>
         ) : showConnectorMarket ? (
-          <MCPMarketSection props={props} />
+          <MCPMarketSection key="skills-connector-market" props={props} />
         ) : showConnectorInventory ? (
-          <div className="rwb-stack-md">
-            <label className="rwb-search-box">
+          <div key="skills-connector-inventory" className="rwb-stack-md">
+            <div className="rwb-search-box">
+              <label className="sr-only" htmlFor="cap-search">搜索连接器</label>
               <ShellIcon name="search" />
               <input
                 id="cap-search"
@@ -3273,10 +3387,10 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                 type="search"
                 aria-label="搜索连接器"
                 value={props.filters.query}
-                placeholder="搜索连接器"
+                placeholder="搜索连接器…"
                 onChange={(e) => props.onFilterChange?.({ query: e.target.value })}
               />
-            </label>
+            </div>
 
             <section data-mcp-workbench="" aria-label="MCP 连接器">
               <div className="rwb-section-head">
@@ -3371,145 +3485,331 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
 
             <DataCatalogSection props={props} embedded={props.context !== 'data'} />
           </div>
-        ) : showSkillCatalog ? (
-          <div className="rwb-stack-md">
-            <div className="rwb-section-head">
-              <div>
-                <span className="eyebrow">
-                  {props.view === 'mine' ? 'OWNED CAPABILITIES' : 'LOCAL CATALOG'}
-                </span>
-                <h2>
-                  {props.view === 'mine'
-                    ? `我的 ${KIND_LABELS[props.kind]}`
-                    : `${KIND_LABELS[props.kind]} 能力库`}
-                </h2>
-                <p className="rwb-muted-sm">
-                  {props.view === 'mine'
-                    ? `集中管理你创建、复制和导入的 ${KIND_LABELS[props.kind]}。`
-                    : '按分类查找技能、步骤模板与研究方法。用「当前可用」筛选本账号可直接选择的版本。'}
-                </p>
-              </div>
-              <div className="rwb-action-row capability-create-actions">
-                <Button
-                  variant="primary"
-                  data-cap-create="conversation"
-                  disabled={props.busy}
-                  onClick={() => props.onCreateCapability?.('conversation')}
-                >
-                  对话创建
-                </Button>
-                <Button
-                  data-cap-create="manual"
-                  disabled={props.busy}
-                  onClick={() => props.onCreateCapability?.('manual')}
-                >
-                  手动新建
-                </Button>
-                <Button
-                  data-cap-import=""
-                  disabled={props.busy}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  导入 {KIND_LABELS[props.kind]}
-                </Button>
-                <input
-                  ref={fileInputRef}
-                  id="cap-import-file"
-                  type="file"
-                  accept=".md,.zip"
-                  hidden
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) props.onImportCapabilityFile?.(file);
-                    e.currentTarget.value = '';
-                  }}
-                />
+        ) : showSkillCatalog ? (() => {
+          const groupCounts = new Map<string, number>();
+          const entriesByGroup = new Map<string, CapabilityWorkspaceEntry[]>();
+          for (const g of INSTITUTE_GROUPS_CATALOG) {
+            groupCounts.set(g.id, 0);
+            entriesByGroup.set(g.id, []);
+          }
+          for (const entry of props.entries) {
+            const gid = resolveEntryInstituteGroup(entry);
+            groupCounts.set(gid, (groupCounts.get(gid) || 0) + 1);
+            const bucket = entriesByGroup.get(gid);
+            if (bucket) bucket.push(entry);
+          }
+
+          const activeGroupMeta =
+            selectedInstituteGroup !== 'all'
+              ? INSTITUTE_GROUP_BY_ID.get(selectedInstituteGroup) || null
+              : null;
+          const visibleEntries =
+            selectedInstituteGroup === 'all'
+              ? props.entries
+              : entriesByGroup.get(selectedInstituteGroup) || [];
+          const hasSearchFilter = Boolean(
+            props.filters.query.trim() ||
+              props.filters.category ||
+              props.filters.source !== 'all' ||
+              props.filters.status !== 'all',
+          );
+          const showGroupedSections = selectedInstituteGroup === 'all' && !hasSearchFilter;
+
+          const divisionSections: Array<{ key: InstituteGroupMeta['division']; label: string }> = [
+            { key: 'macro_5', label: '总量研究' },
+            { key: 'industry_6', label: '产业研究' },
+            { key: 'foundation', label: '底座与视角' },
+          ];
+
+          const readyCount = visibleEntries.filter(
+            (item) => item.available || item.status === 'enabled',
+          ).length;
+
+          return (
+            <div key="skills-catalog" className="rwb-skills-split">
+              <aside className="rwb-skills-rail" aria-label="研究所 Agent 能力架构">
+                <div className="rwb-skills-rail-inner">
+                  <div className="rwb-skills-rail-top">
+                    <button
+                      type="button"
+                      className={`rwb-skills-rail-item rwb-skills-rail-all${selectedInstituteGroup === 'all' ? ' is-active' : ''}`}
+                      aria-pressed={selectedInstituteGroup === 'all'}
+                      onClick={() => setSelectedInstituteGroup('all')}
+                    >
+                      <span className="rwb-skills-rail-item-main">
+                        <span className="rwb-skills-rail-icon" aria-hidden="true">
+                          <ShellIcon name="grid" />
+                        </span>
+                        <span className="rwb-skills-rail-label">全部能力</span>
+                      </span>
+                      <span className="rwb-skills-rail-count">{props.entries.length}</span>
+                    </button>
+                  </div>
+
+                  <div className="rwb-skills-rail-divider" aria-hidden="true" />
+
+                  {divisionSections.map((sec) => {
+                    const rowGroups = INSTITUTE_GROUPS_CATALOG.filter((g) => g.division === sec.key);
+                    return (
+                      <div key={sec.key} className="rwb-skills-rail-group">
+                        <div className="rwb-skills-rail-head">{sec.label}</div>
+                        {rowGroups.map((group) => {
+                          const count = groupCounts.get(group.id) || 0;
+                          const active = selectedInstituteGroup === group.id;
+                          return (
+                            <button
+                              key={group.id}
+                              type="button"
+                              className={`rwb-skills-rail-item${active ? ' is-active' : ''}${count === 0 ? ' is-empty' : ''}`}
+                              aria-pressed={active}
+                              title={group.description}
+                              onClick={() => setSelectedInstituteGroup(group.id)}
+                            >
+                              <span className="rwb-skills-rail-item-main">
+                                <span className="rwb-skills-rail-icon" aria-hidden="true">
+                                  <ShellIcon name={group.icon} />
+                                </span>
+                                <span className="rwb-skills-rail-label">{group.shortName}</span>
+                              </span>
+                              <span className="rwb-skills-rail-count">{count}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              </aside>
+
+              <div className="rwb-skills-main">
+                <div className="rwb-skills-stage">
+                  <header className="rwb-skills-hero">
+                    <div className="rwb-skills-hero-copy">
+                      <div className="rwb-skills-hero-kicker">
+                        <span>{activeGroupMeta ? activeGroupMeta.divisionLabel : '研究所能力库'}</span>
+                        <span className="rwb-skills-kicker-sep" aria-hidden="true" />
+                        <span className="rwb-skills-kicker-stat" role="status">
+                          {visibleEntries.length} 项能力
+                        </span>
+                        {visibleEntries.length > 0 ? (
+                          <>
+                            <span className="rwb-skills-kicker-sep" aria-hidden="true" />
+                            <span className="rwb-skills-kicker-ready">
+                              <span className="rwb-cap-status-dot is-success" aria-hidden="true" />
+                              {readyCount} 就绪
+                            </span>
+                          </>
+                        ) : null}
+                      </div>
+                      <h1>{activeGroupMeta ? activeGroupMeta.name : '全部技能'}</h1>
+                      <p>
+                        {activeGroupMeta
+                          ? activeGroupMeta.description
+                          : '按研究所部门与专业能力分组，点击任意卡片查看定义、输入约束与交付格式。'}
+                      </p>
+                    </div>
+
+                    <div className="rwb-skills-hero-actions">
+                      <a
+                        className="rwb-button rwb-skills-icon-action"
+                        href={sanitizeHref('#/automations')}
+                        title="定时任务"
+                        aria-label="定时任务"
+                      >
+                        <ShellIcon name="activity" />
+                      </a>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="rwb-skills-icon-action"
+                        data-cap-refresh=""
+                        disabled={props.busy || props.loading}
+                        onClick={props.onRefresh}
+                        title="刷新状态"
+                        aria-label="刷新状态"
+                      >
+                        <ShellIcon name="refresh" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        className="rwb-skills-btn-secondary"
+                        data-cap-import=""
+                        disabled={props.busy}
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        导入
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        className="rwb-skills-btn-primary"
+                        data-cap-create="manual"
+                        disabled={props.busy}
+                        onClick={() => props.onCreateCapability?.('manual')}
+                      >
+                        <ShellIcon name="plus" />
+                        <span>新建技能</span>
+                      </Button>
+                      <input
+                        ref={fileInputRef}
+                        id="cap-import-file"
+                        type="file"
+                        accept=".md,.zip"
+                        hidden
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) props.onImportCapabilityFile?.(file);
+                          e.currentTarget.value = '';
+                        }}
+                      />
+                    </div>
+                  </header>
+
+                  <div className="rwb-skills-toolbar">
+                    <div className="rwb-search-box rwb-skills-search">
+                      <label className="sr-only" htmlFor="cap-search">
+                        搜索 {KIND_LABELS[props.kind]}
+                      </label>
+                      <ShellIcon name="search" />
+                      <input
+                        id="cap-search"
+                        data-cap-query=""
+                        type="search"
+                        aria-label={`搜索 ${KIND_LABELS[props.kind]}`}
+                        value={props.filters.query}
+                        placeholder="搜索技能名称、职责或关键词…"
+                        onChange={(e) => props.onFilterChange?.({ query: e.target.value })}
+                      />
+                    </div>
+
+                    <div className="rwb-skills-toolbar-right">
+                      <div className="rwb-skills-source-seg" role="group" aria-label="来源">
+                        {(
+                          [
+                            ['all', '全部'],
+                            ['builtin', '内置'],
+                            ['mine', '我的'],
+                          ] as const
+                        ).map(([val, label]) => (
+                          <button
+                            key={val}
+                            type="button"
+                            className={`rwb-skills-seg-btn${props.filters.source === val ? ' is-active' : ''}`}
+                            onClick={() => props.onFilterChange?.({ source: val })}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="sr-only" aria-hidden="true">
+                        <Select
+                          data-cap-source=""
+                          aria-label="来源"
+                          value={props.filters.source}
+                          onChange={(e) => props.onFilterChange?.({ source: e.target.value })}
+                        >
+                          <option value="all">全部来源</option>
+                          <option value="builtin">内置</option>
+                          <option value="mine">我的</option>
+                        </Select>
+                        <Select
+                          data-cap-category=""
+                          aria-label="分类"
+                          value={props.filters.category}
+                          onChange={(e) => props.onFilterChange?.({ category: e.target.value })}
+                        >
+                          <option value="">全部分类</option>
+                          {(props.categories || []).map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </Select>
+                        <Select
+                          data-cap-status=""
+                          aria-label="状态"
+                          value={props.filters.status}
+                          onChange={(e) => props.onFilterChange?.({ status: e.target.value })}
+                        >
+                          <option value="all">全部状态</option>
+                          <option value="published">已有发布版本</option>
+                          <option value="available">当前可用</option>
+                          <option value="unavailable">暂不可选</option>
+                        </Select>
+                      </div>
+                    </div>
+                  </div>
+
+                  {props.loading && !props.entries.length ? (
+                    <StateView variant="loading" title="正在读取能力目录…" />
+                  ) : visibleEntries.length ? (
+                    showGroupedSections ? (
+                      <div className="rwb-skills-section-list">
+                        {INSTITUTE_GROUPS_CATALOG.map((group) => {
+                          const items = entriesByGroup.get(group.id) || [];
+                          if (!items.length) return null;
+                          return (
+                            <section key={group.id} className="rwb-skills-group-block">
+                              <header className="rwb-skills-group-head">
+                                <div className="rwb-skills-group-title">
+                                  <span className="rwb-skills-group-icon" aria-hidden="true">
+                                    <ShellIcon name={group.icon} />
+                                  </span>
+                                  <h2>{group.name}</h2>
+                                  <span className="rwb-skills-group-div">{group.divisionLabel}</span>
+                                </div>
+                                <span className="rwb-skills-group-count">{items.length}</span>
+                              </header>
+                              <div className="rwb-skills-grid rwb-skills-card-grid">
+                                {items.map((entry) => (
+                                  <CapabilityCard
+                                    key={`${entry.kind}:${entry.id}`}
+                                    item={entry}
+                                    busy={props.busy}
+                                    onPreview={props.onPreviewEntry}
+                                    onUse={props.onUseEntry}
+                                  />
+                                ))}
+                              </div>
+                            </section>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="rwb-skills-grid rwb-skills-card-grid">
+                        {visibleEntries.map((entry) => (
+                          <CapabilityCard
+                            key={`${entry.kind}:${entry.id}`}
+                            item={entry}
+                            busy={props.busy}
+                            showGroupTag={selectedInstituteGroup === 'all'}
+                            onPreview={props.onPreviewEntry}
+                            onUse={props.onUseEntry}
+                          />
+                        ))}
+                      </div>
+                    )
+                  ) : (
+                    <StateView
+                      title={
+                        activeGroupMeta
+                          ? `「${activeGroupMeta.name}」暂未沉淀专属技能`
+                          : `没有匹配的 ${KIND_LABELS[props.kind]}`
+                      }
+                    >
+                      <p>
+                        {activeGroupMeta
+                          ? '可点击右上角「新建技能」或「导入」为该研究组补充专属能力，或查看公共研究底座通用技能。'
+                          : '调整搜索关键词或来源筛选重试。'}
+                      </p>
+                    </StateView>
+                  )}
+                </div>
               </div>
             </div>
-
-            <div className="capability-workspace-filters">
-              <label className="rwb-search-box">
-                <ShellIcon name="search" />
-                <input
-                  id="cap-search"
-                  data-cap-query=""
-                  type="search"
-                  aria-label={`搜索 ${KIND_LABELS[props.kind]}`}
-                  value={props.filters.query}
-                  placeholder="搜索名称、简介或技术 ID"
-                  onChange={(e) => props.onFilterChange?.({ query: e.target.value })}
-                />
-              </label>
-              <label className="rwb-filter-field">
-                <span>来源</span>
-                <Select
-                  data-cap-source=""
-                  aria-label="来源"
-                  value={props.filters.source}
-                  onChange={(e) => props.onFilterChange?.({ source: e.target.value })}
-                >
-                  <option value="all">全部来源</option>
-                  <option value="builtin">内置</option>
-                  <option value="mine">我的</option>
-                </Select>
-              </label>
-              <label className="rwb-filter-field">
-                <span>分类</span>
-                <Select
-                  data-cap-category=""
-                  aria-label="分类"
-                  value={props.filters.category}
-                  onChange={(e) => props.onFilterChange?.({ category: e.target.value })}
-                >
-                  <option value="">全部分类</option>
-                  {(props.categories || []).map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-              <label className="rwb-filter-field">
-                <span>状态</span>
-                <Select
-                  data-cap-status=""
-                  aria-label="状态"
-                  value={props.filters.status}
-                  onChange={(e) => props.onFilterChange?.({ status: e.target.value })}
-                >
-                  <option value="all">全部状态</option>
-                  <option value="published">已有发布版本</option>
-                  <option value="available">当前可用</option>
-                  <option value="unavailable">暂不可选</option>
-                </Select>
-              </label>
-            </div>
-
-            <p className="rwb-muted-sm" role="status">
-              {props.entries.length} 项真实目录记录
-            </p>
-
-            {props.loading && !props.entries.length ? (
-              <StateView variant="loading" title="正在读取能力目录…" />
-            ) : props.entries.length ? (
-              <div className="rwb-skills-grid">
-                {props.entries.map((entry) => (
-                  <CapabilityCard
-                    key={`${entry.kind}:${entry.id}`}
-                    item={entry}
-                    busy={props.busy}
-                    onPreview={props.onPreviewEntry}
-                    onUse={props.onUseEntry}
-                  />
-                ))}
-              </div>
-            ) : (
-              <StateView title={`没有匹配的 ${KIND_LABELS[props.kind]}`}>
-                <p>调整搜索或筛选；目录不会补充演示内容。</p>
-              </StateView>
-            )}
-          </div>
-        ) : null}
+          );
+        })() : null}
       </div>
 
       {props.previewDialog ? (

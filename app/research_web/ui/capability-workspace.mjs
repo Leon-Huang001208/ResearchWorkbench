@@ -47,6 +47,7 @@ function capabilityEntry(item) {
   const { available, reason, statusLabel } = capabilityUseEligibility(item);
   return {
     raw: item, id: item.id, kind: item.kind, name: item.name, description: item.description || '', category: item.category || '未分类',
+    instituteGroup: item.institute_group || item.metadata?.institute_group || '',
     source: item.builtin ? '内置' : '我的', sourceKey: item.builtin ? 'builtin' : 'mine', status: item.status || (available ? 'enabled' : 'disabled'),
     statusLabel, available, version: item.version || null, formats: list(item.metadata?.default_formats),
     scenarios: list(item.metadata?.scenarios), inputs: list(item.metadata?.inputs), tools: list(item.metadata?.required_tools),

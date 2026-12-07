@@ -269,27 +269,51 @@ function Workbench({
   const lastBackgroundRef = useRef<{
     topbarProps: TopbarProps;
     sidebarProps: SecondarySidebarProps | null;
+    rail: PrimaryRailProps;
     main: React.ReactNode;
+    hash: string;
   } | null>(null);
 
   if (!settings) {
+    const rawHash = (typeof window !== 'undefined' ? window.location?.hash : '') || '#/market';
+    const isNonSettings = !/^#\/(settings|account)(\/|\?|$)/.test(rawHash);
+    const savedHash = isNonSettings ? rawHash : lastBackgroundRef.current?.hash || '#/market';
+    if (isNonSettings && typeof window !== 'undefined') {
+      try {
+        window.sessionStorage?.setItem('rwb.last_non_settings_hash', savedHash);
+      } catch {
+        /* ignore storage errors */
+      }
+    }
     lastBackgroundRef.current = {
       topbarProps,
       sidebarProps,
+      rail,
       main: nonSettingsMain,
+      hash: savedHash,
     };
   }
 
   const effectiveTopbar = settings && lastBackgroundRef.current ? lastBackgroundRef.current.topbarProps : topbarProps;
   const effectiveSidebar = settings && lastBackgroundRef.current ? lastBackgroundRef.current.sidebarProps : sidebarProps;
+  const effectiveRail: PrimaryRailProps =
+    settings && lastBackgroundRef.current
+      ? { ...lastBackgroundRef.current.rail, page: rail.page }
+      : rail;
+  const showConversationSidebar = Boolean(effectiveSidebar && effectiveSidebar.mode === 'conversation');
 
   return (
     <>
-      <div className={className} data-shell-marker="rwb-shell-ready">
-        <Topbar {...effectiveTopbar} />
+      <div
+        className={`${className} rwb-single-sidebar-shell`.trim()}
+        data-shell-marker="rwb-shell-ready"
+      >
+        <Topbar {...effectiveTopbar} hasSidebarControl={true} />
         <div className="navigation-column">
-          <PrimaryRail {...rail} />
-          {effectiveSidebar ? <SecondarySidebar {...effectiveSidebar} /> : null}
+          <PrimaryRail {...effectiveRail} />
+          {showConversationSidebar && effectiveSidebar ? (
+            <SecondarySidebar {...effectiveSidebar} />
+          ) : null}
         </div>
         <main id="main" tabIndex={-1}>
           {settings ? (

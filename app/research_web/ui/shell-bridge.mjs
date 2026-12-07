@@ -2026,7 +2026,7 @@ export function createPhase3ModelBuilders(ctx) {
       pluginState: { mounted: Boolean(root.querySelector('[data-plugin-workspace]')) },
       notices: [],
       callbacks: {
-        onMountPluginHost: (el) => { if (el) pluginWorkspace.sync(); },
+        onMountPluginHost: () => { pluginWorkspace.sync(); },
         onRefresh: () => void capabilityActions.handleClick({ capRefresh: '' }),
         onKindChange: (kind) => {
           ctx.history.pushState(null, '', capabilityWorkspaceHash(kind || 'skill'));

@@ -11850,7 +11850,7 @@ Classes:
   - methods: public
 - `AccountStore`
   - One server's private account database; never stores research transcripts.
-  - methods: __init__, _identity, _failed, _prepare_root, _validate_paths, _connection, _rollback, _now, _find, create_user, list_users, get_user, _revoke_oauth, set_enabled, reset_password, _bucket, _token_hash, _verify, login, authenticate, logout
+  - methods: __init__, _identity, _failed, _prepare_root, _validate_paths, _connection, _rollback, _now, _find, create_user, list_users, get_user, _revoke_oauth, set_enabled, reset_password, change_password, active_session_count, revoke_other_sessions, _bucket, _token_hash, _verify, login, authenticate, logout
 
 Functions:
 - `_username`
@@ -11950,6 +11950,7 @@ Classes:
 - `Login`
 - `NewUser`
 - `UserStatus`
+- `ChangePassword`
 - `NewPassword`
 - `DiscoveryTrackingControl`
 
@@ -27656,7 +27657,7 @@ Classes:
 - `DevPaths`
 - `DevPreviewMiddleware`
   - Pure ASGI wrapper distinguishing Dev Preview without buffering SSE/WS/lifespan.
-  - methods: __init__, _inject_html, _merge_resident_json, __call__
+  - methods: __init__, _parse_host_header, _send_json_error, _inject_html, _merge_resident_json, _rewrite_runtime_json, _rewrite_runtime_refresh_json, __call__
 
 Functions:
 - `_configure_cli_logging`
@@ -27674,6 +27675,10 @@ Functions:
 - `_probe_python_interpreter`
 - `resolve_dev_python`
   - Resolve the dev Python 3.12 interpreter without coupling to prod release slots.
+- `validate_dev_private_origin`
+  - Validate and normalize an optional Tailscale HTTPS dev preview origin.
+- `resolve_dev_private_origin`
+  - Resolve dev private origin from CLI flag, env var, or optional persisted state.
 - `build_dev_env`
   - Build an isolated environment for dev preview child processes.
 - `_validate_node24_binary`

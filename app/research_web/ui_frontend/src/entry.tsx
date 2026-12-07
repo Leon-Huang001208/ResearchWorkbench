@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import './styles/shell.css';
+import './styles/workspace-polish.css';
 
 export { createWorkbench } from './workbench';
 export type { WorkbenchProps } from './workbench';

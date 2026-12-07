@@ -360,14 +360,16 @@ AI资讯自主化本轮在隔离实例接入原版API/worker与独立库，保�
 | --- | --- | --- |
 | `POST /api/server/login` | `{username,password}`，限速 | 设置 Cookie，返回非秘密 `user` |
 | `POST /api/server/logout` | 当前 Cookie | 撤销当前登录态并清除 Cookie |
-| `GET /api/server/me` | 已登录 | 当前账号的非秘密投影 |
+| `GET /api/server/me` | 已登录 | 当前账号的非秘密投影（含 `active_sessions` 活跃会话数） |
+| `POST /api/server/me/password` | 已登录，`{current_password,new_password}` | 核验当前密码并更新为新密码（最少 8 字符），撤销当前账号其他会话并保留当前会话 |
+| `POST /api/server/me/sessions/revoke-others` | 已登录 | 撤销当前账号除本次 Cookie 外的所有其他登录会话，返回 `revoked` 与 `active_sessions` |
 | `GET /api/server/users` | 管理员 | `items` 账号投影 |
 | `POST /api/server/users` | 管理员，`{username,password,role?}`，默认 role=user | 201 `user`；无公开注册 |
 | `PATCH /api/server/users/{user_id}` | 管理员，`{enabled:boolean}` | 账号投影；停用即时撤销登录并停止受管实例 |
 | `POST /api/server/users/{user_id}/password` | 管理员，`{password}` | 撤销该账号全部登录态，研究继续 |
 | `POST /api/server/users/{user_id}/stop` | 管理员 | 只停止该账号的受管 pair，释放实例槽 |
 
-请求体拒绝多余字段；密码最少 12 字符，账号 UUID 由服务端生成，最后一个活动管理员不能停用。未登录 401、管理员权限不足 403，失败只返回稳定错误码。除下述共享AI资讯外，`/api/research/**` 和框架嵌入请求按已认证用户绑定固定回环 backend，不接受 owner、上游 URL 或外部内部认证标头；网关剥离浏览器 Cookie/Authorization/代理标头，拒绝 internal、编码路径及上游重定向。后端再验证私有逐实例网关令牌；内部回调仅走既有白名单与独立数据密钥，不对浏览器转发。
+请求体拒绝多余字段；密码最少 8 字符，账号 UUID 由服务端生成，最后一个活动管理员不能停用。未登录 401、管理员权限不足 403，失败只返回稳定错误码。除下述共享AI资讯外，`/api/research/**` 和框架嵌入请求按已认证用户绑定固定回环 backend，不接受 owner、上游 URL 或外部内部认证标头；网关剥离浏览器 Cookie/Authorization/代理标头，拒绝 internal、编码路径及上游重定向。后端再验证私有逐实例网关令牌；内部回调仅走既有白名单与独立数据密钥，不对浏览器转发。
 
 `/api/research/aihot/*` 阅读与 `/api/research/ai-news/feeds/{kind}.xml` 六种RSS由网关的共享service直接提供，所有已登录成员可读；`GET /api/research/ai-news/status`、`POST /api/research/ai-news/control`仅admin。control先流式限制64KiB，再重验登录态/admin和页面账号；读取返回前也重验撤销。未知AI路径/方法不落入用户backend；tenant profile连有效实例key也拒绝全部全局AI路径。共享home为server_root/shared，原Node认证不对浏览器暴露，不新增CSRF协议。
 
