@@ -540,3 +540,4 @@ AI 问答使用 AlphaDesk 的回答、引用和工作笔记组件，嵌入 RWB �
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：核对新增 `ext_gjresearch` 连接卡片沿用既有设计 Token 与主题变量，外观规范无结构变更。**
 > **2026-12-06（设置中心全 11 页重构）：`t3-style-settings.css` 更名为 `settings-panel.css`，延续全 `rem` 与语义变量规范；外观页修复首屏偏好回填并支持涨跌配色、等宽数字对齐与单项还原。**
+> **2026-12-07（全站字体向设置页看齐与毛玻璃动效统一）：`tokens.css` 将 `--text-3xs`～`--text-5xl` 绑定 `--glass-font-scale`，`appearance.css` 统一启用 `-webkit-font-smoothing: antialiased` 并取消中文标题负字距；所有弹窗/抽屉统一实景模糊遮罩与进出场动效，主按钮统一 `border: 0` 与 `var(--radius-md)` 净边。**
