@@ -237,9 +237,13 @@
       else if (contrastPct >= 110) root.dataset.contrastLevel = 'medium';
       else delete root.dataset.contrastLevel;
 
-      const rawGlass = Number(storage?.getItem('rwb_glass_opacity'));
-      const glassOpacity = Number.isFinite(rawGlass) && rawGlass >= 50 && rawGlass <= 100 ? rawGlass : 80;
+      const rawGlassStr = storage?.getItem('rwb_glass_opacity');
+      const rawGlass = Number(rawGlassStr);
+      const glassOpacity = Number.isFinite(rawGlass) && rawGlass >= 50 && rawGlass <= 100 ? rawGlass : 60;
       root.style.setProperty('--rwb-glass-opacity', `${glassOpacity}%`);
+      if (rawGlassStr !== null && rawGlassStr !== undefined && Number.isFinite(rawGlass) && rawGlass >= 50 && rawGlass <= 100) {
+        root.dataset.glass = glassOpacity >= 100 ? 'solid' : glassOpacity <= 65 ? 'clear' : 'frosted';
+      }
 
       const uiFontKey = storage?.getItem('rwb_ui_font') || 'system';
       const resolvedUiFont = EXTRA_UI_FONTS[uiFontKey] || EXTRA_UI_FONTS.system;

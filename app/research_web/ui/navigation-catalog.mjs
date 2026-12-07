@@ -22,6 +22,7 @@ export const settingsSections = Object.freeze([
   { id: 'hot', label: '热点与事件', group: '连接与数据', icon: 'flame', eyebrow: 'HOT EVENTS', description: '配置持续采集、事件与频道的独立服务。' },
   { id: 'model', label: '模型服务', group: '运行时与协作', icon: 'cpu', eyebrow: 'MODEL & RUNTIME', description: '管理页面内轻量 AI 辅助模型服务商与默认模型。', refreshable: true },
   { id: 'operations', label: '运行与用量', group: '运行时与协作', icon: 'gauge', eyebrow: 'OPERATIONS & USAGE', description: '查看本机服务健康、DataHub 缓存与本地存储占用。' },
+  { id: 'plugins', label: '插件与沙箱', group: '运行时与协作', icon: 'grid', eyebrow: 'PLUGINS & SANDBOX', description: '导入固定版本扩展包，逐项审核权限、指纹与沙箱状态。' },
   { id: 'progress', label: '研发进展', group: '项目', icon: 'milestones', eyebrow: 'PRODUCT PROGRESS', description: '查看项目研发里程碑概览与更新日志。' },
 ]);
 

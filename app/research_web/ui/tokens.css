@@ -27,19 +27,19 @@
   --space-10: 48px;
   --space-12: 64px;
 
-  /* Type scale — steps the UI actually uses, not an idealised one. */
-  --text-3xs: 9px;
-  --text-2xs: 10px;
-  --text-xs: 11px;
-  --text-sm: 12px;
-  --text-md: 13px;
-  --text-base: 14px;
-  --text-lg: 16px;
-  --text-xl: 18px;
-  --text-2xl: 20px;
-  --text-3xl: 24px;
-  --text-4xl: 28px;
-  --text-5xl: 32px;
+  /* Type scale — unified across Settings and all workspaces, scaled with --glass-font-scale. */
+  --text-3xs: calc(9px * var(--glass-font-scale, 1));
+  --text-2xs: calc(10px * var(--glass-font-scale, 1));
+  --text-xs: calc(11px * var(--glass-font-scale, 1));
+  --text-sm: calc(12px * var(--glass-font-scale, 1));
+  --text-md: calc(13px * var(--glass-font-scale, 1));
+  --text-base: calc(14px * var(--glass-font-scale, 1));
+  --text-lg: calc(16px * var(--glass-font-scale, 1));
+  --text-xl: calc(18px * var(--glass-font-scale, 1));
+  --text-2xl: calc(20px * var(--glass-font-scale, 1));
+  --text-3xl: calc(24px * var(--glass-font-scale, 1));
+  --text-4xl: calc(28px * var(--glass-font-scale, 1));
+  --text-5xl: calc(32px * var(--glass-font-scale, 1));
 
   /* Radius */
   --radius-xs: 4px;
@@ -129,16 +129,16 @@
   --glass-ink: oklch(.45 0 0);
   --glass-wash: var(--canvas);
   --glass-backdrop-wash: var(--canvas);
-  --glass-panel: color-mix(in oklab, var(--canvas) 94%, transparent);
-  --glass-rail: var(--sidebar);
-  --glass-card: var(--surface);
-  --glass-overlay: color-mix(in oklab, var(--surface) 96%, transparent);
+  --glass-panel: color-mix(in oklab, var(--canvas) 74%, transparent);
+  --glass-rail: color-mix(in oklab, var(--sidebar) 72%, transparent);
+  --glass-card: color-mix(in oklab, var(--surface) 66%, transparent);
+  --glass-overlay: color-mix(in oklab, var(--surface) 64%, transparent);
   --glass-edge: var(--line);
-  --glass-highlight: inset 0 1px 0 color-mix(in oklab, white 65%, transparent);
+  --glass-highlight: inset 0 1px 0 color-mix(in oklab, white 72%, transparent);
   --glass-shadow:
     0 12px 32px -12px color-mix(in oklab, black 12%, transparent),
     0 2px 8px color-mix(in oklab, black 5%, transparent);
-  --glass-filter: blur(14px);
+  --glass-filter: blur(20px) saturate(165%);
   --glass-ease: cubic-bezier(.22, 1, .36, 1);
   --glass-spring: cubic-bezier(.34, 1.45, .64, 1);
   --glass-motion-fast: 140ms;
@@ -153,12 +153,12 @@
   --glass-ink: oklch(.72 0 0);
   --glass-wash: var(--canvas);
   --glass-backdrop-wash: var(--canvas);
-  --glass-panel: color-mix(in oklab, var(--canvas) 94%, transparent);
-  --glass-rail: var(--sidebar);
-  --glass-card: var(--surface);
-  --glass-overlay: color-mix(in oklab, var(--surface) 96%, transparent);
+  --glass-panel: color-mix(in oklab, var(--canvas) 72%, transparent);
+  --glass-rail: color-mix(in oklab, var(--sidebar) 68%, transparent);
+  --glass-card: color-mix(in oklab, var(--surface) 62%, transparent);
+  --glass-overlay: color-mix(in oklab, var(--surface) 60%, transparent);
   --glass-edge: var(--line);
-  --glass-highlight: inset 0 1px 0 color-mix(in oklab, white 8%, transparent);
+  --glass-highlight: inset 0 1px 0 color-mix(in oklab, white 11%, transparent);
   --glass-shadow:
     0 14px 36px -10px color-mix(in oklab, black 55%, transparent),
     0 2px 10px color-mix(in oklab, black 30%, transparent);

@@ -301,6 +301,41 @@ export function Topbar({
     if (window?.location) window.location.hash = targetHash;
   };
 
+  const [cmdkRendered, setCmdkRendered] = useState(searchOpen);
+  const [cmdkClosing, setCmdkClosing] = useState(false);
+  const cmdkTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (searchOpen) {
+      if (cmdkTimerRef.current !== null) {
+        window.clearTimeout(cmdkTimerRef.current);
+        cmdkTimerRef.current = null;
+      }
+      setCmdkRendered(true);
+      setCmdkClosing(false);
+    } else if (cmdkRendered) {
+      if (
+        typeof window === 'undefined' ||
+        window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ||
+        document.documentElement?.dataset?.motion === 'reduced'
+      ) {
+        setCmdkRendered(false);
+        setCmdkClosing(false);
+        return;
+      }
+      setCmdkClosing(true);
+      cmdkTimerRef.current = window.setTimeout(() => {
+        cmdkTimerRef.current = null;
+        setCmdkRendered(false);
+        setCmdkClosing(false);
+      }, 160);
+    }
+  }, [searchOpen, cmdkRendered]);
+
+  useEffect(() => () => {
+    if (cmdkTimerRef.current !== null) window.clearTimeout(cmdkTimerRef.current);
+  }, []);
+
   useLayoutEffect(() => {
     const input = inputRef.current;
     if (!input) return;
@@ -400,16 +435,20 @@ export function Topbar({
         </>
       ) : null}
 
-      {searchOpen ? (
-        <div className="rwb-cmdk-backdrop" data-close-search="" aria-hidden="true" />
+      {cmdkRendered ? (
+        <div
+          className={`rwb-cmdk-backdrop${cmdkClosing ? ' is-closing' : ''}`}
+          data-close-search=""
+          aria-hidden="true"
+        />
       ) : null}
 
       <div
-        className="search-popover rwb-cmdk-dialog"
+        className={`search-popover rwb-cmdk-dialog${cmdkClosing ? ' is-closing' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-label="命令面板与全局搜索"
-        hidden={!searchOpen}
+        hidden={!cmdkRendered}
       >
         <div className="global-search rwb-cmdk-shell">
           <div className="rwb-cmdk-input-row">

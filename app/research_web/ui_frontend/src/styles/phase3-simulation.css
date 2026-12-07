@@ -247,7 +247,7 @@
 }
 
 .rwb-simulation-workspace .framework-hub-count strong {
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: var(--text-4xl);
   font-weight: var(--weight-medium);
   line-height: 1;
@@ -308,7 +308,7 @@
   place-items: center;
   border: 1px solid var(--text);
   border-radius: var(--radius-sm);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: var(--text-lg);
   font-weight: var(--weight-semibold);
 }

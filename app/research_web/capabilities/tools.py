@@ -516,11 +516,17 @@ def tool_catalog(data_root: Path | None = None):
         capability = capabilities[task.capability]
         availability_detail = tool_availability_detail(tool_id, _catalog=data_catalog)
         selectable = availability_detail["status"] != "planned"
+        manifest_entry = (
+            manifest_tools.get(tool_id) if isinstance(manifest_tools.get(tool_id), dict) else {}
+        )
         items.append(
             {
                 "id": tool_id,
                 "name": f"{capability['name']} · {tool_id}",
                 "kind": "tool",
+                "domain": str(manifest_entry.get("domain") or ""),
+                "capability": task.capability,
+                "business_fields": list(manifest_entry.get("business_fields") or []),
                 "description": task.description,
                 "selectable": selectable,
                 "read_only": True,

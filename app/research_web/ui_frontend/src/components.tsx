@@ -587,8 +587,42 @@ export function GlassModal({
     }
   }, [open]);
 
+  const [closing, setClosing] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const requestModalClose = () => {
+    if (!open || closing) return;
+    if (
+      typeof window === 'undefined' ||
+      typeof window.setTimeout !== 'function' ||
+      typeof window.matchMedia !== 'function' ||
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+      document.documentElement?.dataset?.motion === 'reduced'
+    ) {
+      onClose();
+      return;
+    }
+    setClosing(true);
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      setClosing(false);
+      onClose();
+    }, 165);
+  };
+
+  useEffect(() => {
+    if (!open) {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setClosing(false);
+    }
+  }, [open]);
+
   useEffect(() => {
     return () => {
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
       if (wasOpen.current) {
         wasOpen.current = false;
         restoreModalFocus();
@@ -601,7 +635,7 @@ export function GlassModal({
   const handleKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.key === 'Escape') {
       event.preventDefault();
-      if (open && closeOnEscape) onClose();
+      if (open && closeOnEscape) requestModalClose();
       return;
     }
     if (event.key !== 'Tab') return;
@@ -636,11 +670,12 @@ export function GlassModal({
       className={joinClasses('rwb-dialog', className)}
       data-drawer={drawer || undefined}
       data-size={size}
+      data-closing={closing ? 'true' : undefined}
       aria-modal="true"
       aria-labelledby={heading}
       onCancel={event => {
         event.preventDefault();
-        if (open && closeOnEscape) onClose();
+        if (open && closeOnEscape) requestModalClose();
       }}
       onClose={() => {
         if (open) onClose();
@@ -648,14 +683,14 @@ export function GlassModal({
       onKeyDown={handleKeyDown}
       onClick={event => {
         if (closeOnBackdrop && event.target === dialog.current && open) {
-          onClose();
+          requestModalClose();
         }
       }}
     >
       <div className="rwb-dialog-surface">
         <header>
           <h2 id={heading}>{title}</h2>
-          <Button variant="ghost" size="sm" onClick={onClose} aria-label={closeLabel}>
+          <Button variant="ghost" size="sm" onClick={requestModalClose} aria-label={closeLabel}>
             {closeLabel}
           </Button>
         </header>
