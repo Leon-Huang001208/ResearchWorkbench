@@ -25,7 +25,7 @@ const paths = {
   pencil: '<path d="m16 3 5 5M4 20l4-1L21 6l-4-4L4 15v5Z"/>',
   stop: '<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
-  refresh: '<path d="M20 4v6h-6M4 20v-6h6M5.6 8a7 7 0 0 1 11.6-3L20 10M4 14l2.8 5A7 7 0 0 0 18.4 16"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
   shareUp: '<path d="M12 16V3m-5 5 5-5 5 5M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/>',
   download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
   book: '<path d="M12 5v16M12 5C9 2 5 2 2 3v16c3-1 7-1 10 2 3-3 7-3 10-2V3c-3-1-7-1-10 2Z"/>',

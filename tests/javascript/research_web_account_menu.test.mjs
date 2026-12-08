@@ -128,6 +128,16 @@ test('menu clamps to narrow/short viewports and closes when navigation leaves th
   assert.equal(f.menu.style.bottom, '42px');
 });
 
+test('top-right topbar trigger opens the account menu downward and right-aligned', () => {
+  const f = fixture();
+  f.anchor().getBoundingClientRect = () => ({ left: 1236, right: 1268, top: 6, bottom: 38 });
+  f.dispatch('click', f.anchor());
+  assert.equal(f.menu.hidden, false);
+  assert.equal(f.menu.style.top, '46px');
+  assert.equal(f.menu.style.bottom, '');
+  assert.equal(f.menu.style.left, '1016px');
+});
+
 test('logout posts once with the cookie and redirects only after success', async () => {
   let finish;
   const f = fixture(() => new Promise(resolve => { finish = resolve; }));

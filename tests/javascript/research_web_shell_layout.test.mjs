@@ -26,15 +26,15 @@ test('M3 React shell components avoid raw HTML injection and expose semantic con
   }
 
   assert.match(rail, /\/static\/assets\/brand\/brand-mark\.png/);
-  assert.match(rail, /aria-current=\{active \? 'page' : undefined\}/);
-  assert.match(rail, /extra="rail-settings"/);
-  assert.match(rail, /href="#\/settings\/general"/);
   assert.match(rail, /data-toggle-search=""/);
 
   assert.match(topbar, /data-toggle-sidebar=""/);
   assert.match(topbar, /id="global-search"/);
   assert.match(topbar, /id="global-search-results"/);
   assert.match(topbar, /href="#\/settings\/model"/);
+  assert.match(topbar, /href="#\/settings\/general"/);
+  assert.match(topbar, /rail-settings/);
+  assert.match(topbar, /navigation-footer/);
 
   assert.match(sidebar, /id="module-secondary-navigation"/);
   assert.match(sidebar, /const hidden = props\.collapsed && !props\.mobileOpen;/);

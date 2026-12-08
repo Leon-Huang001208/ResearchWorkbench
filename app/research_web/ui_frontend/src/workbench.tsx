@@ -308,7 +308,11 @@ function Workbench({
         className={`${className} rwb-single-sidebar-shell`.trim()}
         data-shell-marker="rwb-shell-ready"
       >
-        <Topbar {...effectiveTopbar} hasSidebarControl={true} />
+        <Topbar
+          {...effectiveTopbar}
+          hasSidebarControl={true}
+          settingsActive={effectiveRail.page === 'settings' || effectiveRail.page === 'account'}
+        />
         <div className="navigation-column">
           <PrimaryRail {...effectiveRail} />
           {showConversationSidebar && effectiveSidebar ? (

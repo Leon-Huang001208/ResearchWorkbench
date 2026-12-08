@@ -213,20 +213,114 @@ function renderSafeMarkdown(markdown: string, keyPrefix: string): React.ReactNod
   return <div className="rwb-md-body">{blocks}</div>;
 }
 
+function readFinGPTChartTheme() {
+  const root = typeof document !== 'undefined' ? document.documentElement : null;
+  const isDark = root?.dataset?.theme === 'dark';
+  const intl = root?.dataset?.marketColor === 'intl';
+  const fallback = {
+    text: isDark ? '#f4f4f5' : '#111114',
+    muted: isDark ? '#8f8f9b' : '#6c6c78',
+    line: isDark ? '#232329' : '#e6e6eb',
+    surface: isDark ? '#141418' : '#ffffff',
+    up: intl ? '#00c896' : '#ff4d4f',
+    down: intl ? '#ff4d4f' : '#00c896',
+  };
+  try {
+    const styles = root && typeof window !== 'undefined' ? window.getComputedStyle(root) : null;
+    if (!styles) return fallback;
+    return {
+      text: styles.getPropertyValue('--text').trim() || fallback.text,
+      muted: styles.getPropertyValue('--muted').trim() || fallback.muted,
+      line: styles.getPropertyValue('--line').trim() || fallback.line,
+      surface: styles.getPropertyValue('--surface').trim() || fallback.surface,
+      up: fallback.up,
+      down: fallback.down,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
 function FinGPTChartCard({ chart }: { chart: FinGPTChartSpec }) {
   const chartRef = useRef<HTMLDivElement | null>(null);
   const [chartReady, setChartReady] = useState(false);
 
   useEffect(() => {
     const node = chartRef.current;
-    const echarts = (globalThis as { echarts?: { init: (el: HTMLElement) => { setOption: (opt: unknown) => void; resize: () => void; dispose: () => void } } }).echarts;
+    const echarts = (
+      globalThis as {
+        echarts?: {
+          init: (el: HTMLElement) => {
+            setOption: (opt: unknown, notMerge?: boolean) => void;
+            getOption?: () => Record<string, unknown>;
+            resize: () => void;
+            dispose: () => void;
+            isDisposed?: () => boolean;
+          };
+        };
+      }
+    ).echarts;
     if (!node || !echarts?.init || !chart.option) {
       setChartReady(false);
       return;
     }
 
     const instance = echarts.init(node);
-    instance.setOption(chart.option);
+    const applyTheme = () => {
+      if (instance.isDisposed?.()) return;
+      const theme = readFinGPTChartTheme();
+      const current = instance.getOption?.() || {};
+      const patch: Record<string, unknown> = {
+        backgroundColor: 'transparent',
+        textStyle: { color: theme.text },
+        tooltip: {
+          backgroundColor: theme.surface,
+          borderColor: theme.line,
+          textStyle: { color: theme.text },
+        },
+      };
+      if (Array.isArray(current.xAxis) && current.xAxis.length) {
+        patch.xAxis = current.xAxis.map(() => ({
+          axisLine: { lineStyle: { color: theme.line } },
+          axisLabel: { color: theme.muted },
+          splitLine: { lineStyle: { color: theme.line } },
+        }));
+      }
+      if (Array.isArray(current.yAxis) && current.yAxis.length) {
+        patch.yAxis = current.yAxis.map(() => ({
+          axisLine: { lineStyle: { color: theme.line } },
+          axisLabel: { color: theme.muted },
+          splitLine: { lineStyle: { color: theme.line } },
+        }));
+      }
+      if (Array.isArray(current.legend) && current.legend.length) {
+        patch.legend = current.legend.map(() => ({
+          textStyle: { color: theme.muted },
+        }));
+      }
+      if (Array.isArray(current.series) && current.series.length) {
+        let hasCandle = false;
+        const seriesPatch = current.series.map((s) => {
+          if ((s as { type?: string })?.type === 'candlestick') {
+            hasCandle = true;
+            return {
+              itemStyle: {
+                color: theme.up,
+                color0: theme.down,
+                borderColor: theme.up,
+                borderColor0: theme.down,
+              },
+            };
+          }
+          return {};
+        });
+        if (hasCandle) patch.series = seriesPatch;
+      }
+      instance.setOption(patch, false);
+    };
+
+    instance.setOption(chart.option, true);
+    applyTheme();
     node.setAttribute('data-chart-ready', 'true');
     setChartReady(true);
 
@@ -237,8 +331,17 @@ function FinGPTChartCard({ chart }: { chart: FinGPTChartSpec }) {
       });
       observer.observe(node);
     }
+    let themeObserver: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.documentElement) {
+      themeObserver = new MutationObserver(applyTheme);
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-theme', 'data-theme-preset', 'data-market-color'],
+      });
+    }
 
     return () => {
+      themeObserver?.disconnect();
       observer?.disconnect();
       instance.dispose();
       node.removeAttribute('data-chart-ready');

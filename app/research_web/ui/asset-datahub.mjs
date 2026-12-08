@@ -449,10 +449,24 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
     topicError: null,
     data: createEmptySnapshot(),
     watchlistQuotes: {},
+    watchlistExtended: {},
+    watchlistPreviewIntel: {},
     watchlistLoading: false,
     previewSymbol: '',
     previewBars: [],
   };
+  let marketSnapshotMap = new Map();
+  let marketSnapshotTs = 0;
+  let marketSnapshotInflight = null;
+  const boardCatalogCache = new Map();
+  const boardCatalogInflight = new Map();
+  const boardMembersCache = new Map();
+  const boardMembersInflight = new Map();
+  const extendedSparklineCache = new Map();
+  const extendedProfileCache = new Map();
+  const extendedMarginCache = new Map();
+  const previewIntelCache = new Map();
+  const extendedInflight = new Set();
 
   function getOrCreateCache(symbol, assetType) {
     const key = `${assetType}:${symbol}`;
@@ -1461,6 +1475,444 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
   }
 
   /** Sequentially fetch real-time quotes for multi-asset watchlist symbols. */
+  async function ensureMarketSnapshot({ refresh = false } = {}) {
+    const now = Date.now();
+    if (!refresh && marketSnapshotMap.size && now - marketSnapshotTs <= 90000) {
+      return marketSnapshotMap;
+    }
+    if (!marketSnapshotInflight) {
+      marketSnapshotInflight = callTool(
+        'get_stock_quote',
+        { exchange: 'ALL' },
+        { scope: 'market', refresh },
+      )
+        .then((res) => {
+          if (res.ok && Array.isArray(res.rows) && res.rows.length) {
+            const nextMap = new Map();
+            for (const row of res.rows) {
+              const key = normalizeAssetSymbol(row?.asset || row?.symbol || '');
+              if (key) nextMap.set(key, row);
+            }
+            if (nextMap.size) {
+              marketSnapshotMap = nextMap;
+              marketSnapshotTs = Date.now();
+            }
+          }
+          return marketSnapshotMap;
+        })
+        .catch(() => {
+          safeLog('watchlist_extended_snapshot_failed');
+          return marketSnapshotMap;
+        })
+        .finally(() => {
+          marketSnapshotInflight = null;
+        });
+    }
+    await marketSnapshotInflight;
+    return marketSnapshotMap;
+  }
+
+  function snapshotRowToBoardMember(hit, fallbackSymbol = '', fallbackName = '') {
+    const sym = normalizeAssetSymbol(hit?.asset || hit?.symbol || fallbackSymbol);
+    const price = toNum(hit?.price ?? hit?.close);
+    const change = toNum(hit?.change);
+    const derivedYclose =
+      toNum(hit?.yclose ?? hit?.prev_close) ??
+      (price !== null && change !== null ? Number((price - change).toFixed(4)) : null);
+    return {
+      symbol: sym,
+      code: sym.split('.')[0] || String(hit?.code || ''),
+      name: String(hit?.name || fallbackName || sym).replace(/\s+/g, ''),
+      price,
+      change,
+      change_pct: toNum(hit?.change_pct),
+      amplitude_pct: toNum(hit?.amplitude_pct),
+      open: toNum(hit?.open),
+      high: toNum(hit?.high),
+      low: toNum(hit?.low),
+      yclose: derivedYclose,
+      volume: toNum(hit?.volume),
+      amount: toNum(hit?.amount),
+      turnover_rate_pct: toNum(hit?.turnover_rate_pct),
+      volume_ratio: toNum(hit?.volume_ratio),
+      change_5m_pct: toNum(hit?.change_5m_pct),
+      change_60d_pct: toNum(hit?.change_60d_pct),
+      change_ytd_pct: toNum(hit?.change_ytd_pct),
+      float_market_cap: toNum(hit?.float_market_cap),
+      total_market_cap: toNum(hit?.total_market_cap),
+      pe_dynamic: toNum(hit?.pe_dynamic ?? hit?.pe_ttm),
+      pb: toNum(hit?.pb ?? hit?.pb_mrq),
+      limit_up_price: toNum(hit?.limit_up_price),
+      limit_down_price: toNum(hit?.limit_down_price),
+      board: hit?.board || null,
+      exchange: hit?.exchange || sym.split('.')[1] || null,
+      listing_date: hit?.listing_date || null,
+      trade_status: hit?.trade_status || null,
+    };
+  }
+
+  function getMarketSegmentStats() {
+    const acc = {};
+    for (const hit of marketSnapshotMap.values()) {
+      const seg = String(hit?.board || '').toLowerCase();
+      if (!seg) continue;
+      if (!acc[seg]) acc[seg] = { sumPct: 0, cntPct: 0, amount: 0, count: 0 };
+      acc[seg].count += 1;
+      const pct = toNum(hit?.change_pct);
+      if (pct !== null) {
+        acc[seg].sumPct += pct;
+        acc[seg].cntPct += 1;
+      }
+      const amt = toNum(hit?.amount);
+      if (amt !== null) acc[seg].amount += amt;
+    }
+    const out = {};
+    for (const [seg, s] of Object.entries(acc)) {
+      out[`market:${seg}`] = {
+        change_pct: s.cntPct ? Number((s.sumPct / s.cntPct).toFixed(2)) : null,
+        amount: s.amount || null,
+        count: s.count,
+      };
+    }
+    return out;
+  }
+
+  async function loadPredefinedBoardCatalog(kind = 'industry', { refresh = false } = {}) {
+    const normalizedKind = kind === 'concept' ? 'concept' : 'industry';
+    const cached = boardCatalogCache.get(normalizedKind);
+    if (!refresh && cached && Date.now() - cached.ts < 300000) {
+      return cached.rows;
+    }
+    if (!refresh && boardCatalogInflight.has(normalizedKind)) {
+      return boardCatalogInflight.get(normalizedKind);
+    }
+    const task = (async () => {
+      try {
+        const res = await callTool(
+          'get_index_basicinfo',
+          { kind: normalizedKind },
+          { scope: 'market', refresh },
+        );
+        const rows = (res.ok && Array.isArray(res.rows) ? res.rows : [])
+          .filter((r) => r && r.board_id && r.name)
+          .map((r) => ({
+            id: String(r.board_id).trim(),
+            board_id: String(r.board_id).trim(),
+            name: String(r.name).trim(),
+            kind: normalizedKind,
+            change_pct: toNum(r.change_pct),
+            amount: toNum(r.amount),
+            total_market_cap: toNum(r.total_market_cap),
+            up_count: toNum(r.up_count),
+            down_count: toNum(r.down_count),
+            leader_name: r.leader_name ? String(r.leader_name).trim() : '',
+            leader_change_pct: toNum(r.leader_change_pct),
+            as_of: r.as_of || null,
+          }));
+        if (rows.length) {
+          boardCatalogCache.set(normalizedKind, { rows, ts: Date.now() });
+        }
+        return rows;
+      } catch (err) {
+        safeLog('watchlist_board_catalog_failed', { kind: normalizedKind, status: err?.code || 'failed' });
+        return cached?.rows || [];
+      } finally {
+        boardCatalogInflight.delete(normalizedKind);
+      }
+    })();
+    boardCatalogInflight.set(normalizedKind, task);
+    return task;
+  }
+
+  async function loadPredefinedBoardMembers(board, { refresh = false } = {}) {
+    if (!board || typeof board !== 'object') return { rows: [], asOf: null, error: '无效板块' };
+    const id = String(board.id || board.board_id || '').trim();
+    if (!id) return { rows: [], asOf: null, error: '无效板块代码' };
+
+    const cached = boardMembersCache.get(id);
+    if (!refresh && cached && Date.now() - cached.ts < 90000) {
+      return cached.data;
+    }
+    if (!refresh && boardMembersInflight.has(id)) {
+      return boardMembersInflight.get(id);
+    }
+
+    const task = (async () => {
+      try {
+        // 1. Market-segment boards (科创板/创业板/北交所/沪深主板) filter directly from the full-market snapshot.
+        if (id.startsWith('market:')) {
+          const segment = id.slice('market:'.length);
+          const snap = await ensureMarketSnapshot({ refresh });
+          const rows = [];
+          for (const hit of snap.values()) {
+            if (!hit) continue;
+            if (segment === 'all' || String(hit.board || '').toLowerCase() === segment) {
+              rows.push(snapshotRowToBoardMember(hit));
+            }
+          }
+          const data = { rows, asOf: rows[0]?.as_of || null, provider: 'eastmoney', error: '' };
+          if (rows.length) boardMembersCache.set(id, { data, ts: Date.now() });
+          return data;
+        }
+
+        // 1b. Multi-asset curated pools (ETF / Bond / Commodity / Futures)
+        if (Array.isArray(board.items) && board.items.length) {
+          const sourceKind = String(board.sourceKind || 'fund_nav');
+          const today = daysAgoYmd(0);
+          const startNav = daysAgoYmd(95);
+          const rows = [];
+          const extPatch = {};
+          let providerName = '';
+          let failedCount = 0;
+
+          const fetchOne = async (item) => {
+            const sym = normalizeAssetSymbol(item.symbol || item.asset || '');
+            const code6 = sym.split('.')[0];
+            const baseRow = {
+              symbol: sym,
+              code: code6 || sym,
+              name: String(item.name || sym).trim(),
+              asset_type: item.asset_type || board.assetType || 'etf',
+              price: null,
+              change: null,
+              change_pct: null,
+              amplitude_pct: null,
+              open: null,
+              high: null,
+              low: null,
+              yclose: null,
+              volume: null,
+              amount: null,
+              turnover_rate_pct: null,
+              volume_ratio: null,
+              change_5m_pct: null,
+              change_60d_pct: null,
+              change_ytd_pct: null,
+              float_market_cap: null,
+              total_market_cap: null,
+              pe_dynamic: null,
+              pb: null,
+              limit_up_price: null,
+              limit_down_price: null,
+              board: item.tag || board.badge || null,
+              exchange: sym.includes('.') ? sym.split('.')[1] : (item.exchange || null),
+              listing_date: null,
+              trade_status: null,
+            };
+
+            try {
+              if (sourceKind === 'fund_nav') {
+                const res = await callTool(
+                  'get_fund_detail',
+                  { code: code6, dataset: 'nav', start_date: startNav, end_date: today },
+                  { scope: 'market', refresh },
+                );
+                if (res.ok && Array.isArray(res.rows) && res.rows.length) {
+                  providerName = providerName || res.provider || 'eastmoney_fund';
+                  const bars = normalizeNavRows(res.rows, sym);
+                  const last = bars.at(-1);
+                  const prev = bars.length >= 2 ? bars.at(-2) : null;
+                  const first = bars[0];
+                  const rawLast = res.rows.at(-1) || {};
+                  const price = toNum(last?.close ?? rawLast.unit_nav);
+                  const yclose = toNum(prev?.close);
+                  const change = price !== null && yclose !== null ? Number((price - yclose).toFixed(4)) : null;
+                  const changePct =
+                    toNum(rawLast.daily_change_pct) ??
+                    (price !== null && yclose !== null && yclose > 0 ? Number((((price - yclose) / yclose) * 100).toFixed(2)) : null);
+                  const change60d =
+                    price !== null && first?.close > 0 ? Number((((price - first.close) / first.close) * 100).toFixed(2)) : null;
+                  const sparkPoints = bars.map((b) => toNum(b?.close)).filter((v) => v !== null).slice(-20);
+                  baseRow.price = price;
+                  baseRow.yclose = yclose;
+                  baseRow.change = change;
+                  baseRow.change_pct = changePct;
+                  baseRow.change_60d_pct = change60d;
+                  baseRow.as_of = last?.date || rawLast.date || null;
+                  if (bars.length >= 2) {
+                    previewKlineCache.set(sym, bars.slice(-60));
+                  }
+                  if (sparkPoints.length >= 2) {
+                    extendedSparklineCache.set(sym, { points: sparkPoints, ts: Date.now() });
+                    extPatch[sym] = {
+                      ...(state.watchlistExtended[sym] || {}),
+                      sparkline: sparkPoints,
+                      change_60d_pct: change60d,
+                      yclose,
+                      board: baseRow.board,
+                    };
+                  }
+                  return baseRow;
+                }
+                failedCount += 1;
+                return baseRow;
+              }
+
+              const toolName =
+                sourceKind === 'bond'
+                  ? 'get_bond_market_data'
+                  : sourceKind === 'commodity'
+                    ? 'get_commodity_spot'
+                    : 'get_futures_kline';
+              const res = await callTool(
+                toolName,
+                { asset: sym, start_date: daysAgoYmd(90), end_date: today },
+                { scope: 'market', refresh },
+              );
+              if (res.ok && Array.isArray(res.rows) && res.rows.length) {
+                providerName = providerName || res.provider || '';
+                const bars = normalizeKlineRows(res.rows, sym);
+                const last = bars.at(-1);
+                const prev = bars.length >= 2 ? bars.at(-2) : null;
+                const first = bars[0];
+                if (last) {
+                  const price = toNum(last.close);
+                  const yclose = toNum(prev?.close);
+                  const change = price !== null && yclose !== null ? Number((price - yclose).toFixed(4)) : null;
+                  const changePct =
+                    price !== null && yclose !== null && yclose > 0
+                      ? Number((((price - yclose) / yclose) * 100).toFixed(2))
+                      : null;
+                  const change60d =
+                    price !== null && first?.close > 0 ? Number((((price - first.close) / first.close) * 100).toFixed(2)) : null;
+                  const sparkPoints = bars.map((b) => toNum(b?.close)).filter((v) => v !== null).slice(-20);
+                  baseRow.price = price;
+                  baseRow.open = toNum(last.open);
+                  baseRow.high = toNum(last.high);
+                  baseRow.low = toNum(last.low);
+                  baseRow.yclose = yclose;
+                  baseRow.change = change;
+                  baseRow.change_pct = changePct;
+                  baseRow.volume = toNum(last.volume);
+                  baseRow.amount = toNum(last.amount);
+                  baseRow.change_60d_pct = change60d;
+                  baseRow.as_of = last.date || null;
+                  if (bars.length >= 2) previewKlineCache.set(sym, bars.slice(-60));
+                  if (sparkPoints.length >= 2) {
+                    extendedSparklineCache.set(sym, { points: sparkPoints, ts: Date.now() });
+                    extPatch[sym] = {
+                      ...(state.watchlistExtended[sym] || {}),
+                      sparkline: sparkPoints,
+                      change_60d_pct: change60d,
+                      yclose,
+                      board: baseRow.board,
+                    };
+                  }
+                  return baseRow;
+                }
+              }
+              failedCount += 1;
+              return baseRow;
+            } catch {
+              failedCount += 1;
+              return baseRow;
+            }
+          };
+
+          // Run in bounded concurrency batches of 6 to stay fast without overwhelming DataHub
+          const batchSize = 6;
+          for (let i = 0; i < board.items.length; i += batchSize) {
+            const chunk = board.items.slice(i, i + batchSize);
+            const settled = await Promise.all(chunk.map(fetchOne));
+            rows.push(...settled);
+          }
+
+          if (Object.keys(extPatch).length) {
+            state.watchlistExtended = { ...state.watchlistExtended, ...extPatch };
+            onChange();
+          }
+          const anyPriced = rows.some((r) => r.price !== null);
+          const sourceHint =
+            !anyPriced && failedCount > 0
+              ? sourceKind === 'bond'
+                ? '债券行情数据源待配置（需配置外部债券源）'
+                : sourceKind === 'commodity'
+                  ? '商品现货行情数据源待配置（可切换「商品 ETF 跟踪池」查看实盘净值）'
+                  : sourceKind === 'futures'
+                    ? '期货行情数据源待配置（需配置外部衍生品源）'
+                    : '部分标的净值暂不可用'
+              : '';
+          const data = {
+            rows,
+            asOf: rows.find((r) => r.as_of)?.as_of || null,
+            provider: providerName || null,
+            notice: sourceHint,
+            error: '',
+          };
+          if (rows.length && anyPriced) {
+            boardMembersCache.set(id, { data, ts: Date.now() });
+          }
+          return data;
+        }
+
+        // 2. Eastmoney BK* boards (core index / industry / concept) fetch constituents + merge snapshot in parallel.
+        const kind = board.kind === 'industry' ? 'industry' : 'concept';
+        const boardId = String(board.board_id || id).trim();
+        const [membersRes, snap] = await Promise.all([
+          callTool('get_index_basicinfo', { kind, board_id: boardId }, { scope: 'market', refresh }),
+          ensureMarketSnapshot({ refresh }),
+        ]);
+
+        const rawMembers = membersRes.ok && Array.isArray(membersRes.rows) ? membersRes.rows : [];
+        const rows = [];
+        const seen = new Set();
+        const extPatch = {};
+        for (const item of rawMembers) {
+          const code = String(item?.code || '').trim();
+          if (!code) continue;
+          const mkt = item?.market === 1 ? 'SH' : item?.market === 0 ? 'SZ' : '';
+          const sym = normalizeAssetSymbol(item?.asset || (mkt ? `${code}.${mkt}` : code));
+          if (!sym || seen.has(sym)) continue;
+          seen.add(sym);
+          const hit = snap.get(sym);
+          const merged = snapshotRowToBoardMember(hit, sym, item?.name || '');
+          rows.push(merged);
+          if (hit) {
+            extPatch[sym] = {
+              ...(state.watchlistExtended[sym] || {}),
+              turnover_rate_pct: merged.turnover_rate_pct,
+              volume_ratio: merged.volume_ratio,
+              change_5m_pct: merged.change_5m_pct,
+              change_60d_pct: merged.change_60d_pct,
+              change_ytd_pct: merged.change_ytd_pct,
+              float_market_cap: merged.float_market_cap,
+              total_market_cap: merged.total_market_cap,
+              pe_dynamic: merged.pe_dynamic,
+              pb: merged.pb,
+              limit_up_price: merged.limit_up_price,
+              limit_down_price: merged.limit_down_price,
+              board: merged.board,
+              exchange: merged.exchange,
+              listing_date: merged.listing_date,
+              yclose: merged.yclose,
+            };
+          }
+        }
+        if (Object.keys(extPatch).length) {
+          state.watchlistExtended = { ...state.watchlistExtended, ...extPatch };
+        }
+        const data = {
+          rows,
+          asOf: membersRes.asOf || null,
+          provider: membersRes.provider || 'eastmoney',
+          error: rows.length ? '' : '暂未获取到该板块成分股',
+        };
+        if (rows.length) {
+          boardMembersCache.set(id, { data, ts: Date.now() });
+        }
+        return data;
+      } catch (err) {
+        safeLog('watchlist_board_members_failed', { board: id, status: err?.code || 'failed' });
+        return cached?.data || { rows: [], asOf: null, error: err?.message || '成分股读取失败' };
+      } finally {
+        boardMembersInflight.delete(id);
+      }
+    })();
+
+    boardMembersInflight.set(id, task);
+    return task;
+  }
+
   async function loadWatchlistQuotes(rawSymbols = [], { refresh = false } = {}) {
     const unique = [];
     const seen = new Set();
@@ -1595,6 +2047,323 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
     }
   }
 
+  async function loadWatchlistExtendedMetrics(
+    rawSymbols = [],
+    {
+      needMarketSnapshot = false,
+      needSparkline = false,
+      needProfile = false,
+      needMargin = false,
+      refresh = false,
+    } = {},
+  ) {
+    const symbols = [];
+    const stocks = [];
+    const seen = new Set();
+    for (const raw of rawSymbols || []) {
+      const sym = normalizeAssetSymbol(raw);
+      if (!sym || seen.has(sym)) continue;
+      const type = detectAssetType(sym);
+      seen.add(sym);
+      symbols.push({ sym, type });
+      if (type === 'stock') stocks.push(sym);
+    }
+    if (!symbols.length) return state.watchlistExtended;
+
+    const mergeExt = (sym, patch) => {
+      const prev = state.watchlistExtended[sym] || {};
+      state.watchlistExtended = {
+        ...state.watchlistExtended,
+        [sym]: { ...prev, ...patch },
+      };
+    };
+
+    const now = Date.now();
+    let changed = false;
+
+    // 1. Single cached full-market snapshot brings turnover, volume ratio, 60d/YTD, mcap, PE/PB, limit prices, board.
+    if (needMarketSnapshot) {
+      try {
+        await ensureMarketSnapshot({ refresh });
+        for (const sym of stocks) {
+          const hit = marketSnapshotMap.get(sym);
+          if (!hit) continue;
+          mergeExt(sym, {
+            turnover_rate_pct: toNum(hit.turnover_rate_pct),
+            volume_ratio: toNum(hit.volume_ratio),
+            change_5m_pct: toNum(hit.change_5m_pct),
+            change_60d_pct: toNum(hit.change_60d_pct),
+            change_ytd_pct: toNum(hit.change_ytd_pct),
+            float_market_cap: toNum(hit.float_market_cap),
+            total_market_cap: toNum(hit.total_market_cap),
+            pe_dynamic: toNum(hit.pe_dynamic ?? hit.pe_ttm),
+            pb: toNum(hit.pb ?? hit.pb_mrq),
+            limit_up_price: toNum(hit.limit_up_price),
+            limit_down_price: toNum(hit.limit_down_price),
+            board: hit.board || null,
+            exchange: hit.exchange || null,
+            listing_date: hit.listing_date || null,
+            yclose: toNum(hit.yclose ?? hit.prev_close),
+          });
+          changed = true;
+        }
+        if (changed) onChange();
+      } catch {
+        safeLog('watchlist_extended_snapshot_failed');
+      }
+    }
+
+    // 2. Lazy per-symbol sparklines (recent 20 closes; reuses previewKlineCache, supports stock/etf/fund/index).
+    if (needSparkline) {
+      for (const { sym, type } of symbols) {
+        const cached = extendedSparklineCache.get(sym);
+        if (!refresh && cached && Date.now() - cached.ts < 300000) {
+          if (!state.watchlistExtended[sym]?.sparkline?.length) {
+            mergeExt(sym, { sparkline: cached.points });
+            changed = true;
+          }
+          continue;
+        }
+        const previewBars = previewKlineCache.get(sym) || cache.get(`${type}:${sym}`)?.klineRows;
+        if (!refresh && Array.isArray(previewBars) && previewBars.length >= 2) {
+          const pts = previewBars.map((b) => toNum(b?.close)).filter((v) => v !== null).slice(-20);
+          if (pts.length >= 2) {
+            extendedSparklineCache.set(sym, { points: pts, ts: Date.now() });
+            mergeExt(sym, { sparkline: pts });
+            changed = true;
+            continue;
+          }
+        }
+        const key = `spark:${sym}`;
+        if (extendedInflight.has(key)) continue;
+        extendedInflight.add(key);
+        void (async () => {
+          try {
+            let bars = [];
+            if (type === 'index') {
+              const res = await callTool(
+                'get_index_kline',
+                { index: sym, start_date: daysAgoYmd(60), end_date: daysAgoYmd(0) },
+                { scope: 'market', refresh: false },
+              );
+              bars = res.ok ? normalizeKlineRows(res.rows, sym) : [];
+            } else if (type === 'etf' || type === 'fund') {
+              const res = await callTool(
+                'get_fund_detail',
+                { code: sym.split('.')[0], dataset: 'nav', start_date: daysAgoYmd(60), end_date: daysAgoYmd(0) },
+                { scope: 'market', refresh: false },
+              );
+              bars = res.ok ? normalizeNavRows(res.rows, sym) : [];
+            } else if (type === 'stock') {
+              const args = {
+                asset: sym,
+                view: 'history',
+                start_date: daysAgoYmd(60),
+                end_date: daysAgoYmd(1),
+                frequency: 'daily',
+                adjustment: DEFAULT_KLINE_ADJUSTMENT,
+              };
+              try {
+                const res = await callTool('get_stock_kline', args, { scope: 'market', refresh: false });
+                bars = res.ok ? normalizeKlineRows(res.rows, sym) : [];
+              } catch {
+                bars = [];
+              }
+              if (!bars.length) {
+                try {
+                  const res = await callTool('get_stock_kline', { asset: sym, view: 'tencent_qfq_recent' }, { scope: 'market', refresh: false });
+                  bars = res.ok ? normalizeKlineRows(res.rows, sym) : [];
+                } catch {
+                  bars = [];
+                }
+              }
+              if (!bars.length) {
+                const res = await callTool('get_stock_kline', { asset: sym, view: 'sina_recent' }, { scope: 'market', refresh: false });
+                bars = res.ok ? normalizeKlineRows(res.rows, sym) : [];
+              }
+            }
+            const points = bars.map((r) => toNum(r?.close)).filter((v) => v !== null).slice(-20);
+            if (points.length >= 2) {
+              extendedSparklineCache.set(sym, { points, ts: Date.now() });
+              if (!previewKlineCache.has(sym) && bars.length) {
+                previewKlineCache.set(sym, bars.slice(-60));
+              }
+              mergeExt(sym, { sparkline: points });
+              onChange();
+            }
+          } catch {
+            safeLog('watchlist_sparkline_failed', { symbol: sym });
+          } finally {
+            extendedInflight.delete(key);
+          }
+        })();
+      }
+      if (changed) onChange();
+    }
+
+    // 3. Lazy per-symbol company profile industry (cached 15 min).
+    if (needProfile) {
+      for (const sym of stocks) {
+        const cached = extendedProfileCache.get(sym);
+        if (!refresh && cached && Date.now() - cached.ts < 900000) {
+          mergeExt(sym, { industry: cached.industry });
+          continue;
+        }
+        const key = `prof:${sym}`;
+        if (extendedInflight.has(key)) continue;
+        extendedInflight.add(key);
+        void callTool('get_stock_company_profile', { asset: sym, dataset: 'profile' }, { scope: 'market', refresh: false })
+          .then((res) => {
+            const row = res.ok && Array.isArray(res.rows) ? res.rows[0] : null;
+            const industry = String(
+              row?.EM2016 || row?.INDUSTRY || row?.industry || row?.sw_industry || row?.sector || '',
+            ).trim();
+            if (industry) {
+              extendedProfileCache.set(sym, { industry, ts: Date.now() });
+              mergeExt(sym, { industry });
+              onChange();
+            }
+          })
+          .catch(() => {
+            safeLog('watchlist_profile_failed', { symbol: sym });
+          })
+          .finally(() => {
+            extendedInflight.delete(key);
+          });
+      }
+    }
+
+    // 4. Lazy per-symbol margin balance (融资余额 / 融券余额, cached 5 min).
+    if (needMargin) {
+      for (const sym of stocks) {
+        const cached = extendedMarginCache.get(sym);
+        if (!refresh && cached && Date.now() - cached.ts < 300000) {
+          mergeExt(sym, cached.data);
+          continue;
+        }
+        const key = `margin:${sym}`;
+        if (extendedInflight.has(key)) continue;
+        extendedInflight.add(key);
+        void callTool(
+          'get_stock_margin_trading',
+          { asset: sym, start_date: daysAgoYmd(20), end_date: daysAgoYmd(0) },
+          { scope: 'market', refresh: false },
+        )
+          .then((res) => {
+            const rows = res.ok && Array.isArray(res.rows) ? res.rows : [];
+            const latest = rows.at(-1);
+            if (!latest) return;
+            const data = {
+              margin_buy_balance: toNum(latest.rzye ?? latest.margin_buy_balance ?? latest.fin_balance),
+              margin_sell_balance: toNum(latest.rqye ?? latest.margin_sell_balance ?? latest.sec_balance),
+            };
+            extendedMarginCache.set(sym, { data, ts: Date.now() });
+            mergeExt(sym, data);
+            onChange();
+          })
+          .catch(() => {
+            safeLog('watchlist_margin_failed', { symbol: sym });
+          })
+          .finally(() => {
+            extendedInflight.delete(key);
+          });
+      }
+    }
+
+    return state.watchlistExtended;
+  }
+
+  async function loadWatchlistPreviewIntel(rawSymbol, tab = 'news', { refresh = false } = {}) {
+    const sym = normalizeAssetSymbol(rawSymbol);
+    const type = detectAssetType(sym);
+    if (!sym || type !== 'stock') return null;
+
+    const mode = ['news', 'announcements', 'fundFlow'].includes(tab) ? tab : 'news';
+    const cacheKey = `${sym}:${mode}`;
+    const existing = state.watchlistPreviewIntel[sym] || {};
+    const updateIntel = (patch) => {
+      state.watchlistPreviewIntel = {
+        ...state.watchlistPreviewIntel,
+        [sym]: { ...(state.watchlistPreviewIntel[sym] || {}), ...patch },
+      };
+      onChange();
+    };
+
+    const cached = previewIntelCache.get(cacheKey);
+    if (!refresh && cached && Date.now() - cached.ts < 180000) {
+      if (!existing[`${mode}Loaded`]) {
+        updateIntel({ [mode]: cached.rows, [`${mode}Loaded`]: true, [`${mode}Loading`]: false });
+      }
+      return cached.rows;
+    }
+
+    // Reuse already-loaded stock detail snapshot if available (zero network request).
+    const stockEntry = cache.get(`stock:${sym}`);
+    if (!refresh && stockEntry) {
+      const reused =
+        mode === 'news'
+          ? stockEntry.news
+          : mode === 'announcements'
+            ? stockEntry.announcements
+            : stockEntry.fundFlow;
+      if (Array.isArray(reused) && reused.length) {
+        previewIntelCache.set(cacheKey, { rows: reused, ts: Date.now() });
+        updateIntel({ [mode]: reused, [`${mode}Loaded`]: true, [`${mode}Loading`]: false });
+        return reused;
+      }
+    }
+
+    const inflightKey = `previewIntel:${cacheKey}`;
+    if (extendedInflight.has(inflightKey)) return null;
+    extendedInflight.add(inflightKey);
+    updateIntel({ [`${mode}Loading`]: true });
+
+    try {
+      let rows = [];
+      if (mode === 'news') {
+        const res = await callTool('get_stock_news', { asset: sym, limit: 8 }, { scope: 'intel', refresh });
+        if (res.ok && Array.isArray(res.rows)) rows = res.rows;
+      } else if (mode === 'announcements') {
+        try {
+          const disc = await callTool(
+            'get_stock_disclosure',
+            { asset: sym, dataset: 'list', page: 1 },
+            { scope: 'intel', refresh },
+          );
+          if (disc.ok && Array.isArray(disc.rows) && disc.rows.length) {
+            rows = normalizeDisclosureRows(disc.rows, sym);
+          }
+        } catch {
+          rows = [];
+        }
+        if (!rows.length) {
+          const fallback = await callTool(
+            'get_company_announcements',
+            { asset: sym, start_date: daysAgoYmd(30), end_date: daysAgoYmd(0), limit: 8 },
+            { scope: 'intel', refresh },
+          );
+          if (fallback.ok && Array.isArray(fallback.rows)) rows = fallback.rows;
+        }
+      } else if (mode === 'fundFlow') {
+        const res = await callTool(
+          'get_stock_fund_flow',
+          { asset: sym, start_date: daysAgoYmd(25), end_date: daysAgoYmd(0) },
+          { scope: 'market', refresh },
+        );
+        if (res.ok && Array.isArray(res.rows)) rows = res.rows;
+      }
+      previewIntelCache.set(cacheKey, { rows, ts: Date.now() });
+      updateIntel({ [mode]: rows, [`${mode}Loaded`]: true, [`${mode}Loading`]: false });
+      return rows;
+    } catch {
+      safeLog('watchlist_preview_intel_failed', { symbol: sym, mode });
+      updateIntel({ [`${mode}Loaded`]: true, [`${mode}Loading`]: false });
+      return [];
+    } finally {
+      extendedInflight.delete(inflightKey);
+    }
+  }
+
   async function loadPreviewKline(rawSymbol, explicitType = '') {
     const sym = normalizeAssetSymbol(rawSymbol);
     const type = detectAssetType(sym, explicitType);
@@ -1685,6 +2454,14 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
         if (bars.length) {
           const recent = bars.slice(-60);
           previewKlineCache.set(sym, recent);
+          const sparkPoints = recent.map((b) => toNum(b?.close)).filter((v) => v !== null).slice(-20);
+          if (sparkPoints.length >= 2) {
+            extendedSparklineCache.set(sym, { points: sparkPoints, ts: Date.now() });
+            state.watchlistExtended = {
+              ...state.watchlistExtended,
+              [sym]: { ...(state.watchlistExtended[sym] || {}), sparkline: sparkPoints },
+            };
+          }
           if (ticket === previewGen && state.previewSymbol === sym) {
             state.previewBars = recent;
             onChange();
@@ -2045,6 +2822,11 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
     loadMoreMargin,
     loadMoreResearch,
     loadWatchlistQuotes,
+    loadWatchlistExtendedMetrics,
+    loadWatchlistPreviewIntel,
+    loadPredefinedBoardCatalog,
+    loadPredefinedBoardMembers,
+    getMarketSegmentStats,
     loadPreviewKline,
     loadOlderKline,
     switchKlineAdjustment,
@@ -2073,6 +2855,18 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
       previewInflightSym = '';
       previewInflightPromise = null;
       state.watchlistQuotes = {};
+      state.watchlistExtended = {};
+      state.watchlistPreviewIntel = {};
+      marketSnapshotMap.clear();
+      marketSnapshotTs = 0;
+      boardCatalogCache.clear();
+      boardCatalogInflight.clear();
+      boardMembersCache.clear();
+      boardMembersInflight.clear();
+      extendedSparklineCache.clear();
+      extendedProfileCache.clear();
+      extendedMarginCache.clear();
+      previewIntelCache.clear();
       state.previewSymbol = '';
       state.previewBars = [];
     },

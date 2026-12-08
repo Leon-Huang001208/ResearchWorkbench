@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ComponentPropsWithoutRef, KeyboardEvent, ReactNode } from 'react';
+import { ShellIcon } from './icons';
 
 export type Tone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
@@ -837,6 +838,50 @@ function StateLoadingSkeleton({ layout }: { layout: StateViewLoadingLayout }) {
         </div>
       ))}
     </div>
+  );
+}
+
+export function RefreshButton({
+  label = '刷新',
+  loadingLabel = '刷新中…',
+  loading = false,
+  iconOnly = false,
+  size = 'sm',
+  type = 'button',
+  disabled,
+  className,
+  title,
+  'aria-label': ariaLabel,
+  ...props
+}: Omit<ComponentPropsWithoutRef<'button'>, 'children'> & {
+  label?: string;
+  loadingLabel?: string;
+  loading?: boolean;
+  iconOnly?: boolean;
+  size?: 'sm' | 'md';
+}) {
+  const isLoading = Boolean(loading);
+  const text = isLoading ? loadingLabel : label;
+  const resolvedAriaLabel = ariaLabel ?? (iconOnly ? text : undefined);
+  const resolvedTitle = title ?? (iconOnly ? text : undefined);
+  return (
+    <button
+      {...props}
+      type={type}
+      className={joinClasses('rwb-refresh-btn', className)}
+      data-size={size}
+      data-icon-only={iconOnly ? 'true' : undefined}
+      data-loading={isLoading ? 'true' : undefined}
+      aria-busy={isLoading || undefined}
+      aria-label={resolvedAriaLabel}
+      title={resolvedTitle}
+      disabled={disabled ?? isLoading}
+    >
+      <span className="rwb-refresh-icon" aria-hidden="true">
+        <ShellIcon name="refresh" />
+      </span>
+      {!iconOnly ? <span className="rwb-refresh-label">{text}</span> : null}
+    </button>
   );
 }
 

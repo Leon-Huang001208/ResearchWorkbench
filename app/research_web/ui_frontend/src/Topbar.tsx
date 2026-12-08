@@ -102,6 +102,7 @@ export interface TopbarProps {
   hasContextControl?: boolean;
   hasSidebarControl?: boolean;
   contextOpen?: boolean;
+  settingsActive?: boolean;
   runtimeStatus: { label: string; tone: 'warning' | 'danger'; title: string } | null;
   searchResults: SearchResultsModel;
 }
@@ -214,6 +215,7 @@ export function Topbar({
   contextOpen = false,
   runtimeStatus,
   searchResults,
+  settingsActive,
 }: TopbarProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [navState, setNavState] = useState(() => {
@@ -686,32 +688,41 @@ export function Topbar({
         </div>
       </div>
 
-      {(hasContextControl || runtimeStatus) ? (
-        <div className="topbar-right">
-          {hasContextControl ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="topbar-context-button"
-              data-toggle-context=""
-              aria-expanded={Boolean(contextOpen)}
-            >
-              <ShellIcon name="panel" />
-              <span>研究空间</span>
-            </Button>
-          ) : null}
-          {runtimeStatus ? (
-            <a
-              href="#/settings/model"
-              className={`runtime-status ${runtimeStatus.tone}`}
-              title={runtimeStatus.title}
-            >
-              <span className="tiny-dot" aria-hidden="true" />
-              {runtimeStatus.label}
-            </a>
-          ) : null}
+      <div className="topbar-right">
+        {hasContextControl ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="topbar-context-button"
+            data-toggle-context=""
+            aria-expanded={Boolean(contextOpen)}
+          >
+            <ShellIcon name="panel" />
+            <span>研究空间</span>
+          </Button>
+        ) : null}
+        {runtimeStatus ? (
+          <a
+            href="#/settings/model"
+            className={`runtime-status ${runtimeStatus.tone}`}
+            title={runtimeStatus.title}
+          >
+            <span className="tiny-dot" aria-hidden="true" />
+            {runtimeStatus.label}
+          </a>
+        ) : null}
+        <div className="navigation-footer rwb-topbar-footer">
+          <a
+            href="#/settings/general"
+            className={`rwb-topbar-nav-btn rwb-topbar-settings-btn rail-link rail-settings${settingsActive ? ' is-active active' : ''}`}
+            title="设置"
+            aria-label="设置"
+            aria-current={settingsActive ? 'page' : undefined}
+          >
+            <ShellIcon name="settings" />
+          </a>
         </div>
-      ) : null}
+      </div>
     </header>
   );
 }

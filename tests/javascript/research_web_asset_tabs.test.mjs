@@ -234,7 +234,7 @@ test('non-history updates never reconfigure the existing chart or its selected d
 test('same-asset route executes only topic loaders and preserves the main scroll position', async () => {
   const app = await readFile(new URL('../../app/research_web/ui/app.mjs', import.meta.url), 'utf8');
   const source = app.slice(app.indexOf('async function showRoute()'), app.indexOf('async function loadConnectionConfiguration'));
-  const { normalizeAssetSymbol } = await import('../../app/research_web/ui/asset-datahub.mjs');
+  const { normalizeAssetSymbol, detectAssetType } = await import('../../app/research_web/ui/asset-datahub.mjs');
   const state = { route: route('overview'), error: '' };
   const scroller = { scrollTop: 670, scrollTo() { throw new Error('tab navigation must not reset the main scroll'); } };
   const page = { dataset: { assetIdentity: 'stock:600519.SH' } };
@@ -247,8 +247,8 @@ test('same-asset route executes only topic loaders and preserves the main scroll
       activate: async (targetRoute) => { calls.push(`datahub:${targetRoute.assetView}`); },
     },
   };
-  const bindings = { isNativeFinGPTEntry, nativeFinGPT: () => true, qaActive: () => false, catalog: {}, location: { hash: '#/assets?view=news&asset=600519.SH&asset_type=stock' }, history: {}, legacyRouteTarget: () => null, parseRoute: () => route('news'), normalizeAssetSymbol, render: () => calls.push('render'), root: { querySelector: () => page }, assetBridge, isAssetPage: () => true, state, safeLog: () => {}, document: { querySelector: () => scroller }, controller: { open() { throw new Error('full navigation must not execute'); } } };
-  const show = new Function(...Object.keys(bindings), `let pageGeneration=1; let workbenchBusy=false; ${source}; return showRoute;`)(...Object.values(bindings));
+  const bindings = { isNativeFinGPTEntry, nativeFinGPT: () => true, qaActive: () => false, catalog: {}, location: { hash: '#/assets?view=news&asset=600519.SH&asset_type=stock' }, history: {}, legacyRouteTarget: () => null, parseRoute: () => route('news'), normalizeAssetSymbol, detectAssetType, settingsOverlay: { planTransition: () => 'full', markInitialized() {} }, workbench: {}, resetSettingsRequests: () => {}, loadSettingsSection: async () => {}, isSettingsOverlayRoute: () => false, render: () => calls.push('render'), root: { querySelector: () => page }, assetBridge, isAssetPage: () => true, state, safeLog: () => {}, document: { querySelector: () => scroller }, controller: { open() { throw new Error('full navigation must not execute'); } } };
+  const show = new Function(...Object.keys(bindings), `let pageGeneration=1; let settingsOverlayGeneration=0; let workbenchBusy=false; ${source}; return showRoute;`)(...Object.values(bindings));
   await show();
   assert.equal(scroller.scrollTop, 670);
   assert.equal(state.route.assetView, 'news');

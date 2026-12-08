@@ -150,9 +150,11 @@ export function createAihotController({ fetcher = (...args) => fetch(...args), o
       await navigator.clipboard.writeText(value);
       if(ticket !== generation || state.detail !== item)return;
       item.actionNotice = '已复制';
+      globalThis.window?.__RWB_TOAST__?.show(kind === 'markdown' ? '已复制文章 Markdown' : '已复制文章链接', { tone: 'success', duration: 2200, dedupeKey: 'aihot-copy' });
     } catch {
       if(ticket !== generation || state.detail !== item)return;
       item.actionNotice = '复制失败，请允许剪贴板访问或使用导出。';
+      globalThis.window?.__RWB_TOAST__?.show('复制失败，请允许剪贴板访问', { tone: 'warning', dedupeKey: 'aihot-copy' });
       safeLog('aihot_copy_failed',{status:'failed'});
     }
     onChange();

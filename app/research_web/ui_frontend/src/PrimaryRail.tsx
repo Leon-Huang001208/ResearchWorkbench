@@ -181,48 +181,6 @@ interface TooltipState {
 
 type DockOverlayState = FlyoutState | TooltipState | null;
 
-function RailLink({
-  href,
-  title,
-  glyphName,
-  glyph,
-  active,
-  extra = '',
-  onHoverEnter,
-  onHoverLeave,
-  onClick,
-}: RailLinkItem & {
-  extra?: string;
-  onHoverEnter?: (el: HTMLElement) => void;
-  onHoverLeave?: () => void;
-  onClick?: () => void;
-}) {
-  const iconName =
-    glyphName && hasShellIcon(glyphName)
-      ? glyphName
-      : glyph && hasShellIcon(glyph)
-        ? glyph
-        : 'document';
-  return (
-    <a
-      href={href}
-      className={`rail-link ${extra} ${active ? 'active' : ''}`.trim()}
-      aria-label={title}
-      aria-current={active ? 'page' : undefined}
-      onMouseEnter={(e) => onHoverEnter?.(e.currentTarget)}
-      onMouseLeave={() => onHoverLeave?.()}
-      onFocus={(e) => onHoverEnter?.(e.currentTarget)}
-      onBlur={() => onHoverLeave?.()}
-      onClick={() => onClick?.()}
-    >
-      <span className="rail-icon" aria-hidden="true">
-        <ShellIcon name={iconName} />
-      </span>
-      <span className="rail-label">{title}</span>
-    </a>
-  );
-}
-
 export function PrimaryRail({ page, links }: PrimaryRailProps) {
   const [currentHash, setCurrentHash] = useState(() =>
     normalizeRouteHash(typeof window !== 'undefined' ? window.location?.hash || '' : ''),
@@ -443,19 +401,6 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
             </a>
           );
         })}
-      </div>
-
-      <div className="navigation-footer rwb-dock-footer">
-        <RailLink
-          href="#/settings/general"
-          extra="rail-settings"
-          title="设置"
-          glyphName="settings"
-          active={page === 'settings' || page === 'account'}
-          onHoverEnter={(el) => openSimpleTooltip('设置', el)}
-          onHoverLeave={scheduleClose}
-          onClick={closeImmediately}
-        />
       </div>
 
       {overlay && typeof document !== 'undefined'

@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Badge,
   Button,
   Field,
   GlassCard,
   GlassSurface,
+  RefreshButton,
   SecretInput,
   SegmentedControl,
   Select,
@@ -2056,7 +2057,7 @@ function isRestrictedCustomModelProvider(): boolean {
   return Boolean(
     dataset?.rwbModelPolicy === 'official-only' ||
       dataset?.rwbPrimary === 'false' ||
-      (dataset && 'rwbPrimary' in dataset && (globalThis as Record<string, unknown>).__RWB_ACCOUNT__),
+      (Boolean((globalThis as Record<string, unknown>).__RWB_ACCOUNT__) && dataset?.rwbPrimary !== 'true'),
   );
 }
 
@@ -2202,6 +2203,7 @@ function ModelSettingsTab({
   runtimeRefreshErrorCode,
   runtimeRefreshErrorStatus,
   onRefreshRuntime,
+  onSubpageChange,
   busy,
 }: {
   runtime: RuntimeDiagnosticData | null;
@@ -2215,6 +2217,7 @@ function ModelSettingsTab({
   runtimeRefreshErrorCode?: string;
   runtimeRefreshErrorStatus?: number | null;
   onRefreshRuntime?: () => void;
+  onSubpageChange?: (subpage: { label: string; onBack: () => void } | null) => void;
   busy: boolean;
 }) {
   const credentialStorageMap: Record<string, string> = {
@@ -2835,6 +2838,253 @@ function ModelSettingsTab({
     return editingItem ? <div className="rwb-sp-subpanel">{formBody}</div> : formBody;
   };
 
+  const closeAddSubpage = () => {
+    setAdding(false);
+    setProfileError('');
+  };
+
+  useEffect(() => {
+    if (!onSubpageChange) return;
+    if (adding) {
+      onSubpageChange({
+        label: '新增服务商',
+        onBack: () => {
+          setAdding(false);
+          setProfileError('');
+        },
+      });
+    } else {
+      onSubpageChange(null);
+    }
+    return () => {
+      onSubpageChange(null);
+    };
+  }, [adding, onSubpageChange]);
+
+  const renderAddSubpageForm = () => {
+    const compatible = draft.provider === 'openai-compatible';
+    const keyless = compatible && draft.credential_mode === 'none';
+    const officialChoices = officialModels.some((m) => m.id === draft.model)
+      ? officialModels
+      : [{ id: draft.model, name: draft.model }, ...officialModels];
+    const compatPresets = compatible ? compatibleModelPresets(draft) : [];
+    const isCustomModel =
+      compatible && (compatPresets.length === 0 || !compatPresets.some(([id]) => id === draft.model));
+
+    return (
+      <div className="rwb-sp-subpage" data-model-add-subpage="true">
+        <div className="rwb-sp-subpage-head">
+          <div className="rwb-sp-row-copy">
+            <h2 className="rwb-sp-subpage-title">新增模型服务商</h2>
+            <span className="rwb-sp-row-desc">
+              选择常用厂商快速填充接口地址与默认模型，凭据独立保存于系统凭据库。
+            </span>
+          </div>
+        </div>
+
+        <div className="rwb-sp-card rwb-sp-subpage-card">
+          {profileError ? (
+            <div className="rwb-sp-substatus is-danger">
+              <span className="rwb-sp-dot is-danger" aria-hidden="true" />
+              <span>{profileError}</span>
+            </div>
+          ) : null}
+
+          <div className="rwb-sp-subpage-body">
+            <div className="rwb-sp-field is-full">
+              <span className="rwb-sp-field-label">服务商预设</span>
+              <div className="rwb-sp-channel-quick-bar">
+                {QUICK_ADD_PRESETS.filter(
+                  (p) => !customRestricted || p.provider === 'deepseek-official',
+                ).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`rwb-sp-channel-quick-btn${addPresetId === preset.id ? ' is-selected' : ''}`}
+                    disabled={locked}
+                    onClick={() => applyQuickPreset(preset)}
+                  >
+                    {preset.iconSrc ? (
+                      <img src={preset.iconSrc} alt="" className="rwb-sp-channel-quick-icon" />
+                    ) : (
+                      <ShellIcon name="plug" className="rwb-sp-channel-quick-icon" />
+                    )}
+                    <span>{preset.label}</span>
+                  </button>
+                ))}
+              </div>
+              {customRestricted ? (
+                <span className="rwb-sp-field-hint">
+                  当前服务器租户模式仅允许官方模型连接；如需自定义兼容服务商，请使用主管理员账号。
+                </span>
+              ) : null}
+            </div>
+
+            <div className="rwb-sp-subpage-grid">
+              <div className="rwb-sp-field">
+                <label className="rwb-sp-field-label" htmlFor="rwb-add-model-name">
+                  连接名称
+                </label>
+                <input
+                  id="rwb-add-model-name"
+                  type="text"
+                  className="rwb-sp-subpage-input"
+                  aria-label="连接名称"
+                  maxLength={80}
+                  value={draft.name}
+                  disabled={locked}
+                  placeholder="例如 DeepSeek 官方"
+                  onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
+                />
+              </div>
+
+              {!compatible ? (
+                <div className="rwb-sp-field">
+                  <span className="rwb-sp-field-label">默认模型</span>
+                  <SettingsSelect
+                    id="rwb-model-official-id"
+                    name="model_official_id"
+                    label="默认模型"
+                    value={draft.model}
+                    options={officialChoices.map((m) => [
+                      m.id,
+                      m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id,
+                    ] as const)}
+                    onChange={(next) => setDraft((prev) => ({ ...prev, model: next }))}
+                  />
+                </div>
+              ) : (
+                <div className="rwb-sp-field">
+                  <span className="rwb-sp-field-label">认证方式</span>
+                  <SettingsSelect
+                    id="rwb-model-auth-mode"
+                    name="model_auth_mode"
+                    label="认证方式"
+                    value={draft.credential_mode}
+                    options={[
+                      ['api_key', 'API Key'],
+                      ['none', '本机服务，无需 Key'],
+                    ]}
+                    onChange={(next) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        credential_mode: next === 'none' ? 'none' : 'api_key',
+                      }))
+                    }
+                  />
+                </div>
+              )}
+
+              {compatible ? (
+                <>
+                  <div className="rwb-sp-field is-full">
+                    <label className="rwb-sp-field-label" htmlFor="rwb-add-model-url">
+                      服务地址
+                    </label>
+                    <input
+                      id="rwb-add-model-url"
+                      type="url"
+                      className="rwb-sp-subpage-input"
+                      aria-label="服务地址"
+                      value={draft.base_url}
+                      disabled={locked}
+                      placeholder="https://api.example.com/v1"
+                      onChange={(e) => setDraft((prev) => ({ ...prev, base_url: e.target.value }))}
+                    />
+                    <span className="rwb-sp-field-hint">OpenAI Chat Completions 兼容 Base URL。</span>
+                  </div>
+
+                  {compatPresets.length > 0 ? (
+                    <div className={`rwb-sp-field${isCustomModel ? '' : ' is-full'}`}>
+                      <span className="rwb-sp-field-label">默认模型</span>
+                      <SettingsSelect
+                        id="rwb-model-compat-preset"
+                        name="model_compat_preset"
+                        label="默认模型"
+                        value={isCustomModel ? '__custom__' : draft.model}
+                        options={[...compatPresets, ['__custom__', '自定义模型 ID…'] as const]}
+                        onChange={(next) => {
+                          if (next === '__custom__') {
+                            setDraft((prev) => ({
+                              ...prev,
+                              model: compatPresets.some(([id]) => id === prev.model) ? '' : prev.model,
+                            }));
+                          } else {
+                            setDraft((prev) => ({ ...prev, model: next }));
+                          }
+                        }}
+                      />
+                    </div>
+                  ) : null}
+
+                  {isCustomModel ? (
+                    <div className={`rwb-sp-field${compatPresets.length > 0 ? '' : ' is-full'}`}>
+                      <label className="rwb-sp-field-label" htmlFor="rwb-add-model-id">
+                        模型 ID
+                      </label>
+                      <input
+                        id="rwb-add-model-id"
+                        type="text"
+                        className="rwb-sp-subpage-input"
+                        aria-label="模型 ID"
+                        value={draft.model}
+                        disabled={locked}
+                        placeholder="例如 gpt-6.2-sol"
+                        onChange={(e) => setDraft((prev) => ({ ...prev, model: e.target.value }))}
+                      />
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+
+              {!keyless ? (
+                <div className="rwb-sp-field is-full">
+                  <label className="rwb-sp-field-label" htmlFor="rwb-add-model-key">
+                    API Key
+                  </label>
+                  <input
+                    id="rwb-add-model-key"
+                    type="password"
+                    className="rwb-sp-subpage-input"
+                    aria-label="API Key"
+                    autoComplete="new-password"
+                    spellCheck={false}
+                    value={draft.api_key}
+                    disabled={locked}
+                    placeholder="填写 API Key（可稍后配置）"
+                    onChange={(e) => setDraft((prev) => ({ ...prev, api_key: e.target.value }))}
+                  />
+                  <span className="rwb-sp-field-hint">
+                    各连接独立存于系统凭据库，提交即清空、不回填。
+                  </span>
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="rwb-sp-form-footer rwb-sp-subpage-footer">
+            <button
+              type="button"
+              className="rwb-sp-btn"
+              disabled={profileBusy}
+              onClick={closeAddSubpage}
+            >
+              返回
+            </button>
+            <button
+              type="button"
+              className="rwb-sp-btn is-primary"
+              disabled={locked}
+              onClick={() => void handleSaveProfile(null, false)}
+            >
+              {profileBusy ? '保存中…' : '保存连接'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div
       className="rwb-settings-stack"
@@ -2846,16 +3096,15 @@ function ModelSettingsTab({
           tone="danger"
           title="模型运行时诊断异常"
           actions={
-            <button
-              type="button"
-              className="rwb-sp-btn"
+            <RefreshButton
+              size="sm"
+              label="刷新诊断"
+              loading={Boolean(busy)}
+              disabled={busy}
               data-refresh="true"
               data-runtime-refresh="true"
-              disabled={busy}
               onClick={() => onRefreshRuntime?.()}
-            >
-              刷新诊断
-            </button>
+            />
           }
         >
           {runtimeErrorStatus
@@ -2864,30 +3113,8 @@ function ModelSettingsTab({
         </StatusBanner>
       ) : null}
       {adding ? (
-        <div className="rwb-sp-group">
-          <div className="rwb-sp-group-header">
-            <h2 className="rwb-sp-group-title">新增模型服务商</h2>
-            <button
-              type="button"
-              className="rwb-sp-btn"
-              disabled={profileBusy}
-              onClick={() => setAdding(false)}
-            >
-              收起
-            </button>
-          </div>
-          <div className="rwb-sp-card">
-            {profileError ? (
-              <div className="rwb-sp-substatus is-danger">
-                <span className="rwb-sp-dot is-danger" aria-hidden="true" />
-                <span>{profileError}</span>
-              </div>
-            ) : null}
-            {renderProfileForm(null)}
-          </div>
-        </div>
-      ) : null}
-
+        renderAddSubpageForm()
+      ) : (
       <div className="rwb-sp-group">
         <div className="rwb-sp-group-header">
           <h2 className="rwb-sp-group-title">
@@ -2897,11 +3124,11 @@ function ModelSettingsTab({
           {!adding ? (
             <button
               type="button"
-              className="rwb-sp-btn"
+              className="rwb-sp-btn is-primary"
               disabled={locked}
               onClick={openAddForm}
             >
-              ＋ 添加服务商
+              添加服务商
             </button>
           ) : null}
         </div>
@@ -2940,87 +3167,101 @@ function ModelSettingsTab({
                     仅页面内轻量 AI 辅助（逻辑框架核验、热点研判）需要；深度研究与报告由外部 Harness 执行。
                   </span>
                 </div>
-                <button type="button" className="rwb-sp-btn" disabled={locked} onClick={openAddForm}>
+                <button type="button" className="rwb-sp-btn is-primary" disabled={locked} onClick={openAddForm}>
                   添加服务商
                 </button>
               </div>
             </div>
           ) : (
-            <div className="rwb-sp-mp-stack">
-              {profiles.map((item) => {
-                const isOpen = openProfileId === item.id;
-                const isOfficial = item.provider === 'deepseek-official';
-                const iconSrc = modelProviderIconSrc(item);
-                const endpoint = isOfficial ? 'platform.deepseek.com' : shortEndpointHost(item.base_url);
-                return (
-                  <div
-                    key={item.id}
-                    className={`rwb-sp-mp-card${item.active ? ' is-active' : ''}${isOpen ? ' is-open' : ''}`}
-                  >
-                    <div className="rwb-sp-mp-head">
-                      <div className="rwb-sp-ds-left">
-                        <span
-                          className={`rwb-sp-ds-avatar${iconSrc ? ' has-icon is-padded' : ''}`}
-                          aria-hidden="true"
-                        >
-                          {iconSrc ? (
-                            <img src={iconSrc} alt="" className="rwb-sp-ds-img" />
-                          ) : (
-                            <ShellIcon
-                              name={item.credential_mode === 'none' ? 'terminal' : 'plug'}
-                              className="rwb-sp-ds-svg-icon"
-                            />
-                          )}
-                        </span>
-                        <div className="rwb-sp-row-copy">
-                          <div className="rwb-sp-mp-title-line">
-                            <span className="rwb-sp-row-title">{item.name}</span>
-                            <span className="rwb-sp-mp-model-tag">
-                              {modelDisplayName(item.provider, item.model)}
-                            </span>
-                          </div>
-                          <span className="rwb-sp-row-desc">
-                            {[endpoint, modelProfileCredentialLabel(item)]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="rwb-sp-mp-actions">
-                        {item.active ? (
-                          <span className="rwb-sp-status-pill is-configured">
-                            <ShellIcon name="check" className="rwb-sp-mp-check-icon" />
-                            <span>使用中</span>
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            className="rwb-sp-btn rwb-sp-mp-enable-btn"
-                            disabled={locked || Boolean(item.uncertain)}
-                            onClick={() => void handleActivateProfile(item.id)}
-                          >
-                            {item.uncertain ? '待确认' : '启用'}
-                          </button>
-                        )}
+            <div className="rwb-sp-card rwb-sp-mp-list">
+              {[...profiles]
+                .sort((a, b) => Number(Boolean(b.active)) - Number(Boolean(a.active)))
+                .map((item) => {
+                  const isOpen = openProfileId === item.id;
+                  const isOfficial = item.provider === 'deepseek-official';
+                  const iconSrc = modelProviderIconSrc(item);
+                  const endpoint = isOfficial ? 'platform.deepseek.com' : shortEndpointHost(item.base_url);
+                  return (
+                    <div
+                      key={item.id}
+                      className={`rwb-sp-mp-item${item.active ? ' is-active' : ''}${isOpen ? ' is-open' : ''}`}
+                    >
+                      <div className="rwb-sp-mp-head">
                         <button
                           type="button"
-                          className={`rwb-sp-mp-icon-btn${isOpen ? ' is-active' : ''}`}
+                          className="rwb-sp-mp-trigger"
                           aria-label={`编辑 ${item.name}`}
                           aria-expanded={isOpen}
-                          title="编辑配置"
                           onClick={() => openEditor(item)}
                         >
-                          <ShellIcon name="pencil" className="ui-icon" />
+                          <div className="rwb-sp-ds-left">
+                            <span
+                              className={`rwb-sp-ds-avatar${iconSrc ? ' has-icon is-padded' : ''}`}
+                              aria-hidden="true"
+                            >
+                              {iconSrc ? (
+                                <img src={iconSrc} alt="" className="rwb-sp-ds-avatar-img is-contain" />
+                              ) : (
+                                <ShellIcon
+                                  name={item.credential_mode === 'none' ? 'terminal' : 'plug'}
+                                  className="rwb-sp-ds-svg-icon"
+                                />
+                              )}
+                            </span>
+                            <div className="rwb-sp-row-copy">
+                              <div className="rwb-sp-mp-title-line">
+                                <span className="rwb-sp-row-title">{item.name}</span>
+                                <span className="rwb-sp-mp-model-tag">
+                                  {modelDisplayName(item.provider, item.model)}
+                                </span>
+                              </div>
+                              <span className="rwb-sp-row-desc">
+                                {[endpoint, modelProfileCredentialLabel(item)]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </span>
+                            </div>
+                          </div>
                         </button>
+                        <div className="rwb-sp-mp-actions">
+                          {item.active ? (
+                            <span className="rwb-sp-status-pill is-live">
+                              <span className="rwb-sp-dot is-live" aria-hidden="true" />
+                              <span>使用中</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="rwb-sp-mp-switch-btn"
+                              disabled={locked || Boolean(item.uncertain)}
+                              onClick={() => void handleActivateProfile(item.id)}
+                            >
+                              {item.uncertain ? '待确认' : '设为当前'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="rwb-sp-mp-chevron-btn"
+                            aria-label={`展开或收起 ${item.name} 配置`}
+                            aria-expanded={isOpen}
+                            title="展开配置"
+                            onClick={() => openEditor(item)}
+                          >
+                            <ShellIcon
+                              name="chevronDown"
+                              className={`rwb-sp-collapsible-chevron${isOpen ? ' is-rotated' : ''}`}
+                            />
+                          </button>
+                        </div>
                       </div>
+                      {isOpen ? renderProfileForm(item) : null}
                     </div>
-                    {isOpen ? renderProfileForm(item) : null}
-                  </div>
-                );
-              })}
+                  );
+                })}
             </div>
           )}
       </div>
+      )}
     </div>
   );
 }
@@ -3114,9 +3355,7 @@ function TabbitCliCard({
             </p>
           )}
           <div className="button-row">
-            <Button variant="secondary" data-tabbit-refresh="" disabled={busy}>
-              刷新诊断
-            </Button>
+            <RefreshButton size="sm" label="刷新诊断" loading={Boolean(busy)} disabled={busy} data-tabbit-refresh="" />
           </div>
         </>
       ) : (
@@ -3196,9 +3435,7 @@ function TabbitCliCard({
               <Button variant="primary" type="submit" disabled={busy}>
                 保存 Tabbit 配置
               </Button>
-              <Button variant="secondary" data-tabbit-refresh="" disabled={busy}>
-                刷新诊断
-              </Button>
+              <RefreshButton size="sm" label="刷新诊断" loading={Boolean(busy)} disabled={busy} data-tabbit-refresh="" />
             </div>
           </form>
 
@@ -5519,9 +5756,14 @@ function DataSourcesSettingsTab({
             aria-label="搜索数据源"
           />
         </div>
-        <button type="button" className="rwb-sp-btn" data-refresh="" disabled={busy}>
-          {busy ? '检测中…' : '重新检测全部'}
-        </button>
+        <RefreshButton
+          size="sm"
+          label="重新检测全部"
+          loadingLabel="检测中…"
+          loading={Boolean(busy)}
+          disabled={busy}
+          data-refresh=""
+        />
       </div>
 
       <div className="rwb-sp-group">
@@ -5941,14 +6183,13 @@ function KnowledgeAndStorageTab({
                       >
                         {knowledgeActionBusy ? '绑定中…' : '登录并绑定'}
                       </button>
-                      <button
-                        type="button"
-                        className="rwb-sp-btn"
+                      <RefreshButton
+                        size="sm"
+                        label="刷新状态"
+                        loading={Boolean(knowledgeActionBusy)}
                         disabled={knowledgeActionBusy}
                         onClick={() => void fetchKnowledge()}
-                      >
-                        刷新状态
-                      </button>
+                      />
                     </div>
                   </div>
                 </form>
@@ -6126,14 +6367,13 @@ function KnowledgeAndStorageTab({
                       <button type="submit" className="rwb-sp-btn is-primary" disabled={warehouseBusy}>
                         保存配置
                       </button>
-                      <button
-                        type="button"
-                        className="rwb-sp-btn"
+                      <RefreshButton
+                        size="sm"
+                        label="刷新状态"
+                        loading={Boolean(warehouseBusy)}
                         disabled={warehouseBusy}
                         onClick={() => void fetchWarehouse()}
-                      >
-                        刷新状态
-                      </button>
+                      />
                     </div>
                   </div>
                 </form>
@@ -6560,9 +6800,14 @@ function LocalIntegrationsTab({
               <h2 className="rwb-sp-group-title">Office 与金融插件</h2>
               <span className="rwb-sp-group-count">{officeItems.length}</span>
             </div>
-            <button type="button" className="rwb-sp-btn" data-refresh="" disabled={busy}>
-              {busy ? '检测中…' : '重新检测全部'}
-            </button>
+            <RefreshButton
+              size="sm"
+              label="重新检测全部"
+              loadingLabel="检测中…"
+              loading={Boolean(busy)}
+              disabled={busy}
+              data-refresh=""
+            />
           </div>
           <div className="rwb-sp-card">
             {officeItems.map((it) => renderLocalRow(it, false))}
@@ -6664,9 +6909,13 @@ function LocalIntegrationsTab({
                         <button type="submit" className="rwb-sp-btn is-primary" disabled={busy}>
                           保存配置
                         </button>
-                        <button type="button" className="rwb-sp-btn" data-tabbit-refresh="" disabled={busy}>
-                          刷新诊断
-                        </button>
+                        <RefreshButton
+                          size="sm"
+                          label="刷新诊断"
+                          loading={Boolean(busy)}
+                          disabled={busy}
+                          data-tabbit-refresh=""
+                        />
                       </div>
                       <a
                         className="rwb-sp-row-desc"
@@ -6827,9 +7076,14 @@ function HotSettingsTab({
                 查看事件 ↗
               </a>
             ) : null}
-            <button type="button" className="rwb-sp-btn" data-hot-action="refresh" disabled={Boolean(hotState.loading)}>
-              {hotState.loading ? '刷新中…' : '刷新状态'}
-            </button>
+            <RefreshButton
+              size="sm"
+              label="刷新状态"
+              loadingLabel="刷新中…"
+              loading={Boolean(hotState.loading)}
+              disabled={Boolean(hotState.loading)}
+              data-hot-action="refresh"
+            />
             <button type="submit" className="rwb-sp-btn is-primary" disabled={disabled || !isDirty || Boolean(jsonError)}>
               保存配置
             </button>
@@ -7347,9 +7601,29 @@ export function SettingsWorkbench({
     }, 170);
   };
 
+  const [subpage, setSubpageState] = useState<{ label: string; onBack: () => void } | null>(null);
+  const subpageRef = useRef<{ label: string; onBack: () => void } | null>(null);
+  const handleSubpageChange = useCallback((next: { label: string; onBack: () => void } | null) => {
+    subpageRef.current = next;
+    setSubpageState(next);
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, []);
+
+  useEffect(() => {
+    subpageRef.current = null;
+    setSubpageState(null);
+  }, [activeId]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (subpageRef.current) {
+          event.preventDefault();
+          subpageRef.current.onBack();
+          return;
+        }
         closeSettingsModal();
         return;
       }
@@ -7563,16 +7837,31 @@ export function SettingsWorkbench({
         <section className="settings-page rwb-settings-modal-main" data-settings-section={activeId}>
           <header className="settings-page-header rwb-sp-settings-topbar">
             <div className="rwb-sp-breadcrumb" aria-label="设置位置">
-              <span>设置</span>
-              <span aria-hidden="true">/</span>
-              <strong>{activeMeta?.label || '通用'}</strong>
+              {subpage ? (
+                <>
+                  <button
+                    type="button"
+                    className="rwb-sp-breadcrumb-back"
+                    onClick={subpage.onBack}
+                  >
+                    <ShellIcon name="chevronLeft" className="ui-icon" />
+                    <span>{activeMeta?.label || '通用'}</span>
+                  </button>
+                  <span aria-hidden="true">/</span>
+                  <strong>{subpage.label}</strong>
+                </>
+              ) : (
+                <>
+                  <span>设置</span>
+                  <span aria-hidden="true">/</span>
+                  <strong>{activeMeta?.label || '通用'}</strong>
+                </>
+              )}
             </div>
             <div className="rwb-sp-topbar-actions">
               {activeMeta?.refreshable &&
               !['data', 'channels', 'local', 'model'].includes(activeMeta.id) ? (
-                <Button size="sm" variant="secondary" data-refresh="" pending={busy}>
-                  刷新状态
-                </Button>
+                <RefreshButton size="sm" label="刷新状态" loading={Boolean(busy)} disabled={busy} data-refresh="" />
               ) : null}
               <button
                 type="button"
@@ -7638,6 +7927,7 @@ export function SettingsWorkbench({
                   runtimeRefreshErrorCode={runtimeRefreshErrorCode}
                   runtimeRefreshErrorStatus={runtimeRefreshErrorStatus}
                   onRefreshRuntime={onRefreshRuntime}
+                  onSubpageChange={handleSubpageChange}
                   busy={busy}
                 />
               ) : null}

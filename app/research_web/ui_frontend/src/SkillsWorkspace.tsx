@@ -6,6 +6,7 @@ import {
   GlassCard,
   GlassModal,
   GlassSurface,
+  RefreshButton,
   Select,
   StateView,
   StatusBanner,
@@ -4083,13 +4084,14 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                   <ShellIcon name="activity" />
                   <span>定时任务</span>
                 </a>
-                <Button
-                  data-cap-refresh=""
+                <RefreshButton
+                  size="sm"
+                  label="刷新状态"
+                  loading={Boolean(props.loading)}
                   disabled={props.busy || props.loading}
+                  data-cap-refresh=""
                   onClick={props.onRefresh}
-                >
-                  刷新状态
-                </Button>
+                />
               </>
             )}
           </div>
@@ -5493,14 +5495,13 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                   <div className="rwb-tool-doc-block">
                     <div className="rwb-skill-manage-head">
                       <h3>历史版本与导出</h3>
-                      <Button
+                      <RefreshButton
                         size="sm"
+                        label="刷新版本"
                         data-cap-versions=""
                         disabled={props.busy}
                         onClick={() => props.onCapabilityVersionAction?.(dlg.id, 'versions')}
-                      >
-                        刷新版本
-                      </Button>
+                      />
                     </div>
                     {dlg.versions?.length ? (
                       <div className="rwb-tool-doc-param-list">

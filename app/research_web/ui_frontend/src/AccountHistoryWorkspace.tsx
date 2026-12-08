@@ -3,6 +3,7 @@ import {
   Badge,
   Button,
   GlassCard,
+  RefreshButton,
   Select,
   StateView,
   StatusBanner,
@@ -51,14 +52,14 @@ function HistorySection({ props }: { props: AccountHistoryWorkspaceProps }) {
                 : '所有 FinGPT 与 Claw 会话，随时回来继续。'}
           </p>
         </div>
-        <Button
-          variant="secondary"
-          data-refresh=""
+        <RefreshButton
+          size="sm"
+          label="刷新"
+          loading={Boolean(busy)}
           disabled={busy}
+          data-refresh=""
           onClick={() => props.onAccountAction?.('refresh-history')}
-        >
-          刷新
-        </Button>
+        />
       </header>
 
       {props.notices?.map((n, idx) => (
@@ -311,13 +312,12 @@ function AccountSection({ props }: { props: AccountHistoryWorkspaceProps }) {
               </Badge>
             </div>
             <div className="button-row rwb-account-actions">
-              <Button
+              <RefreshButton
                 size="sm"
+                label="刷新状态"
                 data-account-action="refresh"
                 onClick={() => props.onAccountAction?.('refresh')}
-              >
-                刷新状态
-              </Button>
+              />
               {historyHref ? (
                 <a className="rwb-button" data-size="sm" data-account-action="history" href={historyHref}>
                   研究历史

@@ -13,7 +13,7 @@ const isRestrictedProvider = (id) => {
   return Boolean(
     dataset?.rwbModelPolicy === 'official-only' ||
     dataset?.rwbPrimary === 'false' ||
-    (dataset && 'rwbPrimary' in dataset && globalThis.__RWB_ACCOUNT__)
+    (Boolean(globalThis.__RWB_ACCOUNT__) && dataset?.rwbPrimary !== 'true')
   );
 };
 export const matchingModelProviders = (query = '', category = 'all') => providers.filter(item => (category === 'all' || item.category === category) && item.search.includes(query.trim().toLowerCase()));
@@ -80,7 +80,15 @@ export function renderModelProfileForm({ item, models = [], busy = false, runtim
 
 export { renderPicker as renderModelProviderPicker, renderChoices as renderModelProviderChoices };
 
-export function createModelSettings({ api, runtime = {}, models = [], busy = false, changed = async () => {}, logger = () => {} }) {
+export function createModelSettings({ api, runtime = {}, models = [], busy = false, changed = async () => {}, logger = () => {}, confirm = message => window.confirm(message) }) {
+  const runConfirmed = (message, onConfirmed) => {
+    const decision = confirm(message);
+    if (decision && typeof decision.then === 'function') {
+      void decision.then(ok => { if (ok) onConfirmed(); });
+      return;
+    }
+    if (decision) onConfirmed();
+  };
   const element = document.createElement('section'); element.className = 'model-profile-workspace'; element.dataset.modelProfilesRoot = '';
   let inputs = {runtime,models,busy}, items = [], view = 'list', selected = null, query = '', category = 'all', loading = false, pending = false, error = '', draftForm = null, disposed = false, requestGeneration = 0, returnId = null, runtimeInfoOpen = false;
   const locked = () => pending || inputs.busy || !inputs.runtime?.owned_runtime;
@@ -143,9 +151,9 @@ export function createModelSettings({ api, runtime = {}, models = [], busy = fal
     if(action==='back'||action==='change'){back();return;}if(action==='cancel'){view='list';draftForm=null;render();focus(returnId?`[data-mp-action="edit"][data-profile="${returnId}"]`:'[data-mp-action="add"]');return;}
     if(action==='refresh'){operation(async()=>{await changed();await refresh();});return;}
     if(action==='activate'){if(locked())return;operation(()=>api.activateModelProfile(item.id),async()=>{await changed();await refresh();returnId=item.id;});return;}
-    if(action==='archive'){if(locked()||!window.confirm('从列表移除此连接？已有会话、日程绑定和凭据将保留。'))return;operation(()=>api.archiveModelProfile(item.id),async()=>{view='list';await refresh();});return;}
+    if(action==='archive'){if(locked())return;runConfirmed('从列表移除此连接？已有会话、日程绑定和凭据将保留。',()=>{if(!locked())operation(()=>api.archiveModelProfile(item.id),async()=>{view='list';await refresh();});});return;}
     if(action==='test'){if(locked()||!selected?.active)return;operation(()=>api.testModel(),async result=>{if(result.status!=='passed')throw Error(`真实生成测试失败：${result.code||'model_generation_failed'}`);await changed();element.querySelector('[data-mp-feedback]').textContent='已收到真实生成的最终文本；工具能力需单独验证。';});return;}
-    if(action==='clear'){if(!selected?.id||locked()||!window.confirm('清除此连接的模型凭据？绑定此连接的研究将暂时不可用，已有会话仍保留。'))return;submit(true);}
+    if(action==='clear'){if(!selected?.id||locked())return;runConfirmed('清除此连接的模型凭据？绑定此连接的研究将暂时不可用，已有会话仍保留。',()=>{if(selected?.id&&!locked())submit(true);});}
   });
   async function submit(clear=false) {
     if(locked())return;

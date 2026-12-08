@@ -589,14 +589,22 @@ export function renderF9OverviewMarkup(model, { feedTab = 'news', loadingNews = 
           </div>
           ${
             model.fundTopHoldings?.length
-              ? `<div class="rwb-f9-feed-list">${model.fundTopHoldings
-                  .map((h) => {
-                    const nameNode = h.href
-                      ? `<a class="rwb-f9-feed-title rwb-f9-holding-link" href="${escapeHtml(h.href)}">${escapeHtml(h.name)} <span class="rwb-f9-sec-meta">${escapeHtml(h.code)}</span></a>`
-                      : `<span class="rwb-f9-feed-title">${escapeHtml(h.name)} <span class="rwb-f9-sec-meta">${escapeHtml(h.code)}</span></span>`;
-                    return `<div class="rwb-f9-feed-row">${nameNode}<strong class="rwb-f9-kv-v">${escapeHtml(h.weight)}</strong></div>`;
-                  })
-                  .join('')}</div>`
+              ? (() => {
+                  const parsedWeights = model.fundTopHoldings.map((h) => {
+                    const n = parseFloat(String(h.weight || '').replace(/[^\d.-]/g, ''));
+                    return Number.isFinite(n) && n > 0 ? n : 0;
+                  });
+                  const maxW = Math.max(...parsedWeights, 0.01);
+                  return `<div class="rwb-f9-feed-list rwb-f9-holdings-list">${model.fundTopHoldings
+                    .map((h, idx) => {
+                      const pct = Math.min(100, Math.max(4, Math.round((parsedWeights[idx] / maxW) * 100)));
+                      const nameNode = h.href
+                        ? `<a class="rwb-f9-feed-title rwb-f9-holding-link" href="${escapeHtml(h.href)}"><span>${escapeHtml(h.name)}</span>${h.code ? `<span class="rwb-f9-holding-code">${escapeHtml(h.code)}</span>` : ''}</a>`
+                        : `<span class="rwb-f9-feed-title"><span>${escapeHtml(h.name)}</span>${h.code ? `<span class="rwb-f9-holding-code">${escapeHtml(h.code)}</span>` : ''}</span>`;
+                      return `<div class="rwb-f9-feed-row is-holding"><span class="rwb-f9-holding-rank${idx < 3 ? ' is-top' : ''}">${idx + 1}</span>${nameNode}<span class="rwb-f9-holding-bar" aria-hidden="true"><i style="width:${pct}%"></i></span><strong class="rwb-f9-kv-v">${escapeHtml(h.weight)}</strong></div>`;
+                    })
+                    .join('')}</div>`;
+                })()
               : '<div class="rwb-f9-empty">正在读取基金重仓股或暂无公开股票持仓</div>'
           }
         </section>`
@@ -760,8 +768,8 @@ function readF9Palette(win, host) {
       line: pick('--line', fallback.line),
       surface: pick('--surface', fallback.surface),
       accent: pick('--accent', fallback.accent),
-      up: pick('--color-up', pick('--danger', fallback.up)),
-      down: pick('--color-down', pick('--green', fallback.down)),
+      up: pick('--market-up', pick('--color-up', pick('--danger', fallback.up))),
+      down: pick('--market-down', pick('--color-down', pick('--green', fallback.down))),
       cyan: fallback.cyan,
     };
   } catch {
@@ -1598,7 +1606,7 @@ export function createAssetF9Controller({
           ${starPopoverHtml}
         </div>
         <button type="button" class="rwb-f9-deep-btn" data-f9-deep>发起深研</button>
-        <button type="button" class="rwb-f9-refresh-btn${refreshing ? ' is-spinning' : ''}" data-f9-refresh title="刷新标的实时数据" aria-label="刷新标的实时数据"${!model.symbol ? ' disabled' : ''}>↻</button>
+        <button type="button" class="rwb-refresh-btn rwb-f9-refresh-btn${refreshing ? ' is-spinning' : ''}" data-size="sm" data-icon-only="true"${refreshing ? ' data-loading="true" aria-busy="true"' : ''} data-f9-refresh title="刷新标的实时数据" aria-label="刷新标的实时数据"${!model.symbol ? ' disabled' : ''}><span class="rwb-refresh-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></span></button>
       </div>
     `;
     bar.hidden = false;

@@ -61,6 +61,11 @@ def enabled() -> bool:
     return os.environ.get("RWB_TENANT_MODE") == "1"
 
 
+def custom_model_providers_restricted() -> bool:
+    """Non-primary tenant backends restrict model connections to official-only."""
+    return enabled() and os.environ.get("RWB_TENANT_PRIMARY") != "1"
+
+
 def enforce_document_mode(mode: str) -> None:
     """Guard the execution entry point, including independently signed callbacks."""
     if enabled() and mode != "file":
@@ -186,10 +191,13 @@ async def check_request(request) -> JSONResponse | None:
         return _denied()
     if path.startswith("/api/research/capabilities") and request.method not in {"GET", "HEAD"}:
         return _denied()
-    if (path == "/api/research/runtime/model" and request.method == "PUT") or (
-        path.startswith("/api/research/model-profiles")
-        and request.method in {"POST", "PUT"}
-        and not path.endswith("/activate")
+    if custom_model_providers_restricted() and (
+        (path == "/api/research/runtime/model" and request.method == "PUT")
+        or (
+            path.startswith("/api/research/model-profiles")
+            and request.method in {"POST", "PUT"}
+            and not path.endswith("/activate")
+        )
     ):
         try:
             enforce_model_configuration(await request.json())

@@ -36,8 +36,15 @@ export function createAccountMenu({ root, user, document = globalThis.document, 
     if (!open) return;
     const rect = anchor.getBoundingClientRect();
     if (rect.right <= 0 || rect.left >= window.innerWidth || rect.top >= window.innerHeight || rect.bottom <= 0) { close(); return; }
-    menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8))}px`;
-    menu.style.bottom = `${Math.max(8, Math.min(window.innerHeight - rect.top + 8, window.innerHeight - menu.offsetHeight - 8))}px`;
+    if (rect.top < window.innerHeight / 2) {
+      menu.style.left = `${Math.max(8, Math.min(rect.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 8))}px`;
+      menu.style.top = `${Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - menu.offsetHeight - 8))}px`;
+      menu.style.bottom = '';
+    } else {
+      menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8))}px`;
+      menu.style.bottom = `${Math.max(8, Math.min(window.innerHeight - rect.top + 8, window.innerHeight - menu.offsetHeight - 8))}px`;
+      menu.style.top = '';
+    }
   }
   function close(restoreFocus = false) {
     open = false; menu.hidden = true;

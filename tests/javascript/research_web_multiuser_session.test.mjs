@@ -53,6 +53,7 @@ for (const { name, role, primary, expected } of [
     assert.equal(context.__RWB_ACCOUNT__.primary, expected === 'true');
     assert.equal(documentElement.dataset.rwbPrimary, expected);
     assert.equal(primaryAtProfileLoad, expected);
+    assert.equal(documentElement.dataset.rwbModelPolicy, expected === 'true' ? undefined : 'official-only');
   });
 }
 

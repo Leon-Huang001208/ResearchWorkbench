@@ -73,7 +73,7 @@ export function createSourceConnections({
     async remove(sourceId, { skipConfirm = false } = {}) {
       const name = label(sourceId);
       const message = `移除 ${name} 的本机配置与凭据？${sharedImpactNote(sourceId)}历史快照不会删除。`;
-      if (!skipConfirm && confirm(() => globalThis.confirm?.(message)) !== true) return 'cancelled';
+      if (!skipConfirm && (await confirm(() => globalThis.confirm?.(message), message)) !== true) return 'cancelled';
 
       const result = await controller.action(
         () => api.deleteSourceConfiguration(sourceId),

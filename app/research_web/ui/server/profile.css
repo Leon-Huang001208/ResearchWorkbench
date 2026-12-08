@@ -4,5 +4,5 @@ a[href="#/claw?view=plans"],
 a[href="#/settings/local"],
 a[href="#/settings/hot"],
 :root:not([data-rwb-primary="true"]) a[href="#/settings/data"],
-#settings-form [name="provider"] option[value="openai-compatible"],
-[data-mp-provider="openai-compatible"] { display: none !important; }
+:root:not([data-rwb-primary="true"]) #settings-form [name="provider"] option[value="openai-compatible"],
+:root:not([data-rwb-primary="true"]) [data-mp-provider="openai-compatible"] { display: none !important; }

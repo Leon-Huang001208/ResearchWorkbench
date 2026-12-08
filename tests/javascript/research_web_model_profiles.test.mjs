@@ -67,6 +67,14 @@ test('T5-GAP-02: restricted multiuser picker omits custom count badge and disabl
   const restrictedChoices=renderModelProviderChoices('openai','all');
   assert.match(restrictedChoices,/data-mp-provider="openai-compatible"[^>]*disabled[^>]*aria-hidden="true"/);
   assert.match(restrictedChoices,/没有匹配的服务商。/);
+
+  // Primary admin with no official-only policy retains custom compatible providers
+  Object.defineProperty(globalThis,'document',{configurable:true,value:{documentElement:{dataset:{rwbPrimary:'true'}}}});
+  globalThis.__RWB_ACCOUNT__={username:'admin',role:'admin',primary:true};
+  const primaryHtml=renderModelProviderPicker('','all');
+  assert.match(primaryHtml,/data-mp-category="custom"[^>]*>自定义连接<span>1<\/span>/);
+  const primaryChoices=renderModelProviderChoices('openai','all');
+  assert.doesNotMatch(primaryChoices,/disabled/);
  }finally{
   if(prevDoc)Object.defineProperty(globalThis,'document',prevDoc);else delete globalThis.document;
   if(prevAccount)Object.defineProperty(globalThis,'__RWB_ACCOUNT__',prevAccount);else delete globalThis.__RWB_ACCOUNT__;

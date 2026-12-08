@@ -3,6 +3,7 @@ import {
   Badge,
   Button,
   GlassCard,
+  RefreshButton,
   Select,
   StateView,
   StatusBanner,
@@ -74,14 +75,14 @@ function ReportDirectory({ props }: { props: ReportsWorkspaceProps }) {
           <h1>报告项目</h1>
           <p className="rwb-muted-sm">固定模板、每期生产与交付文件，在这里集中管理。</p>
         </div>
-        <Button
-          data-refresh-report-workspace=""
+        <RefreshButton
+          size="sm"
+          label="刷新状态"
+          loading={Boolean(props.loading)}
           disabled={props.busy || props.loading}
+          data-refresh-report-workspace=""
           onClick={props.onRefresh}
-        >
-          <ShellIcon name="refresh" />
-          <span>刷新状态</span>
-        </Button>
+        />
       </header>
 
       <form
@@ -949,14 +950,14 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
           </p>
         </div>
         <div className="rwb-action-row">
-          <Button
-            data-refresh-report-workspace=""
+          <RefreshButton
+            size="sm"
+            label="刷新状态"
+            loading={Boolean(props.loading)}
             disabled={props.busy || props.loading}
+            data-refresh-report-workspace=""
             onClick={props.onRefresh}
-          >
-            <ShellIcon name="refresh" />
-            <span>刷新状态</span>
-          </Button>
+          />
           <Button
             variant="primary"
             data-report-trigger=""

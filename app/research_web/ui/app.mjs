@@ -69,11 +69,24 @@ import { canUseReportWorkflows } from './weekly-production.mjs';
 import { buildConfigurationPayload, createExecutionEvidenceExpiry, createLocalIntegrationPollingGuard, createOfficeConsentQueue, invalidateLocalIntegrationSnapshot, nextLocalStatusExpiry, mergeIntegrationStatuses, renderConnectionCenter, renderLocalIntegrationConsole } from './connections.mjs';
 import { createModelSettings } from './model-settings.mjs';
 import { appearanceFields, modelConfigurationPayload, syncModelForm, renderSettingsPage, resolveSettingsSection, settingsConnectionId, settingsRefreshCatalogs, settingsSections } from './settings.mjs';
+import { createSettingsOverlayGuard, isAssetOverlayBackground, isHotBackgroundRoute, isSettingsOverlayRoute } from './settings-overlay-guard.mjs';
+import { refreshWorkspaceCharts } from './chart-theme-sync.mjs';
+import { createToastController } from './toast.mjs';
+import { createMultiSelectEnhancer } from './multi-select.mjs';
+import { createTooltipController } from './tooltip.mjs';
+import { createConfirmDialog } from './confirm-dialog.mjs';
+import { createSearchBoxEnhancer } from './search-enhance.mjs';
+import { createTableEnhancer } from './table-enhance.mjs';
+import { createWatchlistColumnsController } from './watchlist-columns.mjs';
+import { createWatchlistPreviewController } from './watchlist-preview.mjs';
+import { createWatchlistBoardsController } from './watchlist-boards.mjs';
 import { renderFrameworks } from './frameworks.mjs';
 import { renderEmbeddedBot } from './frameworks/embedded.mjs';
 import { createEmbedBridge, createFrameworkLoadGuard, isNativeFramework } from './frameworks/embed-bridge.mjs';
 const frameworkLoadGuard = createFrameworkLoadGuard();
 const frameworkEmbedBridge = createEmbedBridge({ origin: globalThis.location?.origin || null, logger: safeLog });
+const settingsOverlay = createSettingsOverlayGuard();
+let settingsOverlayGeneration = 0;
 let frameworkEmbedFrame = null;
 let lastBoundFrameworkFrame = null;
 let lastBoundFrameworkSlug = '';
@@ -119,9 +132,6 @@ function bindFrameworkIframe(el, slug = state.route.frameworkSlug || '', revisio
   }
 }
 frameworkEmbedBridge.setTheme(document.documentElement?.dataset?.theme || 'light');
-if (globalThis.MutationObserver && document.documentElement) {
-  new MutationObserver(() => { frameworkEmbedBridge.setTheme(document.documentElement.dataset.theme); assetBridge.mountIndicators(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-}
 window.addEventListener('message', event => {
   if (frameworkEmbedBridge.receive(event)) {
     updateFrameworkBotSlot();
@@ -161,9 +171,13 @@ const qaMount = createQAMount({ document });
 const qaActive = () => qaEnabled(catalog.runtime);
 const visibleSessions = (sessions = catalog.sessions) => visibleResearchSessions(sessions, qaActive());
 const progress = createProgressWorkspace({root, route:()=>state.route, notify:render, logger:safeLog});
-const researchBots = createResearchBots({api, route:()=>state.route, notify:render, logger:safeLog});
+const confirmDialog = createConfirmDialog();
+if (globalThis.window) {
+  globalThis.window.__RWB_CONFIRM__ = confirmDialog.confirm;
+}
+const researchBots = createResearchBots({api, route:()=>state.route, notify:render, logger:safeLog, confirm: message => confirmDialog.confirm(message)});
 root.setAttribute?.('data-account-workspace-native', '1');
-const accountWorkspace = createAccountWorkspace({root,user:globalThis.__RWB_ACCOUNT__?{...globalThis.__RWB_ACCOUNT__,id:globalThis.__RWB_USER_ID__}:null,logger:safeLog});
+const accountWorkspace = createAccountWorkspace({root,user:globalThis.__RWB_ACCOUNT__?{...globalThis.__RWB_ACCOUNT__,id:globalThis.__RWB_USER_ID__}:null,logger:safeLog,confirm: message => confirmDialog.confirm(message)});
 const accountMenu = createAccountMenu({ root, user: globalThis.__RWB_ACCOUNT__, logger: safeLog });
 const pluginWorkspace = createPluginWorkspace({ root, user: globalThis.__RWB_ACCOUNT__ ? { ...globalThis.__RWB_ACCOUNT__, id: globalThis.__RWB_USER_ID__ } : null, logger: safeLog });
 const disclosureState = createDisclosureState({ logger: safeLog });
@@ -481,6 +495,191 @@ const assetBridge = createAssetPageBridge({
   safeLog,
 });
 const isAssetPage = () => assetBridge.isAssetPage();
+const toastController = createToastController();
+const multiSelectEnhancer = createMultiSelectEnhancer();
+const searchBoxEnhancer = createSearchBoxEnhancer();
+const tableEnhancer = createTableEnhancer({
+  onCopied: (message) => toastController.show(message, { tone: 'success', duration: 2400, dedupeKey: 'table-copy' }),
+  logger: safeLog,
+});
+let watchlistBoards = null;
+const watchlistColumns = createWatchlistColumnsController({
+  getAccountId: () => globalThis.__RWB_USER_ID__ || state.account?.id || 'single-user',
+  getQuotes: () => assetBridge.assetDataHub.state.watchlistQuotes,
+  getExtended: () => assetBridge.assetDataHub.state.watchlistExtended,
+  requestExtended: (symbols, opts) => assetBridge.assetDataHub.loadWatchlistExtendedMetrics(symbols, opts),
+  onToast: (message) => toastController.show(message, { tone: 'success', duration: 2600, dedupeKey: 'wl-cols' }),
+  onConfigChange: () => {
+    watchlistBoards?.scan?.(root);
+  },
+});
+const watchlistPreview = createWatchlistPreviewController({
+  getQuotes: () => assetBridge.assetDataHub.state.watchlistQuotes,
+  getExtended: () => assetBridge.assetDataHub.state.watchlistExtended,
+  getPreviewBars: () => ({
+    symbol: assetBridge.assetDataHub.state.previewSymbol,
+    bars: assetBridge.assetDataHub.state.previewBars,
+  }),
+  getPreviewIntel: () => assetBridge.assetDataHub.state.watchlistPreviewIntel,
+  requestExtended: (symbols, opts) => assetBridge.assetDataHub.loadWatchlistExtendedMetrics(symbols, opts),
+  requestIntel: (sym, tab) => assetBridge.assetDataHub.loadWatchlistPreviewIntel(sym, tab),
+  onOpenDetail: (sym, topic) => {
+    location.hash = assetHref(sym, detectAssetType(sym), topic);
+  },
+  onAskAI: ({ prompt }) => {
+    dispatchHarnessOpen({ groupId: 'common', prompt });
+  },
+});
+watchlistBoards = createWatchlistBoardsController({
+  getAccountId: () => globalThis.__RWB_USER_ID__ || state.account?.id || 'single-user',
+  getColumnConfig: () => watchlistColumns.getConfig(),
+  openColumnDialog: () => watchlistColumns.openDialog(),
+  getQuotes: () => assetBridge.assetDataHub.state.watchlistQuotes,
+  getExtended: () => assetBridge.assetDataHub.state.watchlistExtended,
+  getPreviewBars: () => ({
+    symbol: assetBridge.assetDataHub.state.previewSymbol,
+    bars: assetBridge.assetDataHub.state.previewBars,
+  }),
+  getUserWatchlistSymbols: () =>
+    new Set(
+      (assetBridge.state.watchlists || []).flatMap((list) =>
+        (list?.items || []).map((item) => normalizeAssetSymbol(item?.asset || item?.symbol || '')).filter(Boolean),
+      ),
+    ),
+  loadBoardCatalog: (kind, opts) => assetBridge.assetDataHub.loadPredefinedBoardCatalog(kind, opts),
+  loadBoardMembers: (board, opts) => assetBridge.assetDataHub.loadPredefinedBoardMembers(board, opts),
+  getMarketSegmentStats: () => assetBridge.assetDataHub.getMarketSegmentStats(),
+  requestQuote: (symbols) => assetBridge.assetDataHub.loadWatchlistQuotes(symbols),
+  requestExtended: (symbols, opts) => assetBridge.assetDataHub.loadWatchlistExtendedMetrics(symbols, opts),
+  requestPreviewKline: (sym) => assetBridge.assetDataHub.loadPreviewKline(sym),
+  onAddWatchlistSymbol: async ({ asset = '', name = '' } = {}) => {
+    const sym = normalizeAssetSymbol(asset);
+    if (!sym) return { ok: false };
+    try {
+      let listId = assetBridge.state.watchlists?.[0]?.id || '';
+      if (!listId) {
+        const created = await api.createWatchlist({ name: '我的自选' });
+        listId = created?.id || '';
+      }
+      if (!listId) throw new Error('未能获取目标自选板块');
+      await api.addWatchlistItem(listId, {
+        asset: sym,
+        asset_type: detectAssetType(sym),
+        name: String(name || sym).trim() || sym,
+      });
+      await loadAssetWorkspace(() => true, { reload: true });
+      render();
+      toastController.show(`已将 ${String(name || sym).trim() || sym} 加入自选`, {
+        tone: 'success',
+        duration: 2400,
+        dedupeKey: `wl-board-add-${sym}`,
+      });
+      return { ok: true };
+    } catch (error) {
+      toastController.show(error?.message || '加入自选失败', { tone: 'error', duration: 3000, dedupeKey: 'wl-board-add-err' });
+      safeLog('watchlist_board_add_symbol_failed', { symbol: sym, code: error?.code || 'failed' });
+      return { ok: false };
+    }
+  },
+  onSaveBoardAsWatchlist: async ({ name = '', items = [], totalCount = 0 } = {}) => {
+    const cleanName = String(name || '').trim().slice(0, 48);
+    if (!cleanName || !items.length) return { ok: false };
+    try {
+      toastController.show(`正在保存「${cleanName}」(${items.length} 只)…`, { tone: 'info', duration: 2400, dedupeKey: 'wl-board-save' });
+      const created = await api.createWatchlist({ name: cleanName });
+      const listId = created?.id || '';
+      if (!listId) throw new Error('创建自定义板块失败');
+      let added = 0;
+      const chunkSize = 5;
+      for (let i = 0; i < items.length; i += chunkSize) {
+        const chunk = items.slice(i, i + chunkSize);
+        const results = await Promise.allSettled(
+          chunk.map((item) => {
+            const sym = normalizeAssetSymbol(item.symbol || item.asset || '');
+            if (!sym) return Promise.resolve();
+            return api.addWatchlistItem(listId, {
+              asset: sym,
+              asset_type: detectAssetType(sym),
+              name: String(item.name || sym).trim() || sym,
+            });
+          }),
+        );
+        added += results.filter((r) => r.status === 'fulfilled').length;
+      }
+      await loadAssetWorkspace(() => true, { reload: true });
+      render();
+      const extraHint = totalCount > items.length ? `（按当前排序取前 ${items.length} 只）` : '';
+      toastController.show(`已保存为自定义板块「${cleanName}」· ${added} 只${extraHint}`, {
+        tone: 'success',
+        duration: 3200,
+        dedupeKey: 'wl-board-save',
+      });
+      return { ok: true, id: listId, count: added };
+    } catch (error) {
+      toastController.show(error?.message || '保存为自选板块失败', { tone: 'error', duration: 3000, dedupeKey: 'wl-board-save-err' });
+      safeLog('watchlist_board_save_failed', { name: cleanName, code: error?.code || 'failed' });
+      return { ok: false };
+    }
+  },
+  onOpenStock: (sym) => {
+    location.hash = assetHref(sym, detectAssetType(sym), 'overview');
+  },
+  onPreviewSync: () => {
+    watchlistPreview.scan(root);
+  },
+  onToast: (message, opts) => {
+    toastController.show(message, { duration: 2600, dedupeKey: 'wl-board', ...(opts || {}) });
+  },
+});
+if (globalThis.window) {
+  globalThis.window.__RWB_WATCHLIST_COLUMNS__ = watchlistColumns;
+  globalThis.window.__RWB_WATCHLIST_PREVIEW__ = watchlistPreview;
+  globalThis.window.__RWB_WATCHLIST_BOARDS__ = watchlistBoards;
+}
+const tooltipController = createTooltipController();
+tooltipController.mount();
+if (globalThis.window) {
+  globalThis.window.__RWB_TOAST__ = toastController;
+}
+let settingsShortcutReturnHash = '';
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || event.altKey || event.shiftKey) return;
+    if ((event.metaKey || event.ctrlKey) && event.key === ',') {
+      if (confirmDialog.isOpen || document.querySelector?.('dialog[open]')) return;
+      event.preventDefault();
+      const inSettings = isSettingsOverlayRoute(state.route, Boolean(globalThis.__RWB_ACCOUNT__));
+      if (inSettings) {
+        const closeBtn = document.querySelector?.('.rwb-settings-modal-close, [data-settings-close]');
+        if (closeBtn && typeof closeBtn.click === 'function') {
+          closeBtn.click();
+        } else {
+          location.hash = settingsShortcutReturnHash || '#/market';
+        }
+      } else {
+        settingsShortcutReturnHash = location.hash || '#/market';
+        location.hash = '#/settings/appearance';
+      }
+    }
+  });
+}
+let themeRevision = 0;
+let lastPaintedThemeRevision = 0;
+let lastToastedSuccess = '';
+let lastToastedCopy = '';
+let pendingPostPaintFrame = 0;
+
+if (globalThis.MutationObserver && document.documentElement) {
+  new MutationObserver(() => {
+    themeRevision += 1;
+    frameworkEmbedBridge.setTheme(document.documentElement.dataset.theme);
+    assetBridge.refreshTheme({ allowBackground: true });
+    refreshWorkspaceCharts(root, { logger: safeLog });
+  }).observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme', 'data-theme-preset', 'data-market-color'],
+  });
+}
 
 mountGlobalQuickSearch({
   api,
@@ -503,6 +702,7 @@ const mcpController = createMCPController({
   getDraftSessionId: () => researchDraftRoute.sessionId,
   render: () => render(),
   safeLog,
+  confirm: (message) => confirmDialog.confirm(message),
 });
 const sessionActions = createSessionActions({
   api,
@@ -541,6 +741,7 @@ const capabilityActions = createCapabilityActions({
   setSuccess: value => { success = value; },
   clearSearchAndMenus: () => { slashOpen = false; globalSearch = ''; searchOpen = false; nativeSessionSearch.close(); },
   safeLog,
+  confirm: (message) => confirmDialog.confirm(message),
 });
 const clawActions = createClawActions({
   api,
@@ -609,6 +810,7 @@ const sourceConnections = createSourceConnections({
   waitForProbe: (getProbe, id) => waitForDataProbe(getProbe, id),
   waitForBatch: (getBatch, id) => waitForIntegrationBatch(getBatch, id),
   newId: () => crypto.randomUUID(),
+  confirm: (_fn, message) => confirmDialog.confirm(message),
 });
 const assetForms = createAssetForms({
   api,
@@ -1379,11 +1581,20 @@ function render() {
   const dirtyHotForms = [...root.querySelectorAll('[data-hot-form][data-hot-dirty]')].filter(item => !item.closest?.('[data-rwb-react-intel]'));
   const documentForm = workbench ? null : root.querySelector('#document-edit-form');
   const assetPage = root.querySelector('[data-asset-identity]');
+  const overlayAssetRoute =
+    isSettingsOverlayRoute(state.route, Boolean(globalThis.__RWB_ACCOUNT__)) &&
+    isAssetOverlayBackground(settingsOverlay.backgroundRoute)
+      ? settingsOverlay.backgroundRoute
+      : null;
+  const effectiveAssetRoute = overlayAssetRoute || state.route;
   const resolvedAssetSymbol = normalizeAssetSymbol(
-    state.route.asset || assetBridge.assetDataHub.state.symbol || '',
+    effectiveAssetRoute.asset || assetBridge.assetDataHub.state.symbol || '',
   );
-  const assetIdentity = `${state.route.assetType || 'stock'}:${resolvedAssetSymbol}`;
-  const keepAssetChartAlive = Boolean(isAssetPage() && assetPage?.dataset.assetIdentity === assetIdentity);
+  const resolvedAssetType = detectAssetType(resolvedAssetSymbol, effectiveAssetRoute.assetType || 'stock');
+  const assetIdentity = `${resolvedAssetType}:${resolvedAssetSymbol}`;
+  const keepAssetChartAlive = Boolean(
+    (isAssetPage() || overlayAssetRoute) && assetPage?.dataset.assetIdentity === assetIdentity,
+  );
   const assetMetricsOpen = keepAssetChartAlive && assetPage.querySelector('.asset-wind-metrics')?.classList.contains('is-open');
   const assetDetails = keepAssetChartAlive ? ['.asset-list-drawer', '.asset-personal-details', '.asset-source-summary', '.asset-identity-switch', '.asset-research-menu'].map(selector => [selector, assetPage.querySelector(selector)?.open]) : [];
   const active = document.activeElement; const focusId = active?.id;
@@ -1490,10 +1701,20 @@ function render() {
       ? workspaceNoticesModel({
           error: state.error,
           visibleErrors,
-          success,
+          success: '',
           labelFor: catalogLabel,
         })
       : [];
+    if (workbench) {
+      if (success && success !== lastToastedSuccess) {
+        toastController.show(success, { tone: 'success', dedupeKey: 'app-success' });
+      }
+      lastToastedSuccess = success || '';
+      if (copiedTransient && copiedTransient !== lastToastedCopy) {
+        toastController.show('已复制到剪贴板', { tone: 'success', duration: 2200, dedupeKey: 'app-copy' });
+      }
+      lastToastedCopy = copiedTransient || '';
+    }
     if (workbench) {
       workbench.paint({
         className,
@@ -1651,6 +1872,7 @@ function render() {
                   success = '';
                   await loadAssetWorkspace(workbenchOwner(), { reload: true });
                   render();
+                  toastController.show(`已新建自选板块「${created?.name || cleanName}」`, { tone: 'success', dedupeKey: 'wl-create' });
                   return { ok: true, id: created?.id || '', name: created?.name || cleanName };
                 } catch (error) {
                   const message = error?.message || '新建板块失败。';
@@ -1684,6 +1906,7 @@ function render() {
                   success = '';
                   await loadAssetWorkspace(workbenchOwner(), { reload: true });
                   render();
+                  toastController.show(`已将 ${String(name || sym).trim() || sym} 加入自选`, { tone: 'success', dedupeKey: `wl-add-${sym}` });
                   return { ok: true };
                 } catch (error) {
                   const message = error?.message || '加入自选失败。';
@@ -1711,6 +1934,7 @@ function render() {
                   success = '';
                   await loadAssetWorkspace(workbenchOwner(), { reload: true });
                   render();
+                  toastController.show(`已将 ${sym} 移出自选`, { tone: 'info', dedupeKey: `wl-rm-${sym}` });
                   return { ok: true };
                 } catch (error) {
                   const message = error?.message || '移出自选失败。';
@@ -1737,6 +1961,7 @@ function render() {
                   success = '';
                   await loadAssetWorkspace(workbenchOwner(), { reload: true });
                   render();
+                  toastController.show('已删除自选板块', { tone: 'info', dedupeKey: 'wl-del' });
                   return { ok: true };
                 } catch (error) {
                   const message = error?.message || '删除自选板块失败。';
@@ -1946,7 +2171,7 @@ function render() {
   knowledgeSettingsPanel = mountKnowledgeSettings(root,knowledgeSettingsPanel,{api,logger:safeLog});
   if (modelPanelMount || (modelSettingsPanel && root.contains?.(modelSettingsPanel.element))) {
     const props = {runtime:catalog.runtime || {},models:catalog.models,busy:state.busy};
-    if (!modelSettingsPanel) modelSettingsPanel = createModelSettings({api,...props,changed:()=>loadCatalog(['runtime','models']),logger:safeLog});
+    if (!modelSettingsPanel) modelSettingsPanel = createModelSettings({api,...props,changed:()=>loadCatalog(['runtime','models']),logger:safeLog,confirm:message=>confirmDialog.confirm(message)});
     modelPanelMount?.replaceWith(modelSettingsPanel.element);
     modelSettingsPanel.update(props);
   } else if (modelSettingsPanel) { modelSettingsPanel.dispose(); modelSettingsPanel = null; }
@@ -2036,6 +2261,25 @@ function render() {
   }
   assetBridge.mountIndicators(keepAssetChartAlive);
   assetBridge.mountSearchSlot();
+  const runPostPaintEnhancements = () => {
+    multiSelectEnhancer.scan(document);
+    searchBoxEnhancer.scan(document);
+    tableEnhancer.scan(root);
+    watchlistColumns.scan(root);
+    watchlistBoards.scan(root);
+    watchlistPreview.scan(root);
+    if (themeRevision !== lastPaintedThemeRevision) {
+      lastPaintedThemeRevision = themeRevision;
+      refreshWorkspaceCharts(root, { logger: safeLog });
+    }
+  };
+  runPostPaintEnhancements();
+  if (typeof globalThis.requestAnimationFrame === 'function' && !pendingPostPaintFrame) {
+    pendingPostPaintFrame = globalThis.requestAnimationFrame(() => {
+      pendingPostPaintFrame = 0;
+      runPostPaintEnhancements();
+    });
+  }
   document.title = `${state.route.page === 'skills' && state.route.capabilityView === 'plans' ? '定时任务' : state.detail?.title || ({ fingpt: 'FinGPT', qa: 'FinGPT', specialist: '专业协作', claw: 'Claw', reports: '报告生产', market: '全市场概览', assets: '资产观察', simulation: '策略模拟', frameworks: '研究框架', history: '研究历史', skills: '能力中心', operations: '运行与用量', intel: '研究情报', aihot: 'AI 资讯', settings: '设置', account: '账号资料', progress: '研发进展' })[state.route.page] || '资产观察'} · Research Workbench`;
 }
 
@@ -2412,6 +2656,63 @@ async function loadAssetWorkspace(current = workbenchOwner(), { reload = false }
   delete catalog.errors.assetWorkspace;
 }
 
+function resetSettingsRequests(nextRoute) {
+  if (nextRoute.page !== 'settings' || nextRoute.settingsSection !== 'general') discoveryTrackingRequestGeneration += 1;
+  if (nextRoute.page !== 'settings' || nextRoute.settingsSection !== 'channels') {
+    deliveryChannelsRequestGeneration += 1;
+  }
+  if (nextRoute.page !== 'settings' || nextRoute.settingsSection !== 'chart') {
+    chartPreferencesRequestGeneration += 1;
+  }
+  invalidateConnectionConfigurationRequests();
+  if (nextRoute.page !== 'settings' || nextRoute.settingsSection !== 'data') {
+    selectedConnectionConfiguration = null;
+    delete catalog.errors.connectionConfiguration;
+  }
+  localIntegrationPollingGuard.invalidate();
+  officeAutoPollingGuard.invalidate();
+  officeConsentConfirmation = '';
+  localVerificationTarget = '';
+}
+
+async function loadSettingsSection(isCurrent) {
+  if (state.route.page !== 'settings') return;
+  migrationOpen = false;
+  connectionDetailOpen = Boolean(state.route.connectionId);
+  selectedConnectionConfiguration = null;
+  delete catalog.errors.connectionConfiguration;
+  let section = currentSettingsSection();
+  const catalogs = (section === 'channels' || section === 'chart') ? [] : settingsRefreshCatalogs(section);
+  if (catalogs.length) await loadCatalog(catalogs);
+  if (!isCurrent()) return;
+  const resolvedSection = currentSettingsSection();
+  if (resolvedSection !== section) {
+    section = resolvedSection;
+    const resolvedCatalogs = (section === 'channels' || section === 'chart') ? [] : settingsRefreshCatalogs(section);
+    if (resolvedCatalogs.length) await loadCatalog(resolvedCatalogs);
+    if (!isCurrent()) return;
+  }
+  if (section === 'general') void loadDiscoveryTrackingStatus();
+  if (section === 'channels') void loadSettingsDeliveryChannels();
+  if (section === 'chart') void loadSettingsChartPreferences();
+  if (section === 'data') {
+    const selectedId = currentSettingsConnectionId();
+    if (selectedId) await loadConnectionConfiguration(selectedId);
+  }
+  if (section === 'local') {
+    void runAutoLocalVerifications({ onlyOnce: true });
+  }
+  if (section === 'hot') {
+    if (isHotBackgroundRoute(settingsOverlay.backgroundRoute)) settingsOverlay.markDirty();
+    await hotController.activate(state.route);
+  }
+  if (section === 'operations') {
+    if (operationsData.services) { void loadOperations(); }
+    else { await loadOperations(); }
+  }
+  if (section === 'progress') void progress.open();
+}
+
 async function showRoute() {
   if (/^#\/skills\?.*\bview=plans(?:&|$)/.test(location.hash)) {
     history.replaceState(null, '', '#/automations');
@@ -2452,11 +2753,49 @@ async function showRoute() {
     requestedRoute = { page: 'fingpt' };
     if (location.hash !== '#/fingpt') history.replaceState(null, '', '#/fingpt');
   }
+  const overlayTransition = settingsOverlay.planTransition({
+    currentRoute: state.route,
+    requestedRoute,
+    hasAccount: Boolean(globalThis.__RWB_ACCOUNT__),
+    hasWorkbench: Boolean(workbench),
+  });
+  if (overlayTransition === 'enter-overlay') {
+    const settingsTicket = ++settingsOverlayGeneration;
+    resetSettingsRequests(requestedRoute);
+    if (state.route.page === 'settings' && state.route.settingsSection === 'hot' && requestedRoute.settingsSection !== 'hot') {
+      hotController.deactivate();
+    }
+    state.route = requestedRoute;
+    state.error = '';
+    if (state.route.settingsSectionFallback) safeLog('settings_section_fallback');
+    render();
+    await loadSettingsSection(() => settingsTicket === settingsOverlayGeneration && isSettingsOverlayRoute(state.route, Boolean(globalThis.__RWB_ACCOUNT__)));
+    return;
+  }
+  if (overlayTransition === 'restore-background') {
+    settingsOverlayGeneration += 1;
+    resetSettingsRequests(requestedRoute);
+    if (state.route.page === 'settings' && state.route.settingsSection === 'hot') {
+      hotController.deactivate();
+    }
+    state.route = requestedRoute;
+    state.error = '';
+    sidebarCollapsed = isNativeFinGPTEntry(requestedRoute)
+      ? true
+      : ['claw', 'fingpt'].includes(requestedRoute.page)
+        ? conversationNavigation.state(requestedRoute.page).view.collapsed
+        : modulePreferences.get(moduleKey(requestedRoute));
+    render();
+    if (isAssetPage()) assetBridge.refreshTheme();
+    return;
+  }
+  settingsOverlayGeneration += 1;
   const assetPage = root.querySelector('[data-asset-identity]');
   const requestedAssetSymbol = normalizeAssetSymbol(
     requestedRoute.asset || assetBridge.assetDataHub.state.symbol || '',
   );
-  const requestedAssetIdentity = `${requestedRoute.assetType || 'stock'}:${requestedAssetSymbol}`;
+  const requestedAssetType = detectAssetType(requestedAssetSymbol, requestedRoute.assetType || 'stock');
+  const requestedAssetIdentity = `${requestedAssetType}:${requestedAssetSymbol}`;
   const sameAssetPage = isAssetPage() && requestedRoute.assetView !== 'dossiers' && ['assets', 'workbench'].includes(requestedRoute.page) && requestedRoute.section === 'assets' && assetPage?.dataset.assetIdentity === requestedAssetIdentity;
   if (sameAssetPage && requestedRoute.assetView !== state.route.assetView) {
     const ticket = ++pageGeneration;
@@ -2488,25 +2827,12 @@ async function showRoute() {
   discoveryController.deactivate();
   for (const sibling of root.children || []) sibling.inert = false;
   for (const background of root.querySelectorAll('.discovery-page > *, .navigation-column, .topbar')) background.inert = false;
-  if (requestedRoute.page !== 'settings' || requestedRoute.settingsSection !== 'general') discoveryTrackingRequestGeneration += 1;
-  if (requestedRoute.page !== 'settings' || requestedRoute.settingsSection !== 'channels') {
-    deliveryChannelsRequestGeneration += 1;
-  }
-  if (requestedRoute.page !== 'settings' || requestedRoute.settingsSection !== 'chart') {
-    chartPreferencesRequestGeneration += 1;
-  }
-  invalidateConnectionConfigurationRequests();
-  if (requestedRoute.page !== 'settings' || requestedRoute.settingsSection !== 'data') {
-    selectedConnectionConfiguration = null;
-    delete catalog.errors.connectionConfiguration;
-  }
+  resetSettingsRequests(requestedRoute);
   dossierController.cancel();
 
   marketController.cancel();
   assetBridge.cancel();
   aihotController.cancel();
-  localIntegrationPollingGuard.invalidate(); officeAutoPollingGuard.invalidate(); officeConsentConfirmation = '';
-  localVerificationTarget = '';
   quickCategory = '';
   if(!(requestedRoute.page==='intel'&&requestedRoute.intelTab==='hot'||requestedRoute.page==='settings'&&requestedRoute.settingsSection==='hot'))hotController.deactivate();
   if (requestedRoute.page !== 'frameworks' || requestedRoute.frameworkSlug !== state.route.frameworkSlug) {
@@ -2541,6 +2867,7 @@ async function showRoute() {
   }
   await controller.open(requestedRoute);
   if (ticket !== pageGeneration) return;
+  settingsOverlay.markInitialized();
   if (isNativeFinGPTEntry(state.route)) { render(); return; }
   if (qaActive() && ['qa', 'specialist'].includes(state.route.page) && state.detail && researchSessionPage(state.detail) !== state.route.page) {
     history.replaceState(null, '', fingptReplacement(state.detail, state.detail.id));
@@ -2561,37 +2888,7 @@ async function showRoute() {
   if (state.route.page === 'reports') { await loadReportPage(ticket); armReportRefresh(ticket); }
   if (state.route.page === 'frameworks') await loadFrameworkPage(ticket);
   if (state.route.page === 'settings') {
-    migrationOpen = false;
-    connectionDetailOpen = Boolean(state.route.connectionId);
-    selectedConnectionConfiguration = null;
-    delete catalog.errors.connectionConfiguration;
-    let section = currentSettingsSection();
-    const catalogs = (section === 'channels' || section === 'chart') ? [] : settingsRefreshCatalogs(section);
-    if (catalogs.length) await loadCatalog(catalogs);
-    if (ticket !== pageGeneration) return;
-    const resolvedSection = currentSettingsSection();
-    if (resolvedSection !== section) {
-      section = resolvedSection;
-      const resolvedCatalogs = (section === 'channels' || section === 'chart') ? [] : settingsRefreshCatalogs(section);
-      if (resolvedCatalogs.length) await loadCatalog(resolvedCatalogs);
-      if (ticket !== pageGeneration) return;
-    }
-    if (section === 'general') void loadDiscoveryTrackingStatus();
-    if (section === 'channels') void loadSettingsDeliveryChannels();
-    if (section === 'chart') void loadSettingsChartPreferences();
-    if (section === 'data') {
-      const selectedId = currentSettingsConnectionId();
-      if (selectedId) await loadConnectionConfiguration(selectedId);
-    }
-    if (section === 'local') {
-      void runAutoLocalVerifications({ onlyOnce: true });
-    }
-    if(section==='hot')await hotController.activate(state.route);
-    if (section === 'operations') {
-      if (operationsData.services) { void loadOperations(); }
-      else { await loadOperations(); }
-    }
-    if (section === 'progress') void progress.open();
+    await loadSettingsSection(() => ticket === pageGeneration && state.route.page === 'settings');
   }
   if (state.route.page === 'skills') {
     const nextKind = state.route.capabilityKind || 'skill';
@@ -3575,7 +3872,7 @@ root.addEventListener('click', async (event) => {
   const modelAction = clickTarget?.closest?.('[data-model-clear], [data-model-test]')?.dataset;
   if (modelAction && 'modelClear' in modelAction) {
     if (!catalog.runtime?.model) { state.error = '当前模型未知，请先刷新 Runtime 状态。'; render(); return; }
-    if (!window.confirm('清除专属模型凭据？后续模型请求将不可用，已有会话仍保留。')) return;
+    if (!(await confirmDialog.confirm('清除专属模型凭据？后续模型请求将不可用，已有会话仍保留。'))) return;
     const form = root.querySelector('#settings-form');
     const values = new FormData(form); form.querySelector('#api-key').value = '';
     values.delete('api_key');
@@ -4093,7 +4390,7 @@ root.addEventListener('click', async (event) => {
     return;
   }
   if ('specialistRefresh' in data) { await controller.refresh(); return; }
-  if ('specialistResume' in data) { await controller.resumeSpecialist(window.confirm('确认创建关联的新尝试继续研究？旧的已受理或未知请求不会重发。')); return; }
+  if ('specialistResume' in data) { await controller.resumeSpecialist(await confirmDialog.confirm('确认创建关联的新尝试继续研究？旧的已受理或未知请求不会重发。', { tone: 'default', confirmText: '继续研究' })); return; }
   if ('cancel' in data) { await controller.cancel(); await loadCatalog(['sessions']); }
   if ('approval' in data) await controller.action(() => api.approve(id, data.approval, data.decision));
   if ('upgrade' in data) {

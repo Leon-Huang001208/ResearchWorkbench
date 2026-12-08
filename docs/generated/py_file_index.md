@@ -16723,6 +16723,8 @@ Imports:
 Functions:
 - `enabled`
   - Only a manager-supplied explicit profile activates this boundary.
+- `custom_model_providers_restricted`
+  - Non-primary tenant backends restrict model connections to official-only.
 - `enforce_document_mode`
   - Guard the execution entry point, including independently signed callbacks.
 - `enforce_model_configuration`

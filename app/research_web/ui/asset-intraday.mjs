@@ -37,6 +37,12 @@ export function createAssetIntraday({api, echarts = () => globalThis.echarts}) {
     const hasRows=Boolean(data?.rows?.length);
     stage.querySelector('.intraday-canvas').hidden=!hasRows;
     stage.querySelector('[data-intraday-status]').textContent=statusText;
+    const refreshBtn=stage.querySelector('[data-intraday-refresh]');
+    if(refreshBtn){
+      refreshBtn.disabled=loading;
+      if(loading){refreshBtn.dataset.loading='true';refreshBtn.setAttribute('aria-busy','true');}
+      else{delete refreshBtn.dataset.loading;refreshBtn.removeAttribute('aria-busy');}
+    }
     if(hasRows)draw();else{chart?.clear();readout.textContent='';}
   }
   function mode(value) {
@@ -85,7 +91,7 @@ export function createAssetIntraday({api, echarts = () => globalThis.echarts}) {
         const button=document.createElement('button');button.type='button';button.dataset.intradayMode='';button.textContent='分时';group.prepend(button);
         selectionObserver=new MutationObserver(maskKSelection);selectionObserver.observe(group,{attributes:true,subtree:true,attributeFilter:['aria-pressed']});
         readout=document.createElement('div');readout.className='intraday-readout';
-        stage=document.createElement('section');stage.className='asset-intraday-stage';stage.innerHTML='<div class="intraday-canvas" role="img" aria-label="最近交易日价格、计算均价和分钟成交量"></div><div class="asset-intraday-status"><span data-intraday-status></span> <button type="button" data-intraday-refresh>刷新</button></div>';
+        stage=document.createElement('section');stage.className='asset-intraday-stage';stage.innerHTML='<div class="intraday-canvas" role="img" aria-label="最近交易日价格、计算均价和分钟成交量"></div><div class="asset-intraday-status"><span data-intraday-status></span> <button type="button" class="rwb-refresh-btn" data-size="sm" data-intraday-refresh><span class="rwb-refresh-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></span><span class="rwb-refresh-label">刷新</span></button></div>';
         const anchor=terminal.querySelector('.kline-terminal-layout');terminal.insertBefore(readout,anchor);terminal.insertBefore(stage,anchor);
         terminal.addEventListener('click',click,true);resize=new ResizeObserver(()=>{if(active)chart?.resize();});resize.observe(stage);
         stage.addEventListener('mouseleave',()=>{if(data)updateReadout(data.rows.length-1);});

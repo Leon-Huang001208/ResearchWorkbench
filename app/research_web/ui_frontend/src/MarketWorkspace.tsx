@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Badge, Button, GlassCard, GlassSurface, StateView, StatusBanner, type Tone } from './components';
+import { Badge, Button, GlassCard, GlassSurface, RefreshButton, StateView, StatusBanner, type Tone } from './components';
 import { ShellIcon } from './icons';
 import type {
   MarketChartPanel,
@@ -24,30 +24,146 @@ function sanitizeHref(raw: string | undefined): string | null {
   return null;
 }
 
+type EChartsInstanceLike = {
+  setOption: (opt: unknown, notMerge?: boolean) => void;
+  getOption?: () => Record<string, unknown>;
+  resize: () => void;
+  dispose: () => void;
+  isDisposed?: () => boolean;
+};
+
 type EChartsLike = {
-  init: (el: HTMLElement) => {
-    setOption: (opt: unknown, notMerge?: boolean) => void;
-    resize: () => void;
-    dispose: () => void;
-  };
+  init: (el: HTMLElement) => EChartsInstanceLike;
 };
 
 function getECharts(): EChartsLike | undefined {
   return (globalThis as { echarts?: EChartsLike }).echarts;
 }
 
+function readMarketChartTheme() {
+  const root = typeof document !== 'undefined' ? document.documentElement : null;
+  const isDark = root?.dataset?.theme === 'dark';
+  const intl = root?.dataset?.marketColor === 'intl';
+  const fallback = {
+    text: isDark ? '#f4f4f5' : '#111114',
+    muted: isDark ? '#8f8f9b' : '#6c6c78',
+    line: isDark ? '#232329' : '#e6e6eb',
+    surface: isDark ? '#141418' : '#ffffff',
+    up: intl ? '#00c896' : '#ff4d4f',
+    down: intl ? '#ff4d4f' : '#00c896',
+  };
+  try {
+    const styles = root && typeof window !== 'undefined' ? window.getComputedStyle(root) : null;
+    if (!styles) return fallback;
+    return {
+      text: styles.getPropertyValue('--text').trim() || fallback.text,
+      muted: styles.getPropertyValue('--muted').trim() || fallback.muted,
+      line: styles.getPropertyValue('--line').trim() || fallback.line,
+      surface: styles.getPropertyValue('--surface').trim() || fallback.surface,
+      up: fallback.up,
+      down: fallback.down,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function applyEChartsThemePatch(chart: EChartsInstanceLike) {
+  if (chart.isDisposed?.()) return;
+  const theme = readMarketChartTheme();
+  const current = chart.getOption?.() || {};
+  const patch: Record<string, unknown> = {
+    backgroundColor: 'transparent',
+    textStyle: { color: theme.text },
+    tooltip: {
+      backgroundColor: theme.surface,
+      borderColor: theme.line,
+      textStyle: { color: theme.text },
+    },
+  };
+  if (Array.isArray(current.xAxis) && current.xAxis.length) {
+    patch.xAxis = current.xAxis.map(() => ({
+      axisLine: { lineStyle: { color: theme.line } },
+      axisLabel: { color: theme.muted },
+      splitLine: { lineStyle: { color: theme.line } },
+    }));
+  }
+  if (Array.isArray(current.yAxis) && current.yAxis.length) {
+    patch.yAxis = current.yAxis.map(() => ({
+      axisLine: { lineStyle: { color: theme.line } },
+      axisLabel: { color: theme.muted },
+      splitLine: { lineStyle: { color: theme.line } },
+    }));
+  }
+  if (Array.isArray(current.legend) && current.legend.length) {
+    patch.legend = current.legend.map(() => ({
+      textStyle: { color: theme.muted },
+    }));
+  }
+  if (Array.isArray(current.series) && current.series.length) {
+    let hasCandle = false;
+    const seriesPatch = current.series.map((s) => {
+      if ((s as { type?: string })?.type === 'candlestick') {
+        hasCandle = true;
+        return {
+          itemStyle: {
+            color: theme.up,
+            color0: theme.down,
+            borderColor: theme.up,
+            borderColor0: theme.down,
+          },
+        };
+      }
+      return {};
+    });
+    if (hasCandle) patch.series = seriesPatch;
+  }
+  chart.setOption(patch, false);
+}
+
+function observeChartTheme(onThemeChange: () => void): (() => void) | null {
+  if (typeof MutationObserver === 'undefined' || typeof document === 'undefined' || !document.documentElement) {
+    return null;
+  }
+  const mo = new MutationObserver(onThemeChange);
+  mo.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme', 'data-theme-preset', 'data-market-color'],
+  });
+  return () => mo.disconnect();
+}
+
 function buildIndexOption(card: MarketIndexCard): Record<string, unknown> {
+  const theme = readMarketChartTheme();
   if (card.echartsOption) return card.echartsOption;
   if (card.mode === 'candle' && card.candles?.length) {
     return {
       animation: false,
+      backgroundColor: 'transparent',
+      textStyle: { color: theme.text },
       grid: { left: 28, right: 12, top: 12, bottom: 20 },
-      xAxis: { type: 'category', data: card.candles.map((c) => c.date) },
-      yAxis: { type: 'value', scale: true },
+      xAxis: {
+        type: 'category',
+        data: card.candles.map((c) => c.date),
+        axisLine: { lineStyle: { color: theme.line } },
+        axisLabel: { color: theme.muted },
+      },
+      yAxis: {
+        type: 'value',
+        scale: true,
+        axisLabel: { color: theme.muted },
+        splitLine: { lineStyle: { color: theme.line } },
+      },
       series: [
         {
           type: 'candlestick',
           data: card.candles.map((c) => [c.open, c.close, c.low, c.high]),
+          itemStyle: {
+            color: theme.up,
+            color0: theme.down,
+            borderColor: theme.up,
+            borderColor0: theme.down,
+          },
         },
       ],
     };
@@ -56,9 +172,21 @@ function buildIndexOption(card: MarketIndexCard): Record<string, unknown> {
   const labels = card.labels || pts.map((_, idx) => `${idx + 1}`);
   return {
     animation: false,
+    backgroundColor: 'transparent',
+    textStyle: { color: theme.text },
     grid: { left: 24, right: 10, top: 10, bottom: 18 },
-    xAxis: { type: 'category', data: labels },
-    yAxis: { type: 'value', scale: true },
+    xAxis: {
+      type: 'category',
+      data: labels,
+      axisLine: { lineStyle: { color: theme.line } },
+      axisLabel: { color: theme.muted },
+    },
+    yAxis: {
+      type: 'value',
+      scale: true,
+      axisLabel: { color: theme.muted },
+      splitLine: { lineStyle: { color: theme.line } },
+    },
     series: [
       {
         type: 'line',
@@ -106,6 +234,7 @@ function MarketIndexChart({ card, tall = false }: { card: MarketIndexCard; tall?
 
     const chart = echarts.init(node);
     chart.setOption(buildIndexOption(card), true);
+    applyEChartsThemePatch(chart);
     node.setAttribute('data-chart-ready', 'true');
     setHasECharts(true);
 
@@ -116,8 +245,10 @@ function MarketIndexChart({ card, tall = false }: { card: MarketIndexCard; tall?
       });
       observer.observe(node);
     }
+    const stopThemeObserver = observeChartTheme(() => applyEChartsThemePatch(chart));
 
     return () => {
+      stopThemeObserver?.();
       observer?.disconnect();
       chart.dispose();
       node.removeAttribute('data-chart-ready');
@@ -164,6 +295,7 @@ function MarketPanelChart({ panel }: { panel: MarketChartPanel }) {
 
     const chart = echarts.init(node);
     chart.setOption(option, true);
+    applyEChartsThemePatch(chart);
     node.setAttribute('data-chart-ready', 'true');
     setReady(true);
 
@@ -174,8 +306,10 @@ function MarketPanelChart({ panel }: { panel: MarketChartPanel }) {
       });
       observer.observe(node);
     }
+    const stopThemeObserver = observeChartTheme(() => applyEChartsThemePatch(chart));
 
     return () => {
+      stopThemeObserver?.();
       observer?.disconnect();
       chart.dispose();
       node.removeAttribute('data-chart-ready');
@@ -398,30 +532,26 @@ export function MarketWorkspace(props: MarketWorkspaceProps) {
         <div className="market-page-actions">
           {updatedAt ? <Badge>{updatedAt}</Badge> : null}
           {isDashboard ? (
-            <Button
-              type="button"
-              variant="ghost"
+            <RefreshButton
+              size="sm"
+              label="刷新"
+              loading={Boolean(props.loading)}
               data-md-action="refresh"
               data-market-refresh=""
               onClick={() => {
                 onRefresh?.();
                 emitMd('refresh');
               }}
-            >
-              <ShellIcon name="refresh" />
-              <span>刷新</span>
-            </Button>
+            />
           ) : (
-            <Button
-              type="button"
-              variant="ghost"
+            <RefreshButton
+              size="sm"
+              label="刷新"
+              loading={Boolean(props.loading)}
               data-market-action="refresh"
               data-market-refresh=""
               onClick={onRefresh ? () => onRefresh() : undefined}
-            >
-              <ShellIcon name="refresh" />
-              <span>刷新</span>
-            </Button>
+            />
           )}
         </div>
       </header>

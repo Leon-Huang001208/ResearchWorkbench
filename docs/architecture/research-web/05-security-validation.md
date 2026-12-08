@@ -1,5 +1,7 @@
 # 安全边界与验证方法
 
+> **2026-12-09 多用户主管理员自定义模型服务商边界**：在多用户常驻模式下，[runtime.py](../../../app/research_web/multiuser/runtime.py) 仅为通过 `primary_storage` 租约核验的主管理员进程注入受管环境变量 `RWB_TENANT_PRIMARY=1`（非主管理员启动前显式清除）；[tenant_policy.py](../../../app/research_web/tenant_policy.py) 与 [model_profiles.py](../../../app/research_web/model_profiles.py) 通过 `custom_model_providers_restricted()` 对普通多用户租户继续强制执行 `official-only` 与 HTTP 403 `server_capability_disabled` 拦截，前端 [session.mjs](../../../app/research_web/ui/server/session.mjs) / [profile.css](../../../app/research_web/ui/server/profile.css) 同步保持非主管理员的禁用与隐藏保护，不削弱租户隔离与网关鉴权边界。
+
 > **2026-12-08 OpenAPI 参数说明与 DataHub 运行时清单核对**：`api_parameter_docs.py` 仅补充只读元数据描述，不改变请求校验或鉴权行为；`runtime/datahub-tools-schema.json` 同步 `get_stock_kline.adjustment` 封闭枚举（`none` / `qfq` / `hfq`），不引入额外工具权限、网络出口或凭据边界变化。
 
 > **2026-12-07 账号自助安全管理边界**：多用户网关新增已登录成员自助改密（`POST /api/server/me/password`，校验当前密码并强制至少 8 字符，更新 scrypt 派生哈希并撤销其他会话）与撤销其他设备会话（`POST /api/server/me/sessions/revoke-others`）；两项接口均沿用同源 Origin 校验、严格 Pydantic 字段校验（拒绝多余字段、不回显密码）及会话 Cookie 身份绑定，不放宽租户隔离或管理员权限边界。
