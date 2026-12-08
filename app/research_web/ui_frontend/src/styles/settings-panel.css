@@ -4012,7 +4012,7 @@ svg.rwb-sp-channel-quick-icon {
 .rwb-settings-modal [data-account-management-slot] .button.primary {
   border-color: transparent;
   background: var(--accent);
-  color: var(--accent-ink);
+  color: var(--accent-ink, var(--surface));
 }
 
 .rwb-settings-modal [data-account-management-slot] .button.primary:hover:not(:disabled) {

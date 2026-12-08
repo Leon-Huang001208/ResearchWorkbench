@@ -5170,7 +5170,7 @@ a.rwb-wlp-feed-title:hover {
 
 .rwb-wlb-badge {
   color: var(--muted);
-  font-weight: var(--weight-regular);
+  font-weight: var(--weight-normal, 400);
   opacity: 0.78;
 }
 
