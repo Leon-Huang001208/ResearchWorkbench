@@ -6,6 +6,7 @@ import {
   GlassCard,
   GlassModal,
   GlassSurface,
+  RefreshButton,
   SegmentedControl,
   Select,
   StateView,
@@ -427,16 +428,15 @@ function IntelFeedView({
         </div>
         {intel.tab !== 'events' ? (
           <div className="button-row">
-            <Button
-              variant="secondary"
+            <RefreshButton
+              size="sm"
+              label="刷新资讯"
+              loadingLabel="读取中…"
+              loading={Boolean(props.loading)}
               data-intel-refresh=""
               data-intel-action="refresh"
-              disabled={Boolean(props.loading)}
               onClick={() => (props.onIntelAction ? props.onIntelAction('refresh') : props.onRefresh?.())}
-            >
-              <ShellIcon name="restore" />
-              {props.loading ? '读取中…' : '刷新资讯'}
-            </Button>
+            />
             <Button
               variant="ghost"
               data-intel-handoff="overview"
@@ -1976,27 +1976,16 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
           <span className="sr-only" data-discovery-freshness="">
             {freshnessSummary || '多源实时聚合'}
           </span>
-          {hasAnyFilter ? (
-            <button
-              type="button"
-              className="rwb-wl-text-toggle"
-              data-discovery-filter-reset=""
-              onClick={handleResetAllFilters}
-            >
-              重置
-            </button>
-          ) : null}
-          <button
+          <RefreshButton
             id="discovery-refresh-button"
-            type="button"
-            className="rwb-wl-side-action"
+            iconOnly
+            size="md"
+            loading={Boolean(props.loading)}
             data-discovery-action="refresh"
-            disabled={Boolean(props.loading)}
+            aria-label={props.loading ? '正在刷新实时资讯' : '刷新实时资讯'}
             title={freshnessSummary || '刷新实时资讯'}
             onClick={() => (props.onDiscoveryAction ? props.onDiscoveryAction('refresh') : props.onRefresh?.())}
-          >
-            {props.loading ? '同步中…' : '刷新'}
-          </button>
+          />
         </div>
       </div>
 
@@ -2027,7 +2016,12 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                   : '可尝试清空关键词或切换分类查看全部资讯。'}
               </p>
               {hasAnyFilter ? (
-                <Button variant="secondary" size="sm" onClick={handleResetAllFilters}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-discovery-filter-reset=""
+                  onClick={handleResetAllFilters}
+                >
                   重置筛选
                 </Button>
               ) : null}
@@ -3517,17 +3511,17 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                   onChange={(e) => setClusterQuery(e.currentTarget.value)}
                 />
               </div>
-              <button
-                type="button"
-                className="rwb-wl-side-action"
+              <RefreshButton
+                iconOnly
+                size="md"
+                loading={Boolean(hot.insightsLoading || props.loading)}
                 data-hot-action="refresh-insights"
-                disabled={Boolean(hot.insightsLoading || props.loading)}
+                aria-label={hot.insightsLoading ? '正在刷新热点洞察' : '刷新热点洞察'}
+                title="刷新热点洞察"
                 onClick={() =>
                   props.onHotAction ? props.onHotAction('refresh-insights') : props.onRefresh?.()
                 }
-              >
-                {hot.insightsLoading ? '同步中…' : '刷新'}
-              </button>
+              />
               {hot.statusState === 'ready' ? (
                 <button type="button" className="rwb-wl-text-toggle" onClick={() => setEngineMode(true)}>
                   本地引擎
@@ -6182,14 +6176,14 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
               onChange={(e) => setKeyword(e.currentTarget.value)}
             />
           </div>
-          <button
-            type="button"
-            className="rwb-wl-side-action"
-            disabled={docsLoading}
+          <RefreshButton
+            iconOnly
+            size="md"
+            loading={docsLoading}
+            aria-label={docsLoading ? '正在刷新研究洞察' : '刷新研究洞察'}
+            title="刷新研究洞察"
             onClick={() => void loadResearchDocs({ asset: activeAsset, refresh: true })}
-          >
-            {docsLoading ? '刷新中…' : '刷新'}
-          </button>
+          />
           <button
             type="button"
             className={`rwb-wl-text-toggle${showAdvancedSnapshot ? ' is-active' : ''}`}
@@ -8365,14 +8359,14 @@ function CalendarWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
               onChange={(e) => setKeyword(e.currentTarget.value)}
             />
           </div>
-          <button
-            type="button"
-            className="rwb-wl-side-action"
-            disabled={loading}
+          <RefreshButton
+            iconOnly
+            size="md"
+            loading={loading}
+            aria-label={loading ? '正在刷新事件日历' : '刷新事件日历'}
+            title="刷新事件日历"
             onClick={() => void loadCalendar({ anchor: anchorDate, refresh: true })}
-          >
-            {loading ? '同步中…' : '刷新'}
-          </button>
+          />
           <button
             type="button"
             className={`rwb-wl-text-toggle${showAdminLab ? ' is-active' : ''}`}

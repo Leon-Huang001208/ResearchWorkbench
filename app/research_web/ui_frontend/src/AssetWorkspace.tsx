@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Badge, Button, GlassCard, GlassSurface, StateView, StatusBanner, type Tone } from './components';
+import { Badge, Button, GlassCard, GlassSurface, RefreshButton, StateView, StatusBanner, type Tone } from './components';
 import { ShellIcon } from './icons';
 import { KlineOverlayToolbar, StockResonancePanel } from './StockResonancePanel';
 import type {
@@ -24,10 +24,51 @@ function sanitizeHref(raw: string | undefined): string | null {
   return null;
 }
 
+type ChartJsInstanceLike = {
+  destroy: () => void;
+  update?: (mode?: string) => void;
+  options?: {
+    plugins?: {
+      legend?: { labels?: { color?: string } };
+      tooltip?: {
+        backgroundColor?: string;
+        titleColor?: string;
+        bodyColor?: string;
+        borderColor?: string;
+        borderWidth?: number;
+      };
+    };
+    scales?: Record<string, { ticks?: { color?: string }; grid?: { color?: string } }>;
+  };
+};
+
 type ChartJsLike = new (
   ctx: HTMLElement | CanvasRenderingContext2D,
   config: Record<string, unknown>,
-) => { destroy: () => void };
+) => ChartJsInstanceLike;
+
+function readCapitalChartTheme() {
+  const root = typeof document !== 'undefined' ? document.documentElement : null;
+  const isDark = root?.dataset?.theme === 'dark';
+  const fallback = {
+    text: isDark ? '#f4f4f5' : '#111114',
+    muted: isDark ? '#8f8f9b' : '#6c6c78',
+    line: isDark ? '#232329' : '#e6e6eb',
+    surface: isDark ? '#141418' : '#ffffff',
+  };
+  try {
+    const styles = root && typeof window !== 'undefined' ? window.getComputedStyle(root) : null;
+    if (!styles) return fallback;
+    return {
+      text: styles.getPropertyValue('--text').trim() || fallback.text,
+      muted: styles.getPropertyValue('--muted').trim() || fallback.muted,
+      line: styles.getPropertyValue('--line').trim() || fallback.line,
+      surface: styles.getPropertyValue('--surface').trim() || fallback.surface,
+    };
+  } catch {
+    return fallback;
+  }
+}
 
 function CapitalFlowChart({ block }: { block: AssetTopicBlock }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -42,6 +83,7 @@ function CapitalFlowChart({ block }: { block: AssetTopicBlock }) {
       ? chart.series.map((s) => ({ label: s.name, data: s.values }))
       : [{ label: chart.title || '资金净流向', data: chart.values || [] }];
 
+    const initialTheme = readCapitalChartTheme();
     const instance = new ChartCtor(canvas, {
       type: 'bar',
       data: {
@@ -51,11 +93,53 @@ function CapitalFlowChart({ block }: { block: AssetTopicBlock }) {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        plugins: {
+          legend: { labels: { color: initialTheme.text } },
+          tooltip: {
+            backgroundColor: initialTheme.surface,
+            titleColor: initialTheme.text,
+            bodyColor: initialTheme.text,
+            borderColor: initialTheme.line,
+            borderWidth: 1,
+          },
+        },
+        scales: {
+          x: { ticks: { color: initialTheme.muted }, grid: { color: initialTheme.line } },
+          y: { ticks: { color: initialTheme.muted }, grid: { color: initialTheme.line } },
+        },
       },
     });
     canvas.setAttribute('data-chart-ready', 'true');
 
+    let themeObserver: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.documentElement) {
+      themeObserver = new MutationObserver(() => {
+        const next = readCapitalChartTheme();
+        const opts = instance.options;
+        if (!opts) return;
+        if (opts.plugins?.legend?.labels) opts.plugins.legend.labels.color = next.text;
+        if (opts.plugins?.tooltip) {
+          opts.plugins.tooltip.backgroundColor = next.surface;
+          opts.plugins.tooltip.titleColor = next.text;
+          opts.plugins.tooltip.bodyColor = next.text;
+          opts.plugins.tooltip.borderColor = next.line;
+        }
+        if (opts.scales) {
+          for (const axis of Object.values(opts.scales)) {
+            if (axis.ticks) axis.ticks.color = next.muted;
+            if (axis.grid) axis.grid.color = next.line;
+          }
+        }
+        instance.update?.('none');
+      });
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-theme', 'data-theme-preset', 'data-market-color'],
+      });
+    }
+
     return () => {
+      themeObserver?.disconnect();
       instance.destroy();
       canvas.removeAttribute('data-chart-ready');
     };
@@ -1407,15 +1491,12 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
             </div>
           </div>
           <div className="asset-head-actions">
-            <button
-              type="button"
-              className="rwb-btn rwb-btn-ghost"
+            <RefreshButton
+              size="sm"
+              label="刷新"
               data-refresh=""
               onClick={onRefresh ? () => onRefresh() : undefined}
-            >
-              <ShellIcon name="refresh" />
-              <span>刷新</span>
-            </button>
+            />
             <a
               className="rwb-btn rwb-btn-primary"
               href={sanitizeHref(workbenchHandoffHref) || '#/fingpt'}
@@ -2626,30 +2707,17 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
       <form className="asset-observation-form" data-asset-observation="">
         <input type="hidden" name="asset" value={symbol} />
         <input type="hidden" name="asset_type" value={assetType} />
-        <button
+        <RefreshButton
           type="submit"
-          className="rwb-btn rwb-btn-ghost asset-icon-action"
+          iconOnly
+          size="md"
+          className="asset-icon-action"
           data-asset-action="refresh"
+          loading={Boolean(loading)}
           disabled={!symbol}
           aria-label="刷新数据"
           title="刷新数据"
-        >
-          <svg
-            className="ui-icon asset-refresh-svg"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.75"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
-            <path d="M21 3v5h-5" />
-            <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
-            <path d="M8 16H3v5" />
-          </svg>
-        </button>
+        />
       </form>
     </div>
   );

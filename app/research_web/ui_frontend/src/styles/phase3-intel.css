@@ -88,8 +88,9 @@
 [data-rwb-react-intel="true"] .hot-tabs a[aria-current="page"],
 [data-rwb-react-intel="true"] .workbench-tabs a.active,
 [data-rwb-react-intel="true"] .workbench-tabs a[aria-current="page"] {
-  background: var(--color-selected-wash);
-  color: var(--blue);
+  background: color-mix(in srgb, var(--accent) 15%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--control-line));
+  color: var(--accent);
   font-weight: var(--weight-semibold);
 }
 
@@ -892,8 +893,8 @@
 }
 
 [data-rwb-react-intel="true"] .d-detail-tabs button[aria-selected="true"] {
-  border-block-end-color: var(--blue);
-  color: var(--text);
+  border-block-end-color: var(--accent);
+  color: var(--accent);
   font-weight: var(--weight-semibold);
 }
 
@@ -4244,9 +4245,9 @@
 
 #app .app-shell #main [data-rwb-react-intel="true"] .rwb-news-sidebar {
   position: sticky;
-  top: 0;
+  top: 2.625rem;
   align-self: start;
-  max-block-size: calc(100dvh - 6.25rem);
+  max-block-size: calc(100dvh - 8.875rem);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-block-end: var(--space-8);
@@ -4286,9 +4287,9 @@
 
 #app .app-shell #main [data-rwb-react-intel="true"] .rwb-hot-sidebar {
   position: sticky;
-  top: 0;
+  top: 2.625rem;
   align-self: start;
-  max-block-size: calc(100dvh - 6.25rem);
+  max-block-size: calc(100dvh - 8.875rem);
   overflow-y: auto;
   overscroll-behavior: contain;
   display: flex;
@@ -4373,8 +4374,14 @@
 }
 
 #app .app-shell #main [data-rwb-react-intel="true"] .rwb-hot-detail-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 24;
   padding: var(--space-2-5) var(--space-5);
   border-block-end: 1px solid color-mix(in srgb, var(--line) 48%, transparent);
+  background: color-mix(in srgb, var(--canvas) 92%, transparent);
+  -webkit-backdrop-filter: blur(0.75rem) saturate(1.4);
+  backdrop-filter: blur(0.75rem) saturate(1.4);
 }
 
 #app .app-shell #main [data-rwb-react-intel="true"] .rwb-hot-detail-grid {
@@ -4384,9 +4391,9 @@
 
 #app .app-shell #main [data-rwb-react-intel="true"] .rwb-hot-switcher {
   position: sticky;
-  top: 0;
+  top: 3rem;
   align-self: start;
-  max-block-size: calc(100dvh - 6.25rem);
+  max-block-size: calc(100dvh - 9.25rem);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--space-3);
@@ -4400,9 +4407,9 @@
 
 #app .app-shell #main [data-rwb-react-intel="true"] .rwb-hot-detail-right {
   position: sticky;
-  top: 0;
+  top: 3rem;
   align-self: start;
-  max-block-size: calc(100dvh - 6.25rem);
+  max-block-size: calc(100dvh - 9.25rem);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-block-end: var(--space-8);
@@ -4486,9 +4493,9 @@
 
 #app .app-shell #main [data-rwb-react-intel="true"] .rwb-res-reader-pane {
   position: sticky;
-  top: 0;
+  top: 2.625rem;
   align-self: start;
-  max-block-size: calc(100dvh - 6.25rem);
+  max-block-size: calc(100dvh - 8.875rem);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--space-4) var(--space-5) var(--space-8);
@@ -4568,9 +4575,9 @@
 
 #app .app-shell #main [data-rwb-react-intel="true"] .rwb-cal-detail-pane {
   position: sticky;
-  top: 0;
+  top: 2.625rem;
   align-self: start;
-  max-block-size: calc(100dvh - 6.25rem);
+  max-block-size: calc(100dvh - 8.875rem);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--space-4) var(--space-4) var(--space-8);
@@ -4657,6 +4664,9 @@
 /* ===== 1:1 Watchlist Terminal (asset-wl-terminal) Visual Grammar for Intelligence Hub ===== */
 
 #app .app-shell #main [data-rwb-react-intel="true"] .rwb-wl-subnav {
+  position: sticky;
+  top: 0;
+  z-index: 24;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -4664,6 +4674,9 @@
   block-size: 2.625rem;
   padding: 0 1rem;
   border-block-end: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  background: color-mix(in srgb, var(--canvas) 92%, transparent);
+  -webkit-backdrop-filter: blur(0.75rem) saturate(1.4);
+  backdrop-filter: blur(0.75rem) saturate(1.4);
   flex-shrink: 0;
 }
 
@@ -4731,24 +4744,22 @@
 }
 
 #app .app-shell #main [data-rwb-react-intel="true"] .rwb-wl-subnav-search {
-  inline-size: min(18rem, 42vw);
+  inline-size: 13.5rem;
 }
 
-#app .app-shell #main [data-rwb-react-intel="true"] .rwb-wl-subnav-search input {
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-wl-subnav-search input,
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-wl-subnav-search input:hover,
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-wl-subnav-search input:focus,
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-wl-subnav-search input:focus-visible {
   inline-size: 100%;
-  block-size: 1.875rem;
-  min-block-size: 1.875rem;
-  padding: 0 0.6875rem;
-  border-radius: 0.5rem;
-  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
-  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 70%), transparent);
+  block-size: 1.8125rem;
+  min-block-size: 1.8125rem;
+  padding: 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
   color: var(--text);
   font-size: var(--text-xs);
-  box-shadow: none;
-}
-
-#app .app-shell #main [data-rwb-react-intel="true"] .rwb-wl-subnav-search input:focus {
-  border-color: var(--accent);
   outline: none;
   box-shadow: none;
 }
@@ -4763,9 +4774,9 @@
 
 #app .app-shell #main [data-rwb-react-intel="true"] .rwb-news-group-rail {
   position: sticky;
-  top: 0;
+  top: 2.625rem;
   align-self: start;
-  max-block-size: calc(100dvh - 6.25rem);
+  max-block-size: calc(100dvh - 8.875rem);
   overflow-y: auto;
   overscroll-behavior: contain;
   display: flex;

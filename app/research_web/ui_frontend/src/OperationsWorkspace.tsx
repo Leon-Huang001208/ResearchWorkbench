@@ -4,6 +4,7 @@ import {
   Button,
   Field,
   GlassCard,
+  RefreshButton,
   Select,
   StateView,
   StatusBanner,
@@ -132,14 +133,14 @@ function ResearchBotsSection({
           <p className="muted">定时研究机器人：保存默认停用，启用监控或试跑后按配置执行并保留完整来源快照。</p>
         </div>
         <div className="button-row">
-          <Button
-            variant="secondary"
-            data-bot-refresh=""
+          <RefreshButton
+            size="sm"
+            label="刷新"
+            loading={Boolean(props.loading)}
             disabled={Boolean(props.busy || props.loading)}
+            data-bot-refresh=""
             onClick={() => props.onRefresh?.()}
-          >
-            刷新
-          </Button>
+          />
           <Button
             variant="primary"
             data-bot-create=""
@@ -612,14 +613,14 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
             </p>
           </div>
           <div className="button-row">
-            <Button
-              variant="secondary"
-              data-claw-schedule-refresh=""
+            <RefreshButton
+              size="sm"
+              label="刷新日程与运行"
+              loading={Boolean(props.loading)}
               disabled={busy}
+              data-claw-schedule-refresh=""
               onClick={() => props.onClawScheduleAction?.('refresh')}
-            >
-              刷新日程与运行
-            </Button>
+            />
             <Button
               variant="primary"
               data-claw-case="schedule"
@@ -877,14 +878,14 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
           <h1>项目工作区</h1>
           <p className="muted">按研究项目组织会话、资料与产物。引用文件必须显式选择接收会话。</p>
         </div>
-        <Button
-          variant="secondary"
-          data-claw-project-refresh=""
+        <RefreshButton
+          size="sm"
+          label="刷新"
+          loading={Boolean(props.loading)}
           disabled={busy}
+          data-claw-project-refresh=""
           onClick={() => props.onRefresh?.()}
-        >
-          刷新
-        </Button>
+        />
       </header>
 
       {renderNoticeStack(props.notices, props.error, props.message)}
@@ -1202,16 +1203,16 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
         <div className="rwb-sp-group">
           <div className="rwb-sp-group-header">
             <h2 className="rwb-sp-group-title">服务状态</h2>
-            <button
-              type="button"
-              className="rwb-sp-btn"
+            <RefreshButton
+              size="sm"
+              label="刷新指标"
+              loadingLabel="刷新中…"
+              loading={Boolean(props.loading)}
+              disabled={Boolean(props.busy || props.loading)}
               data-operations-refresh=""
               data-refresh=""
-              disabled={Boolean(props.busy || props.loading)}
               onClick={() => props.onRefresh?.()}
-            >
-              {props.loading ? '刷新中…' : '刷新指标'}
-            </button>
+            />
           </div>
           <div className="rwb-sp-card">
             <div className="rwb-sp-row">
@@ -1236,16 +1237,16 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
                 {data.lastSuccessfulCommunication ? (
                   <span className="rwb-sp-ops-meta">最近通信 {data.lastSuccessfulCommunication}</span>
                 ) : null}
-                <button
-                  type="button"
-                  className="rwb-sp-btn"
+                <RefreshButton
+                  size="sm"
+                  label="刷新指标"
+                  loadingLabel="刷新中…"
+                  loading={Boolean(props.loading)}
+                  disabled={Boolean(props.busy || props.loading)}
                   data-operations-refresh=""
                   data-refresh=""
-                  disabled={Boolean(props.busy || props.loading)}
                   onClick={() => props.onRefresh?.()}
-                >
-                  {props.loading ? '刷新中…' : '刷新指标'}
-                </button>
+                />
               </div>
             </div>
             <div className="rwb-sp-card">

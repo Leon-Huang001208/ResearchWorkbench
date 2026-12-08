@@ -4,6 +4,7 @@ import {
   Button,
   Field,
   GlassCard,
+  RefreshButton,
   Select,
   StateView,
   StatusBanner,
@@ -439,15 +440,12 @@ function FrameworkDetailView({
             : `静态导入 · ${detail.importedAt || '2026-10-14'}`}
         </span>
         {detail.native ? (
-          <Button
-            type="button"
-            variant="secondary"
+          <RefreshButton
             size="sm"
+            label="刷新快照"
             data-framework-retry=""
             onClick={onRetry}
-          >
-            刷新快照
-          </Button>
+          />
         ) : null}
         <a
           className="embedded-open-link"
@@ -875,17 +873,14 @@ function StrategyValidationView({
             {subtitle || '用冻结行情研究卖出规则及相似对照。研究结果仅用于历史分析。'}
           </p>
         </div>
-        <Button
-          type="button"
-          variant="secondary"
+        <RefreshButton
+          size="sm"
           id="strategy-refresh"
+          label="刷新历史"
           data-strategy-action="reload"
           disabled={disabled}
           onClick={() => onReload?.()}
-        >
-          <ShellIcon name="refresh" />
-          <span>刷新历史</span>
-        </Button>
+        />
       </header>
 
       <GlassCard title="冻结行情" compact>

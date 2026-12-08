@@ -217,9 +217,12 @@ class ModelProfilesMixin:
             if identity is not None and (old is None or old["archived"]):
                 raise StoreError("模型连接不存在", "model_profile_missing", 404)
             provider = configuration.provider
-            from .tenant_policy import enabled, enforce_model_configuration
+            from .tenant_policy import (
+                custom_model_providers_restricted,
+                enforce_model_configuration,
+            )
 
-            if enabled():
+            if custom_model_providers_restricted():
                 enforce_model_configuration({"provider": provider})
             if old and old["provider"] != provider:
                 raise StoreError(
@@ -340,9 +343,9 @@ class ModelProfilesMixin:
         item = registry["items"].get(identity)
         if item is None or item["archived"]:
             raise StoreError("模型连接不存在", "model_profile_missing", 404)
-        from .tenant_policy import enabled, enforce_model_configuration
+        from .tenant_policy import custom_model_providers_restricted, enforce_model_configuration
 
-        if enabled():
+        if custom_model_providers_restricted():
             enforce_model_configuration({"provider": item["provider"]})
         return await self.configure_model(
             item["provider"],

@@ -329,7 +329,7 @@ export function mountGlobalQuickSearch({
       <div class="rwb-dock-status">
         <span class="rwb-dock-signal" data-dock-signal title="行情连接状态" aria-hidden="true"><i></i><i></i><i></i></span>
         <time class="rwb-dock-clock" data-dock-clock>${escapeHtml(formatShanghaiClock())}</time>
-        <button type="button" class="rwb-dock-refresh" data-dock-refresh title="刷新指数与快讯" aria-label="刷新指数与快讯">↻</button>
+        <button type="button" class="rwb-dock-refresh" data-dock-refresh title="刷新指数与快讯" aria-label="刷新指数与快讯"><svg class="rwb-dock-refresh-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
       </div>
     </div>
     <div class="rwb-dock-row rwb-dock-bottom">
@@ -399,7 +399,7 @@ export function mountGlobalQuickSearch({
     if (!indicesTrack || disposed) return;
     if (!indices.length) {
       indicesTrack.classList.remove('is-scrolling');
-      indicesTrack.innerHTML = '<span class="rwb-dock-placeholder">暂未取得全球主要指数，点右侧 ↻ 重试</span>';
+      indicesTrack.innerHTML = '<span class="rwb-dock-placeholder">暂未取得全球主要指数，点右侧刷新重试</span>';
       return;
     }
     const segmentHtml = indices

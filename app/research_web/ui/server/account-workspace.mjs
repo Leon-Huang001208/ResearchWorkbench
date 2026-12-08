@@ -21,6 +21,7 @@ export function createAccountWorkspace({root,user,document=globalThis.document,w
   const request=createAccountAPI({fetcher,redirect:url=>window.location.assign(url),logger});
   let panel=null,rows=[],primaryId=null,resetId=null,busy=false,epoch=0,focused=null,loading=false,reloadPending=false;
   const active=()=>user.role==='admin'&&/^#\/settings\/users(?:\?|$)/.test(window.location.hash);
+  const runConfirmed=(text,onConfirmed)=>{const decision=confirm(text);if(decision&&typeof decision.then==='function'){void decision.then(ok=>{if(ok)onConfirmed();});return;}if(decision)onConfirmed();};
   const message=(text,error=false)=>{const el=panel?.querySelector('[data-user-message]');if(el){el.textContent=text;el.setAttribute('role',error?'alert':'status');}};
   function clearSecrets(){panel?.querySelectorAll('input[type="password"]').forEach(el=>{el.value='';});}
   function deactivate(){epoch++;clearSecrets();panel?.replaceChildren();panel=null;rows=[];primaryId=null;resetId=null;focused=null;loading=false;reloadPending=false;}
@@ -75,16 +76,15 @@ export function createAccountWorkspace({root,user,document=globalThis.document,w
     const item=rows.find(row=>row.id===control.dataset.userId);if(!item)return;
     const action=control.dataset.userAction;const allowed=userActions(item,user,primaryId);
     if(action==='reset'){cancelForms();resetId=item.id;const form=panel.querySelector('[data-user-reset]');form.querySelector('[data-user-reset-title]')?.replaceChildren(document.createTextNode(`重置 ${item.username} 的密码`));form.hidden=false;form.elements.password.focus();return;}
-    if(action==='toggle'&&allowed.toggle){if(item.enabled&&!confirm(`停用 ${item.username} 并停止其研究？`))return;void perform(async ticket=>{await request(`users/${encodeURIComponent(item.id)}`,'PATCH',{enabled:!item.enabled});if(ticket!==epoch)return;await load(ticket);if(ticket===epoch)message('账号状态已更新。');});}
-    if(action==='stop'&&allowed.stop){if(!confirm(`停止 ${item.username} 的实例和运行中的任务？会话文件保留。`))return;void perform(async ticket=>{await request(`users/${encodeURIComponent(item.id)}/stop`,'POST');if(ticket===epoch)message('实例已停止，数据已保留。');});}
+    if(action==='toggle'&&allowed.toggle){const proceed=()=>void perform(async ticket=>{await request(`users/${encodeURIComponent(item.id)}`,'PATCH',{enabled:!item.enabled});if(ticket!==epoch)return;await load(ticket);if(ticket===epoch)message('账号状态已更新。');});if(item.enabled)runConfirmed(`停用 ${item.username} 并停止其研究？`,proceed);else proceed();}
+    if(action==='stop'&&allowed.stop){runConfirmed(`停止 ${item.username} 的实例和运行中的任务？会话文件保留。`,()=>void perform(async ticket=>{await request(`users/${encodeURIComponent(item.id)}/stop`,'POST');if(ticket===epoch)message('实例已停止，数据已保留。');}));}
   });
   root.addEventListener('submit',event=>{
     const form=event.target;if(!form.matches?.('[data-user-create],[data-user-reset]'))return;
     event.preventDefault();if(!active()||busy)return;
     const targetId=resetId;const create=form.hasAttribute('data-user-create');
     if(!create&&!rows.some(item=>item.id===targetId))return;
-    if(!create&&!confirm(`重置密码并撤销${targetId===user.id?'你':'该用户'}的所有登录？`))return;
-    void perform(async ticket=>{
+    const proceed=()=>void perform(async ticket=>{
       try {
         await request(create?'users':`users/${encodeURIComponent(targetId)}/password`,'POST',create?{username:form.elements.username.value,password:form.elements.password.value}:{password:form.elements.password.value});
         if(!create&&targetId===user.id){window.location.assign('/auth');return;}
@@ -94,6 +94,8 @@ export function createAccountWorkspace({root,user,document=globalThis.document,w
         if(ticket===epoch){message(create?'账号已创建，请通过既有安全渠道交付初始密码。':'密码已重置，旧登录已撤销。');panel.querySelector('[data-user-invite]')?.focus();}
       } finally {form.elements.password.value='';}
     });
+    if(!create)runConfirmed(`重置密码并撤销${targetId===user.id?'你':'该用户'}的所有登录？`,proceed);
+    else proceed();
   });
   document.addEventListener('focusin',event=>{focused=panel?.contains(event.target)?event.target:null;});
   document.addEventListener('pointerdown',event=>{if(!panel?.contains(event.target))focused=null;});

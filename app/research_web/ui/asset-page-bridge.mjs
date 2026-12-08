@@ -625,7 +625,7 @@ export function createAssetPageBridge({
 
   function mountIndicators(keepTerminal = false) {
     if (!isAssetPage()) {
-      assetF9.hide();
+      if (!keepTerminal) assetF9.hide();
       return;
     }
     const page = root.querySelector('[data-asset-identity]');
@@ -638,11 +638,29 @@ export function createAssetPageBridge({
       syncRailHeroIdentity(page);
       assetF9.sync();
       const chartSlot = page.querySelector('[data-asset-chart-slot]');
-      if (chartSlot && (!keepTerminal || !chartSlot.childElementCount)) {
+      const slotMounted = typeof assetChart.hasSlot === 'function' ? assetChart.hasSlot(chartSlot) : Boolean(chartSlot?.childElementCount);
+      if (chartSlot && (!keepTerminal || !chartSlot.childElementCount || !slotMounted)) {
         assetChart.mount(chartSlot);
       }
     } catch (error) {
       safeLog?.('asset_indicators_mount_failed', { error: error?.name || 'error' });
+    }
+  }
+
+  function refreshTheme({ allowBackground = false } = {}) {
+    if (!isAssetPage() && !allowBackground) return;
+    const page = root.querySelector('[data-asset-identity]');
+    if (!page) return;
+    try {
+      const chartSlot = page.querySelector('[data-asset-chart-slot]');
+      if (chartSlot && typeof assetChart.hasSlot === 'function' && assetChart.hasSlot(chartSlot)) {
+        assetChart.refreshTheme?.();
+      } else if (chartSlot && isAssetPage()) {
+        assetChart.mount(chartSlot);
+      }
+      assetF9.sync();
+    } catch (error) {
+      safeLog?.('asset_theme_refresh_failed', { error: error?.name || 'error' });
     }
   }
 
@@ -761,6 +779,7 @@ export function createAssetPageBridge({
     configureTerminal,
     setMetricsDrawer,
     mountIndicators,
+    refreshTheme,
     mountSearchSlot,
     disposeBeforePaint,
     cancel,

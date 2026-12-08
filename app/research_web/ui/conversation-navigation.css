@@ -83,7 +83,7 @@
 .codex-sidebar .recent-item > .session-row-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Project creation shares the centered, quiet dialog surface in both modes. */
-.nav-project-backdrop { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: 20px; background: rgb(0 0 0 / 24%); }
+.nav-project-backdrop { position: fixed; inset: 0; z-index: var(--z-modal, 800); display: grid; place-items: center; padding: 20px; background: rgb(0 0 0 / 24%); }
 .nav-project-dialog { width: min(520px, 100%); max-height: calc(100dvh - 40px); overflow: auto; display: grid; gap: 18px; margin: 0; padding: 20px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); color: var(--text); box-shadow: 0 12px 45px rgb(0 0 0 / 14%); }
 .nav-project-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .nav-project-dialog h2 { margin: 0; font-size: 20px; line-height: 1.4; font-weight: 600; }

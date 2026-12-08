@@ -651,10 +651,12 @@ class RuntimePool:
             self._instances[user] = entry
             _create_private(state / "gateway.key", entry.backend.key.encode("ascii"))
             environment = self._environment(root, state, web_port, runtime_port)
+            environment.pop("RWB_TENANT_PRIMARY", None)
             environment.update(
                 RWB_TENANT_GENERATION=entry.generation,
                 RWB_TENANT_MANAGER_INSTANCE=self.instance,
                 RWB_TENANT_USER=user,
+                **({"RWB_TENANT_PRIMARY": "1"} if primary is not None else {}),
             )
             self._audit(user, "runtime_starting")
             deadline = time.monotonic() + START_TIMEOUT

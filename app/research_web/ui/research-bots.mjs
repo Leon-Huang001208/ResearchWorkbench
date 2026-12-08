@@ -325,7 +325,7 @@ export function createResearchBots({ api, notify = () => {}, route = () => ({}),
       notify();
       return true;
     }
-    if (actionConfirmations[action] && !confirm(actionConfirmations[action])) return true;
+    if (actionConfirmations[action] && !(await confirm(actionConfirmations[action]))) return true;
 
     const draft = state.draft;
     let body;

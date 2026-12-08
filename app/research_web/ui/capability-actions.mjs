@@ -252,7 +252,7 @@ export function createCapabilityActions({
               ? 'disable'
               : 'delete';
       const id = data[`${action}Automation`];
-      if (action === 'delete' && !confirm('移除此 Automation？已有运行记录会保留。')) return true;
+      if (action === 'delete' && !(await confirm('移除此 Automation？已有运行记录会保留。'))) return true;
       setAutomationBusy(true);
       state.error = '';
       setSuccess('');
@@ -297,7 +297,7 @@ export function createCapabilityActions({
       return true;
     }
     if ('migrateReportSchedule' in data) {
-      if (!confirm('迁移此旧报告日程？只有新 Automation 保存成功后，旧日程才会停用。')) return true;
+      if (!(await confirm('迁移此旧报告日程？只有新 Automation 保存成功后，旧日程才会停用。'))) return true;
       setAutomationBusy(true);
       state.error = '';
       setSuccess('');

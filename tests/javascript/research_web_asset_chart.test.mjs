@@ -469,7 +469,15 @@ test('both terminal canvases are transparent and explicit themes keep neutral la
     assert.equal(chips.series[0].markLine.label.color, text);
     assert.deepEqual(option.grid, fallback.grid); assert.deepEqual(option.legend, fallback.legend);
     assert.deepEqual(option.series.map(s => s.data), fallback.series.map(s => s.data));
-    assert.deepEqual(option.series.filter(s => s.lineStyle&&s.xAxisIndex===0).map(s => s.lineStyle), fallback.series.filter(s => s.lineStyle&&s.xAxisIndex===0).map(s => s.lineStyle));
+    assert.deepEqual(
+      option.series.filter(s => s.lineStyle && s.xAxisIndex === 0).map(s => s.lineStyle.width),
+      fallback.series.filter(s => s.lineStyle && s.xAxisIndex === 0).map(s => s.lineStyle.width),
+    );
+    if (theme === 'dark') {
+      assert.deepEqual(option.series.filter(s => s.lineStyle && s.xAxisIndex === 0).map(s => s.lineStyle), fallback.series.filter(s => s.lineStyle && s.xAxisIndex === 0).map(s => s.lineStyle));
+    } else {
+      assert.notDeepEqual(option.series.filter(s => s.lineStyle && s.xAxisIndex === 0).map(s => s.lineStyle.color), fallback.series.filter(s => s.lineStyle && s.xAxisIndex === 0).map(s => s.lineStyle.color));
+    }
     assert.deepEqual(option.series[0].itemStyle, fallback.series[0].itemStyle);
     assert.ok(option.yAxis.slice(1).every(axis => !Object.hasOwn(axis, 'axisPointer')), 'non-price axes must omit axisPointer instead of setting undefined');
   }
@@ -928,5 +936,103 @@ test('viewport-locked chart compresses sub-panels while preserving main K-line h
   assert.equal(recentOpt.yAxis[1].min, 0);
   assert.ok(recentOpt.yAxis[1].max < 200000, `expected visible volume max < 200000, got ${recentOpt.yAxis[1].max}`);
   assert.ok(recentOpt.yAxis[2].max < 5 && recentOpt.yAxis[2].min > -5, `expected visible MACD axis tight, got [${recentOpt.yAxis[2].min}, ${recentOpt.yAxis[2].max}]`);
+  c.dispose();
+});
+
+test('non-stock chart initializes without chip panel, refreshTheme updates colors in place, and detached slot is detected', () => {
+  const f = fakeDOM();
+  pageTheme(f, 'dark');
+  const origQuery = f.node.querySelector.bind(f.node);
+  f.node.querySelector = (sel) => (sel === '[data-asset-chip-chart]' ? null : origQuery(sel));
+  f.node.isConnected = true;
+
+  const c = createAssetChartController();
+  c.configure(rows(80), 'etf-line', { frequency: 'daily', assetType: 'etf', chartMode: 'line', hideChipPanel: true });
+  c.mount(f.node);
+  f.flush();
+
+  assert.equal(f.instances.length, 1, 'main ECharts instance initializes even when chip panel is absent');
+  assert.equal(f.instances[0].option.series[0].type, 'line');
+  assert.equal(f.instances[0].option.tooltip.textStyle.color, '#ecece7');
+  assert.equal(c.hasSlot(f.node), true);
+
+  // Switching theme refreshes ECharts colors in place without re-initializing or tearing down DOM.
+  pageTheme(f, 'light');
+  assert.equal(c.refreshTheme(), true);
+  f.flush();
+  assert.equal(f.instances.length, 1);
+  assert.equal(f.instances[0].disposed, undefined);
+  assert.equal(f.instances[0].option.tooltip.textStyle.color, '#242424');
+
+  // Detached slot (e.g., replaced by loading skeleton on refresh) is reported as unmounted.
+  f.node.isConnected = false;
+  assert.equal(c.hasSlot(f.node), false);
+  assert.equal(c.refreshTheme(), false);
+  c.dispose();
+});
+
+test('switching data-market-color between cn and intl swaps candle, volume, and MACD colors in place', () => {
+  const f = fakeDOM();
+  pageTheme(f, 'dark');
+  f.node.isConnected = true;
+
+  const c = createAssetChartController();
+  c.configure(rows(80), 'market-color-switch', { frequency: 'daily', assetType: 'stock' }, { panels: ['volume', 'macd'] });
+  c.mount(f.node);
+  f.flush();
+
+  const candleCn = f.instances[0].option.series[0].itemStyle;
+  assert.equal(candleCn.color, '#ff4d4f');
+  assert.equal(candleCn.color0, '#00c896');
+
+  // Switch to international (green up / red down) and refresh in place without re-initializing ECharts.
+  f.node.ownerDocument.documentElement.dataset.marketColor = 'intl';
+  assert.equal(c.refreshTheme(), true);
+  f.flush();
+  assert.equal(f.instances.length, 2, 'must reuse existing ECharts instances without re-init');
+  const candleIntl = f.instances[0].option.series[0].itemStyle;
+  assert.equal(candleIntl.color, '#00c896');
+  assert.equal(candleIntl.color0, '#ff4d4f');
+  const volSeries = f.instances[0].option.series.find(s => s.name === '成交量');
+  const macdBar = f.instances[0].option.series.find(s => s.name === 'MACD柱');
+  assert.equal(volSeries.itemStyle.color({ data: [0, 100, 1] }), '#00c896');
+  assert.equal(volSeries.itemStyle.color({ data: [0, 100, -1] }), '#ff4d4f');
+  assert.equal(macdBar.itemStyle.color({ data: [0, 1, 1] }), '#00c896');
+  assert.equal(macdBar.itemStyle.color({ data: [0, -1, -1] }), '#ff4d4f');
+  c.dispose();
+});
+
+test('light mode uses high-contrast BOLL and MA palette in chart series and overlay readout, and active kline buttons have distinct accent styling', () => {
+  const f = fakeDOM();
+  pageTheme(f, 'light');
+  f.node.isConnected = true;
+
+  const c = createAssetChartController();
+  c.configure(rows(80), 'boll-light', { frequency: 'daily', assetType: 'stock' });
+  c.mount(f.node);
+  c.handle(click('overlay-boll'));
+  f.flush();
+
+  const series = f.instances[0].option.series;
+  const upper = series.find(s => s.name === 'BOLL上轨');
+  const mid = series.find(s => s.name === 'BOLL中轨');
+  const lower = series.find(s => s.name === 'BOLL下轨');
+  assert.equal(upper.lineStyle.color, '#b45309');
+  assert.equal(mid.lineStyle.color, '#334155');
+  assert.equal(lower.lineStyle.color, '#a21caf');
+  const overlayHtml = f.nodes.get('[data-asset-overlay-label]').innerHTML;
+  assert.match(overlayHtml, /#b45309/);
+  assert.match(overlayHtml, /#334155/);
+  assert.match(overlayHtml, /#a21caf/);
+
+  // Switching to dark mode updates BOLL colors in place without re-initializing ECharts.
+  pageTheme(f, 'dark');
+  assert.equal(c.refreshTheme(), true);
+  f.flush();
+  assert.equal(f.instances[0].option.series.find(s => s.name === 'BOLL中轨').lineStyle.color, '#cbd5e1');
+  assert.match(f.nodes.get('[data-asset-overlay-label]').innerHTML, /#cbd5e1/);
+
+  const layoutCss = readFileSync(new URL('../../app/research_web/ui/asset-layout.css', import.meta.url), 'utf8');
+  assert.match(layoutCss, /\.kline-btn\[aria-pressed="true"\][\s\S]*border-color:color-mix\(in srgb,var\(--accent\)/);
   c.dispose();
 });

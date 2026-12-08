@@ -335,3 +335,27 @@ def test_runtime_refresh_diagnostics_and_tenant_blocking(tmp_path, monkeypatch):
         )
         assert blocked.status_code == 403
         assert blocked.json()["error"]["code"] == "server_capability_disabled"
+
+        # Non-primary tenant blocks openai-compatible model profile writes with 403
+        compat_blocked = tenant_client.post(
+            "/api/research/model-profiles",
+            headers={
+                "X-RWB-Tenant-Gateway-Key": "k" * 32,
+                "X-Research-User-Action": "?1",
+            },
+            json={
+                "name": "Custom",
+                "provider": "openai-compatible",
+                "model": "gpt-6.2-sol",
+                "base_url": "https://api.openai.com/v1",
+                "credential_mode": "api_key",
+            },
+        )
+        assert compat_blocked.status_code == 403
+        assert compat_blocked.json()["error"]["code"] == "server_capability_disabled"
+
+    # Primary multiuser admin backend (RWB_TENANT_PRIMARY=1) is exempted from official-only model policy
+    monkeypatch.setenv("RWB_TENANT_PRIMARY", "1")
+    from app.research_web.tenant_policy import custom_model_providers_restricted
+
+    assert custom_model_providers_restricted() is False

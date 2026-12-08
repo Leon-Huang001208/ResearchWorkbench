@@ -439,7 +439,7 @@ export function createMCPController({
     const detail = state.detail;
     const installation = state.installation;
     if (!detail || !installation.installationId || installation.busy || installation.enableStatus === 'enabled') return;
-    if (!confirm('移除此 MCP 安装记录及其隔离文件？已启用的安装必须先停用。')) return;
+    if (!(await confirm('移除此 MCP 安装记录及其隔离文件？已启用的安装必须先停用。'))) return;
     const ticket = getPageGeneration();
     const operation = ++mcpInstallGeneration;
     installation.busy = 'remove';

@@ -10,15 +10,32 @@ import { chipPanel, chipStatistics, chipSettingsForm, chipChartOption, chipPeakL
 export { enrichMarketBars } from './asset-indicators.mjs';
 
 const UP = '#ff4d4f'; const DOWN = '#00c896';
+const COLORS = ['#ed8936', '#3182ce', '#805ad5', '#10b981', '#22d3ee', '#a3a3a3'];
+const LIGHT_COLORS = ['#c2410c', '#1d4ed8', '#6d28d9', '#047857', '#0e7490', '#475569'];
 const CHART_THEMES = {
-  dark: { seriesColors: ['#d1d5db','#ed8936','#22d3ee','#a78bfa'], text: '#d1d5db', muted: '#9ca3af', grid: 'rgba(148,163,184,.18)', surface: '#11151c', selected: 'rgba(148,163,184,.18)' },
-  light: { seriesColors: ['#242424','#a5500d','#086aa6','#7552a2'], text: '#242424', muted: '#686860', grid: '#e8e8e5', surface: '#fafaf9', selected: '#e8e8e5' },
+  dark: {
+    seriesColors: ['#d1d5db','#ed8936','#22d3ee','#a78bfa'],
+    maColors: COLORS,
+    bollColors: ['#facc15', '#cbd5e1', '#e879f9'],
+    lineColor: '#22d3ee',
+    lineAreaTop: 'rgba(34, 211, 238, 0.24)',
+    lineAreaBottom: 'rgba(34, 211, 238, 0.01)',
+    text: '#d1d5db', muted: '#9ca3af', grid: 'rgba(148,163,184,.18)', surface: '#11151c', selected: 'rgba(148,163,184,.18)',
+  },
+  light: {
+    seriesColors: ['#242424','#a5500d','#086aa6','#7552a2'],
+    maColors: LIGHT_COLORS,
+    bollColors: ['#b45309', '#334155', '#a21caf'],
+    lineColor: '#0284c7',
+    lineAreaTop: 'rgba(2, 132, 199, 0.20)',
+    lineAreaBottom: 'rgba(2, 132, 199, 0.01)',
+    text: '#242424', muted: '#686860', grid: '#e8e8e5', surface: '#fafaf9', selected: '#e8e8e5',
+  },
 };
 // Pure option builders remain usable without a DOM; browser controllers supply
 // the resolved page tokens so the canvas never owns a separate color scheme.
 const chartTheme = theme => ({ ...(theme === 'light' || theme?.mode === 'light' ? CHART_THEMES.light : CHART_THEMES.dark), ...(theme && typeof theme === 'object' ? theme : {}) });
-const COLORS = ['#ed8936', '#3182ce', '#805ad5', '#10b981', '#22d3ee', '#a3a3a3'];
-const BOLL = [['bollUpper', 'BOLL上轨', '#ffff00'], ['ma20', 'BOLL中轨', '#d9d9d9'], ['bollLower', 'BOLL下轨', '#ff00ff']];
+const BOLL = [['bollUpper', 'BOLL上轨'], ['ma20', 'BOLL中轨'], ['bollLower', 'BOLL下轨']];
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
 const fmt = (v, digits = 2) => finite(v) === null ? '—' : v.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const priceFmt = value => finite(value) === null ? '—' : Number(value).toFixed(2);
@@ -278,9 +295,16 @@ function readout(bar, previous, metadata = {}) {
   const values = [['收', fmt(bar.close), assetPriceClass(bar.close, base)], ['幅', movement, assetChangeClass(change)], ['开', fmt(bar.open), assetPriceClass(bar.open, base)], ['高', fmt(bar.high), assetPriceClass(bar.high, base)], ['低', fmt(bar.low), assetPriceClass(bar.low, base)], ['均', fmt(bar.vwap), assetPriceClass(bar.vwap, base)], ['量', formatAssetVolume(bar.volume, volumeUnit === '源单位' ? '' : volumeUnit, metadata.assetIdentity, { compact: true }), '', volumeNote], ['换', bar.turnover_rate_pct === null ? '—' : `${fmt(bar.turnover_rate_pct)}%`], ['振', amplitude === null ? '—' : `${fmt(amplitude)}%`], ['额', formatAssetMagnitude(bar.amount, amountUnit === '源单位' ? '' : amountUnit, '', { compact: true }), '', `成交额（${amountUnit}）`]];
   return `<span class="asset-history-date"><strong>${e(metadata.minute_k ? bar.date.replace('T',' ').slice(0,16) : bar.date)}</strong></span>${values.map(([label, value, tone, title]) => `<span${title ? ` title="${e(title)}"` : ''}>${e(label)} <strong${tone ? ` class="${tone}"` : ''}>${e(value)}</strong></span>`).join('')}${bar.validOHLC && !bar.gap ? '' : '<span class="asset-chart-warning">OHLC 缺失、间断或不一致，未绘制该蜡烛</span>'}`;
 }
-function overlayReadout(bar, state) {
+function overlayReadout(bar, state, palette = CHART_THEMES.dark) {
   if (!bar) return '';
-  const keys = state.overlay === 'boll' ? BOLL : state.overlay === 'none' ? [] : maEnabled(state).map(n => [`ma${n}`, `MA${n}`, COLORS[MA_PERIODS.indexOf(n)]]);
+  const resolved = chartTheme(palette);
+  const bollPalette = resolved.bollColors || CHART_THEMES.dark.bollColors;
+  const maPalette = resolved.maColors || COLORS;
+  const keys = state.overlay === 'boll'
+    ? BOLL.map(([key, label], index) => [key, label, bollPalette[index] || CHART_THEMES.dark.bollColors[index]])
+    : state.overlay === 'none'
+      ? []
+      : maEnabled(state).map(n => [`ma${n}`, `MA${n}`, maPalette[MA_PERIODS.indexOf(n)] || COLORS[MA_PERIODS.indexOf(n)]]);
   return keys.map(([key, label, color]) => `<span style="--asset-series-color:${color}">${label}: ${e(fmt(bar[key]))}</span>`).join('');
 }
 function panelValues(id, bar = {}, metadata = {}, state = {}) {
@@ -369,8 +393,13 @@ export function buildMarketChartOption(bars, state = {}, metadata = {}, theme, c
   const palette = chartTheme(theme); const layout = chartLayout(state); const panels = layout.panels;
   bars = calculatePanelIndicators(bars, state.indicatorSettings);
   const range = rangeFor(bars.length, state); const domain = priceDomain(bars, state, metadata); const dates = bars.map(bar => bar.date);
-  const line = (name, key, axis, color) => ({ name, type: 'line', xAxisIndex: axis, yAxisIndex: axis, data: bars.map((bar, index) => [index, bar[key]]), smooth: false, connectNulls: false, lineStyle: { width: 1, color }, itemStyle: { color }, symbol: 'none', showSymbol: false });
-  const volume = axis => ({ name: '成交量', type: 'bar', xAxisIndex: axis, yAxisIndex: axis, data: bars.map((bar, index) => [index, bar.volume, bar.validOHLC ? (bar.close >= bar.open ? 1 : -1) : 0]), barWidth: '60%', itemStyle: { color: params => params.data[2] > 0 ? UP : params.data[2] < 0 ? DOWN : palette.muted } });
+  const line = (name, key, axis, color, width = 1) => ({ name, type: 'line', xAxisIndex: axis, yAxisIndex: axis, data: bars.map((bar, index) => [index, bar[key]]), smooth: false, connectNulls: false, lineStyle: { width, color }, itemStyle: { color }, symbol: 'none', showSymbol: false });
+  const upColor = palette.up || UP;
+  const downColor = palette.down || DOWN;
+  const maPalette = palette.maColors || COLORS;
+  const bollPalette = palette.bollColors || CHART_THEMES.dark.bollColors;
+  const lineColor = palette.lineColor || CHART_THEMES.dark.lineColor;
+  const volume = axis => ({ name: '成交量', type: 'bar', xAxisIndex: axis, yAxisIndex: axis, data: bars.map((bar, index) => [index, bar.volume, bar.validOHLC ? (bar.close >= bar.open ? 1 : -1) : 0]), barWidth: '60%', itemStyle: { color: params => params.data[2] > 0 ? upColor : params.data[2] < 0 ? downColor : palette.muted } });
   const isLineMode = metadata.chartMode === 'line';
   const mainSeries = isLineMode
     ? {
@@ -384,8 +413,8 @@ export function buildMarketChartOption(bars, state = {}, metadata = {}, theme, c
         connectNulls: true,
         symbol: 'none',
         showSymbol: false,
-        lineStyle: { width: 2, color: '#22d3ee' },
-        itemStyle: { color: '#22d3ee' },
+        lineStyle: { width: 2, color: lineColor },
+        itemStyle: { color: lineColor },
         areaStyle: {
           color: {
             type: 'linear',
@@ -394,8 +423,8 @@ export function buildMarketChartOption(bars, state = {}, metadata = {}, theme, c
             x2: 0,
             y2: 1,
             colorStops: [
-              { offset: 0, color: 'rgba(34, 211, 238, 0.24)' },
-              { offset: 1, color: 'rgba(34, 211, 238, 0.01)' },
+              { offset: 0, color: palette.lineAreaTop || CHART_THEMES.dark.lineAreaTop },
+              { offset: 1, color: palette.lineAreaBottom || CHART_THEMES.dark.lineAreaBottom },
             ],
           },
         },
@@ -409,15 +438,19 @@ export function buildMarketChartOption(bars, state = {}, metadata = {}, theme, c
         xAxisIndex: 0,
         yAxisIndex: 0,
         data: bars.map(bar => bar.validOHLC && !bar.gap ? [bar.open, bar.close, bar.low, bar.high] : [null, null, null, null]),
-        itemStyle: { color: UP, color0: DOWN, borderColor: UP, borderColor0: DOWN },
+        itemStyle: { color: upColor, color0: downColor, borderColor: upColor, borderColor0: downColor },
       };
-  const series = [mainSeries, ...MA_PERIODS.map((period, index) => line(`MA${period}`, `ma${period}`, 0, COLORS[index])), ...BOLL.map(([key, name, color]) => line(name, key, 0, color))];
+  const series = [
+    mainSeries,
+    ...MA_PERIODS.map((period, index) => line(`MA${period}`, `ma${period}`, 0, maPalette[index] || COLORS[index])),
+    ...BOLL.map(([key, name], index) => line(name, key, 0, bollPalette[index] || CHART_THEMES.dark.bollColors[index], 1.25)),
+  ];
   panels.forEach((id, index) => {
     const axis = index + 1;
     for (const [seriesIndex,item] of indicatorSeries(id).entries()) {
       const color = palette.seriesColors?.[seriesIndex] || item.color;
       if (id === 'volume' && item.type === 'bar') { series.push(volume(axis)); continue; }
-      if (id === 'macd' && item.type === 'bar') { series.push({name:'MACD柱',type:'bar',xAxisIndex:axis,yAxisIndex:axis,data:bars.map((bar,i)=>[i,bar[item.key],bar[item.key]>=0?1:-1]),barWidth:'60%',itemStyle:{color:params=>params.data[2]>0?UP:DOWN}});continue; }
+      if (id === 'macd' && item.type === 'bar') { series.push({name:'MACD柱',type:'bar',xAxisIndex:axis,yAxisIndex:axis,data:bars.map((bar,i)=>[i,bar[item.key],bar[item.key]>=0?1:-1]),barWidth:'60%',itemStyle:{color:params=>params.data[2]>0?upColor:downColor}});continue; }
       const name=id==='volume'?`VOLMA${item.name==='MA1'?(state.indicatorSettings?.volume?.short||5):(state.indicatorSettings?.volume?.long||10)}`:`${id.toUpperCase()} ${item.name}`;
       const entry = line(name,item.key,axis,color);
       if (item.type === 'scatter') Object.assign(entry,{type:'scatter',symbol:'circle',symbolSize:3});
@@ -470,7 +503,10 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       pixelAt:index=>{const converted=coordinateSystem?main?.convertToPixel?.({xAxisIndex:0},index):null;return finite(converted)===null?plot.left+(index-state.start+.5)*step:Number(converted)+rect.left-hostRect.left;}};
   }
   function pageTheme() {
-    const root = slot?.ownerDocument?.documentElement; const fallback = chartTheme(root && root.dataset?.theme !== 'dark' ? 'light' : 'dark');
+    const root = slot?.ownerDocument?.documentElement;
+    const intlMarketColor = root?.dataset?.marketColor === 'intl';
+    const marketPalette = { up: intlMarketColor ? DOWN : UP, down: intlMarketColor ? UP : DOWN };
+    const fallback = { ...chartTheme(root && root.dataset?.theme !== 'dark' ? 'light' : 'dark'), ...marketPalette };
     try {
       const styles = view?.getComputedStyle?.(find('.asset-market-terminal') || slot); if (!styles) return fallback;
       return { ...fallback, ...Object.fromEntries([['text', '--text'], ['muted', '--muted'], ['grid', '--line'], ['surface', '--surface'], ['selected', '--selected']].map(([key, token]) => [key, styles.getPropertyValue(token).trim() || fallback[key]])) };
@@ -510,7 +546,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     const meta = find('[data-asset-chart-metadata]'); if (meta) meta.textContent = metadataLabel(metadata);
     const bar = currentBar();
     const history = find('[data-asset-history]'); if (history) history.innerHTML = readout(bar, bars[state.activeIndex - 1], metadata);
-    const overlay = find('[data-asset-overlay-label]'); if (overlay) overlay.innerHTML = overlayReadout(bars[state.activeIndex], state);
+    const overlay = find('[data-asset-overlay-label]'); if (overlay) overlay.innerHTML = overlayReadout(bars[state.activeIndex], state, theme);
     const summary = find('[data-asset-range-summary]'); if (summary) summary.textContent = `第 ${bars.length ? state.start + 1 : 0}–${state.end} 条 / 共 ${bars.length} 条`;
     const date = find('[data-asset-selected-date]'); if (date) {
       if (date.value !== state.selectedDate) date.value = state.selectedDate;
@@ -665,12 +701,13 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
   }
   function reachedLeft(previousStart) { if (state.start === 0 && previousStart > 0) requestHistory('load', 'older'); }
   function initCharts() {
-    if (!slot || main || !bars.length) return;
-    const mainNode = find('[data-asset-echarts]'); const chipNode = find('[data-asset-chip-chart]'); if (!mainNode || !chipNode) return;
+    if (!slot || slot.isConnected === false || main || !bars.length) return;
+    const mainNode = find('[data-asset-echarts]'); const chipNode = find('[data-asset-chip-chart]'); if (!mainNode) return;
     library = view?.echarts || globalThis.echarts;
     if (!library?.init) { mainNode.textContent = '图表资源未加载，历史数据仍可读取。'; log('library'); return; }
-    mainNode.textContent = ''; chipNode.textContent = '';
-    main = library.init(mainNode, null, { devicePixelRatio: view?.devicePixelRatio || 1 }); chips = library.init(chipNode, null, { devicePixelRatio: view?.devicePixelRatio || 1 });
+    mainNode.textContent = ''; if (chipNode) chipNode.textContent = '';
+    main = library.init(mainNode, null, { devicePixelRatio: view?.devicePixelRatio || 1 });
+    chips = chipNode ? library.init(chipNode, null, { devicePixelRatio: view?.devicePixelRatio || 1 }) : null;
     const on = (name, handler) => { const safe = event => guarded('interaction', () => handler(event)); main.on(name, safe); chartListeners.push([main, name, safe]); };
     on('updateAxisPointer', event => {
       if (applying || pointerBlocked || dragging || event?.currTrigger === 'leave') return;
@@ -742,7 +779,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       bars = calculatePanelIndicators(bars,state.indicatorSettings);
       if (!state.panels.includes(state.activePanel)) state.activePanel=state.panels.at(-1)||'';
       if (changedIdentity) closeIndicators(false);
-      if (slot) { initCharts(); schedule(true, true); } return getState();
+      if (slot && slot.isConnected !== false) { initCharts(); schedule(true, true); } return getState();
     });
     if (result === false) release(); return result;
   }
@@ -1173,5 +1210,13 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     });
     if (result === false) release(); return result;
   }
-  return { configure, getState, setPreferences, mount, dispose: release, cancel, handle, select, selectDate, pan, zoom, reset, locate };
+  function refreshTheme() {
+    if (!slot || slot.isConnected === false) return false;
+    schedule(true, false);
+    return true;
+  }
+  function hasSlot(node) {
+    return Boolean(slot && node && slot === node && slot.isConnected !== false);
+  }
+  return { configure, getState, setPreferences, mount, refreshTheme, hasSlot, dispose: release, cancel, handle, select, selectDate, pan, zoom, reset, locate };
 }
