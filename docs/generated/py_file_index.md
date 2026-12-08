@@ -3706,6 +3706,43 @@ Functions:
 - `validate_smtp_target`
 
 
+## `app/research_web/calendar_insights.py`
+
+Module docstring:
+> Unified Financial & Event Calendar aggregator for Page 4 (#/intel/timeline).
+
+Imports:
+- `__future__`
+- `asyncio`
+- `copy`
+- `core.observability`
+- `datetime`
+- `discovery.sources`
+- `json`
+- `re`
+- `time`
+- `typing`
+
+Classes:
+- `CalendarInsightsService`
+  - Bounded multi-source calendar aggregator with memory cache and disk fallback.
+  - methods: __init__, get_feed
+
+Functions:
+- `beijing_today`
+- `parse_week_anchor`
+- `week_bounds`
+- `_normalize_importance`
+- `_extract_time_label`
+- `_normalize_forexfactory_rows`
+- `_normalize_official_rows`
+- `_normalize_watchlist_announcements`
+- `_normalize_timeline_records`
+- `_latest_disk_calendar_rows`
+- `_watchlist_cn_targets`
+- `build_calendar_feed_response`
+
+
 ## `app/research_web/capabilities/__init__.py`
 
 Module docstring:
@@ -4687,7 +4724,7 @@ Classes:
 
 Functions:
 - `stock_kline_query`
-  - Shared completed raw daily-stock contract for asset pages and MCP tools.
+  - Shared completed daily-stock contract for asset pages and MCP tools.
 - `stock_quote_query`
   - Shared snapshot contract for asset pages and the ``get_stock_quote`` tool.
 
@@ -6692,6 +6729,16 @@ Imports:
 - `zoneinfo`
 
 Functions:
+- `classify_sector`
+  - Deterministic zero-token classifier aligned 1:1 with Skill Institute groups.
+- `is_global_news`
+- `score_priority`
+  - Deterministic 0-100 rule-based priority score (zero LLM token cost).
+- `extract_explicit_assets`
+  - Extract only explicit exchange-qualified tickers or parenthesized 6-digit CN codes.
+- `_cls_title`
+- `collect_cls`
+  - Normalize CLS 7x24 telegraph rows into bounded discovery news records.
 - `stable`
 - `published`
 - `observation`
@@ -6730,6 +6777,8 @@ Imports:
 Functions:
 - `_intel_args`
 - `make_datahub_reader`
+- `make_cls_reader`
+- `_dedupe_title_key`
 - `build_feed`
 
 
@@ -6743,6 +6792,7 @@ Imports:
 - `fastapi`
 - `models`
 - `pydantic`
+- `research_insights`
 - `store`
 - `tracking`
 - `typing`
@@ -6757,6 +6807,8 @@ Classes:
 Functions:
 - `_research`
 - `_action`
+- `research_docs`
+- `research_doc_detail`
 - `feed`
 - `prepare`
 - `selection`
@@ -7692,6 +7744,7 @@ Module docstring:
 > Explicit authenticated event actions; generic trusted records remain server-only.
 
 Imports:
+- `calendar_insights`
 - `fastapi`
 - `store`
 
@@ -7699,6 +7752,7 @@ Functions:
 - `_service`
 - `_action`
 - `timeline`
+- `calendar_feed`
 - `coverage`
 - `catalog`
 - `jobs`
@@ -8501,6 +8555,43 @@ Functions:
   - Only Host writes existing Store; Hot workers never mutate session metadata.
 
 
+## `app/research_web/hot_insights.py`
+
+Module docstring:
+> Hot Insights aggregator: real buy-side hot clusters, briefings, and 3-column detail data.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `copy`
+- `core.observability`
+- `datetime`
+- `discovery.news`
+- `discovery.sources`
+- `json`
+- `math`
+- `re`
+- `time`
+- `typing`
+
+Classes:
+- `HotInsightsCache`
+  - Per-app bounded cache for Hot Insights to avoid hammering upstream.
+  - methods: __init__, get
+
+Functions:
+- `_normalize_symbol`
+- `_safe_float`
+- `_channels_for_theme`
+- `_extract_beneficiaries`
+- `_extract_milestones`
+- `_extract_divergences`
+- `_heat_score`
+- `build_hot_insights`
+  - Project Golddata overview payload into structured Hot Insights channels, briefings, and clusters.
+- `Boolean_or_false`
+
+
 ## `app/research_web/hot_periodic_report.py`
 
 Module docstring:
@@ -8552,6 +8643,7 @@ Imports:
 - `core.observability`
 - `fastapi`
 - `fastapi.responses`
+- `hot_insights`
 - `hot_service`
 - `json`
 - `pydantic`
@@ -8578,6 +8670,7 @@ Functions:
 - `execute_research`
 - `body`
 - `query`
+- `insights`
 - `status`
 - `configuration`
 - `configure`
@@ -13964,6 +14057,41 @@ Imports:
 Functions:
 - `evidence_index`
 - `report_projection`
+
+
+## `app/research_web/research_insights.py`
+
+Module docstring:
+> Research Insights aggregator: reports, disclosures, transcripts, and local knowledge docs.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `copy`
+- `core.observability`
+- `datetime`
+- `discovery.sources`
+- `json`
+- `re`
+- `time`
+- `typing`
+
+Classes:
+- `ResearchInsightsService`
+  - Bounded aggregator & on-demand reader for Page 3 Research Insights.
+  - methods: __init__, list_docs, read_detail
+
+Functions:
+- `normalize_lookup_asset`
+- `_clean_report_source`
+- `_normalize_golddata_reports`
+- `_normalize_eastmoney_announcements`
+- `_normalize_transcripts`
+- `_normalize_datahub_reports`
+- `_latest_disk_reports_payload`
+- `_collect_local_docs`
+- `_watchlist_assets`
+- `build_research_docs_response`
 
 
 ## `app/research_web/research_quality.py`

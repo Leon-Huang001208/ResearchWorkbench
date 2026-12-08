@@ -283,15 +283,28 @@ class BusinessContractTests(unittest.TestCase):
             )
 
     def test_unverified_adjustment_is_not_claimed(self):
+        for adj in ("qfq", "hfq"):
+            _, query = business_query(
+                "get_stock_kline",
+                {
+                    "request_id": f"k-{adj}",
+                    "asset": "600519.SH",
+                    "start_date": "2026-01-01",
+                    "end_date": "2026-01-30",
+                    "adjustment": adj,
+                },
+            )
+            self.assertEqual(query.parameters["adjustment"], adj)
+            self.assertIsNone(query.required_semantics)
         with self.assertRaises(ValueError):
             business_query(
                 "get_stock_kline",
                 {
-                    "request_id": "k1",
+                    "request_id": "k-bad",
                     "asset": "600519.SH",
                     "start_date": "2026-01-01",
                     "end_date": "2026-01-30",
-                    "adjustment": "qfq",
+                    "adjustment": "split_only",
                 },
             )
 

@@ -5,7 +5,7 @@ export const INDICATOR_RULES = Object.freeze({
   volume: {short:[5,1,250,true],long:[10,1,250,true]},
   macd: {fast:[12,1,250,true],slow:[26,2,250,true],signal:[9,1,250,true]},
   kdj: {period:[9,1,250,true],k:[3,1,250,true],d:[3,1,250,true]},
-  rsi: {period:[14,1,250,true]},
+  rsi: {short:[6,1,248,true],middle:[12,2,249,true],long:[24,3,250,true],period:[14,1,250,true]},
   boll: {period:[20,2,250,true],deviation:[2,.1,10,false]},
   wr: {long:[10,2,250,true],short:[6,1,249,true]},
   sar: {step:[.02,.001,1,false],maximum:[.2,.001,1,false]},
@@ -50,7 +50,7 @@ export function normalizeIndicatorSettings(value={}) {
       if (typeof n!=='number' || !Number.isFinite(n) || n<min || n>max || integer&&!Number.isInteger(n)) throw new Error('indicator parameter outside its declared range');
       settings[key]=n;
     }
-    if (['volume','wr'].includes(id) && settings.short>=settings.long || id==='macd'&&settings.fast>=settings.slow || id==='bias'&&!(settings.short<settings.middle&&settings.middle<settings.long) || id==='sar'&&settings.step>settings.maximum) throw new Error('invalid indicator parameter ordering');
+    if (['volume','wr'].includes(id) && settings.short>=settings.long || id==='macd'&&settings.fast>=settings.slow || ['bias','rsi'].includes(id)&&!(settings.short<settings.middle&&settings.middle<settings.long) || id==='sar'&&settings.step>settings.maximum) throw new Error('invalid indicator parameter ordering');
     result[id]=settings;
   }
   return result;
@@ -60,7 +60,7 @@ const COLORS=['#d1d5db','#ed8936','#22d3ee','#a78bfa'];
 export const PANEL_SERIES = Object.freeze({
   volume:[['volume','VOL','bar'],['volShort','MA1'],['volLong','MA2']],
   macd:[['dif','DIF'],['dea','DEA'],['hist','MACD','bar']],
-  kdj:[['k','K'],['d','D'],['j','J']], rsi:[['rsi','RSI']],
+  kdj:[['k','K'],['d','D'],['j','J']], rsi:[['rsi1','RSI1'],['rsi2','RSI2'],['rsi3','RSI3']],
   boll:[['upper','UPPER'],['middle','MID'],['lower','LOWER']], wr:[['wr1','WR1'],['wr2','WR2']],
   sar:[['sar','SAR','scatter']], dmi:[['pdi','PDI'],['mdi','MDI'],['adx','ADX'],['adxr','ADXR']],
   cci:[['cci','CCI']], bias:[['b1','BIAS1'],['b2','BIAS2'],['b3','BIAS3']],
@@ -73,7 +73,8 @@ export function indicatorSeries(id) {
 }
 export function indicatorTitle(id,settings) {
   const params=settings?.[id]||Object.fromEntries(Object.entries(INDICATOR_RULES[id]||{}).map(([key,rule])=>[key,rule[0]]));
-  return `${INDICATOR_CATALOG.find(item=>item.id===id)?.name||id}(${Object.values(params).join(',')})`;
+  const displayValues=id==='rsi'?[params.short,params.middle,params.long]:Object.values(params);
+  return `${INDICATOR_CATALOG.find(item=>item.id===id)?.name||id}(${displayValues.join(',')})`;
 }
 
 const average = values => values[0]+values.reduce((sum,n)=>sum+(n-values[0])/values.length,0);
@@ -134,7 +135,15 @@ export function calculatePanelIndicators(input,provided={}) {
     const kdj=settings.kdj;let k=null,d=null;const ks=[],ds=[],js=[];
     for(let i=0;i<rows.length;i++){const first=Math.max(0,i-kdj.period+1);const lo=Math.min(...lows.slice(first,i+1));const hi=Math.max(...highs.slice(first,i+1));const rsv=hi===lo?50:(closes[i]-lo)/(hi-lo)*100;k=k===null?rsv:k+(rsv-k)/kdj.k;d=d===null?k:d+(k-d)/kdj.d;const ready=i+1>=kdj.period;ks.push(ready?k:null);ds.push(ready?d:null);js.push(ready?3*k-2*d:null);}
     put(rows,'kdj','k',ks);put(rows,'kdj','d',ds);put(rows,'kdj','j',js);
-    const gains=rolling(changes.map(n=>n===null?null:Math.max(n,0)),settings.rsi.period);const losses=rolling(changes.map(n=>n===null?null:Math.max(-n,0)),settings.rsi.period);
+    const upChanges=changes.map(n=>n===null?null:Math.max(n,0));
+    const downChanges=changes.map(n=>n===null?null:Math.max(-n,0));
+    const absChanges=changes.map(n=>n===null?null:Math.abs(n));
+    for(const [key,period] of [['rsi1',settings.rsi.short],['rsi2',settings.rsi.middle],['rsi3',settings.rsi.long]]) {
+      const upRma=wilder(upChanges,period);
+      const absRma=wilder(absChanges,period);
+      put(rows,'rsi',key,upRma.map((up,i)=>up===null||absRma[i]===null?null:absRma[i]===0?50:100*up/absRma[i]));
+    }
+    const gains=rolling(upChanges,settings.rsi.period);const losses=rolling(downChanges,settings.rsi.period);
     put(rows,'rsi','rsi',gains.map((gain,i)=>gain===null?null:gain===0&&losses[i]===0?50:losses[i]===0?100:100-100/(1+gain/losses[i])));
     const b=settings.boll;const middle=rolling(closes,b.period);const sigma=rolling(closes,b.period,values=>{const mean=average(values);return Math.sqrt(values.reduce((sum,n)=>sum+(n-mean)**2,0)/(b.period-1));});
     put(rows,'boll','middle',middle);put(rows,'boll','upper',middle.map((value,i)=>value===null?null:value+b.deviation*sigma[i]));put(rows,'boll','lower',middle.map((value,i)=>value===null?null:value-b.deviation*sigma[i]));

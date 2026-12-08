@@ -1,23 +1,28 @@
 import { nextListIndex } from './list-keynav.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { safeLog } from './core.mjs';
+import { searchMultiAssetCatalog } from './asset-datahub.mjs';
 
 export const normalizeAssetSearch = value => String(value || '').normalize('NFKC').trim().toLowerCase().slice(0, 80);
-const validItem = item => item && item.asset_type === 'stock' && /^\d{6}\.(SH|SZ|BJ)$/.test(item.asset) && typeof item.name === 'string' && item.name.trim();
+const validStockItem = item => item && item.asset_type === 'stock' && /^\d{6}\.(SH|SZ|BJ)$/.test(item.asset) && typeof item.name === 'string' && item.name.trim();
+const MULTI_ASSET_TYPES = new Set(['stock', 'index', 'etf', 'fund', 'bond', 'futures', 'commodity']);
+const validMultiItem = item => item && MULTI_ASSET_TYPES.has(item.asset_type) && /^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$/.test(item.asset) && typeof item.name === 'string' && item.name.trim();
+const TYPE_LABELS = { stock: '', index: '指数', etf: 'ETF', fund: '基金', bond: '债券', futures: '期货', commodity: '商品' };
 const listId = 'asset-search-results';
 const optionId = index => `asset-search-option-${index}`;
 
 function resultHTML(state) {
   if (!state.open || !state.query) return '';
   const note = state.status === 'loading' ? '正在准备证券目录…' : state.status === 'stale' ? '正在更新目录，以下为已保存结果。' : state.status === 'empty' ? '没有匹配的 A 股。' : state.error || '';
-  return `<div class="asset-search-popup"><div id="${listId}" role="listbox" aria-label="匹配的A股">${(state.items || []).map((item, index) => `<button type="button" role="option" id="${optionId(index)}" data-asset-search-result="${index}" aria-selected="${state.selected === index}"><strong>${e(item.name)}</strong><span>${e(item.asset)} · ${e(({ SH: '上海', SZ: '深圳', BJ: '北京' })[item.exchange] || item.exchange)}</span></button>`).join('')}</div>${note ? `<p role="status">${e(note)}</p>` : ''}${['error', 'unavailable'].includes(state.status) ? '<button type="button" class="button small" data-asset-search-retry>重试目录查询</button>' : ''}</div>`;
+  return `<div class="asset-search-popup"><div id="${listId}" role="listbox" aria-label="匹配的资产">${(state.items || []).map((item, index) => `<button type="button" role="option" id="${optionId(index)}" data-asset-search-result="${index}" aria-selected="${state.selected === index}"><strong>${e(item.name)}</strong><span>${e(item.asset)} · ${e(item.tag || TYPE_LABELS[item.asset_type] || ({ SH: '上海', SZ: '深圳', BJ: '北京' })[item.exchange] || item.exchange || '')}</span></button>`).join('')}</div>${note ? `<p role="status">${e(note)}</p>` : ''}${['error', 'unavailable'].includes(state.status) ? '<button type="button" class="button small" data-asset-search-retry>重试目录查询</button>' : ''}</div>`;
 }
 
 export function renderAssetSearch(state = {}, { placeholder = '代码 / 名称 / 简拼' } = {}) {
   return `<div class="asset-code-search"><label class="sr-only" for="asset-search-input">搜索A股：代码、名称或拼音首字母</label><input id="asset-search-input" type="search" maxlength="80" role="combobox" aria-autocomplete="list" aria-controls="${listId}" aria-expanded="${Boolean(state.open && state.query)}"${state.selected >= 0 ? ` aria-activedescendant="${optionId(state.selected)}"` : ''} autocomplete="off" spellcheck="false" placeholder="${e(placeholder)}" value="${e(state.query || '')}"><div data-asset-search-results>${resultHTML(state)}</div></div>`;
 }
 
-export function createAssetSearchController({ api, onChange = () => {}, onSelect = () => {}, account = () => globalThis.__RWB_USER_ID__ || 'local', debounceMs = 120, pollMs = 500, maxPollMs = 60000 } = {}) {
+export function createAssetSearchController({ api, onChange = () => {}, onSelect = () => {}, account = () => globalThis.__RWB_USER_ID__ || 'local', debounceMs = 120, pollMs = 500, maxPollMs = 60000, multiAsset = false } = {}) {
+  const validItem = multiAsset ? validMultiItem : validStockItem;
   const state = { query: '', items: [], status: 'idle', open: false, selected: -1, error: '', totalCount: 0 };
   let owner = account(); let generation = 0; let abort; let timer; let disposed = false;
   const current = ticket => !disposed && ticket === generation && owner === account();
@@ -31,10 +36,27 @@ export function createAssetSearchController({ api, onChange = () => {}, onSelect
     if (!current(ticket)) { ensureOwner(); return; }
     abort = new AbortController(); const request = abort;
     try {
+      const localHits = multiAsset ? searchMultiAssetCatalog(query, { limit: 6 }) : [];
       const data = await api.searchAssets(query, { signal: request.signal, limit: 20 });
       if (!current(ticket)) { ensureOwner(); return; }
       if (!data || !Array.isArray(data.items) || !['loading', 'ready', 'stale', 'error', 'unavailable'].includes(data.status)) throw new Error('证券目录响应格式异常，请重试。');
-      state.items = data.items.filter(validItem).slice(0, 20).map(item => ({ ...item, name: item.name.slice(0, 120), exchange: item.asset.split('.')[1] }));
+      const remoteItems = data.items.filter(validItem).slice(0, 20).map(item => ({ ...item, name: item.name.slice(0, 120), exchange: item.exchange || item.asset.split('.')[1] || '' }));
+      if (multiAsset && localHits.length) {
+        const merged = [];
+        const seen = new Set();
+        const qUpper = query.toUpperCase();
+        const exactLocal = localHits.filter(h => h.asset === qUpper || h.asset.split('.')[0] === qUpper || h.name.toLowerCase() === query);
+        const restLocal = localHits.filter(h => !exactLocal.includes(h));
+        for (const cand of [...exactLocal, ...remoteItems, ...restLocal]) {
+          if (!cand?.asset || seen.has(cand.asset)) continue;
+          seen.add(cand.asset);
+          merged.push(cand);
+          if (merged.length >= 20) break;
+        }
+        state.items = merged;
+      } else {
+        state.items = remoteItems;
+      }
       state.totalCount = Number.isSafeInteger(data.total_count) ? data.total_count : 0;
       state.status = data.status === 'ready' && !state.items.length ? 'empty' : data.status;
       state.selected = state.items.length ? Math.min(Math.max(0, state.selected), state.items.length - 1) : -1;
@@ -95,12 +117,12 @@ export function createAssetSearchController({ api, onChange = () => {}, onSelect
   return { state, search, schedule, key, select, close() { state.open = false; notify(); }, dispose() { cancel(); disposed = true; state.items = []; state.open = false; } };
 }
 
-export function mountAssetSearch(slot, { asset = '', onSelect, api, account, placeholder } = {}) {
+export function mountAssetSearch(slot, { asset = '', onSelect, api, account, placeholder, multiAsset = false } = {}) {
   let currentAsset = asset;
-  const resolvedPlaceholder = placeholder || slot?.dataset?.placeholder || '代码 / 名称 / 简拼';
+  const resolvedPlaceholder = placeholder || (multiAsset ? '搜索代码 / 简称 / 简拼（个股·指数·ETF·基金·债券）' : slot?.dataset?.placeholder || '代码 / 名称 / 简拼');
   slot.innerHTML = renderAssetSearch({}, { placeholder: resolvedPlaceholder });
   const input = slot.querySelector('input'); const results = slot.querySelector('[data-asset-search-results]');
-  const controller = createAssetSearchController({ api, onSelect, account, onChange(state) {
+  const controller = createAssetSearchController({ api, onSelect, account, multiAsset, onChange(state) {
     results.innerHTML = resultHTML(state);
     input.setAttribute('aria-expanded', String(Boolean(state.open && state.query)));
     if (state.selected >= 0 && state.open) input.setAttribute('aria-activedescendant', optionId(state.selected));

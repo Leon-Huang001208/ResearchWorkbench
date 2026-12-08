@@ -602,7 +602,13 @@ function ConversationSecondarySidebar(props: ConversationSidebarProps) {
           </p>
         ) : null}
         {!props.loaded && !props.error ? (
-          <p className="muted small" role="status">正在加载会话导航…</p>
+          <div className="rwb-inline-skel-rows" role="status" aria-label="正在加载会话导航">
+            <span className="sr-only">正在加载会话导航…</span>
+            <div className="rwb-skel-bar is-title is-w1" />
+            <div className="rwb-skel-bar is-line" />
+            <div className="rwb-skel-bar is-line is-short" />
+            <div className="rwb-skel-bar is-line" />
+          </div>
         ) : null}
         <section className="nav-section" aria-label="置顶">
           <div className="nav-section-heading">{renderSectionToggle('pinned', '置顶')}</div>

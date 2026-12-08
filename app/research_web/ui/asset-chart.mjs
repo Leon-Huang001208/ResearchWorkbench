@@ -1,5 +1,5 @@
 import {INDICATOR_IDS, INDICATOR_CATALOG, DEFAULT_FAVORITES, INDICATOR_RULES, normalizeIndicatorSettings, normalizeFavorites, calculatePanelIndicators, indicatorSeries, indicatorTitle, panelField} from './asset-indicator-library.mjs';
-import {indicatorStrip, indicatorManager, indicatorParameterForm} from './asset-panel-manager.mjs';
+import {indicatorStrip, indicatorManager, indicatorParameterForm, readStoredChartPresets, writeStoredChartPresets, CHART_PRESETS_STORAGE_KEY} from './asset-panel-manager.mjs';
 import { formatAssetMagnitude, formatAssetVolume, assetPriceClass, assetChangeClass } from './asset-format.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { safeLog } from './core.mjs';
@@ -22,10 +22,14 @@ const BOLL = [['bollUpper', 'BOLL上轨', '#ffff00'], ['ma20', 'BOLL中轨', '#d
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
 const fmt = (v, digits = 2) => finite(v) === null ? '—' : v.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const priceFmt = value => finite(value) === null ? '—' : Number(value).toFixed(2);
-const initialRange = length => ({ start: Math.max(0, length - 120), end: length, activeIndex: length - 1 });
+const initialRange = (length, visible = 120) => {
+  const count = finite(visible) !== null && visible > 0 ? Math.round(visible) : 120;
+  return { start: Math.max(0, length - count), end: length, activeIndex: length - 1 };
+};
 const periodLabel = period => ({ day: '日', week: '周', month: '月', unknown: '原始（频率未知）' })[period] || '原始';
 const maEnabled = state => Array.isArray(state.enabledMA) ? state.enabledMA : MA_PERIODS;
 const overlayKeys = state => state.overlay === 'boll' ? BOLL.map(v => v[0]) : state.overlay === 'none' ? [] : maEnabled(state).map(n => `ma${n}`);
+const overlayLegendSelected = state => Object.fromEntries([...MA_PERIODS.map(period => [`MA${period}`, (state.overlay || 'ma') === 'ma' && maEnabled(state).includes(period)]), ...BOLL.map(([, name]) => [name, state.overlay === 'boll'])]);
 const PANEL_NAMES = Object.fromEntries(INDICATOR_CATALOG.map(item => [item.id,item.name]));
 const DEFAULT_PANELS = ['volume', 'macd'];
 const panelsFor = state => [...new Set((Array.isArray(state.panels) ? state.panels : DEFAULT_PANELS).filter(id => Object.hasOwn(PANEL_NAMES, id)))];
@@ -42,8 +46,8 @@ const busyHistory = metadata => ['queued', 'pending', 'running', 'loading', 'fet
 const retryableHistory = metadata => typeof jobFor(metadata).retryable === 'boolean' ? jobFor(metadata).retryable : ['failed', 'error', 'interrupted', 'cancelled'].includes(String(jobFor(metadata).status || jobFor(metadata).state || ''));
 const requiresHistoryRebuild = metadata => jobFor(metadata).retryable === false && ['failed', 'error', 'interrupted'].includes(String(jobFor(metadata).status || jobFor(metadata).state || ''));
 const adjustmentFor = metadata => {
-  const text = String(historyFor(metadata).adjustment || metadata.adjustment || 'none');
-  return ({ '不复权': 'none', '前复权': 'qfq', '后复权': 'hfq' })[text] || (['none', 'qfq', 'hfq'].includes(text) ? text : 'none');
+  const text = String(historyFor(metadata).adjustment || metadata.adjustment || 'qfq');
+  return ({ '不复权': 'none', '前复权': 'qfq', '后复权': 'hfq' })[text] || (['none', 'qfq', 'hfq'].includes(text) ? text : 'qfq');
 };
 const adjustmentLabel = value => ({ none: '不复权', qfq: '前复权', hfq: '后复权' })[value] || String(value || '口径未提供');
 const nearestIndex = (bars, date) => {
@@ -63,10 +67,101 @@ const identityFor = (metadata, key) => {
   const asset=typeof identity === 'string' ? identity : identity && typeof identity === 'object' ? `${identity.code || identity.asset || ''}:${identity.asset_type || identity.type || 'stock'}` : String(key || '').split(':dataset:')[0];
   return JSON.stringify([metadata.accountIdentity || 'single-user',asset,metadata.chartIdentity || '']);
 };
+const MAIN_RATIO_KEY = 'rwb.asset.chart.mainRatio.v1';
+function readSavedMainRatio() {
+  try {
+    const raw = globalThis.localStorage?.getItem?.(MAIN_RATIO_KEY);
+    if (!raw) return null;
+    const num = Number(raw);
+    return Number.isFinite(num) && num >= 0.28 && num <= 0.82 ? num : null;
+  } catch {
+    return null;
+  }
+}
+function saveMainRatio(ratio) {
+  try {
+    if (ratio === null || ratio === undefined) globalThis.localStorage?.removeItem?.(MAIN_RATIO_KEY);
+    else globalThis.localStorage?.setItem?.(MAIN_RATIO_KEY, String(Number(ratio).toFixed(4)));
+  } catch { /* Ignore storage quota / sandbox errors. */ }
+}
 function chartLayout(state = {}) {
-  const panels = panelsFor(state); const top = 26; const mainHeight = 300; const panelStep = 100;
-  return { panels, top, mainHeight, panelStep, height: top + mainHeight + panels.length * panelStep + 50,
-    grid: [{ left: 8, right: 54, top, height: mainHeight }, ...panels.map((id, index) => ({ left: 8, right: 54, top: top + mainHeight + 28 + index * panelStep, height: 68 }))] };
+  const panels = panelsFor(state);
+  const top = 26;
+  const bottomReserve = 50;
+  const stageHeight = finite(state.stageHeight);
+  const ratio = finite(state.mainHeightRatio);
+
+  if (stageHeight !== null && stageHeight >= 320) {
+    const lockedReserve = 42;
+    const totalHeight = Math.round(stageHeight);
+    const usable = Math.max(200, totalHeight - top - lockedReserve);
+    if (!panels.length) {
+      return {
+        panels,
+        top,
+        mainHeight: usable,
+        panelStep: 0,
+        panelPlotOffset: 26,
+        panelPlotHeight: 0,
+        height: totalHeight,
+        bottomReserve: lockedReserve,
+        viewportLocked: true,
+        grid: [{ left: 8, right: 54, top, height: usable }],
+      };
+    }
+    const minStep = 48;
+    const desiredRatio = ratio !== null ? clamp(ratio, 0.28, 0.82) : 0.56;
+    const maxMain = Math.max(150, usable - panels.length * minStep);
+    const minMain = Math.min(160, maxMain);
+    const mainHeight = Math.round(clamp(usable * desiredRatio, minMain, maxMain));
+    const subArea = Math.max(panels.length * minStep, usable - mainHeight);
+    const panelStep = Math.floor(subArea / panels.length);
+    const panelPlotOffset = panelStep >= 84 ? 26 : 22;
+    const panelPlotHeight = Math.max(22, panelStep - panelPlotOffset - 4);
+    const height = Math.max(totalHeight, top + mainHeight + panels.length * panelStep + lockedReserve);
+    return {
+      panels,
+      top,
+      mainHeight,
+      panelStep,
+      panelPlotOffset,
+      panelPlotHeight,
+      height,
+      bottomReserve: lockedReserve,
+      viewportLocked: true,
+      grid: [
+        { left: 8, right: 54, top, height: mainHeight },
+        ...panels.map((id, index) => ({
+          left: 8,
+          right: 54,
+          top: top + mainHeight + panelPlotOffset + index * panelStep,
+          height: panelPlotHeight,
+        })),
+      ],
+    };
+  }
+
+  const mainHeight = ratio !== null ? Math.round(clamp(300 * (ratio / 0.56), 160, 520)) : 300;
+  const panelStep = 100;
+  return {
+    panels,
+    top,
+    mainHeight,
+    panelStep,
+    panelPlotOffset: 28,
+    panelPlotHeight: 68,
+    height: top + mainHeight + panels.length * panelStep + bottomReserve,
+    viewportLocked: false,
+    grid: [
+      { left: 8, right: 54, top, height: mainHeight },
+      ...panels.map((id, index) => ({
+        left: 8,
+        right: 54,
+        top: top + mainHeight + 28 + index * panelStep,
+        height: 68,
+      })),
+    ],
+  };
 }
 function rangeFor(length, state = {}) {
   if (!length) return { start: 0, end: 0, activeIndex: -1 };
@@ -79,21 +174,70 @@ function displayBars(rows, state, metadata) {
   const bars = enrichMarketBars(rows, {timestamp: metadata.minute_k === true}); const source = sourceFrequency(metadata.frequency);
   return calculatePanelIndicators(source === 'day' && ['week', 'month'].includes(state.period) ? aggregateMarketBars(bars, state.period) : bars, state.indicatorSettings);
 }
-function priceDomain(bars, state) {
-  const { start, end } = rangeFor(bars.length, state); const keys = overlayKeys(state); const values = [];
+function priceDomain(bars, state, metadata = {}) {
+  const { start, end } = rangeFor(bars.length, state); const keys = metadata?.lockPriceDomainToCandles ? [] : overlayKeys(state); const values = [];
   for (const bar of bars.slice(start, end)) {
     if (bar.validOHLC && !bar.gap) values.push(bar.low, bar.high);
     for (const key of keys) if (finite(bar[key]) !== null) values.push(bar[key]);
   }
   if (!values.length) return [0, 1];
   const low = Math.min(...values); const high = Math.max(...values); const padding = Math.max((high - low) * .08, .01);
-  return [low - padding, high + padding];
+  const baseLow = low - padding; const baseHigh = high + padding;
+  const scale = finite(state.priceScale);
+  if (scale !== null && scale > 0 && Math.abs(scale - 1) > 0.005) {
+    const clamped = clamp(scale, 0.3, 4);
+    const center = (baseLow + baseHigh) / 2;
+    const half = ((baseHigh - baseLow) / 2) / clamped;
+    return [center - half, center + half];
+  }
+  return [baseLow, baseHigh];
 }
 function kdjDomain(bars, state) {
   const range = rangeFor(bars.length, state);
   const values = bars.slice(range.start, range.end).flatMap(b => [b[panelField('kdj','k')] ?? b.k, b[panelField('kdj','d')] ?? b.d, b[panelField('kdj','j')] ?? b.j]).filter(v => finite(v) !== null);
   return [Math.min(0, ...values), Math.max(100, ...values)];
 }
+function panelDomain(id, bars, state) {
+  if (id === 'kdj') {
+    const [low, high] = kdjDomain(bars, state);
+    return { min: low, max: high };
+  }
+  if (['rsi', 'wr', 'dmi'].includes(id)) {
+    return { min: 0, max: 100 };
+  }
+  const range = rangeFor(bars.length, state);
+  const visible = bars.slice(range.start, range.end);
+  const values = [];
+  const items = indicatorSeries(id);
+  for (const bar of visible) {
+    for (const item of items) {
+      const v = finite(bar[item.key] ?? (id === 'volume' && item.name === 'VOL' ? bar.volume : null));
+      if (v !== null) values.push(v);
+    }
+  }
+  if (!values.length) return {};
+  if (id === 'volume') {
+    const maxVal = Math.max(...values);
+    return { min: 0, max: maxVal > 0 ? maxVal * 1.08 : 1 };
+  }
+  let lo = Math.min(...values);
+  let hi = Math.max(...values);
+  if (id === 'macd') {
+    lo = Math.min(0, lo);
+    hi = Math.max(0, hi);
+  }
+  const span = hi - lo;
+  const pad = Math.max(span * 0.1, Math.abs(hi || lo) * 0.02, 0.01);
+  const min = ['atr', 'vr'].includes(id) && lo >= 0 ? Math.max(0, lo - pad) : lo - pad;
+  return { min, max: hi + pad };
+}
+const subAxisFmt = value => {
+  const n = finite(value);
+  if (n === null) return '';
+  if (Math.abs(n) >= 100) return n.toFixed(0);
+  if (Math.abs(n) >= 10) return Number(n.toFixed(1)).toString();
+  return Number(n.toFixed(2)).toString();
+};
 function fieldUnit(metadata, key) {
   const fields = metadata.fields; const field = Array.isArray(fields) ? fields.find(f => f?.name === key || f?.key === key) : fields?.[key];
   if (typeof field !== 'object' || !field) return '';
@@ -113,8 +257,20 @@ function metadataLabel(metadata) {
 }
 function readout(bar, previous, metadata = {}) {
   if (!bar) return '<span>没有可绘制的有效日期历史记录。不会生成模拟行情。</span>';
-  const base = finite(previous?.close); const change = base && finite(bar.close) !== null ? (bar.close / base - 1) * 100 : null;
+  const base = finite(previous?.close); const change = base && finite(bar.close) !== null ? (bar.close / base - 1) * 100 : finite(bar.daily_change_pct);
   const changeAmount = base !== null && finite(bar.close) !== null ? bar.close - base : null;
+  if (metadata.chartMode === 'line') {
+    const decimals = finite(bar.close) !== null && Math.abs(bar.close) < 20 ? 4 : 2;
+    const movement = change === null ? '—' : `${change > 0 ? '+' : ''}${fmt(change)}%${changeAmount !== null ? `（${changeAmount > 0 ? '+' : ''}${fmt(changeAmount, decimals)}）` : ''}`;
+    const isFund = metadata.assetType === 'fund' || metadata.assetType === 'etf';
+    const items = [
+      [isFund ? '单位净值' : '收盘', fmt(bar.close, decimals), assetPriceClass(bar.close, base)],
+      ['日涨跌', movement, assetChangeClass(change)],
+      ...(finite(bar.cumulative_nav) !== null ? [['累计净值', fmt(bar.cumulative_nav, decimals), '']] : []),
+      ...(bar.distribution_text ? [['分红', String(bar.distribution_text), '']] : []),
+    ];
+    return `<span class="asset-history-date"><strong>${e(bar.date)}</strong></span>${items.map(([label, value, tone]) => `<span>${e(label)} <strong${tone ? ` class="${tone}"` : ''}>${e(value)}</strong></span>`).join('')}`;
+  }
   const movement = change === null ? '—' : `${change > 0 ? '+' : ''}${fmt(change)}%（${changeAmount > 0 ? '+' : ''}${fmt(changeAmount)}）`;
   const amplitude = base && bar.validOHLC ? (bar.high - bar.low) / base * 100 : null;
   const volumeUnit = fieldUnit(metadata, 'volume') || '源单位'; const amountUnit = fieldUnit(metadata, 'amount') || fieldUnit(metadata, 'turnover') || '源单位';
@@ -143,11 +299,13 @@ function panelReadout(id, bar, metadata, state, palette) {
 }
 function panelLabels(bar = {}, theme = CHART_THEMES.dark, state = {}, metadata = {}) {
   const layout = chartLayout(state);
-  return layout.panels.map((id, index) => ({ id: `kline-panel-label-${id}`, type: 'text', left: 10, top: layout.top + layout.mainHeight + 9 + index * layout.panelStep, silent: true, style: { opacity: state.domPanelHeaders ? 0 : 1, fill: theme.text, font: '10px SF Mono, Consolas, monospace', textAlign: 'left', textVerticalAlign: 'top', text: panelText(id, bar, metadata, state) } }));
+  const labelOffset = layout.panelStep && layout.panelStep < 84 ? 6 : 9;
+  return layout.panels.map((id, index) => ({ id: `kline-panel-label-${id}`, type: 'text', left: 10, top: layout.top + layout.mainHeight + labelOffset + index * layout.panelStep, silent: true, style: { opacity: state.domPanelHeaders ? 0 : 1, fill: theme.text, font: '10px SF Mono, Consolas, monospace', textAlign: 'left', textVerticalAlign: 'top', text: panelText(id, bar, metadata, state) } }));
 }
 function panelHeaders(state) {
   const layout = chartLayout(state);
-  return layout.panels.map((id, index) => `<div class="asset-panel-header${state.activePanel===id?' is-active':''}" style="top:${layout.top + layout.mainHeight + 3 + index * layout.panelStep}px" data-asset-panel="${id}"><button type="button" class="asset-panel-name kline-btn" data-asset-chart-action="indicator-replace-${id}" aria-label="替换 ${PANEL_NAMES[id]} 副图">${e(indicatorTitle(id,state.indicatorSettings))}</button><span class="asset-panel-readout" tabindex="0" data-asset-panel-readout="${id}"></span><span class="asset-panel-tools"><button type="button" class="kline-btn" data-asset-chart-action="panel-remove-${id}" aria-label="移除 ${PANEL_NAMES[id]}" title="关闭此副图">×</button></span></div>`).join('');
+  const compact = layout.panelStep > 0 && layout.panelStep < 84;
+  return layout.panels.map((id, index) => `<div class="asset-panel-header${state.activePanel===id?' is-active':''}${compact?' is-compact':''}" style="top:${layout.top + layout.mainHeight + (compact ? 1 : 3) + index * layout.panelStep}px" data-asset-panel="${id}"><button type="button" class="asset-panel-name kline-btn" data-asset-chart-action="indicator-replace-${id}" aria-label="替换 ${PANEL_NAMES[id]} 副图">${e(indicatorTitle(id,state.indicatorSettings))}</button><span class="asset-panel-readout" tabindex="0" data-asset-panel-readout="${id}"></span><span class="asset-panel-tools"><button type="button" class="kline-btn" data-asset-chart-action="panel-remove-${id}" aria-label="移除 ${PANEL_NAMES[id]}" title="关闭此副图">×</button></span></div>`).join('');
 }
 function historyStatus(state, metadata) {
   const job = jobFor(metadata); const status = String(job.status || job.state || ''); const pending = busyHistory(metadata) || state.historyRequestPending;
@@ -163,10 +321,16 @@ function historyStatus(state, metadata) {
 }
 function controls(state, length, metadata) {
   const source = sourceFrequency(metadata.frequency); const pending = busyHistory(metadata) || state.historyRequestPending;
+  const isLineMode = metadata.chartMode === 'line';
+  const hideAdjustment = Boolean(metadata.assetType && metadata.assetType !== 'stock');
   const button = (action, label, active = false, disabled = false, extra = '') => `<button type="button" class="kline-btn${active ? ' active' : ''}" data-asset-chart-action="${action}" aria-pressed="${active}"${disabled ? ' disabled' : ''}${extra}>${label}</button>`;
-  const periods = [['day', '日K'], ['week', '周K'], ['month', '月K']].map(([period, label]) => button(`period-${period}`, label, state.period === period, source !== 'day' && source !== period)).join('');
+  const periodLabels = isLineMode ? [['day', '日线'], ['week', '周线'], ['month', '月线']] : [['day', '日K'], ['week', '周K'], ['month', '月K']];
+  const periods = periodLabels.map(([period, label]) => button(`period-${period}`, label, state.period === period, source !== 'day' && source !== period)).join('');
   const failed = retryableHistory(metadata);
-  return `<div class="asset-chart-toolbar"><div class="kline-period-group" role="group" aria-label="K线周期">${periods}</div><select class="asset-chart-adjustment" data-asset-chart-adjustment aria-label="复权方式"${pending || !metadata.canLoadHistory ? ' disabled' : ''}>${[['none', '不复权'], ['qfq', '前复权'], ['hfq', '后复权']].map(([value, label]) => `<option value="${value}"${state.adjustment === value ? ' selected' : ''}>${label}</option>`).join('')}</select><span class="asset-history-status" data-asset-history-status role="status" hidden>${e(historyStatus(state, metadata))}</span>${button('history-cancel', '取消', false, false, pending ? '' : ' hidden')}${button('history-retry', '重试', false, pending || !metadata.canLoadHistory, failed ? '' : ' hidden')}<div class="asset-overlay-controls" role="group" aria-label="主图叠加指标">${button('overlay-ma', 'MA', state.overlay === 'ma')}${button('overlay-boll', 'BOLL', state.overlay === 'boll')}${button('overlay-none', '裸K', state.overlay === 'none')}</div></div>`;
+  const f9Btn = metadata.showF9Trigger
+    ? '<button type="button" class="kline-btn asset-f9-btn" data-asset-chart-action="open-f9" title="切换到 F9 深度资料（快捷键 F9）">F9 资料</button>'
+    : '';
+  return `<div class="asset-chart-toolbar"><div class="kline-period-group" role="group" aria-label="行情周期">${periods}</div><select class="asset-chart-adjustment" data-asset-chart-adjustment name="adjustment" aria-label="复权方式"${hideAdjustment ? ' hidden' : ''}${pending || !metadata.canLoadHistory ? ' disabled' : ''}>${[['qfq', '前复权'], ['hfq', '后复权'], ['none', '不复权']].map(([value, label]) => `<option value="${value}"${state.adjustment === value ? ' selected' : ''}>${label}</option>`).join('')}</select><span class="asset-history-status" data-asset-history-status role="status" hidden>${e(historyStatus(state, metadata))}</span>${button('history-cancel', '取消', false, false, pending ? '' : ' hidden')}${button('history-retry', '重试', false, pending || !metadata.canLoadHistory, failed ? '' : ' hidden')}<div class="asset-overlay-controls" role="group" aria-label="主图叠加指标">${button('overlay-ma', 'MA', state.overlay === 'ma')}${button('overlay-boll', 'BOLL', state.overlay === 'boll')}${button('overlay-none', isLineMode ? '纯走势' : '裸K', state.overlay === 'none')}</div>${f9Btn}</div>`;
 }
 function safeIndicatorSettings(settings) { try { return normalizeIndicatorSettings(settings || {}); } catch { safeLog('asset_indicator_settings_restore_failed', {status:'invalid'}); return normalizeIndicatorSettings(); } }
 function safeFavorites(favorites) { try { return normalizeFavorites(favorites); } catch { safeLog('asset_indicator_favorites_restore_failed', {status:'invalid'}); return [...DEFAULT_FAVORITES]; } }
@@ -179,7 +343,7 @@ function canonicalChip(daily, state, metadata) {
   const input = metadata.minute_k ? minuteChipInputs(metadata.daily_reference, state.selectedDate) : daily.slice(0, nearestIndex(daily, state.selectedDate) + 1);
   const contract = (metadata.minute_k ? metadata.daily_reference?.asset_history : historyFor(metadata))?.chip_inputs;
   if (contract?.status !== 'complete' || contract.contract_version !== 'chip-turnover-1' || contract.turnover_unit !== 'percent') return unavailable('chip_inputs_not_loaded', input);
-  return estimateChips(input, state.chipSettings);
+  return estimateChips(input, state.chipSettings, 180, { partialWindow: metadata.historyPaging === 'datahub' && !completeHistory(metadata) });
 }
 const volumeTick = (value, metadata) => formatAssetVolume(value, fieldUnit(metadata,'volume') || '', metadata.assetIdentity, { compact: true });
 
@@ -192,8 +356,10 @@ export function renderMarketTerminal(rows = [], state = {}, metadata = {}) {
   normalized.selectedDate = daily[actualDateIndex(daily, normalized.selectedDate || bars[activeIndex]?.source_end_date || bars[activeIndex]?.date)]?.date || '';
   const active = bars[activeIndex];
   const previous = bars[activeIndex - 1];
-  const chip = canonicalChip(source === 'day' ? daily : [], normalized, metadata); const layout = chartLayout(normalized);
-  return `<section class="asset-market-terminal" aria-label="行情与技术指标">${controls(normalized, bars.length, metadata)}<div class="asset-terminal-quote asset-history-readout" data-asset-history aria-live="off">${readout(active, previous, metadata)}</div><div class="kline-terminal-layout"><div class="asset-kline-stage"><div class="asset-main-overlay" tabindex="0" aria-label="主图指标读数，可横向滚动" data-asset-overlay-label>${overlayReadout(bars[activeIndex], normalized)}</div><div class="asset-terminal-chart" style="height:${layout.height}px" data-asset-chart data-asset-echarts role="img" tabindex="0" aria-label="K线与自定义副图；方向键选择历史交易日"></div><div class="asset-panel-headers" data-asset-panel-headers>${panelHeaders(normalized)}</div><div class="asset-panel-controls"><details class="asset-panel-legacy" hidden><summary>增加副图</summary><div data-asset-panel-choices>${Object.entries(PANEL_NAMES).map(([id,name])=>`<button type="button" data-asset-chart-action="panel-add-${id}"${normalized.panels.includes(id)?' disabled':''}>${name}</button>`).join('')}</div></details><div data-asset-indicator-strip>${indicatorStrip(normalized)}</div><span class="asset-range-summary" data-asset-range-summary>第 ${bars.length ? normalized.start + 1 : 0}–${normalized.end} 条 / 共 ${bars.length} 条</span></div></div>${chipPanel(chip, normalized.chipSettings, normalized.chipTab)}</div><dialog class="asset-indicator-dialog" data-asset-indicator-manager aria-label="指标管理"></dialog><dialog class="asset-indicator-dialog asset-indicator-parameters-dialog" data-asset-indicator-parameter-dialog aria-label="指标参数"></dialog></section>`;
+  const chip = metadata.hideChipPanel ? null : canonicalChip(source === 'day' ? daily : [], normalized, metadata); const layout = chartLayout(normalized);
+  const resizerHtml = `<div class="asset-main-resizer" data-asset-main-resizer role="separator" aria-orientation="horizontal" aria-label="上下拖动调节主K线高度，双击恢复默认" title="上下拖动调节主K线高度，双击恢复默认"${layout.panels.length ? '' : ' hidden'} style="top:${layout.top + layout.mainHeight}px"></div>`;
+  const priceScaleHtml = `<div class="asset-price-scale-zone" data-asset-price-scale role="slider" aria-orientation="vertical" aria-label="上下拖动缩放主K线纵轴，双击恢复自动" title="上下拖动缩放主K线纵轴，双击恢复自动" style="top:${layout.top}px;height:${layout.mainHeight}px"></div>`;
+  return `<section class="asset-market-terminal" aria-label="行情与技术指标">${controls(normalized, bars.length, metadata)}<div class="asset-terminal-quote asset-history-readout" data-asset-history aria-live="off">${readout(active, previous, metadata)}</div><div class="kline-terminal-layout${metadata.hideChipPanel ? ' is-no-chips' : ''}"><div class="asset-kline-stage"><div class="asset-main-overlay" tabindex="0" aria-label="主图指标读数，可横向滚动" data-asset-overlay-label>${overlayReadout(bars[activeIndex], normalized)}</div><div class="asset-terminal-chart" style="height:${layout.height}px" data-asset-chart data-asset-echarts role="img" tabindex="0" aria-label="K线与自定义副图；方向键选择历史交易日"></div><div class="asset-panel-headers" data-asset-panel-headers>${panelHeaders(normalized)}</div>${resizerHtml}${priceScaleHtml}<div class="asset-panel-controls"><details class="asset-panel-legacy" hidden><summary>增加副图</summary><div data-asset-panel-choices>${Object.entries(PANEL_NAMES).map(([id,name])=>`<button type="button" data-asset-chart-action="panel-add-${id}"${normalized.panels.includes(id)?' disabled':''}>${name}</button>`).join('')}</div></details><div data-asset-indicator-strip>${indicatorStrip(normalized)}</div><span class="asset-range-summary" data-asset-range-summary>第 ${bars.length ? normalized.start + 1 : 0}–${normalized.end} 条 / 共 ${bars.length} 条</span></div></div>${metadata.hideChipPanel ? '' : chipPanel(chip, normalized.chipSettings, normalized.chipTab)}</div><dialog class="asset-indicator-dialog" data-asset-indicator-manager aria-label="指标管理"></dialog><dialog class="asset-indicator-dialog asset-indicator-parameters-dialog" data-asset-indicator-parameter-dialog aria-label="指标参数"></dialog></section>`;
 }
 
 export function renderChartExplanation() { return `<p class="asset-chart-help">滚轮缩放 · 拖动平移 · 底部滑块联动所有副图。点击 / 方向键选择交易日，End 回到最新，视区变化保留所选日。</p><details class="asset-indicator-method"><summary>指标计算与数据缺口</summary><p>MA5/10/20/60/120/250 使用完整窗口；BOLL20 为样本标准差 ±2σ。EMA12/26 首收盘价起算，DIF 第26条、DEA9 与 MACD×2 第34条显示。KDJ9 从首个有效 RSV 起算、α=1/3；RSI14 为14个实际涨跌的简单滚动均值。缺失或无效 OHLC 和明确间断重置预热，周/月先聚合 OHLCV 再重算全部指标。筹码始终使用同一版本日线的首日至所选日，视区和主图指标只改变显示价格轴。源字段单位缺失时不推测。</p></details>`; }
@@ -202,10 +368,50 @@ export function renderChartExplanation() { return `<p class="asset-chart-help">�
 export function buildMarketChartOption(bars, state = {}, metadata = {}, theme, chip = null) {
   const palette = chartTheme(theme); const layout = chartLayout(state); const panels = layout.panels;
   bars = calculatePanelIndicators(bars, state.indicatorSettings);
-  const range = rangeFor(bars.length, state); const domain = priceDomain(bars, state); const dates = bars.map(bar => bar.date);
+  const range = rangeFor(bars.length, state); const domain = priceDomain(bars, state, metadata); const dates = bars.map(bar => bar.date);
   const line = (name, key, axis, color) => ({ name, type: 'line', xAxisIndex: axis, yAxisIndex: axis, data: bars.map((bar, index) => [index, bar[key]]), smooth: false, connectNulls: false, lineStyle: { width: 1, color }, itemStyle: { color }, symbol: 'none', showSymbol: false });
   const volume = axis => ({ name: '成交量', type: 'bar', xAxisIndex: axis, yAxisIndex: axis, data: bars.map((bar, index) => [index, bar.volume, bar.validOHLC ? (bar.close >= bar.open ? 1 : -1) : 0]), barWidth: '60%', itemStyle: { color: params => params.data[2] > 0 ? UP : params.data[2] < 0 ? DOWN : palette.muted } });
-  const series = [{ id: 'asset-kline-price', markLine: chipPeakLines(chip, palette), name: 'K线', type: 'candlestick', large: false, xAxisIndex: 0, yAxisIndex: 0, data: bars.map(bar => bar.validOHLC && !bar.gap ? [bar.open, bar.close, bar.low, bar.high] : [null, null, null, null]), itemStyle: { color: UP, color0: DOWN, borderColor: UP, borderColor0: DOWN } }, ...MA_PERIODS.map((period, index) => line(`MA${period}`, `ma${period}`, 0, COLORS[index])), ...BOLL.map(([key, name, color]) => line(name, key, 0, color))];
+  const isLineMode = metadata.chartMode === 'line';
+  const mainSeries = isLineMode
+    ? {
+        id: 'asset-kline-price',
+        name: metadata.assetType === 'fund' || metadata.assetType === 'etf' ? '单位净值' : '走势线',
+        type: 'line',
+        xAxisIndex: 0,
+        yAxisIndex: 0,
+        data: bars.map((bar, index) => [index, finite(bar.close)]),
+        smooth: false,
+        connectNulls: true,
+        symbol: 'none',
+        showSymbol: false,
+        lineStyle: { width: 2, color: '#22d3ee' },
+        itemStyle: { color: '#22d3ee' },
+        areaStyle: {
+          color: {
+            type: 'linear',
+            x: 0,
+            y: 0,
+            x2: 0,
+            y2: 1,
+            colorStops: [
+              { offset: 0, color: 'rgba(34, 211, 238, 0.24)' },
+              { offset: 1, color: 'rgba(34, 211, 238, 0.01)' },
+            ],
+          },
+        },
+      }
+    : {
+        id: 'asset-kline-price',
+        markLine: chipPeakLines(chip, palette),
+        name: 'K线',
+        type: 'candlestick',
+        large: false,
+        xAxisIndex: 0,
+        yAxisIndex: 0,
+        data: bars.map(bar => bar.validOHLC && !bar.gap ? [bar.open, bar.close, bar.low, bar.high] : [null, null, null, null]),
+        itemStyle: { color: UP, color0: DOWN, borderColor: UP, borderColor0: DOWN },
+      };
+  const series = [mainSeries, ...MA_PERIODS.map((period, index) => line(`MA${period}`, `ma${period}`, 0, COLORS[index])), ...BOLL.map(([key, name, color]) => line(name, key, 0, color))];
   panels.forEach((id, index) => {
     const axis = index + 1;
     for (const [seriesIndex,item] of indicatorSeries(id).entries()) {
@@ -220,24 +426,25 @@ export function buildMarketChartOption(bars, state = {}, metadata = {}, theme, c
       series.push(entry);
     }
   });
-  const selected = Object.fromEntries([...MA_PERIODS.map(period => [`MA${period}`, (state.overlay || 'ma') === 'ma' && maEnabled(state).includes(period)]), ...BOLL.map(([, name]) => [name, state.overlay === 'boll'])]);
-  const [kdjMin, kdjMax] = kdjDomain(bars, state); const axes = layout.grid.map((grid, index) => index);
+  const selected = overlayLegendSelected(state);
+  const axes = layout.grid.map((grid, index) => index);
   const axisStyle = { axisLine: { onZero: false, lineStyle: { color: palette.grid } }, axisTick: { show: false }, splitLine: { show: false }, min: 'dataMin', max: 'dataMax' };
   return { backgroundColor: 'transparent', animation: false, legend: { show: false, selected }, tooltip: { trigger: 'axis', showContent: false, axisPointer: { type: 'cross', crossStyle: { color: palette.muted } }, backgroundColor: palette.surface, borderColor: palette.grid, textStyle: { color: palette.text, fontSize: 12 }, formatter: params => { const index = params?.[0]?.dataIndex; return index === undefined ? '' : readout(bars[index], bars[index - 1], metadata); } }, axisPointer: { link: [{ xAxisIndex: 'all' }], lineStyle: { color: palette.muted }, label: { backgroundColor: palette.surface, color: palette.text } }, graphic: panelLabels(bars[selectedIndex(bars, state)], palette, state, metadata), grid: layout.grid,
     xAxis: layout.grid.map((grid, index) => ({ ...axisStyle, type: 'category', gridIndex: index, data: dates, boundaryGap: true, axisPointer: { label: { show: index === axes.length - 1 } }, axisLabel: { ...(metadata.minute_k ? {formatter: value => `${value.slice(5,10)} ${value.slice(11,16)}`} : {}), show: index === axes.length - 1, color: palette.muted, fontSize: 12, hideOverlap: true } })),
-    yAxis: layout.grid.map((grid, index) => { const id = panels[index - 1]; return { scale: !['rsi','wr','dmi'].includes(id), gridIndex: index, position: 'right', ...(index === 0 ? { min: domain[0], max: domain[1] } : id === 'kdj' ? { min: kdjMin, max: kdjMax } : ['rsi','wr','dmi'].includes(id) ? { min: 0, max: 100 } : {}), splitNumber: index === 0 ? 4 : 2, axisLabel: { color: palette.muted, fontSize: 12, formatter: index === 0 ? priceFmt : ['volume','obv'].includes(id) ? value => volumeTick(value, metadata) : undefined }, ...(index === 0 ? { axisPointer: { label: { formatter: params => priceFmt(params.value) } } } : {}), axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: id !== 'volume', lineStyle: { color: palette.grid } }, splitArea: { show: false } }; }),
-    dataZoom: [{ type: 'inside', xAxisIndex: axes, startValue: range.start, endValue: Math.max(0, range.end - 1), filterMode: 'none', zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false }, { type: 'slider', xAxisIndex: axes, startValue: range.start, endValue: Math.max(0, range.end - 1), filterMode: 'none', height: 18, bottom: 2, left: 8, right: 54, showDetail: false, borderColor: palette.grid, backgroundColor: 'transparent', fillerColor: palette.selected, dataBackground: { lineStyle: { color: palette.muted }, areaStyle: { color: palette.grid } }, selectedDataBackground: { lineStyle: { color: palette.muted }, areaStyle: { color: palette.selected } }, handleStyle: { color: palette.muted, borderColor: palette.surface }, moveHandleStyle: { color: palette.muted }, emphasis: { handleStyle: { color: palette.text }, moveHandleStyle: { color: palette.text } }, textStyle: { color: palette.muted, fontSize: 12 } }], series };
+    yAxis: layout.grid.map((grid, index) => { const id = panels[index - 1]; const bounds = index === 0 ? { min: domain[0], max: domain[1] } : panelDomain(id, bars, state); return { scale: !['rsi','wr','dmi'].includes(id), gridIndex: index, position: 'right', ...bounds, splitNumber: index === 0 ? 4 : 2, axisLabel: { color: palette.muted, fontSize: 12, formatter: index === 0 ? priceFmt : ['volume','obv'].includes(id) ? value => volumeTick(value, metadata) : ['rsi','wr','dmi','kdj'].includes(id) ? undefined : subAxisFmt }, ...(index === 0 ? { axisPointer: { label: { formatter: params => priceFmt(params.value) } } } : {}), axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: id !== 'volume', lineStyle: { color: palette.grid } }, splitArea: { show: false } }; }),
+    dataZoom: [{ type: 'inside', xAxisIndex: axes, startValue: range.start, endValue: Math.max(0, range.end - 1), filterMode: 'none', zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false }, { type: 'slider', xAxisIndex: axes, startValue: range.start, endValue: Math.max(0, range.end - 1), filterMode: 'none', height: layout.viewportLocked ? 14 : 18, bottom: 2, left: 8, right: 54, showDetail: false, borderColor: palette.grid, backgroundColor: 'transparent', fillerColor: palette.selected, dataBackground: { lineStyle: { color: palette.muted }, areaStyle: { color: palette.grid } }, selectedDataBackground: { lineStyle: { color: palette.muted }, areaStyle: { color: palette.selected } }, handleStyle: { color: palette.muted, borderColor: palette.surface }, moveHandleStyle: { color: palette.muted }, emphasis: { handleStyle: { color: palette.text }, moveHandleStyle: { color: palette.text } }, textStyle: { color: palette.muted, fontSize: 12 } }], series };
 }
 
 export function buildChipChartOption(chip, domain, echarts = null, theme, tab = 'statistics', overlay = null) {
   return chipChartOption(chip, domain, echarts, chartTheme(theme), tab, overlay);
 }
 
-export function createAssetChartController({ onChange = () => {}, onPanelsChange = () => {}, onIndicatorPreferencesChange = null, onChipSettingsChange = () => {}, onHistoryRequest = () => {}, logger = safeLog } = {}) {
+export function createAssetChartController({ onChange = () => {}, onPanelsChange = () => {}, onIndicatorPreferencesChange = null, onChipSettingsChange = () => {}, onHistoryRequest = () => {}, onOpenF9 = () => false, logger = safeLog } = {}) {
   let rawRows = []; let daily = []; let bars = []; let identity; let datasetKey = ''; let metadata = {}; let source = 'day';
   let indicatorEditor = null; let rangeController = null; let rangeHost = null;
-  let state = { indicatorSettings: normalizeIndicatorSettings(), favorites: [...DEFAULT_FAVORITES], activePanel: 'macd', chipSettings: normalizeChipSettings(), chipTab: 'statistics', historySource: metadata.historySource, overlay: 'ma', enabledMA: [...MA_PERIODS], panels: [...DEFAULT_PANELS], period: 'day', adjustment: 'none', requestedAdjustment: null, selectedDate: '', historyViewAllRequested: false, showAll: false, ...initialRange(0), crosshairY: null, crosshairVisible: false, historyRequestPending: false };
-  let slot = null; let main = null; let chips = null; let observer = null; let frame = null; let needsFull = false; let needsResize = false; let view = null; let library = null; let applying = false; let olderAnchor = ''; let lastHistoryScope = 'all'; let lastHistoryAdjustment = null; let pointerBlocked = false; let dragging = false; let gestureStartX = null; let historyRequestSerial = 0;
+  let state = { indicatorSettings: normalizeIndicatorSettings(), favorites: [...DEFAULT_FAVORITES], activePanel: 'macd', chipSettings: normalizeChipSettings(), chipTab: 'statistics', historySource: metadata.historySource, overlay: 'ma', enabledMA: [...MA_PERIODS], panels: [...DEFAULT_PANELS], period: 'day', adjustment: 'qfq', requestedAdjustment: null, selectedDate: '', historyViewAllRequested: false, showAll: false, ...initialRange(0), crosshairY: null, crosshairVisible: false, historyRequestPending: false, stageHeight: null, mainHeightRatio: readSavedMainRatio(), priceScale: 1 };
+  let slot = null; let main = null; let chips = null; let observer = null; let stageObserver = null; let frame = null; let needsFull = false; let needsResize = false; let view = null; let library = null; let applying = false; let olderAnchor = ''; let lastHistoryScope = 'all'; let lastHistoryAdjustment = null; let pointerBlocked = false; let dragging = false; let gestureStartX = null; let historyRequestSerial = 0;
+  let mainResizeDrag = null; let priceScaleDrag = null;
   let lastChipMarkers = ''; let theme = chartTheme(); const chipCache = new Map();
   const listeners = []; const chartListeners = []; const zrListeners = [];
   const log = method => { try { logger(`asset_chart_${method}_failed`, { status: 'error', method }); } catch { /* Diagnostics must not prevent disposal. */ } };
@@ -255,7 +462,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     // coordinate system permits ECharts conversions; layout geometry works
     // during same-slot theme restoration before that first draw.
     const coordinateSystem = main?.getModel?.()?.getComponent?.('grid',0)?.coordinateSystem;
-    const grid = coordinateSystem?.getRect?.() || {x:8,y:26,width:Math.max(0,rect.width-62),height:300};
+    const grid = coordinateSystem?.getRect?.() || {x:8,y:26,width:Math.max(0,rect.width-62),height:chartLayout(state).mainHeight};
     const plot = {left:rect.left-hostRect.left+grid.x,top:rect.top-hostRect.top+grid.y,width:grid.width,height:grid.height};
     const step=plot.width/Math.max(1,state.end-state.start);
     return {daily,displayBars:bars,metadata,plot,visibleStart:state.start,visibleEnd:state.end,
@@ -280,6 +487,25 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     }
     return chipCache.get(key);
   }
+  function measureStageHeight() {
+    if (!slot || !view) return null;
+    if (!slot.ownerDocument?.body?.classList?.contains?.('rwb-asset-pinned-on')) return null;
+    if (view.matchMedia?.('(max-width: 62rem)')?.matches) return null;
+    const stage = find('.asset-kline-stage');
+    if (!stage || typeof stage.getBoundingClientRect !== 'function') return null;
+    const stageRect = stage.getBoundingClientRect();
+    if (!stageRect || !(stageRect.height >= 360)) return null;
+    const controlsEl = find('.asset-panel-controls');
+    const controlsH = Math.round(controlsEl?.getBoundingClientRect?.().height || 30);
+    return Math.max(320, Math.floor(stageRect.height - controlsH));
+  }
+  function syncStageHeight() {
+    const nextHeight = measureStageHeight();
+    if (nextHeight === state.stageHeight) return false;
+    if (nextHeight !== null && state.stageHeight !== null && Math.abs(nextHeight - state.stageHeight) < 2) return false;
+    state = { ...state, stageHeight: nextHeight };
+    return true;
+  }
   function syncLabels() {
     const meta = find('[data-asset-chart-metadata]'); if (meta) meta.textContent = metadataLabel(metadata);
     const bar = currentBar();
@@ -298,7 +524,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     const status = find('[data-asset-history-status]'); if (status) { status.textContent = historyStatus(state, metadata); status.hidden = !busyHistory(metadata) && !state.historyRequestPending && !['failed', 'error', 'interrupted', 'cancelled', 'unknown'].includes(String(jobFor(metadata).status || jobFor(metadata).state || '')); }
     const pending = busyHistory(metadata) || state.historyRequestPending;
     for (const button of slot?.querySelectorAll('[data-asset-chart-action]') || []) {
-      const action = button.dataset.assetChartAction; if (action.startsWith('indicator-') || action.startsWith('panel-choose-')) continue; if (action.startsWith('panel-add-') || action.startsWith('panel-remove-')) {button.removeAttribute?.('aria-pressed');continue;} if (action.startsWith('chip-')) { if (action === 'chip-load') { button.disabled = busyHistory(metadata) || state.historyRequestPending || !canLoadChip(metadata); button.title = canLoadChip(metadata) ? '使用当前天软日线口径加载逐日换手率' : '当前日线来源未支持此筹码输入'; } continue; } let pressed = false;
+      const action = button.dataset.assetChartAction; if (action.startsWith('indicator-') || action.startsWith('panel-choose-') || action.startsWith('panel-toggle-')) continue; if (action.startsWith('panel-add-') || action.startsWith('panel-remove-')) {button.removeAttribute?.('aria-pressed');continue;} if (action.startsWith('chip-')) { if (action === 'chip-load') { button.disabled = busyHistory(metadata) || state.historyRequestPending || !canLoadChip(metadata); button.title = canLoadChip(metadata) ? '使用当前天软日线口径加载逐日换手率' : '当前日线来源未支持此筹码输入'; } continue; } let pressed = false;
       if (action.startsWith('overlay-')) pressed = state.overlay === action.slice(8);
       else if (action.startsWith('ma-')) pressed = state.enabledMA.includes(Number(action.slice(3)));
       else if (action.startsWith('period-')) { const period = action.slice(7); pressed = state.period === period; button.disabled = source !== 'day' && source !== period; }
@@ -311,13 +537,25 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       else if (action === 'pan-forward') button.disabled = state.end === bars.length;
       button.setAttribute('aria-pressed', String(pressed)); button.classList.toggle('active', pressed);
     }
+    const layout = chartLayout(state);
     const headers = find('[data-asset-panel-headers]');
-    const headerKey = JSON.stringify([state.panels,state.activePanel,state.indicatorSettings]);
+    const headerKey = JSON.stringify([state.panels,state.activePanel,state.indicatorSettings,layout.mainHeight,layout.panelStep]);
     if (headers && headers.dataset.headerKey !== headerKey) { headers.innerHTML = panelHeaders(state); headers.dataset.panels = state.panels.join(','); headers.dataset.headerKey = headerKey; }
     for (const id of state.panels) { const label = find(`[data-asset-panel-readout="${id}"]`); if (label) { label.innerHTML = panelReadout(id,bars[state.activeIndex],metadata,state,theme); } }
+    const resizer = find('[data-asset-main-resizer]');
+    if (resizer) {
+      resizer.hidden = !layout.panels.length;
+      resizer.style.top = `${layout.top + layout.mainHeight}px`;
+    }
+    const priceZone = find('[data-asset-price-scale]');
+    if (priceZone) {
+      priceZone.style.top = `${layout.top}px`;
+      priceZone.style.height = `${layout.mainHeight}px`;
+      priceZone.classList?.toggle?.('is-scaled', Math.abs((finite(state.priceScale) || 1) - 1) > 0.01);
+    }
     const strip = find('[data-asset-indicator-strip]'); if (strip) { const html = indicatorStrip(state); if (strip.dataset?.markup !== html) {strip.innerHTML=html;if(strip.dataset)strip.dataset.markup=html;} }
     const chart = find('[data-asset-echarts]'); if (chart) {
-      chart.style.height = `${chartLayout(state).height}px`;
+      chart.style.height = `${layout.height}px`;
       if (chart.dataset) Object.assign(chart.dataset, { visibleStart: String(state.start), visibleEnd: String(state.end), visibleCount: String(state.end - state.start), activeIndex: String(state.activeIndex), selectedDate: state.selectedDate, selectedOutsideView: String(outside()), period: state.period, overlay: state.overlay, enabledMa: state.enabledMA.join(','), panels: state.panels.join(','), adjustment: state.adjustment });
     }
   }
@@ -336,16 +574,16 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     if (chipNode.dataset) Object.assign(chipNode.dataset, { plotTop: String(mainRect.top + Number(rect.y ?? rect.top)), plotHeight: String(rect.height), aligned: String(!narrow) });
   }
   function axisPatch(domain) {
-    const [low, high] = kdjDomain(bars, state);
-    return [{ min: domain[0], max: domain[1] }, ...state.panels.map(id => id === 'kdj' ? { min: low, max: high } : ['rsi','wr','dmi'].includes(id) ? { min: 0, max: 100 } : {})];
+    return [{ min: domain[0], max: domain[1] }, ...state.panels.map(id => panelDomain(id, bars, state))];
   }
   function flush() {
     frame = null; if (!slot) return;
     guarded('render', () => {
+      if (syncStageHeight()) { needsFull = true; needsResize = true; }
       if (needsFull) theme = pageTheme(); syncLabels();
       if (needsResize || needsFull) main?.resize({ height: chartLayout(state).height });
-      const domain = priceDomain(bars, state); const chip = cumulativeChip(); const markerKey = JSON.stringify([chip.status, chip.peak, chip.peakLower, chip.peakUpper, chip.settings?.showPeak]); applying = true;
-      try { main?.setOption(needsFull ? buildMarketChartOption(bars, { ...state, domPanelHeaders: true }, metadata, theme, chip) : { ...(markerKey !== lastChipMarkers ? { series: [{ id: 'asset-kline-price', markLine: chipPeakLines(chip, theme) }] } : {}), graphic: panelLabels(bars[state.activeIndex], theme, { ...state, domPanelHeaders: true }), yAxis: axisPatch(domain) }, needsFull); }
+      const domain = priceDomain(bars, state, metadata); const chip = cumulativeChip(); const markerKey = JSON.stringify([chip.status, chip.peak, chip.peakLower, chip.peakUpper, chip.settings?.showPeak]); applying = true;
+      try { main?.setOption(needsFull ? buildMarketChartOption(bars, { ...state, domPanelHeaders: true }, metadata, theme, chip) : { ...(markerKey !== lastChipMarkers ? { series: [{ id: 'asset-kline-price', markLine: chipPeakLines(chip, theme) }] } : {}), legend: { selected: overlayLegendSelected(state) }, graphic: panelLabels(bars[state.activeIndex], theme, { ...state, domPanelHeaders: true }), yAxis: axisPatch(domain) }, needsFull); }
       finally { applying = false; }
       lastChipMarkers = markerKey;
       alignChips(); const chipNode = find('[data-asset-chip-chart]'); chips?.resize({ height: parseFloat(chipNode?.style.height) || 300 });
@@ -355,7 +593,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       let overlay = null;
       if (chip.status === 'ready' && state.chipSettings.overlayEnabled && !metadata.minute_k) {
         const cutoff = selectedDailyIndex() - state.chipSettings.overlayDays;
-        if (cutoff >= 4) overlay = estimateChips(daily.slice(0, cutoff + 1), state.chipSettings);
+        if (cutoff >= 4) overlay = estimateChips(daily.slice(0, cutoff + 1), state.chipSettings, 180, { partialWindow: metadata.historyPaging === 'datahub' && !completeHistory(metadata) });
       }
       chips?.setOption(buildChipChartOption(chip, domain, library, theme, state.chipTab, overlay), true);
       const note = find('.asset-chip-note'); if (note) note.textContent = `${metadata.minute_k ? '日线筹码截至所选分钟的前一交易日，未使用当日未来数据。' : ''}换手衰减估算，非实际持仓。${chip.status === 'ready' && chip.initialResidual > .01 ? `初始分布仍占 ${(chip.initialResidual * 100).toFixed(2)}%。` : ''}${state.chipSettings.overlayEnabled ? overlay?.status === 'ready' ? `历史叠加：${overlay.endDate}。` : '所选日期之前的历史不足，未绘制历史叠加。' : ''}`;
@@ -373,6 +611,11 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
   }
   function hidePointer() {
     guarded('pointer_hide', () => { applying = true; try { main?.dispatchAction?.({ type: 'hideTip' }); main?.dispatchAction?.({ type: 'updateAxisPointer', currTrigger: 'leave' }); } finally { applying = false; } });
+    if (metadata.resetToLatestOnLeave && bars.length) {
+      const latestIndex = bars.length - 1;
+      const latestDate = daily.at(-1)?.date || bars[latestIndex]?.source_end_date || bars[latestIndex]?.date || '';
+      return update({ activeIndex: latestIndex, selectedDate: latestDate, crosshairY: null, crosshairVisible: false }, 'leave');
+    }
     return update({ crosshairY: null, crosshairVisible: false }, 'leave');
   }
   function release() {
@@ -383,8 +626,9 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     for (const [chart, name, handler] of chartListeners.splice(0)) guarded('remove_listener', () => chart.off(name, handler));
     for (const [zr, name, handler] of zrListeners.splice(0)) guarded('remove_listener', () => zr.off(name, handler));
     if (observer) guarded('observer_dispose', () => observer.disconnect()); observer = null;
+    if (stageObserver) guarded('observer_dispose', () => stageObserver.disconnect()); stageObserver = null;
     if (main) guarded('dispose', () => main.dispose()); if (chips) guarded('dispose', () => chips.dispose());
-    main = chips = null; slot = null; view = null; library = null; needsFull = needsResize = false; pointerBlocked = dragging = false;
+    main = chips = null; slot = null; view = null; library = null; needsFull = needsResize = false; pointerBlocked = dragging = false; mainResizeDrag = null; priceScaleDrag = null;
   }
   function requestHistory(action = 'load', scope = 'all', requestedAdjustment, requestedSource) {
     if (!metadata.canLoadHistory) return false;
@@ -399,7 +643,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     const previousTarget = jobFor(metadata).adjustment || lastHistoryAdjustment || state.adjustment;
     const adjustment = requestedAdjustment || (action === 'retry' || action === 'cancel' ? previousTarget : state.adjustment);
     const selectedSource = action === 'retry' || action === 'cancel' ? jobFor(metadata).source : requestedSource || state.historySource || metadata.historySource;
-    if (action === 'load' && selectedSource && selectedSource !== 'tinysoft' && (scope !== 'recent' || adjustment !== 'none')) { log('history_source_scope'); return false; }
+    if (action === 'load' && selectedSource && selectedSource !== 'tinysoft' && metadata.historyPaging !== 'datahub' && (scope !== 'recent' || adjustment !== 'none')) { log('history_source_scope'); return false; }
     if (action !== 'cancel') {
       lastHistoryScope = scope; lastHistoryAdjustment = adjustment;
       update({ historySource: selectedSource || state.historySource, historyRequestPending: true, historyViewAllRequested: scope === 'all', requestedAdjustment: adjustment === state.adjustment ? null : adjustment }, 'history');
@@ -448,8 +692,18 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       const gestures = { mousedown: event => { if(event?.event?.button===2)return; dragging = true; pointerBlocked = true; gestureStartX = finite(event?.offsetX); }, mouseup: () => { dragging = false; gestureStartX = null; }, mousemove: event => { if (!dragging && !event?.event?.buttons) pointerBlocked = false; else if (state.start === 0 && gestureStartX !== null && finite(event?.offsetX) !== null && event.offsetX - gestureStartX > 4) requestHistory('load', 'older'); }, mousewheel: () => { pointerBlocked = true; } };
       for (const [name, handler] of Object.entries(gestures)) { zr.on(name, handler); zrListeners.push([zr, name, handler]); }
     }
-    if (view?.ResizeObserver) { observer = new view.ResizeObserver(() => schedule(false, true)); observer.observe(mainNode); }
-    else if (view?.addEventListener) listen(view, 'resize', () => schedule(false, true));
+    if (view?.ResizeObserver) {
+      observer = new view.ResizeObserver(() => schedule(false, true));
+      observer.observe(mainNode);
+      const stageNode = find('.asset-kline-stage');
+      if (stageNode) {
+        stageObserver = new view.ResizeObserver(() => {
+          if (syncStageHeight()) schedule(true, true);
+        });
+        stageObserver.observe(stageNode);
+      }
+    }
+    else if (view?.addEventListener) listen(view, 'resize', () => schedule(syncStageHeight(), true));
     schedule(true, true);
   }
   function configure(rows = [], key = '', nextMetadata = {}, preferences) {
@@ -466,13 +720,13 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       bars = source === 'day' && ['week', 'month'].includes(period) ? aggregateMarketBars(daily, period) : daily;
       if (changedIdentity) {
         chipCache.clear(); olderAnchor = ''; lastHistoryAdjustment = null; historyRequestSerial++;
-        state = { indicatorSettings, favorites, activePanel: panelsFor(preferences || previous).at(-1) || '', chipSettings: safeChipSettings(preferences ? preferences.chip_settings : previous.chipSettings), chipTab: previous.chipTab || 'statistics', historySource: metadata.historySource, overlay: 'ma', enabledMA: [...MA_PERIODS], panels: preferences ? panelsFor(preferences) : [...previous.panels], period, adjustment: adjustmentFor(metadata), requestedAdjustment: null, selectedDate: daily.at(-1)?.date || '', historyViewAllRequested: false, showAll: false, ...initialRange(bars.length), crosshairY: null, crosshairVisible: false, historyRequestPending: false };
+        state = { indicatorSettings, favorites, activePanel: panelsFor(preferences || previous).at(-1) || '', chipSettings: safeChipSettings(preferences ? preferences.chip_settings : previous.chipSettings), chipTab: previous.chipTab || 'statistics', historySource: metadata.historySource, overlay: 'ma', enabledMA: [...MA_PERIODS], panels: preferences ? panelsFor(preferences) : [...previous.panels], period, adjustment: adjustmentFor(metadata), requestedAdjustment: null, selectedDate: daily.at(-1)?.date || '', historyViewAllRequested: false, showAll: false, ...initialRange(bars.length, metadata.defaultVisibleBars), crosshairY: null, crosshairVisible: false, historyRequestPending: false, stageHeight: previous.stageHeight ?? null, mainHeightRatio: previous.mainHeightRatio ?? readSavedMainRatio(), priceScale: 1 };
       } else {
         if (changedRows) chipCache.clear();
         const startDate = previousBars[previous.start]?.source_start_date || previousBars[previous.start]?.date;
         const endDate = previousBars[previous.end - 1]?.date;
         const firstRows = !previousBars.length && bars.length > 0;
-        const start = firstRows ? initialRange(bars.length).start : previous.showAll ? 0 : Math.max(0, nearestIndex(bars, startDate));
+        const start = firstRows ? initialRange(bars.length, metadata.defaultVisibleBars).start : previous.showAll ? 0 : Math.max(0, nearestIndex(bars, startDate));
         const end = firstRows ? bars.length : bars.length ? previous.showAll ? bars.length : Math.max(start + 1, nearestIndex(bars, endDate) + 1) : 0;
         const selectedDate = daily[actualDateIndex(daily, previous.selectedDate)]?.date || '';
         state = { ...previous, historySource: previousHistorySource !== metadata.historySource ? metadata.historySource : previous.historySource, period, selectedDate, start, end, adjustment: adjustmentFor(metadata), historyRequestPending: busyHistory(metadata) ? previous.historyRequestPending : changedRows || ['completed', 'complete', 'succeeded', 'failed', 'error', 'cancelled', 'interrupted'].includes(String(jobFor(metadata).status || jobFor(metadata).state || '')) ? false : previous.historyRequestPending, crosshairY: null, crosshairVisible: false };
@@ -517,11 +771,13 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     const start = clamp(Math.round((state.start + state.end) / 2 - count / 2), 0, bars.length - count); const end = start + count; const previousStart = state.start;
     const result = update({ start, end, showAll: count === bars.length }, 'zoom', true); reachedLeft(previousStart); return result;
   }
-  function reset() { hidePointer(); const { start, end } = initialRange(bars.length); return update({ start, end, historyViewAllRequested: false, showAll: false, crosshairY: null, crosshairVisible: false }, 'reset', true); }
-  function latest() { hidePointer(); return update({ ...initialRange(bars.length), selectedDate: daily.at(-1)?.date || '', historyViewAllRequested: false, showAll: false, crosshairY: null, crosshairVisible: false }, 'reset', true); }
+  function reset() { hidePointer(); const { start, end } = initialRange(bars.length, metadata.defaultVisibleBars); return update({ start, end, historyViewAllRequested: false, showAll: false, crosshairY: null, crosshairVisible: false, priceScale: 1 }, 'reset', true); }
+  function latest() { hidePointer(); return update({ ...initialRange(bars.length, metadata.defaultVisibleBars), selectedDate: daily.at(-1)?.date || '', historyViewAllRequested: false, showAll: false, crosshairY: null, crosshairVisible: false, priceScale: 1 }, 'reset', true); }
   function locate() { if (!bars.length) return false; const count = state.end - state.start; const start = clamp(state.activeIndex - Math.floor(count / 2), 0, bars.length - count); return update({ start, end: start + count }, 'locate', true); }
   function cancel() {
-    dragging=false; gestureStartX=null;
+    dragging=false; gestureStartX=null; mainResizeDrag=null; priceScaleDrag=null;
+    find('[data-asset-main-resizer]')?.classList?.remove?.('is-dragging');
+    find('[data-asset-price-scale]')?.classList?.remove?.('is-dragging');
     if (frame !== null) { guarded('cancel_frame', () => view?.cancelAnimationFrame?.(frame)); frame = null; }
     hidePointer(); if (frame !== null) { guarded('cancel_frame', () => view?.cancelAnimationFrame?.(frame)); frame = null; }
     if (slot) flush(); else needsFull = needsResize = false; return true;
@@ -537,9 +793,39 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     const panels = next.panels || state.panels;
     const changed = update({ ...next, panels, activePanel: next.activePanel ?? (panels.includes(state.activePanel) ? state.activePanel : panels.at(-1) || '') }, 'panels', true);
     if (changed) guarded('panels_change', () => typeof onIndicatorPreferencesChange === 'function'
-      ? onIndicatorPreferencesChange({ panels:[...state.panels], favorites:[...state.favorites], indicator_settings:normalizeIndicatorSettings(state.indicatorSettings) })
+      ? onIndicatorPreferencesChange({ panels:[...state.panels], favorites:[...state.favorites], indicator_settings:normalizeIndicatorSettings(state.indicatorSettings), ...(next.chipSettings ? { chip_settings: state.chipSettings } : {}) })
       : onPanelsChange([...state.panels]));
     return changed;
+  }
+  function applyChartPreset(presetId) {
+    const presets = readStoredChartPresets();
+    const record = presetId === 'default'
+      ? { panels: [...DEFAULT_PANELS], favorites: [...DEFAULT_FAVORITES], indicator_settings: normalizeIndicatorSettings({}), chip_settings: normalizeChipSettings() }
+      : presets.find(item => item.id === presetId)?.config || null;
+    if (!record) return false;
+    const panels = panelsFor({ panels: record.panels });
+    const favorites = safeFavorites(record.favorites);
+    const indicatorSettings = safeIndicatorSettings(record.indicator_settings);
+    const chipSettings = record.chip_settings ? safeChipSettings(record.chip_settings) : null;
+    if (chipSettings) chipCache.clear();
+    const next = {
+      panels,
+      activePanel: panels.at(-1) || '',
+      favorites,
+      indicatorSettings,
+      ...(chipSettings ? { chipSettings } : {}),
+    };
+    const changed = persistPanels(next);
+    if (indicatorEditor) {
+      indicatorEditor.panels = [...panels];
+      indicatorEditor.favorites = [...favorites];
+      indicatorEditor.settings = normalizeIndicatorSettings(indicatorSettings);
+      indicatorEditor.presets = presets;
+      indicatorEditor.addingPreset = false;
+      indicatorEditor.presetName = '';
+      renderIndicators();
+    }
+    return changed || true;
   }
   function closeIndicators(focus = true) {
     find('[data-asset-indicator-parameter-dialog]')?.close?.();
@@ -549,12 +835,13 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
   function renderIndicators(keepSearch = false) {
     const dialog=find('[data-asset-indicator-manager]'); if (!dialog || !indicatorEditor) return false;
     const input=dialog.querySelector('[data-asset-indicator-search]'); const cursor=input?.selectionStart;
+    indicatorEditor.presets = readStoredChartPresets();
     dialog.innerHTML=indicatorManager(indicatorEditor);
     if (keepSearch) {const next=dialog.querySelector('[data-asset-indicator-search]');next?.focus?.({preventScroll:true});try {next?.setSelectionRange?.(cursor,cursor);} catch { /* Search inputs can omit text selection support. */ }}
     return true;
   }
   function openIndicators(mode='manage',anchor=state.activePanel) {
-    indicatorEditor={mode,anchor,group:'全部',query:'',favorites:[...state.favorites],settings:normalizeIndicatorSettings(state.indicatorSettings)};
+    indicatorEditor={mode,anchor,group:'全部',query:'',panels:[...state.panels],favorites:[...state.favorites],settings:normalizeIndicatorSettings(state.indicatorSettings),presets:readStoredChartPresets(),addingPreset:false,presetName:''};
     if (!renderIndicators()) return false;
     find('[data-asset-indicator-manager]')?.showModal?.(); return true;
   }
@@ -594,11 +881,36 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       }
       if (event?.type === 'cancel' && event.target?.matches?.('[data-asset-indicator-manager]')) { event.preventDefault?.(); closeIndicators(); return true; }
       if (event?.type === 'cancel' && event.target?.matches?.('[data-asset-indicator-parameter-dialog]')) { event.preventDefault?.(); event.target.close(); return true; }
+      if (event?.type === 'submit' && event.target?.matches?.('[data-asset-preset-save-form]') && indicatorEditor) {
+        event.preventDefault();
+        const input = event.target.querySelector('input[name="preset_name"]');
+        const trimmed = String(input?.value || '').trim().slice(0, 20);
+        if (!trimmed) return true;
+        const existing = readStoredChartPresets();
+        const snapshot = {
+          panels: [...(indicatorEditor.panels || state.panels)],
+          favorites: [...(indicatorEditor.favorites || state.favorites)],
+          indicator_settings: normalizeIndicatorSettings(indicatorEditor.settings || state.indicatorSettings),
+          chip_settings: safeChipSettings(state.chipSettings),
+        };
+        const same = existing.find(item => item.name === trimmed);
+        const nextPresets = same
+          ? existing.map(item => (item.id === same.id ? { ...item, config: snapshot } : item))
+          : [...existing, { id: `preset-${Date.now()}`, name: trimmed, config: snapshot }].slice(0, 8);
+        writeStoredChartPresets(nextPresets);
+        indicatorEditor.addingPreset = false;
+        indicatorEditor.presetName = '';
+        indicatorEditor.presets = nextPresets;
+        syncLabels();
+        return renderIndicators();
+      }
       if (event?.type === 'submit' && event.target?.matches?.('[data-asset-indicator-parameters]') && indicatorEditor) {
         event.preventDefault();
         try {
           const data=new view.FormData(event.target); const id=data.get('indicator_id'); if (!Object.hasOwn(INDICATOR_RULES,id)) throw new Error('invalid');
-          const parameters=Object.fromEntries(Object.keys(INDICATOR_RULES[id]).map(key=>{const value=String(data.get(key)??'').trim();if (!value) throw new Error('empty');return [key,Number(value)];}));
+          const keys=Object.keys(INDICATOR_RULES[id]).filter(key=>!(id==='rsi'&&key==='period'));
+          const parameters=Object.fromEntries(keys.map(key=>{const value=String(data.get(key)??'').trim();if (!value) throw new Error('empty');return [key,Number(value)];}));
+          if (id==='rsi' && indicatorEditor.settings?.rsi?.period) parameters.period=indicatorEditor.settings.rsi.period;
           indicatorEditor.settings=normalizeIndicatorSettings({...indicatorEditor.settings,[id]:parameters});
           find('[data-asset-indicator-parameter-dialog]')?.close(); renderIndicators();
         } catch {const error=event.target.querySelector('[data-asset-indicator-parameter-error]');if(error){error.hidden=false;error.textContent='请检查参数范围和周期顺序。';}log('indicator_parameters');}
@@ -632,18 +944,68 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
         const group=event.target?.closest?.('[data-asset-indicator-group]');
         if (group && indicatorEditor) {indicatorEditor.group=group.dataset.assetIndicatorGroup;return renderIndicators();}
         const button = event.target?.closest?.('[data-asset-chart-action]'); if (!button || button.disabled) return false; const action = button.dataset.assetChartAction;
+        if (action === 'open-f9') { guarded('open_f9', () => onOpenF9()); return true; }
         if(action==='range-open') {const menu=button.closest?.('.asset-more-menu');if(menu)menu.open=false;return rangeController?.open()||false;}
+        if (action.startsWith('indicator-preset-')) {
+          const rest = action.slice(17);
+          if (rest === 'open-save' && indicatorEditor) {
+            indicatorEditor.addingPreset = true;
+            indicatorEditor.presetName = '';
+            renderIndicators();
+            find('[data-asset-preset-save-form] input')?.focus?.({ preventScroll: true });
+            return true;
+          }
+          if (rest === 'cancel-save' && indicatorEditor) {
+            indicatorEditor.addingPreset = false;
+            indicatorEditor.presetName = '';
+            return renderIndicators();
+          }
+          return applyChartPreset(rest);
+        }
         if (action === 'indicator-manager' || action === 'indicator-add') return openIndicators(action==='indicator-add'?'add':'manage');
         if (action.startsWith('indicator-add-after-')) return openIndicators('add',action.slice(20));
         if (action.startsWith('indicator-replace-')) return openIndicators('replace',action.slice(18));
         if (action.startsWith('panel-choose-')) return choosePanel(action.slice(13));
+        if (action.startsWith('panel-toggle-')) {
+          const id = action.slice(13);
+          if (!Object.hasOwn(PANEL_NAMES, id)) return false;
+          const exists = state.panels.includes(id);
+          const panels = exists ? state.panels.filter(value => value !== id) : [...state.panels, id];
+          return persistPanels({ panels, activePanel: exists ? panels.at(-1) || '' : id });
+        }
         if (action==='indicator-cancel') {closeIndicators();return true;}
         if (action==='indicator-parameters-cancel') {find('[data-asset-indicator-parameter-dialog]')?.close();return true;}
         if (indicatorEditor && action.startsWith('indicator-')) {
           const draft=indicatorEditor;
-          if (action==='indicator-save') {const next={favorites:[...draft.favorites],indicatorSettings:normalizeIndicatorSettings(draft.settings)};closeIndicators();return persistPanels(next);}
-          if (action==='indicator-default') {draft.favorites=[...DEFAULT_FAVORITES];draft.settings=normalizeIndicatorSettings();return renderIndicators();}
-          if (action.startsWith('indicator-select-')) return choosePanel(action.slice(17),draft.mode==='add'?'add':'replace',draft.anchor,draft);
+          if (action==='indicator-save') {const next={panels:[...(draft.panels||state.panels)],favorites:[...draft.favorites],indicatorSettings:normalizeIndicatorSettings(draft.settings)};closeIndicators();return persistPanels(next);}
+          if (action==='indicator-default') {
+            draft.panels=[...DEFAULT_PANELS];
+            draft.favorites=[...DEFAULT_FAVORITES];
+            draft.settings=normalizeIndicatorSettings();
+            persistPanels({panels:[...draft.panels],activePanel:draft.panels.at(-1)||'',favorites:[...draft.favorites],indicatorSettings:normalizeIndicatorSettings(draft.settings)});
+            return renderIndicators();
+          }
+          if (action.startsWith('indicator-remove-panel-')) {
+            const id=action.slice(23);
+            if(!Object.hasOwn(PANEL_NAMES,id))return false;
+            draft.panels=(draft.panels||state.panels).filter(value=>value!==id);
+            persistPanels({panels:[...draft.panels],activePanel:draft.panels.at(-1)||''});
+            return renderIndicators();
+          }
+          if (action.startsWith('indicator-select-')) {
+            const id=action.slice(17);
+            if(!Object.hasOwn(PANEL_NAMES,id))return false;
+            if (draft.mode==='replace') return choosePanel(id,'replace',draft.anchor,draft);
+            const panels=[...(draft.panels||state.panels)];
+            if (!panels.includes(id)) {
+              const index=panels.indexOf(draft.anchor);
+              panels.splice(index<0?panels.length:index+1,0,id);
+              draft.panels=panels;
+              draft.anchor=id;
+              persistPanels({panels:[...panels],activePanel:id,favorites:[...draft.favorites],indicatorSettings:normalizeIndicatorSettings(draft.settings)});
+            }
+            return renderIndicators();
+          }
           if (action.startsWith('indicator-parameters-')) {const id=action.slice(21);if(!Object.hasOwn(PANEL_NAMES,id))return false;const dialog=find('[data-asset-indicator-parameter-dialog]');if(dialog){dialog.innerHTML=indicatorParameterForm(id,draft.settings);dialog.showModal();}return true;}
           if (action.startsWith('indicator-favorite-')) {const id=action.slice(19);if(!Object.hasOwn(PANEL_NAMES,id))return false;draft.favorites=draft.favorites.includes(id)?draft.favorites.filter(value=>value!==id):[...draft.favorites,id];return renderIndicators();}
           const reorder=/^indicator-(up|down)-(.+)$/.exec(action);
@@ -654,8 +1016,8 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
         if (action === 'chip-settings-cancel') { find('[data-asset-chip-settings]')?.close(); return true; }
         if (action === 'chip-settings-default') { const dialog = find('[data-asset-chip-settings]'); if (dialog) dialog.innerHTML = chipSettingsForm(normalizeChipSettings()); return true; }
         if (action === 'chip-load') return canLoadChip(metadata) && requestHistory('load', completeHistory(metadata) ? 'all' : 'recent', state.adjustment, 'tinysoft');
-        if (['overlay-ma', 'overlay-boll', 'overlay-none'].includes(action)) return update({ overlay: action.slice(8) }, 'overlay', true);
-        if (/^ma-(5|10|20|60|120|250)$/.test(action)) { const period = Number(action.slice(3)); return update({ enabledMA: state.enabledMA.includes(period) ? state.enabledMA.filter(value => value !== period) : MA_PERIODS.filter(value => value === period || state.enabledMA.includes(value)) }, 'ma', true); }
+        if (['overlay-ma', 'overlay-boll', 'overlay-none'].includes(action)) return update({ overlay: action.slice(8) }, 'overlay', false);
+        if (/^ma-(5|10|20|60|120|250)$/.test(action)) { const period = Number(action.slice(3)); return update({ enabledMA: state.enabledMA.includes(period) ? state.enabledMA.filter(value => value !== period) : MA_PERIODS.filter(value => value === period || state.enabledMA.includes(value)) }, 'ma', false); }
         if (action.startsWith('panel-add-') || action.startsWith('panel-remove-')) {
           const add = action.startsWith('panel-add-'); const id = action.slice(add ? 10 : 13); if (!Object.hasOwn(PANEL_NAMES, id) || add === state.panels.includes(id)) return false;
           const panels = add ? [...state.panels, id] : state.panels.filter(value => value !== id);
@@ -693,11 +1055,114 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       rangeController=metadata.minute_k ? null : createRangeController({host:rangeHost,getContext:rangeContext,logger});
       const capture=event=>rangeController?.capture(event);
       for(const name of ['pointerdown','mousedown','contextmenu','click','lostpointercapture'])listen(slot,name,capture,true);
-      for(const name of ['pointermove','mousemove','pointerup','mouseup','pointercancel','blur'])if(view?.addEventListener)listen(view,name,capture,true);
+      for(const name of ['pointermove','mousemove','pointerup','mouseup','pointercancel','blur','contextmenu'])if(view?.addEventListener)listen(view,name,capture,true);
       if(view?.addEventListener)listen(view,'keydown',event=>{if(event.key==='Escape'&&!modalOwnsEscape(event))rangeController?.handle(event);},true);
       for(const name of ['resize','scroll'])if(view?.addEventListener)listen(view,name,()=>rangeController?.render(),true);
       if(metadata.minute_k && view?.addEventListener) {
         for(const name of ['blur','pointerup','pointercancel'])listen(view,name,()=>{if(find('[data-asset-echarts]')?.getBoundingClientRect?.().width>0)cancel();});
+      }
+      let lastVerticalTap = { kind: '', time: 0, y: 0 };
+      const resetMainHeight = () => {
+        mainResizeDrag = null;
+        find('[data-asset-main-resizer]')?.classList?.remove?.('is-dragging');
+        saveMainRatio(null);
+        update({ mainHeightRatio: null }, 'resize-main-reset', true);
+      };
+      const resetPriceScale = () => {
+        priceScaleDrag = null;
+        find('[data-asset-price-scale]')?.classList?.remove?.('is-dragging');
+        update({ priceScale: 1 }, 'price-scale-reset', false);
+      };
+      const startVerticalControl = (event) => {
+        if (event.button && event.button !== 0) return;
+        const now = Date.now();
+        const y = Number(event.clientY) || 0;
+        const resizerHit = event.target?.closest?.('[data-asset-main-resizer]');
+        if (resizerHit) {
+          event.stopPropagation?.();
+          if ((event.detail || 0) >= 2 || (lastVerticalTap.kind === 'main' && now - lastVerticalTap.time <= 350 && Math.abs(y - lastVerticalTap.y) <= 8)) {
+            lastVerticalTap = { kind: '', time: 0, y: 0 };
+            resetMainHeight();
+            return;
+          }
+          lastVerticalTap = { kind: 'main', time: now, y };
+          const layoutNow = chartLayout(state);
+          const usable = Math.max(200, (finite(state.stageHeight) ?? layoutNow.height) - layoutNow.top - (layoutNow.bottomReserve || 50));
+          mainResizeDrag = { startY: y, startMain: layoutNow.mainHeight, usable, el: resizerHit, moved: false };
+          resizerHit.classList?.add?.('is-dragging');
+          return;
+        }
+        const priceHit = event.target?.closest?.('[data-asset-price-scale]');
+        if (priceHit) {
+          event.stopPropagation?.();
+          if ((event.detail || 0) >= 2 || (lastVerticalTap.kind === 'price' && now - lastVerticalTap.time <= 350 && Math.abs(y - lastVerticalTap.y) <= 8)) {
+            lastVerticalTap = { kind: '', time: 0, y: 0 };
+            resetPriceScale();
+            return;
+          }
+          lastVerticalTap = { kind: 'price', time: now, y };
+          priceScaleDrag = { startY: y, startScale: finite(state.priceScale) || 1, el: priceHit, moved: false };
+          priceHit.classList?.add?.('is-dragging');
+        }
+      };
+      const moveVerticalControl = (event) => {
+        if (mainResizeDrag) {
+          const dy = (Number(event.clientY) || 0) - mainResizeDrag.startY;
+          if (!mainResizeDrag.moved && Math.abs(dy) < 2) return;
+          mainResizeDrag.moved = true;
+          event.preventDefault?.();
+          const nextRatio = clamp((mainResizeDrag.startMain + dy) / mainResizeDrag.usable, 0.28, 0.82);
+          update({ mainHeightRatio: nextRatio }, 'resize-main', true);
+          return;
+        }
+        if (priceScaleDrag) {
+          const dy = (Number(event.clientY) || 0) - priceScaleDrag.startY;
+          if (!priceScaleDrag.moved && Math.abs(dy) < 2) return;
+          priceScaleDrag.moved = true;
+          event.preventDefault?.();
+          const nextScale = clamp(priceScaleDrag.startScale * Math.exp(-dy / 160), 0.3, 4);
+          update({ priceScale: nextScale }, 'price-scale', false);
+        }
+      };
+      const endVerticalControl = () => {
+        if (mainResizeDrag) {
+          mainResizeDrag.el?.classList?.remove?.('is-dragging');
+          if (mainResizeDrag.moved && finite(state.mainHeightRatio) !== null) saveMainRatio(state.mainHeightRatio);
+          mainResizeDrag = null;
+        }
+        if (priceScaleDrag) {
+          priceScaleDrag.el?.classList?.remove?.('is-dragging');
+          priceScaleDrag = null;
+        }
+      };
+      const resetVerticalControl = (event) => {
+        if (event.target?.closest?.('[data-asset-main-resizer]')) {
+          event.preventDefault?.();
+          event.stopPropagation?.();
+          lastVerticalTap = { kind: '', time: 0, y: 0 };
+          resetMainHeight();
+          return;
+        }
+        if (event.target?.closest?.('[data-asset-price-scale]')) {
+          event.preventDefault?.();
+          event.stopPropagation?.();
+          lastVerticalTap = { kind: '', time: 0, y: 0 };
+          resetPriceScale();
+        }
+      };
+      listen(slot, 'pointerdown', startVerticalControl);
+      listen(slot, 'dblclick', resetVerticalControl);
+      if (view?.addEventListener) {
+        listen(view, 'pointermove', moveVerticalControl);
+        listen(view, 'pointerup', endVerticalControl);
+        listen(view, 'pointercancel', endVerticalControl);
+        listen(view, 'blur', endVerticalControl);
+        listen(view, 'storage', (ev) => {
+          if (!ev?.key || ev.key === CHART_PRESETS_STORAGE_KEY) {
+            syncLabels();
+            if (indicatorEditor) renderIndicators();
+          }
+        });
       }
       listen(slot,'toggle',event=>{if(event.target?.matches?.('.asset-range-method'))rangeController?.render();},true);
       const localHandle = event => { const handled = handle(event); if (handled) { event.assetChartHandled = true; event.stopPropagation?.(); } };

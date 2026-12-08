@@ -964,7 +964,7 @@ export function EventLabSection(props: EventLabSectionProps) {
       ) : null}
 
       {loading ? (
-        <StateView variant="loading" title="正在读取事件研究数据">
+        <StateView variant="loading" layout="table" title="正在读取事件研究数据">
           <p>正在同步冻结版本、来源覆盖与验证状态。</p>
         </StateView>
       ) : null}

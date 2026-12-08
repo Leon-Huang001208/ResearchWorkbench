@@ -324,32 +324,40 @@ def _financials(context, parameters):
 
 def _holder_details(context):
     records = context.table("十大股东")
-    periods = {}
+    raw_periods: dict[str, list[dict]] = {}
     for source in records:
         period = _day(source.get("截止日"))
         if not period or period > context.today:
             continue
-        rank = _number(source.get("股东序号"))
-        # The vendor table is "top ten" per report period, yet a handful of
-        # historical periods carry rows 11-13 (pre-2003 disclosure formats).
-        # Out-of-range rows are not part of the published top ten and must not
-        # invalidate an otherwise complete recent period.
-        if rank is None or rank != int(rank) or not 1 <= rank <= 13:
-            raise ProviderError("tinysoft_holder_rank_invalid")
-        bucket = periods.setdefault(period, {})
-        if rank in bucket and bucket[rank] != source:
-            raise ProviderError("tinysoft_holder_identity_conflict")
-        bucket[rank] = source
+        raw_periods.setdefault(period, []).append(source)
+    if not raw_periods:
+        return []
+    # Only validate the latest two periods used for display and QoQ comparison,
+    # so legacy pre-2003 disclosure quirks (e.g. rank 0/blank/14+) never fail
+    # an otherwise clean recent top-ten period.
+    target_dates = sorted(raw_periods)[-2:]
+    periods = {}
+    for period in target_dates:
+        bucket = {}
+        for source in raw_periods[period]:
+            rank = _number(source.get("股东序号"))
+            if rank is None or rank != int(rank) or rank < 1:
+                raise ProviderError("tinysoft_holder_rank_invalid")
+            if rank > 10:
+                continue
+            if rank in bucket and bucket[rank] != source:
+                raise ProviderError("tinysoft_holder_identity_conflict")
+            bucket[rank] = source
+        if bucket:
+            periods[period] = bucket
     if not periods:
         return []
     dates = sorted(periods)
-    latest = {rank: row for rank, row in periods[dates[-1]].items() if rank <= 10}
+    latest = periods[dates[-1]]
     if not latest:
         return []
     previous = (
-        {row.get("名称"): row for rank, row in periods[dates[-2]].items() if rank <= 10}
-        if len(dates) > 1
-        else {}
+        {row.get("名称"): row for row in periods[dates[-2]].values()} if len(dates) > 1 else {}
     )
     result = []
     for rank, source in sorted(latest.items()):

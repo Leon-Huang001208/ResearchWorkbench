@@ -445,3 +445,73 @@ def test_wind_storage_read_still_rejects_invalid_semantics(ready, updates):
             connection_statuses={"wind": {"configured": True, "preferred_adapter": "excel"}},
             storage_read=True,
         )
+
+
+def test_resolve_unsupported_error_names_rejecting_source_not_tail_candidate(ready):
+    parameters = {
+        "asset": "600519.SH",
+        "asset_type": "stock",
+        "frequency": "daily",
+        "adjustment": "none",
+        "start_date": "2023-12-08",
+        "end_date": "2026-12-06",
+    }
+    query = BusinessQuery(
+        capability="market_bars",
+        source="auto",
+        parameters=parameters,
+        required_semantics="cn_stock_daily_cny_share_v1",
+    )
+    with pytest.raises(StoreError) as exc:
+        resolve(
+            query,
+            environ={},
+            connection_statuses={
+                "ext_finance_mcp": {"configured": True, "secret_configured": True}
+            },
+            excluded_sources=frozenset({"akshare", "baostock"}),
+            storage_read=True,
+        )
+    assert exc.value.code == "workload_too_large"
+    assert "华安金融数据MCP" in str(exc.value)
+    assert "AKShare" not in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_warehouse_read_breaks_when_remaining_sources_hit_workload_limit():
+    from types import SimpleNamespace
+
+    from app.research_web.datahub import DataHub
+
+    query = BusinessQuery(
+        capability="market_bars",
+        source="auto",
+        parameters={
+            "asset": "600519.SH",
+            "asset_type": "stock",
+            "frequency": "daily",
+            "adjustment": "none",
+            "start_date": "2023-12-08",
+            "end_date": "2026-12-06",
+        },
+        required_semantics="cn_stock_daily_cny_share_v1",
+    )
+    initial = SimpleNamespace(provider_id="akshare")
+
+    class _Runner:
+        async def run(self, fn, *args):
+            return fn(*args)
+
+    hub = DataHub.__new__(DataHub)
+    hub.warehouse = SimpleNamespace(read=lambda *_args: None)
+    hub.storage_runner = _Runner()
+    hub.source_configuration_digest = lambda _src: "digest-1"
+
+    def _fake_authorize(*_args, excluded_sources=frozenset(), **_kwargs):
+        assert "akshare" in excluded_sources
+        raise StoreError("华安金融数据MCP 请求口径不受支持", "workload_too_large", 400)
+
+    hub._authorize_query = _fake_authorize
+    result, resolution = await hub._warehouse_read("market", query, initial, system_scope=True)
+    assert result is None
+    assert resolution is initial

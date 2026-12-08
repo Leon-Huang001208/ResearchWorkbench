@@ -3,7 +3,6 @@ import { Badge, Button, GlassCard } from './components';
 import './styles/batch4-research-depth.css';
 
 export type ChartOverlayId =
-  | 'ma_system'
   | 'volume_anomaly'
   | 'platform_breakout'
   | 'chanlun_stroke'
@@ -14,11 +13,10 @@ const CHART_OVERLAY_DEFS: ReadonlyArray<{
   label: string;
   hint: string;
 }> = [
-  { id: 'ma_system', label: 'MA 均线', hint: '观察 5/10/20/60 日均线排列与乖离率' },
-  { id: 'volume_anomaly', label: '量能异动', hint: '识别高位放量滞涨与缩量回踩支撑' },
-  { id: 'platform_breakout', label: '平台突破', hint: '标注箱体上沿、前高压力与突破有效性' },
-  { id: 'chanlun_stroke', label: '缠论笔', hint: '辅助判别顶底分型、中枢震荡与背驰点' },
-  { id: 'event_markers', label: '事件节点', hint: '对照公告、业绩预告与政策催化时间窗' },
+  { id: 'volume_anomaly', label: '量能异动', hint: '识别高位放量滞涨与缩量回踩支撑（待接入图表渲染）' },
+  { id: 'platform_breakout', label: '平台突破', hint: '标注箱体上沿、前高压力与突破有效性（待接入图表渲染）' },
+  { id: 'chanlun_stroke', label: '缠论笔', hint: '辅助判别顶底分型、中枢震荡与背驰点（待接入图表渲染）' },
+  { id: 'event_markers', label: '事件节点', hint: '对照公告、业绩预告与政策催化时间窗（待接入图表渲染）' },
 ];
 
 export type ResonanceStance = 'bullish' | 'neutral' | 'bearish' | 'unknown';
@@ -139,6 +137,15 @@ function writeJsonStorage(key: string, value: unknown): void {
   }
 }
 
+const VALID_OVERLAY_IDS = new Set<string>(CHART_OVERLAY_DEFS.map((item) => item.id));
+
+function readActiveOverlays(storageKey: string): ChartOverlayId[] {
+  const saved = readJsonStorage<string[]>(storageKey, []);
+  return Array.isArray(saved)
+    ? saved.filter((id): id is ChartOverlayId => VALID_OVERLAY_IDS.has(id))
+    : [];
+}
+
 export function KlineOverlayToolbar({
   symbol,
 }: {
@@ -146,13 +153,11 @@ export function KlineOverlayToolbar({
 }) {
   const storageKey = `rwb.kline.overlays:${symbol || 'default'}`;
   const [activeOverlays, setActiveOverlays] = useState<ChartOverlayId[]>(() =>
-    readJsonStorage<ChartOverlayId[]>(storageKey, ['ma_system', 'volume_anomaly']),
+    readActiveOverlays(storageKey),
   );
 
   useEffect(() => {
-    setActiveOverlays(
-      readJsonStorage<ChartOverlayId[]>(storageKey, ['ma_system', 'volume_anomaly']),
-    );
+    setActiveOverlays(readActiveOverlays(storageKey));
   }, [storageKey]);
 
   useEffect(() => {

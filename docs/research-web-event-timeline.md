@@ -68,3 +68,5 @@ Fed／BLS当前页面不承诺1990年以来完整历史或当时预期值。日�
 标准unittest模块`test_event_timeline_storage.py`、`test_event_timeline.py`与`test_event_timeline_scheduler.py`覆盖懒读、CAS、真实并发竞争、账户隔离、缺库、符号链接、原件篡改、合并／拆分、批量确认、冻结不可变、固定来源合同、幂等更新、失败保留、备份恢复、holdout区间，以及合成时钟下的调度claim／撤回／禁止重发。解析成功夹具为明确的synthetic合同输入，不能代替真实来源响应和当期公开源验收；1990全覆盖、真实PIT、部署和生产排程均须以实际回执单独认证。
 
 2026-11-04有界真实验证共发起三个初始来源请求，最多两个并发，无重试或切源。Fed返回HTTP200、166350字节，SHA256为005f9fd0196ab93581a53a3c73b11a216b981efa259f5ac06b03c6072ed4a1e3。实际HTML揭示旧全文日期提取混入纪要日期，已改为原生行提取；同一已保存原件离线核验得到57个来源候选（2021–2027，2025包含notation vote），而非原105个混合日期。真实来源节选及其出处／全文hash进入离线回归，不在测试中重新联网。BLS与UCDP初始请求为非200拒绝，未取得有效原件；官方UCDP文档另明确token与第一页索引合同，代码据此标明受限状态。原失败证据保留在本任务私有logs/event-live-proof，来源可达、解析、历史PIT与业务验收分别记录。
+
+<!-- sync-note 2026-12-08: 新增只读多源财经日历聚合模块 `calendar_insights.py` 与 `GET /api/research/events/calendar-feed` 端点（整合全球宏观日历、央行官方日程、自选公告与本地时间线），与既有 EventLab 冻结研究台并存且不改变事件冻结与研究持久化契约。 -->

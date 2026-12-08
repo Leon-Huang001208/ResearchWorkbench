@@ -463,3 +463,143 @@ test('createAssetDataHubController deduplicates concurrent loadPreviewKline call
   assert.equal(controller.state.previewBars.length, 1);
   assert.ok(changeEvents <= 2, `expected bounded changeEvents, got ${changeEvents}`);
 });
+
+test('createAssetDataHubController requests 3-year initial history and pages older chunks cleanly to fullHistory', async () => {
+  const klineWindows = [];
+  const controller = createAssetDataHubController({
+    api: {
+      request: async (path, { body }) => {
+        const tool = decodeURIComponent(path.match(/^\/data\/tools\/([^/]+)\/execute$/)[1]);
+        const args = body.arguments || {};
+        if (tool === 'get_stock_kline' && args.view === 'history') {
+          klineWindows.push({ start: args.start_date, end: args.end_date });
+          if (klineWindows.length === 1) {
+            return {
+              data_success: true,
+              status: 'complete',
+              provider: 'akshare',
+              rows: [
+                { date: '2024-01-02', open: 100, high: 105, low: 98, close: 103, volume: 1000, amount: 102000 },
+                { date: '2026-12-04', open: 120, high: 125, low: 118, close: 122, volume: 1200, amount: 145000 },
+              ],
+            };
+          }
+          if (klineWindows.length === 2) {
+            return {
+              data_success: true,
+              status: 'complete',
+              provider: 'akshare',
+              rows: [
+                { date: '2021-01-04', open: 80, high: 85, low: 79, close: 82, volume: 900, amount: 73000 },
+                { date: '2024-01-02', open: 100, high: 105, low: 98, close: 103, volume: 1000, amount: 102000 },
+              ],
+            };
+          }
+          return { data_success: true, status: 'complete', provider: 'akshare', rows: [] };
+        }
+        return { data_success: true, status: 'complete', provider: 'tinysoft', rows: [] };
+      },
+    },
+  });
+  await controller.activate('600519.SH');
+  assert.equal(klineWindows.length, 1);
+  const initialSpanDays = Math.round(
+    (Date.parse(`${klineWindows[0].end}T00:00:00Z`) - Date.parse(`${klineWindows[0].start}T00:00:00Z`)) / 86400000,
+  );
+  assert.ok(initialSpanDays > 366 && initialSpanDays <= 1464, `expected 3yr window, got ${initialSpanDays}d`);
+  assert.equal(controller.state.data.klineRows.length, 2);
+  assert.equal(controller.state.data.klineMeta.fullHistory, false);
+
+  const ok1 = await controller.loadOlderKline('600519.SH');
+  assert.equal(ok1, true);
+  assert.equal(klineWindows.length, 2);
+  assert.ok(klineWindows[1].end < klineWindows[0].start);
+  assert.deepEqual(
+    controller.state.data.klineRows.map((r) => r.date),
+    ['2021-01-04', '2024-01-02', '2026-12-04'],
+  );
+  assert.equal(controller.state.data.klineMeta.fullHistory, false);
+
+  const ok2 = await controller.loadOlderKline('600519.SH');
+  assert.equal(ok2, true);
+  assert.equal(controller.state.data.klineMeta.fullHistory, true);
+  assert.equal(await controller.loadOlderKline('600519.SH'), false);
+});
+
+test('createAssetDataHubController recovers when initial refresh=false 3-year kline throws HTTP 400', async () => {
+  const attempts = [];
+  const controller = createAssetDataHubController({
+    api: {
+      request: async (path, { body }) => {
+        const tool = decodeURIComponent(path.match(/^\/data\/tools\/([^/]+)\/execute$/)[1]);
+        if (tool === 'get_stock_kline') {
+          attempts.push({ view: body.arguments?.view, refresh: body.refresh });
+          if (body.arguments?.view === 'history' && !body.refresh) {
+            const err = new Error('AKShare 请求口径不受支持');
+            err.code = 'workload_too_large';
+            err.status = 400;
+            throw err;
+          }
+          return {
+            data_success: true,
+            status: 'complete',
+            provider: 'akshare',
+            rows: [
+              { date: '2023-12-08', open: 1700, high: 1708, low: 1692, close: 1704, volume: 2628801, turnover: 4474160126, turnover_rate_pct: 0.21 },
+              { date: '2026-12-04', open: 1500, high: 1530, low: 1495, close: 1525, volume: 2350000, turnover: 3520000000, turnover_rate_pct: 0.19 },
+            ],
+          };
+        }
+        return { data_success: true, status: 'complete', provider: 'tinysoft', rows: [] };
+      },
+    },
+  });
+  await controller.activate('600519.SH');
+  assert.deepEqual(attempts, [
+    { view: 'history', refresh: false },
+    { view: 'history', refresh: true },
+  ]);
+  assert.equal(controller.state.data.klineRows.length, 2);
+  assert.equal(controller.state.data.klineDegraded, false);
+});
+
+test('createAssetDataHubController defaults to qfq and caches switches across qfq/hfq/none', async () => {
+  const seenAdjustments = [];
+  const controller = createAssetDataHubController({
+    api: {
+      request: async (path, { body }) => {
+        const tool = decodeURIComponent(path.match(/^\/data\/tools\/([^/]+)\/execute$/)[1]);
+        if (tool === 'get_stock_kline' && body.arguments?.view === 'history') {
+          const adj = body.arguments.adjustment;
+          seenAdjustments.push(adj);
+          const base = adj === 'hfq' ? 13000 : adj === 'none' ? 1700 : 1530;
+          return {
+            data_success: true,
+            status: 'complete',
+            provider: adj === 'none' ? 'akshare' : 'tinysoft',
+            rows: [
+              { date: '2024-01-02', open: base, high: base + 10, low: base - 10, close: base + 5, volume: 1000000 },
+              { date: '2026-12-04', open: base + 20, high: base + 30, low: base + 10, close: base + 25, volume: 1200000 },
+            ],
+          };
+        }
+        return { data_success: true, status: 'complete', provider: 'tinysoft', rows: [] };
+      },
+    },
+  });
+  await controller.activate('600519.SH');
+  assert.equal(controller.state.data.klineAdjustment, 'qfq');
+  assert.equal(controller.state.data.klineRows[0].open, 1530);
+
+  assert.equal(await controller.switchKlineAdjustment('600519.SH', 'hfq'), true);
+  assert.equal(controller.state.data.klineAdjustment, 'hfq');
+  assert.equal(controller.state.data.klineRows[0].open, 13000);
+
+  assert.equal(await controller.switchKlineAdjustment('600519.SH', 'none'), true);
+  assert.equal(controller.state.data.klineAdjustment, 'none');
+  assert.equal(controller.state.data.klineRows[0].open, 1700);
+
+  // Switching back to cached qfq hits memory cache without another network call.
+  assert.equal(await controller.switchKlineAdjustment('600519.SH', 'qfq'), true);
+  assert.deepEqual(seenAdjustments, ['qfq', 'hfq', 'none']);
+});

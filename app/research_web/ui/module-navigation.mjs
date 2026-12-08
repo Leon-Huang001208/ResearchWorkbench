@@ -50,13 +50,13 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     selected = activeAssetTab(route);
   } else if (key === 'intel') {
     const base = [
-      ['discovery', '今日发现', '#/intel/discovery'],
+      ['discovery', '实时资讯', '#/intel/discovery'],
       ['signals', '机会与风险', '#/intel/signals'],
-      ['search', '主题检索', '#/intel/search'],
+      ['search', '研究洞察', '#/intel/search'],
       ...intelTabs.map(([id, label]) => [id, label, `#/intel/${id}`]),
     ];
     if (hotReady || route.intelTab === 'hot' || route.section === 'hot') {
-      base.splice(1, 0, ['hot', '本地热点与事件', '#/intel/hot']);
+      base.splice(1, 0, ['hot', '热点洞察', '#/intel/hot']);
     }
     if (aihotReady || route.page === 'aihot') {
       base.push(['aihot', 'AI 资讯', '#/aihot/daily']);

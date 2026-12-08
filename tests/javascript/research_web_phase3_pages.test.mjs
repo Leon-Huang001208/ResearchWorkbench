@@ -853,7 +853,7 @@ test('createWorkbench mounts and switches all Phase 3 workspaces, preserves ifra
       ...makeBaseShell('intel', '#/intel/overview'),
       page: '',
       intel: intelWorkspaceModel({
-        route: parseRoute('#/intel/overview'),
+        route: { page: 'intel', intelTab: 'overview' },
         intelController: {
           state: {
             tab: 'overview',
@@ -902,7 +902,7 @@ test('createWorkbench mounts and switches all Phase 3 workspaces, preserves ifra
       ...makeBaseShell('intel', '#/intel/research-reports'),
       page: '',
       intel: intelWorkspaceModel({
-        route: parseRoute('#/intel/research-reports'),
+        route: { page: 'intel', intelTab: 'reports' },
         intelController: {
           state: {
             tab: 'reports',

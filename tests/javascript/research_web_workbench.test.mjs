@@ -87,13 +87,13 @@ test('asset module keeps its four asset classes, dossiers, and fund datasets', a
       bindings: [{ capability_id: 'fund_data', source_id: 'callable' }, { capability_id: 'fund_data', source_id: 'pending' }],
     },
   });
-  for (const label of ['资产观察', '>个股<', '>指数<', '>基金<', '>债券<', '>研究档案<', '基本资料', '历史净值', '分红', '披露持仓']) assert.match(html, new RegExp(label));
+  for (const label of ['资产观察', '>全市场看盘<', '基本资料', '历史净值', '分红', '披露持仓']) assert.match(html, new RegExp(label));
   for (const dataset of ['profile', 'nav', 'distributions', 'holdings']) assert.match(html, new RegExp(`option value="${dataset}"`));
   assert.match(html, /name="source"/); assert.match(html, /option value="auto"/); assert.match(html, /option value="callable"/);
   assert.doesNotMatch(html, /option value="pending"/);
   assert.match(html, /name="start_date"/); assert.match(html, /name="end_date"/);
   assert.match(html, /data-capability="fund_data"/);
-  assert.match(html, /href="#\/assets\/funds" class="active"[^>]+aria-current="page"/);
+  assert.match(html, /href="#\/assets"/);
   assert.doesNotMatch(html, /#\/intel\/|#\/simulation\/|#\/workbench\/|研究台|上下游结构/);
   assert.match(html, /查询只在提交后联网/);
   assert.match(html, /data-workbench-handoff="fingpt"/);
@@ -101,7 +101,7 @@ test('asset module keeps its four asset classes, dossiers, and fund datasets', a
   assert.doesNotMatch(html, /演示|假数据|已完成/);
   const assets = workbench.renderWorkbench({ section: 'assets' });
   assert.match(assets, /href="#\/assets" class="active"[^>]+aria-current="page"/);
-  assert.match(assets, />基金</);
+  assert.match(assets, />全市场看盘</);
 });
 
 test('index tabs expose scoped query fields and frozen rows; bonds stay pending', async () => {
@@ -138,9 +138,8 @@ test('index tabs expose scoped query fields and frozen rows; bonds stay pending'
   assert.doesNotMatch(history, /baostock|自动选择/);
   assert.match(html, /<td>3912\.5<\/td><td>0<\/td>/);
   assert.match(html, /<td>SH000300<\/td><td>沪深300<\/td><td>2026-11-27<\/td><td>3890\.06<\/td><td>—<\/td>/);
-  assert.equal(secondaryEntries(parseRoute('#/assets?asset=000300.SH&asset_type=index')).find(item => item.active).id, 'indexes');
+  assert.equal(secondaryEntries(parseRoute('#/assets?asset=000300.SH&asset_type=index')).find(item => item.active).id, 'assets');
   const bonds = renderWorkbench({ section: 'bonds' });
-  assert.match(bonds, /aria-current="page">债券/);
   assert.match(bonds, /债券查询待接入/);
   assert.doesNotMatch(bonds, /data-workbench-query/);
 });

@@ -910,9 +910,19 @@ export interface DiscoveryThemeItem {
   name?: string;
   title: string;
   category?: string;
+  sectorBucket?: string;
+  sourceChannel?: string;
+  priorityScore?: number;
+  highPriority?: boolean;
+  isGlobal?: boolean;
   description?: string;
+  change?: string;
+  state?: string;
   publisher?: string;
   publishedAt?: string;
+  publishedAtRaw?: string;
+  acquiredAt?: string;
+  judgmentAsOf?: string;
   priority?: string | number;
   sourceKind?: 'news' | 'event' | string;
   actionable?: boolean;
@@ -922,6 +932,22 @@ export interface DiscoveryThemeItem {
   counterPoints?: string[];
   conditions?: string[];
   materials?: DiscoveryMaterialItem[];
+  relatedEvents?: Array<{
+    eventId?: string;
+    title: string;
+    judgmentAsOf?: string;
+    description?: string;
+    next?: string;
+    matchedUrl?: string;
+    eventUpdatedAt?: string;
+  }>;
+  trackSummary?: {
+    id: string;
+    enabled: boolean;
+    scheduleLabel?: string;
+    executionStatus?: string;
+    qualityStatus?: string;
+  } | null;
 }
 
 export interface DiscoveryResearchDraftModel {
@@ -980,6 +1006,85 @@ export interface DiscoveryTrackDraftModel {
     qualityStatus?: string;
     enableError?: string;
   } | null;
+}
+
+export interface HotInsightBeneficiary {
+  symbol: string;
+  rawSymbol?: string;
+  name: string;
+  market?: string;
+  role?: string;
+  isCore?: boolean;
+  pct1d?: number | null;
+  pct5d?: number | null;
+  price?: number | null;
+  currency?: string;
+  logic?: string;
+  source?: string;
+}
+
+export interface HotInsightCluster {
+  id: string;
+  rank: string;
+  name: string;
+  title: string;
+  group?: string;
+  channelBuckets: string[];
+  heatScore: number;
+  status?: string;
+  supportLevel?: string;
+  activityLabel?: string;
+  activitySummary?: string;
+  thesis: string;
+  recentChange?: string;
+  chainRaw?: string;
+  chainSteps: string[];
+  market?: {
+    asOf?: string;
+    benchmark?: string;
+    proxyCode?: string;
+    proxyName?: string;
+    return1d?: number | null;
+    return5d?: number | null;
+    return20d?: number | null;
+    excess1d?: number | null;
+    excess5d?: number | null;
+    excess20d?: number | null;
+  };
+  beneficiaries: HotInsightBeneficiary[];
+  divergences: Array<{ thesis: string; verify: string; kind: 'support' | 'counter' | 'neutral' | string }>;
+  milestones: Array<{ window: string; event: string; check: string }>;
+  relatedEvents: Array<{
+    id: string;
+    title: string;
+    publishedAt?: string;
+    impact?: string;
+    kind: string;
+    summary?: string;
+    source?: string;
+  }>;
+  docCount: number;
+  updatedAt?: string;
+}
+
+export interface HotInsightBriefing {
+  id: string;
+  title: string;
+  badge?: string;
+  summary: string;
+  href?: string;
+  items?: Array<{ eventId?: string; title: string; quote?: string; reason?: string; kind?: string }>;
+}
+
+export interface HotInsightsModel {
+  asOf?: string;
+  retrievedAt?: string;
+  cacheStale?: boolean;
+  sourceLabel?: string;
+  channels: Array<{ id: string; label: string; count: number }>;
+  briefings: HotInsightBriefing[];
+  clusters: HotInsightCluster[];
+  aihotAvailable?: boolean;
 }
 
 export interface HotEventCardModel {
@@ -1130,18 +1235,59 @@ export interface IntelWorkspaceProps {
     categories?: string[];
     importances?: string[];
     watchlists?: Array<{ id: string; name: string }>;
+    watchlistItems?: Array<{
+      asset: string;
+      name: string;
+      assetType?: string;
+      watchlistId?: string;
+      watchlistName?: string;
+    }>;
     themes: DiscoveryThemeItem[];
     selectedId: string;
     activeTab: 'evidence' | 'counter' | 'conditions' | 'history';
     chainIndex: number;
     emptyState?: { title: string; code: string } | null;
+    associationCandidates?: Array<{
+      id: string;
+      name?: string;
+      title: string;
+      judgmentAsOf?: string;
+    }>;
+    freshness?: {
+      news?: {
+        status?: string;
+        retrievedAt?: string;
+        latestPublishedAt?: string;
+        cacheStatus?: string;
+      };
+      events?: {
+        status?: string;
+        sourceAsOf?: string;
+        cacheStatus?: string;
+      };
+      sources?: Array<{
+        id: string;
+        label: string;
+        status: string;
+        count: number;
+        retrievedAt?: string;
+      }>;
+    } | null;
     associationEvent?: string;
     associationBusy?: boolean;
     associationError?: string;
     tracksAvailable?: boolean | null;
     tracksError?: string;
     schedulerState?: string;
-    handoffs?: Array<{ handoffId: string; title: string; state: string; targetMode: string; updatedAt?: string }>;
+    handoffs?: Array<{
+      handoffId: string;
+      themeId?: string;
+      title: string;
+      state: string;
+      targetMode: string;
+      updatedAt?: string;
+      sessionHref?: string;
+    }>;
     historyError?: string;
     scenarios?: Array<{ id: string; name: string; unavailable?: boolean }>;
     scenarioError?: string;
@@ -1161,6 +1307,10 @@ export interface IntelWorkspaceProps {
     timezone: string;
     cutoff?: string;
     hasMore?: boolean;
+    insights?: HotInsightsModel | null;
+    insightsLoading?: boolean;
+    insightsError?: string;
+    watchlistItems?: Array<{ asset: string; name: string }>;
     filters: { channelId?: string; sort?: string; q?: string; topic?: string; institution?: string; asset?: string; from?: string; to?: string };
     channels: Array<{ channelId: string; name: string; version: number; topics: string[]; configJson?: string }>;
     events: HotEventCardModel[];
@@ -1252,6 +1402,7 @@ export interface IntelWorkspaceProps {
     sourceOptions: WorkspaceOption[];
     selectedSource: string;
     sourceFallbackNotice?: boolean;
+    routeQuery?: string;
     query: string;
     limit: number;
     handoffSessionId?: string;

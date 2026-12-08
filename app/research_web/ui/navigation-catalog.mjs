@@ -28,20 +28,14 @@ export const settingsSections = Object.freeze([
 ]);
 
 export const intelTabs = [
-  ['timeline', '事件时间线'],
+  ['timeline', '事件日历'],
 ];
 
 export const assetTabs = [
-  ['assets', '个股', '#/assets'],
-  ['indexes', '指数', '#/assets/indexes'],
-  ['funds', '基金', '#/assets/funds'],
-  ['bonds', '债券', '#/assets/bonds'],
-  ['dossiers', '研究档案', '#/assets?view=dossiers'],
+  ['assets', '全市场看盘', '#/assets'],
 ];
-export function activeAssetTab(route = {}) {
-  if (route.assetView === 'dossiers') return 'dossiers';
-  if (route.section === 'assets' && route.assetType === 'index') return 'indexes';
-  return route.section || 'assets';
+export function activeAssetTab() {
+  return 'assets';
 }
 export function renderAssetTabs(active) {
   return `<nav class="workbench-tabs" aria-label="资产观察视图">${assetTabs.map(([id, title, href]) => `<a href="${href}" class="${id === active ? 'active' : ''}" ${id === active ? 'aria-current="page"' : ''}>${title}</a>`).join('')}</nav>`;
@@ -51,6 +45,9 @@ export const marketTabs = [
   ['dashboard', '综合总览', '#/market'],
   ['overview', '行情分析', '#/market?view=overview'],
   ['quotes', '沪深北行情', '#/market?view=quotes'],
+  ['indexes', '指数看板', '#/assets/indexes'],
+  ['funds', '基金与ETF', '#/assets/funds'],
+  ['bonds', '债券与商品', '#/assets/bonds'],
   ['sectors', '板块与资金', '#/market?view=sectors'],
   ['calendar', '财经日历', '#/market?view=calendar'],
   ['workbench', '研究工作台', '#/market?view=workbench'],

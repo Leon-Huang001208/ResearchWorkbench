@@ -130,7 +130,7 @@ function ReportDirectory({ props }: { props: ReportsWorkspaceProps }) {
       </form>
 
       {props.loading && !visibleItems.length ? (
-        <StateView variant="loading" title="正在读取报告项目…" />
+        <StateView variant="loading" layout="table" title="正在读取报告项目…" />
       ) : visibleItems.length ? (
         <DataTable
           ariaLabel="报告项目目录"
@@ -909,7 +909,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
       >
         {noticeNodes}
         {props.loading ? (
-          <StateView variant="loading" title="正在读取报告项目…" />
+          <StateView variant="loading" layout="detail" title="正在读取报告项目…" />
         ) : (
           <StateView title="报告项目不存在或不可访问。">
             <a className="rwb-button" href={sanitizeHref('#/reports')}>

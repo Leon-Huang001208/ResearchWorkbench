@@ -4,7 +4,8 @@
  * all market/fundamental/intel data flows through `asset-datahub.mjs`.
  */
 import { createAssetChartController } from './asset-chart.mjs';
-import { createAssetDataHubController, normalizeAssetSymbol } from './asset-datahub.mjs';
+import { createAssetF9Controller } from './asset-f9-view.mjs';
+import { createAssetDataHubController, detectAssetType, lookupCatalogAsset, normalizeAssetSymbol } from './asset-datahub.mjs';
 import { normalizeChipSettings } from './asset-chips.mjs';
 import { normalizeFavorites, normalizeIndicatorSettings, validIndicatorIds } from './asset-indicator-library.mjs';
 import { assetHref } from './asset-navigation.mjs';
@@ -12,6 +13,21 @@ import { mountAssetSearch } from './asset-search.mjs';
 
 const emptyAssetHistory = Object.freeze([]);
 const DEFAULT_PREFERENCES = Object.freeze({ panels: ['volume', 'macd'] });
+
+function computeEightMonthVisibleBars(bars = []) {
+  if (!Array.isArray(bars) || !bars.length) return 167;
+  const latest = bars.at(-1)?.date;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(latest || ''));
+  if (!m) return 167;
+  const cutoffDate = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1 - 8, Number(m[3])));
+  const cutoff = `${cutoffDate.getUTCFullYear()}-${String(cutoffDate.getUTCMonth() + 1).padStart(2, '0')}-${String(cutoffDate.getUTCDate()).padStart(2, '0')}`;
+  let count = 0;
+  for (let i = bars.length - 1; i >= 0; i -= 1) {
+    if (bars[i]?.date >= cutoff) count += 1;
+    else break;
+  }
+  return count > 0 ? Math.max(60, Math.min(220, count)) : 167;
+}
 
 function toNum(value) {
   if (value === null || value === undefined || value === '') return null;
@@ -33,9 +49,41 @@ function deriveShareBasis(profile, holdersSummary) {
   return null;
 }
 
-function enrichBarsForChips(bars, { profile, holdersSummary } = {}) {
+function appendLiveQuoteBar(bars, quote, asset = '', adjustment = 'qfq') {
+  if (adjustment === 'hfq') return bars;
+  if (!Array.isArray(bars) || !bars.length || !quote || typeof quote !== 'object') return bars;
+  const rawDate = String(quote['时间'] || quote.date || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return bars;
+  const lastDate = bars.at(-1)?.date || '';
+  if (!lastDate || rawDate <= lastDate) return bars;
+  const close = toNum(quote.close ?? quote.price ?? quote['收盘']);
+  const open = toNum(quote.open ?? quote['开盘']) ?? close;
+  const high = toNum(quote.high ?? quote['最高']) ?? (open !== null && close !== null ? Math.max(open, close) : close);
+  const low = toNum(quote.low ?? quote['最低']) ?? (open !== null && close !== null ? Math.min(open, close) : close);
+  if (close === null || open === null || high === null || low === null || close <= 0 || open <= 0 || low <= 0) return bars;
+  const adjHigh = Math.max(high, open, close);
+  const adjLow = Math.min(low, open, close);
+  const volume = toNum(quote.vol ?? quote.volume ?? quote['成交量']) ?? 0;
+  const amount = toNum(quote.amount ?? quote.turnover ?? quote['成交额']);
+  return [
+    ...bars,
+    {
+      asset: asset || bars[0]?.asset || '',
+      date: rawDate,
+      open,
+      high: adjHigh,
+      low: adjLow,
+      close,
+      volume: Math.max(0, volume),
+      ...(amount !== null && amount >= 0 ? { amount, turnover: amount } : {}),
+    },
+  ];
+}
+
+function enrichBarsForChips(bars, { profile, holdersSummary, asset = '' } = {}) {
   if (!Array.isArray(bars) || !bars.length) return emptyAssetHistory;
   const shares = deriveShareBasis(profile, holdersSummary);
+  const resolvedAsset = asset || bars[0]?.asset || '';
   return bars.map((bar) => {
     const open = toNum(bar.open);
     const high = toNum(bar.high);
@@ -53,12 +101,19 @@ function enrichBarsForChips(bars, { profile, holdersSummary } = {}) {
     if (vwap === null && open !== null && high !== null && low !== null && close !== null) {
       vwap = (open + high + low + close) / 4;
     }
+    if (vwap !== null && low !== null && high !== null) {
+      vwap = Math.min(high, Math.max(low, vwap));
+    }
     let turnoverRatePct = toNum(bar.turnover_rate_pct);
     if (turnoverRatePct === null && shares !== null && shares > 0 && volume !== null && volume >= 0) {
       turnoverRatePct = (volume / shares) * 100;
     }
+    if (volume === 0 && turnoverRatePct !== null) {
+      turnoverRatePct = 0;
+    }
     return {
       ...bar,
+      ...(resolvedAsset ? { asset: resolvedAsset } : {}),
       ...(vwap !== null ? { vwap } : {}),
       ...(turnoverRatePct !== null ? { turnover_rate_pct: turnoverRatePct } : {}),
     };
@@ -160,7 +215,11 @@ export function createAssetPageBridge({
 
   const assetChartOptions = {
     onIndicatorPreferencesChange: (preferences) => {
-      void savePreferences(preferences.panels, personalState.preferences.chip_settings, preferences);
+      void savePreferences(
+        preferences.panels,
+        preferences.chip_settings !== undefined ? preferences.chip_settings : personalState.preferences.chip_settings,
+        preferences,
+      );
     },
     onPanelsChange: (panels) => {
       void savePreferences(panels);
@@ -168,13 +227,108 @@ export function createAssetPageBridge({
     onChipSettingsChange: (settings) => {
       void savePreferences(personalState.preferences.panels, settings);
     },
+    onOpenF9: () => assetF9.open('overview'),
+    onHistoryRequest: ({ action, scope, adjustment } = {}) => {
+      if (action !== 'load') return false;
+      const dh = activeDataHubSnapshot();
+      if (!dh?.symbol) return false;
+      const assetType = getState().route.assetType || 'stock';
+      const currentAdj = dh.klineAdjustment || 'qfq';
+      if (adjustment && adjustment !== currentAdj && typeof assetDataHub.switchKlineAdjustment === 'function') {
+        return assetDataHub.switchKlineAdjustment(dh.symbol, adjustment, { assetType });
+      }
+      if ((scope === 'older' || scope === 'all') && typeof assetDataHub.loadOlderKline === 'function') {
+        return assetDataHub.loadOlderKline(dh.symbol, { assetType });
+      }
+      return false;
+    },
   };
   const assetChart = createAssetChartController(assetChartOptions);
 
   const assetDataHub = createAssetDataHubController({
     api,
     onChange: () => {
-      if (isAssetPage()) render();
+      if (isAssetPage()) {
+        render();
+        assetF9.sync();
+      }
+    },
+  });
+
+  const assetF9 = createAssetF9Controller({
+    getSnapshot: () => activeDataHubSnapshot(),
+    getRoute: () => getState().route,
+    isAssetDetail: () => {
+      const route = getState().route;
+      return (
+        route?.page === 'assets' &&
+        Boolean(root.querySelector('[data-asset-identity]')) &&
+        Boolean(normalizeAssetSymbol(route.asset || assetDataHub.state.symbol || ''))
+      );
+    },
+    getWatchlists: () => personalState.watchlists || [],
+    onToggleWatchlist: async ({ watchlistId = '', asset = '', name = '', remove = false } = {}) => {
+      const sym = normalizeAssetSymbol(asset);
+      if (!sym) return false;
+      try {
+        if (remove && watchlistId) {
+          await api.request(
+            `/watchlists/${encodeURIComponent(watchlistId)}/items/${encodeURIComponent(sym)}`,
+            { method: 'DELETE', userAction: true },
+          );
+        } else {
+          let listId = String(watchlistId || '').trim() || personalState.watchlists?.[0]?.id || '';
+          if (!listId) {
+            const created = await api.createWatchlist({ name: '我的自选' });
+            listId = created?.id || '';
+          }
+          if (!listId) return false;
+          const resolvedType = detectAssetType(sym, getState().route.assetType || 'stock');
+          await api.addWatchlistItem(listId, { asset: sym, asset_type: resolvedType, name: name || sym });
+        }
+        await loadPersonal({ reload: true });
+        render();
+        assetF9.sync();
+        return true;
+      } catch (err) {
+        safeLog?.('asset_pinned_watchlist_toggle_failed', { status: err?.code || 'failed' });
+        return false;
+      }
+    },
+    onCreateWatchlist: async ({ groupName = '', asset = '', name = '' } = {}) => {
+      const clean = String(groupName || '').trim();
+      const sym = normalizeAssetSymbol(asset);
+      if (!clean || !sym) return false;
+      try {
+        const created = await api.createWatchlist({ name: clean });
+        if (created?.id) {
+          const resolvedType = detectAssetType(sym, getState().route.assetType || 'stock');
+          await api.addWatchlistItem(created.id, { asset: sym, asset_type: resolvedType, name: name || sym });
+        }
+        await loadPersonal({ reload: true });
+        render();
+        assetF9.sync();
+        return true;
+      } catch (err) {
+        safeLog?.('asset_pinned_watchlist_create_failed', { status: err?.code || 'failed' });
+        return false;
+      }
+    },
+    onRefresh: async () => {
+      const route = getState().route;
+      if (route?.page !== 'assets') return;
+      await assetDataHub.activate(route, { refresh: true });
+      assetF9.sync();
+    },
+    onLoadTopic: (topic, options) => assetDataHub.loadTopic?.(topic, options),
+    onLoadMore: (topic) => {
+      if (topic === 'announcements') return assetDataHub.loadMoreAnnouncements?.();
+      if (topic === 'margin') return assetDataHub.loadMoreMargin?.();
+      if (topic === 'research') return assetDataHub.loadMoreResearch?.();
+      return Promise.resolve(false);
+    },
+    onCloseRestore: () => {
+      if (isAssetPage()) mountIndicators(true);
     },
   });
 
@@ -271,29 +425,113 @@ export function createAssetPageBridge({
     return snap;
   }
 
-  function terminalMetadata() {
+  function terminalMetadata(enrichedRows = null) {
     const route = getState().route;
     const dh = activeDataHubSnapshot();
     const resolvedAsset = normalizeAssetSymbol(route.asset || dh?.symbol || assetDataHub.state.symbol || '');
+    const assetType = detectAssetType(resolvedAsset, dh?.assetType || route.assetType || 'stock');
+    const chartMode = dh?.chartMode || (['fund', 'etf', 'bond', 'commodity'].includes(assetType) ? 'line' : 'kline');
+    const hideChipPanel = assetType !== 'stock';
     const dhQuote = dh?.quote || null;
-    const bars = dh?.klineRows || emptyAssetHistory;
+    const bars = Array.isArray(enrichedRows) ? enrichedRows : dh?.klineRows || emptyAssetHistory;
+    let firstDate = null;
+    let lastDate = null;
+    let hasTurnover = false;
+    let chipInputsComplete = !hideChipPanel && bars.length >= 5 && Boolean(resolvedAsset);
+    for (const row of bars) {
+      const d = typeof row?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date) ? row.date : null;
+      if (d) {
+        if (!firstDate || d < firstDate) firstDate = d;
+        if (!lastDate || d > lastDate) lastDate = d;
+      }
+      const tr = toNum(row?.turnover_rate_pct);
+      const vw = toNum(row?.vwap);
+      if (!hasTurnover && tr !== null) {
+        hasTurnover = true;
+      }
+      if (chipInputsComplete && (tr === null || tr < 0 || vw === null || !d)) {
+        chipInputsComplete = false;
+      }
+    }
+    const upper = resolvedAsset.toUpperCase();
+    const currency =
+      dhQuote?.currency ||
+      (upper.endsWith('.HK') || ['HSI', 'HSTECH', 'HSCEI'].includes(upper)
+        ? 'HKD'
+        : upper.endsWith('.US') || ['DJI', 'NASDAQ', 'SP500'].includes(upper)
+          ? 'USD'
+          : 'CNY');
+    const priceField =
+      assetType === 'index'
+        ? { unit: '点', currency }
+        : assetType === 'fund' || assetType === 'etf'
+          ? { unit: '元/份', currency: 'CNY' }
+          : currency === 'CNY'
+            ? { unit: '元/股', currency: 'CNY' }
+            : { unit: 'currency_per_share', currency };
+    const amountField = currency === 'CNY'
+      ? { unit: '元', currency: 'CNY' }
+      : { unit: 'currency', currency };
+    const scannedRanges = firstDate && lastDate
+      ? [{ start_date: firstDate, end_date: lastDate }]
+      : [];
+    const currentAdjustment = assetType === 'stock' ? (dh?.klineAdjustment || dh?.klineMeta?.adjustment || 'qfq') : 'none';
+    const canonicalVersion = `datahub-daily-v1:${assetType}:${currentAdjustment}`;
     return {
       accountIdentity: String(globalThis.__RWB_USER_ID__ || 'single-user'),
       frequency: 'daily',
-      adjustment: 'none',
-      assetIdentity: `${route.assetType || 'stock'}:${resolvedAsset}`,
+      adjustment: currentAdjustment,
+      assetType,
+      chartMode,
+      hideChipPanel,
+      currency,
+      canonicalVersion,
+      assetIdentity: `${assetType}:${resolvedAsset}`,
       historySource: dh?.klineMeta?.provider || 'datahub',
-      canLoadHistory: false,
+      canLoadHistory: Boolean(bars.length),
+      historyPaging: 'datahub',
+      defaultVisibleBars: computeEightMonthVisibleBars(bars),
+      lockPriceDomainToCandles: true,
+      resetToLatestOnLeave: true,
+      showF9Trigger: false,
       asset: resolvedAsset,
       name:
         dhQuote?.['简称'] ||
         dhQuote?.name ||
         dh?.profile?.SECURITY_NAME_ABBR ||
+        lookupCatalogAsset(resolvedAsset)?.name ||
         resolvedAsset,
       currentQuote: buildTerminalQuote(dhQuote, bars),
+      asset_history: {
+        canonical_version: canonicalVersion,
+        adjustment: currentAdjustment,
+        source: dh?.klineMeta?.provider || 'datahub',
+        ...(chipInputsComplete
+          ? {
+              chip_inputs: {
+                status: 'complete',
+                contract_version: 'chip-turnover-1',
+                turnover_unit: 'percent',
+              },
+            }
+          : {}),
+        coverage: scannedRanges.length
+          ? {
+              scanned_ranges: scannedRanges,
+              full_history: Boolean(dh?.klineMeta?.fullHistory),
+              scope: dh?.klineMeta?.fullHistory ? 'all' : 'recent',
+            }
+          : {},
+      },
       fields: {
+        open: priceField,
+        high: priceField,
+        low: priceField,
+        close: priceField,
+        vwap: priceField,
         volume: { unit: '股' },
-        amount: { unit: '元' },
+        amount: amountField,
+        ...(hasTurnover ? { turnover_rate_pct: { unit: '%' } } : {}),
       },
     };
   }
@@ -302,17 +540,30 @@ export function createAssetPageBridge({
     const route = getState().route;
     const dh = activeDataHubSnapshot();
     const rawRows = dh?.klineRows?.length ? dh.klineRows : emptyAssetHistory;
-    const rows = rawRows.length
-      ? enrichBarsForChips(rawRows, { profile: dh?.profile, holdersSummary: dh?.holdersSummary })
-      : emptyAssetHistory;
     const resolvedAsset = normalizeAssetSymbol(route.asset || dh?.symbol || assetDataHub.state.symbol || '');
+    const currentAdjustment = dh?.klineAdjustment || dh?.klineMeta?.adjustment || 'qfq';
+    const mergedRawRows = rawRows.length ? appendLiveQuoteBar(rawRows, dh?.quote, resolvedAsset, currentAdjustment) : emptyAssetHistory;
+    const rows = mergedRawRows.length
+      ? enrichBarsForChips(mergedRawRows, { profile: dh?.profile, holdersSummary: dh?.holdersSummary, asset: resolvedAsset })
+      : emptyAssetHistory;
     const shareBasis = deriveShareBasis(dh?.profile, dh?.holdersSummary);
-    const key = `${route.assetType || 'stock'}:${resolvedAsset}:${dh?.klineMeta?.asOf || ''}`;
-    const metadata = terminalMetadata();
+    const resolvedType = detectAssetType(resolvedAsset, dh?.assetType || route.assetType || 'stock');
+    const key = `${resolvedType}:${resolvedAsset}:${currentAdjustment}:${dh?.klineMeta?.asOf || ''}`;
+    const metadata = terminalMetadata(rows);
     const signature = JSON.stringify({
       key,
+      assetType: resolvedType,
+      chartMode: metadata.chartMode,
+      hideChipPanel: metadata.hideChipPanel,
+      adjustment: currentAdjustment,
       rowCount: rows.length,
+      lastDate: rows.at(-1)?.date || '',
+      lastClose: rows.at(-1)?.close ?? null,
+      loadedStartDate: dh?.klineMeta?.loadedStartDate || '',
+      fullHistory: Boolean(dh?.klineMeta?.fullHistory),
+      chipInputsReady: metadata.asset_history?.chip_inputs?.status === 'complete',
       shareBasis: shareBasis ? Math.round(shareBasis) : 0,
+      hasTurnover: Boolean(metadata.fields?.turnover_rate_pct),
       accountIdentity: metadata.accountIdentity,
       historySource: metadata.historySource,
       panels: personalState.preferences?.panels,
@@ -344,12 +595,48 @@ export function createAssetPageBridge({
     }
   }
 
+  function syncRailHeroIdentity(page) {
+    const hero = page?.querySelector?.('.asset-rail-hero');
+    const stamp = hero?.querySelector?.('.asset-rail-stamp');
+    if (!hero || !stamp || hero.querySelector('.asset-rail-identity')) return;
+    const titleText = String(page.querySelector('.asset-page-head h1')?.textContent || '').trim();
+    const codeText = String(page.querySelector('.asset-page-head .asset-code-chip')?.textContent || '').trim();
+    const dateText = String(stamp.querySelector('span')?.textContent || '').trim();
+    const upper = codeText.toUpperCase();
+    const market = upper.endsWith('.SH')
+      ? 'SSE CNY'
+      : upper.endsWith('.SZ')
+        ? 'SZSE CNY'
+        : upper.endsWith('.BJ')
+          ? 'BSE CNY'
+          : upper.endsWith('.HK')
+            ? 'HKEX HKD'
+            : upper.endsWith('.US')
+              ? 'US USD'
+              : '';
+    if (titleText) stamp.dataset.railName = titleText;
+    else delete stamp.dataset.railName;
+    if (codeText) stamp.dataset.railCode = codeText;
+    else delete stamp.dataset.railCode;
+    const meta = [market, dateText].filter(Boolean).join(' · ');
+    if (meta) hero.dataset.railMeta = meta;
+    else delete hero.dataset.railMeta;
+  }
+
   function mountIndicators(keepTerminal = false) {
-    if (!isAssetPage()) return;
+    if (!isAssetPage()) {
+      assetF9.hide();
+      return;
+    }
     const page = root.querySelector('[data-asset-identity]');
-    if (!page) return;
+    if (!page) {
+      assetF9.hide();
+      return;
+    }
     try {
       configureTerminal();
+      syncRailHeroIdentity(page);
+      assetF9.sync();
       const chartSlot = page.querySelector('[data-asset-chart-slot]');
       if (chartSlot && (!keepTerminal || !chartSlot.childElementCount)) {
         assetChart.mount(chartSlot);
@@ -383,14 +670,18 @@ export function createAssetPageBridge({
       api,
       account: () => globalThis.__RWB_USER_ID__ || 'local',
       asset: currentAsset,
+      multiAsset: true,
       onSelect: (item) => {
-        location.hash = assetHref(normalizeAssetSymbol(item.asset), 'stock', route.assetView || 'overview');
+        const sym = normalizeAssetSymbol(item.asset);
+        const type = item.asset_type || detectAssetType(sym);
+        location.hash = assetHref(sym, type, route.assetView || 'overview');
       },
     });
   }
 
   function disposeBeforePaint(keepAssetChartAlive) {
     if (!keepAssetChartAlive) {
+      assetF9.hide();
       assetSearch?.dispose();
       assetSearch = null;
       mountedSearchSlot = null;
@@ -399,6 +690,7 @@ export function createAssetPageBridge({
   }
 
   function cancel() {
+    assetF9.hide();
     assetChart.cancel();
     assetDataHub.cancel();
   }

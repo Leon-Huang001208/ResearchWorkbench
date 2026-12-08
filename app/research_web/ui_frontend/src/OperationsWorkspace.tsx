@@ -161,7 +161,7 @@ function ResearchBotsSection({
       ) : null}
 
       {props.loading && !items.length ? (
-        <StateView variant="loading" title="读取 Research Bot 中…">
+        <StateView variant="loading" layout="cards" title="读取 Research Bot 中…">
           <p>正在同步 Bot 定义与最近运行记录。</p>
         </StateView>
       ) : null}
@@ -591,7 +591,7 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
 
   if (!claw) {
     return (
-      <StateView variant="loading" title="读取 Claw 工作区中…">
+      <StateView variant="loading" layout="cards" title="读取 Claw 工作区中…">
         <p>正在加载项目与日程数据。</p>
       </StateView>
     );
@@ -939,7 +939,7 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
       </GlassCard>
 
       {!detail ? (
-        <StateView variant="loading" title="正在读取项目…">
+        <StateView variant="loading" layout="detail" title="正在读取项目…">
           <p>正在获取项目下的会话、资料与产物列表。</p>
         </StateView>
       ) : (

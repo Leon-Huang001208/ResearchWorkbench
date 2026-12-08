@@ -8,12 +8,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.observability import get_logger
 
+from ..research_insights import ResearchInsightsService
 from ..store import StoreError
 from .models import UUID_PATTERN, Horizon, Prepare
 from .tracking import TrackSave
 
 log = get_logger(__name__)
 router = APIRouter(prefix="/api/research/discovery", tags=["discovery"])
+_RESEARCH_INSIGHTS = ResearchInsightsService()
 Identifier = Annotated[str, Path(pattern=UUID_PATTERN)]
 TrackIdentifier = Annotated[str, Path(min_length=1, max_length=160, pattern=r"^[A-Za-z0-9_-]+$")]
 
@@ -49,6 +51,32 @@ def _action(request):
     if request.headers.get("X-Research-User-Action") != "?1":
         log.warning("discovery_explicit_action_missing")
         raise StoreError("此操作需要明确用户动作", "discovery_user_action_required", 403)
+
+
+@router.get("/research-docs")
+async def research_docs(
+    request: Request,
+    asset: str | None = Query(default=None, max_length=40),
+    refresh: bool = Query(False),
+):
+    return await _RESEARCH_INSIGHTS.list_docs(
+        _research(request),
+        asset=asset,
+        refresh=refresh,
+    )
+
+
+@router.get("/research-docs/detail")
+async def research_doc_detail(
+    request: Request,
+    kind: Annotated[str, Query(min_length=1, max_length=40)],
+    id: Annotated[str, Query(min_length=1, max_length=160)],
+):
+    return await _RESEARCH_INSIGHTS.read_detail(
+        _research(request),
+        kind=kind,
+        doc_id=id,
+    )
 
 
 @router.get("/feed")

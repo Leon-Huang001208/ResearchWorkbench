@@ -270,7 +270,7 @@
     "get_stock_kline": {
       "domain": "stock_data",
       "capability": "market_bars",
-      "description": "默认 history 取沪深不复权或美股日 K，必填起止日期（支持 start_date/begin_date）；sina_recent 取新浪原生近端日线；tencent_qfq_recent 取腾讯原生近端前复权日线。",
+      "description": "默认 history 取沪深（支持 none 不复权 / qfq 前复权 / hfq 后复权）或美股日 K，必填起止日期（支持 start_date/begin_date）；sina_recent 取新浪原生近端日线；tencent_qfq_recent 取腾讯原生近端前复权日线。",
       "business_fields": [
         "asset",
         "windcode",
@@ -388,9 +388,13 @@
             "default": null
           },
           "adjustment": {
-            "const": "none",
             "default": "none",
-            "description": "仅 history 使用。",
+            "description": "仅 history 使用：none 不复权 / qfq 前复权 / hfq 后复权。",
+            "enum": [
+              "none",
+              "qfq",
+              "hfq"
+            ],
             "title": "Adjustment",
             "type": "string"
           },

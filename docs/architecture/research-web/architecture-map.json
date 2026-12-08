@@ -1025,7 +1025,8 @@
         "app/research_web/hot_handoff.py",
         "app/research_web/hot_results.py",
         "research_workbench_entrypoint/hot_joint_archive.py",
-        "app/research_web/hot_periodic_report.py"
+        "app/research_web/hot_periodic_report.py",
+        "app/research_web/hot_insights.py"
       ],
       "documents": [
         "services/hot/README.md",
@@ -1136,7 +1137,8 @@
     {
       "id": "discovery",
       "sources": [
-        "app/research_web/discovery/"
+        "app/research_web/discovery/",
+        "app/research_web/research_insights.py"
       ],
       "documents": [
         "docs/research-web-discovery.md",
@@ -1196,7 +1198,8 @@
         "app/research_web/event_preservation.py",
         "app/research_web/event_diagnostics.py",
         "app/research_web/ui/event-lab.mjs",
-        "app/research_web/ui/event-lab-controls.mjs"
+        "app/research_web/ui/event-lab-controls.mjs",
+        "app/research_web/calendar_insights.py"
       ],
       "documents": [
         "docs/research-web-event-research.md",
@@ -3152,6 +3155,13 @@
     },
     {
       "method": "GET",
+      "path": "/.well-known/openid-configuration",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/.well-known/openid-configuration",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
       "path": "/account",
       "source": "app/research_web/multiuser/gateway.py",
       "declaredPath": "/account",
@@ -3767,6 +3777,34 @@
       "prefix": "/api/research"
     },
     {
+      "method": "POST",
+      "path": "/api/research/data/contexts",
+      "source": "app/research_web/workbench.py",
+      "declaredPath": "/data/contexts",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/data/local-store/datasets/{dataset_id}/gaps",
+      "source": "app/research_web/local_store/routes.py",
+      "declaredPath": "/data/local-store/datasets/{dataset_id}/gaps",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/data/local-store/status",
+      "source": "app/research_web/local_store/routes.py",
+      "declaredPath": "/data/local-store/status",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/data/local-store/sync",
+      "source": "app/research_web/local_store/routes.py",
+      "declaredPath": "/data/local-store/sync",
+      "prefix": "/api/research"
+    },
+    {
       "method": "GET",
       "path": "/api/research/data/probes/{probe_id}",
       "source": "app/research_web/datahub/routes.py",
@@ -3792,6 +3830,13 @@
       "path": "/api/research/data/queries/{query_id}",
       "source": "app/research_web/workbench.py",
       "declaredPath": "/data/queries/{query_id}",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/data/queries/{query_id}/cancel",
+      "source": "app/research_web/workbench.py",
+      "declaredPath": "/data/queries/{query_id}/cancel",
       "prefix": "/api/research"
     },
     {
@@ -3956,10 +4001,31 @@
       "prefix": "/api/research/discovery"
     },
     {
+      "method": "POST",
+      "path": "/api/research/discovery/registered-feeds/fed",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/registered-feeds/fed",
+      "prefix": "/api/research/discovery"
+    },
+    {
       "method": "GET",
       "path": "/api/research/discovery/requests/{request_id}",
       "source": "app/research_web/discovery/routes.py",
       "declaredPath": "/requests/{request_id}",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/discovery/research-docs",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/research-docs",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/discovery/research-docs/detail",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/research-docs/detail",
       "prefix": "/api/research/discovery"
     },
     {
@@ -3995,6 +4061,20 @@
       "path": "/api/research/discovery/tracks/{track_id}/enable",
       "source": "app/research_web/discovery/routes.py",
       "declaredPath": "/tracks/{track_id}/enable",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/discovery/tracks/{track_id}/run",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/tracks/{track_id}/run",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/discovery/tracks/{track_id}/runs",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/tracks/{track_id}/runs",
       "prefix": "/api/research/discovery"
     },
     {
@@ -4237,6 +4317,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/events/calendar-feed",
+      "source": "app/research_web/event_timeline/routes.py",
+      "declaredPath": "/calendar-feed",
+      "prefix": "/api/research/events"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/events/coverage",
       "source": "app/research_web/event_timeline/routes.py",
       "declaredPath": "/coverage",
@@ -4261,6 +4348,20 @@
       "path": "/api/research/events/frozen/{identifier}",
       "source": "app/research_web/event_timeline/routes.py",
       "declaredPath": "/frozen/{identifier}",
+      "prefix": "/api/research/events"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/events/initial-batch",
+      "source": "app/research_web/event_timeline/routes.py",
+      "declaredPath": "/initial-batch",
+      "prefix": "/api/research/events"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/events/initial-batch/preview",
+      "source": "app/research_web/event_timeline/routes.py",
+      "declaredPath": "/initial-batch/preview",
       "prefix": "/api/research/events"
     },
     {
@@ -4338,20 +4439,6 @@
       "path": "/api/research/events/{identifier}/versions",
       "source": "app/research_web/event_timeline/routes.py",
       "declaredPath": "/{identifier}/versions",
-      "prefix": "/api/research/events"
-    },
-    {
-      "method": "POST",
-      "path": "/api/research/events/initial-batch/preview",
-      "source": "app/research_web/event_timeline/routes.py",
-      "declaredPath": "/initial-batch/preview",
-      "prefix": "/api/research/events"
-    },
-    {
-      "method": "POST",
-      "path": "/api/research/events/initial-batch",
-      "source": "app/research_web/event_timeline/routes.py",
-      "declaredPath": "/initial-batch",
       "prefix": "/api/research/events"
     },
     {
@@ -4520,6 +4607,13 @@
       "path": "/api/research/hot/follows/configure",
       "source": "app/research_web/hot_routes.py",
       "declaredPath": "/follows/configure",
+      "prefix": "/api/research/hot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/hot/insights",
+      "source": "app/research_web/hot_routes.py",
+      "declaredPath": "/insights",
       "prefix": "/api/research/hot"
     },
     {
@@ -4692,6 +4786,13 @@
     },
     {
       "method": "POST",
+      "path": "/api/research/internal/data/pack-completion",
+      "source": "app/research_web/datahub/routes.py",
+      "declaredPath": "/internal/data/pack-completion",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
       "path": "/api/research/internal/data/research-quality",
       "source": "app/research_web/datahub/routes.py",
       "declaredPath": "/internal/data/research-quality",
@@ -4782,13 +4883,6 @@
       "prefix": ""
     },
     {
-      "method": "POST",
-      "path": "/api/research/knowledge/login",
-      "source": "app/research_web/knowledge_backend/routes.py",
-      "declaredPath": "/api/research/knowledge/login",
-      "prefix": ""
-    },
-    {
       "method": "GET",
       "path": "/api/research/knowledge/evidence/{identifier}",
       "source": "app/research_web/knowledge_backend/routes.py",
@@ -4807,6 +4901,13 @@
       "path": "/api/research/knowledge/freeze",
       "source": "app/research_web/knowledge_backend/routes.py",
       "declaredPath": "/api/research/knowledge/freeze",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/knowledge/login",
+      "source": "app/research_web/knowledge_backend/routes.py",
+      "declaredPath": "/api/research/knowledge/login",
       "prefix": ""
     },
     {
@@ -4902,6 +5003,27 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/market-scores/initial-evidence",
+      "source": "app/research_web/market_scoring/routes.py",
+      "declaredPath": "/initial-evidence",
+      "prefix": "/api/research/market-scores"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/market-scores/initial-evidence",
+      "source": "app/research_web/market_scoring/routes.py",
+      "declaredPath": "/initial-evidence",
+      "prefix": "/api/research/market-scores"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/market-scores/initial-evidence/preview",
+      "source": "app/research_web/market_scoring/routes.py",
+      "declaredPath": "/initial-evidence/preview",
+      "prefix": "/api/research/market-scores"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/market-scores/profiles",
       "source": "app/research_web/market_scoring/routes.py",
       "declaredPath": "/profiles",
@@ -4926,27 +5048,6 @@
       "path": "/api/research/market-scores/runs/{run_id}",
       "source": "app/research_web/market_scoring/routes.py",
       "declaredPath": "/runs/{run_id}",
-      "prefix": "/api/research/market-scores"
-    },
-    {
-      "method": "GET",
-      "path": "/api/research/market-scores/initial-evidence",
-      "source": "app/research_web/market_scoring/routes.py",
-      "declaredPath": "/initial-evidence",
-      "prefix": "/api/research/market-scores"
-    },
-    {
-      "method": "POST",
-      "path": "/api/research/market-scores/initial-evidence/preview",
-      "source": "app/research_web/market_scoring/routes.py",
-      "declaredPath": "/initial-evidence/preview",
-      "prefix": "/api/research/market-scores"
-    },
-    {
-      "method": "POST",
-      "path": "/api/research/market-scores/initial-evidence",
-      "source": "app/research_web/market_scoring/routes.py",
-      "declaredPath": "/initial-evidence",
       "prefix": "/api/research/market-scores"
     },
     {
@@ -5511,6 +5612,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/release",
+      "source": "app/research_web/main.py",
+      "declaredPath": "/api/research/release",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
       "path": "/api/research/report-projects",
       "source": "app/research_web/report_routes.py",
       "declaredPath": "/report-projects",
@@ -5819,6 +5927,48 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/research-bots",
+      "source": "app/research_web/research_bots.py",
+      "declaredPath": "",
+      "prefix": "/api/research/research-bots"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/research-bots",
+      "source": "app/research_web/research_bots.py",
+      "declaredPath": "",
+      "prefix": "/api/research/research-bots"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/research-bots/skills/{skill_id}",
+      "source": "app/research_web/research_bots.py",
+      "declaredPath": "/skills/{skill_id}",
+      "prefix": "/api/research/research-bots"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/research-bots/{bot_id}",
+      "source": "app/research_web/research_bots.py",
+      "declaredPath": "/{bot_id}",
+      "prefix": "/api/research/research-bots"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/research-bots/{bot_id}/runs",
+      "source": "app/research_web/research_bots.py",
+      "declaredPath": "/{bot_id}/runs",
+      "prefix": "/api/research/research-bots"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/research-bots/{bot_id}/{action}",
+      "source": "app/research_web/research_bots.py",
+      "declaredPath": "/{bot_id}/{action}",
+      "prefix": "/api/research/research-bots"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/resident",
       "source": "app/research_web/main.py",
       "declaredPath": "/api/research/resident",
@@ -5871,6 +6021,13 @@
       "path": "/api/research/scenarios",
       "source": "app/research_web/workbench.py",
       "declaredPath": "/scenarios",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/scenarios/{scenario_id}/prepare",
+      "source": "app/research_web/workbench.py",
+      "declaredPath": "/scenarios/{scenario_id}/prepare",
       "prefix": "/api/research"
     },
     {
@@ -6119,11 +6276,67 @@
       "prefix": ""
     },
     {
+      "method": "POST",
+      "path": "/api/research/source-selections/freeze",
+      "source": "app/research_web/workbench.py",
+      "declaredPath": "/source-selections/freeze",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/source-selections/preview",
+      "source": "app/research_web/workbench.py",
+      "declaredPath": "/source-selections/preview",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/source-selections/sessions/{session_id}",
+      "source": "app/research_web/workbench.py",
+      "declaredPath": "/source-selections/sessions/{session_id}",
+      "prefix": "/api/research"
+    },
+    {
       "method": "GET",
       "path": "/api/research/specialists",
       "source": "app/research_web/specialists/routes.py",
       "declaredPath": "/specialists",
       "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/strategy-validation",
+      "source": "app/research_web/strategy_validation/routes.py",
+      "declaredPath": "",
+      "prefix": "/api/research/strategy-validation"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/strategy-validation/datasets",
+      "source": "app/research_web/strategy_validation/routes.py",
+      "declaredPath": "/datasets",
+      "prefix": "/api/research/strategy-validation"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/strategy-validation/runs",
+      "source": "app/research_web/strategy_validation/routes.py",
+      "declaredPath": "/runs",
+      "prefix": "/api/research/strategy-validation"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/strategy-validation/runs/{run_id}",
+      "source": "app/research_web/strategy_validation/routes.py",
+      "declaredPath": "/runs/{run_id}",
+      "prefix": "/api/research/strategy-validation"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/strategy-validation/runs/{run_id}/events",
+      "source": "app/research_web/strategy_validation/routes.py",
+      "declaredPath": "/runs/{run_id}/events",
+      "prefix": "/api/research/strategy-validation"
     },
     {
       "method": "GET",
@@ -6154,31 +6367,17 @@
       "prefix": "/api/research"
     },
     {
+      "method": "DELETE",
+      "path": "/api/research/watchlists/{watchlist_id}",
+      "source": "app/research_web/asset_routes.py",
+      "declaredPath": "/watchlists/{watchlist_id}",
+      "prefix": "/api/research"
+    },
+    {
       "method": "PATCH",
       "path": "/api/research/watchlists/{watchlist_id}",
       "source": "app/research_web/asset_routes.py",
       "declaredPath": "/watchlists/{watchlist_id}",
-      "prefix": "/api/research"
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/research/watchlists/{watchlist_id}",
-      "source": "app/research_web/asset_routes.py",
-      "declaredPath": "/watchlists/{watchlist_id}",
-      "prefix": "/api/research"
-    },
-    {
-      "method": "PUT",
-      "path": "/api/research/watchlists/{watchlist_id}/items/order",
-      "source": "app/research_web/asset_routes.py",
-      "declaredPath": "/watchlists/{watchlist_id}/items/order",
-      "prefix": "/api/research"
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/research/watchlists/{watchlist_id}/items/{asset}",
-      "source": "app/research_web/asset_routes.py",
-      "declaredPath": "/watchlists/{watchlist_id}/items/{asset}",
       "prefix": "/api/research"
     },
     {
@@ -6200,6 +6399,20 @@
       "path": "/api/research/watchlists/{watchlist_id}/items",
       "source": "app/research_web/asset_routes.py",
       "declaredPath": "/watchlists/{watchlist_id}/items",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/watchlists/{watchlist_id}/items/order",
+      "source": "app/research_web/asset_routes.py",
+      "declaredPath": "/watchlists/{watchlist_id}/items/order",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/research/watchlists/{watchlist_id}/items/{asset}",
+      "source": "app/research_web/asset_routes.py",
+      "declaredPath": "/watchlists/{watchlist_id}/items/{asset}",
       "prefix": "/api/research"
     },
     {
@@ -6276,6 +6489,34 @@
       "path": "/api/server/discovery-tracking/control",
       "source": "app/research_web/multiuser/gateway.py",
       "declaredPath": "/api/server/discovery-tracking/control",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/fingpt/authorize",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/fingpt/authorize",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/fingpt/token",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/fingpt/token",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/fingpt/userinfo",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/fingpt/userinfo",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/fingpt/workspace",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/fingpt/workspace",
       "prefix": ""
     },
     {
@@ -6495,6 +6736,34 @@
       "condition": "mcp-enabled"
     },
     {
+      "method": "GET",
+      "path": "/static/qa-dist/{name:path}",
+      "source": "app/research_web/main.py",
+      "declaredPath": "/static/qa-dist/{name:path}",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/static/qa-dist/{name}",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/static/qa-dist/{name}",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/static/shell-dist/{name:path}",
+      "source": "app/research_web/main.py",
+      "declaredPath": "/static/shell-dist/{name:path}",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/static/shell-dist/{name:path}",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/static/shell-dist/{name:path}",
+      "prefix": ""
+    },
+    {
       "source": "app/research_web/multiuser/gateway.py",
       "method": "DELETE",
       "path": "/{path:path}",
@@ -6541,244 +6810,6 @@
       "declaredPath": "/{path:path}",
       "prefix": "",
       "condition": "mcp-disabled"
-    },
-    {
-      "method": "GET",
-      "path": "/api/research/research-bots",
-      "source": "app/research_web/research_bots.py",
-      "declaredPath": "",
-      "prefix": "/api/research/research-bots"
-    },
-    {
-      "method": "POST",
-      "path": "/api/research/research-bots",
-      "source": "app/research_web/research_bots.py",
-      "declaredPath": "",
-      "prefix": "/api/research/research-bots"
-    },
-    {
-      "method": "GET",
-      "path": "/api/research/research-bots/skills/{skill_id}",
-      "source": "app/research_web/research_bots.py",
-      "declaredPath": "/skills/{skill_id}",
-      "prefix": "/api/research/research-bots"
-    },
-    {
-      "method": "PUT",
-      "path": "/api/research/research-bots/{bot_id}",
-      "source": "app/research_web/research_bots.py",
-      "declaredPath": "/{bot_id}",
-      "prefix": "/api/research/research-bots"
-    },
-    {
-      "method": "GET",
-      "path": "/api/research/research-bots/{bot_id}/runs",
-      "source": "app/research_web/research_bots.py",
-      "declaredPath": "/{bot_id}/runs",
-      "prefix": "/api/research/research-bots"
-    },
-    {
-      "method": "POST",
-      "path": "/api/research/research-bots/{bot_id}/{action}",
-      "source": "app/research_web/research_bots.py",
-      "declaredPath": "/{bot_id}/{action}",
-      "prefix": "/api/research/research-bots"
-    },
-    {
-      "method": "GET",
-      "path": "/api/research/strategy-validation",
-      "source": "app/research_web/strategy_validation/routes.py",
-      "declaredPath": "",
-      "prefix": "/api/research/strategy-validation"
-    },
-    {
-      "method": "POST",
-      "path": "/api/research/strategy-validation/datasets",
-      "source": "app/research_web/strategy_validation/routes.py",
-      "declaredPath": "/datasets",
-      "prefix": "/api/research/strategy-validation"
-    },
-    {
-      "method": "POST",
-      "path": "/api/research/strategy-validation/runs",
-      "source": "app/research_web/strategy_validation/routes.py",
-      "declaredPath": "/runs",
-      "prefix": "/api/research/strategy-validation"
-    },
-    {
-      "method": "GET",
-      "path": "/api/research/strategy-validation/runs/{run_id}",
-      "source": "app/research_web/strategy_validation/routes.py",
-      "declaredPath": "/runs/{run_id}",
-      "prefix": "/api/research/strategy-validation"
-    },
-    {
-      "method": "GET",
-      "path": "/api/research/strategy-validation/runs/{run_id}/events",
-      "source": "app/research_web/strategy_validation/routes.py",
-      "declaredPath": "/runs/{run_id}/events",
-      "prefix": "/api/research/strategy-validation"
-    },
-    {
-      "method": "GET",
-      "path": "/static/qa-dist/{name:path}",
-      "source": "app/research_web/main.py",
-      "declaredPath": "/static/qa-dist/{name:path}",
-      "prefix": ""
-    },
-    {
-      "method": "GET",
-      "path": "/static/qa-dist/{name}",
-      "source": "app/research_web/multiuser/gateway.py",
-      "declaredPath": "/static/qa-dist/{name}",
-      "prefix": ""
-    },
-    {
-      "method": "GET",
-      "path": "/static/shell-dist/{name:path}",
-      "source": "app/research_web/main.py",
-      "declaredPath": "/static/shell-dist/{name:path}",
-      "prefix": ""
-    },
-    {
-      "method": "GET",
-      "path": "/static/shell-dist/{name:path}",
-      "source": "app/research_web/multiuser/gateway.py",
-      "declaredPath": "/static/shell-dist/{name:path}",
-      "prefix": ""
-    },
-    {
-      "method": "POST",
-      "path": "/api/research/discovery/registered-feeds/fed",
-      "source": "app/research_web/discovery/routes.py",
-      "declaredPath": "/registered-feeds/fed",
-      "prefix": "/api/research/discovery"
-    },
-    {
-      "method": "POST",
-      "path": "/api/research/discovery/tracks/{track_id}/run",
-      "source": "app/research_web/discovery/routes.py",
-      "declaredPath": "/tracks/{track_id}/run",
-      "prefix": "/api/research/discovery"
-    },
-    {
-      "method": "GET",
-      "path": "/api/research/discovery/tracks/{track_id}/runs",
-      "source": "app/research_web/discovery/routes.py",
-      "declaredPath": "/tracks/{track_id}/runs",
-      "prefix": "/api/research/discovery"
-    },
-    {
-      "method": "POST",
-      "path": "/api/research/internal/data/pack-completion",
-      "source": "app/research_web/datahub/routes.py",
-      "declaredPath": "/internal/data/pack-completion",
-      "prefix": "/api/research"
-    },
-    {
-      "method": "GET",
-      "path": "/api/research/source-selections/sessions/{session_id}",
-      "source": "app/research_web/workbench.py",
-      "declaredPath": "/source-selections/sessions/{session_id}",
-      "prefix": "/api/research"
-    },
-    {
-      "method": "POST",
-      "path": "/api/research/source-selections/preview",
-      "source": "app/research_web/workbench.py",
-      "declaredPath": "/source-selections/preview",
-      "prefix": "/api/research"
-    },
-    {
-      "method": "POST",
-      "path": "/api/research/source-selections/freeze",
-      "source": "app/research_web/workbench.py",
-      "declaredPath": "/source-selections/freeze",
-      "prefix": "/api/research"
-    },
-    {
-      "method": "POST",
-      "path": "/api/research/data/contexts",
-      "source": "app/research_web/workbench.py",
-      "declaredPath": "/data/contexts",
-      "prefix": "/api/research"
-    },
-    {
-      "method": "POST",
-      "path": "/api/research/scenarios/{scenario_id}/prepare",
-      "source": "app/research_web/workbench.py",
-      "declaredPath": "/scenarios/{scenario_id}/prepare",
-      "prefix": "/api/research"
-    },
-    {
-      "method": "POST",
-      "path": "/api/research/data/queries/{query_id}/cancel",
-      "source": "app/research_web/workbench.py",
-      "declaredPath": "/data/queries/{query_id}/cancel",
-      "prefix": "/api/research"
-    },
-    {
-      "method": "GET",
-      "path": "/api/research/release",
-      "source": "app/research_web/main.py",
-      "declaredPath": "/api/research/release",
-      "prefix": ""
-    },
-    {
-      "method": "GET",
-      "path": "/.well-known/openid-configuration",
-      "source": "app/research_web/multiuser/gateway.py",
-      "declaredPath": "/.well-known/openid-configuration",
-      "prefix": ""
-    },
-    {
-      "method": "GET",
-      "path": "/api/server/fingpt/workspace",
-      "source": "app/research_web/multiuser/gateway.py",
-      "declaredPath": "/api/server/fingpt/workspace",
-      "prefix": ""
-    },
-    {
-      "method": "GET",
-      "path": "/api/server/fingpt/authorize",
-      "source": "app/research_web/multiuser/gateway.py",
-      "declaredPath": "/api/server/fingpt/authorize",
-      "prefix": ""
-    },
-    {
-      "method": "POST",
-      "path": "/api/server/fingpt/token",
-      "source": "app/research_web/multiuser/gateway.py",
-      "declaredPath": "/api/server/fingpt/token",
-      "prefix": ""
-    },
-    {
-      "method": "GET",
-      "path": "/api/server/fingpt/userinfo",
-      "source": "app/research_web/multiuser/gateway.py",
-      "declaredPath": "/api/server/fingpt/userinfo",
-      "prefix": ""
-    },
-    {
-      "method": "GET",
-      "path": "/api/research/data/local-store/status",
-      "source": "app/research_web/local_store/routes.py",
-      "declaredPath": "/data/local-store/status",
-      "prefix": "/api/research"
-    },
-    {
-      "method": "GET",
-      "path": "/api/research/data/local-store/datasets/{dataset_id}/gaps",
-      "source": "app/research_web/local_store/routes.py",
-      "declaredPath": "/data/local-store/datasets/{dataset_id}/gaps",
-      "prefix": "/api/research"
-    },
-    {
-      "method": "POST",
-      "path": "/api/research/data/local-store/sync",
-      "source": "app/research_web/local_store/routes.py",
-      "declaredPath": "/data/local-store/sync",
-      "prefix": "/api/research"
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",

@@ -1,5 +1,7 @@
 # 安全边界与验证方法
 
+> **2026-12-08 OpenAPI 参数说明与 DataHub 运行时清单核对**：`api_parameter_docs.py` 仅补充只读元数据描述，不改变请求校验或鉴权行为；`runtime/datahub-tools-schema.json` 同步 `get_stock_kline.adjustment` 封闭枚举（`none` / `qfq` / `hfq`），不引入额外工具权限、网络出口或凭据边界变化。
+
 > **2026-12-07 账号自助安全管理边界**：多用户网关新增已登录成员自助改密（`POST /api/server/me/password`，校验当前密码并强制至少 8 字符，更新 scrypt 派生哈希并撤销其他会话）与撤销其他设备会话（`POST /api/server/me/sessions/revoke-others`）；两项接口均沿用同源 Origin 校验、严格 Pydantic 字段校验（拒绝多余字段、不回显密码）及会话 Cookie 身份绑定，不放宽租户隔离或管理员权限边界。
 
 股市分析 Skill 的内置证据规范与博弈模型卡按版本固化。外部行情和公告仍按会话授权及来源口径验证。

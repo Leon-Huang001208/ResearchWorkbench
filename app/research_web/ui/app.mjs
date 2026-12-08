@@ -47,7 +47,7 @@ import { createCapabilityActions } from './capability-actions.mjs';
 import { createClawActions } from './claw-actions.mjs';
 import { createAssetPageBridge } from './asset-page-bridge.mjs';
 import { mountGlobalQuickSearch } from './global-quick-search.mjs';
-import { normalizeAssetSymbol, readRecentAssetSymbols } from './asset-datahub.mjs';
+import { detectAssetType, normalizeAssetSymbol, readRecentAssetSymbols, searchMultiAssetCatalog } from './asset-datahub.mjs';
 import { readWorkbenchQuery, renderWorkbench, startWorkbenchQuery } from './workbench.mjs';
 import { readAssetObservation } from './asset-workspace.mjs';
 import { assetHref, assetTopicKey } from './asset-navigation.mjs';
@@ -487,7 +487,8 @@ mountGlobalQuickSearch({
   onSelect: (item) => {
     const sym = normalizeAssetSymbol(item?.asset || '');
     if (!sym) return;
-    location.hash = assetHref(sym, 'stock', 'overview');
+    const type = item?.asset_type || detectAssetType(sym);
+    location.hash = assetHref(sym, type, 'overview');
   },
 });
 
@@ -1612,7 +1613,8 @@ function render() {
                 );
               },
               onSelectSymbol: (sym) => {
-                location.hash = assetHref(normalizeAssetSymbol(sym), 'stock', state.route.assetView || 'overview');
+                const normalized = normalizeAssetSymbol(sym);
+                location.hash = assetHref(normalized, detectAssetType(normalized), state.route.assetView || 'overview');
               },
               onRefresh: () => {
                 if (isDataWorkspaceRoute(state.route)) void loadWorkbench();
@@ -1621,7 +1623,23 @@ function render() {
               onPreviewSymbol: (sym) => {
                 void assetBridge.assetDataHub.loadPreviewKline?.(sym);
               },
-              onSearchAssets: (query, options = {}) => api.searchAssets(query, options),
+              onSearchAssets: async (query, options = {}) => {
+                const localHits = searchMultiAssetCatalog(query, { limit: 6 });
+                const data = await api.searchAssets(query, options);
+                if (!localHits.length) return data;
+                const merged = [];
+                const seen = new Set();
+                const qUpper = String(query || '').trim().toUpperCase();
+                const exactLocal = localHits.filter((h) => h.asset === qUpper || h.asset.split('.')[0] === qUpper || h.name.toLowerCase() === qUpper.toLowerCase());
+                const restLocal = localHits.filter((h) => !exactLocal.includes(h));
+                for (const item of [...exactLocal, ...(Array.isArray(data?.items) ? data.items : []), ...restLocal]) {
+                  if (!item?.asset || seen.has(item.asset)) continue;
+                  seen.add(item.asset);
+                  merged.push(item);
+                  if (merged.length >= (options?.limit || 12)) break;
+                }
+                return { ...(data || { status: 'ready' }), items: merged };
+              },
               onCreateWatchlist: async (name) => {
                 const current = workbenchOwner();
                 const cleanName = String(name || '').trim();
@@ -1658,7 +1676,7 @@ function render() {
                   if (!listId) throw new Error('未能获取目标自选板块。');
                   await api.addWatchlistItem(listId, {
                     asset: sym,
-                    asset_type: 'stock',
+                    asset_type: detectAssetType(sym),
                     name: String(name || sym).trim() || sym,
                   });
                   if (!current()) return { ok: false };

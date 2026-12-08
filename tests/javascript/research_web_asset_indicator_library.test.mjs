@@ -82,3 +82,65 @@ test('account chart identity resets date and chip defaults even for the same ass
  c.configure(data,'same',{assetIdentity:'603986.SH',accountIdentity:'b'},{panels:['volume','macd']});
  assert.equal(c.getState().selectedDate,data.at(-1).date);assert.notEqual(c.getState().chipSettings.decay,.8);assert.equal(c.getState().indicatorSettings.cci.period,14);
 });
+
+test('chart presets sync bidirectionally with Settings rwb-chart-presets-v1 storage', async () => {
+ const { CHART_PRESETS_STORAGE_KEY, indicatorStrip, indicatorManager } = await import('../../app/research_web/ui/asset-panel-manager.mjs');
+ const store = new Map();
+ const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+ Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: {
+   getItem: (k) => (store.has(k) ? store.get(k) : null),
+   setItem: (k, v) => { store.set(k, String(v)); },
+   removeItem: (k) => { store.delete(k); },
+  },
+ });
+ try {
+  store.set(
+   CHART_PRESETS_STORAGE_KEY,
+   JSON.stringify([
+    {
+     id: 'preset-trend',
+     name: '趋势波段',
+     config: {
+      panels: ['volume', 'macd', 'kdj', 'rsi'],
+      favorites: ['volume', 'macd', 'kdj', 'rsi'],
+      indicator_settings: { macd: { fast: 10, slow: 22, signal: 7 } },
+      chip_settings: { decay: 1.5 },
+     },
+    },
+   ]),
+  );
+
+  // Bottom strip renders quick preset switcher when presets exist
+  const stripHtml = indicatorStrip({ panels: ['volume', 'macd'], activePanel: 'macd' });
+  assert.match(stripHtml, /indicator-preset-default/);
+  assert.match(stripHtml, /indicator-preset-preset-trend/);
+  assert.match(stripHtml, /趋势波段/);
+
+  // Modal renders preset bar + save button
+  const modalHtml = indicatorManager({ mode: 'add', panels: ['volume', 'macd'] });
+  assert.match(modalHtml, /配置方案/);
+  assert.match(modalHtml, /趋势波段/);
+  assert.match(modalHtml, /indicator-preset-open-save/);
+
+  // Clicking a preset applies panels, indicator_settings, and chip_settings atomically
+  const saved = [];
+  const c = createAssetChartController({ onIndicatorPreferencesChange: (p) => saved.push(p) });
+  c.configure(rows(120), 'preset-sync', { frequency: 'daily' });
+  c.handle(click('indicator-preset-preset-trend'));
+  assert.deepEqual(c.getState().panels, ['volume', 'macd', 'kdj', 'rsi']);
+  assert.equal(c.getState().indicatorSettings.macd.fast, 10);
+  assert.equal(c.getState().chipSettings.decay, 1.5);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].chip_settings.decay, 1.5);
+
+  // Clicking default preset resets back to volume + macd
+  c.handle(click('indicator-preset-default'));
+  assert.deepEqual(c.getState().panels, ['volume', 'macd']);
+  assert.equal(c.getState().indicatorSettings.macd.fast, 12);
+ } finally {
+  if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage);
+  else delete globalThis.localStorage;
+ }
+});

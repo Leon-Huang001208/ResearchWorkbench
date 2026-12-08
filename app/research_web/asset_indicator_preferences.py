@@ -14,7 +14,12 @@ INDICATOR_RULES: dict[str, dict[str, tuple[int | float, int | float, int | float
     "volume": {"short": (5, 1, 250, True), "long": (10, 1, 250, True)},
     "macd": {"fast": (12, 1, 250, True), "slow": (26, 2, 250, True), "signal": (9, 1, 250, True)},
     "kdj": {"period": (9, 1, 250, True), "k": (3, 1, 250, True), "d": (3, 1, 250, True)},
-    "rsi": {"period": (14, 1, 250, True)},
+    "rsi": {
+        "short": (6, 1, 248, True),
+        "middle": (12, 2, 249, True),
+        "long": (24, 3, 250, True),
+        "period": (14, 1, 250, True),
+    },
     "boll": {"period": (20, 2, 250, True), "deviation": (2, 0.1, 10, False)},
     "wr": {"long": (10, 2, 250, True), "short": (6, 1, 249, True)},
     "sar": {"step": (0.02, 0.001, 1, False), "maximum": (0.2, 0.001, 1, False)},
@@ -69,8 +74,11 @@ def normalize_indicator_settings(value) -> dict:
             raise ValueError("short period must be below long period")
         if indicator == "macd" and settings["fast"] >= settings["slow"]:
             raise ValueError("MACD fast period must be below slow period")
-        if indicator == "bias" and not settings["short"] < settings["middle"] < settings["long"]:
-            raise ValueError("BIAS periods must be increasing")
+        if (
+            indicator in {"bias", "rsi"}
+            and not settings["short"] < settings["middle"] < settings["long"]
+        ):
+            raise ValueError(f"{indicator.upper()} periods must be increasing")
         if indicator == "sar" and settings["step"] > settings["maximum"]:
             raise ValueError("SAR step must not exceed its maximum")
         result[indicator] = settings

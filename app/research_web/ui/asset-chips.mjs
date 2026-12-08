@@ -82,7 +82,7 @@ function peakOf(cohorts, algorithm) {
   return price;
 }
 
-export function estimateChips(source, options = {}, buckets = 180) {
+export function estimateChips(source, options = {}, buckets = 180, { partialWindow = false } = {}) {
   let settings;
   try { settings = normalizeChipSettings(options); } catch { return unavailable('chip_settings_invalid'); }
   if (!Array.isArray(source) || source.length < 5) return unavailable('chip_history_short', source);
@@ -102,8 +102,11 @@ export function estimateChips(source, options = {}, buckets = 180) {
   for (let i = source.length - 1; i >= 0; i--) {
     const b = source[i], rate = Math.min(1, b.turnover_rate_pct / 100 * settings.decay);
     if (b.turnover_rate_pct / 100 * settings.decay > 1) clampedTurnoverDays++;
-    const weight = i === 0 ? survival : survival * rate; survival *= 1 - rate;
+    const weight = !partialWindow && i === 0 ? survival : survival * rate; survival *= 1 - rate;
     if (weight > 0) cohorts.push({ k: kernel(b, settings.algorithm), weight, age: source.length - 1 - i, initial: i === 0 });
+  }
+  if (!cohorts.length && source.length) {
+    cohorts.push({ k: kernel(source[0], settings.algorithm), weight: 1, age: source.length - 1, initial: true });
   }
   const total = cohorts.reduce((s, b) => s + b.weight, 0);
   if (!(total > 0)) return unavailable('chip_mass_invalid', source);

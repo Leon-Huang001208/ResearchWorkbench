@@ -62,6 +62,10 @@ export function parseRoute(hash = '') {
     if (route.intelTab === 'search') {
       route.searchKind = Object.hasOwn(searchSections, params.get('kind')) ? params.get('kind') : 'news';
       route.section = searchSections[route.searchKind];
+      if (params.has('q')) {
+        const q = String(params.get('q') || '').trim().slice(0, 120);
+        if (q) route.searchQuery = q;
+      }
     }
     if (route.intelTab === 'hot') {
       route.hotView = ['events', 'sources', 'channels', 'briefs', 'research', 'follows', 'plans'].includes(params.get('view')) ? params.get('view') : 'events';
@@ -271,6 +275,7 @@ export function createAPI({ fetcher = globalThis.fetch.bind(globalThis), EventSo
   };
   return {
     request,
+    hotInsights: (refresh = false) => request(`/hot/insights?refresh=${refresh ? 'true' : 'false'}`),
     hotStatus: () => request('/hot/status'), hotConfiguration: () => request('/hot/configuration'),
     hotConfigure: (body) => request('/hot/configuration', { method: 'PUT', body, userAction: true }),
     hotLifecycle: (action) => request('/hot/lifecycle', { method: 'POST', body: { action }, userAction: true }),

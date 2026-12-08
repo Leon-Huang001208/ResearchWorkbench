@@ -150,6 +150,13 @@
 }
 
 :root[data-theme='dark'] {
+  --color-well: color-mix(in srgb, var(--surface) 88%, var(--canvas));
+  --color-well-border: rgba(255, 255, 255, 0.14);
+  --color-wash: rgba(255, 255, 255, 0.06);
+  --color-wash-strong: rgba(255, 255, 255, 0.12);
+  --color-wash-border: rgba(255, 255, 255, 0.16);
+  --color-selected-wash: color-mix(in srgb, var(--blue) 16%, var(--surface));
+  --color-hover-wash: rgba(255, 255, 255, 0.07);
   --glass-ink: oklch(.72 0 0);
   --glass-wash: var(--canvas);
   --glass-backdrop-wash: var(--canvas);
@@ -192,6 +199,8 @@
   --control-line: #64748b;
   --muted: #1e293b;
   --placeholder: #334155;
+  --color-well-border: var(--control-line);
+  --color-wash-border: var(--control-line);
   --glass-panel: color-mix(in oklab, var(--canvas) 95%, transparent);
   --glass-rail: color-mix(in oklab, var(--sidebar) 96%, transparent);
   --glass-card: color-mix(in oklab, var(--surface) 96%, transparent);
@@ -204,6 +213,13 @@
   --control-line: #7285a5;
   --muted: #d4deed;
   --placeholder: #b8c6db;
+  --color-well: color-mix(in srgb, var(--surface) 92%, var(--canvas));
+  --color-well-border: rgba(255, 255, 255, 0.28);
+  --color-wash: rgba(255, 255, 255, 0.09);
+  --color-wash-strong: rgba(255, 255, 255, 0.16);
+  --color-wash-border: rgba(255, 255, 255, 0.30);
+  --color-selected-wash: color-mix(in srgb, var(--blue) 22%, var(--surface));
+  --color-hover-wash: rgba(255, 255, 255, 0.11);
   --glass-panel: color-mix(in oklab, var(--canvas) 95%, transparent);
   --glass-rail: color-mix(in oklab, var(--sidebar) 96%, transparent);
   --glass-card: color-mix(in oklab, var(--surface) 96%, transparent);
