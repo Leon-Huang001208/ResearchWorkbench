@@ -1026,7 +1026,8 @@
         "app/research_web/hot_results.py",
         "research_workbench_entrypoint/hot_joint_archive.py",
         "app/research_web/hot_periodic_report.py",
-        "app/research_web/hot_insights.py"
+        "app/research_web/hot_insights.py",
+        "app/research_web/aihot_remote.py"
       ],
       "documents": [
         "services/hot/README.md",
@@ -3974,6 +3975,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/discovery/opinions",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/opinions",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/discovery/handoffs",
       "source": "app/research_web/discovery/routes.py",
       "declaredPath": "/handoffs",
@@ -4614,6 +4622,55 @@
       "path": "/api/research/hot/insights",
       "source": "app/research_web/hot_routes.py",
       "declaredPath": "/insights",
+      "prefix": "/api/research/hot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/hot/insights/{theme_id}/enrich",
+      "source": "app/research_web/hot_routes.py",
+      "declaredPath": "/insights/{theme_id}/enrich",
+      "prefix": "/api/research/hot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/hot/tracked",
+      "source": "app/research_web/hot_routes.py",
+      "declaredPath": "/tracked",
+      "prefix": "/api/research/hot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/hot/tracked",
+      "source": "app/research_web/hot_routes.py",
+      "declaredPath": "/tracked",
+      "prefix": "/api/research/hot"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/research/hot/tracked/{theme_id}",
+      "source": "app/research_web/hot_routes.py",
+      "declaredPath": "/tracked/{theme_id}",
+      "prefix": "/api/research/hot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/hot/aihot/summary",
+      "source": "app/research_web/hot_routes.py",
+      "declaredPath": "/aihot/summary",
+      "prefix": "/api/research/hot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/hot/aihot/digest",
+      "source": "app/research_web/hot_routes.py",
+      "declaredPath": "/aihot/digest",
+      "prefix": "/api/research/hot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/hot/aihot/story/{story_id}",
+      "source": "app/research_web/hot_routes.py",
+      "declaredPath": "/aihot/story/{story_id}",
       "prefix": "/api/research/hot"
     },
     {
