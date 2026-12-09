@@ -465,7 +465,7 @@ def test_unified_datahub_tools_and_queries_endpoints(api):
 
     tools = client.get("/api/research/data/tools")
     assert tools.status_code == 200
-    assert len(tools.json()["domains"]) == 9
+    assert len(tools.json()["domains"]) == 10
 
     detail = client.get("/api/research/data/tools/get_fund_quote")
     assert detail.status_code == 200

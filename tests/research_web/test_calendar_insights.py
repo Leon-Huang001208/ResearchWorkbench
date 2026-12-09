@@ -153,7 +153,7 @@ async def test_calendar_insights_service_aggregates_and_caches():
                 return {"data_success": True, "dataset_id": "ds-ff"}
             if tool == "get_economic_calendar" and args.get("source_id") == "fed_fomc":
                 return {"data_success": True, "dataset_id": "ds-fomc"}
-            if tool == "get_stock_disclosure":
+            if tool == "search_announcements":
                 return {"data_success": True, "dataset_id": "ds-wl"}
             return {"data_success": False}
 

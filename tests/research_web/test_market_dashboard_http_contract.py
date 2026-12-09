@@ -64,7 +64,7 @@ const api = { async request(path, options = {}) {
   const method = options.method || 'GET';
   calls.push({ path, method, body: options.body || null });
   const url = new URL(path, 'http://contract.invalid');
-  if (url.pathname === '/data/tools/get_index_price_indicators/execute' && method === 'POST') {
+  if (url.pathname === '/data/tools/get_index_quote/execute' && method === 'POST') {
     return { status: 'not_loaded', data_success: false, rows: [], payload: { status: 'not_loaded', sections: {} } };
   }
   if (url.pathname === '/market') return { sections: {} };
@@ -115,9 +115,7 @@ def test_actual_dashboard_mount_get_paths_pass_real_fastapi_without_store_writes
         calls = captured["calls"]
         assert calls
         mount_tool_calls = [
-            call
-            for call in calls
-            if call["path"] == "/data/tools/get_index_price_indicators/execute"
+            call for call in calls if call["path"] == "/data/tools/get_index_quote/execute"
         ]
         assert len(mount_tool_calls) == 1 and mount_tool_calls[0]["method"] == "POST"
         mount_body = (
@@ -130,7 +128,7 @@ def test_actual_dashboard_mount_get_paths_pass_real_fastapi_without_store_writes
         assert all(
             call["method"] == "GET"
             for call in calls
-            if call["path"] != "/data/tools/get_index_price_indicators/execute"
+            if call["path"] != "/data/tools/get_index_quote/execute"
         )
         assert any(call["path"] == "/market-scores/profiles" for call in calls)
         assert any(call["path"].startswith("/market-scores/runs?") for call in calls)
@@ -148,7 +146,7 @@ def test_actual_dashboard_mount_get_paths_pass_real_fastapi_without_store_writes
                     kwargs = {}
                 response = client.request(call["method"], "/api/research" + call["path"], **kwargs)
                 assert response.status_code == 200, (call["path"], response.text)
-                if call["path"] == "/data/tools/get_index_price_indicators/execute":
+                if call["path"] == "/data/tools/get_index_quote/execute":
                     data = response.json()
                     assert data["status"] == "not_loaded"
                     assert data["data_success"] is False

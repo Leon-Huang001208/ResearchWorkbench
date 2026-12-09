@@ -1026,11 +1026,9 @@ def test_offline_seed_catalog_tools_and_workflows_without_session(api, monkeypat
         "research_run_script",
         "research_document_operation",
         "web_search",
-        *(set(TASKS) - {"get_fund_price_indicators"}),
+        *set(TASKS),
     }
-    planned = next(t for t in tools if t["id"] == "get_fund_price_indicators")
-    assert planned["selectable"] is False
-    assert planned["availability"] == "planned"
+    assert all(t["availability"] not in {"planned", "qa_only"} for t in tools if t["id"] in TASKS)
     non_datahub_tool_ids = {
         "rwb_prepare_automation",
         "rwb_record_method_use",

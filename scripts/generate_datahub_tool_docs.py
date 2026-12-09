@@ -1,6 +1,6 @@
-"""Generate structured DataHub tool documentation from docs/manual/pages/reference-mcp.md.
+"""Generate structured DataHub tool documentation from docs/manual/pages/reference-datahub-tools.md.
 
-Single source of truth: docs/manual/pages/reference-mcp.md + app/research_web/runtime/datahub-tools-schema.json.
+Single source of truth: docs/manual/pages/reference-datahub-tools.md + app/research_web/runtime/datahub-tools-schema.json.
 Writes app/research_web/runtime/datahub-tools-docs.json for runtime/UI consumption (shipped inside the wheel).
 """
 
@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-REFERENCE_MD = ROOT / "docs" / "manual" / "pages" / "reference-mcp.md"
+REFERENCE_MD = ROOT / "docs" / "manual" / "pages" / "reference-datahub-tools.md"
 SCHEMA_JSON = ROOT / "app" / "research_web" / "runtime" / "datahub-tools-schema.json"
 OUTPUT_JSON = ROOT / "app" / "research_web" / "runtime" / "datahub-tools-docs.json"
 
@@ -179,12 +179,12 @@ def build_docs_payload(reference_md: str, schema_doc: dict[str, Any]) -> dict[st
 
     if missing:
         raise ValueError(
-            f"Missing tool documentation in reference-mcp.md: {', '.join(sorted(missing))}"
+            f"Missing tool documentation in reference-datahub-tools.md: {', '.join(sorted(missing))}"
         )
 
     return {
         "schema_version": 1,
-        "source": "docs/manual/pages/reference-mcp.md",
+        "source": "docs/manual/pages/reference-datahub-tools.md",
         "tool_count": len(tools_out),
         "tools": tools_out,
     }
@@ -192,7 +192,7 @@ def build_docs_payload(reference_md: str, schema_doc: dict[str, Any]) -> dict[st
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Generate DataHub tool docs JSON from reference-mcp.md"
+        description="Generate DataHub tool docs JSON from reference-datahub-tools.md"
     )
     parser.add_argument("--check", action="store_true", help="Fail if output JSON is out of date")
     args = parser.parse_args(argv)

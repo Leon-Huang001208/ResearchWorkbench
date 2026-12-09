@@ -71,9 +71,8 @@ REQUIRED_TOOLS = {
     "daily-market-brief": [
         "research_run_script",
         "get_index_quote",
-        "get_stock_price_indicators",
-        "get_stock_fund_flow",
-        "get_stock_margin_trading",
+        "get_stock_quote",
+        "get_stock_flow_margin",
         "get_financial_news",
     ],
     "policy-sentinel": [
@@ -87,22 +86,21 @@ REQUIRED_TOOLS = {
         "get_fund_detail",
         "get_fund_kline",
         "get_fund_quote",
-        "get_fund_info",
         "get_global_fund_flows",
-        "get_financial_data",
+        "query_database_table",
     ],
     "earnings-report-monitor": [
         "research_run_script",
         "get_stock_financials",
-        "get_financial_data",
+        "query_database_table",
     ],
     "earnings-preview-monitor": [
         "research_run_script",
         "get_stock_financials",
-        "get_stock_price_indicators",
-        "get_stock_fund_flow",
+        "get_stock_quote",
+        "get_stock_flow_margin",
         "search_research_reports",
-        "get_financial_data",
+        "query_database_table",
     ],
 }
 
@@ -235,7 +233,7 @@ def test_six_unique_builtin_packages_are_admitted_discoverable_and_disabled(tmp_
         for cid, row in rows.items()
         if not str(row.get("category", "")).startswith("投资大师 · ")
     }
-    assert len(core_rows) == 52  # Includes the ten market analysis Skills.
+    assert len(core_rows) == 58  # Includes the ten market analysis and newly added core Skills.
     assert {"owned-company-evidence", "owned-news-evidence", "owned-research-prep"} <= rows.keys()
     assert sum(cid.startswith("research-pack-") for cid in rows) == 9
     from app.research_web.capabilities.seeds import RECEIPT_GATED_SKILLS, builtin_initial_status

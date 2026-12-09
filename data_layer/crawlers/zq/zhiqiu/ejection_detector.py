@@ -1,23 +1,36 @@
-"""
-账号顶出检测器 - 检测账号是否被顶出
-"""
+"""Response classifier & session ejection detector grounded in kanzhiqiu.com frontend contracts."""
+
+from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable, List, Optional
+from typing import Any, Literal
 
 logger = logging.getLogger(__name__)
+
+ResponseIssueKind = Literal[
+    "ok",
+    "session_expired",
+    "rate_limited",
+    "captcha_required",
+    "business_error",
+    "server_error",
+]
 
 
 @dataclass
 class DetectionConfig:
-    """检测配置"""
+    """Detection rules aligned with kanzhiqiu.com axios response interceptor."""
 
     check_responses: bool = True
-    error_keywords: List[str] = field(
+    error_keywords: list[str] = field(
         default_factory=lambda: [
+            "登录状态失效",
             "登录已失效",
+            "登陆失效",
             "请重新登录",
+            "请重新登陆",
             "token过期",
             "未授权",
             "401 Unauthorized",
@@ -25,105 +38,177 @@ class DetectionConfig:
             "please login again",
         ]
     )
+    captcha_keywords: list[str] = field(
+        default_factory=lambda: [
+            "请输入验证码",
+            "图形验证码",
+            "验证码错误",
+            "安全验证",
+            "行为验证",
+            "j_captcha_response",
+            "acw_sc__v2",
+            "cdn_sec_tc",
+            "aliyunwaf",
+        ]
+    )
+    rate_limit_keywords: list[str] = field(
+        default_factory=lambda: [
+            "请求过于频繁",
+            "访问过于频繁",
+            "操作过于频繁",
+            "请稍后再试",
+            "too many requests",
+            "rate limit",
+        ]
+    )
     max_consecutive_errors: int = 3
     check_status_code: bool = True
-    unauthorized_codes: List[int] = field(default_factory=lambda: [401, 403])
+    unauthorized_codes: list[int] = field(default_factory=lambda: [401])
+    rate_limit_codes: list[int] = field(default_factory=lambda: [403, 429])
 
 
 class AccountEjectionDetector:
-    """账号顶出检测器"""
+    """Classifies upstream HTTP/JSON responses and tracks consecutive session failures."""
 
-    def __init__(self, config: Optional[DetectionConfig] = None) -> None:
+    def __init__(self, config: DetectionConfig | None = None) -> None:
         self.config = config or DetectionConfig()
         self.consecutive_errors = 0
-        self._custom_checkers: List[Callable[[str, Optional[int], Optional[Exception]], bool]] = []
+        self._custom_checkers: list[Callable[[str, int | None, Exception | None], bool]] = []
 
-    def add_checker(
-        self, checker: Callable[[str, Optional[int], Optional[Exception]], bool]
-    ) -> None:
-        """添加自定义检测器"""
+    def add_checker(self, checker: Callable[[str, int | None, Exception | None], bool]) -> None:
         self._custom_checkers.append(checker)
 
     def reset(self) -> None:
-        """重置错误计数"""
         self.consecutive_errors = 0
+
+    def classify_response(
+        self,
+        *,
+        status_code: int | None = None,
+        response_text: str = "",
+        payload: dict[str, Any] | None = None,
+        final_url: str = "",
+        location_header: str = "",
+        expect_json: bool = False,
+    ) -> ResponseIssueKind:
+        """Classify a single HTTP response immediately without waiting for multiple retries."""
+        # 1. Explicit redirect to login page
+        redirect_target = (location_header or final_url or "").lower()
+        if status_code in (301, 302, 303, 307, 308) and any(
+            marker in redirect_target for marker in ("login", "signon", "auth")
+        ):
+            return "session_expired"
+        if final_url and any(
+            marker in final_url.lower() for marker in ("/user/login", "/login?", "#/login")
+        ):
+            return "session_expired"
+
+        # 2. HTTP status code signals
+        if status_code in self.config.unauthorized_codes:
+            return "session_expired"
+        if status_code in self.config.rate_limit_codes:
+            return "rate_limited"
+        if status_code is not None and status_code >= 500:
+            return "server_error"
+
+        # 2b. Silent empty 200 JSON response (observed on kanzhiqiu WAF/UA rejection or expired session)
+        if expect_json and status_code == 200 and payload is None and not response_text.strip():
+            return "session_expired"
+
+        # 3. Official kanzhiqiu.com JSON interceptor contract:
+        #    check_session_status <= 0 -> session expired/kicked out
+        #    status <= 0 and status != -60 -> upstream error
+        if isinstance(payload, dict):
+            css = payload.get("check_session_status")
+            if isinstance(css, (int, float)) and not isinstance(css, bool) and css <= 0:
+                return "session_expired"
+            message = str(payload.get("message") or payload.get("msg") or "")
+            if message:
+                if self._contains_any(message, self.config.captcha_keywords):
+                    return "captcha_required"
+                if self._contains_any(message, self.config.rate_limit_keywords):
+                    return "rate_limited"
+                if self._contains_any(message, self.config.error_keywords):
+                    return "session_expired"
+            biz_status = payload.get("status")
+            if (
+                isinstance(biz_status, (int, float))
+                and not isinstance(biz_status, bool)
+                and biz_status <= 0
+                and biz_status != -60
+            ):
+                return "business_error"
+
+        # 4. Raw body inspection (for HTML login/captcha/WAF challenge/rate-limit pages)
+        if self.config.check_responses and response_text:
+            sample = response_text[:8000]
+            lowered_sample = sample.lower()
+            if self._contains_any(sample, self.config.captcha_keywords) and (
+                "<html" in lowered_sample
+                or "<script" in lowered_sample
+                or "captcha" in lowered_sample
+                or "acw_sc__v2" in lowered_sample
+            ):
+                return "captcha_required"
+            if self._contains_any(sample, self.config.rate_limit_keywords):
+                return "rate_limited"
+            if self._contains_any(sample, self.config.error_keywords):
+                return "session_expired"
+
+        return "ok"
 
     def check_response(
         self,
         response_text: str = "",
-        status_code: Optional[int] = None,
-        exception: Optional[Exception] = None,
+        status_code: int | None = None,
+        exception: Exception | None = None,
     ) -> bool:
-        """
-        检查响应是否表明账号被顶出
+        """Backward-compatible threshold check; returns True when account is considered ejected."""
+        if exception and self._check_exception(exception):
+            self.consecutive_errors += 1
+            return self._check_threshold()
 
-        Returns:
-            True 表示账号被顶出
-        """
-        # 检查异常
-        if exception:
-            if self._check_exception(exception):
-                self.consecutive_errors += 1
-                return self._check_threshold()
+        kind = self.classify_response(status_code=status_code, response_text=response_text)
+        if kind in {"session_expired", "rate_limited", "captcha_required"}:
+            self.consecutive_errors += 1
+            return self._check_threshold()
 
-        # 检查状态码
-        if self.config.check_status_code and status_code:
-            if status_code in self.config.unauthorized_codes:
-                logger.warning(f"检测到未授权状态码: {status_code}")
-                self.consecutive_errors += 1
-                return self._check_threshold()
-
-        # 检查响应文本
-        if self.config.check_responses and response_text:
-            if self._check_response_text(response_text):
-                self.consecutive_errors += 1
-                return self._check_threshold()
-
-        # 运行自定义检查器
         for checker in self._custom_checkers:
             try:
                 if checker(response_text, status_code, exception):
                     self.consecutive_errors += 1
                     return self._check_threshold()
-            except Exception as e:
-                logger.error(f"自定义检查器出错: {e}")
+            except Exception as exc:  # noqa: BLE001 - isolate user-provided custom checker.
+                logger.error("自定义检查器出错: %s", exc)
 
-        # 没有检测到问题，重置计数
         self.consecutive_errors = 0
         return False
 
+    @staticmethod
+    def _contains_any(text: str, keywords: list[str]) -> bool:
+        lowered = text.lower()
+        return any(kw.lower() in lowered for kw in keywords)
+
     def _check_response_text(self, text: str) -> bool:
-        """检查响应文本中的关键词"""
-        text_lower = text.lower()
-        for keyword in self.config.error_keywords:
-            if keyword.lower() in text_lower:
-                logger.warning(f"检测到账号失效关键词: {keyword}")
-                return True
-        return False
+        return self._contains_any(text, self.config.error_keywords)
 
     def _check_exception(self, exception: Exception) -> bool:
-        """检查异常是否表明账号问题"""
-        exc_str = str(exception).lower()
-        for keyword in self.config.error_keywords:
-            if keyword.lower() in exc_str:
-                logger.warning(f"异常中检测到账号失效关键词: {keyword}")
-                return True
-        return False
+        return self._contains_any(str(exception), self.config.error_keywords)
 
     def _check_threshold(self) -> bool:
-        """检查是否达到阈值"""
         if self.consecutive_errors >= self.config.max_consecutive_errors:
             logger.error(
-                f"连续错误达到阈值 ({self.consecutive_errors}/{self.config.max_consecutive_errors}), "
-                f"判定账号已被顶出"
+                "连续错误达到阈值 (%d/%d)，判定账号会话已失效或被顶出",
+                self.consecutive_errors,
+                self.config.max_consecutive_errors,
             )
             return True
-        logger.warning(f"连续错误计数: {self.consecutive_errors}/{self.config.max_consecutive_errors}")
+        logger.warning(
+            "连续错误计数: %d/%d",
+            self.consecutive_errors,
+            self.config.max_consecutive_errors,
+        )
         return False
 
     def should_try_recovery(self) -> bool:
-        """是否应该尝试恢复"""
-        return (
-            self.consecutive_errors > 0
-            and self.consecutive_errors < self.config.max_consecutive_errors
-        )
+        return 0 < self.consecutive_errors < self.config.max_consecutive_errors

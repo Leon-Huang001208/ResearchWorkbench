@@ -1,37 +1,37 @@
 查来源状态时，看「来源状态字段」。比较两次结果或写研究结论时，先核对单位、币种、时点、实际范围和缺失。第一次选来源，可先按[确认当前账号能用哪些数据](../../../outputs/research-web-architecture/guide-data.html)打开实例目录。
 
-## 数据源清单与七域工具
+## 数据源清单与十域工具
 
 [数据源清单](../../../outputs/research-web-architecture/reference-data-sources.html)
 是持续维护的选源入口，按行情数据和文本数据列出来源、覆盖、单位、访问条件和核验样例。
-[七域工具对照表](https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-business-tools.md#七域工具缺口)
+[十域工具对照表](https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-business-tools.md)
 列出当前工具、可复用的原生取数和缺口。
-当前账号开放的工具请查 [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-mcp.html)及实际工具发现。
+当前账号开放的工具请查 [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-datahub-tools.html)及实际工具发现。
 
 ## A 股研究数据在哪里取
 
-七域工具是用户和 Agent 的取数入口。表中工具链接直达参数页，每次调用须传 `request_id`。
+DataHub 十域规范工具是用户和 Agent 的统一取数入口。表中工具链接直达参数页，每次调用须传 `request_id`。
 
-| 来源 | 七域工具 | 数据集与参数 |
+| 来源 | DataHub 工具 | 数据集与参数 |
 | --- | --- | --- |
-| 新浪全市场快照 | [`get_stock_market_snapshot`](../../../outputs/research-web-architecture/reference-mcp-get-stock-market-snapshot.html) | 传 `page` |
-| 新浪日 K 线 | [`get_stock_kline`](../../../outputs/research-web-architecture/reference-mcp-get-stock-kline.html) | `view=sina_recent`，传 `asset`、`count` |
-| 腾讯前复权日 K 线 | [`get_stock_kline`](../../../outputs/research-web-architecture/reference-mcp-get-stock-kline.html) | `view=tencent_qfq_recent`，传 `asset` |
+| 新浪全市场快照 / 榜单 | [`get_stock_board`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-board.html) | `view=market_snapshot`，传 `page` |
+| 新浪日 K 线 | [`get_stock_kline`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-kline.html) | `view=sina_recent`，传 `asset`、`count` |
+| 腾讯前复权日 K 线 | [`get_stock_kline`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-kline.html) | `view=tencent_qfq_recent`，传 `asset` |
 | 东财 push2his 前复权日 K 线 | 尚未开放 | 连接中断，暂无工具绑定。 |
-| 东财 push2delay / `eastmoney_market` | 已并入市场与指数工具 | 已通过 `providers_market.py` 并入 `market_snapshot`、`market_intraday`、`index_data`、`market_activity` 能力与对应七域工具；个股实时快照仍可用新浪 `get_stock_market_snapshot`。 |
+| 东财 push2delay / `eastmoney_market` | 已并入市场与指数工具 | 已通过 `providers_market.py` 并入 `market_snapshot`、`market_intraday`、`index_data`、`market_activity` 能力与对应规范工具；全市场实时快照与榜单统一使用 `get_stock_board`。 |
 | 东财 push2delay 单股快照 | 尚未开放 | 样本返回 HTTP 502，暂无工具绑定。当前可用新浪 `get_stock_quote(view=sina_source)`。 |
-| 东财涨停池及连板 | [`get_stock_limit_up_pool`](../../../outputs/research-web-architecture/reference-mcp-get-stock-limit-up-pool.html) | 传交易日 `date` |
-| 东财公告列表 | [`get_stock_disclosure`](../../../outputs/research-web-architecture/reference-mcp-get-stock-disclosure.html) | `list`，传 `asset` 与 `page` |
-| 东财公告正文 | [`get_stock_disclosure`](../../../outputs/research-web-architecture/reference-mcp-get-stock-disclosure.html) | `body`，传列表中的 `art_code` 作为 `article_id` |
-| 东财股东户数 | [`get_stock_equity_holders`](../../../outputs/research-web-architecture/reference-mcp-get-stock-equity-holders.html) | `dataset=count_history`，传 `asset`、`page` |
-| 东财主要财务指标 | [`get_stock_financials`](../../../outputs/research-web-architecture/reference-mcp-get-stock-financials.html) | `dataset=financial_highlights`，传 `asset`、`page` |
-| 东财龙虎榜 | [`get_stock_billboard`](../../../outputs/research-web-architecture/reference-mcp-get-stock-billboard.html) | 传 `asset`、`page` |
-| 东财十大流通股东 | [`get_stock_equity_holders`](../../../outputs/research-web-architecture/reference-mcp-get-stock-equity-holders.html) | `dataset=historical_top10_free_float`，传 `asset`、`page` |
-| 东财 F10 公司概况 | [`get_stock_company_profile`](../../../outputs/research-web-architecture/reference-mcp-get-stock-company-profile.html) | `dataset=profile`，传 `asset` |
-| 东财 F10 经营分析 | [`get_stock_company_profile`](../../../outputs/research-web-architecture/reference-mcp-get-stock-company-profile.html) | `dataset=operations`，传 `asset` |
-| 新浪实时行情 | [`get_stock_quote`](../../../outputs/research-web-architecture/reference-mcp-get-stock-quote.html) | `view=sina_source`，`assets` 中传一只股票 |
-| 微信文章 | 尚未开放 | 样本超过现有正文读取上限。暂无七域正文工具，可读原链接或上传正文。 |
-| 新浪行业分组 | [`get_industry_classification_snapshot`](../../../outputs/research-web-architecture/reference-mcp-get-industry-classification-snapshot.html) | 只传 `request_id`，返回新浪口径。 |
+| 东财涨停池及连板 | [`get_stock_board`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-board.html) | `view=limit_up_pool`，传交易日 `date` |
+| 东财公告列表 | [`search_announcements`](../../../outputs/research-web-architecture/reference-datahub-tools-search-announcements.html) | `view=list`，传 `asset` 与 `page` |
+| 东财公告正文 | [`search_announcements`](../../../outputs/research-web-architecture/reference-datahub-tools-search-announcements.html) | `view=body`，传列表中的 `art_code` 作为 `article_id` |
+| 东财股东户数 | [`get_stock_holders_events`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-holders-events.html) | `dataset=count_history`，传 `asset`、`page` |
+| 东财主要财务指标 | [`get_stock_financials`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-financials.html) | `dataset=financial_highlights`，传 `asset`、`page` |
+| 东财龙虎榜 | [`get_stock_board`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-board.html) | `view=billboard`，传 `asset`、`page` |
+| 东财十大流通股东 | [`get_stock_holders_events`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-holders-events.html) | `dataset=historical_top10_free_float`，传 `asset`、`page` |
+| 东财 F10 公司概况 | [`get_stock_profile`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-profile.html) | `dataset=profile`，传 `asset` |
+| 东财 F10 经营分析 | [`get_stock_profile`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-profile.html) | `dataset=operations`，传 `asset` |
+| 新浪实时行情 | [`get_stock_quote`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-quote.html) | `view=sina_source`，`assets` 中传一只股票 |
+| 投研公众号文章（知丘） | [`search_wechat_articles`](../../../outputs/research-web-architecture/reference-datahub-tools-search-wechat-articles.html) | 传 `query` / `account_name`，需配置知丘账号池。 |
+| 新浪行业分组 | [`get_industry_classification`](../../../outputs/research-web-architecture/reference-datahub-tools-get-industry-classification.html) | 只传 `request_id`，返回新浪口径。 |
 
 ## 数据能力、来源与绑定
 
@@ -77,14 +77,14 @@ ProviderBinding 的 capability_id、source_id、datasets、implemented 和 seman
 
 ## 数据工具四态可用性模型
 
-52 个 Wind 七域业务工具的静态可用性状态由 `app/research_web/datahub/task_contracts.py`（`tool_availability`）与 `domains.py`（`domain_availability`）从 `IMPLEMENTED_BINDINGS`、`SOURCE_SPECS`（离线默认配置）与 `broker.DIRECT_CAPABILITY_ROUTES` 自动派生，在 HTTP `GET /api/research/data/tools`、MCP `tools/list` / `rwb_datahub_catalog`、内部 DSH 运行时工具目录及 `./rwb data domains|tools|describe|catalog` 中保持同一套 `availability` 状态：
+10 域 47 个 DataHub 规范业务工具的静态可用性状态由 `app/research_web/datahub/task_contracts.py`（`tool_availability`）与 `domains.py`（`domain_availability`）从 `IMPLEMENTED_BINDINGS`、`SOURCE_SPECS`（离线默认配置）与 `broker.DIRECT_CAPABILITY_ROUTES` 自动派生，在 HTTP `GET /api/research/data/tools`、MCP `tools/list` / `rwb_datahub_catalog`、内部 DSH 运行时工具目录及 `./rwb data domains|tools|describe|catalog` 中保持同一套 `availability` 状态：
 
 | 状态 | 派生判定规则（离线默认环境） | 工具数 | 典型说明 |
 | --- | --- | --- | --- |
-| `available` | 至少有一个免费/公开免配置数据源（如 `akshare`、`baostock`、`eastmoney_market`、`eastmoney_fund`、`global_indices`、`cls`、`bea_archive`、公开 `ext_*`）支持该工具的主结构化路径。 | 35 | 可直接调用结构化取数；具体日期/字段覆盖仍受来源语义与限流约束。 |
-| `credential_required` | 结构化执行仅由需账号/凭据或可选安装的受控源（`wind`、`tinysoft`、`ext_finance_mcp`、`mysql`、`openbb`、`ext_daole`）实现。 | 11 | 未配置对应凭据时 fail-closed 返回 `data_capability_unavailable`；`bond_data`（4 项）与 `analytics_data`（1 项）整域为 `credential_required`。 |
-| `qa_only` | 默认结构化数据集尚未接入（`implemented=False` 或路由未实现），但输入契约支持传 `question` 路由至 `ext_finance_mcp`（`alpha_query`）。 | 5 | `search_funds`、`get_fund_performance`、`get_fund_holders`、`get_fund_company_info`、`get_index_fundamentals`。 |
-| `planned` | 结构化数据绑定与 `question` 问答路由均尚未实现。 | 1 | `get_fund_price_indicators`（无 `question` 字段且 `fund_data/price_indicators` 未接入），执行显式返回 `data_capability_not_integrated`。 |
+| `available` | 至少有一个免费/公开免配置数据源（如 `akshare`、`baostock`、`eastmoney_market`、`eastmoney_fund`、`global_indices`、`cls`、`bea_archive`、公开 `ext_*`）支持该工具的主结构化路径。 | 31 | 可直接调用结构化取数；具体日期/字段覆盖仍受来源语义与限流约束。 |
+| `credential_required` | 结构化执行仅由需账号/凭据或可选安装的受控源（`wind`、`tinysoft`、`ext_finance_mcp`、`mysql`、`gsdatabase`、`zhiqiu_*`、`openbb`、`ext_daole`）实现。 | 16 | 未配置对应凭据时 fail-closed 返回 `data_capability_unavailable`；`bond_data`（3 项）、`analytics_data`（3 项）与 `quant_factor_data`（5 项）整域为 `credential_required`。 |
+| `qa_only` | 默认结构化数据集尚未接入，仅支持 `question` 问答路由。 | 0 | 方案 A 已清理全部 `qa_only` 死桩工具。 |
+| `planned` | 结构化数据绑定与问答路由均尚未实现。 | 0 | 方案 A 已清理全部 `planned` 死桩工具。 |
 
 ## 声明式路由与跨源等价边界
 
@@ -103,7 +103,7 @@ DataHub 路由层（`app/research_web/datahub/broker.py`）通过声明式规则
 - **财联社电报（`cls`）与外部资讯源（`ext_golddata_intel`、`ext_golddata`、`ext_wallstreetcn`、`ext_official_schedule`）**：`cls`（`providers.py::cls_telegraph`）是 `search_news` 唯一默认数据源，服务 `get_financial_news`（提供 `id`、`content`、`published_at`、`source_url`、`doc_type="news_flash"`，并支持对本次最多 100 条快照做本地不区分大小写 `query` 过滤）；`ext_golddata_intel` 与 `ext_golddata` 分别通过 `get_intel_feed` 和 `get_stock_news` 直接调用，`ext_wallstreetcn` 仅作为显式 `external_data` 数据源按 `source="ext_wallstreetcn"` 传入（例如 `get_economic_data` / `DataHub.query`），两者均**不**作为 `get_financial_news` 的自动 failover 或 `search_announcements`（固定路由至 `ext_finance_mcp` / `gangtise_documents`）的数据源；`ext_official_schedule` 经 `providers_event_sources.py` 接入 `get_economic_calendar`。前端与内部模块统一经 `POST /api/research/data/tools/{tool_name}/execute` 或 `/api/research/data/system/{scope_key}/*` 访问，不再使用已下线的 `/api/research/intel/*` 或旧 `/api/research/market/*` 取数接口。
 - **腾讯全球指数（`global_indices`）**：经 `providers_global_indices.py` 并入 `index_data`（`get_index_quote` / `get_index_kline` 与 `DataHub.query_system`，固定九个境内外指数与近期日线，成交量单位保留未知）。
 - **圣路易斯联储 FRED（`ext_fred`）**：已接入 `economic_data` 域 `get_economic_series`，提供 `us_dff`（`DFF`）、`us_dgs10`（`DGS10`）、`us_cpi`（`CPIAUCSL`）、`us_unrate`（`UNRATE`）四项美国官方宏观序列（单次最多 366 天，复用原件冻结快照，不声明历史 PIT）。
-- **扩展七域工具与四态边界**：52 项七域工具已全部登记；其中 35 项为 `available`，11 项为 `credential_required`（含 `bond_data` 4 项及 `get_financial_data` 等需商业/数据库凭据接口），5 项为 `qa_only`（仅支持 `question` 问答），1 项为 `planned`（`get_fund_price_indicators`），均保持 fail-closed 缺失声明。
+- **十域规范工具与四态边界**：10 个业务域、47 项规范工具已全部登记；其中 31 项为 `available`，16 项为 `credential_required`（含 `bond_data` 3 项、`analytics_data` 3 项、`quant_factor_data` 5 项及知丘研报/纪要/公众号/盈利预测等受控机构数据源），0 项 `qa_only`、0 项 `planned`，均保持 fail-closed 缺失声明。
 
 ## WorkDisk 本地化行情仓（local_store）与优先读链路
 
@@ -123,4 +123,4 @@ DataHub 路由层（`app/research_web/datahub/broker.py`）通过声明式规则
 
 - [DataHub API](../../../outputs/research-web-architecture/reference-api-datahub.html)
 - [资产观察 API](../../../outputs/research-web-architecture/reference-api-assets.html)
-- [MCP 取数与冻结读取的区别](../../../outputs/research-web-architecture/reference-mcp.html)
+- [MCP 取数与冻结读取的区别](../../../outputs/research-web-architecture/reference-datahub-tools.html)

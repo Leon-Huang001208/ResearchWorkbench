@@ -322,80 +322,65 @@ const DATAHUB_DOMAINS_CATALOG: DataDomainMeta[] = [
   { id: 'stock_data', name: '股票数据', division: 'assets', icon: 'candles' },
   { id: 'fund_data', name: '基金数据', division: 'assets', icon: 'chart' },
   { id: 'index_data', name: '指数与板块', division: 'assets', icon: 'activity' },
-  { id: 'derivatives_data', name: '衍生品与商品', division: 'assets', icon: 'layers' },
   { id: 'bond_data', name: '债券数据', division: 'assets', icon: 'book' },
-  { id: 'financial_docs', name: '公告与研报资讯', division: 'research', icon: 'newspaper' },
-  { id: 'economic_data', name: '宏观经济', division: 'research', icon: 'globe' },
-  { id: 'industry_alt_data', name: '行业与另类', division: 'research', icon: 'radar' },
-  { id: 'analytics_data', name: '分析与自定义库', division: 'research', icon: 'database' },
+  { id: 'financial_docs', name: '公告、资讯与研报', division: 'research', icon: 'newspaper' },
+  { id: 'economic_data', name: '宏观与配置数据', division: 'research', icon: 'globe' },
+  { id: 'analytics_data', name: '通用结构化取数', division: 'research', icon: 'database' },
+  { id: 'derivatives_data', name: '衍生品与大宗商品', division: 'assets', icon: 'layers' },
+  { id: 'industry_alt_data', name: '产业链与另类数据', division: 'research', icon: 'radar' },
+  { id: 'quant_factor_data', name: '量化因子与风险模型', division: 'research', icon: 'database' },
 ];
 
 const DATAHUB_DOMAIN_BY_ID = new Map(DATAHUB_DOMAINS_CATALOG.map((d) => [d.id, d]));
 
 const DATAHUB_TOOL_TITLES: Record<string, string> = {
-  search_stocks: '股票池筛选',
-  get_stock_price_indicators: '股票行情与估值指标',
-  get_stock_kline: '股票历史 K 线',
-  get_stock_quote: '股票实时快照',
-  get_stock_basicinfo: '股票档案与 F10',
-  get_stock_fundamentals: '股票多期基本面',
-  get_stock_equity_holders: '股东户数与十大股东',
-  get_stock_events: '停复牌与分红事件',
-  get_stock_technicals: '个股资金与技术指标',
-  get_risk_metrics: '波动率与风险指标',
-  get_stock_financials: 'A 股与美股财务报表',
-  get_stock_market_snapshot: '全市场行情快照',
-  get_stock_limit_up_pool: '涨停池',
-  get_stock_billboard: '个股龙虎榜',
-  get_stock_company_profile: '公司概况与主营',
-  get_stock_fund_flow: '个股资金流向',
-  get_stock_margin_trading: '个股融资融券',
-  search_assets: 'A 股代码检索',
+  search_assets: '跨资产代码与合约检索',
   get_trading_calendar: '权威交易日历',
-  search_funds: '基金池筛选',
-  get_fund_price_indicators: '基金净值与行情指标',
-  get_fund_kline: '基金历史净值与 K 线',
-  get_fund_quote: '基金实时估值与快照',
-  get_fund_info: '基金档案与费率',
-  get_fund_financials: '基金净值与分红拆分',
-  get_fund_holdings: '基金重仓与持仓明细',
-  get_fund_performance: '基金阶段业绩与排名',
-  get_fund_holders: '基金持有人结构',
-  get_fund_company_info: '基金公司档案',
-  get_fund_detail: '基金综合详情',
-  get_index_price_indicators: '全球与核心指数集',
+  get_stock_quote: '股票实时快照与分时',
+  get_stock_kline: '股票历史与近端 K 线',
+  get_stock_profile: '公司档案与经营要点',
+  get_stock_financials: 'A/港/美股财务报表与指标',
+  get_stock_holders_events: '股东结构与停复牌分红事件',
+  get_stock_flow_margin: '个股资金流向与融资融券',
+  get_stock_board: '涨停池与个股龙虎榜',
+  get_stock_consensus: '卖方一致预期与评级变动',
+  get_stock_risk_metrics: '股票波动率与风险指标',
+  get_fund_quote: '基金实时估值与 ETF 分时',
+  get_fund_kline: '基金净值走势与 ETF K 线',
+  get_fund_detail: '基金档案、净值、分红与持仓',
+  get_index_quote: '指数快照、看板集合与分时',
   get_index_kline: '指数历史日 K 线',
-  get_index_quote: '指数最新行情快照',
-  get_index_basicinfo: '指数与行业板块成分',
-  get_index_fundamentals: '指数基本面与估值',
-  get_index_technicals: '板块资金与指数技术',
-  get_industry_classification_snapshot: '沪深行业分类列表',
-  get_bond_basicinfo: '债券基本档案',
-  get_bond_issuer_info: '发债主体资料',
-  get_bond_market_data: '债券行情与估值',
-  get_bond_financial_data: '发债主体财务',
-  get_company_announcements: '上市公司公告检索',
-  get_financial_news: '财经电报快讯',
-  get_stock_disclosure: '个股公告列表与正文',
-  search_announcements: '岗底斯公告检索',
-  get_stock_news: '个股关联资讯快照',
-  search_research_reports: '内资研报检索',
-  read_research_report: '研报全文与长摘要',
-  get_earnings_transcript: '港美股业绩电话会纪要',
-  get_intel_feed: '情报雷达与精选事件',
-  get_economic_data: '中美与全球宏观序列',
-  get_economic_series: '官方宏观指标序列',
-  get_economic_calendar: '跨市场经济日历',
-  get_financial_data: '库表结构与只读查询',
-  search_derivatives: '期货与期权合约检索',
+  get_index_profile: '板块列表、成分与资金流',
+  get_industry_classification: '沪深行业分类映射',
+  get_bond_market_data: '债券行情日线与估值',
+  get_bond_basicinfo: '债券基本档案与条款',
+  get_bond_issuer_financials: '发债主体资料与财务',
+  search_announcements: '上市公司公告与正文检索',
+  get_financial_news: '财经快讯、个股资讯与舆情',
+  get_intel_feed: '情报雷达与事件早报流',
+  search_research_reports: '卖方研报检索（知丘/岗底斯）',
+  read_research_report: '研报全文、原版 PDF 与 DocQA',
+  get_earnings_transcript: '业绩会/路演纪要与会议日历',
+  search_wechat_articles: '投研公众号文章与正文',
+  get_economic_series: '中美与全球官方宏观序列',
+  get_economic_calendar: '跨市场经济与官方发布日历',
+  get_macro_allocation_signals: '六周期、多资产配置与黄金择时',
+  get_database_schema: '数仓库表与列结构探测',
+  query_database_table: '受控只读单表查询',
+  query_external_dataset: '外部受管数据集通用调用',
   get_futures_kline: '期货日线与结算价',
   get_futures_positions: '期货持仓、仓单与基差',
   get_option_chain: '期权链、IV 与希腊字母',
   get_commodity_spot: '大宗商品与黄金现货',
   get_commodity_fundamentals: '大宗商品持仓与供需库存',
-  get_industry_chain_metrics: 'AI 与半导体产业链景气',
+  get_industry_chain_metrics: '科技供应链与知丘产业链图谱',
   get_prediction_market_odds: '预测市场事件概率',
-  get_global_fund_flows: '美国 ICI 基金资金流',
+  get_global_fund_flows: '美国 ICI 共同基金资金流',
+  search_quant_factors: '多源量化因子目录检索',
+  get_quant_factor_values: '因子日度/高频取值与回测',
+  get_risk_model: 'Barra CNE6 多因子风险模型',
+  get_quant_portfolios_signals: '指增/ETF 轮动、风格与 AI 打分',
+  search_quant_papers: '金工学术论文与因子研报',
 };
 
 const DATAHUB_SOURCE_LABELS: Record<string, string> = {
@@ -438,7 +423,11 @@ const DATAHUB_SOURCE_LABELS: Record<string, string> = {
   market_store: '本地行情库',
   warehouse: '本地研究数据仓',
   local_postgres: '本地研究数据仓',
-  mysql: '外部 MySQL',
+  mysql: '华源金工因子库（MySQL）',
+  gsdatabase: '国盛金工 GSDatabase',
+  zhiqiu_reports: '知丘研报',
+  zhiqiu_wechat: '知丘公众号',
+  zhiqiu_transcript: '知丘纪要',
   openbb: 'OpenBB',
 };
 
@@ -2979,21 +2968,25 @@ function PlansSection({ props }: { props: SkillsWorkspaceComponentProps }) {
         </div>
       </details>
 
-      <GlassCard title="通用 Automation" subtitle="研究失败只允许手动重试；外发失败不会改变研究结果。">
+      <section className="rwb-plans-section" aria-label="通用 Automation">
+        <div className="rwb-plans-sec-head">
+          <h2>通用 Automation</h2>
+          <p className="rwb-muted-sm">研究失败只允许手动重试；外发失败不会改变研究结果。</p>
+        </div>
         {plans.length ? (
-          <div className="rwb-skills-grid">
+          <div className="rwb-plans-list">
             {plans.map((plan) => (
-              <GlassCard
-                key={plan.id}
-                compact
-                title={plan.name}
-                subtitle={`${plan.targetKind} · ${plan.targetId}`}
-                actions={
-                  <Badge tone={plan.enabled ? 'success' : 'neutral'} size="sm">
-                    {plan.enabled ? '已启用' : '已停用'}
-                  </Badge>
-                }
-                footer={
+              <article key={plan.id} className="rwb-plan-row">
+                <div className="rwb-plan-row-head">
+                  <div className="rwb-plan-title-group">
+                    <strong>{plan.name}</strong>
+                    <span className="rwb-muted-sm">
+                      {plan.targetKind} · {plan.targetId}
+                    </span>
+                    <Badge tone={plan.enabled ? 'success' : 'neutral'} size="sm">
+                      {plan.enabled ? '已启用' : '已停用'}
+                    </Badge>
+                  </div>
                   <div className="rwb-action-row">
                     <Button
                       size="sm"
@@ -3024,9 +3017,8 @@ function PlansSection({ props }: { props: SkillsWorkspaceComponentProps }) {
                       移除
                     </Button>
                   </div>
-                }
-              >
-                <dl className="rwb-detail-facts">
+                </div>
+                <dl className="rwb-detail-facts rwb-plan-facts">
                   <div>
                     <dt>锁定版本</dt>
                     <dd>{plan.targetVersion ? `v${String(plan.targetVersion)}` : '—'}</dd>
@@ -3044,7 +3036,7 @@ function PlansSection({ props }: { props: SkillsWorkspaceComponentProps }) {
                     <dd>{plan.deliveryStatus || '尚未交付'}</dd>
                   </div>
                 </dl>
-              </GlassCard>
+              </article>
             ))}
           </div>
         ) : (
@@ -3052,13 +3044,17 @@ function PlansSection({ props }: { props: SkillsWorkspaceComponentProps }) {
             <p>从已发布的 Skill、Workflow 或报告 Workflow 创建版本锁定的运行计划。</p>
           </StateView>
         )}
-      </GlassCard>
+      </section>
 
-      <GlassCard title="最近运行记录" subtitle="研究状态与交付状态分别记录；失败研究仅支持显式手动重试。">
+      <section className="rwb-plans-section" aria-label="最近运行记录">
+        <div className="rwb-plans-sec-head">
+          <h2>最近运行记录</h2>
+          <p className="rwb-muted-sm">研究状态与交付状态分别记录；失败研究仅支持显式手动重试。</p>
+        </div>
         {runs.length ? (
-          <div className="rwb-stack-sm">
+          <div className="rwb-plans-list">
             {runs.map((run) => (
-              <div key={run.id} className="rwb-list-row">
+              <div key={run.id} className="rwb-list-row rwb-plan-compact-row">
                 <div>
                   <strong>{run.id}</strong>
                   <p className="rwb-muted-sm">
@@ -3082,13 +3078,17 @@ function PlansSection({ props }: { props: SkillsWorkspaceComponentProps }) {
         ) : (
           <p className="rwb-muted-sm">暂无运行记录。</p>
         )}
-      </GlassCard>
+      </section>
 
-      <GlassCard title="旧报告日程" subtitle="迁移前旧接口持续可用；仅在对应 Automation 保存成功后停用旧日程。">
+      <section className="rwb-plans-section" aria-label="旧报告日程">
+        <div className="rwb-plans-sec-head">
+          <h2>旧报告日程</h2>
+          <p className="rwb-muted-sm">迁移前旧接口持续可用；仅在对应 Automation 保存成功后停用旧日程。</p>
+        </div>
         {legacyItems.length ? (
-          <div className="rwb-stack-sm">
+          <div className="rwb-plans-list">
             {legacyItems.map((item) => (
-              <div key={item.id} className="rwb-list-row">
+              <div key={item.id} className="rwb-list-row rwb-plan-compact-row">
                 <div>
                   <strong>{item.name}</strong>
                   <p className="rwb-muted-sm">
@@ -3119,7 +3119,7 @@ function PlansSection({ props }: { props: SkillsWorkspaceComponentProps }) {
         ) : (
           <p className="rwb-muted-sm">没有待迁移的旧报告日程。</p>
         )}
-      </GlassCard>
+      </section>
     </div>
   );
 }

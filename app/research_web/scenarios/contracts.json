@@ -121,7 +121,7 @@
       "tool_families": [
         "research_read_source",
         "get_financial_news",
-        "get_financial_data",
+        "query_database_table",
         "research_run_script",
         "research_check_quality"
       ],

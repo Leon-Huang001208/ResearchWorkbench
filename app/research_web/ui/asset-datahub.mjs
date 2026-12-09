@@ -1238,9 +1238,9 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       (async () => {
         try {
           const indexSet = isGlobal ? 'global-v1' : 'core-v1';
-          let res = await callTool('get_index_price_indicators', { index_set: indexSet }, { scope: 'market', refresh, signal });
+          let res = await callTool('get_index_quote', { index_set: indexSet }, { scope: 'market', refresh, signal });
           if ((!res.ok || !res.rows.length) && isCurrent()) {
-            res = await callTool('get_index_price_indicators', { index_set: indexSet }, { scope: 'market', refresh: true, signal });
+            res = await callTool('get_index_quote', { index_set: indexSet }, { scope: 'market', refresh: true, signal });
           }
           if (!isCurrent()) return;
           const match = (res.rows || []).find((r) => {
@@ -1270,7 +1270,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           }
         } catch (err) {
           if (!isCurrent()) return;
-          safeLog('asset_datahub_tool_failed', { tool: 'get_index_price_indicators', status: err?.code || 'failed' });
+          safeLog('asset_datahub_tool_failed', { tool: 'get_index_quote', status: err?.code || 'failed' });
         }
       })(),
     ];
@@ -1378,7 +1378,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       })(),
       (async () => {
         try {
-          const res = await callTool('get_fund_info', { asset: symbol }, { scope: 'market', refresh, signal });
+          const res = await callTool('get_fund_detail', { asset: symbol }, { scope: 'market', refresh, signal });
           if (!isCurrent()) return;
           if (res.ok && res.rows.length) {
             entry.fundProfile = res.rows;
@@ -1400,7 +1400,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         } catch (err) {
           if (!isCurrent()) return;
           entry.errors.profile = err?.message || '基金档案读取失败';
-          safeLog('asset_datahub_tool_failed', { tool: 'get_fund_info', status: err?.code || 'failed' });
+          safeLog('asset_datahub_tool_failed', { tool: 'get_fund_detail', status: err?.code || 'failed' });
         }
       })(),
     ];
@@ -2612,7 +2612,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         for (const indexSet of ['global-v1', 'core-v1']) {
           if (ticket !== watchlistGen || controller.signal.aborted) return;
           try {
-            const res = await callTool('get_index_price_indicators', { index_set: indexSet }, { scope: 'market', refresh, signal: controller.signal });
+            const res = await callTool('get_index_quote', { index_set: indexSet }, { scope: 'market', refresh, signal: controller.signal });
             if (res.ok) {
               for (const r of res.rows) {
                 for (const k of [r?.index_id, r?.asset, r?.code]) {

@@ -583,8 +583,8 @@ class ResearchInsightsService:
             async def _one(code: str, name: str, is_wl: bool) -> list[dict[str, Any]]:
                 res = await datahub.query_system(
                     "discovery",
-                    "get_stock_disclosure",
-                    {"asset": code, "dataset": "list", "page": 1},
+                    "search_announcements",
+                    {"asset": code, "view": "disclosure_list", "page": 1},
                     refresh=True,
                 )
                 if not res.get("data_success"):
@@ -721,8 +721,8 @@ class ResearchInsightsService:
             try:
                 res = await datahub.query_system(
                     "discovery",
-                    "get_stock_disclosure",
-                    {"dataset": "body", "article_id": clean_id},
+                    "search_announcements",
+                    {"view": "disclosure_body", "article_id": clean_id},
                     refresh=True,
                 )
                 ds_id = res.get("dataset_id")

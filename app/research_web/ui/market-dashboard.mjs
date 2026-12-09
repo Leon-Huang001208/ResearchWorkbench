@@ -286,7 +286,7 @@ export function createMarketDashboard({ api, onChange = () => {}, getIdentity = 
     await Promise.all([
       (async () => {
         try {
-          const data = await executeDataTool(api, 'get_index_price_indicators', { index_set: 'global-v1', refresh: false }, { scope: 'market', refresh: false, signal: abort.signal });
+          const data = await executeDataTool(api, 'get_index_quote', { index_set: 'global-v1', refresh: false }, { scope: 'market', refresh: false, signal: abort.signal });
           if (valid(ticket)) { state.snapshot = projectGlobalSnapshot(data); delete state.errors.quotes; emit(); }
         } catch (error) {
           if (valid(ticket) && error.name !== 'AbortError') { state.errors.quotes = error.message || '读取失败'; safeLog('market_dashboard_read_failed', { section: 'quotes', status: error.code || 'failed' }); emit(); }
@@ -305,7 +305,7 @@ export function createMarketDashboard({ api, onChange = () => {}, getIdentity = 
     try {
       if (!refreshIntentKey) refreshIntentKey = makeKey();
       const intentKey = refreshIntentKey;
-      const result = await executeDataTool(api, 'get_index_price_indicators', { index_set: 'global-v1', refresh: true }, {
+      const result = await executeDataTool(api, 'get_index_quote', { index_set: 'global-v1', refresh: true }, {
         scope: 'market', refresh: true, key: intentKey, userAction: true, signal: abort.signal,
       });
       if (!valid(ticket)) return;

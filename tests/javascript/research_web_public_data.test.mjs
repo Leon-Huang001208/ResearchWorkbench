@@ -34,16 +34,18 @@ async function fixture(options = {}) {
     approvalReads(){return approvalReads;},approvalRequests(){return approvalRequests;}};
 }
 
-test('all 63 canonical business tools and only the fixed owned CLS wrapper are registered',async()=>{
+test('all 47 canonical business tools and only the fixed owned CLS wrapper are registered',async()=>{
   const f=await fixture();
-  assert.equal(BUSINESS_TOOL_IDS.length,63);
-  assert.equal(f.tools.size,64);
+  assert.equal(BUSINESS_TOOL_IDS.length,47);
+  assert.equal(f.tools.size,48);
   assert.deepEqual([...f.tools.keys()].sort(),[...BUSINESS_TOOL_IDS,'rwb_query_latest_cls_news'].sort());
   assert.ok(f.tools.has('get_stock_kline'));
   assert.ok(!f.tools.has('research_public_data'));
   assert.ok(f.tools.has('get_financial_news'));
   assert.ok(f.tools.has('get_fund_detail'));
-  assert.ok(f.tools.has('get_financial_data'));
+  assert.ok(f.tools.has('query_database_table'));
+  assert.ok(f.tools.has('get_database_schema'));
+  assert.ok(f.tools.has('query_external_dataset'));
   assert.ok(!f.tools.has('datahub_get_fund_data'));
   assert.ok(!f.tools.has('datahub_search_news'));
 });
@@ -96,7 +98,7 @@ test('Office transport waits for the existing native supervisor without extendin
 test('mysql table tool validates nested filters and ordering before HTTP',async()=>{
   const f=await fixture();let calls=0;const original=globalThis.fetch;
   globalThis.fetch=async()=>{calls++;return reply({...dataset,source:'mysql'});};
-  const tool=f.tools.get('get_financial_data');
+  const tool=f.tools.get('query_database_table');
   const valid={database:'factor_db',table:'daily_factor',columns:['code','bp'],filters:[{column:'bp',operator:'gte',value:0.1}],order_by:[{column:'bp',direction:'desc'}]};
   try {
     await tool.execute(valid,f.exec);assert.equal(calls,1);
@@ -297,8 +299,8 @@ test('invalid schema arguments send zero HTTP',async()=>{
     const valid={dataset:'nav',code:'000001'};
     const invalid=[
       null,
-      {dataset:'nav'},
-      {dataset:'nav',code:undefined},
+      {tool:f.tools.get('get_trading_calendar'),args:{start_date:'2026-01-01'}},
+      {tool:f.tools.get('get_trading_calendar'),args:{start_date:'2026-01-01',end_date:undefined}},
       {...valid,unexpected:'value'},
       {dataset:'nav',code:1},
       {dataset:'holdings',code:'000001',year:'2025'},
@@ -567,7 +569,7 @@ test('index schema states exact provider semantics and does not claim live avail
   const f=await fixture();
   const quoteTool=f.tools.get('get_index_quote');
   assert.match(quoteTool.parameters.properties.index.description,/000\/93/);
-  assert.match(quoteTool.parameters.properties.index.description,/begin\/end/);
+  assert.match(quoteTool.parameters.properties.begin.description,/begin\/end/);
   assert.doesNotMatch(quoteTool.description,/目录可调用/);
 });
 
@@ -714,16 +716,15 @@ test('knowledge native caller metadata cannot be supplied through model argument
   } finally {globalThis.fetch=original;}
 });
 
-test('canonical 7-domain business tools register with matching capability schemas and non-colliding source/refresh routing', async () => {
+test('canonical 10-domain business tools register with matching capability schemas and non-colliding source/refresh routing', async () => {
   const selected = [
     'get_stock_quote',
-    'get_stock_company_profile',
-    'get_risk_metrics',
+    'get_stock_profile',
+    'get_stock_risk_metrics',
     'get_bond_basicinfo',
-    'get_economic_data',
-    'get_financial_data',
-    'get_stock_price_indicators',
-    'get_index_price_indicators',
+    'get_economic_series',
+    'query_external_dataset',
+    'get_index_quote',
   ];
   const f = await fixture({ enabledTools: selected });
   for (const id of selected) {
@@ -731,9 +732,9 @@ test('canonical 7-domain business tools register with matching capability schema
   }
   const quote = f.tools.get('get_stock_quote');
   assert.deepEqual(quote.parameters.required, []);
-  const profile = f.tools.get('get_stock_company_profile');
+  const profile = f.tools.get('get_stock_profile');
   assert.ok('dataset' in profile.parameters.properties && 'asset' in profile.parameters.properties);
-  const risk = f.tools.get('get_risk_metrics');
+  const risk = f.tools.get('get_stock_risk_metrics');
   assert.ok('start_date' in risk.parameters.properties && 'end_date' in risk.parameters.properties);
   const bond = f.tools.get('get_bond_basicinfo');
   assert.ok('code' in bond.parameters.properties && 'dataset' in bond.parameters.properties);
@@ -745,35 +746,35 @@ test('canonical 7-domain business tools register with matching capability schema
     return reply({ ...dataset, source: 'ext_finance_mcp', provider: 'ext_finance_mcp' });
   };
   try {
-    // B1 non-collision: EconomicData & FinancialData preserve business `source` inside arguments and route `datahub_source` to top-level `source`.
-    await f.tools.get('get_economic_data').execute(
+    // Non-collision: EconomicSeries & QueryExternalDataset preserve business `source` inside arguments and route `datahub_source` to top-level `source`.
+    await f.tools.get('get_economic_series').execute(
       { source: 'bea_archive', dataset: 'nipa', arguments_json: { params: { table: 'T10101' } }, datahub_source: 'bea_archive' },
       f.exec,
     );
     assert.deepEqual(requests.at(-1), {
       session_id: f.sid,
       call_id: `${f.sid}:call-1`,
-      tool_name: 'get_economic_data',
+      tool_name: 'get_economic_series',
       arguments: { source: 'bea_archive', dataset: 'nipa', arguments_json: { params: { table: 'T10101' } } },
       source: 'bea_archive',
     });
 
-    await f.tools.get('get_financial_data').execute(
+    await f.tools.get('query_external_dataset').execute(
       { source: 'ext_finance_mcp', dataset: 'alpha_query', arguments_json: '{"query":"test"}' },
       f.exec,
     );
     assert.equal(requests.at(-1).source, undefined);
     assert.equal(requests.at(-1).arguments.source, 'ext_finance_mcp');
     await assert.rejects(
-      f.tools.get('get_financial_data').execute({ source: 'invalid_source', dataset: 'alpha_query' }, f.exec),
+      f.tools.get('query_external_dataset').execute({ source: 'invalid_source', dataset: 'alpha_query' }, f.exec),
     );
 
-    // StockPriceIndicators & PriceIndicators preserve business `refresh` inside arguments AND set InternalToolQuery.refresh.
-    await f.tools.get('get_stock_price_indicators').execute({ assets: ['600519.SH'], refresh: true }, f.exec);
+    // StockQuote & IndexQuote preserve business `refresh` inside arguments AND set InternalToolQuery.refresh.
+    await f.tools.get('get_stock_quote').execute({ assets: ['600519.SH'], refresh: true }, f.exec);
     assert.equal(requests.at(-1).refresh, true);
     assert.equal(requests.at(-1).arguments.refresh, true);
 
-    await f.tools.get('get_index_price_indicators').execute({ index_set: 'core-v1', refresh: false }, f.exec);
+    await f.tools.get('get_index_quote').execute({ index_set: 'core-v1', refresh: false }, f.exec);
     assert.equal(requests.at(-1).refresh, undefined);
     assert.equal(requests.at(-1).arguments.refresh, false);
   } finally {

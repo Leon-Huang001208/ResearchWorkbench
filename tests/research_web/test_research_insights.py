@@ -140,13 +140,15 @@ async def test_research_insights_service_aggregates_and_reads_detail():
 
     class FakeDataHub:
         async def query_system(self, scope: str, tool: str, args: dict, *, refresh: bool = False):
-            calls.append((tool, str(args.get("dataset") or args.get("asset") or "")))
-            if tool == "get_stock_disclosure" and args.get("dataset") == "list":
+            calls.append(
+                (tool, str(args.get("view") or args.get("dataset") or args.get("asset") or ""))
+            )
+            if tool == "search_announcements" and args.get("view") == "disclosure_list":
                 return {
                     "data_success": True,
                     "dataset_id": "ds-ann-list",
                 }
-            if tool == "get_stock_disclosure" and args.get("dataset") == "body":
+            if tool == "search_announcements" and args.get("view") == "disclosure_body":
                 return {
                     "data_success": True,
                     "dataset_id": "ds-ann-body",

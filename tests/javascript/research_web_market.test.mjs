@@ -192,7 +192,7 @@ test('fast refresh does not reset or starve the sixty second sector timer', asyn
   assert.ok(h.timers.has(slow[0]));
   const forceTools = h.calls.filter(call => call.path.startsWith('/data/tools/') && call.options.body?.refresh === true).map(c => c.path);
   assert.ok(forceTools.includes('/data/tools/get_stock_quote/execute'));
-  assert.ok(forceTools.includes('/data/tools/get_index_price_indicators/execute'));
+  assert.ok(forceTools.includes('/data/tools/get_index_quote/execute'));
   h.controller.dispose();
 });
 
@@ -246,21 +246,21 @@ test('flow period and kind controls request the selected supplier scope', async 
 test('legacy-only overview upgrades terminal indices once during lunch without altering other sections', async () => {
   const snapshot = data({ market_state: { state: 'lunch' }, sections: Object.fromEntries(['quotes', 'indices', 'industry', 'concept', 'calendar'].map(key => [key, section()])) });
   const h = harness(snapshot), request = h.controller.api.request;
-  h.controller.api.request = async (path, options = {}) => path === '/data/tools/get_index_price_indicators/execute' && !options.body?.refresh ? { data_success: true, status: 'complete', payload: { default_set: 'terminal-v2', items: [], default_pins: [] }, rows: [] } : request(path, options);
+  h.controller.api.request = async (path, options = {}) => path === '/data/tools/get_index_quote/execute' && !options.body?.refresh ? { data_success: true, status: 'complete', payload: { default_set: 'terminal-v2', items: [], default_pins: [] }, rows: [] } : request(path, options);
   await h.controller.activate({ marketView: 'overview' }); await new Promise(resolve => setImmediate(resolve));
-  const writes = h.calls.filter(call => call.path === '/data/tools/get_index_price_indicators/execute' && call.options.body?.refresh === true);
+  const writes = h.calls.filter(call => call.path === '/data/tools/get_index_quote/execute' && call.options.body?.refresh === true);
   assert.equal(writes.length, 1); assert.deepEqual(writes[0].options.body.arguments, { index_set: 'terminal-v2', refresh: true });
   assert.equal(h.controller.state.snapshot.sections.indices, snapshot.sections.indices);
   h.controller.setPaused(true); h.controller.setPaused(false); await new Promise(resolve => setImmediate(resolve));
-  assert.equal(h.calls.filter(call => call.path === '/data/tools/get_index_price_indicators/execute' && call.options.body?.refresh === true).length, 1, 'a retained legacy gap must not cause an automatic retry');
+  assert.equal(h.calls.filter(call => call.path === '/data/tools/get_index_quote/execute' && call.options.body?.refresh === true).length, 1, 'a retained legacy gap must not cause an automatic retry');
   h.controller.dispose();
 });
 
 test('existing initial collection merges the terminal upgrade instead of starting a second POST', async () => {
   const h = harness(data({ sections: { indices: section() } })), request = h.controller.api.request;
-  h.controller.api.request = async (path, options = {}) => path === '/data/tools/get_index_price_indicators/execute' && !options.body?.refresh ? { data_success: true, status: 'complete', payload: { default_set: 'terminal-v2', items: [], default_pins: [] }, rows: [] } : request(path, options);
+  h.controller.api.request = async (path, options = {}) => path === '/data/tools/get_index_quote/execute' && !options.body?.refresh ? { data_success: true, status: 'complete', payload: { default_set: 'terminal-v2', items: [], default_pins: [] }, rows: [] } : request(path, options);
   await h.controller.activate({ marketView: 'overview' }); await new Promise(resolve => setImmediate(resolve));
-  const writes = h.calls.filter(call => call.path === '/data/tools/get_index_price_indicators/execute' && call.options.body?.refresh === true); assert.equal(writes.length, 1);
+  const writes = h.calls.filter(call => call.path === '/data/tools/get_index_quote/execute' && call.options.body?.refresh === true); assert.equal(writes.length, 1);
   assert.equal(writes[0].options.body.arguments.index_set, 'terminal-v2');
   h.controller.dispose();
 });
@@ -270,13 +270,13 @@ test('late catalog completion after leaving, hiding or pausing cannot start an i
     let finish;
     const snapshot = data({ market_state: { state: 'closed' }, sections: Object.fromEntries(['quotes', 'indices', 'industry', 'concept', 'calendar'].map(key => [key, section()])) });
     const h = harness(snapshot), request = h.controller.api.request;
-    h.controller.api.request = async (path, options = {}) => path === '/data/tools/get_index_price_indicators/execute' && !options.body?.refresh ? new Promise(resolve => { finish = resolve; }) : request(path, options);
+    h.controller.api.request = async (path, options = {}) => path === '/data/tools/get_index_quote/execute' && !options.body?.refresh ? new Promise(resolve => { finish = resolve; }) : request(path, options);
     await h.controller.activate({ marketView: 'overview' });
     if (action === 'leave') h.controller.cancel();
     else if (action === 'hide') { h.doc.hidden = true; h.controller.cancel(false); }
     else h.controller.setPaused(true);
     finish({ data_success: true, status: 'complete', payload: { default_set: 'terminal-v2', items: [], default_pins: [] }, rows: [] }); await new Promise(resolve => setImmediate(resolve));
-    assert.equal(h.calls.filter(call => call.path === '/data/tools/get_index_price_indicators/execute' && call.options.body?.refresh === true).length, 0, action);
+    assert.equal(h.calls.filter(call => call.path === '/data/tools/get_index_quote/execute' && call.options.body?.refresh === true).length, 0, action);
     h.controller.dispose();
   }
 });
@@ -331,7 +331,7 @@ test('index chart starts with three comparisons while all 24 real-series control
   const snapshot = data({ sections: Object.fromEntries(['quotes', 'indices', 'industry', 'concept', 'calendar'].map(key => [key, section(key === 'indices' ? indexRows : [])])) });
   const h = harness(snapshot);
   const baseRequest = h.controller.api.request;
-  h.controller.api.request = async (path, options = {}) => path === '/data/tools/get_index_price_indicators/execute'
+  h.controller.api.request = async (path, options = {}) => path === '/data/tools/get_index_quote/execute'
     ? { ...toolPayloadFor(path, options.body), rows: indexRows }
     : baseRequest(path, options);
   await h.controller.activate({ marketView: 'overview' });

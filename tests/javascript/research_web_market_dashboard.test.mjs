@@ -12,7 +12,7 @@ const row = { index_id: 'SSE', market: 'CN', name: '上证综指', price: 4000, 
 const result = { version: 'market-six-axis-v1', index_id: 'SSE', as_of: '2026-11-04', research_score: 72, effective_score: null, total_score: null, formal_score_enabled: false, production_enabled: false, activation_status: 'NOT_ACTIVATED', axes: { trend: { score: 85, status: 'available' } } };
 function mockAPI(overrides = {}) {
   const calls = [];
-  return { calls, async request(path, options = {}) { calls.push({ path, options }); if (overrides[path]) return overrides[path](options); if (path === '/data/tools/get_index_price_indicators/execute') return { data_success: true, status: 'complete', rows: [row], provider: 'global_indices', as_of: '2026-11-06T12:00:00Z', retrieved_at: '2026-11-06T12:00:00Z', provider_metadata: { stale: true, complete: true } }; if (['/market-scores/profiles','/market-scores/initial-evidence','/events/coverage'].includes(path)) return { items: [] }; if (path.startsWith('/market-scores/runs?')) return { historical_only: true, items: [{ id: 'saved', payload: { request: { index_id: 'SSE' }, result: { research_score: 99 } } }] }; if (path === '/market-scores/runs/saved') return { id: 'saved', current_eligibility: result, payload: { result: { research_score: 99 } } }; if (path.startsWith('/events/timeline?')) return { items: [], next_cursor: null }; throw new Error(`unexpected ${path}`); } };
+  return { calls, async request(path, options = {}) { calls.push({ path, options }); if (overrides[path]) return overrides[path](options); if (path === '/data/tools/get_index_quote/execute') return { data_success: true, status: 'complete', rows: [row], provider: 'global_indices', as_of: '2026-11-06T12:00:00Z', retrieved_at: '2026-11-06T12:00:00Z', provider_metadata: { stale: true, complete: true } }; if (['/market-scores/profiles','/market-scores/initial-evidence','/events/coverage'].includes(path)) return { items: [] }; if (path.startsWith('/market-scores/runs?')) return { historical_only: true, items: [{ id: 'saved', payload: { request: { index_id: 'SSE' }, result: { research_score: 99 } } }] }; if (path === '/market-scores/runs/saved') return { id: 'saved', current_eligibility: result, payload: { result: { research_score: 99 } } }; if (path.startsWith('/events/timeline?')) return { items: [], next_cursor: null }; throw new Error(`unexpected ${path}`); } };
 }
 const click = dataset => ({ preventDefault() {}, target: { closest: () => ({ dataset }) } });
 
@@ -31,7 +31,7 @@ test('mount reads cached global snapshot, profiles, current run eligibility and 
   const dashboard = createMarketDashboard({ api, now, setTimer() { timers++; } });
   await dashboard.activate();
   assert.equal(api.calls.filter(call => call.options.body?.refresh === true).length, 0);
-  const readExec = api.calls.find(call => call.path === '/data/tools/get_index_price_indicators/execute');
+  const readExec = api.calls.find(call => call.path === '/data/tools/get_index_quote/execute');
   assert.deepEqual(readExec.options.body.arguments, { index_set: 'global-v1', refresh: false });
   assert.equal(readExec.options.body.refresh, false);
   assert.equal(timers, 0);
@@ -52,15 +52,15 @@ test('mount reads cached global snapshot, profiles, current run eligibility and 
 test('refresh is explicit, keeps global index identity and passes refresh=true with idempotency key', async () => {
   const api = mockAPI();
   const dashboard = createMarketDashboard({ api, now }); await dashboard.activate(); await dashboard.refresh();
-  const writes = api.calls.filter(call => call.path === '/data/tools/get_index_price_indicators/execute' && call.options.body?.refresh === true);
+  const writes = api.calls.filter(call => call.path === '/data/tools/get_index_quote/execute' && call.options.body?.refresh === true);
   assert.equal(writes.length, 1);
   assert.deepEqual(writes[0].options.body.arguments, { index_set: 'global-v1', refresh: true });
   assert.equal(writes[0].options.body.scope, 'market');
   assert.equal(writes[0].options.userAction, true);
   assert.equal(typeof writes[0].options.key, 'string'); assert.ok(writes[0].options.key.length >= 8);
-  assert.equal(api.calls.filter(call => call.path === '/data/tools/get_index_price_indicators/execute').length, 2);
+  assert.equal(api.calls.filter(call => call.path === '/data/tools/get_index_quote/execute').length, 2);
   dashboard.state.replay = '2026-11-04'; await dashboard.refresh();
-  assert.equal(api.calls.filter(call => call.path === '/data/tools/get_index_price_indicators/execute' && call.options.body?.refresh === true).length, 1);
+  assert.equal(api.calls.filter(call => call.path === '/data/tools/get_index_quote/execute' && call.options.body?.refresh === true).length, 1);
   dashboard.cancel();
 });
 
@@ -84,11 +84,11 @@ test('replay truncates genuine closed bars and replaces all future quote fields;
 
 test('late responses cannot repopulate a left route or another account', async () => {
   let resolve; let identity = 'first';
-  const api = mockAPI({ '/data/tools/get_index_price_indicators/execute': () => new Promise(done => { resolve = done; }) });
+  const api = mockAPI({ '/data/tools/get_index_quote/execute': () => new Promise(done => { resolve = done; }) });
   const dashboard = createMarketDashboard({ api, now, getIdentity: () => identity });
   const opening = dashboard.activate(); dashboard.cancel(); resolve({ data_success: true, status: 'complete', rows: [{ index_id: 'SECRET' }] }); await opening;
   assert.equal(dashboard.state.snapshot, null);
-  identity = 'second'; api.request = async path => path === '/data/tools/get_index_price_indicators/execute' ? { data_success: true, status: 'complete', rows: [] } : { items: [] };
+  identity = 'second'; api.request = async path => path === '/data/tools/get_index_quote/execute' ? { data_success: true, status: 'complete', rows: [] } : { items: [] };
   await dashboard.activate(); assert.deepEqual(dashboard.state.scores, {}); dashboard.cancel();
 });
 
@@ -209,7 +209,7 @@ test('refresh transport sends stable idempotency header; unknown response is nev
   const requests = []; let unknown = true;
   const api = createAPI({ logger() {}, fetcher: async (url, options) => {
     requests.push({ url, options });
-    if (url.endsWith('/data/tools/get_index_price_indicators/execute')) {
+    if (url.endsWith('/data/tools/get_index_quote/execute')) {
       const body = JSON.parse(options?.body || '{}');
       if (body.refresh) { if (unknown) throw new Error('network outcome unknown'); }
       return new Response(JSON.stringify({ data_success: true, status: 'complete', rows: [] }), { status: 200 });
@@ -218,7 +218,7 @@ test('refresh transport sends stable idempotency header; unknown response is nev
   } });
   let keys = 0; const dashboard = createMarketDashboard({ api, now, makeKey: () => `stable-refresh-key-${++keys}` });
   await dashboard.activate(); await dashboard.refresh();
-  const isForceWrite = call => call.url.endsWith('/data/tools/get_index_price_indicators/execute') && JSON.parse(call.options.body || '{}').refresh === true;
+  const isForceWrite = call => call.url.endsWith('/data/tools/get_index_quote/execute') && JSON.parse(call.options.body || '{}').refresh === true;
   assert.equal(requests.filter(isForceWrite).length, 1);
   unknown = false; await dashboard.refresh();
   const writes = requests.filter(isForceWrite);
@@ -278,7 +278,7 @@ test('filter first-page pending invalidates old cursor and rejects more until th
 test('confirmed reader cancellation retires its idempotency intent before returning to refresh', async () => {
   const api = mockAPI(), original = api.request.bind(api), keys = []; let resolveFirst; let firstSignal;
   api.request = async (path, options = {}) => {
-    if (path === '/data/tools/get_index_price_indicators/execute' && options.body?.refresh) {
+    if (path === '/data/tools/get_index_quote/execute' && options.body?.refresh) {
       keys.push(options.key);
       if (keys.length === 1) {
         firstSignal = options.signal;

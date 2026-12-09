@@ -948,8 +948,8 @@ async def test_qa_tools_canonical_52_read_scope_legacy_replay_and_search_trackin
         "qa:t1:1",
     )
     assert res["data"]["status"] == "complete"
-    assert captured_queries[-1].capability == "external_data"
-    assert captured_queries[-1].source == "ext_finance_mcp"
+    assert captured_queries[-1].capability == "search_research"
+    assert captured_queries[-1].source == "zhiqiu_reports"
     assert store.session(sid).get("web_search_sources")
 
     # Historical qa_tool_scope with legacy datahub_* IDs still replays read-only.

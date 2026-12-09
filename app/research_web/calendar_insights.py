@@ -654,8 +654,8 @@ class CalendarInsightsService:
             async def _one_stock(code: str, name: str) -> list[dict[str, Any]]:
                 res = await datahub.query_system(
                     "discovery",
-                    "get_stock_disclosure",
-                    {"asset": code, "dataset": "list", "page": 1},
+                    "search_announcements",
+                    {"asset": code, "view": "disclosure_list", "page": 1},
                     refresh=True,
                 )
                 if not res.get("data_success"):

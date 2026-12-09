@@ -22,7 +22,7 @@
 
 ## MCP 工具找不到或无权
 
-先核对 RWB 实例地址、应用身份与当前授权，再执行 `tools/list`。只有 `rwb.read` 时，先完成已授权资料读取。需要发起新的数据查询时，请管理员核对 `rwb.data.configured` 授权与来源配置；可调用工具以当前授权返回的列表为准。见 [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-mcp.html)。
+先核对 RWB 实例地址、应用身份与当前授权，再执行 `tools/list`。只有 `rwb.read` 时，先完成已授权资料读取。需要发起新的数据查询时，请管理员核对 `rwb.data.configured` 授权与来源配置；可调用工具以当前授权返回的列表为准。见 [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-datahub-tools.html)。
 
 ## 搜索没有结果
 

@@ -11,7 +11,7 @@ def documentation_paths():
         "reference-data",
         "reference-data-sources",
         "reference-skills",
-        "reference-mcp",
+        "reference-datahub-tools",
         "reference-api",
         "architecture-guide",
         "design-weknora-datahub",
@@ -104,6 +104,7 @@ def documentation_paths():
         "get-financial-data",
         "derivatives",
         "industry-alt",
+        "quant-factor",
         "search-derivatives",
         "get-futures-kline",
         "get-futures-positions",
@@ -113,6 +114,16 @@ def documentation_paths():
         "get-industry-chain-metrics",
         "get-prediction-market-odds",
         "get-global-fund-flows",
+        "search-quant-factors",
+        "get-quant-factor-values",
+        "get-cne6-risk-model",
+        "get-ai-alpha-scores",
+        "get-gold-timing-signals",
+        "search-quant-papers",
+        "get-gs-quant-factors",
+        "get-gs-quant-portfolios",
+        "get-gs-style-industry-rotation",
+        "get-gs-macro-allocation",
     ]
     skill_categories = [
         "document-research",
@@ -138,7 +149,7 @@ def documentation_paths():
     ]
     pages += ["reference-skills-" + category for category in skill_categories]
     pages += ["reference-api-" + domain for domain in domains]
-    pages += ["reference-mcp-" + subpage for subpage in mcp_subpages]
+    pages += ["reference-datahub-tools-" + subpage for subpage in mcp_subpages]
     return {"outputs/research-web-architecture/" + page + ".html" for page in pages} | {
         "scripts/build_documentation_center.mjs",
         "scripts/documentation_center.py",

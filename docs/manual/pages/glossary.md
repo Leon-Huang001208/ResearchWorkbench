@@ -43,4 +43,4 @@
 
 ## 如何组合使用
 
-例如，研究一家公司时，可先在 [Skills（研究技能）](../../../outputs/research-web-architecture/reference-skills.html) 中挑选方法与输入约定，再通过 [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-mcp.html) 发起已获准的数据查询（经 HTTP 或 MCP），在 [数据字段与口径](../../../outputs/research-web-architecture/reference-data.html) 核对单位、缺失与 PIT 限制，并将经批准分享的冻结快照与研究档案交由外部客户端或下游报告流程复用。
+例如，研究一家公司时，可先在 [Skills（研究技能）](../../../outputs/research-web-architecture/reference-skills.html) 中挑选方法与输入约定，再通过 [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-datahub-tools.html) 发起已获准的数据查询（经 HTTP 或 MCP），在 [数据字段与口径](../../../outputs/research-web-architecture/reference-data.html) 核对单位、缺失与 PIT 限制，并将经批准分享的冻结快照与研究档案交由外部客户端或下游报告流程复用。

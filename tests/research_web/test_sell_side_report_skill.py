@@ -185,7 +185,7 @@ def test_builtin_metadata_text_boundaries_and_reviewed_resources(api):
             "web_search",
             "search_research_reports",
             "read_research_report",
-            "get_stock_disclosure",
+            "search_announcements",
             "get_stock_financials",
             "get_financial_news",
         ],

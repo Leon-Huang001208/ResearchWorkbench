@@ -16,11 +16,11 @@ description: 拆解银行净息差与资产质量、险企利差与 NBV、券商
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；字段缺失时如实标注缺口，严禁编造数据）：
 - `search_assets`：定位银行、保险、券商与地产标的及可比同业代码
 - `get_stock_financials`：获取多期金融/地产财务报表与核心经营数据
-- `get_stock_fundamentals`：获取 PB、PE、ROE、股息率与历史估值分位
+- `get_stock_financials`：获取 PB、PE、ROE、股息率与历史估值分位
 - `get_bond_market_data`：获取国债收益率曲线、信用利差与地产/金融债行情数据
-- `get_bond_financial_data`：获取发行人债券财务指标与偿债能力参考
+- `get_bond_issuer_financials`：获取发行人债券财务指标与偿债能力参考
 - `get_economic_series`：获取社融、M2、LPR、房地产开发投资与销售等宏观金融序列
-- `get_industry_classification_snapshot`：获取金融与地产细分板块表现及同业样本
+- `get_industry_classification`：获取金融与地产细分板块表现及同业样本
 - `search_announcements`：核验分红派息、资本补充债、展期兑付、月度经营与监管公告
 - `get_financial_news`：获取货币政策、化债、保险预定利率与地产调控快讯
 - `research_run_script`：进行息差/利率敏感性、拨备反哺利润及债务到期压力测算

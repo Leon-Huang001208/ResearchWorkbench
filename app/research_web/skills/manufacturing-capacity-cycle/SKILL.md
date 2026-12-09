@@ -16,10 +16,10 @@ description: 分析制造业与新能源行业的在建工程周期、产能利�
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；字段缺失时如实标注缺口，严禁编造数据）：
 - `search_assets`：定位产业链龙头及可比二三线公司代码
 - `get_stock_financials`：获取固定资产、在建工程、资本开支、经营现金流、存货与毛利率数据
-- `get_stock_fundamentals`：获取 ROE、资产负债率与历史估值分位
-- `get_industry_classification_snapshot`：获取制造/新能源细分行业快照与成分清单
+- `get_stock_financials`：获取 ROE、资产负债率与历史估值分位
+- `get_industry_classification`：获取制造/新能源细分行业快照与成分清单
 - `get_industry_chain_metrics`：获取产业链上下游价格与景气跟踪指标
-- `get_stock_fund_flow`：观察细分板块龙头资金流与机构关注度变化
+- `get_stock_flow_margin`：观察细分板块龙头资金流与机构关注度变化
 - `search_announcements`：核验扩产终止、产能技改、大额订单与资产减值公告
 - `search_research_reports`：检索产能供需测算与产业链深度研究线索
 - `get_financial_news`：获取行业自律、招标价格与海外关税政策动态

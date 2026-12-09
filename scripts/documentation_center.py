@@ -532,6 +532,7 @@ MCP_DOMAIN_SPECS = (
     ("analytics_data", "analytics", "analytics_data · 通用结构化取数"),
     ("derivatives_data", "derivatives", "derivatives_data · 衍生品与大宗商品"),
     ("industry_alt_data", "industry-alt", "industry_alt_data · 产业链与另类数据"),
+    ("quant_factor_data", "quant-factor", "quant_factor_data · 量化因子与风险模型"),
 )
 
 MCP_STATUS_BADGE_CLASS = {
@@ -558,14 +559,14 @@ def _mcp_tool_meta_bar(domain_slug, domain_title, tool_info):
         f'<span class="mcp-badge {badge_cls}">{html.escape(badge_label)}</span>'
         f'<a href="{domain_slug}.html">{html.escape(domain_title)}</a>'
         '<a href="reference-api-datahub.html">HTTP 统一执行接口</a>'
-        '<a href="reference-mcp.html#cli-调用入口rwb-data">CLI 调用（./rwb data）</a>'
+        '<a href="reference-datahub-tools.html#cli-调用入口rwb-data">CLI 调用（./rwb data）</a>'
         '<a href="reference-data-sources.html">数据源清单</a>'
         "</div>"
     )
 
 
 def split_mcp_reference(markdown, parent, catalog):
-    """Split docs/manual/pages/reference-mcp.md into overview, domain, and tool subpages."""
+    """Split docs/manual/pages/reference-datahub-tools.md into overview, domain, and tool subpages."""
     parts = re.split(r"(?m)^(?=## )", markdown)
     intro = parts[0].strip()
     sections = parts[1:]
@@ -589,7 +590,7 @@ def split_mcp_reference(markdown, parent, catalog):
             raise ValueError(f"DataHub domain missing from catalog SSOT: {domain_id}")
         dom_info = catalog_domains[domain_id]
         short_slug, domain_title = domain_lookup[domain_id]
-        domain_slug = "reference-mcp-" + short_slug
+        domain_slug = "reference-datahub-tools-" + short_slug
         tool_parts = re.split(r"(?m)^(?=### )", section)
         domain_intro = re.sub(r"\A## [^\n]+\n*", "", tool_parts[0]).strip()
         tools = []
@@ -601,7 +602,7 @@ def split_mcp_reference(markdown, parent, catalog):
             if tool_name not in catalog_tools:
                 raise ValueError(f"DataHub tool missing from catalog SSOT: {tool_name}")
             tool_info = catalog_tools[tool_name]
-            tool_slug = "reference-mcp-" + tool_name.replace("_", "-")
+            tool_slug = "reference-datahub-tools-" + tool_name.replace("_", "-")
             tool_body_md = re.sub(
                 r"(?m)^#### ([^\n]+?)（" + re.escape(tool_name) + r"）\s*$",
                 r"## \1",
@@ -644,7 +645,7 @@ def split_mcp_reference(markdown, parent, catalog):
             '<div class="mcp-meta-bar">'
             f'<span class="mcp-badge {d_badge_cls}">{html.escape(d_badge_label)}</span>'
             f'<span class="mcp-badge">{len(tools)} 个工具</span>'
-            '<a href="reference-mcp.html">返回七域总览</a>'
+            '<a href="reference-datahub-tools.html">返回十域总览</a>'
             '<a href="reference-data-sources.html">核对数据源状态</a>'
             "</div>"
         )
@@ -674,7 +675,7 @@ def split_mcp_reference(markdown, parent, catalog):
         for domain in domains
     )
     intro_and_header_md = (
-        f"{intro}\n\n## Wind 七域业务工具总览\n\n"
+        f"{intro}\n\n## DataHub 十域业务工具总览\n\n"
         "点击任意业务域进入域索引页，或直接点击工具名进入该工具的文档。"
     )
     table_rows = [
@@ -953,7 +954,7 @@ def build(root, legacy):
             page["body"] = data_sources(root)
             continue
         raw_md = read(root, f"docs/manual/pages/{page['slug']}.md")
-        if page["slug"] == "reference-mcp":
+        if page["slug"] == "reference-datahub-tools":
             overview_html, mcp_domains, mcp_subpages = split_mcp_reference(
                 raw_md, page, datahub_catalog
             )
@@ -1156,10 +1157,11 @@ def build(root, legacy):
                             + "</a>"
                         )
                     sidebar += "</div></details>"
-                elif item["slug"] == "reference-mcp":
+                elif item["slug"] == "reference-datahub-tools":
                     mcp_open = (
                         " open"
-                        if slug == "reference-mcp" or slug.startswith("reference-mcp-")
+                        if slug == "reference-datahub-tools"
+                        or slug.startswith("reference-datahub-tools-")
                         else ""
                     )
                     sidebar += (
@@ -1201,7 +1203,7 @@ def build(root, legacy):
                         ("rwb_dataset_read", "只读档案读取 · rwb_dataset_read"),
                     ):
                         sidebar += (
-                            '<a class="nav-child" href="reference-mcp.html#'
+                            '<a class="nav-child" href="reference-datahub-tools.html#'
                             + anchor
                             + '">'
                             + html.escape(label)

@@ -68,61 +68,41 @@ MCP_SUBPAGES = (
     "analytics",
     "derivatives",
     "industry-alt",
-    "search-stocks",
-    "get-stock-price-indicators",
-    "get-stock-kline",
-    "get-stock-quote",
-    "get-stock-basicinfo",
-    "get-stock-fundamentals",
-    "get-stock-equity-holders",
-    "get-stock-events",
-    "get-stock-technicals",
-    "get-risk-metrics",
-    "get-stock-financials",
-    "get-stock-market-snapshot",
-    "get-stock-limit-up-pool",
-    "get-stock-billboard",
-    "get-stock-company-profile",
-    "get-stock-fund-flow",
-    "get-stock-margin-trading",
+    "quant-factor",
     "search-assets",
     "get-trading-calendar",
-    "search-funds",
-    "get-fund-price-indicators",
-    "get-fund-kline",
+    "get-stock-quote",
+    "get-stock-kline",
+    "get-stock-profile",
+    "get-stock-financials",
+    "get-stock-holders-events",
+    "get-stock-flow-margin",
+    "get-stock-board",
+    "get-stock-consensus",
+    "get-stock-risk-metrics",
     "get-fund-quote",
-    "get-fund-info",
-    "get-fund-financials",
-    "get-fund-holdings",
-    "get-fund-performance",
-    "get-fund-holders",
-    "get-fund-company-info",
+    "get-fund-kline",
     "get-fund-detail",
-    "get-index-price-indicators",
-    "get-index-kline",
     "get-index-quote",
-    "get-index-basicinfo",
-    "get-index-fundamentals",
-    "get-index-technicals",
-    "get-industry-classification-snapshot",
-    "get-bond-basicinfo",
-    "get-bond-issuer-info",
+    "get-index-kline",
+    "get-index-profile",
+    "get-industry-classification",
     "get-bond-market-data",
-    "get-bond-financial-data",
-    "get-company-announcements",
-    "get-financial-news",
-    "get-stock-disclosure",
+    "get-bond-basicinfo",
+    "get-bond-issuer-financials",
     "search-announcements",
-    "get-stock-news",
+    "get-financial-news",
+    "get-intel-feed",
     "search-research-reports",
     "read-research-report",
     "get-earnings-transcript",
-    "get-intel-feed",
-    "get-economic-data",
+    "search-wechat-articles",
     "get-economic-series",
     "get-economic-calendar",
-    "get-financial-data",
-    "search-derivatives",
+    "get-macro-allocation-signals",
+    "get-database-schema",
+    "query-database-table",
+    "query-external-dataset",
     "get-futures-kline",
     "get-futures-positions",
     "get-option-chain",
@@ -131,6 +111,11 @@ MCP_SUBPAGES = (
     "get-industry-chain-metrics",
     "get-prediction-market-odds",
     "get-global-fund-flows",
+    "search-quant-factors",
+    "get-quant-factor-values",
+    "get-risk-model",
+    "get-quant-portfolios-signals",
+    "search-quant-papers",
 )
 
 
@@ -151,7 +136,7 @@ def center_names():
         {"index.html", "api-manual.html", "architecture.html"}
         | {page["slug"] + ".html" for page in registry["pages"]}
         | {"reference-api-" + domain["slug"] + ".html" for domain in snapshot["domains"]}
-        | {"reference-mcp-" + name + ".html" for name in MCP_SUBPAGES}
+        | {"reference-datahub-tools-" + name + ".html" for name in MCP_SUBPAGES}
         | skill_category_names()
     )
 
@@ -223,7 +208,7 @@ def test_home_lists_task_entry_points_without_reference_subpages():
         "reference-data",
         "reference-data-sources",
         "reference-skills",
-        "reference-mcp",
+        "reference-datahub-tools",
         "glossary",
         "architecture-guide",
         "operations-guide",
@@ -264,10 +249,10 @@ def test_rewritten_guides_keep_published_heading_fragments():
 
 
 def test_mcp_pages_publish_complete_tool_contracts():
-    all_tools = MCP_SUBPAGES[9:]
-    assert len(all_tools) == 63
+    all_tools = MCP_SUBPAGES[10:]
+    assert len(all_tools) == 47
     for slug in all_tools:
-        content = (ARTIFACTS / f"reference-mcp-{slug}.html").read_text()
+        content = (ARTIFACTS / f"reference-datahub-tools-{slug}.html").read_text()
         for section in ("输入参数", "返回字段", "调用示例", "底层已接入数据源"):
             assert section in content, (slug, section)
         assert content.count("<table>") == 3, slug
@@ -409,10 +394,10 @@ def test_skill_categories_open_from_index_sidebar_search_and_direct_reader():
 
 def test_retired_stock_mcp_pages_are_unpublished():
     retired = {
-        "reference-mcp-get-stock-market-sample.html",
-        "reference-mcp-get-stock-research-data.html",
-        "reference-mcp-get-stock-activity.html",
-        "reference-mcp-get-industry-snapshot.html",
+        "reference-datahub-tools-get-stock-market-sample.html",
+        "reference-datahub-tools-get-stock-research-data.html",
+        "reference-datahub-tools-get-stock-activity.html",
+        "reference-datahub-tools-get-industry-snapshot.html",
     }
     assert retired.isdisjoint(approved_names())
     assert retired.isdisjoint(center_names())
@@ -614,19 +599,23 @@ def test_guide_routes_match_registered_http_operations():
 def test_a_share_source_table_links_to_the_business_tool_pages():
     artifact = (ARTIFACTS / "reference-data.html").read_text()
     for slug in (
-        "get-stock-market-snapshot",
+        "get-stock-board",
         "get-stock-kline",
         "get-stock-quote",
-        "get-stock-limit-up-pool",
         "get-stock-financials",
-        "get-stock-company-profile",
-        "get-stock-equity-holders",
-        "get-stock-billboard",
-        "get-industry-classification-snapshot",
-        "get-stock-disclosure",
+        "get-stock-profile",
+        "get-stock-holders-events",
+        "get-industry-classification",
+        "search-announcements",
+        "search-wechat-articles",
     ):
-        assert f'href="reference-mcp-{slug}.html"' in artifact
-    for text in ("view=sina_recent", "dataset=count_history", "东财 F10 经营分析", "微信文章"):
+        assert f'href="reference-datahub-tools-{slug}.html"' in artifact
+    for text in (
+        "view=sina_recent",
+        "dataset=count_history",
+        "东财 F10 经营分析",
+        "投研公众号文章（知丘）",
+    ):
         assert text in artifact
 
 
@@ -638,7 +627,7 @@ def test_mcp_reference_names_match_the_released_tool_definitions():
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         and node.name.startswith("rwb_")
     }
-    reference = (ROOT / "docs/manual/pages/reference-mcp.md").read_text()
+    reference = (ROOT / "docs/manual/pages/reference-datahub-tools.md").read_text()
     documented = set(re.findall(r"\b(rwb_[a-z_]+)\b", reference))
     assert documented == names
 
@@ -647,7 +636,7 @@ def test_mcp_reference_all_52_json_examples_validate_against_business_query():
     from app.research_web.datahub.domains import DOMAINS
     from app.research_web.datahub.task_contracts import business_query
 
-    md = (ROOT / "docs/manual/pages/reference-mcp.md").read_text()
+    md = (ROOT / "docs/manual/pages/reference-datahub-tools.md").read_text()
     sections = re.split(r"(?m)^(?=### )", md)
     tool_sections = {
         match.group(1): match.group(2)
@@ -655,7 +644,7 @@ def test_mcp_reference_all_52_json_examples_validate_against_business_query():
         if (match := re.match(r"^### ([a-z0-9_]+)\s*\n(.*)", sec, re.DOTALL))
     }
     tools = [tool for domain in DOMAINS for tool in domain.tools]
-    assert len(tools) == 63
+    assert len(tools) == 47
     for tool_name in tools:
         assert tool_name in tool_sections, tool_name
         example_block = tool_sections[tool_name].split("#### 调用示例", 1)[1].split("#### ", 1)[0]
@@ -684,7 +673,7 @@ def test_datahub_tools_catalog_and_mcp_docs_match_live_availability_and_sources(
     )
 
     catalog = json.loads((ROOT / "docs/manual/datahub-tools-catalog.json").read_text())
-    assert catalog["summary"] == {"domains": 9, "tools": 63}
+    assert catalog["summary"] == {"domains": 10, "tools": 47}
     assert [item["id"] for item in catalog["domains"]] == [item.id for item in DOMAINS]
 
     badge_classes = {
@@ -694,7 +683,7 @@ def test_datahub_tools_catalog_and_mcp_docs_match_live_availability_and_sources(
         "planned": "mcp-badge--planned",
     }
 
-    md = (ROOT / "docs/manual/pages/reference-mcp.md").read_text()
+    md = (ROOT / "docs/manual/pages/reference-datahub-tools.md").read_text()
     sections = re.split(r"(?m)^(?=### )", md)
     tool_sections = {
         match.group(1): match.group(2)
@@ -728,7 +717,7 @@ def test_datahub_tools_catalog_and_mcp_docs_match_live_availability_and_sources(
             assert tool_entry["supports_qa"] == detail["supports_qa"]
 
             html_page = (
-                ARTIFACTS / f"reference-mcp-{tool_name.replace('_', '-')}.html"
+                ARTIFACTS / f"reference-datahub-tools-{tool_name.replace('_', '-')}.html"
             ).read_text()
             expected_cls = badge_classes[detail["status"]]
             assert (
@@ -762,7 +751,7 @@ def test_datahub_tools_catalog_and_mcp_docs_match_live_availability_and_sources(
 
 
 def test_mcp_docs_hygiene_covers_7_rwb_tools_and_two_tier_oauth_scopes():
-    reference_mcp = (ROOT / "docs/manual/pages/reference-mcp.md").read_text()
+    reference_mcp = (ROOT / "docs/manual/pages/reference-datahub-tools.md").read_text()
     guide_mcp = (ROOT / "docs/manual/pages/guide-mcp.md").read_text()
     expected_tools = {
         "rwb_capabilities_list",
@@ -789,7 +778,7 @@ def test_mcp_docs_hygiene_covers_7_rwb_tools_and_two_tier_oauth_scopes():
     assert "rwb.data.configured" in reference_mcp
     assert "rwb.data.configured" in guide_mcp
     assert "rwb.data.query" not in guide_mcp
-    # Any mention of rwb.data.query in reference-mcp.md is strictly a legacy-alias note, never primary scope.
+    # Any mention of rwb.data.query in reference-datahub-tools.md is strictly a legacy-alias note, never primary scope.
     for line in reference_mcp.splitlines():
         if "rwb.data.query" in line:
             assert "别名" in line or "已废弃" in line, line
@@ -820,8 +809,8 @@ def test_builder_consumes_one_json_line_without_waiting_for_pipe_eof(tmp_path):
 
 
 def test_four_channel_unification_and_cli_examples_documented():
-    reference_mcp = (ROOT / "docs/manual/pages/reference-mcp.md").read_text()
-    reference_html = (ARTIFACTS / "reference-mcp.html").read_text()
+    reference_mcp = (ROOT / "docs/manual/pages/reference-datahub-tools.md").read_text()
+    reference_html = (ARTIFACTS / "reference-datahub-tools.html").read_text()
     for channel_marker in (
         "/api/research/data/tools",
         "/mcp",
@@ -841,9 +830,9 @@ def test_four_channel_unification_and_cli_examples_documented():
         assert subcommand in reference_mcp, subcommand
         assert subcommand in reference_html, subcommand
 
-    assert "cli-调用入口rwb-data" in set(document("reference-mcp.html").ids)
-    sample_tool_html = (ARTIFACTS / "reference-mcp-get-fund-detail.html").read_text()
-    assert 'href="reference-mcp.html#cli-调用入口rwb-data"' in sample_tool_html
+    assert "cli-调用入口rwb-data" in set(document("reference-datahub-tools.html").ids)
+    sample_tool_html = (ARTIFACTS / "reference-datahub-tools-get-fund-detail.html").read_text()
+    assert 'href="reference-datahub-tools.html#cli-调用入口rwb-data"' in sample_tool_html
 
     glossary = (ROOT / "docs/manual/pages/glossary.md").read_text()
     guide_data = (ROOT / "docs/manual/pages/guide-data.md").read_text()

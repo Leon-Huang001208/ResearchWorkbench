@@ -19,9 +19,9 @@ description: 分析产业链、供需、竞争格局与关键指标并生成可�
 ## 规范数据工具（DataHub）
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
 - `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
-- `get_index_basicinfo`：获取东财行业/概念板块列表及成分股（board_id），或 question 问答
-- `get_index_technicals`：获取东财行业/概念板块资金流向，或 question 问答
-- `get_industry_classification_snapshot`：获取采用新浪分类的沪深行业分组原生列表
+- `get_index_profile`：获取东财行业/概念板块列表及成分股（board_id），或 question 问答
+- `get_index_profile`：获取东财行业/概念板块资金流向，或 question 问答
+- `get_industry_classification`：获取采用新浪分类的沪深行业分组原生列表
 - `get_industry_chain_metrics`：免密钥获取 AI 与半导体七层供应链及行业景气度中观指标
 - `get_stock_financials`：获取 A 股财务摘要/利润表/比率/东财主要指标，或美股 .US 报表与比率
 - `search_research_reports`：按沪深 A 股与北京时间发布日查询岗底斯内资研报列表

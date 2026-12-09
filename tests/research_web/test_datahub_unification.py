@@ -370,7 +370,7 @@ async def test_system_execution_health_preserved_and_zero_write_index_set_not_lo
     hub = DataHub(store, transport=httpx.MockTransport(handler))
     try:
         before = hub.query_system(
-            "market", "get_index_price_indicators", {"index_set": "core-v1"}, refresh=False
+            "market", "get_index_quote", {"index_set": "core-v1"}, refresh=False
         )
         res_before = await before
         assert res_before["status"] == "not_loaded"
@@ -384,7 +384,7 @@ async def test_system_execution_health_preserved_and_zero_write_index_set_not_lo
         assert not (tmp_path / "datahub_system").exists()
 
         refreshed = await hub.query_system(
-            "market", "get_index_price_indicators", {"index_set": "core-v1"}, refresh=True
+            "market", "get_index_quote", {"index_set": "core-v1"}, refresh=True
         )
         assert refreshed["dataset_id"] is not None
         calls_after_refresh = len(calls)
@@ -411,7 +411,7 @@ async def test_system_execution_health_preserved_and_zero_write_index_set_not_lo
 
         # Subsequent refresh=False returns cached snapshot without hitting upstream.
         cached = await hub.query_system(
-            "market", "get_index_price_indicators", {"index_set": "core-v1"}, refresh=False
+            "market", "get_index_quote", {"index_set": "core-v1"}, refresh=False
         )
         assert cached["cache_hit"] is True
         assert cached["dataset_id"] == refreshed["dataset_id"]
@@ -439,17 +439,19 @@ def test_acceptance_all_7_domains_52_tools_and_fail_closed_execute(tmp_path):
         "analytics_data",
         "derivatives_data",
         "industry_alt_data",
+        "quant_factor_data",
     ]
     sample_by_domain = {
-        "stock_data": "search_stocks",
+        "stock_data": "search_assets",
         "fund_data": "get_fund_quote",
-        "index_data": "get_index_price_indicators",
+        "index_data": "get_index_quote",
         "bond_data": "get_bond_basicinfo",
         "financial_docs": "get_intel_feed",
-        "economic_data": "get_economic_data",
-        "analytics_data": "get_financial_data",
-        "derivatives_data": "search_derivatives",
+        "economic_data": "get_economic_series",
+        "analytics_data": "get_database_schema",
+        "derivatives_data": "get_futures_kline",
         "industry_alt_data": "get_industry_chain_metrics",
+        "quant_factor_data": "search_quant_factors",
     }
 
     with TestClient(_offline_app(tmp_path)) as client:
@@ -461,16 +463,17 @@ def test_acceptance_all_7_domains_52_tools_and_fail_closed_execute(tmp_path):
             "stock_data": "available",
             "fund_data": "available",
             "index_data": "available",
-            "bond_data": "credential_required",
+            "bond_data": "available",
             "financial_docs": "available",
             "economic_data": "available",
             "analytics_data": "credential_required",
             "derivatives_data": "available",
             "industry_alt_data": "available",
+            "quant_factor_data": "credential_required",
         }
         assert {item["id"]: item["status"] for item in domains} == expected_domain_statuses
         all_tools = [tool["name"] for item in domains for tool in item["tools"]]
-        assert len(all_tools) == 63
+        assert len(all_tools) == 47
 
         for domain_id, tool_name in sample_by_domain.items():
             detail = client.get(f"/api/research/data/tools/{tool_name}")
@@ -487,9 +490,16 @@ def test_acceptance_all_7_domains_52_tools_and_fail_closed_execute(tmp_path):
         }
         for tool_name, arguments in (
             ("get_bond_basicinfo", {"windcode": "240004.IB"}),
-            ("get_financial_data", {"database": "unconfigured_db", "table": "t_quote"}),
-            ("get_financial_data", {"question": "A股最新净利润前十"}),
-            ("get_risk_metrics", {"windcode": "600519.SH"}),
+            ("get_database_schema", {"database": "unconfigured_db", "table": "t_quote"}),
+            (
+                "query_external_dataset",
+                {
+                    "source": "ext_finance_mcp",
+                    "dataset": "alpha_query",
+                    "arguments_json": {"query": "A股最新净利润前十"},
+                },
+            ),
+            ("get_stock_risk_metrics", {"windcode": "600519.SH"}),
         ):
             resp = client.post(
                 f"/api/research/data/tools/{tool_name}/execute",
@@ -553,20 +563,20 @@ def test_acceptance_frontend_uses_datahub_exclusively_without_retired_routes():
 
 def test_acceptance_documentation_center_serves_all_7_domains_and_guides(tmp_path):
     domain_pages = [
-        "reference-mcp-stock.html",
-        "reference-mcp-fund.html",
-        "reference-mcp-index.html",
-        "reference-mcp-bond.html",
-        "reference-mcp-docs.html",
-        "reference-mcp-economic.html",
-        "reference-mcp-analytics.html",
+        "reference-datahub-tools-stock.html",
+        "reference-datahub-tools-fund.html",
+        "reference-datahub-tools-index.html",
+        "reference-datahub-tools-bond.html",
+        "reference-datahub-tools-docs.html",
+        "reference-datahub-tools-economic.html",
+        "reference-datahub-tools-analytics.html",
     ]
     with TestClient(_offline_app(tmp_path)) as client:
         index_resp = client.get("/api/research/documentation/index.html?theme=light")
         assert index_resp.status_code == 200
         assert "design-weknora-datahub.html" in index_resp.text
         assert "reference-data-sources.html" in index_resp.text
-        assert "reference-mcp.html" in index_resp.text
+        assert "reference-datahub-tools.html" in index_resp.text
 
         for name in ("design-weknora-datahub.html", "reference-data-sources.html"):
             resp = client.get(f"/api/research/documentation/{name}")
@@ -575,9 +585,9 @@ def test_acceptance_documentation_center_serves_all_7_domains_and_guides(tmp_pat
         for page in domain_pages:
             resp = client.get(f"/api/research/documentation/{page}")
             assert resp.status_code == 200, page
-            assert "reference-mcp.html" in resp.text
+            assert "reference-datahub-tools.html" in resp.text
             main_body = resp.text.split('<main id="content">', 1)[1].split("</main>", 1)[0]
-            tool_links = re.findall(r'href="(reference-mcp-[a-z0-9-]+\.html)"', main_body)
+            tool_links = re.findall(r'href="(reference-datahub-tools-[a-z0-9-]+\.html)"', main_body)
             assert tool_links, page
             sample_tool = next(link for link in tool_links if link not in domain_pages)
             assert client.get(f"/api/research/documentation/{sample_tool}").status_code == 200
@@ -700,7 +710,7 @@ async def test_execute_tool_and_query_system_preserve_business_source_and_forwar
         res = await hub.execute_tool(
             sid,
             "call-econ-1",
-            "get_economic_data",
+            "get_economic_series",
             {"source": "bea_archive", "dataset": "nipa"},
             overrides={"refresh": True},
         )
@@ -762,7 +772,7 @@ def test_internal_tool_query_forwards_overrides_and_accepts_canonical_search_act
         "search_research_reports",
         "search_announcements",
         "get_financial_news",
-        "get_stock_news",
+        "search_wechat_articles",
         "get_intel_feed",
         "datahub_search_web",
         "datahub_search_research",
@@ -789,7 +799,7 @@ def test_internal_tool_query_forwards_overrides_and_accepts_canonical_search_act
             json={
                 "session_id": sid,
                 "call_id": "c-1",
-                "tool_name": "get_economic_data",
+                "tool_name": "get_economic_series",
                 "arguments": {"source": "bea_archive", "dataset": "nipa"},
                 "refresh": True,
             },
@@ -798,7 +808,7 @@ def test_internal_tool_query_forwards_overrides_and_accepts_canonical_search_act
         assert recorded[-1] == (
             sid,
             "c-1",
-            "get_economic_data",
+            "get_economic_series",
             {"source": "bea_archive", "dataset": "nipa"},
             {"refresh": True},
         )

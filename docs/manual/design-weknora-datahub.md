@@ -1,6 +1,6 @@
 # WeKnora 读取 DataHub：任务级技能层设计与实施计划
 
-> **2026-12-03 Phase 2 四通道收敛说明**：现役 HTTP API、入站 MCP（`/mcp`）、内部 DSH Agent（`runtime/public-data.mjs`）与 `./rwb data` CLI 已统一收敛至 `app/research_web/datahub/task_contracts.py` 定义的 **7 域 52 个 Wind 业务工具**（旧 `datahub_*` 主动工具注册已下线，详见[数据工具参考](pages/reference-mcp.md)与[业务工具合同](../research-web-business-tools.md)）。下文保留原始 17 节设计快照与历史标题锚点，仅供追溯参考。
+> **2026-12-03 Phase 2 四通道收敛说明**：现役 HTTP API、入站 MCP（`/mcp`）、内部 DSH Agent（`runtime/public-data.mjs`）与 `./rwb data` CLI 已统一收敛至 `app/research_web/datahub/task_contracts.py` 定义的 **7 域 52 个 Wind 业务工具**（旧 `datahub_*` 主动工具注册已下线，详见[数据工具参考](pages/reference-datahub-tools.md)与[业务工具合同](../research-web-business-tools.md)）。下文保留原始 17 节设计快照与历史标题锚点，仅供追溯参考。
 
 Status: implementation-candidate（2026-11-25；9 个工具源码已注册，未部署）
 Host: macOS arm64 Mac mini

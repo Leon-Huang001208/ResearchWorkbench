@@ -474,8 +474,8 @@ export function mountGlobalQuickSearch({
     let newsOk = false;
     try {
       const [globalRes, coreRes, newsRes] = await Promise.allSettled([
-        executeToolRows('get_index_price_indicators', { index_set: 'global-v1' }, forceRefresh, signal),
-        executeToolRows('get_index_price_indicators', { index_set: 'core-v1' }, forceRefresh, signal),
+        executeToolRows('get_index_quote', { index_set: 'global-v1' }, forceRefresh, signal),
+        executeToolRows('get_index_quote', { index_set: 'core-v1' }, forceRefresh, signal),
         executeToolRows('get_financial_news', { limit: 20 }, forceRefresh, signal),
       ]);
       if (disposed || signal.aborted) return;

@@ -801,3 +801,4 @@ AI 问答候选在现有 Host 内管理账号、证据和回执，通过私有�
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：核对系统拓扑未变，新增 6 个业务子包归属 `datahub` 与 `capabilities` 架构分组，沿用单进程 FastAPI 与只读入站 MCP 架构。**
 > **2026-12-06（设置中心全 11 页重构）：核对系统拓扑未变；设置中心 11 页原生化及兼容模型远端 HTTP 端点、DSH 历史父会话容错与 Wind 24h TTL 均沿用既有 FastAPI + DSH 边界。**
+<!-- sync-note 2026-12-10: DataHub 业务工具体系收敛为 10 域 47 规范工具（移除全部 qa_only/planned 占位），接入华源金工 MySQL、国盛金工 GSDatabase 与知丘 31 数据集多账号池，同步更新运行时 schema、Skills、文档中心 `reference-datahub-tools` 及客户端工具名引用，架构拓扑保持不变。 -->

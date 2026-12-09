@@ -18,7 +18,7 @@
 | 尚未获准 | 确认当前账号，核对是否有本次用途所需的授权。 |
 | 未检测 | 查看最近健康状态。需要检测时先确认来源是否可能计费。 |
 
-来源状态随账号、配置和依赖变化。完整字段与工具四态模型见[数据字段与口径](../../../outputs/research-web-architecture/reference-data.html)，具体取数参数见[数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-mcp.html)。
+来源状态随账号、配置和依赖变化。完整字段与工具四态模型见[数据字段与口径](../../../outputs/research-web-architecture/reference-data.html)，具体取数参数见[数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-datahub-tools.html)。
 
 ## 从目录走向查询与快照
 
@@ -63,7 +63,7 @@ console.table(catalog.sources.map(source => ({
 ## 相关参考
 
 - [数据源清单](../../../outputs/research-web-architecture/reference-data-sources.html)（仓库源码主表 [`docs/DATA_SOURCES.md`](https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/DATA_SOURCES.md)）
-- [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-mcp.html)
+- [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-datahub-tools.html)
 - [数据字段与口径](../../../outputs/research-web-architecture/reference-data.html)
 - [HTTP API · DataHub 与交接](../../../outputs/research-web-architecture/reference-api-datahub.html)
 - [HTTP API · 资产观察](../../../outputs/research-web-architecture/reference-api-assets.html)

@@ -7,8 +7,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, cast
 
-from Crypto.Cipher import PKCS1_v1_5
-from Crypto.PublicKey import RSA
+try:
+    from cryptography.hazmat.primitives import serialization as _crypto_serialization
+    from cryptography.hazmat.primitives.asymmetric import padding as _crypto_padding
+
+    _HAS_CRYPTOGRAPHY = True
+except ImportError:
+    _HAS_CRYPTOGRAPHY = False
+    from Crypto.Cipher import PKCS1_v1_5
+    from Crypto.PublicKey import RSA
 
 _config_cache: Dict[str, Dict[str, Any]] = {}
 _created_dirs: set[str] = set()
@@ -43,14 +50,19 @@ _HTML_ENTITY_PATTERNS = [
 
 
 def rsa_encrypt(text: str, public_key_pem: str) -> str:
-    """使用 RSA 公钥加密文本"""
+    """使用 RSA 公钥加密文本（优先使用 cryptography，兼容 pycryptodome）"""
     if "-----BEGIN PUBLIC KEY-----" not in public_key_pem:
         public_key_pem = (
             "-----BEGIN PUBLIC KEY-----\n" + public_key_pem + "\n-----END PUBLIC KEY-----"
         )
+    raw = text.encode("utf-8")
+    if _HAS_CRYPTOGRAPHY:
+        public_key = _crypto_serialization.load_pem_public_key(public_key_pem.encode("utf-8"))
+        encrypted = public_key.encrypt(raw, _crypto_padding.PKCS1v15())
+        return base64.b64encode(encrypted).decode("utf-8")
     public_key = RSA.import_key(public_key_pem)
     cipher = PKCS1_v1_5.new(public_key)
-    encrypted = cipher.encrypt(text.encode("utf-8"))
+    encrypted = cipher.encrypt(raw)
     return base64.b64encode(encrypted).decode("utf-8")
 
 

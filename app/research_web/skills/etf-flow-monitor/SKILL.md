@@ -26,6 +26,6 @@ POSIX loader 从 cwd 目录描述符逐组件 no-follow 打开，Windows 校验�
 - `get_fund_detail`：获取单只公募基金净值、档案、分红或已披露持仓（eastmoney_fund）
 - `get_fund_kline`：获取基金日线或历史净值走势（eastmoney_fund，支持 6 位基金代码）
 - `get_fund_quote`：获取基金最新净值快照（eastmoney_fund，支持 6 位基金代码）
-- `get_fund_info`：获取基金基本档案、管理人/托管人与费率结构（eastmoney_fund 或 question 问答）
+- `get_fund_detail`：获取基金基本档案、管理人/托管人与费率结构（eastmoney_fund 或 question 问答）
 - `get_global_fund_flows`：免密钥获取美国 ICI 共同基金与 ETF 资金流公开统计
-- `get_financial_data`：受严格参数校验约束的只读单表/库表结构查询或已配置外部结构化取数
+- `query_database_table`：受严格参数校验约束的只读单表/库表结构查询或已配置外部结构化取数

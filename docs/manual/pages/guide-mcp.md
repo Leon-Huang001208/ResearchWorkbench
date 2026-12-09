@@ -73,6 +73,6 @@
 
 ## 相关参考
 
-- [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-mcp.html)
+- [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-datahub-tools.html)
 - [入站 MCP 的授权数据流](../../../outputs/research-web-architecture/15-inbound-mcp.html)
 - [数据字段与口径](../../../outputs/research-web-architecture/reference-data.html)

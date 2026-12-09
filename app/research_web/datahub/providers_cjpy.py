@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import math
 import os
 import re
+import sys
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -32,6 +34,9 @@ SNAPSHOT_FIELD_DICTIONARY_SHA256 = (
     "458a5aaf5495d776d9391ac246daa360808fe2ce5c35be057e235451b28b8705"
 )
 DEADLINE = 15
+COALESCE_TTL = 3.0
+QUEUE_WAIT_SECONDS = 4.0
+_COALESCE_CAPABILITIES = frozenset({"market_snapshot", "market_bars", "index_data"})
 MAX_ROWS = 5000
 MINUTE_CYCLES = {"1m", "5m", "15m", "30m", "60m", "120m"}
 SHANGHAI_TZ = timezone(timedelta(hours=8), name="Asia/Shanghai")
@@ -39,7 +44,38 @@ _EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="datahub-tinyso
 _CAPACITY = threading.BoundedSemaphore(1)
 _FUTURES: set[Future] = set()
 _FUTURES_LOCK = threading.Lock()
+_CACHE_LOCK = threading.Lock()
+_SHORT_CACHE: dict[str, tuple[float, Result]] = {}
+_INFLIGHT_BY_KEY: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Future]] = {}
 _WORK = threading.local()
+
+
+def clear_short_cache() -> None:
+    """Clear short-TTL market result coalescing cache (primarily for tests)."""
+    with _CACHE_LOCK:
+        _SHORT_CACHE.clear()
+        _INFLIGHT_BY_KEY.clear()
+
+
+def _coalesce_key(query: BusinessQuery, token: str | None) -> str | None:
+    if query.capability not in _COALESCE_CAPABILITIES:
+        return None
+    try:
+        params_json = json.dumps(query.parameters, sort_keys=True, ensure_ascii=False, default=str)
+    except TypeError:
+        return None
+    sdk_mod = sys.modules.get("cjpy")
+    sdk_ver = getattr(sdk_mod, "__version__", None) if sdk_mod is not None else None
+    fn_id = id(getattr(sdk_mod, "get_market_data", None)) if sdk_mod is not None else 0
+    return f"{query.capability}:{params_json}:{'tok' if token else 'env'}:{sdk_ver}:{fn_id}"
+
+
+def _has_stopped_active_future() -> bool:
+    for fut in active_futures():
+        stop = getattr(fut, "_tinysoft_stop", None)
+        if stop is not None and stop.is_set():
+            return True
+    return False
 
 
 class _BoundedSDK:
@@ -793,9 +829,48 @@ def _failure_code(exc: Exception) -> str:
 
 
 async def fetch(query: BusinessQuery, *, token: str | None = None) -> Result:
+    cache_key = _coalesce_key(query, token)
+    loop = asyncio.get_running_loop()
+    coalesced_owner: asyncio.Future | None = None
+
+    if cache_key is not None:
+        now = time.monotonic()
+        waiter: asyncio.Future | None = None
+        with _CACHE_LOCK:
+            if not query.refresh:
+                cached = _SHORT_CACHE.get(cache_key)
+                if cached is not None and now - cached[0] <= COALESCE_TTL:
+                    return copy.deepcopy(cached[1])
+            existing = _INFLIGHT_BY_KEY.get(cache_key)
+            if existing is not None and existing[0] is loop and not existing[1].done():
+                waiter = existing[1]
+        if waiter is not None and not _has_stopped_active_future():
+            try:
+                async with asyncio.timeout(DEADLINE):
+                    shared = await asyncio.shield(waiter)
+                return copy.deepcopy(shared)
+            except TimeoutError:
+                failed = Result(source_url=SOURCE_URL, provider_id="tinysoft")
+                failed.status = "failed"
+                failed.limitations = ["deadline"]
+                return failed
+
     result = Result(source_url=SOURCE_URL, provider_id="tinysoft")
     try:
         future = _submit(query, token)
+        if future is None and DEADLINE > 0.1 and not _has_stopped_active_future():
+            wait_budget = min(QUEUE_WAIT_SECONDS, max(0.0, DEADLINE * 0.5))
+            deadline_at = time.monotonic() + wait_budget
+            while future is None and time.monotonic() < deadline_at:
+                if _has_stopped_active_future():
+                    break
+                remaining = deadline_at - time.monotonic()
+                if remaining <= 0:
+                    break
+                await wait_for_idle(timeout=min(remaining, 0.25))
+                if _has_stopped_active_future():
+                    break
+                future = _submit(query, token)
     except Exception as exc:  # noqa: BLE001 - executor/provider submission can fail arbitrarily.
         result.status = "failed"
         result.limitations = ["provider_error"]
@@ -806,6 +881,10 @@ async def fetch(query: BusinessQuery, *, token: str | None = None) -> Result:
         result.limitations = ["provider_busy"]
         log.warning("tinysoft_provider_busy", capability=query.capability)
         return result
+    if cache_key is not None:
+        coalesced_owner = loop.create_future()
+        with _CACHE_LOCK:
+            _INFLIGHT_BY_KEY[cache_key] = (loop, coalesced_owner)
     try:
         wrapped_future = asyncio.wrap_future(future)
         wrapped_future.add_done_callback(_observe_async_future)
@@ -848,6 +927,12 @@ async def fetch(query: BusinessQuery, *, token: str | None = None) -> Result:
                 "专业数据权限和覆盖范围以当前本机账户为准。",
             ]
         )
+        if cache_key is not None and result.status in {"complete", "partial"} and result.rows:
+            with _CACHE_LOCK:
+                if len(_SHORT_CACHE) >= 64:
+                    oldest_key = min(_SHORT_CACHE.items(), key=lambda item: item[1][0])[0]
+                    _SHORT_CACHE.pop(oldest_key, None)
+                _SHORT_CACHE[cache_key] = (time.monotonic(), copy.deepcopy(result))
     except TimeoutError:
         _stop_work(future)
         result.status = "failed"
@@ -867,6 +952,13 @@ async def fetch(query: BusinessQuery, *, token: str | None = None) -> Result:
             failure_code=failure_code,
             error_type=type(exc).__name__,
         )
+    finally:
+        if cache_key is not None and coalesced_owner is not None:
+            with _CACHE_LOCK:
+                if _INFLIGHT_BY_KEY.get(cache_key) == (loop, coalesced_owner):
+                    _INFLIGHT_BY_KEY.pop(cache_key, None)
+            if not coalesced_owner.done():
+                coalesced_owner.set_result(result)
     return result
 
 

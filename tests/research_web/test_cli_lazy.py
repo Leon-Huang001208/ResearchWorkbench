@@ -641,15 +641,15 @@ def test_data_domains_command_json_and_human():
     assert json_result.exit_code == 0, json_result.output
     payload = json.loads(json_result.stdout)
     assert payload["ok"] is True
-    assert payload["domain_count"] == 9
-    assert payload["tool_count"] == 63
+    assert payload["domain_count"] == 10
+    assert payload["tool_count"] == 47
     assert [dom["id"] for dom in payload["domains"]] == [dom.id for dom in DOMAINS]
-    assert sum(dom["tool_count"] for dom in payload["domains"]) == 63
+    assert sum(dom["tool_count"] for dom in payload["domains"]) == 47
 
     human_result = CliRunner().invoke(cli_module.cli, ["data", "domains"])
     assert human_result.exit_code == 0, human_result.output
     assert "stock_data" in human_result.output
-    assert "63 tools" in human_result.output
+    assert "47 tools" in human_result.output
 
 
 def test_data_tools_command_filters_and_invalid_filters():
@@ -659,7 +659,7 @@ def test_data_tools_command_filters_and_invalid_filters():
     assert all_result.exit_code == 0, all_result.output
     all_payload = json.loads(all_result.stdout)
     assert all_payload["ok"] is True
-    assert all_payload["count"] == 63
+    assert all_payload["count"] == 47
 
     filtered = CliRunner().invoke(
         cli_module.cli,
@@ -836,7 +836,7 @@ def test_data_run_preserves_zero_prefix_and_reads_bounded_snapshot_rows(tmp_path
         [
             "data",
             "run",
-            "get_financial_data",
+            "query_external_dataset",
             "--param",
             "source=ext_daole",
             "--param",
@@ -886,7 +886,7 @@ def test_data_run_fail_closed_cases(tmp_path):
     assert bad_params.exit_code == 1
     assert json.loads(bad_params.stdout)["error"]["code"] == "invalid_data_query"
 
-    planned = CliRunner().invoke(
+    removed_stub = CliRunner().invoke(
         cli_module.cli,
         [
             "data",
@@ -899,8 +899,8 @@ def test_data_run_fail_closed_cases(tmp_path):
             "--json",
         ],
     )
-    assert planned.exit_code == 1
-    assert json.loads(planned.stdout)["error"]["code"] == "data_capability_not_integrated"
+    assert removed_stub.exit_code == 1
+    assert json.loads(removed_stub.stdout)["error"]["code"] == "unknown_business_tool"
 
     unconfigured = CliRunner().invoke(
         cli_module.cli,
@@ -939,8 +939,8 @@ def test_data_catalog_isolated_no_probes_no_secrets(tmp_path, monkeypatch):
     assert res.exit_code == 0, res.output
     payload = json.loads(res.stdout)
     assert payload["ok"] is True
-    assert payload["summary"]["domains"] == 9
-    assert payload["summary"]["tools"] == 63
+    assert payload["summary"]["domains"] == 10
+    assert payload["summary"]["tools"] == 47
     assert len(payload["sources"]) > 0
     assert secret_token not in res.stdout
     assert str(tmp_path) not in res.stdout

@@ -412,7 +412,7 @@ def test_mcp_public_query_reuses_datahub_and_preserves_frozen_evidence(gateway):
     assert len(mcp(env, query_only_token)["tools"]) == 6
     token = grant(env.store, env.user, SCOPES).access_token
     tools = mcp(env, token)["tools"]
-    assert len(tools) == 75
+    assert len(tools) == 59
     assert not next(t for t in tools if t["name"] == "get_economic_series")["annotations"][
         "readOnlyHint"
     ]
@@ -514,7 +514,7 @@ def test_provider_403_is_reported_without_successful_snapshot(gateway):
         mcp(
             env,
             token,
-            "get_economic_data",
+            "get_economic_series",
             request_id="bls-1",
             source="ext_bls",
             dataset="series",
@@ -799,7 +799,7 @@ def test_configured_catalog_reuses_account_readiness_without_fetch(gateway):
 
     env = gateway
     token = grant(env.store, env.user, SCOPES).access_token
-    assert len(mcp(env, token)["tools"]) == 75
+    assert len(mcp(env, token)["tools"]) == 59
     raw_response = env.client.post(
         "/mcp",
         json={
@@ -834,6 +834,7 @@ def test_configured_catalog_reuses_account_readiness_without_fetch(gateway):
         "analytics_data",
         "derivatives_data",
         "industry_alt_data",
+        "quant_factor_data",
     ]
     assert catalog["business_directory_format"] == "rwb.business_directory.v1"
     catalog_tools = {
@@ -849,7 +850,7 @@ def test_business_tools_list_is_grouped_by_domain_without_scope_changes(gateway)
     token = grant(env.store, env.user, SCOPES).access_token
     listed = mcp(env, token)
     tools = {tool["name"]: tool for tool in listed["tools"]}
-    assert len(tools) == 75
+    assert len(tools) == 59
     assert set(tools).isdisjoint(RETIRED_STOCK_TOOLS)
     assert "rwb_datahub_query" not in tools
     assert "rwb_datahub_business_query" not in tools
@@ -862,7 +863,7 @@ def test_business_tools_list_is_grouped_by_domain_without_scope_changes(gateway)
     assert tools["get_financial_news"]["_meta"]["rwb.business"]["domain"] == "financial_docs"
     assert tools["get_intel_feed"]["_meta"]["rwb.business"]["domain"] == "financial_docs"
     assert tools["get_economic_series"]["_meta"]["rwb.business"]["domain"] == "economic_data"
-    assert tools["get_financial_data"]["_meta"]["rwb.business"]["domain"] == "analytics_data"
+    assert tools["query_database_table"]["_meta"]["rwb.business"]["domain"] == "analytics_data"
     groups = listed["_meta"]["rwb.business_domains"]
     assert [item["id"] for item in groups] == [
         "stock_data",
@@ -874,17 +875,18 @@ def test_business_tools_list_is_grouped_by_domain_without_scope_changes(gateway)
         "analytics_data",
         "derivatives_data",
         "industry_alt_data",
+        "quant_factor_data",
     ]
     grouped = {tool["name"]: item["id"] for item in groups for tool in item["tools"]}
     assert set(grouped) == set(TASKS)
-    assert grouped["get_stock_market_snapshot"] == "stock_data"
-    assert grouped["get_stock_company_profile"] == "stock_data"
-    assert grouped["get_industry_classification_snapshot"] == "index_data"
-    assert grouped["get_stock_disclosure"] == "financial_docs"
+    assert grouped["get_stock_board"] == "stock_data"
+    assert grouped["get_stock_profile"] == "stock_data"
+    assert grouped["get_industry_classification"] == "index_data"
+    assert grouped["search_announcements"] == "financial_docs"
     assert grouped["get_intel_feed"] == "financial_docs"
     assert grouped["search_assets"] == "stock_data"
-    assert len(next(item for item in groups if item["id"] == "bond_data")["tools"]) == 4
-    assert len(next(item for item in groups if item["id"] == "analytics_data")["tools"]) == 1
+    assert len(next(item for item in groups if item["id"] == "bond_data")["tools"]) == 3
+    assert len(next(item for item in groups if item["id"] == "analytics_data")["tools"]) == 3
     assert env.state.calls == []
 
 
@@ -1015,8 +1017,8 @@ def test_business_kline_uses_original_query_status_and_gangtise_binding(gateway,
     token = grant(env.store, env.user, SCOPES).access_token
     described = {item["name"]: item for item in mcp(env, token)["tools"]}
     macro_schema = described["get_economic_series"]["inputSchema"]
-    assert {"start_date", "end_date"} <= set(macro_schema["required"])
-    assert "NATIONAL_SAME" in macro_schema["properties"]["series"]["description"]
+    assert {"start_date", "end_date"} <= set(macro_schema["properties"])
+    assert "cn_cpi" in macro_schema["properties"]["series"]["description"]
     from app.research_web.datahub import catalog
 
     monkeypatch.setattr(catalog, "_dependency_status", lambda *_: (False, "fixture_unavailable"))
@@ -1216,6 +1218,7 @@ def test_phase6_documents_freeze_a_single_verified_page(gateway, tool, operation
         return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": response})
 
     env.service.datahub.transport = httpx.MockTransport(provider)
+    extra = {"view": "gangtise"} if tool == "search_announcements" else {"source": "gangtise"}
     query = content(
         mcp(
             env,
@@ -1227,6 +1230,7 @@ def test_phase6_documents_freeze_a_single_verified_page(gateway, tool, operation
             end_date="2026-11-27",
             offset=1,
             limit=1,
+            **extra,
         )
     )
     value = completed(env, token, query["id"])
@@ -1271,7 +1275,9 @@ def test_phase6_news_and_calendar_reuse_frozen_results(gateway):
     env.service.datahub.transport = httpx.MockTransport(
         lambda request: httpx.Response(200, json=responses[str(request.url)])
     )
-    news = content(mcp(env, token, "get_stock_news", request_id="phase6-news", asset="600519.SH"))
+    news = content(
+        mcp(env, token, "get_financial_news", request_id="phase6-news", asset="600519.SH")
+    )
     news_value = completed(env, token, news["id"])
     assert news_value["data_success"] is True
     assert news_value["result"]["items"][0]["url"] == "https://example.com/news"

@@ -926,15 +926,15 @@ class MarketService:
             tool_name, args = "get_stock_quote", {"exchange": "ALL"}
         elif section == "indices":
             index_set = parameters.get("index_set") or "core-v1"
-            tool_name, args = "get_index_price_indicators", {
+            tool_name, args = "get_index_quote", {
                 "index_set": index_set,
                 "refresh": True,
             }
         elif section in {"industry", "concept"}:
-            tool_name, args = "get_index_basicinfo", {"kind": section}
+            tool_name, args = "get_index_profile", {"kind": section}
         elif section == "members":
             tool_name, args = (
-                "get_index_basicinfo",
+                "get_index_profile",
                 {
                     "kind": parameters.get("kind") or "industry",
                     "board_id": parameters.get("board_id"),
@@ -942,8 +942,9 @@ class MarketService:
             )
         elif section == "flows":
             tool_name, args = (
-                "get_index_technicals",
+                "get_index_profile",
                 {
+                    "dataset": "flows",
                     "kind": parameters.get("kind") or "industry",
                     "period": parameters.get("period") or "today",
                 },
