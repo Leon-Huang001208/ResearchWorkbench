@@ -2,26 +2,66 @@ import { nextListIndex } from './list-keynav.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { safeLog } from './core.mjs';
 import { searchMultiAssetCatalog } from './asset-datahub.mjs';
+import {
+  marketTagForSymbol,
+  readRecentHistory,
+  recordRecentHistory,
+  clearRecentHistory,
+} from './global-quick-search.mjs';
 
 export const normalizeAssetSearch = value => String(value || '').normalize('NFKC').trim().toLowerCase().slice(0, 80);
 const validStockItem = item => item && item.asset_type === 'stock' && /^\d{6}\.(SH|SZ|BJ)$/.test(item.asset) && typeof item.name === 'string' && item.name.trim();
 const MULTI_ASSET_TYPES = new Set(['stock', 'index', 'etf', 'fund', 'bond', 'futures', 'commodity']);
 const validMultiItem = item => item && MULTI_ASSET_TYPES.has(item.asset_type) && /^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$/.test(item.asset) && typeof item.name === 'string' && item.name.trim();
-const TYPE_LABELS = { stock: '', index: '指数', etf: 'ETF', fund: '基金', bond: '债券', futures: '期货', commodity: '商品' };
 const listId = 'asset-search-results';
 const optionId = index => `asset-search-option-${index}`;
 
+function hasPopupContent(state) {
+  if (!state?.open) return false;
+  if (state.query) return true;
+  return state.status === 'recent';
+}
+
+function formatItemTag(item) {
+  return item?.tag || marketTagForSymbol(item?.asset, item?.exchange, item?.asset_type);
+}
+
 function resultHTML(state) {
-  if (!state.open || !state.query) return '';
-  const note = state.status === 'loading' ? '正在准备证券目录…' : state.status === 'stale' ? '正在更新目录，以下为已保存结果。' : state.status === 'empty' ? '没有匹配的 A 股。' : state.error || '';
-  return `<div class="asset-search-popup"><div id="${listId}" role="listbox" aria-label="匹配的资产">${(state.items || []).map((item, index) => `<button type="button" role="option" id="${optionId(index)}" data-asset-search-result="${index}" aria-selected="${state.selected === index}"><strong>${e(item.name)}</strong><span>${e(item.asset)} · ${e(item.tag || TYPE_LABELS[item.asset_type] || ({ SH: '上海', SZ: '深圳', BJ: '北京' })[item.exchange] || item.exchange || '')}</span></button>`).join('')}</div>${note ? `<p role="status">${e(note)}</p>` : ''}${['error', 'unavailable'].includes(state.status) ? '<button type="button" class="button small" data-asset-search-retry>重试目录查询</button>' : ''}</div>`;
+  if (!hasPopupContent(state)) return '';
+  const isRecent = !state.query && state.status === 'recent';
+  const items = Array.isArray(state.items) ? state.items : [];
+  const headHtml = isRecent
+    ? '<div class="asset-search-recent-head"><span>历史记录</span></div>'
+    : '';
+  const note = isRecent
+    ? (!items.length ? '暂无最近浏览记录，输入代码/简称搜索' : '')
+    : state.status === 'loading'
+      ? '正在准备证券目录…'
+      : state.status === 'stale'
+        ? '正在更新目录，以下为已保存结果。'
+        : state.status === 'empty'
+          ? '没有匹配的证券。'
+          : state.error || '';
+  const listHtml = items.length
+    ? `<div id="${listId}" role="listbox" aria-label="${isRecent ? '历史浏览记录' : '匹配的资产'}">${items
+        .map(
+          (item, index) =>
+            `<button type="button" role="option" id="${optionId(index)}" data-asset-search-result="${index}" aria-selected="${state.selected === index}"><span class="asset-search-tag">${e(formatItemTag(item))}</span><span class="asset-search-code">${e(item.asset)}</span><strong class="asset-search-name">${e(item.name)}</strong></button>`,
+        )
+        .join('')}</div>`
+    : `<div id="${listId}" role="listbox" aria-label="${isRecent ? '历史浏览记录' : '匹配的资产'}"></div>`;
+  const footHtml =
+    isRecent && items.length
+      ? '<div class="asset-search-recent-foot"><button type="button" class="asset-search-recent-clear" data-asset-search-clear-recent>删除历史记录</button></div>'
+      : '';
+  return `<div class="asset-search-popup${isRecent ? ' is-recent' : ''}">${headHtml}${listHtml}${note ? `<p role="status">${e(note)}</p>` : ''}${['error', 'unavailable'].includes(state.status) ? '<button type="button" class="button small" data-asset-search-retry>重试目录查询</button>' : ''}${footHtml}</div>`;
 }
 
 export function renderAssetSearch(state = {}, { placeholder = '代码 / 名称 / 简拼' } = {}) {
-  return `<div class="asset-code-search"><label class="sr-only" for="asset-search-input">搜索A股：代码、名称或拼音首字母</label><input id="asset-search-input" type="search" maxlength="80" role="combobox" aria-autocomplete="list" aria-controls="${listId}" aria-expanded="${Boolean(state.open && state.query)}"${state.selected >= 0 ? ` aria-activedescendant="${optionId(state.selected)}"` : ''} autocomplete="off" spellcheck="false" placeholder="${e(placeholder)}" value="${e(state.query || '')}"><div data-asset-search-results>${resultHTML(state)}</div></div>`;
+  return `<div class="asset-code-search"><label class="sr-only" for="asset-search-input">搜索A股：代码、名称或拼音首字母</label><input id="asset-search-input" type="search" maxlength="80" role="combobox" aria-autocomplete="list" aria-controls="${listId}" aria-expanded="${hasPopupContent(state)}"${state.selected >= 0 && hasPopupContent(state) ? ` aria-activedescendant="${optionId(state.selected)}"` : ''} autocomplete="off" spellcheck="false" placeholder="${e(placeholder)}" value="${e(state.query || '')}"><div data-asset-search-results>${resultHTML(state)}</div></div>`;
 }
 
-export function createAssetSearchController({ api, onChange = () => {}, onSelect = () => {}, account = () => globalThis.__RWB_USER_ID__ || 'local', debounceMs = 120, pollMs = 500, maxPollMs = 60000, multiAsset = false } = {}) {
+export function createAssetSearchController({ api, onChange = () => {}, onSelect = () => {}, account = () => globalThis.__RWB_USER_ID__ || 'single-user', storage = globalThis.localStorage, debounceMs = 120, pollMs = 500, maxPollMs = 60000, multiAsset = false } = {}) {
   const validItem = multiAsset ? validMultiItem : validStockItem;
   const state = { query: '', items: [], status: 'idle', open: false, selected: -1, error: '', totalCount: 0 };
   let owner = account(); let generation = 0; let abort; let timer; let disposed = false;
@@ -32,15 +72,59 @@ export function createAssetSearchController({ api, onChange = () => {}, onSelect
     if (owner === account()) return true;
     cancel(); owner = account(); Object.assign(state, { query: '', items: [], open: false, selected: -1, status: 'idle', error: '', totalCount: 0 }); notify(); return false;
   }
+  function loadRecents() {
+    if (!multiAsset) return [];
+    const acct = account();
+    let list = readRecentHistory(storage, acct, 8);
+    if (!list.length && acct === 'local') list = readRecentHistory(storage, 'single-user', 8);
+    return list.filter(validItem);
+  }
+  function openRecent() {
+    if (disposed || !multiAsset) return false;
+    ensureOwner();
+    if (state.query) return false;
+    const recents = loadRecents();
+    Object.assign(state, {
+      query: '',
+      items: recents,
+      status: 'recent',
+      open: true,
+      selected: recents.length ? 0 : -1,
+      error: '',
+    });
+    notify();
+    return recents.length > 0;
+  }
+  function clearRecent() {
+    if (disposed) return;
+    ensureOwner();
+    clearRecentHistory(storage, account());
+    if (account() === 'local') clearRecentHistory(storage, 'single-user');
+    if (!state.query) {
+      Object.assign(state, { items: [], status: 'recent', open: true, selected: -1, error: '' });
+      notify();
+    }
+  }
   async function read(ticket, query, started) {
     if (!current(ticket)) { ensureOwner(); return; }
     abort = new AbortController(); const request = abort;
     try {
       const localHits = multiAsset ? searchMultiAssetCatalog(query, { limit: 6 }) : [];
-      const data = await api.searchAssets(query, { signal: request.signal, limit: 20 });
+      let data = null;
+      try {
+        data = await api.searchAssets(query, { signal: request.signal, limit: 20 });
+      } catch (searchErr) {
+        if (searchErr?.name === 'AbortError' || !multiAsset || !localHits.length) throw searchErr;
+        data = { status: 'ready', items: [], total_count: localHits.length };
+      }
       if (!current(ticket)) { ensureOwner(); return; }
       if (!data || !Array.isArray(data.items) || !['loading', 'ready', 'stale', 'error', 'unavailable'].includes(data.status)) throw new Error('证券目录响应格式异常，请重试。');
-      const remoteItems = data.items.filter(validItem).slice(0, 20).map(item => ({ ...item, name: item.name.slice(0, 120), exchange: item.exchange || item.asset.split('.')[1] || '' }));
+      const remoteItems = data.items.filter(validItem).slice(0, 20).map(item => ({
+        ...item,
+        name: item.name.slice(0, 120),
+        exchange: item.exchange || item.asset.split('.')[1] || '',
+        tag: item.tag || marketTagForSymbol(item.asset, item.exchange, item.asset_type),
+      }));
       if (multiAsset && localHits.length) {
         const merged = [];
         const seen = new Set();
@@ -50,7 +134,10 @@ export function createAssetSearchController({ api, onChange = () => {}, onSelect
         for (const cand of [...exactLocal, ...remoteItems, ...restLocal]) {
           if (!cand?.asset || seen.has(cand.asset)) continue;
           seen.add(cand.asset);
-          merged.push(cand);
+          merged.push({
+            ...cand,
+            tag: cand.tag || marketTagForSymbol(cand.asset, cand.exchange, cand.asset_type),
+          });
           if (merged.length >= 20) break;
         }
         state.items = merged;
@@ -60,7 +147,7 @@ export function createAssetSearchController({ api, onChange = () => {}, onSelect
       state.totalCount = Number.isSafeInteger(data.total_count) ? data.total_count : 0;
       state.status = data.status === 'ready' && !state.items.length ? 'empty' : data.status;
       state.selected = state.items.length ? Math.min(Math.max(0, state.selected), state.items.length - 1) : -1;
-      state.error = ['error', 'unavailable'].includes(data.status) ? '证券目录暂不可用，请重试。' : '';
+      state.error = ['error', 'unavailable'].includes(data.status) && !state.items.length ? '证券目录暂不可用，请重试。' : '';
       if (['loading', 'stale'].includes(data.status)) {
         if (Date.now() - started < maxPollMs) timer = setTimeout(() => { void read(ticket, query, started); }, pollMs);
         else { state.status = 'error'; state.error = '证券目录仍未加载完成，请稍后重试。'; }
@@ -81,14 +168,25 @@ export function createAssetSearchController({ api, onChange = () => {}, onSelect
   function schedule(value) {
     if (disposed) return;
     ensureOwner(); cancel(); const query = normalizeAssetSearch(value);
-    Object.assign(state, { query, items: [], selected: -1, status: query ? 'loading' : 'idle', open: Boolean(query), error: '' }); notify();
-    if (query) { const ticket = generation; timer = setTimeout(() => { if (current(ticket)) void read(ticket, query, Date.now()); }, debounceMs); }
+    if (!query) {
+      if (multiAsset) { openRecent(); return; }
+      Object.assign(state, { query: '', items: [], selected: -1, status: 'idle', open: false, error: '' }); notify();
+      return;
+    }
+    Object.assign(state, { query, items: [], selected: -1, status: 'loading', open: true, error: '' }); notify();
+    const ticket = generation; timer = setTimeout(() => { if (current(ticket)) void read(ticket, query, Date.now()); }, debounceMs);
   }
   function select(index) {
     if (!ensureOwner() || disposed || !state.open || !Number.isInteger(index) || !validItem(state.items[index])) return;
     const item = state.items[index]; state.open = false; notify();
+    if (multiAsset) recordRecentHistory(item, storage, account());
     try { Promise.resolve(onSelect({ ...item })).catch(() => { safeLog('asset_search_select_failed', { status: 'navigation_failed' }); }); }
     catch { safeLog('asset_search_select_failed', { status: 'navigation_failed' }); }
+  }
+  function hover(index) {
+    if (disposed || !state.open || !Number.isInteger(index) || !state.items[index] || state.selected === index) return;
+    state.selected = index;
+    notify();
   }
   function key(value) {
     if (!ensureOwner() || disposed) return false;
@@ -114,25 +212,84 @@ export function createAssetSearchController({ api, onChange = () => {}, onSelect
     }) ?? state.selected;
     notify(); return true;
   }
-  return { state, search, schedule, key, select, close() { state.open = false; notify(); }, dispose() { cancel(); disposed = true; state.items = []; state.open = false; } };
+  return { state, search, schedule, openRecent, clearRecent, hover, key, select, close() { state.open = false; notify(); }, dispose() { cancel(); disposed = true; state.items = []; state.open = false; } };
 }
 
-export function mountAssetSearch(slot, { asset = '', onSelect, api, account, placeholder, multiAsset = false } = {}) {
+export function mountAssetSearch(slot, { asset = '', onSelect, api, account, storage, placeholder, multiAsset = false } = {}) {
   let currentAsset = asset;
   const resolvedPlaceholder = placeholder || (multiAsset ? '搜索代码 / 简称 / 简拼（个股·指数·ETF·基金·债券）' : slot?.dataset?.placeholder || '代码 / 名称 / 简拼');
   slot.innerHTML = renderAssetSearch({}, { placeholder: resolvedPlaceholder });
   const input = slot.querySelector('input'); const results = slot.querySelector('[data-asset-search-results]');
-  const controller = createAssetSearchController({ api, onSelect, account, multiAsset, onChange(state) {
-    results.innerHTML = resultHTML(state);
-    input.setAttribute('aria-expanded', String(Boolean(state.open && state.query)));
-    if (state.selected >= 0 && state.open) input.setAttribute('aria-activedescendant', optionId(state.selected));
-    else input.removeAttribute('aria-activedescendant');
-  } });
+  const controller = createAssetSearchController({
+    api,
+    account,
+    storage,
+    multiAsset,
+    onSelect: (item) => {
+      input.value = '';
+      input.blur?.();
+      return onSelect?.(item);
+    },
+    onChange(state) {
+      results.innerHTML = resultHTML(state);
+      const expanded = hasPopupContent(state);
+      input.setAttribute('aria-expanded', String(expanded));
+      if (state.selected >= 0 && expanded) input.setAttribute('aria-activedescendant', optionId(state.selected));
+      else input.removeAttribute('aria-activedescendant');
+    },
+  });
   const onInput = () => controller.schedule(input.value);
   const onKey = event => { if (!event.isComposing && controller.key(event.key)) event.preventDefault(); };
-  const onClick = event => { const result = event.target.closest('[data-asset-search-result]'); if (result) controller.select(Number(result.dataset.assetSearchResult)); else if (event.target.closest('[data-asset-search-retry]')) void controller.search(input.value); };
+  const onMouseDown = event => {
+    if (event.target.closest('[data-asset-search-clear-recent]')) {
+      event.preventDefault();
+      event.stopPropagation();
+      controller.clearRecent();
+      return;
+    }
+    const result = event.target.closest('[data-asset-search-result]');
+    if (result) {
+      event.preventDefault();
+      controller.select(Number(result.dataset.assetSearchResult));
+      return;
+    }
+    if (event.target.closest('[data-asset-search-retry]')) {
+      event.preventDefault();
+      void controller.search(input.value);
+    }
+  };
+  const onMouseOver = event => {
+    const result = event.target.closest('[data-asset-search-result]');
+    if (result) controller.hover(Number(result.dataset.assetSearchResult));
+  };
   const onOutside = event => { if (!slot.contains(event.target)) controller.close(); };
-  const onFocus = () => { if (normalizeAssetSearch(input.value)) { controller.state.open = true; results.innerHTML = resultHTML(controller.state); input.setAttribute('aria-expanded', 'true'); } };
-  input.addEventListener('input', onInput); input.addEventListener('keydown', onKey); input.addEventListener('focus', onFocus); slot.addEventListener('click', onClick); slot.ownerDocument.addEventListener('pointerdown', onOutside);
-  return { update({ asset: next = '' } = {}) { if (next !== currentAsset) { currentAsset = next; input.value = ''; void controller.search(''); } }, dispose() { controller.dispose(); input.removeEventListener('input', onInput); input.removeEventListener('keydown', onKey); input.removeEventListener('focus', onFocus); slot.removeEventListener('click', onClick); slot.ownerDocument.removeEventListener('pointerdown', onOutside); } };
+  const onFocus = () => {
+    if (normalizeAssetSearch(input.value)) {
+      controller.state.open = true;
+      results.innerHTML = resultHTML(controller.state);
+      input.setAttribute('aria-expanded', String(hasPopupContent(controller.state)));
+    } else if (multiAsset) {
+      controller.openRecent();
+    }
+  };
+  input.addEventListener('input', onInput);
+  input.addEventListener('keydown', onKey);
+  input.addEventListener('focus', onFocus);
+  input.addEventListener('click', onFocus);
+  results.addEventListener('mousedown', onMouseDown);
+  results.addEventListener('mouseover', onMouseOver);
+  slot.ownerDocument.addEventListener('pointerdown', onOutside);
+  return {
+    update({ asset: next = '' } = {}) { if (next !== currentAsset) { currentAsset = next; input.value = ''; void controller.search(''); } },
+    dispose() {
+      controller.dispose();
+      input.removeEventListener('input', onInput);
+      input.removeEventListener('keydown', onKey);
+      input.removeEventListener('focus', onFocus);
+      input.removeEventListener('click', onFocus);
+      results.removeEventListener('mousedown', onMouseDown);
+      results.removeEventListener('mouseover', onMouseOver);
+      slot.ownerDocument.removeEventListener('pointerdown', onOutside);
+    },
+  };
 }

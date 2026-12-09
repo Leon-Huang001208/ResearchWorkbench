@@ -270,10 +270,18 @@ test('filterAndSortBoardMembers filters by keyword and sorts numerically with mi
 test('subnav splits 自选 | 指数板块 | 搜索 cleanly and swaps full sidebar, table, and preview', async () => {
   const { doc } = createMiniDOM();
   const storage = makeMemoryStorage();
+  const hashListeners = [];
   const win = {
     location: { hash: '#/assets' },
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener(type, fn) { if (type === 'hashchange') hashListeners.push(fn); },
+    removeEventListener(type, fn) {
+      const idx = hashListeners.indexOf(fn);
+      if (idx >= 0) hashListeners.splice(idx, 1);
+    },
+    emitHash(nextHash) {
+      this.location.hash = nextHash;
+      for (const fn of [...hashListeners]) fn();
+    },
   };
 
   // Top subnav (`自选 | 搜索`)
@@ -392,6 +400,14 @@ test('subnav splits 自选 | 指数板块 | 搜索 cleanly and swaps full sideba
   assert.deepEqual(requestedKlines, ['300308.SZ']);
   assert.ok(previewSyncCount >= 1);
 
+  // Silent live market snapshot refresh updates stock board prices in place without losing selection
+  const snapMap = new Map([
+    ['300308.SZ', { price: 145.0, change: 8.7, change_pct: 6.38, volume: 999999 }],
+  ]);
+  assert.equal(ctrl.applyLiveSnapshot(snapMap), true);
+  assert.equal(ctrl.getSelectedSymbol(), '300308.SZ');
+  assert.match(preview.querySelector('.rwb-wlp-board-preview').innerHTML, /145\.00/);
+
   // Clicking "基金" switches cleanly to ETF/Fund class and auto-loads 宽基 ETF
   subnav.dispatch('click', { target: subnav.children[2] });
   await new Promise((r) => setTimeout(r, 10));
@@ -400,6 +416,18 @@ test('subnav splits 自选 | 指数板块 | 搜索 cleanly and swaps full sideba
   assert.equal(ctrl.getActiveBoard()?.id, 'etf:broad');
   assert.equal(subnav.children[2].classList.contains('is-active'), true);
   assert.equal(subnav.children[1].classList.contains('is-active'), false);
+
+  // Opening Settings appearance overlay (`#/settings/appearance`) must NOT reset background board back to 自选
+  win.emitHash('#/settings/appearance');
+  ctrl.scan(doc.body);
+  assert.equal(ctrl.getAssetClass(), 'funds');
+  assert.equal(ctrl.getActiveBoard()?.id, 'etf:broad');
+  assert.equal(reactToolbar.hidden, true);
+  assert.equal(subnav.classList.contains('is-boards-active'), true);
+  win.emitHash('#/assets?tab=funds');
+  ctrl.scan(doc.body);
+  assert.equal(ctrl.getAssetClass(), 'funds');
+  assert.equal(ctrl.getActiveBoard()?.id, 'etf:broad');
 
   // Pinning a new board persists in storage
   const pinnedNow = ctrl.togglePinBoard({ id: 'BK1201', board_id: 'BK1201', name: '电子', kind: 'industry' });
@@ -440,4 +468,5 @@ test('app wiring, datahub APIs, table enhancer exclusion, and preview hook are a
   assert.match(tblSrc, /rwb-wlb-table/);
   assert.match(cssSrc, /rwb-wlb-sidebar-view/);
   assert.match(cssSrc, /asset-subnav-links\.is-boards-active/);
+  assert.match(cssSrc, /a\.asset-subnav-tab\[href='#\/assets\/search'\]/);
 });

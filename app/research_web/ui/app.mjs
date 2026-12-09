@@ -47,7 +47,7 @@ import { createCapabilityActions } from './capability-actions.mjs';
 import { createClawActions } from './claw-actions.mjs';
 import { createAssetPageBridge } from './asset-page-bridge.mjs';
 import { mountGlobalQuickSearch } from './global-quick-search.mjs';
-import { detectAssetType, normalizeAssetSymbol, readRecentAssetSymbols, searchMultiAssetCatalog } from './asset-datahub.mjs';
+import { detectAssetType, isAShareTradingSession, normalizeAssetSymbol, readRecentAssetSymbols, searchMultiAssetCatalog } from './asset-datahub.mjs';
 import { readWorkbenchQuery, renderWorkbench, startWorkbenchQuery } from './workbench.mjs';
 import { readAssetObservation } from './asset-workspace.mjs';
 import { assetHref, assetTopicKey } from './asset-navigation.mjs';
@@ -520,16 +520,28 @@ const watchlistPreview = createWatchlistPreviewController({
     symbol: assetBridge.assetDataHub.state.previewSymbol,
     bars: assetBridge.assetDataHub.state.previewBars,
   }),
+  getPreviewTimeshare: () => ({
+    symbol: assetBridge.assetDataHub.state.previewTimeshareSymbol,
+    timeline: assetBridge.assetDataHub.state.previewTimeshareTimeline,
+    loading: assetBridge.assetDataHub.state.previewTimeshareLoading,
+  }),
   getPreviewIntel: () => assetBridge.assetDataHub.state.watchlistPreviewIntel,
   requestExtended: (symbols, opts) => assetBridge.assetDataHub.loadWatchlistExtendedMetrics(symbols, opts),
+  requestPreviewTimeshare: (sym) => assetBridge.assetDataHub.loadPreviewTimeshare(sym, { assetType: detectAssetType(sym) }),
   requestIntel: (sym, tab) => assetBridge.assetDataHub.loadWatchlistPreviewIntel(sym, tab),
   onOpenDetail: (sym, topic) => {
-    location.hash = assetHref(sym, detectAssetType(sym), topic);
+    snapshotAssetNavSequence();
+    const targetTab = String(topic || '').trim();
+    if (targetTab) {
+      assetBridge.requestOpenF9?.(sym, targetTab);
+    }
+    location.hash = assetHref(sym, detectAssetType(sym), targetTab || 'overview');
   },
   onAskAI: ({ prompt }) => {
     dispatchHarnessOpen({ groupId: 'common', prompt });
   },
 });
+let liveQuotePollingEnabled = true;
 watchlistBoards = createWatchlistBoardsController({
   getAccountId: () => globalThis.__RWB_USER_ID__ || state.account?.id || 'single-user',
   getColumnConfig: () => watchlistColumns.getConfig(),
@@ -549,6 +561,7 @@ watchlistBoards = createWatchlistBoardsController({
   loadBoardCatalog: (kind, opts) => assetBridge.assetDataHub.loadPredefinedBoardCatalog(kind, opts),
   loadBoardMembers: (board, opts) => assetBridge.assetDataHub.loadPredefinedBoardMembers(board, opts),
   getMarketSegmentStats: () => assetBridge.assetDataHub.getMarketSegmentStats(),
+  isLiveTrading: () => liveQuotePollingEnabled && isAShareTradingSession(),
   requestQuote: (symbols) => assetBridge.assetDataHub.loadWatchlistQuotes(symbols),
   requestExtended: (symbols, opts) => assetBridge.assetDataHub.loadWatchlistExtendedMetrics(symbols, opts),
   requestPreviewKline: (sym) => assetBridge.assetDataHub.loadPreviewKline(sym),
@@ -622,6 +635,7 @@ watchlistBoards = createWatchlistBoardsController({
     }
   },
   onOpenStock: (sym) => {
+    snapshotAssetNavSequence();
     location.hash = assetHref(sym, detectAssetType(sym), 'overview');
   },
   onPreviewSync: () => {
@@ -636,12 +650,153 @@ if (globalThis.window) {
   globalThis.window.__RWB_WATCHLIST_PREVIEW__ = watchlistPreview;
   globalThis.window.__RWB_WATCHLIST_BOARDS__ = watchlistBoards;
 }
+let lastLiveBoardRefreshAt = 0;
+let lastLiveSingleRefreshAt = 0;
+
+function isAssetLiveRoute() {
+  const r = state.route;
+  if (!r) return false;
+  if (r.assetView === 'dossiers') return false;
+  if (r.page === 'assets') return !/^#\/?assets\/search/i.test(globalThis.location?.hash || '');
+  return r.page === 'workbench' && (r.section || 'assets') === 'assets';
+}
+
+function activeLiveStockSymbol() {
+  if (!isAssetLiveRoute()) return '';
+  if (state.route?.asset) {
+    const sym = normalizeAssetSymbol(state.route.asset);
+    return detectAssetType(sym) === 'stock' ? sym : '';
+  }
+  if (watchlistBoards?.isBoardsMode?.()) {
+    if (watchlistBoards.getAssetClass() !== 'stocks') return '';
+    const sym = normalizeAssetSymbol(watchlistBoards.getSelectedSymbol() || '');
+    return detectAssetType(sym) === 'stock' ? sym : '';
+  }
+  const sym = normalizeAssetSymbol(watchlistPreview.getActiveSymbol() || '');
+  return detectAssetType(sym) === 'stock' ? sym : '';
+}
+
+function runLiveSingleTick() {
+  if (!liveQuotePollingEnabled || !isAShareTradingSession()) return;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  const sym = activeLiveStockSymbol();
+  if (!sym) return;
+  lastLiveSingleRefreshAt = Date.now();
+  void assetBridge.assetDataHub.refreshSingleLiveQuote(sym);
+}
+
+function runLiveBoardTick() {
+  if (!liveQuotePollingEnabled || !isAShareTradingSession()) return;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  if (!isAssetLiveRoute()) return;
+  if (state.route?.asset) {
+    lastLiveBoardRefreshAt = Date.now();
+    void assetBridge.assetDataHub.refreshActiveIntraday?.();
+    return;
+  }
+  if (watchlistBoards?.isBoardsMode?.() && watchlistBoards.getAssetClass() !== 'stocks') return;
+  lastLiveBoardRefreshAt = Date.now();
+  void assetBridge.assetDataHub.refreshLiveMarketSnapshot().then((snap) => {
+    if (snap?.size) watchlistBoards?.applyLiveSnapshot?.(snap);
+  });
+}
+
+if (typeof window !== 'undefined' && typeof window.setInterval === 'function') {
+  window.setInterval(runLiveSingleTick, 5000);
+  window.setInterval(runLiveBoardTick, 15000);
+  document.addEventListener?.('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !liveQuotePollingEnabled || !isAShareTradingSession()) return;
+    const now = Date.now();
+    if (now - lastLiveSingleRefreshAt >= 5000) runLiveSingleTick();
+    if (now - lastLiveBoardRefreshAt >= 15000) runLiveBoardTick();
+  });
+  window.__RWB_LIVE_QUOTES__ = {
+    isTrading: () => isAShareTradingSession(),
+    isEnabled: () => liveQuotePollingEnabled,
+    setEnabled(next) {
+      liveQuotePollingEnabled = Boolean(next);
+      watchlistBoards?.scan?.(root);
+    },
+    triggerNow() {
+      runLiveSingleTick();
+      runLiveBoardTick();
+    },
+  };
+}
 const tooltipController = createTooltipController();
 tooltipController.mount();
 if (globalThis.window) {
   globalThis.window.__RWB_TOAST__ = toastController;
 }
 let settingsShortcutReturnHash = '';
+let lastAssetNavSequence = [];
+function readVisibleAssetList() {
+  const rows = [];
+  let activeSymbol = '';
+  if (watchlistBoards?.isBoardsMode?.()) {
+    const pane = root?.querySelector?.('.rwb-wlb-pane:not([hidden])');
+    const trs = pane?.querySelectorAll?.('tbody tr[data-symbol]') || [];
+    for (const tr of trs) {
+      const sym = normalizeAssetSymbol(tr.dataset?.symbol || '');
+      if (!sym) continue;
+      rows.push({ row: tr, symbol: sym, assetType: detectAssetType(sym) });
+    }
+    activeSymbol = normalizeAssetSymbol(watchlistBoards.getSelectedSymbol() || '');
+  } else {
+    const table = root?.querySelector?.('table.asset-wl-table:not(.rwb-wlb-table)');
+    const tbody = table?.tBodies?.[0] || table?.querySelector?.('tbody');
+    for (const tr of tbody?.rows || tbody?.children || []) {
+      if (tr?.tagName !== 'TR') continue;
+      const codeCell =
+        tr.querySelector?.('.asset-wl-code-text') ||
+        tr.querySelector?.('[data-rwb-wl-builtin="code"]') ||
+        (tr.cells || tr.children || [])[1];
+      const raw = String(
+        tr.dataset?.watchlistSymbol || tr.dataset?.symbol || codeCell?.textContent || '',
+      )
+        .trim()
+        .toUpperCase();
+      if (!/^[0-9A-Z._-]{4,16}$/.test(raw)) continue;
+      const sym = normalizeAssetSymbol(raw);
+      if (!sym) continue;
+      rows.push({ row: tr, symbol: sym, assetType: detectAssetType(sym) });
+    }
+    activeSymbol = normalizeAssetSymbol(watchlistPreview.getActiveSymbol() || '');
+  }
+  if (rows.length) {
+    lastAssetNavSequence = rows.map((item) => ({ symbol: item.symbol, assetType: item.assetType }));
+  }
+  return { rows, activeSymbol };
+}
+function snapshotAssetNavSequence() {
+  try {
+    readVisibleAssetList();
+  } catch { /* Non-fatal sequence snapshot */ }
+}
+function isAssetKeyboardNavBlocked(event) {
+  if (!event || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return true;
+  if (confirmDialog.isOpen || document.querySelector?.('dialog[open], [aria-modal="true"]')) return true;
+  if (document.querySelector?.('.rwb-gqs-popup:not([hidden])')) return true;
+  const target = event.target || document.activeElement;
+  const tag = String(target?.tagName || '').toUpperCase();
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return true;
+  if (target?.isContentEditable || target?.closest?.('[contenteditable="true"]')) return true;
+  return false;
+}
+function fallbackAssetNavSequence() {
+  if (lastAssetNavSequence.length > 1) return lastAssetNavSequence;
+  const seen = new Set();
+  const list = [];
+  for (const wl of assetBridge.state.watchlists || []) {
+    for (const item of wl?.items || []) {
+      const sym = normalizeAssetSymbol(item?.asset || item?.symbol || '');
+      if (!sym || seen.has(sym)) continue;
+      seen.add(sym);
+      list.push({ symbol: sym, assetType: item?.asset_type || detectAssetType(sym) });
+    }
+  }
+  return list.length ? list : lastAssetNavSequence;
+}
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('keydown', (event) => {
     if (event.defaultPrevented || event.altKey || event.shiftKey) return;
@@ -660,6 +815,66 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
         settingsShortcutReturnHash = location.hash || '#/market';
         location.hash = '#/settings/appearance';
       }
+      return;
+    }
+    if (isAssetKeyboardNavBlocked(event)) return;
+    if (isSettingsOverlayRoute(state.route, Boolean(globalThis.__RWB_ACCOUNT__))) return;
+    const isListRoute =
+      state.route?.page === 'assets' &&
+      !state.route?.asset &&
+      state.route?.assetView !== 'dossiers' &&
+      !/^#\/?assets\/search/i.test(globalThis.location?.hash || '');
+    if (isListRoute && ['ArrowDown', 'ArrowUp', 'Enter', 'F9'].includes(event.key)) {
+      if (event.key === 'Enter' && event.target?.closest?.('button, a[href], summary')) return;
+      const { rows, activeSymbol } = readVisibleAssetList();
+      if (!rows.length) return;
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        let curIdx = rows.findIndex(
+          (item) => item.row.classList?.contains?.('is-selected') || item.row.classList?.contains?.('active'),
+        );
+        if (curIdx < 0 && activeSymbol) curIdx = rows.findIndex((item) => item.symbol === activeSymbol);
+        const nextIdx = curIdx < 0
+          ? (event.key === 'ArrowDown' ? 0 : rows.length - 1)
+          : Math.max(0, Math.min(rows.length - 1, curIdx + (event.key === 'ArrowDown' ? 1 : -1)));
+        const nextItem = rows[nextIdx];
+        if (nextItem?.row) {
+          nextItem.row.click?.();
+          nextItem.row.focus?.({ preventScroll: true });
+          nextItem.row.scrollIntoView?.({ block: 'nearest' });
+        }
+        return;
+      }
+      const targetSym = activeSymbol || rows[0]?.symbol || '';
+      if (!targetSym) return;
+      event.preventDefault();
+      if (event.key === 'F9') {
+        assetBridge.requestOpenF9?.(targetSym, 'overview');
+      }
+      location.hash = assetHref(targetSym, detectAssetType(targetSym), 'overview');
+      return;
+    }
+    if (isAssetPage() && state.route?.asset && ['PageDown', 'PageUp', ']', '['].includes(event.key)) {
+      const seq = fallbackAssetNavSequence();
+      if (seq.length < 2) return;
+      const currentSym = normalizeAssetSymbol(state.route.asset);
+      const curIdx = seq.findIndex((item) => item.symbol === currentSym);
+      const delta = event.key === 'PageDown' || event.key === ']' ? 1 : -1;
+      const nextIdx = curIdx < 0
+        ? (delta > 0 ? 0 : seq.length - 1)
+        : (curIdx + delta + seq.length) % seq.length;
+      const next = seq[nextIdx];
+      if (!next || next.symbol === currentSym) return;
+      event.preventDefault();
+      if (document.body?.classList?.contains?.('rwb-asset-f9-open')) {
+        assetBridge.requestOpenF9?.(next.symbol, 'overview');
+      }
+      location.hash = assetHref(next.symbol, next.assetType || detectAssetType(next.symbol), 'overview');
+      toastController.show(`翻股 ${nextIdx + 1}/${seq.length} · ${next.symbol}`, {
+        tone: 'info',
+        duration: 1400,
+        dedupeKey: 'asset-kbd-step',
+      });
     }
   });
 }
@@ -2852,7 +3067,7 @@ async function showRoute() {
     const previousKind = capabilityState.kindFilter;
     const nextKind = requestedRoute.capabilityKind || 'skill';
     if (previousKind !== nextKind || (capabilityState.context || '') !== (requestedRoute.capabilityContext || '')) {
-      capabilityState.source = 'all'; capabilityState.category = ''; capabilityState.status = 'all'; capabilityState.query = '';
+      capabilityState.source = 'all'; capabilityState.group = 'all'; capabilityState.category = ''; capabilityState.status = 'all'; capabilityState.query = '';
       capabilityState.dataMarket = ''; capabilityState.dataStatus = ''; capabilityState.dataAuth = ''; capabilityState.probe = null;
       capabilityState.detail = null; capabilityState.tool = null; capabilityState.dataDetail = null; capabilityState.dataDetailKind = '';
       capabilityState.form = ''; reportWorkflowDetail = null;
@@ -2862,6 +3077,10 @@ async function showRoute() {
     capabilityState.view = requestedRoute.capabilityView || 'library';
     capabilityState.kindFilter = nextKind;
     capabilityState.context = requestedRoute.capabilityContext || '';
+    if (nextKind === 'skill' && capabilityState.view === 'library') {
+      capabilityState.source = requestedRoute.capabilitySource || 'all';
+      capabilityState.group = requestedRoute.capabilityGroup || 'all';
+    }
     capabilityState.dataView = capabilityState.context === 'data' && capabilityState.view === 'connections' ? 'sources' : 'capabilities';
     if (['skill', 'workflow'].includes(nextKind)) capabilityState.kind = nextKind;
   }
@@ -2896,6 +3115,10 @@ async function showRoute() {
     capabilityState.view = state.route.capabilityView || 'library';
     capabilityState.kindFilter = nextKind;
     capabilityState.context = state.route.capabilityContext || '';
+    if (nextKind === 'skill' && capabilityState.view === 'library') {
+      capabilityState.source = state.route.capabilitySource || 'all';
+      capabilityState.group = state.route.capabilityGroup || 'all';
+    }
     capabilityState.dataView = capabilityState.context === 'data' && capabilityState.view === 'connections' ? 'sources' : 'capabilities';
     if (['skill', 'workflow'].includes(nextKind)) capabilityState.kind = nextKind;
     if (nextKind === 'connector' && capabilityState.view === 'market') {

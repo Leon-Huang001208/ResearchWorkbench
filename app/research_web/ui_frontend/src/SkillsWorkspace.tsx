@@ -477,9 +477,9 @@ const RUNTIME_TOOL_META: Record<
 > = {
   research_run_script: {
     name: '受控 Python 沙箱计算',
-    domain: '运行时内置工具',
+    domain: '沙箱计算',
     summary: '在隔离会话沙箱中运行确定性计算脚本、数据校验与 Office/Markdown 文件生成。',
-    access: '运行时内置',
+    access: '内置',
     isFree: true,
     capabilities: [
       {
@@ -492,9 +492,9 @@ const RUNTIME_TOOL_META: Record<
   },
   web_search: {
     name: '公开网页检索',
-    domain: '运行时内置工具',
+    domain: '网页检索',
     summary: '检索公开权威原文、官方政策、公告与新闻线索（搜索摘要仅作定位，不替代原文）。',
-    access: '运行时内置',
+    access: '内置',
     isFree: true,
     capabilities: [
       {
@@ -704,11 +704,13 @@ function CapabilityCard({
           {item.sourceKey === 'mine' ? (
             <span className="rwb-skill-mine-pill">自定义</span>
           ) : null}
-          <span
-            className={`rwb-cap-status-dot is-${statusTone}`}
-            title={statusText}
-            aria-label={statusText}
-          />
+          {statusTone !== 'success' ? (
+            <span
+              className={`rwb-cap-status-dot is-${statusTone}`}
+              title={statusText}
+              aria-label={statusText}
+            />
+          ) : null}
           <span className="rwb-skill-card-arrow" aria-hidden="true">
             <ShellIcon name="arrowRight" />
           </span>
@@ -744,11 +746,50 @@ function CapabilityEditorForm({
   const [local, setLocal] = useState<CapabilityEditorDraftModel>(draft);
   const [announcement, setAnnouncement] = useState(draft.announcement || '');
   const [closing, setClosing] = useState(false);
+  const [slugTouched, setSlugTouched] = useState(Boolean(draft.id || draft.slug));
   const closeTimerRef = useRef<number | null>(null);
   const formId = useId();
   const editorCardRef = useRef<HTMLDivElement | null>(null);
   const editorImportInputRef = useRef<HTMLInputElement | null>(null);
   const draftIdentity = `${draft.id || 'new'}:${draft.kind}`;
+  const categoryOptions = useMemo(
+    () => [
+      ...INSTITUTE_GROUPS_CATALOG.map((g) => g.name),
+      '通用研究',
+    ],
+    [],
+  );
+
+  const suggestSlug = (nameText: string): string =>
+    nameText
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48);
+
+  const buildSkillTemplate = () => {
+    const slugVal = local.slug.trim() || 'your-skill-slug';
+    const descVal = local.description.trim() || '一句话说明该技能的核心职责';
+    return [
+      '---',
+      `name: ${slugVal}`,
+      `description: ${descVal}`,
+      '---',
+      '',
+      '## 研究目标',
+      '- 明确核心研究问题、观察口径与时间范围。',
+      '',
+      '## 执行步骤',
+      '1. 收集并核验关键数据与原始公告/文献证据。',
+      '2. 提炼核心驱动逻辑、反证与不确定性边界。',
+      '3. 按结论先行的结构输出清晰交付物。',
+      '',
+      '## 交付要求',
+      '- 区分事实、推论与未知项，注明数据时点与来源。',
+      '',
+    ].join('\n');
+  };
 
   const requestClose = useCallback(() => {
     if (busy || closing || !onCancel) return;
@@ -784,6 +825,7 @@ function CapabilityEditorForm({
     const prevSync = prevSyncRef.current;
     if (prevSync.identity !== draftIdentity) {
       setLocal(draft);
+      setSlugTouched(Boolean(draft.id || draft.slug));
       setAnnouncement(draft.announcement || '');
       prevSyncRef.current = { identity: draftIdentity, inputsSig, stepsSig, filesSig };
       return;
@@ -823,14 +865,22 @@ function CapabilityEditorForm({
     onEditorAction?.('stepMove', { index, direction: dir, draft: nextLocal });
   };
 
-  const hasAdvancedConfig = Boolean(
-    local.requiredTools.length ||
-      local.dependenciesText.trim() ||
-      local.methodRequiredText.trim() ||
-      local.methodRecommendedText.trim() ||
-      local.methodExcludedText.trim() ||
-      local.files.length,
-  );
+  const advancedSummaryCount =
+    local.requiredTools.length +
+    local.files.length +
+    (local.dependenciesText.trim() ? 1 : 0) +
+    (local.methodRequiredText.trim() ||
+    local.methodRecommendedText.trim() ||
+    local.methodExcludedText.trim()
+      ? 1
+      : 0);
+  const hasAdvancedConfig = advancedSummaryCount > 0;
+  const instructionStats = useMemo(() => {
+    const text = local.instructions || '';
+    const chars = text.length;
+    const lines = text ? text.split('\n').length : 0;
+    return { chars, lines };
+  }, [local.instructions]);
 
   useEffect(() => {
     if (busy || !onCancel) return;
@@ -872,10 +922,12 @@ function CapabilityEditorForm({
                     <Button
                       variant="ghost"
                       size="sm"
+                      className="rwb-editor-import-btn"
                       disabled={busy}
                       onClick={() => editorImportInputRef.current?.click()}
                     >
-                      导入文件
+                      <ShellIcon name="download" />
+                      <span>导入 .md / .zip</span>
                     </Button>
                     <input
                       ref={editorImportInputRef}
@@ -890,8 +942,17 @@ function CapabilityEditorForm({
                     />
                   </>
                 ) : null}
-                <Button variant="ghost" size="sm" disabled={busy} data-cap-cancel-edit="" onClick={requestClose}>
-                  返回
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="rwb-editor-close-btn"
+                  disabled={busy}
+                  data-cap-cancel-edit=""
+                  aria-label="关闭"
+                  title="关闭 (Esc)"
+                  onClick={requestClose}
+                >
+                  <ShellIcon name="close" />
                 </Button>
               </div>
             }
@@ -904,196 +965,241 @@ function CapabilityEditorForm({
             onSave?.(local);
           }}
         >
-          <fieldset disabled={busy}>
-            <div className="rwb-editor-grid rwb-editor-grid-3">
-              <label className="rwb-field" htmlFor={`${formId}-name`}>
-                <span>名称</span>
-                <input
-                  id={`${formId}-name`}
-                  name="name"
-                  required
-                  placeholder="例如：宏观流动性周报"
-                  value={local.name}
-                  onChange={(e) => setLocal({ ...local, name: e.target.value })}
-                />
-              </label>
-              <label className="rwb-field" htmlFor={`${formId}-slug`}>
-                <span>标识符 (slug)</span>
-                <input
-                  id={`${formId}-slug`}
-                  name="slug"
-                  required
-                  placeholder="例如：macro-liquidity-weekly"
-                  value={local.slug}
-                  onChange={(e) => setLocal({ ...local, slug: e.target.value })}
-                />
-              </label>
-              <label className="rwb-field" htmlFor={`${formId}-category`}>
-                <span>分类</span>
-                <input
-                  id={`${formId}-category`}
-                  name="category"
-                  required
-                  placeholder="例如：宏观与资产"
-                  value={local.category}
-                  onChange={(e) => setLocal({ ...local, category: e.target.value })}
-                />
-              </label>
-            </div>
-
-            <div className="rwb-editor-grid rwb-editor-grid-2">
-              <label className="rwb-field" htmlFor={`${formId}-desc`}>
-                <span>简介</span>
-                <textarea
-                  id={`${formId}-desc`}
-                  name="description"
-                  rows={2}
-                  required
-                  placeholder="一句话说明该技能的核心职责"
-                  value={local.description}
-                  onChange={(e) => setLocal({ ...local, description: e.target.value })}
-                />
-              </label>
-
-              <label className="rwb-field" htmlFor={`${formId}-scenarios`}>
-                <span>适用场景</span>
-                <textarea
-                  id={`${formId}-scenarios`}
-                  name="scenarios"
-                  rows={2}
-                  required
-                  placeholder="每行填写一个适用场景"
-                  value={local.scenariosText}
-                  onChange={(e) => setLocal({ ...local, scenariosText: e.target.value })}
-                />
-              </label>
-            </div>
-
-            <div className="rwb-editor-section">
-              <div className="rwb-section-head">
-                <h3>输入参数</h3>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  data-input-add=""
-                  onClick={() => {
-                    const nextLocal: CapabilityEditorDraftModel = {
-                      ...local,
-                      inputs: [...local.inputs, { name: '', label: '', type: 'text', required: true }],
-                    };
-                    setLocal(nextLocal);
-                    onEditorAction?.('inputAdd', { draft: nextLocal });
-                  }}
-                >
-                  <ShellIcon name="plus" />
-                  <span>添加输入</span>
-                </Button>
-              </div>
-              {local.inputs.map((input, idx) => (
-                <div key={`input-${idx}`} className="rwb-editor-input-row">
-                  <label className="rwb-field">
-                    <span>参数名</span>
+          <fieldset disabled={busy} className="rwb-editor-body">
+            <div className="rwb-editor-scroll">
+              <div className="rwb-editor-group">
+                <div className="rwb-editor-grid rwb-editor-grid-3">
+                  <label className="rwb-field" htmlFor={`${formId}-name`}>
+                    <span>名称</span>
                     <input
-                      name={`input-${idx}-name`}
+                      id={`${formId}-name`}
+                      name="name"
                       required
-                      placeholder="question"
-                      value={input.name}
+                      placeholder="例如：宏观流动性周报"
+                      value={local.name}
                       onChange={(e) => {
-                        const next = [...local.inputs];
-                        next[idx] = { ...next[idx], name: e.target.value };
-                        setLocal({ ...local, inputs: next });
+                        const nextName = e.target.value;
+                        const autoSlug = !local.id && !slugTouched ? suggestSlug(nextName) : '';
+                        setLocal((prev) => ({
+                          ...prev,
+                          name: nextName,
+                          ...(autoSlug ? { slug: autoSlug } : {}),
+                        }));
                       }}
                     />
                   </label>
-                  <label className="rwb-field">
-                    <span>显示标签</span>
+                  <label className="rwb-field" htmlFor={`${formId}-slug`}>
+                    <span>标识符 (slug)</span>
                     <input
-                      name={`input-${idx}-label`}
+                      id={`${formId}-slug`}
+                      className="rwb-editor-mono-input"
+                      name="slug"
                       required
-                      placeholder="研究问题"
-                      value={input.label}
+                      placeholder="macro-liquidity-weekly"
+                      value={local.slug}
                       onChange={(e) => {
-                        const next = [...local.inputs];
-                        next[idx] = { ...next[idx], label: e.target.value };
-                        setLocal({ ...local, inputs: next });
+                        setSlugTouched(true);
+                        setLocal({ ...local, slug: e.target.value });
                       }}
                     />
                   </label>
-                  <label className="rwb-field">
-                    <span>类型</span>
-                    <Select
-                      name={`input-${idx}-type`}
-                      value={input.type}
-                      onChange={(e) => {
-                        const next = [...local.inputs];
-                        next[idx] = { ...next[idx], type: e.target.value };
-                        setLocal({ ...local, inputs: next });
-                      }}
-                    >
-                      {['text', 'file', 'date', 'number'].map((t) => (
-                        <option key={t} value={t}>
-                          {t}
-                        </option>
+                  <label className="rwb-field" htmlFor={`${formId}-category`}>
+                    <span>分类</span>
+                    <input
+                      id={`${formId}-category`}
+                      name="category"
+                      list={`${formId}-category-list`}
+                      required
+                      placeholder="选择或输入分类"
+                      value={local.category}
+                      onChange={(e) => setLocal({ ...local, category: e.target.value })}
+                    />
+                    <datalist id={`${formId}-category-list`}>
+                      {categoryOptions.map((cat) => (
+                        <option key={cat} value={cat} />
                       ))}
-                    </Select>
+                    </datalist>
                   </label>
-                  <label className="rwb-check-label rwb-editor-required-toggle">
-                    <input
-                      type="checkbox"
-                      name={`input-${idx}-required`}
-                      checked={input.required}
-                      onChange={(e) => {
-                        const next = [...local.inputs];
-                        next[idx] = { ...next[idx], required: e.target.checked };
-                        setLocal({ ...local, inputs: next });
-                      }}
+                </div>
+
+                <div className="rwb-editor-grid rwb-editor-grid-2">
+                  <label className="rwb-field" htmlFor={`${formId}-desc`}>
+                    <span>简介</span>
+                    <textarea
+                      id={`${formId}-desc`}
+                      className="rwb-editor-compact-textarea"
+                      name="description"
+                      rows={2}
+                      required
+                      placeholder="一句话说明该技能的核心职责与适用边界"
+                      value={local.description}
+                      onChange={(e) => setLocal({ ...local, description: e.target.value })}
                     />
-                    <span>必填</span>
                   </label>
+
+                  <label className="rwb-field" htmlFor={`${formId}-scenarios`}>
+                    <span>适用场景</span>
+                    <textarea
+                      id={`${formId}-scenarios`}
+                      className="rwb-editor-compact-textarea"
+                      name="scenarios"
+                      rows={2}
+                      required
+                      placeholder="每行填写一个典型研究场景"
+                      value={local.scenariosText}
+                      onChange={(e) => setLocal({ ...local, scenariosText: e.target.value })}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="rwb-editor-section">
+                <div className="rwb-section-head">
+                  <div className="rwb-editor-section-title">
+                    <h3>输入参数</h3>
+                    {local.inputs.length ? (
+                      <span className="rwb-editor-count-badge">{local.inputs.length}</span>
+                    ) : null}
+                  </div>
                   <Button
-                    variant="ghost"
                     size="sm"
-                    className="rwb-editor-row-remove"
-                    data-input-remove={String(idx)}
-                    title="移除此输入"
-                    aria-label="移除此输入"
+                    variant="ghost"
+                    className="rwb-editor-inline-add"
+                    data-input-add=""
                     onClick={() => {
                       const nextLocal: CapabilityEditorDraftModel = {
                         ...local,
-                        inputs: local.inputs.filter((_, i) => i !== idx),
+                        inputs: [...local.inputs, { name: '', label: '', type: 'text', required: true }],
                       };
                       setLocal(nextLocal);
-                      onEditorAction?.('inputRemove', { index: idx, draft: nextLocal });
+                      onEditorAction?.('inputAdd', { draft: nextLocal });
                     }}
                   >
-                    <ShellIcon name="close" />
+                    <ShellIcon name="plus" />
+                    <span>添加输入</span>
                   </Button>
                 </div>
-              ))}
-            </div>
-
-            <div className="rwb-editor-section">
-              <h3>默认输出格式</h3>
-              <div className="rwb-check-group rwb-chip-group">
-                {['md', 'html', 'docx', 'xlsx', 'png'].map((fmt) => (
-                  <label key={fmt} className="rwb-check-label rwb-check-chip">
-                    <input
-                      type="checkbox"
-                      name="default_formats"
-                      value={fmt}
-                      checked={local.defaultFormats.includes(fmt)}
-                      onChange={(e) => {
-                        const next = e.target.checked
-                          ? [...local.defaultFormats, fmt]
-                          : local.defaultFormats.filter((v) => v !== fmt);
-                        setLocal({ ...local, defaultFormats: next });
-                      }}
-                    />
-                    <span>{fmt.toUpperCase()}</span>
-                  </label>
-                ))}
+                {local.inputs.length ? (
+                  <div className="rwb-editor-input-table">
+                    <div className="rwb-editor-input-head" aria-hidden="true">
+                      <span>参数名</span>
+                      <span>显示标签</span>
+                      <span>类型</span>
+                      <span>约束</span>
+                      <span />
+                    </div>
+                    {local.inputs.map((input, idx) => (
+                      <div key={`input-${idx}`} className="rwb-editor-input-row">
+                        <label className="rwb-field">
+                          <span className="sr-only">参数名</span>
+                          <input
+                            className="rwb-editor-mono-input"
+                            name={`input-${idx}-name`}
+                            required
+                            placeholder="question"
+                            value={input.name}
+                            onChange={(e) => {
+                              const next = [...local.inputs];
+                              next[idx] = { ...next[idx], name: e.target.value };
+                              setLocal({ ...local, inputs: next });
+                            }}
+                          />
+                        </label>
+                        <label className="rwb-field">
+                          <span className="sr-only">显示标签</span>
+                          <input
+                            name={`input-${idx}-label`}
+                            required
+                            placeholder="研究问题"
+                            value={input.label}
+                            onChange={(e) => {
+                              const next = [...local.inputs];
+                              next[idx] = { ...next[idx], label: e.target.value };
+                              setLocal({ ...local, inputs: next });
+                            }}
+                          />
+                        </label>
+                        <label className="rwb-field">
+                          <span className="sr-only">类型</span>
+                          <Select
+                            name={`input-${idx}-type`}
+                            value={input.type}
+                            onChange={(e) => {
+                              const next = [...local.inputs];
+                              next[idx] = { ...next[idx], type: e.target.value };
+                              setLocal({ ...local, inputs: next });
+                            }}
+                          >
+                            {['text', 'file', 'date', 'number'].map((t) => (
+                              <option key={t} value={t}>
+                                {t}
+                              </option>
+                            ))}
+                          </Select>
+                        </label>
+                        <label className="rwb-check-label rwb-editor-required-toggle">
+                          <input
+                            type="checkbox"
+                            name={`input-${idx}-required`}
+                            checked={input.required}
+                            onChange={(e) => {
+                              const next = [...local.inputs];
+                              next[idx] = { ...next[idx], required: e.target.checked };
+                              setLocal({ ...local, inputs: next });
+                            }}
+                          />
+                          <span>{input.required ? '必填' : '可选'}</span>
+                        </label>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="rwb-editor-row-remove"
+                          data-input-remove={String(idx)}
+                          title="移除此输入"
+                          aria-label="移除此输入"
+                          onClick={() => {
+                            const nextLocal: CapabilityEditorDraftModel = {
+                              ...local,
+                              inputs: local.inputs.filter((_, i) => i !== idx),
+                            };
+                            setLocal(nextLocal);
+                            onEditorAction?.('inputRemove', { index: idx, draft: nextLocal });
+                          }}
+                        >
+                          <ShellIcon name="close" />
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="rwb-editor-empty-hint">无额外输入参数，调用时直接使用对话问题。</p>
+                )}
               </div>
-            </div>
+
+              <div className="rwb-editor-section rwb-editor-formats-row">
+                <div className="rwb-editor-section-title">
+                  <h3>默认输出格式</h3>
+                </div>
+                <div className="rwb-check-group rwb-chip-group">
+                  {['md', 'html', 'docx', 'xlsx', 'png'].map((fmt) => (
+                    <label key={fmt} className="rwb-check-label rwb-check-chip">
+                      <input
+                        type="checkbox"
+                        name="default_formats"
+                        value={fmt}
+                        checked={local.defaultFormats.includes(fmt)}
+                        onChange={(e) => {
+                          const next = e.target.checked
+                            ? [...local.defaultFormats, fmt]
+                            : local.defaultFormats.filter((v) => v !== fmt);
+                          setLocal({ ...local, defaultFormats: next });
+                        }}
+                      />
+                      <span>{fmt.toUpperCase()}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
 
             {local.kind === 'workflow' ? (
               <section className="rwb-editor-section" aria-label="结构化 Workflow 步骤">
@@ -1267,24 +1373,58 @@ function CapabilityEditorForm({
               </section>
             ) : null}
 
-            <label className="rwb-field" htmlFor={`${formId}-instructions`}>
-              <span>{local.kind === 'workflow' ? '补充指令' : '技能指令 (SKILL.md)'}</span>
+            <div className="rwb-editor-section rwb-editor-code-section">
+              <div className="rwb-section-head">
+                <div className="rwb-editor-section-title">
+                  <label htmlFor={`${formId}-instructions`} className="rwb-editor-code-label">
+                    {local.kind === 'workflow' ? '补充指令' : '技能指令'}
+                  </label>
+                  {local.kind !== 'workflow' ? (
+                    <code className="rwb-editor-file-pill">SKILL.md</code>
+                  ) : null}
+                </div>
+                <div className="rwb-editor-code-tools">
+                  {instructionStats.chars > 0 ? (
+                    <span className="rwb-editor-code-meta">
+                      {instructionStats.lines} 行 · {instructionStats.chars} 字
+                    </span>
+                  ) : null}
+                  {local.kind !== 'workflow' && !local.instructions.trim() ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="rwb-editor-inline-add"
+                      onClick={() => setLocal({ ...local, instructions: buildSkillTemplate() })}
+                    >
+                      插入模板
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
               <textarea
                 id={`${formId}-instructions`}
                 className="rwb-editor-code"
                 name="instructions"
-                rows={7}
+                rows={8}
                 required={local.kind !== 'workflow'}
-                placeholder={'---\nname: your-skill-slug\ndescription: 一句话描述\n---\n\n在这里编写技能执行规范与交付格式…'}
+                placeholder={'---\nname: your-skill-slug\ndescription: 一句话描述\n---\n\n在这里编写技能执行规范、核验口径与交付结构…'}
                 value={local.instructions}
                 onChange={(e) => setLocal({ ...local, instructions: e.target.value })}
               />
-            </label>
+            </div>
 
             <details className="rwb-editor-advanced" open={hasAdvancedConfig || undefined}>
               <summary className="rwb-editor-advanced-summary">
-                <span>高级配置</span>
-                <span className="rwb-editor-advanced-hint">工具、依赖、方法策略与附带文件</span>
+                <div className="rwb-editor-section-title">
+                  <span>高级配置</span>
+                  {advancedSummaryCount > 0 ? (
+                    <span className="rwb-editor-count-badge">{advancedSummaryCount}</span>
+                  ) : null}
+                </div>
+                <div className="rwb-editor-advanced-right">
+                  <span className="rwb-editor-advanced-hint">工具、依赖、方法策略与附带文件</span>
+                  <ShellIcon name="chevronDown" className="ui-icon rwb-editor-advanced-chevron" />
+                </div>
               </summary>
               <div className="rwb-editor-advanced-body">
                 {allToolIds.length ? (
@@ -1450,9 +1590,10 @@ function CapabilityEditorForm({
                 </div>
               </div>
             </details>
+            </div>
 
             <div className="rwb-editor-footer">
-              <span className="rwb-editor-footer-note">保存为草稿，不影响当前启用版本</span>
+              <span className="rwb-editor-footer-note">保存为草稿，发布前不影响当前启用版本</span>
               <div className="rwb-editor-footer-actions">
                 <Button variant="ghost" disabled={busy} onClick={requestClose}>
                   取消
@@ -2060,11 +2201,13 @@ function MCPMarketSection({ props }: { props: SkillsWorkspaceComponentProps }) {
                             </div>
                             <div className="rwb-skill-card-status">
                               {item.version ? <span className="rwb-market-version">{item.version}</span> : null}
-                              <span
-                                className={`rwb-cap-status-dot is-${tone}`}
-                                title={item.supportLabel}
-                                aria-label={item.supportLabel}
-                              />
+                              {tone !== 'success' ? (
+                                <span
+                                  className={`rwb-cap-status-dot is-${tone}`}
+                                  title={item.supportLabel}
+                                  aria-label={item.supportLabel}
+                                />
+                              ) : null}
                               <span className="rwb-skill-card-arrow" aria-hidden="true">
                                 <ShellIcon name="arrowRight" />
                               </span>
@@ -2585,22 +2728,24 @@ function PlansSection({ props }: { props: SkillsWorkspaceComponentProps }) {
 
   return (
     <div className="rwb-plans-stack">
-      <div className="rwb-section-head">
-        <div>
-          <span className="eyebrow">AUTOMATIONS</span>
-          <h2>定时任务</h2>
-          <p className="rwb-muted-sm">
-            通用 Automation 聚合锁定版本、最近运行、下一次执行和独立交付状态。
-          </p>
+      <div className="rwb-sticky-page-head">
+        <div className="rwb-section-head">
+          <div>
+            <span className="eyebrow">AUTOMATIONS</span>
+            <h2>定时任务</h2>
+            <p className="rwb-muted-sm">
+              通用 Automation 聚合锁定版本、最近运行、下一次执行和独立交付状态。
+            </p>
+          </div>
+          <Button
+            variant="primary"
+            data-create-automation=""
+            disabled={props.busy}
+            onClick={() => props.onOpenAutomationForm?.(true)}
+          >
+            新建计划
+          </Button>
         </div>
-        <Button
-          variant="primary"
-          data-create-automation=""
-          disabled={props.busy}
-          onClick={() => props.onOpenAutomationForm?.(true)}
-        >
-          新建计划
-        </Button>
       </div>
 
       <StatusBanner
@@ -2987,7 +3132,23 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [creationGoal, setCreationGoal] = useState(props.creationDraft?.goal || '');
   const [copyName, setCopyName] = useState(props.copyDraft?.name || '');
-  const [selectedInstituteGroup, setSelectedInstituteGroup] = useState<string>('all');
+  const initialInstituteGroup =
+    props.filters.group && INSTITUTE_GROUP_BY_ID.has(props.filters.group)
+      ? props.filters.group
+      : 'all';
+  const [selectedInstituteGroup, setSelectedInstituteGroup] = useState<string>(initialInstituteGroup);
+  useEffect(() => {
+    const synced =
+      props.filters.group && INSTITUTE_GROUP_BY_ID.has(props.filters.group)
+        ? props.filters.group
+        : 'all';
+    setSelectedInstituteGroup((prev) => (prev === synced ? prev : synced));
+  }, [props.filters.group]);
+  const selectInstituteGroup = (nextGroup: string) => {
+    const normalized = INSTITUTE_GROUP_BY_ID.has(nextGroup) ? nextGroup : 'all';
+    setSelectedInstituteGroup(normalized);
+    props.onFilterChange?.({ group: normalized });
+  };
   const [selectedConnectorSection, setSelectedConnectorSection] = useState<string>('all');
   const [connectorStatusFilter, setConnectorStatusFilter] = useState<'all' | 'ready' | 'pending'>('all');
   const [activeDataToolId, setActiveDataToolId] = useState<string | null>(null);
@@ -3078,30 +3239,43 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
       return next;
     });
   };
-  const [createMenuOpen, setCreateMenuOpen] = useState(false);
-  const createMenuRef = useRef<HTMLDivElement | null>(null);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importDragActive, setImportDragActive] = useState(false);
+  const [importModalError, setImportModalError] = useState('');
   const [queryDraft, setQueryDraft] = useState(props.filters.query || '');
   const queryComposingRef = useRef(false);
 
+  const handleImportSelectedFile = useCallback(
+    (file: File | null | undefined) => {
+      if (!file) return;
+      const lower = (file.name || '').toLowerCase();
+      if (!lower.endsWith('.md') && !lower.endsWith('.zip')) {
+        setImportModalError('仅支持 .md 或 .zip 格式的技能文件。');
+        return;
+      }
+      setImportModalError('');
+      setImportDragActive(false);
+      setImportModalOpen(false);
+      props.onImportCapabilityFile?.(file);
+    },
+    [props.onImportCapabilityFile],
+  );
+
   useEffect(() => {
-    if (!createMenuOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (createMenuRef.current?.contains(event.target as Node | null)) return;
-      setCreateMenuOpen(false);
-    };
+    if (!importModalOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        setCreateMenuOpen(false);
+        setImportDragActive(false);
+        setImportModalError('');
+        setImportModalOpen(false);
       }
     };
-    window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('keydown', onKeyDown, true);
     return () => {
-      window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [createMenuOpen]);
+  }, [importModalOpen]);
 
   useEffect(() => {
     if (!queryComposingRef.current) {
@@ -4068,96 +4242,100 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
       {props.message ? <StatusBanner tone="success">{props.message}</StatusBanner> : null}
 
       {!showSkillCatalog && !showConnectorInventory && !showConnectorMarket && !isPluginView ? (
-        <header className="capability-workspace-header">
-          <div>
-            <h1>{props.title}</h1>
-            {props.subtitle ? <p className="rwb-muted-sm">{props.subtitle}</p> : null}
-          </div>
-          <div className="rwb-action-row">
-            {isPlans ? (
+        isPlans ? (
+          <header className="capability-workspace-header">
+            <div>
+              <h1>{props.title}</h1>
+              {props.subtitle ? <p className="rwb-muted-sm">{props.subtitle}</p> : null}
+            </div>
+            <div className="rwb-action-row">
               <a className="rwb-button" href={sanitizeHref('#/skills')}>
                 能力中心
               </a>
-            ) : (
-              <>
-                <a className="rwb-button" href={sanitizeHref('#/automations')}>
-                  <ShellIcon name="activity" />
-                  <span>定时任务</span>
-                </a>
-                <RefreshButton
-                  size="sm"
-                  label="刷新状态"
-                  loading={Boolean(props.loading)}
-                  disabled={props.busy || props.loading}
-                  data-cap-refresh=""
-                  onClick={props.onRefresh}
-                />
-              </>
-            )}
-          </div>
-        </header>
-      ) : null}
-
-      {!isPlans && !showSkillCatalog && !showConnectorInventory && !showConnectorMarket && !isPluginView ? (
-        <>
-          <nav className="capability-workspace-nav" role="tablist" aria-label="能力类型">
-            {KIND_TABS.map((tab, idx) => {
-              const selected = baseKind === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  ref={(el) => {
-                    kindTabRefs.current[idx] = el;
-                  }}
-                  type="button"
-                  id={`capability-kind-${tab.id}`}
-                  role="tab"
-                  tabIndex={selected ? 0 : -1}
-                  aria-selected={selected}
-                  aria-controls="capability-workspace-panel"
-                  data-cap-kind-nav={tab.id}
-                  className={`rwb-kind-tab${selected ? ' is-active' : ''}`}
-                  onClick={() => props.onKindChange?.(tab.id)}
-                  onKeyDown={(e) => handleKindTabKeyDown(e, idx)}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </nav>
-
-          {subviews.length ? (
-            <nav
-              className="capability-workspace-subnav"
-              role="tablist"
-              aria-label={`${KIND_LABELS[baseKind]} 视图`}
-            >
-              {subviews.map((sub) => {
-                const active = props.view === sub.id;
-                return (
-                  <a
-                    key={sub.id}
-                    id={(baseKind as string) === 'connector' ? `capability-tool-tab-${sub.id}` : undefined}
-                    role="tab"
-                    aria-selected={active}
-                    aria-current={active ? 'page' : undefined}
-                    href={sanitizeHref(skillHash(props.kind, sub.id))}
-                    className={`rwb-subnav-tab${active ? ' is-active' : ''}`}
-                    data-mcp-market-tab={(baseKind as string) === 'connector' ? sub.id : undefined}
-                    onClick={(e) => {
-                      if (props.onViewChange) {
-                        e.preventDefault();
-                        props.onViewChange(sub.id);
-                      }
-                    }}
-                  >
-                    {sub.label}
+            </div>
+          </header>
+        ) : (
+          <>
+            <div className="rwb-sticky-page-head">
+              <header className="capability-workspace-header">
+                <div>
+                  <h1>{props.title}</h1>
+                  {props.subtitle ? <p className="rwb-muted-sm">{props.subtitle}</p> : null}
+                </div>
+                <div className="rwb-action-row">
+                  <a className="rwb-button" href={sanitizeHref('#/automations')}>
+                    <ShellIcon name="activity" />
+                    <span>定时任务</span>
                   </a>
+                  <RefreshButton
+                    size="sm"
+                    label="刷新状态"
+                    loading={Boolean(props.loading)}
+                    disabled={props.busy || props.loading}
+                    data-cap-refresh=""
+                    onClick={props.onRefresh}
+                  />
+                </div>
+              </header>
+              {subviews.length ? (
+                <nav
+                  className="capability-workspace-subnav"
+                  role="tablist"
+                  aria-label={`${KIND_LABELS[baseKind]} 视图`}
+                >
+                  {subviews.map((sub) => {
+                    const active = props.view === sub.id;
+                    return (
+                      <a
+                        key={sub.id}
+                        id={(baseKind as string) === 'connector' ? `capability-tool-tab-${sub.id}` : undefined}
+                        role="tab"
+                        aria-selected={active}
+                        aria-current={active ? 'page' : undefined}
+                        href={sanitizeHref(skillHash(props.kind, sub.id))}
+                        className={`rwb-subnav-tab${active ? ' is-active' : ''}`}
+                        data-mcp-market-tab={(baseKind as string) === 'connector' ? sub.id : undefined}
+                        onClick={(e) => {
+                          if (props.onViewChange) {
+                            e.preventDefault();
+                            props.onViewChange(sub.id);
+                          }
+                        }}
+                      >
+                        {sub.label}
+                      </a>
+                    );
+                  })}
+                </nav>
+              ) : null}
+            </div>
+            <nav className="capability-workspace-nav" role="tablist" aria-label="能力类型">
+              {KIND_TABS.map((tab, idx) => {
+                const selected = baseKind === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    ref={(el) => {
+                      kindTabRefs.current[idx] = el;
+                    }}
+                    type="button"
+                    id={`capability-kind-${tab.id}`}
+                    role="tab"
+                    tabIndex={selected ? 0 : -1}
+                    aria-selected={selected}
+                    aria-controls="capability-workspace-panel"
+                    data-cap-kind-nav={tab.id}
+                    className={`rwb-kind-tab${selected ? ' is-active' : ''}`}
+                    onClick={() => props.onKindChange?.(tab.id)}
+                    onKeyDown={(e) => handleKindTabKeyDown(e, idx)}
+                  >
+                    {tab.label}
+                  </button>
                 );
               })}
             </nav>
-          ) : null}
-        </>
+          </>
+        )
       ) : null}
 
       <div
@@ -4170,12 +4348,14 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
           <PlansSection key="skills-plans" props={props} />
         ) : isPluginView ? (
           <div key="skills-plugin-host" className="rwb-plugin-stage">
-            <header className="rwb-plugin-stage-head">
-              <h1>插件与沙箱</h1>
-              <a className="rwb-skills-btn-secondary" href={sanitizeHref('#/settings/operations')}>
-                返回设置
-              </a>
-            </header>
+            <div className="rwb-sticky-page-head">
+              <header className="rwb-plugin-stage-head">
+                <h1>插件与沙箱</h1>
+                <a className="rwb-skills-btn-secondary" href={sanitizeHref('#/settings/operations')}>
+                  返回设置
+                </a>
+              </header>
+            </div>
             <div
               ref={pluginHostRef}
               className="plugin-workspace"
@@ -4360,96 +4540,119 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
 
               <div className="rwb-skills-main">
                 <div className="rwb-skills-stage">
-                  <header className="rwb-skills-hero">
-                    <div className="rwb-skills-hero-copy">
-                      <h1>
-                        {isMcpTab
-                          ? 'MCP 连接器'
-                          : activeDomainMeta
-                            ? activeDomainMeta.name
-                            : '全部数据接口'}
-                      </h1>
-                    </div>
-
-                    <div className="rwb-skills-hero-controls">
-                      <div className="rwb-search-box rwb-skills-search">
-                        <label className="sr-only" htmlFor="cap-search">
-                          搜索数据接口或连接器
-                        </label>
-                        <ShellIcon name="search" />
-                        <input
-                          id="cap-search"
-                          data-cap-query=""
-                          type="search"
-                          aria-label="搜索数据接口或连接器"
-                          value={queryDraft}
-                          placeholder={isMcpTab ? '搜索 MCP…' : '搜索数据接口…'}
-                          onCompositionStart={handleQueryCompositionStart}
-                          onCompositionEnd={handleQueryCompositionEnd}
-                          onChange={handleQueryChange}
-                        />
+                  <div className="rwb-skills-pinned-head">
+                    <header className="rwb-skills-hero">
+                      <div className="rwb-skills-hero-copy">
+                        <h1>
+                          {isMcpTab
+                            ? 'MCP 连接器'
+                            : activeDomainMeta
+                              ? activeDomainMeta.name
+                              : '全部数据接口'}
+                        </h1>
                       </div>
 
-                      {!isMcpTab ? (
-                        <div className="rwb-skills-source-seg" role="group" aria-label="接口可用状态筛选">
+                      <div className="rwb-skills-hero-controls">
+                        <div className="rwb-search-box rwb-skills-search">
+                          <label className="sr-only" htmlFor="cap-search">
+                            搜索数据接口或连接器
+                          </label>
+                          <ShellIcon name="search" />
+                          <input
+                            id="cap-search"
+                            data-cap-query=""
+                            type="search"
+                            aria-label="搜索数据接口或连接器"
+                            value={queryDraft}
+                            placeholder={isMcpTab ? '搜索 MCP…' : '搜索数据接口…'}
+                            onCompositionStart={handleQueryCompositionStart}
+                            onCompositionEnd={handleQueryCompositionEnd}
+                            onChange={handleQueryChange}
+                          />
+                        </div>
+
+                        {!isMcpTab ? (
+                          <div className="rwb-skills-source-seg" role="group" aria-label="接口可用状态筛选">
+                            <button
+                              type="button"
+                              className={`rwb-skills-seg-btn${connectorStatusFilter === 'all' ? ' is-active' : ''}`}
+                              onClick={() => setConnectorStatusFilter('all')}
+                            >
+                              全部 {queryMatchedDataTools.length}
+                            </button>
+                            <button
+                              type="button"
+                              className={`rwb-skills-seg-btn${connectorStatusFilter === 'ready' ? ' is-active' : ''}`}
+                              onClick={() => setConnectorStatusFilter('ready')}
+                            >
+                              立即可调 {readyDataToolCount}
+                            </button>
+                            <button
+                              type="button"
+                              className={`rwb-skills-seg-btn${connectorStatusFilter === 'pending' ? ' is-active' : ''}`}
+                              onClick={() => setConnectorStatusFilter('pending')}
+                            >
+                              待配置 {pendingDataToolCount}
+                            </button>
+                          </div>
+                        ) : null}
+
+                        <div className="rwb-skills-source-seg" role="group" aria-label="连接器视图">
                           <button
                             type="button"
-                            className={`rwb-skills-seg-btn${connectorStatusFilter === 'all' ? ' is-active' : ''}`}
-                            onClick={() => setConnectorStatusFilter('all')}
+                            className={`rwb-skills-seg-btn${!isMcpTab ? ' is-active' : ''}`}
+                            onClick={() => {
+                              if (isMcpTab) setSelectedConnectorSection('all');
+                            }}
                           >
-                            全部 {queryMatchedDataTools.length}
+                            数据接口
                           </button>
                           <button
                             type="button"
-                            className={`rwb-skills-seg-btn${connectorStatusFilter === 'ready' ? ' is-active' : ''}`}
-                            onClick={() => setConnectorStatusFilter('ready')}
+                            className={`rwb-skills-seg-btn${isMcpTab ? ' is-active' : ''}`}
+                            onClick={() => setSelectedConnectorSection('mcp')}
                           >
-                            立即可调 {readyDataToolCount}
-                          </button>
-                          <button
-                            type="button"
-                            className={`rwb-skills-seg-btn${connectorStatusFilter === 'pending' ? ' is-active' : ''}`}
-                            onClick={() => setConnectorStatusFilter('pending')}
-                          >
-                            待配置 {pendingDataToolCount}
+                            MCP
                           </button>
                         </div>
-                      ) : null}
 
-                      <div className="rwb-skills-source-seg" role="group" aria-label="连接器视图">
-                        <button
-                          type="button"
-                          className={`rwb-skills-seg-btn${!isMcpTab ? ' is-active' : ''}`}
-                          onClick={() => {
-                            if (isMcpTab) setSelectedConnectorSection('all');
+                        <a
+                          className="rwb-button rwb-skills-btn-primary"
+                          href={sanitizeHref('#/skills?kind=connector&view=market')}
+                          onClick={(e) => {
+                            if (props.onViewChange) {
+                              e.preventDefault();
+                              props.onViewChange('market');
+                            }
                           }}
                         >
-                          数据接口
-                        </button>
-                        <button
-                          type="button"
-                          className={`rwb-skills-seg-btn${isMcpTab ? ' is-active' : ''}`}
-                          onClick={() => setSelectedConnectorSection('mcp')}
-                        >
-                          MCP
-                        </button>
+                          <ShellIcon name="plus" />
+                          <span>添加 MCP</span>
+                        </a>
                       </div>
+                    </header>
 
-                      <a
-                        className="rwb-button rwb-skills-btn-primary"
-                        href={sanitizeHref('#/skills?kind=connector&view=market')}
-                        onClick={(e) => {
-                          if (props.onViewChange) {
-                            e.preventDefault();
-                            props.onViewChange('market');
-                          }
-                        }}
-                      >
-                        <ShellIcon name="plus" />
-                        <span>添加 MCP</span>
-                      </a>
-                    </div>
-                  </header>
+                    {!isMcpTab &&
+                    !(props.loading && !allDataTools.length) &&
+                    visibleDataTools.length > 0 &&
+                    connectorStatusFilter === 'pending' &&
+                    unlockBySource.length > 0 ? (
+                      <div className="rwb-connector-unlock-strip" role="status">
+                        <span className="rwb-connector-unlock-label">补齐凭据即可解锁：</span>
+                        <div className="rwb-connector-unlock-items">
+                          {unlockBySource.map((src) => (
+                            <a
+                              key={src.id}
+                              className="rwb-connector-unlock-link"
+                              href={sanitizeHref(`#/settings/data?connection=${encodeURIComponent(src.id)}`)}
+                            >
+                              配置 {src.name}（+{src.count}）
+                            </a>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
 
                   {isMcpTab ? (
                     <section data-mcp-workbench="" aria-label="MCP 连接器">
@@ -4514,22 +4717,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                     <StateView variant="loading" layout="cards" title="正在读取数据接口目录…" />
                   ) : visibleDataTools.length || (!isMcpTab && filteredExternalMcpTools.length && connectorStatusFilter !== 'pending') ? (
                     <>
-                    {connectorStatusFilter === 'pending' && unlockBySource.length > 0 ? (
-                      <div className="rwb-connector-unlock-strip" role="status">
-                        <span className="rwb-connector-unlock-label">补齐凭据即可解锁：</span>
-                        <div className="rwb-connector-unlock-items">
-                          {unlockBySource.map((src) => (
-                            <a
-                              key={src.id}
-                              className="rwb-connector-unlock-link"
-                              href={sanitizeHref(`#/settings/data?connection=${encodeURIComponent(src.id)}`)}
-                            >
-                              配置 {src.name}（+{src.count}）
-                            </a>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
                     {showGroupedDomains ? (
                       <div className="rwb-skills-section-list" data-mcp-workbench="">
                         {DATAHUB_DOMAINS_CATALOG.map((dom) => {
@@ -4577,11 +4764,13 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                                           </h3>
                                         </div>
                                         <div className="rwb-skill-card-status">
-                                          <span
-                                            className={`rwb-cap-status-dot is-${avail.tone}`}
-                                            title={avail.label}
-                                            aria-label={avail.label}
-                                          />
+                                          {avail.tone !== 'success' ? (
+                                            <span
+                                              className={`rwb-cap-status-dot is-${avail.tone}`}
+                                              title={avail.label}
+                                              aria-label={avail.label}
+                                            />
+                                          ) : null}
                                           <span className="rwb-skill-card-arrow" aria-hidden="true">
                                             <ShellIcon name="arrowRight" />
                                           </span>
@@ -4635,7 +4824,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                                       </h3>
                                     </div>
                                     <div className="rwb-skill-card-status">
-                                      <span className="rwb-cap-status-dot is-success" title="外部 MCP" aria-label="外部 MCP" />
                                       <span className="rwb-skill-card-arrow" aria-hidden="true">
                                         <ShellIcon name="arrowRight" />
                                       </span>
@@ -4686,11 +4874,13 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                                   </h3>
                                 </div>
                                 <div className="rwb-skill-card-status">
-                                  <span
-                                    className={`rwb-cap-status-dot is-${avail.tone}`}
-                                    title={avail.label}
-                                    aria-label={avail.label}
-                                  />
+                                  {avail.tone !== 'success' ? (
+                                    <span
+                                      className={`rwb-cap-status-dot is-${avail.tone}`}
+                                      title={avail.label}
+                                      aria-label={avail.label}
+                                    />
+                                  ) : null}
                                   <span className="rwb-skill-card-arrow" aria-hidden="true">
                                     <ShellIcon name="arrowRight" />
                                   </span>
@@ -4706,8 +4896,8 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                     )}
                     </>
                   ) : (
-                    <StateView title="没有匹配的数据接口">
-                      <p>调整搜索词或切换业务域查看。</p>
+                    <StateView title="暂无匹配的数据接口">
+                      <p>尝试更换关键词，或切换业务域浏览全部接口。</p>
                     </StateView>
                   )}
                 </div>
@@ -4760,7 +4950,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                       type="button"
                       className={`rwb-skills-rail-item rwb-skills-rail-all${selectedInstituteGroup === 'all' ? ' is-active' : ''}`}
                       aria-pressed={selectedInstituteGroup === 'all'}
-                      onClick={() => setSelectedInstituteGroup('all')}
+                      onClick={() => selectInstituteGroup('all')}
                     >
                       <span className="rwb-skills-rail-label">全部能力</span>
                       <span className="rwb-skills-rail-count">{props.entries.length}</span>
@@ -4784,7 +4974,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                               className={`rwb-skills-rail-item${active ? ' is-active' : ''}${count === 0 ? ' is-empty' : ''}`}
                               aria-pressed={active}
                               title={group.description}
-                              onClick={() => setSelectedInstituteGroup(group.id)}
+                              onClick={() => selectInstituteGroup(group.id)}
                             >
                               <span className="rwb-skills-rail-label">{group.shortName}</span>
                               <span className="rwb-skills-rail-count">{count}</span>
@@ -4799,195 +4989,155 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
 
               <div className="rwb-skills-main">
                 <div className="rwb-skills-stage">
-                  <header className="rwb-skills-hero">
-                    <div className="rwb-skills-hero-copy">
-                      <h1>{activeGroupMeta ? activeGroupMeta.name : '全部技能'}</h1>
-                    </div>
-
-                    <div className="rwb-skills-hero-controls">
-                      <div className="rwb-search-box rwb-skills-search">
-                        <label className="sr-only" htmlFor="cap-search">
-                          搜索 {KIND_LABELS[props.kind]}
-                        </label>
-                        <ShellIcon name="search" />
-                        <input
-                          id="cap-search"
-                          data-cap-query=""
-                          type="search"
-                          aria-label={`搜索 ${KIND_LABELS[props.kind]}`}
-                          value={queryDraft}
-                          placeholder="搜索技能…"
-                          onCompositionStart={handleQueryCompositionStart}
-                          onCompositionEnd={handleQueryCompositionEnd}
-                          onChange={handleQueryChange}
-                        />
+                  <div className="rwb-skills-pinned-head">
+                    <header className="rwb-skills-hero">
+                      <div className="rwb-skills-hero-copy">
+                        <h1>{activeGroupMeta ? activeGroupMeta.name : '全部技能'}</h1>
                       </div>
 
-                      <div className="rwb-skills-source-seg" role="group" aria-label="来源">
-                        {(
-                          [
-                            ['all', '全部'],
-                            ['builtin', '内置'],
-                            ['mine', '我的'],
-                          ] as const
-                        ).map(([val, label]) => (
-                          <button
-                            key={val}
-                            type="button"
-                            className={`rwb-skills-seg-btn${props.filters.source === val ? ' is-active' : ''}`}
-                            onClick={() => props.onFilterChange?.({ source: val })}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
+                      <div className="rwb-skills-hero-controls">
+                        <div className="rwb-search-box rwb-skills-search">
+                          <label className="sr-only" htmlFor="cap-search">
+                            搜索 {KIND_LABELS[props.kind]}
+                          </label>
+                          <ShellIcon name="search" />
+                          <input
+                            id="cap-search"
+                            data-cap-query=""
+                            type="search"
+                            aria-label={`搜索 ${KIND_LABELS[props.kind]}`}
+                            value={queryDraft}
+                            placeholder="搜索技能…"
+                            onCompositionStart={handleQueryCompositionStart}
+                            onCompositionEnd={handleQueryCompositionEnd}
+                            onChange={handleQueryChange}
+                          />
+                        </div>
 
-                      <div className="rwb-skills-hero-actions" ref={createMenuRef}>
-                        <div className="rwb-skills-split-btn">
+                        <div className="rwb-skills-source-seg" role="group" aria-label="来源">
+                          {(
+                            [
+                              ['all', '全部'],
+                              ['builtin', '内置'],
+                              ['mine', '我的'],
+                            ] as const
+                          ).map(([val, label]) => (
+                            <button
+                              key={val}
+                              type="button"
+                              className={`rwb-skills-seg-btn${props.filters.source === val ? ' is-active' : ''}`}
+                              onClick={() => props.onFilterChange?.({ source: val })}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="rwb-skills-hero-actions">
                           <Button
                             size="sm"
                             variant="primary"
-                            className="rwb-skills-btn-primary rwb-skills-split-main"
-                            data-cap-create="manual"
+                            className="rwb-skills-btn-primary"
+                            data-cap-import=""
                             disabled={props.busy}
                             onClick={() => {
-                              setCreateMenuOpen(false);
-                              props.onCreateCapability?.('manual');
+                              setImportModalError('');
+                              setImportDragActive(false);
+                              setImportModalOpen(true);
                             }}
                           >
-                            <ShellIcon name="plus" />
-                            <span>新建技能</span>
+                            <ShellIcon name="download" />
+                            <span>导入技能</span>
                           </Button>
-                          <button
-                            type="button"
-                            className={`rwb-skills-split-caret${createMenuOpen ? ' is-open' : ''}`}
-                            aria-label="更多添加方式"
-                            aria-haspopup="menu"
-                            aria-expanded={createMenuOpen}
-                            disabled={props.busy}
-                            onClick={() => setCreateMenuOpen((prev) => !prev)}
+                          <input
+                            ref={fileInputRef}
+                            id="cap-import-file"
+                            type="file"
+                            accept=".md,.zip"
+                            hidden
+                            onChange={(e) => {
+                              handleImportSelectedFile(e.target.files?.[0]);
+                              e.currentTarget.value = '';
+                            }}
+                          />
+                        </div>
+
+                        <div className="sr-only" aria-hidden="true">
+                          <Select
+                            data-cap-source=""
+                            aria-label="来源"
+                            value={props.filters.source}
+                            onChange={(e) => props.onFilterChange?.({ source: e.target.value })}
                           >
-                            <ShellIcon name="chevronDown" />
-                          </button>
+                            <option value="all">全部来源</option>
+                            <option value="builtin">内置</option>
+                            <option value="mine">我的</option>
+                          </Select>
+                          <Select
+                            data-cap-category=""
+                            aria-label="分类"
+                            value={props.filters.category}
+                            onChange={(e) => props.onFilterChange?.({ category: e.target.value })}
+                          >
+                            <option value="">全部分类</option>
+                            {(props.categories || []).map((cat) => (
+                              <option key={cat} value={cat}>
+                                {cat}
+                              </option>
+                            ))}
+                          </Select>
+                          <Select
+                            data-cap-status=""
+                            aria-label="状态"
+                            value={props.filters.status}
+                            onChange={(e) => props.onFilterChange?.({ status: e.target.value })}
+                          >
+                            <option value="all">全部状态</option>
+                            <option value="published">已有发布版本</option>
+                            <option value="available">当前可用</option>
+                            <option value="unavailable">暂不可选</option>
+                          </Select>
                         </div>
-                        {createMenuOpen ? (
-                          <div className="rwb-skills-create-menu" role="menu" aria-label="添加技能方式">
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="rwb-skills-create-menu-item"
-                              onClick={() => {
-                                setCreateMenuOpen(false);
-                                props.onCreateCapability?.('manual');
-                              }}
-                            >
-                              <ShellIcon name="plus" />
-                              <span>手动新建技能</span>
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="rwb-skills-create-menu-item"
-                              data-cap-import=""
-                              onClick={() => {
-                                setCreateMenuOpen(false);
-                                fileInputRef.current?.click();
-                              }}
-                            >
-                              <ShellIcon name="document" />
-                              <span>从文件导入 (.md / .zip)</span>
-                            </button>
+                      </div>
+                    </header>
+
+                    {showGroupedSections ? (() => {
+                      const quickAccessSkills = props.entries
+                        .filter((entry) => {
+                          const rec = skillUsageMap[entry.id];
+                          return Boolean(rec && (rec.pinned || Number(rec.lastUsedAt || 0) > 0));
+                        })
+                        .sort((a, b) => {
+                          const ra = skillUsageMap[a.id] || {};
+                          const rb = skillUsageMap[b.id] || {};
+                          if (Boolean(ra.pinned) !== Boolean(rb.pinned)) return ra.pinned ? -1 : 1;
+                          return Number(rb.lastUsedAt || 0) - Number(ra.lastUsedAt || 0);
+                        })
+                        .slice(0, 6);
+                      if (!quickAccessSkills.length) return null;
+                      return (
+                        <div className="rwb-skill-quick-strip" aria-label="最近与常用技能">
+                          <span className="rwb-skill-quick-label">最近与常用</span>
+                          <div className="rwb-skill-quick-list">
+                            {quickAccessSkills.map((entry) => {
+                              const pinned = Boolean(skillUsageMap[entry.id]?.pinned);
+                              return (
+                                <button
+                                  key={`quick-${entry.id}`}
+                                  type="button"
+                                  className={`rwb-skill-quick-pill${pinned ? ' is-pinned' : ''}`}
+                                  onClick={() => !props.busy && props.onPreviewEntry?.(entry)}
+                                >
+                                  {pinned ? <span className="rwb-skill-quick-dot" aria-label="已收藏" /> : null}
+                                  <span>{entry.name.replace(/（.*）/, '')}</span>
+                                </button>
+                              );
+                            })}
                           </div>
-                        ) : null}
-                        <input
-                          ref={fileInputRef}
-                          id="cap-import-file"
-                          type="file"
-                          accept=".md,.zip"
-                          hidden
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (file) props.onImportCapabilityFile?.(file);
-                            e.currentTarget.value = '';
-                          }}
-                        />
-                      </div>
-
-                      <div className="sr-only" aria-hidden="true">
-                        <Select
-                          data-cap-source=""
-                          aria-label="来源"
-                          value={props.filters.source}
-                          onChange={(e) => props.onFilterChange?.({ source: e.target.value })}
-                        >
-                          <option value="all">全部来源</option>
-                          <option value="builtin">内置</option>
-                          <option value="mine">我的</option>
-                        </Select>
-                        <Select
-                          data-cap-category=""
-                          aria-label="分类"
-                          value={props.filters.category}
-                          onChange={(e) => props.onFilterChange?.({ category: e.target.value })}
-                        >
-                          <option value="">全部分类</option>
-                          {(props.categories || []).map((cat) => (
-                            <option key={cat} value={cat}>
-                              {cat}
-                            </option>
-                          ))}
-                        </Select>
-                        <Select
-                          data-cap-status=""
-                          aria-label="状态"
-                          value={props.filters.status}
-                          onChange={(e) => props.onFilterChange?.({ status: e.target.value })}
-                        >
-                          <option value="all">全部状态</option>
-                          <option value="published">已有发布版本</option>
-                          <option value="available">当前可用</option>
-                          <option value="unavailable">暂不可选</option>
-                        </Select>
-                      </div>
-                    </div>
-                  </header>
-
-                  {showGroupedSections ? (() => {
-                    const quickAccessSkills = props.entries
-                      .filter((entry) => {
-                        const rec = skillUsageMap[entry.id];
-                        return Boolean(rec && (rec.pinned || Number(rec.lastUsedAt || 0) > 0));
-                      })
-                      .sort((a, b) => {
-                        const ra = skillUsageMap[a.id] || {};
-                        const rb = skillUsageMap[b.id] || {};
-                        if (Boolean(ra.pinned) !== Boolean(rb.pinned)) return ra.pinned ? -1 : 1;
-                        return Number(rb.lastUsedAt || 0) - Number(ra.lastUsedAt || 0);
-                      })
-                      .slice(0, 6);
-                    if (!quickAccessSkills.length) return null;
-                    return (
-                      <div className="rwb-skill-quick-strip" aria-label="最近与常用技能">
-                        <span className="rwb-skill-quick-label">最近与常用</span>
-                        <div className="rwb-skill-quick-list">
-                          {quickAccessSkills.map((entry) => {
-                            const pinned = Boolean(skillUsageMap[entry.id]?.pinned);
-                            return (
-                              <button
-                                key={`quick-${entry.id}`}
-                                type="button"
-                                className="rwb-skill-quick-pill"
-                                onClick={() => !props.busy && props.onPreviewEntry?.(entry)}
-                              >
-                                {pinned ? <span className="rwb-skill-quick-star" aria-hidden="true">★</span> : null}
-                                <span>{entry.name.replace(/（.*）/, '')}</span>
-                              </button>
-                            );
-                          })}
                         </div>
-                      </div>
-                    );
-                  })() : null}
+                      );
+                    })() : null}
+                  </div>
 
                   {props.loading && !props.entries.length ? (
                     <StateView variant="loading" layout="cards" title="正在读取能力目录…" />
@@ -5032,29 +5182,167 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                         ))}
                       </div>
                     )
-                  ) : (
-                    <StateView
-                      title={
-                        activeGroupMeta
-                          ? `「${activeGroupMeta.name}」暂未沉淀专属技能`
-                          : `没有匹配的 ${KIND_LABELS[props.kind]}`
-                      }
-                    >
-                      <p>
-                        {activeGroupMeta?.division === 'industry_6'
-                          ? '该产业 Agent 默认可直接调用公共研究底座的全部共用技能与买方大师视角；后续可在研究实践中点击右上角「新建技能」或「导入」逐步沉淀行业专属能力。'
-                          : activeGroupMeta
-                            ? '可点击右上角「新建技能」或「导入」为该研究 Agent 补充专属能力，或查看公共研究底座共用技能。'
-                            : '调整搜索关键词或来源筛选重试。'}
-                      </p>
-                    </StateView>
-                  )}
+                  ) : (() => {
+                    const isMineEmpty =
+                      !activeGroupMeta && !activeQuery && props.filters.source === 'mine';
+                    const emptyTitle = activeGroupMeta
+                      ? `「${activeGroupMeta.name}」暂未沉淀专属技能`
+                      : isMineEmpty
+                        ? '还没有自建技能'
+                        : `暂无匹配的${KIND_LABELS[props.kind]}`;
+                    const emptyCopy = activeGroupMeta?.division === 'industry_6'
+                      ? '该产业 Agent 默认可直接调用公共研究底座的共用技能与买方大师视角，也可在右上角导入行业专属技能包。'
+                      : activeGroupMeta
+                        ? '可在右上角导入专属技能包，或浏览公共研究底座的共用技能。'
+                        : isMineEmpty
+                          ? '可在右上角导入 .md 或 .zip 技能包，沉淀分析框架与研究工作流。'
+                          : '尝试更换关键词，或重置来源筛选以浏览全部能力。';
+                    const emptyAction = isMineEmpty ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={props.busy}
+                        onClick={() => props.onFilterChange?.({ source: 'all' })}
+                      >
+                        查看全部技能
+                      </Button>
+                    ) : activeGroupMeta ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={props.busy}
+                        onClick={() => selectInstituteGroup('all')}
+                      >
+                        查看全部能力
+                      </Button>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={props.busy}
+                        onClick={() => {
+                          setQueryDraft('');
+                          setSelectedInstituteGroup('all');
+                          props.onFilterChange?.({
+                            query: '',
+                            source: 'all',
+                            group: 'all',
+                            category: '',
+                            status: 'all',
+                          });
+                        }}
+                      >
+                        重置筛选
+                      </Button>
+                    );
+                    return (
+                      <StateView title={emptyTitle} action={emptyAction}>
+                        <p>{emptyCopy}</p>
+                      </StateView>
+                    );
+                  })()}
                 </div>
               </div>
             </div>
           );
         })() : null}
       </div>
+
+      {importModalOpen && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              className="rwb-editor-backdrop rwb-import-backdrop"
+              data-rwb-react-skills="true"
+              onPointerDown={(event) => {
+                if (event.button === 0 && event.target === event.currentTarget) {
+                  setImportDragActive(false);
+                  setImportModalError('');
+                  setImportModalOpen(false);
+                }
+              }}
+            >
+              <section
+                className="rwb-import-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="rwb-import-modal-title"
+              >
+                <header className="rwb-import-modal-head">
+                  <h2 id="rwb-import-modal-title">导入技能</h2>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="rwb-editor-close-btn"
+                    data-cap-import-close=""
+                    aria-label="关闭"
+                    title="关闭 (Esc)"
+                    onClick={() => {
+                      setImportDragActive(false);
+                      setImportModalError('');
+                      setImportModalOpen(false);
+                    }}
+                  >
+                    <ShellIcon name="close" />
+                  </Button>
+                </header>
+                <div className="rwb-import-modal-body">
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    className={`rwb-import-dropzone${importDragActive ? ' is-dragging' : ''}`}
+                    onClick={() => fileInputRef.current?.click()}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        fileInputRef.current?.click();
+                      }
+                    }}
+                    onDragEnter={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setImportDragActive(true);
+                    }}
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      if (!importDragActive) setImportDragActive(true);
+                    }}
+                    onDragLeave={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      if (event.currentTarget === event.target) {
+                        setImportDragActive(false);
+                      }
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setImportDragActive(false);
+                      const file = event.dataTransfer?.files?.[0];
+                      handleImportSelectedFile(file);
+                    }}
+                  >
+                    <strong className="rwb-import-drop-title">
+                      {importDragActive ? '松开即可导入文件' : '拖入技能文件，或点击选择'}
+                    </strong>
+                    <p className="rwb-import-drop-desc">
+                      支持 <code>SKILL.md</code> 单文件，或包含 <code>SKILL.md</code> 的 <code>.zip</code> 技能包
+                    </p>
+                  </div>
+                  {importModalError ? (
+                    <p className="rwb-import-modal-error" role="alert">
+                      {importModalError}
+                    </p>
+                  ) : null}
+                  <p className="rwb-import-modal-foot">
+                    导入后自动保存为草稿，可在技能详情中检查、微调并发布启用。
+                  </p>
+                </div>
+              </section>
+            </div>,
+            document.body,
+          )
+        : null}
 
       {props.previewDialog ? (() => {
         const dlg = props.previewDialog;
@@ -5118,10 +5406,11 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="rwb-skill-pin-btn"
+                    className={`rwb-skill-pin-btn${skillUsageMap[dlg.id]?.pinned ? ' is-pinned' : ''}`}
                     onClick={() => toggleSkillPin(dlg.id)}
                   >
-                    {skillUsageMap[dlg.id]?.pinned ? '★ 已收藏' : '☆ 收藏'}
+                    <ShellIcon name="pin" />
+                    <span>{skillUsageMap[dlg.id]?.pinned ? '已收藏' : '收藏'}</span>
                   </Button>
                   <Button data-cap-close="" onClick={() => props.onClosePreview?.()}>
                     取消
@@ -5319,14 +5608,15 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
               {skillDocTab === 'tools' ? (
                 <div className="rwb-tool-doc-section">
                   {boundTools.length ? (
-                    <div className="rwb-tool-doc-provider-list">
-                      {boundTools.map((toolId, idx) => {
+                    <div className="rwb-tool-doc-provider-list rwb-skill-tool-list">
+                      {boundTools.map((toolId) => {
                         const matched =
                           props.entries.find((item) => item.kind === 'tool' && item.id === toolId) ||
                           null;
                         const matchedTool = toolCatalogById.get(toolId) || null;
                         const builtinMeta = RUNTIME_TOOL_META[toolId] || null;
                         const isDataHub = Boolean(matchedTool?.doc || DATAHUB_TOOL_TITLES[toolId]);
+                        const isBuiltinRuntime = !isDataHub && Boolean(builtinMeta || !matchedTool);
                         const canOpenInspector = Boolean(matchedTool || builtinMeta);
                         const displayName =
                           DATAHUB_TOOL_TITLES[toolId] ||
@@ -5336,7 +5626,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                           toolId;
                         const avail = isDataHub && matchedTool
                           ? resolveDataToolAvailability(matchedTool.availability)
-                          : { tone: 'success' as Tone, label: builtinMeta?.access || '运行时内置' };
+                          : { tone: 'success' as Tone, label: builtinMeta?.access || '内置' };
                         const isFreeAccess = isDataHub && matchedTool
                           ? matchedTool.availability === 'public' || matchedTool.availability === 'available'
                           : Boolean(builtinMeta?.isFree ?? true);
@@ -5377,7 +5667,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                           >
                             <div className="rwb-tool-doc-provider-head">
                               <div className="rwb-tool-doc-provider-ident">
-                                <span className="rwb-tool-doc-rank">{idx + 1}</span>
                                 <strong className="rwb-tool-doc-provider-name">{displayName}</strong>
                                 <code className="rwb-tool-doc-provider-id">{toolId}</code>
                                 {domainName ? (
@@ -5385,7 +5674,9 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                                 ) : null}
                               </div>
                               <div className="rwb-skill-tool-card-right">
-                                <span className={`rwb-tool-doc-access-pill${isFreeAccess ? ' is-free' : ''}`}>
+                                <span
+                                  className={`rwb-tool-doc-access-pill${isBuiltinRuntime ? ' is-builtin' : isFreeAccess ? ' is-free' : ''}`}
+                                >
                                   {avail.label}
                                 </span>
                                 {canOpenInspector ? (
@@ -5609,7 +5900,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
           ? resolveDataToolAvailability(activeDataTool.availability)
           : isExternalMcpTool
             ? { tone: 'success' as Tone, label: '外部 MCP 工具' }
-            : { tone: 'success' as Tone, label: runtimeMeta?.access || '运行时内置' };
+            : { tone: 'success' as Tone, label: runtimeMeta?.access || '内置' };
         const doc = activeDataTool.doc || null;
         const rawSchemaProps =
           !doc && catalogTool && typeof (catalogTool as { parameters?: { properties?: Record<string, { type?: string; description?: string }>; required?: string[] } }).parameters?.properties === 'object'
@@ -5643,7 +5934,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
           ? DATAHUB_DOMAIN_BY_ID.get(activeDataTool.domain || '')?.name || activeDataTool.domain || '数据接口'
           : isExternalMcpTool
             ? activeDataTool.source || '外部 MCP 服务器'
-            : runtimeMeta?.domain || '运行时内置工具';
+            : runtimeMeta?.domain || '内置能力';
         const exampleText =
           doc?.example ||
           runtimeMeta?.example ||
@@ -5997,7 +6288,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                               <span className="rwb-tool-doc-rank">{idx + 1}</span>
                               <strong className="rwb-tool-doc-provider-name">{cap.title}</strong>
                             </div>
-                            <span className="rwb-tool-doc-access-pill is-free">{runtimeMeta.access}</span>
+                            <span className="rwb-tool-doc-access-pill is-builtin">{runtimeMeta.access}</span>
                           </div>
                           <p className="rwb-tool-doc-provider-coverage">{cap.coverage}</p>
                           {cap.limits ? <p className="rwb-tool-doc-provider-limit">{cap.limits}</p> : null}

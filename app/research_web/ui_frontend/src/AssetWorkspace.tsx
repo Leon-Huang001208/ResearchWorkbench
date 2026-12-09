@@ -1484,48 +1484,50 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
         data-rwb-react-asset="true"
         data-asset-section={section}
       >
-        <header className="asset-page-head">
-          <div className="asset-title-group">
-            <div className="asset-title-row">
-              <h1>{title}</h1>
+        <div className="rwb-sticky-page-head">
+          <header className="asset-page-head">
+            <div className="asset-title-group">
+              <div className="asset-title-row">
+                <h1>{title}</h1>
+              </div>
             </div>
-          </div>
-          <div className="asset-head-actions">
-            <RefreshButton
-              size="sm"
-              label="刷新"
-              data-refresh=""
-              onClick={onRefresh ? () => onRefresh() : undefined}
-            />
-            <a
-              className="rwb-btn rwb-btn-primary"
-              href={sanitizeHref(workbenchHandoffHref) || '#/fingpt'}
-              data-workbench-handoff="fingpt"
-              data-source-session={workbenchSourceSession}
-              data-dataset-ids={JSON.stringify(workbenchDatasetIds)}
-              onClick={
-                onHandoffToFinGPT
-                  ? (e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onHandoffToFinGPT(section);
-                    }
-                  : undefined
-              }
-            >
-              <ShellIcon name="chat" />
-              <span>深度研究</span>
-            </a>
-          </div>
-        </header>
+            <div className="asset-head-actions">
+              <RefreshButton
+                size="sm"
+                label="刷新"
+                data-refresh=""
+                onClick={onRefresh ? () => onRefresh() : undefined}
+              />
+              <a
+                className="rwb-btn rwb-btn-primary"
+                href={sanitizeHref(workbenchHandoffHref) || '#/fingpt'}
+                data-workbench-handoff="fingpt"
+                data-source-session={workbenchSourceSession}
+                data-dataset-ids={JSON.stringify(workbenchDatasetIds)}
+                onClick={
+                  onHandoffToFinGPT
+                    ? (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onHandoffToFinGPT(section);
+                      }
+                    : undefined
+                }
+              >
+                <ShellIcon name="chat" />
+                <span>深度研究</span>
+              </a>
+            </div>
+          </header>
 
-        <nav className="asset-topic-tabs" aria-label="资产工作台子视图">
-          <a href="#/assets" className="asset-topic-tab">自选</a>
-          <a href="#/assets/search" className="asset-topic-tab">搜索</a>
-          <a href="#/assets/indexes" className={`asset-topic-tab${section === 'indexes' ? ' is-active' : ''}`}>指数</a>
-          <a href="#/assets/funds" className={`asset-topic-tab${section === 'funds' ? ' is-active' : ''}`}>基金</a>
-          <a href="#/assets/bonds" className={`asset-topic-tab${section === 'bonds' ? ' is-active' : ''}`}>债券</a>
-        </nav>
+          <nav className="asset-topic-tabs" aria-label="资产工作台子视图">
+            <a href="#/assets" className="asset-topic-tab">自选</a>
+            <a href="#/assets/search" className="asset-topic-tab">搜索</a>
+            <a href="#/assets/indexes" className={`asset-topic-tab${section === 'indexes' ? ' is-active' : ''}`}>指数</a>
+            <a href="#/assets/funds" className={`asset-topic-tab${section === 'funds' ? ' is-active' : ''}`}>基金</a>
+            <a href="#/assets/bonds" className={`asset-topic-tab${section === 'bonds' ? ' is-active' : ''}`}>债券</a>
+          </nav>
+        </div>
 
         <div className="asset-notices" data-asset-workspace-notices="">
           {notices.map((n, idx) => (
@@ -2736,19 +2738,21 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
       </form>
 
       {!terminalSnapshot || error || loading ? (
-        <header className="asset-page-head">
-          <div className="asset-title-group">
-            <div className="asset-title-row">
-              <a className="asset-back-link" href="#/assets" title="返回自选行情">
-                ← 自选
-              </a>
-              <h1>{assetName || title}</h1>
-              {symbol ? <span className="asset-code-chip">{symbol}</span> : null}
-              {marketLabel ? <span className="asset-market-chip">{marketLabel}</span> : null}
+        <div className="rwb-sticky-page-head">
+          <header className="asset-page-head">
+            <div className="asset-title-group">
+              <div className="asset-title-row">
+                <a className="asset-back-link" href="#/assets" title="返回自选行情">
+                  ← 自选
+                </a>
+                <h1>{assetName || title}</h1>
+                {symbol ? <span className="asset-code-chip">{symbol}</span> : null}
+                {marketLabel ? <span className="asset-market-chip">{marketLabel}</span> : null}
+              </div>
             </div>
-          </div>
-          <div className="asset-head-controls">{detailActionControls}</div>
-        </header>
+            <div className="asset-head-controls">{detailActionControls}</div>
+          </header>
+        </div>
       ) : null}
 
       <div className="asset-notices" data-asset-workspace-notices="">

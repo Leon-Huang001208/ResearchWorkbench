@@ -922,30 +922,32 @@ export function EventLabSection(props: EventLabSectionProps) {
       data-event-score={view === 'scores' ? 'true' : undefined}
       aria-busy={Boolean(loading || busy)}
     >
-      <header className="event-lab-header">
-        <div>
-          <h1>{headingTitle}</h1>
-          {subtitle ? <p className="rwb-muted">{subtitle}</p> : null}
-        </div>
-        <nav className="intel-tabs" aria-label="事件研究视图">
-          {views.map((item) => {
-            const safeHref = sanitizeHref(item.href) || '#';
-            const isCurrent = item.active ?? item.id === view;
-            return (
-              <a
-                key={item.id}
-                href={safeHref}
-                aria-current={isCurrent ? 'page' : undefined}
-              >
-                {item.label}
-              </a>
-            );
-          })}
-        </nav>
-        <p className="rwb-muted">
-          候选可浏览，确认并冻结后才能正式研究。历史数据覆盖、可成交回测、评分有效性分别验证。采集计划默认关闭。
-        </p>
-      </header>
+      <div className="rwb-sticky-page-head">
+        <header className="event-lab-header">
+          <div>
+            <h1>{headingTitle}</h1>
+            {subtitle ? <p className="rwb-muted">{subtitle}</p> : null}
+          </div>
+          <nav className="intel-tabs" aria-label="事件研究视图">
+            {views.map((item) => {
+              const safeHref = sanitizeHref(item.href) || '#';
+              const isCurrent = item.active ?? item.id === view;
+              return (
+                <a
+                  key={item.id}
+                  href={safeHref}
+                  aria-current={isCurrent ? 'page' : undefined}
+                >
+                  {item.label}
+                </a>
+              );
+            })}
+          </nav>
+          <p className="rwb-muted">
+            候选可浏览，确认并冻结后才能正式研究。历史数据覆盖、可成交回测、评分有效性分别验证。采集计划默认关闭。
+          </p>
+        </header>
+      </div>
 
       {notices.map((notice, idx) => (
         <StatusBanner key={notice.id || `ev-notice-${idx}`} tone={toTone(notice.tone)}>

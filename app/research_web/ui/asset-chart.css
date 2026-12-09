@@ -106,7 +106,10 @@
 .chip-settings-error { color:var(--danger,#bb615a); font-size:12px; }
 .asset-chip-settings footer { display:flex; justify-content:flex-end; gap:8px; margin-top:12px; }
 .asset-chip-settings footer button { min-height:36px; padding:6px 12px; border:1px solid var(--line); border-radius:4px; background:transparent; color:var(--text); cursor:pointer; }
-.asset-chip-settings footer button[type=submit] { background:var(--text); color:var(--surface); }
+.asset-chip-settings footer button[type=submit] { background:var(--action); border-color:var(--action); color:var(--on-action); }
+.asset-chip-settings footer button[type=submit]:hover:not(:disabled) { background:var(--action-hover); border-color:var(--action-hover); color:var(--on-action); }
+.asset-chip-settings footer button[type=submit]:active:not(:disabled) { background:var(--action-pressed); border-color:var(--action-pressed); color:var(--on-action); }
+.asset-chip-settings footer button[type=submit]:disabled { background:var(--disabled); border-color:var(--line); color:var(--disabled-text); cursor:not-allowed; }
 @media(max-width:700px) {
  .asset-market-terminal .asset-chip-panel { display:block; padding:0; }
  .asset-market-terminal .asset-chip-heading { position:static; margin:0 0 8px; }

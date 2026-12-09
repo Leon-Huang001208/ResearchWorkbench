@@ -40,27 +40,29 @@ function HistorySection({ props }: { props: AccountHistoryWorkspaceProps }) {
 
   return (
     <div className="rwb-ops-stack" data-history-workspace="">
-      <header className="page-header rwb-ops-header">
-        <div>
-          <span className="eyebrow">YOUR RESEARCH</span>
-          <h1>{modeLabel ? `${modeLabel} 研究历史` : '研究历史'}</h1>
-          <p className="muted">
-            {view === 'deleted'
-              ? '删除的会话保留 30 天，可恢复或立即永久删除。'
-              : modeLabel
-                ? `所有 ${modeLabel} 会话，随时回来继续。`
-                : '所有 FinGPT 与 Claw 会话，随时回来继续。'}
-          </p>
-        </div>
-        <RefreshButton
-          size="sm"
-          label="刷新"
-          loading={Boolean(busy)}
-          disabled={busy}
-          data-refresh=""
-          onClick={() => props.onAccountAction?.('refresh-history')}
-        />
-      </header>
+      <div className="rwb-sticky-page-head">
+        <header className="page-header rwb-ops-header">
+          <div>
+            <span className="eyebrow">YOUR RESEARCH</span>
+            <h1>{modeLabel ? `${modeLabel} 研究历史` : '研究历史'}</h1>
+            <p className="muted">
+              {view === 'deleted'
+                ? '删除的会话保留 30 天，可恢复或立即永久删除。'
+                : modeLabel
+                  ? `所有 ${modeLabel} 会话，随时回来继续。`
+                  : '所有 FinGPT 与 Claw 会话，随时回来继续。'}
+            </p>
+          </div>
+          <RefreshButton
+            size="sm"
+            label="刷新"
+            loading={Boolean(busy)}
+            disabled={busy}
+            data-refresh=""
+            onClick={() => props.onAccountAction?.('refresh-history')}
+          />
+        </header>
+      </div>
 
       {props.notices?.map((n, idx) => (
         <StatusBanner key={n.id || `history-notice-${idx}`} tone={noticeTone(n.tone)}>
@@ -277,14 +279,13 @@ function AccountSection({ props }: { props: AccountHistoryWorkspaceProps }) {
 
   return (
     <div className="rwb-ops-stack">
-      {props.notices?.map((n, idx) => (
-        <StatusBanner key={n.id || `account-notice-${idx}`} tone={noticeTone(n.tone)}>
-          {n.text}
-        </StatusBanner>
-      ))}
-
       {!user ? (
         <section className="account-profile" aria-label="账号资料" data-account-profile="">
+          {props.notices?.map((n, idx) => (
+            <StatusBanner key={n.id || `account-notice-${idx}`} tone={noticeTone(n.tone)}>
+              {n.text}
+            </StatusBanner>
+          ))}
           <StateView
             variant="empty"
             title="未处于已登录账号模式"
@@ -301,35 +302,43 @@ function AccountSection({ props }: { props: AccountHistoryWorkspaceProps }) {
         </section>
       ) : (
         <section className="account-profile" aria-label="账号资料" data-account-profile="">
-          <header className="account-profile-heading rwb-account-heading">
-            <span className="account-avatar rwb-account-avatar" aria-hidden="true">
-              {initial}
-            </span>
-            <div>
-              <h1>{user.username}</h1>
-              <Badge tone={user.role === 'admin' ? 'info' : 'neutral'}>
-                {user.role === 'admin' ? '管理员' : '用户'}
-              </Badge>
-            </div>
-            <div className="button-row rwb-account-actions">
-              <RefreshButton
-                size="sm"
-                label="刷新状态"
-                data-account-action="refresh"
-                onClick={() => props.onAccountAction?.('refresh')}
-              />
-              {historyHref ? (
-                <a className="rwb-button" data-size="sm" data-account-action="history" href={historyHref}>
-                  研究历史
-                </a>
-              ) : null}
-              {settingsHref ? (
-                <a className="rwb-button" data-size="sm" data-account-action="settings" href={settingsHref}>
-                  系统设置
-                </a>
-              ) : null}
-            </div>
-          </header>
+          <div className="rwb-sticky-page-head">
+            <header className="account-profile-heading rwb-account-heading">
+              <span className="account-avatar rwb-account-avatar" aria-hidden="true">
+                {initial}
+              </span>
+              <div>
+                <h1>{user.username}</h1>
+                <Badge tone={user.role === 'admin' ? 'info' : 'neutral'}>
+                  {user.role === 'admin' ? '管理员' : '用户'}
+                </Badge>
+              </div>
+              <div className="button-row rwb-account-actions">
+                <RefreshButton
+                  size="sm"
+                  label="刷新状态"
+                  data-account-action="refresh"
+                  onClick={() => props.onAccountAction?.('refresh')}
+                />
+                {historyHref ? (
+                  <a className="rwb-button" data-size="sm" data-account-action="history" href={historyHref}>
+                    研究历史
+                  </a>
+                ) : null}
+                {settingsHref ? (
+                  <a className="rwb-button" data-size="sm" data-account-action="settings" href={settingsHref}>
+                    系统设置
+                  </a>
+                ) : null}
+              </div>
+            </header>
+          </div>
+
+          {props.notices?.map((n, idx) => (
+            <StatusBanner key={n.id || `account-notice-${idx}`} tone={noticeTone(n.tone)}>
+              {n.text}
+            </StatusBanner>
+          ))}
 
           <GlassCard title="个人空间">
             <p>会话、附件和报告保存在服务器的个人空间中。</p>

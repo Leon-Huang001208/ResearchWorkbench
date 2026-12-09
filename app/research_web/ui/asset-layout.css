@@ -14,13 +14,13 @@ body #app .app-shell #main:has(.asset-observation-page) .page-content,
 body #app .app-shell #main .page-content:has(.asset-observation-page) {
   width:100%; max-width:none; margin:0; padding:0; box-sizing:border-box;
 }
-body.rwb-asset-pinned-on #main:has(.asset-observation-page) .page-content,
-body.rwb-asset-pinned-on #app .app-shell #main:has(.asset-observation-page) .page-content,
-body.rwb-asset-pinned-on #app .app-shell #main .page-content:has(.asset-observation-page) {
-  padding:2.375rem 0 0;
+body.rwb-asset-pinned-on:not(.rwb-asset-bar-inline) #main:has(.asset-observation-page) .page-content,
+body.rwb-asset-pinned-on:not(.rwb-asset-bar-inline) #app .app-shell #main:has(.asset-observation-page) .page-content,
+body.rwb-asset-pinned-on:not(.rwb-asset-bar-inline) #app .app-shell #main .page-content:has(.asset-observation-page) {
+  padding:var(--rwb-asset-pinned-h, 2.375rem) 0 0;
 }
-.app-shell:has(.asset-observation-page) { grid-template-rows:0 minmax(0,1fr); }
-.app-shell:has(.asset-observation-page)>.topbar { display:none; }
+.app-shell:not(.rwb-single-sidebar-shell):has(.asset-observation-page) { grid-template-rows:0 minmax(0,1fr); }
+.app-shell:not(.rwb-single-sidebar-shell):has(.asset-observation-page)>.topbar { display:none; }
 .asset-observation-page,
 body #app .app-shell #main .asset-observation-page { position:relative; font-size:0.8125rem; line-height:1.45; gap:0; }
 .asset-observation-page .asset-notices:empty,
@@ -555,6 +555,13 @@ body.rwb-asset-pinned-on .asset-observation-page .asset-rail-meta-actions {
   color:var(--text);
   font-size:0.75rem;
   line-height:1.4;
+}
+.rwb-asset-pinned-bar.is-inline-flow {
+  position:relative;
+  top:auto;
+  left:auto;
+  width:100%;
+  z-index:20;
 }
 .rwb-asset-pinned-bar[hidden] { display:none; }
 .rwb-f9-identity {

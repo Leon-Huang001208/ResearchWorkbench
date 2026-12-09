@@ -1036,3 +1036,29 @@ test('light mode uses high-contrast BOLL and MA palette in chart series and over
   assert.match(layoutCss, /\.kline-btn\[aria-pressed="true"\][\s\S]*border-color:color-mix\(in srgb,var\(--accent\)/);
   c.dispose();
 });
+
+test('eventMarkers render grouped markPoint pins on daily K-line when showEventMarkers is enabled and stay absent otherwise', () => {
+  const input = enrichMarketBars(rows(30));
+  const targetDayA = input[10].date;
+  const targetDayB = input[20].date;
+  const markers = [
+    { date: targetDayA, title: '2026Q3 业绩预告', kind: 'earnings' },
+    { date: targetDayA, title: '董事会决议公告', kind: 'announcement' },
+    { date: targetDayB, title: '股东增持进展公告', kind: 'announcement' },
+  ];
+  const offOpt = buildMarketChartOption(input, { panels: ['volume'] }, { showEventMarkers: false, eventMarkers: markers });
+  assert.equal(offOpt.series[0].markPoint, undefined);
+
+  const onOpt = buildMarketChartOption(input, { panels: ['volume'] }, { showEventMarkers: true, eventMarkers: markers });
+  assert.ok(onOpt.series[0].markPoint);
+  assert.equal(onOpt.series[0].markPoint.data.length, 2);
+  const ptA = onOpt.series[0].markPoint.data.find(p => p.coord[0] === 10);
+  const ptB = onOpt.series[0].markPoint.data.find(p => p.coord[0] === 20);
+  assert.equal(ptA.value, '财');
+  assert.equal(ptA.eventCount, 2);
+  assert.equal(ptB.value, '公');
+  assert.equal(ptB.eventCount, 1);
+
+  const minuteOpt = buildMarketChartOption(input, { panels: ['volume'] }, { showEventMarkers: true, minute_k: true, eventMarkers: markers });
+  assert.equal(minuteOpt.series[0].markPoint, undefined);
+});

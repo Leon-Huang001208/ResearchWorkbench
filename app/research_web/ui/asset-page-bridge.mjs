@@ -182,9 +182,11 @@ export function createAssetPageBridge({
   };
   let assetSearch = null;
   let mountedSearchSlot = null;
+  let pendingF9Request = null;
   let assetTopicNavigation = 0;
   let configuredAssetHistory = null;
   let configuredAssetSignature = '';
+  let eventMarkersEnabled = false;
   let personalAccount = String(globalThis.__RWB_USER_ID__ || 'single-user');
   let personalReadVersion = 0;
   let preferencesLoaded = false;
@@ -228,6 +230,82 @@ export function createAssetPageBridge({
       void savePreferences(personalState.preferences.panels, settings);
     },
     onOpenF9: () => assetF9.open('overview'),
+    onAnalyzeRange: ({ selection, result, context } = {}) => {
+      if (!result?.range?.count || !window?.dispatchEvent) return false;
+      const dh = activeDataHubSnapshot();
+      const meta = context?.metadata || {};
+      const sym = normalizeAssetSymbol(meta.asset || dh?.symbol || getState().route?.asset || '');
+      const name = String(meta.name || dh?.quote?.['简称'] || dh?.quote?.name || sym || '当前标的').trim();
+      const range = result.range;
+      const metrics = result.metrics || {};
+      const fmtVal = (key, suffix = '') => {
+        const m = metrics[key];
+        if (!m || m.status !== 'ok' || !Number.isFinite(Number(m.value))) return '';
+        const n = Number(m.value);
+        const sign = ['changePct', 'changeAmount', 'annualizedPct', 'maxDrawdownPct', 'maxRisePct'].includes(key) && n > 0 ? '+' : '';
+        return `${sign}${n.toFixed(2)}${suffix}`;
+      };
+      const startStr = String(range.startDate || selection?.startDate || '');
+      const endStr = String(range.endDate || selection?.endDate || '');
+      const unitLabel = range.isTimeshare ? '分钟' : range.isMinute ? '根分钟K' : '个交易日';
+      const rangeLabel = `${startStr.replace('T', ' ').slice(0, 16)} 至 ${endStr.replace('T', ' ').slice(0, 16)}（${range.count}${unitLabel}）`;
+      const parts = [
+        fmtVal('changePct', '%') ? `涨跌幅 ${fmtVal('changePct', '%')}` : '',
+        fmtVal('changeAmount') ? `涨跌额 ${fmtVal('changeAmount')}` : '',
+        fmtVal('amplitudePct', '%') ? `振幅 ${fmtVal('amplitudePct', '%')}` : '',
+        fmtVal('high') && fmtVal('low') ? `高/低 ${fmtVal('high')} / ${fmtVal('low')}` : '',
+        fmtVal('turnoverPct', '%') ? `区间换手 ${fmtVal('turnoverPct', '%')}` : '',
+        fmtVal('maxDrawdownPct', '%') ? `极值回撤 ${fmtVal('maxDrawdownPct', '%')}` : '',
+        metrics.amount?.status === 'ok' && Number.isFinite(Number(metrics.amount.value))
+          ? `成交额 ${(Number(metrics.amount.value) >= 1e8 ? `${(Number(metrics.amount.value) / 1e8).toFixed(2)}亿` : `${(Number(metrics.amount.value) / 1e4).toFixed(1)}万`)}`
+          : '',
+      ].filter(Boolean);
+      const startDay = startStr.slice(0, 10);
+      const endDay = endStr.slice(0, 10);
+      const shiftDay = (ymd, delta) => {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+        if (!m) return ymd;
+        const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + delta));
+        return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+      };
+      const winStart = /^\d{4}-\d{2}-\d{2}$/.test(startDay) ? shiftDay(startDay, -2) : '';
+      const winEnd = /^\d{4}-\d{2}-\d{2}$/.test(endDay) ? shiftDay(endDay, 1) : '';
+      const overlapEvents = [];
+      const seenTitle = new Set();
+      const pushEvents = (list, tag) => {
+        for (const item of Array.isArray(list) ? list : []) {
+          const d = String(item?.document_date || item?.notice_date || item?.published_at || '').slice(0, 10);
+          const title = String(item?.title || '').trim();
+          if (!d || !title || seenTitle.has(title)) continue;
+          if (winStart && winEnd && (d < winStart || d > winEnd)) continue;
+          seenTitle.add(title);
+          overlapEvents.push(`${d} [${tag}] ${title}`);
+          if (overlapEvents.length >= 6) break;
+        }
+      };
+      pushEvents(dh?.announcements, '公告');
+      if (overlapEvents.length < 6) pushEvents(dh?.news, '资讯');
+      const eventsBlock = overlapEvents.length
+        ? `\n- 区间同期公告/资讯（已拉取）：\n${overlapEvents.map((line) => `  · ${line}`).join('\n')}`
+        : '';
+      const prompt = `请对 ${name}（${sym}）在 ${rangeLabel} 区间的行情走势做归因复盘：\n- 区间统计：${parts.join('，') || '见当前图表区间'}${eventsBlock}\n请结合基本面/业绩催化、行业景气度、资金量能结构与关键事件时间点，拆解该区间涨跌的核心驱动因素、关键转折点及后续跟踪要点。`;
+      window.dispatchEvent(new CustomEvent('rwb:harness-open', {
+        detail: {
+          groupId: 'strategy',
+          prompt,
+          statusMessage: `已带入 ${name} 区间统计数据，正在发起 AI 归因复盘…`,
+        },
+      }));
+      return true;
+    },
+    onPeriodRequest: (period) => {
+      const dh = activeDataHubSnapshot();
+      const route = getState().route;
+      const sym = normalizeAssetSymbol(route?.asset || dh?.symbol || assetDataHub.state.symbol || '');
+      if (!sym || typeof assetDataHub.switchPeriod !== 'function') return false;
+      const assetType = detectAssetType(sym, dh?.assetType || route?.assetType || 'stock');
+      return assetDataHub.switchPeriod(sym, period, { assetType });
+    },
     onHistoryRequest: ({ action, scope, adjustment } = {}) => {
       if (action !== 'load') return false;
       const dh = activeDataHubSnapshot();
@@ -425,13 +503,47 @@ export function createAssetPageBridge({
     return snap;
   }
 
-  function terminalMetadata(enrichedRows = null) {
+  function syncEventMarkersToggleFromDom() {
+    const btn = root?.querySelector?.('[data-kline-overlay="event_markers"]');
+    if (!btn) return eventMarkersEnabled;
+    eventMarkersEnabled = btn.getAttribute?.('aria-pressed') === 'true' || Boolean(btn.classList?.contains?.('is-active'));
+    return eventMarkersEnabled;
+  }
+
+  function buildKLineEventMarkers(dh) {
+    if (!dh) return [];
+    const seen = new Set();
+    const out = [];
+    const isEarnings = (title) => /业绩|年报|半年报|季报|财务报告|分红|权益分派|利润分配|快报|预告/.test(title);
+    for (const row of Array.isArray(dh.announcements) ? dh.announcements : []) {
+      const date = String(row?.document_date || row?.notice_date || row?.published_at || '').slice(0, 10);
+      const title = String(row?.title || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !title) continue;
+      const key = `${date}|${title}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ date, title, kind: isEarnings(title) ? 'earnings' : 'announcement' });
+    }
+    for (const row of Array.isArray(dh.financials) ? dh.financials : []) {
+      const date = String(row?.NOTICE_DATE || row?.UPDATE_DATE || row?.REPORT_DATE || '').slice(0, 10);
+      const period = String(row?.REPORT_DATE_NAME || row?.REPORT_DATE || '').slice(0, 12).trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !period) continue;
+      const title = `${period} 财务报告`;
+      const key = `${date}|${title}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ date, title, kind: 'earnings' });
+    }
+    return out.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 60);
+  }
+
+  function terminalMetadata(enrichedRows = null, { activePeriod = 'day', isTimeshare = false, isMinuteK = false, timeshareTimeline = null } = {}) {
     const route = getState().route;
     const dh = activeDataHubSnapshot();
     const resolvedAsset = normalizeAssetSymbol(route.asset || dh?.symbol || assetDataHub.state.symbol || '');
     const assetType = detectAssetType(resolvedAsset, dh?.assetType || route.assetType || 'stock');
-    const chartMode = dh?.chartMode || (['fund', 'etf', 'bond', 'commodity'].includes(assetType) ? 'line' : 'kline');
-    const hideChipPanel = assetType !== 'stock';
+    const chartMode = isTimeshare ? 'timeshare' : dh?.chartMode || (['fund', 'etf', 'bond', 'commodity'].includes(assetType) ? 'line' : 'kline');
+    const hideChipPanel = assetType !== 'stock' || isTimeshare || isMinuteK;
     const dhQuote = dh?.quote || null;
     const bars = Array.isArray(enrichedRows) ? enrichedRows : dh?.klineRows || emptyAssetHistory;
     let firstDate = null;
@@ -476,10 +588,23 @@ export function createAssetPageBridge({
       ? [{ start_date: firstDate, end_date: lastDate }]
       : [];
     const currentAdjustment = assetType === 'stock' ? (dh?.klineAdjustment || dh?.klineMeta?.adjustment || 'qfq') : 'none';
-    const canonicalVersion = `datahub-daily-v1:${assetType}:${currentAdjustment}`;
+    const canonicalVersion = `datahub-${isTimeshare ? 'ts' : isMinuteK ? activePeriod : 'daily'}-v1:${assetType}:${currentAdjustment}`;
+    const supportsIntraday =
+      assetType === 'stock' || (assetType === 'index' && /\.(SH|SZ|BJ)$/i.test(resolvedAsset));
+    const showEventMarkers = eventMarkersEnabled && !isTimeshare && !isMinuteK;
+    const eventMarkers = showEventMarkers ? buildKLineEventMarkers(dh) : [];
     return {
       accountIdentity: String(globalThis.__RWB_USER_ID__ || 'single-user'),
-      frequency: 'daily',
+      frequency: isMinuteK ? 'minute' : 'daily',
+      minute_k: isMinuteK,
+      supportsIntraday,
+      activePeriod,
+      multidayCount: dh?.multidayCount || 5,
+      intradayLoading: Boolean(dh?.intradayLoading),
+      intradayError: String(dh?.intradayError || ''),
+      showEventMarkers,
+      eventMarkers,
+      ...(isTimeshare ? { timeshareTimeline } : {}),
       adjustment: currentAdjustment,
       assetType,
       chartMode,
@@ -488,9 +613,10 @@ export function createAssetPageBridge({
       canonicalVersion,
       assetIdentity: `${assetType}:${resolvedAsset}`,
       historySource: dh?.klineMeta?.provider || 'datahub',
-      canLoadHistory: Boolean(bars.length),
-      historyPaging: 'datahub',
-      defaultVisibleBars: computeEightMonthVisibleBars(bars),
+      canLoadHistory: !isTimeshare && Boolean(bars.length || dh?.klineRows?.length),
+      historyPaging: isMinuteK || isTimeshare ? 'none' : 'datahub',
+      defaultVisibleBars: isMinuteK ? 120 : computeEightMonthVisibleBars(bars),
+      floatShares: deriveShareBasis(dh?.profile, dh?.holdersSummary) || null,
       lockPriceDomainToCandles: true,
       resetToLatestOnLeave: true,
       showF9Trigger: false,
@@ -539,31 +665,62 @@ export function createAssetPageBridge({
   function configureTerminal() {
     const route = getState().route;
     const dh = activeDataHubSnapshot();
-    const rawRows = dh?.klineRows?.length ? dh.klineRows : emptyAssetHistory;
     const resolvedAsset = normalizeAssetSymbol(route.asset || dh?.symbol || assetDataHub.state.symbol || '');
-    const currentAdjustment = dh?.klineAdjustment || dh?.klineMeta?.adjustment || 'qfq';
-    const mergedRawRows = rawRows.length ? appendLiveQuoteBar(rawRows, dh?.quote, resolvedAsset, currentAdjustment) : emptyAssetHistory;
-    const rows = mergedRawRows.length
-      ? enrichBarsForChips(mergedRawRows, { profile: dh?.profile, holdersSummary: dh?.holdersSummary, asset: resolvedAsset })
-      : emptyAssetHistory;
-    const shareBasis = deriveShareBasis(dh?.profile, dh?.holdersSummary);
     const resolvedType = detectAssetType(resolvedAsset, dh?.assetType || route.assetType || 'stock');
-    const key = `${resolvedType}:${resolvedAsset}:${currentAdjustment}:${dh?.klineMeta?.asOf || ''}`;
-    const metadata = terminalMetadata(rows);
+    const currentAdjustment = dh?.klineAdjustment || dh?.klineMeta?.adjustment || 'qfq';
+    const supportsIntraday =
+      resolvedType === 'stock' || (resolvedType === 'index' && /\.(SH|SZ|BJ)$/i.test(resolvedAsset));
+    const activePeriod = supportsIntraday ? (dh?.activePeriod || 'day') : 'day';
+    const isTimeshare = supportsIntraday && (activePeriod === 'timeshare' || activePeriod === 'multiday');
+    const isMinuteK = supportsIntraday && ['1m', '5m', '15m', '30m', '60m', '120m'].includes(activePeriod);
+
+    let rawRows = dh?.klineRows?.length ? dh.klineRows : emptyAssetHistory;
+    let rows = emptyAssetHistory;
+    let timeshareTimeline = null;
+
+    if (isTimeshare) {
+      rawRows = emptyAssetHistory;
+      timeshareTimeline = dh?.activeTimeshareTimeline || null;
+    } else if (isMinuteK) {
+      rawRows = Array.isArray(dh?.activeMinuteRows) && dh.activeMinuteRows.length ? dh.activeMinuteRows : emptyAssetHistory;
+      rows = rawRows;
+    } else {
+      const mergedRawRows = rawRows.length ? appendLiveQuoteBar(rawRows, dh?.quote, resolvedAsset, currentAdjustment) : emptyAssetHistory;
+      rows = mergedRawRows.length
+        ? enrichBarsForChips(mergedRawRows, { profile: dh?.profile, holdersSummary: dh?.holdersSummary, asset: resolvedAsset })
+        : emptyAssetHistory;
+    }
+
+    const shareBasis = deriveShareBasis(dh?.profile, dh?.holdersSummary);
+    const tsLastIdx = timeshareTimeline?.lastValidIndex ?? -1;
+    const tsLastPt = tsLastIdx >= 0 ? timeshareTimeline?.points?.[tsLastIdx] : null;
+    const key = isTimeshare
+      ? `${resolvedType}:${resolvedAsset}:ts:${activePeriod}:${dh?.multidayCount || 5}:${tsLastIdx}:${tsLastPt?.close ?? ''}`
+      : isMinuteK
+        ? `${resolvedType}:${resolvedAsset}:min:${activePeriod}:${currentAdjustment}:${rows.length}:${rows.at(-1)?.date || ''}`
+        : `${resolvedType}:${resolvedAsset}:${currentAdjustment}:${dh?.klineMeta?.asOf || ''}`;
+    const metadata = terminalMetadata(rows, { activePeriod, isTimeshare, isMinuteK, timeshareTimeline });
     const signature = JSON.stringify({
       key,
       assetType: resolvedType,
+      activePeriod,
+      multidayCount: dh?.multidayCount || 5,
+      intradayLoading: Boolean(dh?.intradayLoading),
+      intradayError: dh?.intradayError || '',
       chartMode: metadata.chartMode,
       hideChipPanel: metadata.hideChipPanel,
       adjustment: currentAdjustment,
       rowCount: rows.length,
       lastDate: rows.at(-1)?.date || '',
-      lastClose: rows.at(-1)?.close ?? null,
+      lastClose: rows.at(-1)?.close ?? tsLastPt?.close ?? null,
+      tsPoints: timeshareTimeline?.points?.length || 0,
       loadedStartDate: dh?.klineMeta?.loadedStartDate || '',
       fullHistory: Boolean(dh?.klineMeta?.fullHistory),
       chipInputsReady: metadata.asset_history?.chip_inputs?.status === 'complete',
       shareBasis: shareBasis ? Math.round(shareBasis) : 0,
       hasTurnover: Boolean(metadata.fields?.turnover_rate_pct),
+      showEventMarkers: Boolean(metadata.showEventMarkers),
+      eventMarkerCount: Array.isArray(metadata.eventMarkers) ? metadata.eventMarkers.length : 0,
       accountIdentity: metadata.accountIdentity,
       historySource: metadata.historySource,
       panels: personalState.preferences?.panels,
@@ -634,9 +791,19 @@ export function createAssetPageBridge({
       return;
     }
     try {
+      syncEventMarkersToggleFromDom();
       configureTerminal();
       syncRailHeroIdentity(page);
-      assetF9.sync();
+      const currentSym = normalizeAssetSymbol(getState().route?.asset || assetDataHub.state.symbol || '');
+      const pendingFresh = pendingF9Request && Date.now() - pendingF9Request.ts <= 8000;
+      if (pendingFresh && (!pendingF9Request.symbol || pendingF9Request.symbol === currentSym)) {
+        const nextTab = pendingF9Request.tab || 'overview';
+        pendingF9Request = null;
+        assetF9.open(nextTab);
+      } else {
+        if (!pendingFresh) pendingF9Request = null;
+        assetF9.sync();
+      }
       const chartSlot = page.querySelector('[data-asset-chart-slot]');
       const slotMounted = typeof assetChart.hasSlot === 'function' ? assetChart.hasSlot(chartSlot) : Boolean(chartSlot?.childElementCount);
       if (chartSlot && (!keepTerminal || !chartSlot.childElementCount || !slotMounted)) {
@@ -686,7 +853,7 @@ export function createAssetPageBridge({
     mountedSearchSlot = assetSearchSlot;
     assetSearch = mountAssetSearch(assetSearchSlot, {
       api,
-      account: () => globalThis.__RWB_USER_ID__ || 'local',
+      account: () => globalThis.__RWB_USER_ID__ || 'single-user',
       asset: currentAsset,
       multiAsset: true,
       onSelect: (item) => {
@@ -707,6 +874,18 @@ export function createAssetPageBridge({
     }
   }
 
+  function requestOpenF9(symbol = '', tab = 'overview') {
+    const sym = normalizeAssetSymbol(symbol);
+    const currentSym = normalizeAssetSymbol(getState().route?.asset || assetDataHub.state.symbol || '');
+    if (isAssetPage() && root.querySelector('[data-asset-identity]') && (!sym || sym === currentSym)) {
+      pendingF9Request = null;
+      assetF9.open(tab || 'overview');
+      return true;
+    }
+    pendingF9Request = { symbol: sym, tab: tab || 'overview', ts: Date.now() };
+    return true;
+  }
+
   function cancel() {
     assetF9.hide();
     assetChart.cancel();
@@ -715,6 +894,26 @@ export function createAssetPageBridge({
 
   async function handleClick(event) {
     if (!isAssetPage()) return false;
+    if (event.target.closest?.('[data-kline-overlay="event_markers"]')) {
+      const syncOverlay = () => {
+        const enabled = syncEventMarkersToggleFromDom();
+        if (enabled && typeof assetDataHub.loadTopic === 'function') {
+          const dh = activeDataHubSnapshot();
+          if (!dh?.loadedTopics?.announcements && !(dh?.announcements?.length)) {
+            void assetDataHub.loadTopic('announcements');
+          }
+        }
+        configureTerminal();
+      };
+      Promise.resolve().then(() => {
+        if (typeof window?.requestAnimationFrame === 'function') {
+          window.requestAnimationFrame(syncOverlay);
+        } else {
+          syncOverlay();
+        }
+      });
+      return false;
+    }
     if (event.target.closest?.('[data-asset-metrics-toggle]')) {
       setMetricsDrawer(!root.querySelector('.asset-wind-metrics')?.classList.contains('is-open'));
       return true;
@@ -779,6 +978,7 @@ export function createAssetPageBridge({
     configureTerminal,
     setMetricsDrawer,
     mountIndicators,
+    requestOpenF9,
     refreshTheme,
     mountSearchSlot,
     disposeBeforePaint,

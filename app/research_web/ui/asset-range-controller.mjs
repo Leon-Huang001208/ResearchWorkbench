@@ -8,13 +8,46 @@ const COLUMNS = [
   [['changePct','涨跌幅'],['industryComparisonPct','行业对比'],['changeAmount','涨跌'],['previousClose','前收盘价'],['close','收盘价'],['meanPrice','原始均价'],['amplitudePct','振幅'],['amount','成交额'],['volume','成交量'],['turnoverPct','区间换手'],['dailyTurnoverPct','日均换手']],
   [['annualizedPct','年化收益率'],['maxDrawdownPct','极值回撤'],['maxRisePct','极值上涨'],['open','开盘价'],['high','最高价'],['low','最低价'],['upCount','阳线'],['downCount','阴线'],['flatCount','平线'],['maxVolume','最大量'],['minVolume','最小量']],
 ];
-const REASONS = {range_dates_invalid:'日期无效或未填写',range_empty:'所选日期没有已取得日线',range_daily_required:'缺少日线底稿',industry_benchmark_unverified:'行业分类及基准未核实',previous_close_adjacency_unverified:'同版本前收相邻关系未核实',raw_mean_basis_or_input_unverified:'原始量额与价格基础未核实',range_scan_incomplete:'日期扫描范围不完整',amount_unit_unverified:'成交额单位未核实',volume_unit_unverified:'成交量单位未核实',turnover_unit_unverified:'换手单位未核实'};
+const TIMESHARE_COLUMNS = [
+  [['changePct','涨跌幅'],['changeAmount','涨跌'],['close','收盘价'],['meanPrice','均价'],['amplitudePct','振幅'],['amount','成交额'],['volume','成交量'],['turnoverPct','换手率']],
+  [['open','开盘价'],['high','最高价'],['low','最低价'],['upCount','上涨分钟'],['downCount','下跌分钟'],['maxVolume','最大量'],['minVolume','最小量']],
+];
+const REASONS = {range_dates_invalid:'日期无效或未填写',range_empty:'所选区间没有已取得行情',range_daily_required:'缺少日线底稿',industry_benchmark_unverified:'行业分类及基准未核实',previous_close_adjacency_unverified:'同版本前收相邻关系未核实',raw_mean_basis_or_input_unverified:'原始量额与价格基础未核实',range_scan_incomplete:'日期扫描范围不完整',amount_unit_unverified:'成交额单位未核实',volume_unit_unverified:'成交量单位未核实',turnover_unit_unverified:'换手单位未核实',minute_annualized_not_applicable:'分钟级区间不计算年化收益率',minute_turnover_not_provided:'缺少流通股本或逐根换手率'};
 const reasonText = code => REASONS[code] || '必需数据或覆盖未完整取得';
+const isTimeshareContext = context => context?.metadata?.chartMode === 'timeshare';
+const isMinuteContext = context => Boolean(context?.metadata?.minute_k || isTimeshareContext(context));
+const formatMinuteLabel = value => {
+  const text = String(value || '');
+  return text.length >= 16 ? `${text.slice(0, 10)} ${text.slice(11, 16)}` : text;
+};
+const formatTimeOnly = value => {
+  const text = String(value || '');
+  return text.length >= 16 ? text.slice(11, 16) : text;
+};
+const toDatetimeLocal = value => {
+  const text = String(value || '');
+  return text.length >= 16 ? `${text.slice(0, 10)}T${text.slice(11, 16)}` : text;
+};
+const normalizeMinuteInput = (value, rows = []) => {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/.test(text)) return text;
+  if (/^\d{2}:\d{2}$/.test(text)) {
+    const exactTime = rows.find(r => typeof r?.date === 'string' && r.date.slice(11, 16) === text);
+    if (exactTime) return exactTime.date;
+    const dayPrefix = rows[0]?.date?.slice(0, 10) || '';
+    return dayPrefix ? `${dayPrefix}T${text}:00+08:00` : text;
+  }
+  const prefix = text.slice(0, 16).replace(' ', 'T');
+  const exact = rows.find(r => typeof r?.date === 'string' && r.date.startsWith(prefix));
+  if (exact) return exact.date;
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(prefix) ? `${prefix}:00+08:00` : text;
+};
 const consume = event => {event.preventDefault?.();event.stopImmediatePropagation?.();event.stopPropagation?.();};
 const SELECTION_BOX_MARKUP = '<div class="asset-range-box-handle is-left" data-asset-range-resize="left" title="拖拽调整起始日期"></div><div class="asset-range-box-body" data-asset-range-box-move title="拖动平移区间"></div><div class="asset-range-box-handle is-right" data-asset-range-resize="right" title="拖拽调整结束日期"></div><button type="button" class="asset-range-box-close" data-asset-range-close aria-label="关闭区间选区" title="关闭区间">×</button>';
 
 /** Range state deliberately has no reference to viewport, selected-date or chips mutations. */
-export function createRangeController({host,getContext,logger=safeLog}) {
+export function createRangeController({host,getContext,onAnalyzeRange=null,logger=safeLog}) {
   let selection=null, result=null, gesture=null, position=null, floating=null, boxDrag=null, disposed=false, suppressClick=false, suppressContextMenuUntil=0;
   let cardNode=null, portaled=false;
   const portalListeners=[];
@@ -169,6 +202,12 @@ export function createRangeController({host,getContext,logger=safeLog}) {
   }
   function render(){return guarded('render',()=>{
     const context=getContext(),layer=find('[data-asset-range-layer]'),box=find('[data-asset-range-selection]'),card=find('[data-asset-range-card]');
+    if(!context){
+      if(layer)layer.hidden=true;
+      if(box)box.hidden=true;
+      if(card){syncCardPortal(card,layer);card.hidden=true;}
+      return true;
+    }
     if(layer)layer.hidden=!selection&&!gesture;
     if(box){
       let left=null,right=null;
@@ -219,8 +258,28 @@ export function createRangeController({host,getContext,logger=safeLog}) {
           if(key==='amount')return formatAssetMagnitude(metric.value,metric.unit,'',{compact:true});
           return `${Number(metric.value).toFixed(metric.unit==='count'?0:2)}${metric.unit==='percent'?'%':''}`;
         };
-        const fields=COLUMNS.map(column=>`<dl>${column.map(([key,label])=>{const m=result.metrics[key],coverage=m.coverage;const missing=m.status!=='ok';const title=[m.definition,m.unit?`来源单位：${m.unit}`:'',missing?reasonText(m.reason):'',`${coverage.validCount}/${coverage.expectedCount}条${coverage.scanComplete?'，扫描完整':'，扫描未完整核实'}`].filter(Boolean).join('；');const tone=['changePct','changeAmount','annualizedPct','maxDrawdownPct','maxRisePct'].includes(key)?assetChangeClass(m.value):m.unit==='price'?assetPriceClass(m.value,result.metrics.previousClose.value):'';return `<div title="${e(title)}"><dt>${label}</dt><dd class="${tone}">${e(value(key,m))}</dd></div>`;}).join('')}</dl>`).join('');
-        const markup=`<header data-asset-range-drag><strong>区间统计</strong><button type="button" data-asset-range-close aria-label="关闭区间统计">×</button></header><div class="asset-range-dates"><label>起始<div class="asset-range-date-control"><button type="button" class="asset-range-step" data-asset-range-step="start:-1" aria-label="起始日期前移一个交易日">◀</button><input type="date" data-asset-range-start value="${e(selection.startDate)}"><button type="button" class="asset-range-step" data-asset-range-step="start:1" aria-label="起始日期后移一个交易日">▶</button></div></label><label>结束<div class="asset-range-date-control"><button type="button" class="asset-range-step" data-asset-range-step="end:-1" aria-label="结束日期前移一个交易日">◀</button><input type="date" data-asset-range-end value="${e(selection.endDate)}"><button type="button" class="asset-range-step" data-asset-range-step="end:1" aria-label="结束日期后移一个交易日">▶</button></div></label></div><p class="asset-range-period" role="status">${result.range.startDate?`${e(result.range.startDate)} — ${e(result.range.endDate)} · ${result.range.count}个交易日`:e(reasonText(result.diagnostics[0]))}</p><div class="asset-range-fields">${fields}</div>`;
+        const timeshareMode=isTimeshareContext(context)||Boolean(result.range.isTimeshare);
+        const activeColumns=timeshareMode?TIMESHARE_COLUMNS:COLUMNS;
+        const fields=activeColumns.map(column=>`<dl>${column.map(([key,label])=>{const m=result.metrics[key],coverage=m.coverage;const missing=m.status!=='ok';const title=[m.definition,m.unit?`来源单位：${m.unit}`:'',missing?reasonText(m.reason):'',`${coverage.validCount}/${coverage.expectedCount}条${coverage.scanComplete?'，扫描完整':'，扫描未完整核实'}`].filter(Boolean).join('；');const tone=['changePct','changeAmount','annualizedPct','maxDrawdownPct','maxRisePct'].includes(key)?assetChangeClass(m.value):m.unit==='price'?assetPriceClass(m.value,result.metrics.previousClose.value):'';return `<div title="${e(title)}"><dt>${label}</dt><dd class="${tone}">${e(value(key,m))}</dd></div>`;}).join('')}</dl>`).join('');
+        const minuteMode=isMinuteContext(context)||Boolean(result.range.isMinute);
+        const singleDayTimeshare=timeshareMode&&!result.range.multiDay&&!context.metadata?.timeshareTimeline?.multiDay;
+        const inputType=singleDayTimeshare?'time':minuteMode?'datetime-local':'date';
+        const startInputVal=singleDayTimeshare?formatTimeOnly(selection.startDate):minuteMode?toDatetimeLocal(selection.startDate):selection.startDate;
+        const endInputVal=singleDayTimeshare?formatTimeOnly(selection.endDate):minuteMode?toDatetimeLocal(selection.endDate):selection.endDate;
+        const stepUnit=timeshareMode?'一分钟':minuteMode?'一根K线':'一个交易日';
+        const summaryText=result.range.startDate
+          ? singleDayTimeshare
+            ? `${e(formatTimeOnly(result.range.startDate))} — ${e(formatTimeOnly(result.range.endDate))} · ${result.range.count}分钟`
+            : timeshareMode
+              ? `${e(formatMinuteLabel(result.range.startDate))} — ${e(formatMinuteLabel(result.range.endDate))} · ${result.range.count}分钟`
+              : minuteMode
+                ? `${e(formatMinuteLabel(result.range.startDate))} — ${e(formatMinuteLabel(result.range.endDate))} · ${result.range.count}根K线`
+                : `${e(result.range.startDate)} — ${e(result.range.endDate)} · ${result.range.count}个交易日`
+          : e(reasonText(result.diagnostics[0]));
+        const aiBtn=typeof onAnalyzeRange==='function'&&result.range.count>0
+          ? '<button type="button" class="asset-range-ai-btn" data-asset-range-ai title="携带本区间统计与同期公告发起 AI 归因复盘">AI 归因 ↗</button>'
+          : '';
+        const markup=`<header data-asset-range-drag><strong>区间统计</strong><div class="asset-range-head-actions">${aiBtn}<button type="button" data-asset-range-close aria-label="关闭区间统计">×</button></div></header><div class="asset-range-dates"><label>起始<div class="asset-range-date-control"><button type="button" class="asset-range-step" data-asset-range-step="start:-1" aria-label="起始时间前移${stepUnit}">◀</button><input type="${inputType}" data-asset-range-start value="${e(startInputVal)}"><button type="button" class="asset-range-step" data-asset-range-step="start:1" aria-label="起始时间后移${stepUnit}">▶</button></div></label><label>结束<div class="asset-range-date-control"><button type="button" class="asset-range-step" data-asset-range-step="end:-1" aria-label="结束时间前移${stepUnit}">◀</button><input type="${inputType}" data-asset-range-end value="${e(endInputVal)}"><button type="button" class="asset-range-step" data-asset-range-step="end:1" aria-label="结束时间后移${stepUnit}">▶</button></div></label></div><p class="asset-range-period" role="status">${summaryText}</p><div class="asset-range-fields">${fields}</div>`;
         if(card.dataset?.rangeMarkup!==markup){card.innerHTML=markup;if(card.dataset)card.dataset.rangeMarkup=markup;}
         constrain();
       }
@@ -228,7 +287,11 @@ export function createRangeController({host,getContext,logger=safeLog}) {
     return true;
   });}
   function commitRange(context,startDate,endDate,emitReport=true){
-    const requested={startDate,endDate};
+    if(!context)return false;
+    const minuteMode=isMinuteContext(context);
+    const requested=minuteMode
+      ? {startDate:normalizeMinuteInput(startDate,context.daily),endDate:normalizeMinuteInput(endDate,context.daily)}
+      : {startDate,endDate};
     const calculated=calculateRangeStatistics(context.daily,requested,context.metadata);
     // Commit the date/result pair together. A failed context read must never
     // expose a new selection backed by a null or previous calculation.
@@ -240,12 +303,17 @@ export function createRangeController({host,getContext,logger=safeLog}) {
   }
   function setDates(startDate,endDate){return guarded('dates',()=>{
     const context=getContext();
+    if(!context)return false;
     return commitRange(context,startDate,endDate,true);
   });}
   function stepDate(which,delta){return guarded('step',()=>{
     if(!selection)return false;
     const context=getContext();
-    const dates=[...new Set((context.daily||[]).map(row=>row?.date).filter(d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)))].sort();
+    if(!context)return false;
+    const minuteMode=isMinuteContext(context);
+    const dates=minuteMode
+      ? [...new Set((context.daily||[]).map(row=>row?.date).filter(d=>typeof d==='string'&&d.length>=16))].sort()
+      : [...new Set((context.daily||[]).map(row=>row?.date).filter(d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)))].sort();
     if(!dates.length)return false;
     const current=which==='start'?selection.startDate:selection.endDate;
     let idx=dates.indexOf(current);
@@ -260,6 +328,7 @@ export function createRangeController({host,getContext,logger=safeLog}) {
   });}
   function open(){return guarded('open',()=>{
     const context=getContext();
+    if(!context?.displayBars?.length)return false;
     const next=barRange(context,context.visibleStart,context.visibleEnd-1);
     if(!next)return false;
     const {rect,hasViewport}=viewport();
@@ -273,7 +342,7 @@ export function createRangeController({host,getContext,logger=safeLog}) {
   function begin(event){return guarded('begin',()=>{
     if(event.button!==2)return false;
     const context=getContext(),p=point(event);
-    if(!context.daily.length||!inPlot(p,context.plot))return false;
+    if(!context||!context.daily?.length||!inPlot(p,context.plot))return false;
     if(floating||boxDrag||gesture){
       if(event.type!=='mousedown'&&!matchingPointer(event))return false;
       consume(event);return true;
@@ -334,7 +403,7 @@ export function createRangeController({host,getContext,logger=safeLog}) {
     if(boxDrag){
       consume(event);
       const context=getContext();
-      if(!context.plot||!context.displayBars.length)return true;
+      if(!context?.plot||!context.displayBars?.length)return true;
       const step=context.visibleEnd-context.visibleStart>1
         ? Math.abs(context.pixelAt(context.visibleStart+1)-context.pixelAt(context.visibleStart))||context.plot.width/Math.max(1,context.visibleEnd-context.visibleStart)
         : context.plot.width;
@@ -366,6 +435,7 @@ export function createRangeController({host,getContext,logger=safeLog}) {
     if(!gesture)return false;
     consume(event);
     const context=getContext();
+    if(!context?.plot)return true;
     gesture.currentX=clamp(point(event).x,context.plot.left,context.plot.left+context.plot.width);
     const nextIndex=indexAt(context,gesture.currentX);
     if(nextIndex!==gesture.endIndex){
@@ -383,6 +453,7 @@ export function createRangeController({host,getContext,logger=safeLog}) {
     if(!gesture)return false;
     consume(event);
     const context=getContext();
+    if(!context?.plot){gesture=null;render();return true;}
     const x=clamp(point(event).x,context.plot.left,context.plot.left+context.plot.width),start=gesture;
     gesture=null;
     suppressContextMenuUntil=Date.now()+400;
@@ -400,6 +471,15 @@ export function createRangeController({host,getContext,logger=safeLog}) {
     const target=event.target;
     if(event.type==='keydown'&&event.key==='Escape'&&(gesture||selection||floating||boxDrag)){consume(event);if(gesture||floating||boxDrag)cancel();else clear();focusChart();return true;}
     if(event.type==='click'&&target?.closest?.('[data-asset-range-close]')){consume(event);return clear();}
+    if(event.type==='click'&&target?.closest?.('[data-asset-range-ai]')){
+      consume(event);
+      if(typeof onAnalyzeRange==='function'&&selection&&result){
+        onAnalyzeRange({selection:{...selection},result,context:getContext()});
+        report('analyze');
+        return true;
+      }
+      return false;
+    }
     if(event.type==='click'&&target?.closest?.('[data-asset-range-step]')){
       const btn=target.closest('[data-asset-range-step]');
       const [which,rawDelta]=String(btn.dataset?.assetRangeStep||btn.getAttribute?.('data-asset-range-step')||'').split(':');
@@ -448,7 +528,8 @@ export function createRangeController({host,getContext,logger=safeLog}) {
     if(['pointermove','mousemove'].includes(event.type))return move(event);
     if(['pointerup','mouseup'].includes(event.type))return end(event);
     if(event.type==='contextmenu'){
-      if(gesture||Date.now()<suppressContextMenuUntil||inPlot(point(event),getContext().plot)){
+      const ctx=getContext();
+      if(gesture||Date.now()<suppressContextMenuUntil||(ctx?.plot&&inPlot(point(event),ctx.plot))){
         if(!gesture)suppressContextMenuUntil=0;
         consume(event);
         return true;

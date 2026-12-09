@@ -102,6 +102,8 @@ test('theme initializes before CSS; navigation has no appearance control and set
   const css = await readFile(new URL('appearance.css', ui), 'utf8');
   assert.match(css, /brightness\(0\) invert\(1\)/);
   assert.doesNotMatch(css, /mix-blend-mode/);
+  assert.match(css, /:root:not\(\[data-theme='dark'\]\)\s+\.brand-mark::after[\s\S]*background-color:\s*var\(--accent,\s*var\(--blue\)\)/);
+  assert.match(css, /:root:not\(\[data-theme='dark'\]\)\s+\.brand-mark::after[\s\S]*mask-image:\s*url\('\/static\/assets\/brand\/brand-mark\.png'\)/);
 });
 
 test('brand mark is a transparent 108×120 RGBA crop while source bytes stay immutable', async () => {

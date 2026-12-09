@@ -160,3 +160,23 @@ test('checked-in snapshot and generated changelog share the same delivery record
   const doc = await readFile(new URL('../../docs/CHANGELOG.md', import.meta.url), 'utf8');
   assert.ok(doc.includes(changelogSection(data)));
 });
+test('progress workspace notifies UI when opened inside settings/progress modal route', async () => {
+  const { createProgressWorkspace } = await load();
+  const previousFetch = globalThis.fetch;
+  let notified = 0;
+  try {
+    globalThis.fetch = async () => ({ ok: true, json: async () => fixture() });
+    const root = { addEventListener() {}, querySelector() { return null; } };
+    const ws = createProgressWorkspace({
+      root,
+      route: () => ({ page: 'settings', settingsSection: 'progress' }),
+      notify: () => { notified += 1; },
+      logger() {},
+    });
+    await ws.open();
+    assert.ok(notified >= 2, `expected loading + ready notify calls inside settings/progress, got ${notified}`);
+    assert.ok(ws.controller.state.data?.features?.length > 0);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});

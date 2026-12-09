@@ -31,9 +31,22 @@ dialog.rwb-dialog a:hover {
 
 /* 2. Unified Full-Width Institutional Page Canvas & Headers Across All Six Hubs (A + B + C) */
 #app .app-shell #main .page-content:not(:has(.rwb-skills-split)) {
+  --rwb-page-pad-top: 1rem;
+  --rwb-page-pad-x: 1.5rem;
   max-width: none;
   width: 100%;
-  padding: 1rem 1.5rem 5rem;
+  padding: var(--rwb-page-pad-top) var(--rwb-page-pad-x) 5rem;
+}
+
+@media (max-width: 48rem) {
+  #app .app-shell #main .page-content:not(:has(.rwb-skills-split)) {
+    --rwb-page-pad-top: 0.75rem;
+    --rwb-page-pad-x: 0.875rem;
+  }
+}
+
+#app .app-shell #main .page-content:not(:has(.rwb-skills-split)):has(.rwb-sticky-page-head) {
+  --rwb-page-pad-top: 0rem;
 }
 
 #app .app-shell #main :is(
@@ -88,19 +101,11 @@ dialog.rwb-dialog a:hover {
 }
 
 /* 3. Unified Liquid-Frosted Obsidian Cards (Compact Terminal Density) */
-#app .app-shell #main {
-  background:
-    radial-gradient(
-      52rem 24rem at 16% -6%,
-      color-mix(in srgb, var(--accent) 7.5%, transparent),
-      transparent 70%
-    ),
-    radial-gradient(
-      46rem 24rem at 86% 14%,
-      color-mix(in srgb, var(--text) 5%, transparent),
-      transparent 72%
-    ),
-    var(--canvas);
+#app .app-shell #main,
+:root[data-theme='dark'] #app .app-shell #main,
+:root[data-glass='solid'] #app .app-shell #main,
+:root[data-theme='dark'][data-glass='solid'] #app .app-shell #main {
+  background: var(--canvas);
 }
 
 #app .app-shell #main :is(

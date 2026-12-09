@@ -177,3 +177,77 @@ test('amount and volume unit dimensions cannot be interchanged', () => {
     unknown(m[key]); unknown(m.meanPrice);
   }
 });
+
+test('minute K-line range statistics compute OHLCV, prior close, extrema and leave annualization/turnover unknown', () => {
+  const minuteBars = [
+    bar('2026-12-09T09:35:00+08:00', { open: 76.5, high: 76.8, low: 76.4, close: 76.6, volume: 1000, amount: 76600 }),
+    bar('2026-12-09T09:40:00+08:00', { open: 76.6, high: 77.2, low: 76.5, close: 77.0, volume: 2000, amount: 153800 }),
+    bar('2026-12-09T09:45:00+08:00', { open: 77.0, high: 77.1, low: 76.8, close: 76.9, volume: 1500, amount: 115350 }),
+    bar('2026-12-09T09:50:00+08:00', { open: 76.9, high: 77.5, low: 76.9, close: 77.4, volume: 2500, amount: 193000 }),
+  ];
+  const minuteMeta = metadata({ frequency: 'minute', minute_k: true, asset_history: { canonical_version: 'min-5m', adjustment: 'qfq' } });
+  const result = calculateRangeStatistics(
+    minuteBars,
+    { startDate: '2026-12-09T09:40:00+08:00', endDate: '2026-12-09T09:50:00+08:00' },
+    minuteMeta,
+  );
+  const m = result.metrics;
+  assert.equal(result.range.isMinute, true);
+  assert.equal(result.range.count, 3);
+  near(m.previousClose.value, 76.6);
+  near(m.open.value, 76.6);
+  near(m.close.value, 77.4);
+  near(m.high.value, 77.5);
+  near(m.low.value, 76.5);
+  near(m.changeAmount.value, 0.8);
+  near(m.changePct.value, (77.4 / 76.6 - 1) * 100);
+  near(m.amplitudePct.value, (77.5 - 76.5) / 76.6 * 100);
+  assert.equal(m.upCount.value, 2);
+  assert.equal(m.downCount.value, 1);
+  assert.equal(m.flatCount.value, 0);
+  assert.equal(m.volume.value, 6000);
+  assert.equal(m.amount.value, 462150);
+  near(m.meanPrice.value, 462150 / 6000);
+  unknown(m.annualizedPct);
+  unknown(m.turnoverPct);
+  unknown(m.dailyTurnoverPct);
+});
+
+test('timeshare range statistics match Wind fields including turnover, VWAP, up/down minutes and volume extrema', () => {
+  const tsPoints = [
+    { date: '2026-12-09T09:30:00+08:00', hhmm: '09:30', dayPrevClose: 37.44, open: 37.5, high: 37.5, low: 37.5, close: 37.5, volume: 0, amount: 0 },
+    { date: '2026-12-09T10:07:00+08:00', hhmm: '10:07', dayPrevClose: 37.44, open: 39.6, high: 39.8, low: 39.5, close: 39.72, volume: 50000, amount: 1986000 },
+    { date: '2026-12-09T10:08:00+08:00', hhmm: '10:08', dayPrevClose: 37.44, open: 39.72, high: 40.23, low: 39.6, close: 40.1, volume: 152800, amount: 6100000 },
+    { date: '2026-12-09T10:09:00+08:00', hhmm: '10:09', dayPrevClose: 37.44, open: 40.1, high: 40.1, low: 38.86, close: 39.5, volume: 9700, amount: 382000 },
+    { date: '2026-12-09T10:10:00+08:00', hhmm: '10:10', dayPrevClose: 37.44, open: 39.5, high: 39.95, low: 39.4, close: 39.9, volume: 100000, amount: 3970000 },
+  ];
+  const tsMeta = metadata({
+    chartMode: 'timeshare',
+    frequency: 'minute',
+    floatShares: 26250000,
+    timeshareTimeline: { multiDay: false, prevClose: 37.44 },
+  });
+  const result = calculateRangeStatistics(
+    tsPoints,
+    { startDate: '2026-12-09T10:08:00+08:00', endDate: '2026-12-09T10:10:00+08:00' },
+    tsMeta,
+  );
+  const m = result.metrics;
+  assert.equal(result.range.isTimeshare, true);
+  assert.equal(result.range.count, 3);
+  near(m.previousClose.value, 39.72);
+  near(m.open.value, 39.72);
+  near(m.close.value, 39.9);
+  near(m.high.value, 40.23);
+  near(m.low.value, 38.86);
+  near(m.changeAmount.value, 0.18);
+  near(m.changePct.value, (39.9 / 39.72 - 1) * 100);
+  near(m.amplitudePct.value, (40.23 - 38.86) / 39.72 * 100);
+  assert.equal(m.upCount.value, 2);
+  assert.equal(m.downCount.value, 1);
+  assert.equal(m.volume.value, 262500);
+  assert.equal(m.maxVolume.value, 152800);
+  assert.equal(m.minVolume.value, 9700);
+  near(m.meanPrice.value, (6100000 + 382000 + 3970000) / 262500);
+  near(m.turnoverPct.value, 1.0);
+});

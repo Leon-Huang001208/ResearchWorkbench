@@ -72,3 +72,47 @@ test('disposed searches cannot publish state or start further polling', async ()
   const load = c.search('zycx'); c.dispose(); pending.resolve({ status: 'loading', items: [] }); await load; await tick();
   assert.equal(c.state.items.length, 0); assert.equal(calls, 1);
 });
+
+test('multi-asset search shows 最近浏览 when opened empty, records selection, and supports clearing', () => {
+  const store = new Map();
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  storage.setItem(
+    'rwb.asset.recent.v1:single-user',
+    JSON.stringify([
+      { symbol: '688825.SH', name: '长鑫科技', assetType: 'stock' },
+      { symbol: '600519.SH', name: '贵州茅台', assetType: 'stock' },
+    ]),
+  );
+
+  let selected = null;
+  const c = createAssetSearchController({
+    api: { searchAssets: async () => ({ status: 'ready', items: [] }) },
+    account: () => 'single-user',
+    storage,
+    multiAsset: true,
+    onSelect: (item) => { selected = item; },
+  });
+
+  assert.equal(c.openRecent(), true);
+  assert.equal(c.state.status, 'recent');
+  assert.equal(c.state.items.length, 2);
+  const html = renderAssetSearch(c.state);
+  assert.match(html, /历史记录/);
+  assert.match(html, /长鑫科技/);
+  assert.match(html, /沪A/);
+  assert.match(html, /data-asset-search-clear-recent/);
+
+  c.key('ArrowDown');
+  c.key('Enter');
+  assert.equal(selected?.asset, '600519.SH');
+
+  c.clearRecent();
+  assert.equal(c.openRecent(), false);
+  assert.equal(c.state.open, true);
+  assert.match(renderAssetSearch(c.state), /暂无最近浏览记录/);
+  c.dispose();
+});

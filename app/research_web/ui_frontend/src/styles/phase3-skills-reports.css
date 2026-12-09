@@ -125,6 +125,32 @@
   backdrop-filter: blur(0.75rem) saturate(1.4);
 }
 
+.rwb-sticky-page-head :is(.capability-workspace-subnav, .rwb-subnav, .report-workspace-tabs),
+:root[data-glass='solid'] .rwb-sticky-page-head :is(.capability-workspace-subnav, .rwb-subnav, .report-workspace-tabs) {
+  position: static;
+  z-index: auto;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  margin-bottom: 0;
+  padding-block: 0;
+  border-bottom: 0;
+}
+
+#app .app-shell #main .rwb-sticky-page-head > :is(
+  .rwb-section-head,
+  .rwb-plugin-stage-head,
+  .capability-workspace-header
+) {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+#app .app-shell #main .rwb-sticky-page-head > a.rwb-button {
+  align-self: flex-start;
+}
+
 .rwb-subnav-tab {
   display: inline-flex;
   align-items: center;
@@ -331,11 +357,14 @@
   position: fixed;
   inset: 0;
   z-index: 250;
-  overflow-y: auto;
-  padding: 2.25rem 1.25rem 2.75rem;
-  background: color-mix(in srgb, var(--canvas) 26%, transparent);
-  -webkit-backdrop-filter: blur(1rem) saturate(1.28);
-  backdrop-filter: blur(1rem) saturate(1.28);
+  overflow: hidden;
+  padding: 1.75rem 1.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--canvas) 56%, transparent);
+  -webkit-backdrop-filter: blur(0.625rem) saturate(1.15);
+  backdrop-filter: blur(0.625rem) saturate(1.15);
   animation: rwb-backdrop-fade-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
@@ -345,17 +374,22 @@
 }
 
 .rwb-editor-stage {
-  max-width: 50rem;
+  max-width: 52rem;
   width: 100%;
-  min-height: 100%;
+  max-height: 100%;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
   justify-content: center;
+  min-height: 0;
 }
 
 .rwb-editor-card-wrap {
   width: 100%;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   animation: rwb-sheet-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
@@ -365,50 +399,84 @@
 
 .rwb-editor-backdrop .capability-editor,
 #app .app-shell #main .capability-editor {
-  padding: 1.25rem 1.5rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  max-height: min(49rem, calc(100dvh - 3.5rem));
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
   border-radius: 0.9375rem;
-  border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  -webkit-backdrop-filter: blur(1.75rem) saturate(1.5);
-  backdrop-filter: blur(1.75rem) saturate(1.5);
+  border: 1px solid color-mix(in srgb, var(--text) 11%, var(--line));
+  background: color-mix(in srgb, var(--surface) 97%, var(--canvas));
+  -webkit-backdrop-filter: blur(1.5rem) saturate(1.3);
+  backdrop-filter: blur(1.5rem) saturate(1.3);
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--text) 10%, transparent),
-    0 1.5rem 4rem -0.5rem color-mix(in srgb, var(--canvas) 74%, transparent);
+    inset 0 1px 0 color-mix(in srgb, var(--text) 9%, transparent),
+    0 1.75rem 4.5rem -0.75rem color-mix(in srgb, var(--canvas) 82%, transparent);
 }
 
 :root[data-theme='light'] .rwb-editor-backdrop .capability-editor,
 :root[data-theme='light'] #app .app-shell #main .capability-editor {
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
-  border-color: color-mix(in srgb, var(--text) 8%, transparent);
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--text) 9%, transparent);
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--surface) 98%, transparent),
-    0 1.5rem 4rem -0.5rem color-mix(in srgb, var(--text) 16%, transparent),
+    inset 0 1px 0 var(--surface),
+    0 1.75rem 4.5rem -0.75rem color-mix(in srgb, var(--text) 18%, transparent),
     0 0.25rem 0.75rem color-mix(in srgb, var(--text) 6%, transparent);
 }
 
 .rwb-editor-backdrop .capability-editor > header,
 #app .app-shell #main .capability-editor > header {
-  padding-bottom: 0.75rem;
-  margin-bottom: 1rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
+  flex-shrink: 0;
+  padding: 1rem 1.375rem;
+  margin-bottom: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 56%, transparent);
 }
 
 .rwb-editor-backdrop .capability-editor > header h2,
 .rwb-editor-backdrop .capability-editor > header h3,
 #app .app-shell #main .capability-editor > header h2,
 #app .app-shell #main .capability-editor > header h3 {
-  font-size: 1rem;
+  font-size: 0.9375rem;
   font-weight: 600;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.015em;
 }
 
-.rwb-editor-form fieldset {
+.rwb-editor-backdrop .capability-editor > .rwb-card-body,
+.rwb-editor-backdrop .capability-editor > form.rwb-editor-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.rwb-editor-form fieldset.rwb-editor-body {
   border: 0;
   margin: 0;
   padding: 0;
-  display: grid;
-  gap: 1rem;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   min-width: 0;
+  overflow: hidden;
+}
+
+.rwb-editor-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1.25rem 1.375rem 1.375rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.rwb-editor-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
 }
 
 .rwb-editor-grid {
@@ -436,7 +504,7 @@
 #app .app-shell #main .capability-editor .rwb-field {
   display: flex;
   flex-direction: column;
-  gap: 0.3125rem;
+  gap: 0.375rem;
   margin: 0;
   min-width: 0;
 }
@@ -445,45 +513,130 @@
 #app .app-shell #main .capability-editor .rwb-field > span {
   font-size: 0.75rem;
   font-weight: 500;
-  color: color-mix(in srgb, var(--muted) 90%, var(--text));
+  color: color-mix(in srgb, var(--muted) 92%, var(--text));
   line-height: 1.3;
 }
 
 .rwb-editor-section {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 0.625rem;
-  padding-top: 0.875rem;
-  border-top: 1px solid color-mix(in srgb, var(--line) 44%, transparent);
+  padding-top: 1.125rem;
+  border-top: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
 }
 
-.rwb-editor-section h3 {
+.rwb-editor-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4375rem;
+  min-width: 0;
+}
+
+.rwb-editor-section h3,
+.rwb-editor-code-label {
   margin: 0;
   font-size: 0.8125rem;
   font-weight: 600;
   color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+.rwb-editor-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.125rem;
+  block-size: 1.125rem;
+  padding: 0 0.3125rem;
+  border-radius: 99rem;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.rwb-editor-file-pill {
+  padding: 0.0625rem 0.4375rem;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+}
+
+.rwb-editor-code-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.rwb-editor-code-meta {
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--muted) 84%, transparent);
+}
+
+.rwb-editor-formats-row {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.rwb-editor-empty-hint {
+  margin: 0;
+  font-size: 0.78125rem;
+  color: var(--muted);
 }
 
 .rwb-editor-row {
   display: grid;
   gap: 0.625rem;
   padding: 0.75rem 0.875rem;
-  border: 1px solid color-mix(in srgb, var(--text) 6.5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 7%, transparent);
   border-radius: 0.625rem;
-  background: color-mix(in srgb, var(--text) 2.5%, transparent);
+  background: color-mix(in srgb, var(--text) 2%, transparent);
+}
+
+.rwb-editor-input-table {
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border-radius: 0.625rem;
+  background: color-mix(in srgb, var(--canvas) 34%, var(--surface));
+  overflow: hidden;
+}
+
+.rwb-editor-input-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 6.5rem 3.75rem 2rem;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4375rem 0.625rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 56%, transparent);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  color: var(--muted);
 }
 
 .rwb-editor-input-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 7rem auto auto;
-  align-items: end;
-  gap: 0.625rem;
-  padding: 0.75rem 0.875rem;
-  border: 1px solid color-mix(in srgb, var(--text) 6.5%, transparent);
-  border-radius: 0.625rem;
-  background: color-mix(in srgb, var(--text) 2.5%, transparent);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 6.5rem 3.75rem 2rem;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.625rem;
+}
+
+.rwb-editor-input-row + .rwb-editor-input-row {
+  border-top: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
 }
 
 @media (max-width: 48rem) {
+  .rwb-editor-input-head {
+    display: none;
+  }
+
   .rwb-editor-input-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -495,16 +648,16 @@
 
 .rwb-editor-backdrop .capability-editor .rwb-editor-row-remove,
 #app .app-shell #main .capability-editor .rwb-editor-row-remove {
-  inline-size: 2.125rem;
-  block-size: 2.125rem;
-  min-width: 2.125rem;
-  min-height: 2.125rem;
+  inline-size: 2rem;
+  block-size: 2rem;
+  min-width: 2rem;
+  min-height: 2rem;
   padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border-radius: 0.4375rem;
-  color: var(--muted);
+  color: color-mix(in srgb, var(--muted) 75%, transparent);
 }
 
 .rwb-editor-backdrop .capability-editor .rwb-editor-row-remove:hover:not(:disabled),
@@ -524,14 +677,23 @@
   width: 100%;
   box-sizing: border-box;
   padding: 0.4375rem 0.6875rem;
-  border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 9%, var(--line));
   border-radius: 0.5rem;
-  background: color-mix(in srgb, var(--surface) 94%, var(--canvas));
+  background: color-mix(in srgb, var(--canvas) 42%, var(--surface));
   color: var(--text);
   font: inherit;
   font-size: 0.8125rem;
   line-height: 1.45;
   transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.rwb-editor-backdrop .capability-editor input:not([type='checkbox']):not([type='radio']):focus,
+.rwb-editor-backdrop .capability-editor select:focus,
+.rwb-editor-backdrop .capability-editor textarea:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--action) 55%, var(--line));
+  background: var(--surface);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--action) 16%, transparent);
 }
 
 .rwb-editor-backdrop .capability-editor input:not([type='checkbox']):not([type='radio']),
@@ -543,17 +705,31 @@
   padding: 0 0.6875rem;
 }
 
+.rwb-editor-backdrop .capability-editor .rwb-editor-mono-input {
+  font-family: var(--font-mono);
+  font-size: 0.78125rem;
+}
+
+.rwb-editor-backdrop .capability-editor textarea.rwb-editor-compact-textarea {
+  resize: none;
+  min-height: 3.75rem;
+}
+
 .rwb-editor-backdrop .capability-editor textarea.rwb-editor-code,
 #app .app-shell #main .capability-editor textarea.rwb-editor-code {
   font-family: var(--font-mono);
   font-size: 0.78125rem;
-  line-height: 1.55;
+  line-height: 1.6;
+  min-height: 11.5rem;
+  padding: 0.75rem 0.875rem;
+  resize: vertical;
+  background: color-mix(in srgb, var(--canvas) 72%, var(--surface));
 }
 
 .rwb-check-group {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4375rem;
+  gap: 0.375rem;
 }
 
 .rwb-editor-backdrop .capability-editor .rwb-check-label,
@@ -575,9 +751,37 @@
 
 .rwb-editor-backdrop .capability-editor .rwb-editor-required-toggle,
 #app .app-shell #main .capability-editor .rwb-editor-required-toggle {
-  height: 2.125rem;
-  padding: 0 0.25rem;
+  position: relative;
+  height: 2rem;
+  min-height: 2rem;
+  justify-content: center;
+  padding: 0 0.5rem;
+  border-radius: 0.4375rem;
+  border: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-weight: 500;
   white-space: nowrap;
+  transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease;
+}
+
+.rwb-editor-backdrop .capability-editor .rwb-editor-required-toggle:has(input:checked),
+#app .app-shell #main .capability-editor .rwb-editor-required-toggle:has(input:checked) {
+  border-color: color-mix(in srgb, var(--action) 38%, transparent);
+  background: color-mix(in srgb, var(--action) 12%, transparent);
+  color: color-mix(in srgb, var(--action) 88%, var(--text));
+}
+
+.rwb-editor-backdrop .capability-editor .rwb-editor-required-toggle input[type='checkbox'],
+#app .app-shell #main .capability-editor .rwb-editor-required-toggle input[type='checkbox'] {
+  position: absolute;
+  opacity: 0;
+  inline-size: 1px;
+  block-size: 1px;
+  min-width: 1px;
+  min-height: 1px;
+  pointer-events: none;
 }
 
 .rwb-editor-backdrop .capability-editor input[type='checkbox'],
@@ -592,19 +796,19 @@
   flex: 0 0 auto;
   margin: 0;
   padding: 0;
-  accent-color: var(--text);
+  accent-color: var(--action);
   cursor: pointer;
 }
 
 .rwb-editor-backdrop .capability-editor .rwb-check-chip,
 #app .app-shell #main .capability-editor .rwb-check-chip {
   position: relative;
-  height: 1.875rem;
-  min-height: 1.875rem;
-  padding: 0 0.75rem;
+  height: 1.75rem;
+  min-height: 1.75rem;
+  padding: 0 0.6875rem;
   border-radius: 99rem;
-  border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
-  background: color-mix(in srgb, var(--surface) 88%, var(--canvas));
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  background: color-mix(in srgb, var(--canvas) 35%, var(--surface));
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 0.71875rem;
@@ -615,7 +819,7 @@
 
 .rwb-editor-backdrop .capability-editor .rwb-check-chip:hover,
 #app .app-shell #main .capability-editor .rwb-check-chip:hover {
-  border-color: color-mix(in srgb, var(--text) 18%, transparent);
+  border-color: color-mix(in srgb, var(--text) 20%, var(--line));
   color: var(--text);
 }
 
@@ -632,21 +836,40 @@
 
 .rwb-editor-backdrop .capability-editor .rwb-check-chip:has(input:checked),
 #app .app-shell #main .capability-editor .rwb-check-chip:has(input:checked) {
-  background: var(--text);
-  border-color: var(--text);
-  color: var(--canvas);
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--on-action);
 }
 
 .rwb-editor-backdrop .capability-editor .rwb-check-chip:has(input:focus-visible),
-#app .app-shell #main .capability-editor .rwb-check-chip:has(input:focus-visible) {
-  outline: 1px solid color-mix(in srgb, var(--text) 36%, transparent);
+#app .app-shell #main .capability-editor .rwb-check-chip:has(input:focus-visible),
+.rwb-editor-backdrop .capability-editor .rwb-editor-required-toggle:has(input:focus-visible) {
+  outline: 1px solid color-mix(in srgb, var(--action) 55%, transparent);
   outline-offset: 2px;
 }
 
 .rwb-editor-backdrop .rwb-button[data-variant='primary'] {
-  background: var(--text);
-  border-color: var(--text);
-  color: var(--canvas);
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--on-action);
+}
+
+.rwb-editor-backdrop .rwb-button[data-variant='primary']:hover:not(:disabled) {
+  background: var(--action-hover);
+  border-color: var(--action-hover);
+  color: var(--on-action);
+}
+
+.rwb-editor-backdrop .rwb-button[data-variant='primary']:active:not(:disabled) {
+  background: var(--action-pressed);
+  border-color: var(--action-pressed);
+  color: var(--on-action);
+}
+
+.rwb-editor-backdrop .rwb-button[data-variant='primary']:disabled {
+  background: var(--disabled);
+  border-color: var(--line);
+  color: var(--disabled-text);
 }
 
 .rwb-editor-backdrop .rwb-button[data-variant='ghost'] {
@@ -660,11 +883,42 @@
   color: var(--text);
 }
 
+.rwb-editor-backdrop .rwb-editor-import-btn {
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+  color: var(--text);
+  font-size: var(--text-xs);
+}
+
+.rwb-editor-backdrop .rwb-editor-import-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--text) 20%, var(--line));
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.rwb-editor-backdrop .rwb-editor-close-btn {
+  inline-size: 1.875rem;
+  block-size: 1.875rem;
+  min-width: 1.875rem;
+  min-height: 1.875rem;
+  padding: 0;
+  border-radius: var(--radius-md);
+}
+
+.rwb-editor-backdrop .rwb-editor-inline-add {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
 .rwb-editor-advanced {
-  border: 1px solid color-mix(in srgb, var(--text) 6.5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
   border-radius: 0.625rem;
-  background: color-mix(in srgb, var(--text) 2%, transparent);
+  background: color-mix(in srgb, var(--canvas) 28%, var(--surface));
   overflow: hidden;
+  transition: border-color 140ms ease;
+}
+
+.rwb-editor-advanced:hover {
+  border-color: color-mix(in srgb, var(--text) 16%, var(--line));
 }
 
 .rwb-editor-advanced-summary {
@@ -672,7 +926,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.6875rem 0.875rem;
+  padding: 0.75rem 0.9375rem;
   font-size: 0.8125rem;
   font-weight: 500;
   color: var(--text);
@@ -685,6 +939,24 @@
   display: none;
 }
 
+.rwb-editor-advanced-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.rwb-editor-advanced-chevron {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  color: var(--muted);
+  transition: transform 160ms ease, color 140ms ease;
+}
+
+.rwb-editor-advanced[open] .rwb-editor-advanced-chevron {
+  transform: rotate(180deg);
+  color: var(--text);
+}
+
 .rwb-editor-advanced-hint {
   font-size: 0.71875rem;
   font-weight: 400;
@@ -694,7 +966,7 @@
 .rwb-editor-advanced-body {
   display: grid;
   gap: 0.875rem;
-  padding: 0 0.875rem 0.875rem;
+  padding: 0 0.9375rem 0.9375rem;
 }
 
 .rwb-editor-advanced-body > .rwb-editor-section:first-child {
@@ -708,13 +980,15 @@
 }
 
 .rwb-editor-footer {
+  flex-shrink: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding-top: 0.9375rem;
-  border-top: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
+  padding: 0.875rem 1.375rem;
+  border-top: 1px solid color-mix(in srgb, var(--line) 56%, transparent);
+  background: color-mix(in srgb, var(--canvas) 24%, var(--surface));
 }
 
 .rwb-editor-footer-note {
@@ -726,6 +1000,120 @@
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
+}
+
+/* Minimal Drag-and-Drop Skill Import Modal */
+.rwb-import-modal {
+  width: min(29rem, calc(100vw - 2rem));
+  border-radius: 0.9375rem;
+  border: 1px solid color-mix(in srgb, var(--text) 11%, var(--line));
+  background: color-mix(in srgb, var(--surface) 97%, var(--canvas));
+  -webkit-backdrop-filter: blur(1.5rem) saturate(1.3);
+  backdrop-filter: blur(1.5rem) saturate(1.3);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text) 9%, transparent),
+    0 1.75rem 4.5rem -0.75rem color-mix(in srgb, var(--canvas) 82%, transparent);
+  overflow: hidden;
+  animation: rwb-sheet-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+:root[data-theme='light'] .rwb-import-modal {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--text) 9%, transparent);
+  box-shadow:
+    inset 0 1px 0 var(--surface),
+    0 1.75rem 4.5rem -0.75rem color-mix(in srgb, var(--text) 18%, transparent),
+    0 0.25rem 0.75rem color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.rwb-import-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 56%, transparent);
+}
+
+.rwb-import-modal-head h2 {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+
+.rwb-import-modal-body {
+  padding: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+.rwb-import-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4375rem;
+  padding: 2.75rem 1.5rem;
+  border-radius: 0.75rem;
+  border: 1px dashed color-mix(in srgb, var(--text) 18%, var(--line));
+  background: color-mix(in srgb, var(--canvas) 48%, var(--surface));
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.rwb-import-dropzone:hover,
+.rwb-import-dropzone:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--action) 56%, var(--line));
+  background: color-mix(in srgb, var(--action) 5%, var(--surface));
+}
+
+.rwb-import-dropzone.is-dragging {
+  border-style: solid;
+  border-color: var(--action);
+  background: color-mix(in srgb, var(--action) 9%, var(--surface));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--action) 16%, transparent);
+}
+
+.rwb-import-drop-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+.rwb-import-drop-desc {
+  margin: 0;
+  font-size: 0.78125rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.rwb-import-drop-desc code {
+  padding: 0.0625rem 0.3125rem;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: color-mix(in srgb, var(--text) 85%, var(--muted));
+  font-family: var(--font-mono);
+  font-size: 0.71875rem;
+}
+
+.rwb-import-modal-error {
+  margin: 0;
+  font-size: 0.78125rem;
+  color: var(--danger);
+}
+
+.rwb-import-modal-foot {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--muted);
+  text-align: center;
 }
 
 .delivery-channel-panel,
@@ -1197,24 +1585,13 @@
   color: color-mix(in srgb, var(--text) 72%, var(--muted));
 }
 
-/* Right scrollable studio canvas with subtle ambient light field for glass refraction */
+/* Right scrollable studio canvas inheriting #main canvas without stacked gradients */
 .rwb-skills-main {
   height: 100%;
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  background:
-    radial-gradient(
-      46rem 22rem at 20% -4%,
-      color-mix(in srgb, var(--accent) 7%, transparent),
-      transparent 72%
-    ),
-    radial-gradient(
-      42rem 24rem at 82% 18%,
-      color-mix(in srgb, var(--text) 4.2%, transparent),
-      transparent 74%
-    ),
-    transparent;
+  background: transparent;
   min-width: 0;
 }
 
@@ -1227,6 +1604,58 @@
   flex-direction: column;
   gap: 0.875rem;
   min-width: 0;
+}
+
+.rwb-skills-stage:has(> .rwb-skills-pinned-head) {
+  padding-top: 0;
+}
+
+.rwb-skills-pinned-head {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  margin: 0 calc(-1 * clamp(1.125rem, 2.4vw, 2rem)) 0;
+  padding: 1rem clamp(1.125rem, 2.4vw, 2rem) 0.75rem;
+  border-bottom: 0;
+  background: color-mix(in srgb, var(--canvas) 92%, transparent);
+  -webkit-backdrop-filter: blur(0.875rem) saturate(1.4);
+  backdrop-filter: blur(0.875rem) saturate(1.4);
+}
+
+.rwb-skills-pinned-head::after {
+  content: '';
+  position: absolute;
+  inset-inline: clamp(1.125rem, 2.4vw, 2rem);
+  inset-block-end: 0;
+  height: 1px;
+  background: color-mix(in srgb, var(--line) 56%, transparent);
+  pointer-events: none;
+}
+
+:root[data-glass='solid'] .rwb-skills-pinned-head {
+  background: var(--canvas);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.rwb-skills-pinned-head > .rwb-skills-hero {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.rwb-skills-pinned-head > :is(.rwb-skill-quick-strip, .rwb-connector-unlock-strip) {
+  margin-bottom: 0;
+}
+
+@media (max-width: 48rem), (max-height: 46rem) {
+  .rwb-skills-pinned-head {
+    gap: var(--space-2);
+    padding-top: 0.75rem;
+    padding-bottom: 0.5625rem;
+  }
 }
 
 /* Editorial Minimalist Single-Line Studio Header */
@@ -1287,12 +1716,19 @@
   display: inline-flex;
   align-items: stretch;
   border-radius: var(--radius-md);
-  overflow: hidden;
+  overflow: visible;
   box-shadow: none;
 }
 
+.rwb-skills-split-btn > :focus-visible {
+  position: relative;
+  z-index: 1;
+}
+
 #app .app-shell #main .rwb-skills-split-btn .rwb-skills-split-main {
-  border-radius: 0;
+  border-radius: var(--radius-md);
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
   border: 0;
   box-shadow: none;
   padding: 0 0.6875rem 0 0.75rem;
@@ -1306,16 +1742,32 @@
   min-height: 1.875rem;
   padding: 0;
   border: 0;
-  border-inline-start: 1px solid color-mix(in srgb, var(--canvas) 18%, transparent);
-  background: var(--text);
-  color: var(--canvas);
+  border-inline-start: 1px solid color-mix(in srgb, var(--on-action) 22%, transparent);
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  border-start-end-radius: var(--radius-md);
+  border-end-end-radius: var(--radius-md);
+  background: var(--action);
+  color: var(--on-action);
   cursor: pointer;
-  transition: background-color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .rwb-skills-split-caret:hover:not(:disabled),
 .rwb-skills-split-caret.is-open {
-  background: color-mix(in srgb, var(--text) 86%, var(--canvas));
+  background: var(--action-hover);
+  color: var(--on-action);
+}
+
+.rwb-skills-split-caret:active:not(:disabled) {
+  background: var(--action-pressed);
+  color: var(--on-action);
+}
+
+.rwb-skills-split-caret:disabled {
+  background: var(--disabled);
+  color: var(--disabled-text);
+  cursor: not-allowed;
 }
 
 .rwb-skills-split-caret .ui-icon {
@@ -1451,9 +1903,9 @@
   padding: 0 0.8125rem;
   border-radius: var(--radius-md);
   border: 0;
-  background: var(--text);
+  background: var(--action);
   background-clip: border-box;
-  color: var(--canvas);
+  color: var(--on-action);
   font-size: var(--text-sm);
   font-weight: 500;
   line-height: 1;
@@ -1465,8 +1917,21 @@
 
 #app .app-shell #main .rwb-skills-btn-primary:hover:not(:disabled) {
   border: 0;
-  background: color-mix(in srgb, var(--text) 88%, var(--canvas));
-  color: var(--canvas);
+  background: var(--action-hover);
+  color: var(--on-action);
+}
+
+#app .app-shell #main .rwb-skills-btn-primary:active:not(:disabled) {
+  border: 0;
+  background: var(--action-pressed);
+  color: var(--on-action);
+}
+
+#app .app-shell #main .rwb-skills-btn-primary:disabled {
+  border: 0;
+  background: var(--disabled);
+  color: var(--disabled-text);
+  cursor: not-allowed;
 }
 
 .rwb-skills-btn-primary .ui-icon {
@@ -1933,13 +2398,28 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.75rem;
-  padding: 3rem 1.5rem;
-  border-radius: 0.6875rem;
-  border: 1px solid color-mix(in srgb, var(--text) 7%, transparent);
-  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 54%), transparent);
+  gap: 0.625rem;
+  padding: 4.5rem 1.5rem 3.5rem;
+  margin: 0 auto;
+  max-width: 28rem;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
   color: var(--muted);
   font-size: 0.8125rem;
+  line-height: 1.6;
+  text-align: center;
+}
+
+:root[data-theme='light'] .rwb-connector-empty,
+:root[data-glass='solid'] .rwb-connector-empty,
+:root[data-theme='light'][data-glass='solid'] .rwb-connector-empty {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .rwb-connector-empty p {
@@ -2281,14 +2761,29 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-dialog-footer .rwb-button {
 
 dialog.rwb-dialog.capability-preview-dialog .rwb-dialog-footer .rwb-button[data-variant='primary'] {
   border: 0;
-  background: var(--text);
+  background: var(--action);
   background-clip: border-box;
-  color: var(--canvas);
+  color: var(--on-action);
   box-shadow: none;
 }
 
+dialog.rwb-dialog.capability-preview-dialog .rwb-dialog-footer .rwb-button[data-variant='primary']:hover:not(:disabled) {
+  border: 0;
+  background: var(--action-hover);
+  color: var(--on-action);
+}
+
+dialog.rwb-dialog.capability-preview-dialog .rwb-dialog-footer .rwb-button[data-variant='primary']:active:not(:disabled) {
+  border: 0;
+  background: var(--action-pressed);
+  color: var(--on-action);
+}
+
 dialog.rwb-dialog.capability-preview-dialog .rwb-dialog-footer .rwb-button[data-variant='primary']:disabled {
-  opacity: 0.42;
+  border: 0;
+  background: var(--disabled);
+  color: var(--disabled-text);
+  opacity: 1;
 }
 
 :root[data-theme='light'] dialog.rwb-dialog.capability-preview-dialog {
@@ -2546,20 +3041,46 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-tool-doc-summary {
 .rwb-tool-doc-access-pill {
   display: inline-flex;
   align-items: center;
-  padding: 0.125rem 0.5rem;
-  border-radius: 99rem;
-  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
-  background: color-mix(in srgb, var(--text) 4%, transparent);
+  gap: 0.375rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--muted);
   font-size: var(--text-2xs);
   font-weight: 500;
+  line-height: 1.2;
   white-space: nowrap;
 }
 
+.rwb-tool-doc-access-pill::before {
+  content: '';
+  inline-size: 0.375rem;
+  block-size: 0.375rem;
+  border-radius: 99rem;
+  background: var(--color-warning, var(--muted));
+  flex-shrink: 0;
+}
+
 .rwb-tool-doc-access-pill.is-free {
-  border-color: color-mix(in srgb, var(--green) 28%, transparent);
-  background: color-mix(in srgb, var(--green) 10%, transparent);
-  color: var(--green);
+  color: color-mix(in srgb, var(--green) 82%, var(--text));
+}
+
+.rwb-tool-doc-access-pill.is-free::before {
+  background: var(--green);
+  box-shadow: 0 0 0 0.125rem color-mix(in srgb, var(--green) 16%, transparent);
+}
+
+.rwb-tool-doc-access-pill.is-builtin {
+  padding: 0.125rem 0.4375rem;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: color-mix(in srgb, var(--text) 68%, var(--muted));
+  letter-spacing: 0.01em;
+}
+
+.rwb-tool-doc-access-pill.is-builtin::before {
+  display: none;
 }
 
 dialog.rwb-dialog.capability-preview-dialog .rwb-tool-doc-provider-coverage {
@@ -2985,32 +3506,79 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-tool-doc-param-constraint {
   color: var(--green);
 }
 
+.rwb-tool-doc-provider-list.rwb-skill-tool-list {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
 .rwb-tool-doc-provider-card.rwb-skill-tool-card {
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-standard), background var(--duration-fast) var(--ease-standard);
+  padding: 0.75rem 0.625rem;
+  margin-inline: -0.625rem;
+  gap: 0.3125rem;
+  border-radius: var(--radius-md);
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+}
+
+.rwb-skill-tool-list .rwb-tool-doc-provider-card.rwb-skill-tool-card + .rwb-tool-doc-provider-card.rwb-skill-tool-card {
+  border-top: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
 }
 
 .rwb-tool-doc-provider-card.rwb-skill-tool-card:hover {
-  border-color: color-mix(in srgb, var(--text) 20%, var(--line));
-  background: color-mix(in srgb, var(--text) 2%, var(--surface));
+  border-top-color: transparent;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.rwb-tool-doc-provider-card.rwb-skill-tool-card:hover + .rwb-tool-doc-provider-card.rwb-skill-tool-card {
+  border-top-color: transparent;
+}
+
+.rwb-skill-tool-card .rwb-tool-doc-provider-ident {
+  gap: 0.375rem;
+}
+
+.rwb-skill-tool-card .rwb-tool-doc-provider-id {
+  color: color-mix(in srgb, var(--muted) 78%, transparent);
+}
+
+.rwb-skill-tool-card .rwb-tool-doc-priority-note {
+  color: color-mix(in srgb, var(--muted) 82%, transparent);
+}
+
+.rwb-skill-tool-card .rwb-tool-doc-priority-note::before {
+  content: '·';
+  margin-inline-end: 0.375rem;
+  opacity: 0.55;
+}
+
+dialog.rwb-dialog.capability-preview-dialog .rwb-skill-tool-card .rwb-tool-doc-provider-coverage {
+  padding-inline-start: 0;
+  color: color-mix(in srgb, var(--text) 72%, var(--muted));
 }
 
 .rwb-skill-tool-card-right {
   display: inline-flex;
   align-items: center;
-  gap: 0.4375rem;
+  gap: 0.625rem;
   flex-shrink: 0;
 }
 
 .rwb-skill-tool-card-arrow {
   font-size: var(--text-xs);
   color: var(--muted);
-  transition: transform var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+  opacity: 0.38;
+  transition: transform var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
 }
 
 .rwb-skill-tool-card:hover .rwb-skill-tool-card-arrow {
   transform: translateX(2px);
   color: var(--text);
+  opacity: 1;
 }
 
 .rwb-skill-doc-kv {
@@ -3126,19 +3694,20 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-skill-guide-para {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-bottom: 1rem;
-  padding: 0.5rem 0.75rem;
-  border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
-  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  gap: 0.625rem;
+  margin-bottom: 0.75rem;
+  padding: 0.125rem 0 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
 }
 
 .rwb-skill-quick-label {
-  font-size: var(--text-xs);
+  font-size: var(--text-2xs);
   font-weight: 500;
-  color: var(--muted);
+  color: color-mix(in srgb, var(--muted) 86%, transparent);
   flex-shrink: 0;
+  user-select: none;
 }
 
 .rwb-skill-quick-list {
@@ -3150,24 +3719,43 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-skill-guide-para {
 .rwb-skill-quick-pill {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  padding: 0.25rem 0.625rem;
-  border-radius: var(--radius-pill);
-  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
-  background: var(--canvas);
-  color: var(--text);
+  gap: 0.375rem;
+  height: 1.75rem;
+  padding: 0 0.6875rem;
+  border-radius: 0.4375rem;
+  border: 1px solid color-mix(in srgb, var(--line) 74%, transparent);
+  background: transparent;
+  color: var(--muted);
   font-size: var(--text-xs);
+  font-weight: 500;
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+
+.rwb-skill-quick-pill.is-pinned {
+  border-color: color-mix(in srgb, var(--text) 11%, var(--line));
+  background: color-mix(in srgb, var(--text) 4%, var(--surface));
+  color: color-mix(in srgb, var(--text) 92%, var(--muted));
 }
 
 .rwb-skill-quick-pill:hover {
-  border-color: color-mix(in srgb, var(--text) 24%, var(--line));
-  background: color-mix(in srgb, var(--text) 4%, var(--canvas));
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  color: var(--text);
 }
 
-.rwb-skill-quick-star {
-  color: var(--color-warning);
+.rwb-skill-quick-dot {
+  inline-size: 0.375rem;
+  block-size: 0.375rem;
+  border-radius: 99rem;
+  background: var(--accent);
+  box-shadow: 0 0 0 0.15625rem color-mix(in srgb, var(--accent) 22%, transparent);
+  flex-shrink: 0;
+}
+
+.rwb-skill-pin-btn.is-pinned {
+  color: color-mix(in srgb, var(--accent) 84%, var(--text));
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
 }
 
 .rwb-connector-unlock-strip {

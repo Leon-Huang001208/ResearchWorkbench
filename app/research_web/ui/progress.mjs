@@ -134,7 +134,12 @@ export function focusProgressTarget(root, route) {
 }
 
 export function createProgressWorkspace({ root, route, notify, logger }) {
-  const controller = createProgressController({ logger, notify: () => { if (route().page === 'progress') notify(); } });
+  const isProgressActive = (r = route()) =>
+    r?.page === 'progress' || (r?.page === 'settings' && r?.settingsSection === 'progress');
+  const controller = createProgressController({
+    logger,
+    notify: () => { if (isProgressActive()) notify(); },
+  });
   root.addEventListener('change', event => {
     if (event.target?.closest?.('[data-rwb-react-progress]')) return;
     const form = event.target.closest?.('[data-progress-filters]');
@@ -146,7 +151,7 @@ export function createProgressWorkspace({ root, route, notify, logger }) {
     const link = event.target.closest?.('[data-progress-target]');
     const ordinary = !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && (event.button === undefined || event.button === 0);
     if (ordinary && route().page === 'progress' && link?.hash === window.location.hash) { event.preventDefault(); focusProgressTarget(root, route()); }
-    if (route().page === 'progress' && event.target.closest?.('[data-progress-retry]')) void controller.load({ retry: true });
+    if (isProgressActive() && event.target.closest?.('[data-progress-retry]')) void controller.load({ retry: true });
   });
   globalThis.addEventListener?.('resize', () => {
     const index = root.querySelector('.progress-months details');
@@ -157,7 +162,10 @@ export function createProgressWorkspace({ root, route, notify, logger }) {
     render: () => renderProgress(controller.state, route()),
     async open() {
       const requested = route(); await controller.load();
-      if (route() === requested) { document.title = '研发进展 · Research Workbench'; focusProgressTarget(root, requested); }
+      if (route() === requested && requested.page === 'progress') {
+        document.title = '研发进展 · Research Workbench';
+        focusProgressTarget(root, requested);
+      }
     },
   };
 }

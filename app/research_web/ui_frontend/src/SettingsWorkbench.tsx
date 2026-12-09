@@ -1677,7 +1677,7 @@ function AccountSettingsTab({
         method: 'POST',
         credentials: 'same-origin',
       });
-      if (!res.ok) throw new Error('退出登录失败，请重试。');
+      if (!res.ok && res.status !== 401) throw new Error('退出登录失败，请重试。');
       globalThis.location?.assign?.('/auth');
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '退出登录失败，请重试。');
@@ -4526,42 +4526,54 @@ function ChartPreferencesTab({
           <h2 className="rwb-sp-group-title">技术指标</h2>
           <div className="rwb-sp-ind-legend" aria-hidden="true">
             <span className="rwb-sp-ind-legend-item">
-              <span className="rwb-sp-dot is-live" />
-              <span>默认展开</span>
-            </span>
-            <span className="rwb-sp-ind-legend-item">
-              <span className="rwb-sp-chip-star">★</span>
-              <span>常用收藏</span>
+              <span className="rwb-sp-ind-dot" />
+              <span>默认展开副图</span>
             </span>
           </div>
         </div>
         <div className="rwb-sp-card">
           <div className="rwb-sp-chip-row">
-            <div className="rwb-sp-chip-grid" role="tablist" aria-label="选择要配置的技术指标">
-              {INDICATOR_DEFS.map((def) => {
+            {(() => {
+              const favoriteDefs = INDICATOR_DEFS.filter((def) => chartDraft.favorites.includes(def.id));
+              const otherDefs = INDICATOR_DEFS.filter((def) => !chartDraft.favorites.includes(def.id));
+              const renderChip = (def: (typeof INDICATOR_DEFS)[number], isFavorite: boolean) => {
                 const active = activeIndicatorId === def.id;
                 const inPanels = chartDraft.panels.includes(def.id);
-                const inFavorites = chartDraft.favorites.includes(def.id);
                 return (
                   <button
                     key={def.id}
                     type="button"
                     role="tab"
                     aria-selected={active}
-                    className={`rwb-sp-chip-toggle${active ? ' is-checked' : ''}`}
+                    className={`rwb-sp-chip-toggle rwb-sp-ind-chip${isFavorite ? ' is-fav' : ' is-other'}${active ? ' is-checked' : ''}`}
                     onClick={() => setActiveIndicatorId(def.id)}
                   >
-                    {inPanels ? <span className="rwb-sp-dot is-live" aria-label="默认展开" /> : null}
+                    {inPanels ? <span className="rwb-sp-ind-dot" aria-label="默认展开" /> : null}
                     <span>{def.name}</span>
-                    {inFavorites ? (
-                      <span className="rwb-sp-chip-star" aria-label="常用收藏">
-                        ★
-                      </span>
-                    ) : null}
                   </button>
                 );
-              })}
-            </div>
+              };
+              return (
+                <div className="rwb-sp-ind-groups" role="tablist" aria-label="选择要配置的技术指标">
+                  {favoriteDefs.length > 0 ? (
+                    <div className="rwb-sp-ind-group-row">
+                      <span className="rwb-sp-ind-group-label">常用</span>
+                      <div className="rwb-sp-chip-grid">
+                        {favoriteDefs.map((def) => renderChip(def, true))}
+                      </div>
+                    </div>
+                  ) : null}
+                  {otherDefs.length > 0 ? (
+                    <div className="rwb-sp-ind-group-row">
+                      <span className="rwb-sp-ind-group-label">其他</span>
+                      <div className="rwb-sp-chip-grid">
+                        {otherDefs.map((def) => renderChip(def, false))}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })()}
           </div>
 
           {(() => {
@@ -7557,13 +7569,18 @@ export function SettingsWorkbench({
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [railAccountOpen]);
 
+  const [railLogoutError, setRailLogoutError] = useState('');
+
   const handleRailLogout = async () => {
     if (railSigningOut) return;
     setRailSigningOut(true);
+    setRailLogoutError('');
     try {
-      await fetch('/api/server/logout', { method: 'POST', credentials: 'same-origin' });
+      const res = await fetch('/api/server/logout', { method: 'POST', credentials: 'same-origin' });
+      if (!res.ok && res.status !== 401) throw new Error('退出登录失败，请重试。');
       globalThis.location?.assign?.('/auth');
-    } catch {
+    } catch (err) {
+      setRailLogoutError(err instanceof Error ? err.message : '退出登录失败，请重试。');
       setRailSigningOut(false);
     }
   };
@@ -7818,6 +7835,11 @@ export function SettingsWorkbench({
                     <ShellIcon name="logout" />
                     <span>{railSigningOut ? '退出中…' : '退出登录'}</span>
                   </button>
+                  {railLogoutError ? (
+                    <p className="rwb-sp-rail-popover-error" role="alert">
+                      {railLogoutError}
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
               <button
@@ -7826,7 +7848,10 @@ export function SettingsWorkbench({
                 aria-label={`账号菜单：${account.username}`}
                 aria-expanded={railAccountOpen}
                 aria-haspopup="menu"
-                onClick={() => setRailAccountOpen((prev) => !prev)}
+                onClick={() => {
+                  setRailLogoutError('');
+                  setRailAccountOpen((prev) => !prev);
+                }}
               >
                 {Array.from(String(account.username || 'A'))[0]?.toLocaleUpperCase() || 'A'}
               </button>

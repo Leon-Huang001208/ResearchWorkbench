@@ -258,15 +258,15 @@ try {
       assert.equal(await page.locator('.capability-preview-dialog').count(), 0);
       assert.equal(await trigger.evaluate(element => element === document.activeElement), true);
     }
-    await page.goto(base + '/#/skills?view=mine&kind=skill');
-    await page.locator('[data-cap-create="manual"]').click();
-    await page.locator('#cap-editor-form').waitFor();
+    await page.goto(base + '/#/skills?kind=skill&source=mine');
+    await page.locator('[data-cap-import]').click();
+    await page.locator('.rwb-import-modal').waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth || document.querySelector('#main').scrollWidth > document.querySelector('#main').clientWidth), false);
-    await shot(`${theme}-skill-editor-mobile`);
-    await page.locator('[data-cap-cancel-edit]').click();
+    await shot(`${theme}-skill-import-mobile`);
+    await page.locator('[data-cap-import-close]').click();
     await page.setViewportSize({ width: 1440, height: 1000 });
-    check(`${theme}: canonical tabs, Skill detail focus and unsaved mobile editor`);
+    check(`${theme}: canonical tabs, Skill detail focus and mobile import modal`);
   }
   await page.goto(base + '/#/fingpt'); await page.locator('#prompt').waitFor();
   await page.locator('[data-collapse-sidebar]').click();

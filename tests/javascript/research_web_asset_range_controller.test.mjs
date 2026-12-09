@@ -427,3 +427,20 @@ test('right-drag released outside plot suppresses trailing contextmenu without b
  assert.equal(c.capture(later),false);
  c.dispose();
 });
+test('range stats card renders AI attribution button when onAnalyzeRange is supplied and invokes callback with selection and result',()=>{
+ const {context,nodes}=fixture();
+ const analyzed=[];
+ const host={querySelector:key=>nodes.get(key),getBoundingClientRect:()=>({left:0,top:0,width:800,height:600})};
+ const c=createRangeController({host,getContext:()=>context,onAnalyzeRange:payload=>analyzed.push(payload),logger:()=>{}});
+ c.setDates('2026-01-02','2026-01-05');
+ const card=nodes.get('[data-asset-range-card]');
+ assert.match(card.innerHTML,/data-asset-range-ai/);
+ const aiTarget={closest:s=>s==='[data-asset-range-ai]'?{dataset:{}}:null};
+ assert.equal(c.handle({type:'click',target:aiTarget,preventDefault(){},stopPropagation(){},stopImmediatePropagation(){}}),true);
+ assert.equal(analyzed.length,1);
+ assert.deepEqual(analyzed[0].selection,{startDate:'2026-01-02',endDate:'2026-01-05'});
+ assert.equal(analyzed[0].result.range.count,4);
+ // Clicking AI attribution must keep the range selection intact.
+ assert.deepEqual(c.getState().selection,{startDate:'2026-01-02',endDate:'2026-01-05'});
+ c.dispose();
+});

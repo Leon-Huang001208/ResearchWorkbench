@@ -39,6 +39,304 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(', ');
 
+type IntelSearchScope = 'discovery' | 'hot' | 'research' | 'calendar';
+
+const INTEL_SEARCH_HISTORY_STORAGE_KEY = 'rwb.intel.searchHistory.v1';
+const INTEL_SEARCH_HISTORY_MAX = 8;
+
+function readIntelSearchStore(): Partial<Record<IntelSearchScope, string[]>> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(INTEL_SEARCH_HISTORY_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Partial<Record<IntelSearchScope, string[]>>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function readIntelSearchHistory(scope: IntelSearchScope): string[] {
+  const list = readIntelSearchStore()[scope];
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0 && item.length <= 64)
+    .slice(0, INTEL_SEARCH_HISTORY_MAX);
+}
+
+function writeIntelSearchHistory(scope: IntelSearchScope, items: string[]): string[] {
+  const next = items.slice(0, INTEL_SEARCH_HISTORY_MAX);
+  if (typeof window !== 'undefined') {
+    try {
+      const store = readIntelSearchStore();
+      store[scope] = next;
+      window.localStorage.setItem(INTEL_SEARCH_HISTORY_STORAGE_KEY, JSON.stringify(store));
+    } catch {
+      // Ignore storage quota or private-mode restrictions.
+    }
+  }
+  return next;
+}
+
+function pushIntelSearchHistory(scope: IntelSearchScope, rawTerm: string): string[] {
+  const term = String(rawTerm || '').trim();
+  if (!term || term.length > 64) return readIntelSearchHistory(scope);
+  const lower = term.toLowerCase();
+  const prev = readIntelSearchHistory(scope);
+  const next = [term, ...prev.filter((item) => item.toLowerCase() !== lower)].slice(
+    0,
+    INTEL_SEARCH_HISTORY_MAX,
+  );
+  return writeIntelSearchHistory(scope, next);
+}
+
+function removeIntelSearchHistory(scope: IntelSearchScope, term: string): string[] {
+  const lower = term.trim().toLowerCase();
+  const next = readIntelSearchHistory(scope).filter((item) => item.toLowerCase() !== lower);
+  return writeIntelSearchHistory(scope, next);
+}
+
+function clearIntelSearchHistory(scope: IntelSearchScope): string[] {
+  return writeIntelSearchHistory(scope, []);
+}
+
+function IntelSearchBox({
+  scope,
+  id,
+  value,
+  placeholder,
+  ariaLabel,
+  dataDiscoveryQuery,
+  onChange,
+}: {
+  scope: IntelSearchScope;
+  id?: string;
+  value: string;
+  placeholder: string;
+  ariaLabel: string;
+  dataDiscoveryQuery?: boolean;
+  onChange: (nextValue: string) => void;
+}) {
+  const [history, setHistory] = useState<string[]>(() => readIntelSearchHistory(scope));
+  const [open, setOpen] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(-1);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const commitTimerRef = useRef<number | null>(null);
+  const listboxId = useId();
+
+  useEffect(() => {
+    setHistory(readIntelSearchHistory(scope));
+    setOpen(false);
+    setActiveIdx(-1);
+  }, [scope]);
+
+  useEffect(() => {
+    if (commitTimerRef.current !== null) {
+      window.clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    }
+    const trimmed = String(value || '').trim();
+    if (trimmed.length >= 2) {
+      commitTimerRef.current = window.setTimeout(() => {
+        setHistory(pushIntelSearchHistory(scope, trimmed));
+        commitTimerRef.current = null;
+      }, 1200);
+    }
+    return () => {
+      if (commitTimerRef.current !== null) {
+        window.clearTimeout(commitTimerRef.current);
+        commitTimerRef.current = null;
+      }
+    };
+  }, [scope, value]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+        setOpen(false);
+        setActiveIdx(-1);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [open]);
+
+  const trimmedQuery = String(value || '').trim().toLowerCase();
+  const visibleHistory = useMemo(() => {
+    if (!trimmedQuery) return history;
+    return history.filter((item) => item.toLowerCase().includes(trimmedQuery));
+  }, [history, trimmedQuery]);
+
+  const showPopover = open && visibleHistory.length > 0;
+
+  const commitTerm = (term: string) => {
+    const trimmed = String(term || '').trim();
+    if (!trimmed) return;
+    setHistory(pushIntelSearchHistory(scope, trimmed));
+  };
+
+  const selectTerm = (term: string) => {
+    commitTerm(term);
+    onChange(term);
+    setOpen(false);
+    setActiveIdx(-1);
+  };
+
+  return (
+    <div
+      ref={wrapRef}
+      className={`rwb-wl-subnav-search${value ? ' has-value' : ''}`}
+      data-intel-search-scope={scope}
+    >
+      <input
+        ref={inputRef}
+        id={id}
+        type="search"
+        data-discovery-query={dataDiscoveryQuery ? '' : undefined}
+        value={value}
+        aria-label={ariaLabel}
+        aria-expanded={showPopover}
+        aria-controls={showPopover ? listboxId : undefined}
+        aria-autocomplete="list"
+        placeholder={placeholder}
+        onFocus={() => {
+          setHistory(readIntelSearchHistory(scope));
+          setOpen(true);
+          setActiveIdx(-1);
+        }}
+        onClick={() => {
+          setHistory(readIntelSearchHistory(scope));
+          setOpen(true);
+        }}
+        onBlur={() => {
+          if (String(value || '').trim().length >= 2) {
+            commitTerm(value);
+          }
+          setOpen(false);
+          setActiveIdx(-1);
+        }}
+        onChange={(e) => {
+          onChange(e.currentTarget.value);
+          setOpen(true);
+          setActiveIdx(-1);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown' && visibleHistory.length > 0) {
+            e.preventDefault();
+            setOpen(true);
+            setActiveIdx((prev) => (prev + 1) % visibleHistory.length);
+            return;
+          }
+          if (e.key === 'ArrowUp' && visibleHistory.length > 0) {
+            e.preventDefault();
+            setOpen(true);
+            setActiveIdx((prev) => (prev <= 0 ? visibleHistory.length - 1 : prev - 1));
+            return;
+          }
+          if (e.key === 'Enter') {
+            if (showPopover && activeIdx >= 0 && visibleHistory[activeIdx]) {
+              e.preventDefault();
+              selectTerm(visibleHistory[activeIdx]);
+            } else if (String(value || '').trim().length >= 1) {
+              commitTerm(value);
+              setOpen(false);
+              setActiveIdx(-1);
+            }
+            return;
+          }
+          if (e.key === 'Escape' && open) {
+            e.preventDefault();
+            e.stopPropagation();
+            setOpen(false);
+            setActiveIdx(-1);
+          }
+        }}
+      />
+      <button
+        type="button"
+        className="rwb-search-clear-btn"
+        aria-label="清空搜索"
+        tabIndex={-1}
+        hidden={!value}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          onChange('');
+          setHistory(readIntelSearchHistory(scope));
+          setOpen(true);
+          setActiveIdx(-1);
+          inputRef.current?.focus({ preventScroll: true });
+        }}
+      >
+        ×
+      </button>
+      {showPopover ? (
+        <div
+          id={listboxId}
+          className="rwb-intel-search-history"
+          role="listbox"
+          aria-label="最近搜索"
+          data-intel-search-history={scope}
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          <div className="rwb-intel-search-history-head">
+            <span>最近搜索</span>
+            <button
+              type="button"
+              className="rwb-intel-search-history-clear"
+              data-intel-search-history-clear=""
+              onClick={() => {
+                setHistory(clearIntelSearchHistory(scope));
+                setOpen(false);
+                setActiveIdx(-1);
+              }}
+            >
+              清空
+            </button>
+          </div>
+          <div className="rwb-intel-search-history-list">
+            {visibleHistory.map((term, idx) => (
+              <div
+                key={term}
+                role="option"
+                aria-selected={idx === activeIdx}
+                className={`rwb-intel-search-history-item${idx === activeIdx ? ' is-active' : ''}`}
+              >
+                <button
+                  type="button"
+                  className="rwb-intel-search-history-pick"
+                  onMouseEnter={() => setActiveIdx(idx)}
+                  onClick={() => selectTerm(term)}
+                >
+                  <span className="rwb-intel-search-history-text">{term}</span>
+                </button>
+                <button
+                  type="button"
+                  className="rwb-intel-search-history-remove"
+                  aria-label={`删除历史记录 ${term}`}
+                  title="删除"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const next = removeIntelSearchHistory(scope, term);
+                    setHistory(next);
+                    if (next.length === 0) setOpen(false);
+                    setActiveIdx(-1);
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function toTone(tone: WorkspaceNoticeTone): Tone {
   return tone === 'error' ? 'danger' : tone;
 }
@@ -420,7 +718,7 @@ function IntelFeedView({
 
   return (
     <div className="intel-page hot-reader">
-      <header className="intel-page-header">
+      <header className="intel-page-header rwb-sticky-page-head">
         <div>
           <span className="eyebrow">RESEARCH INTELLIGENCE</span>
           <h1>{props.title || '研究情报'}</h1>
@@ -1865,7 +2163,7 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
     >
       <IntelNavStrip tabs={props.navTabs} />
 
-      {props.error ? <StatusBanner tone="danger">{props.error}</StatusBanner> : null}
+      {props.error && allThemes.length > 0 ? <StatusBanner tone="danger">{props.error}</StatusBanner> : null}
 
       <div className="rwb-wl-subnav rwb-news-topstrip">
         <div className="rwb-wl-subnav-links rwb-wl-subnav-scroll" role="tablist" aria-label="资讯研究所分类">
@@ -1962,17 +2260,15 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
         </div>
 
         <div className="rwb-wl-subnav-right">
-          <div className="rwb-wl-subnav-search">
-            <input
-              id="discovery-query"
-              type="search"
-              data-discovery-query=""
-              value={discovery.query}
-              aria-label="筛选资讯"
-              placeholder="搜索标题 / 标的 / 来源…"
-              onChange={(e) => props.onDiscoveryFilterChange?.('query', e.currentTarget.value)}
-            />
-          </div>
+          <IntelSearchBox
+            scope="discovery"
+            id="discovery-query"
+            dataDiscoveryQuery
+            value={discovery.query}
+            ariaLabel="筛选资讯"
+            placeholder="搜索标题 / 标的 / 来源…"
+            onChange={(next) => props.onDiscoveryFilterChange?.('query', next)}
+          />
           <span className="sr-only" data-discovery-freshness="">
             {freshnessSummary || '多源实时聚合'}
           </span>
@@ -2006,27 +2302,53 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                 </div>
               ))}
             </div>
-          ) : !displayedThemes.length ? (
-            <section className="d-empty" role="status">
-              <ShellIcon name="search" />
-              <h2>{discovery.emptyState?.title || '当前筛选没有匹配的资讯'}</h2>
-              <p>
-                {discovery.emptyState?.code === 'association_unknown'
+          ) : !displayedThemes.length ? (() => {
+            const emptyCode = discovery.emptyState?.code || (props.error && !allThemes.length ? 'source_error' : 'filtered_empty');
+            const isSourceError = emptyCode === 'source_error';
+            const isSourceEmpty = emptyCode === 'source_empty';
+            const emptyTitle = isSourceError
+              ? '实时资讯暂不可用'
+              : isSourceEmpty
+                ? '暂无实时资讯'
+                : emptyCode === 'association_unknown'
+                  ? discovery.emptyState?.title || '来源未提供可核验资产关联'
+                  : '暂无匹配的资讯';
+            const emptyDesc = isSourceError
+              ? props.error || '上游资讯源响应超时或暂时不可达，可稍后手动重试。'
+              : isSourceEmpty
+                ? '当前来源暂未返回最新内容，可稍后刷新查看。'
+                : emptyCode === 'association_unknown'
                   ? '无法据此判断是否涉及自选。可取消自选筛选阅读原始资讯，不把缺关联解释为没有自选资讯。'
-                  : '可尝试清空关键词或切换分类查看全部资讯。'}
-              </p>
-              {hasAnyFilter ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  data-discovery-filter-reset=""
-                  onClick={handleResetAllFilters}
-                >
-                  重置筛选
-                </Button>
-              ) : null}
-            </section>
-          ) : (
+                  : '尝试更换关键词，或切换分类查看全部实时资讯。';
+            const triggerRefresh = () =>
+              props.onDiscoveryAction ? props.onDiscoveryAction('refresh') : props.onRefresh?.();
+            return (
+              <section className="d-empty" role={isSourceError ? 'alert' : 'status'}>
+                <h2>{emptyTitle}</h2>
+                <p>{emptyDesc}</p>
+                {isSourceError || isSourceEmpty ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={Boolean(props.loading)}
+                    data-discovery-action="refresh"
+                    onClick={triggerRefresh}
+                  >
+                    {props.loading ? '刷新中…' : '重新加载'}
+                  </Button>
+                ) : hasAnyFilter ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    data-discovery-filter-reset=""
+                    onClick={handleResetAllFilters}
+                  >
+                    重置筛选
+                  </Button>
+                ) : null}
+              </section>
+            );
+          })() : (
             <div className="rwb-news-feed">
               {displayedThemes.slice(0, visibleLimit).map((item) => {
                 const selected = readerOpen && current?.id === item.id;
@@ -3376,29 +3698,31 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
       aria-busy={Boolean(props.loading || hot.insightsLoading)}
     >
       {engineMode || hot.view !== 'events' ? (
-        <header className="page-header">
-          <div>
-            <h1>本地热点与事件引擎</h1>
-            <p className="muted">共享事实与原文，按研究方向判断重要性。</p>
-          </div>
-          <div className="rwb-hot-header-actions">
-            <Button
-              variant="secondary"
-              size="sm"
-              data-hot-action="refresh-insights"
-              disabled={Boolean(hot.insightsLoading || props.loading)}
-              onClick={() =>
-                props.onHotAction ? props.onHotAction('refresh') : props.onRefresh?.()
-              }
-            >
-              <ShellIcon name="restore" />
-              刷新
-            </Button>
-            <Button variant="primary" size="sm" onClick={() => setEngineMode(false)}>
-              返回热点洞察
-            </Button>
-          </div>
-        </header>
+        <div className="rwb-sticky-page-head">
+          <header className="page-header">
+            <div>
+              <h1>本地热点与事件引擎</h1>
+              <p className="muted">共享事实与原文，按研究方向判断重要性。</p>
+            </div>
+            <div className="rwb-hot-header-actions">
+              <Button
+                variant="secondary"
+                size="sm"
+                data-hot-action="refresh-insights"
+                disabled={Boolean(hot.insightsLoading || props.loading)}
+                onClick={() =>
+                  props.onHotAction ? props.onHotAction('refresh') : props.onRefresh?.()
+                }
+              >
+                <ShellIcon name="restore" />
+                刷新
+              </Button>
+              <Button variant="primary" size="sm" onClick={() => setEngineMode(false)}>
+                返回热点洞察
+              </Button>
+            </div>
+          </header>
+        </div>
       ) : null}
 
       <IntelNavStrip tabs={props.navTabs} />
@@ -3502,15 +3826,13 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
               ) : null}
             </div>
             <div className="rwb-wl-subnav-right">
-              <div className="rwb-wl-subnav-search">
-                <input
-                  type="search"
-                  value={clusterQuery}
-                  aria-label="筛选热点主线"
-                  placeholder="搜索主线 / 产业链 / 标的…"
-                  onChange={(e) => setClusterQuery(e.currentTarget.value)}
-                />
-              </div>
+              <IntelSearchBox
+                scope="hot"
+                value={clusterQuery}
+                ariaLabel="筛选热点主线"
+                placeholder="搜索主线 / 产业链 / 标的…"
+                onChange={(next) => setClusterQuery(next)}
+              />
               <RefreshButton
                 iconOnly
                 size="md"
@@ -3550,12 +3872,11 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                   </div>
                 ) : !filteredClusters.length ? (
                   <div className="d-empty" role="status">
-                    <ShellIcon name="search" />
                     <h2>当前频道暂无匹配热点</h2>
                     <p>可切换回「全市场」或清空搜索关键词查看全部主线热点。</p>
                     {activeChannel !== '全市场' || clusterQuery ? (
                       <Button
-                        variant="secondary"
+                        variant="ghost"
                         size="sm"
                         onClick={() => {
                           setActiveChannel('全市场');
@@ -5332,13 +5653,15 @@ function DossierWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
         </StateView>
       ) : dossiers.mode === 'signals' ? (
         <>
-          <header className="page-header">
-            <div>
-              <span className="eyebrow">RESEARCH INTELLIGENCE</span>
-              <h1>机会与风险</h1>
-              <p className="muted">关注对象的证据变化与待验证信号；扫描不会自动改写观点。</p>
-            </div>
-          </header>
+          <div className="rwb-sticky-page-head">
+            <header className="page-header">
+              <div>
+                <span className="eyebrow">RESEARCH INTELLIGENCE</span>
+                <h1>机会与风险</h1>
+                <p className="muted">关注对象的证据变化与待验证信号；扫描不会自动改写观点。</p>
+              </div>
+            </header>
+          </div>
           <div className="dossier-signal-filters">
             <label>
               关键词
@@ -6166,16 +6489,14 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
           ))}
         </div>
         <div className="rwb-wl-subnav-right">
-          <div className="rwb-wl-subnav-search">
-            <input
-              id="workbench-query"
-              type="search"
-              aria-label="关键词过滤文档"
-              placeholder="搜索研报 / 公告 / 机构 / 标的…"
-              value={keyword}
-              onChange={(e) => setKeyword(e.currentTarget.value)}
-            />
-          </div>
+          <IntelSearchBox
+            scope="research"
+            id="workbench-query"
+            value={keyword}
+            ariaLabel="关键词过滤文档"
+            placeholder="搜索研报 / 公告 / 机构 / 标的…"
+            onChange={(next) => setKeyword(next)}
+          />
           <RefreshButton
             iconOnly
             size="md"
@@ -8332,7 +8653,7 @@ function CalendarWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
       <IntelNavStrip tabs={props.navTabs} />
 
       <div className="rwb-wl-subnav">
-        <div className="rwb-wl-subnav-links">
+        <div className="rwb-wl-subnav-links rwb-wl-subnav-scroll">
           <button type="button" className="rwb-wl-text-toggle" onClick={() => shiftWeek(-7)}>
             ← 上一周
           </button>
@@ -8350,15 +8671,13 @@ function CalendarWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
           ) : null}
         </div>
         <div className="rwb-wl-subnav-right">
-          <div className="rwb-wl-subnav-search">
-            <input
-              type="search"
-              aria-label="搜索事件名称或标的"
-              placeholder="搜索宏观指标 / 央行会议 / 标的…"
-              value={keyword}
-              onChange={(e) => setKeyword(e.currentTarget.value)}
-            />
-          </div>
+          <IntelSearchBox
+            scope="calendar"
+            value={keyword}
+            ariaLabel="搜索事件名称或标的"
+            placeholder="搜索宏观指标 / 央行会议 / 标的…"
+            onChange={(next) => setKeyword(next)}
+          />
           <RefreshButton
             iconOnly
             size="md"
