@@ -1245,3 +1245,57 @@ async def test_cls_and_golddata_merge_dedup_rules_and_degradation(tmp_path):
     assert degraded_feed["freshness"]["news"]["status"] == "ready"
     assert degraded_feed["freshness"]["sources"]["golddata_radar"]["status"] == "unavailable"
     assert degraded_feed["freshness"]["sources"]["cls"]["status"] == "ready"
+
+
+@pytest.mark.asyncio
+async def test_datahub_store_error_degrades_gracefully_and_preserves_cls_news(tmp_path):
+    from app.research_web.discovery.reading import build_feed, make_cls_reader, make_datahub_reader
+
+    class StubDataHub:
+        async def query_system(self, scope_key, tool_name, args, refresh=True):
+            if tool_name == "get_intel_feed":
+                raise StoreError(
+                    "资料查询已超时；原调用仍由后台排空，请勿重发", "data_query_deadline", 504
+                )
+            return {
+                "data_success": True,
+                "status": "complete",
+                "rows": [
+                    {
+                        "title": "央行开展公开市场操作",
+                        "content": "央行今日开展逆回购操作，维持流动性合理充裕。",
+                        "published_at": "2026-12-09T02:00:00+00:00",
+                        "url": "https://www.cls.cn/detail/2026120901",
+                        "source": "财联社",
+                        "level": "B",
+                    }
+                ],
+            }
+
+    hub = StubDataHub()
+    reader = make_datahub_reader(hub)
+    cls_reader = make_cls_reader(hub)
+
+    with pytest.raises(RuntimeFailure) as intel_err:
+        await reader("/intelligence")
+    assert intel_err.value.code == "data_query_deadline"
+    assert "超时" in str(intel_err.value)
+
+    with pytest.raises(RuntimeFailure) as path_err:
+        await reader("/unsupported")
+    assert path_err.value.code == "intel_path_unsupported"
+
+    feed, _ = await build_feed(
+        reader,
+        None,
+        "medium",
+        "2026-12-09T02:05:00+00:00",
+        cls_reader=cls_reader,
+    )
+    assert feed["freshness"]["events"]["status"] == "unavailable"
+    assert feed["freshness"]["news"]["status"] == "ready"
+    assert feed["freshness"]["sources"]["golddata_events"]["status"] == "unavailable"
+    assert feed["freshness"]["sources"]["golddata_radar"]["status"] == "unavailable"
+    assert feed["freshness"]["sources"]["cls"]["status"] == "ready"
+    assert len(feed["news"]) == 1
+    assert feed["news"][0]["title"] == "央行开展公开市场操作"

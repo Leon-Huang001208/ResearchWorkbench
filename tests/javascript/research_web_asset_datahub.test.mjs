@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 
 import {
   DEFAULT_ASSET_SYMBOL,
+  buildIntradayTimeline,
   createAssetDataHubController,
   isCnEquitySymbol,
   normalizeAssetSymbol,
   normalizeKlineRows,
+  normalizeMinuteBars,
 } from '../../app/research_web/ui/asset-datahub.mjs';
+import { buildTimeshareChartOption, createAssetChartController, renderMarketTerminal } from '../../app/research_web/ui/asset-chart.mjs';
 import { createAssetPageBridge } from '../../app/research_web/ui/asset-page-bridge.mjs';
 import { createAssetSearchController } from '../../app/research_web/ui/asset-search.mjs';
 import { estimateChips } from '../../app/research_web/ui/asset-chips.mjs';
@@ -602,4 +605,313 @@ test('createAssetDataHubController defaults to qfq and caches switches across qf
   // Switching back to cached qfq hits memory cache without another network call.
   assert.equal(await controller.switchKlineAdjustment('600519.SH', 'qfq'), true);
   assert.deepEqual(seenAdjustments, ['qfq', 'hfq', 'none']);
+});
+
+test('normalizeMinuteBars, buildIntradayTimeline, and buildTimeshareChartOption support Wind timeshare & 5-day multiday', () => {
+  const raw = [
+    { '时间': '2026-12-08 09:25:00', open: 76.05, high: 76.05, low: 76.05, close: 76.05, vol: 50000, amount: 3802500 },
+    { '时间': '2026-12-08 09:30:00', open: 76.0, high: 76.2, low: 75.9, close: 76.1, vol: 100000, amount: 7610000 },
+    { '时间': '2026-12-08 15:00:00', open: 76.5, high: 76.6, low: 76.4, close: 76.59, vol: 120000, amount: 9190800 },
+    { '时间': '2026-12-09 09:25:00', open: 76.57, high: 76.57, low: 76.57, close: 76.57, vol: 155700, amount: 11921949 },
+    { '时间': '2026-12-09 09:30:00', open: 76.58, high: 76.7, low: 76.55, close: 76.65, vol: 80000, amount: 6132000 },
+    { '时间': '2026-12-09 09:31:00', open: 76.65, high: 76.8, low: 76.6, close: 76.8, vol: 200000, amount: 15360000 },
+    { '时间': '2026-12-09 09:32:00', open: 76.8, high: 77.0, low: 76.75, close: 77.0, vol: 100000, amount: 7700000 },
+  ];
+  const bars = normalizeMinuteBars(raw, '000858.SZ');
+  // Standalone 09:25 call-auction bars merge into each day's first regular-session bar (OHLCV conserved)
+  assert.equal(bars.length, 5);
+  assert.equal(bars[0].date, '2026-12-08T09:30:00+08:00');
+  assert.equal(bars[0].open, 76.05);
+  assert.equal(bars[0].volume, 150000);
+  assert.equal(bars[2].date, '2026-12-09T09:30:00+08:00');
+  assert.equal(bars[2].open, 76.57);
+  assert.equal(bars[2].volume, 235700);
+  assert.equal(bars.at(-1).date, '2026-12-09T09:32:00+08:00');
+
+  // Verify 120m exact 2-bar-per-day conservation (600519.SH real-world case)
+  const raw120 = [
+    { '时间': '2026-12-08 09:25:00', open: 1535.0, high: 1535.0, low: 1535.0, close: 1535.0, vol: 58500, amount: 89797500 },
+    { '时间': '2026-12-08 11:30:00', open: 1532.88, high: 1534.0, low: 1510.15, close: 1512.47, vol: 2003005, amount: 3044776717 },
+    { '时间': '2026-12-08 15:00:00', open: 1512.0, high: 1519.22, low: 1502.0, close: 1502.0, vol: 1975374, amount: 2984532182 },
+  ];
+  const bars120 = normalizeMinuteBars(raw120, '600519.SH');
+  assert.equal(bars120.length, 2);
+  assert.equal(bars120[0].date, '2026-12-08T11:30:00+08:00');
+  assert.equal(bars120[0].open, 1535.0);
+  assert.equal(bars120[0].high, 1535.0);
+  assert.equal(bars120[0].low, 1510.15);
+  assert.equal(bars120[0].close, 1512.47);
+  assert.equal(bars120[0].volume + bars120[1].volume, 4036879);
+
+  const single = buildIntradayTimeline(bars, { prevClose: 76.59, multiDay: false });
+  assert.equal(single.labels.length, 241); // 09:30 open + 120 morning + 120 afternoon
+  assert.equal(single.lastValidIndex, 2); // 09:30 (merged with 09:25), 09:31, 09:32
+  assert.equal(single.points[0].close, 76.65);
+  assert.equal(single.points[2].close, 77.0);
+  assert.ok(single.points[2].avg > 76.57 && single.points[2].avg < 77.0);
+  assert.equal(single.points[3], null); // Future trading minutes remain blank
+
+  const opt = buildTimeshareChartOption(single, {}, { assetIdentity: 'stock:000858.SZ' }, 'dark');
+  assert.equal(opt.yAxis.length, 3);
+  assert.ok(Math.abs((opt.yAxis[0].min + opt.yAxis[0].max) / 2 - 76.59) < 1e-3);
+  assert.ok(Math.abs(opt.yAxis[1].min + opt.yAxis[1].max) < 1e-6);
+  assert.equal(opt.series.map((s) => s.name).join(','), '分时价,均价,成交量');
+
+  const multi = buildIntradayTimeline(bars, { prevClose: 76.0, multiDay: true, days: 2 });
+  assert.equal(multi.multiDay, true);
+  assert.equal(multi.days, 2);
+  assert.equal(multi.dayStarts.length, 2);
+  assert.equal(multi.dayRanges.length, 2);
+  assert.equal(multi.points.length, 482); // 2 equal-width 241-slot trading days
+  assert.equal(multi.lastValidIndex, 243); // Day 2 stops at 09:32 leaving afternoon empty
+  assert.equal(multi.points[244], null);
+  assert.ok(multi.points.slice(0, multi.lastValidIndex + 1).every(Boolean), 'zero null gaps before lastValidIndex');
+
+  const multiOpt = buildTimeshareChartOption(multi, {}, { assetIdentity: 'stock:000858.SZ' }, 'dark');
+  // 1 price series + 2 separate per-day VWAP series + 1 volume series
+  assert.equal(multiOpt.series.length, 4);
+
+  const html = renderMarketTerminal([], {}, { supportsIntraday: true, activePeriod: 'timeshare', chartMode: 'timeshare', timeshareTimeline: single, assetType: 'stock', hideChipPanel: true });
+  for (const label of ['分时', '多日', '1日', '5日', '10日', '1分', '5分', '15分', '30分', '60分', '120分', '日K', '周K', '月K']) {
+    assert.ok(html.includes(label), `expected toolbar button ${label}`);
+  }
+});
+
+test('createAssetDataHubController switchPeriod loads timeshare, multiday, and minute klines with caching', async () => {
+  const calls = [];
+  const controller = createAssetDataHubController({
+    api: {
+      request: async (path, { body }) => {
+        const tool = decodeURIComponent(path.match(/^\/data\/tools\/([^/]+)\/execute$/)[1]);
+        const args = body.arguments || {};
+        calls.push({ tool, period: args.period || null, hasWindow: Boolean(args.begin && args.end) });
+        if (tool === 'get_stock_quote' && args.begin) {
+          return {
+            data_success: true,
+            status: 'complete',
+            provider: 'tinysoft',
+            rows: [
+              { '时间': '2026-12-09 09:30:00', open: 76.57, high: 76.8, low: 76.5, close: 76.7, vol: 100000, amount: 7670000 },
+              { '时间': '2026-12-09 09:31:00', open: 76.7, high: 76.9, low: 76.65, close: 76.85, vol: 120000, amount: 9222000 },
+            ],
+          };
+        }
+        if (tool === 'get_stock_kline' && args.period === '5m') {
+          return {
+            data_success: true,
+            status: 'complete',
+            provider: 'tinysoft',
+            rows: [
+              { '时间': '2026-12-09 09:35:00', open: 76.57, high: 76.9, low: 76.5, close: 76.85, vol: 500000, amount: 38400000 },
+              { '时间': '2026-12-09 09:40:00', open: 76.85, high: 77.0, low: 76.8, close: 76.95, vol: 450000, amount: 34600000 },
+            ],
+          };
+        }
+        if (tool === 'get_stock_kline' && args.view === 'history') {
+          return {
+            data_success: true,
+            status: 'complete',
+            provider: 'tinysoft',
+            rows: [
+              { date: '2026-12-08', open: 76.0, high: 76.84, low: 75.9, close: 76.59, volume: 1200000 },
+            ],
+          };
+        }
+        return { data_success: true, status: 'complete', provider: 'tinysoft', rows: [] };
+      },
+    },
+  });
+  await controller.activate({ asset: '000858.SZ' });
+  assert.equal(await controller.switchPeriod('000858.SZ', 'timeshare'), true);
+  assert.equal(controller.state.data.activePeriod, 'timeshare');
+  assert.equal(controller.state.data.activeTimeshareTimeline.lastValidIndex, 1);
+
+  assert.equal(await controller.switchPeriod('000858.SZ', '5m'), true);
+  assert.equal(controller.state.data.activePeriod, '5m');
+  assert.equal(controller.state.data.activeMinuteRows.length, 2);
+
+  // Switching back to cached timeshare uses cache without refetch
+  const countBefore = calls.length;
+  assert.equal(await controller.switchPeriod('000858.SZ', 'timeshare'), true);
+  assert.equal(calls.length, countBefore);
+
+  assert.equal(await controller.switchPeriod('000858.SZ', 'day'), true);
+  assert.equal(controller.state.data.activePeriod, 'day');
+  assert.equal(controller.state.data.activeTimeshareTimeline, null);
+  assert.equal(controller.state.data.activeMinuteRows.length, 0);
+});
+
+test('renderMarketTerminal uses unified native select for multiday period and dispatches change events', () => {
+  const html = renderMarketTerminal(
+    [{ date: '2026-12-08', open: 76.0, high: 76.84, low: 75.9, close: 76.59, volume: 1200000 }],
+    { period: 'day' },
+    { supportsIntraday: true, activePeriod: 'day', multidayCount: 5, frequency: 'day' },
+  );
+  assert.match(html, /<select class="kline-multiday-select" data-asset-chart-multiday name="multiday"/);
+  assert.match(html, /<option value="" selected hidden>多日<\/option>/);
+  assert.match(html, /<option value="1">1日<\/option>/);
+  assert.match(html, /<option value="10">10日<\/option>/);
+
+  const activeHtml = renderMarketTerminal(
+    [{ date: '2026-12-08', open: 76.0, high: 76.84, low: 75.9, close: 76.59, volume: 1200000 }],
+    { period: 'day' },
+    { supportsIntraday: true, activePeriod: 'multiday', multidayCount: 7, frequency: 'day', chartMode: 'timeshare' },
+  );
+  assert.match(activeHtml, /<select class="kline-multiday-select is-active" data-asset-chart-multiday/);
+  assert.match(activeHtml, /<option value="7" selected>7日<\/option>/);
+
+  const requested = [];
+  const ctrl = createAssetChartController({ onPeriodRequest: (p) => requested.push(p) });
+  ctrl.configure(
+    [{ date: '2026-12-08', open: 76.0, high: 76.84, low: 75.9, close: 76.59, volume: 1200000 }],
+    'k1',
+    { supportsIntraday: true, activePeriod: 'day', frequency: 'day' },
+  );
+  assert.equal(
+    ctrl.handle({ type: 'change', target: { value: '4', matches: (sel) => sel === '[data-asset-chart-multiday]' } }),
+    true,
+  );
+  assert.deepEqual(requested, ['multiday-4']);
+});
+
+test('createAssetDataHubController serializes Tinysoft calls, skips background polls when busy, and retries provider_busy', async () => {
+  let inflight = 0;
+  let maxInflight = 0;
+  let kline120Attempts = 0;
+  const controller = createAssetDataHubController({
+    retryDelaysMs: [1, 1, 1],
+    api: {
+      async request(path, { body } = {}) {
+        const m = /^\/data\/tools\/([^/]+)\/execute$/.exec(path);
+        const tool = m ? decodeURIComponent(m[1]) : '';
+        const args = body?.arguments || {};
+        const isTinysoft = tool === 'get_stock_kline' || (tool === 'get_stock_quote' && args.exchange !== 'ALL');
+        if (isTinysoft) {
+          inflight += 1;
+          maxInflight = Math.max(maxInflight, inflight);
+          await new Promise((r) => setTimeout(r, 5));
+        }
+        try {
+          if (tool === 'get_stock_kline' && args.period === '120m') {
+            kline120Attempts += 1;
+            if (kline120Attempts === 1) {
+              return { data_success: false, status: 'failed', provider: 'tinysoft', rows: [], limitations: ['provider_busy'] };
+            }
+            return {
+              data_success: true,
+              status: 'complete',
+              provider: 'tinysoft',
+              rows: [
+                { '时间': '2026-12-09 11:30:00', open: 76.57, high: 77.1, low: 76.36, close: 76.89, vol: 1400000, amount: 107600000 },
+              ],
+            };
+          }
+          if (tool === 'get_stock_kline' && args.view === 'history') {
+            return {
+              data_success: true,
+              status: 'complete',
+              provider: 'tinysoft',
+              rows: [{ date: '2026-12-08', open: 76.0, high: 76.84, low: 75.9, close: 76.59, volume: 1200000 }],
+            };
+          }
+          if (tool === 'get_stock_quote') {
+            return {
+              data_success: true,
+              status: 'complete',
+              provider: 'tinysoft',
+              rows: [{ code: '000858.SZ', close: 76.89, yclose: 76.59, open: 76.57, high: 77.1, low: 76.36, vol: 1400000, amount: 107600000 }],
+            };
+          }
+          return { data_success: true, status: 'complete', provider: 'tinysoft', rows: [] };
+        } finally {
+          if (isTinysoft) inflight -= 1;
+        }
+      },
+    },
+  });
+
+  await controller.activate({ asset: '000858.SZ' });
+  const [switched, bgQuote, bgIntraday] = await Promise.all([
+    controller.switchPeriod('000858.SZ', '120m'),
+    controller.refreshSingleLiveQuote('000858.SZ'),
+    controller.refreshActiveIntraday(),
+  ]);
+  assert.equal(switched, true);
+  assert.equal(bgQuote, null);
+  assert.equal(bgIntraday, false);
+  assert.equal(maxInflight, 1);
+  assert.equal(kline120Attempts, 2);
+  assert.equal(controller.state.data.activePeriod, '120m');
+  assert.equal(controller.state.data.activeMinuteRows.length, 1);
+  assert.equal(controller.state.data.intradayError, '');
+});
+
+test('CN index supports timeshare, minute K-lines, and preview timeshare via get_index_quote / get_index_kline', async () => {
+  const calls = [];
+  const controller = createAssetDataHubController({
+    retryDelaysMs: [1, 1, 1],
+    api: {
+      request: async (path, { body } = {}) => {
+        const m = /^\/data\/tools\/([^/]+)\/execute$/.exec(path);
+        const tool = m ? decodeURIComponent(m[1]) : '';
+        const args = body?.arguments || {};
+        calls.push({ tool, args });
+        if (tool === 'get_index_quote') {
+          if (args.begin && args.end) {
+            return {
+              data_success: true,
+              status: 'complete',
+              provider: 'tinysoft',
+              rows: [
+                { '时间': '2026-12-09 09:30:00', close: 3400, yclose: 3390, open: 3395, high: 3402, low: 3394, vol: 5000000, amount: 800000000 },
+                { '时间': '2026-12-09 09:31:00', close: 3405, yclose: 3390, open: 3400, high: 3406, low: 3399, vol: 4200000, amount: 720000000 },
+              ],
+            };
+          }
+          return {
+            data_success: true,
+            status: 'complete',
+            provider: 'tinysoft',
+            rows: [{ code: '000001.SH', '简称': '上证指数', close: 3405, yclose: 3390, open: 3395, high: 3406, low: 3394, vol: 9200000, amount: 1520000000 }],
+          };
+        }
+        if (tool === 'get_index_kline') {
+          if (args.period === '5m') {
+            return {
+              data_success: true,
+              status: 'complete',
+              provider: 'tinysoft',
+              rows: [
+                { '时间': '2026-12-09 09:35:00', open: 3395, high: 3406, low: 3394, close: 3405, vol: 9200000, amount: 1520000000 },
+              ],
+            };
+          }
+          return {
+            data_success: true,
+            status: 'complete',
+            provider: 'tinysoft',
+            rows: [{ date: '2026-12-08', open: 3380, high: 3395, low: 3375, close: 3390, volume: 10000000 }],
+          };
+        }
+        return { data_success: true, status: 'complete', provider: 'tinysoft', rows: [] };
+      },
+    },
+  });
+
+  await controller.activate({ asset: '000001.SH', assetType: 'index' });
+  const tsOk = await controller.switchPeriod('000001.SH', 'timeshare', { assetType: 'index' });
+  assert.equal(tsOk, true);
+  assert.equal(controller.state.data.activePeriod, 'timeshare');
+  assert.ok(controller.state.data.activeTimeshareTimeline?.lastValidIndex >= 0);
+
+  const minOk = await controller.switchPeriod('000001.SH', '5m', { assetType: 'index' });
+  assert.equal(minOk, true);
+  assert.equal(controller.state.data.activePeriod, '5m');
+  assert.equal(controller.state.data.activeMinuteRows.length, 1);
+
+  const previewTl = await controller.loadPreviewTimeshare('000001.SH', { assetType: 'index' });
+  assert.ok(previewTl && previewTl.lastValidIndex >= 0);
+  assert.equal(controller.state.previewTimeshareSymbol, '000001.SH');
+  assert.ok(calls.some((c) => c.tool === 'get_index_quote' && c.args.begin));
+  assert.ok(calls.some((c) => c.tool === 'get_index_kline' && c.args.period === '5m'));
 });

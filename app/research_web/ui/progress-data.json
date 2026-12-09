@@ -1,7 +1,32 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-03",
+  "asOf": "2026-12-09",
   "features": [
+    {
+      "id": "ui-polish-split-btn-pinned-headers",
+      "module": "产品体验",
+      "title": "全工作台极简去框升级、零负边距吸顶与情报实时降级修复",
+      "summary": "完成全站主按钮与暗色预设悬停令牌对齐、主画布去噪、技能导入弹窗与筛选 URL 持久化、去健康绿点与无框空态；统一设置内「研发进展」「运行与用量」为极简无框布局并消除 Chrome grid 负上边距吸顶露字；新增情报 4 搜索栏历史记录、浅色品牌图标跟随外观主题色、左对齐精修登录页及开发预览退出重登闭环，并修复 Golddata 超时导致实时资讯 500 的降级缺陷。",
+      "scope": "appearance.css、shell.css、workspace-polish.css、phase3-*.css、settings-panel.css、server-accounts.html、server/accounts.{css,mjs}、progress.mjs、core.mjs、capability-workspace.mjs、capability-controller.mjs、asset-*.mjs、watchlist-*.mjs、app/research_web/discovery/reading.py、scripts/dev_preview.py 及 React 工作台与 shell-dist 构建产物。",
+      "next": "完成全量本地门禁与 GitHub Actions 必需检查后合入 master 并部署验证 macOS 常驻实例。",
+      "owner": "RWB 项目维护者",
+      "source": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-ui.md",
+      "updated": "2026-12-09",
+      "status": "validating",
+      "platforms": [
+        "macos"
+      ],
+      "included": true,
+      "activation": "unknown",
+      "limitations": "已在 macOS 本地完成 shell-dist 重建、令牌预算、研发进展与架构/文档治理门禁验证；尚待 GitHub Actions 必需 CI 与 macOS 干净安装验证，未变更常驻服务，Windows/Linux 原生未验证。",
+      "evidence": [
+        {
+          "kind": "reference",
+          "label": "主题主/分体按钮、画布背景与全工作台吸顶页头交付报告",
+          "url": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/.ai/reports/2026-12-09-ui-polish-split-btn-pinned-headers.md"
+        }
+      ]
+    },
     {
       "id": "skills-frameworks-quant-audit-phase4",
       "module": "研究工作流",

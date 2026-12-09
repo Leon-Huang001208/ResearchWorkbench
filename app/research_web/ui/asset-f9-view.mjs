@@ -1370,13 +1370,44 @@ export function createAssetF9Controller({
 
   const setPinnedBodyClass = (on) => {
     doc?.body?.classList?.toggle?.('rwb-asset-pinned-on', Boolean(on));
+    if (!on) {
+      doc?.body?.classList?.remove?.('rwb-asset-bar-inline');
+      doc?.documentElement?.style?.removeProperty?.('--rwb-asset-pinned-h');
+    }
   };
 
   const setF9BodyClass = (on) => {
     doc?.body?.classList?.toggle?.('rwb-asset-f9-open', Boolean(on));
   };
 
+  const syncBarPlacement = () => {
+    if (!barEl) return false;
+    const main = getMainEl?.();
+    const page = mode !== 'f9' ? main?.querySelector?.('.asset-observation-page') : null;
+    if (page && typeof page.prepend === 'function') {
+      if (barEl.parentNode !== page || page.firstElementChild !== barEl) {
+        page.prepend(barEl);
+      }
+      barEl.classList?.add?.('is-inline-flow');
+      if (barEl.style) {
+        barEl.style.top = '';
+        barEl.style.left = '';
+        barEl.style.width = '';
+      }
+      doc?.body?.classList?.add?.('rwb-asset-bar-inline');
+      doc?.documentElement?.style?.removeProperty?.('--rwb-asset-pinned-h');
+      return true;
+    }
+    if (doc?.body && barEl.parentNode !== doc.body) {
+      doc.body.appendChild(barEl);
+    }
+    barEl.classList?.remove?.('is-inline-flow');
+    doc?.body?.classList?.remove?.('rwb-asset-bar-inline');
+    return false;
+  };
+
   const positionElements = () => {
+    const inlineFlow = syncBarPlacement();
     const main = getMainEl?.();
     if (!main || typeof main.getBoundingClientRect !== 'function') return;
     const rect = main.getBoundingClientRect();
@@ -1385,10 +1416,11 @@ export function createAssetF9Controller({
     const width = Math.max(0, Math.round(rect.width));
     const height = Math.max(0, Math.round(rect.height));
     const barH = Math.round(barEl?.getBoundingClientRect?.().height || BAR_HEIGHT);
-    if (barEl && !barEl.hidden) {
+    if (!inlineFlow && barEl && !barEl.hidden) {
       barEl.style.top = `${top}px`;
       barEl.style.left = `${left}px`;
       barEl.style.width = `${width}px`;
+      if (barH > 0) doc?.documentElement?.style?.setProperty?.('--rwb-asset-pinned-h', `${barH}px`);
     }
     if (layer && mode === 'f9') {
       layer.style.top = `${top + barH}px`;
@@ -1400,12 +1432,13 @@ export function createAssetF9Controller({
   };
 
   const ensureObserver = () => {
-    if (resizeObserver || typeof win?.ResizeObserver !== 'function') return;
-    const main = getMainEl?.();
-    if (main) {
+    if (typeof win?.ResizeObserver !== 'function') return;
+    if (!resizeObserver) {
       resizeObserver = new win.ResizeObserver(positionElements);
-      resizeObserver.observe(main);
+      const main = getMainEl?.();
+      if (main) resizeObserver.observe(main);
     }
+    if (barEl) resizeObserver.observe(barEl);
   };
 
   const ensureBar = () => {
@@ -1654,6 +1687,7 @@ export function createAssetF9Controller({
         layer.innerHTML = '';
       }
       positionElements();
+      win?.requestAnimationFrame?.(positionElements);
       return;
     }
 
@@ -1913,8 +1947,10 @@ export function createAssetF9Controller({
   };
 
   const onWinResize = () => positionElements();
+  const onWinScroll = () => positionElements();
   win?.addEventListener?.('keydown', onKeyDown);
   win?.addEventListener?.('resize', onWinResize);
+  win?.addEventListener?.('scroll', onWinScroll, { passive: true, capture: true });
   doc?.addEventListener?.('mousedown', onDocMouseDown);
 
   return {
@@ -1936,6 +1972,7 @@ export function createAssetF9Controller({
       resizeObserver = null;
       win?.removeEventListener?.('keydown', onKeyDown);
       win?.removeEventListener?.('resize', onWinResize);
+      win?.removeEventListener?.('scroll', onWinScroll, true);
       doc?.removeEventListener?.('mousedown', onDocMouseDown);
       barEl?.removeEventListener?.('click', onControlClick);
       barEl?.removeEventListener?.('submit', onBarSubmit);

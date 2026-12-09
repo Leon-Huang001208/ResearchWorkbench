@@ -84,5 +84,7 @@
 
 .codex-option-forward { padding: 0; box-sizing: border-box; }
 
-.question-form .codex-question-footer .button.primary, .claw-shell .question-form .codex-question-footer .button.primary { background: var(--text); color: var(--canvas); border-color: var(--text); }
-.question-form .codex-question-footer .button.primary:hover:enabled { opacity: .88; }
+.question-form .codex-question-footer .button.primary, .claw-shell .question-form .codex-question-footer .button.primary { background: var(--action); color: var(--on-action); border-color: var(--action); }
+.question-form .codex-question-footer .button.primary:hover:enabled, .claw-shell .question-form .codex-question-footer .button.primary:hover:enabled { background: var(--action-hover); border-color: var(--action-hover); color: var(--on-action); }
+.question-form .codex-question-footer .button.primary:active:enabled, .claw-shell .question-form .codex-question-footer .button.primary:active:enabled { background: var(--action-pressed); border-color: var(--action-pressed); color: var(--on-action); }
+.question-form .codex-question-footer .button.primary:disabled, .claw-shell .question-form .codex-question-footer .button.primary:disabled { background: var(--disabled); border-color: var(--line); color: var(--disabled-text); }

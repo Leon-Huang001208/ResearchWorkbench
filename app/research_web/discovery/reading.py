@@ -57,7 +57,7 @@ def _intel_args(path: str, params: dict | None = None) -> dict[str, Any]:
         return {"feed": "news", "code": clean_params.get("code")}
     if path == "/announcements":
         return {"feed": "announcements", "code": clean_params.get("code")}
-    raise RuntimeFailure("intel_path_unsupported", 422, f"不支持的情报路径: {path}")
+    raise RuntimeFailure(f"不支持的情报路径: {path}", "intel_path_unsupported")
 
 
 def make_datahub_reader(datahub, *, scope_key: str = "discovery"):
@@ -66,11 +66,11 @@ def make_datahub_reader(datahub, *, scope_key: str = "discovery"):
         try:
             result = await datahub.query_system(scope_key, "get_intel_feed", args, refresh=True)
         except StoreError as exc:
-            raise RuntimeFailure(exc.code, exc.status, exc.message) from exc
+            raise RuntimeFailure(str(exc), exc.code) from exc
         if not result.get("data_success"):
             codes = result.get("limitations") or []
             code = str(codes[0]) if codes else "intel_upstream_unavailable"
-            raise RuntimeFailure(code, 502, "情报读取暂不可用")
+            raise RuntimeFailure("情报读取暂不可用", code)
         metadata = result.get("provider_metadata") or {}
         payload = metadata.get("payload")
         if payload is None:
@@ -83,7 +83,7 @@ def make_datahub_reader(datahub, *, scope_key: str = "discovery"):
                 except (StoreError, ValueError, TypeError):
                     payload = None
         if payload is None:
-            raise RuntimeFailure("intel_payload_empty", 502, "情报数据为空")
+            raise RuntimeFailure("情报数据为空", "intel_payload_empty")
         return payload
 
     return read
@@ -99,7 +99,7 @@ def make_cls_reader(datahub, *, scope_key: str = "discovery", limit: int = 60):
                 refresh=True,
             )
         except StoreError as exc:
-            raise RuntimeFailure(exc.code, exc.status, exc.message) from exc
+            raise RuntimeFailure(str(exc), exc.code) from exc
         if not result.get("data_success") and result.get("status") not in {
             "partial",
             "snapshot",
@@ -107,7 +107,7 @@ def make_cls_reader(datahub, *, scope_key: str = "discovery", limit: int = 60):
         }:
             codes = result.get("limitations") or []
             code = str(codes[0]) if codes else "cls_upstream_unavailable"
-            raise RuntimeFailure(code, 502, "财联社快讯暂不可用")
+            raise RuntimeFailure("财联社快讯暂不可用", code)
         rows = result.get("rows")
         if not isinstance(rows, list):
             dataset_id = result.get("dataset_id")

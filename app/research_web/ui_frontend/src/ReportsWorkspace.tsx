@@ -69,66 +69,68 @@ function ReportDirectory({ props }: { props: ReportsWorkspaceProps }) {
 
   return (
     <div className="rwb-stack-md">
-      <header className="rwb-section-head">
-        <div>
-          <span className="eyebrow">REPORTS</span>
-          <h1>报告项目</h1>
-          <p className="rwb-muted-sm">固定模板、每期生产与交付文件，在这里集中管理。</p>
-        </div>
-        <RefreshButton
-          size="sm"
-          label="刷新状态"
-          loading={Boolean(props.loading)}
-          disabled={props.busy || props.loading}
-          data-refresh-report-workspace=""
-          onClick={props.onRefresh}
-        />
-      </header>
-
-      <form
-        className="report-directory-filters"
-        data-report-directory-filter=""
-        onSubmit={(e) => {
-          e.preventDefault();
-          props.onDirectoryFilterChange?.({ query, status });
-        }}
-      >
-        <label className="rwb-search-box">
-          <ShellIcon name="search" />
-          <input
-            type="search"
-            name="q"
-            maxLength={120}
-            aria-label="搜索报告项目"
-            placeholder="搜索报告项目"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
+      <div className="rwb-sticky-page-head">
+        <header className="rwb-section-head">
+          <div>
+            <span className="eyebrow">REPORTS</span>
+            <h1>报告项目</h1>
+            <p className="rwb-muted-sm">固定模板、每期生产与交付文件，在这里集中管理。</p>
+          </div>
+          <RefreshButton
+            size="sm"
+            label="刷新状态"
+            loading={Boolean(props.loading)}
+            disabled={props.busy || props.loading}
+            data-refresh-report-workspace=""
+            onClick={props.onRefresh}
           />
-        </label>
-        <label className="rwb-filter-field">
-          <span className="sr-only">项目状态</span>
-          <Select
-            name="status"
-            aria-label="项目状态"
-            value={status}
-            onChange={(e) => {
-              const nextStatus = e.target.value;
-              setStatus(nextStatus);
-              props.onDirectoryFilterChange?.({ query, status: nextStatus });
-            }}
-          >
-            <option value="all">全部状态</option>
-            <option value="enabled">已启用</option>
-            <option value="needs_attention">待补齐</option>
-            <option value="draft">未发布</option>
-            <option value="disabled">已停用</option>
-          </Select>
-        </label>
-        <Button type="submit">筛选</Button>
-        <span className="rwb-muted-sm" role="status">
-          {visibleItems.length} 个报告项目
-        </span>
-      </form>
+        </header>
+
+        <form
+          className="report-directory-filters"
+          data-report-directory-filter=""
+          onSubmit={(e) => {
+            e.preventDefault();
+            props.onDirectoryFilterChange?.({ query, status });
+          }}
+        >
+          <label className="rwb-search-box">
+            <ShellIcon name="search" />
+            <input
+              type="search"
+              name="q"
+              maxLength={120}
+              aria-label="搜索报告项目"
+              placeholder="搜索报告项目"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+          <label className="rwb-filter-field">
+            <span className="sr-only">项目状态</span>
+            <Select
+              name="status"
+              aria-label="项目状态"
+              value={status}
+              onChange={(e) => {
+                const nextStatus = e.target.value;
+                setStatus(nextStatus);
+                props.onDirectoryFilterChange?.({ query, status: nextStatus });
+              }}
+            >
+              <option value="all">全部状态</option>
+              <option value="enabled">已启用</option>
+              <option value="needs_attention">待补齐</option>
+              <option value="draft">未发布</option>
+              <option value="disabled">已停用</option>
+            </Select>
+          </label>
+          <Button type="submit">筛选</Button>
+          <span className="rwb-muted-sm" role="status">
+            {visibleItems.length} 个报告项目
+          </span>
+        </form>
+      </div>
 
       {props.loading && !visibleItems.length ? (
         <StateView variant="loading" layout="table" title="正在读取报告项目…" />
@@ -931,75 +933,77 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
       data-report-workspace=""
       aria-label="报告项目详情"
     >
-      <a className="rwb-button" href={sanitizeHref('#/reports')}>
-        <ShellIcon name="chevronLeft" />
-        <span>报告项目</span>
-      </a>
+      <div className="rwb-sticky-page-head">
+        <a className="rwb-button" href={sanitizeHref('#/reports')}>
+          <ShellIcon name="chevronLeft" />
+          <span>报告项目</span>
+        </a>
+
+        <header className="rwb-section-head">
+          <div>
+            <span className="eyebrow">REPORT PROJECT</span>
+            <h1>{detail.name}</h1>
+            <p className="rwb-muted-sm">
+              固定模板与底稿，每期独立生产、核验和交付。{' '}
+              <Badge size="sm">
+                {detail.currentVersion ? `v${detail.currentVersion}` : '未发布'}
+              </Badge>
+            </p>
+          </div>
+          <div className="rwb-action-row">
+            <RefreshButton
+              size="sm"
+              label="刷新状态"
+              loading={Boolean(props.loading)}
+              disabled={props.busy || props.loading}
+              data-refresh-report-workspace=""
+              onClick={props.onRefresh}
+            />
+            <Button
+              variant="primary"
+              data-report-trigger=""
+              data-run-historical-report-workflow={detail.isWeeklyExcel ? detail.id : undefined}
+              data-run-report-workflow={detail.isWeeklyExcel ? undefined : detail.id}
+              disabled={props.busy || props.loading || !detail.ready}
+              onClick={() => props.onTriggerRun?.(detail.id, detail.isWeeklyExcel)}
+            >
+              {detail.isWeeklyExcel ? '生成历史验收稿' : '生产新一期'}
+            </Button>
+          </div>
+        </header>
+
+        <nav className="report-workspace-tabs" role="tablist" aria-label="报告项目栏目">
+          {(
+            [
+              ['production', '生产与交付'],
+              ['configuration', '模板与配置'],
+              ['history', '历史记录'],
+            ] as const
+          ).map(([key, label]) => {
+            const active = tab === key;
+            return (
+              <a
+                key={key}
+                role="tab"
+                aria-selected={active}
+                aria-current={active ? 'page' : undefined}
+                href={sanitizeHref(reportHref(detail.id, key, props.selectedRunId))}
+                className={`rwb-subnav-tab${active ? ' is-active' : ''}`}
+                onClick={(e) => {
+                  if (props.onTabChange) {
+                    e.preventDefault();
+                    props.onTabChange(key);
+                  }
+                }}
+              >
+                {label}
+              </a>
+            );
+          })}
+        </nav>
+      </div>
 
       {noticeNodes}
-
-      <header className="rwb-section-head">
-        <div>
-          <span className="eyebrow">REPORT PROJECT</span>
-          <h1>{detail.name}</h1>
-          <p className="rwb-muted-sm">
-            固定模板与底稿，每期独立生产、核验和交付。{' '}
-            <Badge size="sm">
-              {detail.currentVersion ? `v${detail.currentVersion}` : '未发布'}
-            </Badge>
-          </p>
-        </div>
-        <div className="rwb-action-row">
-          <RefreshButton
-            size="sm"
-            label="刷新状态"
-            loading={Boolean(props.loading)}
-            disabled={props.busy || props.loading}
-            data-refresh-report-workspace=""
-            onClick={props.onRefresh}
-          />
-          <Button
-            variant="primary"
-            data-report-trigger=""
-            data-run-historical-report-workflow={detail.isWeeklyExcel ? detail.id : undefined}
-            data-run-report-workflow={detail.isWeeklyExcel ? undefined : detail.id}
-            disabled={props.busy || props.loading || !detail.ready}
-            onClick={() => props.onTriggerRun?.(detail.id, detail.isWeeklyExcel)}
-          >
-            {detail.isWeeklyExcel ? '生成历史验收稿' : '生产新一期'}
-          </Button>
-        </div>
-      </header>
-
-      <nav className="report-workspace-tabs" role="tablist" aria-label="报告项目栏目">
-        {(
-          [
-            ['production', '生产与交付'],
-            ['configuration', '模板与配置'],
-            ['history', '历史记录'],
-          ] as const
-        ).map(([key, label]) => {
-          const active = tab === key;
-          return (
-            <a
-              key={key}
-              role="tab"
-              aria-selected={active}
-              aria-current={active ? 'page' : undefined}
-              href={sanitizeHref(reportHref(detail.id, key, props.selectedRunId))}
-              className={`rwb-subnav-tab${active ? ' is-active' : ''}`}
-              onClick={(e) => {
-                if (props.onTabChange) {
-                  e.preventDefault();
-                  props.onTabChange(key);
-                }
-              }}
-            >
-              {label}
-            </a>
-          );
-        })}
-      </nav>
 
       {props.loading ? (
         <p className="rwb-muted-sm" role="status">

@@ -95,7 +95,10 @@
 .nav-project-dialog footer { display: flex; justify-content: flex-end; align-items: center; gap: 18px; margin-top: 46px; }
 .nav-project-dialog footer button { min-height: 34px; font-size: 13px; }
 .nav-project-dialog footer .text-button { color: var(--muted); background: transparent; }
-.nav-project-dialog footer .primary { padding: 7px 18px; border-radius: 10px; background: var(--text); color: var(--canvas); border-color: var(--text); }
+.nav-project-dialog footer .primary { padding: 7px 18px; border-radius: 10px; background: var(--action); color: var(--on-action); border-color: var(--action); }
+.nav-project-dialog footer .primary:hover:not(:disabled) { background: var(--action-hover); border-color: var(--action-hover); color: var(--on-action); }
+.nav-project-dialog footer .primary:active:not(:disabled) { background: var(--action-pressed); border-color: var(--action-pressed); color: var(--on-action); }
+.nav-project-dialog footer .primary:disabled { background: var(--disabled); border-color: var(--line); color: var(--disabled-text); cursor: not-allowed; }
 @media (max-width: 600px) { .nav-project-dialog { padding: 20px; } .nav-project-dialog button, .nav-project-dialog footer button { min-height: 44px; } }
 
 .codex-sidebar > .new-research { margin-bottom: 4px; }

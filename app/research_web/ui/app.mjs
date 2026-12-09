@@ -48,6 +48,7 @@ import { createClawActions } from './claw-actions.mjs';
 import { createAssetPageBridge } from './asset-page-bridge.mjs';
 import { mountGlobalQuickSearch } from './global-quick-search.mjs';
 import { detectAssetType, normalizeAssetSymbol, readRecentAssetSymbols, searchMultiAssetCatalog } from './asset-datahub.mjs';
+import { createAssetLiveRuntime } from './asset-live-runtime.mjs';
 import { readWorkbenchQuery, renderWorkbench, startWorkbenchQuery } from './workbench.mjs';
 import { readAssetObservation } from './asset-workspace.mjs';
 import { assetHref, assetTopicKey } from './asset-navigation.mjs';
@@ -520,16 +521,28 @@ const watchlistPreview = createWatchlistPreviewController({
     symbol: assetBridge.assetDataHub.state.previewSymbol,
     bars: assetBridge.assetDataHub.state.previewBars,
   }),
+  getPreviewTimeshare: () => ({
+    symbol: assetBridge.assetDataHub.state.previewTimeshareSymbol,
+    timeline: assetBridge.assetDataHub.state.previewTimeshareTimeline,
+    loading: assetBridge.assetDataHub.state.previewTimeshareLoading,
+  }),
   getPreviewIntel: () => assetBridge.assetDataHub.state.watchlistPreviewIntel,
   requestExtended: (symbols, opts) => assetBridge.assetDataHub.loadWatchlistExtendedMetrics(symbols, opts),
+  requestPreviewTimeshare: (sym) => assetBridge.assetDataHub.loadPreviewTimeshare(sym, { assetType: detectAssetType(sym) }),
   requestIntel: (sym, tab) => assetBridge.assetDataHub.loadWatchlistPreviewIntel(sym, tab),
   onOpenDetail: (sym, topic) => {
-    location.hash = assetHref(sym, detectAssetType(sym), topic);
+    assetLiveRuntime?.snapshotAssetNavSequence?.();
+    const targetTab = String(topic || '').trim();
+    if (targetTab) {
+      assetBridge.requestOpenF9?.(sym, targetTab);
+    }
+    location.hash = assetHref(sym, detectAssetType(sym), targetTab || 'overview');
   },
   onAskAI: ({ prompt }) => {
     dispatchHarnessOpen({ groupId: 'common', prompt });
   },
 });
+let assetLiveRuntime = null;
 watchlistBoards = createWatchlistBoardsController({
   getAccountId: () => globalThis.__RWB_USER_ID__ || state.account?.id || 'single-user',
   getColumnConfig: () => watchlistColumns.getConfig(),
@@ -549,6 +562,7 @@ watchlistBoards = createWatchlistBoardsController({
   loadBoardCatalog: (kind, opts) => assetBridge.assetDataHub.loadPredefinedBoardCatalog(kind, opts),
   loadBoardMembers: (board, opts) => assetBridge.assetDataHub.loadPredefinedBoardMembers(board, opts),
   getMarketSegmentStats: () => assetBridge.assetDataHub.getMarketSegmentStats(),
+  isLiveTrading: () => Boolean(assetLiveRuntime?.isLiveTrading?.()),
   requestQuote: (symbols) => assetBridge.assetDataHub.loadWatchlistQuotes(symbols),
   requestExtended: (symbols, opts) => assetBridge.assetDataHub.loadWatchlistExtendedMetrics(symbols, opts),
   requestPreviewKline: (sym) => assetBridge.assetDataHub.loadPreviewKline(sym),
@@ -622,6 +636,7 @@ watchlistBoards = createWatchlistBoardsController({
     }
   },
   onOpenStock: (sym) => {
+    assetLiveRuntime?.snapshotAssetNavSequence?.();
     location.hash = assetHref(sym, detectAssetType(sym), 'overview');
   },
   onPreviewSync: () => {
@@ -641,6 +656,18 @@ tooltipController.mount();
 if (globalThis.window) {
   globalThis.window.__RWB_TOAST__ = toastController;
 }
+assetLiveRuntime = createAssetLiveRuntime({
+  getState: () => state,
+  getRoot: () => root,
+  assetBridge,
+  watchlistPreview,
+  getWatchlistBoards: () => watchlistBoards,
+  confirmDialog,
+  toastController,
+  isSettingsOverlayRoute,
+  isAssetPage,
+});
+assetLiveRuntime.mount();
 let settingsShortcutReturnHash = '';
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('keydown', (event) => {
@@ -648,14 +675,10 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     if ((event.metaKey || event.ctrlKey) && event.key === ',') {
       if (confirmDialog.isOpen || document.querySelector?.('dialog[open]')) return;
       event.preventDefault();
-      const inSettings = isSettingsOverlayRoute(state.route, Boolean(globalThis.__RWB_ACCOUNT__));
-      if (inSettings) {
+      if (isSettingsOverlayRoute(state.route, Boolean(globalThis.__RWB_ACCOUNT__))) {
         const closeBtn = document.querySelector?.('.rwb-settings-modal-close, [data-settings-close]');
-        if (closeBtn && typeof closeBtn.click === 'function') {
-          closeBtn.click();
-        } else {
-          location.hash = settingsShortcutReturnHash || '#/market';
-        }
+        if (closeBtn && typeof closeBtn.click === 'function') closeBtn.click();
+        else location.hash = settingsShortcutReturnHash || '#/market';
       } else {
         settingsShortcutReturnHash = location.hash || '#/market';
         location.hash = '#/settings/appearance';
@@ -2852,7 +2875,7 @@ async function showRoute() {
     const previousKind = capabilityState.kindFilter;
     const nextKind = requestedRoute.capabilityKind || 'skill';
     if (previousKind !== nextKind || (capabilityState.context || '') !== (requestedRoute.capabilityContext || '')) {
-      capabilityState.source = 'all'; capabilityState.category = ''; capabilityState.status = 'all'; capabilityState.query = '';
+      capabilityState.source = 'all'; capabilityState.group = 'all'; capabilityState.category = ''; capabilityState.status = 'all'; capabilityState.query = '';
       capabilityState.dataMarket = ''; capabilityState.dataStatus = ''; capabilityState.dataAuth = ''; capabilityState.probe = null;
       capabilityState.detail = null; capabilityState.tool = null; capabilityState.dataDetail = null; capabilityState.dataDetailKind = '';
       capabilityState.form = ''; reportWorkflowDetail = null;
@@ -2862,6 +2885,10 @@ async function showRoute() {
     capabilityState.view = requestedRoute.capabilityView || 'library';
     capabilityState.kindFilter = nextKind;
     capabilityState.context = requestedRoute.capabilityContext || '';
+    if (nextKind === 'skill' && capabilityState.view === 'library') {
+      capabilityState.source = requestedRoute.capabilitySource || 'all';
+      capabilityState.group = requestedRoute.capabilityGroup || 'all';
+    }
     capabilityState.dataView = capabilityState.context === 'data' && capabilityState.view === 'connections' ? 'sources' : 'capabilities';
     if (['skill', 'workflow'].includes(nextKind)) capabilityState.kind = nextKind;
   }
@@ -2896,6 +2923,10 @@ async function showRoute() {
     capabilityState.view = state.route.capabilityView || 'library';
     capabilityState.kindFilter = nextKind;
     capabilityState.context = state.route.capabilityContext || '';
+    if (nextKind === 'skill' && capabilityState.view === 'library') {
+      capabilityState.source = state.route.capabilitySource || 'all';
+      capabilityState.group = state.route.capabilityGroup || 'all';
+    }
     capabilityState.dataView = capabilityState.context === 'data' && capabilityState.view === 'connections' ? 'sources' : 'capabilities';
     if (['skill', 'workflow'].includes(nextKind)) capabilityState.kind = nextKind;
     if (nextKind === 'connector' && capabilityState.view === 'market') {

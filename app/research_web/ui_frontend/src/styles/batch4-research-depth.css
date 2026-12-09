@@ -7,15 +7,27 @@
 
 /* Unlock full-width terminal canvas for Asset pages (override 92rem max-width cap) */
 #app .app-shell #main .page-content:has(.asset-observation-page) {
-  max-width: none;
-  width: 100%;
-  padding: 0.75rem 1rem 2rem;
-}
-
-#app .app-shell #main .page-content:has(.asset-landing-page) {
+  --rwb-page-pad-top: 0rem;
+  --rwb-page-pad-x: 0rem;
   max-width: none;
   width: 100%;
   padding: 0;
+}
+
+#app .app-shell #main .page-content:has(.asset-landing-page) {
+  --rwb-page-pad-top: 0rem;
+  --rwb-page-pad-x: 0rem;
+  max-width: none;
+  width: 100%;
+  padding: 0;
+}
+
+@media (max-width: 48rem) {
+  #app .app-shell #main .page-content:has(.asset-observation-page),
+  #app .app-shell #main .page-content:has(.asset-landing-page) {
+    --rwb-page-pad-top: 0rem;
+    --rwb-page-pad-x: 0rem;
+  }
 }
 
 /* ==========================================================================
@@ -423,6 +435,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
 }
 
 .asset-wl-toolbar {
@@ -431,6 +444,7 @@
   justify-content: space-between;
   gap: 0.5rem;
   height: 2.5rem;
+  flex-shrink: 0;
   padding: 0 0.75rem;
   border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
 }
@@ -1770,6 +1784,20 @@
 .asset-observation-page .asset-page-head {
   position: relative;
   z-index: 30;
+}
+
+#app .app-shell #main .asset-observation-page .rwb-sticky-page-head {
+  z-index: 30;
+  margin-bottom: 0;
+  padding-inline: 0.75rem;
+}
+
+#app .app-shell #main .asset-observation-page .rwb-sticky-page-head > .asset-page-head {
+  padding: 0;
+}
+
+body.rwb-asset-pinned-on #app .app-shell #main .asset-observation-page .rwb-sticky-page-head {
+  display: none;
 }
 
 .asset-observation-page .asset-head-controls {
@@ -3340,6 +3368,44 @@
 }
 
 @media (max-width: 68rem) {
+  #app .app-shell #main:has(.asset-landing-page.is-watchlist-mode) {
+    overflow-y: auto;
+  }
+
+  #app .app-shell #main .page-content:has(.asset-landing-page.is-watchlist-mode) {
+    height: auto;
+    overflow: visible;
+  }
+
+  #app .app-shell #main .asset-landing-page.is-watchlist-mode {
+    height: auto;
+    min-height: calc(100dvh - 3.25rem - var(--rwb-dock-height, 0rem));
+    overflow: visible;
+  }
+
+  #app .app-shell #main section.asset-wl-terminal {
+    overflow: visible;
+  }
+
+  #app .app-shell #main .asset-wl-main {
+    overflow: visible;
+  }
+
+  #app .app-shell #main .asset-wl-toolbar {
+    position: sticky;
+    top: 2.625rem;
+    z-index: 12;
+    background: color-mix(in srgb, var(--canvas) 92%, transparent);
+    -webkit-backdrop-filter: blur(0.75rem) saturate(1.4);
+    backdrop-filter: blur(0.75rem) saturate(1.4);
+  }
+
+  :root[data-glass='solid'] #app .app-shell #main .asset-wl-toolbar {
+    background: var(--canvas);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
   .asset-wl-terminal {
     grid-template-columns: 10.5rem minmax(0, 1fr);
   }

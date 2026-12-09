@@ -1,12 +1,12 @@
 /**
  * Watchlist Right-Side Preview Panel Enhancement (`.asset-wl-preview`).
  *
- * Enriches the empty lower half of the watchlist live preview sidebar with 4
- * real-data institutional modules without modifying React's compiled shell bundle:
- *  1. Header board/industry pill + 8 valuation/turnover snapshot KPIs
- *  2. Multi-period return strip (5D / 20D / 60D / YTD) + 60D price range percentile bar
- *  3. Compact 3-in-1 tabbed intel strip (资讯 / 公告 / 资金) with mini net-inflow bars
- *  4. Quick research action bar (F9 财务 / 资金筹码 / AI 快速诊断)
+ * Enriches the watchlist live preview sidebar with compact, non-redundant
+ * institutional modules without modifying React's compiled shell bundle:
+ *  1. Header board/industry pill + lightweight F9 shortcut beside 进入详情
+ *  2. Horizontal intraday candle (deduplicating 今开/最高/最低) + 60D chart legend with percentile
+ *  3. 6 high-frequency liquidity & valuation KPIs + compact multi-period return strip
+ *  4. Expanded 3-in-1 tabbed intel strip (资讯 / 公告 / 资金) with mini net-inflow bars
  */
 
 import { escapeHTML as e } from './markdown.mjs';
@@ -96,13 +96,139 @@ export function computeBarPeriodStats(bars = [], livePrice = null) {
   return { ret5d, ret20d, low60, high60, pct60 };
 }
 
+/**
+ * Render an intuitive horizontal intraday candlestick:
+ *   `低 76.36  ───[━━━●]───  高 77.09`
+ * Thin grey wick = full day [low, high]; colored thick body = [open → price]
+ * (red `is-up` when price >= open, green `is-down` when price < open).
+ */
+export function buildHorizontalCandleHTML({ low, high, open, price } = {}) {
+  const l = toFinite(low);
+  const h = toFinite(high);
+  const p = toFinite(price);
+  const o = toFinite(open);
+  if (l === null || h === null || p === null || h <= l) return '';
+  const clamp = (v) => Math.max(0, Math.min(100, v));
+  const pricePct = clamp(((p - l) / (h - l)) * 100);
+  const openVal = o !== null && o > 0 ? o : p;
+  const openPct = clamp(((openVal - l) / (h - l)) * 100);
+  const bodyLeft = Math.min(openPct, pricePct);
+  const bodyWidth = Math.max(1.5, Math.abs(pricePct - openPct));
+  const tone = p > openVal ? 'is-up' : p < openVal ? 'is-down' : 'is-flat';
+  const summaryText = o !== null && o > 0 ? `开 ${o.toFixed(2)} → 现 ${p.toFixed(2)}` : `现 ${p.toFixed(2)}`;
+  const ariaLabel = `今日波动，最低 ${l.toFixed(2)}，最高 ${h.toFixed(2)}，${summaryText}`;
+  return `
+    <div class="rwb-wlp-candle" aria-label="${e(ariaLabel)}">
+      <div class="rwb-wlp-candle-head">
+        <span>今日波动</span>
+        <span class="rwb-wlp-candle-flow ${tone}">${e(summaryText)}</span>
+      </div>
+      <div class="rwb-wlp-candle-row">
+        <span class="rwb-wlp-candle-end">低 ${e(l.toFixed(2))}</span>
+        <div class="rwb-wlp-candle-track">
+          <i class="rwb-wlp-candle-wick" aria-hidden="true"></i>
+          <i class="rwb-wlp-candle-body ${tone}" style="left:${bodyLeft.toFixed(1)}%;width:${bodyWidth.toFixed(1)}%" title="${e(summaryText)}"></i>
+          ${o !== null && o > 0 ? `<b class="rwb-wlp-candle-open" style="left:${openPct.toFixed(1)}%" title="今开 ${e(o.toFixed(2))}"></b>` : ''}
+          <em class="rwb-wlp-candle-dot ${tone}" style="left:${pricePct.toFixed(1)}%" title="现价 ${e(p.toFixed(2))}"></em>
+        </div>
+        <span class="rwb-wlp-candle-end">高 ${e(h.toFixed(2))}</span>
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * Render a compact intraday timeshare mini-chart SVG (price + amber VWAP + prevClose dashed line + volume bars)
+ * matching the 280×104 footprint of the 60D preview chart.
+ */
+export function buildMiniTimeshareSVG(timeline, { loading = false } = {}) {
+  const points = Array.isArray(timeline?.points) ? timeline.points : [];
+  const valid = points.filter((p) => p && toFinite(p.close) !== null);
+  if (valid.length < 2) {
+    return `<div class="rwb-wlp-ts-empty">${loading ? '正在加载当日分时…' : '暂无当日分时数据'}</div>`;
+  }
+  const prevClose = toFinite(timeline?.prevClose) ?? toFinite(valid[0].dayPrevClose) ?? toFinite(valid[0].open) ?? valid[0].close;
+  const totalSlots = Math.max(241, points.length);
+  const prices = valid.map((p) => p.close);
+  const avgs = valid.map((p) => toFinite(p.avg)).filter((v) => v !== null);
+  const hi = Math.max(...prices, ...avgs, prevClose);
+  const lo = Math.min(...prices, ...avgs, prevClose);
+  const maxDelta = Math.max(Math.abs(hi - prevClose), Math.abs(prevClose - lo), prevClose * 0.005, 0.01);
+  const minYVal = prevClose - maxDelta;
+  const maxYVal = prevClose + maxDelta;
+  const span = Math.max(maxYVal - minYVal, 1e-6);
+
+  const w = 280;
+  const h = 104;
+  const padX = 2;
+  const padTop = 5;
+  const plotH = 66;
+  const volTop = 76;
+  const volH = 24;
+  const stepX = (w - padX * 2) / Math.max(1, totalSlots - 1);
+  const yFor = (val) => padTop + plotH - ((val - minYVal) / span) * plotH;
+
+  const pricePts = [];
+  const avgPts = [];
+  const vols = [];
+  for (let i = 0; i < points.length; i += 1) {
+    const pt = points[i];
+    if (!pt || toFinite(pt.close) === null) continue;
+    const x = padX + i * stepX;
+    pricePts.push({ x, y: yFor(pt.close), close: pt.close });
+    const avg = toFinite(pt.avg);
+    if (avg !== null) avgPts.push({ x, y: yFor(avg) });
+    vols.push({ x, vol: Math.max(0, toFinite(pt.volume) ?? 0), dir: pt.dir ?? 0 });
+  }
+  const linePath = pricePts.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const areaPath = `${linePath} L${pricePts.at(-1).x.toFixed(1)},${(padTop + plotH).toFixed(1)} L${pricePts[0].x.toFixed(1)},${(padTop + plotH).toFixed(1)} Z`;
+  const avgPath = avgPts.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const prevY = yFor(prevClose);
+
+  const maxVol = Math.max(...vols.map((v) => v.vol), 1);
+  const barW = Math.max(0.8, Math.min(2.2, stepX * 0.72));
+  const volBars = vols
+    .filter((v) => v.vol > 0)
+    .map((v) => {
+      const bh = Math.max(1, (v.vol / maxVol) * volH);
+      const y = volTop + volH - bh;
+      return `<rect x="${(v.x - barW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" class="${v.dir >= 0 ? 'is-up' : 'is-down'}"/>`;
+    })
+    .join('');
+
+  const lastClose = valid.at(-1).close;
+  const toneCls = lastClose > prevClose ? 'tone-up' : lastClose < prevClose ? 'tone-down' : '';
+  const hiActual = Math.max(...prices);
+  const loActual = Math.min(...prices);
+  const lastTime = String(valid.at(-1)?.hhmm || '15:00');
+
+  return `
+    <div class="rwb-wlb-minichart rwb-wlp-ts-chart ${toneCls}">
+      <div class="rwb-wlb-minichart-meta">
+        <span>高 ${e(hiActual.toFixed(2))}</span>
+        <span>09:30 ~ ${e(lastTime)} · 昨收 ${e(prevClose.toFixed(2))}</span>
+        <span>低 ${e(loActual.toFixed(2))}</span>
+      </div>
+      <svg class="rwb-wlb-minichart-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="当日分时与均价走势图">
+        <line class="rwb-wlp-ts-prev" x1="${padX}" y1="${prevY.toFixed(1)}" x2="${w - padX}" y2="${prevY.toFixed(1)}"/>
+        <path class="rwb-wlb-area" d="${areaPath}"/>
+        ${avgPath ? `<path class="rwb-wlp-ts-avg" d="${avgPath}"/>` : ''}
+        <path class="rwb-wlb-line" d="${linePath}"/>
+        <g class="rwb-wlb-vols">${volBars}</g>
+      </svg>
+    </div>
+  `;
+}
+
 export function createWatchlistPreviewController({
   doc = globalThis.document,
   getQuotes = () => ({}),
   getExtended = () => ({}),
   getPreviewBars = () => ({ symbol: '', bars: [] }),
+  getPreviewTimeshare = () => ({ symbol: '', timeline: null, loading: false }),
   getPreviewIntel = () => ({}),
   requestExtended = async () => {},
+  requestPreviewTimeshare = async () => {},
   requestIntel = async () => {},
   onOpenDetail = (sym, topic) => {
     if (globalThis.location) globalThis.location.hash = assetHref(sym, 'stock', topic);
@@ -110,10 +236,15 @@ export function createWatchlistPreviewController({
   onAskAI = () => {},
 } = {}) {
   let activeTab = 'news'; // 'news' | 'announcements' | 'fundFlow'
+  let chartMode = 'kline'; // 'kline' | 'timeshare'
   let lastRoot = null;
+  let lastActiveSymbol = '';
   let lastRequestedExtSym = '';
+  let lastRequestedTsSym = '';
   let lastRequestedIntelKey = '';
   let applying = false;
+  const lastPriceBySymbol = new Map();
+  const flashTimers = new WeakMap();
   const observedAsides = new WeakSet();
   const observers = new Set();
 
@@ -169,7 +300,7 @@ export function createWatchlistPreviewController({
         .join('')}</div>`;
     }
 
-    const items = rows.slice(0, 4);
+    const items = rows.slice(0, 6);
     if (!items.length) {
       return `<div class="rwb-wlp-empty">${loaded ? (activeTab === 'news' ? '近期暂无个股资讯' : '近期暂无公司公告') : '正在读取…'}</div>`;
     }
@@ -190,6 +321,7 @@ export function createWatchlistPreviewController({
   function renderIntoAside(aside) {
     if (!aside || applying) return false;
     const sym = readActiveSymbol(aside);
+    lastActiveSymbol = sym;
     const existingBox = aside.querySelector?.('.rwb-wlp-ext');
     if (!sym) {
       existingBox?.remove?.();
@@ -208,6 +340,29 @@ export function createWatchlistPreviewController({
       const ext = extended[sym] || {};
       const intel = intelMap[sym] || {};
       const livePrice = toFinite(q.close ?? q.price ?? ext.price);
+
+      // Brief subtle tick flash when live price updates on the same symbol
+      if (livePrice !== null) {
+        const prevPrice = lastPriceBySymbol.get(sym);
+        lastPriceBySymbol.set(sym, livePrice);
+        if (prevPrice !== undefined && prevPrice !== livePrice) {
+          const priceEl = aside.querySelector?.('.rwb-wlp-board-preview:not([hidden]) .asset-rail-price') || aside.querySelector?.('.asset-rail-price');
+          if (priceEl?.classList) {
+            const cls = livePrice > prevPrice ? 'rwb-tick-up' : 'rwb-tick-down';
+            priceEl.classList.remove('rwb-tick-up', 'rwb-tick-down');
+            priceEl.classList.add(cls);
+            const prevTimer = flashTimers.get(priceEl);
+            if (prevTimer) globalThis.clearTimeout?.(prevTimer);
+            flashTimers.set(
+              priceEl,
+              globalThis.setTimeout?.(() => {
+                priceEl.classList?.remove?.('rwb-tick-up', 'rwb-tick-down');
+                flashTimers.delete(priceEl);
+              }, 700),
+            );
+          }
+        }
+      }
       const bars = preview.symbol === sym && Array.isArray(preview.bars) && preview.bars.length
         ? preview.bars
         : Array.isArray(ext.sparkline)
@@ -215,7 +370,7 @@ export function createWatchlistPreviewController({
           : [];
       const stats = computeBarPeriodStats(bars, livePrice);
 
-      // 1. Header compact tag (board / industry)
+      // 1. Header compact tag (board / industry) + lightweight F9 shortcut beside 进入详情
       const head = activePreviewHead(aside);
       const headGroup = head?.querySelector?.('div') || head?.children?.[0] || null;
       const boardText = BOARD_LABELS[String(ext.board || '').toLowerCase()] || '';
@@ -232,6 +387,190 @@ export function createWatchlistPreviewController({
           if (tagEl.textContent !== tagText) tagEl.textContent = tagText;
         } else if (tagEl) {
           tagEl.remove();
+        }
+      }
+      if (head) {
+        let f9Btn = head.querySelector?.('.rwb-wlp-head-f9');
+        if (!f9Btn) {
+          f9Btn = doc.createElement('button');
+          f9Btn.type = 'button';
+          f9Btn.className = 'rwb-wlp-head-f9';
+          f9Btn.textContent = 'F9';
+          f9Btn.setAttribute?.('data-wlp-topic', 'overview');
+          f9Btn.setAttribute?.('title', '进入 F9 深度资料');
+          f9Btn.addEventListener?.('click', () => {
+            const curSym = readActiveSymbol(aside);
+            if (curSym) onOpenDetail(curSym, 'overview');
+          });
+          const detailLink = head.querySelector?.('.asset-rail-link');
+          if (detailLink && head.insertBefore) head.insertBefore(f9Btn, detailLink);
+          else head.appendChild?.(f9Btn);
+        }
+      }
+
+      // 1b. Replace native `.asset-wl-range` with intuitive horizontal intraday candle,
+      //     deduplicate repeated 今开/最高/最低 rows in native kv grid, and merge 60D percentile into chart legend.
+      const boardPane = aside.querySelector?.('.rwb-wlp-board-preview');
+      const isNativePreview = !(boardPane && !boardPane.hidden);
+      if (isNativePreview) {
+        const rangeBox = aside.querySelector?.('.asset-wl-range');
+        const existingCandle = aside.querySelector?.('.rwb-wlp-candle-host');
+        let candleActive = false;
+        if (rangeBox && !rangeBox.hidden) {
+          const candleHtml = buildHorizontalCandleHTML({
+            low: q.low,
+            high: q.high,
+            open: q.open,
+            price: livePrice,
+          });
+          if (candleHtml) {
+            candleActive = true;
+            rangeBox.classList?.add?.('rwb-candle-replaced');
+            let host = existingCandle;
+            if (!host) {
+              host = doc.createElement('div');
+              host.className = 'rwb-wlp-candle-host';
+              if (rangeBox.nextSibling && rangeBox.parentNode?.insertBefore) {
+                rangeBox.parentNode.insertBefore(host, rangeBox.nextSibling);
+              } else {
+                rangeBox.parentNode?.appendChild?.(host);
+              }
+            }
+            if (host.innerHTML !== candleHtml) host.innerHTML = candleHtml;
+          } else {
+            rangeBox.classList?.remove?.('rwb-candle-replaced');
+            existingCandle?.remove?.();
+          }
+        } else {
+          existingCandle?.remove?.();
+        }
+        const nativeKv = aside.querySelector?.('.asset-wl-preview-kv');
+        if (nativeKv?.querySelectorAll) {
+          for (const kvRow of nativeKv.querySelectorAll('.asset-rail-kv-row')) {
+            const label = String(kvRow.querySelector?.('.asset-rail-k')?.textContent || '').trim();
+            const dup = candleActive && (label === '今开' || label === '最高' || label === '最低');
+            kvRow.classList?.toggle?.('rwb-kv-deduped', dup);
+          }
+        }
+        const chartBox = aside.querySelector?.('.asset-wl-chart-box') || aside.querySelector?.('.asset-wl-chart-empty');
+        const chartParent = chartBox?.parentNode || null;
+        if (chartBox && chartParent && !chartBox.hidden) {
+          let chartLegend = chartParent.querySelector?.(':scope > .rwb-wlp-chart-legend') || aside.querySelector?.('.rwb-wlp-chart-legend');
+          if (!chartLegend) {
+            chartLegend = doc.createElement('div');
+            chartLegend.className = 'rwb-wlp-chart-legend';
+            chartLegend.addEventListener?.('click', (event) => {
+              const modeBtn = event.target?.closest?.('[data-wlp-chart-mode]');
+              if (!modeBtn) return;
+              const nextMode = modeBtn.dataset.wlpChartMode;
+              if (nextMode && nextMode !== chartMode) {
+                chartMode = nextMode;
+                lastRequestedTsSym = '';
+                renderIntoAside(aside);
+              }
+            });
+          }
+          if (chartLegend.nextSibling !== chartBox && chartParent.insertBefore) {
+            chartParent.insertBefore(chartLegend, chartBox);
+          }
+          const supportsTs = /\.(SH|SZ|BJ)$/i.test(sym) && !/^(11|12|13|15|16|50|51|56|58)/.test(sym);
+          const effectiveMode = supportsTs && chartMode === 'timeshare' ? 'timeshare' : 'kline';
+          const barCount = bars.length >= 2 ? Math.min(60, bars.length) : 60;
+          const pctBadge = stats.pct60 !== null ? ` · 分位 ${stats.pct60}%` : '';
+          const modeSwitchHtml = supportsTs
+            ? `<span class="rwb-wlp-chart-switch" role="tablist" aria-label="预览图表切换"><button type="button" role="tab" aria-selected="${effectiveMode === 'timeshare'}" data-wlp-chart-mode="timeshare">分时</button><button type="button" role="tab" aria-selected="${effectiveMode === 'kline'}" data-wlp-chart-mode="kline">近${barCount}日${e(pctBadge)}</button></span>`
+            : `<span class="rwb-wlp-chart-title">近${barCount}日线${e(pctBadge)}</span>`;
+          const keysHtml = effectiveMode === 'timeshare'
+            ? `<span class="rwb-wlp-chart-keys"><span class="rwb-wlp-chart-key"><i class="rwb-wlp-leg-avg" aria-hidden="true"></i>均价</span><span class="rwb-wlp-chart-key"><i class="rwb-wlp-leg-vol" aria-hidden="true"></i>成交量</span></span>`
+            : `<span class="rwb-wlp-chart-keys"><span class="rwb-wlp-chart-key"><i class="rwb-wlp-leg-ma" aria-hidden="true"></i>MA5</span><span class="rwb-wlp-chart-key"><i class="rwb-wlp-leg-vol" aria-hidden="true"></i>成交量</span></span>`;
+          const nextChartHtml = `${modeSwitchHtml}${keysHtml}`;
+          if (chartLegend.innerHTML !== nextChartHtml) chartLegend.innerHTML = nextChartHtml;
+
+          let tsHost = chartParent.querySelector?.(':scope > .rwb-wlp-ts-host') || aside.querySelector?.('.rwb-wlp-ts-host');
+          if (effectiveMode === 'timeshare') {
+            chartBox.classList?.add?.('rwb-ts-replaced');
+            const tsState = getPreviewTimeshare() || { symbol: '', timeline: null, loading: false };
+            const tsTimeline = tsState.symbol === sym ? tsState.timeline : null;
+            const tsLoading = tsState.symbol === sym ? Boolean(tsState.loading) : true;
+            if (!tsHost) {
+              tsHost = doc.createElement('div');
+              tsHost.className = 'rwb-wlp-ts-host';
+            }
+            if (chartBox.nextSibling !== tsHost && chartParent.insertBefore) {
+              chartParent.insertBefore(tsHost, chartBox.nextSibling);
+            }
+            const tsHtml = buildMiniTimeshareSVG(tsTimeline, { loading: tsLoading });
+            if (tsHost.innerHTML !== tsHtml) tsHost.innerHTML = tsHtml;
+            if (sym !== lastRequestedTsSym) {
+              lastRequestedTsSym = sym;
+              void Promise.resolve(requestPreviewTimeshare(sym)).then(() => {
+                if (aside.isConnected !== false) renderIntoAside(aside);
+              });
+            }
+          } else {
+            chartBox.classList?.remove?.('rwb-ts-replaced');
+            tsHost?.remove?.();
+            // Unify 60D high/low labels in `.asset-wl-chart-bounds` with high60/low60 so range percentile matches chart extrema.
+            const metaSpans = chartBox.querySelector?.('.asset-wl-chart-bounds')?.querySelectorAll?.('span');
+            if (metaSpans && metaSpans.length >= 3 && stats.high60 !== null && stats.low60 !== null) {
+              const hiTxt = `高 ${stats.high60.toFixed(2)}`;
+              const loTxt = `低 ${stats.low60.toFixed(2)}`;
+              if (metaSpans[0].textContent !== hiTxt) metaSpans[0].textContent = hiTxt;
+              if (metaSpans[2].textContent !== loTxt) metaSpans[2].textContent = loTxt;
+            }
+          }
+        }
+      } else {
+        aside.querySelector?.('.rwb-wlp-candle-host')?.remove?.();
+        aside.querySelector?.(':scope > .rwb-wlp-chart-legend')?.remove?.();
+        aside.querySelector?.(':scope > .rwb-wlp-ts-host')?.remove?.();
+        const boardChart = aside.querySelector?.('.rwb-wlp-board-preview .rwb-wlb-minichart');
+        if (boardChart) {
+          const supportsTs = /\.(SH|SZ|BJ)$/i.test(sym) && !/^(11|12|13|15|16|50|51|56|58)/.test(sym);
+          const effectiveMode = supportsTs && chartMode === 'timeshare' ? 'timeshare' : 'kline';
+          const legend = boardChart.querySelector?.('.rwb-wlp-chart-legend');
+          if (legend && supportsTs) {
+            if (!legend.dataset?.tsBound) {
+              if (legend.dataset) legend.dataset.tsBound = '1';
+              legend.addEventListener?.('click', (event) => {
+                const modeBtn = event.target?.closest?.('[data-wlp-chart-mode]');
+                if (!modeBtn) return;
+                const nextMode = modeBtn.dataset.wlpChartMode;
+                if (nextMode && nextMode !== chartMode) {
+                  chartMode = nextMode;
+                  lastRequestedTsSym = '';
+                  renderIntoAside(aside);
+                }
+              });
+            }
+            const titleText = legend.dataset?.klineTitle || legend.querySelector?.('.rwb-wlp-chart-title')?.textContent || '近60日线';
+            if (legend.dataset && !legend.dataset.klineTitle) legend.dataset.klineTitle = titleText;
+            const nextLegendHtml = `<span class="rwb-wlp-chart-switch" role="tablist" aria-label="预览图表切换"><button type="button" role="tab" aria-selected="${effectiveMode === 'timeshare'}" data-wlp-chart-mode="timeshare">分时</button><button type="button" role="tab" aria-selected="${effectiveMode === 'kline'}" data-wlp-chart-mode="kline">${e(titleText.replace(/日线/, '日'))}</button></span><span class="rwb-wlp-chart-keys">${effectiveMode === 'timeshare' ? '<span class="rwb-wlp-chart-key"><i class="rwb-wlp-leg-avg" aria-hidden="true"></i>均价</span>' : '<span class="rwb-wlp-chart-key"><i class="rwb-wlp-leg-ma" aria-hidden="true"></i>MA5</span>'}<span class="rwb-wlp-chart-key"><i class="rwb-wlp-leg-vol" aria-hidden="true"></i>成交量</span></span>`;
+            if (legend.innerHTML !== nextLegendHtml) legend.innerHTML = nextLegendHtml;
+          }
+          let tsHost = boardChart.querySelector?.('.rwb-wlp-ts-host');
+          if (effectiveMode === 'timeshare') {
+            boardChart.classList?.add?.('rwb-ts-replaced');
+            const tsState = getPreviewTimeshare() || { symbol: '', timeline: null, loading: false };
+            const tsTimeline = tsState.symbol === sym ? tsState.timeline : null;
+            const tsLoading = tsState.symbol === sym ? Boolean(tsState.loading) : true;
+            if (!tsHost) {
+              tsHost = doc.createElement('div');
+              tsHost.className = 'rwb-wlp-ts-host';
+              boardChart.appendChild(tsHost);
+            }
+            const tsHtml = buildMiniTimeshareSVG(tsTimeline, { loading: tsLoading });
+            if (tsHost.innerHTML !== tsHtml) tsHost.innerHTML = tsHtml;
+            if (sym !== lastRequestedTsSym) {
+              lastRequestedTsSym = sym;
+              void Promise.resolve(requestPreviewTimeshare(sym)).then(() => {
+                if (aside.isConnected !== false) renderIntoAside(aside);
+              });
+            }
+          } else {
+            boardChart.classList?.remove?.('rwb-ts-replaced');
+            tsHost?.remove?.();
+          }
         }
       }
 
@@ -289,23 +628,7 @@ export function createWatchlistPreviewController({
         { k: '流通市值', v: fmtMoney(ext.float_market_cap), cls: '' },
         { k: 'PE(动)', v: fmtRatio(ext.pe_dynamic), cls: '' },
         { k: 'PB', v: fmtRatio(ext.pb), cls: '' },
-        { k: '涨停价', v: fmtPrice(ext.limit_up_price), cls: toFinite(ext.limit_up_price) !== null ? 'tone-up' : '' },
-        { k: '跌停价', v: fmtPrice(ext.limit_down_price), cls: toFinite(ext.limit_down_price) !== null ? 'tone-down' : '' },
       ];
-
-      const range60Html =
-        stats.pct60 !== null
-          ? `<div class="rwb-wlp-range60">
-              <div class="rwb-wlp-range60-head">
-                <span>近60日区间</span>
-                <span>${e(fmtPrice(stats.low60))} – ${e(fmtPrice(stats.high60))} · 分位 <strong>${stats.pct60}%</strong></span>
-              </div>
-              <div class="rwb-wlp-range60-track" aria-hidden="true">
-                <i class="rwb-wlp-range60-fill" style="width:${stats.pct60}%"></i>
-                <em class="rwb-wlp-range60-dot" style="left:${stats.pct60}%"></em>
-              </div>
-            </div>`
-          : '';
 
       const moreTopic = activeTab === 'news' ? 'news' : activeTab === 'announcements' ? 'announcements' : 'capital';
       const nextHtml = `
@@ -319,7 +642,6 @@ export function createWatchlistPreviewController({
             <div class="rwb-wlp-perf-item"><span>60日</span><strong class="${ret60.tone}">${e(ret60.text)}</strong></div>
             <div class="rwb-wlp-perf-item"><span>年初至今</span><strong class="${retYtd.tone}">${e(retYtd.text)}</strong></div>
           </div>
-          ${range60Html}
         </div>
         <div class="rwb-wlp-intel-block">
           <div class="rwb-wlp-intel-head">
@@ -331,11 +653,6 @@ export function createWatchlistPreviewController({
             <button type="button" class="rwb-wlp-more" data-wlp-topic="${moreTopic}">更多 →</button>
           </div>
           <div class="rwb-wlp-intel-body">${renderIntelBody(sym, intel)}</div>
-        </div>
-        <div class="rwb-wlp-actions" aria-label="快捷研究入口">
-          <button type="button" class="rwb-wlp-act-btn" data-wlp-topic="financials">F9 财务</button>
-          <button type="button" class="rwb-wlp-act-btn" data-wlp-topic="capital">资金筹码</button>
-          <button type="button" class="rwb-wlp-act-btn is-accent" data-wlp-ai="${e(sym)}" data-tooltip="唤起 AI 助手快速诊断 ${e(name)}">AI 快速诊断 ↗</button>
         </div>
       `;
 
@@ -393,11 +710,14 @@ export function createWatchlistPreviewController({
     for (const mo of observers) mo.disconnect();
     observers.clear();
     if (lastRoot?.querySelectorAll) {
-      for (const node of lastRoot.querySelectorAll('.rwb-wlp-ext, .rwb-wlp-tag')) {
+      for (const node of lastRoot.querySelectorAll('.rwb-wlp-ext, .rwb-wlp-tag, .rwb-wlp-head-f9')) {
         node.remove?.();
+      }
+      for (const row of lastRoot.querySelectorAll('.rwb-kv-deduped')) {
+        row.classList?.remove?.('rwb-kv-deduped');
       }
     }
   }
 
-  return { scan, dispose };
+  return { scan, getActiveSymbol: () => lastActiveSymbol, dispose };
 }

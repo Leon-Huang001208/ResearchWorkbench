@@ -33,13 +33,17 @@ export function capabilityWorkspaceKindKey(key, current = 'skill') {
   return { handled: true, kind: kinds[next] };
 }
 
-export function capabilityWorkspaceHash(kind = 'skill', view = 'library') {
+export function capabilityWorkspaceHash(kind = 'skill', view = 'library', options = {}) {
   const safeKind = primaryKind(kind);
   const allowedViews = [...subviews[safeKind].map(([value]) => value), ...(safeKind === 'skill' ? ['plans'] : [])];
   const safeView = views.includes(view) && allowedViews.includes(view) ? view : 'library';
   const params = new URLSearchParams({ kind: safeKind });
   if (kind !== safeKind && ['method', 'workflow', 'tool', 'data'].includes(kind)) params.set('kind', kind);
   if (safeView !== 'library') params.set('view', safeView);
+  if (safeKind === 'skill' && safeView === 'library') {
+    if (['builtin', 'mine'].includes(options?.source)) params.set('source', options.source);
+    if (/^[a-z0-9_-]{1,48}$/.test(options?.group || '') && options.group !== 'all') params.set('group', options.group);
+  }
   return `#/skills?${params.toString()}`;
 }
 

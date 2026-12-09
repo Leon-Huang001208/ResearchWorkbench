@@ -524,52 +524,54 @@ export function MarketWorkspace(props: MarketWorkspaceProps) {
       data-rwb-react-market="true"
       data-market-view={marketView}
     >
-      <header className="market-page-head">
-        <div className="market-page-title">
-          <h1>{title}</h1>
-          {subtitle ? <p className="rwb-muted">{subtitle}</p> : null}
-        </div>
-        <div className="market-page-actions">
-          {updatedAt ? <Badge>{updatedAt}</Badge> : null}
-          {isDashboard ? (
-            <RefreshButton
-              size="sm"
-              label="刷新"
-              loading={Boolean(props.loading)}
-              data-md-action="refresh"
-              data-market-refresh=""
-              onClick={() => {
-                onRefresh?.();
-                emitMd('refresh');
-              }}
-            />
-          ) : (
-            <RefreshButton
-              size="sm"
-              label="刷新"
-              loading={Boolean(props.loading)}
-              data-market-action="refresh"
-              data-market-refresh=""
-              onClick={onRefresh ? () => onRefresh() : undefined}
-            />
-          )}
-        </div>
-      </header>
+      <div className="rwb-sticky-page-head">
+        <header className="market-page-head">
+          <div className="market-page-title">
+            <h1>{title}</h1>
+            {subtitle ? <p className="rwb-muted">{subtitle}</p> : null}
+          </div>
+          <div className="market-page-actions">
+            {updatedAt ? <Badge>{updatedAt}</Badge> : null}
+            {isDashboard ? (
+              <RefreshButton
+                size="sm"
+                label="刷新"
+                loading={Boolean(props.loading)}
+                data-md-action="refresh"
+                data-market-refresh=""
+                onClick={() => {
+                  onRefresh?.();
+                  emitMd('refresh');
+                }}
+              />
+            ) : (
+              <RefreshButton
+                size="sm"
+                label="刷新"
+                loading={Boolean(props.loading)}
+                data-market-action="refresh"
+                data-market-refresh=""
+                onClick={onRefresh ? () => onRefresh() : undefined}
+              />
+            )}
+          </div>
+        </header>
 
-      {tabs.length > 0 ? (
-        <nav className={isDashboard ? 'md-tabs market-tabs' : 'market-tabs'} aria-label="市场子视图">
-          {tabs.map((tab) => (
-            <a
-              key={tab.id}
-              href={tab.href}
-              className={`market-tab${tab.active || tab.id === marketView ? ' is-active' : ''}`}
-              aria-current={tab.active || tab.id === marketView ? 'page' : undefined}
-            >
-              {tab.label}
-            </a>
-          ))}
-        </nav>
-      ) : null}
+        {tabs.length > 0 ? (
+          <nav className={isDashboard ? 'md-tabs market-tabs' : 'market-tabs'} aria-label="市场子视图">
+            {tabs.map((tab) => (
+              <a
+                key={tab.id}
+                href={tab.href}
+                className={`market-tab${tab.active || tab.id === marketView ? ' is-active' : ''}`}
+                aria-current={tab.active || tab.id === marketView ? 'page' : undefined}
+              >
+                {tab.label}
+              </a>
+            ))}
+          </nav>
+        ) : null}
+      </div>
 
       {replayMode && replayDate ? (
         <StatusBanner tone="info" className="md-replay-banner">

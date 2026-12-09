@@ -1,4 +1,4 @@
-import React, { useEffect, useState, type FormEvent } from 'react';
+import React, { Fragment, useEffect, useState, type FormEvent } from 'react';
 import {
   Badge,
   Button,
@@ -126,32 +126,34 @@ function ResearchBotsSection({
 
   return (
     <div className="rwb-ops-stack" data-research-bots="">
-      <header className="page-header rwb-ops-header">
-        <div>
-          <span className="eyebrow">RESEARCH BOTS</span>
-          <h1>Research Bot</h1>
-          <p className="muted">定时研究机器人：保存默认停用，启用监控或试跑后按配置执行并保留完整来源快照。</p>
-        </div>
-        <div className="button-row">
-          <RefreshButton
-            size="sm"
-            label="刷新"
-            loading={Boolean(props.loading)}
-            disabled={Boolean(props.busy || props.loading)}
-            data-bot-refresh=""
-            onClick={() => props.onRefresh?.()}
-          />
-          <Button
-            variant="primary"
-            data-bot-create=""
-            data-bot-new=""
-            disabled={disabled}
-            onClick={() => props.onBotNew?.()}
-          >
-            新建 Bot
-          </Button>
-        </div>
-      </header>
+      <div className="rwb-sticky-page-head">
+        <header className="page-header rwb-ops-header">
+          <div>
+            <span className="eyebrow">RESEARCH BOTS</span>
+            <h1>Research Bot</h1>
+            <p className="muted">定时研究机器人：保存默认停用，启用监控或试跑后按配置执行并保留完整来源快照。</p>
+          </div>
+          <div className="button-row">
+            <RefreshButton
+              size="sm"
+              label="刷新"
+              loading={Boolean(props.loading)}
+              disabled={Boolean(props.busy || props.loading)}
+              data-bot-refresh=""
+              onClick={() => props.onRefresh?.()}
+            />
+            <Button
+              variant="primary"
+              data-bot-create=""
+              data-bot-new=""
+              disabled={disabled}
+              onClick={() => props.onBotNew?.()}
+            >
+              新建 Bot
+            </Button>
+          </div>
+        </header>
+      </div>
 
       {renderNoticeStack(props.notices, props.error, props.message)}
 
@@ -604,33 +606,35 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
     const reportsHref = sanitizeHref('#/reports');
     return (
       <div className="rwb-ops-stack" data-claw-schedules="">
-        <header className="page-header rwb-ops-header">
-          <div>
-            <span className="eyebrow">CLAW SCHEDULES</span>
-            <h1>Agent 日程</h1>
-            <p className="muted">
-              在对话中提出任务、澄清参数并确认创建。每周执行日不是交易日历，节假日仍按所选星期运行。
-            </p>
-          </div>
-          <div className="button-row">
-            <RefreshButton
-              size="sm"
-              label="刷新日程与运行"
-              loading={Boolean(props.loading)}
-              disabled={busy}
-              data-claw-schedule-refresh=""
-              onClick={() => props.onClawScheduleAction?.('refresh')}
-            />
-            <Button
-              variant="primary"
-              data-claw-case="schedule"
-              disabled={busy}
-              onClick={() => props.onClawScheduleAction?.('new-task')}
-            >
-              新建任务
-            </Button>
-          </div>
-        </header>
+        <div className="rwb-sticky-page-head">
+          <header className="page-header rwb-ops-header">
+            <div>
+              <span className="eyebrow">CLAW SCHEDULES</span>
+              <h1>Agent 日程</h1>
+              <p className="muted">
+                在对话中提出任务、澄清参数并确认创建。每周执行日不是交易日历，节假日仍按所选星期运行。
+              </p>
+            </div>
+            <div className="button-row">
+              <RefreshButton
+                size="sm"
+                label="刷新日程与运行"
+                loading={Boolean(props.loading)}
+                disabled={busy}
+                data-claw-schedule-refresh=""
+                onClick={() => props.onClawScheduleAction?.('refresh')}
+              />
+              <Button
+                variant="primary"
+                data-claw-case="schedule"
+                disabled={busy}
+                onClick={() => props.onClawScheduleAction?.('new-task')}
+              >
+                新建任务
+              </Button>
+            </div>
+          </header>
+        </div>
 
         {renderNoticeStack(props.notices, props.error, props.message)}
 
@@ -816,18 +820,20 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
     const capabilities = claw.capabilities || [];
     return (
       <div className="rwb-ops-stack" data-claw-skills="">
-        <header className="page-header rwb-ops-header">
-          <div>
-            <span className="eyebrow">CLAW CAPABILITIES</span>
-            <h1>选择能力</h1>
-            <p className="muted">选择只放入研究草稿。能力与连接由能力中心统一管理。</p>
-          </div>
-          {skillsHref ? (
-            <a className="rwb-button" href={skillsHref}>
-              管理能力与连接 · 能力中心
-            </a>
-          ) : null}
-        </header>
+        <div className="rwb-sticky-page-head">
+          <header className="page-header rwb-ops-header">
+            <div>
+              <span className="eyebrow">CLAW CAPABILITIES</span>
+              <h1>选择能力</h1>
+              <p className="muted">选择只放入研究草稿。能力与连接由能力中心统一管理。</p>
+            </div>
+            {skillsHref ? (
+              <a className="rwb-button" href={skillsHref}>
+                管理能力与连接 · 能力中心
+              </a>
+            ) : null}
+          </header>
+        </div>
 
         {renderNoticeStack(props.notices, props.error, props.message)}
 
@@ -872,21 +878,23 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
 
   return (
     <div className="rwb-ops-stack" data-claw-projects="">
-      <header className="page-header rwb-ops-header">
-        <div>
-          <span className="eyebrow">PROJECT WORKSPACE</span>
-          <h1>项目工作区</h1>
-          <p className="muted">按研究项目组织会话、资料与产物。引用文件必须显式选择接收会话。</p>
-        </div>
-        <RefreshButton
-          size="sm"
-          label="刷新"
-          loading={Boolean(props.loading)}
-          disabled={busy}
-          data-claw-project-refresh=""
-          onClick={() => props.onRefresh?.()}
-        />
-      </header>
+      <div className="rwb-sticky-page-head">
+        <header className="page-header rwb-ops-header">
+          <div>
+            <span className="eyebrow">PROJECT WORKSPACE</span>
+            <h1>项目工作区</h1>
+            <p className="muted">按研究项目组织会话、资料与产物。引用文件必须显式选择接收会话。</p>
+          </div>
+          <RefreshButton
+            size="sm"
+            label="刷新"
+            loading={Boolean(props.loading)}
+            disabled={busy}
+            data-claw-project-refresh=""
+            onClick={() => props.onRefresh?.()}
+          />
+        </header>
+      </div>
 
       {renderNoticeStack(props.notices, props.error, props.message)}
 
@@ -1176,6 +1184,18 @@ function formatStorageBytes(bytes: number): string {
   return `${Math.round(bytes)} B`;
 }
 
+function parseSnapshotCount(label: string): number {
+  const m = String(label || '').match(/(\d+(?:\.\d+)?)/);
+  return m ? Number(m[1]) : 0;
+}
+
+function formatSharePct(part: number, total: number): string {
+  if (!Number.isFinite(part) || !Number.isFinite(total) || total <= 0 || part <= 0) return '0%';
+  const raw = (part / total) * 100;
+  if (raw < 1) return '<1%';
+  return raw >= 10 ? `${Math.round(raw)}%` : `${raw.toFixed(1)}%`;
+}
+
 function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
   const ops = props.operations;
   const range = ops?.range || '7d';
@@ -1190,22 +1210,53 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
     (sum, item) => sum + parseStorageBytes(item.sizeLabel),
     0,
   );
-  const maxStorageBytes = sortedStorage.length ? parseStorageBytes(sortedStorage[0].sizeLabel) : 0;
   const nonEmptyStorage = sortedStorage.filter((item) => parseStorageBytes(item.sizeLabel) > 0);
   const emptyStorageCount = sortedStorage.length - nonEmptyStorage.length;
   const visibleStorage = showEmptyDirs ? sortedStorage : nonEmptyStorage;
 
-  return (
-    <div className="rwb-settings-stack" data-operations-workspace="">
-      {renderNoticeStack(props.notices, props.error, props.message)}
+  const sourceItems = (data?.datahub.sources || []).map((item, idx) => ({
+    ...item,
+    count: parseSnapshotCount(item.snapshots),
+    toneIndex: idx % 4,
+  }));
+  const totalSourceSnapshots = sourceItems.reduce((sum, item) => sum + item.count, 0);
 
-      {!data ? (
-        <div className="rwb-sp-group">
-          <div className="rwb-sp-group-header">
-            <h2 className="rwb-sp-group-title">服务状态</h2>
+  return (
+    <div className="rwb-settings-stack rwb-sp-ops-editorial" data-operations-workspace="">
+      <div className="rwb-sticky-page-head">
+        <div className="rwb-sp-ops-topbar">
+          {data && data.services.length > 0 ? (
+            <div className="rwb-sp-ops-status-strip" aria-label="服务状态">
+              {data.services.map((svc, idx) => (
+                <Fragment key={svc.id}>
+                  {idx > 0 ? <span className="rwb-sp-ops-sep" aria-hidden="true" /> : null}
+                  <span className={`rwb-sp-ops-svc${svc.healthPassed ? '' : ' is-danger'}`}>
+                    {!svc.healthPassed ? (
+                      <span className="rwb-sp-dot is-danger" aria-hidden="true" />
+                    ) : null}
+                    <span className="rwb-sp-ops-svc-name">{svc.label}</span>
+                    <span className="rwb-sp-ops-svc-port">:{svc.port}</span>
+                    <span className="rwb-sp-ops-svc-state">
+                      {!svc.healthPassed
+                        ? '异常'
+                        : svc.processRunning
+                          ? '运行中'
+                          : '健康 · 进程未确认'}
+                    </span>
+                  </span>
+                </Fragment>
+              ))}
+            </div>
+          ) : (
+            <h2 className="rwb-sp-ops-sec-title">运行与用量</h2>
+          )}
+          <div className="rwb-sp-ops-header-right">
+            {data?.lastSuccessfulCommunication ? (
+              <span className="rwb-sp-ops-meta">最近通信 {data.lastSuccessfulCommunication}</span>
+            ) : null}
             <RefreshButton
               size="sm"
-              label="刷新指标"
+              label="刷新"
               loadingLabel="刷新中…"
               loading={Boolean(props.loading)}
               disabled={Boolean(props.busy || props.loading)}
@@ -1214,89 +1265,26 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
               onClick={() => props.onRefresh?.()}
             />
           </div>
-          <div className="rwb-sp-card">
-            <div className="rwb-sp-row">
-              <div className="rwb-sp-row-copy">
-                <span className="rwb-sp-row-title">{props.loading ? '读取运行指标中…' : '暂无指标数据'}</span>
-                <span className="rwb-sp-row-desc">点击右上角「刷新指标」获取服务健康、DataHub 与存储状态。</span>
-              </div>
-            </div>
-          </div>
+        </div>
+      </div>
+
+      {renderNoticeStack(props.notices, props.error, props.message)}
+
+      {!data ? (
+        <div className="rwb-sp-ops-empty">
+          <p className="rwb-sp-ops-empty-title">
+            {props.loading ? '正在读取运行指标…' : '暂无运行指标数据'}
+          </p>
+          <p className="rwb-sp-ops-empty-desc">
+            点击右上角「刷新」获取服务健康、DataHub 与本地存储状态。
+          </p>
         </div>
       ) : (
         <>
-          <div className="rwb-sp-group">
-            <div className="rwb-sp-group-header">
-              <h2 className="rwb-sp-group-title">
-                服务状态
-                {data.services.length > 0 ? (
-                  <span className="rwb-sp-group-count">{data.services.length}</span>
-                ) : null}
-              </h2>
-              <div className="rwb-sp-ops-header-right">
-                {data.lastSuccessfulCommunication ? (
-                  <span className="rwb-sp-ops-meta">最近通信 {data.lastSuccessfulCommunication}</span>
-                ) : null}
-                <RefreshButton
-                  size="sm"
-                  label="刷新指标"
-                  loadingLabel="刷新中…"
-                  loading={Boolean(props.loading)}
-                  disabled={Boolean(props.busy || props.loading)}
-                  data-operations-refresh=""
-                  data-refresh=""
-                  onClick={() => props.onRefresh?.()}
-                />
-              </div>
-            </div>
-            <div className="rwb-sp-card">
-              {data.services.length ? (
-                <div className="rwb-sp-ops-svc-grid">
-                  {data.services.map((svc) => (
-                    <div key={svc.id} className="rwb-sp-ops-svc-cell">
-                      <div className="rwb-sp-ds-left">
-                        <span className="rwb-sp-ds-avatar" aria-hidden="true">
-                          <ShellIcon
-                            name={svc.id === 'web' ? 'globe' : 'cpu'}
-                            className="rwb-sp-ds-svg-icon"
-                          />
-                        </span>
-                        <div className="rwb-sp-row-copy">
-                          <span className="rwb-sp-row-title">{svc.label}</span>
-                          <span className="rwb-sp-row-desc">
-                            {[
-                              `端口 ${svc.port}`,
-                              svc.processRunning ? '进程运行中' : '进程未确认',
-                            ].join(' · ')}
-                          </span>
-                        </div>
-                      </div>
-                      <span
-                        className={`rwb-sp-status-pill ${svc.healthPassed ? 'is-live' : 'is-danger'}`}
-                      >
-                        <span
-                          className={`rwb-sp-dot ${svc.healthPassed ? 'is-live' : 'is-danger'}`}
-                          aria-hidden="true"
-                        />
-                        <span>{svc.healthPassed ? '健康' : '异常'}</span>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="rwb-sp-row">
-                  <div className="rwb-sp-row-copy">
-                    <span className="rwb-sp-row-desc">服务状态尚未读取。</span>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="rwb-sp-group">
-            <div className="rwb-sp-group-header">
-              <h2 className="rwb-sp-group-title">DataHub 与缓存</h2>
-              <div className="rwb-sp-seg-group" role="group" aria-label="统计范围">
+          <section className="rwb-sp-ops-section" aria-label="DataHub 与缓存">
+            <div className="rwb-sp-ops-sec-head">
+              <h2 className="rwb-sp-ops-sec-title">DataHub 与缓存</h2>
+              <div className="rwb-sp-ops-range-tabs" role="group" aria-label="统计范围">
                 {(
                   [
                     ['today', '今天'],
@@ -1307,7 +1295,7 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
                   <button
                     key={id}
                     type="button"
-                    className={`rwb-sp-seg-btn${range === id ? ' is-active' : ''}`}
+                    className={`rwb-sp-ops-range-btn${range === id ? ' is-active' : ''}`}
                     data-operations-range={id}
                     aria-pressed={range === id}
                     onClick={() => props.onOperationsRangeChange?.(id)}
@@ -1317,89 +1305,115 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
                 ))}
               </div>
             </div>
-            <div className="rwb-sp-card">
-              <div className="rwb-sp-ops-stats">
-                <div className="rwb-sp-ops-stat">
-                  <span className="rwb-sp-ops-stat-label">查询调用</span>
-                  <strong className="rwb-sp-ops-stat-val">{data.datahub.calls}</strong>
-                </div>
-                <div className="rwb-sp-ops-stat">
-                  <span className="rwb-sp-ops-stat-label">快照数</span>
-                  <strong className="rwb-sp-ops-stat-val">{data.datahub.snapshotsCount}</strong>
-                </div>
-                <div className="rwb-sp-ops-stat">
-                  <span className="rwb-sp-ops-stat-label">返回行数</span>
-                  <strong className="rwb-sp-ops-stat-val">{data.datahub.snapshotRows}</strong>
-                </div>
-                <div className="rwb-sp-ops-stat">
-                  <span className="rwb-sp-ops-stat-label">快照体积</span>
-                  <strong className="rwb-sp-ops-stat-val">{data.datahub.snapshotBytes}</strong>
+
+            <div className="rwb-sp-ops-stats">
+              <div className="rwb-sp-ops-stat">
+                <span className="rwb-sp-ops-stat-label">查询调用</span>
+                <strong className="rwb-sp-ops-stat-val">{data.datahub.calls}</strong>
+              </div>
+              <div className="rwb-sp-ops-stat">
+                <span className="rwb-sp-ops-stat-label">快照数</span>
+                <strong className="rwb-sp-ops-stat-val">{data.datahub.snapshotsCount}</strong>
+              </div>
+              <div className="rwb-sp-ops-stat">
+                <span className="rwb-sp-ops-stat-label">返回行数</span>
+                <strong className="rwb-sp-ops-stat-val">{data.datahub.snapshotRows}</strong>
+              </div>
+              <div className="rwb-sp-ops-stat">
+                <span className="rwb-sp-ops-stat-label">快照体积</span>
+                <strong className="rwb-sp-ops-stat-val">{data.datahub.snapshotBytes}</strong>
+              </div>
+            </div>
+
+            {sourceItems.length > 0 ? (
+              <div className="rwb-sp-ops-dist-block">
+                {totalSourceSnapshots > 0 ? (
+                  <div className="rwb-sp-ops-dist-bar" aria-hidden="true">
+                    {sourceItems.map((item) => {
+                      const pct = Math.max(
+                        2,
+                        Math.round((item.count / totalSourceSnapshots) * 1000) / 10,
+                      );
+                      return (
+                        <div
+                          key={item.source}
+                          className={`rwb-sp-ops-dist-seg is-tone-${item.toneIndex}`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      );
+                    })}
+                  </div>
+                ) : null}
+                <div className="rwb-sp-ops-legend">
+                  {sourceItems.map((item) => (
+                    <span key={item.source} className="rwb-sp-ops-legend-item">
+                      <span
+                        className={`rwb-sp-ops-legend-dot is-tone-${item.toneIndex}`}
+                        aria-hidden="true"
+                      />
+                      <span className="rwb-sp-ops-legend-name">{item.source}</span>
+                      <span className="rwb-sp-ops-legend-meta">
+                        {totalSourceSnapshots > 0 && item.count > 0
+                          ? `${item.count} · ${formatSharePct(item.count, totalSourceSnapshots)}`
+                          : item.snapshots}
+                      </span>
+                    </span>
+                  ))}
                 </div>
               </div>
+            ) : null}
 
-              {data.datahub.sources.length > 0 ? (
-                <div className="rwb-sp-chip-row">
-                  <div className="rwb-sp-row-copy">
-                    <span className="rwb-sp-row-title">来源快照分布</span>
-                  </div>
-                  <div className="rwb-sp-ops-source-chips">
-                    {data.datahub.sources.map((item) => (
-                      <span key={item.source} className="rwb-sp-ops-source-chip">
-                        <span>{item.source}</span>
-                        <span className="rwb-sp-ops-source-count">{item.snapshots}</span>
-                      </span>
+            {data.datahub.recentErrors.length > 0 ? (
+              <div className="rwb-sp-ops-err-block">
+                <button
+                  type="button"
+                  className="rwb-sp-ops-err-trigger"
+                  aria-expanded={errorsExpanded}
+                  onClick={() => setErrorsExpanded((prev) => !prev)}
+                >
+                  <span className="rwb-sp-ops-err-left">
+                    <span className="rwb-sp-dot is-danger" aria-hidden="true" />
+                    <span className="rwb-sp-ops-err-title">最近失败记录</span>
+                    <span className="rwb-sp-ops-err-sub">
+                      {data.datahub.recentErrors.length} 条 · 脱敏错误码
+                    </span>
+                  </span>
+                  <span className="rwb-sp-ops-err-toggle">
+                    <span>{errorsExpanded ? '收起' : '展开'}</span>
+                    <ShellIcon
+                      name="chevronDown"
+                      className={`rwb-sp-collapsible-chevron${errorsExpanded ? ' is-rotated' : ''}`}
+                    />
+                  </span>
+                </button>
+                {errorsExpanded ? (
+                  <div className="rwb-sp-ops-err-list">
+                    {data.datahub.recentErrors.map((errItem, idx) => (
+                      <div key={`${errItem.capability}-${idx}`} className="rwb-sp-ops-err-row">
+                        <span className="rwb-sp-ops-err-cap">
+                          {errItem.capability}
+                          <span className="rwb-sp-ops-err-src">
+                            {' '}
+                            · {errItem.source || '未知来源'}
+                          </span>
+                        </span>
+                        <span className="rwb-sp-ops-err-code">{errItem.failureCode}</span>
+                      </div>
                     ))}
                   </div>
-                </div>
-              ) : null}
+                ) : null}
+              </div>
+            ) : null}
+          </section>
 
-              {data.datahub.recentErrors.length > 0 ? (
-                <div className={`rwb-sp-ds-item${errorsExpanded ? ' is-open' : ''}`}>
-                  <button
-                    type="button"
-                    className="rwb-sp-row rwb-sp-ds-row"
-                    aria-expanded={errorsExpanded}
-                    onClick={() => setErrorsExpanded((prev) => !prev)}
-                  >
-                    <div className="rwb-sp-row-copy">
-                      <span className="rwb-sp-row-title">最近失败记录</span>
-                      <span className="rwb-sp-row-desc">仅显示脱敏错误码与来源，点击展开查看。</span>
-                    </div>
-                    <div className="rwb-sp-ds-right">
-                      <span className="rwb-sp-status-pill is-danger">
-                        <span className="rwb-sp-dot is-danger" aria-hidden="true" />
-                        <span>{data.datahub.recentErrors.length} 条</span>
-                      </span>
-                      <ShellIcon
-                        name="chevronDown"
-                        className={`rwb-sp-collapsible-chevron${errorsExpanded ? ' is-rotated' : ''}`}
-                      />
-                    </div>
-                  </button>
-                  {errorsExpanded ? (
-                    <div className="rwb-sp-subpanel">
-                      {data.datahub.recentErrors.map((errItem, idx) => (
-                        <div key={`${errItem.capability}-${idx}`} className="rwb-sp-row">
-                          <div className="rwb-sp-row-copy">
-                            <span className="rwb-sp-row-title">{errItem.capability}</span>
-                            <span className="rwb-sp-row-desc">{errItem.source || '未知来源'}</span>
-                          </div>
-                          <span className="rwb-sp-mp-model-tag">{errItem.failureCode}</span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="rwb-sp-group">
-            <div className="rwb-sp-group-header">
-              <h2 className="rwb-sp-group-title">
+          <section className="rwb-sp-ops-section" aria-label="本地存储占用">
+            <div className="rwb-sp-ops-sec-head">
+              <h2 className="rwb-sp-ops-sec-title">
                 本地存储占用
                 {totalStorageBytes > 0 ? (
-                  <span className="rwb-sp-group-count">{formatStorageBytes(totalStorageBytes)}</span>
+                  <span className="rwb-sp-ops-sec-sub">
+                    {formatStorageBytes(totalStorageBytes)}
+                  </span>
                 ) : null}
               </h2>
               {emptyStorageCount > 0 ? (
@@ -1412,42 +1426,56 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
                 </button>
               ) : null}
             </div>
-            <div className="rwb-sp-card">
-              {visibleStorage.length ? (
-                visibleStorage.map((item) => {
+
+            {totalStorageBytes > 0 && nonEmptyStorage.length > 0 ? (
+              <div className="rwb-sp-ops-dist-bar" aria-hidden="true">
+                {nonEmptyStorage.map((item, idx) => {
                   const bytes = parseStorageBytes(item.sizeLabel);
-                  const pct =
-                    maxStorageBytes > 0 && bytes > 0
-                      ? Math.max(4, Math.round((bytes / maxStorageBytes) * 100))
-                      : 0;
+                  const pct = Math.max(1.5, Math.round((bytes / totalStorageBytes) * 1000) / 10);
+                  return (
+                    <div
+                      key={item.name}
+                      className={`rwb-sp-ops-dist-seg is-tone-${idx % 4}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  );
+                })}
+              </div>
+            ) : null}
+
+            {visibleStorage.length ? (
+              <div className="rwb-sp-ops-storage-list">
+                {visibleStorage.map((item, idx) => {
+                  const bytes = parseStorageBytes(item.sizeLabel);
+                  const toneIndex = bytes > 0 ? idx % 4 : 3;
                   return (
                     <div key={item.name} className="rwb-sp-ops-storage-row">
-                      <div className="rwb-sp-ops-storage-top">
-                        <div className="rwb-sp-row-copy">
-                          <span className="rwb-sp-row-title">{item.name}</span>
-                          <span className="rwb-sp-row-desc">
-                            {item.files} · 最近 24h {item.last24hLabel}
+                      <div className="rwb-sp-ops-storage-left">
+                        <span
+                          className={`rwb-sp-ops-legend-dot is-tone-${toneIndex}`}
+                          aria-hidden="true"
+                        />
+                        <div className="rwb-sp-ops-storage-copy">
+                          <span className="rwb-sp-ops-storage-name">{item.name}</span>
+                          <span className="rwb-sp-ops-storage-meta">
+                            · {item.files} · 最近 24h {item.last24hLabel}
                           </span>
                         </div>
+                      </div>
+                      <div className="rwb-sp-ops-storage-right">
+                        <span className="rwb-sp-ops-storage-pct">
+                          {formatSharePct(bytes, totalStorageBytes)}
+                        </span>
                         <span className="rwb-sp-ops-size">{item.sizeLabel}</span>
                       </div>
-                      {pct > 0 ? (
-                        <div className="rwb-sp-ops-bar-track" aria-hidden="true">
-                          <div className="rwb-sp-ops-bar-fill" style={{ width: `${pct}%` }} />
-                        </div>
-                      ) : null}
                     </div>
                   );
-                })
-              ) : (
-                <div className="rwb-sp-row">
-                  <div className="rwb-sp-row-copy">
-                    <span className="rwb-sp-row-desc">暂无本地存储数据。</span>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
+                })}
+              </div>
+            ) : (
+              <p className="rwb-sp-ops-empty-desc">暂无本地存储数据。</p>
+            )}
+          </section>
         </>
       )}
     </div>

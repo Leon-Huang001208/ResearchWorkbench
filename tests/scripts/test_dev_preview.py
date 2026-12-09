@@ -2188,3 +2188,62 @@ class TestDevPreviewTailscaleMiddleware:
                 assert observed[-1]["path"] == "/api/research/plugins/candidates/seek-alpha"
 
         asyncio.run(_run())
+
+    def test_dev_preview_logout_and_relogin_round_trip(self, tmp_path: Path) -> None:
+        wrapped = self._build_tailscale_app(tmp_path)
+
+        async def _run() -> None:
+            transport = httpx.ASGITransport(app=wrapped)
+            async with httpx.AsyncClient(
+                transport=transport,
+                base_url="http://127.0.0.1:18088",
+                follow_redirects=False,
+            ) as client:
+                # Default logged-in state: /auth redirects back to /
+                initial_auth = await client.get("/auth")
+                assert initial_auth.status_code == 302
+                assert initial_auth.headers["location"] == "/"
+
+                # Logout sets rwb_dev_logged_out=1 cookie
+                logged_out = await client.post("/api/server/logout")
+                assert logged_out.status_code == 200
+                assert logged_out.json()["ok"] is True
+                assert "rwb_dev_logged_out=1" in logged_out.headers.get("set-cookie", "")
+
+                # While logged out: /auth renders login HTML, / redirects to /auth, /api/server/me is 401
+                auth_page = await client.get("/auth")
+                assert auth_page.status_code == 200
+                assert "login-form" in auth_page.text
+                assert "开发预览模式" in auth_page.text
+
+                root_redirect = await client.get("/")
+                assert root_redirect.status_code == 303
+                assert root_redirect.headers["location"] == "/auth"
+
+                me_unauth = await client.get("/api/server/me")
+                assert me_unauth.status_code == 401
+                assert me_unauth.json()["error"]["code"] == "login_required"
+
+                # Invalid empty login is rejected
+                bad_login = await client.post(
+                    "/api/server/login", json={"username": "", "password": ""}
+                )
+                assert bad_login.status_code == 400
+
+                # Valid login clears cookie and restores session
+                ok_login = await client.post(
+                    "/api/server/login",
+                    json={"username": "admin", "password": "preview", "return_to": "/#/market"},
+                )
+                assert ok_login.status_code == 200
+                assert ok_login.json()["ok"] is True
+                assert ok_login.json()["return_to"] == "/#/market"
+
+                me_restored = await client.get("/api/server/me")
+                assert me_restored.status_code == 200
+                assert me_restored.json()["user"]["username"] == "admin"
+
+                auth_after_login = await client.get("/auth")
+                assert auth_after_login.status_code == 302
+
+        asyncio.run(_run())

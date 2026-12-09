@@ -1861,6 +1861,7 @@ export interface SkillsWorkspaceProps {
   formMode?: '' | 'editor' | 'conversation' | 'copy' | 'manage';
   filters: {
     source: string;
+    group?: string;
     category: string;
     status: string;
     query: string;

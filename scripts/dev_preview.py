@@ -1280,10 +1280,22 @@ class DevPreviewMiddleware:
         return raw_host, parsed.hostname.lower()
 
     @staticmethod
+    def _has_cookie(scope: dict[str, Any], name: str, expected: str) -> bool:
+        for key, value in scope.get("headers", []):
+            if key.lower() != b"cookie":
+                continue
+            for part in value.decode("latin-1").split(";"):
+                k, sep, v = part.strip().partition("=")
+                if sep and k.strip() == name and v.strip() == expected:
+                    return True
+        return False
+
+    @staticmethod
     async def _send_json_error(
         send: Callable[[dict[str, Any]], Awaitable[None]],
         status_code: int,
         payload: dict[str, Any],
+        extra_headers: list[tuple[bytes, bytes]] | None = None,
     ) -> None:
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         headers = [
@@ -1292,6 +1304,8 @@ class DevPreviewMiddleware:
             (b"cache-control", b"no-store"),
             (b"x-content-type-options", b"nosniff"),
         ]
+        if extra_headers:
+            headers.extend(extra_headers)
         await send({"type": "http.response.start", "status": status_code, "headers": headers})
         await send({"type": "http.response.body", "body": body, "more_body": False})
 
@@ -1551,6 +1565,7 @@ class DevPreviewMiddleware:
                     await send({"type": "http.response.body", "body": content, "more_body": False})
                     return
 
+        logged_out = self._has_cookie(working_scope, "rwb_dev_logged_out", "1")
         dev_user = {
             "id": "dev-admin",
             "username": "admin",
@@ -1559,7 +1574,31 @@ class DevPreviewMiddleware:
             "active": True,
             "primary": True,
         }
+        if method == "GET" and path == "/" and logged_out:
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 303,
+                    "headers": [
+                        (b"location", b"/auth"),
+                        (b"cache-control", b"no-store"),
+                        (b"content-length", b"0"),
+                    ],
+                }
+            )
+            await send({"type": "http.response.body", "body": b"", "more_body": False})
+            return
         if method == "GET" and path == "/api/server/me":
+            if logged_out:
+                await self._send_json_error(
+                    send,
+                    401,
+                    {
+                        "error": {"code": "login_required", "message": "请先登录"},
+                        "dev_preview": True,
+                    },
+                )
+                return
             await self._send_json_error(
                 send,
                 200,
@@ -1632,8 +1671,63 @@ class DevPreviewMiddleware:
                 },
             )
             return
+        if method == "POST" and path == "/api/server/login":
+            chunks: list[bytes] = []
+            while True:
+                msg = await receive()
+                chunks.append(msg.get("body", b""))
+                if not msg.get("more_body", False):
+                    break
+            try:
+                body = json.loads(b"".join(chunks).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                body = {}
+            username = str(body.get("username") or "").strip()
+            password = str(body.get("password") or "")
+            if not username or not password:
+                await self._send_json_error(
+                    send,
+                    400,
+                    {"error": {"code": "invalid_credentials", "message": "请输入账号和密码"}},
+                )
+                return
+            raw_return = str(body.get("return_to") or "").strip()
+            safe_return = (
+                raw_return
+                if raw_return.startswith("/") and not raw_return.startswith("//")
+                else "/"
+            )
+            log.info("dev_preview_login", extra={"username": username})
+            await self._send_json_error(
+                send,
+                200,
+                {
+                    "ok": True,
+                    "user": {**dev_user, "username": username},
+                    "return_to": safe_return,
+                    "dev_preview": True,
+                },
+                extra_headers=[
+                    (
+                        b"set-cookie",
+                        b"rwb_dev_logged_out=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict",
+                    )
+                ],
+            )
+            return
         if method == "POST" and path == "/api/server/logout":
-            await self._send_json_error(send, 200, {"ok": True, "dev_preview": True})
+            log.info("dev_preview_logout")
+            await self._send_json_error(
+                send,
+                200,
+                {"ok": True, "dev_preview": True},
+                extra_headers=[
+                    (
+                        b"set-cookie",
+                        b"rwb_dev_logged_out=1; Path=/; HttpOnly; SameSite=Strict",
+                    )
+                ],
+            )
             return
         if path == "/api/server/plugins/candidate/seek-alpha":
             rewritten = dict(working_scope)
@@ -1651,6 +1745,28 @@ class DevPreviewMiddleware:
             await self.app(rewritten, receive, send)
             return
         if method == "GET" and path == "/auth":
+            if logged_out:
+                auth_html_path = REPO_ROOT / "app" / "research_web" / "ui" / "server-accounts.html"
+                auth_html = auth_html_path.read_text(encoding="utf-8")
+                auth_html = auth_html.replace(
+                    "请使用管理员为你创建的账号。会话和文件保存在服务器的个人空间。",
+                    f"开发预览模式（:{self.web_port}）：输入任意账号与密码（如 admin / preview）即可重新进入工作台。",
+                    1,
+                )
+                auth_bytes = auth_html.encode("utf-8")
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": 200,
+                        "headers": [
+                            (b"content-type", b"text/html; charset=utf-8"),
+                            (b"cache-control", b"no-store"),
+                            (b"content-length", str(len(auth_bytes)).encode("ascii")),
+                        ],
+                    }
+                )
+                await send({"type": "http.response.body", "body": auth_bytes, "more_body": False})
+                return
             await send(
                 {
                     "type": "http.response.start",

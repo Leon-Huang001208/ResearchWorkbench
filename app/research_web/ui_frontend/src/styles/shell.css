@@ -2488,17 +2488,17 @@
 .rwb-agent-send-btn {
   height: 1.75rem;
   padding: 0 0.75rem;
-  border: 0;
+  border: 1px solid var(--action);
   border-radius: 0.4375rem;
-  background: var(--text);
-  color: var(--canvas);
+  background: var(--action);
+  color: var(--on-action);
   font-size: 0.75rem;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
   gap: 0.3125rem;
   cursor: pointer;
-  transition: opacity 120ms ease, transform 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms ease;
 }
 
 .rwb-agent-send-btn .ui-icon {
@@ -2507,12 +2507,22 @@
 }
 
 .rwb-agent-send-btn:hover:not(:disabled) {
-  opacity: 0.88;
+  background: var(--action-hover);
+  border-color: var(--action-hover);
+  color: var(--on-action);
+}
+
+.rwb-agent-send-btn:active:not(:disabled) {
+  background: var(--action-pressed);
+  border-color: var(--action-pressed);
+  color: var(--on-action);
 }
 
 .rwb-agent-send-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
+  background: var(--disabled);
+  border-color: var(--line);
+  color: var(--disabled-text);
+  cursor: not-allowed;
 }
 
 .rwb-agent-endpoint-box {
@@ -3720,6 +3730,67 @@
   font-size: 0.65625rem;
 }
 
+/* Shared Sticky Workspace Page Header Contract */
+#app .app-shell #main .rwb-sticky-page-head {
+  position: sticky;
+  top: 0;
+  z-index: 22;
+  max-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  margin: 0 calc(-1 * var(--rwb-page-pad-x, 1.5rem)) 0.875rem;
+  padding: 0.875rem var(--rwb-page-pad-x, 1.5rem) 0.625rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  background: color-mix(in srgb, var(--canvas) 92%, transparent);
+  -webkit-backdrop-filter: blur(0.875rem) saturate(1.4);
+  backdrop-filter: blur(0.875rem) saturate(1.4);
+}
+
+#app .app-shell #main .rwb-sticky-page-head.intel-page-header {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+#app .app-shell #main .rwb-sticky-page-head .market-page-head {
+  position: static;
+  z-index: auto;
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+#app .app-shell #main .rwb-sticky-page-head > :is(
+  .asset-page-head,
+  .framework-hub-header,
+  .sim-page-header,
+  .capability-workspace-header,
+  .page-header
+) {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+#app .app-shell #main .rwb-sticky-page-head > :is(.market-tabs, .asset-topic-tabs) {
+  align-self: flex-start;
+}
+
+@media (max-width: 48rem), (max-height: 46rem) {
+  #app .app-shell #main .rwb-sticky-page-head {
+    gap: var(--space-2);
+    padding-top: 0.5625rem;
+    padding-bottom: 0.5rem;
+    margin-bottom: 0.625rem;
+  }
+}
+
 /* Market & Workspace Page Header — targeting REAL .market-page-head classes */
 #app .app-shell #main .market-page-head {
   position: sticky;
@@ -3788,32 +3859,59 @@
   color: var(--muted);
 }
 
-/* Calm T3 Code Empty State (solid subtle hairline, muted copy) */
+/* Editorial Borderless Empty State */
 #app .app-shell #main .rwb-state[data-variant='empty'] {
-  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--text) 2%, transparent);
-  padding: 2rem 1.25rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  padding: 4.5rem 1.5rem 3.5rem;
+  margin: 0 auto;
+  max-width: 28rem;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.25rem;
+  justify-content: center;
+  gap: 0.625rem;
+}
+
+:root[data-theme='light'] #app .app-shell #main .rwb-state[data-variant='empty'],
+:root[data-glass='solid'] #app .app-shell #main .rwb-state[data-variant='empty'],
+:root[data-theme='light'][data-glass='solid'] #app .app-shell #main .rwb-state[data-variant='empty'] {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 #app .app-shell #main .rwb-state[data-variant='empty'] h2,
 #app .app-shell #main .rwb-state[data-variant='empty'] h3,
 #app .app-shell #main .rwb-state[data-variant='empty'] strong {
-  font-size: 0.8125rem;
-  font-weight: 500;
-  color: var(--muted);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  color: var(--text);
   margin: 0;
 }
 
 #app .app-shell #main .rwb-state[data-variant='empty'] p {
-  font-size: 0.75rem;
-  color: color-mix(in srgb, var(--muted) 72%, transparent);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  color: var(--muted);
+  max-width: 24rem;
+  text-wrap: balance;
   margin: 0;
+}
+
+#app .app-shell #main .rwb-state[data-variant='empty'] .rwb-state-action {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-block-start: 0.625rem;
 }
 
 /* Market Event Timeline: calm neutral surfaces & consistent 1.875rem controls */
@@ -3931,6 +4029,7 @@
 :root[data-glass='solid'] .capability-workspace-subnav,
 :root[data-glass='solid'] .rwb-subnav,
 :root[data-glass='solid'] .report-workspace-tabs,
+:root[data-glass='solid'] #app .app-shell #main .rwb-sticky-page-head,
 :root[data-glass='solid'] #app .app-shell #main .market-page-head {
   background: var(--canvas);
   -webkit-backdrop-filter: none;

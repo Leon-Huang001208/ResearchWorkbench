@@ -501,7 +501,8 @@ export function skillsWorkspaceModel({
   });
 
   const filters = {
-    source: safeText(cap.source || 'all'),
+    source: safeText(cap.source || route?.capabilitySource || 'all'),
+    group: safeText(cap.group || route?.capabilityGroup || 'all'),
     category: safeText(cap.category || ''),
     status: safeText(cap.status || 'all'),
     query: safeText(cap.query || ''),

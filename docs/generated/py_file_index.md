@@ -27798,7 +27798,7 @@ Classes:
 - `DevPaths`
 - `DevPreviewMiddleware`
   - Pure ASGI wrapper distinguishing Dev Preview without buffering SSE/WS/lifespan.
-  - methods: __init__, _parse_host_header, _send_json_error, _inject_html, _merge_resident_json, _rewrite_runtime_json, _rewrite_runtime_refresh_json, __call__
+  - methods: __init__, _parse_host_header, _has_cookie, _send_json_error, _inject_html, _merge_resident_json, _rewrite_runtime_json, _rewrite_runtime_refresh_json, __call__
 
 Functions:
 - `_configure_cli_logging`

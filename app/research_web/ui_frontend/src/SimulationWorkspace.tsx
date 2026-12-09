@@ -84,20 +84,22 @@ function FrameworkHubView({
 }) {
   return (
     <section className="framework-hub" data-frameworks-hub="">
-      <header className="framework-hub-header">
-        <div>
-          <span className="eyebrow">RESEARCH SYSTEMS</span>
-          <h1>{title || '研究框架'}</h1>
-          <p>
-            {subtitle ||
-              '把核心问题、因果链、支持与反证、数据缺口组织成可重复验证的研究工作区。'}
-          </p>
-        </div>
-        <div className="framework-hub-count">
-          <strong className="mono">{String(items.length).padStart(2, '0')}</strong>
-          <span>已注册框架</span>
-        </div>
-      </header>
+      <div className="rwb-sticky-page-head">
+        <header className="framework-hub-header">
+          <div>
+            <span className="eyebrow">RESEARCH SYSTEMS</span>
+            <h1>{title || '研究框架'}</h1>
+            <p>
+              {subtitle ||
+                '把核心问题、因果链、支持与反证、数据缺口组织成可重复验证的研究工作区。'}
+            </p>
+          </div>
+          <div className="framework-hub-count">
+            <strong className="mono">{String(items.length).padStart(2, '0')}</strong>
+            <span>已注册框架</span>
+          </div>
+        </header>
+      </div>
       <ThesisSandboxPanel />
       <div className="framework-card-grid">
         {items.map((item) => {
@@ -559,15 +561,17 @@ function EtfPaperView({
 
   return (
     <section className="etf-paper-workspace" data-etf-workspace="">
-      <header className="sim-page-header">
-        <div>
-          <span className="eyebrow">ETF PAPER RESEARCH</span>
-          <h1>{title || 'ETF 策略模拟'}</h1>
-          <p className="rwb-muted">
-            {subtitle || '固定 63 交易日正动量、周频调仓、最多 3 个标的。规则待研究验证。'}
-          </p>
-        </div>
-      </header>
+      <div className="rwb-sticky-page-head">
+        <header className="sim-page-header">
+          <div>
+            <span className="eyebrow">ETF PAPER RESEARCH</span>
+            <h1>{title || 'ETF 策略模拟'}</h1>
+            <p className="rwb-muted">
+              {subtitle || '固定 63 交易日正动量、周频调仓、最多 3 个标的。规则待研究验证。'}
+            </p>
+          </div>
+        </header>
+      </div>
 
       <StatusBanner tone="warning" title="真实链路：BLOCKED">
         <p>当前只接受工程验证输入，上传资料不会授予真实数据或计算能力准入。</p>
@@ -865,23 +869,25 @@ function StrategyValidationView({
       data-strategy-validation=""
       aria-busy={Boolean(disabled || strategies.detailLoading || strategies.eventsLoading)}
     >
-      <header className="sim-page-header">
-        <div>
-          <span className="eyebrow">STRATEGY VALIDATION</span>
-          <h1>{title || '策略验证'}</h1>
-          <p className="rwb-muted">
-            {subtitle || '用冻结行情研究卖出规则及相似对照。研究结果仅用于历史分析。'}
-          </p>
-        </div>
-        <RefreshButton
-          size="sm"
-          id="strategy-refresh"
-          label="刷新历史"
-          data-strategy-action="reload"
-          disabled={disabled}
-          onClick={() => onReload?.()}
-        />
-      </header>
+      <div className="rwb-sticky-page-head">
+        <header className="sim-page-header">
+          <div>
+            <span className="eyebrow">STRATEGY VALIDATION</span>
+            <h1>{title || '策略验证'}</h1>
+            <p className="rwb-muted">
+              {subtitle || '用冻结行情研究卖出规则及相似对照。研究结果仅用于历史分析。'}
+            </p>
+          </div>
+          <RefreshButton
+            size="sm"
+            id="strategy-refresh"
+            label="刷新历史"
+            data-strategy-action="reload"
+            disabled={disabled}
+            onClick={() => onReload?.()}
+          />
+        </header>
+      </div>
 
       <GlassCard title="冻结行情" compact>
         <form

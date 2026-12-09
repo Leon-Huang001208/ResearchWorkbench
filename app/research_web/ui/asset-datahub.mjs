@@ -310,6 +310,540 @@ export function normalizeNavRows(rawRows = [], symbol = '') {
   return out;
 }
 
+export const INTRADAY_PERIODS = Object.freeze(['timeshare', 'multiday', '1m', '5m', '15m', '30m', '60m', '120m']);
+const MINUTE_BAR_PERIODS = new Set(['1m', '5m', '15m', '30m', '60m', '120m']);
+const MINUTE_LOOKBACK_DAYS = Object.freeze({
+  '1m': 7,
+  '5m': 25,
+  '15m': 45,
+  '30m': 90,
+  '60m': 150,
+  '120m': 260,
+});
+
+function formatMinuteIso(raw) {
+  const s = String(raw || '').trim();
+  const m = /^(\d{4})[-/](\d{2})[-/](\d{2})[T ](\d{2}):(\d{2})/.exec(s);
+  if (!m) return '';
+  return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+08:00`;
+}
+
+/**
+ * Normalize intraday / minute K-line rows into strict `+08:00` timestamped bars for ECharts & indicators.
+ * Merges TinySoft's standalone `09:25` call-auction bar into the same trading day's first regular-session
+ * bar (preserving true open/high/low and conserving total daily volume/amount — Wind/TDX convention).
+ */
+export function normalizeMinuteBars(rawRows = [], symbol = '', { mergeCallAuction = true } = {}) {
+  const byTs = new Map();
+  for (const row of Array.isArray(rawRows) ? rawRows : []) {
+    if (!row || typeof row !== 'object') continue;
+    const rawTs = row['时间'] ?? row.datetime ?? row.time ?? row.date ?? row.trade_time ?? '';
+    const ts = formatMinuteIso(rawTs);
+    if (!ts) continue;
+    const close = toNum(row.close ?? row.price ?? row['收盘'] ?? row['最新价']);
+    if (close === null || close <= 0) continue;
+    const open = toNum(row.open ?? row['开盘']) ?? close;
+    const high = toNum(row.high ?? row['最高']) ?? Math.max(open, close);
+    const low = toNum(row.low ?? row['最低']) ?? Math.min(open, close);
+    if (open <= 0 || low <= 0) continue;
+    const adjHigh = Math.max(high, open, close);
+    const adjLow = Math.min(low, open, close);
+    const volume = Math.max(0, toNum(row.vol ?? row.volume ?? row['成交量']) ?? 0);
+    const amount = toNum(row.amount ?? row.turnover ?? row['成交额']);
+    let vwap = toNum(row.vwap ?? row.avg_price);
+    if (vwap === null && amount !== null && volume > 0) {
+      const candidate = amount / volume;
+      if (candidate >= adjLow * 0.92 && candidate <= adjHigh * 1.08) vwap = candidate;
+    }
+    byTs.set(ts, {
+      asset: symbol || String(row.asset || ''),
+      date: ts,
+      open,
+      high: adjHigh,
+      low: adjLow,
+      close,
+      volume,
+      ...(amount !== null && amount >= 0 ? { amount } : {}),
+      ...(vwap !== null ? { vwap } : {}),
+    });
+  }
+  const sorted = [...byTs.values()].sort((a, b) => a.date.localeCompare(b.date));
+  if (!mergeCallAuction || sorted.length < 2) return sorted;
+
+  const merged = [];
+  for (let i = 0; i < sorted.length; i += 1) {
+    const cur = sorted[i];
+    const curDay = cur.date.slice(0, 10);
+    const curTime = cur.date.slice(11, 16);
+    const next = sorted[i + 1];
+    if (
+      curTime >= '09:15' &&
+      curTime < '09:30' &&
+      next &&
+      next.date.slice(0, 10) === curDay &&
+      next.date.slice(11, 16) >= '09:30'
+    ) {
+      const nextHigh = Math.max(cur.high, next.high);
+      const nextLow = Math.min(cur.low, next.low);
+      const nextVol = (cur.volume || 0) + (next.volume || 0);
+      const hasAmt = cur.amount !== undefined || next.amount !== undefined;
+      const nextAmt = hasAmt ? (cur.amount || 0) + (next.amount || 0) : undefined;
+      let nextVwap = next.vwap;
+      if (nextAmt !== undefined && nextVol > 0) {
+        const cand = nextAmt / nextVol;
+        if (cand >= nextLow * 0.92 && cand <= nextHigh * 1.08) nextVwap = cand;
+      }
+      sorted[i + 1] = {
+        ...next,
+        open: cur.open,
+        high: nextHigh,
+        low: nextLow,
+        volume: nextVol,
+        ...(nextAmt !== undefined ? { amount: nextAmt } : {}),
+        ...(nextVwap !== undefined ? { vwap: nextVwap } : {}),
+      };
+      continue;
+    }
+    merged.push(cur);
+  }
+  return merged;
+}
+
+function generateTradingDaySlots() {
+  const slots = ['09:30'];
+  for (let mins = 9 * 60 + 31; mins <= 11 * 60 + 30; mins += 1) {
+    slots.push(`${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`);
+  }
+  for (let mins = 13 * 60 + 1; mins <= 15 * 60; mins += 1) {
+    slots.push(`${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`);
+  }
+  return slots;
+}
+const FULL_DAY_MINUTE_SLOTS = Object.freeze(generateTradingDaySlots()); // 241 slots: 09:30 open + 120 morning + 120 afternoon
+
+/**
+ * Build Wind-style intraday time-sharing timeline (single-day 242-slot or N-day equal-width 2..10 days)
+ * with cumulative VWAP average line (reset per day), per-minute volume direction, and reference prevClose.
+ */
+export function buildIntradayTimeline(rawBars = [], { prevClose = null, multiDay = false, days = 5 } = {}) {
+  const bars = Array.isArray(rawBars) ? rawBars : [];
+  const requestedDays = multiDay ? Math.max(2, Math.min(10, Math.round(Number(days) || 5))) : 1;
+  if (!bars.length) {
+    return {
+      multiDay: Boolean(multiDay),
+      days: requestedDays,
+      dates: [],
+      labels: [],
+      points: [],
+      prevClose: toNum(prevClose),
+      dayStarts: [],
+      dayRanges: [],
+      tradeDays: [],
+      lastValidIndex: -1,
+    };
+  }
+
+  const byDay = new Map();
+  for (const bar of bars) {
+    const day = String(bar?.date || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(bar);
+  }
+  const allDays = [...byDay.keys()].sort();
+  if (!allDays.length) {
+    return {
+      multiDay: Boolean(multiDay),
+      days: requestedDays,
+      dates: [],
+      labels: [],
+      points: [],
+      prevClose: toNum(prevClose),
+      dayStarts: [],
+      dayRanges: [],
+      tradeDays: [],
+      lastValidIndex: -1,
+    };
+  }
+
+  /** Build one equal-width 241-slot trading day (`09:30`, `09:31..11:30`, `13:01..15:00`) with fresh daily VWAP. */
+  const buildSingleDaySlots = (day, dayBars, seedPrevPrice, fillToEnd = false) => {
+    const slotMap = new Map();
+    let callAuction = null;
+    for (const b of dayBars) {
+      const hhmm = String(b.date || '').slice(11, 16);
+      if (hhmm === '09:25') {
+        callAuction = b;
+      } else if (hhmm === '13:00') {
+        // Fold any rare 13:00 tick into 13:01 slot if 13:01 is absent
+        if (!slotMap.has('13:01')) slotMap.set('13:01', b);
+      } else if (hhmm >= '09:30' && hhmm <= '15:00') {
+        slotMap.set(hhmm, b);
+      }
+    }
+    if (callAuction && !slotMap.has('09:30')) {
+      slotMap.set('09:30', { ...callAuction, date: `${day}T09:30:00+08:00` });
+    }
+    // TinySoft 1m bars start at 09:31 (after merging 09:25 open into 09:31); seed 09:30 with true opening price so no day starts with a null gap.
+    if (!slotMap.has('09:30') && dayBars.length) {
+      const openPrice = toNum(dayBars[0]?.open) ?? toNum(dayBars[0]?.close);
+      if (openPrice !== null) {
+        slotMap.set('09:30', {
+          date: `${day}T09:30:00+08:00`,
+          open: openPrice,
+          high: openPrice,
+          low: openPrice,
+          close: openPrice,
+          volume: 0,
+          amount: 0,
+        });
+      }
+    }
+    const dayLabels = [...FULL_DAY_MINUTE_SLOTS];
+    const dayDates = dayLabels.map((hhmm) => `${day}T${hhmm}:00+08:00`);
+    const dayPoints = new Array(dayLabels.length).fill(null);
+    const dayPrevClose = seedPrevPrice ?? toNum(dayBars[0]?.open) ?? toNum(dayBars[0]?.close);
+
+    let lastSlotIdx = -1;
+    for (let i = 0; i < dayLabels.length; i += 1) {
+      if (slotMap.has(dayLabels[i])) lastSlotIdx = i;
+    }
+    const effectiveEnd = fillToEnd && lastSlotIdx >= 0 ? dayLabels.length - 1 : lastSlotIdx;
+
+    let cumVol = 0;
+    let cumAmt = 0;
+    let cumWeighted = 0;
+    let prevPrice = dayPrevClose;
+    let lastObservedPrice = prevPrice;
+    for (let i = 0; i <= effectiveEnd; i += 1) {
+      const hhmm = dayLabels[i];
+      const bar = slotMap.get(hhmm);
+      if (!bar) {
+        if (lastObservedPrice !== null && i > 0 && dayPoints[i - 1]) {
+          dayPoints[i] = {
+            date: dayDates[i],
+            time: multiDay ? `${day.slice(5)} ${hhmm}` : hhmm,
+            hhmm,
+            day,
+            dayPrevClose,
+            close: lastObservedPrice,
+            avg: dayPoints[i - 1].avg,
+            volume: 0,
+            amount: 0,
+            dir: 0,
+          };
+        }
+        continue;
+      }
+      const close = toNum(bar.close);
+      const vol = Math.max(0, toNum(bar.volume) ?? 0);
+      const amt = toNum(bar.amount);
+      if (close !== null) {
+        cumVol += vol;
+        if (amt !== null && amt > 0) cumAmt += amt;
+        cumWeighted += close * (vol > 0 ? vol : 1);
+      }
+      let avg = null;
+      if (cumAmt > 0 && cumVol > 0) {
+        const cand = cumAmt / cumVol;
+        if (close !== null && cand >= close * 0.7 && cand <= close * 1.3) avg = cand;
+      }
+      if (avg === null) {
+        const denom = cumVol > 0 ? cumVol : i + 1;
+        avg = denom > 0 ? cumWeighted / denom : close;
+      }
+      const dir = close !== null && prevPrice !== null ? (close >= prevPrice ? 1 : -1) : 0;
+      dayPoints[i] = {
+        date: dayDates[i],
+        time: multiDay ? `${day.slice(5)} ${hhmm}` : hhmm,
+        hhmm,
+        day,
+        dayPrevClose,
+        close,
+        open: toNum(bar.open) ?? close,
+        high: toNum(bar.high) ?? close,
+        low: toNum(bar.low) ?? close,
+        avg: avg !== null ? Number(avg.toFixed(4)) : close,
+        volume: vol,
+        amount: amt ?? (close !== null ? close * vol : 0),
+        dir,
+      };
+      if (close !== null) {
+        prevPrice = close;
+        lastObservedPrice = close;
+      }
+    }
+    return {
+      dayDates,
+      dayLabels: multiDay ? dayLabels.map((hhmm) => `${day.slice(5)} ${hhmm}`) : dayLabels,
+      dayPoints,
+      lastSlotIdx: effectiveEnd,
+      endPrice: lastObservedPrice,
+    };
+  };
+
+  if (!multiDay) {
+    const targetDay = allDays.at(-1);
+    const dayBars = byDay.get(targetDay) || [];
+    const refPrevClose =
+      toNum(prevClose) ??
+      (allDays.length >= 2 ? toNum(byDay.get(allDays.at(-2))?.at(-1)?.close) : null) ??
+      toNum(dayBars[0]?.open) ??
+      toNum(dayBars[0]?.close);
+    const built = buildSingleDaySlots(targetDay, dayBars, refPrevClose, false);
+    return {
+      multiDay: false,
+      days: 1,
+      dates: built.dayDates,
+      labels: built.dayLabels,
+      points: built.dayPoints,
+      prevClose: refPrevClose,
+      dayStarts: [{ index: 0, day: targetDay, label: targetDay.slice(5) }],
+      dayRanges: [{ start: 0, end: built.dayPoints.length - 1, day: targetDay }],
+      tradeDays: [targetDay],
+      lastValidIndex: built.lastSlotIdx,
+    };
+  }
+
+  // Multi-day (2..10 trading days): every day gets an equal 242-slot width,
+  // and the latest trading day preserves empty afternoon space just like Wind.
+  const selectedDays = allDays.slice(-requestedDays);
+  const priorDayIndex = allDays.length - selectedDays.length - 1;
+  const refPrevClose =
+    (priorDayIndex >= 0 ? toNum(byDay.get(allDays[priorDayIndex])?.at(-1)?.close) : null) ??
+    toNum(byDay.get(selectedDays[0])?.[0]?.open) ??
+    toNum(prevClose);
+
+  const dates = [];
+  const labels = [];
+  const points = [];
+  const dayStarts = [];
+  const dayRanges = [];
+  let runningPrevPrice = refPrevClose;
+  let lastValidIndex = -1;
+
+  for (let dIdx = 0; dIdx < selectedDays.length; dIdx += 1) {
+    const day = selectedDays[dIdx];
+    const isLastDay = dIdx === selectedDays.length - 1;
+    const dayBars = byDay.get(day) || [];
+    if (!dayBars.length) continue;
+    const startOffset = points.length;
+    dayStarts.push({ index: startOffset, day, label: day.slice(5) });
+    const built = buildSingleDaySlots(day, dayBars, runningPrevPrice, !isLastDay);
+    for (let i = 0; i < built.dayPoints.length; i += 1) {
+      dates.push(built.dayDates[i]);
+      labels.push(built.dayLabels[i]);
+      points.push(built.dayPoints[i]);
+    }
+    dayRanges.push({ start: startOffset, end: startOffset + built.dayPoints.length - 1, day });
+    if (built.lastSlotIdx >= 0) {
+      lastValidIndex = startOffset + built.lastSlotIdx;
+    }
+    if (built.endPrice !== null) runningPrevPrice = built.endPrice;
+  }
+
+  return {
+    multiDay: true,
+    days: selectedDays.length,
+    dates,
+    labels,
+    points,
+    prevClose: refPrevClose,
+    dayStarts,
+    dayRanges,
+    tradeDays: selectedDays,
+    lastValidIndex,
+  };
+}
+
+/**
+ * Return true during A-share live trading windows in Asia/Shanghai time:
+ * Mon–Fri 09:15–11:32 (call auction + morning) and 12:58–15:02 (afternoon).
+ */
+export function isAShareTradingSession(now = new Date()) {
+  const dt = now instanceof Date ? now : new Date(now);
+  if (Number.isNaN(dt.getTime())) return false;
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Shanghai',
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(dt);
+    const weekday = parts.find((p) => p.type === 'weekday')?.value || '';
+    if (weekday === 'Sat' || weekday === 'Sun') return false;
+    const rawHour = Number(parts.find((p) => p.type === 'hour')?.value);
+    const minute = Number(parts.find((p) => p.type === 'minute')?.value);
+    if (!Number.isFinite(rawHour) || !Number.isFinite(minute)) return false;
+    const hour = rawHour === 24 ? 0 : rawHour;
+    const mins = hour * 60 + minute;
+    return (mins >= 9 * 60 + 15 && mins <= 11 * 60 + 32) || (mins >= 12 * 60 + 58 && mins <= 15 * 60 + 2);
+  } catch {
+    return false;
+  }
+}
+
+/** Merge a raw single-stock or market-snapshot quote row into a normalized quote object. */
+export function normalizeLiveQuotePatch(row, prev = {}, provider = '') {
+  if (!row || typeof row !== 'object') return prev || {};
+  const close = toNum(row.close ?? row.price ?? row['收盘']) ?? toNum(prev.close ?? prev.price);
+  const open = toNum(row.open ?? row['开盘']) ?? toNum(prev.open);
+  const high = toNum(row.high ?? row['最高']) ?? toNum(prev.high);
+  const low = toNum(row.low ?? row['最低']) ?? toNum(prev.low);
+  const rawChange = toNum(row.change);
+  const yclose =
+    toNum(row.yclose ?? row.prev_close ?? row['昨收']) ??
+    (close !== null && rawChange !== null ? Number((close - rawChange).toFixed(4)) : null) ??
+    toNum(prev.yclose ?? prev.prev_close);
+  const change =
+    rawChange ?? (close !== null && yclose !== null && yclose > 0 ? Number((close - yclose).toFixed(4)) : toNum(prev.change));
+  const change_pct =
+    toNum(row.change_pct) ??
+    (change !== null && yclose !== null && yclose > 0 ? Number(((change / yclose) * 100).toFixed(2)) : toNum(prev.change_pct));
+  const amplitude_pct =
+    toNum(row.amplitude_pct) ??
+    (high !== null && low !== null && yclose !== null && yclose > 0
+      ? Number((((high - low) / yclose) * 100).toFixed(2))
+      : toNum(prev.amplitude_pct));
+  const vol = toNum(row.vol ?? row.volume ?? row['成交量']) ?? toNum(prev.vol ?? prev.volume);
+  const amount = toNum(row.amount ?? row.turnover ?? row['成交额']) ?? toNum(prev.amount);
+  const dateStr =
+    String(row['时间'] || row.date || row.trade_date || prev['时间'] || prev.date || '').slice(0, 10) || daysAgoYmd(0);
+  const cleanName = String(row.name || row['简称'] || prev.name || prev['简称'] || '').replace(/\s+/g, '');
+  return {
+    ...prev,
+    ...row,
+    ...(cleanName ? { name: cleanName } : {}),
+    ...(close !== null ? { close, price: close } : {}),
+    ...(open !== null ? { open } : {}),
+    ...(high !== null ? { high } : {}),
+    ...(low !== null ? { low } : {}),
+    ...(yclose !== null ? { yclose } : {}),
+    ...(change !== null ? { change } : {}),
+    ...(change_pct !== null ? { change_pct } : {}),
+    ...(amplitude_pct !== null ? { amplitude_pct } : {}),
+    ...(vol !== null ? { vol, volume: vol } : {}),
+    ...(amount !== null ? { amount } : {}),
+    date: dateStr,
+    '时间': dateStr,
+    ...(provider ? { _provider: provider } : {}),
+  };
+}
+
+/**
+ * Stitch today's live intraday quote onto the right end of preview daily bars
+ * so the 60-day mini chart and its high/low stay consistent with live intraday price.
+ */
+export function appendLivePreviewBar(bars = [], quote = null, symbol = '') {
+  if (!Array.isArray(bars) || !bars.length || !quote || typeof quote !== 'object') {
+    return Array.isArray(bars) ? bars : [];
+  }
+  const rawDate = String(
+    quote['时间'] || quote.date || quote.trade_date || quote.quote_trade_date || quote.as_of || '',
+  ).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return bars;
+  const last = bars.at(-1);
+  const lastDate = String(last?.date || '').slice(0, 10);
+  if (!lastDate || rawDate < lastDate) return bars;
+  const close = toNum(quote.close ?? quote.price ?? quote['收盘']);
+  if (close === null || close <= 0) return bars;
+  const open = toNum(quote.open ?? quote['开盘']) ?? close;
+  const high = toNum(quote.high ?? quote['最高']) ?? Math.max(open, close);
+  const low = toNum(quote.low ?? quote['最低']) ?? Math.min(open, close);
+  if (open <= 0 || low <= 0) return bars;
+  const liveBar = {
+    asset: symbol || last?.asset || '',
+    date: rawDate,
+    open,
+    high: Math.max(high, open, close),
+    low: Math.min(low, open, close),
+    close,
+    volume: Math.max(0, toNum(quote.vol ?? quote.volume ?? quote['成交量']) ?? 0),
+  };
+  if (rawDate === lastDate) {
+    return [...bars.slice(0, -1), { ...last, ...liveBar }];
+  }
+  return [...bars, liveBar].slice(-60);
+}
+
+/**
+ * Filter out false-positive stock news hits from full-text code search (e.g. `600000.SH`
+ * matching "回购股份600000股" in another company's announcement) and rank by relevance + recency.
+ */
+export function filterAndRankStockNews(rows = [], { symbol = '', name = '' } = {}) {
+  if (!Array.isArray(rows) || !rows.length) return [];
+  const sym = normalizeAssetSymbol(symbol);
+  const code = sym ? sym.split('.')[0] : '';
+  const cleanName = String(name || '')
+    .trim()
+    .replace(/^(?:\*?ST|N|C|XD|XR|DR)/i, '')
+    .replace(/-[UW]$/i, '')
+    .trim();
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const isSixDigit = /^\d{6}$/.test(code);
+  const codeWithOptionalComma = isSixDigit ? `${code.slice(0, 3)},?${code.slice(3)}` : esc(code);
+  const qtyRe = isSixDigit
+    ? new RegExp(
+        `(?<!\\d)${codeWithOptionalComma}\\s*(?:万|亿)?(?:股|份|手|元|美元|港元|吨|台|辆|套|件|个|名|人|次|家|米|平方米|㎡|公里|千瓦|兆瓦|%|％)`,
+        'g',
+      )
+    : null;
+  const qualRe = isSixDigit
+    ? new RegExp(`(?:${esc(sym)}|[（(]\\s*${esc(code)}(?:\\.[A-Z]{2})?\\s*[）)]|(?:SH|SZ|BJ)${esc(code)})`, 'i')
+    : null;
+  const bareRe = isSixDigit ? new RegExp(`(?<!\\d)${esc(code)}(?!\\d)`) : null;
+  const otherCompanyPrefixRe = /^([\u4e00-\u9fa5A-Za-z0-9*]{2,8})[：:]/;
+
+  const scored = [];
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const title = String(row.title || '');
+    const summary = String(row.summary || '');
+    const text = `${title} ${summary}`;
+    const inTitle = Boolean(cleanName.length >= 2 && title.includes(cleanName));
+    const inSummary = Boolean(cleanName.length >= 2 && summary.includes(cleanName));
+    const hasQual = Boolean(qualRe && qualRe.test(text));
+
+    let tier = 1;
+    if (inTitle) {
+      tier = 3;
+    } else if (inSummary || hasQual) {
+      tier = 2;
+    } else if (qtyRe && bareRe) {
+      qtyRe.lastIndex = 0;
+      const hasQty = qtyRe.test(text);
+      qtyRe.lastIndex = 0;
+      const stripped = hasQty ? text.replace(qtyRe, '') : text;
+      const hasBareAfter = bareRe.test(stripped);
+      if (hasQty && !hasBareAfter) continue;
+      const prefixMatch = otherCompanyPrefixRe.exec(title.trim());
+      if (
+        prefixMatch &&
+        cleanName.length >= 2 &&
+        !cleanName.includes(prefixMatch[1]) &&
+        !prefixMatch[1].includes(cleanName) &&
+        !hasBareAfter
+      ) {
+        continue;
+      }
+      tier = 1;
+    }
+
+    scored.push({
+      row,
+      tier,
+      publishedAt: String(row.published_at || row.date || ''),
+    });
+  }
+
+  scored.sort((a, b) => {
+    if (b.tier !== a.tier) return b.tier - a.tier;
+    return b.publishedAt.localeCompare(a.publishedAt);
+  });
+  return scored.map((item) => item.row);
+}
+
 function createEmptySnapshot(symbol = '', assetType = 'stock') {
   const resolvedType = detectAssetType(symbol, assetType);
   return {
@@ -322,6 +856,13 @@ function createEmptySnapshot(symbol = '', assetType = 'stock') {
     klineMeta: null,
     klineAdjustment: resolvedType === 'stock' ? DEFAULT_KLINE_ADJUSTMENT : 'none',
     klineByAdjustment: {},
+    activePeriod: 'day',
+    multidayCount: 5,
+    intradayByPeriod: {},
+    intradayLoading: false,
+    intradayError: '',
+    activeMinuteRows: [],
+    activeTimeshareTimeline: null,
     profile: null,
     profileMeta: null,
     fundProfile: [],
@@ -425,12 +966,16 @@ function mergeUniqueResearch(existing = [], incoming = []) {
 const isBusyLimitation = (text) => /provider_busy|busy/i.test(String(text || ''));
 const delayMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function createAssetDataHubController({ api, onChange = () => {} } = {}) {
+export function createAssetDataHubController({ api, onChange = () => {}, retryDelaysMs = [350, 750, 1300] } = {}) {
   const cache = new Map();
   const topicInflight = new Map();
   const watchlistQuoteCache = new Map();
   const previewKlineCache = new Map();
   const previewAttemptTs = new Map();
+  const previewTimeshareCache = new Map();
+  let previewTsGen = 0;
+  let previewTsInflightSym = '';
+  let previewTsInflightPromise = null;
   let previewGen = 0;
   let previewInflightSym = '';
   let previewInflightPromise = null;
@@ -454,6 +999,9 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
     watchlistLoading: false,
     previewSymbol: '',
     previewBars: [],
+    previewTimeshareSymbol: '',
+    previewTimeshareTimeline: null,
+    previewTimeshareLoading: false,
   };
   let marketSnapshotMap = new Map();
   let marketSnapshotTs = 0;
@@ -498,7 +1046,84 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
     state.watchlistLoading = false;
   }
 
-  async function callTool(toolName, args, { scope = 'market', refresh = false, signal } = {}) {
+  const marketQueueHigh = [];
+  const marketQueueLow = [];
+  let marketLaneActive = false;
+
+  const isTinysoftMarketCall = (toolName, args) =>
+    toolName === 'get_stock_kline'
+    || toolName === 'get_index_kline'
+    || (toolName === 'get_stock_quote' && args?.exchange !== 'ALL')
+    || (toolName === 'get_index_quote' && Boolean(args?.begin));
+
+  const supportsIntradayFor = (sym, type) =>
+    (type === 'stock' && isCnEquitySymbol(sym))
+    || (type === 'index' && /\.(SH|SZ|BJ)$/i.test(String(sym || '')));
+
+  const isProviderBusyResult = (res) => {
+    if (!res || res.ok) return false;
+    const lims = Array.isArray(res.raw?.limitations) ? res.raw.limitations : [];
+    return lims.some((item) => /provider_busy/i.test(String(item || ''))) || /provider_busy|busy|繁忙/i.test(String(res.limitation || ''));
+  };
+
+  function sleepWithSignal(ms, signal) {
+    if (!(ms > 0)) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(signal.reason || new DOMException('Aborted', 'AbortError'));
+        return;
+      }
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(signal.reason || new DOMException('Aborted', 'AbortError'));
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener?.('abort', onAbort);
+        resolve();
+      }, ms);
+      signal?.addEventListener?.('abort', onAbort, { once: true });
+    });
+  }
+
+  function pumpMarketLane() {
+    if (marketLaneActive) return;
+    const next = marketQueueHigh.shift() || marketQueueLow.shift();
+    if (!next) return;
+    if (next.signal?.aborted) {
+      next.reject(next.signal.reason || new DOMException('Aborted', 'AbortError'));
+      pumpMarketLane();
+      return;
+    }
+    marketLaneActive = true;
+    Promise.resolve()
+      .then(() => next.fn())
+      .then(
+        (val) => {
+          marketLaneActive = false;
+          next.resolve(val);
+          pumpMarketLane();
+        },
+        (err) => {
+          marketLaneActive = false;
+          next.reject(err);
+          pumpMarketLane();
+        },
+      );
+  }
+
+  function runInMarketLane(fn, { priority = 'high', skipIfBusy = false, signal } = {}) {
+    if (skipIfBusy && (marketLaneActive || marketQueueHigh.length > 0)) {
+      return Promise.resolve({ ok: false, rows: [], provider: 'tinysoft', status: 'skipped_busy', limitation: 'provider_busy', raw: { limitations: ['provider_busy'] }, skipped: true });
+    }
+    return new Promise((resolve, reject) => {
+      const item = { fn, resolve, reject, signal };
+      if (priority === 'low') marketQueueLow.push(item);
+      else marketQueueHigh.push(item);
+      pumpMarketLane();
+    });
+  }
+
+  async function callToolOnce(toolName, args, { scope = 'market', refresh = false, signal } = {}) {
     const response = await executeDataTool(
       api,
       toolName,
@@ -516,6 +1141,28 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
       limitation: extractLimitation(response),
       raw: response,
     };
+  }
+
+  async function callTool(toolName, args, { scope = 'market', refresh = false, signal, priority = 'high', skipIfBusy = false, retries = null } = {}) {
+    if (!isTinysoftMarketCall(toolName, args)) {
+      return callToolOnce(toolName, args, { scope, refresh, signal });
+    }
+    const maxRetries = retries !== null ? retries : (priority === 'low' ? 0 : retryDelaysMs.length);
+    let lastRes = null;
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      if (signal?.aborted) throw signal.reason || new DOMException('Aborted', 'AbortError');
+      const res = await runInMarketLane(
+        () => callToolOnce(toolName, args, { scope, refresh, signal }),
+        { priority, skipIfBusy: attempt === 0 && skipIfBusy, signal },
+      );
+      lastRes = res;
+      if (!isProviderBusyResult(res) || res.skipped || attempt >= maxRetries) {
+        return res;
+      }
+      const delay = retryDelaysMs[attempt] ?? retryDelaysMs.at(-1) ?? 500;
+      await sleepWithSignal(delay, signal);
+    }
+    return lastRes;
   }
 
   function parseFundProfileMap(rows = []) {
@@ -1297,9 +1944,19 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
             );
             if (!isCurrent()) return;
             if (res.ok && res.rows.length) {
-              entry.news = res.rows;
+              const stockName =
+                entry.quote?.name ||
+                entry.profile?.SECURITY_NAME_ABBR ||
+                entry.profile?.ORG_NAME_CN ||
+                state.watchlistQuotes[symbol]?.name ||
+                marketSnapshotMap?.get(symbol)?.name ||
+                lookupCatalogAsset(symbol)?.name ||
+                '';
+              const filteredNews = filterAndRankStockNews(res.rows, { symbol, name: stockName });
+              entry.news = filteredNews;
               entry.newsMeta = { provider: res.provider, asOf: res.asOf, status: res.status };
-              delete entry.errors.news;
+              if (filteredNews.length) delete entry.errors.news;
+              else entry.errors.news = '暂无直接关联个股资讯';
             } else {
               entry.errors.news = res.limitation || '暂无个股资讯';
             }
@@ -2031,6 +2688,13 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
             const row = res.rows[0];
             watchlistQuoteCache.set(sym, { row, provider: res.provider, ts: Date.now() });
             state.watchlistQuotes = { ...state.watchlistQuotes, [sym]: { ...row, _provider: res.provider } };
+            if (state.previewSymbol === sym && state.previewBars.length) {
+              const stitched = appendLivePreviewBar(state.previewBars, row, sym);
+              if (stitched !== state.previewBars) {
+                state.previewBars = stitched;
+                previewKlineCache.set(sym, stitched);
+              }
+            }
             onChange();
           }
         } catch (err) {
@@ -2321,8 +2985,17 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
     try {
       let rows = [];
       if (mode === 'news') {
-        const res = await callTool('get_stock_news', { asset: sym, limit: 8 }, { scope: 'intel', refresh });
-        if (res.ok && Array.isArray(res.rows)) rows = res.rows;
+        const res = await callTool('get_stock_news', { asset: sym, limit: 20 }, { scope: 'intel', refresh });
+        if (res.ok && Array.isArray(res.rows)) {
+          const stockName =
+            state.watchlistQuotes[sym]?.name ||
+            marketSnapshotMap?.get(sym)?.name ||
+            stockEntry?.quote?.name ||
+            stockEntry?.profile?.SECURITY_NAME_ABBR ||
+            lookupCatalogAsset(sym)?.name ||
+            '';
+          rows = filterAndRankStockNews(res.rows, { symbol: sym, name: stockName });
+        }
       } else if (mode === 'announcements') {
         try {
           const disc = await callTool(
@@ -2371,18 +3044,23 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
     if (previewInflightSym === sym && previewInflightPromise) {
       return previewInflightPromise;
     }
+    const liveQuoteFor = (targetSym) =>
+      state.watchlistQuotes[targetSym] || marketSnapshotMap?.get(targetSym) || null;
     const cachedPreview = previewKlineCache.get(sym);
     if (cachedPreview?.length) {
-      if (state.previewSymbol !== sym || state.previewBars !== cachedPreview) {
+      const mergedCached = type === 'stock' ? appendLivePreviewBar(cachedPreview, liveQuoteFor(sym), sym) : cachedPreview;
+      if (mergedCached !== cachedPreview) previewKlineCache.set(sym, mergedCached);
+      if (state.previewSymbol !== sym || state.previewBars !== mergedCached) {
         state.previewSymbol = sym;
-        state.previewBars = cachedPreview;
+        state.previewBars = mergedCached;
         onChange();
       }
       return;
     }
     const cachedEntry = cache.get(`${type}:${sym}`);
     if (cachedEntry?.klineRows?.length) {
-      const recent = cachedEntry.klineRows.slice(-60);
+      const baseRecent = cachedEntry.klineRows.slice(-60);
+      const recent = type === 'stock' ? appendLivePreviewBar(baseRecent, liveQuoteFor(sym), sym) : baseRecent;
       previewKlineCache.set(sym, recent);
       if (state.previewSymbol !== sym || state.previewBars !== recent) {
         state.previewSymbol = sym;
@@ -2452,7 +3130,8 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
           }
         }
         if (bars.length) {
-          const recent = bars.slice(-60);
+          const baseRecent = bars.slice(-60);
+          const recent = type === 'stock' ? appendLivePreviewBar(baseRecent, liveQuoteFor(sym), sym) : baseRecent;
           previewKlineCache.set(sym, recent);
           const sparkPoints = recent.map((b) => toNum(b?.close)).filter((v) => v !== null).slice(-20);
           if (sparkPoints.length >= 2) {
@@ -2480,6 +3159,90 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
     if (prevSym !== sym || hadBars) {
       onChange();
     }
+    return task;
+  }
+
+  /** Fetch today's intraday timeshare timeline for the right-side preview mini-chart (stocks & CN indices). */
+  async function loadPreviewTimeshare(rawSymbol, { assetType = '', refresh = false } = {}) {
+    const sym = normalizeAssetSymbol(rawSymbol);
+    if (!sym) return null;
+    const type = detectAssetType(sym, assetType || 'stock');
+    if (!supportsIntradayFor(sym, type)) return null;
+    if (!refresh && previewTsInflightSym === sym && previewTsInflightPromise) {
+      return previewTsInflightPromise;
+    }
+    const cached = previewTimeshareCache.get(sym);
+    const liveQ = state.watchlistQuotes?.[sym] || marketSnapshotMap?.get?.(sym) || cache.get(`${type}:${sym}`)?.quote || null;
+    const prevCloseRef =
+      toNum(liveQ?.yclose ?? liveQ?.prev_close ?? liveQ?.['昨收'])
+      ?? toNum(previewKlineCache.get(sym)?.at(-1)?.close)
+      ?? toNum(cache.get(`${type}:${sym}`)?.klineRows?.at(-1)?.close);
+    if (!refresh && cached?.timeline && Date.now() - cached.ts <= 25000) {
+      if (state.previewTimeshareSymbol !== sym || state.previewTimeshareTimeline !== cached.timeline || state.previewTimeshareLoading) {
+        state.previewTimeshareSymbol = sym;
+        state.previewTimeshareTimeline = cached.timeline;
+        state.previewTimeshareLoading = false;
+        onChange();
+      }
+      return cached.timeline;
+    }
+    const ticket = ++previewTsGen;
+    previewTsInflightSym = sym;
+    state.previewTimeshareSymbol = sym;
+    state.previewTimeshareTimeline = cached?.timeline || null;
+    state.previewTimeshareLoading = !cached?.timeline;
+    onChange();
+
+    const today = daysAgoYmd(0);
+    const isIndex = type === 'index';
+    const task = (async () => {
+      try {
+        let rows = [];
+        try {
+          const res = await callTool(
+            isIndex ? 'get_index_quote' : 'get_stock_quote',
+            isIndex
+              ? { index: sym, begin: `${today} 09:25:00`, end: `${today} 15:00:00` }
+              : { assets: [sym], begin: `${today} 09:25:00`, end: `${today} 15:00:00` },
+            { scope: 'market', refresh, priority: 'high' },
+          );
+          if (res.ok && res.rows.length) rows = normalizeMinuteBars(res.rows, sym);
+        } catch {
+          rows = [];
+        }
+        if (!rows.length && ticket === previewTsGen) {
+          const res = await callTool(
+            isIndex ? 'get_index_kline' : 'get_stock_kline',
+            isIndex
+              ? { index: sym, start_date: daysAgoYmd(7), end_date: today, period: '1m' }
+              : { asset: sym, start_date: daysAgoYmd(7), end_date: today, period: '1m' },
+            { scope: 'market', refresh: false, priority: 'high' },
+          );
+          if (res.ok && res.rows.length) rows = normalizeMinuteBars(res.rows, sym);
+        }
+        const timeline = rows.length ? buildIntradayTimeline(rows, { prevClose: prevCloseRef, multiDay: false, days: 1 }) : null;
+        if (timeline) previewTimeshareCache.set(sym, { timeline, ts: Date.now() });
+        if (ticket === previewTsGen && state.previewTimeshareSymbol === sym) {
+          state.previewTimeshareTimeline = timeline || cached?.timeline || null;
+          state.previewTimeshareLoading = false;
+          onChange();
+        }
+        return timeline;
+      } catch (err) {
+        if (ticket === previewTsGen && state.previewTimeshareSymbol === sym) {
+          state.previewTimeshareLoading = false;
+          onChange();
+        }
+        safeLog('asset_preview_timeshare_failed', { symbol: sym, status: err?.code || 'failed' });
+        return null;
+      } finally {
+        if (previewTsInflightSym === sym && previewTsInflightPromise === task) {
+          previewTsInflightSym = '';
+          previewTsInflightPromise = null;
+        }
+      }
+    })();
+    previewTsInflightPromise = task;
     return task;
   }
 
@@ -2633,11 +3396,232 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
       entry.klineByAdjustment = { ...(entry.klineByAdjustment || {}), [adj]: { rows: bars, meta, degraded: false } };
       delete entry.errors.kline;
       if (state.symbol === sym) syncSnapshot(entry);
+      if (MINUTE_BAR_PERIODS.has(entry.activePeriod)) {
+        void switchPeriod(sym, entry.activePeriod, { assetType, refresh: false });
+      }
       return true;
     } catch (err) {
       safeLog('asset_datahub_switch_adjustment_failed', { symbol: sym, adjustment: adj, status: err?.code || 'failed' });
       return false;
     }
+  }
+
+  let periodReqSerial = 0;
+
+  /**
+   * Switch active chart period for a stock (`timeshare` / `multiday` / `1m`..`120m` / `day` / `week` / `month`).
+   * Daily/weekly/monthly reuse `entry.klineRows`; intraday & minute bars fetch on demand and cache per period+adjustment.
+   */
+  async function switchPeriod(rawSymbol, nextPeriod, { assetType = state.assetType || 'stock', refresh = false, days = null, background = false } = {}) {
+    const sym = normalizeAssetSymbol(rawSymbol || state.symbol);
+    let period = String(nextPeriod || 'day').trim();
+    let multidayDays = days !== null && days !== undefined ? Math.round(Number(days)) : null;
+    const multiMatch = /^multiday-(\d+)$/.exec(period);
+    if (multiMatch) {
+      multidayDays = Number(multiMatch[1]);
+      period = multidayDays <= 1 ? 'timeshare' : 'multiday';
+    }
+    if (!sym) return false;
+    const entry = cache.get(`${assetType}:${sym}`);
+    if (!entry) return false;
+
+    if (['day', 'week', 'month'].includes(period)) {
+      entry.activePeriod = period;
+      entry.intradayLoading = false;
+      entry.intradayError = '';
+      entry.activeMinuteRows = [];
+      entry.activeTimeshareTimeline = null;
+      if (state.symbol === sym) syncSnapshot(entry);
+      return true;
+    }
+
+    if (!supportsIntradayFor(sym, assetType) || !INTRADAY_PERIODS.includes(period)) return false;
+    const isIndex = assetType === 'index';
+
+    if (period === 'multiday') {
+      entry.multidayCount = Math.max(2, Math.min(10, multidayDays || entry.multidayCount || 5));
+    }
+    const resolvedDays = period === 'multiday' ? entry.multidayCount : 1;
+
+    const adj = entry.klineAdjustment || DEFAULT_KLINE_ADJUSTMENT;
+    const cacheKey = MINUTE_BAR_PERIODS.has(period) ? `${period}:${adj}` : period;
+    const cached = entry.intradayByPeriod?.[cacheKey];
+    const cacheTtlMs = period === 'timeshare' ? 12000 : period === 'multiday' || period === '1m' ? 30000 : 60000;
+    const prevCloseRef =
+      toNum(entry.quote?.yclose ?? entry.quote?.prev_close ?? entry.quote?.['昨收']) ??
+      toNum(entry.klineRows?.at(-1)?.close);
+
+    entry.activePeriod = period;
+    entry.intradayError = '';
+
+    if (!refresh && cached?.rows?.length && Date.now() - cached.ts <= cacheTtlMs) {
+      entry.intradayLoading = false;
+      if (period === 'timeshare' || period === 'multiday') {
+        entry.activeMinuteRows = [];
+        entry.activeTimeshareTimeline = buildIntradayTimeline(cached.rows, {
+          prevClose: prevCloseRef,
+          multiDay: period === 'multiday',
+          days: resolvedDays,
+        });
+      } else {
+        entry.activeMinuteRows = cached.rows;
+        entry.activeTimeshareTimeline = null;
+      }
+      if (state.symbol === sym) syncSnapshot(entry);
+      return true;
+    }
+
+    if (background && (entry.intradayLoading || marketLaneActive || marketQueueHigh.length > 0)) {
+      return false;
+    }
+
+    // Show cached bars immediately while silently refreshing in background; otherwise show loading status
+    if (cached?.rows?.length) {
+      if (period === 'timeshare' || period === 'multiday') {
+        entry.activeMinuteRows = [];
+        entry.activeTimeshareTimeline = buildIntradayTimeline(cached.rows, {
+          prevClose: prevCloseRef,
+          multiDay: period === 'multiday',
+          days: resolvedDays,
+        });
+      } else {
+        entry.activeMinuteRows = cached.rows;
+        entry.activeTimeshareTimeline = null;
+      }
+    }
+    if (!background) {
+      entry.intradayLoading = !cached?.rows?.length;
+      if (state.symbol === sym) syncSnapshot(entry);
+    }
+
+    const reqId = background ? periodReqSerial : ++periodReqSerial;
+    const ticket = generation;
+    const signal = abortController?.signal;
+    const today = daysAgoYmd(0);
+    const callOpts = { scope: 'market', refresh, signal, priority: background ? 'low' : 'high', skipIfBusy: background };
+
+    try {
+      let rows = [];
+      let provider = 'tinysoft';
+      let lastBusy = false;
+      if (period === 'timeshare') {
+        try {
+          const res = await callTool(
+            isIndex ? 'get_index_quote' : 'get_stock_quote',
+            isIndex
+              ? { index: sym, begin: `${today} 09:25:00`, end: `${today} 15:00:00` }
+              : { assets: [sym], begin: `${today} 09:25:00`, end: `${today} 15:00:00` },
+            callOpts,
+          );
+          if (res.skipped) return false;
+          if (isProviderBusyResult(res)) lastBusy = true;
+          if (res.ok && res.rows.length) {
+            rows = normalizeMinuteBars(res.rows, sym);
+            provider = res.provider || provider;
+            lastBusy = false;
+          }
+        } catch (err) {
+          if (signal?.aborted) throw err;
+        }
+        // Fallback on weekends / pre-open / holidays: fetch recent 1m bars and display latest trading day
+        if (!rows.length && !background && ticket === generation && !signal?.aborted) {
+          const res = await callTool(
+            isIndex ? 'get_index_kline' : 'get_stock_kline',
+            isIndex
+              ? { index: sym, start_date: daysAgoYmd(7), end_date: today, period: '1m' }
+              : { asset: sym, start_date: daysAgoYmd(7), end_date: today, period: '1m' },
+            { scope: 'market', refresh: false, signal, priority: 'high' },
+          );
+          if (isProviderBusyResult(res)) lastBusy = true;
+          if (res.ok && res.rows.length) {
+            rows = normalizeMinuteBars(res.rows, sym);
+            provider = res.provider || provider;
+            lastBusy = false;
+          }
+        }
+      } else if (period === 'multiday') {
+        // Fetch ~22 calendar days once (~14+ trading days) so switching 2日..10日 is instant from memory cache.
+        const res = await callTool(
+          isIndex ? 'get_index_kline' : 'get_stock_kline',
+          isIndex
+            ? { index: sym, start_date: daysAgoYmd(22), end_date: today, period: '1m' }
+            : { asset: sym, start_date: daysAgoYmd(22), end_date: today, period: '1m' },
+          callOpts,
+        );
+        if (res.skipped) return false;
+        if (isProviderBusyResult(res)) lastBusy = true;
+        if (res.ok && res.rows.length) {
+          rows = normalizeMinuteBars(res.rows, sym);
+          provider = res.provider || provider;
+          lastBusy = false;
+        }
+      } else {
+        const lookback = MINUTE_LOOKBACK_DAYS[period] || 30;
+        const res = await callTool(
+          isIndex ? 'get_index_kline' : 'get_stock_kline',
+          isIndex
+            ? { index: sym, start_date: daysAgoYmd(lookback), end_date: today, period }
+            : {
+                asset: sym,
+                start_date: daysAgoYmd(lookback),
+                end_date: today,
+                period,
+                ...(adj !== 'none' ? { adjustment: adj } : {}),
+              },
+          callOpts,
+        );
+        if (res.skipped) return false;
+        if (isProviderBusyResult(res)) lastBusy = true;
+        if (res.ok && res.rows.length) {
+          rows = normalizeMinuteBars(res.rows, sym);
+          provider = res.provider || provider;
+          lastBusy = false;
+        }
+      }
+
+      if (reqId !== periodReqSerial || ticket !== generation || signal?.aborted) return false;
+      if (entry.activePeriod !== period) return false;
+
+      if (!background) entry.intradayLoading = false;
+      if (rows.length) {
+        entry.intradayByPeriod = {
+          ...(entry.intradayByPeriod || {}),
+          [cacheKey]: { rows, provider, ts: Date.now() },
+        };
+        if (period === 'timeshare' || period === 'multiday') {
+          entry.activeMinuteRows = [];
+          entry.activeTimeshareTimeline = buildIntradayTimeline(rows, {
+            prevClose: prevCloseRef,
+            multiDay: period === 'multiday',
+            days: entry.multidayCount || 5,
+          });
+        } else {
+          entry.activeMinuteRows = rows;
+          entry.activeTimeshareTimeline = null;
+        }
+        entry.intradayError = '';
+      } else if (!cached?.rows?.length) {
+        entry.intradayError = lastBusy ? '行情通道繁忙，点击当前周期重试' : '暂无该周期分钟行情数据';
+      }
+      if (state.symbol === sym) syncSnapshot(entry);
+      return rows.length > 0;
+    } catch (err) {
+      if (!background && reqId === periodReqSerial && ticket === generation && entry.activePeriod === period) {
+        entry.intradayLoading = false;
+        if (!cached?.rows?.length) entry.intradayError = err?.message || '分钟行情读取失败';
+        if (state.symbol === sym) syncSnapshot(entry);
+      }
+      safeLog('asset_datahub_intraday_failed', { symbol: sym, period, status: err?.code || 'failed' });
+      return false;
+    }
+  }
+
+  /** Silently refresh active intraday/minute view during live trading sessions. */
+  async function refreshActiveIntraday() {
+    if (!state.symbol || !supportsIntradayFor(state.symbol, state.assetType)) return false;
+    const entry = cache.get(`${state.assetType}:${state.symbol}`);
+    if (!entry || !INTRADAY_PERIODS.includes(entry.activePeriod)) return false;
+    return switchPeriod(state.symbol, entry.activePeriod, { assetType: state.assetType, refresh: true, background: true });
   }
 
   const SUPPORTED_TOPICS = new Set([
@@ -2814,6 +3798,110 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
     }
   }
 
+  const singleQuoteInflight = new Set();
+
+  /** Silently refresh a single A-share stock quote (used by 5s live intraday polling). */
+  async function refreshSingleLiveQuote(rawSymbol) {
+    const sym = normalizeAssetSymbol(rawSymbol);
+    if (!sym || detectAssetType(sym) !== 'stock') return null;
+    if (singleQuoteInflight.has(sym)) return null;
+    singleQuoteInflight.add(sym);
+    try {
+      const res = await callTool('get_stock_quote', { assets: [sym] }, { scope: 'market', refresh: true, priority: 'low', skipIfBusy: true });
+      if (!res.ok || !res.rows.length) return null;
+      const merged = normalizeLiveQuotePatch(res.rows[0], state.watchlistQuotes[sym] || {}, res.provider || 'tinysoft');
+      watchlistQuoteCache.set(sym, { row: merged, provider: res.provider, ts: Date.now() });
+      state.watchlistQuotes = { ...state.watchlistQuotes, [sym]: merged };
+      if (state.previewSymbol === sym && state.previewBars.length) {
+        const stitched = appendLivePreviewBar(state.previewBars, merged, sym);
+        if (stitched !== state.previewBars) {
+          state.previewBars = stitched;
+          previewKlineCache.set(sym, stitched);
+        }
+      }
+      const stockEntry = cache.get(`stock:${sym}`);
+      if (stockEntry) {
+        stockEntry.quote = normalizeLiveQuotePatch(res.rows[0], stockEntry.quote || {}, res.provider || 'tinysoft');
+        stockEntry.quoteMeta = { provider: res.provider, asOf: res.asOf, status: res.status };
+        if (state.symbol === sym && state.assetType === 'stock') {
+          syncSnapshot(stockEntry);
+          return merged;
+        }
+      }
+      onChange();
+      return merged;
+    } catch {
+      return null;
+    } finally {
+      singleQuoteInflight.delete(sym);
+    }
+  }
+
+  /**
+   * Silently refresh all 5,500+ A-share market snapshot quotes in a single call
+   * (used by 15s live intraday polling for Watchlist & Stock Boards).
+   */
+  async function refreshLiveMarketSnapshot() {
+    const snap = await ensureMarketSnapshot({ refresh: true });
+    if (!snap || !snap.size) return snap;
+    let changedQuotes = false;
+    let changedExt = false;
+    const nextQuotes = { ...state.watchlistQuotes };
+    const nextExt = { ...state.watchlistExtended };
+    const todayStr = daysAgoYmd(0);
+
+    for (const sym of Object.keys(nextQuotes)) {
+      if (detectAssetType(sym) !== 'stock') continue;
+      const hit = snap.get(sym);
+      if (!hit) continue;
+      const patched = normalizeLiveQuotePatch(
+        { ...hit, date: todayStr, '时间': todayStr },
+        nextQuotes[sym],
+        'eastmoney_market',
+      );
+      nextQuotes[sym] = patched;
+      watchlistQuoteCache.set(sym, { row: patched, provider: 'eastmoney_market', ts: Date.now() });
+      changedQuotes = true;
+    }
+
+    for (const sym of Object.keys(nextExt)) {
+      if (detectAssetType(sym) !== 'stock') continue;
+      const hit = snap.get(sym);
+      if (!hit) continue;
+      nextExt[sym] = {
+        ...nextExt[sym],
+        turnover_rate_pct: toNum(hit.turnover_rate_pct) ?? nextExt[sym].turnover_rate_pct,
+        volume_ratio: toNum(hit.volume_ratio) ?? nextExt[sym].volume_ratio,
+        change_5m_pct: toNum(hit.change_5m_pct) ?? nextExt[sym].change_5m_pct,
+        change_60d_pct: toNum(hit.change_60d_pct) ?? nextExt[sym].change_60d_pct,
+        change_ytd_pct: toNum(hit.change_ytd_pct) ?? nextExt[sym].change_ytd_pct,
+        pe_dynamic: toNum(hit.pe_dynamic) ?? nextExt[sym].pe_dynamic,
+        pb: toNum(hit.pb) ?? nextExt[sym].pb,
+        float_market_cap: toNum(hit.float_market_cap) ?? nextExt[sym].float_market_cap,
+        total_market_cap: toNum(hit.total_market_cap) ?? nextExt[sym].total_market_cap,
+      };
+      changedExt = true;
+    }
+
+    if (changedQuotes) state.watchlistQuotes = nextQuotes;
+    if (changedExt) state.watchlistExtended = nextExt;
+    if (state.previewSymbol && state.previewBars.length && snap.has(state.previewSymbol)) {
+      const hit = snap.get(state.previewSymbol);
+      const stitched = appendLivePreviewBar(
+        state.previewBars,
+        normalizeLiveQuotePatch({ ...hit, date: todayStr, '时间': todayStr }, state.watchlistQuotes[state.previewSymbol] || {}),
+        state.previewSymbol,
+      );
+      if (stitched !== state.previewBars) {
+        state.previewBars = stitched;
+        previewKlineCache.set(state.previewSymbol, stitched);
+        changedQuotes = true;
+      }
+    }
+    if (changedQuotes || changedExt) onChange();
+    return snap;
+  }
+
   return {
     state,
     activate,
@@ -2827,9 +3915,15 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
     loadPredefinedBoardCatalog,
     loadPredefinedBoardMembers,
     getMarketSegmentStats,
+    getMarketSnapshotMap: () => marketSnapshotMap,
+    refreshSingleLiveQuote,
+    refreshLiveMarketSnapshot,
     loadPreviewKline,
+    loadPreviewTimeshare,
     loadOlderKline,
     switchKlineAdjustment,
+    switchPeriod,
+    refreshActiveIntraday,
     cancel,
     clearActive() {
       generation += 1;
@@ -2850,10 +3944,14 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
       topicInflight.clear();
       watchlistQuoteCache.clear();
       previewKlineCache.clear();
+      previewTimeshareCache.clear();
       previewAttemptTs.clear();
       previewGen += 1;
+      previewTsGen += 1;
       previewInflightSym = '';
       previewInflightPromise = null;
+      previewTsInflightSym = '';
+      previewTsInflightPromise = null;
       state.watchlistQuotes = {};
       state.watchlistExtended = {};
       state.watchlistPreviewIntel = {};
@@ -2869,6 +3967,9 @@ export function createAssetDataHubController({ api, onChange = () => {} } = {}) 
       previewIntelCache.clear();
       state.previewSymbol = '';
       state.previewBars = [];
+      state.previewTimeshareSymbol = '';
+      state.previewTimeshareTimeline = null;
+      state.previewTimeshareLoading = false;
     },
   };
 }

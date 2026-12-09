@@ -19,6 +19,7 @@ import {
   buildSparklineSVG,
   formatExtendedValue,
 } from './watchlist-columns.mjs';
+import { buildHorizontalCandleHTML } from './watchlist-preview.mjs';
 
 export const CURATED_INDEX_BOARDS = Object.freeze([
   { id: 'BK0500', board_id: 'BK0500', name: '沪深300', kind: 'concept', category: 'index', badge: '指数', desc: '沪深核心 300 蓝筹样本' },
@@ -557,15 +558,31 @@ function buildMiniKlineSVG(bars = [], tone = '') {
   const startDate = String(recent[0]?.date || '').slice(5, 10);
   const endDate = String(recent.at(-1)?.date || '').slice(5, 10);
   const strokeTone = tone === 'up' ? 'tone-up' : tone === 'down' ? 'tone-down' : '';
+  const allHighs = recent.map((b) => toFinite(b?.high ?? b?.close)).filter((v) => v !== null);
+  const allLows = recent.map((b) => toFinite(b?.low ?? b?.close)).filter((v) => v !== null);
+  const rangeHi = allHighs.length ? Math.max(...allHighs) : maxP;
+  const rangeLo = allLows.length ? Math.min(...allLows) : minP;
+  const latestClose = closes.at(-1);
+  const pctBadge =
+    rangeHi > rangeLo && latestClose !== undefined
+      ? ` · 分位 ${Math.max(0, Math.min(100, Math.round(((latestClose - rangeLo) / (rangeHi - rangeLo)) * 100)))}%`
+      : '';
 
   return `
     <div class="rwb-wlb-minichart ${strokeTone}">
-      <div class="rwb-wlb-minichart-meta">
-        <span>高 ${e(maxP.toFixed(2))}</span>
-        <span>${e(startDate)} ~ ${e(endDate)}</span>
-        <span>低 ${e(minP.toFixed(2))}</span>
+      <div class="rwb-wlp-chart-legend">
+        <span class="rwb-wlp-chart-title">近${recent.length}日线${e(pctBadge)}</span>
+        <span class="rwb-wlp-chart-keys">
+          <span class="rwb-wlp-chart-key"><i class="rwb-wlp-leg-ma" aria-hidden="true"></i>MA5</span>
+          <span class="rwb-wlp-chart-key"><i class="rwb-wlp-leg-vol" aria-hidden="true"></i>成交量</span>
+        </span>
       </div>
-      <svg class="rwb-wlb-minichart-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="近60日走势图">
+      <div class="rwb-wlb-minichart-meta">
+        <span>高 ${e(rangeHi.toFixed(2))}</span>
+        <span>${e(startDate)} ~ ${e(endDate)}</span>
+        <span>低 ${e(rangeLo.toFixed(2))}</span>
+      </div>
+      <svg class="rwb-wlb-minichart-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="近${recent.length}日收盘价与MA5走势图">
         <path class="rwb-wlb-area" d="${areaPath}"/>
         <path class="rwb-wlb-ma" d="${maPts}"/>
         <path class="rwb-wlb-line" d="${linePath}"/>
@@ -576,28 +593,12 @@ function buildMiniKlineSVG(bars = [], tone = '') {
 }
 
 function buildDayRangeHTML(row, q) {
-  const low = toFinite(q?.low ?? row?.low);
-  const high = toFinite(q?.high ?? row?.high);
-  const price = toFinite(q?.close ?? q?.price ?? row?.price);
-  const open = toFinite(q?.open ?? row?.open);
-  if (low === null || high === null || price === null || high <= low) return '';
-  const pct = Math.max(0, Math.min(100, ((price - low) / (high - low)) * 100));
-  const openPct = open !== null ? Math.max(0, Math.min(100, ((open - low) / (high - low)) * 100)) : null;
-  const pctNum = toFinite(q?.change_pct ?? row?.change_pct) ?? 0;
-  const tone = pctNum > 0 ? 'tone-up' : pctNum < 0 ? 'tone-down' : '';
-  return `
-    <div class="rwb-wlb-dayrange">
-      <div class="rwb-wlb-dayrange-head">
-        <span>日内区间</span>
-        <span>${e(low.toFixed(2))} – ${e(high.toFixed(2))}</span>
-      </div>
-      <div class="rwb-wlb-dayrange-track" aria-hidden="true">
-        <i class="rwb-wlb-dayrange-fill ${tone}" style="width:${pct.toFixed(1)}%"></i>
-        ${openPct !== null ? `<b class="rwb-wlb-dayrange-open" style="left:${openPct.toFixed(1)}%"></b>` : ''}
-        <em class="rwb-wlb-dayrange-dot ${tone}" style="left:${pct.toFixed(1)}%"></em>
-      </div>
-    </div>
-  `;
+  return buildHorizontalCandleHTML({
+    low: q?.low ?? row?.low,
+    high: q?.high ?? row?.high,
+    open: q?.open ?? row?.open,
+    price: q?.close ?? q?.price ?? row?.price,
+  });
 }
 
 export function createWatchlistBoardsController({
@@ -614,6 +615,7 @@ export function createWatchlistBoardsController({
   loadBoardCatalog = async () => [],
   loadBoardMembers = async () => ({ rows: [], error: '' }),
   getMarketSegmentStats = () => ({}),
+  isLiveTrading = () => false,
   requestQuote = async () => {},
   requestExtended = async () => {},
   requestPreviewKline = async () => {},
@@ -672,8 +674,14 @@ export function createWatchlistBoardsController({
     return 'stocks';
   }
 
+  const isOverlayHash = (hash = '') => /^#\/?(?:settings|account)(?:\/|\?|$)/i.test(String(hash || ''));
+
   const onHashChange = () => {
-    const nextClass = parseBoardsClassFromHash(win?.location?.hash || '');
+    const rawHash = win?.location?.hash || '';
+    // Settings / Account open as a modal overlay over the live background workspace;
+    // keep the active asset-class board intact so toggling appearance never flashes back to 自选.
+    if (isOverlayHash(rawHash)) return;
+    const nextClass = parseBoardsClassFromHash(rawHash);
     if (nextClass !== activeClass) {
       setAssetClass(nextClass, { updateHash: false });
     }
@@ -1614,9 +1622,14 @@ export function createWatchlistBoardsController({
     }
     const avgPct = cntPct ? fmtSigned(sumPct / cntPct, '%') : null;
 
+    const liveBadge =
+      activeClass === 'stocks' && !boardLoading && isLiveTrading()
+        ? '<span class="rwb-wlb-live-pill" data-tooltip="A股交易时段自动刷新（单股 5s · 列表 15s）"><i class="rwb-wlb-live-dot" aria-hidden="true"></i>实时</span>'
+        : '';
     titleGroup.innerHTML = `
       <strong>${e(activeBoard.name)}</strong>
       <span class="rwb-wlb-meta-tag">${e(boardBadgeLabel(activeBoard))} · ${boardMembers.length}</span>
+      ${liveBadge}
       ${
         boardLoading
           ? '<span class="asset-wl-syncing">同步中…</span>'
@@ -1811,6 +1824,24 @@ export function createWatchlistBoardsController({
     const toneCls = tone !== 'flat' ? ` tone-${tone}` : '';
     const amp = toFinite(q.amplitude_pct ?? row.amplitude_pct);
 
+    const dayRangeHtml = buildDayRangeHTML(row, q);
+    const kvHtml = dayRangeHtml
+      ? `
+        <div class="asset-rail-kv-row"><span class="asset-rail-k">昨收</span><strong class="asset-rail-v">${e(fmtPrice(q.yclose ?? q.prev_close ?? row.yclose))}</strong></div>
+        <div class="asset-rail-kv-row"><span class="asset-rail-k">振幅</span><strong class="asset-rail-v">${amp === null ? '—' : `${amp.toFixed(2)}%`}</strong></div>
+        <div class="asset-rail-kv-row"><span class="asset-rail-k">成交量</span><strong class="asset-rail-v">${e(fmtVolume(q.volume ?? row.volume))}</strong></div>
+        <div class="asset-rail-kv-row"><span class="asset-rail-k">成交额</span><strong class="asset-rail-v">${e(fmtMoney(q.amount ?? row.amount))}</strong></div>
+      `
+      : `
+        <div class="asset-rail-kv-row"><span class="asset-rail-k">今开</span><strong class="asset-rail-v">${e(fmtPrice(q.open ?? row.open))}</strong></div>
+        <div class="asset-rail-kv-row"><span class="asset-rail-k">昨收</span><strong class="asset-rail-v">${e(fmtPrice(q.yclose ?? q.prev_close ?? row.yclose))}</strong></div>
+        <div class="asset-rail-kv-row"><span class="asset-rail-k">最高</span><strong class="asset-rail-v">${e(fmtPrice(q.high ?? row.high))}</strong></div>
+        <div class="asset-rail-kv-row"><span class="asset-rail-k">最低</span><strong class="asset-rail-v">${e(fmtPrice(q.low ?? row.low))}</strong></div>
+        <div class="asset-rail-kv-row"><span class="asset-rail-k">成交量</span><strong class="asset-rail-v">${e(fmtVolume(q.volume ?? row.volume))}</strong></div>
+        <div class="asset-rail-kv-row"><span class="asset-rail-k">成交额</span><strong class="asset-rail-v">${e(fmtMoney(q.amount ?? row.amount))}</strong></div>
+        <div class="asset-rail-kv-row"><span class="asset-rail-k">振幅</span><strong class="asset-rail-v">${amp === null ? '—' : `${amp.toFixed(2)}%`}</strong></div>
+      `;
+
     const html = `
       <div class="asset-wl-preview-head">
         <div>
@@ -1823,20 +1854,13 @@ export function createWatchlistBoardsController({
         <strong class="asset-rail-price${toneCls}">${e(price)}</strong>
         <span class="asset-rail-delta${toneCls}">${e(chg.text)} ${e(pct.text)}</span>
       </div>
-      ${buildDayRangeHTML(row, q)}
+      ${dayRangeHtml}
       ${buildMiniKlineSVG(bars, tone)}
-      <div class="asset-rail-kv asset-wl-preview-kv">
-        <div class="asset-rail-kv-row"><span class="asset-rail-k">今开</span><strong class="asset-rail-v">${e(fmtPrice(q.open ?? row.open))}</strong></div>
-        <div class="asset-rail-kv-row"><span class="asset-rail-k">昨收</span><strong class="asset-rail-v">${e(fmtPrice(q.yclose ?? q.prev_close ?? row.yclose))}</strong></div>
-        <div class="asset-rail-kv-row"><span class="asset-rail-k">最高</span><strong class="asset-rail-v">${e(fmtPrice(q.high ?? row.high))}</strong></div>
-        <div class="asset-rail-kv-row"><span class="asset-rail-k">最低</span><strong class="asset-rail-v">${e(fmtPrice(q.low ?? row.low))}</strong></div>
-        <div class="asset-rail-kv-row"><span class="asset-rail-k">成交量</span><strong class="asset-rail-v">${e(fmtVolume(q.volume ?? row.volume))}</strong></div>
-        <div class="asset-rail-kv-row"><span class="asset-rail-k">成交额</span><strong class="asset-rail-v">${e(fmtMoney(q.amount ?? row.amount))}</strong></div>
-        <div class="asset-rail-kv-row"><span class="asset-rail-k">振幅</span><strong class="asset-rail-v">${amp === null ? '—' : `${amp.toFixed(2)}%`}</strong></div>
-      </div>
+      <div class="asset-rail-kv asset-wl-preview-kv">${kvHtml}</div>
     `;
-    if (pane.innerHTML !== html) {
+    if (pane.dataset?.boardPreviewHtml !== html) {
       pane.innerHTML = html;
+      if (pane.dataset) pane.dataset.boardPreviewHtml = html;
     }
     onPreviewSync();
   }
@@ -1862,9 +1886,12 @@ export function createWatchlistBoardsController({
   function scan(root = doc) {
     lastRoot = root;
     if (win?.location?.hash !== undefined) {
-      const parsed = parseBoardsClassFromHash(win.location.hash);
-      if (parsed) activeClass = parsed;
-      else if (/^#\/?assets\/search/i.test(win.location.hash)) activeClass = '';
+      const rawHash = win.location.hash;
+      if (!isOverlayHash(rawHash)) {
+        const parsed = parseBoardsClassFromHash(rawHash);
+        if (parsed) activeClass = parsed;
+        else if (/^#\/?assets\/search/i.test(rawHash)) activeClass = '';
+      }
     }
     return syncAll(root) ? 1 : 0;
   }
@@ -1878,10 +1905,67 @@ export function createWatchlistBoardsController({
     clearActiveBoard();
   }
 
+  /** Merge fresh 5,500+ A-share market snapshot into active stock board members silently without resetting scroll. */
+  function applyLiveSnapshot(snapshotMap) {
+    if (activeClass !== 'stocks' || !boardMembers.length || !snapshotMap?.size) return false;
+    let updated = 0;
+    let sumPct = 0;
+    let cntPct = 0;
+    for (let i = 0; i < boardMembers.length; i += 1) {
+      const row = boardMembers[i];
+      const hit = snapshotMap.get(row.symbol);
+      if (!hit) continue;
+      const nextPrice = toFinite(hit.price ?? hit.close);
+      const nextPct = toFinite(hit.change_pct);
+      const nextVol = toFinite(hit.volume);
+      if (nextPrice !== row.price || nextPct !== row.change_pct || nextVol !== row.volume) {
+        const nextChange = toFinite(hit.change);
+        const derivedYclose =
+          toFinite(hit.yclose ?? hit.prev_close) ??
+          (nextPrice !== null && nextChange !== null ? Number((nextPrice - nextChange).toFixed(4)) : row.yclose);
+        boardMembers[i] = {
+          ...row,
+          ...(nextPrice !== null ? { price: nextPrice } : {}),
+          ...(nextChange !== null ? { change: nextChange } : {}),
+          ...(nextPct !== null ? { change_pct: nextPct } : {}),
+          ...(toFinite(hit.amplitude_pct) !== null ? { amplitude_pct: toFinite(hit.amplitude_pct) } : {}),
+          ...(toFinite(hit.open) !== null ? { open: toFinite(hit.open) } : {}),
+          ...(toFinite(hit.high) !== null ? { high: toFinite(hit.high) } : {}),
+          ...(toFinite(hit.low) !== null ? { low: toFinite(hit.low) } : {}),
+          ...(derivedYclose !== null ? { yclose: derivedYclose } : {}),
+          ...(nextVol !== null ? { volume: nextVol } : {}),
+          ...(toFinite(hit.amount) !== null ? { amount: toFinite(hit.amount) } : {}),
+          ...(toFinite(hit.turnover_rate_pct) !== null ? { turnover_rate_pct: toFinite(hit.turnover_rate_pct) } : {}),
+          ...(toFinite(hit.volume_ratio) !== null ? { volume_ratio: toFinite(hit.volume_ratio) } : {}),
+          ...(toFinite(hit.change_5m_pct) !== null ? { change_5m_pct: toFinite(hit.change_5m_pct) } : {}),
+          ...(toFinite(hit.change_60d_pct) !== null ? { change_60d_pct: toFinite(hit.change_60d_pct) } : {}),
+          ...(toFinite(hit.change_ytd_pct) !== null ? { change_ytd_pct: toFinite(hit.change_ytd_pct) } : {}),
+          ...(toFinite(hit.pe_dynamic) !== null ? { pe_dynamic: toFinite(hit.pe_dynamic) } : {}),
+          ...(toFinite(hit.pb) !== null ? { pb: toFinite(hit.pb) } : {}),
+          ...(toFinite(hit.float_market_cap) !== null ? { float_market_cap: toFinite(hit.float_market_cap) } : {}),
+          ...(toFinite(hit.total_market_cap) !== null ? { total_market_cap: toFinite(hit.total_market_cap) } : {}),
+        };
+        updated += 1;
+      }
+      const p = toFinite(boardMembers[i].change_pct);
+      if (p !== null) {
+        sumPct += p;
+        cntPct += 1;
+      }
+    }
+    if (activeBoard?.id && cntPct) {
+      boardAvgPctCache.set(activeBoard.id, Number((sumPct / cntPct).toFixed(2)));
+    }
+    if (updated > 0 && lastRoot) syncAll(lastRoot);
+    return updated > 0;
+  }
+
   return {
     scan,
     setAssetClass,
     getAssetClass: () => activeClass,
+    getSelectedSymbol: () => selectedSymbol,
+    applyLiveSnapshot,
     setBoardsMode,
     isBoardsMode: () => Boolean(activeClass),
     selectBoard,

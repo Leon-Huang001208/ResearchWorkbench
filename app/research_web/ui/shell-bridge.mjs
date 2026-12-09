@@ -2860,7 +2860,30 @@ export function createPhase3ModelBuilders(ctx) {
           ctx.history.pushState(null, '', capabilityWorkspaceHash(kindParam, view));
           void showRoute();
         },
-        onFilterChange: (patch = {}) => { Object.assign(cap, patch); render(); },
+        onFilterChange: (patch = {}) => {
+          Object.assign(cap, patch);
+          if (
+            (Object.hasOwn(patch, 'source') || Object.hasOwn(patch, 'group')) &&
+            (cap.kindFilter || 'skill') === 'skill' &&
+            (cap.view || 'library') === 'library'
+          ) {
+            const kindParam = cap.context || cap.kindFilter || 'skill';
+            const nextHash = capabilityWorkspaceHash(kindParam, cap.view || 'library', {
+              source: cap.source,
+              group: cap.group,
+            });
+            if (ctx.window?.location?.hash !== nextHash && ctx.history?.replaceState) {
+              ctx.history.replaceState(null, '', nextHash);
+            }
+            if (state.route?.page === 'skills') {
+              if (['builtin', 'mine'].includes(cap.source)) state.route.capabilitySource = cap.source;
+              else delete state.route.capabilitySource;
+              if (cap.group && cap.group !== 'all') state.route.capabilityGroup = cap.group;
+              else delete state.route.capabilityGroup;
+            }
+          }
+          render();
+        },
         onPreviewEntry: (entry) => {
           if (!entry?.id) return;
           if (entry.kind === 'tool') void capabilityActions.handleClick({ toolDetail: entry.id });

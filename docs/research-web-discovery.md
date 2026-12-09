@@ -86,3 +86,4 @@ AlphaDesk 跟踪读取原冻结选材和摘要，不扩展批准的在线来源�
 AlphaDesk 隔离费用验收会拒绝尚未核价的在线跟踪刷新；真实跟踪需先绑定已知费用的来源。
 
 <!-- sync-note 2026-12-08: 实时资讯分类器 `classify_sector` 与技能研究所分类 1:1 对齐（总量 3 组 + 产业 6 组 + 其他）并由热点洞察复用；新增只读研究聚合模块 `research_insights.py` 及 `GET /api/research/discovery/research-docs`、`/detail` 端点，支持卖方研报/公告/纪要按需精读与手动触发 Harness 对比。 -->
+<!-- sync-note 2026-12-09: 修复 `app/research_web/discovery/reading.py` 中 DataHub `StoreError` 捕获时的 `.message` 属性访问与三参 `RuntimeFailure` 构造错误，确保 Golddata 触发 `data_query_deadline` 超时时优雅降级并保留财联社 7×24 实时资讯返回（HTTP 200），不再导致整页 500。 -->

@@ -12,9 +12,17 @@ import {
   normalizeColumnConfig,
 } from '../../app/research_web/ui/watchlist-columns.mjs';
 import {
+  buildHorizontalCandleHTML,
+  buildMiniTimeshareSVG,
   computeBarPeriodStats,
   createWatchlistPreviewController,
 } from '../../app/research_web/ui/watchlist-preview.mjs';
+import {
+  appendLivePreviewBar,
+  filterAndRankStockNews,
+  isAShareTradingSession,
+  normalizeLiveQuotePatch,
+} from '../../app/research_web/ui/asset-datahub.mjs';
 
 const UI = new URL('../../app/research_web/ui/', import.meta.url).pathname;
 
@@ -409,9 +417,9 @@ test('watchlist columns wiring exists in app.mjs, asset-datahub.mjs, and appeara
     '.rwb-wl-bar-fill',
     '.rwb-wl-spark',
     '.rwb-wlp-ext',
-    '.rwb-wlp-range60',
+    '.rwb-wlp-head-f9',
     '.rwb-wlp-flow-list',
-    '.rwb-wlp-actions',
+    '.rwb-kv-deduped',
   ]) {
     assert.ok(appearanceCss.includes(sel), `appearance.css must style ${sel}`);
   }
@@ -460,7 +468,7 @@ test('watchlistPreviewController computes period returns & 60d range, renders al
 
   const intelReqs = [];
   const extReqs = [];
-  let asked = null;
+  const openedDetails = [];
   const ctrl = createWatchlistPreviewController({
     doc,
     getQuotes: () => ({ '000858.SZ': { close: 76.59 } }),
@@ -491,31 +499,235 @@ test('watchlistPreviewController computes period returns & 60d range, renders al
     }),
     requestExtended: (syms, opts) => extReqs.push({ syms, opts }),
     requestIntel: (sym, tab) => intelReqs.push({ sym, tab }),
-    onAskAI: (payload) => { asked = payload; },
+    onOpenDetail: (sym, topic) => openedDetails.push({ sym, topic }),
   });
 
   assert.equal(ctrl.scan(doc.body), 1);
   assert.equal(headLeft.querySelector('.rwb-wlp-tag')?.textContent, '主板 · 白酒');
+  const f9HeadBtn = head.querySelector('.rwb-wlp-head-f9');
+  assert.ok(f9HeadBtn);
+  assert.equal(f9HeadBtn.textContent, 'F9');
   const box = aside.querySelector('.rwb-wlp-ext');
   assert.ok(box);
   assert.match(box.innerHTML, /2970亿/);
-  assert.match(box.innerHTML, /近60日区间/);
+  assert.equal(box.innerHTML.includes('涨停价'), false);
+  assert.equal(box.innerHTML.includes('近60日区间'), false);
+  assert.equal(box.innerHTML.includes('AI 快速诊断'), false);
   assert.match(box.innerHTML, />12-08</);
   assert.equal(box.innerHTML.includes('>26-12<'), false);
   assert.match(box.innerHTML, /五粮液发布最新经营数据/);
-  assert.match(box.innerHTML, /AI 快速诊断/);
   assert.equal(extReqs.length, 1);
   assert.deepEqual(intelReqs[0], { sym: '000858.SZ', tab: 'news' });
 
-  // Simulate clicking fundFlow tab & AI diagnosis button.
+  // Simulate clicking fundFlow tab & header F9 shortcut.
   const fakeTabBtn = { dataset: { wlpTab: 'fundFlow' } };
   box.dispatchEvent({ type: 'click', target: { closest: (sel) => (sel === '[data-wlp-tab]' ? fakeTabBtn : null) } });
   assert.match(box.innerHTML, /\+1\.85亿/);
   assert.deepEqual(intelReqs[1], { sym: '000858.SZ', tab: 'fundFlow' });
 
-  const fakeAiBtn = { dataset: { wlpAi: '000858.SZ' } };
-  box.dispatchEvent({ type: 'click', target: { closest: (sel) => (sel === '[data-wlp-ai]' ? fakeAiBtn : null) } });
-  assert.ok(asked && asked.symbol === '000858.SZ' && asked.prompt.includes('五粮液'));
+  f9HeadBtn.dispatchEvent({ type: 'click', target: f9HeadBtn });
+  assert.deepEqual(openedDetails, [{ sym: '000858.SZ', topic: 'overview' }]);
 
   ctrl.dispose();
+});
+
+test('filterAndRankStockNews drops quantity false positives like 600000股 and ranks direct mentions first', () => {
+  const raw = [
+    {
+      title: '中红医疗：截至11月30日公司累计出售回购股份600000股',
+      summary: '公司累计出售回购股份600,000股',
+      published_at: '2026-12-01 20:10:00',
+    },
+    {
+      title: '瑞星股份：股东减持股份结果公告',
+      summary: '当前持股600000股，占总股本0.52%',
+      published_at: '2026-12-03 19:33:00',
+    },
+    {
+      title: '银行行业资金流出榜：招商银行等6股净流出超亿元',
+      summary: '601988 中国银行 -3615.65 600000',
+      published_at: '2026-12-08 17:35:00',
+    },
+    {
+      title: '26家上市银行中期分红2984亿',
+      summary: '浦发银行（600000.SH）、上海银行等均实现年内上涨',
+      published_at: '2026-12-08 21:35:40',
+    },
+    {
+      title: '浦发银行发布季度业绩快报',
+      summary: '浦发银行归母净利润稳健增长',
+      published_at: '2026-12-05 18:00:00',
+    },
+  ];
+  const filtered = filterAndRankStockNews(raw, { symbol: '600000.SH', name: '浦发银行' });
+  assert.deepEqual(
+    filtered.map((r) => r.title),
+    [
+      '浦发银行发布季度业绩快报',
+      '26家上市银行中期分红2984亿',
+      '银行行业资金流出榜：招商银行等6股净流出超亿元',
+    ],
+  );
+});
+
+test('appendLivePreviewBar stitches today intraday quote onto preview daily bars without duplicating dates', () => {
+  const hist = [
+    { asset: '000858.SZ', date: '2026-12-07', open: 75.0, high: 76.2, low: 74.8, close: 76.0, volume: 1000 },
+    { asset: '000858.SZ', date: '2026-12-08', open: 76.0, high: 76.84, low: 75.9, close: 76.59, volume: 1200 },
+  ];
+  const liveQuote = { '时间': '2026-12-09', open: 76.57, high: 77.09, low: 76.52, close: 76.86, vol: 3713146 };
+  const appended = appendLivePreviewBar(hist, liveQuote, '000858.SZ');
+  assert.equal(appended.length, 3);
+  assert.equal(appended.at(-1).date, '2026-12-09');
+  assert.equal(appended.at(-1).high, 77.09);
+  assert.equal(appended.at(-1).close, 76.86);
+
+  // Re-stitching same date updates in place rather than duplicating
+  const updated = appendLivePreviewBar(appended, { ...liveQuote, close: 77.05, high: 77.2 }, '000858.SZ');
+  assert.equal(updated.length, 3);
+  assert.equal(updated.at(-1).high, 77.2);
+  assert.equal(updated.at(-1).close, 77.05);
+});
+
+test('buildHorizontalCandleHTML renders left/right endpoints and open->price body for bullish & bearish intraday moves', () => {
+  const up = buildHorizontalCandleHTML({ low: 76.36, high: 77.09, open: 76.57, price: 76.81 });
+  assert.match(up, /低 76\.36/);
+  assert.match(up, /高 77\.09/);
+  assert.match(up, /开 76\.57 → 现 76\.81/);
+  assert.match(up, /rwb-wlp-candle-body is-up/);
+  assert.equal(up.includes('分位'), false);
+
+  const down = buildHorizontalCandleHTML({ low: 10.0, high: 11.0, open: 10.8, price: 10.2 });
+  assert.match(down, /rwb-wlp-candle-body is-down/);
+  assert.match(down, /left:20\.0%;width:60\.0%/);
+});
+
+test('isAShareTradingSession and normalizeLiveQuotePatch evaluate Beijing trading hours and live metrics accurately', () => {
+  // Wed 2026-12-09 10:05 Beijing time (+08:00) -> trading
+  assert.equal(isAShareTradingSession(new Date('2026-12-09T10:05:00+08:00')), true);
+  // Wed 2026-12-09 12:15 Beijing time -> lunch break -> not trading
+  assert.equal(isAShareTradingSession(new Date('2026-12-09T12:15:00+08:00')), false);
+  // Wed 2026-12-09 14:30 Beijing time -> afternoon trading
+  assert.equal(isAShareTradingSession(new Date('2026-12-09T14:30:00+08:00')), true);
+  // Wed 2026-12-09 15:10 Beijing time -> after close -> not trading
+  assert.equal(isAShareTradingSession(new Date('2026-12-09T15:10:00+08:00')), false);
+  // Sat 2026-12-12 10:05 Beijing time -> weekend -> not trading
+  assert.equal(isAShareTradingSession(new Date('2026-12-12T10:05:00+08:00')), false);
+
+  const patched = normalizeLiveQuotePatch(
+    { '时间': '2026-12-09', '简称': '五 粮 液', yclose: 76.59, open: 76.57, high: 77.09, low: 76.36, close: 76.75, vol: 4100000 },
+    {},
+    'tinysoft',
+  );
+  assert.equal(patched.name, '五粮液');
+  assert.equal(patched.price, 76.75);
+  assert.equal(patched.change, 0.16);
+  assert.equal(patched.change_pct, 0.21);
+  assert.equal(patched.amplitude_pct, 0.95);
+});
+
+test('buildMiniTimeshareSVG renders intraday curve, prevClose baseline, avg line, and loading fallback', () => {
+  assert.match(buildMiniTimeshareSVG(null, { loading: true }), /正在加载.*分时/);
+  assert.match(buildMiniTimeshareSVG(null, { loading: false }), /暂无.*分时/);
+  const timeline = {
+    prevClose: 100,
+    lastValidIndex: 2,
+    points: [
+      { close: 100.5, avg: 100.2, volume: 1000 },
+      { close: 101.2, avg: 100.6, volume: 2200 },
+      { close: 101.8, avg: 101.0, volume: 1500 },
+      null,
+    ],
+  };
+  const svg = buildMiniTimeshareSVG(timeline);
+  assert.match(svg, /<svg[^>]*viewBox="0 0 280 104"/);
+  assert.match(svg, /rwb-wlp-ts-prev/);
+  assert.match(svg, /rwb-wlp-ts-avg/);
+  assert.match(svg, /<rect /);
+});
+
+test('watchlistPreviewController injects 分时/近60日 switch on real .asset-wl-chart-box DOM and switches to timeshare', async () => {
+  const doc = {
+    createElement(tag) {
+      return createFakeElement(tag, doc);
+    },
+  };
+  const aside = doc.createElement('aside');
+  aside.className = 'asset-wl-preview';
+  const head = doc.createElement('div');
+  head.className = 'asset-wl-preview-head';
+  const hgroup = doc.createElement('div');
+  const code = doc.createElement('span');
+  code.className = 'asset-recent-code';
+  code.textContent = '000858.SZ';
+  hgroup.appendChild(code);
+  head.appendChild(hgroup);
+  aside.appendChild(head);
+
+  const chartBox = doc.createElement('div');
+  chartBox.className = 'asset-wl-chart-box';
+  const bounds = doc.createElement('div');
+  bounds.className = 'asset-wl-chart-bounds';
+  for (const txt of ['高 78.00', '10-01 ~ 12-09', '低 68.00']) {
+    const sp = doc.createElement('span');
+    sp.textContent = txt;
+    bounds.appendChild(sp);
+  }
+  chartBox.appendChild(bounds);
+  aside.appendChild(chartBox);
+
+  const root = doc.createElement('div');
+  root.appendChild(aside);
+
+  let requestedSym = '';
+  let tsState = { symbol: '', timeline: null, loading: false };
+  const preview = createWatchlistPreviewController({
+    doc,
+    getQuotes: () => ({ '000858.SZ': { close: 76.9, yclose: 76.59, open: 76.57, high: 77.1, low: 76.36 } }),
+    getExtended: () => ({ '000858.SZ': { board: 'main', industry: '白酒' } }),
+    getPreviewBars: () => ({
+      symbol: '000858.SZ',
+      bars: [
+        { date: '2026-12-08', close: 76.59, high: 76.8, low: 75.9, volume: 1000 },
+        { date: '2026-12-09', close: 76.9, high: 77.1, low: 76.36, volume: 1200 },
+      ],
+    }),
+    getPreviewTimeshare: () => tsState,
+    requestPreviewTimeshare: async (sym) => {
+      requestedSym = sym;
+      tsState = {
+        symbol: sym,
+        loading: false,
+        timeline: {
+          prevClose: 76.59,
+          lastValidIndex: 1,
+          points: [
+            { close: 76.6, avg: 76.6, volume: 500 },
+            { close: 76.9, avg: 76.75, volume: 700 },
+          ],
+        },
+      };
+    },
+  });
+
+  preview.scan(root);
+  const legend = aside.querySelector('.rwb-wlp-chart-legend');
+  assert.ok(legend, 'chart legend must mount before .asset-wl-chart-box');
+  assert.match(legend.innerHTML, /data-wlp-chart-mode="timeshare"/);
+  assert.match(legend.innerHTML, /分时/);
+
+  // Simulate clicking 分时 tab
+  legend.dispatchEvent({
+    type: 'click',
+    target: {
+      closest: (sel) => (sel === '[data-wlp-chart-mode]' ? { dataset: { wlpChartMode: 'timeshare' } } : null),
+    },
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(requestedSym, '000858.SZ');
+  assert.equal(chartBox.classList.contains('rwb-ts-replaced'), true);
+  const tsHost = aside.querySelector('.rwb-wlp-ts-host');
+  assert.ok(tsHost, 'timeshare SVG host must mount after clicking 分时');
+  assert.match(tsHost.innerHTML, /rwb-wlp-ts-chart/);
+  preview.dispose();
 });

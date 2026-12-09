@@ -23,6 +23,45 @@
   margin-block-end: var(--space-2);
 }
 
+.rwb-ops-workspace .rwb-sticky-page-head > .rwb-ops-header,
+.rwb-account-history-workspace .rwb-sticky-page-head > .rwb-ops-header,
+.rwb-ops-workspace .rwb-sticky-page-head > .rwb-sp-group-header,
+.rwb-progress-workspace .rwb-sticky-page-head > .rwb-sp-prog-bar {
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+
+#app .app-shell #main .rwb-ops-stack > .rwb-sticky-page-head:not(:first-child) {
+  margin-block-start: 0;
+}
+
+.rwb-account-history-workspace .account-profile {
+  max-width: none;
+  margin: 0;
+  padding-top: 0;
+  display: grid;
+  gap: var(--space-4);
+}
+
+.rwb-account-history-workspace .rwb-sticky-page-head > .rwb-account-heading {
+  flex-direction: row;
+  text-align: left;
+  margin-bottom: 0;
+}
+
+.rwb-account-history-workspace .rwb-account-heading .rwb-account-avatar {
+  inline-size: var(--space-10);
+  block-size: var(--space-10);
+  flex-basis: auto;
+  font-size: var(--text-xl);
+}
+
+.rwb-account-history-workspace .rwb-account-heading h1 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
 .rwb-ops-header h1 {
   margin: var(--space-1) 0 var(--space-2);
 }

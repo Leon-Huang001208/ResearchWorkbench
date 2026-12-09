@@ -93,6 +93,12 @@ export function parseRoute(hash = '') {
     if (['mine', 'plans'].includes(requestedView) && route.capabilityKind !== 'skill') route.capabilityView = 'library';
     if (['connections', 'market'].includes(requestedView) && route.capabilityKind !== 'connector') route.capabilityView = 'library';
     if (requestedView === 'market' && context === 'data') route.capabilityView = 'library';
+    if (route.capabilityKind === 'skill' && route.capabilityView === 'library') {
+      const requestedSource = params.get('source');
+      if (['builtin', 'mine'].includes(requestedSource)) route.capabilitySource = requestedSource;
+      const requestedGroup = params.get('group') || '';
+      if (/^[a-z0-9_-]{1,48}$/.test(requestedGroup) && requestedGroup !== 'all') route.capabilityGroup = requestedGroup;
+    }
   }
   if (page === 'settings') {
     const connection = params.get('connection');

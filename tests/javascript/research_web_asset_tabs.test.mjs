@@ -191,16 +191,17 @@ test('same-asset tab route is handled before full-page reset and never scrolls a
 async function buildBridgeSandbox({ assetDataHub, personalState, getState, assetChart }) {
   const bridge = await readFile(new URL('../../app/research_web/ui/asset-page-bridge.mjs', import.meta.url), 'utf8');
   const functions = bridge.slice(bridge.indexOf('function activeDataHubSnapshot()'), bridge.indexOf('function setMetricsDrawer('));
-  const { normalizeAssetSymbol, detectAssetType, lookupCatalogAsset } = await import('../../app/research_web/ui/asset-datahub.mjs');
+  const { cleanSecurityName = (v) => String(v ?? '').trim(), normalizeAssetSymbol, detectAssetType, lookupCatalogAsset } = await import('../../app/research_web/ui/asset-datahub.mjs');
   const toNum = (v) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
   return new Function(
-    'assetDataHub', 'personalState', 'getState', 'assetChart', 'normalizeAssetSymbol', 'detectAssetType', 'lookupCatalogAsset', 'appendLiveQuoteBar', 'toNum', 'computeEightMonthVisibleBars', 'enrichBarsForChips', 'deriveShareBasis', 'buildTerminalQuote',
-    `const emptyAssetHistory = Object.freeze([]); let configuredAssetHistory = null; let configuredAssetSignature = ''; ${functions}; return { metadata: terminalMetadata, configure: configureTerminal };`,
+    'assetDataHub', 'personalState', 'getState', 'assetChart', 'cleanSecurityName', 'normalizeAssetSymbol', 'detectAssetType', 'lookupCatalogAsset', 'appendLiveQuoteBar', 'toNum', 'computeEightMonthVisibleBars', 'enrichBarsForChips', 'deriveShareBasis', 'buildTerminalQuote',
+    `const emptyAssetHistory = Object.freeze([]); let configuredAssetHistory = null; let configuredAssetSignature = ''; let eventMarkersEnabled = false; ${functions}; return { metadata: terminalMetadata, configure: configureTerminal };`,
   )(
     assetDataHub,
     personalState,
     getState,
     assetChart,
+    cleanSecurityName,
     normalizeAssetSymbol,
     detectAssetType,
     lookupCatalogAsset,
