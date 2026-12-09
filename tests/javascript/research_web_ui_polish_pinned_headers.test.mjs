@@ -538,7 +538,16 @@ function sha256File(filePath) {
   return createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
-test('compiled shell-dist/shell.css includes pinned header classes and build.json matches ui_frontend SHA-256', () => {
+test('compiled shell-dist/shell.css includes pinned header classes and build.json matches ui_frontend SHA-256', (t) => {
+  const compiledCssPath = path.resolve(abs('app/research_web/ui/shell-dist/shell.css').pathname);
+  const manifestPath = path.resolve(abs('app/research_web/ui/shell-dist/build.json').pathname);
+  if (!fs.existsSync(compiledCssPath) || !fs.existsSync(manifestPath)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail('RWB_REQUIRE_SHELL_DIST=1 is set but app/research_web/ui/shell-dist/ is missing');
+    }
+    t.skip('app/research_web/ui/shell-dist/ is gitignored and not built in this checkout');
+    return;
+  }
   const compiledCss = read('app/research_web/ui/shell-dist/shell.css');
   assert.ok(compiledCss.includes('.rwb-skills-pinned-head'), 'shell-dist/shell.css must include .rwb-skills-pinned-head');
   assert.ok(compiledCss.includes('.rwb-sticky-page-head'), 'shell-dist/shell.css must include .rwb-sticky-page-head');
