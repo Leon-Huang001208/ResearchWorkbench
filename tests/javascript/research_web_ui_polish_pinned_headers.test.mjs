@@ -712,3 +712,12 @@ test('IntelWorkspace search bars share persistent IntelSearchBox history across 
   assert.match(intelCss, /\.rwb-intel-search-history\s*\{/);
   assert.match(intelCss, /\.rwb-wl-subnav-search\s*\{[^}]*overflow:\s*visible;/);
 });
+
+test('app.mjs stays within the 256 KiB WEB_TEXT_MAX_BYTES health-check budget', () => {
+  const appBytes = fs.statSync(abs('app/research_web/ui/app.mjs')).size;
+  assert.ok(
+    appBytes <= 256 * 1024,
+    `app.mjs (${appBytes} bytes) exceeds 256 KiB WEB_TEXT_MAX_BYTES health-check limit`,
+  );
+  assert.ok(fs.existsSync(abs('app/research_web/ui/asset-live-runtime.mjs')));
+});
