@@ -941,6 +941,14 @@ export interface DiscoveryThemeItem {
     matchedUrl?: string;
     eventUpdatedAt?: string;
   }>;
+  matchedThemes?: Array<{
+    id: string;
+    rank?: string;
+    name: string;
+    return5d?: number | null;
+    stageCode?: string;
+    stageLabel?: string;
+  }>;
   trackSummary?: {
     id: string;
     enabled: boolean;
@@ -1023,14 +1031,43 @@ export interface HotInsightBeneficiary {
   source?: string;
 }
 
+export interface HotTradingStage {
+  code: 'catalyst_start' | 'main_trend' | 'high_divergence' | 'cooling' | string;
+  label: string;
+  tone: 'emerald' | 'blue' | 'amber' | 'slate' | string;
+  reason?: string;
+  crowdingLabel?: string;
+  crowdingPct?: number | null;
+  crowdingDirection?: string;
+  trendLabel?: string;
+  industryName?: string;
+  pe?: number | null;
+  prosperityScore?: number | null;
+  quantAsOf?: string;
+}
+
+export interface HotInsightFlash {
+  id: string;
+  title: string;
+  summary?: string;
+  publishedAt?: string;
+  source?: string;
+  origin?: string;
+  matchReason?: string;
+  url?: string;
+}
+
 export interface HotInsightCluster {
   id: string;
   rank: string;
   name: string;
   title: string;
   group?: string;
+  isTradingActive?: boolean;
   channelBuckets: string[];
   heatScore: number;
+  catalystPriority?: number;
+  tradingStage?: HotTradingStage;
   status?: string;
   supportLevel?: string;
   activityLabel?: string;
@@ -1050,6 +1087,7 @@ export interface HotInsightCluster {
     excess1d?: number | null;
     excess5d?: number | null;
     excess20d?: number | null;
+    trendPoints?: number[];
   };
   beneficiaries: HotInsightBeneficiary[];
   divergences: Array<{ thesis: string; verify: string; kind: 'support' | 'counter' | 'neutral' | string }>;
@@ -1063,6 +1101,8 @@ export interface HotInsightCluster {
     summary?: string;
     source?: string;
   }>;
+  recentFlashes?: HotInsightFlash[];
+  recentFlashCount?: number;
   docCount: number;
   updatedAt?: string;
 }
@@ -1072,8 +1112,28 @@ export interface HotInsightBriefing {
   title: string;
   badge?: string;
   summary: string;
+  mode?: string;
+  dailyDate?: string;
   href?: string;
-  items?: Array<{ eventId?: string; title: string; quote?: string; reason?: string; kind?: string }>;
+  items?: Array<{
+    eventId?: string;
+    storyId?: string;
+    rank?: number;
+    title: string;
+    quote?: string;
+    reason?: string;
+    kind?: string;
+    originalUrl?: string;
+    aihotUrl?: string;
+    matchedThemes?: Array<{
+      id: string;
+      name: string;
+      rank?: string;
+      stageLabel?: string;
+      stageTone?: string;
+      return5d?: number | null;
+    }>;
+  }>;
 }
 
 export interface HotInsightsModel {
@@ -1085,6 +1145,8 @@ export interface HotInsightsModel {
   briefings: HotInsightBriefing[];
   clusters: HotInsightCluster[];
   aihotAvailable?: boolean;
+  aihotMode?: string;
+  quantEnrichmentReady?: boolean;
 }
 
 export interface HotEventCardModel {
