@@ -308,6 +308,122 @@ export function ToggleSwitch({
   );
 }
 
+export function notifyToast(
+  message: string,
+  options: { tone?: 'info' | 'success' | 'warning' | 'error'; duration?: number; dedupeKey?: string } = {},
+) {
+  const host = globalThis as {
+    __RWB_TOAST__?: {
+      show?: (
+        msg: string,
+        opts?: { tone?: 'info' | 'success' | 'warning' | 'error'; duration?: number; dedupeKey?: string },
+      ) => void;
+    };
+  };
+  host.__RWB_TOAST__?.show?.(message, options);
+}
+
+function useGlidingIndicator(
+  enabled: boolean,
+  containerRef: React.RefObject<HTMLElement | null>,
+  itemRefs: React.MutableRefObject<Array<HTMLElement | null>>,
+  activeIndex: number,
+  itemCount: number,
+) {
+  const [indicator, setIndicator] = useState<{ x: number; width: number; ready: boolean }>({
+    x: 0,
+    width: 0,
+    ready: false,
+  });
+
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    const container = containerRef.current;
+    const activeEl = itemRefs.current[activeIndex];
+    if (!container || !activeEl) return;
+    const width = activeEl.offsetWidth;
+    const x = activeEl.offsetLeft;
+    if (width <= 0) return;
+    setIndicator(prev =>
+      prev.ready && Math.abs(prev.x - x) < 0.5 && Math.abs(prev.width - width) < 0.5
+        ? prev
+        : { x, width, ready: true },
+    );
+  }, [enabled, containerRef, itemRefs, activeIndex, itemCount]);
+
+  useEffect(() => {
+    if (!enabled || typeof ResizeObserver === 'undefined' || !containerRef.current) return;
+    const measure = () => {
+      const container = containerRef.current;
+      const activeEl = itemRefs.current[activeIndex];
+      if (!container || !activeEl) return;
+      const width = activeEl.offsetWidth;
+      const x = activeEl.offsetLeft;
+      if (width <= 0) return;
+      setIndicator(prev =>
+        prev.ready && Math.abs(prev.x - x) < 0.5 && Math.abs(prev.width - width) < 0.5
+          ? prev
+          : { x, width, ready: true },
+      );
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(containerRef.current);
+    itemRefs.current.forEach(node => {
+      if (node) observer.observe(node);
+    });
+    return () => observer.disconnect();
+  }, [enabled, containerRef, itemRefs, activeIndex, itemCount]);
+
+  return indicator;
+}
+
+export function CopyableCode({
+  value,
+  label,
+  toastMessage = '已复制到剪贴板',
+  className,
+}: {
+  value: string;
+  label?: string;
+  toastMessage?: string;
+  className?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) globalThis.clearTimeout(timerRef.current);
+  }, []);
+
+  const handleCopy = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(value);
+      setCopied(true);
+      notifyToast(toastMessage, { tone: 'success', duration: 2000, dedupeKey: 'rwb-copy-code' });
+      if (timerRef.current !== null) globalThis.clearTimeout(timerRef.current);
+      timerRef.current = globalThis.setTimeout(() => {
+        timerRef.current = null;
+        setCopied(false);
+      }, 1600) as unknown as number;
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      className={joinClasses('rwb-copy-id-btn', copied && 'is-copied', className)}
+      aria-label={copied ? '已复制' : label || `复制 ${value}`}
+      onClick={handleCopy}
+    >
+      <code>{value}</code>
+      <span className="rwb-copy-id-icon" aria-hidden="true">
+        <ShellIcon name={copied ? 'check' : 'copy'} />
+      </span>
+    </button>
+  );
+}
+
 export function SegmentedControl({
   label,
   options,
@@ -315,18 +431,29 @@ export function SegmentedControl({
   onChange,
   disabled,
   size = 'md',
+  hideLegend,
+  gliding,
   className,
 }: {
   label: string;
-  options: readonly { value: string; label: string; disabled?: boolean }[];
+  options: readonly { value: string; label: string; badge?: ReactNode; disabled?: boolean }[];
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
   size?: 'sm' | 'md';
+  hideLegend?: boolean;
+  gliding?: boolean;
   className?: string;
 }) {
   const name = useId();
   const inputs = useRef<(HTMLInputElement | null)[]>([]);
+  const labels = useRef<(HTMLLabelElement | null)[]>([]);
+  const groupRef = useRef<HTMLDivElement | null>(null);
+  const activeIndex = Math.max(
+    0,
+    options.findIndex(option => option.value === value),
+  );
+  const indicator = useGlidingIndicator(Boolean(gliding), groupRef, labels, activeIndex, options.length);
 
   const nextEnabledIndex = (start: number, step: 1 | -1) => {
     if (!options.length) return -1;
@@ -350,13 +477,36 @@ export function SegmentedControl({
       className={joinClasses('rwb-segments', className)}
       disabled={disabled}
       data-size={size}
+      data-gliding={gliding ? 'true' : undefined}
+      data-glider-ready={gliding && indicator.ready ? 'true' : undefined}
     >
-      <legend>{label}</legend>
-      <div role="radiogroup" aria-label={label}>
+      <legend className={hideLegend ? 'rwb-sr-only' : undefined}>{label}</legend>
+      <div ref={groupRef} role="radiogroup" aria-label={label}>
+        {gliding ? (
+          <span
+            className="rwb-glider-pill"
+            aria-hidden="true"
+            style={
+              indicator.ready
+                ? {
+                    width: `${indicator.width}px`,
+                    transform: `translate3d(${indicator.x}px, 0, 0)`,
+                    opacity: 1,
+                  }
+                : { opacity: 0 }
+            }
+          />
+        ) : null}
         {options.map((option, index) => {
           const isOptionDisabled = Boolean(disabled || option.disabled);
           return (
-            <label key={option.value} data-disabled={isOptionDisabled || undefined}>
+            <label
+              key={option.value}
+              ref={node => {
+                labels.current[index] = node;
+              }}
+              data-disabled={isOptionDisabled || undefined}
+            >
               <input
                 ref={node => {
                   inputs.current[index] = node;
@@ -387,7 +537,12 @@ export function SegmentedControl({
                   if (options[next].value !== value) onChange(options[next].value);
                 }}
               />
-              <span>{option.label}</span>
+              <span>
+                {option.label}
+                {option.badge !== undefined && option.badge !== null && option.badge !== '' ? (
+                  <span className="rwb-seg-count">{option.badge}</span>
+                ) : null}
+              </span>
             </label>
           );
         })}
@@ -402,20 +557,38 @@ export function Tabs({
   value,
   onChange,
   orientation = 'horizontal',
+  gliding,
   className,
 }: {
   label: string;
-  items: readonly { value: string; label: string; panel: ReactNode; disabled?: boolean }[];
+  items: readonly {
+    value: string;
+    label: string;
+    badge?: ReactNode;
+    panel?: ReactNode;
+    disabled?: boolean;
+    dataAttrs?: Record<string, string>;
+  }[];
   value: string;
   onChange: (value: string) => void;
   orientation?: 'horizontal' | 'vertical';
+  gliding?: boolean;
   className?: string;
 }) {
   const id = useId();
+  const listRef = useRef<HTMLDivElement | null>(null);
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const matched = items.findIndex(item => item.value === value && !item.disabled);
   const firstEnabled = items.findIndex(item => !item.disabled);
   const active = matched >= 0 ? matched : firstEnabled;
+  const hasPanels = items.some(item => item.panel !== undefined);
+  const indicator = useGlidingIndicator(
+    Boolean(gliding && orientation === 'horizontal'),
+    listRef,
+    buttons,
+    Math.max(0, active),
+    items.length,
+  );
 
   const nextEnabledIndex = (start: number, step: 1 | -1) => {
     if (!items.length) return -1;
@@ -435,8 +608,28 @@ export function Tabs({
   };
 
   return (
-    <div className={joinClasses('rwb-tabs', className)} data-orientation={orientation}>
-      <div role="tablist" aria-label={label} aria-orientation={orientation}>
+    <div
+      className={joinClasses('rwb-tabs', className)}
+      data-orientation={orientation}
+      data-gliding={gliding && orientation === 'horizontal' ? 'true' : undefined}
+      data-glider-ready={gliding && orientation === 'horizontal' && indicator.ready ? 'true' : undefined}
+    >
+      <div ref={listRef} role="tablist" aria-label={label} aria-orientation={orientation}>
+        {gliding && orientation === 'horizontal' ? (
+          <span
+            className="rwb-glider-pill"
+            aria-hidden="true"
+            style={
+              indicator.ready
+                ? {
+                    width: `${indicator.width}px`,
+                    transform: `translate3d(${indicator.x}px, 0, 0)`,
+                    opacity: 1,
+                  }
+                : { opacity: 0 }
+            }
+          />
+        ) : null}
         {items.map((item, index) => (
           <button
             type="button"
@@ -448,8 +641,9 @@ export function Tabs({
             role="tab"
             disabled={item.disabled}
             aria-selected={active === index}
-            aria-controls={`${id}-panel-${index}`}
+            aria-controls={hasPanels ? `${id}-panel-${index}` : undefined}
             tabIndex={active === index ? 0 : -1}
+            {...(item.dataAttrs || {})}
             onClick={() => {
               if (!item.disabled) onChange(item.value);
             }}
@@ -467,22 +661,27 @@ export function Tabs({
               if (items[next].value !== value) onChange(items[next].value);
             }}
           >
-            {item.label}
+            <span>{item.label}</span>
+            {item.badge !== undefined && item.badge !== null && item.badge !== '' ? (
+              <span className="rwb-seg-count">{item.badge}</span>
+            ) : null}
           </button>
         ))}
       </div>
-      {items.map((item, index) => (
-        <div
-          key={item.value}
-          id={`${id}-panel-${index}`}
-          role="tabpanel"
-          hidden={active !== index}
-          aria-labelledby={`${id}-tab-${index}`}
-          tabIndex={0}
-        >
-          {item.panel}
-        </div>
-      ))}
+      {hasPanels
+        ? items.map((item, index) => (
+            <div
+              key={item.value}
+              id={`${id}-panel-${index}`}
+              role="tabpanel"
+              hidden={active !== index}
+              aria-labelledby={`${id}-tab-${index}`}
+              tabIndex={0}
+            >
+              {item.panel}
+            </div>
+          ))
+        : null}
     </div>
   );
 }
@@ -691,8 +890,15 @@ export function GlassModal({
       <div className="rwb-dialog-surface">
         <header>
           <h2 id={heading}>{title}</h2>
-          <Button variant="ghost" size="sm" onClick={requestModalClose} aria-label={closeLabel}>
-            {closeLabel}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="rwb-dialog-close-btn"
+            onClick={requestModalClose}
+            aria-label={closeLabel === '×' ? '关闭' : closeLabel}
+            title={closeLabel === '×' ? '关闭 (Esc)' : closeLabel}
+          >
+            {closeLabel === '×' ? <ShellIcon name="close" /> : closeLabel}
           </Button>
         </header>
         <div className="rwb-dialog-body">{children}</div>

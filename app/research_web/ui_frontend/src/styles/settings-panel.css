@@ -4975,21 +4975,35 @@ svg.rwb-sp-channel-quick-icon {
 
 #app .app-shell #main .rwb-sp-plugins .button.primary,
 .rwb-sp-plugins .button.primary {
-  border: 1px solid var(--accent);
-  background: var(--accent);
+  border: 0;
+  background: var(--action);
   background-clip: border-box;
   border-radius: var(--radius-md);
-  color: var(--surface);
-  font-weight: 600;
+  color: var(--on-action);
+  font-weight: 500;
   box-shadow: none;
 }
 
 #app .app-shell #main .rwb-sp-plugins .button.primary:hover:not(:disabled),
 .rwb-sp-plugins .button.primary:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--surface);
-  opacity: 0.9;
+  border: 0;
+  background: var(--action-hover);
+  color: var(--on-action);
+}
+
+#app .app-shell #main .rwb-sp-plugins .button.primary:active:not(:disabled),
+.rwb-sp-plugins .button.primary:active:not(:disabled) {
+  border: 0;
+  background: var(--action-pressed);
+  color: var(--on-action);
+}
+
+#app .app-shell #main .rwb-sp-plugins .button.primary:disabled,
+.rwb-sp-plugins .button.primary:disabled {
+  border: 0;
+  background: var(--disabled);
+  color: var(--disabled-text);
+  cursor: not-allowed;
 }
 
 #app .app-shell #main .rwb-sp-plugins .button:active:not(:disabled),
@@ -5154,18 +5168,17 @@ svg.rwb-sp-channel-quick-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  inline-size: 2rem;
-  block-size: 2rem;
-  border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--text) 7%, var(--line));
-  background: color-mix(in srgb, var(--text) 4%, transparent);
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  border: 0;
+  background: transparent;
   color: var(--muted);
   flex-shrink: 0;
 }
 
 .rwb-sp-plugin-empty-icon .ui-icon {
-  inline-size: 0.9375rem;
-  block-size: 0.9375rem;
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
 }
 
 .rwb-sp-plugin-inventory-card {

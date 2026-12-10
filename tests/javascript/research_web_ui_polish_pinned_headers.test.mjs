@@ -730,3 +730,54 @@ test('app.mjs stays within the 256 KiB WEB_TEXT_MAX_BYTES health-check budget', 
   );
   assert.ok(fs.existsSync(abs('app/research_web/ui/asset-live-runtime.mjs')));
 });
+
+test('Capabilities workspace reuses global gliding SegmentedControl/Tabs/CopyableCode, enforces GPU-only zero-CLS motion, and fixes CTA/Plugins polish', () => {
+  const skillsSrc = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
+  const componentsSrc = read('app/research_web/ui_frontend/src/components.tsx');
+  const shellCss = read('app/research_web/ui_frontend/src/styles/shell.css');
+  const phase3SkillsCss = read('app/research_web/ui_frontend/src/styles/phase3-skills-reports.css');
+  const settingsCss = read('app/research_web/ui_frontend/src/styles/settings-panel.css');
+
+  // Global component reuse (no wild local SegmentedControl/CopyableCode replacements)
+  assert.equal(skillsSrc.includes('function GlidingSegControl'), false);
+  assert.equal(skillsSrc.includes('function CopyableIdChip'), false);
+  assert.match(componentsSrc, /export function CopyableCode\(/);
+  assert.match(componentsSrc, /export function notifyToast\(/);
+  assert.match(skillsSrc, /<SegmentedControl[\s\S]*?gliding/);
+  assert.match(skillsSrc, /<Tabs[\s\S]*?gliding/);
+  assert.match(skillsSrc, /<CopyableCode/);
+
+  // Primary CTA contrast & plugins single-row alignment
+  assert.match(skillsSrc, /className="rwb-button rwb-skills-btn-primary"\s+data-variant="primary"/);
+  assert.match(phase3SkillsCss, /a\.rwb-button\.rwb-skills-btn-primary/);
+  assert.match(phase3SkillsCss, /\.rwb-skills-workspace\s+\.plugin-import\s+label:not\(\.rwb-sp-file-trigger\)/);
+  const pluginPrimaryRules = findCssRules(settingsCss, /\.rwb-sp-plugins\s+\.button\.primary$/);
+  assert.ok(pluginPrimaryRules.length > 0);
+  assert.ok(
+    pluginPrimaryRules.some((r) => {
+      const decls = parseDeclarations(r.body);
+      return decls.get('background')?.includes('var(--action)') && decls.get('color')?.includes('var(--on-action)');
+    }),
+    'settings-panel.css .rwb-sp-plugins .button.primary must consume --action / --on-action',
+  );
+
+  // Zero-CLS GPU motion & reduced-motion contracts
+  const gliderRules = findCssRules(shellCss, /^\.rwb-glider-pill$/);
+  assert.ok(gliderRules.length > 0);
+  const gliderTransition = parseDeclarations(gliderRules[0].body).get('transition') || '';
+  assert.equal(/\bwidth\b/.test(gliderTransition), false, '.rwb-glider-pill must not transition width (CLS/reflow)');
+  const searchRules = findCssRules(phase3SkillsCss, /^\.rwb-skills-workspace\s+\.rwb-search-box$/);
+  assert.ok(searchRules.length > 0);
+  const searchTransition = parseDeclarations(searchRules[0].body).get('transition') || '';
+  assert.equal(/\b(width|flex-basis)\b/.test(searchTransition), false, 'search box must not animate width/flex-basis');
+
+  assert.match(phase3SkillsCss, /@starting-style\s*\{[\s\S]*?capability-preview-dialog\[open\]/);
+  assert.match(phase3SkillsCss, /capability-preview-dialog\[data-closing='true'\]/);
+  assert.match(phase3SkillsCss, /animation-fill-mode|backwards/);
+
+  // No global '/' hijack & readable source labels
+  assert.equal(skillsSrc.includes('rwb-skills-search-kbd'), false);
+  for (const key of ['ext_sec_edgar', 'ext_registry', 'ext_sw_crowding']) {
+    assert.ok(skillsSrc.includes(`${key}:`), `DATAHUB_SOURCE_LABELS must map ${key}`);
+  }
+});
