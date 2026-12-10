@@ -32,7 +32,7 @@ BUILTIN_RESEARCH_FRAMEWORKS: tuple[ResearchFramework, ...] = (
         version="1.0.0",
         category="投资流派",
         triggers=("价值", "安全边际", "低估", "深度价值", "清算", "估值"),
-        datahub_tools=("get_stock_financials", "get_stock_quote", "get_stock_disclosure"),
+        datahub_tools=("get_stock_financials", "get_stock_quote", "search_announcements"),
         checklist=("核验自由现金流与净现金", "测算下行风险与永久损失边界", "对比历史估值分位"),
     ),
     ResearchFramework(
@@ -77,7 +77,7 @@ BUILTIN_RESEARCH_FRAMEWORKS: tuple[ResearchFramework, ...] = (
         version="1.0.0",
         category="行业方法",
         triggers=("医药", "创新药", "管线", "临床", "FDA", "集采", "CXO"),
-        datahub_tools=("get_stock_disclosure", "get_stock_financials", "search_research_reports"),
+        datahub_tools=("search_announcements", "get_stock_financials", "search_research_reports"),
         checklist=(
             "拆解核心管线临床阶段与适应症空间",
             "核对现金跑道与研发费用率",
@@ -116,7 +116,7 @@ BUILTIN_RESEARCH_FRAMEWORKS: tuple[ResearchFramework, ...] = (
         version="1.0.0",
         category="策略方法",
         triggers=("困境反转", "重组", "并购", "回购", "股权激励", "事件驱动"),
-        datahub_tools=("get_stock_disclosure", "search_announcements", "get_financial_news"),
+        datahub_tools=("search_announcements", "get_financial_news", "get_intel_feed"),
         checklist=(
             "识别催化剂时间表与兑现概率",
             "核验资产负债表生存底线",
@@ -146,7 +146,7 @@ BUILTIN_RESEARCH_FRAMEWORKS: tuple[ResearchFramework, ...] = (
         version="1.0.0",
         category="基金研究",
         triggers=("基金", "基金经理", "持仓", "归因", "风格漂移", "抱团", "ETF"),
-        datahub_tools=("get_fund_detail", "get_fund_holdings", "get_global_fund_flows"),
+        datahub_tools=("get_fund_detail", "get_fund_kline", "get_global_fund_flows"),
         checklist=(
             "核验超额收益与最大回撤",
             "检查行业/风格暴露与言行一致性",
@@ -172,7 +172,7 @@ BUILTIN_RESEARCH_FRAMEWORKS: tuple[ResearchFramework, ...] = (
         version="1.0.0",
         category="交易择时",
         triggers=("拥挤度", "情绪", "龙虎榜", "资金流", "威科夫", "量价", "期权IV"),
-        datahub_tools=("get_stock_billboard", "get_option_chain", "get_futures_positions"),
+        datahub_tools=("get_stock_board", "get_option_chain", "get_futures_positions"),
         checklist=(
             "核对行业成交占比与拥挤度分位",
             "跟踪期权隐含波动率与 PCR",

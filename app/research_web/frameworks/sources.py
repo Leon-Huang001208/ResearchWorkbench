@@ -59,7 +59,7 @@ async def datahub_bytes(
     req: dict[str, Any] = {"source": source, "dataset": dataset}
     if arguments:
         req["arguments_json"] = arguments
-    result = await datahub.query_system(scope_key, "get_economic_data", req, refresh=True)
+    result = await datahub.query_system(scope_key, "get_economic_series", req, refresh=True)
     if not result.get("data_success"):
         codes = result.get("limitations") or []
         raise ValueError(str(codes[0]) if codes else "source_unavailable")

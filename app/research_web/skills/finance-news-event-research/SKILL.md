@@ -21,10 +21,10 @@ description: 研究单一、可定位时间戳的金融事件，核验事实并�
 - `web_search`：检索公开权威原文、官方公告与新闻线索（搜索摘要不算原文）
 - `get_financial_news`：获取最近 1–100 条财经电报快讯快照（支持可选关键词与 top_k）
 - `get_intel_feed`：读取 Golddata 情报雷达、精选事件、报告、雷达及财经快讯流
-- `get_stock_news`：按沪深 A 股代码读取 Golddata 当前关联资讯快照
-- `get_stock_disclosure`：分页读取东财公告列表或按公告编号读取正文首页 HTML
-- `get_company_announcements`：按关键词、股票代码或日期范围检索上市公司公告（岗底斯）
-- `get_stock_events`：获取停复牌、分红送转等股票事件数据
+- `get_financial_news`：按沪深 A 股代码读取 Golddata 当前关联资讯快照
+- `search_announcements`：分页读取东财公告列表或按公告编号读取正文首页 HTML
+- `search_announcements`：按关键词、股票代码或日期范围检索上市公司公告（岗底斯）
+- `get_stock_holders_events`：获取停复牌、分红送转等股票事件数据
 - `get_stock_kline`：获取单只沪深 A 股（不复权/分钟 K/近端样本）或美股（.US）K 线
-- `get_stock_billboard`：按证券分页获取东财个股龙虎榜上榜日期、原因与净买入
+- `get_stock_board`：按证券分页获取东财个股龙虎榜上榜日期、原因与净买入
 - `get_prediction_market_odds`：免密钥获取 Polymarket 预测市场事件概率与隐含预期

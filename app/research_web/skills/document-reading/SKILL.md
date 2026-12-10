@@ -22,6 +22,6 @@ description: 解读上传的 PDF、图片、Markdown、CSV 和 Excel，按页码
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
 - `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
 - `get_financial_news`：获取最近 1–100 条财经电报快讯快照（支持可选关键词与 top_k）
-- `get_stock_disclosure`：分页读取东财公告列表或按公告编号读取正文首页 HTML
+- `search_announcements`：分页读取东财公告列表或按公告编号读取正文首页 HTML
 - `read_research_report`：按研报编号读取国内研报全文 Markdown 或外资研报长摘要（通过 GJ-Research MCP）。
 - `get_earnings_transcript`：免密钥检索美股或港股上市公司业绩电话会纪要公开内容。

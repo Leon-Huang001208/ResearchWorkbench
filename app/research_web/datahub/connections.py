@@ -37,6 +37,7 @@ SOURCE_ALIASES = {
 SUPPORTED_CONFIGURATION_SOURCES = frozenset(
     {
         "mysql",
+        "gsdatabase",
         "ifind",
         "zhiqiu",
         "tinysoft",
@@ -224,6 +225,34 @@ class ZhiqiuConfigurationUpdate(BaseModel):
         return self
 
 
+class GSDatabaseConfiguration(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    accounts: list[AccountConfiguration] = Field(min_length=1, max_length=20)
+
+    @model_validator(mode="after")
+    def unique_accounts(self):
+        if len({item.id for item in self.accounts}) != len(self.accounts):
+            raise ValueError("账号 ID 不能重复")
+        return self
+
+
+class GSDatabaseConfigurationUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    accounts: list[AccountUpdate] = Field(min_length=1, max_length=20)
+
+    @model_validator(mode="after")
+    def validate_stored_shape(self):
+        GSDatabaseConfiguration.model_validate(
+            {
+                "accounts": [
+                    item.model_dump(exclude={"password", "clear_password"})
+                    for item in self.accounts
+                ]
+            }
+        )
+        return self
+
+
 class SingleSecretConfiguration(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -312,6 +341,7 @@ class MySQLConnectionStore:
         models: dict[str, type[BaseModel]] = {
             **{source: SingleSecretConfiguration for source in SINGLE_SECRET_FIELDS},
             "mysql": MySQLConfiguration,
+            "gsdatabase": GSDatabaseConfiguration,
             "ifind": IFindConfiguration,
             "zhiqiu": ZhiqiuConfiguration,
             "tinysoft": SingleSecretConfiguration,
@@ -370,6 +400,42 @@ class MySQLConnectionStore:
         return secret
 
     @_serialized
+    def read_zhiqiu_accounts(self) -> list[dict[str, str]]:
+        """Return configured Zhiqiu accounts with Keychain passwords; never log credentials."""
+        configuration = self.source_configuration("zhiqiu")
+        if not isinstance(configuration, ZhiqiuConfiguration) or not configuration.accounts:
+            raise CredentialStoreError("not_configured")
+        resolved: list[dict[str, str]] = []
+        for item in configuration.accounts:
+            username = item.username.strip()
+            if not username:
+                continue
+            secret = self._secret(self._account_name("zhiqiu", item.id))
+            if secret:
+                resolved.append({"id": item.id, "username": username, "password": secret})
+        if not resolved:
+            raise CredentialStoreError("credential_missing")
+        return resolved
+
+    @_serialized
+    def read_gsdatabase_accounts(self) -> list[dict[str, str]]:
+        """Return configured GSDatabase accounts with Keychain passwords; never log credentials."""
+        configuration = self.source_configuration("gsdatabase")
+        if not isinstance(configuration, GSDatabaseConfiguration) or not configuration.accounts:
+            raise CredentialStoreError("not_configured")
+        resolved: list[dict[str, str]] = []
+        for item in configuration.accounts:
+            username = item.username.strip()
+            if not username:
+                continue
+            secret = self._secret(self._account_name("gsdatabase", item.id))
+            if secret:
+                resolved.append({"id": item.id, "username": username, "password": secret})
+        if not resolved:
+            raise CredentialStoreError("credential_missing")
+        return resolved
+
+    @_serialized
     def status(self) -> dict:
         try:
             configuration = self.configuration()
@@ -413,7 +479,7 @@ class MySQLConnectionStore:
             defaults: dict[str, Any] = {}
             if source == "ifind":
                 defaults = {"backend": "auto", "http_base_url": None, "accounts": []}
-            elif source == "zhiqiu":
+            elif source in {"zhiqiu", "gsdatabase"}:
                 defaults = {"accounts": []}
             elif source == "wind":
                 defaults = {"preferred_adapter": "auto"}
@@ -435,7 +501,7 @@ class MySQLConnectionStore:
                 "failure_code": None,
             }
         try:
-            if source in {"ifind", "zhiqiu"}:
+            if source in {"ifind", "zhiqiu", "gsdatabase"}:
                 accounts = []
                 for item in configuration.accounts:
                     secret = bool(self._secret(self._account_name(source, item.id)))
@@ -452,13 +518,13 @@ class MySQLConnectionStore:
                 "secret_configured": secret_configured,
                 "credential_store_available": True,
                 "restart_required": secret_configured
-                and source != "tinysoft"
+                and source not in {"tinysoft", "zhiqiu", "gsdatabase"}
                 and not source.startswith("ext_"),
                 "failure_code": None,
             }
         except CredentialStoreError:
             data = configuration.model_dump()
-            if source in {"ifind", "zhiqiu"}:
+            if source in {"ifind", "zhiqiu", "gsdatabase"}:
                 data["accounts"] = [
                     {**item.model_dump(), "secret_configured": False}
                     for item in configuration.accounts
@@ -574,6 +640,17 @@ class MySQLConnectionStore:
                 }
             )
             return update, stored
+        if source == "gsdatabase":
+            update = GSDatabaseConfigurationUpdate.model_validate(payload)
+            stored = GSDatabaseConfiguration.model_validate(
+                {
+                    "accounts": [
+                        item.model_dump(exclude={"password", "clear_password"})
+                        for item in update.accounts
+                    ]
+                }
+            )
+            return update, stored
         if source in SINGLE_SECRET_FIELDS:
             field = SINGLE_SECRET_FIELDS[source][0]
             unexpected = set(payload) - {field, "clear_secret"}
@@ -589,7 +666,7 @@ class MySQLConnectionStore:
         raise CredentialStoreError("configuration_not_supported")
 
     def _profile_secret_accounts(self, source: str, configuration: BaseModel | None) -> set[str]:
-        if source in {"ifind", "zhiqiu"} and configuration is not None:
+        if source in {"ifind", "zhiqiu", "gsdatabase"} and configuration is not None:
             return {self._account_name(source, item.id) for item in configuration.accounts}
         if source in SINGLE_SECRET_FIELDS:
             return {self._account_name(source, "default", SINGLE_SECRET_FIELDS[source][1])}
@@ -607,7 +684,7 @@ class MySQLConnectionStore:
         ) | self._profile_secret_accounts(source, stored)
         old_secrets = {account: self._secret(account) for account in accounts}
         try:
-            if source in {"ifind", "zhiqiu"}:
+            if source in {"ifind", "zhiqiu", "gsdatabase"}:
                 new_ids = {item.id for item in update.accounts}
                 for account in accounts:
                     item_id = account.split(":", 2)[1]
@@ -869,7 +946,7 @@ class MySQLConnectionStore:
         payloads = {source: self._migration_payload(source, values) for source in requested}
         secret_accounts: set[str] = set()
         for source, payload in payloads.items():
-            if source in {"ifind", "zhiqiu"}:
+            if source in {"ifind", "zhiqiu", "gsdatabase"}:
                 secret_accounts.update(
                     self._account_name(source, item["id"]) for item in payload["accounts"]
                 )

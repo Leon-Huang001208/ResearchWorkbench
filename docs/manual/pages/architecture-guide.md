@@ -21,7 +21,7 @@ Research Workbench 当前专注于**金融研究数据底座（DataHub）**、**
 
 ## MCP 权限如何工作
 
-[入站 MCP 数据流](../../../outputs/research-web-architecture/15-inbound-mcp.html)展示客户端、账号授权与只读材料之间的关系。要从外部客户端实操，见[连接 MCP 客户端并读取已授权资料](../../../outputs/research-web-architecture/guide-mcp.html)。要查当前账号可以调用的具体工具，先执行 `tools/list`，再查 [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-mcp.html)。
+[入站 MCP 数据流](../../../outputs/research-web-architecture/15-inbound-mcp.html)展示客户端、账号授权与只读材料之间的关系。要从外部客户端实操，见[连接 MCP 客户端并读取已授权资料](../../../outputs/research-web-architecture/guide-mcp.html)。要查当前账号可以调用的具体工具，先执行 `tools/list`，再查 [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-datahub-tools.html)。
 
 <a id="接口与源码定位"></a>
 
@@ -43,4 +43,4 @@ Research Workbench 当前专注于**金融研究数据底座（DataHub）**、**
 
 资产观察的历史序列、前端 `app/research_web/ui/datahub-client.mjs` 调用与 MCP 七域工具复用统一 DataHub 查询与工具执行链（`/api/research/data/tools*`、`/api/research/data/system/*` 与 `/api/research/data/queries`）。原 `/api/research/intel/*` 与旧 `/api/research/market/*` 取数接口已下线，`GET /api/research/market` 仅作为只读采集器静默证人保留。Web 入口按工作台登录与资源范围授权，MCP 入口按 OAuth 令牌与工具授权校验。客户端分别通过各自入口追踪任务并读取允许的结果。
 
-[数据与证据流](../../../outputs/research-web-architecture/04-data-file-flow.html)与[入站 MCP 数据流](../../../outputs/research-web-architecture/15-inbound-mcp.html)展示各入口经过的组件。具体参数见[资产观察 HTTP API](../../../outputs/research-web-architecture/reference-api-assets.html)和[MCP 股票 K 线](../../../outputs/research-web-architecture/reference-mcp-get-stock-kline.html)。
+[数据与证据流](../../../outputs/research-web-architecture/04-data-file-flow.html)与[入站 MCP 数据流](../../../outputs/research-web-architecture/15-inbound-mcp.html)展示各入口经过的组件。具体参数见[资产观察 HTTP API](../../../outputs/research-web-architecture/reference-api-assets.html)和[MCP 股票 K 线](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-kline.html)。

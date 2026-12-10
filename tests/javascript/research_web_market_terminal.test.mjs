@@ -11,7 +11,7 @@ function harness(request, saved = null, options = {}) {
   return { state, controller, calls, writes, renders };
 }
 function base(path) {
-  if (path === '/data/tools/get_index_price_indicators/execute') return Promise.resolve({ data_success: true, status: 'complete', payload: catalog, rows: catalog.items });
+  if (path === '/data/tools/get_index_quote/execute') return Promise.resolve({ data_success: true, status: 'complete', payload: catalog, rows: catalog.items });
   if (path.includes('portfolios')) return Promise.resolve({ items: [] });
   return Promise.resolve({ axes: {}, validation: { status: 'insufficient_evidence' } });
 }
@@ -78,7 +78,7 @@ test('horizon response fencing discards an older analysis after a later selectio
   const deferred = [];
   let toolCalls = 0;
   const h = harness(path => {
-    if (path === '/data/tools/get_index_price_indicators/execute') {
+    if (path === '/data/tools/get_index_quote/execute') {
       toolCalls++;
       if (toolCalls === 2) return Promise.resolve({ data_success: true, status: 'complete', payload: catalog, rows: catalog.items });
       return new Promise(resolve => deferred.push(resolve));
@@ -130,7 +130,7 @@ test('cancelling activation suppresses late catalog and portfolio responses', as
 
 test('raw API errors are visible and file reads cannot replace a later user edit', async () => {
   let toolCalls = 0;
-  const h = harness(path => path === '/data/tools/get_index_price_indicators/execute' && ++toolCalls === 1 ? Promise.reject(new Error('provider_cache_invalid')) : base(path)); await h.controller.activate();
+  const h = harness(path => path === '/data/tools/get_index_quote/execute' && ++toolCalls === 1 ? Promise.reject(new Error('provider_cache_invalid')) : base(path)); await h.controller.activate();
   assert.match(evidencePanels(h.state), /provider_cache_invalid/);
   let finish; const work = h.controller.file({ files: [{ size: 10, text: () => new Promise(resolve => { finish = resolve; }) }] });
   h.controller.input({ dataset: { marketPortfolio: 'csv_text' }, value: 'new text' }); finish('old text'); await work;
@@ -149,7 +149,7 @@ test('account changes reset private drafts and fence responses from the previous
     h.controller.click({ marketAction: 'pins-reset' }); assert.match(h.writes.at(-1)[0], /account-b/);
     let finish; let toolCalls = 0;
     // Simulate an in-flight read through the DataHub tool path, then switch without activating.
-    const delayed = harness(path => path === '/data/tools/get_index_price_indicators/execute' && ++toolCalls === 1 ? new Promise(resolve => { finish = resolve; }) : base(path));
+    const delayed = harness(path => path === '/data/tools/get_index_quote/execute' && ++toolCalls === 1 ? new Promise(resolve => { finish = resolve; }) : base(path));
     const active = delayed.controller.activate(); globalThis.__RWB_USER_ID__ = 'account-c'; finish({ data_success: true, status: 'complete', payload: { private_marker: 'b', axes: {} } }); await active;
     assert.equal(delayed.state.analysis, undefined);
   } finally { if (previous === undefined) delete globalThis.__RWB_USER_ID__; else globalThis.__RWB_USER_ID__ = previous; }
@@ -299,7 +299,7 @@ test('confirm and route reload preserve nested saved portfolio identity and then
 });
 
 test('HTTP 200 failed tool envelope sets analysisError and catalogError while not_loaded keeps cold mount clean', async () => {
-  const cold = harness(path => path === '/data/tools/get_index_price_indicators/execute'
+  const cold = harness(path => path === '/data/tools/get_index_quote/execute'
     ? Promise.resolve({ data_success: false, status: 'not_loaded', rows: [] })
     : base(path));
   await cold.controller.activate();
@@ -307,7 +307,7 @@ test('HTTP 200 failed tool envelope sets analysisError and catalogError while no
   assert.equal(cold.state.catalogError, '');
   assert.deepEqual(cold.state.catalog?.items, []);
 
-  const failed = harness(path => path === '/data/tools/get_index_price_indicators/execute'
+  const failed = harness(path => path === '/data/tools/get_index_quote/execute'
     ? Promise.resolve({ data_success: false, status: 'failed', limitations: ['指数数据源超时'], rows: [] })
     : base(path));
   await failed.controller.activate();

@@ -1,16 +1,16 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 PDF 处理工具模块
 
-提供 PDF 元数据记录、哈希计算等功能。
+提供 PDF 元数据记录、哈希计算、完整性校验与文本提取等功能。
 """
+
+from __future__ import annotations
 
 import hashlib
 import os
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 
 @dataclass
@@ -27,9 +27,9 @@ class PDFMetadata:
     publish_date: str = ""  # 发布日期
     download_date: str = field(default_factory=lambda: datetime.now().isoformat())  # 下载日期
     source_url: str = ""  # 来源 URL
-    extra: Dict[str, Any] = field(default_factory=dict)  # 额外信息
+    extra: dict[str, Any] = field(default_factory=dict)  # 额外信息
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """转换为字典"""
         return {
             "obj_id": self.obj_id,
@@ -77,7 +77,7 @@ def get_file_size(file_path: str) -> int:
     return os.path.getsize(file_path)
 
 
-def ensure_pdf_dirs(output_dir: str, pdf_subdir: str = "pdfs") -> Tuple[str, str]:
+def ensure_pdf_dirs(output_dir: str, pdf_subdir: str = "pdfs") -> tuple[str, str]:
     """
     确保 PDF 相关目录存在
 
@@ -123,7 +123,7 @@ def save_pdf_metadata(metadata: PDFMetadata, output_dir: str) -> str:
     return file_path
 
 
-def load_pdf_metadata(obj_id: str, output_dir: str) -> Optional[PDFMetadata]:
+def load_pdf_metadata(obj_id: str, output_dir: str) -> PDFMetadata | None:
     """
     加载 PDF 元数据
 
@@ -144,7 +144,7 @@ def load_pdf_metadata(obj_id: str, output_dir: str) -> Optional[PDFMetadata]:
         with open(metadata_path, "r", encoding="utf-8") as f:
             data = json.load(f)
         return PDFMetadata(**data)
-    except Exception:
+    except (OSError, ValueError, TypeError):
         return None
 
 
@@ -189,7 +189,7 @@ def is_pdf_available(obj_id: str, output_dir: str, pdf_dir: str = "pdfs") -> boo
     return False
 
 
-def get_pdf_path(obj_id: str, output_dir: str, pdf_dir: str = "pdfs") -> Optional[str]:
+def get_pdf_path(obj_id: str, output_dir: str, pdf_dir: str = "pdfs") -> str | None:
     """
     获取已下载 PDF 的路径
 
@@ -224,3 +224,83 @@ def get_pdf_path(obj_id: str, output_dir: str, pdf_dir: str = "pdfs") -> Optiona
                 return os.path.join(root, filename)
 
     return None
+
+
+def verify_pdf_bytes(data: bytes) -> dict[str, Any]:
+    """校验 PDF 字节头与完整性，返回大小与 SHA-256 摘要。"""
+    if not isinstance(data, (bytes, bytearray)) or len(data) < 8:
+        return {"valid": False, "size_bytes": len(data) if data else 0, "sha256": None}
+    raw = bytes(data)
+    valid = raw.startswith(b"%PDF-") and (b"%%EOF" in raw[-2048:] or len(raw) > 1024)
+    return {
+        "valid": valid,
+        "size_bytes": len(raw),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "header": raw[:8].decode("ascii", errors="ignore"),
+    }
+
+
+def extract_pdf_text(
+    source: bytes | str | os.PathLike[str],
+    *,
+    max_pages: int = 30,
+) -> dict[str, Any]:
+    """从内存 PDF 字节或本地文件路径提取纯文本（优雅兼容已安装的 pypdf / pdfplumber）。"""
+    import io
+
+    if isinstance(source, (bytes, bytearray)):
+        raw = bytes(source)
+    else:
+        with open(source, "rb") as f:
+            raw = f.read()
+
+    check = verify_pdf_bytes(raw)
+    if not check["valid"]:
+        raise ValueError("输入内容不是有效的 PDF 文件")
+
+    # 1. Prefer pypdf if installed
+    try:
+        from pypdf import PdfReader  # type: ignore[import-not-found]
+
+        reader = PdfReader(io.BytesIO(raw))
+        total_pages = len(reader.pages)
+        take = min(total_pages, max(1, max_pages))
+        pages_text = [(reader.pages[i].extract_text() or "").strip() for i in range(take)]
+        return {
+            "engine": "pypdf",
+            "pages_total": total_pages,
+            "pages_extracted": take,
+            "sha256": check["sha256"],
+            "size_bytes": check["size_bytes"],
+            "text": "\n\n".join(p for p in pages_text if p),
+        }
+    except ImportError:
+        pass
+
+    # 2. Fallback to pdfplumber if installed
+    try:
+        import pdfplumber  # type: ignore[import-not-found]
+
+        with pdfplumber.open(io.BytesIO(raw)) as pdf:
+            total_pages = len(pdf.pages)
+            take = min(total_pages, max(1, max_pages))
+            pages_text = [(pdf.pages[i].extract_text() or "").strip() for i in range(take)]
+        return {
+            "engine": "pdfplumber",
+            "pages_total": total_pages,
+            "pages_extracted": take,
+            "sha256": check["sha256"],
+            "size_bytes": check["size_bytes"],
+            "text": "\n\n".join(p for p in pages_text if p),
+        }
+    except ImportError:
+        pass
+
+    return {
+        "engine": "none",
+        "pages_total": None,
+        "pages_extracted": 0,
+        "sha256": check["sha256"],
+        "size_bytes": check["size_bytes"],
+        "text": "",
+    }

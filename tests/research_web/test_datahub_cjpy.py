@@ -960,3 +960,107 @@ async def test_minute_k_real_workspace_broker_provider_and_cache_isolation(
     finally:
         await workspace.close()
         await hub.close()
+
+
+@pytest.mark.asyncio
+async def test_tinysoft_coalesces_concurrent_same_requests_and_queues_distinct_ones(sdk):
+    package, calls, _ = sdk
+    provider.clear_short_cache()
+    first_entered = threading.Event()
+    release_first = threading.Event()
+
+    def slow_market(**kw):
+        calls.append(("market", kw))
+        if kw.get("code") == "SZ000858":
+            first_entered.set()
+            release_first.wait(timeout=1.5)
+        return [
+            {
+                "代码": kw.get("code"),
+                "时间": "2026-12-09",
+                "open": 76.5,
+                "high": 77.2,
+                "low": 76.3,
+                "close": 77.0,
+                "vol": 120000,
+                "amount": 9240000,
+            }
+        ]
+
+    package.get_market_data = slow_market
+    q_a = BusinessQuery(
+        capability="market_snapshot",
+        source="tinysoft",
+        parameters={"assets": ["000858.SZ"], "asset_type": "stock"},
+    )
+    q_b = BusinessQuery(
+        capability="market_snapshot",
+        source="tinysoft",
+        parameters={"assets": ["600519.SH"], "asset_type": "stock"},
+    )
+    t1 = asyncio.create_task(provider.fetch(q_a, token="synthetic-token"))
+    for _ in range(100):
+        if first_entered.is_set():
+            break
+        await asyncio.sleep(0.005)
+    assert first_entered.is_set()
+    # Second identical request coalesces; distinct request queues behind healthy worker.
+    t2 = asyncio.create_task(provider.fetch(q_a, token="synthetic-token"))
+    t3 = asyncio.create_task(provider.fetch(q_b, token="synthetic-token"))
+    await asyncio.sleep(0.03)
+    release_first.set()
+    r1, r2, r3 = await asyncio.gather(t1, t2, t3)
+    assert r1.status == "complete"
+    assert r2.status == "complete"
+    assert r3.status == "complete"
+    market_codes = [kw.get("code") for op, kw in calls if op == "market"]
+    assert market_codes.count("SZ000858") == 1
+    assert market_codes.count("SH600519") == 1
+    # Immediate follow-up hits 3s short cache without another SDK call.
+    r4 = await provider.fetch(q_a, token="synthetic-token")
+    assert r4.status == "complete"
+    assert [kw.get("code") for op, kw in calls if op == "market"].count("SZ000858") == 1
+
+
+def test_exchange_etf_and_bond_task_contracts_route_to_market_capabilities():
+    from app.research_web.datahub.task_contracts import business_query
+
+    _, etf_ts = business_query(
+        "get_fund_quote",
+        {
+            "request_id": "test-etf-ts",
+            "windcode": "510300.SH",
+            "begin": "2026-12-09 09:25:00",
+            "end": "2026-12-09 15:00:00",
+        },
+    )
+    assert etf_ts.capability == "market_intraday"
+    assert etf_ts.parameters["asset"] == "510300.SH"
+    assert etf_ts.parameters["asset_type"] == "etf"
+
+    _, etf_5m = business_query(
+        "get_fund_kline",
+        {
+            "request_id": "test-etf-5m",
+            "windcode": "510300.SH",
+            "start_date": "2026-12-01",
+            "end_date": "2026-12-09",
+            "period": "5m",
+        },
+    )
+    assert etf_5m.capability == "market_bars"
+    assert etf_5m.parameters["frequency"] == "5m"
+    assert etf_5m.parameters["asset_type"] == "etf"
+
+    _, bond_day = business_query(
+        "get_bond_market_data",
+        {
+            "request_id": "test-bond-day",
+            "asset": "113052.SH",
+            "start_date": "2026-11-01",
+            "end_date": "2026-12-09",
+        },
+    )
+    assert bond_day.capability == "market_bars"
+    assert bond_day.parameters["asset"] == "113052.SH"
+    assert bond_day.parameters["asset_type"] == "bond"

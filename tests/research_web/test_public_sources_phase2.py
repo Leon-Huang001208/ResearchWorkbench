@@ -128,7 +128,7 @@ def test_mocked_public_source_parsing_json_csv_and_rss() -> None:
 
 
 def test_ninth_domain_and_phase2_tool_contracts() -> None:
-    assert len(DOMAINS) == 9
+    assert len(DOMAINS) == 10
     alt = domain("industry_alt_data")
     assert alt.status == "available"
     assert alt.tools == (
@@ -175,7 +175,7 @@ def test_ninth_domain_and_phase2_tool_contracts() -> None:
     assert q_cal.source == "ext_trading_economics"
 
     browsed = browse_business_domains()
-    assert browsed["total_domains"] == 9
+    assert browsed["total_domains"] == 10
     assert describe_business_tool("get_prediction_market_odds")["domain_id"] == "industry_alt_data"
 
     guard_text = Path("app/research_web/runtime/guard.mjs").read_text(encoding="utf-8")

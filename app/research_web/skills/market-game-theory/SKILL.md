@@ -19,8 +19,8 @@ description: 用占优策略、纳什均衡、囚徒困境、智猪博弈、协�
 ## 规范数据工具（DataHub）
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
 - `web_search`：检索公开权威原文、官方公告与新闻线索（搜索摘要不算原文）
-- `get_stock_billboard`：按证券分页获取东财个股龙虎榜上榜日期、原因与净买入
-- `get_stock_equity_holders`：获取股东户数、最新前十名股东或历史前十大流通股东（支持自然语言）
+- `get_stock_board`：按证券分页获取东财个股龙虎榜上榜日期、原因与净买入
+- `get_stock_holders_events`：获取股东户数、最新前十名股东或历史前十大流通股东（支持自然语言）
 - `get_futures_positions`：获取期货持仓、会员龙虎榜、仓单及基差数据
 - `get_option_chain`：获取期权日行情、隐含波动率（IV）、希腊字母与 PCR 数据
 - `get_prediction_market_odds`：免密钥获取 Polymarket 预测市场事件概率与隐含预期

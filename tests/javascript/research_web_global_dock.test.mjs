@@ -126,7 +126,7 @@ test('mountGlobalQuickSearch renders two-row dock, auto-refreshes not_loaded ind
     searchAssets: async () => ({ items: [] }),
     executeDataTool: async (name, body) => {
       calls.push({ name, indexSet: body?.arguments?.index_set, refresh: body?.refresh });
-      if (name === 'get_index_price_indicators') {
+      if (name === 'get_index_quote') {
         if (!body.refresh) return { status: 'not_loaded', rows: [] };
         if (body.arguments.index_set === 'global-v1') {
           return {
@@ -164,7 +164,7 @@ test('mountGlobalQuickSearch renders two-row dock, auto-refreshes not_loaded ind
   assert.ok(parts['[data-dock-track="news"]'].innerHTML.includes('央行开展逆回购操作'));
   assert.ok(parts['[data-dock-track="news"]'].innerHTML.includes('22:30'));
   assert.equal(parts['[data-dock-signal]'].dataset.state, 'live');
-  assert.ok(calls.some((c) => c.name === 'get_index_price_indicators' && c.refresh === true));
+  assert.ok(calls.some((c) => c.name === 'get_index_quote' && c.refresh === true));
 
   dock.dispose();
   assert.equal(appended.removed, true);

@@ -30,4 +30,4 @@ description: 拆解政策、选举、监管或立法的决策主体、执行节�
 - `get_economic_calendar`：筛选 Forex Factory 跨市场经济事件或 FOMC / BLS 官方发布日程
 - `get_prediction_market_odds`：免密钥获取 Polymarket 预测市场事件概率与隐含预期
 - `search_announcements`：按沪深 A 股与北京时间发布日查询岗底斯公告列表
-- `get_company_announcements`：按关键词、股票代码或日期范围检索上市公司公告（岗底斯）
+- `search_announcements`：按关键词、股票代码或日期范围检索上市公司公告（岗底斯）

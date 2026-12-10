@@ -4716,13 +4716,17 @@ Classes:
   - methods: unique_accounts
 - `ZhiqiuConfigurationUpdate`
   - methods: validate_stored_shape
+- `GSDatabaseConfiguration`
+  - methods: unique_accounts
+- `GSDatabaseConfigurationUpdate`
+  - methods: validate_stored_shape
 - `SingleSecretConfiguration`
 - `SingleSecretConfigurationUpdate`
   - methods: exclusive_secret_action
 - `WindConfiguration`
 - `MySQLConnectionStore`
   - Local profiles; compatibility methods continue to target MySQL.
-  - methods: __init__, configuration_revision, _path, _read_profile, configuration, source_configuration, _secret, _set_secret_account, _delete_secret_account, _account_name, credentials, read_source_secret, status, _status, source_status, statuses, _write_profile, _write_configuration, _delete_profile, _delete_configuration, _set_secret, _delete_secret, _restore_secret_values, save, _models_for_update, _profile_secret_accounts, save_source, delete, delete_source, _env_values, migration_preview, _parse_accounts, _migration_payload, _write_env, _restore_env, apply_migration
+  - methods: __init__, configuration_revision, _path, _read_profile, configuration, source_configuration, _secret, _set_secret_account, _delete_secret_account, _account_name, credentials, read_source_secret, read_zhiqiu_accounts, read_gsdatabase_accounts, status, _status, source_status, statuses, _write_profile, _write_configuration, _delete_profile, _delete_configuration, _set_secret, _delete_secret, _restore_secret_values, save, _models_for_update, _profile_secret_accounts, save_source, delete, delete_source, _env_values, migration_preview, _parse_accounts, _migration_payload, _write_env, _restore_env, apply_migration
 
 Functions:
 - `_serialized`
@@ -5255,6 +5259,7 @@ Imports:
 - `asyncio`
 - `concurrent.futures`
 - `contracts`
+- `copy`
 - `core.observability`
 - `datetime`
 - `json`
@@ -5262,6 +5267,7 @@ Imports:
 - `os`
 - `providers`
 - `re`
+- `sys`
 - `threading`
 - `time`
 - `typing`
@@ -5272,6 +5278,10 @@ Classes:
   - methods: __init__, __getattr__
 
 Functions:
+- `clear_short_cache`
+  - Clear short-TTL market result coalescing cache (primarily for tests).
+- `_coalesce_key`
+- `_has_stopped_active_future`
 - `_stop_work`
 - `active_futures`
   - Read-only witness of SDK work still occupying the single provider worker.
@@ -5601,6 +5611,53 @@ Functions:
   - DataHub BusinessQuery entry for global-v1 nine-index snapshots and bars.
 
 
+## `app/research_web/datahub/providers_gsdatabase.py`
+
+Module docstring:
+> Guosheng Securities Financial Engineering (GSDatabase) official OpenAPI provider.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `connections`
+- `contracts`
+- `core.observability`
+- `httpx`
+- `json`
+- `os`
+- `providers`
+- `re`
+- `threading`
+- `time`
+- `typing`
+
+Functions:
+- `clear_token_cache`
+  - Clear cached Bearer tokens (primarily for tests).
+- `_parse_limit`
+- `_fmt_yyyymmdd`
+- `_fmt_iso_date`
+- `_clean_text`
+- `_format_symbols`
+- `_resolve_auth_credentials`
+  - Return (static_token, username, password) without ever logging secrets.
+- `_client`
+- `_obtain_token`
+- `_request_json`
+- `_zip_v1_rows`
+- `_fetch_dataset_dates`
+- `_flatten_macro_latest`
+- `_build_result`
+- `_fetch_gs_factors`
+- `_fetch_gs_portfolios`
+- `_fetch_gs_rotation`
+- `_fetch_gs_macro`
+- `fetch`
+  - Execute a structured GSDatabase query under the quant_factor_data capability.
+- `probe`
+  - Read-only probe validating GSDatabase auth and OpenAPI catalog availability.
+
+
 ## `app/research_web/datahub/providers_intel.py`
 
 Module docstring:
@@ -5885,6 +5942,39 @@ Functions:
   - Fetch bounded read-only data from allowlisted keyless public sources.
 
 
+## `app/research_web/datahub/providers_quant_mysql.py`
+
+Module docstring:
+> Index-enforced read-only MySQL provider for the quant_factor_data domain.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `contracts`
+- `core.observability`
+- `json`
+- `providers`
+- `providers_mysql`
+- `re`
+- `typing`
+
+Functions:
+- `_parse_limit`
+- `_normalize_iso_date`
+- `_normalize_compact_date`
+- `_normalize_asset`
+- `_serialize_rows`
+- `_query_factor_catalog`
+- `_resolve_factor_meta`
+- `_query_factor_values`
+- `_query_cne6_risk`
+- `_query_ai_scores`
+- `_query_gold_timing`
+- `_query_quant_papers`
+- `_execute_quant_sync`
+- `fetch`
+
+
 ## `app/research_web/datahub/providers_reference_evidence.py`
 
 Module docstring:
@@ -6092,6 +6182,67 @@ Functions:
   - Duplicate keys would make a row identity ambiguous.
 - `wscn_projection`
   - Validate the vendor envelope and return bounded article/live rows.
+
+
+## `app/research_web/datahub/providers_zhiqiu.py`
+
+Module docstring:
+> Standalone Zhiqiu DataHub provider powered by the unified health-weighted LRU account pool.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `connections`
+- `contracts`
+- `core.observability`
+- `data_layer.crawlers.zq.zhiqiu.exceptions`
+- `data_layer.crawlers.zq.zhiqiu.pool`
+- `datetime`
+- `hashlib`
+- `html`
+- `json`
+- `pathlib`
+- `providers`
+- `re`
+- `tempfile`
+- `threading`
+- `typing`
+- `zoneinfo`
+
+Functions:
+- `_pool_for_connections`
+- `_strip_html`
+- `_html_to_paragraphs`
+- `_format_timestamp`
+- `_optional_int`
+- `_optional_float`
+- `_parse_limit`
+- `_extract_authors`
+- `_normalize_report_rows`
+- `_strip_think_tags`
+- `_extract_stkcode`
+- `_extract_stock_field`
+- `_normalize_article_rows`
+- `_normalize_report_detail`
+- `_normalize_stock_expectation`
+- `_normalize_stock_graph`
+- `_normalize_product_stocks`
+- `_normalize_hot_products`
+- `_normalize_charts`
+- `_normalize_morning_reports`
+- `_normalize_concept_daily`
+- `_normalize_analyst_bundle`
+- `_normalize_rights`
+- `_normalize_news_detail`
+- `_normalize_meeting_detail`
+- `_read_accounts`
+- `_download_pdf_bytes`
+- `_resolve_dataset`
+- `_finalize_json_result`
+- `_run_pool`
+- `fetch`
+- `probe`
+  - Verify at least one configured Zhiqiu account can authenticate cleanly (respects quiet hours).
 
 
 ## `app/research_web/datahub/public_data.py`
@@ -6465,64 +6616,75 @@ Imports:
 
 Classes:
 - `TaskArguments`
-- `SearchPoolTool`
-  - methods: require_question_or_filter
-- `StockPriceIndicators`
-  - methods: require_target_and_indicators
-- `PriceIndicators`
-  - methods: require_target_and_indicators
-- `DomainNLOrStructured`
-  - methods: require_question_or_target
-- `IndexStructuredOrNL`
-  - methods: require_question_or_target
-- `StockKline`
-  - methods: validate_kline_target
+- `SearchAssets`
+  - methods: require_search_target
+- `TradingCalendar`
 - `StockQuote`
   - methods: validate_quote_target
+- `StockKline`
+  - methods: validate_kline_target
+- `StockProfile`
+  - methods: validate_profile_target
 - `StockFinancials`
-- `StockMarketSnapshot`
-- `StockLimitUpPool`
-- `StockAssetPage`
-- `StockCompanyProfile`
-- `StockEquityHolders`
-  - methods: require_question_or_structured
-- `StockActivityWindow`
-- `StockDisclosure`
-- `FundDetail`
-- `FundKline`
-  - methods: validate_fund_kline
+  - methods: validate_financials_target
+- `StockHoldersEvents`
+  - methods: require_target
+- `StockFlowMargin`
+- `StockBoard`
+  - methods: validate_board_args
+- `StockConsensus`
+  - methods: require_consensus_target
+- `StockRiskMetrics`
+  - methods: require_risk_target
 - `FundQuote`
   - methods: validate_fund_quote
+- `FundKline`
+  - methods: validate_fund_kline
+- `FundDetail`
+  - methods: validate_fund_target
 - `IndexQuote`
   - methods: validate_index_quote
 - `IndexKline`
   - methods: validate_index_kline
-- `EconomicSeries`
-- `EconomicData`
-  - methods: require_economic_target
+- `IndexProfile`
+  - methods: require_profile_target
+- `DomainNLOrStructured`
+  - methods: require_question_or_target
+- `BondIssuerFinancials`
+  - methods: require_bond_issuer_target
+- `SearchAnnouncements`
+  - methods: require_announcement_target
 - `FinancialNews`
-- `CompanyAnnouncements`
-  - methods: require_query_or_asset
 - `IntelFeed`
-- `FinancialData`
-  - methods: require_valid_analytics_target
-- `StockDocuments`
-- `StockNews`
-- `ResearchReportRead`
-- `SearchDerivatives`
+- `SearchResearchReports`
+  - methods: require_report_target
+- `ReadResearchReport`
+- `EarningsTranscript`
+  - methods: require_transcript_target
+- `SearchWechatArticles`
+  - methods: require_wechat_target
+- `EconomicSeries`
+  - methods: require_economic_target
+- `EconomicCalendar`
+  - methods: validate_calendar_scope
+- `MacroAllocationSignals`
+- `DatabaseSchema`
+  - methods: validate_schema_scope
+- `QueryDatabaseTable`
+- `QueryExternalDataset`
 - `FuturesKline`
 - `FuturesPositions`
 - `OptionChain`
 - `CommoditySpot`
-- `EarningsTranscript`
 - `CommodityFundamentals`
 - `IndustryChainMetrics`
 - `PredictionMarketOdds`
 - `GlobalFundFlows`
-- `EconomicCalendar`
-  - methods: validate_calendar_scope
-- `SearchAssets`
-- `TradingCalendar`
+- `SearchQuantFactors`
+- `QuantFactorValues`
+- `RiskModel`
+- `QuantPortfoliosSignals`
+- `SearchQuantPapers`
 - `TaskContract`
   - A registered business tool; the catalog domain is derived from ``domains.py``.
   - methods: domain, __iter__, __getitem__, __len__
@@ -6548,18 +6710,16 @@ Functions:
 - `dsh_schema_document`
   - Project a TaskArguments model into DSH's pinned JSON Schema subset.
 - `dsh_tool_definitions`
-  - Return the deterministic 52-tool DSH manifest derived from TASKS.
+  - Return the deterministic DSH runtime tool manifest derived from TASKS.
 - `export_runtime_tool_manifest`
   - Write the checked-in DSH runtime tool manifest deterministically.
 - `business_directory`
-  - Return the seven-domain catalog with every registered tool and its metadata.
+  - Return the ten-domain catalog with every registered tool and its metadata.
 - `domain_metadata`
   - Per-tool discovery metadata without changing the tool's input JSON Schema.
 - `_stock_external_query`
-- `_alpha_query_for`
 - `_target_from`
 - `_indexes_list`
-- `_nl_or_structured_params`
 - `_prepare_market_activity_params`
   - Validate and normalize market_activity windows, filling 30-day default for events.
 - `_economic_series_query`
@@ -20971,9 +21131,19 @@ Functions:
 
 ## `data_layer/crawlers/zq/zhiqiu/__init__.py`
 
+Module docstring:
+> 知丘 (www.kanzhiqiu.com) 核心客户端、流量治理与多账号池模块。
+
 Imports:
+- `anti_scrape`
 - `client`
+- `ejection_detector`
+- `exceptions`
+- `facade`
+- `pdf_utils`
+- `pool`
 - `processor`
+- `utils`
 
 
 ## `data_layer/crawlers/zq/zhiqiu/account_manager.py`
@@ -21015,42 +21185,56 @@ Classes:
 ## `data_layer/crawlers/zq/zhiqiu/anti_scrape.py`
 
 Module docstring:
-> 反爬措施模块
+> Per-account traffic governance, session-sticky browser profiles, and respectful pacing.
 
 Imports:
+- `__future__`
+- `collections`
+- `collections.abc`
 - `dataclasses`
+- `datetime`
+- `exceptions`
+- `hashlib`
 - `logging`
+- `os`
 - `random`
+- `threading`
 - `time`
 - `typing`
+- `zoneinfo`
 
 Classes:
+- `BrowserProfile`
+  - Internally consistent desktop browser identity bound to one session.
+  - methods: base_headers
+- `HumanSchedulePolicy`
+  - Human-like circadian work schedule (Asia/Shanghai) — strictly avoids nighttime scraping.
+  - methods: _tz, _stagger_offsets, _next_active_datetime, evaluate, assert_active
 - `AntiScrapeConfig`
-  - 反爬配置
+  - Per-account pacing, backoff, human circadian rhythm, and safety quota settings.
 - `RequestTiming`
-  - 请求时序追踪器
-  - methods: __init__, record_request, _cleanup, get_minute_count, get_hour_count, time_since_last_request
+  - Thread-safe sliding window request counter (minute / hour / day).
+  - methods: __init__, record_request, _cleanup_locked, get_minute_count, get_hour_count, get_day_count, time_since_last_request, next_window_wait, export_timestamps, import_timestamps
 - `UserAgentRotator`
-  - User-Agent 轮换器
-  - methods: __init__, get_random
+  - Selects a consistent desktop browser profile (compatible with legacy callers).
+  - methods: __init__, _pick_profile, profile, get_random
 - `RefererRotator`
-  - Referer 轮换器
-  - methods: __init__, get_random, get_for_pdf
+  - Contextual Referer builder matching real kanzhiqiu.com navigation.
+  - methods: __init__, get_random, get_for_pdf, get_for_meeting, get_for_news
 - `HeaderRandomizer`
-  - 请求头随机化器
+  - Applies consistent browser headers without contradicting User-Agent or OS.
   - methods: __init__, get_random_headers
 - `SmartDelayer`
-  - 智能延迟器
-  - methods: __init__, record_success, record_failure, get_delay, sleep
+  - Human-like jittered pacing + circadian rhythm + reading micro-breaks + true exponential backoff.
+  - methods: __init__, _next_burst_limit, _current_schedule, reading_pause_remaining, record_success, record_failure, quota_wait_seconds, get_delay, sleep
 - `AntiScrapeManager`
-  - 反爬管理器 - 统一入口
-  - methods: __init__, get_headers, before_request, after_success, after_failure, get_current_stats
+  - Per-account traffic governance, circadian work schedule & consistent browser header manager.
+  - methods: __init__, get_headers, export_quota_timestamps, import_quota_timestamps, before_request, after_success, after_failure, quota_wait_seconds, reading_pause_remaining, schedule_status, get_current_stats
 
 Functions:
 - `get_manager`
-  - 获取全局反爬管理器实例
+  - Create an isolated manager when config is provided, or reuse default for legacy callers.
 - `reset_manager`
-  - 重置全局管理器
 
 
 ## `data_layer/crawlers/zq/zhiqiu/base_fetcher.py`
@@ -21086,38 +21270,117 @@ Classes:
 
 ## `data_layer/crawlers/zq/zhiqiu/client.py`
 
+Module docstring:
+> Official Zhiqiu (www.kanzhiqiu.com) API client with consistent sessions and typed errors.
+
 Imports:
+- `__future__`
 - `anti_scrape`
+- `ejection_detector`
+- `exceptions`
+- `hashlib`
 - `json`
 - `logging`
 - `os`
+- `pathlib`
 - `re`
 - `requests`
+- `requests.adapters`
 - `typing`
+- `urllib.parse`
 - `utils`
 
 Classes:
 - `ZhiQiuClient`
-  - 知丘客户端：登录、研报搜索、AI问答、PDF下载
-  - methods: __init__, login, docqa, search_reports, extract_core_viewpoint, extract_focus_companies, download_pdf, _sanitize_filename, check_login_status, search_homepage, _convert_new_format, search_homepage_all_pages, get_meeting_detail
+  - 知丘客户端：登录、全类型检索、研报原版 PDF、公众号全文、会议纪要与 AI 问答。
+  - methods: __init__, close, __enter__, __exit__, export_cookies, load_cookies, _parse_retry_after, _classify_and_raise, _request_json_any, _request_json, login, check_login_status, search_reports, search_homepage, _convert_new_format, search_homepage_all_pages, search_cast, get_news_detail, get_my_rights, get_report_detail, get_stock_expectation, get_stock_graph, get_hot_product_stocks, get_hot_products_rank, search_charts, search_comments, search_announcements, search_interactions, search_investor_relations, search_conferences, get_conference_calendar, get_morning_reports, get_concept_daily_list, get_concept_daily_detail, get_analyst_cover_stocks, get_analyst_cover_reports, get_news_focus, get_viewpoint_news, get_hot_search, get_hot_questions, get_industries, get_sectors, get_stock_quotes_close, get_meeting_detail, download_pdf_bytes, _stream_binary, download_chart_image_bytes, download_chart_excel_bytes, download_investor_pdf_bytes, fetch_morning_report_text, download_pdf, docqa, extract_core_viewpoint, extract_focus_companies, _sanitize_filename
 
 
 ## `data_layer/crawlers/zq/zhiqiu/ejection_detector.py`
 
 Module docstring:
-> 账号顶出检测器 - 检测账号是否被顶出
+> Response classifier & session ejection detector grounded in kanzhiqiu.com frontend contracts.
 
 Imports:
+- `__future__`
+- `collections.abc`
 - `dataclasses`
 - `logging`
 - `typing`
 
 Classes:
 - `DetectionConfig`
-  - 检测配置
+  - Detection rules aligned with kanzhiqiu.com axios response interceptor.
 - `AccountEjectionDetector`
-  - 账号顶出检测器
-  - methods: __init__, add_checker, reset, check_response, _check_response_text, _check_exception, _check_threshold, should_try_recovery
+  - Classifies upstream HTTP/JSON responses and tracks consecutive session failures.
+  - methods: __init__, add_checker, reset, classify_response, check_response, _contains_any, _check_response_text, _check_exception, _check_threshold, should_try_recovery
+
+
+## `data_layer/crawlers/zq/zhiqiu/exceptions.py`
+
+Module docstring:
+> Typed exception hierarchy for the Zhiqiu client and multi-account pool.
+
+Imports:
+- `__future__`
+
+Classes:
+- `ZhiQiuError`
+  - Base error with stable non-sensitive machine code.
+  - methods: __init__
+- `ZhiQiuAuthError`
+  - Login rejected due to invalid credentials or disabled account.
+  - methods: __init__
+- `ZhiQiuSessionExpiredError`
+  - Session cookie expired or account was kicked out by another login.
+  - methods: __init__
+- `ZhiQiuRateLimitError`
+  - Server rate limit (429/403) or local account safety quota exceeded.
+  - methods: __init__
+- `ZhiQiuCaptchaError`
+  - Server requested CAPTCHA/human verification; never bypass, quarantine account.
+  - methods: __init__
+- `ZhiQiuNetworkError`
+  - Transient network timeout or connection error.
+  - methods: __init__
+- `ZhiQiuSchemaError`
+  - Unexpected response structure from upstream endpoint.
+  - methods: __init__
+- `ZhiQiuPdfError`
+  - PDF download failed, invalid header, or size limit exceeded.
+  - methods: __init__
+- `ZhiQiuQuietHoursError`
+  - Blocked by human-habit schedule policy (nighttime quiet hours or off-work window).
+  - methods: __init__
+
+
+## `data_layer/crawlers/zq/zhiqiu/facade.py`
+
+Module docstring:
+> High-level ZhiQiuCrawler facade: TTL caching, bounded multi-account batching, and 360° stock panorama.
+
+Imports:
+- `__future__`
+- `anti_scrape`
+- `collections`
+- `collections.abc`
+- `concurrent.futures`
+- `datetime`
+- `logging`
+- `pathlib`
+- `pdf_utils`
+- `pool`
+- `threading`
+- `time`
+- `typing`
+
+Classes:
+- `_BoundedTTLCache`
+  - Thread-safe LRU + TTL cache to avoid redundant upstream hits on slow-changing endpoints.
+  - methods: __init__, get, set, clear, size
+- `ZhiQiuCrawler`
+  - Production-grade unified facade over ZhiQiuAccountPool + ZhiQiuClient.
+  - methods: __init__, _normalize_accounts, account_count, close, __enter__, __exit__, execute, _cached_execute, batch_execute, search_reports, get_report_detail, download_pdf_bytes, download_pdf_and_extract_text, download_chart_image_bytes, download_chart_excel_bytes, download_investor_pdf_bytes, fetch_morning_report_text, docqa, get_stock_expectation, get_stock_graph, get_my_rights, get_industries, get_sectors, fetch_stock_panorama, stats, health_summary
 
 
 ## `data_layer/crawlers/zq/zhiqiu/pdf_utils.py`
@@ -21126,6 +21389,7 @@ Module docstring:
 > PDF 处理工具模块
 
 Imports:
+- `__future__`
 - `dataclasses`
 - `datetime`
 - `hashlib`
@@ -21152,6 +21416,47 @@ Functions:
   - 检查 PDF 文件是否已存在
 - `get_pdf_path`
   - 获取已下载 PDF 的路径
+- `verify_pdf_bytes`
+  - 校验 PDF 字节头与完整性，返回大小与 SHA-256 摘要。
+- `extract_pdf_text`
+  - 从内存 PDF 字节或本地文件路径提取纯文本（优雅兼容已安装的 pypdf / pdfplumber）。
+
+
+## `data_layer/crawlers/zq/zhiqiu/pool.py`
+
+Module docstring:
+> Health-weighted LRU multi-account pool with warm cookie reuse and smart cooldown failover.
+
+Imports:
+- `__future__`
+- `anti_scrape`
+- `client`
+- `collections.abc`
+- `contextlib`
+- `dataclasses`
+- `datetime`
+- `exceptions`
+- `hashlib`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `random`
+- `threading`
+- `time`
+- `typing`
+
+Classes:
+- `_PoolEntry`
+- `ZhiQiuAccountPool`
+  - Thread-safe health-weighted LRU multi-account pool.
+  - methods: __init__, schedule_status, _state_file_lock, _close_client, reset, _load_persisted_state, _save_persisted_state, _restore_entry_telemetry_locked, _sync_accounts_locked, _account_load_score, _ordered_candidates, _build_client, _get_or_login, _record_success, _record_failure, execute, health_summary, stats
+
+Functions:
+- `credential_digest`
+  - Short non-reversible fingerprint used only to invalidate stale sessions on password change.
+- `default_client_factory`
+  - Create an isolated, browser-consistent ZhiQiuClient with respectful per-account quotas.
 
 
 ## `data_layer/crawlers/zq/zhiqiu/processor.py`
@@ -21320,8 +21625,6 @@ Classes:
 ## `data_layer/crawlers/zq/zhiqiu/utils.py`
 
 Imports:
-- `Crypto.Cipher`
-- `Crypto.PublicKey`
 - `base64`
 - `datetime`
 - `logging`
@@ -21333,7 +21636,7 @@ Imports:
 
 Functions:
 - `rsa_encrypt`
-  - 使用 RSA 公钥加密文本
+  - 使用 RSA 公钥加密文本（优先使用 cryptography，兼容 pycryptodome）
 - `parse_timestamp`
   - 统一处理时间戳解析
 - `ensure_dir`
@@ -28038,7 +28341,7 @@ Functions:
   - Render category indexes and searchable details from the checked reference source.
 - `_mcp_tool_meta_bar`
 - `split_mcp_reference`
-  - Split docs/manual/pages/reference-mcp.md into overview, domain, and tool subpages.
+  - Split docs/manual/pages/reference-datahub-tools.md into overview, domain, and tool subpages.
 - `plain`
 - `read`
 - `design_guide`
@@ -28186,7 +28489,7 @@ Functions:
 ## `scripts/generate_datahub_tool_docs.py`
 
 Module docstring:
-> Generate structured DataHub tool documentation from docs/manual/pages/reference-mcp.md.
+> Generate structured DataHub tool documentation from docs/manual/pages/reference-datahub-tools.md.
 
 Imports:
 - `__future__`

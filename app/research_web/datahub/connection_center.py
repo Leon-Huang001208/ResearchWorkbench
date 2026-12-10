@@ -25,6 +25,7 @@ GROUP_SPECS = (
             "zhiqiu_reports",
             "zhiqiu_wechat",
             "zhiqiu_transcript",
+            "gsdatabase",
         ],
     ),
     (

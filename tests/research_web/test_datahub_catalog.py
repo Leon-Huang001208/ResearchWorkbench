@@ -79,10 +79,10 @@ def test_catalog_contains_all_declared_sources_without_constructing_connectors(
     monkeypatch.setattr(module, "find_spec", lambda name: object() if name == "akshare" else None)
     catalog = build_catalog()
     assert catalog["summary"] == {
-        "capabilities": 22,
-        "sources": 83,
+        "capabilities": 23,
+        "sources": 84,
         "callable_sources": 56,
-        "needs_configuration": 17,
+        "needs_configuration": 18,
         "unavailable": 0,
     }
     ids = {source["id"] for source in catalog["sources"]}
@@ -107,6 +107,7 @@ def test_catalog_contains_all_declared_sources_without_constructing_connectors(
         "zhiqiu_reports",
         "zhiqiu_wechat",
         "zhiqiu_transcript",
+        "gsdatabase",
         "eastmoney_fund",
         "eastmoney_market",
         "global_indices",
@@ -134,17 +135,18 @@ def test_catalog_contains_all_declared_sources_without_constructing_connectors(
             )
         ],
     }
-    assert len(catalog["business_domains"]) == 9
+    assert len(catalog["business_domains"]) == 10
     assert {item["id"]: item["status"] for item in catalog["business_domains"]} == {
         "stock_data": "available",
         "fund_data": "available",
         "index_data": "available",
-        "bond_data": "credential_required",
+        "bond_data": "available",
         "financial_docs": "available",
         "economic_data": "available",
         "analytics_data": "credential_required",
         "derivatives_data": "available",
         "industry_alt_data": "available",
+        "quant_factor_data": "credential_required",
     }
     wind = next(source for source in catalog["sources"] if source["id"] == "wind")
     assert wind["readiness"]["integration_completed"] is True
@@ -157,7 +159,7 @@ def test_catalog_contains_all_declared_sources_without_constructing_connectors(
     fund = next(cap for cap in catalog["capabilities"] if cap["id"] == "fund_data")
     assert fund["tool_id"] == "get_fund_detail"
     assert "get_fund_detail" in fund["canonical_tools"]
-    assert len(fund["canonical_tools"]) == 11
+    assert len(fund["canonical_tools"]) == 3
     assert fund["source_count"] == 4 and fund["callable_source_count"] == 1
     tinysoft_bindings = {
         row["capability_id"]: row["implemented"]
@@ -197,8 +199,8 @@ def test_catalog_contains_all_declared_sources_without_constructing_connectors(
         item["id"]: item["tool_id"]
         for item in catalog["capabilities"]
         if item["id"] in {"database_schema", "table_query"}
-    } == {"database_schema": "", "table_query": "get_financial_data"}
-    assert sum(len(item["canonical_tools"]) for item in catalog["capabilities"]) == 63
+    } == {"database_schema": "get_database_schema", "table_query": "query_database_table"}
+    assert sum(len(item["canonical_tools"]) for item in catalog["capabilities"]) == 47
 
 
 def test_provider_deadlines_are_unified_below_bridge_timeout():

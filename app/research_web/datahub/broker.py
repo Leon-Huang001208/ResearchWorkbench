@@ -95,8 +95,12 @@ DIRECT_CAPABILITY_ROUTES: dict[str, frozenset[str]] = {
     "global_indices": frozenset({"index_data", "market_bars"}),
     "eastmoney_fund": frozenset({"fund_data"}),
     "cls": frozenset({"search_news"}),
+    "zhiqiu_reports": frozenset({"search_research", "search_announcements"}),
+    "zhiqiu_transcript": frozenset({"search_research"}),
+    "zhiqiu_wechat": frozenset({"search_research", "search_news"}),
     "ext_eastmoney": frozenset({"company_profile"}),
-    "mysql": frozenset({"database_schema", "table_query"}),
+    "mysql": frozenset({"database_schema", "table_query", "quant_factor_data"}),
+    "gsdatabase": frozenset({"quant_factor_data"}),
 }
 _EASTMONEY_FUND_DATASETS = {
     "nav": "nav",
@@ -277,6 +281,12 @@ def resolve(
                 and not query.allow_fallback
             )
         ]
+    if query.capability in {"search_research", "search_news", "search_announcements"}:
+        req_dataset = query.parameters.get("dataset")
+        if isinstance(req_dataset, str) and req_dataset.strip():
+            matched = [b for b in bindings if req_dataset.strip().lower() in b["datasets"]]
+            if matched:
+                bindings = matched
     binding_by_source = {binding["source_id"]: binding for binding in bindings}
     sources = {source["id"]: source for source in catalog["sources"]}
     if query.capability == "external_data":

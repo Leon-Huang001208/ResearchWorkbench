@@ -45,6 +45,6 @@ description: 分析卖方研报或研究文章相对基线的真实增量、公�
 - `web_search`：检索公开权威原文、官方公告与新闻线索（搜索摘要不算原文）
 - `search_research_reports`：按沪深 A 股与北京时间发布日查询岗底斯内资研报列表
 - `read_research_report`：按研报编号读取国内研报全文 Markdown 或外资研报长摘要（通过 GJ-Research MCP）。
-- `get_stock_disclosure`：分页读取东财公告列表或按公告编号读取正文首页 HTML
+- `search_announcements`：分页读取东财公告列表或按公告编号读取正文首页 HTML
 - `get_stock_financials`：获取 A 股财务摘要/利润表/比率/东财主要指标，或美股 .US 报表与比率
 - `get_financial_news`：获取最近 1–100 条财经电报快讯快照（支持可选关键词与 top_k）

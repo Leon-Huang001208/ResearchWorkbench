@@ -22,7 +22,7 @@ from .models import ScenarioError
 log = logging.getLogger(__name__)
 _ROOT = Path(__file__).parent
 BASELINE_SHA256 = "92a0c404c7e11ed109b5ad8c4bd43b719fa7a170e054a91088592fd07f379abc"
-CONTRACTS_SHA256 = "66b26da7b04f67d4ed8447f77c08ce56aa354350a646047425d34c8840daf737"
+CONTRACTS_SHA256 = "7617bfa5b42977a89a5b6a6b3535b35394130ecc7680b8ab2ec73f7006aba567"
 MAX_REFERENCE_BYTES = 512 * 1024
 SCENARIO_IDS = (
     "company-onepager",

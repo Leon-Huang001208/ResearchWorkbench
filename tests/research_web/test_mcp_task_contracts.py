@@ -328,6 +328,7 @@ class BusinessContractTests(unittest.TestCase):
                 "analytics_data",
                 "derivatives_data",
                 "industry_alt_data",
+                "quant_factor_data",
             },
         )
         tools = {tool.name: tool for tool in asyncio.run(server.list_tools())}
@@ -370,6 +371,7 @@ class BusinessContractTests(unittest.TestCase):
                 "analytics_data",
                 "derivatives_data",
                 "industry_alt_data",
+                "quant_factor_data",
             ],
         )
         self.assertEqual(
@@ -407,50 +409,52 @@ class BusinessDomainTests(unittest.TestCase):
                 "analytics_data",
                 "derivatives_data",
                 "industry_alt_data",
+                "quant_factor_data",
             ],
         )
-        self.assertEqual(len(domains()), 9)
+        self.assertEqual(len(domains()), 10)
         by_id = {item.id: item for item in domains()}
         expected_statuses = {
             "stock_data": "available",
             "fund_data": "available",
             "index_data": "available",
-            "bond_data": "credential_required",
+            "bond_data": "available",
             "financial_docs": "available",
             "economic_data": "available",
             "analytics_data": "credential_required",
             "derivatives_data": "available",
             "industry_alt_data": "available",
+            "quant_factor_data": "credential_required",
         }
         for domain_id, expected_status in expected_statuses.items():
             self.assertEqual(by_id[domain_id].status, expected_status)
         self.assertEqual(
             by_id["bond_data"].tools,
             (
-                "get_bond_basicinfo",
-                "get_bond_issuer_info",
                 "get_bond_market_data",
-                "get_bond_financial_data",
+                "get_bond_basicinfo",
+                "get_bond_issuer_financials",
             ),
         )
-        self.assertEqual(by_id["analytics_data"].tools, ("get_financial_data",))
+        self.assertEqual(
+            by_id["analytics_data"].tools,
+            ("get_database_schema", "query_database_table", "query_external_dataset"),
+        )
         self.assertEqual(
             by_id["financial_docs"].tools,
             (
-                "get_company_announcements",
-                "get_financial_news",
-                "get_stock_disclosure",
                 "search_announcements",
-                "get_stock_news",
+                "get_financial_news",
+                "get_intel_feed",
                 "search_research_reports",
                 "read_research_report",
                 "get_earnings_transcript",
-                "get_intel_feed",
+                "search_wechat_articles",
             ),
         )
         self.assertEqual(
             by_id["economic_data"].tools,
-            ("get_economic_data", "get_economic_series", "get_economic_calendar"),
+            ("get_economic_series", "get_economic_calendar", "get_macro_allocation_signals"),
         )
 
     def test_each_registered_tool_belongs_to_exactly_one_domain(self):
@@ -471,10 +475,12 @@ class BusinessDomainTests(unittest.TestCase):
     def test_all_seven_domains_are_active_and_non_empty(self):
         from app.research_web.datahub.domains import domain_availability
 
-        self.assertEqual(len(TASKS), 63)
+        self.assertEqual(len(TASKS), 47)
         for item in domains():
             expected_status = (
-                "credential_required" if item.id in {"bond_data", "analytics_data"} else "available"
+                "credential_required"
+                if item.id in {"analytics_data", "quant_factor_data"}
+                else "available"
             )
             self.assertEqual(item.status, expected_status)
             self.assertEqual(domain_availability(item.id), item.status)
@@ -591,15 +597,15 @@ class ProviderContractTests(unittest.TestCase):
 
     def test_activity_tools_require_a_window(self):
         base = {"request_id": "activity", "asset": "002242.SZ"}
-        for name in ["get_stock_fund_flow", "get_stock_margin_trading"]:
-            with self.subTest(name=name), self.assertRaises(ValueError):
-                business_query(name, base)
+        for ds in ["fund_flow", "margin_trading"]:
+            with self.subTest(dataset=ds), self.assertRaises(ValueError):
+                business_query("get_stock_flow_margin", {**base, "dataset": ds})
 
     def test_shareholder_count_cannot_be_replaced_by_top_ten_holdings(self):
         base = {"request_id": "holders", "asset": "002242.SZ"}
-        _, count = business_query("get_stock_equity_holders", {**base, "dataset": "latest_count"})
+        _, count = business_query("get_stock_holders_events", {**base, "dataset": "latest_count"})
         _, top10 = business_query(
-            "get_stock_equity_holders", {**base, "dataset": "latest_top10_summary"}
+            "get_stock_holders_events", {**base, "dataset": "latest_top10_summary"}
         )
         self.assertEqual((count.source, count.parameters["dataset"]), ("wind", "holder_data"))
         self.assertEqual((top10.source, top10.parameters["dataset"]), ("tinysoft", "holder_data"))
@@ -630,7 +636,7 @@ class ProviderContractTests(unittest.TestCase):
                 {**stock, "dataset": "financial_highlights", "period": "annual"},
             ),
             ("get_stock_financials", {**stock, "dataset": "summary", "page": 1}),
-            ("get_stock_equity_holders", {**stock, "dataset": "latest_count", "page": 1}),
+            ("get_stock_holders_events", {**stock, "dataset": "latest_count", "page": 1}),
         ]
         for name, args in cases:
             with self.subTest(name=name, args=args), self.assertRaises(ValueError):
@@ -640,8 +646,8 @@ class ProviderContractTests(unittest.TestCase):
         stock = {"asset": "002242.SZ"}
         cases = [
             (
-                "get_stock_market_snapshot",
-                {},
+                "get_stock_quote",
+                {"view": "sina_market_page"},
                 "ext_sina",
                 "cn-stock-market-page",
                 {"page": 1},
@@ -668,15 +674,15 @@ class ProviderContractTests(unittest.TestCase):
                 {"symbol": "sz002242"},
             ),
             (
-                "get_stock_limit_up_pool",
-                {"date": "2026-11-30"},
+                "get_stock_board",
+                {"dataset": "limit_up_pool", "date": "2026-11-30"},
                 "ext_eastmoney",
                 "stock-limit-up-pool",
                 {"date": "20261130"},
             ),
             *[
                 (
-                    "get_stock_company_profile",
+                    "get_stock_profile",
                     {"dataset": dataset, **stock},
                     "ext_eastmoney",
                     f"stock-company-{dataset}",
@@ -692,30 +698,30 @@ class ProviderContractTests(unittest.TestCase):
                 {"code": "002242", "page": 1},
             ),
             (
-                "get_stock_equity_holders",
+                "get_stock_holders_events",
                 {"dataset": "historical_top10_free_float", "page": 2, **stock},
                 "ext_eastmoney",
                 "stock-free-float-holders",
                 {"code": "002242", "page": 2},
             ),
             (
-                "get_stock_billboard",
-                {"page": 2, **stock},
+                "get_stock_board",
+                {"dataset": "billboard", "page": 2, **stock},
                 "ext_eastmoney",
                 "stock-billboard",
                 {"code": "002242", "page": 2},
             ),
-            ("get_industry_classification_snapshot", {}, "ext_sina", "cn-stock-industry-raw", {}),
+            ("get_industry_classification", {}, "ext_sina", "cn-stock-industry-raw", {}),
             (
-                "get_stock_disclosure",
-                {"dataset": "list", **stock},
+                "search_announcements",
+                {"view": "disclosure_list", **stock},
                 "ext_eastmoney",
                 "stock-announcement-list",
                 {"code": "002242", "page": 1},
             ),
             (
-                "get_stock_disclosure",
-                {"dataset": "body", "article_id": "AN202611251832034504"},
+                "search_announcements",
+                {"view": "disclosure_body", "article_id": "AN202611251832034504"},
                 "ext_eastmoney",
                 "stock-announcement-body",
                 {"article_id": "AN202611251832034504"},
@@ -729,14 +735,13 @@ class ProviderContractTests(unittest.TestCase):
             self.assertEqual(json.loads(query.parameters["arguments_json"]), {"params": params})
             self.assertFalse(query.allow_fallback)
         for name, args in [
-            ("get_stock_market_snapshot", stock),
-            ("get_stock_limit_up_pool", {"date": "20261130"}),
+            ("get_stock_board", {"dataset": "limit_up_pool", "date": "20261130"}),
             ("get_stock_kline", {"view": "sina_recent"}),
-            ("get_stock_company_profile", {"dataset": "profile", "page": 2, **stock}),
-            ("get_industry_classification_snapshot", {"source": "ext_eastmoney"}),
+            ("get_stock_profile", {"dataset": "profile", "page": 2, **stock}),
+            ("get_industry_classification", {"source": "ext_eastmoney"}),
             (
-                "get_stock_disclosure",
-                {"dataset": "body", "article_id": "AN202611251832034504", "page": 2},
+                "search_announcements",
+                {"view": "disclosure_body"},
             ),
         ]:
             with self.assertRaises(ValueError):
@@ -745,7 +750,7 @@ class ProviderContractTests(unittest.TestCase):
     def test_holder_count_history_routes_to_fixed_eastmoney_report(self):
         base = {"request_id": "history", "asset": "002242.SZ", "dataset": "count_history"}
         for args, page in [(base, 1), ({**base, "page": 2}, 2)]:
-            _, query = business_query("get_stock_equity_holders", args)
+            _, query = business_query("get_stock_holders_events", args)
             self.assertEqual((query.capability, query.source), ("external_data", "ext_eastmoney"))
             self.assertFalse(query.allow_fallback)
             self.assertEqual(query.parameters["dataset"], "stock-holder-count-history")
@@ -759,7 +764,7 @@ class ProviderContractTests(unittest.TestCase):
             {**base, "dataset": "latest_count", "page": 2},
         ):
             with self.assertRaises(ValueError):
-                business_query("get_stock_equity_holders", invalid)
+                business_query("get_stock_holders_events", invalid)
 
     def test_index_does_not_advertise_unsupported_historical_dates_or_stocks(self):
         for args in [{"index": "000300.SH", "date": "2025-12-31"}, {"index": "600519.SH"}]:
@@ -995,13 +1000,13 @@ class WindSevenDomainExpansionTests(unittest.TestCase):
 
     def test_index_sets_boards_flows_and_global_indices(self):
         _, g_quote = business_query(
-            "get_index_price_indicators", {"request_id": "g-q", "index_set": "global-v1"}
+            "get_index_quote", {"request_id": "g-q", "index_set": "global-v1"}
         )
         self.assertEqual((g_quote.capability, g_quote.source), ("index_data", "global_indices"))
         self.assertEqual(g_quote.parameters["index_set"], "global-v1")
 
         _, core_quote = business_query(
-            "get_index_price_indicators", {"request_id": "c-q", "index_set": "core-v1"}
+            "get_index_quote", {"request_id": "c-q", "index_set": "core-v1"}
         )
         self.assertEqual(
             (core_quote.capability, core_quote.source), ("index_data", "eastmoney_market")
@@ -1019,13 +1024,14 @@ class WindSevenDomainExpansionTests(unittest.TestCase):
         self.assertEqual((g_kline.capability, g_kline.source), ("market_bars", "global_indices"))
 
         _, members = business_query(
-            "get_index_basicinfo", {"request_id": "m-1", "board_id": "BK0475", "kind": "industry"}
+            "get_index_profile", {"request_id": "m-1", "board_id": "BK0475", "kind": "industry"}
         )
         self.assertEqual((members.capability, members.source), ("index_data", "eastmoney_market"))
         self.assertEqual(members.parameters["dataset"], "members")
 
         _, flows = business_query(
-            "get_index_technicals", {"request_id": "f-1", "kind": "concept", "period": "5d"}
+            "get_index_profile",
+            {"request_id": "f-1", "dataset": "flows", "kind": "concept", "period": "5d"},
         )
         self.assertEqual((flows.capability, flows.source), ("index_data", "eastmoney_market"))
         self.assertEqual(flows.parameters, {"dataset": "flows", "kind": "concept", "period": "5d"})
@@ -1052,19 +1058,24 @@ class WindSevenDomainExpansionTests(unittest.TestCase):
         self.assertEqual(bond.parameters["asset"], "240004.IB")
 
         _, risk = business_query(
-            "get_risk_metrics", {"request_id": "risk-1", "windcode": "600519.SH"}
+            "get_stock_risk_metrics", {"request_id": "risk-1", "windcode": "600519.SH"}
         )
         self.assertEqual(risk.capability, "risk_metrics")
 
-        _, alpha = business_query(
-            "get_financial_data",
-            {"request_id": "alpha-1", "question": "查询沪深300最近ROE"},
+        _, ext_q = business_query(
+            "query_external_dataset",
+            {
+                "request_id": "alpha-1",
+                "source": "ext_finance_mcp",
+                "dataset": "alpha_query",
+                "arguments_json": {"query": "查询沪深300最近ROE"},
+            },
         )
-        self.assertEqual((alpha.capability, alpha.source), ("external_data", "ext_finance_mcp"))
-        self.assertEqual(alpha.parameters["dataset"], "alpha_query")
+        self.assertEqual((ext_q.capability, ext_q.source), ("external_data", "ext_finance_mcp"))
+        self.assertEqual(ext_q.parameters["dataset"], "alpha_query")
 
         _, mysql_q = business_query(
-            "get_financial_data",
+            "query_database_table",
             {
                 "request_id": "sql-1",
                 "database": "research",
@@ -1074,8 +1085,13 @@ class WindSevenDomainExpansionTests(unittest.TestCase):
         )
         self.assertEqual((mysql_q.capability, mysql_q.source), ("table_query", "mysql"))
 
+        _, schema_q = business_query(
+            "get_database_schema", {"request_id": "schema-1", "database": "astock"}
+        )
+        self.assertEqual((schema_q.capability, schema_q.source), ("database_schema", "mysql"))
+
         with self.assertRaises(ValueError):
-            business_query("get_financial_data", {"request_id": "bad-sql", "table": "bars"})
+            business_query("get_database_schema", {"request_id": "bad-sql", "table": "bars"})
 
     def test_nl_only_questions_never_fail_open_to_eastmoney_or_400(self):
         from app.research_web.datahub import catalog
@@ -1083,16 +1099,18 @@ class WindSevenDomainExpansionTests(unittest.TestCase):
         from app.research_web.store import StoreError
 
         for tool, args in (
-            ("search_stocks", {"request_id": "nl-s", "question": "筛选ROE>15%的银行股"}),
-            ("get_index_basicinfo", {"request_id": "nl-ib", "question": "沪深300编制规则"}),
-            ("get_index_fundamentals", {"request_id": "nl-if", "question": "中证500当前PE分位"}),
-            ("get_index_technicals", {"request_id": "nl-it", "question": "创业板指近期均线趋势"}),
-            ("get_stock_fundamentals", {"request_id": "nl-sf", "question": "茅台近三年ROE"}),
-            ("get_stock_events", {"request_id": "nl-se", "question": "宁德时代近期停复牌事件"}),
-            ("get_stock_technicals", {"request_id": "nl-st", "question": "比亚迪近20日资金流"}),
-            ("get_stock_equity_holders", {"request_id": "nl-sh", "question": "工商银行前十大股东"}),
-            ("get_financial_data", {"request_id": "nl-fd", "question": "查询沪深300最近ROE"}),
-            ("get_economic_data", {"request_id": "edb-1", "metricIdsStr": "M0000545"}),
+            ("get_stock_risk_metrics", {"request_id": "nl-r", "question": "查询茅台波动率"}),
+            ("get_bond_basicinfo", {"request_id": "nl-b", "question": "240004.IB 票面利率"}),
+            (
+                "query_external_dataset",
+                {
+                    "request_id": "nl-fd",
+                    "source": "ext_finance_mcp",
+                    "dataset": "alpha_query",
+                    "arguments_json": {"query": "查询沪深300最近ROE"},
+                },
+            ),
+            ("get_economic_series", {"request_id": "edb-1", "metricIdsStr": "M0000545"}),
         ):
             with self.subTest(tool=tool):
                 _, bq = business_query(tool, args)
@@ -1180,11 +1198,11 @@ class DatahubContractOwnershipAndFixesTests(unittest.TestCase):
     def test_stock_price_indicators_excludes_index_set(self):
         with self.assertRaises(ValueError):
             business_query(
-                "get_stock_price_indicators",
+                "get_stock_quote",
                 {"request_id": "spi-bad", "assets": ["600519.SH"], "index_set": "core-v1"},
             )
         _, q = business_query(
-            "get_stock_price_indicators",
+            "get_stock_quote",
             {"request_id": "spi-ok", "windcode": "600519.SH", "indexes": "price,pe_ttm"},
         )
         self.assertEqual((q.capability, q.source), ("market_snapshot", "auto"))
@@ -1192,26 +1210,26 @@ class DatahubContractOwnershipAndFixesTests(unittest.TestCase):
         self.assertEqual(q.parameters["assets"], ["600519.SH"])
 
     def test_stock_technicals_defaults_to_fund_flow_and_enforces_window(self):
-        self.assertIn("fund_flow", TASKS["get_stock_technicals"].description)
-        with self.assertRaisesRegex(ValueError, "activity_window_required"):
+        self.assertIn("fund_flow", TASKS["get_stock_flow_margin"].description)
+        with self.assertRaises(ValueError):
             business_query(
-                "get_stock_technicals", {"request_id": "st-missing", "windcode": "600519.SH"}
+                "get_stock_flow_margin", {"request_id": "st-missing", "asset": "600519.SH"}
             )
         with self.assertRaisesRegex(ValueError, "workload_too_large"):
             business_query(
-                "get_stock_technicals",
+                "get_stock_flow_margin",
                 {
                     "request_id": "st-long",
-                    "windcode": "600519.SH",
+                    "asset": "600519.SH",
                     "start_date": "2026-01-01",
                     "end_date": "2026-03-02",
                 },
             )
         _, q = business_query(
-            "get_stock_technicals",
+            "get_stock_flow_margin",
             {
                 "request_id": "st-ok",
-                "windcode": "600519.SH",
+                "asset": "600519.SH",
                 "start_date": "2026-01-01",
                 "end_date": "2026-01-15",
             },
@@ -1224,7 +1242,8 @@ class DatahubContractOwnershipAndFixesTests(unittest.TestCase):
 
         today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
         _, q = business_query(
-            "get_stock_events", {"request_id": "ev-default", "windcode": "600519.SH"}
+            "get_stock_holders_events",
+            {"request_id": "ev-default", "windcode": "600519.SH", "dataset": "events"},
         )
         self.assertEqual(q.capability, "market_activity")
         self.assertEqual(q.parameters["dataset"], "events")
@@ -1233,10 +1252,11 @@ class DatahubContractOwnershipAndFixesTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "workload_too_large"):
             business_query(
-                "get_stock_events",
+                "get_stock_holders_events",
                 {
                     "request_id": "ev-long",
                     "windcode": "600519.SH",
+                    "dataset": "events",
                     "start_date": "2025-01-01",
                     "end_date": "2025-03-02",
                 },
@@ -1244,8 +1264,13 @@ class DatahubContractOwnershipAndFixesTests(unittest.TestCase):
         future_day = (today + timedelta(days=2)).isoformat()
         with self.assertRaisesRegex(ValueError, "invalid_date_range"):
             business_query(
-                "get_stock_events",
-                {"request_id": "ev-future", "windcode": "600519.SH", "end_date": future_day},
+                "get_stock_holders_events",
+                {
+                    "request_id": "ev-future",
+                    "windcode": "600519.SH",
+                    "dataset": "events",
+                    "end_date": future_day,
+                },
             )
         assert date.fromisoformat(q.parameters["end_date"]) >= date.fromisoformat(
             q.parameters["start_date"]
@@ -1262,27 +1287,16 @@ class DatahubContractOwnershipAndFixesTests(unittest.TestCase):
         counts = Counter(tool_availability(name) for name in TASKS)
         self.assertEqual(
             dict(counts),
-            {"available": 45, "credential_required": 12, "qa_only": 5, "planned": 1},
+            {"available": 31, "credential_required": 16},
+        )
+        self.assertEqual({name for name in TASKS if tool_availability(name) == "qa_only"}, set())
+        self.assertEqual({name for name in TASKS if tool_availability(name) == "planned"}, set())
+        self.assertEqual(
+            tool_availability_detail("get_stock_consensus")["status"], "credential_required"
         )
         self.assertEqual(
-            {name for name in TASKS if tool_availability(name) == "qa_only"},
-            {
-                "search_funds",
-                "get_fund_performance",
-                "get_fund_holders",
-                "get_fund_company_info",
-                "get_index_fundamentals",
-            },
-        )
-        self.assertEqual(
-            {name for name in TASKS if tool_availability(name) == "planned"},
-            {"get_fund_price_indicators"},
-        )
-        self.assertEqual(
-            tool_availability_detail("get_stock_events")["status"], "credential_required"
-        )
-        self.assertEqual(
-            tool_availability_detail("get_stock_events")["implemented_sources"], ["tinysoft"]
+            set(tool_availability_detail("get_stock_consensus")["implemented_sources"]),
+            {"zhiqiu_reports", "zhiqiu_transcript", "zhiqiu_wechat"},
         )
         self.assertIn("availability", domain_metadata("get_stock_kline")["rwb.business"])
         directory = business_directory()

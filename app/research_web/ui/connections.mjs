@@ -448,7 +448,7 @@ function formActions(source, configuration, { metered = false } = {}) {
 function renderMysql(source, configuration) {
   const c = configuration || {};
   const warning = c.credential_store_available === false ? '<p class="notice error small">系统凭据库不可用或已锁定，不会降级保存明文密码。</p>' : '';
-  return `${warning}<form class="connection-config-form" id="connection-config-mysql" data-connection-config="mysql" autocomplete="off"><div class="form-grid">${field('连接名称', 'label', c.label, { required: true, placeholder: '例如 阿里云因子库' })}${field('主机', 'host', c.host, { required: true, placeholder: '数据库主机名或 IP' })}${field('端口', 'port', c.port || 3306, { type: 'number', required: true, min: 1, max: 65535 })}${field('用户名', 'user', c.user, { required: true, placeholder: '只读账号' })}${field('密码', 'password', '', { type: 'password', hint: '（留空保留）', placeholder: '不会回填或复制' })}${selectField('字符集', 'charset', [['utf8mb4', 'utf8mb4'], ['utf8', 'utf8'], ['gbk', 'gbk']], c.charset || 'utf8mb4')}${selectField('TLS 模式', 'tls_mode', [['required_no_verify', '必须加密 · 不验证证书']], c.tls_mode || 'required_no_verify')}</div><p class="notice warning small">required_no_verify 会强制 TLS，但无法验证服务端证书身份。</p>${formActions(source, c)}</form>`;
+  return `${warning}<form class="connection-config-form" id="connection-config-mysql" data-connection-config="mysql" autocomplete="off"><div class="form-grid">${field('连接名称', 'label', c.label, { required: true, placeholder: '例如 华源金工量化因子库' })}${field('主机', 'host', c.host, { required: true, placeholder: '数据库主机名或 IP' })}${field('端口', 'port', c.port || 3306, { type: 'number', required: true, min: 1, max: 65535 })}${field('用户名', 'user', c.user, { required: true, placeholder: '只读账号' })}${field('密码', 'password', '', { type: 'password', hint: '（留空保留）', placeholder: '不会回填或复制' })}${selectField('字符集', 'charset', [['utf8mb4', 'utf8mb4'], ['utf8', 'utf8'], ['gbk', 'gbk']], c.charset || 'utf8mb4')}${selectField('TLS 模式', 'tls_mode', [['required_no_verify', '必须加密 · 不验证证书']], c.tls_mode || 'required_no_verify')}</div><p class="notice warning small">required_no_verify 会强制 TLS，但无法验证服务端证书身份。</p>${formActions(source, c)}</form>`;
 }
 
 function renderWind(source, configuration) {
@@ -616,7 +616,7 @@ function renderDetail(source, configuration, connections, { drawer = false, busy
   if (source.id === 'mysql') body = renderMysql(source, configuration);
   else if (source.id === 'wind') body = renderWind(source, configuration);
   else if (source.id === 'ifind') body = renderAccountPool(source, configuration, 'ifind');
-  else if (zhiqiuSources.has(source.id)) body = renderAccountPool(source, configuration, source.id);
+  else if (zhiqiuSources.has(source.id) || source.id === 'gsdatabase') body = renderAccountPool(source, configuration, source.id);
   else if (tokenLabels[source.id]) body = renderToken(source, configuration, { busy });
   else if (source.id === 'local_cache' || source.group === 'local') body = renderIntegration(connections?.platform);
   else body = renderUnavailable(source);
@@ -655,7 +655,7 @@ export function buildConfigurationPayload(sourceId, values) {
     const secretField = tokenFields[sourceId]; const token = trim(values, secretField);
     return token ? { [secretField]: token } : {};
   }
-  if (sourceId === 'ifind' || zhiqiuSources.has(sourceId)) {
+  if (sourceId === 'ifind' || zhiqiuSources.has(sourceId) || sourceId === 'gsdatabase') {
     const payload = { accounts: [] };
     if (sourceId === 'ifind') { payload.backend = trim(values, 'backend') || 'auto'; payload.http_base_url = trim(values, 'http_base_url') || null; }
     for (let index = 0; index < 20; index += 1) {

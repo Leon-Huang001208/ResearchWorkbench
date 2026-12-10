@@ -703,16 +703,28 @@ async def fetch(query: BusinessQuery, *, transport=None, connections=None):
 
         return await baostock_fetch(query)
     if query.source == "mysql":
-        from .providers_mysql import fetch as mysql_fetch
-
         if connections is None:
             raise ProviderError("mysql_configuration_unavailable")
         configuration, password = connections.credentials()
+        if query.capability == "quant_factor_data":
+            from .providers_quant_mysql import fetch as quant_mysql_fetch
+
+            return await quant_mysql_fetch(query, configuration, password)
+        from .providers_mysql import fetch as mysql_fetch
+
         return await mysql_fetch(query, configuration, password)
     if query.source == "wind":
         from .providers_wind import fetch as wind_fetch
 
         return await wind_fetch(query)
+    if query.source in {"zhiqiu_reports", "zhiqiu_wechat", "zhiqiu_transcript"}:
+        from .providers_zhiqiu import fetch as zhiqiu_fetch
+
+        return await zhiqiu_fetch(query, connections=connections)
+    if query.source == "gsdatabase":
+        from .providers_gsdatabase import fetch as gsdatabase_fetch
+
+        return await gsdatabase_fetch(query, transport=transport, connections=connections)
     raise ProviderError("business_provider_not_implemented")
 
 
@@ -789,6 +801,14 @@ async def probe(source_id: str, *, transport=None, connections=None):
             raise ProviderError("mysql_configuration_unavailable")
         configuration, password = await asyncio.to_thread(connections.credentials)
         return await mysql_probe(configuration, password)
+    if source_id in {"zhiqiu_reports", "zhiqiu_wechat", "zhiqiu_transcript"}:
+        from .providers_zhiqiu import probe as zhiqiu_probe
+
+        return await zhiqiu_probe(connections=connections)
+    if source_id == "gsdatabase":
+        from .providers_gsdatabase import probe as gsdatabase_probe
+
+        return await gsdatabase_probe(transport=transport, connections=connections)
     if source_id == "ext_registry" or source_id.startswith("ext_"):
         # Status-only probe: the startup batch must not fan out to dozens of
         # external endpoints on every service start. Live evidence comes from

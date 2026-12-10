@@ -17,8 +17,8 @@ description: 按用户明确的基金类别、目标指标与权重，对已提�
 
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
 - `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
-- `search_funds`：基金筛选（qa_only，当前仅支持 question 走 ext_finance_mcp 问答）
+- `search_assets`：基金筛选（qa_only，当前仅支持 question 走 ext_finance_mcp 问答）
 - `get_fund_detail`：获取单只公募基金净值、档案、分红或已披露持仓（eastmoney_fund）
-- `get_fund_info`：获取基金基本档案、管理人/托管人与费率结构（eastmoney_fund 或 question 问答）
-- `get_fund_performance`：基金业绩与排名（qa_only，当前仅支持 question 走 ext_finance_mcp 问答）
+- `get_fund_detail`：获取基金基本档案、管理人/托管人与费率结构（eastmoney_fund 或 question 问答）
+- `get_fund_detail`：基金业绩与排名（qa_only，当前仅支持 question 走 ext_finance_mcp 问答）
 - `get_fund_kline`：获取基金日线或历史净值走势（eastmoney_fund，支持 6 位基金代码）

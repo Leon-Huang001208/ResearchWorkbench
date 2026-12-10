@@ -16,8 +16,8 @@ description: 拆解消费品与服务业的量价结构、批价与渠道库存�
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；字段缺失时如实标注缺口，严禁编造数据）：
 - `search_assets`：定位消费龙头及可比品牌代码
 - `get_stock_financials`：获取多期营收、毛利率、销售费用率、合同负债、经营现金流与存货数据
-- `get_stock_fundamentals`：获取估值分位、ROE、股息率与分红指标
-- `get_industry_classification_snapshot`：获取消费细分行业分类与成分概览
+- `get_stock_financials`：获取估值分位、ROE、股息率与分红指标
+- `get_industry_classification`：获取消费细分行业分类与成分概览
 - `get_industry_chain_metrics`：获取消费产业链价格与上游成本跟踪指标
 - `get_economic_series`：获取社零、CPI、居民消费与景气度等宏观需求背景数据
 - `get_earnings_transcript`：核验管理层对终端动销、渠道库存与提价策略的表述

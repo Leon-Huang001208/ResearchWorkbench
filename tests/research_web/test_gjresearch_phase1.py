@@ -81,12 +81,12 @@ def test_eighth_domain_and_read_research_report_contracts() -> None:
     assert len(DOMAINS) >= 8
     deriv = domain("derivatives_data")
     assert {
-        "search_derivatives",
         "get_futures_kline",
         "get_futures_positions",
         "get_option_chain",
         "get_commodity_spot",
-    } <= set(deriv.tools)
+        "get_commodity_fundamentals",
+    } == set(deriv.tools)
     assert domain_of("read_research_report") == "financial_docs"
     for tool_name in (*deriv.tools, "read_research_report"):
         assert tool_name in TASKS
@@ -96,6 +96,7 @@ def test_eighth_domain_and_read_research_report_contracts() -> None:
         "read_research_report",
         {
             "request_id": "req-report-1",
+            "source": "gjresearch",
             "report_id": "849310980222",
             "report_source": "domestic",
         },
@@ -183,9 +184,9 @@ def test_guard_mjs_includes_missing_datahub_tools() -> None:
     )
     for tool_name in (
         "get_bond_basicinfo",
-        "get_risk_metrics",
+        "get_stock_risk_metrics",
         "get_stock_quote",
-        "get_stock_company_profile",
-        "search_derivatives",
+        "get_stock_profile",
+        "search_assets",
     ):
         assert tool_name in manifest["tools"]

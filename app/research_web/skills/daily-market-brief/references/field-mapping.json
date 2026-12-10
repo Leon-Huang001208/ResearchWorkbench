@@ -38,7 +38,7 @@
             }
         },
         {
-            "tool": "get_stock_price_indicators",
+            "tool": "get_stock_quote",
             "fields": {
                 "asset": "stock_id",
                 "as_of": "date",
@@ -51,7 +51,7 @@
             }
         },
         {
-            "tool": "get_stock_fund_flow",
+            "tool": "get_stock_flow_margin",
             "datasets": [
                 "fund_flow"
             ],
@@ -61,7 +61,7 @@
             }
         },
         {
-            "tool": "get_stock_margin_trading",
+            "tool": "get_stock_flow_margin",
             "datasets": [
                 "margin_trading"
             ],

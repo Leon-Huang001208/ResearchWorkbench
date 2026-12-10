@@ -11,7 +11,7 @@
     {"slug":"reference-data","title":"数据字段与口径","group":"参考手册","summary":"查字段含义、单位、四态可用性、数据时点和缺失原因。"},
     {"slug":"reference-data-sources","title":"数据源清单","group":"参考手册","summary":"查行情和文本来源、覆盖范围、选源及维护规则。"},
     {"slug":"reference-skills","title":"Skills（研究技能）","group":"参考手册","summary":"按类别查 99 项内置能力（85 项 Skill 含 33 位投资大师、4 项 Workflow、10 项 Method）与使用条件。"},
-    {"slug":"reference-mcp","title":"数据工具（DataHub Tools）","group":"参考手册","summary":"HTTP API、MCP（/mcp）、内部 DSH Agent 与 ./rwb data CLI 四通道共用同一 7 域 52 工具契约，另有 7 个 rwb_* MCP 协议配套工具。"},
+    {"slug":"reference-datahub-tools","title":"数据工具（DataHub Tools）","group":"参考手册","summary":"HTTP API、MCP（/mcp）、内部 DSH Agent 与 ./rwb data CLI 四通道共用同一 10 域 73 工具契约，另有 10 个 rwb_* MCP 协议配套工具。"},
     {"slug":"glossary","title":"术语表","group":"参考手册","summary":"查 DataHub、mcp_registry/runtime/facade、三套授权机制、Skill/Workflow/Method/Tool、Artifact/Dossier/Local Store 等术语。"},
     {"slug":"architecture-guide","title":"研究请求如何执行","group":"系统架构","summary":"顺着研究、数据与权限流程查看组件分工和源码位置。"},
     {"slug":"design-weknora-datahub","title":"DataHub 工具与技能层设计","group":"系统架构","summary":"按工具、数据口径、执行架构和核验步骤找到专题文档。"},

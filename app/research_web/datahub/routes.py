@@ -131,7 +131,7 @@ class NativeSearchActivity(BaseModel):
         "search_research_reports",
         "search_announcements",
         "get_financial_news",
-        "get_stock_news",
+        "search_wechat_articles",
         "get_intel_feed",
         "datahub_search_web",
         "datahub_search_research",
@@ -334,7 +334,7 @@ def _default_system_scope(tool_name: str) -> str:
         return "intel"
     if tool_name == "get_economic_calendar":
         return "calendar"
-    if tool_name == "get_economic_data":
+    if tool_name in {"get_economic_series", "get_macro_allocation_signals"}:
         return "frameworks"
     return "market"
 

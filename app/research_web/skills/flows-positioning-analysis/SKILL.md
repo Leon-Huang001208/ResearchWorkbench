@@ -24,10 +24,10 @@ description: 分析指数调仓、ETF 申赎、赎回、去杠杆、空头回补
 ## 规范数据工具（DataHub）
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
 - `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
-- `get_stock_fund_flow`：获取沪深个股资金流（区间少于 60 天）
-- `get_stock_margin_trading`：获取沪深个股融资融券
-- `get_index_technicals`：获取东财行业/概念板块资金流向，或 question 问答
+- `get_stock_flow_margin`：获取沪深个股资金流（区间少于 60 天）
+- `get_stock_flow_margin`：获取沪深个股融资融券
+- `get_index_profile`：获取东财行业/概念板块资金流向，或 question 问答
 - `get_global_fund_flows`：免密钥获取美国 ICI 共同基金与 ETF 资金流公开统计
 - `get_futures_positions`：获取期货持仓、会员龙虎榜、仓单及基差数据
 - `get_option_chain`：获取期权日行情、隐含波动率（IV）、希腊字母与 PCR 数据
-- `get_stock_billboard`：按证券分页获取东财个股龙虎榜上榜日期、原因与净买入
+- `get_stock_board`：按证券分页获取东财个股龙虎榜上榜日期、原因与净买入

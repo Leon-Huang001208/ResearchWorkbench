@@ -144,6 +144,7 @@ FULL_CI_SELECTORS: tuple[str, ...] = (
     "tests/research_web/test_gateway_upgrade.py",
     "tests/research_web/test_gjresearch_phase1.py",
     "tests/research_web/test_global_market_indices.py",
+    "tests/research_web/test_gsdatabase_provider.py",
     "tests/research_web/test_hot_insights.py",
     "tests/research_web/test_institute_taxonomy.py",
     "tests/research_web/test_integration_coordinator.py",
@@ -230,6 +231,7 @@ FULL_CI_SELECTORS: tuple[str, ...] = (
     "tests/research_web/test_protocol.py",
     "tests/research_web/test_public_sources_phase2.py",
     "tests/research_web/test_qa_acceptance_budget.py",
+    "tests/research_web/test_quant_factor_data.py",
     "tests/research_web/test_quantapi_authorization.py",
     "tests/research_web/test_reference_evidence.py",
     "tests/research_web/test_release_maintenance.py",
@@ -322,6 +324,7 @@ FULL_CI_SELECTORS: tuple[str, ...] = (
     "tests/research_web/test_wind_cleanup_recovery.py",
     "tests/research_web/test_wind_recovery_activity.py",
     "tests/research_web/test_workbench_operations.py",
+    "tests/research_web/test_zhiqiu_provider.py",
 )
 
 # Dedicated-workflow / platform-specific / live-service modules excluded from Research Web Checks:

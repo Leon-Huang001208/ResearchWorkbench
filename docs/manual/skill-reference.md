@@ -20,10 +20,9 @@
       "web_search",
       "get_financial_news",
       "get_intel_feed",
-      "get_stock_limit_up_pool",
-      "get_stock_billboard",
-      "get_stock_fund_flow",
-      "get_index_technicals"
+      "get_stock_board",
+      "get_stock_flow_margin",
+      "get_index_profile"
     ],
     "default_formats": [],
     "data_requirements": [
@@ -73,9 +72,8 @@
     "required_tools": [
       "web_search",
       "get_stock_kline",
-      "get_stock_equity_holders",
-      "get_stock_fund_flow",
-      "get_stock_margin_trading",
+      "get_stock_holders_events",
+      "get_stock_flow_margin",
       "get_financial_news"
     ],
     "default_formats": [],
@@ -125,8 +123,8 @@
     ],
     "required_tools": [
       "web_search",
-      "get_stock_billboard",
-      "get_stock_equity_holders",
+      "get_stock_board",
+      "get_stock_holders_events",
       "get_futures_positions",
       "get_option_chain",
       "get_prediction_market_odds",
@@ -181,10 +179,8 @@
       "research_run_script",
       "get_stock_quote",
       "get_stock_kline",
-      "get_stock_market_snapshot",
-      "get_stock_limit_up_pool",
-      "get_stock_billboard",
-      "get_stock_technicals",
+      "get_stock_board",
+      "get_stock_flow_margin",
       "get_option_chain"
     ],
     "default_formats": [],
@@ -234,13 +230,12 @@
     ],
     "required_tools": [
       "research_run_script",
-      "get_stock_fund_flow",
-      "get_stock_margin_trading",
-      "get_index_technicals",
+      "get_stock_flow_margin",
+      "get_index_profile",
       "get_global_fund_flows",
       "get_futures_positions",
       "get_option_chain",
-      "get_stock_billboard"
+      "get_stock_board"
     ],
     "default_formats": [],
     "data_requirements": [
@@ -289,8 +284,7 @@
     ],
     "required_tools": [
       "web_search",
-      "get_stock_disclosure",
-      "get_company_announcements",
+      "search_announcements",
       "get_earnings_transcript",
       "search_research_reports",
       "read_research_report",
@@ -349,8 +343,7 @@
       "get_intel_feed",
       "get_economic_calendar",
       "get_prediction_market_odds",
-      "search_announcements",
-      "get_company_announcements"
+      "search_announcements"
     ],
     "default_formats": [],
     "data_requirements": [
@@ -455,7 +448,7 @@
     "required_tools": [
       "research_run_script",
       "get_financial_news",
-      "get_stock_disclosure",
+      "search_announcements",
       "read_research_report",
       "get_earnings_transcript"
     ],
@@ -507,19 +500,18 @@
     "required_tools": [
       "research_run_script",
       "search_assets",
-      "get_stock_basicinfo",
-      "get_stock_company_profile",
+      "get_stock_profile",
       "get_stock_quote",
       "get_stock_kline",
       "get_stock_financials",
-      "get_stock_fundamentals",
-      "get_stock_equity_holders",
-      "get_stock_disclosure",
-      "get_stock_news",
+      "get_stock_holders_events",
+      "get_stock_consensus",
+      "search_announcements",
+      "get_financial_news",
       "search_research_reports",
       "read_research_report",
       "get_earnings_transcript",
-      "get_financial_news"
+      "search_wechat_articles"
     ],
     "default_formats": [
       "docx",
@@ -586,9 +578,8 @@
     ],
     "required_tools": [
       "research_run_script",
-      "get_index_basicinfo",
-      "get_index_technicals",
-      "get_industry_classification_snapshot",
+      "get_index_profile",
+      "get_industry_classification",
       "get_industry_chain_metrics",
       "get_stock_financials",
       "search_research_reports",
@@ -662,16 +653,10 @@
     ],
     "required_tools": [
       "research_run_script",
-      "search_funds",
+      "search_assets",
       "get_fund_detail",
-      "get_fund_info",
       "get_fund_kline",
-      "get_fund_quote",
-      "get_fund_financials",
-      "get_fund_holdings",
-      "get_fund_performance",
-      "get_fund_holders",
-      "get_fund_company_info"
+      "get_fund_quote"
     ],
     "default_formats": [
       "docx",
@@ -731,12 +716,10 @@
       "research_run_script",
       "get_index_quote",
       "get_index_kline",
-      "get_index_technicals",
-      "get_stock_market_snapshot",
-      "get_stock_limit_up_pool",
-      "get_stock_billboard",
-      "get_stock_fund_flow",
-      "get_stock_margin_trading",
+      "get_index_profile",
+      "get_stock_quote",
+      "get_stock_board",
+      "get_stock_flow_margin",
       "get_financial_news",
       "get_intel_feed",
       "get_trading_calendar"
@@ -807,11 +790,17 @@
     ],
     "required_tools": [
       "research_run_script",
-      "get_financial_data",
+      "get_database_schema",
+      "query_database_table",
+      "search_quant_factors",
+      "get_quant_factor_values",
+      "get_risk_model",
+      "get_quant_portfolios_signals",
+      "search_quant_papers",
       "get_stock_kline",
       "get_stock_financials",
-      "get_stock_price_indicators",
-      "get_risk_metrics",
+      "get_stock_quote",
+      "get_stock_risk_metrics",
       "get_trading_calendar"
     ],
     "default_formats": [
@@ -868,7 +857,7 @@
       "web_search",
       "search_research_reports",
       "read_research_report",
-      "get_stock_disclosure",
+      "search_announcements",
       "get_stock_financials",
       "get_financial_news"
     ],
@@ -922,12 +911,10 @@
       "web_search",
       "get_financial_news",
       "get_intel_feed",
-      "get_stock_news",
-      "get_stock_disclosure",
-      "get_company_announcements",
-      "get_stock_events",
+      "search_announcements",
+      "get_stock_holders_events",
       "get_stock_kline",
-      "get_stock_billboard",
+      "get_stock_board",
       "get_prediction_market_odds"
     ],
     "default_formats": [],
@@ -978,9 +965,9 @@
     "required_tools": [
       "web_search",
       "get_industry_chain_metrics",
-      "get_index_basicinfo",
-      "get_industry_classification_snapshot",
-      "get_stock_company_profile",
+      "get_index_profile",
+      "get_industry_classification",
+      "get_stock_profile",
       "get_stock_financials",
       "search_research_reports",
       "read_research_report",
@@ -1035,14 +1022,13 @@
       "research_run_script",
       "web_search",
       "get_stock_financials",
-      "get_stock_fundamentals",
-      "get_stock_disclosure",
-      "get_company_announcements",
+      "get_stock_consensus",
+      "search_announcements",
       "get_earnings_transcript",
       "search_research_reports",
       "read_research_report",
-      "get_stock_price_indicators",
-      "get_stock_fund_flow"
+      "get_stock_quote",
+      "get_stock_flow_margin"
     ],
     "default_formats": [],
     "data_requirements": [
@@ -1092,8 +1078,8 @@
     "required_tools": [
       "web_search",
       "get_economic_series",
-      "get_economic_data",
       "get_economic_calendar",
+      "get_macro_allocation_signals",
       "get_index_kline",
       "get_index_quote",
       "get_bond_market_data",
@@ -1207,9 +1193,8 @@
     "required_tools": [
       "research_run_script",
       "get_index_quote",
-      "get_stock_price_indicators",
-      "get_stock_fund_flow",
-      "get_stock_margin_trading",
+      "get_stock_quote",
+      "get_stock_flow_margin",
       "get_financial_news"
     ],
     "default_formats": [],
@@ -1377,9 +1362,8 @@
       "get_fund_detail",
       "get_fund_kline",
       "get_fund_quote",
-      "get_fund_info",
       "get_global_fund_flows",
-      "get_financial_data"
+      "query_database_table"
     ],
     "default_formats": [],
     "data_requirements": [
@@ -1439,7 +1423,7 @@
     "required_tools": [
       "research_run_script",
       "get_stock_financials",
-      "get_financial_data"
+      "query_database_table"
     ],
     "default_formats": [],
     "data_requirements": [],
@@ -1485,10 +1469,10 @@
     "required_tools": [
       "research_run_script",
       "get_stock_financials",
-      "get_stock_price_indicators",
-      "get_stock_fund_flow",
+      "get_stock_quote",
+      "get_stock_flow_margin",
       "search_research_reports",
-      "get_financial_data"
+      "query_database_table"
     ],
     "default_formats": [],
     "data_requirements": [],
@@ -1539,10 +1523,8 @@
     ],
     "required_tools": [
       "research_run_script",
-      "search_funds",
+      "search_assets",
       "get_fund_detail",
-      "get_fund_info",
-      "get_fund_performance",
       "get_fund_kline"
     ],
     "default_formats": [],
@@ -1611,9 +1593,7 @@
     ],
     "required_tools": [
       "research_run_script",
-      "get_fund_holdings",
       "get_fund_detail",
-      "get_fund_info",
       "search_assets"
     ],
     "default_formats": [],
@@ -1680,9 +1660,8 @@
     ],
     "required_tools": [
       "research_run_script",
-      "get_fund_holdings",
       "get_fund_detail",
-      "get_financial_data",
+      "query_database_table",
       "search_assets"
     ],
     "default_formats": [],
@@ -1749,11 +1728,11 @@
     ],
     "required_tools": [
       "research_run_script",
-      "get_index_basicinfo",
-      "get_stock_price_indicators",
+      "get_index_profile",
+      "get_stock_quote",
       "get_stock_financials",
-      "get_industry_classification_snapshot",
-      "get_financial_data"
+      "get_industry_classification",
+      "query_database_table"
     ],
     "default_formats": [],
     "data_requirements": [
@@ -1816,7 +1795,7 @@
     ],
     "required_tools": [
       "research_run_script",
-      "get_financial_data"
+      "query_database_table"
     ],
     "default_formats": [],
     "data_requirements": [],
@@ -1862,7 +1841,7 @@
     ],
     "required_tools": [
       "research_run_script",
-      "get_financial_data"
+      "query_database_table"
     ],
     "default_formats": [],
     "data_requirements": [],
@@ -1909,7 +1888,7 @@
     ],
     "required_tools": [
       "research_run_script",
-      "get_financial_data"
+      "query_database_table"
     ],
     "default_formats": [],
     "data_requirements": [],
@@ -1963,7 +1942,6 @@
     "required_tools": [
       "research_run_script",
       "get_economic_series",
-      "get_economic_data",
       "get_bond_market_data",
       "get_bond_basicinfo",
       "get_index_kline",
@@ -2035,10 +2013,9 @@
     ],
     "required_tools": [
       "research_run_script",
-      "get_index_fundamentals",
+      "get_index_profile",
       "get_index_kline",
       "get_economic_series",
-      "get_economic_data",
       "get_bond_market_data"
     ],
     "default_formats": [],
@@ -4216,15 +4193,12 @@
       "search_assets",
       "get_stock_quote",
       "get_stock_kline",
-      "get_stock_price_indicators",
       "get_stock_financials",
-      "get_stock_fund_flow",
-      "get_stock_margin_trading",
-      "get_stock_billboard",
-      "get_stock_equity_holders",
-      "get_stock_events",
-      "get_stock_news",
-      "get_risk_metrics"
+      "get_stock_flow_margin",
+      "get_stock_board",
+      "get_stock_holders_events",
+      "get_financial_news",
+      "get_stock_risk_metrics"
     ],
     "default_formats": [],
     "data_requirements": [
@@ -4290,11 +4264,12 @@
       "research_run_script",
       "get_index_kline",
       "get_index_quote",
-      "get_index_basicinfo",
-      "get_index_technicals",
-      "get_industry_classification_snapshot",
-      "get_stock_market_snapshot",
+      "get_index_profile",
+      "get_industry_classification",
+      "get_stock_quote",
       "get_economic_series",
+      "get_macro_allocation_signals",
+      "get_quant_portfolios_signals",
       "get_global_fund_flows"
     ],
     "default_formats": [],
@@ -4346,8 +4321,7 @@
       "research_run_script",
       "search_assets",
       "get_stock_financials",
-      "get_stock_fundamentals",
-      "get_industry_classification_snapshot",
+      "get_industry_classification",
       "get_industry_chain_metrics",
       "get_earnings_transcript",
       "search_announcements",
@@ -4407,10 +4381,9 @@
       "research_run_script",
       "search_assets",
       "get_stock_financials",
-      "get_stock_fundamentals",
-      "get_industry_classification_snapshot",
+      "get_industry_classification",
       "get_industry_chain_metrics",
-      "get_stock_fund_flow",
+      "get_stock_flow_margin",
       "search_announcements",
       "search_research_reports",
       "get_financial_news"
@@ -4468,8 +4441,7 @@
       "research_run_script",
       "search_assets",
       "get_stock_financials",
-      "get_stock_fundamentals",
-      "get_industry_classification_snapshot",
+      "get_industry_classification",
       "get_industry_chain_metrics",
       "get_economic_series",
       "get_earnings_transcript",
@@ -4529,11 +4501,9 @@
       "research_run_script",
       "search_assets",
       "get_stock_financials",
-      "get_stock_fundamentals",
-      "get_stock_disclosure",
-      "get_stock_events",
       "search_announcements",
-      "get_industry_classification_snapshot",
+      "get_stock_holders_events",
+      "get_industry_classification",
       "search_research_reports",
       "get_financial_news"
     ],
@@ -4593,7 +4563,6 @@
       "get_futures_kline",
       "get_futures_positions",
       "get_stock_financials",
-      "get_stock_fundamentals",
       "get_industry_chain_metrics",
       "get_economic_series",
       "get_financial_news"
@@ -4651,11 +4620,10 @@
       "research_run_script",
       "search_assets",
       "get_stock_financials",
-      "get_stock_fundamentals",
       "get_bond_market_data",
-      "get_bond_financial_data",
+      "get_bond_issuer_financials",
       "get_economic_series",
-      "get_industry_classification_snapshot",
+      "get_industry_classification",
       "search_announcements",
       "get_financial_news"
     ],

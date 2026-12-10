@@ -32,9 +32,9 @@ description: 整合风格轮动、行业轮动、多因子轮动与 ETF 配置�
 - `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
 - `get_index_kline`：获取单个沪深指数或全球指数不复权历史日 K 线
 - `get_index_quote`：获取单个沪深指数或全球九指数最新可得快照，或沪深指数分钟线
-- `get_index_basicinfo`：获取东财行业/概念板块列表及成分股（board_id），或 question 问答
-- `get_index_technicals`：获取东财行业/概念板块资金流向，或 question 问答
-- `get_industry_classification_snapshot`：获取采用新浪分类的沪深行业分组原生列表
-- `get_stock_market_snapshot`：分页获取新浪沪深 A 股全市场行情快照原生字段
+- `get_index_profile`：获取东财行业/概念板块列表及成分股（board_id），或 question 问答
+- `get_index_profile`：获取东财行业/概念板块资金流向，或 question 问答
+- `get_industry_classification`：获取采用新浪分类的沪深行业分组原生列表
+- `get_stock_quote`：分页获取新浪沪深 A 股全市场行情快照原生字段
 - `get_economic_series`：获取中国 CPI/GDP/PMI/M2、美国 FRED/SOFR/TGA 或世界银行全球 CPI 序列
 - `get_global_fund_flows`：免密钥获取美国 ICI 共同基金与 ETF 资金流公开统计

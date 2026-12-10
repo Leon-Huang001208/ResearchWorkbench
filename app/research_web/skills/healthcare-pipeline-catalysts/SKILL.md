@@ -16,11 +16,11 @@ description: 跟踪创新药与医疗器械的研发管线进度、临床读出�
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；字段缺失时如实标注缺口，严禁编造数据）：
 - `search_assets`：定位医药龙头、Biotech 与可比公司代码
 - `get_stock_financials`：获取现金储备、研发投入、销售费用率、毛利率与现金流数据
-- `get_stock_fundamentals`：获取估值与盈利指标
-- `get_stock_disclosure`：核验临床进展、药品获批、集采中选与 BD 授权正式公告
-- `get_stock_events`：跟踪重要公司事件与关键时间节点
+- `get_stock_financials`：获取估值与盈利指标
+- `search_announcements`：核验临床进展、药品获批、集采中选与 BD 授权正式公告
+- `get_stock_holders_events`：跟踪重要公司事件与关键时间节点
 - `search_announcements`：按适应症、靶点、集采或授权关键词检索上市公司公告
-- `get_industry_classification_snapshot`：获取医药子行业板块表现与可比标的
+- `get_industry_classification`：获取医药子行业板块表现与可比标的
 - `search_research_reports`：检索创新药管线与集采测算深度研报线索
 - `get_financial_news`：获取药监局审评、医保目录与海外临床会议快讯
 - `research_run_script`：对研发跑道、管线情景敏感性做定量测算

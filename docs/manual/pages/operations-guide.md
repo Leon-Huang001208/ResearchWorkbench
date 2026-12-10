@@ -31,7 +31,7 @@
 
 - **常驻服务不可变发布槽部署**：Mac mini 线上服务支持通过 `rwb resident deploy` 将已通过主线 CI 的提交发布至独立不可变发布槽并完成健康切换与一键回滚，详见[网关与常驻升级说明](https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-gateway-upgrade.md)。
 - **WorkDisk 本地行情仓运维（可选，默认关闭）**：通过 `rwb local-data init` / `sync` / `status` / `gaps` 在 `/Volumes/WorkDisk/Data/RWB/market-data` 维护本地增量分区仓；设置 `RWB_LOCAL_DATA_READ_ENABLED=1` 后由 `DataHub` 优先读取，口径与门禁见[WorkDisk 本地化行情仓](../../../outputs/research-web-architecture/reference-data.html#workdisk-本地化行情仓local_store与优先读链路)。
-- **DataHub 终端命令行（`./rwb data`）**：无需启动 Web 服务，使用 `./rwb data domains --json`、`./rwb data tools --json`、`./rwb data describe <tool_name> --json`、`./rwb data run <tool_name> --json` 与 `./rwb data catalog --json` 直接检查本地数据源就绪态并调用与 HTTP/MCP/内部 DSH Agent 一致的 52 个业务工具（用法见[CLI 调用入口](../../../outputs/research-web-architecture/reference-mcp.html#cli-调用入口rwb-data)）。
+- **DataHub 终端命令行（`./rwb data`）**：无需启动 Web 服务，使用 `./rwb data domains --json`、`./rwb data tools --json`、`./rwb data describe <tool_name> --json`、`./rwb data run <tool_name> --json` 与 `./rwb data catalog --json` 直接检查本地数据源就绪态并调用与 HTTP/MCP/内部 DSH Agent 一致的 52 个业务工具（用法见[CLI 调用入口](../../../outputs/research-web-architecture/reference-datahub-tools.html#cli-调用入口rwb-data)）。
 
 <a id="相关内容"></a>
 

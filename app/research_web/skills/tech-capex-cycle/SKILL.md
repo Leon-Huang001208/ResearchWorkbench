@@ -16,8 +16,8 @@ description: 跟踪云厂商与半导体资本开支周期、库存与稼动率�
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；字段缺失时如实标注缺口，严禁编造数据）：
 - `search_assets`：定位核心科技标的与可比公司代码
 - `get_stock_financials`：获取多期营收、毛利率、资本开支、研发投入与存货周转数据
-- `get_stock_fundamentals`：获取估值分位、盈利能力与成长指标
-- `get_industry_classification_snapshot`：获取科技子行业板块分类与成分表现
+- `get_stock_financials`：获取估值分位、盈利能力与成长指标
+- `get_industry_classification`：获取科技子行业板块分类与成分表现
 - `get_industry_chain_metrics`：获取科技产业链上下游景气与关联指标
 - `get_earnings_transcript`：核验管理层对 CapEx 指引、产能利用率与订单能见度的原文表述
 - `search_announcements`：检索重大合同、定增扩产、产能建设与业绩预告公告

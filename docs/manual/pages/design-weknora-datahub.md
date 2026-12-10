@@ -2,7 +2,7 @@
 
 ## 工具目录与技能
 
-- [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-mcp.html)按七个 Wind 业务域（`stock_data` 19、`fund_data` 11、`index_data` 7、`bond_data` 4、`financial_docs` 7、`economic_data` 3、`analytics_data` 1，共 52 个工具）组织，列出已发布工具的输入、返回、四态可用性、HTTP/MCP/DSH/`./rwb data` CLI 调用样例；跨域 MCP 协议配套工具 `rwb_*` 共 7 个（含 4 项只读材料读取与 3 项目录/状态/取消控制）。
+- [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-datahub-tools.html)按七个 Wind 业务域（`stock_data` 19、`fund_data` 11、`index_data` 7、`bond_data` 4、`financial_docs` 7、`economic_data` 3、`analytics_data` 1，共 52 个工具）组织，列出已发布工具的输入、返回、四态可用性、HTTP/MCP/DSH/`./rwb data` CLI 调用样例；跨域 MCP 协议配套工具 `rwb_*` 共 7 个（含 4 项只读材料读取与 3 项目录/状态/取消控制）。
 - [连接 MCP 并发现已授权工具](../../../outputs/research-web-architecture/guide-mcp.html#发现当前授权的工具)说明如何取得当前令牌可见的目录。
 - [Skills（研究技能）](../../../outputs/research-web-architecture/reference-skills.html)和[使用技能](../../../outputs/research-web-architecture/guide-skills.html)说明工作流如何选用工具及需要哪些输入。
 
@@ -13,8 +13,8 @@
 
 ## 股票 K 线与快照
 
-- [股票工具目录](../../../outputs/research-web-architecture/reference-mcp-stock.html)汇集 K 线、快照、公司档案、财务、股东、公告、风险等 19 个股票工具。
-- 查[股票 K 线](../../../outputs/research-web-architecture/reference-mcp-get-stock-kline.html)或[股票行情快照](../../../outputs/research-web-architecture/reference-mcp-get-stock-quote.html)的当前参数与返回字段。比较不同来源时同时核对[数据集语义](../../../outputs/research-web-architecture/reference-data.html#数据集语义)。
+- [股票工具目录](../../../outputs/research-web-architecture/reference-datahub-tools-stock.html)汇集 K 线、快照、公司档案、财务、股东、公告、风险等 19 个股票工具。
+- 查[股票 K 线](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-kline.html)或[股票行情快照](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-quote.html)的当前参数与返回字段。比较不同来源时同时核对[数据集语义](../../../outputs/research-web-architecture/reference-data.html#数据集语义)。
 
 ## 架构与职责
 

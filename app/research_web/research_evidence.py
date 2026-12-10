@@ -62,7 +62,7 @@ def evidence_index(files, datasets, activities):
                 "search_research_reports",
                 "search_announcements",
                 "get_financial_news",
-                "get_stock_news",
+                "search_wechat_articles",
                 "get_intel_feed",
                 "datahub_search_web",
                 "datahub_search_research",

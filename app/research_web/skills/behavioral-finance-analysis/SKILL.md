@@ -25,7 +25,7 @@ description: 研究锚定、近期偏差、处置效应、过度自信及投资�
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
 - `web_search`：检索公开权威原文、官方公告与新闻线索（搜索摘要不算原文）
 - `get_stock_kline`：获取单只沪深 A 股（不复权/分钟 K/近端样本）或美股（.US）K 线
-- `get_stock_equity_holders`：获取股东户数、最新前十名股东或历史前十大流通股东（支持自然语言）
-- `get_stock_fund_flow`：获取沪深个股资金流（区间少于 60 天）
-- `get_stock_margin_trading`：获取沪深个股融资融券
+- `get_stock_holders_events`：获取股东户数、最新前十名股东或历史前十大流通股东（支持自然语言）
+- `get_stock_flow_margin`：获取沪深个股资金流（区间少于 60 天）
+- `get_stock_flow_margin`：获取沪深个股融资融券
 - `get_financial_news`：获取最近 1–100 条财经电报快讯快照（支持可选关键词与 top_k）

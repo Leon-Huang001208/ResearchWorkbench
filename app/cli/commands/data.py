@@ -470,7 +470,7 @@ def data_describe_command(tool_name: str, as_json: bool) -> None:
 @click.option(
     "--source",
     default=None,
-    help="DataHub 路由来源覆盖 ID（不影响 get_economic_data/get_financial_data 的业务 source 参数）",
+    help="DataHub 路由来源覆盖 ID（不影响 get_economic_series/query_external_dataset 等工具的业务 source 参数）",
 )
 @click.option("--refresh", is_flag=True, default=False, help="忽略缓存强制重新取数")
 @click.option(

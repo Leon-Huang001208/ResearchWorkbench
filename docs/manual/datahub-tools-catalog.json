@@ -1,45 +1,79 @@
 {
   "schemaVersion": 1,
-  "source_revision": "481c2264dfba768e9060be912afcb0e714b06d4b",
+  "source_revision": "7d41a986719691b4ea8c927b01f82758129b427d",
   "summary": {
-    "domains": 9,
-    "tools": 63
+    "domains": 10,
+    "tools": 47
   },
   "domains": [
     {
       "id": "stock_data",
       "name": "股票数据",
       "status": "available",
-      "tool_count": 19,
+      "tool_count": 11,
       "tools": [
         {
-          "name": "search_stocks",
+          "name": "search_assets",
           "capability": "search_assets",
           "availability": "available",
           "badge_label": "公开可用",
           "implemented_sources": [
-            "eastmoney_market"
+            "akshare",
+            "baostock",
+            "eastmoney_market",
+            "ext_gjresearch",
+            "ext_global_commodity",
+            "tinysoft"
           ],
           "public_sources": [
-            "eastmoney_market"
+            "akshare",
+            "baostock",
+            "eastmoney_market",
+            "ext_global_commodity"
           ],
-          "credential_sources": [],
-          "supports_qa": true
+          "credential_sources": [
+            "ext_gjresearch",
+            "tinysoft"
+          ],
+          "supports_qa": false
         },
         {
-          "name": "get_stock_price_indicators",
+          "name": "get_trading_calendar",
+          "capability": "trading_calendar",
+          "availability": "available",
+          "badge_label": "公开可用",
+          "implemented_sources": [
+            "akshare",
+            "baostock",
+            "eastmoney_market",
+            "tinysoft"
+          ],
+          "public_sources": [
+            "akshare",
+            "baostock",
+            "eastmoney_market"
+          ],
+          "credential_sources": [
+            "tinysoft"
+          ],
+          "supports_qa": false
+        },
+        {
+          "name": "get_stock_quote",
           "capability": "market_snapshot",
           "availability": "available",
           "badge_label": "公开可用",
           "implemented_sources": [
             "akshare",
             "eastmoney_market",
+            "ext_sina",
             "tinysoft",
             "wind"
           ],
           "public_sources": [
             "akshare",
-            "eastmoney_market"
+            "eastmoney_market",
+            "ext_sina"
           ],
           "credential_sources": [
             "tinysoft",
@@ -79,30 +113,7 @@
           "supports_qa": false
         },
         {
-          "name": "get_stock_quote",
-          "capability": "market_snapshot",
-          "availability": "available",
-          "badge_label": "公开可用",
-          "implemented_sources": [
-            "akshare",
-            "eastmoney_market",
-            "ext_sina",
-            "tinysoft",
-            "wind"
-          ],
-          "public_sources": [
-            "akshare",
-            "eastmoney_market",
-            "ext_sina"
-          ],
-          "credential_sources": [
-            "tinysoft",
-            "wind"
-          ],
-          "supports_qa": false
-        },
-        {
-          "name": "get_stock_basicinfo",
+          "name": "get_stock_profile",
           "capability": "company_profile",
           "availability": "available",
           "badge_label": "公开可用",
@@ -113,96 +124,7 @@
             "ext_eastmoney"
           ],
           "credential_sources": [],
-          "supports_qa": true
-        },
-        {
-          "name": "get_stock_fundamentals",
-          "capability": "financials",
-          "availability": "available",
-          "badge_label": "公开可用",
-          "implemented_sources": [
-            "akshare",
-            "baostock",
-            "ext_gjresearch",
-            "ext_sec_edgar",
-            "tinysoft",
-            "wind"
-          ],
-          "public_sources": [
-            "akshare",
-            "baostock",
-            "ext_sec_edgar"
-          ],
-          "credential_sources": [
-            "ext_gjresearch",
-            "tinysoft",
-            "wind"
-          ],
-          "supports_qa": true
-        },
-        {
-          "name": "get_stock_equity_holders",
-          "capability": "market_activity",
-          "availability": "available",
-          "badge_label": "公开可用",
-          "implemented_sources": [
-            "ext_eastmoney",
-            "tinysoft",
-            "wind"
-          ],
-          "public_sources": [
-            "ext_eastmoney"
-          ],
-          "credential_sources": [
-            "tinysoft",
-            "wind"
-          ],
-          "supports_qa": true
-        },
-        {
-          "name": "get_stock_events",
-          "capability": "market_activity",
-          "availability": "credential_required",
-          "badge_label": "需配置凭据",
-          "implemented_sources": [
-            "tinysoft"
-          ],
-          "public_sources": [],
-          "credential_sources": [
-            "tinysoft"
-          ],
-          "supports_qa": true
-        },
-        {
-          "name": "get_stock_technicals",
-          "capability": "market_activity",
-          "availability": "available",
-          "badge_label": "公开可用",
-          "implemented_sources": [
-            "akshare",
-            "wind"
-          ],
-          "public_sources": [
-            "akshare"
-          ],
-          "credential_sources": [
-            "wind"
-          ],
-          "supports_qa": true
-        },
-        {
-          "name": "get_risk_metrics",
-          "capability": "risk_metrics",
-          "availability": "credential_required",
-          "badge_label": "需配置凭据",
-          "implemented_sources": [
-            "ext_finance_mcp"
-          ],
-          "public_sources": [],
-          "credential_sources": [
-            "ext_finance_mcp"
-          ],
-          "supports_qa": true
+          "supports_qa": false
         },
         {
           "name": "get_stock_financials",
@@ -234,135 +156,88 @@
           "supports_qa": false
         },
         {
-          "name": "get_stock_market_snapshot",
-          "capability": "external_data",
+          "name": "get_stock_holders_events",
+          "capability": "market_activity",
           "availability": "available",
           "badge_label": "公开可用",
           "implemented_sources": [
-            "ext_sina"
-          ],
-          "public_sources": [
-            "ext_sina"
-          ],
-          "credential_sources": [],
-          "supports_qa": false
-        },
-        {
-          "name": "get_stock_limit_up_pool",
-          "capability": "external_data",
-          "availability": "available",
-          "badge_label": "公开可用",
-          "implemented_sources": [
-            "ext_eastmoney"
+            "ext_eastmoney",
+            "tinysoft",
+            "wind"
           ],
           "public_sources": [
             "ext_eastmoney"
           ],
-          "credential_sources": [],
+          "credential_sources": [
+            "tinysoft",
+            "wind"
+          ],
           "supports_qa": false
         },
         {
-          "name": "get_stock_billboard",
-          "capability": "external_data",
-          "availability": "available",
-          "badge_label": "公开可用",
-          "implemented_sources": [
-            "ext_eastmoney"
-          ],
-          "public_sources": [
-            "ext_eastmoney"
-          ],
-          "credential_sources": [],
-          "supports_qa": false
-        },
-        {
-          "name": "get_stock_company_profile",
-          "capability": "company_profile",
-          "availability": "available",
-          "badge_label": "公开可用",
-          "implemented_sources": [
-            "ext_eastmoney"
-          ],
-          "public_sources": [
-            "ext_eastmoney"
-          ],
-          "credential_sources": [],
-          "supports_qa": false
-        },
-        {
-          "name": "get_stock_fund_flow",
+          "name": "get_stock_flow_margin",
           "capability": "market_activity",
           "availability": "available",
           "badge_label": "公开可用",
           "implemented_sources": [
             "akshare",
+            "tinysoft",
             "wind"
           ],
           "public_sources": [
             "akshare"
           ],
           "credential_sources": [
+            "tinysoft",
             "wind"
           ],
           "supports_qa": false
         },
         {
-          "name": "get_stock_margin_trading",
-          "capability": "market_activity",
+          "name": "get_stock_board",
+          "capability": "external_data",
+          "availability": "available",
+          "badge_label": "公开可用",
+          "implemented_sources": [
+            "ext_eastmoney"
+          ],
+          "public_sources": [
+            "ext_eastmoney"
+          ],
+          "credential_sources": [],
+          "supports_qa": false
+        },
+        {
+          "name": "get_stock_consensus",
+          "capability": "search_research",
           "availability": "credential_required",
           "badge_label": "需配置凭据",
           "implemented_sources": [
-            "tinysoft",
-            "wind"
+            "zhiqiu_reports",
+            "zhiqiu_transcript",
+            "zhiqiu_wechat"
           ],
           "public_sources": [],
           "credential_sources": [
-            "tinysoft",
-            "wind"
+            "zhiqiu_reports",
+            "zhiqiu_transcript",
+            "zhiqiu_wechat"
           ],
           "supports_qa": false
         },
         {
-          "name": "search_assets",
-          "capability": "search_assets",
-          "availability": "available",
-          "badge_label": "公开可用",
+          "name": "get_stock_risk_metrics",
+          "capability": "risk_metrics",
+          "availability": "credential_required",
+          "badge_label": "需配置凭据",
           "implemented_sources": [
-            "akshare",
-            "baostock",
-            "eastmoney_market",
-            "tinysoft"
+            "ext_finance_mcp"
           ],
-          "public_sources": [
-            "akshare",
-            "baostock",
-            "eastmoney_market"
-          ],
+          "public_sources": [],
           "credential_sources": [
-            "tinysoft"
+            "ext_finance_mcp"
           ],
-          "supports_qa": false
-        },
-        {
-          "name": "get_trading_calendar",
-          "capability": "trading_calendar",
-          "availability": "available",
-          "badge_label": "公开可用",
-          "implemented_sources": [
-            "akshare",
-            "baostock",
-            "eastmoney_market",
-            "tinysoft"
-          ],
-          "public_sources": [
-            "akshare",
-            "baostock",
-            "eastmoney_market"
-          ],
-          "credential_sources": [
-            "tinysoft"
-          ],
-          "supports_qa": false
+          "supports_qa": true
         }
       ]
     },
@@ -370,26 +245,23 @@
       "id": "fund_data",
       "name": "基金数据",
       "status": "available",
-      "tool_count": 11,
+      "tool_count": 3,
       "tools": [
         {
-          "name": "search_funds",
+          "name": "get_fund_quote",
           "capability": "fund_data",
-          "availability": "qa_only",
-          "badge_label": "仅问答（需金融 MCP）",
-          "implemented_sources": [],
-          "public_sources": [],
-          "credential_sources": [],
-          "supports_qa": true
-        },
-        {
-          "name": "get_fund_price_indicators",
-          "capability": "fund_data",
-          "availability": "planned",
-          "badge_label": "规划待接入",
-          "implemented_sources": [],
-          "public_sources": [],
-          "credential_sources": [],
+          "availability": "available",
+          "badge_label": "公开可用",
+          "implemented_sources": [
+            "eastmoney_fund",
+            "tinysoft"
+          ],
+          "public_sources": [
+            "eastmoney_fund"
+          ],
+          "credential_sources": [
+            "tinysoft"
+          ],
           "supports_qa": false
         },
         {
@@ -398,99 +270,28 @@
           "availability": "available",
           "badge_label": "公开可用",
           "implemented_sources": [
-            "eastmoney_fund"
+            "akshare",
+            "baostock",
+            "eastmoney_fund",
+            "ext_finance_mcp",
+            "ext_gjresearch",
+            "global_indices",
+            "tinysoft",
+            "wind"
           ],
           "public_sources": [
-            "eastmoney_fund"
+            "akshare",
+            "baostock",
+            "eastmoney_fund",
+            "global_indices"
           ],
-          "credential_sources": [],
+          "credential_sources": [
+            "ext_finance_mcp",
+            "ext_gjresearch",
+            "tinysoft",
+            "wind"
+          ],
           "supports_qa": false
-        },
-        {
-          "name": "get_fund_quote",
-          "capability": "fund_data",
-          "availability": "available",
-          "badge_label": "公开可用",
-          "implemented_sources": [
-            "eastmoney_fund"
-          ],
-          "public_sources": [
-            "eastmoney_fund"
-          ],
-          "credential_sources": [],
-          "supports_qa": false
-        },
-        {
-          "name": "get_fund_info",
-          "capability": "fund_data",
-          "availability": "available",
-          "badge_label": "公开可用",
-          "implemented_sources": [
-            "eastmoney_fund"
-          ],
-          "public_sources": [
-            "eastmoney_fund"
-          ],
-          "credential_sources": [],
-          "supports_qa": true
-        },
-        {
-          "name": "get_fund_financials",
-          "capability": "fund_data",
-          "availability": "available",
-          "badge_label": "公开可用",
-          "implemented_sources": [
-            "eastmoney_fund"
-          ],
-          "public_sources": [
-            "eastmoney_fund"
-          ],
-          "credential_sources": [],
-          "supports_qa": true
-        },
-        {
-          "name": "get_fund_holdings",
-          "capability": "fund_data",
-          "availability": "available",
-          "badge_label": "公开可用",
-          "implemented_sources": [
-            "eastmoney_fund"
-          ],
-          "public_sources": [
-            "eastmoney_fund"
-          ],
-          "credential_sources": [],
-          "supports_qa": true
-        },
-        {
-          "name": "get_fund_performance",
-          "capability": "fund_data",
-          "availability": "qa_only",
-          "badge_label": "仅问答（需金融 MCP）",
-          "implemented_sources": [],
-          "public_sources": [],
-          "credential_sources": [],
-          "supports_qa": true
-        },
-        {
-          "name": "get_fund_holders",
-          "capability": "fund_data",
-          "availability": "qa_only",
-          "badge_label": "仅问答（需金融 MCP）",
-          "implemented_sources": [],
-          "public_sources": [],
-          "credential_sources": [],
-          "supports_qa": true
-        },
-        {
-          "name": "get_fund_company_info",
-          "capability": "fund_data",
-          "availability": "qa_only",
-          "badge_label": "仅问答（需金融 MCP）",
-          "implemented_sources": [],
-          "public_sources": [],
-          "credential_sources": [],
-          "supports_qa": true
         },
         {
           "name": "get_fund_detail",
@@ -512,22 +313,27 @@
       "id": "index_data",
       "name": "指数与板块数据",
       "status": "available",
-      "tool_count": 7,
+      "tool_count": 4,
       "tools": [
         {
-          "name": "get_index_price_indicators",
+          "name": "get_index_quote",
           "capability": "index_data",
           "availability": "available",
           "badge_label": "公开可用",
           "implemented_sources": [
             "eastmoney_market",
-            "global_indices"
+            "global_indices",
+            "tinysoft",
+            "wind"
           ],
           "public_sources": [
             "eastmoney_market",
             "global_indices"
           ],
-          "credential_sources": [],
+          "credential_sources": [
+            "tinysoft",
+            "wind"
+          ],
           "supports_qa": false
         },
         {
@@ -558,64 +364,21 @@
           "supports_qa": false
         },
         {
-          "name": "get_index_quote",
+          "name": "get_index_profile",
           "capability": "index_data",
           "availability": "available",
           "badge_label": "公开可用",
           "implemented_sources": [
-            "global_indices",
-            "tinysoft",
-            "wind"
+            "eastmoney_market"
           ],
           "public_sources": [
-            "global_indices"
+            "eastmoney_market"
           ],
-          "credential_sources": [
-            "tinysoft",
-            "wind"
-          ],
+          "credential_sources": [],
           "supports_qa": false
         },
         {
-          "name": "get_index_basicinfo",
-          "capability": "index_data",
-          "availability": "available",
-          "badge_label": "公开可用",
-          "implemented_sources": [
-            "eastmoney_market"
-          ],
-          "public_sources": [
-            "eastmoney_market"
-          ],
-          "credential_sources": [],
-          "supports_qa": true
-        },
-        {
-          "name": "get_index_fundamentals",
-          "capability": "index_data",
-          "availability": "qa_only",
-          "badge_label": "仅问答（需金融 MCP）",
-          "implemented_sources": [],
-          "public_sources": [],
-          "credential_sources": [],
-          "supports_qa": true
-        },
-        {
-          "name": "get_index_technicals",
-          "capability": "index_data",
-          "availability": "available",
-          "badge_label": "公开可用",
-          "implemented_sources": [
-            "eastmoney_market"
-          ],
-          "public_sources": [
-            "eastmoney_market"
-          ],
-          "credential_sources": [],
-          "supports_qa": true
-        },
-        {
-          "name": "get_industry_classification_snapshot",
+          "name": "get_industry_classification",
           "capability": "external_data",
           "availability": "available",
           "badge_label": "公开可用",
@@ -633,9 +396,36 @@
     {
       "id": "bond_data",
       "name": "债券数据",
-      "status": "credential_required",
-      "tool_count": 4,
+      "status": "available",
+      "tool_count": 3,
       "tools": [
+        {
+          "name": "get_bond_market_data",
+          "capability": "bond_data",
+          "availability": "available",
+          "badge_label": "公开可用",
+          "implemented_sources": [
+            "akshare",
+            "baostock",
+            "ext_finance_mcp",
+            "ext_gjresearch",
+            "global_indices",
+            "tinysoft",
+            "wind"
+          ],
+          "public_sources": [
+            "akshare",
+            "baostock",
+            "global_indices"
+          ],
+          "credential_sources": [
+            "ext_finance_mcp",
+            "ext_gjresearch",
+            "tinysoft",
+            "wind"
+          ],
+          "supports_qa": true
+        },
         {
           "name": "get_bond_basicinfo",
           "capability": "bond_data",
@@ -653,39 +443,7 @@
           "supports_qa": true
         },
         {
-          "name": "get_bond_issuer_info",
-          "capability": "bond_data",
-          "availability": "credential_required",
-          "badge_label": "需配置凭据",
-          "implemented_sources": [
-            "ext_finance_mcp",
-            "ext_gjresearch"
-          ],
-          "public_sources": [],
-          "credential_sources": [
-            "ext_finance_mcp",
-            "ext_gjresearch"
-          ],
-          "supports_qa": true
-        },
-        {
-          "name": "get_bond_market_data",
-          "capability": "bond_data",
-          "availability": "credential_required",
-          "badge_label": "需配置凭据",
-          "implemented_sources": [
-            "ext_finance_mcp",
-            "ext_gjresearch"
-          ],
-          "public_sources": [],
-          "credential_sources": [
-            "ext_finance_mcp",
-            "ext_gjresearch"
-          ],
-          "supports_qa": true
-        },
-        {
-          "name": "get_bond_financial_data",
+          "name": "get_bond_issuer_financials",
           "capability": "bond_data",
           "availability": "credential_required",
           "badge_label": "需配置凭据",
@@ -704,21 +462,26 @@
     },
     {
       "id": "financial_docs",
-      "name": "公告、新闻与研究文档",
+      "name": "公告、资讯与研报",
       "status": "available",
-      "tool_count": 9,
+      "tool_count": 7,
       "tools": [
         {
-          "name": "get_company_announcements",
-          "capability": "external_data",
-          "availability": "credential_required",
-          "badge_label": "需配置凭据",
+          "name": "search_announcements",
+          "capability": "search_announcements",
+          "availability": "available",
+          "badge_label": "公开可用",
           "implemented_sources": [
-            "ext_finance_mcp"
+            "ext_eastmoney",
+            "ext_finance_mcp",
+            "zhiqiu_reports"
           ],
-          "public_sources": [],
+          "public_sources": [
+            "ext_eastmoney"
+          ],
           "credential_sources": [
-            "ext_finance_mcp"
+            "ext_finance_mcp",
+            "zhiqiu_reports"
           ],
           "supports_qa": false
         },
@@ -731,73 +494,54 @@
             "cls",
             "ext_fed_text",
             "ext_gjresearch",
-            "ext_rss_feeds"
+            "ext_golddata",
+            "ext_rss_feeds",
+            "zhiqiu_wechat"
           ],
           "public_sources": [
             "cls",
             "ext_fed_text",
+            "ext_golddata",
             "ext_rss_feeds"
           ],
           "credential_sources": [
-            "ext_gjresearch"
+            "ext_gjresearch",
+            "zhiqiu_wechat"
           ],
           "supports_qa": false
         },
         {
-          "name": "get_stock_disclosure",
+          "name": "get_intel_feed",
           "capability": "external_data",
           "availability": "available",
           "badge_label": "公开可用",
           "implemented_sources": [
-            "ext_eastmoney"
+            "ext_golddata_intel",
+            "zhiqiu_reports",
+            "zhiqiu_wechat"
           ],
           "public_sources": [
-            "ext_eastmoney"
+            "ext_golddata_intel"
           ],
-          "credential_sources": [],
-          "supports_qa": false
-        },
-        {
-          "name": "search_announcements",
-          "capability": "external_data",
-          "availability": "credential_required",
-          "badge_label": "需配置凭据",
-          "implemented_sources": [
-            "ext_finance_mcp"
-          ],
-          "public_sources": [],
           "credential_sources": [
-            "ext_finance_mcp"
+            "zhiqiu_reports",
+            "zhiqiu_wechat"
           ],
-          "supports_qa": false
-        },
-        {
-          "name": "get_stock_news",
-          "capability": "external_data",
-          "availability": "available",
-          "badge_label": "公开可用",
-          "implemented_sources": [
-            "ext_golddata"
-          ],
-          "public_sources": [
-            "ext_golddata"
-          ],
-          "credential_sources": [],
           "supports_qa": false
         },
         {
           "name": "search_research_reports",
-          "capability": "external_data",
+          "capability": "search_research",
           "availability": "credential_required",
           "badge_label": "需配置凭据",
           "implemented_sources": [
             "ext_finance_mcp",
-            "ext_gjresearch"
+            "zhiqiu_reports"
           ],
           "public_sources": [],
           "credential_sources": [
             "ext_finance_mcp",
-            "ext_gjresearch"
+            "zhiqiu_reports"
           ],
           "supports_qa": false
         },
@@ -807,13 +551,15 @@
           "availability": "credential_required",
           "badge_label": "需配置凭据",
           "implemented_sources": [
-            "ext_gjresearch"
+            "ext_gjresearch",
+            "zhiqiu_reports"
           ],
           "public_sources": [],
           "credential_sources": [
-            "ext_gjresearch"
+            "ext_gjresearch",
+            "zhiqiu_reports"
           ],
-          "supports_qa": false
+          "supports_qa": true
         },
         {
           "name": "get_earnings_transcript",
@@ -821,38 +567,43 @@
           "availability": "available",
           "badge_label": "公开可用",
           "implemented_sources": [
-            "ext_earnings_transcripts"
+            "ext_earnings_transcripts",
+            "zhiqiu_transcript",
+            "zhiqiu_wechat"
           ],
           "public_sources": [
             "ext_earnings_transcripts"
           ],
-          "credential_sources": [],
+          "credential_sources": [
+            "zhiqiu_transcript",
+            "zhiqiu_wechat"
+          ],
           "supports_qa": false
         },
         {
-          "name": "get_intel_feed",
-          "capability": "external_data",
-          "availability": "available",
-          "badge_label": "公开可用",
+          "name": "search_wechat_articles",
+          "capability": "search_research",
+          "availability": "credential_required",
+          "badge_label": "需配置凭据",
           "implemented_sources": [
-            "ext_golddata_intel"
+            "zhiqiu_wechat"
           ],
-          "public_sources": [
-            "ext_golddata_intel"
+          "public_sources": [],
+          "credential_sources": [
+            "zhiqiu_wechat"
           ],
-          "credential_sources": [],
           "supports_qa": false
         }
       ]
     },
     {
       "id": "economic_data",
-      "name": "宏观与行业数据",
+      "name": "宏观与配置数据",
       "status": "available",
       "tool_count": 3,
       "tools": [
         {
-          "name": "get_economic_data",
+          "name": "get_economic_series",
           "capability": "factor_macro",
           "availability": "available",
           "badge_label": "公开可用",
@@ -881,31 +632,6 @@
           "supports_qa": false
         },
         {
-          "name": "get_economic_series",
-          "capability": "factor_macro",
-          "availability": "available",
-          "badge_label": "公开可用",
-          "implemented_sources": [
-            "akshare",
-            "ext_fred",
-            "ext_gjresearch",
-            "ext_nyfed",
-            "ext_treasury",
-            "ext_worldbank"
-          ],
-          "public_sources": [
-            "akshare",
-            "ext_fred",
-            "ext_nyfed",
-            "ext_treasury",
-            "ext_worldbank"
-          ],
-          "credential_sources": [
-            "ext_gjresearch"
-          ],
-          "supports_qa": false
-        },
-        {
           "name": "get_economic_calendar",
           "capability": "external_data",
           "availability": "available",
@@ -922,6 +648,22 @@
           ],
           "credential_sources": [],
           "supports_qa": false
+        },
+        {
+          "name": "get_macro_allocation_signals",
+          "capability": "quant_factor_data",
+          "availability": "credential_required",
+          "badge_label": "需配置凭据",
+          "implemented_sources": [
+            "gsdatabase",
+            "mysql"
+          ],
+          "public_sources": [],
+          "credential_sources": [
+            "gsdatabase",
+            "mysql"
+          ],
+          "supports_qa": false
         }
       ]
     },
@@ -929,27 +671,59 @@
       "id": "analytics_data",
       "name": "通用结构化取数",
       "status": "credential_required",
-      "tool_count": 1,
+      "tool_count": 3,
       "tools": [
         {
-          "name": "get_financial_data",
+          "name": "get_database_schema",
+          "capability": "database_schema",
+          "availability": "credential_required",
+          "badge_label": "需配置凭据",
+          "implemented_sources": [
+            "mysql"
+          ],
+          "public_sources": [],
+          "credential_sources": [
+            "mysql"
+          ],
+          "supports_qa": false
+        },
+        {
+          "name": "query_database_table",
           "capability": "table_query",
+          "availability": "credential_required",
+          "badge_label": "需配置凭据",
+          "implemented_sources": [
+            "mysql"
+          ],
+          "public_sources": [],
+          "credential_sources": [
+            "mysql"
+          ],
+          "supports_qa": false
+        },
+        {
+          "name": "query_external_dataset",
+          "capability": "external_data",
           "availability": "credential_required",
           "badge_label": "需配置凭据",
           "implemented_sources": [
             "ext_daole",
             "ext_finance_mcp",
             "ext_gjresearch",
-            "mysql"
+            "zhiqiu_reports",
+            "zhiqiu_transcript",
+            "zhiqiu_wechat"
           ],
           "public_sources": [],
           "credential_sources": [
             "ext_daole",
             "ext_finance_mcp",
             "ext_gjresearch",
-            "mysql"
+            "zhiqiu_reports",
+            "zhiqiu_transcript",
+            "zhiqiu_wechat"
           ],
-          "supports_qa": true
+          "supports_qa": false
         }
       ]
     },
@@ -957,25 +731,8 @@
       "id": "derivatives_data",
       "name": "衍生品与大宗商品",
       "status": "available",
-      "tool_count": 6,
+      "tool_count": 5,
       "tools": [
-        {
-          "name": "search_derivatives",
-          "capability": "derivatives_data",
-          "availability": "available",
-          "badge_label": "公开可用",
-          "implemented_sources": [
-            "ext_gjresearch",
-            "ext_global_commodity"
-          ],
-          "public_sources": [
-            "ext_global_commodity"
-          ],
-          "credential_sources": [
-            "ext_gjresearch"
-          ],
-          "supports_qa": false
-        },
         {
           "name": "get_futures_kline",
           "capability": "derivatives_data",
@@ -1072,12 +829,15 @@
           "availability": "available",
           "badge_label": "公开可用",
           "implemented_sources": [
-            "ext_tech_industry"
+            "ext_tech_industry",
+            "zhiqiu_reports"
           ],
           "public_sources": [
             "ext_tech_industry"
           ],
-          "credential_sources": [],
+          "credential_sources": [
+            "zhiqiu_reports"
+          ],
           "supports_qa": false
         },
         {
@@ -1106,6 +866,94 @@
             "ext_ici_fund_flows"
           ],
           "credential_sources": [],
+          "supports_qa": false
+        }
+      ]
+    },
+    {
+      "id": "quant_factor_data",
+      "name": "量化因子与风险模型",
+      "status": "credential_required",
+      "tool_count": 5,
+      "tools": [
+        {
+          "name": "search_quant_factors",
+          "capability": "quant_factor_data",
+          "availability": "credential_required",
+          "badge_label": "需配置凭据",
+          "implemented_sources": [
+            "gsdatabase",
+            "mysql"
+          ],
+          "public_sources": [],
+          "credential_sources": [
+            "gsdatabase",
+            "mysql"
+          ],
+          "supports_qa": false
+        },
+        {
+          "name": "get_quant_factor_values",
+          "capability": "quant_factor_data",
+          "availability": "credential_required",
+          "badge_label": "需配置凭据",
+          "implemented_sources": [
+            "gsdatabase",
+            "mysql"
+          ],
+          "public_sources": [],
+          "credential_sources": [
+            "gsdatabase",
+            "mysql"
+          ],
+          "supports_qa": false
+        },
+        {
+          "name": "get_risk_model",
+          "capability": "quant_factor_data",
+          "availability": "credential_required",
+          "badge_label": "需配置凭据",
+          "implemented_sources": [
+            "gsdatabase",
+            "mysql"
+          ],
+          "public_sources": [],
+          "credential_sources": [
+            "gsdatabase",
+            "mysql"
+          ],
+          "supports_qa": false
+        },
+        {
+          "name": "get_quant_portfolios_signals",
+          "capability": "quant_factor_data",
+          "availability": "credential_required",
+          "badge_label": "需配置凭据",
+          "implemented_sources": [
+            "gsdatabase",
+            "mysql"
+          ],
+          "public_sources": [],
+          "credential_sources": [
+            "gsdatabase",
+            "mysql"
+          ],
+          "supports_qa": false
+        },
+        {
+          "name": "search_quant_papers",
+          "capability": "quant_factor_data",
+          "availability": "credential_required",
+          "badge_label": "需配置凭据",
+          "implemented_sources": [
+            "gsdatabase",
+            "mysql"
+          ],
+          "public_sources": [],
+          "credential_sources": [
+            "gsdatabase",
+            "mysql"
+          ],
           "supports_qa": false
         }
       ]

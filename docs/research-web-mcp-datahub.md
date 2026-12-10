@@ -16,7 +16,7 @@ get_stock_kline 的规范原始日线请求构造下沉至 DataHub contracts，�
 - `rwb_datahub_catalog` 返回当前账号 callable 且 allowed 的来源、已实现绑定和业务参数；不取源。
   同一响应的 `business_domains` 按 Wind 七域列出当前可见业务工具（含代码级四态 `availability`）；它是目录元数据，不是权限授予。
 - 七域工具是使用者和 Agent 的正式取数入口（权威契约位于 `app/research_web/datahub/{domains,task_contracts,public_data}.py`）。A 股工具按行情、交易事件、股东、公司资料及公告等用途查找。
-  正式工具及参数见 [数据工具（DataHub Tools）](manual/pages/reference-mcp.md)，旧调用的参数转换见 [A 股工具迁移表](research-web-mcp-facade.md#a-股工具迁移)。
+  正式工具及参数见 [数据工具（DataHub Tools）](manual/pages/reference-datahub-tools.md)，旧调用的参数转换见 [A 股工具迁移表](research-web-mcp-facade.md#a-股工具迁移)。
 - 返回查询继续使用原 status/cancel 和 grant 上下文，保留原件、快照及质量含义。
 
 未配置凭据、依赖缺失、停用或无权的来源不因 MCP 接入变为可调用；外部金融 MCP

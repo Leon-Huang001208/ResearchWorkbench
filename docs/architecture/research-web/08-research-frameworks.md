@@ -444,3 +444,4 @@ TRESEGUSM052N 是 IMF 月频美国不含黄金储备，不能用于上述名称�
 > **2026-12-07（全站排版统一与技能/连接器升级）：核对壳层排版与能力工作区视觉升级不涉及框架中心与 `/frameworks-embed/` 隔离边界。**
 
 <!-- sync-note 2026-12-07: 连接器 63 工具文档与在线调试、69 个公开内置技能（含 6 产业 Agent 专属技能）、Inbound MCP 只读技能发现（list_skills/get_skill_guide）、工具路由优先级与进程内最近调用遥测、Harness 多视角组合、设置中心「历史归档」（#/settings/legacy）及自选分组管理接口已同步核对。 -->
+<!-- sync-note 2026-12-10: DataHub 业务工具体系收敛为 10 域 47 规范工具（移除全部 qa_only/planned 占位），接入华源金工 MySQL、国盛金工 GSDatabase 与知丘 31 数据集多账号池，同步更新运行时 schema、Skills、文档中心 `reference-datahub-tools` 及客户端工具名引用，架构拓扑保持不变。 -->

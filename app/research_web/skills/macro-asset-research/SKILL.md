@@ -17,7 +17,7 @@ description: 研究宏观制度、政策、流动性及其跨资产传导。Use 
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
 - `web_search`：检索公开权威原文、官方公告与新闻线索（搜索摘要不算原文）
 - `get_economic_series`：获取中国 CPI/GDP/PMI/M2、美国 FRED/SOFR/TGA 或世界银行全球 CPI 序列
-- `get_economic_data`：获取标准中美/全球宏观序列、官方外部宏观数据集（source+dataset）或 factor_macro 指标
+- `get_economic_series`：获取标准中美/全球宏观序列、官方外部宏观数据集（source+dataset）或 factor_macro 指标
 - `get_economic_calendar`：筛选 Forex Factory 跨市场经济事件或 FOMC / BLS 官方发布日程
 - `get_index_kline`：获取单个沪深指数或全球指数不复权历史日 K 线
 - `get_index_quote`：获取单个沪深指数或全球九指数最新可得快照，或沪深指数分钟线

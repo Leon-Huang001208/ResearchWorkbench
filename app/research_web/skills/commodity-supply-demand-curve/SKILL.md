@@ -19,7 +19,7 @@ description: 构建大宗商品供需平衡表、行业成本曲线支撑、库�
 - `get_futures_kline`：获取主力期货合约历史价格与趋势序列
 - `get_futures_positions`：获取期货持仓与期限/结构观察数据
 - `get_stock_financials`：获取资源/公用企业营收、毛利率、资本开支、自由现金流与分红数据
-- `get_stock_fundamentals`：获取 PB/PE、股息率与 ROE 分位
+- `get_stock_financials`：获取 PB/PE、股息率与 ROE 分位
 - `get_industry_chain_metrics`：获取上游原料与中游化工/金属产业链价差指标
 - `get_economic_series`：获取中美欧 PMI、工业增加值、PPI 与通胀等宏观需求数据
 - `get_financial_news`：获取矿山扰动、OPEC+/能源政策与大宗商品快讯

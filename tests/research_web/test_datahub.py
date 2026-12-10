@@ -729,7 +729,7 @@ def test_dsh_tool_manifest_has_no_drift_and_preserves_business_fields():
     generated = dsh_tool_definitions()
     assert checked_in == generated
     assert list(checked_in["tools"]) == list(TASKS)
-    assert len(checked_in["tools"]) == 63
+    assert len(checked_in["tools"]) == 47
 
     forbidden = {
         "$defs",
@@ -762,27 +762,31 @@ def test_dsh_tool_manifest_has_no_drift_and_preserves_business_fields():
         assert params["additionalProperties"] is False
         walk(params)
 
-    econ = checked_in["tools"]["get_economic_data"]
+    econ = checked_in["tools"]["get_economic_series"]
     assert econ["policy_source_field"] == "datahub_source"
     assert "source" in econ["business_fields"]
     assert "datahub_source" in econ["parameters"]["properties"]
     assert econ["parameters"]["properties"]["source"]["oneOf"][0] == {"type": "string"}
 
-    fin = checked_in["tools"]["get_financial_data"]
-    assert fin["policy_source_field"] == "datahub_source"
-    assert "source" in fin["business_fields"]
-    assert "datahub_source" in fin["parameters"]["properties"]
-    assert fin["parameters"]["properties"]["source"]["oneOf"][0]["enum"] == [
-        "ext_finance_mcp",
+    ext = checked_in["tools"]["query_external_dataset"]
+    assert ext["policy_source_field"] == "datahub_source"
+    assert "source" in ext["business_fields"]
+    assert "datahub_source" in ext["parameters"]["properties"]
+    assert ext["parameters"]["properties"]["source"]["enum"] == [
         "ext_daole",
         "ext_gjresearch",
+        "ext_finance_mcp",
+        "zhiqiu_reports",
+        "zhiqiu_wechat",
+        "zhiqiu_transcript",
     ]
-    assert fin["parameters"]["properties"]["filters"]["oneOf"][0]["items"]["type"] == "object"
+
+    tbl = checked_in["tools"]["query_database_table"]
+    assert tbl["parameters"]["properties"]["filters"]["oneOf"][0]["items"]["type"] == "object"
 
     for refresh_tool in (
-        "get_stock_price_indicators",
-        "get_fund_price_indicators",
-        "get_index_price_indicators",
+        "get_stock_quote",
+        "get_index_quote",
     ):
         entry = checked_in["tools"][refresh_tool]
         assert "refresh" in entry["business_fields"]

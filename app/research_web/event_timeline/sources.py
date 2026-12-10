@@ -270,7 +270,7 @@ async def fetch(source, year=None, page=0, *, datahub=None):
         args["arguments_json"] = payload_args
     try:
         result = await asyncio.wait_for(
-            datahub.query_system("event_timeline", "get_economic_data", args, refresh=True),
+            datahub.query_system("event_timeline", "get_economic_series", args, refresh=True),
             18,
         )
         if not result.get("data_success"):
