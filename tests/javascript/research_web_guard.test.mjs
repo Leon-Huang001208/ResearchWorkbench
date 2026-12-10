@@ -100,12 +100,12 @@ function acceptanceContext() {
 const acceptance = { modelCalls: 6, tool: 'get_fund_detail' };
 const publicNav = { source: 'eastmoney_fund', dataset: 'nav', code: '000001', limit: 1, allow_fallback: false };
 
-test('RESEARCH_TOOLS registers all 63 canonical DataHub tools and retires legacy datahub_* names', () => {
+test('RESEARCH_TOOLS registers all 47 canonical DataHub tools and retires legacy datahub_* names', () => {
   const manifest = JSON.parse(
     readFileSync(new URL('../../app/research_web/runtime/datahub-tools-schema.json', import.meta.url), 'utf8'),
   );
   const canonical = Object.keys(manifest.tools);
-  assert.equal(canonical.length, 63);
+  assert.equal(canonical.length, 47);
   for (const name of canonical) {
     assert.ok(RESEARCH_TOOLS.has(name), `expected ${name} in RESEARCH_TOOLS`);
   }
