@@ -1,5 +1,7 @@
 # 研究框架
 
+> **2026-12-10 能力模块 UI/UX 精修核对**：本次能力工作区（技能 / 连接器 / 插件）全局组件复用与 GPU 动效对齐不改变内置研究框架定义、静态挂载边界、同源主题同步或既有质量与执行合同。
+
 > **2026-12-07 壳层导航与样式统一核对**：本次一级图标 Dock、`workspace-polish.css` 与「研究 Agent」悬浮桥接升级保留全部内置研究框架的静态挂载、同源主题同步及证据边界，不新增或改动框架定义。
 
 > **2026-12-04 Batch 3 嵌入框架深浅色主题同步**：为 7 个缺失 `data-theme` 支持的内置框架（`bond-framework`、`elnino`、`fund-track-selection`、`gold-cycle`、`inference-chips-42`、`memory-chips-60`、`model-hardware-chain`）注入 `rwb-embed-theme` / `rwb-embed-theme-sync` 同源主题监听，并在 `SimulationWorkspace.tsx` 加载时推送 `rwb:theme` 保持深浅色一致，不改变框架清单或静态挂载边界。

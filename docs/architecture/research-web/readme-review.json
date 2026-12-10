@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "根目录 README.md 已涵盖核心数据源、安装入口与运行架构。本轮完成 DataHub 10 域 47 标准工具收敛、华源金工 MySQL / 国盛 GSDatabase / 知丘多账号池接入、6 套数据源品牌图标及 45 个内置 Skill 与文档中心同步，均未改变项目定位或公开启动入口，无需修改 README.md。",
-  "reason": "2026-12-10 复核 README.md 与本轮 DataHub 10 域 47 工具收敛及新数据源接入保持一致。"
+  "summary": "根目录 README.md 已涵盖核心能力、数据源、安装入口与运行架构。本轮完成能力模块（技能 / 连接器 / 插件）UI/UX 深度精炼、全局滑动 SegmentedControl/Tabs/CopyableCode 沉淀及零抖动 GPU 动效对齐，未改变项目定位、公开安装入口或 API 拓扑，无需修改 README.md。",
+  "reason": "2026-12-10 复核 README.md 与本轮能力模块前端精修保持一致。"
 }
