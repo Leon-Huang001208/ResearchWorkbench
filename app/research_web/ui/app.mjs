@@ -151,16 +151,19 @@ async function importWorkbenchShell() {
   try {
     return await import(u);
   } catch (firstErr) {
+    if (typeof globalThis.location?.protocol !== 'string' || !globalThis.location.protocol.startsWith('http')) {
+      throw firstErr;
+    }
     for (let i = 1; i <= 2; i += 1) {
-      let transient = true;
+      let transient = false;
       try {
         const probe = await fetch(`${u}?probe=${i}`, { method: 'HEAD', cache: 'no-store' });
-        if (probe.status === 404) transient = false;
+        if (probe && (probe.status === 503 || probe.status === 502)) transient = true;
       } catch {
-        transient = true;
+        transient = false;
       }
       if (!transient) throw firstErr;
-      await new Promise((r) => window.setTimeout(r, 1200));
+      await new Promise((r) => setTimeout(r, 1200));
       try {
         return await import(`${u}?retry=${i}&t=${Date.now()}`);
       } catch (e) {
