@@ -3291,7 +3291,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
   const selectInstituteGroup = (nextGroup: string) => {
     const normalized = INSTITUTE_GROUP_BY_ID.has(nextGroup) ? nextGroup : 'all';
     setSelectedInstituteGroup(normalized);
-    props.onFilterChange?.({ group: normalized });
+    props.onFilterChange?.({ group: normalized, source: 'all' });
   };
   const [selectedConnectorSection, setSelectedConnectorSection] = useState<string>('all');
   const [connectorStatusFilter, setConnectorStatusFilter] = useState<'all' | 'ready' | 'pending'>('all');
@@ -4596,7 +4596,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                 );
               })
             : allDataTools;
-          const readyDataToolCount = queryMatchedDataTools.filter(isToolCallableNow).length;
           const pendingDataTools = queryMatchedDataTools.filter((t) => !isToolCallableNow(t));
           const pendingDataToolCount = pendingDataTools.length;
           const filteredDataTools =
@@ -4643,9 +4642,12 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
             domainCounts.set(dom.id, 0);
             toolsByDomain.set(dom.id, []);
           }
-          for (const tool of filteredDataTools) {
+          for (const tool of queryMatchedDataTools) {
             const domId = tool.domain || '';
             domainCounts.set(domId, (domainCounts.get(domId) || 0) + 1);
+          }
+          for (const tool of filteredDataTools) {
+            const domId = tool.domain || '';
             toolsByDomain.get(domId)?.push(tool);
           }
 
@@ -4659,6 +4661,8 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
             : installedMcp;
 
           const isMcpTab = selectedConnectorSection === 'mcp';
+          const isPendingTab = selectedConnectorSection === 'all' && connectorStatusFilter === 'pending';
+          const isAllConnectorsTab = selectedConnectorSection === 'all' && connectorStatusFilter === 'all';
           const activeDomainMeta =
             !isMcpTab && selectedConnectorSection !== 'all'
               ? DATAHUB_DOMAIN_BY_ID.get(selectedConnectorSection) || null
@@ -4764,9 +4768,13 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                   <div className="rwb-skills-rail-top">
                     <button
                       type="button"
-                      className={`rwb-skills-rail-item rwb-skills-rail-all${selectedConnectorSection === 'all' ? ' is-active' : ''}`}
-                      aria-pressed={selectedConnectorSection === 'all'}
-                      onClick={() => setSelectedConnectorSection('all')}
+                      className={`rwb-skills-rail-item rwb-skills-rail-all${isAllConnectorsTab ? ' is-active' : ''}`}
+                      aria-pressed={isAllConnectorsTab}
+                      data-rail-status="all"
+                      onClick={() => {
+                        setSelectedConnectorSection('all');
+                        setConnectorStatusFilter('all');
+                      }}
                     >
                       <span className="rwb-skills-rail-item-main">
                         <span className="rwb-skills-rail-icon" aria-hidden="true">
@@ -4774,7 +4782,25 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                         </span>
                         <span className="rwb-skills-rail-label">全部数据接口</span>
                       </span>
-                      <span className="rwb-skills-rail-count">{filteredDataTools.length}</span>
+                      <span className="rwb-skills-rail-count">{queryMatchedDataTools.length}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`rwb-skills-rail-item${isPendingTab ? ' is-active' : ''}${pendingDataToolCount === 0 ? ' is-empty' : ''}`}
+                      aria-pressed={isPendingTab}
+                      data-rail-status="pending"
+                      onClick={() => {
+                        setSelectedConnectorSection('all');
+                        setConnectorStatusFilter('pending');
+                      }}
+                    >
+                      <span className="rwb-skills-rail-item-main">
+                        <span className="rwb-skills-rail-icon" aria-hidden="true">
+                          <ShellIcon name="slidersHorizontal" />
+                        </span>
+                        <span className="rwb-skills-rail-label">待配置接口</span>
+                      </span>
+                      <span className="rwb-skills-rail-count">{pendingDataToolCount}</span>
                     </button>
                   </div>
 
@@ -4794,7 +4820,10 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                               type="button"
                               className={`rwb-skills-rail-item${active ? ' is-active' : ''}${count === 0 ? ' is-empty' : ''}`}
                               aria-pressed={active}
-                              onClick={() => setSelectedConnectorSection(dom.id)}
+                              onClick={() => {
+                                setSelectedConnectorSection(dom.id);
+                                setConnectorStatusFilter('all');
+                              }}
                             >
                               <span className="rwb-skills-rail-item-main">
                                 <span className="rwb-skills-rail-icon" aria-hidden="true">
@@ -4818,7 +4847,10 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                       type="button"
                       className={`rwb-skills-rail-item${isMcpTab ? ' is-active' : ''}`}
                       aria-pressed={isMcpTab}
-                      onClick={() => setSelectedConnectorSection('mcp')}
+                      onClick={() => {
+                        setSelectedConnectorSection('mcp');
+                        setConnectorStatusFilter('all');
+                      }}
                     >
                       <span className="rwb-skills-rail-item-main">
                         <span className="rwb-skills-rail-icon" aria-hidden="true">
@@ -4841,9 +4873,11 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                           <h1>
                             {isMcpTab
                               ? 'MCP 连接器'
-                              : activeDomainMeta
-                                ? activeDomainMeta.name
-                                : '全部数据接口'}
+                              : isPendingTab
+                                ? '待配置接口'
+                                : activeDomainMeta
+                                  ? activeDomainMeta.name
+                                  : '全部数据接口'}
                           </h1>
                           <span className="rwb-skills-hero-count" aria-label={`共 ${connectorActiveCount} 项`}>
                             {normQuery && connectorActiveCount !== connectorTotalCount
@@ -4887,25 +4921,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                             </button>
                           ) : null}
                         </div>
-
-                        {!isMcpTab ? (
-                          <SegmentedControl
-                            label="接口可用状态筛选"
-                            hideLegend
-                            gliding
-                            size="sm"
-                            className="rwb-skills-seg-compact"
-                            value={connectorStatusFilter}
-                            onChange={(next) =>
-                              setConnectorStatusFilter(next as 'all' | 'ready' | 'pending')
-                            }
-                            options={[
-                              { value: 'all', label: '全部', badge: queryMatchedDataTools.length },
-                              { value: 'ready', label: '可调', badge: readyDataToolCount },
-                              { value: 'pending', label: '待配置', badge: pendingDataToolCount },
-                            ]}
-                          />
-                        ) : null}
 
                         <a
                           className="rwb-button rwb-skills-btn-primary"
@@ -5072,7 +5087,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                                   >
                                     <div className="rwb-skill-card-head">
                                       <div className="rwb-skill-card-ident">
-                                        <h3 className="rwb-skill-card-title" title={`${tool.name} (${tool.id})`}>
+                                        <h3 className="rwb-skill-card-title" data-tooltip={`${tool.name} (${tool.id})`}>
                                           {tool.name}
                                         </h3>
                                       </div>
@@ -5082,7 +5097,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                                         </span>
                                       </div>
                                     </div>
-                                    <p className="rwb-skill-card-desc" title={tool.description || undefined}>
+                                    <p className="rwb-skill-card-desc" data-tooltip={tool.description || undefined}>
                                       {summarizeSkillCardDesc(tool.description || '外部 MCP 服务器提供的扩展工具')}
                                     </p>
                                     <div className="rwb-skill-card-meta">
@@ -5101,6 +5116,24 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                         </div>
                       )}
                     </div>
+                  ) : isPendingTab && !normQuery ? (
+                    <StateView
+                      title="全部数据接口均已就绪"
+                      action={
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setSelectedConnectorSection('all');
+                            setConnectorStatusFilter('all');
+                          }}
+                        >
+                          查看全部数据接口
+                        </Button>
+                      }
+                    >
+                      <p>当前所有内置数据接口均已完成配置并可直接调用。</p>
+                    </StateView>
                   ) : (
                     <StateView
                       title="暂无匹配的数据接口"
@@ -5127,19 +5160,27 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
             </div>
           );
         })() : showSkillCatalog ? (() => {
+          const railEntries = props.catalogEntries || props.entries;
+          const allSkillCount = railEntries.length;
+          const mineSkillCount = railEntries.filter((entry) => entry.sourceKey === 'mine').length;
           const groupCounts = new Map<string, number>();
           const entriesByGroup = new Map<string, CapabilityWorkspaceEntry[]>();
           for (const g of INSTITUTE_GROUPS_CATALOG) {
             groupCounts.set(g.id, 0);
             entriesByGroup.set(g.id, []);
           }
-          for (const entry of props.entries) {
+          for (const entry of railEntries) {
             const gid = resolveEntryInstituteGroup(entry);
             groupCounts.set(gid, (groupCounts.get(gid) || 0) + 1);
+          }
+          for (const entry of props.entries) {
+            const gid = resolveEntryInstituteGroup(entry);
             const bucket = entriesByGroup.get(gid);
             if (bucket) bucket.push(entry);
           }
 
+          const isMineView = selectedInstituteGroup === 'all' && props.filters.source === 'mine';
+          const isAllSkillsView = selectedInstituteGroup === 'all' && props.filters.source !== 'mine';
           const activeGroupMeta =
             selectedInstituteGroup !== 'all'
               ? INSTITUTE_GROUP_BY_ID.get(selectedInstituteGroup) || null
@@ -5170,8 +5211,9 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                   <div className="rwb-skills-rail-top">
                     <button
                       type="button"
-                      className={`rwb-skills-rail-item rwb-skills-rail-all${selectedInstituteGroup === 'all' ? ' is-active' : ''}`}
-                      aria-pressed={selectedInstituteGroup === 'all'}
+                      className={`rwb-skills-rail-item rwb-skills-rail-all${isAllSkillsView ? ' is-active' : ''}`}
+                      aria-pressed={isAllSkillsView}
+                      data-rail-source="all"
                       onClick={() => selectInstituteGroup('all')}
                     >
                       <span className="rwb-skills-rail-item-main">
@@ -5180,7 +5222,25 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                         </span>
                         <span className="rwb-skills-rail-label">全部技能</span>
                       </span>
-                      <span className="rwb-skills-rail-count">{props.entries.length}</span>
+                      <span className="rwb-skills-rail-count">{allSkillCount}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`rwb-skills-rail-item${isMineView ? ' is-active' : ''}${mineSkillCount === 0 ? ' is-empty' : ''}`}
+                      aria-pressed={isMineView}
+                      data-rail-source="mine"
+                      onClick={() => {
+                        setSelectedInstituteGroup('all');
+                        props.onFilterChange?.({ source: 'mine', group: 'all' });
+                      }}
+                    >
+                      <span className="rwb-skills-rail-item-main">
+                        <span className="rwb-skills-rail-icon" aria-hidden="true">
+                          <ShellIcon name="user" />
+                        </span>
+                        <span className="rwb-skills-rail-label">我的技能</span>
+                      </span>
+                      <span className="rwb-skills-rail-count">{mineSkillCount}</span>
                     </button>
                   </div>
 
@@ -5225,10 +5285,16 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                     <header className="rwb-skills-hero">
                       <div className="rwb-skills-hero-copy">
                         <div className="rwb-skills-hero-heading">
-                          <h1>{activeGroupMeta ? activeGroupMeta.name : '全部技能'}</h1>
+                          <h1>
+                            {isMineView
+                              ? '我的技能'
+                              : activeGroupMeta
+                                ? activeGroupMeta.name
+                                : '全部技能'}
+                          </h1>
                           <span className="rwb-skills-hero-count" aria-label={`共 ${visibleEntries.length} 项`}>
-                            {activeQuery && visibleEntries.length !== props.entries.length
-                              ? `${visibleEntries.length} / ${props.entries.length}`
+                            {activeQuery && visibleEntries.length !== allSkillCount
+                              ? `${visibleEntries.length} / ${allSkillCount}`
                               : visibleEntries.length}
                           </span>
                         </div>
@@ -5273,21 +5339,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                             </button>
                           ) : null}
                         </div>
-
-                        <SegmentedControl
-                          label="来源"
-                          hideLegend
-                          gliding
-                          size="sm"
-                          className="rwb-skills-seg-compact"
-                          value={props.filters.source}
-                          onChange={(val) => props.onFilterChange?.({ source: val })}
-                          options={[
-                            { value: 'all', label: '全部' },
-                            { value: 'builtin', label: '内置' },
-                            { value: 'mine', label: '我的' },
-                          ]}
-                        />
 
                         <div className="rwb-skills-hero-actions">
                           <Button
