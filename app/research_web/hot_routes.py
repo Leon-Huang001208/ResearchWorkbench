@@ -13,7 +13,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.observability import get_logger
 
-from .hot_insights import HotInsightsCache
+from .aihot_remote import AihotRemoteError, get_remote_aihot_client
+from .hot_insights import (
+    HotInsightsCache,
+    HotThemeEnrichmentCache,
+    delete_tracked_theme,
+    list_tracked_themes,
+    save_tracked_theme,
+)
 from .hot_service import HotWebError
 from .store import StoreError
 
@@ -22,6 +29,7 @@ log = get_logger(__name__)
 router = APIRouter(prefix="/api/research/hot")
 private_router = APIRouter(prefix="/api/research/internal/data")
 _INSIGHTS_CACHE = HotInsightsCache()
+_ENRICH_CACHE = HotThemeEnrichmentCache()
 UUID_PATTERN = r"^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
 
 
@@ -219,6 +227,17 @@ def query(request: Request, allowed: set[str], integer_fields: set[str] = frozen
     return values
 
 
+class TrackedThemeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    theme_id: str = Field(min_length=1, max_length=120)
+    name: str = Field(min_length=1, max_length=160)
+    baseline_return_5d: float | None = None
+    baseline_doc_count: int = Field(default=0, ge=0)
+    beneficiaries: list[dict] = Field(default_factory=list, max_length=8)
+    milestones: list[dict] = Field(default_factory=list, max_length=6)
+    note: str = Field(default="", max_length=300)
+
+
 @router.get("/insights")
 async def insights(request: Request, refresh: bool = False):
     return await _INSIGHTS_CACHE.get(
@@ -226,6 +245,71 @@ async def insights(request: Request, refresh: bool = False):
         getattr(request.app.state, "hot", None),
         refresh=refresh,
     )
+
+
+@router.get("/insights/{theme_id}/enrich")
+async def enrich_theme(theme_id: str, request: Request, refresh: bool = False):
+    cluster = _INSIGHTS_CACHE.find_cluster(theme_id)
+    if cluster is None:
+        data = await _INSIGHTS_CACHE.get(
+            request.app.state.research,
+            getattr(request.app.state, "hot", None),
+            refresh=False,
+        )
+        cluster = next(
+            (c for c in (data.get("clusters") or []) if c.get("id") == theme_id),
+            None,
+        )
+    if cluster is None:
+        raise HotWebError("hot_theme_not_found", "未找到该热点主线。", 404)
+    return await _ENRICH_CACHE.enrich(request.app.state.research, cluster, refresh=refresh)
+
+
+@router.get("/tracked")
+async def get_tracked_themes(request: Request):
+    clusters = _INSIGHTS_CACHE.peek_clusters()
+    return {"items": list_tracked_themes(request.app.state.research, clusters)}
+
+
+@router.post("/tracked")
+async def track_theme(request: Request):
+    value = await body(request, TrackedThemeRequest)
+    record = save_tracked_theme(request.app.state.research, value.model_dump())
+    return {"ok": True, "item": record}
+
+
+@router.delete("/tracked/{theme_id}")
+async def untrack_theme(theme_id: str, request: Request):
+    if request.headers.get("X-Research-User-Action") != "?1":
+        raise HotWebError("hot_user_action_required", "请通过明确的用户操作提交。", 403)
+    removed = delete_tracked_theme(request.app.state.research, theme_id)
+    return {"ok": True, "removed": removed, "theme_id": theme_id}
+
+
+@router.get("/aihot/summary")
+async def remote_aihot_summary(refresh: bool = False):
+    try:
+        return await get_remote_aihot_client().summary(refresh=refresh)
+    except AihotRemoteError as exc:
+        raise HotWebError(exc.code, str(exc), exc.status_code) from None
+
+
+@router.get("/aihot/digest")
+async def remote_aihot_digest(
+    kind: Literal["daily", "weekly", "monthly"] = "daily", refresh: bool = False
+):
+    try:
+        return await get_remote_aihot_client().get_digest(kind=kind, refresh=refresh)
+    except AihotRemoteError as exc:
+        raise HotWebError(exc.code, str(exc), exc.status_code) from None
+
+
+@router.get("/aihot/story/{story_id}")
+async def remote_aihot_story(story_id: str, refresh: bool = False):
+    try:
+        return await get_remote_aihot_client().get_story(story_id, refresh=refresh)
+    except AihotRemoteError as exc:
+        raise HotWebError(exc.code, str(exc), exc.status_code) from None
 
 
 @router.get("/status")

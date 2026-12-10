@@ -146,7 +146,34 @@ let warehousePanel = null;
 let knowledgeSettingsPanel = null;
 const conversationNavigation = createConversationNavigation({ api, notify: () => render(), changed: () => loadCatalog(['sessions']) });
 const root = document.querySelector('#app');
-const workbench = await import('/static/shell-dist/shell.js').then(async ({ createWorkbench }) => {
+async function importWorkbenchShell() {
+  const u = '/static/shell-dist/shell.js';
+  try {
+    return await import(u);
+  } catch (firstErr) {
+    if (typeof globalThis.location?.protocol !== 'string' || !globalThis.location.protocol.startsWith('http')) {
+      throw firstErr;
+    }
+    for (let i = 1; i <= 2; i += 1) {
+      let transient = false;
+      try {
+        const probe = await fetch(`${u}?probe=${i}`, { method: 'HEAD', cache: 'no-store' });
+        if (probe && (probe.status === 503 || probe.status === 502)) transient = true;
+      } catch {
+        transient = false;
+      }
+      if (!transient) throw firstErr;
+      await new Promise((r) => setTimeout(r, 1200));
+      try {
+        return await import(`${u}?retry=${i}&t=${Date.now()}`);
+      } catch (e) {
+        if (i === 2) throw e;
+      }
+    }
+    throw firstErr;
+  }
+}
+const workbench = await importWorkbenchShell().then(async ({ createWorkbench }) => {
   const mounted = createWorkbench(root);
   await new Promise((resolve) => {
     const css = document.createElement('link');

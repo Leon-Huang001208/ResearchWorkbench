@@ -3013,6 +3013,44 @@ Classes:
   - methods: __init__, _image, project, read
 
 
+## `app/research_web/aihot_remote.py`
+
+Module docstring:
+> Public read-only remote client for official https://aihot.news/api/mcp.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections`
+- `copy`
+- `core.observability`
+- `datetime`
+- `httpx`
+- `json`
+- `os`
+- `re`
+- `time`
+- `typing`
+
+Classes:
+- `AihotRemoteError`
+  - Structured error raised when remote aihot.news MCP fails.
+  - methods: __init__
+- `AihotRemoteClient`
+  - Bounded TTL cache over official anonymous ``https://aihot.news/api/mcp``.
+  - methods: __init__, is_enabled, _call_tool, _cached, get_hot_topics, get_digest, get_story, summary
+
+Functions:
+- `_str`
+- `_safe_url`
+- `_parse_mcp_payload`
+  - Extract JSON-RPC result from either SSE ``event: message`` or JSON body.
+- `_normalize_hot_topics`
+- `_normalize_digest`
+- `_normalize_story`
+- `get_remote_aihot_client`
+
+
 ## `app/research_web/aihot_routes.py`
 
 Module docstring:
@@ -6915,6 +6953,33 @@ Functions:
 - `observed`
 
 
+## `app/research_web/discovery/opinions.py`
+
+Module docstring:
+> Institutional Opinions feed (Zhiqiu WeChat articles & morning briefings) for Discovery.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `copy`
+- `core.observability`
+- `datetime`
+- `hot_insights`
+- `news`
+- `sources`
+- `time`
+- `typing`
+
+Classes:
+- `DiscoveryOpinionsCache`
+  - 15-minute in-memory cache + disk snapshot fallback for Zhiqiu institutional opinions.
+  - methods: __init__, _disk_snapshot_items, get
+
+Functions:
+- `_extract_rows`
+- `_normalize_opinion`
+
+
 ## `app/research_web/discovery/reading.py`
 
 Module docstring:
@@ -6950,7 +7015,10 @@ Module docstring:
 Imports:
 - `core.observability`
 - `fastapi`
+- `hot_insights`
+- `hot_routes`
 - `models`
+- `opinions`
 - `pydantic`
 - `research_insights`
 - `store`
@@ -6970,6 +7038,7 @@ Functions:
 - `research_docs`
 - `research_doc_detail`
 - `feed`
+- `opinions`
 - `prepare`
 - `selection`
   - Review current archived detail before freezing a compact-list selection.
@@ -8718,10 +8787,11 @@ Functions:
 ## `app/research_web/hot_insights.py`
 
 Module docstring:
-> Hot Insights aggregator: real buy-side hot clusters, briefings, and 3-column detail data.
+> Hot Insights aggregator: buy-side clusters, quant crowding/trend, 2-way flash linking,
 
 Imports:
 - `__future__`
+- `aihot_remote`
 - `asyncio`
 - `copy`
 - `core.observability`
@@ -8736,8 +8806,11 @@ Imports:
 
 Classes:
 - `HotInsightsCache`
-  - Per-app bounded cache for Hot Insights to avoid hammering upstream.
-  - methods: __init__, get
+  - Per-app bounded cache for Hot Insights with Guosheng quant temp & AIHOT remote.
+  - methods: __init__, peek_clusters, find_cluster, _load_quant_industries, get
+- `HotThemeEnrichmentCache`
+  - On-demand 60-minute per-theme deep enrichment (Zhiqiu reports/wechat/consensus + Guosheng).
+  - methods: __init__, enrich
 
 Functions:
 - `_normalize_symbol`
@@ -8746,10 +8819,39 @@ Functions:
 - `_extract_beneficiaries`
 - `_extract_milestones`
 - `_extract_divergences`
+- `_theme_keywords`
+  - Extract deterministic core entity tokens for precise flash↔theme matching.
+- `_match_citic_industry`
 - `_heat_score`
+  - Catalytic & attention intensity score (48-98), decoupled from price direction.
+- `_is_boilerplate_reason`
+- `_normalize_hypothesis_statement`
+  - Turn raw question-form hypotheses into crisp buy-side verification statements.
+- `_clean_catalyst_label`
+  - Extract a concise catalyst subtitle (<= 16 chars) without duplicating long sentences.
+- `_extract_source_and_zh_headline`
+  - Return (display_title_zh, original_en_title, source_badge, remaining_reason) cleanly.
+- `_build_trend_points`
+  - Compute exact 4-anchor relative index levels (T-20 -> T-5 -> T-1 -> T0) from real returns.
+- `_crowding_direction_label`
+- `_clean_theme_thesis`
+  - Return (display_thesis, evidence_note) preferring buy-side logic hypothesis over boilerplate.
+- `_classify_trading_stage`
+  - Classify theme into 4 buy-side trading stages + catalyst-start priority score.
+- `match_themes_for_news`
+  - Deterministically link a discovery news item to cached active Hot clusters.
+- `_match_flashes_for_cluster`
 - `build_hot_insights`
   - Project Golddata overview payload into structured Hot Insights channels, briefings, and clusters.
 - `Boolean_or_false`
+- `_extract_cached_discovery_flashes`
+  - Read recent (<24h) flashes from discovery in-memory cache with zero network I/O.
+- `_extract_rows_from_datahub_result`
+- `is_quiet_hours_failure`
+  - Detect Zhiqiu quiet_hours across wrapped exception chains or DataHub result envelopes.
+- `list_tracked_themes`
+- `save_tracked_theme`
+- `delete_tracked_theme`
 
 
 ## `app/research_web/hot_periodic_report.py`
@@ -8800,6 +8902,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `aihot_remote`
 - `core.observability`
 - `fastapi`
 - `fastapi.responses`
@@ -8823,6 +8926,7 @@ Classes:
 - `BriefRequest`
 - `ResearchRequest`
 - `ResearchExecutionRequest`
+- `TrackedThemeRequest`
 
 Functions:
 - `private_model`
@@ -8831,6 +8935,13 @@ Functions:
 - `body`
 - `query`
 - `insights`
+- `enrich_theme`
+- `get_tracked_themes`
+- `track_theme`
+- `untrack_theme`
+- `remote_aihot_summary`
+- `remote_aihot_digest`
+- `remote_aihot_story`
 - `status`
 - `configuration`
 - `configure`
