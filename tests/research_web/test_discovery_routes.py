@@ -334,3 +334,19 @@ def test_real_host_raw_preview_association_is_owned_readonly_and_typed(discovery
     )
     assert service.store.data == before
     assert not any(name in {"session.create", "session.prompt"} for name, _ in native.calls)
+
+
+@pytest.mark.asyncio
+async def test_discovery_opinions_quiet_hours_graceful():
+    from types import SimpleNamespace
+
+    from app.research_web.discovery.opinions import DiscoveryOpinionsCache
+
+    class QuietHub:
+        async def query_system(self, scope, tool, args, refresh=False):
+            raise RuntimeError("quiet_hours")
+
+    research = SimpleNamespace(datahub=QuietHub())
+    opinions = await DiscoveryOpinionsCache().get(research, clusters=[])
+    assert opinions["quiet_hours"] is True
+    assert opinions["status"] == "quiet_hours"
