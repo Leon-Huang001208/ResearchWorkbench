@@ -3767,6 +3767,7 @@ Classes:
   - methods: __init__, get_feed
 
 Functions:
+- `_localize_macro_title`
 - `beijing_today`
 - `parse_week_anchor`
 - `week_bounds`
@@ -14342,7 +14343,9 @@ Imports:
 - `core.observability`
 - `datetime`
 - `discovery.sources`
+- `hot_insights`
 - `json`
+- `math`
 - `re`
 - `time`
 - `typing`
@@ -14353,12 +14356,16 @@ Classes:
   - methods: __init__, list_docs, read_detail
 
 Functions:
+- `_shanghai_stamp`
+  - Normalize timestamps (epoch s/ms, ISO-8601, naive YYYY-MM-DD HH:MM) to Asia/Shanghai.
 - `normalize_lookup_asset`
 - `_clean_report_source`
 - `_normalize_golddata_reports`
 - `_normalize_eastmoney_announcements`
 - `_normalize_transcripts`
 - `_normalize_datahub_reports`
+- `_normalize_zhiqiu_reports`
+- `_normalize_zhiqiu_meetings`
 - `_latest_disk_reports_payload`
 - `_collect_local_docs`
 - `_watchlist_assets`
