@@ -1934,6 +1934,7 @@ export interface SkillsWorkspaceProps {
   };
   categories?: string[];
   entries: CapabilityWorkspaceEntry[];
+  catalogEntries?: CapabilityWorkspaceEntry[];
   tools?: Array<{
     id: string;
     name: string;

@@ -547,3 +547,4 @@ AI 问答使用 AlphaDesk 的回答、引用和工作笔记组件，嵌入 RWB �
 > **2026-12-07（全站字体向设置页看齐与毛玻璃动效统一）：`tokens.css` 将 `--text-3xs`～`--text-5xl` 绑定 `--glass-font-scale`，`appearance.css` 统一启用 `-webkit-font-smoothing: antialiased` 并取消中文标题负字距；所有弹窗/抽屉统一实景模糊遮罩与进出场动效，主按钮统一 `border: 0` 与 `var(--radius-md)` 净边。**
 
 <!-- sync-note 2026-12-07: 连接器 63 工具文档与在线调试、69 个公开内置技能（含 6 产业 Agent 专属技能）、Inbound MCP 只读技能发现（list_skills/get_skill_guide）、工具路由优先级与进程内最近调用遥测、Harness 多视角组合、设置中心「历史归档」（#/settings/legacy）及自选分组管理接口已同步核对。 -->
+<!-- sync-note 2026-12-10: 能力模块左侧栏收口「我的技能 / 待配置接口」与右上角双控件顶栏精简均沿用既有设计 Token 与 `.rwb-skills-rail-item`/`.is-empty`/`.is-active` 语义状态，外观令牌与配色预算保持不变。 -->

@@ -529,6 +529,14 @@ export function skillsWorkspaceModel({
     status: filters.status,
     query: filters.query,
   }).map(mapCapabilityEntry);
+  const catalogEntries = filterCapabilityWorkspaceEntries(allEntries, {
+    view: 'library',
+    kind: context || baseKind,
+    source: 'all',
+    category: filters.category,
+    status: filters.status,
+    query: filters.query,
+  }).map(mapCapabilityEntry);
 
   const dcCapabilities = asArray(dcRaw.capabilities).map((item) => ({
     id: safeText(item.id),
@@ -936,6 +944,7 @@ export function skillsWorkspaceModel({
     filters,
     categories,
     entries: filteredEntries,
+    catalogEntries,
     tools: rawTools.map((t) => ({
       id: safeText(t.id),
       name: safeText(t.name || t.id),

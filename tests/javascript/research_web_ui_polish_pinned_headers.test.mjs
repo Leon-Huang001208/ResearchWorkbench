@@ -780,4 +780,17 @@ test('Capabilities workspace reuses global gliding SegmentedControl/Tabs/Copyabl
   for (const key of ['ext_sec_edgar', 'ext_registry', 'ext_sw_crowding']) {
     assert.ok(skillsSrc.includes(`${key}:`), `DATAHUB_SOURCE_LABELS must map ${key}`);
   }
+
+  // Plan B symmetrical left-rail state/source shortcuts & clean hero header
+  const bridgeSrc = read('app/research_web/ui/skills-reports-bridge.mjs');
+  assert.match(bridgeSrc, /const catalogEntries = filterCapabilityWorkspaceEntries\(/);
+  assert.match(bridgeSrc, /\bcatalogEntries,/);
+  assert.match(skillsSrc, /data-rail-source="all"/);
+  assert.match(skillsSrc, /data-rail-source="mine"/);
+  assert.match(skillsSrc, /data-rail-status="all"/);
+  assert.match(skillsSrc, /data-rail-status="pending"/);
+  assert.equal(/<SegmentedControl[\s\S]{0,120}label="接口可用状态筛选"/.test(skillsSrc), false, 'Connectors hero must not render top-right 3-segment status switcher');
+  assert.equal(/<SegmentedControl[\s\S]{0,120}label="来源"/.test(skillsSrc), false, 'Skills hero must not render top-right 3-segment source switcher');
+  assert.match(skillsSrc, /全部数据接口均已就绪/);
+  assert.equal(skillsSrc.includes('title={`${tool.name} (${tool.id})`}'), false, 'External MCP card title must use data-tooltip');
 });
