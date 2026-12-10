@@ -134,6 +134,11 @@
       "purpose": "community conduct and reporting"
     },
     {
+      "exact": "UI_STANDARDS.md",
+      "status": "current",
+      "purpose": "Research Workbench frontend UI engineering standards, component reuse inventory, design tokens, motion and refactoring guardrails"
+    },
+    {
       "exact": "SECURITY.md",
       "status": "current",
       "purpose": "private vulnerability reporting policy"
@@ -225,6 +230,11 @@
     {
       "topic": "agent-rules",
       "path": "AGENTS.md"
+    },
+    {
+      "topic": "ui-standards",
+      "path": "UI_STANDARDS.md",
+      "purpose": "Authoritative frontend UI engineering standards, component reuse inventory, design tokens, chart/motion rules and refactoring guardrails"
     },
     {
       "topic": "actions-budget-policy",

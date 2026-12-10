@@ -1084,3 +1084,109 @@ test('R1/R2 discovery overhaul: dark theme tokens, searchQuery route, discovery 
     assert.ok(tsx.includes(marker), `IntelWorkspace.tsx must include ${marker}`);
   }
 });
+
+test('Discovery opinions overhaul: Beijing clock, subtype filters, /opinions/detail reader, and CSS contracts', () => {
+  const tsx = read('app/research_web/ui_frontend/src/IntelWorkspace.tsx');
+  assert.equal(
+    tsx.includes("op.published_at.slice(0, 16).replace('T', ' ')"),
+    false,
+    'IntelWorkspace.tsx must not render raw UTC published_at slices',
+  );
+  for (const marker of [
+    'formatOpinionClock',
+    "timeZone: 'Asia/Shanghai'",
+    'opinionKindFilter',
+    'data-opinions-filter-bar="true"',
+    '投研公众号',
+    '路演与纪要',
+    '卖方晨会/研报',
+    '/api/research/discovery/opinions/detail',
+    'matchOpinionWatchlist',
+    'selectedOpinion',
+    'data-opinion-open',
+    'data-opinion-detail',
+    'rwb-opinion-reader-drawer',
+    'Boolean(selectedOpinion)',
+  ]) {
+    assert.ok(tsx.includes(marker), `IntelWorkspace.tsx must include ${marker}`);
+  }
+
+  const rawCss = read('app/research_web/ui_frontend/src/styles/phase3-intel.css');
+  for (const cls of [
+    '.rwb-opinions-toolbar',
+    '.rwb-opinions-filter-pills',
+    '.rwb-opinions-filter-pill.is-active',
+    '.rwb-news-source-tag.is-meeting',
+    '.rwb-news-source-tag.is-report',
+    '.rwb-opinion-broker',
+    '.rwb-opinion-tag',
+    '.rwb-opinion-card-title-btn',
+    '.rwb-opinion-reader-drawer',
+  ]) {
+    assert.ok(rawCss.includes(cls), `phase3-intel.css must define ${cls}`);
+  }
+
+  // Regression: backend _normalize_report_detail returns `filename` and `size_bytes`
+  assert.ok(
+    tsx.includes('att.filename'),
+    'IntelWorkspace.tsx must read att.filename from _normalize_report_detail attachments',
+  );
+  assert.ok(
+    tsx.includes('att.size_bytes'),
+    'IntelWorkspace.tsx must format/read att.size_bytes from _normalize_report_detail attachments',
+  );
+  // Regression: stockChips dedup must cover .BJ / .HK / .US suffixes (not only .SH/.SZ)
+  assert.equal(
+    tsx.includes("!seenCodes.has(up) && !seenCodes.has(`${up}.SH`) && !seenCodes.has(`${up}.SZ`)"),
+    false,
+    'IntelWorkspace.tsx stockChips dedup must not ignore .BJ/.HK/.US suffixes',
+  );
+});
+
+test('Intel Hub UI_STANDARDS alignment: compositor-only motion, dual reduced-motion, StateView & SafeMarkdown', () => {
+  const tsx = read('app/research_web/ui_frontend/src/IntelWorkspace.tsx');
+  const rawCss = read('app/research_web/ui_frontend/src/styles/phase3-intel.css');
+
+  // Zero dead private easing tokens or reflow-inducing left/top transitions on quadrant nodes
+  assert.equal(rawCss.includes('--intel-ease-'), false, 'phase3-intel.css must use UI_STANDARDS easing tokens');
+  assert.equal(
+    /\.rwb-hot-qnode\s*\{[^}]*\b(left|top)\s+\d+ms/m.test(rawCss),
+    false,
+    '.rwb-hot-qnode must not animate layout properties left/top',
+  );
+
+  // Dual-track reduced motion, tabular-nums, and 48rem reading line measure
+  for (const cssMarker of [
+    "@media (prefers-reduced-motion: reduce)",
+    ":root[data-motion='reduced']",
+    'font-variant-numeric: tabular-nums;',
+    'max-inline-size: 48rem;',
+    'animation-fill-mode',
+  ]) {
+    if (cssMarker === 'animation-fill-mode') {
+      assert.ok(rawCss.includes('backwards;'), 'Entrance animations must use backwards fill mode');
+    } else {
+      assert.ok(rawCss.includes(cssMarker), `phase3-intel.css must include ${cssMarker}`);
+    }
+  }
+
+  // Zero decorative colored left accent borders/bars (UI_STANDARDS §4.1)
+  assert.equal(
+    /border-(?:left|inline-start)\s*:\s*[2-9]px\s+solid\s+var\(--(?:accent|blue|color-(?:up|down|info|warning|danger))\)/.test(
+      rawCss,
+    ),
+    false,
+    'phase3-intel.css must not use colored left accent borders on callouts/cards/rows',
+  );
+  assert.equal(
+    rawCss.includes('.rwb-news-card::before'),
+    false,
+    'phase3-intel.css must not render a colored left accent bar on list rows',
+  );
+
+  // Zero dead assetInput state; global StateView & SafeMarkdown reuse; non-interactive data-tooltip
+  assert.equal(tsx.includes('assetInput'), false, 'SearchWorkspaceView must not retain unused assetInput state');
+  assert.ok(tsx.includes('<StateView'), 'IntelWorkspace must reuse global StateView for empty states');
+  assert.ok(tsx.includes('className="rwb-res-reader-body"'), 'Research reader must apply 48rem reading measure');
+  assert.ok(tsx.includes('data-tooltip={formatOpinionClock('), 'Non-interactive clock must use data-tooltip');
+});

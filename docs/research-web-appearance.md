@@ -1,5 +1,7 @@
 # Research Web 外观与主题
 
+> **2026-12-10 `UI_STANDARDS.md` 视觉红线同步**：明确禁止卡片、摘要框与列表行使用左侧彩色粗竖条或 `::before` 强调条，统一以 `--color-well` / `--color-selected-wash` 与四周 `1px` 细边表达层级；情报模块新增动效全面对齐双轨 `reduced-motion`（`@media (prefers-reduced-motion: reduce)` 与 `:root[data-motion='reduced']`）。
+
 > **2026-12-10 能力模块全局组件与零抖动 GPU 动效对齐**：在 `shell.css` 沉淀 `.rwb-glider-pill`（消费统一 `--accent` 激活胶囊令牌，仅驱动 GPU `transform`/`opacity`、零 `width` 过渡）与 `.rwb-copy-id-btn` 样式；统一连接器 `a.rwb-button.rwb-skills-btn-primary` 与插件页 `.rwb-sp-plugins .button.primary` 消费 `--action` / `--on-action` / `--action-hover` / `--action-pressed`；全部能力中心弹窗与面板动效对齐 `var(--glass-ease)`、`@starting-style` / `[data-closing='true']` 与双轨 `prefers-reduced-motion` / `data-motion='reduced'`，并保持零新增裸像素与裸色值。
 
 > **2026-12-07 工作台视觉统一与全 Token 约束**：新增 `workspace-polish.css` 统一六大核心模块的克制中性聚焦环、页头、卡片、控件、分段标签与浅色模式对比度；全部新样式严格遵循既有主题 Token（以 `--canvas` / `--surface` / `--sidebar` / `--line` / `--text` / `--muted` 为基，零裸十六进制色值与零 `> 3px` 裸像素）；技能画廊采用通高贴边分栏、极细顶部高光描边与语义图标徽章，并同步支持 `prefers-reduced-motion` 降动效与浅/深色及全部主题预设。

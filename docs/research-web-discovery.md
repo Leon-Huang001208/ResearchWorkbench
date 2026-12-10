@@ -1,5 +1,7 @@
 # 今日发现、手动研究与独立跟踪
 
+> **2026-12-10 研究洞察知丘研报/纪要接入与情报页精炼**：`research_insights.py` 默认流接入知丘卖方研报与路演纪要，修正 `zhiqiu_report`（`view='detail'`）与 `zhiqiu_meeting`（`view='meeting_detail'`、`report_id`）详情契约，统一东财公告北京时区并降权无摘要噪声；前端阅读器使用 `SafeMarkdown` 渲染纪要正文并支持 PDF 附件卡片，机构观点升级为双栏布局。
+
 Fed RSS 跟踪使用 DataHub `ext_fed/news` 的原始 XML 快照，专用预览接口为 `POST /api/research/discovery/registered-feeds/fed`。历史快照仅作已见基线，执行重新读取真实来源；条目身份和内容决定变化，未知时间保留未知。冻结的来源标题、原始 pubDate、链接及摘要沿原 FinGPT 报告与质量检查，摘要不冒充公告全文。手动运行和历史入口为原 track 下的 `/run` 与 `/runs`。定时/自动触发保持同内容静默和每日一次模型尝试；Fed 显式手动请求在首次运行或前次运行已 completed 时可以执行，包括修复已完成但质量未通过的研究，不清除历史或每日记录。同 request_id 仍去重，进行中、未知或中断的运行不可重放。接口与字段见[模块说明](../app/research_web/discovery/README.md#fed-rss-跟踪)。
 
 RSS 选材比较最近已接受或初始基线的条目 ID/内容 SHA，仅冻结新增或修订条目供报告，完整当前集合保存在原运行中。Host 接受后才推进集合；同指纹定时观察记录 `skipped_unchanged`，窗口变化但无新增/修订记录 `skipped_no_new_material`，不解释为公告删除或新发。显式手动没有变化时可核对当前清单，并明确未变化。默认报告限官方元数据和摘要范围，不要求模型自行分期、计数或补反证。

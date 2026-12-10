@@ -146,29 +146,39 @@ let warehousePanel = null;
 let knowledgeSettingsPanel = null;
 const conversationNavigation = createConversationNavigation({ api, notify: () => render(), changed: () => loadCatalog(['sessions']) });
 const root = document.querySelector('#app');
+const isHttpBrowser = typeof globalThis.location?.protocol === 'string' && /^https?:$/i.test(globalThis.location.protocol) && typeof fetch === 'function';
+let shellRecoveryActive = false;
+function startShellRecovery() {
+  if (!isHttpBrowser || shellRecoveryActive) return;
+  shellRecoveryActive = true;
+  let n = 0;
+  const tick = async () => {
+    n += 1;
+    try {
+      const r = await fetch(`/static/shell-dist/shell.js?recover=${n}&t=${Date.now()}`, { method: 'GET', headers: { Range: 'bytes=0-0' }, cache: 'no-store' });
+      r.body?.cancel?.();
+      if (r.status === 200 || r.status === 206) { window.location.reload(); return; }
+    } catch {}
+    if (n < 30) setTimeout(tick, 2000);
+  };
+  setTimeout(tick, 2000);
+}
 async function importWorkbenchShell() {
   const u = '/static/shell-dist/shell.js';
   try {
     return await import(u);
   } catch (firstErr) {
-    if (typeof globalThis.location?.protocol !== 'string' || !globalThis.location.protocol.startsWith('http')) {
-      throw firstErr;
-    }
-    for (let i = 1; i <= 2; i += 1) {
-      let transient = false;
+    if (!isHttpBrowser) throw firstErr;
+    for (let i = 1; i <= 3; i += 1) {
+      await new Promise((r) => setTimeout(r, 1000 * i));
+      let retry = false;
       try {
-        const probe = await fetch(`${u}?probe=${i}`, { method: 'HEAD', cache: 'no-store' });
-        if (probe && (probe.status === 503 || probe.status === 502)) transient = true;
-      } catch {
-        transient = false;
-      }
-      if (!transient) throw firstErr;
-      await new Promise((r) => setTimeout(r, 1200));
-      try {
-        return await import(`${u}?retry=${i}&t=${Date.now()}`);
-      } catch (e) {
-        if (i === 2) throw e;
-      }
+        const p = await fetch(`${u}?probe=${i}&t=${Date.now()}`, { method: 'GET', headers: { Range: 'bytes=0-0' }, cache: 'no-store' });
+        p.body?.cancel?.();
+        retry = [200, 206, 502, 503, 504].includes(p.status);
+      } catch { retry = true; }
+      if (!retry) throw firstErr;
+      try { return await import(`${u}?retry=${i}&t=${Date.now()}`); } catch (e) { if (i === 3) throw e; }
     }
     throw firstErr;
   }
@@ -2166,6 +2176,12 @@ function render() {
       });
       return;
     }
+    if (isHttpBrowser) {
+      root.innerHTML = '<main id="main" data-shell-unavailable="1" style="min-height:100vh;display:grid;place-items:center;padding:var(--space-6,24px);background:var(--canvas);color:var(--text)"><section style="max-width:28rem;padding:var(--space-6,24px);border:1px solid var(--line);border-radius:var(--radius-lg,12px);background:var(--surface);display:grid;gap:var(--space-3,12px)"><h1 style="margin:0;font-size:var(--text-lg,16px);font-weight:600">前端壳层资产更新中</h1><p style="margin:0;font-size:var(--text-sm,12px);line-height:1.6;color:var(--muted)">正在等待最新前端构建完成，就绪后将自动重新加载；若持续停留，请确认已完成前端构建。</p><div><button type="button" data-shell-reload="1" class="button primary">立即刷新</button></div></section></main>';
+      root.querySelector('[data-shell-reload]')?.addEventListener('click', () => window.location.reload(), { once: true });
+      startShellRecovery();
+      return;
+    }
     const topbar = renderTopbar({
       secondaryOpen: sidebarOpen, runtimeLabel: runtimeLabel(catalog), runtime: catalog.runtime,
       search: globalSearch, sessions: visibleSessions(), skills: searchableCapabilities, searchOpen,
@@ -2174,8 +2190,7 @@ function render() {
     const secondary = sidebar();
     const context = hasContext || contextOpen ? contextPanel() : '';
     const backdrop = (sidebarOpen && !preserveFinGPT) || contextOpen ? '<button class="mobile-backdrop" data-close-drawers aria-label="关闭面板"></button>' : '';
-    const fallbackBanner = '<div class="notice warning" role="alert" data-shell-fallback-banner="1">现代前端壳层资产（shell-dist）未就绪，当前处于旧版降级模式，请先执行前端构建后刷新页面。</div>';
-    const markup = `<div class="${className}">${topbar}<div class="navigation-column">${renderPrimaryRail(rail)}${secondary}</div><main id="main" tabindex="-1"><div class="page-content">${fallbackBanner}${page}</div></main>${context}</div>${backdrop}${overlays}`;
+    const markup = `<div class="${className}">${topbar}<div class="navigation-column">${renderPrimaryRail(rail)}${secondary}</div><main id="main" tabindex="-1"><div class="page-content">${page}</div></main>${context}</div>${backdrop}${overlays}`;
     paintFinGPTShell(root, markup, preserveFinGPT);
   });
   paintQA();
@@ -2187,12 +2202,13 @@ function render() {
   }
   if (active?.isConnected && active.closest('[data-qa-app]')) active.focus({ preventScroll: true });
   if (!root.querySelector('[data-rwb-react-intel], [data-rwb-react-simulation]')) eventResearch.restore(root);
-  if (!workbench) {
-    root.querySelector('.app-shell').inert = scenarioController.state.open;
+  if (!workbench && !isHttpBrowser) {
+    const legacyShell = root.querySelector('.app-shell');
+    if (legacyShell) legacyShell.inert = scenarioController.state.open;
     if (scenarioController.state.open && !document.activeElement?.closest?.('.scenario-panel')) root.querySelector('#scenario-query')?.focus({ preventScroll: true });
   }
   executionEvidenceExpiry.sync();
-  if (!workbench) {
+  if (!workbench && !isHttpBrowser) {
     const newFrameworkFrame = root.querySelector('iframe[data-native-framework]');
     bindFrameworkIframe(newFrameworkFrame, state.route.frameworkSlug, frameworkState.data?.snapshot?.revision);
     updateFrameworkBotSlot();
