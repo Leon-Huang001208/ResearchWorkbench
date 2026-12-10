@@ -8,14 +8,18 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.observability import get_logger
 
+from ..hot_insights import match_themes_for_news
+from ..hot_routes import _INSIGHTS_CACHE
 from ..research_insights import ResearchInsightsService
 from ..store import StoreError
 from .models import UUID_PATTERN, Horizon, Prepare
+from .opinions import DiscoveryOpinionsCache
 from .tracking import TrackSave
 
 log = get_logger(__name__)
 router = APIRouter(prefix="/api/research/discovery", tags=["discovery"])
 _RESEARCH_INSIGHTS = ResearchInsightsService()
+_OPINIONS_CACHE = DiscoveryOpinionsCache()
 Identifier = Annotated[str, Path(pattern=UUID_PATTERN)]
 TrackIdentifier = Annotated[str, Path(min_length=1, max_length=160, pattern=r"^[A-Za-z0-9_-]+$")]
 
@@ -81,7 +85,20 @@ async def research_doc_detail(
 
 @router.get("/feed")
 async def feed(request: Request, horizon: Horizon = "medium", refresh: bool = Query(False)):
-    return await _research(request).discovery.feed(horizon, refresh=refresh)
+    result = await _research(request).discovery.feed(horizon, refresh=refresh)
+    clusters = _INSIGHTS_CACHE.peek_clusters()
+    if clusters and isinstance(result, dict):
+        for lane_key in ("news", "themes"):
+            for item in result.get(lane_key) or []:
+                if isinstance(item, dict) and item.get("source_kind") != "event":
+                    item["matched_themes"] = match_themes_for_news(item, clusters)
+    return result
+
+
+@router.get("/opinions")
+async def opinions(request: Request, refresh: bool = Query(False)):
+    clusters = _INSIGHTS_CACHE.peek_clusters()
+    return await _OPINIONS_CACHE.get(_research(request), clusters=clusters, refresh=refresh)
 
 
 @router.post("/prepare")

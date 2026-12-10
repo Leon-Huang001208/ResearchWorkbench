@@ -601,6 +601,14 @@ function mapDiscoveryTheme(item, tracksList = []) {
     materials: asArray(item.materials).map(mapDiscoveryMaterial),
     relatedEvents,
     trackSummary,
+    matchedThemes: asArray(item.matched_themes).map((mt) => ({
+      id: safeText(mt?.id),
+      rank: safeText(mt?.rank) || undefined,
+      name: safeText(mt?.name),
+      return5d: typeof mt?.return_5d === 'number' ? mt.return_5d : null,
+      stageCode: safeText(mt?.stage_code) || undefined,
+      stageLabel: safeText(mt?.stage_label) || undefined,
+    })).filter((mt) => mt.id && mt.name),
   };
 }
 
@@ -947,6 +955,8 @@ function mapHotInsights(raw, timezone) {
     cacheStale: Boolean(raw.cache_stale),
     sourceLabel: safeText(raw.source_label || 'Golddata 主线研判'),
     aihotAvailable: Boolean(raw.aihot_status?.available),
+    aihotMode: safeText(raw.aihot_status?.mode) || undefined,
+    quantEnrichmentReady: Boolean(raw.quant_enrichment_ready),
     channels: asArray(raw.channels).map((ch) => ({
       id: safeText(ch?.id),
       label: safeText(ch?.label || ch?.id),
@@ -957,13 +967,27 @@ function mapHotInsights(raw, timezone) {
       title: safeText(b?.title),
       badge: safeText(b?.badge) || undefined,
       summary: safeText(b?.summary),
+      mode: safeText(b?.mode) || undefined,
+      dailyDate: safeText(b?.daily_date) || undefined,
       href: sanitizeIntelHref(b?.href),
       items: asArray(b?.items).map((it) => ({
         eventId: safeText(it?.event_id) || undefined,
+        storyId: safeText(it?.story_id) || undefined,
+        rank: typeof it?.rank === 'number' ? it.rank : undefined,
         title: safeText(it?.title),
         quote: safeText(it?.quote) || undefined,
         reason: safeText(it?.reason) || undefined,
         kind: safeText(it?.kind) || undefined,
+        originalUrl: sanitizeIntelHref(it?.original_url),
+        aihotUrl: sanitizeIntelHref(it?.aihot_url),
+        matchedThemes: asArray(it?.matched_themes).map((mt) => ({
+          id: safeText(mt?.id),
+          name: safeText(mt?.name),
+          rank: safeText(mt?.rank) || undefined,
+          stageLabel: safeText(mt?.stage_label) || undefined,
+          stageTone: safeText(mt?.stage_tone) || undefined,
+          return5d: typeof mt?.return_5d === 'number' ? mt.return_5d : null,
+        })).filter((mt) => Boolean(mt.id && mt.name)),
       })),
     })),
     clusters: asArray(raw.clusters).map((c) => ({
@@ -972,8 +996,26 @@ function mapHotInsights(raw, timezone) {
       name: safeText(c?.name),
       title: safeText(c?.title || c?.name),
       group: safeText(c?.group) || undefined,
+      isTradingActive: Boolean(c?.is_trading_active),
       channelBuckets: asArray(c?.channel_buckets).map((x) => safeText(x)).filter(Boolean),
       heatScore: Number(c?.heat_score || 60),
+      catalystPriority: typeof c?.catalyst_priority === 'number' ? c.catalyst_priority : undefined,
+      tradingStage: c?.trading_stage && typeof c.trading_stage === 'object'
+        ? {
+            code: safeText(c.trading_stage.code || 'main_trend'),
+            label: safeText(c.trading_stage.label || '主升趋势'),
+            tone: safeText(c.trading_stage.tone || 'blue'),
+            reason: safeText(c.trading_stage.reason) || undefined,
+            crowdingLabel: safeText(c.trading_stage.crowding_label) || undefined,
+            crowdingPct: typeof c.trading_stage.crowding_pct === 'number' ? c.trading_stage.crowding_pct : null,
+            crowdingDirection: safeText(c.trading_stage.crowding_direction) || undefined,
+            trendLabel: safeText(c.trading_stage.trend_label) || undefined,
+            industryName: safeText(c.trading_stage.industry_name) || undefined,
+            pe: typeof c.trading_stage.pe === 'number' ? c.trading_stage.pe : null,
+            prosperityScore: typeof c.trading_stage.prosperity_score === 'number' ? c.trading_stage.prosperity_score : null,
+            quantAsOf: safeText(c.trading_stage.quant_as_of) || undefined,
+          }
+        : undefined,
       status: safeText(c?.status) || undefined,
       supportLevel: safeText(c?.support_level) || undefined,
       activityLabel: safeText(c?.activity_label) || undefined,
@@ -994,6 +1036,9 @@ function mapHotInsights(raw, timezone) {
             excess1d: typeof c.market.excess_1d === 'number' ? c.market.excess_1d : null,
             excess5d: typeof c.market.excess_5d === 'number' ? c.market.excess_5d : null,
             excess20d: typeof c.market.excess_20d === 'number' ? c.market.excess_20d : null,
+            trendPoints: asArray(c.market.trend_points)
+              .map((v) => Number(v))
+              .filter((v) => Number.isFinite(v)),
           }
         : undefined,
       beneficiaries: asArray(c?.beneficiaries).map((b) => ({
@@ -1029,6 +1074,17 @@ function mapHotInsights(raw, timezone) {
         summary: safeText(ev?.summary) || undefined,
         source: safeText(ev?.source) || undefined,
       })),
+      recentFlashes: asArray(c?.recent_flashes).map((fl) => ({
+        id: safeText(fl?.id),
+        title: safeText(fl?.title),
+        summary: safeText(fl?.summary) || undefined,
+        publishedAt: fl?.published_at ? hotTime(fl.published_at, timezone) : undefined,
+        source: safeText(fl?.source) || undefined,
+        origin: safeText(fl?.origin) || undefined,
+        matchReason: safeText(fl?.match_reason) || undefined,
+        url: sanitizeIntelHref(fl?.url),
+      })),
+      recentFlashCount: Number(c?.recent_flash_count || 0),
       docCount: Number(c?.doc_count || 0),
       updatedAt: c?.updated_at ? hotTime(c.updated_at, timezone) : undefined,
     })),

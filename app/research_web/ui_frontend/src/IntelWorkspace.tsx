@@ -22,6 +22,7 @@ import type {
   DossierDetailModel,
   HotEventCardModel,
   HotEventDetailModel,
+  HotInsightBriefing,
   HotInsightCluster,
   IntelDetailDrawerModel,
   IntelEventItem,
@@ -1814,11 +1815,66 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
   }
 
   const [selectedGroup, setSelectedGroup] = useState<string>('全部');
+  const [discoveryMode, setDiscoveryMode] = useState<'flash' | 'opinions'>('flash');
+  const [opinionsLoading, setOpinionsLoading] = useState(false);
+  const [opinionsError, setOpinionsError] = useState('');
+  const [opinionsData, setOpinionsData] = useState<{
+    status: string;
+    quiet_hours: boolean;
+    stale: boolean;
+    status_message: string;
+    retrieved_at?: string;
+    items: Array<{
+      id: string;
+      kind: string;
+      kind_label: string;
+      title: string;
+      summary: string;
+      author: string;
+      published_at?: string | null;
+      sector: string;
+      url?: string | null;
+      matched_themes?: Array<{
+        id: string;
+        rank?: string;
+        name: string;
+        return_5d?: number | null;
+      }>;
+    }>;
+  } | null>(null);
   const [readerOpen, setReaderOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [visibleLimit, setVisibleLimit] = useState(30);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const isDrawerOpen = Boolean(discovery?.drawer);
+
+  const loadOpinions = (forceRefresh = false) => {
+    setOpinionsLoading(true);
+    setOpinionsError('');
+    void fetch(`/api/research/discovery/opinions?refresh=${forceRefresh ? 'true' : 'false'}`, {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((json) => {
+        setOpinionsData(json);
+      })
+      .catch(() => {
+        setOpinionsError('机构观点加载失败，请稍后重试。');
+      })
+      .finally(() => {
+        setOpinionsLoading(false);
+      });
+  };
+
+  useEffect(() => {
+    if (discoveryMode === 'opinions' && !opinionsData && !opinionsLoading) {
+      loadOpinions(false);
+    }
+  }, [discoveryMode, opinionsData, opinionsLoading]);
 
   useEffect(() => {
     if (isDrawerOpen) {
@@ -2167,6 +2223,28 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
 
       <div className="rwb-wl-subnav rwb-news-topstrip">
         <div className="rwb-wl-subnav-links rwb-wl-subnav-scroll" role="tablist" aria-label="资讯研究所分类">
+          <div className="rwb-intel-mode-switch" role="group" aria-label="资讯流模式">
+            <button
+              type="button"
+              className={`rwb-intel-mode-btn${discoveryMode === 'flash' ? ' is-active' : ''}`}
+              aria-pressed={discoveryMode === 'flash'}
+              onClick={() => setDiscoveryMode('flash')}
+            >
+              快讯电报
+            </button>
+            <button
+              type="button"
+              className={`rwb-intel-mode-btn${discoveryMode === 'opinions' ? ' is-active' : ''}`}
+              aria-pressed={discoveryMode === 'opinions'}
+              onClick={() => setDiscoveryMode('opinions')}
+            >
+              机构观点
+              {opinionsData?.items?.length ? (
+                <span className="rwb-wl-subnav-cnt">{opinionsData.items.length}</span>
+              ) : null}
+            </button>
+          </div>
+          <span className="rwb-news-sector-sep" aria-hidden="true" />
           <button
             type="button"
             role="tab"
@@ -2276,15 +2354,155 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
             id="discovery-refresh-button"
             iconOnly
             size="md"
-            loading={Boolean(props.loading)}
+            loading={discoveryMode === 'opinions' ? opinionsLoading : Boolean(props.loading)}
             data-discovery-action="refresh"
-            aria-label={props.loading ? '正在刷新实时资讯' : '刷新实时资讯'}
-            title={freshnessSummary || '刷新实时资讯'}
-            onClick={() => (props.onDiscoveryAction ? props.onDiscoveryAction('refresh') : props.onRefresh?.())}
+            aria-label={
+              discoveryMode === 'opinions'
+                ? opinionsLoading
+                  ? '正在刷新机构观点'
+                  : '刷新机构观点'
+                : props.loading
+                  ? '正在刷新实时资讯'
+                  : '刷新实时资讯'
+            }
+            title={
+              discoveryMode === 'opinions'
+                ? '刷新知丘投研公众号与机构观点'
+                : freshnessSummary || '刷新实时资讯'
+            }
+            onClick={() => {
+              if (discoveryMode === 'opinions') {
+                loadOpinions(true);
+                return;
+              }
+              if (props.onDiscoveryAction) {
+                props.onDiscoveryAction('refresh');
+              } else {
+                props.onRefresh?.();
+              }
+            }}
           />
         </div>
       </div>
 
+      {discoveryMode === 'opinions' ? (
+        <div className="rwb-opinions-panel" data-discovery-opinions="true">
+          {opinionsError ? <StatusBanner tone="danger">{opinionsError}</StatusBanner> : null}
+          {opinionsData?.quiet_hours ? (
+            <StatusBanner tone="info">{opinionsData.status_message}</StatusBanner>
+          ) : opinionsData?.status === 'unavailable' ? (
+            <StatusBanner tone="warning">{opinionsData.status_message}</StatusBanner>
+          ) : null}
+          {opinionsLoading && !opinionsData?.items?.length ? (
+            <div className="rwb-news-skeleton-list" role="status" aria-label="正在加载机构观点">
+              {[0, 1, 2, 3].map((idx) => (
+                <div key={idx} className="rwb-news-skeleton-card" aria-hidden="true">
+                  <div className="rwb-skel rwb-skel-title is-w2" />
+                  <div className="rwb-skel rwb-skel-line" />
+                  <div className="rwb-skel rwb-skel-line is-short" />
+                </div>
+              ))}
+            </div>
+          ) : (() => {
+            const q = (discovery.query || '').trim().toLowerCase();
+            const filteredOpinions = (opinionsData?.items || []).filter((op) => {
+              if (
+                selectedGroup !== '全部' &&
+                selectedGroup !== '__priority__' &&
+                selectedGroup !== '__watchlist__' &&
+                op.sector !== selectedGroup
+              ) {
+                return false;
+              }
+              if (q) {
+                const hay = `${op.title} ${op.summary} ${op.author} ${op.sector}`.toLowerCase();
+                if (!hay.includes(q)) return false;
+              }
+              return true;
+            });
+            if (!filteredOpinions.length) {
+              return (
+                <section className="d-empty" role="status">
+                  <h2>暂无匹配的机构观点</h2>
+                  <p>
+                    {opinionsData?.quiet_hours
+                      ? '知丘夜间静默窗口（22:30–07:30）期间暂停新拉取，07:30 后自动更新；可切回「快讯电报」继续看 24 小时电报流。'
+                      : '可切换分类、清空搜索词，或点击右上角刷新同步最新知丘投研公众号与早报观点。'}
+                  </p>
+                </section>
+              );
+            }
+            return (
+              <div className="rwb-news-feed">
+                {filteredOpinions.map((op) => {
+                  const extUrl = sanitizeHref(op.url || undefined);
+                  return (
+                    <article key={op.id} className="rwb-news-card rwb-opinion-card">
+                      <div className="rwb-news-card-meta">
+                        <span className="rwb-news-source-tag is-opinion">{op.kind_label}</span>
+                        <span className="rwb-opinion-author">{op.author}</span>
+                        <span className="rwb-news-sector-tag">{op.sector}</span>
+                        {op.published_at ? (
+                          <time className="rwb-news-clock">{op.published_at.slice(0, 16).replace('T', ' ')}</time>
+                        ) : null}
+                      </div>
+                      <h3 className="rwb-news-card-title">{op.title}</h3>
+                      {op.summary ? <p className="rwb-news-card-excerpt">{op.summary}</p> : null}
+                      <div className="rwb-news-card-foot">
+                        <div className="rwb-news-stock-row">
+                          {(op.matched_themes || []).map((mt) => {
+                            const r5 = formatPctChip(mt.return_5d);
+                            return (
+                              <a
+                                key={mt.id}
+                                className="rwb-news-theme-chip"
+                                href={`#/intel/hot?theme=${encodeURIComponent(mt.id)}`}
+                              >
+                                🔥 {mt.rank ? `#${mt.rank} ` : ''}
+                                {mt.name}
+                                {r5 ? <b className={`is-${r5.tone}`}>{r5.text}</b> : null}
+                              </a>
+                            );
+                          })}
+                        </div>
+                        <div className="rwb-opinion-actions">
+                          {extUrl ? (
+                            <a
+                              className="d-text-button"
+                              href={extUrl}
+                              {...safeExternalProps(extUrl)}
+                            >
+                              阅读原文 ↗
+                            </a>
+                          ) : null}
+                          <button
+                            type="button"
+                            className="d-text-button"
+                            onClick={() => {
+                              if (typeof window === 'undefined') return;
+                              window.dispatchEvent(
+                                new CustomEvent('rwb:harness-open', {
+                                  detail: {
+                                    groupId: mapDiscoveryCategoryToInstituteGroup(op.sector),
+                                    prompt: `请对机构观点「${op.title}」（来源：${op.author}）做买方增量拆解与证伪核验：\n${op.summary || ''}`,
+                                    statusMessage: `已带入机构观点「${op.title}」到 Harness（未自动发送）`,
+                                  },
+                                }),
+                              );
+                            }}
+                          >
+                            AI 解读 ›
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            );
+          })()}
+        </div>
+      ) : (
       <div className="rwb-news-layout">
         <section className="rwb-news-main" aria-label="实时资讯流">
           {isInitialLoading ? (
@@ -2409,6 +2627,21 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                             {code}
                           </a>
                         ))}
+                        {(item.matchedThemes || []).slice(0, 2).map((mt) => {
+                          const r5 = formatPctChip(mt.return5d);
+                          return (
+                            <a
+                              key={mt.id}
+                              className="rwb-news-theme-chip"
+                              href={`#/intel/hot?theme=${encodeURIComponent(mt.id)}`}
+                              title={`跳转热点洞察：${mt.name}${mt.stageLabel ? `（${mt.stageLabel}）` : ''}`}
+                            >
+                              🔥 {mt.rank ? `#${mt.rank} ` : ''}
+                              {mt.name}
+                              {r5 ? <b className={`is-${r5.tone}`}>{r5.text}</b> : null}
+                            </a>
+                          );
+                        })}
                       </div>
                       <span className="rwb-news-card-cta">读全文 / AI速览 ›</span>
                     </div>
@@ -2510,6 +2743,7 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
           </section>
         </aside>
       </div>
+      )}
 
       {readerOpen && !drawer && current ? (
         <div
@@ -3185,23 +3419,155 @@ function formatPctChip(pct?: number | null): { text: string; tone: 'up' | 'down'
   };
 }
 
-function buildHotClusterHarnessPrompt(cluster: HotInsightCluster): string {
+interface HotThemeEnrichment {
+  theme_id: string;
+  theme_name: string;
+  query_keyword?: string;
+  retrieved_at?: string;
+  stale?: boolean;
+  zhiqiu_status?: { state: string; message: string };
+  sell_side_reports?: Array<{
+    id?: string;
+    title: string;
+    broker?: string;
+    author?: string;
+    published_at?: string;
+    summary?: string;
+    kind?: string;
+  }>;
+  wechat_articles?: Array<{
+    id?: string;
+    title: string;
+    account?: string;
+    published_at?: string;
+    summary?: string;
+    url?: string | null;
+  }>;
+  consensus?: Array<{
+    symbol: string;
+    name: string;
+    broker?: string;
+    rating?: string;
+    target_price?: number | null;
+    eps_fy1?: number | null;
+    published_at?: string;
+    title?: string;
+  }>;
+}
+
+interface TrackedThemeItem {
+  theme_id: string;
+  name: string;
+  added_at?: string;
+  baseline_return_5d?: number | null;
+  baseline_doc_count?: number;
+  current_return_5d?: number | null;
+  delta_return_5d?: number | null;
+  delta_doc_count?: number;
+}
+
+interface RemoteAihotDigest {
+  kind: 'daily' | 'weekly' | 'monthly';
+  date?: string | null;
+  retrieved_at?: string;
+  aihot_url?: string;
+  lead?: { title?: string; summary?: string };
+  sections?: Array<{
+    label: string;
+    items: Array<{
+      id?: string;
+      title: string;
+      summary?: string;
+      source_name?: string;
+      original_url?: string | null;
+      aihot_url?: string | null;
+    }>;
+  }>;
+  flashes?: Array<{
+    id?: string;
+    title: string;
+    summary?: string;
+    original_url?: string | null;
+    aihot_url?: string | null;
+  }>;
+}
+
+interface RemoteAihotStory {
+  story_id: string;
+  title: string;
+  digest?: string;
+  why_hot?: string;
+  latest_at?: string | null;
+  aihot_url?: string;
+  timeline?: Array<{
+    title: string;
+    summary?: string;
+    published_at?: string | null;
+    source_name?: string;
+    original_url?: string | null;
+  }>;
+}
+
+function buildHotClusterHarnessPrompt(
+  cluster: HotInsightCluster,
+  enrichment?: HotThemeEnrichment | null,
+): string {
+  const stage = cluster.tradingStage;
   const lines = [
-    `请对热点主线「${cluster.name}」进行买方深度推演与预期差核验：`,
+    `请对热点主线「${cluster.name}」进行买方四维深度推演与预期差核验：`,
     `- 热点标题：${cluster.title}`,
-    `- 热度评分：${cluster.heatScore} · 证据支撑：${cluster.supportLevel || '中'}${cluster.activityLabel ? ` · 市场表现：${cluster.activityLabel}` : ''}`,
-    `- 核心逻辑：${cluster.thesis}`,
+    `- 催化热度：${cluster.heatScore} · 证据支撑：${cluster.supportLevel || '中'}${stage ? ` · 交易阶段：${stage.label}（${stage.reason || ''}）` : ''}`,
+    `- 核心买方逻辑：${cluster.thesis}`,
   ];
+  if (cluster.recentChange && cluster.recentChange !== cluster.thesis) {
+    lines.push(`- 最新边际变化：${cluster.recentChange}`);
+  }
+  if (stage?.industryName) {
+    const qParts = [
+      `对应行业：${stage.industryName}`,
+      stage.crowdingLabel ? `拥挤度：${stage.crowdingLabel}${stage.crowdingPct != null ? `(${stage.crowdingPct}%)` : ''}` : '',
+      stage.trendLabel ? `趋势：${stage.trendLabel}` : '',
+      stage.pe != null ? `PE：${stage.pe}` : '',
+    ].filter(Boolean);
+    lines.push(`- 国盛量化温度：${qParts.join(' · ')}`);
+  }
   if (cluster.chainRaw) lines.push(`- 产业链传导：${cluster.chainRaw}`);
   if (cluster.beneficiaries.length) {
     lines.push(
-      `- 关注标的：${cluster.beneficiaries.slice(0, 5).map((b) => `${b.name}(${b.symbol})`).join('、')}`,
+      `- 核心受益标的：${cluster.beneficiaries.slice(0, 5).map((b) => `${b.name}(${b.symbol})`).join('、')}`,
+    );
+  }
+  if (enrichment?.consensus?.length) {
+    lines.push(
+      `- 卖方最新预期/评级：${enrichment.consensus
+        .slice(0, 4)
+        .map(
+          (c) =>
+            `${c.name}(${c.symbol}) ${c.broker || ''} ${c.rating || ''}${c.target_price != null ? ` 目标价${c.target_price}` : ''}`,
+        )
+        .join('；')}`,
+    );
+  }
+  if (cluster.divergences.length) {
+    lines.push(
+      `- 核心分歧与反证：${cluster.divergences
+        .slice(0, 3)
+        .map((d) => `[${d.kind === 'counter' ? '反证' : d.kind === 'support' ? '支撑' : '待验'}] ${d.thesis}`)
+        .join('；')}`,
     );
   }
   if (cluster.milestones.length) {
-    lines.push(`- 关键验证节点：${cluster.milestones.slice(0, 3).map((m) => m.event).join('；')}`);
+    lines.push(`- 关键验证里程碑：${cluster.milestones.slice(0, 3).map((m) => m.event).join('；')}`);
   }
-  lines.push('请结合最新研报与公告，拆解核心预期差、证伪条件以及具体受益标的的弹性排序。');
+  if (cluster.recentFlashes?.length) {
+    lines.push(
+      `- 近24h实时电报：${cluster.recentFlashes
+        .slice(0, 3)
+        .map((f) => `${f.title}（${f.source || '快讯'}）`)
+        .join('；')}`,
+    );
+  }
+  lines.push('请结合最新研报、一致预期变动、行业拥挤度与证伪条件，给出买卖赔率判断与受益标的弹性排序。');
   return lines.join('\n');
 }
 
@@ -3218,13 +3584,596 @@ function stripHotTitlePrefix(name?: string, title?: string): string {
   return cleanTitle;
 }
 
+function HotMicroSparkline({ points, tone }: { points?: number[]; tone?: string }) {
+  if (!points || points.length < 2) return null;
+  const min = Math.min(...points);
+  const max = Math.max(...points);
+  const span = Math.max(0.5, max - min);
+  const w = 48;
+  const h = 16;
+  const coords = points.map((v, idx) => {
+    const x = 2 + (idx / (points.length - 1)) * (w - 4);
+    const y = h - 2.5 - ((v - min) / span) * (h - 5);
+    return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)) };
+  });
+  const d = coords.map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt.x},${pt.y}`).join(' ');
+  const last = coords[coords.length - 1];
+  const colorClass = tone === 'up' ? 'is-up' : tone === 'down' ? 'is-down' : 'is-flat';
+  return (
+    <svg
+      className={`rwb-hot-sparkline ${colorClass}`}
+      viewBox={`0 0 ${w} ${h}`}
+      aria-hidden="true"
+    >
+      <path d={d} />
+      <circle cx={last.x} cy={last.y} r="1.6" />
+    </svg>
+  );
+}
+
+function buildHotMorningBriefPrompt(
+  clusters: HotInsightCluster[],
+  briefings: HotInsightBriefing[],
+): string {
+  const sweetSpots = clusters
+    .filter(
+      (c) =>
+        c.tradingStage?.code === 'catalyst_start' ||
+        ((c.tradingStage?.crowdingPct ?? 50) < 50 && (c.market?.return5d ?? 0) >= 0),
+    )
+    .slice(0, 5);
+  const topActive = clusters.slice(0, 6);
+  const pulseThemes = [...clusters]
+    .filter((c) => (c.recentFlashCount || 0) > 0)
+    .sort((a, b) => (b.recentFlashCount || 0) - (a.recentFlashCount || 0))
+    .slice(0, 4);
+  const daily = briefings.find((b) => b.id === 'daily_reading')?.items?.slice(0, 3) || [];
+
+  const lines: string[] = [
+    '请基于以下全市场 27 条主线全景数据、国盛行业拥挤度与近 24h 实时电报，生成一份买方投研晨会纪要（含：今日资金格局判断、低拥挤甜点主线赔率排序、高位拥挤风险提示与核心受益标的观察清单）：',
+  ];
+  if (sweetSpots.length) {
+    lines.push(
+      `\n【低拥挤 / 催化启动甜点区】\n${sweetSpots
+        .map(
+          (c) =>
+            `- ${c.name}（${c.tradingStage?.label || ''} · 5日 ${formatPctChip(c.market?.return5d)?.text || '—'} · ${c.tradingStage?.industryName || ''}拥挤${c.tradingStage?.crowdingPct != null ? `${Math.round(c.tradingStage.crowdingPct)}%` : '—'}）：${c.thesis}`,
+        )
+        .join('\n')}`,
+    );
+  }
+  lines.push(
+    `\n【全市场 Top 热点主线】\n${topActive
+      .map(
+        (c) =>
+          `- #${c.rank} ${c.name}（${c.tradingStage?.label || ''} · 5日 ${formatPctChip(c.market?.return5d)?.text || '—'} · 20日 ${formatPctChip(c.market?.return20d)?.text || '—'} · 拥挤${c.tradingStage?.crowdingPct != null ? `${Math.round(c.tradingStage.crowdingPct)}%` : '—'} ${c.tradingStage?.crowdingDirection || ''}）`,
+      )
+      .join('\n')}`,
+  );
+  if (pulseThemes.length) {
+    lines.push(
+      `\n【24h 快讯异动脉冲】\n${pulseThemes
+        .map((c) => `- ${c.name}（+${c.recentFlashCount} 条电报）：${c.recentFlashes?.[0]?.title || ''}`)
+        .join('\n')}`,
+    );
+  }
+  if (daily.length) {
+    lines.push(
+      `\n【全球精选研读】\n${daily.map((it) => `- ${it.title}${it.kind ? `（${it.kind}）` : ''}`).join('\n')}`,
+    );
+  }
+  return lines.join('\n');
+}
+
+function buildHotComparePrompt(selected: HotInsightCluster[]): string {
+  const lines = [
+    `请作为买方策略与行业联合研究员，对以下 ${selected.length} 条主线做横向赔率、胜率、拥挤度与催化兑现节奏对比，并给出优先配置排序：`,
+  ];
+  for (const c of selected) {
+    lines.push(
+      `\n### ${c.name}（#${c.rank} · ${c.tradingStage?.label || ''}）`,
+      `- 行情与拥挤度：5日 ${formatPctChip(c.market?.return5d)?.text || '—'} / 20日 ${formatPctChip(c.market?.return20d)?.text || '—'} / 超额 ${formatPctChip(c.market?.excess5d)?.text || '—'} / ${c.tradingStage?.industryName || ''}拥挤 ${c.tradingStage?.crowdingPct != null ? `${Math.round(c.tradingStage.crowdingPct)}%` : '—'}（${c.tradingStage?.crowdingDirection || ''}）`,
+      `- 核心买方逻辑：${c.thesis}`,
+      `- 核心标的：${c.beneficiaries.slice(0, 4).map((b) => `${b.name}(${b.symbol})`).join('、') || '无'}`,
+      `- 关键反证/分歧：${c.divergences.slice(0, 2).map((d) => d.thesis).join('；') || '待补充'}`,
+    );
+  }
+  return lines.join('\n');
+}
+
+function HotOverviewVisual({
+  clusters,
+  activeStageFilter,
+  chartMode,
+  onChartModeChange,
+  metric,
+  onMetricChange,
+  onSelectCluster,
+  onCollapse,
+}: {
+  clusters: HotInsightCluster[];
+  activeStageFilter: string;
+  chartMode: 'quadrant' | 'heatmap';
+  onChartModeChange: (next: 'quadrant' | 'heatmap') => void;
+  metric: 'return5d' | 'excess5d';
+  onMetricChange: (next: 'return5d' | 'excess5d') => void;
+  onSelectCluster: (cluster: HotInsightCluster) => void;
+  onCollapse: () => void;
+}) {
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+
+  const sorted = useMemo(() => {
+    return [...clusters].sort((a, b) => {
+      const av =
+        metric === 'excess5d'
+          ? (a.market?.excess5d ?? a.market?.return5d ?? -999)
+          : (a.market?.return5d ?? -999);
+      const bv =
+        metric === 'excess5d'
+          ? (b.market?.excess5d ?? b.market?.return5d ?? -999)
+          : (b.market?.return5d ?? -999);
+      return bv - av;
+    });
+  }, [clusters, metric]);
+
+  const upCount = sorted.filter((c) => {
+    const v = metric === 'excess5d' ? (c.market?.excess5d ?? c.market?.return5d) : c.market?.return5d;
+    return typeof v === 'number' && v > 0;
+  }).length;
+  const downCount = sorted.filter((c) => {
+    const v = metric === 'excess5d' ? (c.market?.excess5d ?? c.market?.return5d) : c.market?.return5d;
+    return typeof v === 'number' && v < 0;
+  }).length;
+
+  // Compute full-width collision-free 4-quadrant bubble coordinates & non-overlapping label slots
+  const quadrantData = useMemo(() => {
+    const rawVals = clusters.map((c) =>
+      metric === 'excess5d' ? (c.market?.excess5d ?? c.market?.return5d ?? 0) : (c.market?.return5d ?? 0),
+    );
+    const maxAbs = Math.max(8, ...rawVals.map((v) => Math.abs(v)));
+    const yBound = Math.min(24, Math.ceil(maxAbs / 4) * 4);
+
+    // Group by rounded crowding bucket so identical CITIC industries fan out cleanly inside their own quadrant
+    const bucketMap = new Map<number, HotInsightCluster[]>();
+    for (const c of clusters) {
+      const b = Math.round((c.tradingStage?.crowdingPct ?? 48) / 4) * 4;
+      const list = bucketMap.get(b) || [];
+      list.push(c);
+      bucketMap.set(b, list);
+    }
+    for (const list of bucketMap.values()) {
+      list.sort((a, b) => (a.market?.return20d ?? 0) - (b.market?.return20d ?? 0));
+    }
+
+    type Node = {
+      cluster: HotInsightCluster;
+      x: number;
+      y: number;
+      minX: number;
+      maxX: number;
+      minY: number;
+      maxY: number;
+      size: number;
+      val: number;
+      crowd: number | null;
+      tone: string;
+      stageMatch: boolean;
+      labelPos?: 'right' | 'left' | 'top' | 'bottom' | null;
+    };
+
+    const nodes: Node[] = clusters.map((c) => {
+      const val =
+        metric === 'excess5d'
+          ? (c.market?.excess5d ?? c.market?.return5d ?? 0)
+          : (c.market?.return5d ?? 0);
+      const rawCrowd = c.tradingStage?.crowdingPct ?? null;
+      const baseCrowd = rawCrowd ?? 48;
+      const bucketKey = Math.round(baseCrowd / 4) * 4;
+      const siblings = bucketMap.get(bucketKey) || [c];
+      const sibIdx = siblings.indexOf(c);
+      const sibSpan = Math.min(18, Math.max(0, (siblings.length - 1) * 3.8));
+      const sibOffset =
+        siblings.length > 1 ? -sibSpan / 2 + (sibIdx / (siblings.length - 1)) * sibSpan : 0;
+
+      // Strictly lock each bubble to its true quadrant side so relaxation never lies about quadrant
+      const isRightHalf = baseCrowd >= 50;
+      const isTopHalf = val >= 0;
+      const minX = isRightHalf ? 53 : 5;
+      const maxX = isRightHalf ? 95 : 47;
+      const minY = isTopHalf ? 12 : 55;
+      const maxY = isTopHalf ? 45 : 88;
+
+      const rawX = Math.max(minX, Math.min(maxX, baseCrowd + sibOffset));
+      const clampedVal = Math.max(-yBound, Math.min(yBound, val));
+      const normY = 50 - (clampedVal / yBound) * 38;
+      const rawY = Math.max(minY, Math.min(maxY, normY));
+
+      const size = Math.round(
+        Math.max(
+          9,
+          Math.min(17, 8 + Math.log10((c.docCount || 0) + 1) * 3.2 + ((c.recentFlashCount || 0) > 0 ? 1.5 : 0)),
+        ),
+      );
+      return {
+        cluster: c,
+        x: rawX,
+        y: rawY,
+        minX,
+        maxX,
+        minY,
+        maxY,
+        size,
+        val,
+        crowd: rawCrowd,
+        tone: c.tradingStage?.tone || 'slate',
+        stageMatch: activeStageFilter === 'all' || c.tradingStage?.code === activeStageFilter,
+        labelPos: null,
+      };
+    });
+
+    // 32 iterations of gentle deterministic 2D repulsion to guarantee zero stacked bubbles
+    const minDx = 4.0;
+    const minDy = 10.5;
+    for (let iter = 0; iter < 32; iter++) {
+      for (let i = 0; i < nodes.length; i++) {
+        for (let j = i + 1; j < nodes.length; j++) {
+          const a = nodes[i];
+          const b = nodes[j];
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const nx = dx / minDx;
+          const ny = dy / minDy;
+          const dist2 = nx * nx + ny * ny;
+          if (dist2 < 1.0) {
+            const dist = Math.sqrt(dist2) || 0.01;
+            const push = (1.0 - dist) * 0.42;
+            const ux = dist2 < 0.0001 ? ((i % 2 === 0 ? 1 : -1) * 0.8) : nx / dist;
+            const uy = dist2 < 0.0001 ? ((j % 2 === 0 ? 1 : -1) * 0.6) : ny / dist;
+            a.x = Math.max(a.minX, Math.min(a.maxX, a.x - ux * minDx * push));
+            b.x = Math.max(b.minX, Math.min(b.maxX, b.x + ux * minDx * push));
+            a.y = Math.max(a.minY, Math.min(a.maxY, a.y - uy * minDy * push));
+            b.y = Math.max(b.minY, Math.min(b.maxY, b.y + uy * minDy * push));
+          }
+        }
+      }
+    }
+
+    // Reserve corner boxes for quadrant titles + place up to 11 crisp non-overlapping labels
+    type Box = { x1: number; x2: number; y1: number; y2: number };
+    const occupied: Box[] = [
+      { x1: 0, x2: 20, y1: 0, y2: 14 }, // top-left corner label
+      { x1: 80, x2: 100, y1: 0, y2: 14 }, // top-right corner label
+      { x1: 0, x2: 20, y1: 86, y2: 100 }, // bottom-left corner label
+      { x1: 80, x2: 100, y1: 86, y2: 100 }, // bottom-right corner label
+    ];
+    for (const n of nodes) {
+      occupied.push({ x1: n.x - 1.6, x2: n.x + 1.6, y1: n.y - 4.2, y2: n.y + 4.2 });
+    }
+    const intersects = (a: Box, b: Box) => !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
+
+    // Balanced quadrant label quota: guarantee Sweet-Spot (TL) & Catalyst-Start get labeled first
+    const scoreNode = (n: Node) =>
+      (n.cluster.tradingStage?.code === 'catalyst_start' ? 28 : 0) +
+      (n.cluster.isTradingActive ? 14 : 0) +
+      n.cluster.heatScore +
+      Math.abs(n.val) * 1.4;
+
+    const tlNodes = nodes.filter((n) => n.stageMatch && n.x < 50 && n.y < 50).sort((a, b) => scoreNode(b) - scoreNode(a));
+    const trNodes = nodes.filter((n) => n.stageMatch && n.x >= 50 && n.y < 50).sort((a, b) => scoreNode(b) - scoreNode(a));
+    const blNodes = nodes.filter((n) => n.stageMatch && n.x < 50 && n.y >= 50).sort((a, b) => scoreNode(b) - scoreNode(a));
+    const brNodes = nodes.filter((n) => n.stageMatch && n.x >= 50 && n.y >= 50).sort((a, b) => scoreNode(b) - scoreNode(a));
+
+    const tryPlaceLabel = (n: Node): boolean => {
+      if (n.labelPos) return false;
+      const charCount = Math.min(8, n.cluster.name.length);
+      const w = Math.max(6.2, charCount * 1.3 + 1.6);
+      const h = 7.2;
+      const candidates: { pos: 'right' | 'left' | 'top' | 'bottom'; box: Box }[] = [
+        { pos: 'right', box: { x1: n.x + 1.9, x2: n.x + 1.9 + w, y1: n.y - h / 2, y2: n.y + h / 2 } },
+        { pos: 'left', box: { x1: n.x - 1.9 - w, x2: n.x - 1.9, y1: n.y - h / 2, y2: n.y + h / 2 } },
+        { pos: 'top', box: { x1: n.x - w / 2, x2: n.x + w / 2, y1: n.y - 4.6 - h, y2: n.y - 4.6 } },
+        { pos: 'bottom', box: { x1: n.x - w / 2, x2: n.x + w / 2, y1: n.y + 4.6, y2: n.y + 4.6 + h } },
+      ];
+      for (const cand of candidates) {
+        const b = cand.box;
+        if (b.x1 < 1 || b.x2 > 99 || b.y1 < 2 || b.y2 > 96) continue;
+        if (!occupied.some((o) => intersects(o, b))) {
+          n.labelPos = cand.pos;
+          occupied.push(b);
+          return true;
+        }
+      }
+      return false;
+    };
+
+    let placedCount = 0;
+    const quadrantPlan: Array<{ list: Node[]; quota: number }> = [
+      { list: tlNodes, quota: 4 },
+      { list: trNodes, quota: 3 },
+      { list: blNodes, quota: 2 },
+      { list: brNodes, quota: 3 },
+    ];
+    for (const q of quadrantPlan) {
+      let qPlaced = 0;
+      for (const n of q.list) {
+        if (qPlaced >= q.quota || placedCount >= 12) break;
+        if (tryPlaceLabel(n)) {
+          qPlaced += 1;
+          placedCount += 1;
+        }
+      }
+    }
+    // Backfill remaining slots up to 12 across all remaining nodes
+    if (placedCount < 12) {
+      const rest = [...nodes].filter((n) => n.stageMatch && !n.labelPos).sort((a, b) => scoreNode(b) - scoreNode(a));
+      for (const n of rest) {
+        if (placedCount >= 12) break;
+        if (tryPlaceLabel(n)) placedCount += 1;
+      }
+    }
+
+    return { nodes, yBound };
+  }, [clusters, metric, activeStageFilter]);
+
+  const hoveredNode = hoveredId
+    ? quadrantData.nodes.find((n) => n.cluster.id === hoveredId) || null
+    : null;
+
+  return (
+    <section className="rwb-hot-heatmap-band" aria-label="全市场主线全景视图">
+      <div className="rwb-hot-heatmap-head">
+        <div className="rwb-hot-radar-title-group">
+          <div className="rwb-intel-mode-switch" role="group" aria-label="全景图类型">
+            <button
+              type="button"
+              className={`rwb-intel-mode-btn${chartMode === 'quadrant' ? ' is-active' : ''}`}
+              aria-pressed={chartMode === 'quadrant'}
+              onClick={() => onChartModeChange('quadrant')}
+            >
+              拥挤度四象限
+            </button>
+            <button
+              type="button"
+              className={`rwb-intel-mode-btn${chartMode === 'heatmap' ? ' is-active' : ''}`}
+              aria-pressed={chartMode === 'heatmap'}
+              onClick={() => onChartModeChange('heatmap')}
+            >
+              动量热力图
+            </button>
+          </div>
+          <span className="rwb-hot-heatmap-breadth">
+            <b className="is-up">{upCount} 涨</b>
+            <span aria-hidden="true">/</span>
+            <b className="is-down">{downCount} 跌</b>
+            <span className="rwb-hot-heatmap-hint">
+              {chartMode === 'quadrant'
+                ? '· 横轴国盛拥挤度 · 纵轴动量 · 悬停查看详情'
+                : `· 按${metric === 'excess5d' ? '5日超额' : '5日涨跌'}排序`}
+            </span>
+          </span>
+        </div>
+        <div className="rwb-hot-radar-controls">
+          <div className="rwb-intel-mode-switch" role="group" aria-label="纵轴指标">
+            <button
+              type="button"
+              className={`rwb-intel-mode-btn${metric === 'return5d' ? ' is-active' : ''}`}
+              aria-pressed={metric === 'return5d'}
+              onClick={() => onMetricChange('return5d')}
+            >
+              5日涨跌
+            </button>
+            <button
+              type="button"
+              className={`rwb-intel-mode-btn${metric === 'excess5d' ? ' is-active' : ''}`}
+              aria-pressed={metric === 'excess5d'}
+              onClick={() => onMetricChange('excess5d')}
+            >
+              5日超额
+            </button>
+          </div>
+          <button
+            type="button"
+            className="rwb-hot-radar-toggle"
+            onClick={onCollapse}
+            title="收起全景图"
+          >
+            收起
+          </button>
+        </div>
+      </div>
+
+      {chartMode === 'quadrant' ? (
+        <div className="rwb-hot-quad-wrap">
+          <div className="rwb-hot-quad-canvas" role="img" aria-label="主线拥挤度与动量四象限分布">
+            <div className="rwb-hot-quad-bg-sweet" aria-hidden="true" />
+            <div className="rwb-hot-quad-bg-caution" aria-hidden="true" />
+            <div className="rwb-hot-quad-axis-x" aria-hidden="true" />
+            <div className="rwb-hot-quad-axis-y" aria-hidden="true" />
+
+            <span className="rwb-hot-quad-corner is-tl is-sweet">低拥挤 · 动量甜点区</span>
+            <span className="rwb-hot-quad-corner is-tr">高拥挤 · 趋势 / 分歧</span>
+            <span className="rwb-hot-quad-corner is-bl">低拥挤 · 左侧观察</span>
+            <span className="rwb-hot-quad-corner is-br">高拥挤 · 拥挤回撤</span>
+
+            <span className="rwb-hot-quad-tick is-y-top">+{quadrantData.yBound}%</span>
+            <span className="rwb-hot-quad-tick is-y-mid">0%</span>
+            <span className="rwb-hot-quad-tick is-y-bot">-{quadrantData.yBound}%</span>
+
+            {quadrantData.nodes.map((n) => {
+              const isHovered = hoveredId === n.cluster.id;
+              const shortName =
+                n.cluster.name.length > 8 ? `${n.cluster.name.slice(0, 7)}…` : n.cluster.name;
+              const showLabel = isHovered || Boolean(n.labelPos);
+              const labelDir = n.labelPos || (n.x > 75 ? 'left' : 'right');
+              return (
+                <button
+                  key={n.cluster.id}
+                  type="button"
+                  className={`rwb-hot-qnode is-${n.tone}${n.stageMatch ? '' : ' is-dimmed'}${isHovered ? ' is-hovered' : ''}${n.cluster.isTradingActive ? ' is-active-signal' : ''}`}
+                  style={{ left: `${n.x}%`, top: `${n.y}%` }}
+                  aria-label={`${n.cluster.name} ${formatPctChip(n.val)?.text || ''}`}
+                  onMouseEnter={() => setHoveredId(n.cluster.id)}
+                  onMouseLeave={() => setHoveredId((prev) => (prev === n.cluster.id ? null : prev))}
+                  onFocus={() => setHoveredId(n.cluster.id)}
+                  onBlur={() => setHoveredId((prev) => (prev === n.cluster.id ? null : prev))}
+                  onClick={() => onSelectCluster(n.cluster)}
+                >
+                  <span
+                    className="rwb-hot-qnode-dot"
+                    style={{ width: `${n.size / 16}rem`, height: `${n.size / 16}rem` }}
+                  />
+                  {showLabel ? (
+                    <span className={`rwb-hot-qnode-label is-${labelDir}`}>{shortName}</span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="rwb-hot-quad-footer">
+            {hoveredNode ? (
+              <div className="rwb-hot-quad-status" role="status">
+                <strong>{hoveredNode.cluster.name}</strong>
+                {hoveredNode.cluster.tradingStage ? (
+                  <span className={`rwb-hot-stage-pill is-${hoveredNode.cluster.tradingStage.tone}`}>
+                    {hoveredNode.cluster.tradingStage.label}
+                  </span>
+                ) : null}
+                <span>
+                  5日{' '}
+                  <b className={`is-${(hoveredNode.cluster.market?.return5d ?? 0) >= 0 ? 'up' : 'down'}`}>
+                    {formatPctChip(hoveredNode.cluster.market?.return5d)?.text || '—'}
+                  </b>
+                </span>
+                <span>
+                  超额{' '}
+                  <b className={`is-${(hoveredNode.cluster.market?.excess5d ?? 0) >= 0 ? 'up' : 'down'}`}>
+                    {formatPctChip(hoveredNode.cluster.market?.excess5d)?.text || '—'}
+                  </b>
+                </span>
+                <span>
+                  {hoveredNode.cluster.tradingStage?.industryName || '行业'}{' '}
+                  <b>{hoveredNode.crowd != null ? `${Math.round(hoveredNode.crowd)}%` : '—'}</b>
+                </span>
+                {hoveredNode.cluster.beneficiaries.length ? (
+                  <span className="rwb-hot-quad-stocks">
+                    {hoveredNode.cluster.beneficiaries
+                      .slice(0, 2)
+                      .map((b) => b.name)
+                      .join(' · ')}
+                  </span>
+                ) : null}
+                <span className="rwb-hot-quad-cta">点击进入深度拆解 ›</span>
+              </div>
+            ) : (
+              <div className="rwb-hot-quad-axis-labels">
+                <span>低拥挤 0%</span>
+                <span>拥挤度分位 50%</span>
+                <span>高拥挤 100%</span>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="rwb-hot-heatmap-grid">
+          {sorted.map((c) => {
+            const val =
+              metric === 'excess5d'
+                ? (c.market?.excess5d ?? c.market?.return5d ?? null)
+                : (c.market?.return5d ?? null);
+            const pct = formatPctChip(val);
+            const absVal = typeof val === 'number' ? Math.abs(val) : 0;
+            const level =
+              typeof val !== 'number' || absVal < 0.05
+                ? 'flat'
+                : val > 0
+                  ? absVal >= 5
+                    ? 'up-3'
+                    : absVal >= 2
+                      ? 'up-2'
+                      : 'up-1'
+                  : absVal >= 8
+                    ? 'down-3'
+                    : absVal >= 3
+                      ? 'down-2'
+                      : 'down-1';
+            const stageMatch =
+              activeStageFilter === 'all' || c.tradingStage?.code === activeStageFilter;
+            const crowdPct = c.tradingStage?.crowdingPct;
+            const stageTone = c.tradingStage?.tone || 'slate';
+            return (
+              <button
+                key={c.id}
+                type="button"
+                className={`rwb-hot-heat-tile is-${level}${stageMatch ? '' : ' is-dimmed'}`}
+                title={`${c.name} · ${c.tradingStage?.label || ''} · ${c.tradingStage?.industryName || ''} ${crowdPct != null ? `拥挤度 ${Math.round(crowdPct)}%` : ''}`}
+                onClick={() => onSelectCluster(c)}
+              >
+                <span className="rwb-hot-heat-tile-top">
+                  <span className={`rwb-hot-stage-dot is-${stageTone}`} aria-hidden="true" />
+                  <span className="rwb-hot-heat-tile-name">{c.name}</span>
+                </span>
+                <span className="rwb-hot-heat-tile-bottom">
+                  <b className={pct ? `is-${pct.tone}` : undefined}>{pct?.text || '—'}</b>
+                  {crowdPct != null ? (
+                    <span className="rwb-hot-heat-tile-crowd">拥{Math.round(crowdPct)}%</span>
+                  ) : null}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
   const hot = props.hot;
   const [engineMode, setEngineMode] = useState(() => Boolean(hot && hot.view !== 'events'));
   const [activeChannel, setActiveChannel] = useState<string>('全市场');
+  const [activeStageFilter, setActiveStageFilter] = useState<string>('all');
+  const [sortMode, setSortMode] = useState<'heat' | 'catalyst' | 'excess' | 'pulse'>('heat');
+  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
+  const [radarOpen, setRadarOpen] = useState<boolean>(true);
+  const [chartMode, setChartMode] = useState<'quadrant' | 'heatmap'>('quadrant');
+  const [radarMetric, setRadarMetric] = useState<'return5d' | 'excess5d'>('return5d');
+  const [expandedFlashId, setExpandedFlashId] = useState<string | null>(null);
+  const [sidebarTab, setSidebarTab] = useState<string>('daily_reading');
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [compareDrawerOpen, setCompareDrawerOpen] = useState<boolean>(false);
   const [clusterQuery, setClusterQuery] = useState<string>('');
-  const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
+  const [selectedClusterId, setSelectedClusterId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const hash = window.location?.hash || '';
+    const qIdx = hash.indexOf('?');
+    if (qIdx < 0) return null;
+    return new URLSearchParams(hash.slice(qIdx + 1)).get('theme');
+  });
   const [refKindFilter, setRefKindFilter] = useState<string>('全部');
+  const [detailRightTab, setDetailRightTab] = useState<'events' | 'reports' | 'wechat'>('events');
+  const [trackedMap, setTrackedMap] = useState<Record<string, TrackedThemeItem>>({});
+  const [trackingBusyId, setTrackingBusyId] = useState<string | null>(null);
+  const [enrichmentMap, setEnrichmentMap] = useState<
+    Record<string, { loading: boolean; data: HotThemeEnrichment | null; error: string }>
+  >({});
+  const [aihotDrawer, setAihotDrawer] = useState<{
+    open: boolean;
+    mode: 'digest' | 'story';
+    kind: 'daily' | 'weekly' | 'monthly';
+    loading: boolean;
+    digest: RemoteAihotDigest | null;
+    story: RemoteAihotStory | null;
+    error: string;
+  }>({
+    open: false,
+    mode: 'digest',
+    kind: 'daily',
+    loading: false,
+    digest: null,
+    story: null,
+    error: '',
+  });
   const [filterDraft, setFilterDraft] = useState({
     channelId: hot?.filters.channelId || '',
     sort: hot?.filters.sort || 'recent',
@@ -3364,28 +4313,227 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
     }
   }, [hot?.view]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+    const syncThemeFromHash = () => {
+      const hash = window.location?.hash || '';
+      const qIdx = hash.indexOf('?');
+      if (qIdx < 0) return;
+      const themeParam = new URLSearchParams(hash.slice(qIdx + 1)).get('theme');
+      if (themeParam) {
+        setEngineMode(false);
+        setSelectedClusterId(themeParam);
+      }
+    };
+    window.addEventListener('hashchange', syncThemeFromHash);
+    return () => window.removeEventListener('hashchange', syncThemeFromHash);
+  }, []);
+
+  useEffect(() => {
+    if (typeof fetch !== 'function') return undefined;
+    let cancelled = false;
+    void fetch('/api/research/hot/tracked', {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (cancelled || !json || !Array.isArray(json.items)) return;
+        const map: Record<string, TrackedThemeItem> = {};
+        for (const item of json.items as TrackedThemeItem[]) {
+          if (item?.theme_id) map[item.theme_id] = item;
+        }
+        setTrackedMap(map);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [hot?.insights?.retrievedAt]);
+
+  const loadThemeEnrichment = (themeId: string, forceRefresh = false) => {
+    setEnrichmentMap((prev) => ({
+      ...prev,
+      [themeId]: {
+        loading: true,
+        data: prev[themeId]?.data || null,
+        error: '',
+      },
+    }));
+    void fetch(
+      `/api/research/hot/insights/${encodeURIComponent(themeId)}/enrich?refresh=${forceRefresh ? 'true' : 'false'}`,
+      { credentials: 'same-origin', headers: { Accept: 'application/json' } },
+    )
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.json()) as HotThemeEnrichment;
+      })
+      .then((data) => {
+        setEnrichmentMap((prev) => ({
+          ...prev,
+          [themeId]: { loading: false, data, error: '' },
+        }));
+      })
+      .catch(() => {
+        setEnrichmentMap((prev) => ({
+          ...prev,
+          [themeId]: {
+            loading: false,
+            data: prev[themeId]?.data || null,
+            error: '卖方增强资料加载失败，可稍后重试。',
+          },
+        }));
+      });
+  };
+
+  useEffect(() => {
+    if (!selectedClusterId) return;
+    const existing = enrichmentMap[selectedClusterId];
+    if (!existing) {
+      loadThemeEnrichment(selectedClusterId, false);
+    }
+  }, [selectedClusterId]);
+
+  const toggleTrackCluster = (cluster: HotInsightCluster) => {
+    const isTracked = Boolean(trackedMap[cluster.id]);
+    setTrackingBusyId(cluster.id);
+    if (isTracked) {
+      void fetch(`/api/research/hot/tracked/${encodeURIComponent(cluster.id)}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { 'X-Research-User-Action': '?1' },
+      })
+        .then((res) => {
+          if (!res.ok) throw new Error();
+          setTrackedMap((prev) => {
+            const next = { ...prev };
+            delete next[cluster.id];
+            return next;
+          });
+        })
+        .catch(() => {})
+        .finally(() => setTrackingBusyId(null));
+    } else {
+      void fetch('/api/research/hot/tracked', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Research-User-Action': '?1',
+        },
+        body: JSON.stringify({
+          theme_id: cluster.id,
+          name: cluster.name,
+          baseline_return_5d: cluster.market?.return5d ?? null,
+          baseline_doc_count: cluster.docCount || 0,
+          beneficiaries: cluster.beneficiaries.slice(0, 6).map((b) => ({
+            symbol: b.symbol,
+            name: b.name,
+          })),
+          milestones: cluster.milestones.slice(0, 4),
+        }),
+      })
+        .then(async (res) => {
+          if (!res.ok) throw new Error();
+          const json = await res.json();
+          if (json?.item?.theme_id) {
+            setTrackedMap((prev) => ({ ...prev, [json.item.theme_id]: json.item }));
+          }
+        })
+        .catch(() => {})
+        .finally(() => setTrackingBusyId(null));
+    }
+  };
+
+  const openAihotDigest = (kind: 'daily' | 'weekly' | 'monthly' = 'daily') => {
+    setAihotDrawer({
+      open: true,
+      mode: 'digest',
+      kind,
+      loading: true,
+      digest: null,
+      story: null,
+      error: '',
+    });
+    void fetch(`/api/research/hot/aihot/digest?kind=${kind}`, {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.json()) as RemoteAihotDigest;
+      })
+      .then((digest) => {
+        setAihotDrawer((prev) => ({ ...prev, loading: false, digest, error: '' }));
+      })
+      .catch(() => {
+        setAihotDrawer((prev) => ({
+          ...prev,
+          loading: false,
+          error: 'AIHOT 远程简报加载失败，请稍后重试。',
+        }));
+      });
+  };
+
+  const openAihotStory = (storyId: string) => {
+    setAihotDrawer((prev) => ({
+      ...prev,
+      open: true,
+      mode: 'story',
+      loading: true,
+      story: null,
+      error: '',
+    }));
+    void fetch(`/api/research/hot/aihot/story/${encodeURIComponent(storyId)}`, {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.json()) as RemoteAihotStory;
+      })
+      .then((story) => {
+        setAihotDrawer((prev) => ({ ...prev, loading: false, story, error: '' }));
+      })
+      .catch(() => {
+        setAihotDrawer((prev) => ({
+          ...prev,
+          loading: false,
+          error: 'AIHOT 故事时间线加载失败，请稍后重试。',
+        }));
+      });
+  };
+
   if (!hot) return null;
 
   const insights = hot.insights;
   const watchlistItems = hot.watchlistItems || [];
   const allClusters = insights?.clusters || [];
-  const watchlistMatchCluster = (c: HotInsightCluster): boolean => {
+  const watchlistExactMatch = (c: HotInsightCluster): boolean => {
     if (!watchlistItems.length) return false;
-    const text = `${c.name} ${c.title} ${c.thesis} ${c.beneficiaries.map((b) => `${b.symbol} ${b.name}`).join(' ')}`.toLowerCase();
+    const benCodes = new Set(c.beneficiaries.map((b) => b.symbol.toUpperCase()));
+    const benBases = new Set(c.beneficiaries.map((b) => b.symbol.split('.')[0].toUpperCase()));
     return watchlistItems.some((w) => {
-      const code = w.asset.toLowerCase();
-      const base = code.split('.')[0];
-      return (
-        text.includes(code) ||
-        (base.length >= 4 && text.includes(base)) ||
-        (w.name.length >= 2 && text.includes(w.name.toLowerCase()))
-      );
+      const norm = w.asset.toUpperCase();
+      const base = norm.split('.')[0];
+      return benCodes.has(norm) || (base.length >= 5 && benBases.has(base));
     });
   };
+  const watchlistMatchCluster = (c: HotInsightCluster): boolean => {
+    if (trackedMap[c.id]) return true;
+    if (watchlistExactMatch(c)) return true;
+    if (!watchlistItems.length) return false;
+    const text = `${c.name} ${c.title} ${c.thesis} ${c.beneficiaries.map((b) => `${b.symbol} ${b.name}`).join(' ')}`.toLowerCase();
+    return watchlistItems.some((w) => w.name.length >= 2 && text.includes(w.name.toLowerCase()));
+  };
   const watchlistClusterCount = allClusters.filter(watchlistMatchCluster).length;
-  const filteredClusters = allClusters.filter((c) => {
+  const channelFilteredClusters = allClusters.filter((c) => {
     if (activeChannel === '自选' && !watchlistMatchCluster(c)) return false;
-    if (activeChannel !== '全市场' && activeChannel !== '自选' && !c.channelBuckets.includes(activeChannel)) {
+    if (
+      activeChannel !== '全市场' &&
+      activeChannel !== '自选' &&
+      !c.channelBuckets.includes(activeChannel)
+    ) {
       return false;
     }
     const q = clusterQuery.trim().toLowerCase();
@@ -3395,21 +4543,104 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
     }
     return true;
   });
+  const stageCounts = {
+    catalyst_start: channelFilteredClusters.filter((c) => c.tradingStage?.code === 'catalyst_start').length,
+    main_trend: channelFilteredClusters.filter((c) => c.tradingStage?.code === 'main_trend').length,
+    high_divergence: channelFilteredClusters.filter((c) => c.tradingStage?.code === 'high_divergence').length,
+    cooling: channelFilteredClusters.filter((c) => c.tradingStage?.code === 'cooling').length,
+  };
+  const filteredClusters = channelFilteredClusters
+    .filter((c) => activeStageFilter === 'all' || c.tradingStage?.code === activeStageFilter)
+    .sort((a, b) => {
+      if (activeChannel === '自选') {
+        const aTracked = trackedMap[a.id] ? 1 : 0;
+        const bTracked = trackedMap[b.id] ? 1 : 0;
+        if (aTracked !== bTracked) return bTracked - aTracked;
+      }
+      if (sortMode === 'catalyst') {
+        const diff = (b.catalystPriority ?? 50) - (a.catalystPriority ?? 50);
+        if (diff !== 0) return diff;
+      } else if (sortMode === 'excess') {
+        const aEx = a.market?.excess5d ?? a.market?.return5d ?? -999;
+        const bEx = b.market?.excess5d ?? b.market?.return5d ?? -999;
+        if (bEx !== aEx) return bEx - aEx;
+      } else if (sortMode === 'pulse') {
+        const diff = (b.recentFlashCount || 0) - (a.recentFlashCount || 0);
+        if (diff !== 0) return diff;
+      }
+      return b.heatScore - a.heatScore;
+    });
   const selectedCluster = selectedClusterId
     ? allClusters.find((c) => c.id === selectedClusterId) || null
     : null;
+  const selectedEnrichment = selectedCluster ? enrichmentMap[selectedCluster.id] : undefined;
   const activeBriefings = useMemo(
     () => (insights?.briefings || []).filter((b) => (b.items?.length || 0) > 0),
     [insights?.briefings],
   );
+  const resolvedSidebarBriefing = useMemo(() => {
+    if (!activeBriefings.length) return null;
+    return activeBriefings.find((b) => b.id === sidebarTab) || activeBriefings[0];
+  }, [activeBriefings, sidebarTab]);
   const triggerHotHarness = (cluster: HotInsightCluster) => {
     if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+    const enrichData = enrichmentMap[cluster.id]?.data || null;
     window.dispatchEvent(
       new CustomEvent('rwb:harness-open', {
         detail: {
           groupId: mapDiscoveryCategoryToInstituteGroup(cluster.name || cluster.group),
-          prompt: buildHotClusterHarnessPrompt(cluster),
-          statusMessage: `已带入热点主线「${cluster.name}」到 Harness 深度推演（未自动发送）`,
+          prompt: buildHotClusterHarnessPrompt(cluster, enrichData),
+          statusMessage: `已带入热点主线「${cluster.name}」四维上下文到 Harness 深度推演（未自动发送）`,
+        },
+      }),
+    );
+  };
+  const triggerQuickHarnessPrompt = (title: string, context: string, groupHint?: string) => {
+    if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+    window.dispatchEvent(
+      new CustomEvent('rwb:harness-open', {
+        detail: {
+          groupId: mapDiscoveryCategoryToInstituteGroup(groupHint || title),
+          prompt: `请基于以下投研线索做买方影响评估与受益/受损标的拆解：\n- 线索标题：${title}\n- 关键内容：${context}\n请给出产业链传导路径、预期差及后续验证指标。`,
+          statusMessage: `已带入「${title.slice(0, 20)}」到 Harness 推演（未自动发送）`,
+        },
+      }),
+    );
+  };
+  const toggleCompareCluster = (themeId: string) => {
+    setCompareIds((prev) => {
+      if (prev.includes(themeId)) return prev.filter((id) => id !== themeId);
+      if (prev.length >= 3) return [...prev.slice(1), themeId];
+      return [...prev, themeId];
+    });
+  };
+  const compareClusters = useMemo(
+    () =>
+      compareIds
+        .map((id) => allClusters.find((c) => c.id === id))
+        .filter((c): c is HotInsightCluster => Boolean(c)),
+    [compareIds, allClusters],
+  );
+  const triggerMorningBriefHarness = () => {
+    if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+    window.dispatchEvent(
+      new CustomEvent('rwb:harness-open', {
+        detail: {
+          groupId: 'strategy',
+          prompt: buildHotMorningBriefPrompt(allClusters, activeBriefings),
+          statusMessage: '已打包今日全市场 27 条主线全景与甜点区到 Harness 晨会简报（未自动发送）',
+        },
+      }),
+    );
+  };
+  const triggerCompareHarness = () => {
+    if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function' || compareClusters.length < 2) return;
+    window.dispatchEvent(
+      new CustomEvent('rwb:harness-open', {
+        detail: {
+          groupId: 'strategy',
+          prompt: buildHotComparePrompt(compareClusters),
+          statusMessage: `已带入 ${compareClusters.map((c) => c.name).join(' vs ')} 横向赔率对比到 Harness（未自动发送）`,
         },
       }),
     );
@@ -3756,7 +4987,7 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                   setSelectedClusterId(null);
                 }}
               >
-                自选
+                自选 / 追踪
                 {!hotInitialLoading && watchlistClusterCount > 0 ? (
                   <span className="rwb-wl-subnav-cnt">{watchlistClusterCount}</span>
                 ) : null}
@@ -3845,8 +5076,14 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                 }
               />
               {hot.statusState === 'ready' ? (
-                <button type="button" className="rwb-wl-text-toggle" onClick={() => setEngineMode(true)}>
-                  本地引擎
+                <button
+                  type="button"
+                  className="rwb-wl-text-toggle rwb-hot-engine-more"
+                  title="本地热点引擎管理（高级）"
+                  aria-label="本地热点引擎管理"
+                  onClick={() => setEngineMode(true)}
+                >
+                  ⋯
                 </button>
               ) : null}
             </div>
@@ -3855,6 +5092,154 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
           {!selectedCluster ? (
             <div className="rwb-hot-split-layout">
               <section className="rwb-hot-main" aria-label="热点主线排行">
+                {!hotInitialLoading && channelFilteredClusters.length > 0 ? (
+                  <div className="rwb-hot-command-bar">
+                    <div className="rwb-hot-stage-tabs" role="group" aria-label="交易阶段快筛">
+                      {[
+                        { id: 'all', label: '全部阶段', count: channelFilteredClusters.length, tone: 'neutral' },
+                        { id: 'catalyst_start', label: '催化启动', count: stageCounts.catalyst_start, tone: 'emerald' },
+                        { id: 'main_trend', label: '主升趋势', count: stageCounts.main_trend, tone: 'blue' },
+                        { id: 'high_divergence', label: '高位分歧', count: stageCounts.high_divergence, tone: 'amber' },
+                        { id: 'cooling', label: '回调观察', count: stageCounts.cooling, tone: 'slate' },
+                      ]
+                        .filter((item) => item.id === 'all' || item.count > 0)
+                        .map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            className={`rwb-hot-stage-tab is-${item.tone}${activeStageFilter === item.id ? ' is-active' : ''}`}
+                            aria-pressed={activeStageFilter === item.id}
+                            onClick={() => setActiveStageFilter(item.id)}
+                          >
+                            {item.id !== 'all' ? (
+                              <span className={`rwb-hot-stage-dot is-${item.tone}`} aria-hidden="true" />
+                            ) : null}
+                            <span>{item.label}</span>
+                            <b>{item.count}</b>
+                          </button>
+                        ))}
+                    </div>
+
+                    <div className="rwb-hot-command-right">
+                      <div className="rwb-intel-mode-switch" role="group" aria-label="买方排序切片">
+                        {(
+                          [
+                            { id: 'heat', label: '热度' },
+                            { id: 'catalyst', label: '甜点优先' },
+                            { id: 'excess', label: '5日超额' },
+                            { id: 'pulse', label: '24h异动' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className={`rwb-intel-mode-btn${sortMode === opt.id ? ' is-active' : ''}`}
+                            aria-pressed={sortMode === opt.id}
+                            onClick={() => setSortMode(opt.id)}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="rwb-intel-mode-switch" role="group" aria-label="视图切换">
+                        <button
+                          type="button"
+                          className={`rwb-intel-mode-btn${viewMode === 'cards' ? ' is-active' : ''}`}
+                          aria-pressed={viewMode === 'cards'}
+                          onClick={() => setViewMode('cards')}
+                        >
+                          列表
+                        </button>
+                        <button
+                          type="button"
+                          className={`rwb-intel-mode-btn${viewMode === 'table' ? ' is-active' : ''}`}
+                          aria-pressed={viewMode === 'table'}
+                          onClick={() => setViewMode('table')}
+                        >
+                          数据表
+                        </button>
+                      </div>
+
+                      {!radarOpen && channelFilteredClusters.length >= 2 ? (
+                        <button
+                          type="button"
+                          className="rwb-hot-radar-toggle"
+                          onClick={() => setRadarOpen(true)}
+                        >
+                          全景图
+                        </button>
+                      ) : null}
+
+                      <button
+                        type="button"
+                        className="rwb-hot-morning-btn"
+                        title="打包今日主线全景、甜点区与全球研读到 Harness 生成晨会简报"
+                        onClick={triggerMorningBriefHarness}
+                      >
+                        今日晨报 ↗
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                {compareClusters.length > 0 ? (
+                  <div className="rwb-hot-compare-bar" role="region" aria-label="主线横向对比栏">
+                    <div className="rwb-hot-compare-chips">
+                      <span className="rwb-hot-compare-label">对比栏 ({compareClusters.length}/3)</span>
+                      {compareClusters.map((cc) => (
+                        <span key={cc.id} className="rwb-hot-compare-chip">
+                          {cc.name}
+                          <button
+                            type="button"
+                            aria-label={`移除 ${cc.name}`}
+                            onClick={() => toggleCompareCluster(cc.id)}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                    <div className="rwb-hot-compare-actions">
+                      <button
+                        type="button"
+                        className="rwb-hot-compare-go"
+                        disabled={compareClusters.length < 2}
+                        onClick={() => setCompareDrawerOpen(true)}
+                      >
+                        {compareClusters.length < 2 ? '再选 1 条即可对比' : '开始赔率对比 ›'}
+                      </button>
+                      <button
+                        type="button"
+                        className="rwb-hot-inline-act"
+                        onClick={() => {
+                          setCompareIds([]);
+                          setCompareDrawerOpen(false);
+                        }}
+                      >
+                        清空
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                {!hotInitialLoading && radarOpen && channelFilteredClusters.length >= 2 ? (
+                  <HotOverviewVisual
+                    clusters={channelFilteredClusters}
+                    activeStageFilter={activeStageFilter}
+                    chartMode={chartMode}
+                    onChartModeChange={setChartMode}
+                    metric={radarMetric}
+                    onMetricChange={setRadarMetric}
+                    onSelectCluster={(cluster) => {
+                      setSelectedClusterId(cluster.id);
+                      setRefKindFilter('全部');
+                      setDetailRightTab('events');
+                    }}
+                    onCollapse={() => setRadarOpen(false)}
+                  />
+                ) : null}
+
                 {hotInitialLoading ? (
                   <div className="rwb-news-skeleton-list" role="status" aria-label="正在加载全市场热点主线">
                     {[0, 1, 2, 3, 4, 5].map((idx) => (
@@ -3874,12 +5259,13 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                   <div className="d-empty" role="status">
                     <h2>当前频道暂无匹配热点</h2>
                     <p>可切换回「全市场」或清空搜索关键词查看全部主线热点。</p>
-                    {activeChannel !== '全市场' || clusterQuery ? (
+                    {activeChannel !== '全市场' || clusterQuery || activeStageFilter !== 'all' ? (
                       <Button
                         variant="ghost"
                         size="sm"
                         onClick={() => {
                           setActiveChannel('全市场');
+                          setActiveStageFilter('all');
                           setClusterQuery('');
                         }}
                       >
@@ -3887,18 +5273,176 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                       </Button>
                     ) : null}
                   </div>
+                ) : viewMode === 'table' ? (
+                  <div className="rwb-hot-matrix-table-wrap">
+                    <table className="rwb-hot-matrix-table">
+                      <thead>
+                        <tr>
+                          <th>#</th>
+                          <th>主线 / 核心催化</th>
+                          <th>阶段</th>
+                          <th className="is-num">5日</th>
+                          <th className="is-num">1日</th>
+                          <th className="is-num">20日</th>
+                          <th className="is-num">5日超额</th>
+                          <th>行业拥挤度</th>
+                          <th>核心标的</th>
+                          <th className="is-num">脉冲</th>
+                          <th aria-label="操作" />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredClusters.map((c, idx) => {
+                          const ret5 = formatPctChip(c.market?.return5d);
+                          const ret1 = formatPctChip(c.market?.return1d);
+                          const ret20 = formatPctChip(c.market?.return20d);
+                          const ex5 = formatPctChip(c.market?.excess5d);
+                          const stage = c.tradingStage;
+                          const cleanSubtitle = stripHotTitlePrefix(c.name, c.title);
+                          const showSubtitle = cleanSubtitle && cleanSubtitle !== c.name;
+                          const tracked = Boolean(trackedMap[c.id]);
+                          const crowdPct = stage?.crowdingPct;
+                          const crowdTone =
+                            crowdPct == null
+                              ? 'neutral'
+                              : crowdPct >= 75
+                                ? 'high'
+                                : crowdPct >= 40
+                                  ? 'mid'
+                                  : 'low';
+                          return (
+                            <tr
+                              key={c.id}
+                              className={`rwb-hot-matrix-tr${stage ? ` is-stage-${stage.tone}` : ''}`}
+                              onClick={() => {
+                                setSelectedClusterId(c.id);
+                                setRefKindFilter('全部');
+                                setDetailRightTab('events');
+                              }}
+                            >
+                              <td className="rwb-hot-td-rank">
+                                <span className={idx < 3 ? 'is-top3' : undefined}>{c.rank}</span>
+                              </td>
+                              <td className="rwb-hot-td-theme">
+                                <strong>{c.name}</strong>
+                                {showSubtitle ? <span>{cleanSubtitle}</span> : null}
+                              </td>
+                              <td>
+                                {stage ? (
+                                  <span className={`rwb-hot-stage-pill is-${stage.tone}`}>
+                                    {stage.label}
+                                  </span>
+                                ) : (
+                                  '—'
+                                )}
+                              </td>
+                              <td className={`is-num is-strong${ret5 ? ` is-${ret5.tone}` : ''}`}>
+                                {ret5?.text || '—'}
+                              </td>
+                              <td className={`is-num${ret1 ? ` is-${ret1.tone}` : ''}`}>
+                                {ret1?.text || '—'}
+                              </td>
+                              <td className={`is-num${ret20 ? ` is-${ret20.tone}` : ''}`}>
+                                {ret20?.text || '—'}
+                              </td>
+                              <td className={`is-num${ex5 ? ` is-${ex5.tone}` : ''}`}>
+                                {ex5?.text || '—'}
+                              </td>
+                              <td className="rwb-hot-td-crowd">
+                                {stage?.industryName ? (
+                                  <div className="rwb-hot-crowd-mini">
+                                    <span>
+                                      {stage.industryName}{' '}
+                                      {crowdPct != null ? `${Math.round(crowdPct)}%` : ''}
+                                    </span>
+                                    {crowdPct != null ? (
+                                      <i className={`rwb-hot-crowd-bar is-${crowdTone}`}>
+                                        <b style={{ width: `${Math.max(8, Math.min(100, crowdPct))}%` }} />
+                                      </i>
+                                    ) : null}
+                                  </div>
+                                ) : (
+                                  '—'
+                                )}
+                              </td>
+                              <td className="rwb-hot-td-stocks" onClick={(e) => e.stopPropagation()}>
+                                {c.beneficiaries.slice(0, 2).map((b) => (
+                                  <a
+                                    key={b.symbol}
+                                    className="rwb-hot-td-stock-link"
+                                    href={buildDiscoveryAssetHref(
+                                      b.symbol,
+                                      b.market === 'INDEX' ? 'index' : 'stock',
+                                      'overview',
+                                    )}
+                                  >
+                                    {b.name}
+                                  </a>
+                                ))}
+                              </td>
+                              <td className="is-num">
+                                {(c.recentFlashCount || 0) > 0 ? (
+                                  <span className="rwb-hot-flash-count">+{c.recentFlashCount}</span>
+                                ) : (
+                                  <span className="muted">{c.docCount}</span>
+                                )}
+                              </td>
+                              <td className="rwb-hot-td-act" onClick={(e) => e.stopPropagation()}>
+                                <button
+                                  type="button"
+                                  className={`rwb-hot-inline-act${compareIds.includes(c.id) ? ' is-compared' : ''}`}
+                                  title="加入主线横向对比（最多3条）"
+                                  onClick={() => toggleCompareCluster(c.id)}
+                                >
+                                  {compareIds.includes(c.id) ? '✓对比' : '+对比'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`rwb-hot-icon-btn${tracked ? ' is-tracked' : ''}`}
+                                  disabled={trackingBusyId === c.id}
+                                  title={tracked ? '取消追踪主线' : '加入主线追踪'}
+                                  onClick={() => toggleTrackCluster(c)}
+                                >
+                                  {tracked ? '★' : '☆'}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                 ) : (
                   <div className="rwb-hot-cluster-list">
                     {filteredClusters.map((c, idx) => {
                       const ret5 = formatPctChip(c.market?.return5d);
-                      const cleanHeadline = stripHotTitlePrefix(c.name, c.title);
+                      const ret1 = formatPctChip(c.market?.return1d);
+                      const ret20 = formatPctChip(c.market?.return20d);
+                      const ex5 = formatPctChip(c.market?.excess5d);
+                      const cleanSubtitle = stripHotTitlePrefix(c.name, c.title);
+                      const showSubtitle = Boolean(cleanSubtitle && cleanSubtitle !== c.name);
+                      const stage = c.tradingStage;
+                      const tracked = trackedMap[c.id];
+                      const exactWl = watchlistExactMatch(c);
+                      const heatPct = Math.max(20, Math.min(100, c.heatScore));
+                      const crowdPct = stage?.crowdingPct;
+                      const crowdTone =
+                        crowdPct == null
+                          ? 'neutral'
+                          : crowdPct >= 75
+                            ? 'high'
+                            : crowdPct >= 40
+                              ? 'mid'
+                              : 'low';
+                      const flashExpanded = expandedFlashId === c.id;
                       return (
                         <article
                           key={c.id}
-                          className="rwb-hot-cluster-row"
+                          className={`rwb-hot-cluster-row is-matrix${stage ? ` is-stage-${stage.tone}` : ''}${idx < 3 ? ' is-top-tier' : ''}`}
                           onClick={() => {
                             setSelectedClusterId(c.id);
                             setRefKindFilter('全部');
+                            setDetailRightTab('events');
                           }}
                         >
                           <div className="rwb-hot-rank-col">
@@ -3906,18 +5450,52 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                               {c.rank}
                             </span>
                             <span className="rwb-hot-heat-tag">{c.heatScore}</span>
+                            <span className="rwb-hot-heat-bar" aria-hidden="true">
+                              <i style={{ width: `${heatPct}%` }} />
+                            </span>
                           </div>
+
                           <div className="rwb-hot-cluster-body">
-                            <div className="rwb-hot-cluster-meta">
-                              <strong className="rwb-hot-theme-name">{c.name}</strong>
-                              {ret5 ? (
-                                <span className={`rwb-hot-pct is-${ret5.tone}`}>
-                                  5日 {ret5.text}
-                                </span>
+                            <div className="rwb-hot-card-headline-row">
+                              <h3 className="rwb-hot-card-primary-name">{c.name}</h3>
+                              {showSubtitle ? (
+                                <span className="rwb-hot-card-catalyst">· {cleanSubtitle}</span>
                               ) : null}
+                              <div className="rwb-hot-card-badges">
+                                {stage ? (
+                                  <span
+                                    className={`rwb-hot-stage-pill is-${stage.tone}`}
+                                    title={stage.reason || stage.label}
+                                  >
+                                    {stage.label}
+                                  </span>
+                                ) : null}
+                                {tracked ? (
+                                  <span className="rwb-hot-tracked-pill">
+                                    已追踪
+                                    {(tracked.delta_doc_count || 0) > 0
+                                      ? ` +${tracked.delta_doc_count}`
+                                      : ''}
+                                  </span>
+                                ) : exactWl ? (
+                                  <span className="rwb-hot-watch-exact-pill">自选</span>
+                                ) : null}
+                              </div>
                             </div>
-                            <h3 className="rwb-hot-cluster-title">{cleanHeadline}</h3>
-                            <p className="rwb-hot-cluster-thesis">{c.thesis}</p>
+
+                            {c.thesis ? <p className="rwb-hot-cluster-thesis">{c.thesis}</p> : null}
+
+                            {c.chainSteps.length >= 2 ? (
+                              <div className="rwb-hot-inline-chain" aria-label="产业链传导">
+                                {c.chainSteps.slice(0, 3).map((step, sIdx) => (
+                                  <React.Fragment key={sIdx}>
+                                    {sIdx > 0 ? <span className="rwb-hot-chain-arrow">→</span> : null}
+                                    <span className="rwb-hot-chain-node">{step}</span>
+                                  </React.Fragment>
+                                ))}
+                              </div>
+                            ) : null}
+
                             <div className="rwb-hot-cluster-foot">
                               <div
                                 className="rwb-news-stock-row"
@@ -3943,9 +5521,131 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                                   );
                                 })}
                               </div>
-                              <span className="rwb-hot-open-cta">
-                                {c.docCount} 条事件 · {c.divergences.length} 组预期差 ›
+                              <div
+                                className="rwb-hot-card-actions"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {(c.recentFlashCount || 0) > 0 ? (
+                                  <button
+                                    type="button"
+                                    className={`rwb-hot-flash-btn${flashExpanded ? ' is-open' : ''}`}
+                                    aria-expanded={flashExpanded}
+                                    onClick={() =>
+                                      setExpandedFlashId((prev) => (prev === c.id ? null : c.id))
+                                    }
+                                  >
+                                    24h +{c.recentFlashCount} 快讯
+                                  </button>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  className={`rwb-hot-inline-act${compareIds.includes(c.id) ? ' is-compared' : ''}`}
+                                  title="加入主线横向对比（最多 3 条）"
+                                  onClick={() => toggleCompareCluster(c.id)}
+                                >
+                                  {compareIds.includes(c.id) ? '✓ 对比中' : '+ 对比'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`rwb-hot-inline-act${tracked ? ' is-tracked' : ''}`}
+                                  disabled={trackingBusyId === c.id}
+                                  title={tracked ? '取消追踪主线' : '加入主线追踪'}
+                                  onClick={() => toggleTrackCluster(c)}
+                                >
+                                  {tracked ? '★ 已追踪' : '☆ 追踪'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="rwb-hot-inline-act"
+                                  title="带入 Harness 深度推演"
+                                  onClick={() => triggerHotHarness(c)}
+                                >
+                                  推演 ↗
+                                </button>
+                              </div>
+                            </div>
+
+                            {flashExpanded && c.recentFlashes?.length ? (
+                              <div
+                                className="rwb-hot-inline-flash-panel"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {c.recentFlashes.slice(0, 3).map((fl) => (
+                                  <div key={fl.id} className="rwb-hot-inline-flash-item">
+                                    <span className="rwb-hot-inline-flash-src">
+                                      {fl.source || '快讯'}
+                                    </span>
+                                    <strong className="rwb-hot-inline-flash-title">{fl.title}</strong>
+                                    {fl.publishedAt ? (
+                                      <time>{fl.publishedAt.slice(11, 16) || fl.publishedAt}</time>
+                                    ) : null}
+                                  </div>
+                                ))}
+                              </div>
+                            ) : null}
+                          </div>
+
+                          <div className="rwb-hot-telemetry-col" aria-label="行情与拥挤度指标">
+                            <div className="rwb-hot-tele-hero">
+                              <div className="rwb-hot-tele-hero-left">
+                                <span className="rwb-hot-tele-k">5日</span>
+                                <HotMicroSparkline
+                                  points={c.market?.trendPoints}
+                                  tone={ret5?.tone || ret20?.tone}
+                                />
+                              </div>
+                              <strong className={`rwb-hot-tele-v${ret5 ? ` is-${ret5.tone}` : ''}`}>
+                                {ret5?.text || '—'}
+                              </strong>
+                            </div>
+                            <div className="rwb-hot-tele-subgrid">
+                              <div>
+                                <span>1日</span>
+                                <b className={ret1 ? `is-${ret1.tone}` : undefined}>
+                                  {ret1?.text || '—'}
+                                </b>
+                              </div>
+                              <div>
+                                <span>超额</span>
+                                <b className={ex5 ? `is-${ex5.tone}` : undefined}>
+                                  {ex5?.text || '—'}
+                                </b>
+                              </div>
+                              <div>
+                                <span>20日</span>
+                                <b className={ret20 ? `is-${ret20.tone}` : undefined}>
+                                  {ret20?.text || '—'}
+                                </b>
+                              </div>
+                            </div>
+                            {stage?.industryName ? (
+                              <div
+                                className="rwb-hot-tele-crowd"
+                                title={`国盛中信行业拥挤度：${stage.industryName} ${crowdPct != null ? `${Math.round(crowdPct)}%` : ''} (${stage.crowdingLabel || ''}${stage.crowdingDirection ? ` · ${stage.crowdingDirection}` : ''})`}
+                              >
+                                <div className="rwb-hot-tele-crowd-head">
+                                  <span>
+                                    {stage.industryName}
+                                    {stage.crowdingDirection ? (
+                                      <em className="rwb-hot-crowd-dir"> · {stage.crowdingDirection}</em>
+                                    ) : null}
+                                  </span>
+                                  <b>
+                                    {crowdPct != null ? `${Math.round(crowdPct)}%` : stage.crowdingLabel}
+                                  </b>
+                                </div>
+                                {crowdPct != null ? (
+                                  <span className={`rwb-hot-crowd-bar is-${crowdTone}`}>
+                                    <b style={{ width: `${Math.max(8, Math.min(100, crowdPct))}%` }} />
+                                  </span>
+                                ) : null}
+                              </div>
+                            ) : null}
+                            <div className="rwb-hot-tele-foot">
+                              <span>
+                                {c.docCount} 事件 · {c.divergences.length} 分歧
                               </span>
+                              <span className="rwb-hot-tele-arrow">›</span>
                             </div>
                           </div>
                         </article>
@@ -3955,51 +5655,171 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                 )}
               </section>
 
-              <aside className="rwb-hot-sidebar" aria-label="精选研读与反证催化">
+              <aside className="rwb-hot-sidebar" aria-label="精选研读与科技情报">
                 {hotInitialLoading ? (
-                  <>
-                    <section className="rwb-news-side-card">
-                      <h2 className="rwb-news-side-title">每日精选研读</h2>
-                      <div className="rwb-news-skeleton-side" aria-hidden="true">
-                        {[0, 1, 2].map((idx) => (
-                          <div key={idx} className="rwb-news-skeleton-rank">
-                            <span className={`rwb-skel rwb-skel-rank-bar is-w${(idx % 3) + 1}`} />
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-                    <section className="rwb-news-side-card">
-                      <h2 className="rwb-news-side-title">反证与潜在催化</h2>
-                      <div className="rwb-news-skeleton-side" aria-hidden="true">
-                        {[0, 1, 2, 3].map((idx) => (
-                          <div key={idx} className="rwb-news-skeleton-rank">
-                            <span className={`rwb-skel rwb-skel-rank-bar is-w${(idx % 3) + 1}`} />
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-                  </>
-                ) : (
-                  activeBriefings.map((b) => (
-                    <section key={b.id} className="rwb-news-side-card">
-                      <div className="rwb-news-side-head">
-                        <h2 className="rwb-news-side-title">{b.title}</h2>
-                        {b.badge ? <span className="rwb-hot-side-badge">{b.badge}</span> : null}
-                      </div>
-                      <div className="rwb-hot-side-list">
-                        {(b.items || []).slice(0, 6).map((it, idx) => (
-                          <div key={it.eventId || idx} className="rwb-hot-side-item">
-                            <div className="rwb-hot-side-item-head">
-                              {it.kind ? <span className="rwb-hot-side-kind">{it.kind}</span> : null}
-                              <strong>{it.title}</strong>
+                  <section className="rwb-news-side-card">
+                    <h2 className="rwb-news-side-title">全球研读与科技榜</h2>
+                    <div className="rwb-news-skeleton-side" aria-hidden="true">
+                      {[0, 1, 2, 3].map((idx) => (
+                        <div key={idx} className="rwb-news-skeleton-rank">
+                          <span className={`rwb-skel rwb-skel-rank-bar is-w${(idx % 3) + 1}`} />
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                ) : activeBriefings.length ? (
+                  <section className="rwb-hot-side-deck">
+                    <div className="rwb-hot-side-tabs" role="tablist" aria-label="右侧情报名单">
+                      {activeBriefings.map((b) => {
+                        const shortTitle =
+                          b.id === 'daily_reading'
+                            ? '全球研读'
+                            : b.id === 'aihot'
+                              ? 'AI 科技榜'
+                              : '反证催化';
+                        const isActive = resolvedSidebarBriefing?.id === b.id;
+                        return (
+                          <button
+                            key={b.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={isActive}
+                            className={`rwb-hot-side-tab${isActive ? ' is-active' : ''}`}
+                            onClick={() => setSidebarTab(b.id)}
+                          >
+                            <span>{shortTitle}</span>
+                            <b>{b.items?.length || 0}</b>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {resolvedSidebarBriefing ? (
+                      <div className="rwb-hot-side-pane">
+                        {resolvedSidebarBriefing.id === 'aihot' &&
+                        resolvedSidebarBriefing.mode === 'remote_mcp' ? (
+                          <div className="rwb-hot-side-header">
+                            <div className="rwb-hot-side-title-group">
+                              <span className="rwb-hot-side-badge">
+                                aihot.news · {resolvedSidebarBriefing.badge || '实时'}
+                              </span>
                             </div>
-                            {it.reason ? <p>{it.reason}</p> : null}
+                            <button
+                              type="button"
+                              className="rwb-hot-side-link"
+                              onClick={() => openAihotDigest('daily')}
+                            >
+                              日报/周报 ›
+                            </button>
                           </div>
-                        ))}
+                        ) : null}
+
+                        <div className="rwb-hot-side-list">
+                          {(resolvedSidebarBriefing.items || []).slice(0, 10).map((it, idx) => {
+                            const isRemoteAihot =
+                              resolvedSidebarBriefing.id === 'aihot' &&
+                              resolvedSidebarBriefing.mode === 'remote_mcp';
+                            const isDaily = resolvedSidebarBriefing.id === 'daily_reading';
+                            return (
+                              <div
+                                key={it.eventId || idx}
+                                className={`rwb-hot-side-item${isRemoteAihot && it.storyId ? ' is-clickable' : ''}`}
+                                onClick={() => {
+                                  if (isRemoteAihot && it.storyId) {
+                                    openAihotStory(it.storyId);
+                                  }
+                                }}
+                              >
+                                <div className="rwb-hot-side-item-head">
+                                  {typeof it.rank === 'number' ? (
+                                    <span
+                                      className={`rwb-hot-side-rank${it.rank <= 3 ? ' is-top3' : ''}`}
+                                    >
+                                      {String(it.rank).padStart(2, '0')}
+                                    </span>
+                                  ) : (
+                                    <span className="rwb-hot-side-index">
+                                      {String(idx + 1).padStart(2, '0')}
+                                    </span>
+                                  )}
+                                  <strong className="rwb-hot-side-item-title">{it.title}</strong>
+                                </div>
+
+                                {isRemoteAihot ? (
+                                  <div className="rwb-hot-side-aihot-meta">
+                                    {it.quote ? <span>{it.quote}</span> : null}
+                                    <span className="rwb-hot-side-open-hint">时间线 ›</span>
+                                  </div>
+                                ) : (
+                                  <>
+                                    {it.reason ? (
+                                      <p className="rwb-hot-side-reason">{it.reason}</p>
+                                    ) : null}
+                                    <div className="rwb-hot-side-item-foot">
+                                      {it.kind ? (
+                                        <span className="rwb-hot-side-source-tag">{it.kind}</span>
+                                      ) : null}
+                                      {it.quote ? (
+                                        <span className="rwb-hot-side-en-orig" title={it.quote}>
+                                          {it.quote}
+                                        </span>
+                                      ) : null}
+                                      {isDaily ? (
+                                        <button
+                                          type="button"
+                                          className="rwb-hot-side-ask"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            triggerQuickHarnessPrompt(
+                                              it.title,
+                                              `${it.reason || ''} ${it.quote || ''}`.trim(),
+                                              '宏观与地缘',
+                                            );
+                                          }}
+                                        >
+                                          推演 ↗
+                                        </button>
+                                      ) : null}
+                                    </div>
+                                  </>
+                                )}
+
+                                {it.matchedThemes?.length ? (
+                                  <div
+                                    className="rwb-hot-side-theme-links"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    {it.matchedThemes.map((mt) => {
+                                      const mtRet = formatPctChip(mt.return5d);
+                                      return (
+                                        <button
+                                          key={mt.id}
+                                          type="button"
+                                          className="rwb-hot-side-theme-pill"
+                                          title={`点击打开关联主线「${mt.name}」`}
+                                          onClick={() => {
+                                            setSelectedClusterId(mt.id);
+                                            setRefKindFilter('全部');
+                                            setDetailRightTab('events');
+                                          }}
+                                        >
+                                          <span>→ {mt.name}</span>
+                                          {mtRet ? (
+                                            <b className={`is-${mtRet.tone}`}>{mtRet.text}</b>
+                                          ) : null}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                ) : null}
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
-                    </section>
-                  ))
-                )}
+                    ) : null}
+                  </section>
+                ) : null}
               </aside>
             </div>
           ) : (
@@ -4029,6 +5849,14 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                   >
                     事件日历
                   </a>
+                  <Button
+                    variant={trackedMap[selectedCluster.id] ? 'secondary' : 'secondary'}
+                    size="sm"
+                    disabled={trackingBusyId === selectedCluster.id}
+                    onClick={() => toggleTrackCluster(selectedCluster)}
+                  >
+                    {trackedMap[selectedCluster.id] ? '✓ 已追踪主线' : '+ 追踪主线'}
+                  </Button>
                   <Button
                     variant="primary"
                     size="sm"
@@ -4065,10 +5893,23 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                   <header className="rwb-hot-detail-head">
                     <div className="rwb-hot-cluster-meta">
                       <span className="rwb-hot-heat-tag">
-                        #{selectedCluster.rank} · 热度 {selectedCluster.heatScore}
+                        #{selectedCluster.rank} · 催化热度 {selectedCluster.heatScore}
                       </span>
-                      {selectedCluster.activityLabel ? (
-                        <span className="rwb-hot-activity-tag">{selectedCluster.activityLabel}</span>
+                      {selectedCluster.tradingStage ? (
+                        <span
+                          className={`rwb-hot-stage-pill is-${selectedCluster.tradingStage.tone}`}
+                          title={selectedCluster.tradingStage.reason}
+                        >
+                          {selectedCluster.tradingStage.label}
+                          {selectedCluster.tradingStage.crowdingLabel
+                            ? ` · ${selectedCluster.tradingStage.crowdingLabel}`
+                            : ''}
+                        </span>
+                      ) : null}
+                      {(selectedCluster.recentFlashCount || 0) > 0 ? (
+                        <span className="rwb-hot-flash-pill">
+                          24h +{selectedCluster.recentFlashCount} 快讯
+                        </span>
                       ) : null}
                       <span className="rwb-hot-badge">
                         证据支撑：{selectedCluster.supportLevel || '中'}
@@ -4079,8 +5920,94 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                         </span>
                       ) : null}
                     </div>
-                    <h2>{selectedCluster.title}</h2>
+                    <div className="rwb-hot-detail-title-row">
+                      <h2>{selectedCluster.name}</h2>
+                      {stripHotTitlePrefix(selectedCluster.name, selectedCluster.title) !==
+                      selectedCluster.name ? (
+                        <span className="rwb-hot-detail-subtitle">
+                          {stripHotTitlePrefix(selectedCluster.name, selectedCluster.title)}
+                        </span>
+                      ) : null}
+                    </div>
+                    {selectedCluster.tradingStage?.reason ? (
+                      <p className="rwb-hot-stage-reason">
+                        交易阶段研判：{selectedCluster.tradingStage.reason}
+                      </p>
+                    ) : null}
                   </header>
+
+                  <div className="rwb-hot-kpi-ribbon" aria-label="行情与行业量化仪表带">
+                    {(() => {
+                      const d1 = formatPctChip(selectedCluster.market?.return1d);
+                      const d5 = formatPctChip(selectedCluster.market?.return5d);
+                      const ex5 = formatPctChip(selectedCluster.market?.excess5d);
+                      const d20 = formatPctChip(selectedCluster.market?.return20d);
+                      const st = selectedCluster.tradingStage;
+                      const cp = st?.crowdingPct;
+                      const cTone =
+                        cp == null ? 'neutral' : cp >= 75 ? 'high' : cp >= 40 ? 'mid' : 'low';
+                      return (
+                        <>
+                          <div className="rwb-hot-kpi-cell">
+                            <span>1日涨跌</span>
+                            <strong className={d1 ? `is-${d1.tone}` : undefined}>
+                              {d1?.text || '—'}
+                            </strong>
+                          </div>
+                          <div className="rwb-hot-kpi-cell">
+                            <span>5日涨跌</span>
+                            <strong className={d5 ? `is-${d5.tone}` : undefined}>
+                              {d5?.text || '—'}
+                            </strong>
+                          </div>
+                          <div className="rwb-hot-kpi-cell">
+                            <span>5日相对超额</span>
+                            <strong className={ex5 ? `is-${ex5.tone}` : undefined}>
+                              {ex5?.text || '—'}
+                            </strong>
+                          </div>
+                          <div className="rwb-hot-kpi-cell">
+                            <span>20日涨跌</span>
+                            <strong className={d20 ? `is-${d20.tone}` : undefined}>
+                              {d20?.text || '—'}
+                            </strong>
+                          </div>
+                          {st?.industryName ? (
+                            <>
+                              <div className="rwb-hot-kpi-cell">
+                                <span>中信行业</span>
+                                <strong>{st.industryName}</strong>
+                              </div>
+                              <div className="rwb-hot-kpi-cell">
+                                <span>国盛拥挤度</span>
+                                <strong>
+                                  {st.crowdingLabel || '—'}
+                                  {cp != null ? ` · ${Math.round(cp)}%` : ''}
+                                </strong>
+                                {cp != null ? (
+                                  <span className={`rwb-hot-crowd-bar is-${cTone}`}>
+                                    <b style={{ width: `${Math.max(8, Math.min(100, cp))}%` }} />
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="rwb-hot-kpi-cell">
+                                <span>趋势信号</span>
+                                <strong>{st.trendLabel || '—'}</strong>
+                              </div>
+                              <div className="rwb-hot-kpi-cell">
+                                <span>景气 / PE</span>
+                                <strong>
+                                  {st.prosperityScore != null ? st.prosperityScore.toFixed(1) : '—'}
+                                  {' / '}
+                                  {st.pe != null ? `${st.pe.toFixed(1)}x` : '—'}
+                                </strong>
+                              </div>
+                            </>
+                          ) : null}
+                        </>
+                      );
+                    })()}
+                  </div>
 
                   <div className="rwb-hot-thesis-box">
                     <strong>核心买方逻辑：</strong>
@@ -4093,30 +6020,6 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                       </p>
                     ) : null}
                   </div>
-
-                  {selectedCluster.market &&
-                  (selectedCluster.market.return1d !== null ||
-                    selectedCluster.market.return5d !== null ||
-                    selectedCluster.market.return20d !== null) ? (
-                    <div className="rwb-hot-market-strip">
-                      <div>
-                        <span>1日涨跌</span>
-                        <strong>{formatPctChip(selectedCluster.market.return1d)?.text || '—'}</strong>
-                      </div>
-                      <div>
-                        <span>5日涨跌</span>
-                        <strong>{formatPctChip(selectedCluster.market.return5d)?.text || '—'}</strong>
-                      </div>
-                      <div>
-                        <span>5日相对沪深300超额</span>
-                        <strong>{formatPctChip(selectedCluster.market.excess5d)?.text || '—'}</strong>
-                      </div>
-                      <div>
-                        <span>20日涨跌</span>
-                        <strong>{formatPctChip(selectedCluster.market.return20d)?.text || '—'}</strong>
-                      </div>
-                    </div>
-                  ) : null}
 
                   <section className="rwb-hot-section">
                     <h3>核心受益标的与行情代理</h3>
@@ -4154,6 +6057,64 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                       </div>
                     ) : (
                       <p className="d-inline-note">当前主线尚未映射个股，可带入 Harness 补齐受益标的清单。</p>
+                    )}
+                  </section>
+
+                  <section className="rwb-hot-section">
+                    <div className="rwb-news-side-head">
+                      <h3>卖方一致预期与评级变动（知丘）</h3>
+                      <button
+                        type="button"
+                        className="d-text-button"
+                        disabled={Boolean(selectedEnrichment?.loading)}
+                        onClick={() => loadThemeEnrichment(selectedCluster.id, true)}
+                      >
+                        {selectedEnrichment?.loading ? '同步中…' : '刷新卖方资料'}
+                      </button>
+                    </div>
+                    {selectedEnrichment?.data?.zhiqiu_status?.state === 'quiet_hours' ? (
+                      <p className="d-inline-note">
+                        {selectedEnrichment.data.zhiqiu_status.message}
+                      </p>
+                    ) : null}
+                    {selectedEnrichment?.loading && !selectedEnrichment?.data ? (
+                      <p className="d-inline-note">正在按主线核心标的拉取卖方一致预期与评级…</p>
+                    ) : selectedEnrichment?.data?.consensus?.length ? (
+                      <div className="rwb-hot-table-wrap">
+                        <table className="rwb-hot-table">
+                          <thead>
+                            <tr>
+                              <th>标的</th>
+                              <th>机构 / 评级</th>
+                              <th>目标价 / EPS</th>
+                              <th>日期</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {selectedEnrichment.data.consensus.map((row, idx) => (
+                              <tr key={`${row.symbol}-${idx}`}>
+                                <td>
+                                  <strong>{row.name}</strong>{' '}
+                                  <span className="muted">{row.symbol}</span>
+                                </td>
+                                <td>
+                                  {row.broker || '卖方'} {row.rating ? `· ${row.rating}` : ''}
+                                </td>
+                                <td>
+                                  {row.target_price != null ? `目标 ${row.target_price}` : '—'}
+                                  {row.eps_fy1 != null ? ` / EPS ${row.eps_fy1}` : ''}
+                                </td>
+                                <td>{row.published_at || '—'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <p className="d-inline-note">
+                        {selectedEnrichment?.error ||
+                          '暂无近期卖方一致预期记录（白天 07:30–22:30 自动同步知丘数据）。'}
+                      </p>
                     )}
                   </section>
 
@@ -4241,7 +6202,39 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                 <aside className="rwb-hot-detail-right" aria-label="相关资料与热点追溯">
                   <section className="rwb-news-side-card">
                     <div className="rwb-news-side-head">
-                      <h2 className="rwb-news-side-title">相关资料</h2>
+                      <h2 className="rwb-news-side-title">近 24h 实时电报增量</h2>
+                      <span className="rwb-hot-side-badge">
+                        {selectedCluster.recentFlashes?.length || 0} 条脉冲
+                      </span>
+                    </div>
+                    {selectedCluster.recentFlashes?.length ? (
+                      <div className="rwb-hot-ref-list">
+                        {selectedCluster.recentFlashes.slice(0, 6).map((fl) => (
+                          <div key={fl.id} className="rwb-hot-ref-item">
+                            <div className="rwb-hot-ref-meta">
+                              <span className={`rwb-hot-badge${fl.origin === 'cls' ? ' is-cls' : ''}`}>
+                                {fl.source || '快讯'}
+                              </span>
+                              {fl.matchReason ? (
+                                <span className="rwb-hot-sub-hint">{fl.matchReason}</span>
+                              ) : null}
+                              {fl.publishedAt ? <time>{fl.publishedAt}</time> : null}
+                            </div>
+                            <strong>{fl.title}</strong>
+                            {fl.summary ? <p>{fl.summary}</p> : null}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="d-inline-note">
+                        近 24 小时财联社与实时雷达暂无新增直接命中电报。
+                      </p>
+                    )}
+                  </section>
+
+                  <section className="rwb-news-side-card">
+                    <div className="rwb-news-side-head">
+                      <h2 className="rwb-news-side-title">多源证据与研报</h2>
                       <a
                         className="d-text-button"
                         href={`#/intel/search?kind=research&q=${encodeURIComponent(selectedCluster.name)}`}
@@ -4249,37 +6242,153 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                         查研报 ↗
                       </a>
                     </div>
-                    <div className="rwb-hot-ref-tabs">
-                      {['全部', '支撑', '反证', '动态'].map((k) => (
-                        <button
-                          key={k}
-                          type="button"
-                          className={refKindFilter === k ? 'active' : undefined}
-                          onClick={() => setRefKindFilter(k)}
-                        >
-                          {k}
-                        </button>
-                      ))}
+                    <div className="rwb-hot-ref-tabs" role="tablist" aria-label="证据来源切换">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={detailRightTab === 'events'}
+                        className={detailRightTab === 'events' ? 'active' : undefined}
+                        onClick={() => setDetailRightTab('events')}
+                      >
+                        关联事件 ({selectedCluster.relatedEvents.length})
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={detailRightTab === 'reports'}
+                        className={detailRightTab === 'reports' ? 'active' : undefined}
+                        onClick={() => setDetailRightTab('reports')}
+                      >
+                        研报 & 纪要 ({selectedEnrichment?.data?.sell_side_reports?.length || 0})
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={detailRightTab === 'wechat'}
+                        className={detailRightTab === 'wechat' ? 'active' : undefined}
+                        onClick={() => setDetailRightTab('wechat')}
+                      >
+                        公众号热议 ({selectedEnrichment?.data?.wechat_articles?.length || 0})
+                      </button>
                     </div>
-                    <div className="rwb-hot-ref-list">
-                      {selectedCluster.relatedEvents
-                        .filter((ev) => refKindFilter === '全部' || ev.kind === refKindFilter)
-                        .map((ev) => (
-                          <div key={ev.id} className="rwb-hot-ref-item">
-                            <div className="rwb-hot-ref-meta">
-                              <span className="rwb-hot-badge">{ev.kind}</span>
-                              {ev.publishedAt ? <time>{ev.publishedAt}</time> : null}
+
+                    {detailRightTab === 'events' ? (
+                      <>
+                        <div className="rwb-hot-ref-tabs rwb-hot-ref-subtabs">
+                          {['全部', '支撑', '反证', '动态'].map((k) => (
+                            <button
+                              key={k}
+                              type="button"
+                              className={refKindFilter === k ? 'active' : undefined}
+                              onClick={() => setRefKindFilter(k)}
+                            >
+                              {k}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="rwb-hot-ref-list">
+                          {selectedCluster.relatedEvents
+                            .filter((ev) => refKindFilter === '全部' || ev.kind === refKindFilter)
+                            .map((ev) => (
+                              <div key={ev.id} className="rwb-hot-ref-item">
+                                <div className="rwb-hot-ref-meta">
+                                  <span className="rwb-hot-badge">{ev.kind}</span>
+                                  {ev.publishedAt ? <time>{ev.publishedAt}</time> : null}
+                                </div>
+                                <strong>{ev.title}</strong>
+                                {ev.summary ? <p>{ev.summary}</p> : null}
+                              </div>
+                            ))}
+                          {!selectedCluster.relatedEvents.filter(
+                            (ev) => refKindFilter === '全部' || ev.kind === refKindFilter,
+                          ).length ? (
+                            <p className="d-inline-note">该分类下暂无关联事件。</p>
+                          ) : null}
+                        </div>
+                      </>
+                    ) : detailRightTab === 'reports' ? (
+                      <div className="rwb-hot-ref-list">
+                        {selectedEnrichment?.loading && !selectedEnrichment?.data ? (
+                          <p className="d-inline-note">正在加载知丘卖方研报与纪要…</p>
+                        ) : selectedEnrichment?.data?.sell_side_reports?.length ? (
+                          selectedEnrichment.data.sell_side_reports.map((rep, idx) => (
+                            <div key={rep.id || idx} className="rwb-hot-ref-item is-report-card">
+                              <div className="rwb-hot-ref-meta">
+                                <span className="rwb-hot-badge">{rep.kind || '卖方研报'}</span>
+                                {rep.broker ? (
+                                  <span className="rwb-hot-ref-broker">{rep.broker}</span>
+                                ) : null}
+                                {rep.published_at ? <time>{rep.published_at}</time> : null}
+                                <button
+                                  type="button"
+                                  className="rwb-hot-side-ask"
+                                  onClick={() =>
+                                    triggerQuickHarnessPrompt(
+                                      rep.title,
+                                      `${rep.broker || '卖方研报'}：${rep.summary || selectedCluster.thesis}`,
+                                      selectedCluster.name,
+                                    )
+                                  }
+                                >
+                                  追问 ↗
+                                </button>
+                              </div>
+                              <strong>{rep.title}</strong>
+                              {rep.summary ? <p>{rep.summary}</p> : null}
                             </div>
-                            <strong>{ev.title}</strong>
-                            {ev.summary ? <p>{ev.summary}</p> : null}
-                          </div>
-                        ))}
-                      {!selectedCluster.relatedEvents.filter(
-                        (ev) => refKindFilter === '全部' || ev.kind === refKindFilter,
-                      ).length ? (
-                        <p className="d-inline-note">该分类下暂无关联事件。</p>
-                      ) : null}
-                    </div>
+                          ))
+                        ) : (
+                          <p className="d-inline-note">
+                            {selectedEnrichment?.data?.zhiqiu_status?.message ||
+                              '当前暂无匹配的卖方研报或纪要。'}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="rwb-hot-ref-list">
+                        {selectedEnrichment?.loading && !selectedEnrichment?.data ? (
+                          <p className="d-inline-note">正在加载投研公众号文章…</p>
+                        ) : selectedEnrichment?.data?.wechat_articles?.length ? (
+                          selectedEnrichment.data.wechat_articles.map((art, idx) => {
+                            const wxUrl = sanitizeHref(art.url || undefined);
+                            return (
+                              <div key={art.id || idx} className="rwb-hot-ref-item is-report-card">
+                                <div className="rwb-hot-ref-meta">
+                                  <span className="rwb-hot-badge">{art.account || '投研公众号'}</span>
+                                  {art.published_at ? <time>{art.published_at}</time> : null}
+                                  <button
+                                    type="button"
+                                    className="rwb-hot-side-ask"
+                                    onClick={() =>
+                                      triggerQuickHarnessPrompt(
+                                        art.title,
+                                        `${art.account || '公众号'}：${art.summary || selectedCluster.thesis}`,
+                                        selectedCluster.name,
+                                      )
+                                    }
+                                  >
+                                    追问 ↗
+                                  </button>
+                                </div>
+                                {wxUrl ? (
+                                  <a href={wxUrl} {...safeExternalProps(wxUrl)}>
+                                    <strong>{art.title}</strong>
+                                  </a>
+                                ) : (
+                                  <strong>{art.title}</strong>
+                                )}
+                                {art.summary ? <p>{art.summary}</p> : null}
+                              </div>
+                            );
+                          })
+                        ) : (
+                          <p className="d-inline-note">
+                            {selectedEnrichment?.data?.zhiqiu_status?.message ||
+                              '当前暂无匹配的投研公众号热议文章。'}
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </section>
 
                   <section className="rwb-news-side-card">
@@ -4301,6 +6410,273 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
               </div>
             </div>
           )}
+
+          {compareDrawerOpen && compareClusters.length >= 2 ? (
+            <div
+              className="d-drawer-backdrop rwb-news-reader-backdrop"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setCompareDrawerOpen(false);
+              }}
+            >
+              <aside className="d-drawer rwb-hot-compare-drawer" aria-label="主线横向赔率对比">
+                <header className="rwb-aihot-drawer-head">
+                  <div>
+                    <h2>主线横向赔率对比（{compareClusters.length} 条）</h2>
+                    <p className="muted small">
+                      并排对比交易阶段、20日动量与超额、国盛拥挤度及证伪锚点
+                    </p>
+                  </div>
+                  <div className="rwb-hot-side-head-actions">
+                    <Button variant="primary" size="sm" onClick={triggerCompareHarness}>
+                      带入 Harness 对比决策 ↗
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setCompareDrawerOpen(false)}
+                    >
+                      关闭
+                    </Button>
+                  </div>
+                </header>
+                <div className="rwb-aihot-drawer-body">
+                  <div
+                    className="rwb-hot-compare-grid"
+                    style={{ gridTemplateColumns: `repeat(${compareClusters.length}, minmax(0, 1fr))` }}
+                  >
+                    {compareClusters.map((c) => {
+                      const r5 = formatPctChip(c.market?.return5d);
+                      const r1 = formatPctChip(c.market?.return1d);
+                      const r20 = formatPctChip(c.market?.return20d);
+                      const ex5 = formatPctChip(c.market?.excess5d);
+                      const cp = c.tradingStage?.crowdingPct;
+                      const cTone =
+                        cp == null ? 'neutral' : cp >= 75 ? 'high' : cp >= 40 ? 'mid' : 'low';
+                      return (
+                        <section key={c.id} className="rwb-hot-compare-col">
+                          <div className="rwb-hot-compare-col-head">
+                            <div>
+                              <span className="rwb-hot-side-rank">#{c.rank}</span>{' '}
+                              <strong>{c.name}</strong>
+                            </div>
+                            {c.tradingStage ? (
+                              <span className={`rwb-hot-stage-pill is-${c.tradingStage.tone}`}>
+                                {c.tradingStage.label}
+                              </span>
+                            ) : null}
+                          </div>
+
+                          <div className="rwb-hot-compare-nums">
+                            <div>
+                              <span>5日</span>
+                              <b className={r5 ? `is-${r5.tone}` : undefined}>{r5?.text || '—'}</b>
+                            </div>
+                            <div>
+                              <span>1日</span>
+                              <b className={r1 ? `is-${r1.tone}` : undefined}>{r1?.text || '—'}</b>
+                            </div>
+                            <div>
+                              <span>超额</span>
+                              <b className={ex5 ? `is-${ex5.tone}` : undefined}>{ex5?.text || '—'}</b>
+                            </div>
+                            <div>
+                              <span>20日</span>
+                              <b className={r20 ? `is-${r20.tone}` : undefined}>{r20?.text || '—'}</b>
+                            </div>
+                          </div>
+
+                          <div className="rwb-hot-compare-block">
+                            <span>国盛拥挤度</span>
+                            <div className="rwb-hot-tele-crowd-head">
+                              <span>
+                                {c.tradingStage?.industryName || '行业'}
+                                {c.tradingStage?.crowdingDirection
+                                  ? ` · ${c.tradingStage.crowdingDirection}`
+                                  : ''}
+                              </span>
+                              <b>{cp != null ? `${Math.round(cp)}%` : '—'}</b>
+                            </div>
+                            {cp != null ? (
+                              <span className={`rwb-hot-crowd-bar is-${cTone}`}>
+                                <b style={{ width: `${Math.max(8, Math.min(100, cp))}%` }} />
+                              </span>
+                            ) : null}
+                          </div>
+
+                          <div className="rwb-hot-compare-block">
+                            <span>核心买方逻辑</span>
+                            <p>{c.thesis}</p>
+                          </div>
+
+                          <div className="rwb-hot-compare-block">
+                            <span>核心受益标的</span>
+                            <div className="rwb-news-stock-row">
+                              {c.beneficiaries.slice(0, 4).map((b) => (
+                                <a
+                                  key={b.symbol}
+                                  className="rwb-hot-stock-chip"
+                                  href={buildDiscoveryAssetHref(
+                                    b.symbol,
+                                    b.market === 'INDEX' ? 'index' : 'stock',
+                                    'overview',
+                                  )}
+                                >
+                                  <span>{b.name}</span>
+                                </a>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="rwb-hot-compare-block">
+                            <span>关键反证 / 分歧</span>
+                            {c.divergences.length ? (
+                              <ul className="rwb-hot-compare-list">
+                                {c.divergences.slice(0, 3).map((d, di) => (
+                                  <li key={di}>{d.thesis}</li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <p className="muted">暂无记录</p>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            className="rwb-hot-side-link"
+                            onClick={() => {
+                              setCompareDrawerOpen(false);
+                              setSelectedClusterId(c.id);
+                              setRefKindFilter('全部');
+                              setDetailRightTab('events');
+                            }}
+                          >
+                            打开主线深度拆解 ›
+                          </button>
+                        </section>
+                      );
+                    })}
+                  </div>
+                </div>
+              </aside>
+            </div>
+          ) : null}
+
+          {aihotDrawer.open ? (
+            <div
+              className="d-drawer-backdrop rwb-news-reader-backdrop"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) {
+                  setAihotDrawer((prev) => ({ ...prev, open: false }));
+                }
+              }}
+            >
+              <aside className="d-drawer rwb-aihot-remote-drawer" aria-label="AIHOT 远程专题阅读">
+                <header className="rwb-aihot-drawer-head">
+                  <div>
+                    <h2>
+                      {aihotDrawer.mode === 'story'
+                        ? aihotDrawer.story?.title || 'AIHOT 热点故事'
+                        : `AIHOT ${aihotDrawer.kind === 'weekly' ? '周报' : aihotDrawer.kind === 'monthly' ? '月报' : '日报'}${aihotDrawer.digest?.date ? ` · ${aihotDrawer.digest.date}` : ''}`}
+                    </h2>
+                    <p className="muted small">来源：aihot.news 官方远程接口（免本机部署）</p>
+                  </div>
+                  <div className="rwb-hot-side-head-actions">
+                    <div className="rwb-intel-mode-switch" role="group" aria-label="AIHOT 周期">
+                      {(['daily', 'weekly', 'monthly'] as const).map((k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          className={`rwb-intel-mode-btn${aihotDrawer.mode === 'digest' && aihotDrawer.kind === k ? ' is-active' : ''}`}
+                          onClick={() => openAihotDigest(k)}
+                        >
+                          {k === 'daily' ? '日报' : k === 'weekly' ? '周报' : '月报'}
+                        </button>
+                      ))}
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setAihotDrawer((prev) => ({ ...prev, open: false }))}
+                    >
+                      关闭
+                    </Button>
+                  </div>
+                </header>
+                <div className="rwb-aihot-drawer-body">
+                  {aihotDrawer.loading ? (
+                    <p className="d-inline-note">正在从 aihot.news 拉取最新内容…</p>
+                  ) : aihotDrawer.error ? (
+                    <StatusBanner tone="warning">{aihotDrawer.error}</StatusBanner>
+                  ) : aihotDrawer.mode === 'story' && aihotDrawer.story ? (
+                    <div className="rwb-aihot-drawer-content">
+                      {aihotDrawer.story.why_hot ? (
+                        <div className="rwb-hot-thesis-box">
+                          <strong>热度动因：</strong>
+                          <span>{aihotDrawer.story.why_hot}</span>
+                        </div>
+                      ) : null}
+                      {aihotDrawer.story.digest ? (
+                        <p className="rwb-aihot-lead">{aihotDrawer.story.digest}</p>
+                      ) : null}
+                      {aihotDrawer.story.timeline?.length ? (
+                        <ol className="rwb-hot-trace-list">
+                          {aihotDrawer.story.timeline.map((step, idx) => (
+                            <li key={idx} className="rwb-hot-trace-item">
+                              <time>
+                                {step.published_at || '最新'} {step.source_name ? `· ${step.source_name}` : ''}
+                              </time>
+                              <p>
+                                <strong>{step.title}</strong>
+                              </p>
+                              {step.summary ? <p className="muted">{step.summary}</p> : null}
+                            </li>
+                          ))}
+                        </ol>
+                      ) : null}
+                    </div>
+                  ) : aihotDrawer.digest ? (
+                    <div className="rwb-aihot-drawer-content">
+                      {aihotDrawer.digest.lead?.title ? (
+                        <div className="rwb-hot-thesis-box">
+                          <strong>头条导读 · {aihotDrawer.digest.lead.title}</strong>
+                          {aihotDrawer.digest.lead.summary ? (
+                            <p className="rwb-hot-recent-change">{aihotDrawer.digest.lead.summary}</p>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      {(aihotDrawer.digest.sections || []).map((sec, sIdx) => (
+                        <section key={sIdx} className="rwb-hot-section">
+                          <h3>{sec.label}</h3>
+                          <div className="rwb-hot-ref-list">
+                            {sec.items.map((it, iIdx) => {
+                              const href = sanitizeHref(it.original_url || it.aihot_url || undefined);
+                              return (
+                                <div key={it.id || iIdx} className="rwb-hot-ref-item">
+                                  <div className="rwb-hot-ref-meta">
+                                    {it.source_name ? (
+                                      <span className="rwb-hot-badge">{it.source_name}</span>
+                                    ) : null}
+                                  </div>
+                                  {href ? (
+                                    <a href={href} {...safeExternalProps(href)}>
+                                      <strong>{it.title}</strong>
+                                    </a>
+                                  ) : (
+                                    <strong>{it.title}</strong>
+                                  )}
+                                  {it.summary ? <p>{it.summary}</p> : null}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              </aside>
+            </div>
+          ) : null}
         </div>
       ) : (
         <>
