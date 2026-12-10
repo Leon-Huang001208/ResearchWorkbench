@@ -255,3 +255,61 @@ async def test_research_insights_service_aggregates_and_reads_detail():
     loc_detail = await svc.read_detail(research, kind="local_dossier", doc_id="dos-1")
     assert loc_detail["status"] == "ready"
     assert "渠道稳健" in loc_detail["sections"][0]["title"]
+
+
+@pytest.mark.asyncio
+async def test_zhiqiu_report_and_meeting_detail_pass_contract_args():
+    recorded: list[tuple[str, dict]] = []
+
+    class FakeZhiqiuHub:
+        async def query_system(self, scope: str, tool: str, args: dict, *, refresh: bool = False):
+            recorded.append((tool, dict(args)))
+            if tool == "read_research_report":
+                return {
+                    "data_success": True,
+                    "rows": [
+                        {
+                            "title": "加息落地，利率中枢再度上修",
+                            "attachments": [
+                                {
+                                    "filename": "report.pdf",
+                                    "url": "https://example.com/report.pdf",
+                                    "size_bytes": 102400,
+                                }
+                            ],
+                        }
+                    ],
+                }
+            if tool == "get_earnings_transcript":
+                return {
+                    "data_success": True,
+                    "rows": [
+                        {
+                            "title": "有色金属行业年度策略电话会",
+                            "content": "会议核心纪要正文",
+                            "qa": "**问题1：**行业估值水平？",
+                        }
+                    ],
+                }
+            return {"data_success": False}
+
+    research = SimpleNamespace(datahub=FakeZhiqiuHub())
+    svc = ResearchInsightsService()
+
+    rep = await svc.read_detail(research, kind="zhiqiu_report", doc_id="rep-42")
+    assert rep["status"] == "ready"
+    assert rep["attachments"][0]["filename"] == "report.pdf"
+    assert rep["pdf_url"] == "https://example.com/report.pdf"
+
+    mtg = await svc.read_detail(research, kind="zhiqiu_meeting", doc_id="mtg-99")
+    assert mtg["status"] == "ready"
+    assert "会议核心纪要正文" in mtg["body"]
+    assert mtg["sections"][0]["title"] == "问答记录"
+
+    assert recorded == [
+        ("read_research_report", {"source": "zhiqiu", "view": "detail", "report_id": "rep-42"}),
+        (
+            "get_earnings_transcript",
+            {"source": "zhiqiu", "view": "meeting_detail", "report_id": "mtg-99"},
+        ),
+    ]

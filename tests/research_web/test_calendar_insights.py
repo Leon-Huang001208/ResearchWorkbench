@@ -233,3 +233,19 @@ async def test_calendar_insights_service_aggregates_and_caches():
     next_week = await svc.get_feed(research, anchor_date="2026-12-14")
     assert call_count == before
     assert next_week["week_start"] == "2026-12-14"
+
+
+def test_macro_title_localization_covers_indicators_and_speeches():
+    from app.research_web.calendar_insights import _localize_macro_title
+
+    zh, orig = _localize_macro_title("German Final CPI m/m")
+    assert zh == "德国 CPI 终值环比"
+    assert orig == "German Final CPI m/m"
+
+    zh_speech, orig_speech = _localize_macro_title("FOMC Member Waller Speaks")
+    assert zh_speech == "美联储官员 Waller 讲话"
+    assert orig_speech == "FOMC Member Waller Speaks"
+
+    zh_already, orig_already = _localize_macro_title("中国 CPI 同比")
+    assert zh_already == "中国 CPI 同比"
+    assert orig_already is None

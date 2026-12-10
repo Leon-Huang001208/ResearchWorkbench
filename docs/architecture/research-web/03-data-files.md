@@ -1,5 +1,7 @@
 # DataHub、研究资料与实际文件
 
+> **2026-12-10 数据文件兼容说明**：本轮宏观指标中文化与知丘研报/纪要聚合不改变持久化文件格式或落盘路径。
+
 > **2026-12-07 账号凭据库与前端工作区边界核对**：`AccountStore` 沿用现有 `0o700`/`0o600` 权限 SQLite 账本新增 `change_password`、`active_session_count` 与 `revoke_other_sessions`，仅存密码派生哈希与会话令牌摘要；DataHub 快照、用户工作区文件隔离与实际文件交付契约保持不变。
 
 > **2026-12-03 Phase 2 快照作用域与目录迁移边界**：`datahub/snapshots.py` 新增 `"cli"` 至 `SYSTEM_SCOPES`，使 `./rwb data run` 将冻结快照与行数据隔离写入 `datahub_system/cli/`；`app/research_web/runtime/datahub-tools-schema.json` 作为 checked-in manifest 承载 52 工具的 DSH 合法 JSON Schema 投影；`CapabilityCatalog._migrate_datahub_canonical_tools` 在加载时按 Skill 先于 Workflow 顺序将内置旧 `datahub_*` 工具依赖迁移至规范 52 工具并保留 `RECEIPT_GATED_SKILLS` 禁用态与历史会话/Automation 只读回放兼容性。

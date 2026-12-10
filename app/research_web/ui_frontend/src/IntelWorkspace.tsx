@@ -111,6 +111,7 @@ function IntelSearchBox({
   ariaLabel,
   dataDiscoveryQuery,
   onChange,
+  onSubmit,
 }: {
   scope: IntelSearchScope;
   id?: string;
@@ -119,6 +120,7 @@ function IntelSearchBox({
   ariaLabel: string;
   dataDiscoveryQuery?: boolean;
   onChange: (nextValue: string) => void;
+  onSubmit?: (term: string) => void;
 }) {
   const [history, setHistory] = useState<string[]>(() => readIntelSearchHistory(scope));
   const [open, setOpen] = useState(false);
@@ -183,6 +185,7 @@ function IntelSearchBox({
   const selectTerm = (term: string) => {
     commitTerm(term);
     onChange(term);
+    onSubmit?.(term);
     setOpen(false);
     setActiveIdx(-1);
   };
@@ -243,7 +246,9 @@ function IntelSearchBox({
               e.preventDefault();
               selectTerm(visibleHistory[activeIdx]);
             } else if (String(value || '').trim().length >= 1) {
+              e.preventDefault();
               commitTerm(value);
+              onSubmit?.(value);
               setOpen(false);
               setActiveIdx(-1);
             }
@@ -1574,6 +1579,31 @@ const NEWS_SECTOR_ORDER = [
   '其他',
 ] as const;
 
+const NEWS_SECTOR_SHORT_LABEL: Record<string, string> = {
+  宏观经济: '宏观',
+  地缘与政策: '地缘',
+  策略研究: '策略',
+  大科技: '科技',
+  制造与新能源: '制造',
+  大消费: '消费',
+  医药保健: '医药',
+  能源与基建: '能源',
+  金融与地产: '金融',
+};
+
+const OPINION_NOISE_TAGS = new Set([
+  '新媒体',
+  '行业研究及资讯',
+  '商业资讯',
+  '行业资讯',
+  '综合资讯',
+  '其他',
+]);
+
+function shortSectorLabel(sec: string): string {
+  return NEWS_SECTOR_SHORT_LABEL[sec] || sec;
+}
+
 function formatNewsClock(raw?: string, fallback?: string): string {
   if (raw) {
     const parsed = Date.parse(raw);
@@ -1608,6 +1638,194 @@ function formatNewsClock(raw?: string, fallback?: string): string {
     }
   }
   return fallback || '时间待核实';
+}
+
+interface OpinionThemeMatch {
+  id: string;
+  rank?: string;
+  name: string;
+  return_5d?: number | null;
+}
+
+interface OpinionItem {
+  id: string;
+  kind: string;
+  kind_label: string;
+  title: string;
+  summary: string;
+  author: string;
+  broker?: string | null;
+  source_tag?: string | null;
+  doc_category?: string | null;
+  industry?: string | null;
+  stock_code?: string | null;
+  stock_name?: string | null;
+  asset_codes?: string[];
+  pages?: number | null;
+  has_pdf?: boolean;
+  attach_obj_id?: string | null;
+  sentiment?: string | null;
+  tags?: string[];
+  published_at?: string | null;
+  sector: string;
+  url?: string | null;
+  matched_themes?: OpinionThemeMatch[];
+  detail_kind?: string | null;
+  detail_id?: string | null;
+  has_detail?: boolean;
+}
+
+interface OpinionDetailSpeaker {
+  speaker?: string;
+  name?: string;
+  role?: string;
+  org?: string;
+  summary?: string;
+  content?: string;
+}
+
+interface OpinionDetailAnalyst {
+  name?: string;
+  broker?: string;
+  industry?: string;
+}
+
+interface OpinionDetailAttachment {
+  attach_obj_id?: string;
+  filename?: string;
+  file_type?: string;
+  name?: string;
+  title?: string;
+  pages?: number | null;
+  size_bytes?: number | null;
+  size?: string | number | null;
+  size_label?: string | null;
+  created_at?: string | null;
+}
+
+function formatByteSize(bytes?: number | null): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${bytes} B`;
+}
+
+interface OpinionDetail {
+  status: string;
+  kind: string;
+  id: string;
+  title: string;
+  original_title?: string | null;
+  author?: string;
+  broker?: string | null;
+  industry?: string | null;
+  stock_code?: string | null;
+  stock_name?: string | null;
+  rating?: string | null;
+  has_read_right?: boolean | null;
+  has_download_right?: boolean | null;
+  published_at?: string | null;
+  duration?: string | null;
+  summary?: string | null;
+  content?: string | null;
+  speakers?: OpinionDetailSpeaker[];
+  qa?: string | null;
+  entities?: string[];
+  analysts?: OpinionDetailAnalyst[];
+  attachments?: OpinionDetailAttachment[];
+  attach_obj_id?: string | null;
+  has_pdf?: boolean;
+  url?: string | null;
+  note?: string;
+}
+
+function formatOpinionClock(raw?: string | null, fullDate = false): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '时间待核实';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+
+  let candidate = trimmed;
+  if (/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/.test(candidate)) {
+    candidate = `${candidate.replace(' ', 'T')}+08:00`;
+  }
+  const parsed = Date.parse(candidate);
+  if (!Number.isFinite(parsed)) return '时间待核实';
+
+  const date = new Date(parsed);
+  const fmtParts = (d: Date) => {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(d);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value || '00';
+    return {
+      year: get('year'),
+      month: get('month'),
+      day: get('day'),
+      hour: get('hour'),
+      minute: get('minute'),
+    };
+  };
+
+  const p = fmtParts(date);
+  if (fullDate) {
+    return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+  }
+  const nowP = fmtParts(new Date());
+  const sameDay = p.year === nowP.year && p.month === nowP.month && p.day === nowP.day;
+  return sameDay ? `${p.hour}:${p.minute}` : `${p.month}-${p.day} ${p.hour}:${p.minute}`;
+}
+
+function matchOpinionWatchlist(
+  op: OpinionItem,
+  watchlistItems: Array<{ asset: string; name: string }>,
+): Array<{ asset: string; name: string }> {
+  if (!watchlistItems.length) return [];
+  const assetSet = new Set((op.asset_codes || []).map((a) => a.toUpperCase()));
+  if (op.stock_code) assetSet.add(op.stock_code.toUpperCase());
+  const stockCodeUpper = String(op.stock_code || '').toUpperCase();
+  const stockNameLower = String(op.stock_name || '').trim().toLowerCase();
+  const text = `${op.title || ''} ${op.summary || ''} ${stockNameLower}`.toLowerCase();
+  const matched: Array<{ asset: string; name: string }> = [];
+  for (const w of watchlistItems) {
+    const code = w.asset.toUpperCase();
+    const baseDigits = code.split('.')[0];
+    const name = (w.name || '').trim();
+    const hit =
+      assetSet.has(code) ||
+      (baseDigits.length >= 4 && stockCodeUpper === baseDigits) ||
+      (baseDigits.length >= 4 && text.includes(baseDigits.toLowerCase())) ||
+      (name.length >= 2 &&
+        name.toLowerCase() !== code.toLowerCase() &&
+        (stockNameLower === name.toLowerCase() || text.includes(name.toLowerCase())));
+    if (hit) matched.push(w);
+  }
+  return matched;
+}
+
+function buildOpinionHarnessPrompt(op: OpinionItem, detail?: OpinionDetail | null): string {
+  const sourceParts = [op.author, op.broker && op.broker !== op.author ? op.broker : '']
+    .filter(Boolean)
+    .join(' · ');
+  const excerptRaw = (detail?.content || detail?.summary || op.summary || '').trim();
+  const excerpt = excerptRaw.length > 1500 ? `${excerptRaw.slice(0, 1500)}…` : excerptRaw;
+  const stockHint =
+    op.stock_name || op.stock_code
+      ? `${op.stock_name || ''}${op.stock_code ? ` (${op.stock_code})` : ''}`.trim()
+      : '';
+  const lines = [
+    `请对机构观点「${op.title}」（类型：${op.kind_label}，来源：${sourceParts || '投研机构'}）做买方增量拆解与证伪核验：`,
+  ];
+  if (stockHint) lines.push(`- 关联标的：${stockHint}`);
+  if (op.industry || op.sector) lines.push(`- 行业/板块：${op.industry || op.sector}`);
+  if (detail?.rating) lines.push(`- 机构评级：${detail.rating}`);
+  if (excerpt) lines.push(`\n正文/摘要参考：\n${excerpt}`);
+  return lines.join('\n');
 }
 
 function matchThemeWatchlist(
@@ -1651,19 +1869,30 @@ function isMostlyEnglish(text?: string): boolean {
   return latin >= 12 && latin > cjk * 3;
 }
 
+const WIRE_LEAD_RE =
+  /^(?:(?:财联社|格隆汇|界面新闻|智通财经|华尔街见闻|证券时报|中证报|上海证券报|第一财经|每经AI快讯|金十数据|新华财经|央视新闻)\s*(?:\d{1,2}月\d{1,2}日)?\s*(?:电|讯|消息)?[，,：:丨|\s]*)+/;
+
 function stripLeadingDuplicateTitle(title?: string, body?: string): string {
-  const cleanBody = (body || '').trim();
+  let cleanBody = (body || '').trim();
   if (!cleanBody) return '';
-  const bracketMatch = cleanBody.match(/^【([^】]{1,120})】\s*/);
-  if (!bracketMatch) return cleanBody;
-  const normalize = (s: string) =>
-    s.replace(/[\s【】[\]「」『』""''，。！？、：；,.!?:;—\-·()（）]/g, '').toLowerCase();
-  const nt = normalize(title || '');
-  const nb = normalize(bracketMatch[1]);
-  if (nt && nb && (nt === nb || nt.includes(nb) || nb.includes(nt))) {
-    return cleanBody.slice(bracketMatch[0].length).trim();
+  const bracketMatch = cleanBody.match(/^【([^】]{1,140})】\s*/);
+  if (bracketMatch) {
+    const normalize = (s: string) =>
+      s.replace(/[\s【】[\]「」『』""''，。！？、：；,.!?:;—\-·()（）]/g, '').toLowerCase();
+    const nt = normalize(title || '');
+    const nb = normalize(bracketMatch[1]);
+    if (nt && nb && (nt === nb || nt.includes(nb) || nb.includes(nt))) {
+      cleanBody = cleanBody.slice(bracketMatch[0].length).trim();
+    }
   }
+  cleanBody = cleanBody.replace(WIRE_LEAD_RE, '').trim();
   return cleanBody;
+}
+
+function cleanNewsExcerpt(title?: string, body?: string): string {
+  const stripped = stripLeadingDuplicateTitle(title, body);
+  if (!stripped || isRedundantNewsBody(title, stripped)) return '';
+  return stripped;
 }
 
 function isRedundantNewsBody(title?: string, body?: string): boolean {
@@ -1816,6 +2045,7 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
 
   const [selectedGroup, setSelectedGroup] = useState<string>('全部');
   const [discoveryMode, setDiscoveryMode] = useState<'flash' | 'opinions'>('flash');
+  const [opinionKindFilter, setOpinionKindFilter] = useState<'all' | 'wechat' | 'meeting' | 'report'>('all');
   const [opinionsLoading, setOpinionsLoading] = useState(false);
   const [opinionsError, setOpinionsError] = useState('');
   const [opinionsData, setOpinionsData] = useState<{
@@ -1824,24 +2054,19 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
     stale: boolean;
     status_message: string;
     retrieved_at?: string;
-    items: Array<{
-      id: string;
-      kind: string;
-      kind_label: string;
-      title: string;
-      summary: string;
-      author: string;
-      published_at?: string | null;
-      sector: string;
-      url?: string | null;
-      matched_themes?: Array<{
-        id: string;
-        rank?: string;
-        name: string;
-        return_5d?: number | null;
-      }>;
-    }>;
+    count?: number;
+    counts?: Record<string, number>;
+    items: OpinionItem[];
   } | null>(null);
+  const [selectedOpinion, setSelectedOpinion] = useState<OpinionItem | null>(null);
+  const [opinionDetail, setOpinionDetail] = useState<OpinionDetail | null>(null);
+  const [opinionDetailLoading, setOpinionDetailLoading] = useState(false);
+  const [opinionDetailError, setOpinionDetailError] = useState('');
+  const opinionDrawerRef = useRef<HTMLElement>(null);
+  const opinionOpenerRef = useRef<HTMLElement | null>(null);
+  const wasOpinionDrawerOpenRef = useRef(false);
+  const opinionDetailAbortRef = useRef<AbortController | null>(null);
+  const opinionDetailReqGenRef = useRef(0);
   const [readerOpen, setReaderOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [visibleLimit, setVisibleLimit] = useState(30);
@@ -1870,6 +2095,61 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
       });
   };
 
+  const closeOpinionDetail = () => {
+    opinionDetailAbortRef.current?.abort();
+    opinionDetailAbortRef.current = null;
+    opinionDetailReqGenRef.current += 1;
+    setSelectedOpinion(null);
+    setOpinionDetail(null);
+    setOpinionDetailLoading(false);
+    setOpinionDetailError('');
+  };
+
+  const openOpinionDetail = (op: OpinionItem) => {
+    opinionDetailAbortRef.current?.abort();
+    const controller = new AbortController();
+    opinionDetailAbortRef.current = controller;
+    const reqGen = ++opinionDetailReqGenRef.current;
+
+    setSelectedOpinion(op);
+    setOpinionDetail(null);
+    setOpinionDetailError('');
+
+    if (op.has_detail === false) {
+      setOpinionDetailLoading(false);
+      return;
+    }
+
+    const detailId = op.detail_id || op.id;
+    setOpinionDetailLoading(true);
+    void fetch(
+      `/api/research/discovery/opinions/detail?kind=${encodeURIComponent(op.kind)}&id=${encodeURIComponent(detailId)}`,
+      {
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      },
+    )
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((json: OpinionDetail) => {
+        if (opinionDetailReqGenRef.current !== reqGen) return;
+        setOpinionDetail(json);
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted || opinionDetailReqGenRef.current !== reqGen) return;
+        const msg = err instanceof Error && err.message ? err.message : '读取失败';
+        setOpinionDetailError(`详情读取失败（${msg}），可重试或直接打开原文链接。`);
+      })
+      .finally(() => {
+        if (opinionDetailReqGenRef.current === reqGen) {
+          setOpinionDetailLoading(false);
+        }
+      });
+  };
+
   useEffect(() => {
     if (discoveryMode === 'opinions' && !opinionsData && !opinionsLoading) {
       loadOpinions(false);
@@ -1877,14 +2157,28 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
   }, [discoveryMode, opinionsData, opinionsLoading]);
 
   useEffect(() => {
+    if (discoveryMode === 'opinions' && selectedGroup === '__priority__') {
+      setSelectedGroup('全部');
+    }
+  }, [discoveryMode, selectedGroup]);
+
+  useEffect(() => {
     if (isDrawerOpen) {
       setReaderOpen(false);
+      closeOpinionDetail();
     }
   }, [isDrawerOpen]);
 
   useEffect(() => {
+    if (discoveryMode !== 'opinions') {
+      closeOpinionDetail();
+    }
+  }, [discoveryMode]);
+
+  useEffect(() => {
     return () => {
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      opinionDetailAbortRef.current?.abort();
     };
   }, []);
 
@@ -1974,8 +2268,97 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
     };
   }, [isDrawerOpen]);
 
+  const isOpinionDrawerOpen = Boolean(selectedOpinion);
+
+  useEffect(() => {
+    const pageEl = pageRef.current;
+    if (!isOpinionDrawerOpen) {
+      if (wasOpinionDrawerOpenRef.current) {
+        wasOpinionDrawerOpenRef.current = false;
+        const prior = opinionOpenerRef.current;
+        opinionOpenerRef.current = null;
+        if (prior && prior.isConnected) {
+          prior.focus({ preventScroll: true });
+        }
+      }
+      return;
+    }
+
+    wasOpinionDrawerOpenRef.current = true;
+    if (!opinionOpenerRef.current && document.activeElement instanceof HTMLElement) {
+      opinionOpenerRef.current = document.activeElement;
+    }
+
+    const modifiedInert: HTMLElement[] = [];
+    const setInert = (el: Element | null) => {
+      if (!(el instanceof HTMLElement)) return;
+      if (el.inert) return;
+      el.inert = true;
+      modifiedInert.push(el);
+    };
+
+    if (pageEl) {
+      for (const child of Array.from(pageEl.children)) {
+        if (!child.classList.contains('rwb-opinion-reader-backdrop')) {
+          setInert(child);
+        }
+      }
+    }
+    for (const chrome of Array.from(document.querySelectorAll('.navigation-column, .topbar'))) {
+      setInert(chrome);
+    }
+
+    const drawerEl = opinionDrawerRef.current;
+    const titleEl = document.getElementById('rwb-opinion-reader-title');
+    if (titleEl) {
+      titleEl.focus({ preventScroll: true });
+    } else if (drawerEl) {
+      const firstFocusable = drawerEl.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+      firstFocusable?.focus({ preventScroll: true });
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeOpinionDetail();
+        return;
+      }
+      if (event.key === 'Tab' && drawerEl) {
+        const focusables = Array.from(
+          drawerEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+        ).filter((node) => !node.hasAttribute('disabled') && !node.closest('[hidden], [inert]'));
+        if (!focusables.length) {
+          event.preventDefault();
+          drawerEl.focus({ preventScroll: true });
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (event.shiftKey) {
+          if (active === first || active === drawerEl || !drawerEl.contains(active)) {
+            event.preventDefault();
+            last.focus({ preventScroll: true });
+          }
+        } else if (active === last || !drawerEl.contains(active)) {
+          event.preventDefault();
+          first.focus({ preventScroll: true });
+        }
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      for (const el of modifiedInert) {
+        el.inert = false;
+      }
+    };
+  }, [isOpinionDrawerOpen]);
+
   const watchlistItems = useMemo(() => discovery?.watchlistItems || [], [discovery?.watchlistItems]);
   const allThemes = useMemo(() => discovery?.themes || [], [discovery?.themes]);
+  const opinionItems = useMemo(() => opinionsData?.items || [], [opinionsData?.items]);
 
   const watchlistMatchesById = useMemo(() => {
     const map = new Map<string, Array<{ asset: string; name: string }>>();
@@ -1985,15 +2368,31 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
     return map;
   }, [allThemes, watchlistItems]);
 
+  const opinionWatchlistMatchesById = useMemo(() => {
+    const map = new Map<string, Array<{ asset: string; name: string }>>();
+    for (const op of opinionItems) {
+      map.set(op.id, matchOpinionWatchlist(op, watchlistItems));
+    }
+    return map;
+  }, [opinionItems, watchlistItems]);
+
   const sectorCounts = useMemo(() => {
     const counts = new Map<string, number>();
+    if (discoveryMode === 'opinions') {
+      counts.set('全部', opinionItems.length);
+      for (const op of opinionItems) {
+        const bucket = op.sector || '其他';
+        counts.set(bucket, (counts.get(bucket) || 0) + 1);
+      }
+      return counts;
+    }
     counts.set('全部', allThemes.length);
     for (const item of allThemes) {
       const bucket = item.sectorBucket || '其他';
       counts.set(bucket, (counts.get(bucket) || 0) + 1);
     }
     return counts;
-  }, [allThemes]);
+  }, [allThemes, discoveryMode, opinionItems]);
 
   const displayedThemes = useMemo(() => {
     return allThemes.filter((item) => {
@@ -2187,9 +2586,10 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
   const freshnessSummary = freshnessParts.join(' · ');
 
   const highPriorityCount = allThemes.filter((t) => t.highPriority).length;
-  const watchlistHitCount = allThemes.filter(
-    (t) => (watchlistMatchesById.get(t.id)?.length || 0) > 0,
-  ).length;
+  const watchlistHitCount =
+    discoveryMode === 'opinions'
+      ? opinionItems.filter((op) => (opinionWatchlistMatchesById.get(op.id)?.length || 0) > 0).length
+      : allThemes.filter((t) => (watchlistMatchesById.get(t.id)?.length || 0) > 0).length;
 
   const drawer = discovery.drawer;
   const rDraft = drawer?.researchDraft;
@@ -2208,6 +2608,7 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
   );
   const otherSectorCount = sectorCounts.get('其他') || 0;
   const isInitialLoading =
+    discoveryMode === 'flash' &&
     allThemes.length === 0 &&
     (Boolean(props.loading) || discovery.emptyState?.code === 'loading');
 
@@ -2259,16 +2660,18 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
               <span className="rwb-wl-subnav-cnt">{sectorCounts.get('全部') || 0}</span>
             ) : null}
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={selectedGroup === '__priority__'}
-            className={`rwb-wl-subnav-tab${selectedGroup === '__priority__' ? ' is-active' : ''}`}
-            onClick={() => setSelectedGroup('__priority__')}
-          >
-            重点
-            {highPriorityCount > 0 ? <span className="rwb-wl-subnav-cnt is-accent">{highPriorityCount}</span> : null}
-          </button>
+          {discoveryMode !== 'opinions' ? (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={selectedGroup === '__priority__'}
+              className={`rwb-wl-subnav-tab${selectedGroup === '__priority__' ? ' is-active' : ''}`}
+              onClick={() => setSelectedGroup('__priority__')}
+            >
+              重点
+              {highPriorityCount > 0 ? <span className="rwb-wl-subnav-cnt is-accent">{highPriorityCount}</span> : null}
+            </button>
+          ) : null}
           <button
             type="button"
             role="tab"
@@ -2288,10 +2691,13 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
               type="button"
               role="tab"
               aria-selected={selectedGroup === sec}
+              aria-label={sec}
+              title={sec}
+              data-sector={sec}
               className={`rwb-wl-subnav-tab${selectedGroup === sec ? ' is-active' : ''}`}
               onClick={() => setSelectedGroup(sec)}
             >
-              {sec}
+              {shortSectorLabel(sec)}
               <span className="rwb-wl-subnav-cnt">{sectorCounts.get(sec) || 0}</span>
             </button>
           ))}
@@ -2304,10 +2710,13 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
               type="button"
               role="tab"
               aria-selected={selectedGroup === sec}
+              aria-label={sec}
+              title={sec}
+              data-sector={sec}
               className={`rwb-wl-subnav-tab${selectedGroup === sec ? ' is-active' : ''}`}
               onClick={() => setSelectedGroup(sec)}
             >
-              {sec}
+              {shortSectorLabel(sec)}
               <span className="rwb-wl-subnav-cnt">{sectorCounts.get(sec) || 0}</span>
             </button>
           ))}
@@ -2387,13 +2796,56 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
 
       {discoveryMode === 'opinions' ? (
         <div className="rwb-opinions-panel" data-discovery-opinions="true">
+          {(() => {
+            const countOfKind = (k: string) => opinionItems.filter((item) => item.kind === k).length;
+            const kindPills: Array<{
+              id: 'all' | 'wechat' | 'meeting' | 'report';
+              label: string;
+              count: number;
+            }> = [
+              { id: 'all', label: '全部', count: opinionsData?.counts?.all ?? opinionItems.length },
+              { id: 'wechat', label: '投研公众号', count: opinionsData?.counts?.wechat ?? countOfKind('wechat') },
+              { id: 'meeting', label: '路演与纪要', count: opinionsData?.counts?.meeting ?? countOfKind('meeting') },
+              { id: 'report', label: '卖方晨会/研报', count: opinionsData?.counts?.report ?? countOfKind('report') },
+            ];
+            return (
+              <div className="rwb-opinions-toolbar" data-opinions-filter-bar="true">
+                <div className="rwb-opinions-filter-pills" role="group" aria-label="机构观点类型筛选">
+                  {kindPills.map((pill) => (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      className={`rwb-opinions-filter-pill${opinionKindFilter === pill.id ? ' is-active' : ''}`}
+                      aria-pressed={opinionKindFilter === pill.id}
+                      data-opinions-kind={pill.id}
+                      onClick={() => setOpinionKindFilter(pill.id)}
+                    >
+                      <span>{pill.label}</span>
+                      <span className="rwb-opinions-filter-cnt">{pill.count}</span>
+                    </button>
+                  ))}
+                </div>
+                {opinionsData?.retrieved_at ? (
+                  <span className="rwb-opinions-updated">
+                    {formatOpinionClock(opinionsData.retrieved_at)} 北京时间
+                  </span>
+                ) : null}
+              </div>
+            );
+          })()}
+
           {opinionsError ? <StatusBanner tone="danger">{opinionsError}</StatusBanner> : null}
           {opinionsData?.quiet_hours ? (
             <StatusBanner tone="info">{opinionsData.status_message}</StatusBanner>
           ) : opinionsData?.status === 'unavailable' ? (
             <StatusBanner tone="warning">{opinionsData.status_message}</StatusBanner>
+          ) : opinionsData?.stale ? (
+            <StatusBanner tone="warning">
+              {opinionsData.status_message || '当前展示缓存快照，上游暂无最新更新，可点击右上角刷新重试。'}
+            </StatusBanner>
           ) : null}
-          {opinionsLoading && !opinionsData?.items?.length ? (
+
+          {opinionsLoading && !opinionItems.length ? (
             <div className="rwb-news-skeleton-list" role="status" aria-label="正在加载机构观点">
               {[0, 1, 2, 3].map((idx) => (
                 <div key={idx} className="rwb-news-skeleton-card" aria-hidden="true">
@@ -2405,99 +2857,345 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
             </div>
           ) : (() => {
             const q = (discovery.query || '').trim().toLowerCase();
-            const filteredOpinions = (opinionsData?.items || []).filter((op) => {
-              if (
+            const filteredOpinions = opinionItems.filter((op) => {
+              if (opinionKindFilter !== 'all' && op.kind !== opinionKindFilter) {
+                return false;
+              }
+              if (selectedGroup === '__watchlist__') {
+                if ((opinionWatchlistMatchesById.get(op.id)?.length || 0) === 0) return false;
+              } else if (
                 selectedGroup !== '全部' &&
                 selectedGroup !== '__priority__' &&
-                selectedGroup !== '__watchlist__' &&
-                op.sector !== selectedGroup
+                (op.sector || '其他') !== selectedGroup
               ) {
                 return false;
               }
               if (q) {
-                const hay = `${op.title} ${op.summary} ${op.author} ${op.sector}`.toLowerCase();
+                const hay = [
+                  op.title,
+                  op.summary,
+                  op.author,
+                  op.broker || '',
+                  op.industry || '',
+                  op.stock_name || '',
+                  op.stock_code || '',
+                  op.sector,
+                  ...(op.tags || []),
+                ]
+                  .join(' ')
+                  .toLowerCase();
                 if (!hay.includes(q)) return false;
               }
               return true;
             });
             if (!filteredOpinions.length) {
+              const hasActiveFilter =
+                opinionKindFilter !== 'all' || selectedGroup !== '全部' || Boolean(q);
               return (
-                <section className="d-empty" role="status">
-                  <h2>暂无匹配的机构观点</h2>
+                <StateView
+                  variant="empty"
+                  title="暂无匹配的机构观点"
+                  action={
+                    hasActiveFilter ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          setOpinionKindFilter('all');
+                          setSelectedGroup('全部');
+                          props.onDiscoveryAction?.('query', '');
+                        }}
+                      >
+                        重置筛选
+                      </Button>
+                    ) : undefined
+                  }
+                >
                   <p>
                     {opinionsData?.quiet_hours
-                      ? '知丘夜间静默窗口（22:30–07:30）期间暂停新拉取，07:30 后自动更新；可切回「快讯电报」继续看 24 小时电报流。'
-                      : '可切换分类、清空搜索词，或点击右上角刷新同步最新知丘投研公众号与早报观点。'}
+                      ? '知丘夜间静默窗口（22:30–07:30）暂停新拉取，07:30 后自动更新；可切回「快讯电报」继续看 24 小时电报流。'
+                      : '当前筛选条件下暂无记录，可切换观点类型、板块分类或清空搜索词。'}
                   </p>
-                </section>
+                </StateView>
               );
             }
+            const featuredReportsAndMeetings = opinionItems
+              .filter((op) => op.kind === 'report' || op.kind === 'meeting')
+              .slice(0, 6);
+            const opinionIndustryCounts = (() => {
+              const m = new Map<string, number>();
+              for (const op of opinionItems) {
+                const ind = (op.industry || op.sector || '').trim();
+                if (ind && ind !== '其他') m.set(ind, (m.get(ind) || 0) + 1);
+              }
+              return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+            })();
             return (
-              <div className="rwb-news-feed">
-                {filteredOpinions.map((op) => {
-                  const extUrl = sanitizeHref(op.url || undefined);
-                  return (
-                    <article key={op.id} className="rwb-news-card rwb-opinion-card">
-                      <div className="rwb-news-card-meta">
-                        <span className="rwb-news-source-tag is-opinion">{op.kind_label}</span>
-                        <span className="rwb-opinion-author">{op.author}</span>
-                        <span className="rwb-news-sector-tag">{op.sector}</span>
-                        {op.published_at ? (
-                          <time className="rwb-news-clock">{op.published_at.slice(0, 16).replace('T', ' ')}</time>
-                        ) : null}
-                      </div>
-                      <h3 className="rwb-news-card-title">{op.title}</h3>
-                      {op.summary ? <p className="rwb-news-card-excerpt">{op.summary}</p> : null}
-                      <div className="rwb-news-card-foot">
-                        <div className="rwb-news-stock-row">
-                          {(op.matched_themes || []).map((mt) => {
-                            const r5 = formatPctChip(mt.return_5d);
-                            return (
-                              <a
-                                key={mt.id}
-                                className="rwb-news-theme-chip"
-                                href={`#/intel/hot?theme=${encodeURIComponent(mt.id)}`}
-                              >
-                                🔥 {mt.rank ? `#${mt.rank} ` : ''}
-                                {mt.name}
-                                {r5 ? <b className={`is-${r5.tone}`}>{r5.text}</b> : null}
-                              </a>
-                            );
-                          })}
-                        </div>
-                        <div className="rwb-opinion-actions">
-                          {extUrl ? (
-                            <a
-                              className="d-text-button"
-                              href={extUrl}
-                              {...safeExternalProps(extUrl)}
-                            >
-                              阅读原文 ↗
-                            </a>
-                          ) : null}
-                          <button
-                            type="button"
-                            className="d-text-button"
-                            onClick={() => {
-                              if (typeof window === 'undefined') return;
-                              window.dispatchEvent(
-                                new CustomEvent('rwb:harness-open', {
-                                  detail: {
-                                    groupId: mapDiscoveryCategoryToInstituteGroup(op.sector),
-                                    prompt: `请对机构观点「${op.title}」（来源：${op.author}）做买方增量拆解与证伪核验：\n${op.summary || ''}`,
-                                    statusMessage: `已带入机构观点「${op.title}」到 Harness（未自动发送）`,
-                                  },
-                                }),
-                              );
-                            }}
+              <div className="rwb-news-layout rwb-opinions-layout">
+                <div className="rwb-news-feed rwb-opinions-main">
+                  {filteredOpinions.map((op) => {
+                    const extUrl = sanitizeHref(op.url || undefined);
+                    const wlMatches = opinionWatchlistMatchesById.get(op.id) || [];
+                    const kindClass =
+                      op.kind === 'meeting'
+                        ? 'is-meeting'
+                        : op.kind === 'report'
+                          ? 'is-report'
+                          : 'is-opinion';
+                    const hasDetail = op.has_detail !== false;
+                    const rawSubTag = (op.source_tag || op.doc_category || '').trim();
+                    const extraSubTag =
+                      rawSubTag && !OPINION_NOISE_TAGS.has(rawSubTag) && rawSubTag !== op.kind_label
+                        ? rawSubTag
+                        : '';
+                    const seenCodes = new Set<string>();
+                    const stockChips: Array<{ code: string; label: string; isWatch: boolean }> = [];
+                    for (const w of wlMatches.slice(0, 2)) {
+                      const up = w.asset.trim().toUpperCase();
+                      const base = up.split('.')[0];
+                      if (!seenCodes.has(up) && !seenCodes.has(base)) {
+                        seenCodes.add(up);
+                        seenCodes.add(base);
+                        stockChips.push({
+                          code: w.asset,
+                          label: `${w.name} ${w.asset.split('.')[0]}`,
+                          isWatch: true,
+                        });
+                      }
+                    }
+                    if (op.stock_code) {
+                      const up = op.stock_code.trim().toUpperCase();
+                      const base = up.split('.')[0];
+                      if (!seenCodes.has(up) && !seenCodes.has(base)) {
+                        seenCodes.add(up);
+                        seenCodes.add(base);
+                        stockChips.push({
+                          code: op.stock_code,
+                          label: op.stock_name ? `${op.stock_name} ${op.stock_code}` : op.stock_code,
+                          isWatch: false,
+                        });
+                      }
+                    }
+                    for (const code of op.asset_codes || []) {
+                      const up = code.trim().toUpperCase();
+                      const base = up.split('.')[0];
+                      if (!seenCodes.has(up) && !seenCodes.has(base) && stockChips.length < 4) {
+                        seenCodes.add(up);
+                        seenCodes.add(base);
+                        stockChips.push({ code, label: code, isWatch: false });
+                      }
+                    }
+                    const cleanTags = (op.tags || []).filter(
+                      (t) =>
+                        t &&
+                        !OPINION_NOISE_TAGS.has(t) &&
+                        t !== op.industry &&
+                        t !== op.sector &&
+                        t !== op.author &&
+                        t !== op.broker,
+                    );
+                    const isActiveCard =
+                      selectedOpinion?.id === op.id && selectedOpinion?.kind === op.kind;
+                    return (
+                      <article
+                        key={`${op.kind}-${op.id}`}
+                        className={`rwb-news-card rwb-opinion-card${isActiveCard ? ' is-selected' : ''}`}
+                        onClick={() => {
+                          if (hasDetail) openOpinionDetail(op);
+                        }}
+                      >
+                        <div className="rwb-news-card-meta">
+                          <time
+                            className="rwb-news-clock"
+                            data-tooltip={formatOpinionClock(op.published_at, true)}
                           >
-                            AI 解读 ›
-                          </button>
+                            {formatOpinionClock(op.published_at)}
+                          </time>
+                          <span className={`rwb-news-source-tag ${kindClass}`}>{op.kind_label}</span>
+                          <span className="rwb-opinion-author">{op.author}</span>
+                          {op.broker && op.broker !== op.author ? (
+                            <span className="rwb-opinion-broker">{op.broker}</span>
+                          ) : null}
+                          {extraSubTag ? <span className="rwb-opinion-tag">{extraSubTag}</span> : null}
+                          {op.industry || (op.sector && op.sector !== '其他') ? (
+                            <span className="rwb-news-sector-tag">{op.industry || op.sector}</span>
+                          ) : null}
+                          {typeof op.pages === 'number' && op.pages > 0 ? (
+                            <span className="rwb-opinion-tag">{op.pages}页</span>
+                          ) : null}
+                          {op.has_pdf ? <span className="rwb-opinion-tag is-pdf">PDF</span> : null}
+                          {wlMatches.length ? <span className="rwb-news-watch-tag">自选</span> : null}
                         </div>
+                        <h3 className="rwb-news-card-title">
+                          {hasDetail ? (
+                            <button
+                              type="button"
+                              className="rwb-opinion-card-title-btn"
+                              data-opinion-open={op.id}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                opinionOpenerRef.current = e.currentTarget;
+                                openOpinionDetail(op);
+                              }}
+                            >
+                              {op.title}
+                            </button>
+                          ) : (
+                            op.title
+                          )}
+                        </h3>
+                        {op.summary ? (
+                          <p className="rwb-news-card-excerpt">{op.summary}</p>
+                        ) : null}
+                        {cleanTags.length ? (
+                          <div className="rwb-opinion-cue-row">
+                            {cleanTags.slice(0, 3).map((tag) => (
+                              <span key={tag} className="rwb-opinion-tag">
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
+                        <div className="rwb-news-card-foot">
+                          <div
+                            className="rwb-news-stock-row"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {stockChips.map((chip) => (
+                              <a
+                                key={chip.code}
+                                className={`rwb-news-stock-chip${chip.isWatch ? ' is-watch' : ''}`}
+                                href={buildDiscoveryAssetHref(chip.code, 'stock', 'overview')}
+                              >
+                                {chip.label}
+                              </a>
+                            ))}
+                            {(op.matched_themes || []).map((mt) => {
+                              const r5 = formatPctChip(mt.return_5d);
+                              return (
+                                <a
+                                  key={mt.id}
+                                  className="rwb-news-theme-chip"
+                                  href={`#/intel/hot?theme=${encodeURIComponent(mt.id)}`}
+                                >
+                                  {mt.rank ? `#${mt.rank} ` : ''}
+                                  {mt.name}
+                                  {r5 ? <b className={`is-${r5.tone}`}>{r5.text}</b> : null}
+                                </a>
+                              );
+                            })}
+                          </div>
+                          <div
+                            className="rwb-opinion-actions rwb-hover-actions"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {hasDetail ? (
+                              <button
+                                type="button"
+                                className="d-text-button"
+                                data-opinion-detail={op.id}
+                                onClick={(e) => {
+                                  opinionOpenerRef.current = e.currentTarget;
+                                  openOpinionDetail(op);
+                                }}
+                              >
+                                {op.kind === 'meeting' ? '纪要' : '全文'}
+                              </button>
+                            ) : null}
+                            {extUrl ? (
+                              <a
+                                className="d-text-button"
+                                href={extUrl}
+                                {...safeExternalProps(extUrl)}
+                              >
+                                原文 ↗
+                              </a>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="d-text-button is-accent"
+                              onClick={() => {
+                                if (typeof window === 'undefined') return;
+                                window.dispatchEvent(
+                                  new CustomEvent('rwb:harness-open', {
+                                    detail: {
+                                      groupId: mapDiscoveryCategoryToInstituteGroup(op.sector),
+                                      prompt: buildOpinionHarnessPrompt(op),
+                                      statusMessage: `已带入机构观点「${op.title}」到 Harness（未自动发送）`,
+                                    },
+                                  }),
+                                );
+                              }}
+                            >
+                              AI 解读
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+
+                <aside className="rwb-news-sidebar rwb-opinions-sidebar" aria-label="机构研报与行业聚焦">
+                  {featuredReportsAndMeetings.length ? (
+                    <section className="rwb-news-side-card">
+                      <h2 className="rwb-news-side-title">研报与纪要速览</h2>
+                      <ol className="rwb-news-rank-list">
+                        {featuredReportsAndMeetings.map((op, idx) => (
+                          <li key={`side-${op.kind}-${op.id}`}>
+                            <button
+                              type="button"
+                              className="rwb-news-rank-btn rwb-opinion-side-btn"
+                              onClick={(e) => {
+                                opinionOpenerRef.current = e.currentTarget;
+                                openOpinionDetail(op);
+                              }}
+                            >
+                              <span className={`rwb-news-rank-num${idx < 3 ? ' is-top3' : ''}`}>
+                                {idx + 1}
+                              </span>
+                              <span className="rwb-opinion-side-content">
+                                <span className="rwb-news-rank-text">{op.title}</span>
+                                <span
+                                  className="rwb-opinion-side-meta"
+                                  data-tooltip={`${op.broker || op.author}${op.has_pdf ? ' · PDF' : ''}${op.pages ? ` · ${op.pages}页` : ''}`}
+                                >
+                                  {op.broker || op.author}
+                                  {op.has_pdf ? ' · PDF' : ''}
+                                  {op.pages ? ` · ${op.pages}页` : ''}
+                                </span>
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ol>
+                    </section>
+                  ) : null}
+
+                  {opinionIndustryCounts.length ? (
+                    <section className="rwb-news-side-card">
+                      <h2 className="rwb-news-side-title">机构覆盖热点</h2>
+                      <div className="rwb-opinion-topic-cloud">
+                        {opinionIndustryCounts.map(([ind, cnt]) => (
+                          <button
+                            key={ind}
+                            type="button"
+                            className={`rwb-opinion-topic-chip${discovery.query === ind ? ' is-active' : ''}`}
+                            onClick={() =>
+                              props.onDiscoveryFilterChange?.(
+                                'query',
+                                discovery.query === ind ? '' : ind,
+                              )
+                            }
+                          >
+                            <span>{ind}</span>
+                            <b>{cnt}</b>
+                          </button>
+                        ))}
                       </div>
-                    </article>
-                  );
-                })}
+                    </section>
+                  ) : null}
+                </aside>
               </div>
             );
           })()}
@@ -2575,6 +3273,7 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                   (code) => !wlMatches.some((w) => w.asset === code),
                 );
                 const isCls = item.sourceChannel === 'cls';
+                const cleanDesc = cleanNewsExcerpt(item.title || item.name, item.description);
                 return (
                   <article
                     key={item.id}
@@ -2590,19 +3289,21 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                       <span className={`rwb-news-source-tag${isCls ? ' is-cls' : ''}`}>
                         {item.publisher || '公开来源'}
                       </span>
-                      <span className="rwb-news-sector-tag">
-                        {item.sectorBucket || item.category || '综合'}
-                      </span>
+                      {item.sectorBucket && item.sectorBucket !== '其他' ? (
+                        <span className="rwb-news-sector-tag">
+                          {shortSectorLabel(item.sectorBucket)}
+                        </span>
+                      ) : null}
                       {item.highPriority ? (
-                        <span className="rwb-news-priority-tag">高优先</span>
+                        <span className="rwb-news-priority-tag">重点</span>
                       ) : null}
                       {wlMatches.length ? (
-                        <span className="rwb-news-watch-tag">自选相关</span>
+                        <span className="rwb-news-watch-tag">自选</span>
                       ) : null}
                     </div>
                     <h3 className="rwb-news-card-title">{item.title || item.name}</h3>
-                    {item.description ? (
-                      <p className="rwb-news-card-excerpt">{item.description}</p>
+                    {cleanDesc ? (
+                      <p className="rwb-news-card-excerpt">{cleanDesc}</p>
                     ) : null}
                     <div className="rwb-news-card-foot">
                       <div
@@ -2636,14 +3337,45 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                               href={`#/intel/hot?theme=${encodeURIComponent(mt.id)}`}
                               title={`跳转热点洞察：${mt.name}${mt.stageLabel ? `（${mt.stageLabel}）` : ''}`}
                             >
-                              🔥 {mt.rank ? `#${mt.rank} ` : ''}
+                              {mt.rank ? `#${mt.rank} ` : ''}
                               {mt.name}
                               {r5 ? <b className={`is-${r5.tone}`}>{r5.text}</b> : null}
                             </a>
                           );
                         })}
                       </div>
-                      <span className="rwb-news-card-cta">读全文 / AI速览 ›</span>
+                      <div
+                        className="rwb-opinion-actions rwb-hover-actions"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          className="d-text-button"
+                          onClick={() => openCardReader(item.id)}
+                        >
+                          全文
+                        </button>
+                        <button
+                          type="button"
+                          className="d-text-button is-accent"
+                          onClick={() => {
+                            if (typeof window === 'undefined') return;
+                            window.dispatchEvent(
+                              new CustomEvent('rwb:harness-open', {
+                                detail: {
+                                  groupId: mapDiscoveryCategoryToInstituteGroup(
+                                    item.sectorBucket || item.category,
+                                  ),
+                                  prompt: buildNewsAiQuickPrompt(item),
+                                  statusMessage: `已带入资讯「${(item.title || item.name || '').slice(0, 20)}」到 Harness（未自动发送）`,
+                                },
+                              }),
+                            );
+                          }}
+                        >
+                          AI 解读
+                        </button>
+                      </div>
                     </div>
                   </article>
                 );
@@ -2715,27 +3447,38 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
               </div>
             ) : watchlistStats.length ? (
               <div className="rwb-news-watch-list">
-                {watchlistStats.slice(0, 8).map((w) => (
-                  <div key={w.asset} className="rwb-news-watch-row">
-                    <a
-                      className="rwb-news-watch-link"
-                      href={buildDiscoveryAssetHref(w.asset, w.assetType || 'stock', 'overview')}
-                    >
-                      <strong>{w.name}</strong>
-                      <span>{w.asset}</span>
-                    </a>
-                    <button
-                      type="button"
-                      className={`rwb-news-watch-hit${w.hits > 0 ? ' has-hits' : ''}`}
+                {[...watchlistStats]
+                  .sort((a, b) => b.hits - a.hits)
+                  .slice(0, 8)
+                  .map((w) => (
+                    <div
+                      key={w.asset}
+                      className={`rwb-news-watch-row${w.hits > 0 ? ' has-hits' : ''}`}
                       onClick={() =>
                         props.onDiscoveryFilterChange?.('query', w.name || w.asset.split('.')[0])
                       }
-                      title={`按 ${w.name} 筛选资讯`}
                     >
-                      {w.hits > 0 ? `${w.hits} 条动态` : '搜资讯'}
-                    </button>
-                  </div>
-                ))}
+                      <a
+                        className="rwb-news-watch-link"
+                        href={buildDiscoveryAssetHref(w.asset, w.assetType || 'stock', 'overview')}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <strong>{w.name}</strong>
+                        <span>{w.asset.split('.')[0]}</span>
+                      </a>
+                      <button
+                        type="button"
+                        className={`rwb-news-watch-hit${w.hits > 0 ? ' has-hits' : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          props.onDiscoveryFilterChange?.('query', w.name || w.asset.split('.')[0]);
+                        }}
+                        title={`按 ${w.name} 筛选资讯`}
+                      >
+                        {w.hits > 0 ? `${w.hits} 条` : '筛资讯'}
+                      </button>
+                    </div>
+                  ))}
               </div>
             ) : (
               <p className="d-inline-note">暂未添加自选股，前往资产页添加后自动联动监测。</p>
@@ -2904,6 +3647,318 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
           </aside>
         </div>
       ) : null}
+
+      {selectedOpinion && !drawer && discoveryMode === 'opinions' ? (() => {
+        const detail = opinionDetail;
+        const activeTitle = detail?.title || selectedOpinion.title;
+        const activeAuthor = detail?.author || selectedOpinion.author;
+        const activeBroker = detail?.broker ?? selectedOpinion.broker;
+        const activeIndustry = detail?.industry || selectedOpinion.industry || selectedOpinion.sector;
+        const activeStockCode = detail?.stock_code ?? selectedOpinion.stock_code;
+        const activeStockName = detail?.stock_name ?? selectedOpinion.stock_name;
+        const activeTime = formatOpinionClock(detail?.published_at || selectedOpinion.published_at, true);
+        const activeUrl = sanitizeHref(detail?.url || selectedOpinion.url || undefined);
+        const detailKindClass =
+          selectedOpinion.kind === 'meeting'
+            ? 'is-meeting'
+            : selectedOpinion.kind === 'report'
+              ? 'is-report'
+              : 'is-opinion';
+        const distinctSummary =
+          (detail?.summary || selectedOpinion.summary || '').trim() &&
+          (detail?.summary || selectedOpinion.summary || '').trim() !== (detail?.content || '').trim()
+            ? (detail?.summary || selectedOpinion.summary || '').trim()
+            : '';
+        const contentParagraphs = (detail?.content || '')
+          .split(/\r?\n+/)
+          .map((p) => p.trim())
+          .filter(Boolean);
+
+        return (
+          <div
+            className="d-drawer-backdrop rwb-opinion-reader-backdrop"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) closeOpinionDetail();
+            }}
+          >
+            <aside
+              ref={opinionDrawerRef}
+              className="d-drawer rwb-news-reader-drawer rwb-opinion-reader-drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="rwb-opinion-reader-title"
+              data-opinion-reader="true"
+            >
+              <div className="rwb-reader-topbar">
+                <div className="rwb-opinion-reader-meta">
+                  <span className={`rwb-news-source-tag ${detailKindClass}`}>
+                    {selectedOpinion.kind_label}
+                  </span>
+                  <span className="rwb-opinion-author">{activeAuthor}</span>
+                  {activeBroker && activeBroker !== activeAuthor ? (
+                    <span className="rwb-opinion-broker">{activeBroker}</span>
+                  ) : null}
+                  <time className="rwb-news-clock">{activeTime}</time>
+                </div>
+
+                <div className="rwb-reader-topbar-right">
+                  {activeUrl ? (
+                    <a
+                      className="rwb-reader-ext-link"
+                      href={activeUrl}
+                      {...safeExternalProps(activeUrl)}
+                    >
+                      原文 ↗
+                    </a>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="d-close rwb-reader-close"
+                    aria-label="关闭观点阅读抽屉"
+                    onClick={closeOpinionDetail}
+                  >
+                    <ShellIcon name="close" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="d-drawer-body rwb-reader-scroll">
+                <article className="rwb-reader-article">
+                  <div className="rwb-news-card-meta rwb-reader-badges">
+                    {activeIndustry ? <span className="rwb-news-sector-tag">{activeIndustry}</span> : null}
+                    {activeStockCode ? (
+                      <a
+                        className="rwb-news-stock-chip"
+                        href={buildDiscoveryAssetHref(
+                          activeStockCode,
+                          'stock',
+                          'overview',
+                        )}
+                      >
+                        {[activeStockName, activeStockCode].filter(Boolean).join(' ')}
+                      </a>
+                    ) : activeStockName ? (
+                      <span className="rwb-opinion-tag">{activeStockName}</span>
+                    ) : null}
+                    {detail?.rating ? <span className="rwb-opinion-tag">评级：{detail.rating}</span> : null}
+                    {detail?.duration ? <span className="rwb-opinion-tag">时长：{detail.duration}</span> : null}
+                    {typeof detail?.has_read_right === 'boolean' ? (
+                      <span className="rwb-opinion-tag">
+                        {detail.has_read_right ? '可读原文' : '仅元信息权限'}
+                      </span>
+                    ) : null}
+                    {typeof detail?.has_download_right === 'boolean' && detail.has_download_right ? (
+                      <span className="rwb-opinion-tag">可下载附件</span>
+                    ) : null}
+                  </div>
+
+                  <h2 id="rwb-opinion-reader-title" className="rwb-reader-title" tabIndex={-1}>
+                    {activeTitle}
+                  </h2>
+
+                  {detail?.original_title && detail.original_title !== activeTitle ? (
+                    <p className="rwb-reader-flash-note">原标题：{detail.original_title}</p>
+                  ) : null}
+
+                  {opinionDetailLoading ? (
+                    <div className="rwb-inline-skel-rows" role="status" aria-label="正在加载正文详情">
+                      <div className="rwb-skel-bar is-hero-title" />
+                      <div className="rwb-skel-bar is-line" />
+                      <div className="rwb-skel-bar is-line" />
+                      <div className="rwb-skel-bar is-line is-short" />
+                    </div>
+                  ) : null}
+
+                  {opinionDetailError ? (
+                    <StatusBanner
+                      tone="danger"
+                      actions={
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => openOpinionDetail(selectedOpinion)}
+                        >
+                          重试
+                        </Button>
+                      }
+                    >
+                      {opinionDetailError}
+                    </StatusBanner>
+                  ) : null}
+
+                  {!opinionDetailLoading && detail && detail.status !== 'ready' && detail.note ? (
+                    <StatusBanner
+                      tone={detail.status === 'quiet_hours' ? 'info' : 'warning'}
+                    >
+                      {detail.note}
+                    </StatusBanner>
+                  ) : null}
+
+                  {selectedOpinion.kind === 'meeting' ? (
+                    <>
+                      {detail?.content ? (
+                        <div className="rwb-reader-body rwb-opinion-markdown">
+                          <SafeMarkdown content={detail.content} />
+                        </div>
+                      ) : (
+                        <>
+                          {distinctSummary ? (
+                            <div className="rwb-reader-callout">
+                              <span className="rwb-reader-callout-label">纪要摘要</span>
+                              <p>{distinctSummary}</p>
+                            </div>
+                          ) : null}
+                          {detail?.speakers?.length ? (
+                            <section className="rwb-opinion-detail-block">
+                              <h4>发言人纪要</h4>
+                              <div className="rwb-opinion-detail-list">
+                                {detail.speakers.map((sp, idx) => (
+                                  <div key={idx} className="rwb-opinion-detail-card">
+                                    <strong>
+                                      {[sp.speaker || sp.name, sp.role, sp.org].filter(Boolean).join(' · ') ||
+                                        `发言人 ${idx + 1}`}
+                                    </strong>
+                                    {sp.summary || sp.content ? <p>{sp.summary || sp.content}</p> : null}
+                                  </div>
+                                ))}
+                              </div>
+                            </section>
+                          ) : null}
+                          {detail?.qa ? (
+                            <section className="rwb-opinion-detail-block">
+                              <h4>问答摘录</h4>
+                              <div className="rwb-reader-body rwb-opinion-markdown">
+                                <SafeMarkdown content={detail.qa} />
+                              </div>
+                            </section>
+                          ) : null}
+                        </>
+                      )}
+                    </>
+                  ) : selectedOpinion.kind === 'report' ? (
+                    <>
+                      {detail?.content ? (
+                        <div className="rwb-reader-body rwb-opinion-markdown">
+                          <SafeMarkdown content={detail.content} />
+                        </div>
+                      ) : distinctSummary ? (
+                        <div className="rwb-reader-callout">
+                          <span className="rwb-reader-callout-label">研报摘要</span>
+                          <p>{distinctSummary}</p>
+                        </div>
+                      ) : !opinionDetailLoading && !opinionDetailError ? (
+                        <p className="rwb-reader-flash-note">
+                          该研报暂无纯文本摘要，可查看附件元信息或带入 Harness 深度提炼
+                        </p>
+                      ) : null}
+
+                      {detail?.analysts?.length ? (
+                        <section className="rwb-opinion-detail-block">
+                          <h4>研究团队</h4>
+                          <div className="rwb-opinion-cue-row">
+                            {detail.analysts.map((a, idx) => (
+                              <span key={idx} className="rwb-opinion-tag">
+                                {[a.name, a.broker, a.industry].filter(Boolean).join(' · ')}
+                              </span>
+                            ))}
+                          </div>
+                        </section>
+                      ) : null}
+
+                      {detail?.attachments?.length ? (
+                        <section className="rwb-opinion-detail-block">
+                          <h4>研报附件</h4>
+                          <div className="rwb-opinion-detail-list">
+                            {detail.attachments.map((att, idx) => (
+                              <div key={att.attach_obj_id || idx} className="rwb-opinion-detail-card">
+                                <strong>{att.filename || att.name || att.title || `附件 ${idx + 1}`}</strong>
+                                <p>
+                                  {[
+                                    att.file_type ? att.file_type.toUpperCase() : '',
+                                    typeof att.pages === 'number' && att.pages > 0 ? `${att.pages} 页` : '',
+                                    formatByteSize(att.size_bytes) ||
+                                      att.size_label ||
+                                      (att.size ? String(att.size) : ''),
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ') || 'PDF 元信息'}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        </section>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>
+                      {distinctSummary ? (
+                        <div className="rwb-reader-callout">
+                          <span className="rwb-reader-callout-label">核心摘要</span>
+                          <p>{distinctSummary}</p>
+                        </div>
+                      ) : null}
+                      {contentParagraphs.length ? (
+                        <div className="rwb-reader-body">
+                          {contentParagraphs.map((para, idx) => (
+                            <p key={idx}>{para}</p>
+                          ))}
+                        </div>
+                      ) : !opinionDetailLoading &&
+                        !distinctSummary &&
+                        !opinionDetailError &&
+                        !(detail && detail.status !== 'ready' && detail.note) ? (
+                        <p className="rwb-reader-flash-note">
+                          {detail?.note || '当前来源未返回正文段落，可点击右上角跳转原文链接查看。'}
+                        </p>
+                      ) : null}
+                    </>
+                  )}
+
+                  {detail?.entities?.length ? (
+                    <div className="rwb-opinion-cue-row">
+                      {detail.entities.map((ent) => (
+                        <span key={ent} className="rwb-opinion-tag">
+                          {ent}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </article>
+
+                <section className="rwb-reader-actionbar" aria-label="机构观点操作">
+                  <Button
+                    variant="primary"
+                    onClick={() => {
+                      if (typeof window === 'undefined') return;
+                      closeOpinionDetail();
+                      window.dispatchEvent(
+                        new CustomEvent('rwb:harness-open', {
+                          detail: {
+                            groupId: mapDiscoveryCategoryToInstituteGroup(selectedOpinion.sector),
+                            prompt: buildOpinionHarnessPrompt(selectedOpinion, detail),
+                            statusMessage: `已带入机构观点「${activeTitle}」到 Harness（未自动发送）`,
+                          },
+                        }),
+                      );
+                    }}
+                  >
+                    AI 解读 ›
+                  </Button>
+                  {activeUrl ? (
+                    <a
+                      className="button"
+                      href={activeUrl}
+                      {...safeExternalProps(activeUrl)}
+                    >
+                      原文 ↗
+                    </a>
+                  ) : null}
+                </section>
+              </div>
+            </aside>
+          </div>
+        );
+      })() : null}
 
       {drawer ? (
         <div
@@ -3945,11 +5000,6 @@ function HotOverviewVisual({
             <b className="is-up">{upCount} 涨</b>
             <span aria-hidden="true">/</span>
             <b className="is-down">{downCount} 跌</b>
-            <span className="rwb-hot-heatmap-hint">
-              {chartMode === 'quadrant'
-                ? '· 横轴国盛拥挤度 · 纵轴动量 · 悬停查看详情'
-                : `· 按${metric === 'excess5d' ? '5日超额' : '5日涨跌'}排序`}
-            </span>
           </span>
         </div>
         <div className="rwb-hot-radar-controls">
@@ -4063,7 +5113,7 @@ function HotOverviewVisual({
                       .join(' · ')}
                   </span>
                 ) : null}
-                <span className="rwb-hot-quad-cta">点击进入深度拆解 ›</span>
+                <span className="rwb-hot-quad-cta">点击拆解</span>
               </div>
             ) : (
               <div className="rwb-hot-quad-axis-labels">
@@ -5000,6 +6050,8 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                 <button
                   key={sec}
                   type="button"
+                  title={sec}
+                  aria-label={sec}
                   className={`rwb-wl-subnav-tab${activeChannel === sec ? ' is-active' : ''}`}
                   aria-pressed={activeChannel === sec}
                   onClick={() => {
@@ -5007,7 +6059,7 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                     setSelectedClusterId(null);
                   }}
                 >
-                  {sec}
+                  {shortSectorLabel(sec)}
                   <span className="rwb-wl-subnav-cnt">{hotChannelCountMap.get(sec) || 0}</span>
                 </button>
               ))}
@@ -5019,6 +6071,8 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                 <button
                   key={sec}
                   type="button"
+                  title={sec}
+                  aria-label={sec}
                   className={`rwb-wl-subnav-tab${activeChannel === sec ? ' is-active' : ''}`}
                   aria-pressed={activeChannel === sec}
                   onClick={() => {
@@ -5026,7 +6080,7 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                     setSelectedClusterId(null);
                   }}
                 >
-                  {sec}
+                  {shortSectorLabel(sec)}
                   <span className="rwb-wl-subnav-cnt">{hotChannelCountMap.get(sec) || 0}</span>
                 </button>
               ))}
@@ -5177,7 +6231,7 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                         title="打包今日主线全景、甜点区与全球研读到 Harness 生成晨会简报"
                         onClick={triggerMorningBriefHarness}
                       >
-                        今日晨报 ↗
+                        今日晨报
                       </button>
                     </div>
                   </div>
@@ -5207,7 +6261,7 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                         disabled={compareClusters.length < 2}
                         onClick={() => setCompareDrawerOpen(true)}
                       >
-                        {compareClusters.length < 2 ? '再选 1 条即可对比' : '开始赔率对比 ›'}
+                        {compareClusters.length < 2 ? '再选 1 条对比' : '赔率对比'}
                       </button>
                       <button
                         type="button"
@@ -5556,11 +6610,11 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                                 </button>
                                 <button
                                   type="button"
-                                  className="rwb-hot-inline-act"
+                                  className="rwb-hot-inline-act is-accent"
                                   title="带入 Harness 深度推演"
                                   onClick={() => triggerHotHarness(c)}
                                 >
-                                  推演 ↗
+                                  推演
                                 </button>
                               </div>
                             </div>
@@ -5748,7 +6802,7 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                                 {isRemoteAihot ? (
                                   <div className="rwb-hot-side-aihot-meta">
                                     {it.quote ? <span>{it.quote}</span> : null}
-                                    <span className="rwb-hot-side-open-hint">时间线 ›</span>
+                                    <span className="rwb-hot-side-open-hint">时间线</span>
                                   </div>
                                 ) : (
                                   <>
@@ -5756,14 +6810,42 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                                       <p className="rwb-hot-side-reason">{it.reason}</p>
                                     ) : null}
                                     <div className="rwb-hot-side-item-foot">
-                                      {it.kind ? (
-                                        <span className="rwb-hot-side-source-tag">{it.kind}</span>
-                                      ) : null}
-                                      {it.quote ? (
-                                        <span className="rwb-hot-side-en-orig" title={it.quote}>
-                                          {it.quote}
-                                        </span>
-                                      ) : null}
+                                      <div className="rwb-hot-side-foot-left" onClick={(e) => e.stopPropagation()}>
+                                        {it.matchedThemes?.length ? (
+                                          it.matchedThemes.map((mt) => {
+                                            const mtRet = formatPctChip(mt.return5d);
+                                            return (
+                                              <button
+                                                key={mt.id}
+                                                type="button"
+                                                className="rwb-hot-side-theme-pill"
+                                                title={`打开关联主线「${mt.name}」`}
+                                                onClick={() => {
+                                                  setSelectedClusterId(mt.id);
+                                                  setRefKindFilter('全部');
+                                                  setDetailRightTab('events');
+                                                }}
+                                              >
+                                                <span>{mt.name}</span>
+                                                {mtRet ? (
+                                                  <b className={`is-${mtRet.tone}`}>{mtRet.text}</b>
+                                                ) : null}
+                                              </button>
+                                            );
+                                          })
+                                        ) : (
+                                          <>
+                                            {it.kind ? (
+                                              <span className="rwb-hot-side-source-tag">{it.kind}</span>
+                                            ) : null}
+                                            {it.quote ? (
+                                              <span className="rwb-hot-side-en-orig" data-tooltip={it.quote}>
+                                                {it.quote}
+                                              </span>
+                                            ) : null}
+                                          </>
+                                        )}
+                                      </div>
                                       {isDaily ? (
                                         <button
                                           type="button"
@@ -5777,41 +6859,12 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                                             );
                                           }}
                                         >
-                                          推演 ↗
+                                          推演
                                         </button>
                                       ) : null}
                                     </div>
                                   </>
                                 )}
-
-                                {it.matchedThemes?.length ? (
-                                  <div
-                                    className="rwb-hot-side-theme-links"
-                                    onClick={(e) => e.stopPropagation()}
-                                  >
-                                    {it.matchedThemes.map((mt) => {
-                                      const mtRet = formatPctChip(mt.return5d);
-                                      return (
-                                        <button
-                                          key={mt.id}
-                                          type="button"
-                                          className="rwb-hot-side-theme-pill"
-                                          title={`点击打开关联主线「${mt.name}」`}
-                                          onClick={() => {
-                                            setSelectedClusterId(mt.id);
-                                            setRefKindFilter('全部');
-                                            setDetailRightTab('events');
-                                          }}
-                                        >
-                                          <span>→ {mt.name}</span>
-                                          {mtRet ? (
-                                            <b className={`is-${mtRet.tone}`}>{mtRet.text}</b>
-                                          ) : null}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                ) : null}
                               </div>
                             );
                           })}
@@ -8503,10 +9556,13 @@ interface ResearchDocItem {
   tab_key: 'report' | 'announcement' | 'transcript' | 'local';
   title: string;
   source: string;
+  broker?: string;
+  industry?: string;
   stock_code: string;
   stock_name: string;
   published_at: string | null;
   pages: number | null;
+  has_pdf?: boolean;
   is_deep: boolean;
   is_watchlist: boolean;
   status_label: string;
@@ -8522,6 +9578,7 @@ interface ResearchDocDetail {
   title?: string;
   body: string;
   sections: Array<{ title: string; text: string }>;
+  attachments?: Array<{ filename?: string; url?: string | null; size_bytes?: number | null }>;
   pdf_url?: string | null;
   note?: string;
 }
@@ -8612,9 +9669,6 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
     'all' | 'watchlist' | 'report' | 'announcement' | 'transcript' | 'local'
   >('all');
   const [keyword, setKeyword] = useState(search?.routeQuery || '');
-  const [assetInput, setAssetInput] = useState(
-    search?.routeQuery && isTickerLike(search.routeQuery) ? search.routeQuery.trim().toUpperCase() : '',
-  );
   const [activeAsset, setActiveAsset] = useState(
     search?.routeQuery && isTickerLike(search.routeQuery) ? search.routeQuery.trim().toUpperCase() : '',
   );
@@ -8659,7 +9713,6 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
         setKeyword(nextRouteQuery);
         if (isTickerLike(nextRouteQuery)) {
           const upper = nextRouteQuery.trim().toUpperCase();
-          setAssetInput(upper);
           setActiveAsset(upper);
         }
       }
@@ -8811,19 +9864,24 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
     );
   };
 
-  const handleAssetLookupSubmit = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const cleaned = assetInput.trim().toUpperCase();
-    setActiveAsset(cleaned);
-    if (cleaned.endsWith('.US')) {
-      setActiveTab('transcript');
-    } else if (/^\d{6}/.test(cleaned)) {
-      setActiveTab('all');
+  const handleUnifiedSearchCommit = (rawValue: string) => {
+    const cleaned = rawValue.trim().toUpperCase();
+    if (cleaned && isTickerLike(cleaned)) {
+      setActiveAsset(cleaned);
+      setKeyword('');
+      if (cleaned.endsWith('.US')) {
+        setActiveTab('transcript');
+      } else {
+        setActiveTab('all');
+      }
     }
   };
 
   const triggerQuickAsset = (code: string, targetTab?: 'all' | 'announcement' | 'transcript') => {
-    setAssetInput(code);
+    if (activeAsset === code) {
+      setActiveAsset('');
+      return;
+    }
     setActiveAsset(code);
     setKeyword('');
     if (targetTab) setActiveTab(targetTab);
@@ -8834,12 +9892,12 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
     label: string;
     count: number;
   }> = [
-    { key: 'all', label: '全部文档', count: counts.all },
-    { key: 'watchlist', label: '★ 自选相关', count: counts.watchlist },
+    { key: 'all', label: '全部', count: counts.all },
+    { key: 'watchlist', label: '自选', count: counts.watchlist },
     { key: 'report', label: '卖方研报', count: counts.report },
     { key: 'announcement', label: '公司公告', count: counts.announcement },
     { key: 'transcript', label: '业绩纪要', count: counts.transcript },
-    { key: 'local', label: '本地知识库', count: counts.local },
+    { key: 'local', label: '本地库', count: counts.local },
   ];
 
   const featuredDocs = docsData?.featured || [];
@@ -8869,9 +9927,10 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
             scope="research"
             id="workbench-query"
             value={keyword}
-            ariaLabel="关键词过滤文档"
-            placeholder="搜索研报 / 公告 / 机构 / 标的…"
+            ariaLabel="搜索研报、公告或输入证券代码查询"
+            placeholder="搜研报 / 公告 / 代码回车…"
             onChange={(next) => setKeyword(next)}
+            onSubmit={handleUnifiedSearchCommit}
           />
           <RefreshButton
             iconOnly
@@ -8883,74 +9942,38 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
           />
           <button
             type="button"
-            className={`rwb-wl-text-toggle${showAdvancedSnapshot ? ' is-active' : ''}`}
+            className={`rwb-wl-text-toggle rwb-intel-subtle-toggle${showAdvancedSnapshot ? ' is-active' : ''}`}
             onClick={() => setShowAdvancedSnapshot((v) => !v)}
           >
-            {showAdvancedSnapshot ? '收起快照检索' : '快照检索'}
+            {showAdvancedSnapshot ? '收起快照' : '快照'}
           </button>
         </div>
       </div>
 
-      <div className="rwb-res-filters">
-        <form className="rwb-res-asset-form" onSubmit={handleAssetLookupSubmit}>
-          <input
-            type="text"
-            className="rwb-res-asset-input"
-            aria-label="按证券代码拉取公告或业绩纪要"
-            placeholder="查标的公告/纪要（如 600519.SH / NVDA.US）"
-            value={assetInput}
-            onChange={(e) => setAssetInput(e.currentTarget.value)}
-          />
-          <Button type="submit" variant="secondary" disabled={docsLoading}>
-            查标的
-          </Button>
-          {activeAsset ? (
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => {
-                setAssetInput('');
-                setActiveAsset('');
-              }}
-            >
-              重置
-            </Button>
-          ) : null}
-        </form>
-        <div className="rwb-res-filter-pills">
-          <SegmentedControl
-            label="时间筛选"
-            size="sm"
-            className="rwb-toolbar-segments"
-            value={dateRange}
-            options={[
-              { value: 'all', label: '全部时间' },
-              { value: '7d', label: '近7天' },
-              { value: '30d', label: '近30天' },
-            ]}
-            onChange={(val) => setDateRange(val as 'all' | '7d' | '30d')}
-          />
-          <button
-            type="button"
-            className={`rwb-intel-tab${deepOnly ? ' is-active' : ''}`}
-            onClick={() => setDeepOnly((v) => !v)}
-          >
-            仅看深度
-          </button>
-        </div>
-      </div>
-
-      {docsData?.watchlist_assets?.length ? (
+      <div className="rwb-res-compact-bar">
         <div className="rwb-res-quick-row">
-          <span className="muted small">快捷查标的：</span>
-          {docsData.watchlist_assets.slice(0, 6).map((w) => (
+          {activeAsset ? (
+            <span className="rwb-res-active-asset-pill">
+              标的 {activeAsset}
+              <button
+                type="button"
+                aria-label="清除标的筛选"
+                onClick={() => {
+                  setActiveAsset('');
+                }}
+              >
+                ×
+              </button>
+            </span>
+          ) : null}
+          {(docsData?.watchlist_assets || []).slice(0, 6).map((w) => (
             <button
               key={w.asset}
               type="button"
               className={`rwb-res-quick-chip${activeAsset === w.asset ? ' active' : ''}`}
               onClick={() => triggerQuickAsset(w.asset, 'announcement')}
             >
-              {w.name ? `${w.name} ${w.asset}` : w.asset}
+              {w.name || w.asset}
             </button>
           ))}
           <button
@@ -8958,22 +9981,52 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
             className={`rwb-res-quick-chip${activeAsset === 'NVDA.US' ? ' active' : ''}`}
             onClick={() => triggerQuickAsset('NVDA.US', 'transcript')}
           >
-            NVDA.US 业绩纪要
+            NVDA 纪要
           </button>
         </div>
-      ) : null}
+
+        <div className="rwb-res-filter-pills">
+          <div className="rwb-intel-mode-switch" role="group" aria-label="时间范围">
+            {(
+              [
+                ['all', '全部'],
+                ['7d', '7天'],
+                ['30d', '30天'],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                className={`rwb-intel-mode-btn${dateRange === val ? ' is-active' : ''}`}
+                aria-pressed={dateRange === val}
+                onClick={() => setDateRange(val)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className={`rwb-opinions-filter-pill${deepOnly ? ' is-active' : ''}`}
+            aria-pressed={deepOnly}
+            onClick={() => setDeepOnly((v) => !v)}
+          >
+            仅深度
+          </button>
+        </div>
+      </div>
 
       {compareIds.length > 0 ? (
         <div className="rwb-res-batch-bar" role="region" aria-label="多文档批量对比">
           <span className="rwb-res-batch-text">
-            已勾选 <strong>{compareIds.length}</strong> / 5 份文档进行横向对比
+            已选 <strong>{compareIds.length}</strong> / 5 份对比
           </span>
           <div className="button-row">
-            <Button variant="primary" onClick={handleBatchCompare}>
-              ✨ 多文档对比与分歧提炼（Harness）
+            <Button variant="primary" size="sm" onClick={handleBatchCompare}>
+              对比与分歧提炼
             </Button>
-            <Button variant="ghost" onClick={() => setCompareIds([])}>
-              清空勾选
+            <Button variant="ghost" size="sm" onClick={() => setCompareIds([])}>
+              清空
             </Button>
           </div>
         </div>
@@ -9025,14 +10078,16 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
               ))}
             </div>
           ) : filteredDocs.length === 0 ? (
-            <div className="rwb-res-empty">
-              {activeTab === 'transcript' ? (
-                <>
-                  <p>输入美股代码（如 NVDA.US / AAPL.US）即可拉取真实业绩电话会纪要索引。</p>
+            <StateView
+              variant="empty"
+              title={activeTab === 'transcript' ? '暂无匹配业绩纪要' : '当前筛选条件下暂无匹配文档'}
+              action={
+                activeTab === 'transcript' ? (
                   <div className="button-row">
                     {['NVDA.US', 'AAPL.US', 'MSFT.US'].map((sym) => (
                       <Button
                         key={sym}
+                        size="sm"
                         variant="secondary"
                         onClick={() => triggerQuickAsset(sym, 'transcript')}
                       >
@@ -9040,11 +10095,29 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                       </Button>
                     ))}
                   </div>
-                </>
-              ) : (
-                <p>当前筛选条件下暂无匹配文档，可清空关键词或切换文档分类。</p>
-              )}
-            </div>
+                ) : keyword || activeAsset || dateRange !== 'all' || deepOnly || activeTab !== 'all' ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setActiveTab('all');
+                      setActiveAsset('');
+                      setKeyword('');
+                      setDateRange('all');
+                      setDeepOnly(false);
+                    }}
+                  >
+                    重置筛选
+                  </Button>
+                ) : undefined
+              }
+            >
+              <p>
+                {activeTab === 'transcript'
+                  ? '输入美股代码（如 NVDA.US / AAPL.US）回车可查询对应业绩电话会纪要索引。'
+                  : '可清空关键词、重置筛选或切换文档分类继续查看。'}
+              </p>
+            </StateView>
           ) : (
             <ul className="rwb-res-list">
               {filteredDocs.map((doc) => {
@@ -9071,9 +10144,12 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                       </label>
                       <span className={`rwb-res-type-badge is-${doc.tab_key}`}>{doc.doc_type}</span>
                       {doc.is_watchlist ? (
-                        <span className="rwb-res-wl-badge">⭐ 自选</span>
+                        <span className="rwb-res-wl-badge">自选</span>
                       ) : null}
-                      {doc.is_deep ? <span className="rwb-res-deep-badge">深度</span> : null}
+                      {doc.has_pdf ? <span className="rwb-opinion-tag is-pdf">PDF</span> : null}
+                      {doc.is_deep && !doc.has_pdf ? (
+                        <span className="rwb-res-deep-badge">深度</span>
+                      ) : null}
                       {doc.stock_code ? (
                         <a
                           href={`#/assets?asset=${encodeURIComponent(doc.stock_code)}`}
@@ -9085,11 +10161,11 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                       ) : null}
                     </div>
                     <h3 className="rwb-res-card-title">{doc.title}</h3>
-                    <p className="rwb-res-card-summary">{doc.summary}</p>
+                    {doc.summary ? <p className="rwb-res-card-summary">{doc.summary}</p> : null}
                     <div className="rwb-res-card-meta">
                       <span>{doc.source}</span>
                       <span>
-                        {doc.pages ? `${doc.pages} 节/页 · ` : ''}
+                        {doc.pages ? `${doc.pages} 页 · ` : ''}
                         {formatDocDate(doc.published_at)}
                       </span>
                     </div>
@@ -9104,11 +10180,8 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
           {!selectedDoc ? (
             <div className="rwb-res-featured">
               <div className="rwb-res-featured-head">
-                <div>
-                  <span className="eyebrow">CURATED BRIEFING</span>
-                  <h2>近期重点精选</h2>
-                </div>
-                <span className="muted small">点击任意条目立即展开正文精读</span>
+                <h2>重点精选</h2>
+                <span className="muted small">{featuredDocs.length} 份</span>
               </div>
               {docsLoading && !docsData ? (
                 <div className="rwb-news-skeleton-list" aria-hidden="true">
@@ -9140,48 +10213,46 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                             {doc.doc_type}
                           </span>
                           {doc.is_watchlist ? (
-                            <span className="rwb-res-wl-badge">⭐ 自选</span>
+                            <span className="rwb-res-wl-badge">自选</span>
                           ) : null}
+                          {doc.has_pdf ? <span className="rwb-opinion-tag is-pdf">PDF</span> : null}
                           <span className="muted small">{doc.source}</span>
                         </div>
                         <h3>{doc.title}</h3>
-                        <p className="muted small">{doc.summary}</p>
+                        {doc.summary ? <p className="muted small">{doc.summary}</p> : null}
                       </div>
                     </li>
                   ))}
                 </ol>
               ) : (
-                <div className="rwb-res-empty">暂无重点精选文档，可刷新或输入标的查询。</div>
+                <StateView variant="empty" title="暂无重点精选文档">
+                  <p>可点击右上角刷新，或输入证券代码回车查询标的文档。</p>
+                </StateView>
               )}
-              <div className="rwb-res-featured-tip">
-                <strong>零后台 Token 消耗：</strong>
-                右侧正文按需实时读取；点击「AI 提炼要点」或勾选 2~5 份文档点击「多文档对比」才会显式带入
-                Harness。
-              </div>
             </div>
           ) : (
-            <article className="rwb-res-reader">
+            <article className="rwb-res-reader" key={selectedDoc.id}>
               <div className="rwb-res-reader-nav">
                 <button
                   type="button"
                   className="rwb-res-text-btn"
                   onClick={() => setSelectedDocId(null)}
                 >
-                  ← 返回重点精选
+                  ‹ 重点精选
                 </button>
                 <div className="rwb-res-featured-tags">
                   <span className={`rwb-res-type-badge is-${selectedDoc.tab_key}`}>
                     {selectedDoc.doc_type}
                   </span>
                   {selectedDoc.is_watchlist ? (
-                    <span className="rwb-res-wl-badge">⭐ 自选</span>
+                    <span className="rwb-res-wl-badge">自选</span>
                   ) : null}
                   {selectedDoc.stock_code ? (
                     <a
                       href={`#/assets?asset=${encodeURIComponent(selectedDoc.stock_code)}`}
                       className="rwb-res-stock-link"
                     >
-                      打开标的页 {selectedDoc.stock_code} ↗
+                      {selectedDoc.stock_code} ↗
                     </a>
                   ) : null}
                 </div>
@@ -9191,13 +10262,14 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
               <div className="rwb-res-reader-meta">
                 <span>{selectedDoc.source}</span>
                 <span>{selectedDoc.status_label}</span>
-                {selectedDoc.pages ? <span>共 {selectedDoc.pages} 节/页</span> : null}
+                {selectedDoc.pages ? <span>{selectedDoc.pages} 页</span> : null}
                 <span>{formatDocDate(selectedDoc.published_at)}</span>
               </div>
 
               <div className="rwb-res-reader-actions">
                 <Button
                   variant="primary"
+                  size="sm"
                   onClick={() =>
                     dispatchResearchHarness(
                       buildResearchDocHarnessPrompt(selectedDoc, activeDetail, 'extract'),
@@ -9206,10 +10278,11 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                     )
                   }
                 >
-                  ✨ AI 提炼要点与分歧
+                  AI 提炼要点
                 </Button>
                 <Button
                   variant="secondary"
+                  size="sm"
                   onClick={() =>
                     dispatchResearchHarness(
                       buildResearchDocHarnessPrompt(selectedDoc, activeDetail, 'deep'),
@@ -9218,14 +10291,15 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                     )
                   }
                 >
-                  带入 Harness 深度研读
+                  深度研读
                 </Button>
                 <Button
                   variant="ghost"
+                  size="sm"
                   onClick={() => toggleCompare(selectedDoc.id)}
                   disabled={!compareIds.includes(selectedDoc.id) && compareIds.length >= 5}
                 >
-                  {compareIds.includes(selectedDoc.id) ? '已加入对比' : '+ 加入对比'}
+                  {compareIds.includes(selectedDoc.id) ? '✓ 对比中' : '+ 对比'}
                 </Button>
                 {(() => {
                   const href = sanitizeHref(activeDetail?.pdf_url || selectedDoc.url || undefined);
@@ -9236,16 +10310,42 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                       rel="noopener noreferrer"
                       className="rwb-res-ext-link"
                     >
-                      查看原文 ↗
+                      原文 ↗
                     </a>
                   ) : null;
                 })()}
               </div>
 
-              <div className="rwb-res-summary-box">
-                <span className="rwb-res-summary-label">文档概览</span>
-                <p>{selectedDoc.summary}</p>
-              </div>
+              {selectedDoc.summary ? (
+                <div className="rwb-res-summary-box">
+                  <span className="rwb-res-summary-label">核心摘要</span>
+                  <p>{selectedDoc.summary}</p>
+                </div>
+              ) : null}
+
+              {activeDetail?.attachments?.length ? (
+                <div className="rwb-opinion-detail-list rwb-res-att-list">
+                  {activeDetail.attachments.map((att, idx) => {
+                    const attHref = sanitizeHref(att.url || undefined);
+                    return (
+                      <div key={idx} className="rwb-opinion-detail-card">
+                        <strong>{att.filename || `研报附件 ${idx + 1}`}</strong>
+                        <p>
+                          {formatByteSize(att.size_bytes) || 'PDF 附件'}
+                          {attHref ? (
+                            <>
+                              {' · '}
+                              <a href={attHref} target="_blank" rel="noopener noreferrer">
+                                打开 PDF ↗
+                              </a>
+                            </>
+                          ) : null}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
 
               <div className="rwb-res-reader-content">
                 {detailLoading ? (
@@ -9270,13 +10370,21 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                         {activeDetail.sections.map((sec, idx) => (
                           <section key={`${sec.title}-${idx}`} className="rwb-res-section-card">
                             <h4>{sec.title}</h4>
-                            <p>{sec.text || '（该章节暂无摘要文本）'}</p>
+                            {sec.text ? (
+                              <div className="rwb-res-reader-body">
+                                <SafeMarkdown content={sec.text} />
+                              </div>
+                            ) : (
+                              <p className="muted small">（该章节暂无摘要文本）</p>
+                            )}
                           </section>
                         ))}
                       </div>
                     ) : null}
                     {activeDetail?.body ? (
-                      <div className="rwb-res-body-text">{activeDetail.body}</div>
+                      <div className="rwb-res-body-text rwb-res-reader-body">
+                        <SafeMarkdown content={activeDetail.body} />
+                      </div>
                     ) : null}
                   </>
                 )}
@@ -10828,6 +11936,7 @@ interface CalendarFeedItem {
   end_date: string | null;
   time_label: string;
   title: string;
+  original_title?: string | null;
   category: 'macro' | 'company' | 'exchange' | 'catalyst';
   category_label: string;
   region: string;
@@ -10916,6 +12025,7 @@ function CalendarWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
   const [keyword, setKeyword] = useState('');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [showAdminLab, setShowAdminLab] = useState(false);
+  const [expandedPastDays, setExpandedPastDays] = useState<Record<string, boolean>>({});
 
   const loadCalendar = async (opts?: { anchor?: string; refresh?: boolean }) => {
     const targetAnchor = opts?.anchor !== undefined ? opts.anchor : anchorDate;
@@ -11014,15 +12124,20 @@ function CalendarWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
     ['EU', '欧元区'],
     ['JP', '日本'],
     ['GB', '英国'],
-    ['HK', '中国香港'],
+    ['HK', '香港'],
   ] as const;
 
   const categoryPills = [
-    ['all', '全部事件'],
-    ['macro', '宏观与央行'],
-    ['company', '公司大事'],
-    ['exchange', '交易日历'],
+    ['all', '全部'],
+    ['macro', '宏观'],
+    ['company', '公司'],
+    ['exchange', '交易日'],
   ] as const;
+
+  const weekSpanLabel =
+    feed?.week_start && feed?.week_end
+      ? `${feed.week_start.slice(5).replace('-', '/')} – ${feed.week_end.slice(5).replace('-', '/')}`
+      : '本周';
 
   return (
     <section className="intel-page rwb-cal-page" data-calendar-workspace="true" data-event-timeline="true">
@@ -11030,21 +12145,34 @@ function CalendarWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
 
       <div className="rwb-wl-subnav">
         <div className="rwb-wl-subnav-links rwb-wl-subnav-scroll">
-          <button type="button" className="rwb-wl-text-toggle" onClick={() => shiftWeek(-7)}>
-            ← 上一周
-          </button>
-          <button type="button" className="rwb-wl-subnav-tab is-active" onClick={resetToToday}>
-            本周
-          </button>
-          <button type="button" className="rwb-wl-text-toggle" onClick={() => shiftWeek(7)}>
-            下一周 →
-          </button>
-          {feed ? (
-            <span className="rwb-cal-week-range">
-              {feed.week_start} 至 {feed.week_end} · {feed.summary.week_total} 项（高重要度{' '}
-              {feed.summary.week_high}）
-            </span>
-          ) : null}
+          <div className="rwb-intel-mode-switch rwb-cal-week-nav" role="group" aria-label="周度切换">
+            <button
+              type="button"
+              className="rwb-intel-mode-btn"
+              aria-label="上一周"
+              title="上一周"
+              onClick={() => shiftWeek(-7)}
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              className={`rwb-intel-mode-btn${!anchorDate ? ' is-active' : ''}`}
+              onClick={resetToToday}
+              title={anchorDate ? '回到本周' : undefined}
+            >
+              {anchorDate ? weekSpanLabel : `本周 · ${weekSpanLabel}`}
+            </button>
+            <button
+              type="button"
+              className="rwb-intel-mode-btn"
+              aria-label="下一周"
+              title="下一周"
+              onClick={() => shiftWeek(7)}
+            >
+              ›
+            </button>
+          </div>
         </div>
         <div className="rwb-wl-subnav-right">
           <IntelSearchBox
@@ -11064,10 +12192,10 @@ function CalendarWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
           />
           <button
             type="button"
-            className={`rwb-wl-text-toggle${showAdminLab ? ' is-active' : ''}`}
+            className={`rwb-wl-text-toggle rwb-intel-subtle-toggle${showAdminLab ? ' is-active' : ''}`}
             onClick={() => setShowAdminLab((v) => !v)}
           >
-            {showAdminLab ? '收起治理台' : '治理台'}
+            {showAdminLab ? '收起治理' : '治理'}
           </button>
         </div>
       </div>
@@ -11120,12 +12248,12 @@ function CalendarWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
             <div className="rwb-cal-day-badges">
               <span className="rwb-cal-count-pill">{d.total} 项</span>
               {d.high_count > 0 ? (
-                <span className="rwb-cal-high-dot" title={`高重要度 ${d.high_count} 项`}>
+                <span className="rwb-cal-high-dot" data-tooltip={`高重要度 ${d.high_count} 项`}>
                   ★{d.high_count}
                 </span>
               ) : null}
               {d.watchlist_count > 0 ? (
-                <span className="rwb-cal-wl-dot" title={`自选相关 ${d.watchlist_count} 项`}>
+                <span className="rwb-cal-wl-dot" data-tooltip={`自选相关 ${d.watchlist_count} 项`}>
                   自选{d.watchlist_count}
                 </span>
               ) : null}
@@ -11135,24 +12263,26 @@ function CalendarWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
       </div>
 
       <div className="rwb-cal-filters">
-        <div className="rwb-res-filter-pills" role="group" aria-label="事件类型">
+        <div className="rwb-intel-mode-switch" role="group" aria-label="事件类型">
           {categoryPills.map(([key, label]) => (
             <button
               key={key}
               type="button"
-              className={`rwb-res-pill${categoryFilter === key ? ' active' : ''}`}
+              className={`rwb-intel-mode-btn${categoryFilter === key ? ' is-active' : ''}`}
+              aria-pressed={categoryFilter === key}
               onClick={() => setCategoryFilter(key)}
             >
               {label}
             </button>
           ))}
         </div>
-        <div className="rwb-res-filter-pills" role="group" aria-label="国家地区">
+        <div className="rwb-cal-region-group" role="group" aria-label="国家地区">
           {regionPills.map(([key, label]) => (
             <button
               key={key}
               type="button"
-              className={`rwb-res-pill${regionFilter === key ? ' active' : ''}`}
+              className={`rwb-opinions-filter-pill${regionFilter === key ? ' is-active' : ''}`}
+              aria-pressed={regionFilter === key}
               onClick={() => setRegionFilter(key)}
             >
               {label}
@@ -11162,17 +12292,19 @@ function CalendarWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
         <div className="rwb-cal-filter-right">
           <button
             type="button"
-            className={`rwb-intel-tab${highOnly ? ' is-active' : ''}`}
+            className={`rwb-opinions-filter-pill is-imp-toggle${highOnly ? ' is-active' : ''}`}
+            aria-pressed={highOnly}
             onClick={() => setHighOnly((v) => !v)}
           >
-            ★★★ 高重要度
+            仅看重磅
           </button>
           <button
             type="button"
-            className={`rwb-wl-subnav-tab${watchlistOnly ? ' is-active' : ''}`}
+            className={`rwb-opinions-filter-pill${watchlistOnly ? ' is-active' : ''}`}
+            aria-pressed={watchlistOnly}
             onClick={() => setWatchlistOnly((v) => !v)}
           >
-            自选相关
+            自选
           </button>
         </div>
       </div>
@@ -11203,56 +12335,108 @@ function CalendarWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
               ))}
             </div>
           ) : groupedByDate.length === 0 ? (
-            <div className="rwb-res-empty">
-              <p>当前日期与筛选条件下暂无日程事件；可切换「整周视图」或前后周浏览。</p>
-              {selectedDay !== 'week' || highOnly || watchlistOnly || regionFilter !== 'all' ? (
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    setSelectedDay('week');
-                    setCategoryFilter('all');
-                    setRegionFilter('all');
-                    setHighOnly(false);
-                    setWatchlistOnly(false);
-                    setKeyword('');
-                  }}
-                >
-                  重置筛选
-                </Button>
-              ) : null}
-            </div>
+            <StateView
+              variant="empty"
+              title="当前筛选条件下暂无日程事件"
+              action={
+                selectedDay !== 'week' ||
+                highOnly ||
+                watchlistOnly ||
+                regionFilter !== 'all' ||
+                categoryFilter !== 'all' ||
+                Boolean(keyword.trim()) ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setSelectedDay('week');
+                      setCategoryFilter('all');
+                      setRegionFilter('all');
+                      setHighOnly(false);
+                      setWatchlistOnly(false);
+                      setKeyword('');
+                    }}
+                  >
+                    重置筛选
+                  </Button>
+                ) : undefined
+              }
+            >
+              <p>可切换「整周视图」、前后周或重置筛选条件浏览更多财经日程。</p>
+            </StateView>
           ) : (
             groupedByDate.map(([dayIso, dayItems]) => {
               const meta = dayMetaByDate.get(dayIso);
+              const isPastDay =
+                selectedDay === 'week' &&
+                !keyword.trim() &&
+                Boolean(feed?.today) &&
+                dayIso < (feed?.today || '');
+              const isCollapsed = isPastDay && !expandedPastDays[dayIso];
+              const highInDay = dayItems.filter((x) => x.importance === 'high').length;
               return (
-                <section key={dayIso} className="rwb-cal-day-group">
-                  <header className="rwb-cal-day-group-head">
+                <section
+                  key={dayIso}
+                  className={`rwb-cal-day-group${meta?.is_today ? ' is-today-group' : ''}${isCollapsed ? ' is-collapsed' : ''}`}
+                >
+                  <header
+                    className={`rwb-cal-day-group-head${isPastDay ? ' is-collapsible' : ''}`}
+                    onClick={
+                      isPastDay
+                        ? () =>
+                            setExpandedPastDays((prev) => ({
+                              ...prev,
+                              [dayIso]: !prev[dayIso],
+                            }))
+                        : undefined
+                    }
+                  >
                     <h3>
                       {dayIso} {meta?.weekday || ''}
                       {meta?.is_today ? <span className="rwb-cal-today-tag">今日</span> : null}
+                      {isPastDay ? <span className="rwb-cal-past-tag">已过</span> : null}
                     </h3>
-                    <span className="muted small">{dayItems.length} 项日程</span>
+                    <div className="rwb-cal-day-head-right">
+                      <span className="muted small">
+                        {dayItems.length} 项{highInDay > 0 ? ` · 重磅 ${highInDay}` : ''}
+                      </span>
+                      {isPastDay ? (
+                        <button
+                          type="button"
+                          className="rwb-cal-collapse-btn"
+                          aria-expanded={!isCollapsed}
+                        >
+                          {isCollapsed ? '展开' : '收起'}
+                        </button>
+                      ) : null}
+                    </div>
                   </header>
+                  {!isCollapsed ? (
                   <div className="rwb-cal-table-wrap">
                     <table className="rwb-cal-table">
                       <thead>
                         <tr>
-                          <th>时间(北京)</th>
+                          <th>时间</th>
                           <th>地区</th>
                           <th>重要度</th>
                           <th>事件与标的</th>
                           <th className="is-num">前值</th>
                           <th className="is-num">预期</th>
-                          <th className="is-num">公布值</th>
+                          <th className="is-num">公布</th>
                         </tr>
                       </thead>
                       <tbody>
                         {dayItems.map((item) => {
                           const isSelected = selectedItemId === item.id;
+                          const showSubRow =
+                            item.category !== 'macro' ||
+                            item.is_watchlist ||
+                            Boolean(item.stock_code) ||
+                            Boolean(item.original_title);
                           return (
                             <tr
                               key={item.id}
-                              className={`rwb-cal-row${isSelected ? ' is-selected' : ''}`}
+                              className={`rwb-cal-row is-imp-${item.importance}${isSelected ? ' is-selected' : ''}`}
                               onClick={() => setSelectedItemId(item.id)}
                             >
                               <td className="rwb-cal-cell-time">{item.time_label}</td>
@@ -11260,37 +12444,54 @@ function CalendarWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                                 <span className="rwb-cal-region-tag">{item.region_label}</span>
                               </td>
                               <td>
-                                <span className={`rwb-cal-imp is-${item.importance}`}>
+                                <span
+                                  className={`rwb-cal-imp is-${item.importance}`}
+                                  title={
+                                    item.importance === 'high'
+                                      ? '高重要度'
+                                      : item.importance === 'medium'
+                                        ? '中重要度'
+                                        : '低重要度'
+                                  }
+                                >
                                   {importanceStars(item.importance)}
                                 </span>
                               </td>
                               <td className="rwb-cal-cell-title">
                                 <div className="rwb-cal-title-main">{item.title}</div>
-                                <div className="rwb-cal-title-sub">
-                                  <span>{item.category_label}</span>
-                                  {item.is_watchlist ? (
-                                    <span className="rwb-res-wl-badge">⭐ 自选</span>
-                                  ) : null}
-                                  {item.stock_code ? (
-                                    <a
-                                      href={`#/assets?asset=${encodeURIComponent(item.stock_code)}`}
-                                      className="rwb-res-stock-link"
-                                      onClick={(e) => e.stopPropagation()}
-                                    >
-                                      {item.stock_code}
-                                    </a>
-                                  ) : null}
-                                </div>
+                                {showSubRow ? (
+                                  <div className="rwb-cal-title-sub">
+                                    {item.original_title ? (
+                                      <span className="rwb-cal-orig-title">{item.original_title}</span>
+                                    ) : null}
+                                    {item.category !== 'macro' ? (
+                                      <span>{item.category_label}</span>
+                                    ) : null}
+                                    {item.is_watchlist ? (
+                                      <span className="rwb-res-wl-badge">自选</span>
+                                    ) : null}
+                                    {item.stock_code ? (
+                                      <a
+                                        href={`#/assets?asset=${encodeURIComponent(item.stock_code)}`}
+                                        className="rwb-res-stock-link"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        {item.stock_code}
+                                      </a>
+                                    ) : null}
+                                  </div>
+                                ) : null}
                               </td>
                               <td className="is-num">{item.previous || '—'}</td>
                               <td className="is-num">{item.forecast || '—'}</td>
-                              <td className="is-num">{item.actual || '—'}</td>
+                              <td className="is-num is-actual">{item.actual || '—'}</td>
                             </tr>
                           );
                         })}
                       </tbody>
                     </table>
                   </div>
+                  ) : null}
                 </section>
               );
             })
@@ -11301,11 +12502,10 @@ function CalendarWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
           {!selectedItem ? (
             <div className="rwb-cal-upcoming">
               <div className="rwb-res-featured-head">
-                <div>
-                  <span className="eyebrow">UPCOMING CATALYSTS</span>
-                  <h2>未来 60 天重磅日程</h2>
-                </div>
-                <span className="muted small">点击任意行查看影响与回测</span>
+                <h2>重磅倒计时</h2>
+                <span className="muted small">
+                  {feed?.upcoming_highlights?.length ? `未来 60 天 · ${feed.upcoming_highlights.length} 项` : '未来 60 天'}
+                </span>
               </div>
               {loading && !feed ? (
                 <div className="rwb-news-skeleton-list" aria-hidden="true">
@@ -11338,40 +12538,51 @@ function CalendarWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                         </span>
                       </div>
                       <h4>{item.title}</h4>
-                      <span className="muted small">
-                        {item.date} · {item.time_label} · {item.source}
-                      </span>
+                      <div className="rwb-cal-upcoming-foot">
+                        <span className="muted small">
+                          {item.date.slice(5)} {item.time_label}
+                        </span>
+                        {item.previous || item.forecast ? (
+                          <span className="rwb-cal-upcoming-nums">
+                            {item.previous ? `前 ${item.previous}` : ''}
+                            {item.previous && item.forecast ? ' · ' : ''}
+                            {item.forecast ? `预 ${item.forecast}` : ''}
+                          </span>
+                        ) : null}
+                      </div>
                     </li>
                   ))}
                 </ul>
               ) : (
-                <div className="rwb-res-empty">暂无未来 60 天高重要度日程。</div>
+                <StateView variant="empty" title="暂无未来 60 天高重要度日程" />
               )}
               <div className="rwb-cal-study-box">
-                <h4>事件研究实验室（T-5 ~ T+20）</h4>
-                <p className="muted small">
-                  需要将宏观议息、CPI 或公司公告冻结为样本并检验历史窗口胜率与异常收益，可直接前往事件回测实验室。
-                </p>
-                <a className="rwb-res-ext-link" href="#/simulation/events">
-                  打开事件与日历研究 ↗
-                </a>
+                <div className="rwb-cal-study-inline">
+                  <span>事件研究实验室（T-5 ~ T+20）</span>
+                  <a className="rwb-res-ext-link" href="#/simulation/events">
+                    进入回测 ↗
+                  </a>
+                </div>
               </div>
             </div>
           ) : (
-            <article className="rwb-cal-detail">
+            <article className="rwb-cal-detail" key={selectedItem.id}>
               <div className="rwb-res-reader-nav">
                 <button
                   type="button"
                   className="rwb-res-text-btn"
                   onClick={() => setSelectedItemId(null)}
                 >
-                  ← 返回重磅日程倒计时
+                  ‹ 重磅倒计时
                 </button>
                 <span className={`rwb-cal-imp is-${selectedItem.importance}`}>
                   {importanceStars(selectedItem.importance)}
                 </span>
               </div>
               <h2 className="rwb-res-reader-title">{selectedItem.title}</h2>
+              {selectedItem.original_title ? (
+                <p className="rwb-cal-detail-orig">{selectedItem.original_title}</p>
+              ) : null}
               <div className="rwb-res-reader-meta">
                 <span>
                   {selectedItem.date}
@@ -11398,31 +12609,34 @@ function CalendarWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                 </dl>
               ) : null}
 
-              <div className="rwb-res-summary-box">
-                <span className="rwb-res-summary-label">事件摘要与来源</span>
-                <p>{selectedItem.summary}</p>
-                <p className="muted small">来源：{selectedItem.source}</p>
-              </div>
+              {selectedItem.summary ? (
+                <div className="rwb-res-summary-box">
+                  <span className="rwb-res-summary-label">预期差提示</span>
+                  <p>{selectedItem.summary}</p>
+                  <p className="muted small">来源：{selectedItem.source}</p>
+                </div>
+              ) : null}
 
               <div className="rwb-cal-study-box">
-                <h4>历史事件回测与预演（T-5 ~ T+20）</h4>
+                <h4>历史窗口回测（T-5 ~ T+20）</h4>
                 <p className="muted small">{selectedItem.event_study_hint}</p>
                 <div className="rwb-cal-detail-actions">
                   <Button
                     variant="primary"
+                    size="sm"
                     onClick={() => triggerCalendarHarness(selectedItem)}
                   >
-                    ✨ 带入 Harness 预演事件影响
+                    Harness 影响预演
                   </Button>
                   <a className="rwb-res-ext-link" href="#/simulation/events">
-                    进入事件回测实验室 ↗
+                    事件回测 ↗
                   </a>
                   {selectedItem.stock_code ? (
                     <a
                       className="rwb-res-ext-link"
                       href={`#/assets?asset=${encodeURIComponent(selectedItem.stock_code)}`}
                     >
-                      查看 {selectedItem.stock_code} 资产页 ↗
+                      {selectedItem.stock_code} ↗
                     </a>
                   ) : null}
                   {(() => {
@@ -11434,7 +12648,7 @@ function CalendarWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                         rel="noopener noreferrer"
                         className="rwb-res-ext-link"
                       >
-                        官方/原始日程 ↗
+                        官方日程 ↗
                       </a>
                     ) : null;
                   })()}

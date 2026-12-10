@@ -205,6 +205,20 @@ test('R1 workspace source contracts, shell-bridge models, and app.mjs routing ho
 
   const appSource = read('app/research_web/ui/app.mjs');
   assert.match(appSource, /state\.route\.page === 'fingpt' && state\.route\.clawView !== 'projects'/);
+  assert.equal(
+    appSource.includes('旧版降级模式'),
+    false,
+    'app.mjs must not render legacy fallback banner in browser sessions',
+  );
+  assert.equal(
+    appSource.includes("method: 'HEAD'"),
+    false,
+    'app.mjs shell-dist probe must use GET Range instead of HEAD (FastAPI static route returns 404 for HEAD)',
+  );
+  assert.ok(
+    appSource.includes("Range: 'bytes=0-0'") && appSource.includes('data-shell-unavailable="1"'),
+    'app.mjs must use Range GET probing and clean browser recovery screen when shell-dist is unavailable',
+  );
 
   const qDrafts = new Map([
     [JSON.stringify(['s-claw-1', 'q-1']), { index: 1, collapsed: false, items: [{ selected: ['A'], custom: '' }, { selected: ['B'], custom: 'ok' }] }],
