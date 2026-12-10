@@ -132,6 +132,7 @@ DEFAULTS: dict[str, str] = {
     "query:start": "开始日期（含）",
     "query:state": "状态筛选",
     "query:symbol": "标的代码筛选",
+    "path:theme_id": "热点主线或发现主题 ID",
     "query:theme_id": "发现主题 ID",
     "query:type": "证据类型：dataset、file、source",
     "query:version": "版本号",
@@ -192,6 +193,12 @@ PREFIX_OVERRIDES: tuple[tuple[str, str, str, str], ...] = (
     ("query", "code", "/api/research/mcp/oauth/", "OAuth 授权码"),
     ("query", "kind", "/api/research/dossiers/", "信号或时间线类型筛选"),
     ("query", "kind", "/api/research/capabilities", "能力类型筛选"),
+    (
+        "query",
+        "kind",
+        "/api/research/hot/aihot/digest",
+        "AIHOT 远程简报周期：daily、weekly、monthly",
+    ),
     (
         "query",
         "kind",

@@ -13,3 +13,4 @@
 <!-- architecture-review {"group":"ui","structure":"unchanged","reason":"仅在既有 IntelWorkspace 与 shell 入口内扩展无框四象限/热力图、主线矩阵/表格、对比抽屉与 shell.js 瞬态 503 重试，不改变顶层路由、React 外壳边界或 256 KiB 入口预算，原 UI 架构拓扑保持不变。","diagrams":[]} -->
 <!-- architecture-review {"group":"hot","structure":"unchanged","reason":"在既有 hot_routes 与 hot_insights 只读聚合层内扩展 27 条全量主线合并、按需卖方增强、轻量主线追踪 CRUD 与免部署 aihot.news 远程只读适配器（aihot_remote.py），原本地 Hot 引擎进程隔离与安全边界保持不变。","diagrams":[]} -->
 <!-- architecture-review {"group":"discovery","structure":"unchanged","reason":"仅在 discovery 路由下新增只读机构观点聚合端点（opinions.py）与内存主线匹配投影，复用既有 DataHub 只读查询与静默窗口降级，不改变跟踪调度、权限或持久化架构。","diagrams":[]} -->
+<!-- architecture-review {"group":"research-api","structure":"unchanged","reason":"仅在 api_parameter_docs.py 补齐新增热点/AIHOT 路由参数说明并重建 OpenAPI 快照，不改变既有 API 认证、响应结构或服务边界。","diagrams":[]} -->
