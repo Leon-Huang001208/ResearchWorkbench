@@ -1,7 +1,32 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-09",
+  "asOf": "2026-12-10",
   "features": [
+    {
+      "id": "capabilities-ui-ux-polish",
+      "module": "产品体验",
+      "title": "能力模块（技能 / 连接器 / 插件）UI/UX 深度精炼与 GPU 动效对齐",
+      "summary": "向全局 components.tsx 沉淀滑动胶囊 SegmentedControl、Tabs 与 CopyableCode 组件并由能力工作区统一复用；精炼技能、连接器与插件页全部按键与文案（去除重复入口、修复主按钮深浅色对比度与插件导入栏换行、映射全部 ext_* 数据源可读名）；补齐卡片元数据条与快速收藏、工具弹窗参数优先级与默认值拆分、数据源路由摘要与字段展开、调试可选参数折叠及双轨 reduced-motion 兼容的零抖动 GPU 动效。",
+      "scope": "components.tsx、entry.tsx、SkillsWorkspace.tsx、shell.css、phase3-skills-reports.css、settings-panel.css、research_web_ui_polish_pinned_headers.test.mjs、docs/research-web-ui.md 及 shell-dist 构建产物。",
+      "next": "完成全量本地门禁与 GitHub Actions 必需检查后合入 master，并清理本任务临时工作树。",
+      "owner": "RWB 项目维护者",
+      "source": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-ui.md",
+      "updated": "2026-12-10",
+      "status": "validating",
+      "platforms": [
+        "macos"
+      ],
+      "included": true,
+      "activation": "unknown",
+      "limitations": "已在 macOS 本地完成 shell-dist 重建、令牌预算、契约测试与无头 Chrome 深浅色及移动端 14/14 实时交互截图校验；尚待 GitHub Actions 必需 CI 验证，未变更常驻服务，Windows/Linux 原生未验证。",
+      "evidence": [
+        {
+          "kind": "reference",
+          "label": "Research Web 前端文档（能力模块 2026-12-10 迭代）",
+          "url": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-ui.md"
+        }
+      ]
+    },
     {
       "id": "ui-polish-split-btn-pinned-headers",
       "module": "产品体验",

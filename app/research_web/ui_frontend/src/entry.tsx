@@ -170,8 +170,9 @@ export type {
 } from './workspace-types';
 
 export {
-  Badge, Button, Field, GlassCard, GlassModal, GlassSurface, SecretInput, SegmentedControl,
-  Select, StateView, StatusBanner, Tabs, ToggleSwitch,
+  Badge, Button, CopyableCode, Field, GlassCard, GlassModal, GlassSurface, RefreshButton,
+  SecretInput, SegmentedControl, Select, StateView, StatusBanner, Tabs, ToggleSwitch,
+  notifyToast,
 } from './components';
 export type {
   ButtonVariant, ControlSize, SurfaceElevation, Tone,
