@@ -37,6 +37,29 @@ log = logging.getLogger("rwb.data_bridge")
 MAX_ROWS = 5000
 POLL_WAIT_SECONDS = 25.0
 REQUEST_TIMEOUT_SECONDS = 35.0
+DEFAULT_ENV_FILE = Path.home() / ".rwb-bridge.env"
+
+
+def load_local_env_file(path: Path = DEFAULT_ENV_FILE) -> None:
+    """Load simple KEY=VALUE lines from user-local env file without overriding set vars."""
+    try:
+        if not path.exists() or path.is_symlink() or not path.is_file():
+            return
+        if path.stat().st_size > 65536:
+            return
+        for raw_line in path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
+                val = val[1:-1]
+            if key and key.isidentifier() and key not in os.environ and val:
+                os.environ[key] = val
+    except OSError as exc:
+        log.debug("local_env_file_skipped: %s", type(exc).__name__)
 
 
 def _platform_name() -> str:
@@ -140,6 +163,8 @@ class LocalExecutor:
             sources.append("baostock")
         if _module_available("tushare") and os.environ.get("TUSHARE_TOKEN"):
             sources.append("tushare")
+        if _module_available("cjpy") and os.environ.get("CJ_KEY"):
+            sources.append("tinysoft")
         return sorted(set(sources))
 
     def execute(self, query_payload: dict[str, Any]) -> dict[str, Any]:
@@ -182,11 +207,56 @@ class LocalExecutor:
         source = str(query_payload.get("source") or "auto")
         if source == "wind":
             return self._execute_windpy_standalone(query_payload)
+        if source == "tinysoft":
+            return self._execute_tinysoft_standalone(query_payload)
         if source == "eastmoney_fund":
             return self._execute_eastmoney_fund_standalone(query_payload)
         if source == "cls":
             return self._execute_cls_standalone(query_payload)
         raise RuntimeError(f"standalone_source_unsupported:{source}")
+
+    def _execute_tinysoft_standalone(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        if not _module_available("cjpy"):
+            raise RuntimeError("tinysoft_dependency_missing")
+        token = os.environ.get("CJ_KEY", "").strip()
+        if not token:
+            raise RuntimeError("tinysoft_not_configured")
+        cjpy = importlib.import_module("cjpy")
+        params = query_payload.get("parameters") or {}
+        capability = str(query_payload.get("capability") or "")
+        client = cjpy.Client(token) if hasattr(cjpy, "Client") else None
+        if client is None:
+            raise RuntimeError("tinysoft_client_unavailable")
+        if capability == "market_bars":
+            asset = str(params.get("asset") or "")
+            start_date = str(params.get("start_date") or "")
+            end_date = str(params.get("end_date") or "")
+            code = asset.replace(".SH", "").replace(".SZ", "")
+            prefix = "SH" if asset.endswith(".SH") else "SZ"
+            tsl = (
+                f'setsysparam(pn_stock(),"{prefix}{code}");'
+                f'return select datetostr(["date"]) as "date", ["open"], ["high"], ["low"], '
+                f'["close"], ["vol"] as "volume", ["amount"] as "turnover" '
+                f'from markettable datekey strtodate("{start_date}") to strtodate("{end_date}") '
+                f'of "{prefix}{code}" end;'
+            )
+            data = client.exec_tsl(tsl) if hasattr(client, "exec_tsl") else None
+            rows = data if isinstance(data, list) else []
+            return {
+                "rows": rows[:MAX_ROWS],
+                "source_url": "tinysoft://local-workstation-cjpy",
+                "status": "complete" if rows else "empty",
+                "pages_fetched": 1,
+                "provider_total": len(rows),
+                "pagination_complete": True,
+                "limitations": [],
+                "missing": [],
+                "fields": {},
+                "as_of": rows[-1].get("date") if rows and isinstance(rows[-1], dict) else None,
+                "provider_id": "tinysoft",
+                "metadata": {"adapter": "cjpy_standalone"},
+            }
+        raise RuntimeError("tinysoft_capability_unsupported")
 
     def _execute_windpy_standalone(self, query_payload: dict[str, Any]) -> dict[str, Any]:
         if not _module_available("WindPy"):
@@ -520,6 +590,7 @@ def main(argv: list[str] | None = None) -> int:
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(message)s",
     )
+    load_local_env_file()
     args = build_parser().parse_args(argv)
     executor = LocalExecutor(mode=args.mode)
     sources = executor.detect_sources()

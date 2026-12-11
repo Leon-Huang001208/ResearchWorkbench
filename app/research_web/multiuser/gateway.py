@@ -20,6 +20,7 @@ from fastapi.responses import (
     FileResponse,
     HTMLResponse,
     JSONResponse,
+    PlainTextResponse,
     RedirectResponse,
     Response,
     StreamingResponse,
@@ -38,13 +39,19 @@ from ..mcp_facade.config import MACHINE_PATHS
 from ..mcp_facade.config import enabled as mcp_feature_enabled
 from ..plugins import PluginError
 from .accounts import SESSION_TTL_SECONDS, AccountError, AccountStore
-from .data_bridge import DataBridgeError, LocalDataBridgeBroker
+from .data_bridge import DataBridgeError, LocalDataBridgeBroker, build_client_bundle_zip
 from .fingpt import MACHINE as FINGPT_MACHINE
 from .fingpt import FinGPTConfig, FinGPTIdentity
 from .origin import validate_origin
 from .plugin_routes import configure as configure_plugins
 from .plugin_routes import router as plugin_router
 from .runtime import RuntimeErrorSafe
+from .security import (
+    EXTRA_SECURITY_HEADERS,
+    ROBOTS_TXT_BODY,
+    GatewaySecurityShield,
+    ShieldDecision,
+)
 
 log = get_logger(__name__)
 UI = Path(__file__).resolve().parents[1] / "ui"
@@ -206,7 +213,7 @@ class DiscoveryTrackingControl(StrictBody):
 
 class CreateMCPToken(StrictBody):
     label: str = Field(default="harness", min_length=1, max_length=64)
-    ttl_days: int | None = Field(default=90, ge=1, le=365)
+    ttl_days: int | None = Field(default=None, ge=1, le=365)
 
 
 class DataBridgePollBody(StrictBody):
@@ -278,6 +285,7 @@ def create_gateway(
     mcp_enabled: bool | None = None,
     weknora_oauth_origin: str | None = None,
     fingpt_config: FinGPTConfig | None = None,
+    security_shield: GatewaySecurityShield | None = None,
 ) -> FastAPI:
     """Build one gateway without starting tenant processes or reading model secrets."""
     origin = validate_origin(origin)
@@ -343,8 +351,25 @@ def create_gateway(
                 await facade.client.aclose()
 
     app = FastAPI(title="Research Workbench Private Server", lifespan=lifespan)
+    shield = security_shield or GatewaySecurityShield()
+    app.state.security_shield = shield
     app.state.accounts = accounts
     app.state.pool = pool
+
+    def _apply_extra_headers(response: Response) -> Response:
+        for header_name, header_value in EXTRA_SECURITY_HEADERS.items():
+            response.headers.setdefault(header_name, header_value)
+        return response
+
+    def _shield_response(decision: ShieldDecision) -> JSONResponse:
+        resp = error(decision.error_code or "rate_limited", decision.status_code)
+        if decision.retry_after is not None:
+            resp.headers["Retry-After"] = str(decision.retry_after)
+        return _apply_extra_headers(resp)
+
+    @app.get("/robots.txt")
+    async def robots_txt():
+        return _apply_extra_headers(PlainTextResponse(ROBOTS_TXT_BODY))
     if fingpt is not None:
 
         @app.get("/.well-known/openid-configuration")
@@ -373,10 +398,35 @@ def create_gateway(
 
         @app.post("/mcp/harness")
         async def harness_mcp_post(request: Request):
+            client_ip = getattr(request.state, "client_ip", shield.resolve_client_ip(request))
+            bearer_gate = shield.check_bearer_allowed(client_ip)
+            if not bearer_gate.allowed:
+                return _shield_response(bearer_gate)
+            auth_header = request.headers.get("authorization", "").strip()
+            user_id: str | None = None
+            if auth_header.lower().startswith("bearer "):
+                raw_pat = auth_header[7:].strip()
+                try:
+                    rec = await asyncio.to_thread(
+                        facade.harness.tokens.verify_token,
+                        raw_pat,
+                        issuer=origin,
+                        resource=f"{origin}/mcp/harness",
+                    )
+                    user_id = rec.user_id
+                except AccountError:
+                    shield.record_bearer_failure(client_ip)
+            rate_gate = shield.check_rate_limit(request, client_ip, user_id)
+            if not rate_gate.allowed:
+                return _shield_response(rate_gate)
             return await facade.harness.handle(request)
 
         @app.get("/mcp/harness")
         async def harness_mcp_get(request: Request):
+            client_ip = getattr(request.state, "client_ip", shield.resolve_client_ip(request))
+            bearer_gate = shield.check_bearer_allowed(client_ip)
+            if not bearer_gate.allowed:
+                return _shield_response(bearer_gate)
             return await facade.harness.handle(request)
 
     configure_plugins(app, accounts, pool, client)
@@ -520,6 +570,8 @@ def create_gateway(
             return error("server_maintenance", 503)
         if request.headers.get("host", "").lower() != authority:
             return error("server_host_denied", 403)
+        client_ip = shield.resolve_client_ip(request)
+        request.state.client_ip = client_ip
         supplied_origin = request.headers.get("origin")
         bearer_bridge_status = request.url.path == "/api/server/data-bridge/status" and (
             request.headers.get("authorization", "").lower().startswith("bearer ")
@@ -530,6 +582,9 @@ def create_gateway(
             or request.url.path in DATA_BRIDGE_MACHINE_PATHS
             or bearer_bridge_status
         )
+        preflight = shield.check_request_preflight(request, client_ip, is_machine=machine)
+        if not preflight.allowed:
+            return _shield_response(preflight)
         cross_site = request.headers.get("sec-fetch-site") == "cross-site"
         oauth_navigation = cross_site and _weknora_oauth_navigation(request, facade)
         fingpt_navigation = fingpt is not None and fingpt.navigation(request)
@@ -572,6 +627,7 @@ def create_gateway(
             )
         public = request.url.path in {
             "/auth",
+            "/robots.txt",
             "/api/server/login",
             "/api/server/logout",
             "/api/server/health",
@@ -581,13 +637,19 @@ def create_gateway(
                 # The AS explicitly uses browser login only for /authorize.
                 # Resource server and token routes authenticate independently.
                 request.state.user = None
-                return await call_next(request)
+                return _apply_extra_headers(await call_next(request))
             user = (
                 None
                 if oauth_navigation
                 else await asyncio.to_thread(accounts.authenticate, _session_token(request))
             )
             request.state.user = user
+            if request.url.path != "/api/server/login":
+                rate_gate = shield.check_rate_limit(
+                    request, client_ip, user.id if user is not None else None
+                )
+                if not rate_gate.allowed:
+                    return _shield_response(rate_gate)
             if user is None and not public:
                 if request.url.path in {"/", "/account"}:
                     return RedirectResponse(
@@ -688,7 +750,7 @@ def create_gateway(
             + (" " + fingpt_config.origin if fingpt_config else "")
             + "; object-src 'none'; frame-ancestors 'none'",
         )
-        return response
+        return _apply_extra_headers(response)
 
     def admin(request: Request):
         user = request.state.user
@@ -698,7 +760,16 @@ def create_gateway(
 
     @app.post("/api/server/login")
     async def login(body: Login, request: Request):
-        token, user = await asyncio.to_thread(accounts.login, body.username, body.password)
+        client_ip = getattr(request.state, "client_ip", shield.resolve_client_ip(request))
+        login_gate = shield.check_login_allowed(client_ip, body.username)
+        if not login_gate.allowed:
+            return _shield_response(login_gate)
+        try:
+            token, user = await asyncio.to_thread(accounts.login, body.username, body.password)
+        except AccountError:
+            shield.record_login_result(client_ip, body.username, success=False)
+            raise
+        shield.record_login_result(client_ip, body.username, success=True)
         prefix = _forwarded_prefix(request)
         cookie_path = f"{prefix}/" if prefix else "/"
         payload = {"user": user.public()}
@@ -842,15 +913,27 @@ def create_gateway(
     def _bridge_bearer_user_id(request: Request) -> str:
         if bridge_tokens is None:
             raise DataBridgeError("data_bridge_disabled", 404)
+        client_ip = getattr(request.state, "client_ip", shield.resolve_client_ip(request))
+        bearer_gate = shield.check_bearer_allowed(client_ip)
+        if not bearer_gate.allowed:
+            raise AccountError(bearer_gate.error_code or "bearer_rate_limited", 429)
         header = request.headers.get("authorization", "").strip()
         if not header.lower().startswith("bearer "):
+            shield.record_bearer_failure(client_ip)
             raise AccountError("invalid_mcp_token", 401)
         raw_token = header[7:].strip()
-        record = bridge_tokens.verify_token(
-            raw_token,
-            issuer=origin,
-            resource=f"{origin}/api/server/data-bridge",
-        )
+        try:
+            record = bridge_tokens.verify_token(
+                raw_token,
+                issuer=origin,
+                resource=f"{origin}/api/server/data-bridge",
+            )
+        except AccountError:
+            shield.record_bearer_failure(client_ip)
+            raise
+        rate_gate = shield.check_rate_limit(request, client_ip, record.user_id)
+        if not rate_gate.allowed:
+            raise AccountError(rate_gate.error_code or "rate_limited", 429)
         return record.user_id
 
     def _bridge_tenant_user_id(request: Request) -> str:
@@ -906,6 +989,29 @@ def create_gateway(
         else:
             return error("login_required", 401)
         return await data_bridge.status(user_id)
+
+    @app.get("/api/server/data-bridge/client-bundle")
+    async def data_bridge_client_bundle(request: Request):
+        if request.state.user is None:
+            return error("login_required", 401)
+        prefix = _forwarded_prefix(request)
+        xf_host = request.headers.get("x-forwarded-host", "").strip().lower()
+        if xf_host and re.fullmatch(r"[a-z0-9.-]+(?::[0-9]{1,5})?\Z", xf_host):
+            xf_proto = request.headers.get("x-forwarded-proto", "").strip().lower()
+            scheme = xf_proto if xf_proto in {"http", "https"} else urlsplit(origin).scheme
+            public_base = f"{scheme}://{xf_host}{prefix}"
+        else:
+            public_base = f"{origin}{prefix}"
+        project_root = Path(__file__).resolve().parents[3]
+        bundle = await asyncio.to_thread(build_client_bundle_zip, public_base, project_root)
+        return Response(
+            content=bundle,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": 'attachment; filename="rwb-local-data-bridge.zip"',
+                "Cache-Control": "no-store",
+            },
+        )
 
     @app.get("/api/server/internal/data-bridge/status")
     async def internal_data_bridge_status(request: Request):

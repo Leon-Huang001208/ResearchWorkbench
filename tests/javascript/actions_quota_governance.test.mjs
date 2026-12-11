@@ -891,7 +891,7 @@ test('full CI shards cover the entire Linux Research Web selector set once witho
   for (const nativeFile of ['test_execution_cancel_native.py', 'test_owned_news_native_sdk.py']) {
     assert.ok(workflows.bootstrap.includes(`tests/research_web/${nativeFile}`), `${nativeFile} must execute on macOS`);
   }
-  assert.equal(moduleOwner.size, 300);
+  assert.equal(moduleOwner.size, 301);
   assert.ok(moduleOwner.has('tests/research_web/test_shell_assets.py'));
   assert.ok(moduleOwner.get('tests/research_web/test_api.py').size >= 2);
   const unknown = spawnSync(process.env.RWB_TEST_PYTHON || 'python3', ['scripts/select_ci_pytest_shard.py', '--lane', 'unknown'], {cwd: root, encoding: 'utf8'});

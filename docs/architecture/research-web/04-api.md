@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+> **2026-12-11 本机数据源桥接与一键启动包路由**：新增 `POST /api/server/data-bridge/{poll,result,disconnect}`、`GET /api/server/data-bridge/status`、`GET /api/server/data-bridge/client-bundle`（已登录浏览器会话下载含 `rwb_data_bridge.py`、内置 `cjpy` wheel 与 Windows/macOS 双击启动脚本的 `.zip`）及内部租户回调 `GET/POST /api/server/internal/data-bridge/{status,query}`。
+
 > **2026-12-11 Harness MCP 与 Token 管理路由**：新增 `POST/GET /mcp/harness`、`GET/POST/DELETE /api/server/me/mcp-tokens*` 及管理员接口 `/api/server/users/{user_id}/mcp-tokens*`。
 
 > **2026-12-11 多用户登录与建号兼容**：`POST /api/server/login` 支持以 `username` 或绑定 `email`（上限 254 字符）登录同一账号，`POST /api/server/users` 支持可选 `email` 字段；未新增公开路由。
@@ -1057,3 +1059,4 @@ service.send新增显式specialist分支，模型调度仍由DSH执行；Automat
 > **2026-12-07（单源探测状态同步）：`POST /api/research/data/sources/{source_id}/probes` 完成后自动同步更新 `GET /api/research/integrations/status` 对应数据源条目，未新增或修改 HTTP 路径与字段契约。**
 > **2026-12-08（情报中心 4 页只读聚合端点）：新增 `GET /api/research/hot/insights`（`hot_routes.py`）、`GET /api/research/discovery/research-docs` 与 `GET /api/research/discovery/research-docs/detail`（`discovery/routes.py`）、`GET /api/research/events/calendar-feed`（`event_timeline/routes.py`），均为零模型调用只读聚合端点并已登记至 `architecture-map.json`。**
 > **2026-12-10（实时资讯与热点洞察买方终端升级）：新增 `GET /api/research/discovery/opinions`（`discovery/routes.py`）、`GET /api/research/hot/insights/{theme_id}/enrich`、`GET/POST /api/research/hot/tracked`、`DELETE /api/research/hot/tracked/{theme_id}` 及 `GET /api/research/hot/aihot/{summary,digest,story/{story_id}}`（`hot_routes.py`），已全部登记至 `architecture-map.json`；均为零模型调用直读/轻量追踪端点，远端 `aihot.news` 适配器按 10 分钟 TTL 缓存并在故障时优雅降级。**
+> **2026-12-11（多租户网关纵深安全防护）：新增公开 `GET /robots.txt`（返回 `User-agent: * / Disallow: /`），并在 `multiuser/security.py` + `gateway.py` 集成受信任代理真实 IP 解析、登录/PAT 防爆破与渐进锁定、扫描器与爬虫拦截、分级令牌桶限流、内部高频取数审计及 `X-Frame-Options` / `X-Robots-Tag` / `Permissions-Policy` 安全响应头。**

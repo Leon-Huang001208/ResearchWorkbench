@@ -12330,11 +12330,14 @@ Imports:
 - `collections`
 - `core.observability`
 - `dataclasses`
+- `io`
 - `json`
+- `pathlib`
 - `re`
 - `secrets`
 - `time`
 - `typing`
+- `zipfile`
 
 Classes:
 - `DataBridgeError`
@@ -12352,6 +12355,9 @@ Functions:
 - `_validate_sources`
 - `_validate_platform`
 - `_validate_mode`
+- `_safe_repo_bytes`
+- `build_client_bundle_zip`
+  - Build a self-contained Windows/macOS local data bridge starter zip.
 
 
 ## `app/research_web/multiuser/fingpt.py`
@@ -12437,9 +12443,10 @@ Imports:
 - `pydantic`
 - `re`
 - `runtime`
+- `security`
 - `stat`
 - `typing`
-- `urllib.parse`
+- ... 1 more
 
 Classes:
 - `StrictBody`
@@ -12686,6 +12693,42 @@ Functions:
 - `_probe_backend`
 - `_exchange_auth`
   - Use stdlib HTTP so a startup URL containing a token never enters HTTP logs.
+
+
+## `app/research_web/multiuser/security.py`
+
+Module docstring:
+> Layered security controls for the Research Web multiuser gateway.
+
+Imports:
+- `__future__`
+- `collections`
+- `core.observability`
+- `dataclasses`
+- `fastapi`
+- `hashlib`
+- `ipaddress`
+- `os`
+- `threading`
+- `time`
+- `typing`
+
+Classes:
+- `SecurityConfig`
+  - methods: from_env
+- `ShieldDecision`
+- `_TokenBucket`
+- `_AccountFailureState`
+- `GatewaySecurityShield`
+  - In-process bounded security shield for the multiuser FastAPI gateway.
+  - methods: __init__, resolve_client_ip, _evict_if_full, _prune_window, _record_window_hit, _consume_bucket, _active_ban, _strike_scanner, check_request_preflight, check_login_allowed, record_login_result, check_bearer_allowed, record_bearer_failure, check_rate_limit
+
+Functions:
+- `_env_int`
+- `_env_bool`
+- `_parse_trusted_proxies`
+- `_valid_ip_text`
+- `_identifier_fingerprint`
 
 
 ## `app/research_web/navigation.py`
@@ -29242,12 +29285,14 @@ Imports:
 Classes:
 - `LocalExecutor`
   - Executes DataHub BusinessQuery payloads locally on this workstation.
-  - methods: __init__, detect_sources, _detect_rwb_sources, _wind_standalone_ready, _detect_standalone_sources, execute, _execute_rwb, _execute_standalone, _execute_windpy_standalone, _execute_eastmoney_fund_standalone, _execute_cls_standalone
+  - methods: __init__, detect_sources, _detect_rwb_sources, _wind_standalone_ready, _detect_standalone_sources, execute, _execute_rwb, _execute_standalone, _execute_tinysoft_standalone, _execute_windpy_standalone, _execute_eastmoney_fund_standalone, _execute_cls_standalone
 - `BridgeHTTPClient`
   - Pure-stdlib HTTPS long-poll client authenticated with a user's Bearer PAT.
   - methods: __init__, _post_json, poll, submit_result, disconnect
 
 Functions:
+- `load_local_env_file`
+  - Load simple KEY=VALUE lines from user-local env file without overriding set vars.
 - `_platform_name`
 - `_default_client_id`
 - `_module_available`

@@ -126,7 +126,7 @@ p { text-wrap: pretty; }
 .runtime-status.warning .tiny-dot, .runtime-status.danger .tiny-dot { background: currentColor; }
 .topbar select { background: var(--canvas); border-color: transparent; color: var(--muted); font-size: 12px; max-width: 195px; }
 .tiny-dot { background: var(--muted); }
-.tiny-dot.active { background: var(--green); }
+.tiny-dot.active { background: var(--accent); }
 .page-content { max-width: 1180px; padding: 36px 40px 32px; }
 .landing { padding-top: clamp(30px, 8vh, 86px); }
 .landing-brand { flex-direction: row; justify-content: center; gap: 12px; }

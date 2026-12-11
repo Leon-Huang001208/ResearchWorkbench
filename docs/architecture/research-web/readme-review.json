@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "根目录 README.md 已涵盖核心能力、数据源、安装入口与运行架构。本轮新增非主租户全数据源本机桥接隔离（Per-User Local Data Bridge）与客户端脚本 scripts/rwb_data_bridge.py，未改变项目定位或公开启动入口，无需修改 README.md。",
-  "reason": "2026-12-11 复核 README.md 与本轮全数据源本机桥接隔离保持一致。"
+  "summary": "根目录 README.md 已涵盖核心能力、数据源、安装入口与运行架构。本轮新增多租户网关安全防护模块 multiuser/security.py（防爆破、防扫描/爬虫、分级限流与高频取数审计）与 GET /robots.txt，未改变项目定位或公开启动入口，无需修改 README.md。",
+  "reason": "2026-12-11 复核 README.md 与本轮网关安全防护加固保持一致。"
 }

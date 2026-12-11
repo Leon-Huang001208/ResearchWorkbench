@@ -500,3 +500,5 @@ Git管理面新增 closeout-recover：默认预览不fetch；执行绑定预览�
 - 2026-12-03（Phase 2）：`scripts/documentation_center.py` 在保持默认 `build` 路径 100% 标准库只读执行的前提下，在 `sync_skill_reference_readiness` 同步更新 `kind`、`name`、`category`、`inputs`、`required_tools`、`default_formats`、`data_requirements`、`procedure` 与 `steps`（消除 `skill-reference.md` 中的旧 `datahub_*` 依赖），并在工具元数据栏与侧栏增加 `./rwb data` CLI 入口跳转。
 - 2026-12-08：`scripts/select_ci_pytest_shard.py` 登记 `test_calendar_insights.py`、`test_hot_insights.py` 与 `test_research_insights.py`（`FULL_CI_SELECTORS` 292 → 295）。
 - 2026-12-10：`scripts/select_ci_pytest_shard.py` 登记 `test_gsdatabase_provider.py`、`test_quant_factor_data.py` 与 `test_zhiqiu_provider.py`（`FULL_CI_SELECTORS` 295 → 298）。
+- 2026-12-11：`scripts/rwb_data_bridge.py` 新增本机 `~/.rwb-bridge.env` 只读环境加载与独立天软 `cjpy`（`CJ_KEY`）识别及查询执行，配合账号页一键下载的跨平台桥接启动包使用。
+- 2026-12-11：`scripts/select_ci_pytest_shard.py` 登记 `test_gateway_security_shield.py`（`FULL_CI_SELECTORS` 300 → 301）。
