@@ -206,6 +206,7 @@ FULL_CI_SELECTORS: tuple[str, ...] = (
     "tests/research_web/test_native_argument_adapters.py",
     "tests/research_web/test_native_sdk_bootstrap_ci.py",
     "tests/research_web/test_nyfed_sofrai_reference.py",
+    "tests/research_web/test_opinions.py",
     "tests/research_web/test_owned_company_policy.py",
     "tests/research_web/test_owned_method_compat.py",
     "tests/research_web/test_owned_method_dedup.py",

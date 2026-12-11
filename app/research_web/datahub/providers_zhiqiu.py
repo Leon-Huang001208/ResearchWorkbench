@@ -39,6 +39,9 @@ _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _WS_RE = re.compile(r"\s+")
 _MULTI_NL_RE = re.compile(r"\n{3,}")
 _STKCODE_RE = re.compile(r"\b(\d{6})\b")
+_ENTITY_STOCK_RE = re.compile(
+    r"^(?:\d{6}(?:\.(?:SH|SZ|BJ))?|\d{4,5}(?:\.HK)?|[A-Z][A-Z0-9.-]{0,11}(?:\.US)?)$"
+)
 
 # Backward-compatible aliases for callers/tests importing from providers_zhiqiu
 ZhiqiuAccountPool = ZhiQiuAccountPool
@@ -160,6 +163,9 @@ def _normalize_report_rows(payload: dict[str, Any], limit: int) -> list[dict[str
             primary_attach.get("OBJID")
             or primary_attach.get("objId")
             or primary_attach.get("id")
+            or item.get("attid")
+            or item.get("attId")
+            or item.get("ATTID")
             or ""
         ).strip()
         org = _strip_html(
@@ -170,6 +176,7 @@ def _normalize_report_rows(payload: dict[str, Any], limit: int) -> list[dict[str
             or item.get("organ")
             or ""
         )
+        stock_code, stock_name = _extract_stock_field(item)
         rating_raw = str(item.get("investrank") or "").strip()
         rating = rating_raw if rating_raw and rating_raw != "0" else None
         rows.append(
@@ -180,8 +187,8 @@ def _normalize_report_rows(payload: dict[str, Any], limit: int) -> list[dict[str
                 "authors": _extract_authors(item),
                 "org": org or None,
                 "industry": _strip_html(item.get("industry")) or None,
-                "stock_code": _strip_html(item.get("STKCODE") or item.get("stock")) or None,
-                "stock_name": _strip_html(item.get("STKNAME")) or None,
+                "stock_code": stock_code,
+                "stock_name": stock_name,
                 "rating": rating,
                 "target_price": _optional_float(item.get("targetprice")),
                 "doc_category": _strip_html(
@@ -240,17 +247,92 @@ def _extract_stkcode(*candidates: Any) -> str:
 
 
 def _extract_stock_field(item: dict[str, Any]) -> tuple[str | None, str | None]:
-    code = _strip_html(item.get("STKCODE") or item.get("stkCode") or "")
-    name = _strip_html(item.get("STKNAME") or item.get("stocknames") or "")
+    code = _strip_html(
+        item.get("STKCODE")
+        or item.get("stkCode")
+        or item.get("first_stockcode")
+        or item.get("firstStockCode")
+        or ""
+    )
+    name = _strip_html(
+        item.get("STKNAME")
+        or item.get("stocknames")
+        or item.get("first_stockname")
+        or item.get("firstStockName")
+        or ""
+    )
     stock_raw = item.get("stock")
     if isinstance(stock_raw, list) and stock_raw:
         first = stock_raw[0]
         if isinstance(first, dict):
-            code = code or _strip_html(first.get("code") or first.get("stkCode") or "")
-            name = name or _strip_html(first.get("name") or first.get("stkName") or "")
+            code = code or _strip_html(
+                first.get("code") or first.get("stkCode") or first.get("stkcode") or ""
+            )
+            name = name or _strip_html(
+                first.get("name") or first.get("stkName") or first.get("stkname") or ""
+            )
     elif isinstance(stock_raw, str) and not code:
-        code = _strip_html(stock_raw)
+        cleaned = _strip_html(stock_raw)
+        if cleaned and cleaned != "[]":
+            code = cleaned
     return (code or None, name or None)
+
+
+def _extract_entity_stock(item: dict[str, Any]) -> tuple[str | None, str | None]:
+    raw_list = item.get("entity_list_new")
+    if not isinstance(raw_list, list):
+        return (None, None)
+    for ent in raw_list:
+        if not isinstance(ent, dict):
+            continue
+        raw_stk = _strip_html(
+            ent.get("stkCode") or ent.get("stkcode") or ent.get("stockCode") or ""
+        ).upper()
+        if raw_stk and _ENTITY_STOCK_RE.fullmatch(raw_stk):
+            kw = _strip_html(ent.get("keyword") or ent.get("keyWord") or ent.get("name") or "")
+            return (raw_stk, kw or None)
+    return (None, None)
+
+
+def _extract_entity_tags(item: dict[str, Any], *, stock_name: str | None = None) -> list[str]:
+    tags: list[str] = []
+    seen: set[str] = set()
+
+    def _push(raw_val: str) -> None:
+        cleaned = _strip_html(raw_val)
+        if not cleaned or len(cleaned) > 24 or cleaned == stock_name:
+            return
+        if cleaned not in seen:
+            seen.add(cleaned)
+            tags.append(cleaned)
+
+    for source_val in (item.get("entity_list_new"), item.get("entity")):
+        if isinstance(source_val, list):
+            for ent in source_val:
+                if len(tags) >= 4:
+                    break
+                if isinstance(ent, dict):
+                    if str(ent.get("stkCode") or ent.get("stkcode") or "").strip():
+                        continue
+                    _push(
+                        str(
+                            ent.get("keyword")
+                            or ent.get("keyWord")
+                            or ent.get("name")
+                            or ent.get("tag")
+                            or ""
+                        )
+                    )
+                elif isinstance(ent, str):
+                    _push(ent)
+        elif isinstance(source_val, str):
+            for part in re.split(r"[,，、;/]+", source_val):
+                if len(tags) >= 4:
+                    break
+                _push(part)
+        if len(tags) >= 4:
+            break
+    return tags[:4]
 
 
 def _normalize_article_rows(
@@ -286,6 +368,12 @@ def _normalize_article_rows(
         )
         authors = _extract_authors(item) or (_strip_html(item.get("openName")) or None)
         stock_code, stock_name = _extract_stock_field(item)
+        if not stock_code:
+            ent_code, ent_name = _extract_entity_stock(item)
+            if ent_code:
+                stock_code = ent_code
+                if not stock_name and ent_name:
+                    stock_name = ent_name
         att_id = str(item.get("attid") or item.get("attId") or item.get("ATTID") or "").strip()
         url = str(item.get("url") or "").strip() or None
         if not url and doc_type == "investor" and att_id and doc_id:
@@ -327,6 +415,17 @@ def _normalize_article_rows(
             row["attach_obj_id"] = att_id
         if item.get("feel") not in (None, ""):
             row["sentiment"] = str(item.get("feel"))
+        broker = _strip_html(item.get("brokerName") or "")
+        if broker:
+            row["broker"] = broker
+        source_tag = _strip_html(
+            item.get("remark") or item.get("docColumnDesc") or item.get("sub_type") or ""
+        )
+        if source_tag:
+            row["source_tag"] = source_tag
+        tags = _extract_entity_tags(item, stock_name=stock_name)
+        if tags:
+            row["tags"] = tags
         rows.append(row)
     return rows
 

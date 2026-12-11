@@ -6255,6 +6255,8 @@ Functions:
 - `_strip_think_tags`
 - `_extract_stkcode`
 - `_extract_stock_field`
+- `_extract_entity_stock`
+- `_extract_entity_tags`
 - `_normalize_article_rows`
 - `_normalize_report_detail`
 - `_normalize_stock_expectation`
@@ -6989,7 +6991,7 @@ Functions:
 ## `app/research_web/discovery/opinions.py`
 
 Module docstring:
-> Institutional Opinions feed (Zhiqiu WeChat articles & morning briefings) for Discovery.
+> Institutional Opinions feed (Zhiqiu WeChat articles, roadshows/meetings & sell-side reports).
 
 Imports:
 - `__future__`
@@ -6998,19 +7000,35 @@ Imports:
 - `core.observability`
 - `datetime`
 - `hot_insights`
+- `html`
+- `math`
 - `news`
+- `re`
 - `sources`
+- `store`
 - `time`
 - `typing`
+- `zoneinfo`
 
 Classes:
 - `DiscoveryOpinionsCache`
-  - 15-minute in-memory cache + disk snapshot fallback for Zhiqiu institutional opinions.
-  - methods: __init__, _disk_snapshot_items, get
+  - 15-minute in-memory cache + disk snapshot fallback + on-demand detail reader for Zhiqiu.
+  - methods: __init__, _disk_snapshot_entries, _disk_snapshot_items, get, get_detail
 
 Functions:
+- `_strip_html`
+- `_shanghai_stamp`
+  - Normalize timestamps (epoch s/ms, ISO-8601, naive YYYY-MM-DD HH:MM) to Asia/Shanghai.
+- `_first_text`
+- `_optional_positive_int`
+- `_clean_stock_code`
+- `_canonical_asset_code`
+- `_extract_tags_from_row`
+- `_extract_entity_stock`
 - `_extract_rows`
 - `_normalize_opinion`
+- `_parse_shanghai_pub_dt`
+- `_is_stale_opinion`
 
 
 ## `app/research_web/discovery/reading.py`
@@ -7053,10 +7071,12 @@ Imports:
 - `models`
 - `opinions`
 - `pydantic`
+- `re`
 - `research_insights`
 - `store`
 - `tracking`
 - `typing`
+- `urllib.parse`
 - `uuid`
 
 Classes:
@@ -7064,14 +7084,21 @@ Classes:
 - `Version`
 - `RegisteredFeed`
 - `TrackRun`
+- `ResearchDocQaRequest`
 
 Functions:
 - `_research`
 - `_action`
 - `research_docs`
 - `research_doc_detail`
+- `research_doc_pdf_preview`
+- `research_doc_docqa`
+- `research_charts`
+- `research_chart_image`
+- `research_chart_excel`
 - `feed`
 - `opinions`
+- `opinion_detail`
 - `prepare`
 - `selection`
   - Review current archived detail before freezing a compact-list selection.
@@ -14516,22 +14543,25 @@ Imports:
 - `copy`
 - `core.observability`
 - `datetime`
+- `discovery.opinions`
 - `discovery.sources`
+- `email.utils`
 - `hot_insights`
 - `json`
-- `math`
 - `re`
+- `store`
 - `time`
 - `typing`
+- `urllib.parse`
 
 Classes:
 - `ResearchInsightsService`
   - Bounded aggregator & on-demand reader for Page 3 Research Insights.
-  - methods: __init__, list_docs, read_detail
+  - methods: __init__, list_docs, read_detail, read_pdf_bytes, ask_docqa, search_charts, read_chart_image_bytes, read_chart_excel_bytes
 
 Functions:
-- `_shanghai_stamp`
-  - Normalize timestamps (epoch s/ms, ISO-8601, naive YYYY-MM-DD HH:MM) to Asia/Shanghai.
+- `_zhiqiu_pdf_preview_url`
+- `_dedup_title_key`
 - `normalize_lookup_asset`
 - `_clean_report_source`
 - `_normalize_golddata_reports`
@@ -14540,6 +14570,19 @@ Functions:
 - `_normalize_datahub_reports`
 - `_normalize_zhiqiu_reports`
 - `_normalize_zhiqiu_meetings`
+- `_normalize_zhiqiu_investors`
+- `_normalize_zhiqiu_mornings`
+- `_normalize_zhiqiu_comments`
+- `_normalize_zhiqiu_concept_dailies`
+- `_normalize_zhiqiu_announcements`
+- `_normalize_gangtise_announcements`
+- `_normalize_gjresearch_reports`
+- `_parse_rss_or_iso_date`
+- `_normalize_huayuan_papers`
+- `_normalize_guosheng_reports`
+- `_normalize_sec_edgar_submissions`
+- `_normalize_sec_edgar_fulltext`
+- `_normalize_fed_ecb_rss`
 - `_latest_disk_reports_payload`
 - `_collect_local_docs`
 - `_watchlist_assets`

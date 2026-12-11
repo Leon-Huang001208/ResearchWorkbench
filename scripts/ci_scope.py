@@ -420,6 +420,8 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "app/research_web/discovery/",
         (
             "test_discovery",
+            "test_hot_insights.py",
+            "test_opinions.py",
             "test_fingpt_comparison.py",
             "test_alphadesk_qa.py",
             "test_research_bots.py",
