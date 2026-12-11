@@ -5968,6 +5968,141 @@ svg.rwb-sp-channel-quick-icon {
   }
 }
 
+/* ==========================================================================
+   M3: Admin Security & Audit Console (.rwb-security-*)
+   ========================================================================== */
+
+[data-settings-section='security'] .rwb-sp-settings-content {
+  max-width: 64rem;
+}
+
+.rwb-security-console {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.rwb-security-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.rwb-security-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+
+.rwb-security-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: var(--leading-snug);
+}
+
+.rwb-security-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.rwb-security-metric-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-0-5) var(--space-2-5);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 75%, var(--sidebar));
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  white-space: nowrap;
+}
+
+.rwb-security-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+.rwb-security-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rwb-security-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rwb-security-section-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: var(--leading-snug);
+}
+
+.rwb-security-table-wrap {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.rwb-security-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.rwb-security-muted {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.rwb-security-ellipsis {
+  display: inline-block;
+  max-width: 18rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.rwb-security-empty-note {
+  margin: 0;
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.rwb-security-confirm-copy {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--text);
+}
+
 @media (max-width: 42rem) {
   .rwb-users-search {
     max-width: none;
@@ -5976,6 +6111,10 @@ svg.rwb-sp-channel-quick-icon {
 
   .rwb-users-row-actions {
     flex-wrap: wrap;
+  }
+
+  .rwb-security-ellipsis {
+    max-width: 11rem;
   }
 
   .rwb-settings-modal [data-account-management-slot] .account-user-row {

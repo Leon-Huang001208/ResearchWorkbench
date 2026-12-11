@@ -64,6 +64,7 @@ from .security import (
     ROBOTS_TXT_BODY,
     GatewaySecurityShield,
     ShieldDecision,
+    _valid_ip_text,
 )
 
 log = get_logger(__name__)
@@ -237,6 +238,14 @@ class UpdateUserGovernance(StrictBody):
     allow_mcp_harness: bool | None = Field(default=None, strict=True)
     allow_custom_models: bool | None = Field(default=None, strict=True)
     expires_at: float | None = Field(default=None)
+
+
+class UnbanIpBody(StrictBody):
+    ip: str = Field(min_length=1, max_length=64)
+
+
+class UnlockAccountBody(StrictBody):
+    username: str = Field(min_length=1, max_length=254)
 
 
 class DiscoveryTrackingControl(StrictBody):
@@ -441,6 +450,7 @@ def create_gateway(
                 return _shield_response(bearer_gate)
             auth_header = request.headers.get("authorization", "").strip()
             user_id: str | None = None
+            username: str | None = None
             if auth_header.lower().startswith("bearer "):
                 raw_pat = auth_header[7:].strip()
                 try:
@@ -452,12 +462,20 @@ def create_gateway(
                     )
                     user_id = rec.user_id
                     await asyncio.to_thread(accounts.touch_last_active, user_id)
+                    try:
+                        harness_user = await asyncio.to_thread(accounts.get_user, user_id)
+                        username = harness_user.username
+                    except AccountError:
+                        username = None
                 except AccountError:
-                    shield.record_bearer_failure(client_ip)
-            rate_gate = shield.check_rate_limit(request, client_ip, user_id)
+                    shield.record_bearer_failure(client_ip, path="/mcp/harness")
+            rate_gate = shield.check_rate_limit(request, client_ip, user_id, username=username)
             if not rate_gate.allowed:
                 return _shield_response(rate_gate)
-            return await facade.harness.handle(request)
+            response = await facade.harness.handle(request)
+            if username is not None and response.status_code < 400:
+                shield.record_user_call(username, "harness")
+            return response
 
         @app.get("/mcp/harness")
         async def harness_mcp_get(request: Request):
@@ -685,7 +703,10 @@ def create_gateway(
             request.state.user = user
             if request.url.path != "/api/server/login":
                 rate_gate = shield.check_rate_limit(
-                    request, client_ip, user.id if user is not None else None
+                    request,
+                    client_ip,
+                    user.id if user is not None else None,
+                    username=user.username if user is not None else None,
                 )
                 if not rate_gate.allowed:
                     return _shield_response(rate_gate)
@@ -734,11 +755,7 @@ def create_gateway(
                 maximum = (
                     11 * 1024 * 1024
                     if request.url.path.startswith("/api/server/plugins/")
-                    else (
-                        65536
-                        if news or request.url.path == "/api/server/users/batch"
-                        else 16384
-                    )
+                    else (65536 if news or request.url.path == "/api/server/users/batch" else 16384)
                 )
                 if length > maximum:
                     return error("request_too_large", 413)
@@ -894,9 +911,7 @@ def create_gateway(
             "/api/research/runtime/model/test",
         }:
             return False
-        return not (
-            req_path.startswith("/api/research/sessions/") and req_path.endswith("/cancel")
-        )
+        return not (req_path.startswith("/api/research/sessions/") and req_path.endswith("/cancel"))
 
     @app.get("/api/server/me")
     async def me(request: Request):
@@ -1024,7 +1039,7 @@ def create_gateway(
             raise AccountError(bearer_gate.error_code or "bearer_rate_limited", 429)
         header = request.headers.get("authorization", "").strip()
         if not header.lower().startswith("bearer "):
-            shield.record_bearer_failure(client_ip)
+            shield.record_bearer_failure(client_ip, path=request.url.path)
             raise AccountError("invalid_mcp_token", 401)
         raw_token = header[7:].strip()
         try:
@@ -1034,7 +1049,7 @@ def create_gateway(
                 resource=f"{origin}/api/server/data-bridge",
             )
         except AccountError:
-            shield.record_bearer_failure(client_ip)
+            shield.record_bearer_failure(client_ip, path=request.url.path)
             raise
         rate_gate = shield.check_rate_limit(request, client_ip, record.user_id)
         if not rate_gate.allowed:
@@ -1156,6 +1171,11 @@ def create_gateway(
     async def internal_data_bridge_query(body: DataBridgeQueryBody, request: Request):
         user_id = _bridge_tenant_user_id(request)
         result = await data_bridge.dispatch(user_id, body.query, timeout=body.timeout_seconds)
+        try:
+            bridge_user = await asyncio.to_thread(accounts.get_user, user_id)
+            shield.record_user_call(bridge_user.username, "datahub")
+        except AccountError:
+            pass
         return {"result": result}
 
     @app.get("/api/server/health")
@@ -1385,7 +1405,9 @@ def create_gateway(
                     clean_email = None
                 clean_role = (item.role or "user").strip() or "user"
                 clean_pw = item.password if item.password else None
-                rows_to_create.append((idx, item.username.strip(), clean_email, clean_role, clean_pw))
+                rows_to_create.append(
+                    (idx, item.username.strip(), clean_email, clean_role, clean_pw)
+                )
         else:
             assert body.csv_text is not None
             raw_lines = [
@@ -1527,16 +1549,24 @@ def create_gateway(
         if "allow_custom_models" in body.model_fields_set and body.allow_custom_models is None:
             return error("invalid_request", 422)
         update_expires_at = "expires_at" in body.model_fields_set
-        if update_expires_at and body.expires_at is not None and (
-            type(body.expires_at) is bool
-            or not math.isfinite(body.expires_at)
-            or body.expires_at <= 0
+        if (
+            update_expires_at
+            and body.expires_at is not None
+            and (
+                type(body.expires_at) is bool
+                or not math.isfinite(body.expires_at)
+                or body.expires_at <= 0
+            )
         ):
             return error("invalid_request", 422)
         primary_user_id = _resolve_primary_user_id()
-        if primary_user_id is not None and user_id == primary_user_id and (
-            body.allow_mcp_harness is False
-            or (update_expires_at and body.expires_at is not None)
+        if (
+            primary_user_id is not None
+            and user_id == primary_user_id
+            and (
+                body.allow_mcp_harness is False
+                or (update_expires_at and body.expires_at is not None)
+            )
         ):
             return error("primary_account_protected", 400)
 
@@ -1595,6 +1625,47 @@ def create_gateway(
             accounts.delete_user, user_id, actor.id, primary_user_id=primary_user_id
         )
         return {"deleted": True, "id": user_id}
+
+    @app.get("/api/server/security/overview")
+    async def security_overview(request: Request, limit: int = 100):
+        admin(request)
+        bounded = max(1, min(limit, 500))
+        return shield.snapshot(limit=bounded)
+
+    @app.post("/api/server/security/unban-ip")
+    async def security_unban_ip(body: UnbanIpBody, request: Request):
+        admin(request)
+        raw_ip = body.ip.strip()
+        if not raw_ip or any(ch.isspace() or ord(ch) < 32 for ch in raw_ip):
+            return error("invalid_request", 422)
+        target_ip = _valid_ip_text(raw_ip) or raw_ip
+        unbanned = shield.unban_ip(target_ip)
+        snap = shield.snapshot(limit=1)
+        return {
+            "ok": True,
+            "unbanned": unbanned,
+            "ip": target_ip,
+            "summary": snap["summary"],
+        }
+
+    @app.post("/api/server/security/unlock-account")
+    async def security_unlock_account(body: UnlockAccountBody, request: Request):
+        admin(request)
+        username = body.username.strip()
+        if not username or any(ord(ch) < 32 for ch in username):
+            return error("invalid_request", 422)
+        shield_unlocked = shield.unlock_account(username)
+        clear_fn = getattr(accounts, "clear_login_failures", None)
+        db_cleared = await asyncio.to_thread(clear_fn, username) if callable(clear_fn) else 0
+        snap = shield.snapshot(limit=1)
+        return {
+            "ok": True,
+            "unlocked": bool(shield_unlocked or db_cleared > 0),
+            "shield_unlocked": bool(shield_unlocked),
+            "db_cleared": int(db_cleared),
+            "username": username.lower(),
+            "summary": snap["summary"],
+        }
 
     @app.get("/auth")
     async def auth_page(request: Request):
@@ -1794,6 +1865,14 @@ def create_gateway(
             if ticket is not None:
                 await pool.request_finished(user.id, ticket)
             return error("runtime_redirect_denied", 502)
+
+        if (
+            response.status_code < 400
+            and request.method == "POST"
+            and request.url.path.startswith("/api/research/data/tools/")
+            and user.id == _resolve_primary_user_id()
+        ):
+            shield.record_user_call(user.username, "datahub")
 
         if request.url.path in DOCUMENT_PATHS:
             # Sandboxed documents need a path-scoped cookie: a Strict session is not

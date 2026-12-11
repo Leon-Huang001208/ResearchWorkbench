@@ -417,6 +417,26 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
       ...COMMON_SHORTCUTS,
     ],
   },
+  'settings-security': {
+    id: 'settings-security',
+    module: '设置',
+    title: '安全与审计',
+    tagline: '查看活跃 IP 封禁、锁定账号、24h 调用排行与安全审计事件，支持管理员一键解除封禁。',
+    modules: [
+      { name: '活跃封禁与账号锁定', summary: '集中查看当前受限 IP 与锁定账号及剩余时长，支持一键解封或解锁。' },
+      { name: '24h 调用排行', summary: '按用户统计近 24 小时 Harness 与 DataHub 调用次数。' },
+      { name: '安全审计事件', summary: '按登录异常、封禁/拦截与限流分类检索最近安全事件。' },
+    ],
+    steps: [
+      '核对顶部当前封禁、锁定账号、24h 失败登录与拦截扫描计数。',
+      '确认误封 IP 或锁定账号后，点击对应「解封 / 解锁」即可恢复。',
+      '利用分段筛选聚焦登录异常、扫描拦截或高频限流来源。',
+    ],
+    shortcuts: [
+      { keys: ['⌘ ,'], label: '打开或关闭系统设置' },
+      ...COMMON_SHORTCUTS,
+    ],
+  },
 };
 
 export function resolvePageGuide(
@@ -483,6 +503,7 @@ export function resolvePageGuide(
   }
 
   if (path === 'settings' || path.startsWith('settings/')) {
+    if (path === 'settings/security') return PAGE_GUIDE_CATALOG['settings-security'];
     return PAGE_GUIDE_CATALOG['settings'];
   }
 

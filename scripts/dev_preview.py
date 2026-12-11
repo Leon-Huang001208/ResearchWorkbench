@@ -1316,6 +1316,52 @@ class DevPreviewMiddleware:
         from app.research_web.multiuser.data_bridge import LocalDataBridgeBroker
 
         self._dev_data_bridge = LocalDataBridgeBroker()
+        self._dev_security: dict[str, Any] = {
+            "active_bans": [
+                {
+                    "ip": "203.0.113.9",
+                    "reason": "bearer_rate_limited",
+                    "expires_at": round(now_ts + 840.0, 3),
+                }
+            ],
+            "locked_accounts": [],
+            "user_call_ranking_24h": [
+                {"username": "admin", "harness_calls": 42, "datahub_calls": 18, "total": 60},
+                {"username": "test", "harness_calls": 15, "datahub_calls": 9, "total": 24},
+            ],
+            "events": [
+                {
+                    "id": "dev-evt-001",
+                    "ts": round(now_ts - 180.0, 3),
+                    "kind": "scanner_blocked",
+                    "ip": "192.0.2.44",
+                    "username": None,
+                    "path": "/.env",
+                    "reason": "scanner_path_blocked",
+                    "detail": "kind=path",
+                },
+                {
+                    "id": "dev-evt-002",
+                    "ts": round(now_ts - 90.0, 3),
+                    "kind": "login_failed",
+                    "ip": "198.51.100.14",
+                    "username": "test",
+                    "path": "/api/server/login",
+                    "reason": "invalid_credentials",
+                    "detail": "failures=2",
+                },
+                {
+                    "id": "dev-evt-003",
+                    "ts": round(now_ts - 30.0, 3),
+                    "kind": "ip_banned",
+                    "ip": "203.0.113.9",
+                    "username": None,
+                    "path": "/mcp/harness",
+                    "reason": "bearer_rate_limited",
+                    "detail": "failures=20,ban_seconds=600",
+                },
+            ],
+        }
 
     @staticmethod
     def _parse_host_header(headers: Iterable[tuple[bytes, bytes]]) -> tuple[str, str] | None:
@@ -1429,7 +1475,9 @@ class DevPreviewMiddleware:
         from app.research_web.multiuser.quota import DEFAULT_USER_QUOTA_BYTES, quota_summary
 
         used = int(user_dict.get("storage_bytes", 0) or 0)
-        quota = int(user_dict.get("quota_bytes", DEFAULT_USER_QUOTA_BYTES) or DEFAULT_USER_QUOTA_BYTES)
+        quota = int(
+            user_dict.get("quota_bytes", DEFAULT_USER_QUOTA_BYTES) or DEFAULT_USER_QUOTA_BYTES
+        )
         return quota_summary(used, quota)
 
     async def _build_dev_users_payload(self) -> dict[str, Any]:
@@ -1464,6 +1512,69 @@ class DevPreviewMiddleware:
                 "idle_timeout_seconds": 1800.0,
                 "lru_evict": True,
             },
+            "dev_preview": True,
+        }
+
+    def _build_dev_security_overview(self) -> dict[str, Any]:
+        now_ts = time.time()
+        active_bans: list[dict[str, Any]] = []
+        for entry in self._dev_security.get("active_bans", []):
+            exp = float(entry.get("expires_at") or 0.0)
+            if exp > now_ts:
+                active_bans.append(
+                    {
+                        "ip": str(entry["ip"]),
+                        "reason": str(entry.get("reason") or "security_ip_temporarily_blocked"),
+                        "remaining_seconds": max(1, int(exp - now_ts + 0.999)),
+                        "expires_at": exp,
+                    }
+                )
+        locked_accounts: list[dict[str, Any]] = []
+        for entry in self._dev_security.get("locked_accounts", []):
+            exp = float(entry.get("expires_at") or 0.0)
+            if exp > now_ts:
+                locked_accounts.append(
+                    {
+                        "username": str(entry["username"]),
+                        "failures": int(entry.get("failures", 5)),
+                        "remaining_seconds": max(1, int(exp - now_ts + 0.999)),
+                        "expires_at": exp,
+                    }
+                )
+        cutoff = now_ts - 86400.0
+        raw_events = [dict(evt) for evt in self._dev_security.get("events", [])]
+        recent_failures = sum(
+            1
+            for evt in raw_events
+            if float(evt.get("ts") or 0.0) > cutoff
+            and evt.get("kind") in {"login_failed", "login_locked", "bearer_failed"}
+        )
+        rate_limits = sum(
+            1
+            for evt in raw_events
+            if float(evt.get("ts") or 0.0) > cutoff and evt.get("kind") == "rate_limited"
+        )
+        scanner_blocks = sum(
+            1
+            for evt in raw_events
+            if float(evt.get("ts") or 0.0) > cutoff and evt.get("kind") == "scanner_blocked"
+        )
+        ranking = sorted(
+            [dict(item) for item in self._dev_security.get("user_call_ranking_24h", [])],
+            key=lambda item: (-int(item.get("total", 0)), str(item.get("username", ""))),
+        )[:50]
+        return {
+            "summary": {
+                "active_bans_count": len(active_bans),
+                "locked_accounts_count": len(locked_accounts),
+                "recent_failures_24h": recent_failures,
+                "rate_limits_24h": rate_limits,
+                "scanner_blocks_24h": scanner_blocks,
+            },
+            "active_bans": active_bans,
+            "locked_accounts": locked_accounts,
+            "user_call_ranking_24h": ranking,
+            "events": list(reversed(raw_events))[:100],
             "dev_preview": True,
         }
 
@@ -2165,7 +2276,12 @@ class DevPreviewMiddleware:
                 await self._send_json_error(
                     send,
                     403,
-                    {"error": {"code": "administrator_required", "message": "administrator_required"}},
+                    {
+                        "error": {
+                            "code": "administrator_required",
+                            "message": "administrator_required",
+                        }
+                    },
                 )
                 return
             if method == "GET" and path == "/api/server/users":
@@ -2177,15 +2293,23 @@ class DevPreviewMiddleware:
                 password = str(body.get("password") or "")
                 role = str(body.get("role") or "user").strip() or "user"
                 raw_email = body.get("email")
-                email = str(raw_email).strip().lower() if isinstance(raw_email, str) and raw_email.strip() else None
+                email = (
+                    str(raw_email).strip().lower()
+                    if isinstance(raw_email, str) and raw_email.strip()
+                    else None
+                )
                 if not re.fullmatch(r"[a-z][a-z0-9_.-]{2,63}", username):
                     await self._send_json_error(
-                        send, 400, {"error": {"code": "invalid_username", "message": "invalid_username"}}
+                        send,
+                        400,
+                        {"error": {"code": "invalid_username", "message": "invalid_username"}},
                     )
                     return
                 if len(password) < 8:
                     await self._send_json_error(
-                        send, 400, {"error": {"code": "invalid_password", "message": "invalid_password"}}
+                        send,
+                        400,
+                        {"error": {"code": "invalid_password", "message": "invalid_password"}},
                     )
                     return
                 if role not in {"admin", "user"}:
@@ -2195,7 +2319,9 @@ class DevPreviewMiddleware:
                     return
                 if any(u.get("username") == username for u in self._dev_users.values()):
                     await self._send_json_error(
-                        send, 409, {"error": {"code": "username_exists", "message": "username_exists"}}
+                        send,
+                        409,
+                        {"error": {"code": "username_exists", "message": "username_exists"}},
                     )
                     return
                 if email and any(u.get("email") == email for u in self._dev_users.values()):
@@ -2231,7 +2357,9 @@ class DevPreviewMiddleware:
                 }
                 self._dev_users[uid] = new_user
                 self._dev_mcp_tokens[uid] = []
-                await self._send_json_error(send, 201, {"user": dict(new_user), "dev_preview": True})
+                await self._send_json_error(
+                    send, 201, {"user": dict(new_user), "dev_preview": True}
+                )
                 return
             if method == "POST" and path == "/api/server/users/batch":
                 body = await self._read_json_body(receive)
@@ -2241,7 +2369,14 @@ class DevPreviewMiddleware:
                 if isinstance(items_in, list) and csv_text is None:
                     if len(items_in) > 100:
                         await self._send_json_error(
-                            send, 400, {"error": {"code": "batch_limit_exceeded", "message": "batch_limit_exceeded"}}
+                            send,
+                            400,
+                            {
+                                "error": {
+                                    "code": "batch_limit_exceeded",
+                                    "message": "batch_limit_exceeded",
+                                }
+                            },
                         )
                         return
                     for idx, item in enumerate(items_in, start=1):
@@ -2250,7 +2385,11 @@ class DevPreviewMiddleware:
                             continue
                         uname = str(item.get("username") or "").strip().lower()
                         raw_em = item.get("email")
-                        uemail = str(raw_em).strip().lower() if isinstance(raw_em, str) and raw_em.strip() else None
+                        uemail = (
+                            str(raw_em).strip().lower()
+                            if isinstance(raw_em, str) and raw_em.strip()
+                            else None
+                        )
                         urole = str(item.get("role") or "user").strip() or "user"
                         upw = str(item.get("password")) if item.get("password") else None
                         rows_to_create.append((idx, uname, uemail, urole, upw))
@@ -2266,7 +2405,14 @@ class DevPreviewMiddleware:
                             raw_lines = raw_lines[1:]
                     if len(raw_lines) > 100:
                         await self._send_json_error(
-                            send, 400, {"error": {"code": "batch_limit_exceeded", "message": "batch_limit_exceeded"}}
+                            send,
+                            400,
+                            {
+                                "error": {
+                                    "code": "batch_limit_exceeded",
+                                    "message": "batch_limit_exceeded",
+                                }
+                            },
                         )
                         return
                     for idx, line in raw_lines:
@@ -2275,13 +2421,17 @@ class DevPreviewMiddleware:
                             rows_to_create.append((idx, "", None, "user", "__INVALID__"))
                             continue
                         uname = cols[0].strip().lower()
-                        uemail = cols[1].strip().lower() if len(cols) >= 2 and cols[1].strip() else None
+                        uemail = (
+                            cols[1].strip().lower() if len(cols) >= 2 and cols[1].strip() else None
+                        )
                         urole = cols[2].strip() if len(cols) >= 3 and cols[2].strip() else "user"
                         upw = cols[3].strip() if len(cols) >= 4 and cols[3].strip() else None
                         rows_to_create.append((idx, uname, uemail, urole, upw))
                 else:
                     await self._send_json_error(
-                        send, 400, {"error": {"code": "invalid_request", "message": "invalid_request"}}
+                        send,
+                        400,
+                        {"error": {"code": "invalid_request", "message": "invalid_request"}},
                     )
                     return
 
@@ -2289,23 +2439,35 @@ class DevPreviewMiddleware:
                 errors_batch: list[dict[str, Any]] = []
                 for line_no, uname, uemail, urole, upw in rows_to_create:
                     if upw == "__INVALID__":
-                        errors_batch.append({"line": line_no, "username": uname, "error": "invalid_csv_columns"})
+                        errors_batch.append(
+                            {"line": line_no, "username": uname, "error": "invalid_csv_columns"}
+                        )
                         continue
                     if not re.fullmatch(r"[a-z][a-z0-9_.-]{2,63}", uname):
-                        errors_batch.append({"line": line_no, "username": uname, "error": "invalid_username"})
+                        errors_batch.append(
+                            {"line": line_no, "username": uname, "error": "invalid_username"}
+                        )
                         continue
                     if urole not in {"admin", "user"}:
-                        errors_batch.append({"line": line_no, "username": uname, "error": "invalid_role"})
+                        errors_batch.append(
+                            {"line": line_no, "username": uname, "error": "invalid_role"}
+                        )
                         continue
                     if any(u.get("username") == uname for u in self._dev_users.values()):
-                        errors_batch.append({"line": line_no, "username": uname, "error": "username_exists"})
+                        errors_batch.append(
+                            {"line": line_no, "username": uname, "error": "username_exists"}
+                        )
                         continue
                     if uemail and any(u.get("email") == uemail for u in self._dev_users.values()):
-                        errors_batch.append({"line": line_no, "username": uname, "error": "email_exists"})
+                        errors_batch.append(
+                            {"line": line_no, "username": uname, "error": "email_exists"}
+                        )
                         continue
                     temp_pw = upw if upw is not None else secrets.token_urlsafe(12)
                     if len(temp_pw) < 8:
-                        errors_batch.append({"line": line_no, "username": uname, "error": "invalid_password"})
+                        errors_batch.append(
+                            {"line": line_no, "username": uname, "error": "invalid_password"}
+                        )
                         continue
                     uid = f"dev-{secrets.token_hex(6)}"
                     self._dev_users[uid] = {
@@ -2344,7 +2506,9 @@ class DevPreviewMiddleware:
                         }
                     )
                 await self._send_json_error(
-                    send, 200, {"created": created_batch, "errors": errors_batch, "dev_preview": True}
+                    send,
+                    200,
+                    {"created": created_batch, "errors": errors_batch, "dev_preview": True},
                 )
                 return
 
@@ -2359,7 +2523,9 @@ class DevPreviewMiddleware:
             target_user = self._dev_users.get(target_uid)
             if target_user is None:
                 await self._send_json_error(
-                    send, 404, {"error": {"code": "account_not_found", "message": "account_not_found"}}
+                    send,
+                    404,
+                    {"error": {"code": "account_not_found", "message": "account_not_found"}},
                 )
                 return
 
@@ -2367,20 +2533,29 @@ class DevPreviewMiddleware:
                 body = await self._read_json_body(receive)
                 if "enabled" not in body and "email" not in body:
                     await self._send_json_error(
-                        send, 400, {"error": {"code": "invalid_request", "message": "invalid_request"}}
+                        send,
+                        400,
+                        {"error": {"code": "invalid_request", "message": "invalid_request"}},
                     )
                     return
                 if "enabled" in body:
                     if not isinstance(body["enabled"], bool):
                         await self._send_json_error(
-                            send, 400, {"error": {"code": "invalid_enabled", "message": "invalid_enabled"}}
+                            send,
+                            400,
+                            {"error": {"code": "invalid_enabled", "message": "invalid_enabled"}},
                         )
                         return
                     if not body["enabled"] and target_uid == "dev-admin":
                         await self._send_json_error(
                             send,
                             409,
-                            {"error": {"code": "primary_account_protected", "message": "primary_account_protected"}},
+                            {
+                                "error": {
+                                    "code": "primary_account_protected",
+                                    "message": "primary_account_protected",
+                                }
+                            },
                         )
                         return
                     target_user["enabled"] = body["enabled"]
@@ -2400,22 +2575,35 @@ class DevPreviewMiddleware:
                         for uid, u in self._dev_users.items()
                     ):
                         await self._send_json_error(
-                            send, 409, {"error": {"code": "email_exists", "message": "email_exists"}}
+                            send,
+                            409,
+                            {"error": {"code": "email_exists", "message": "email_exists"}},
                         )
                         return
                     target_user["email"] = new_email
-                await self._send_json_error(send, 200, {"user": dict(target_user), "dev_preview": True})
+                await self._send_json_error(
+                    send, 200, {"user": dict(target_user), "dev_preview": True}
+                )
                 return
 
             if len(parts) == 1 and method == "DELETE":
                 if target_uid == dev_user["id"]:
                     await self._send_json_error(
-                        send, 409, {"error": {"code": "cannot_delete_self", "message": "cannot_delete_self"}}
+                        send,
+                        409,
+                        {"error": {"code": "cannot_delete_self", "message": "cannot_delete_self"}},
                     )
                     return
                 if target_uid == "dev-admin":
                     await self._send_json_error(
-                        send, 409, {"error": {"code": "cannot_delete_primary", "message": "cannot_delete_primary"}}
+                        send,
+                        409,
+                        {
+                            "error": {
+                                "code": "cannot_delete_primary",
+                                "message": "cannot_delete_primary",
+                            }
+                        },
                     )
                     return
                 self._dev_users.pop(target_uid, None)
@@ -2430,7 +2618,12 @@ class DevPreviewMiddleware:
                     await self._send_json_error(
                         send,
                         409,
-                        {"error": {"code": "cannot_force_logout_self", "message": "cannot_force_logout_self"}},
+                        {
+                            "error": {
+                                "code": "cannot_force_logout_self",
+                                "message": "cannot_force_logout_self",
+                            }
+                        },
                     )
                     return
                 revoked_sessions = int(target_user.get("active_sessions", 0))
@@ -2446,7 +2639,9 @@ class DevPreviewMiddleware:
                 body = await self._read_json_body(receive)
                 if len(str(body.get("password") or "")) < 8:
                     await self._send_json_error(
-                        send, 400, {"error": {"code": "invalid_password", "message": "invalid_password"}}
+                        send,
+                        400,
+                        {"error": {"code": "invalid_password", "message": "invalid_password"}},
                     )
                     return
                 target_user["active_sessions"] = 0
@@ -2458,7 +2653,12 @@ class DevPreviewMiddleware:
                     await self._send_json_error(
                         send,
                         409,
-                        {"error": {"code": "primary_account_protected", "message": "primary_account_protected"}},
+                        {
+                            "error": {
+                                "code": "primary_account_protected",
+                                "message": "primary_account_protected",
+                            }
+                        },
                     )
                     return
                 target_user["runtime_status"] = "stopped"
@@ -2470,7 +2670,12 @@ class DevPreviewMiddleware:
                     await self._send_json_error(
                         send,
                         409,
-                        {"error": {"code": "primary_account_protected", "message": "primary_account_protected"}},
+                        {
+                            "error": {
+                                "code": "primary_account_protected",
+                                "message": "primary_account_protected",
+                            }
+                        },
                     )
                     return
                 if int(target_user.get("active_requests", 0) or 0) > 0:
@@ -2502,38 +2707,56 @@ class DevPreviewMiddleware:
 
             if len(parts) == 2 and parts[1] == "governance" and method == "PATCH":
                 body = await self._read_json_body(receive)
-                allowed_keys = {"quota_mb", "allow_mcp_harness", "allow_custom_models", "expires_at"}
+                allowed_keys = {
+                    "quota_mb",
+                    "allow_mcp_harness",
+                    "allow_custom_models",
+                    "expires_at",
+                }
                 if not body or not set(body.keys()).issubset(allowed_keys):
                     await self._send_json_error(
-                        send, 400, {"error": {"code": "invalid_request", "message": "invalid_request"}}
+                        send,
+                        400,
+                        {"error": {"code": "invalid_request", "message": "invalid_request"}},
                     )
                     return
                 if "quota_mb" in body:
                     q_mb = body["quota_mb"]
                     if type(q_mb) is not int or not 50 <= q_mb <= 51200:
                         await self._send_json_error(
-                            send, 422, {"error": {"code": "invalid_request", "message": "invalid_request"}}
+                            send,
+                            422,
+                            {"error": {"code": "invalid_request", "message": "invalid_request"}},
                         )
                         return
                     target_user["quota_bytes"] = q_mb * 1024 * 1024
                 if "allow_mcp_harness" in body:
                     if type(body["allow_mcp_harness"]) is not bool:
                         await self._send_json_error(
-                            send, 422, {"error": {"code": "invalid_request", "message": "invalid_request"}}
+                            send,
+                            422,
+                            {"error": {"code": "invalid_request", "message": "invalid_request"}},
                         )
                         return
                     if target_uid == "dev-admin" and not body["allow_mcp_harness"]:
                         await self._send_json_error(
                             send,
                             400,
-                            {"error": {"code": "primary_account_protected", "message": "primary_account_protected"}},
+                            {
+                                "error": {
+                                    "code": "primary_account_protected",
+                                    "message": "primary_account_protected",
+                                }
+                            },
                         )
                         return
                     target_user["allow_mcp_harness"] = body["allow_mcp_harness"]
                 if "allow_custom_models" in body:
                     if type(body["allow_custom_models"]) is not bool:
                         await self._send_json_error(
-                            send, 422, {"error": {"code": "invalid_request", "message": "invalid_request"}}
+                            send,
+                            422,
+                            {"error": {"code": "invalid_request", "message": "invalid_request"}},
                         )
                         return
                     target_user["allow_custom_models"] = body["allow_custom_models"]
@@ -2543,14 +2766,21 @@ class DevPreviewMiddleware:
                         type(exp) is bool or not isinstance(exp, (int, float)) or exp <= 0
                     ):
                         await self._send_json_error(
-                            send, 422, {"error": {"code": "invalid_request", "message": "invalid_request"}}
+                            send,
+                            422,
+                            {"error": {"code": "invalid_request", "message": "invalid_request"}},
                         )
                         return
                     if target_uid == "dev-admin" and exp is not None:
                         await self._send_json_error(
                             send,
                             400,
-                            {"error": {"code": "primary_account_protected", "message": "primary_account_protected"}},
+                            {
+                                "error": {
+                                    "code": "primary_account_protected",
+                                    "message": "primary_account_protected",
+                                }
+                            },
                         )
                         return
                     target_user["expires_at"] = float(exp) if exp is not None else None
@@ -2589,7 +2819,12 @@ class DevPreviewMiddleware:
                 )
                 return
 
-            if len(parts) == 3 and parts[1] == "mcp-tokens" and parts[2] == "revoke-all" and method == "POST":
+            if (
+                len(parts) == 3
+                and parts[1] == "mcp-tokens"
+                and parts[2] == "revoke-all"
+                and method == "POST"
+            ):
                 bucket = self._dev_mcp_tokens.get(target_uid, [])
                 revoked_count = 0
                 for tok in bucket:
@@ -2616,6 +2851,125 @@ class DevPreviewMiddleware:
                 await self._send_json_error(send, 200, {"ok": True, "dev_preview": True})
                 return
 
+            await self._send_json_error(
+                send, 404, {"error": {"code": "not_found", "message": "not_found"}}
+            )
+            return
+        if path == "/api/server/security/overview" or path.startswith("/api/server/security/"):
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            if dev_user.get("role") != "admin":
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "administrator_required",
+                            "message": "administrator_required",
+                        }
+                    },
+                )
+                return
+            if method == "GET" and path == "/api/server/security/overview":
+                await self._send_json_error(send, 200, self._build_dev_security_overview())
+                return
+            if method == "POST" and path == "/api/server/security/unban-ip":
+                body = await self._read_json_body(receive)
+                raw_ip = body.get("ip")
+                if not isinstance(raw_ip, str) or not raw_ip.strip() or set(body.keys()) != {"ip"}:
+                    await self._send_json_error(
+                        send,
+                        422,
+                        {"error": {"code": "invalid_request", "message": "invalid_request"}},
+                    )
+                    return
+                target_ip = raw_ip.strip()
+                before = len(self._dev_security["active_bans"])
+                self._dev_security["active_bans"] = [
+                    item
+                    for item in self._dev_security["active_bans"]
+                    if item.get("ip") != target_ip
+                ]
+                unbanned = len(self._dev_security["active_bans"]) < before
+                if unbanned:
+                    self._dev_security["events"].append(
+                        {
+                            "id": f"dev-evt-{secrets.token_hex(4)}",
+                            "ts": round(time.time(), 3),
+                            "kind": "ip_unbanned",
+                            "ip": target_ip,
+                            "username": None,
+                            "path": "/api/server/security/unban-ip",
+                            "reason": "admin_unban",
+                            "detail": None,
+                        }
+                    )
+                overview = self._build_dev_security_overview()
+                await self._send_json_error(
+                    send,
+                    200,
+                    {
+                        "ok": True,
+                        "unbanned": unbanned,
+                        "ip": target_ip,
+                        "summary": overview["summary"],
+                        "dev_preview": True,
+                    },
+                )
+                return
+            if method == "POST" and path == "/api/server/security/unlock-account":
+                body = await self._read_json_body(receive)
+                raw_user = body.get("username")
+                if (
+                    not isinstance(raw_user, str)
+                    or not raw_user.strip()
+                    or set(body.keys()) != {"username"}
+                ):
+                    await self._send_json_error(
+                        send,
+                        422,
+                        {"error": {"code": "invalid_request", "message": "invalid_request"}},
+                    )
+                    return
+                target_username = raw_user.strip().lower()
+                before = len(self._dev_security["locked_accounts"])
+                self._dev_security["locked_accounts"] = [
+                    item
+                    for item in self._dev_security["locked_accounts"]
+                    if str(item.get("username", "")).lower() != target_username
+                ]
+                unlocked = len(self._dev_security["locked_accounts"]) < before
+                if unlocked:
+                    self._dev_security["events"].append(
+                        {
+                            "id": f"dev-evt-{secrets.token_hex(4)}",
+                            "ts": round(time.time(), 3),
+                            "kind": "account_unlocked",
+                            "ip": "admin",
+                            "username": target_username,
+                            "path": "/api/server/security/unlock-account",
+                            "reason": "admin_unlock",
+                            "detail": None,
+                        }
+                    )
+                overview = self._build_dev_security_overview()
+                await self._send_json_error(
+                    send,
+                    200,
+                    {
+                        "ok": True,
+                        "unlocked": unlocked,
+                        "shield_unlocked": unlocked,
+                        "db_cleared": 0,
+                        "username": target_username,
+                        "summary": overview["summary"],
+                        "dev_preview": True,
+                    },
+                )
+                return
             await self._send_json_error(
                 send, 404, {"error": {"code": "not_found", "message": "not_found"}}
             )

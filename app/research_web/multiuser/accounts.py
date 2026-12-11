@@ -665,6 +665,32 @@ class AccountStore:
         log.info("multiuser_account_other_sessions_revoked", account_id=user_id, revoked=revoked)
         return revoked
 
+    def clear_login_failures(self, username: str) -> int:
+        if not isinstance(username, str) or not username.strip():
+            return 0
+        raw = username.strip().lower()
+        try:
+            with self._connection() as db:
+                buckets: set[str] = {self._bucket(raw)}
+                row = db.execute(
+                    "SELECT username, email FROM accounts WHERE username=? OR email=?",
+                    (raw, raw),
+                ).fetchone()
+                if row is not None:
+                    buckets.add(self._bucket(row["username"]))
+                    if row["email"]:
+                        buckets.add(self._bucket(row["email"]))
+                cleared = 0
+                for bucket_name in buckets:
+                    cur = db.execute("DELETE FROM login_failures WHERE bucket=?", (bucket_name,))
+                    cleared += max(0, int(cur.rowcount or 0))
+        except AccountError:
+            raise
+        except (OSError, ValueError) as exc:
+            self._failed(exc)
+        log.info("multiuser_account_login_failures_cleared", cleared=cleared)
+        return cleared
+
     @staticmethod
     def _bucket(username: str) -> str:
         return "user:" + hashlib.sha256(username.encode("utf-8")).hexdigest()

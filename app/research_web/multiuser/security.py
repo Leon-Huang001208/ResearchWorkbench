@@ -13,11 +13,13 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import os
+import secrets
 import threading
 import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any, Literal
 
 from fastapi import Request
 
@@ -171,6 +173,21 @@ def _identifier_fingerprint(identifier: str) -> str:
     return hashlib.sha256(normalized).hexdigest()[:12]
 
 
+def _safe_display_label(identifier: str) -> str:
+    cleaned = "".join(ch for ch in identifier.strip() if ord(ch) >= 32 and ord(ch) != 127)
+    if not cleaned or cleaned.lower().startswith("rwb_pat_"):
+        return _identifier_fingerprint(identifier)
+    return cleaned.lower()[:128]
+
+
+def _sanitize_event_path(path: str | None) -> str | None:
+    if not path:
+        return None
+    base = path.split("?", 1)[0].split("#", 1)[0]
+    cleaned = "".join(ch for ch in base if ord(ch) >= 32 and ord(ch) != 127)
+    return cleaned[:120] or None
+
+
 @dataclass(frozen=True)
 class SecurityConfig:
     enabled: bool = True
@@ -247,6 +264,7 @@ class _TokenBucket:
 class _AccountFailureState:
     consecutive_failures: int = 0
     locked_until: float = 0.0
+    locked_until_wall: float = 0.0
     last_attempt_at: float = 0.0
 
 
@@ -261,15 +279,24 @@ class GatewaySecurityShield:
     ) -> None:
         self.config = config or SecurityConfig.from_env()
         self._now = clock or time.monotonic
+        self._mono_start = self._now()
+        self._wall_start = time.time()
         self._lock = threading.Lock()
         self._buckets: dict[str, _TokenBucket] = {}
         self._login_ip_hits: dict[str, deque[float]] = {}
         self._account_failures: dict[str, _AccountFailureState] = {}
+        self._fingerprint_labels: dict[str, str] = {}
         self._bearer_ip_fails: dict[str, deque[float]] = {}
         self._scanner_strikes: dict[str, deque[float]] = {}
         self._ip_bans: dict[str, tuple[float, str]] = {}
+        self._ip_ban_wall_expiries: dict[str, float] = {}
         self._data_audit_hits: dict[str, deque[float]] = {}
         self._data_audit_last_logged: dict[str, float] = {}
+        self._audit_events: deque[dict[str, Any]] = deque(maxlen=500)
+        self._user_calls: dict[str, deque[list[Any]]] = {}
+        self._failure_timestamps: deque[float] = deque(maxlen=10000)
+        self._rate_limit_timestamps: deque[float] = deque(maxlen=10000)
+        self._scanner_block_timestamps: deque[float] = deque(maxlen=10000)
 
     def resolve_client_ip(self, request: Request) -> str:
         peer = request.client.host if request.client and request.client.host else ""
@@ -334,6 +361,50 @@ class GatewaySecurityShield:
         retry_after = max(1, int((needed / rate_per_sec) + 0.999))
         return False, retry_after
 
+    def _wall_now(self, mono_now: float | None = None) -> float:
+        current = self._now() if mono_now is None else mono_now
+        return self._wall_start + (current - self._mono_start)
+
+    def _emit_event(
+        self,
+        *,
+        now: float,
+        kind: str,
+        ip: str,
+        reason: str,
+        username: str | None = None,
+        path: str | None = None,
+        detail: str | None = None,
+    ) -> None:
+        safe_user = _safe_display_label(username) if username else None
+        safe_path = _sanitize_event_path(path)
+        safe_detail = (
+            "".join(ch for ch in detail if ord(ch) >= 32 and ord(ch) != 127)[:160]
+            if detail
+            else None
+        )
+        self._audit_events.append(
+            {
+                "id": secrets.token_hex(8),
+                "ts": round(self._wall_now(now), 3),
+                "kind": kind,
+                "ip": ip,
+                "username": safe_user,
+                "path": safe_path,
+                "reason": reason,
+                "detail": safe_detail,
+            }
+        )
+        if kind in {"login_failed", "login_locked", "bearer_failed"}:
+            self._prune_window(self._failure_timestamps, now, 86400.0)
+            self._failure_timestamps.append(now)
+        elif kind == "rate_limited":
+            self._prune_window(self._rate_limit_timestamps, now, 86400.0)
+            self._rate_limit_timestamps.append(now)
+        elif kind == "scanner_blocked":
+            self._prune_window(self._scanner_block_timestamps, now, 86400.0)
+            self._scanner_block_timestamps.append(now)
+
     def _active_ban(self, client_ip: str, now: float) -> ShieldDecision | None:
         entry = self._ip_bans.get(client_ip)
         if entry is None:
@@ -341,6 +412,7 @@ class GatewaySecurityShield:
         until, reason = entry
         if until <= now:
             self._ip_bans.pop(client_ip, None)
+            self._ip_ban_wall_expiries.pop(client_ip, None)
             return None
         retry_after = max(1, int(until - now + 0.999))
         return ShieldDecision(
@@ -359,9 +431,21 @@ class GatewaySecurityShield:
         )
         if count >= self.config.scanner_strike_threshold:
             self._evict_if_full(self._ip_bans)
+            self._evict_if_full(self._ip_ban_wall_expiries)
             self._ip_bans[client_ip] = (
                 now + self.config.scanner_ban_seconds,
                 "security_ip_temporarily_blocked",
+            )
+            self._ip_ban_wall_expiries[client_ip] = round(
+                self._wall_now(now) + self.config.scanner_ban_seconds, 3
+            )
+            self._emit_event(
+                now=now,
+                kind="ip_banned",
+                ip=client_ip,
+                path=path,
+                reason="security_ip_temporarily_blocked",
+                detail=f"kind={kind},strikes={count}",
             )
             log.warning(
                 "security_scanner_ip_banned",
@@ -397,6 +481,14 @@ class GatewaySecurityShield:
                     client_ip=client_ip,
                     path=lower_path[:120],
                 )
+                self._emit_event(
+                    now=now,
+                    kind="scanner_blocked",
+                    ip=client_ip,
+                    path=lower_path,
+                    reason="scanner_path_blocked",
+                    detail="kind=path",
+                )
                 self._strike_scanner(client_ip, now, kind="path", path=lower_path)
                 return ShieldDecision(allowed=False, status_code=404, error_code="not_found")
 
@@ -407,6 +499,14 @@ class GatewaySecurityShield:
                     path=lower_path[:120],
                     ua=ua[:80],
                 )
+                self._emit_event(
+                    now=now,
+                    kind="scanner_blocked",
+                    ip=client_ip,
+                    path=lower_path,
+                    reason="scanner_ua_blocked",
+                    detail="kind=ua",
+                )
                 self._strike_scanner(client_ip, now, kind="ua", path=lower_path)
                 return ShieldDecision(allowed=False, status_code=403, error_code="access_denied")
 
@@ -416,6 +516,14 @@ class GatewaySecurityShield:
                     client_ip=client_ip,
                     path=lower_path[:120],
                     ua=ua[:80],
+                )
+                self._emit_event(
+                    now=now,
+                    kind="scanner_blocked",
+                    ip=client_ip,
+                    path=lower_path,
+                    reason="crawler_blocked",
+                    detail="kind=crawler",
                 )
                 return ShieldDecision(allowed=False, status_code=403, error_code="crawler_blocked")
 
@@ -456,6 +564,15 @@ class GatewaySecurityShield:
             if len(hits) >= self.config.login_ip_limit_per_min:
                 oldest = hits[0]
                 retry_after = max(1, int(60.0 - (now - oldest) + 0.999))
+                self._emit_event(
+                    now=now,
+                    kind="rate_limited",
+                    ip=client_ip,
+                    username=identifier,
+                    path="/api/server/login",
+                    reason="login_rate_limited",
+                    detail=f"attempts={len(hits)}",
+                )
                 log.warning(
                     "security_login_ip_rate_limited",
                     client_ip=client_ip,
@@ -477,9 +594,11 @@ class GatewaySecurityShield:
             return
         now = self._now()
         acct_key = _identifier_fingerprint(identifier)
+        display_label = _safe_display_label(identifier)
         with self._lock:
             if success:
                 self._account_failures.pop(acct_key, None)
+                self._fingerprint_labels.pop(acct_key, None)
                 return
             state = self._account_failures.get(acct_key)
             if state is None:
@@ -489,10 +608,25 @@ class GatewaySecurityShield:
             elif now - state.last_attempt_at > self.config.login_account_hard_lock_seconds:
                 state.consecutive_failures = 0
                 state.locked_until = 0.0
+                state.locked_until_wall = 0.0
+            self._evict_if_full(self._fingerprint_labels)
+            self._fingerprint_labels[acct_key] = display_label
             state.consecutive_failures += 1
             state.last_attempt_at = now
             if state.consecutive_failures >= self.config.login_account_hard_failures:
                 state.locked_until = now + self.config.login_account_hard_lock_seconds
+                state.locked_until_wall = round(
+                    self._wall_now(now) + self.config.login_account_hard_lock_seconds, 3
+                )
+                self._emit_event(
+                    now=now,
+                    kind="login_locked",
+                    ip=client_ip,
+                    username=display_label,
+                    path="/api/server/login",
+                    reason="login_temporarily_locked",
+                    detail=f"failures={state.consecutive_failures},lock_seconds={self.config.login_account_hard_lock_seconds}",
+                )
                 log.warning(
                     "security_login_account_locked",
                     client_ip=client_ip,
@@ -502,12 +636,34 @@ class GatewaySecurityShield:
                 )
             elif state.consecutive_failures >= self.config.login_account_max_failures:
                 state.locked_until = now + self.config.login_account_lock_seconds
+                state.locked_until_wall = round(
+                    self._wall_now(now) + self.config.login_account_lock_seconds, 3
+                )
+                self._emit_event(
+                    now=now,
+                    kind="login_locked",
+                    ip=client_ip,
+                    username=display_label,
+                    path="/api/server/login",
+                    reason="login_temporarily_locked",
+                    detail=f"failures={state.consecutive_failures},lock_seconds={self.config.login_account_lock_seconds}",
+                )
                 log.warning(
                     "security_login_account_locked",
                     client_ip=client_ip,
                     identifier_hash=acct_key,
                     failures=state.consecutive_failures,
                     lock_seconds=self.config.login_account_lock_seconds,
+                )
+            else:
+                self._emit_event(
+                    now=now,
+                    kind="login_failed",
+                    ip=client_ip,
+                    username=display_label,
+                    path="/api/server/login",
+                    reason="invalid_credentials",
+                    detail=f"failures={state.consecutive_failures}",
                 )
 
     def check_bearer_allowed(self, client_ip: str) -> ShieldDecision:
@@ -520,17 +676,37 @@ class GatewaySecurityShield:
                 return banned
         return ShieldDecision(allowed=True)
 
-    def record_bearer_failure(self, client_ip: str) -> None:
+    def record_bearer_failure(self, client_ip: str, *, path: str | None = None) -> None:
         if not self.config.enabled:
             return
         now = self._now()
         with self._lock:
             count = self._record_window_hit(self._bearer_ip_fails, client_ip, now, 60.0)
+            self._emit_event(
+                now=now,
+                kind="bearer_failed",
+                ip=client_ip,
+                path=path,
+                reason="invalid_mcp_token",
+                detail=f"failures={count}",
+            )
             if count >= self.config.bearer_fail_ip_limit_per_min:
                 self._evict_if_full(self._ip_bans)
+                self._evict_if_full(self._ip_ban_wall_expiries)
                 self._ip_bans[client_ip] = (
                     now + self.config.bearer_fail_ban_seconds,
                     "bearer_rate_limited",
+                )
+                self._ip_ban_wall_expiries[client_ip] = round(
+                    self._wall_now(now) + self.config.bearer_fail_ban_seconds, 3
+                )
+                self._emit_event(
+                    now=now,
+                    kind="ip_banned",
+                    ip=client_ip,
+                    path=path,
+                    reason="bearer_rate_limited",
+                    detail=f"failures={count},ban_seconds={self.config.bearer_fail_ban_seconds}",
                 )
                 log.warning(
                     "security_bearer_ip_banned",
@@ -540,7 +716,12 @@ class GatewaySecurityShield:
                 )
 
     def check_rate_limit(
-        self, request: Request, client_ip: str, user_id: str | None
+        self,
+        request: Request,
+        client_ip: str,
+        user_id: str | None,
+        *,
+        username: str | None = None,
     ) -> ShieldDecision:
         if not self.config.enabled:
             return ShieldDecision(allowed=True)
@@ -607,9 +788,19 @@ class GatewaySecurityShield:
                 )
 
             if not ok:
+                bucket_name = key.split(":", 1)[0]
+                self._emit_event(
+                    now=now,
+                    kind="rate_limited",
+                    ip=client_ip,
+                    username=username,
+                    path=path,
+                    reason="rate_limited",
+                    detail=f"bucket={bucket_name},retry_after={retry}",
+                )
                 log.warning(
                     "security_rate_limited",
-                    bucket=key.split(":", 1)[0],
+                    bucket=bucket_name,
                     user_id=user_id,
                     client_ip=client_ip,
                     path=path[:120],
@@ -623,3 +814,164 @@ class GatewaySecurityShield:
                 )
 
         return ShieldDecision(allowed=True)
+
+    def record_user_call(self, username: str, channel: Literal["harness", "datahub"]) -> None:
+        if channel not in ("harness", "datahub"):
+            raise ValueError(f"unsupported channel: {channel}")
+        if not isinstance(username, str) or not username.strip():
+            return
+        clean_user = _safe_display_label(username)
+        now = self._now()
+        h_inc = 1 if channel == "harness" else 0
+        d_inc = 1 if channel == "datahub" else 0
+        with self._lock:
+            dq = self._user_calls.get(clean_user)
+            if dq is None:
+                self._evict_if_full(self._user_calls)
+                dq = deque(maxlen=86400)
+                self._user_calls[clean_user] = dq
+            cutoff = now - 86400.0
+            while dq and dq[0][0] <= cutoff:
+                dq.popleft()
+            if dq and (dq[-1][0] == now or (len(dq) >= 1000 and (now - dq[-1][0]) < 1.0)):
+                dq[-1][1] += h_inc
+                dq[-1][2] += d_inc
+            else:
+                dq.append([now, h_inc, d_inc])
+
+    def unban_ip(self, ip: str) -> bool:
+        if not isinstance(ip, str):
+            return False
+        norm_ip = _valid_ip_text(ip) or ip.strip()
+        if not norm_ip:
+            return False
+        now = self._now()
+        with self._lock:
+            was_banned = self._ip_bans.pop(norm_ip, None) is not None
+            self._ip_ban_wall_expiries.pop(norm_ip, None)
+            had_strikes = self._scanner_strikes.pop(norm_ip, None) is not None
+            had_bearer = self._bearer_ip_fails.pop(norm_ip, None) is not None
+            had_login = self._login_ip_hits.pop(norm_ip, None) is not None
+            changed = was_banned or had_strikes or had_bearer or had_login
+            if changed:
+                self._emit_event(
+                    now=now,
+                    kind="ip_unbanned",
+                    ip=norm_ip,
+                    path="/api/server/security/unban-ip",
+                    reason="admin_unban",
+                )
+                log.info("security_ip_unbanned", client_ip=norm_ip)
+            return changed
+
+    def unlock_account(self, username: str) -> bool:
+        if not isinstance(username, str) or not username.strip():
+            return False
+        acct_key = _identifier_fingerprint(username)
+        now = self._now()
+        with self._lock:
+            state = self._account_failures.pop(acct_key, None)
+            label = self._fingerprint_labels.pop(acct_key, None)
+            if state is not None:
+                self._emit_event(
+                    now=now,
+                    kind="account_unlocked",
+                    ip="admin",
+                    username=label or _safe_display_label(username),
+                    path="/api/server/security/unlock-account",
+                    reason="admin_unlock",
+                )
+                log.info("security_account_unlocked", identifier_hash=acct_key)
+                return True
+            return False
+
+    def snapshot(self, limit: int = 100) -> dict[str, Any]:
+        bounded_limit = max(1, min(int(limit), 500))
+        now = self._now()
+        with self._lock:
+            # Prune expired IP bans and build active_bans list.
+            active_bans: list[dict[str, Any]] = []
+            for ip, (until, reason) in list(self._ip_bans.items()):
+                if until <= now:
+                    self._ip_bans.pop(ip, None)
+                    self._ip_ban_wall_expiries.pop(ip, None)
+                    continue
+                remaining = max(1, int(until - now + 0.999))
+                expires_at = self._ip_ban_wall_expiries.get(ip)
+                if expires_at is None:
+                    expires_at = round(self._wall_now(until), 3)
+                active_bans.append(
+                    {
+                        "ip": ip,
+                        "reason": reason,
+                        "remaining_seconds": remaining,
+                        "expires_at": expires_at,
+                    }
+                )
+            active_bans.sort(key=lambda item: (-item["remaining_seconds"], item["ip"]))
+
+            # Build locked_accounts list from unexpired locks.
+            locked_accounts: list[dict[str, Any]] = []
+            for acct_key, state in list(self._account_failures.items()):
+                if state.locked_until > now:
+                    remaining = max(1, int(state.locked_until - now + 0.999))
+                    expires_at = state.locked_until_wall or round(
+                        self._wall_now(state.locked_until), 3
+                    )
+                    locked_accounts.append(
+                        {
+                            "username": self._fingerprint_labels.get(acct_key, acct_key),
+                            "failures": state.consecutive_failures,
+                            "remaining_seconds": remaining,
+                            "expires_at": expires_at,
+                        }
+                    )
+                elif now - state.last_attempt_at > self.config.login_account_hard_lock_seconds:
+                    self._account_failures.pop(acct_key, None)
+                    self._fingerprint_labels.pop(acct_key, None)
+            locked_accounts.sort(key=lambda item: (-item["remaining_seconds"], item["username"]))
+
+            # Prune 24h metric windows.
+            self._prune_window(self._failure_timestamps, now, 86400.0)
+            self._prune_window(self._rate_limit_timestamps, now, 86400.0)
+            self._prune_window(self._scanner_block_timestamps, now, 86400.0)
+
+            # Prune & aggregate 24h user calls.
+            cutoff = now - 86400.0
+            ranking: list[dict[str, Any]] = []
+            for uname, dq in list(self._user_calls.items()):
+                while dq and dq[0][0] <= cutoff:
+                    dq.popleft()
+                if not dq:
+                    self._user_calls.pop(uname, None)
+                    continue
+                harness_calls = sum(int(entry[1]) for entry in dq)
+                datahub_calls = sum(int(entry[2]) for entry in dq)
+                total = harness_calls + datahub_calls
+                if total > 0:
+                    ranking.append(
+                        {
+                            "username": uname,
+                            "harness_calls": harness_calls,
+                            "datahub_calls": datahub_calls,
+                            "total": total,
+                        }
+                    )
+            ranking.sort(
+                key=lambda item: (-item["total"], -item["harness_calls"], item["username"])
+            )
+
+            events = [dict(evt) for evt in reversed(self._audit_events)][:bounded_limit]
+            return {
+                "summary": {
+                    "active_bans_count": len(active_bans),
+                    "locked_accounts_count": len(locked_accounts),
+                    "recent_failures_24h": len(self._failure_timestamps),
+                    "rate_limits_24h": len(self._rate_limit_timestamps),
+                    "scanner_blocks_24h": len(self._scanner_block_timestamps),
+                },
+                "active_bans": active_bans,
+                "locked_accounts": locked_accounts,
+                "user_call_ranking_24h": ranking[:50],
+                "events": events,
+            }

@@ -281,6 +281,12 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
       <path d="M4 20a8 8 0 0 1 16 0" />
     </>
   ),
+  shield: (
+    <>
+      <path d="M12 3 4.5 6.2v5.4c0 4.6 3.2 8.7 7.5 9.9 4.3-1.2 7.5-5.3 7.5-9.9V6.2L12 3Z" fill="currentColor" fillOpacity="0.1" />
+      <path d="m9.5 12.2 1.8 1.8 3.4-3.6" />
+    </>
+  ),
   send: (
     <>
       <path d="M22 2 11 13" />

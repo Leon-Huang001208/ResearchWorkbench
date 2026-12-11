@@ -2835,3 +2835,62 @@ export interface ServerBatchCreateResponse {
   errors: ServerBatchCreateErrorItem[];
 }
 
+export interface SecurityOverviewSummary {
+  active_bans_count: number;
+  locked_accounts_count: number;
+  recent_failures_24h: number;
+  rate_limits_24h: number;
+  scanner_blocks_24h: number;
+}
+
+export interface SecurityActiveBanItem {
+  ip: string;
+  reason: string;
+  remaining_seconds: number;
+  expires_at?: number | null;
+}
+
+export interface SecurityLockedAccountItem {
+  username: string;
+  failures: number;
+  remaining_seconds: number;
+  expires_at?: number | null;
+}
+
+export interface SecurityUserCallRankingItem {
+  username: string;
+  harness_calls: number;
+  datahub_calls: number;
+  total: number;
+}
+
+export type SecurityAuditEventKind =
+  | 'login_failed'
+  | 'login_locked'
+  | 'ip_banned'
+  | 'ip_unbanned'
+  | 'account_unlocked'
+  | 'rate_limited'
+  | 'bearer_failed'
+  | 'scanner_blocked'
+  | string;
+
+export interface SecurityAuditEventItem {
+  id: string;
+  ts: number;
+  kind: SecurityAuditEventKind;
+  ip: string;
+  username?: string | null;
+  path?: string | null;
+  reason: string;
+  detail?: string | null;
+}
+
+export interface SecurityOverviewResponse {
+  summary: SecurityOverviewSummary;
+  active_bans: SecurityActiveBanItem[];
+  locked_accounts: SecurityLockedAccountItem[];
+  user_call_ranking_24h: SecurityUserCallRankingItem[];
+  events: SecurityAuditEventItem[];
+}
+

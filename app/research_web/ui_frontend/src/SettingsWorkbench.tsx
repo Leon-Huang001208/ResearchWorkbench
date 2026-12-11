@@ -18,6 +18,7 @@ import { LocalDataBridgeSection, TenantLocalDataSourcesPanel } from './AccountHi
 import { OperationsWorkspace } from './OperationsWorkspace';
 import { ProgressWorkspace } from './ProgressWorkspace';
 import { UsersManagementTab } from './UsersManagementTab';
+import { SecurityAuditTab } from './SecurityAuditTab';
 import type {
   AccountGovernancePermissions,
   OperationsWorkspaceProps,
@@ -31,6 +32,7 @@ export type SettingsSectionId =
   | 'chart'
   | 'account'
   | 'users'
+  | 'security'
   | 'model'
   | 'data'
   | 'knowledge'
@@ -8080,6 +8082,7 @@ export function SettingsWorkbench({
     appearance: '主题 浅色 深色 暗黑 跟随系统 预设 玫瑰 鸢尾 森林 海洋 暖橙 磨砂 玻璃 透明度 对比度 字体 等宽数字 涨跌配色 红涨绿跌 theme dark light font contrast',
     chart: 'k线 图表 副图 技术指标 macd kdj rsi boll ma ema wr cci atr obv 筹码分布 方案 预设 candle indicator chip',
     users: '用户 账号 成员 权限 令牌 邮箱 批量 导入 强退 删除 租户 users',
+    security: '安全 审计 封禁 ip 解封 锁定 登录 失败 限流 扫描 调用 排行 audit security',
     data: '数据源 wind 万得 天软 tinysoft 同花顺 ifind 华安 国金 道乐 tikhub 中金 公开来源 akshare 东财 新浪 腾讯 宏观 央行 行情 基金 商品 api key',
     knowledge: '知识库 weknora 研报 同步目录 入库 数据仓 postgresql pg mysql 数据库 warehouse',
     channels: '通知 渠道 飞书 企微 企业微信 钉钉 邮件 email webhook 推送 feishu wecom dingtalk',
@@ -8312,7 +8315,7 @@ export function SettingsWorkbench({
 
           <div className="rwb-sp-settings-scroll" ref={scrollContainerRef}>
             <div className="rwb-sp-settings-content">
-              {activeMeta?.description && !['appearance', 'general', 'account', 'users', 'data', 'knowledge', 'channels', 'chart', 'local', 'hot', 'model', 'operations', 'plugins', 'progress', 'legacy'].includes(activeId) ? (
+              {activeMeta?.description && !['appearance', 'general', 'account', 'users', 'security', 'data', 'knowledge', 'channels', 'chart', 'local', 'hot', 'model', 'operations', 'plugins', 'progress', 'legacy'].includes(activeId) ? (
                 <p className="rwb-sp-section-intro">{activeMeta.description}</p>
               ) : null}
 
@@ -8352,6 +8355,10 @@ export function SettingsWorkbench({
                 >
                   <UsersManagementTab currentAccount={account} />
                 </div>
+              ) : null}
+
+              {activeId === 'security' ? (
+                <SecurityAuditTab currentAccount={account} />
               ) : null}
 
               {activeId === 'model' ? (
