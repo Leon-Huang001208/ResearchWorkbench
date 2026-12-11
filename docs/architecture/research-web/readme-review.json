@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "根目录 README.md 已涵盖市场全景、资产 F9、自选、投研工作台、数据源与安装入口。本轮同步前端市场/资产/外观壳层升级与 DataHub 盘前空行情兜底，未改变产品定位、安装命令或运行架构，无需修改 README.md。",
+  "summary": "根目录 README.md 已涵盖市场全景、资产 F9、自选、投研工作台、数据源、网关限流与安装入口。本轮同步前端市场/资产/外观壳层升级与 DataHub 盘前空行情兜底，未改变产品定位、安装命令或运行架构，无需修改 README.md。",
   "reason": "2026-12-11 复核 README.md 与本轮市场、资产图表 F9 与全局外观同步保持一致。"
 }

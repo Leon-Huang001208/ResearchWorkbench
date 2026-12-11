@@ -16,8 +16,8 @@ import os
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 from fastapi import Request
 
@@ -120,6 +120,12 @@ DATA_INTENSIVE_PREFIXES: tuple[str, ...] = (
     "/mcp/harness",
 )
 
+STATIC_ASSET_PREFIXES: tuple[str, ...] = (
+    "/static/",
+    "/server-static/",
+    "/favicon.ico",
+)
+
 
 def _env_int(name: str, default: int, *, minimum: int = 1) -> int:
     raw = os.environ.get(name, "").strip()
@@ -178,8 +184,10 @@ class SecurityConfig:
     bearer_fail_ban_seconds: int = 600
     anon_ip_limit_per_min: int = 120
     anon_ip_burst: int = 40
-    user_api_limit_per_min: int = 360
-    user_api_burst: int = 90
+    static_limit_per_min: int = 1800
+    static_burst: int = 400
+    user_api_limit_per_min: int = 600
+    user_api_burst: int = 150
     user_data_limit_per_min: int = 120
     user_data_burst: int = 65
     bridge_limit_per_min: int = 180
@@ -192,7 +200,7 @@ class SecurityConfig:
     max_tracked_keys: int = 10000
 
     @classmethod
-    def from_env(cls) -> "SecurityConfig":
+    def from_env(cls) -> SecurityConfig:
         return cls(
             enabled=_env_bool("RWB_SECURITY_SHIELD_ENABLED", True),
             trusted_proxies=_parse_trusted_proxies(
@@ -207,8 +215,10 @@ class SecurityConfig:
             bearer_fail_ban_seconds=_env_int("RWB_BEARER_FAIL_BAN_SECONDS", 600),
             anon_ip_limit_per_min=_env_int("RWB_ANON_IP_LIMIT_PER_MIN", 120),
             anon_ip_burst=_env_int("RWB_ANON_IP_BURST", 40),
-            user_api_limit_per_min=_env_int("RWB_USER_API_LIMIT_PER_MIN", 360),
-            user_api_burst=_env_int("RWB_USER_API_BURST", 90),
+            static_limit_per_min=_env_int("RWB_STATIC_LIMIT_PER_MIN", 1800),
+            static_burst=_env_int("RWB_STATIC_BURST", 400),
+            user_api_limit_per_min=_env_int("RWB_USER_API_LIMIT_PER_MIN", 600),
+            user_api_burst=_env_int("RWB_USER_API_BURST", 150),
             user_data_limit_per_min=_env_int("RWB_USER_DATA_LIMIT_PER_MIN", 120),
             user_data_burst=_env_int("RWB_USER_DATA_BURST", 65),
             bridge_limit_per_min=_env_int("RWB_BRIDGE_LIMIT_PER_MIN", 180),
@@ -540,6 +550,7 @@ class GatewaySecurityShield:
             return ShieldDecision(allowed=True)
 
         now = self._now()
+        is_static = any(path.startswith(prefix) for prefix in STATIC_ASSET_PREFIXES)
         is_bridge = path.startswith("/api/server/data-bridge/")
         is_data = any(path.startswith(prefix) for prefix in DATA_INTENSIVE_PREFIXES)
 
@@ -548,7 +559,12 @@ class GatewaySecurityShield:
             if banned is not None:
                 return banned
 
-            if is_bridge:
+            if is_static:
+                key = f"static:{user_id or client_ip}"
+                ok, retry = self._consume_bucket(
+                    key, self.config.static_limit_per_min, self.config.static_burst, now
+                )
+            elif is_bridge:
                 key = f"bridge:{user_id or client_ip}"
                 ok, retry = self._consume_bucket(
                     key, self.config.bridge_limit_per_min, self.config.bridge_burst, now
