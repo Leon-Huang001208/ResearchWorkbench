@@ -265,6 +265,48 @@ PREFIX_OVERRIDES: tuple[tuple[str, str, str, str], ...] = (
         "/api/research/discovery/research-charts/excel",
         "导出图表 Excel 时使用的目标文件名",
     ),
+    (
+        "path",
+        "filename",
+        "/api/research/report-runs/",
+        "固定报告运行产物文件名（不含路径遍历）",
+    ),
+    (
+        "query",
+        "include_templates",
+        "/api/research/report-runs/",
+        "是否在任务简报中包含关联模板底稿元数据",
+    ),
+    (
+        "query",
+        "due_only",
+        "/api/research/report-workflows/due",
+        "是否仅返回当前已到期或待派发的固定报告工作流",
+    ),
+    (
+        "query",
+        "include_drafts",
+        "/api/research/report-workflows/due",
+        "是否在到期/待办巡检列表中包含草稿状态的报告工作流",
+    ),
+    (
+        "query",
+        "run_id",
+        "/api/research/report-workflows/",
+        "可选指定某次运行 ID，用于拉取该期次的完整外部执行简报",
+    ),
+    (
+        "query",
+        "period_label",
+        "/api/research/report-workflows/",
+        "可选目标期次标签（如 2026-W50 或 2026-12-11）",
+    ),
+    (
+        "query",
+        "include_templates",
+        "/api/research/report-workflows/",
+        "是否在工作流简报中附带模板文件清单",
+    ),
     ("query", "page", "/api/research/aihot/topics/", "页码（从 1 开始）"),
     (
         "query",

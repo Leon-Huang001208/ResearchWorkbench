@@ -49,6 +49,36 @@ CONFIGURED_TOOL_ARGUMENTS = {
     "rwb_datahub_execute_tool": frozenset({"tool_name", "arguments"}),
     "list_skills": frozenset({"institute_group", "scope", "query"}),
     "get_skill_guide": frozenset({"skill_id", "include_references"}),
+    "list_report_workflows": frozenset({"due_only", "include_drafts"}),
+    "get_report_workflow_brief": frozenset(
+        {"workflow_id", "run_id", "period_label", "include_templates"}
+    ),
+    "claim_report_run": frozenset({"workflow_id", "run_id", "period_label", "agent_name"}),
+    "update_report_run_status": frozenset(
+        {
+            "run_id",
+            "status",
+            "summary",
+            "data_status",
+            "quality_status",
+            "missing",
+            "evidence",
+            "failure_code",
+            "agent_name",
+        }
+    ),
+    "submit_report_run_artifact": frozenset(
+        {
+            "run_id",
+            "filename",
+            "content",
+            "encoding",
+            "format_hint",
+            "append",
+            "mark_ready_for_review",
+        }
+    ),
+    "list_report_runs": frozenset({"workflow_id", "limit"}),
 }
 TOOL_ARGUMENTS.update(CONFIGURED_TOOL_ARGUMENTS)
 TASK_TOOL_ARGUMENTS = {name: frozenset(task.schema.model_fields) for name, task in TASKS.items()}
@@ -394,6 +424,136 @@ def register_tools(server, store, backend, datahub=None):
             datahub.get_skill_guide,
             skill_id,
             include_references=include_references,
+            configured=True,
+        )
+
+    @server.tool(annotations=annotations)
+    async def list_report_workflows(
+        due_only: bool = False,
+        include_drafts: bool = False,
+    ) -> dict:
+        """List fixed report workflows managed by RWB with schedule & due flags. For scheduled Codex/Harness runs, call list_report_workflows(due_only=true) first to discover due or dispatched reports."""
+        if not callable(getattr(datahub, "list_report_workflows", None)):
+            raise ToolError("report_workflows_unavailable")
+        return await data_operation(
+            datahub.list_report_workflows,
+            due_only=due_only,
+            include_drafts=include_drafts,
+            configured=True,
+        )
+
+    @server.tool(annotations=annotations)
+    async def get_report_workflow_brief(
+        workflow_id: Annotated[
+            str, Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", min_length=2, max_length=80)
+        ],
+        run_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{1,119}$")] | None = None,
+        period_label: Annotated[str, Field(max_length=80)] | None = None,
+        include_templates: bool = True,
+    ) -> dict:
+        """Read the full fixed-report specification (rwb-report-dispatch-v1): section blocks, instructions, bound skills, DataHub tools, delivery contract, and template excerpts."""
+        if not callable(getattr(datahub, "get_report_workflow_brief", None)):
+            raise ToolError("report_workflows_unavailable")
+        return await data_operation(
+            datahub.get_report_workflow_brief,
+            workflow_id,
+            run_id=run_id,
+            period_label=period_label,
+            include_templates=include_templates,
+            configured=True,
+        )
+
+    @server.tool(annotations=execution)
+    async def claim_report_run(
+        workflow_id: Annotated[
+            str, Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", min_length=2, max_length=80)
+        ],
+        run_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{1,119}$")] | None = None,
+        period_label: Annotated[str, Field(max_length=80)] | None = None,
+        agent_name: Annotated[str, Field(max_length=80)] = "codex",
+    ) -> dict:
+        """Claim a pending/dispatched/revision report run (or create & claim a new scheduled run) and return {run, brief}. Advances due schedule windows to prevent duplicate triggers."""
+        if not callable(getattr(datahub, "claim_report_run", None)):
+            raise ToolError("report_workflows_unavailable")
+        return await data_operation(
+            datahub.claim_report_run,
+            workflow_id,
+            run_id=run_id,
+            period_label=period_label,
+            agent_name=agent_name,
+            configured=True,
+        )
+
+    @server.tool(annotations=execution)
+    async def update_report_run_status(
+        run_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{1,119}$")],
+        status: Literal["running", "awaiting_review", "failed"] | None = None,
+        summary: Annotated[str, Field(max_length=4000)] | None = None,
+        data_status: Literal["pending", "passed", "blocked_data"] | None = None,
+        quality_status: Literal["pending", "passed", "incomplete"] | None = None,
+        missing: list[str] | None = None,
+        evidence: list[dict] | None = None,
+        step_updates: list[dict] | None = None,
+        failure_code: Annotated[str, Field(max_length=120)] | None = None,
+        agent_name: Annotated[str, Field(max_length=80)] | None = None,
+    ) -> dict:
+        """Report external Harness Agent progress, per-step updates (step_updates=[{step_id, status, note}]), data-source evidence, gaps, or mark a report run awaiting_review for human finalization in RWB."""
+        if not callable(getattr(datahub, "update_report_run_status", None)):
+            raise ToolError("report_workflows_unavailable")
+        return await data_operation(
+            datahub.update_report_run_status,
+            run_id,
+            status=status,
+            summary=summary,
+            data_status=data_status,
+            quality_status=quality_status,
+            missing=missing,
+            evidence=evidence,
+            step_updates=step_updates,
+            failure_code=failure_code,
+            agent_name=agent_name,
+            configured=True,
+        )
+
+    @server.tool(annotations=execution)
+    async def submit_report_run_artifact(
+        run_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{1,119}$")],
+        filename: Annotated[str, Field(min_length=1, max_length=160)],
+        content: str,
+        encoding: Literal["utf-8", "base64"] = "utf-8",
+        format_hint: Annotated[str, Field(max_length=32)] | None = None,
+        append: bool = False,
+        mark_ready_for_review: bool = False,
+    ) -> dict:
+        """Submit a produced report file (md/html/pdf/docx/xlsx/pptx/png/csv/json) to RWB. Use append=true for chunked uploads within the 64 KiB MCP envelope, or POST directly to callback_contract.http_artifact_upload for large binaries."""
+        if not callable(getattr(datahub, "submit_report_run_artifact", None)):
+            raise ToolError("report_workflows_unavailable")
+        return await data_operation(
+            datahub.submit_report_run_artifact,
+            run_id,
+            filename=filename,
+            content=content,
+            encoding=encoding,
+            format_hint=format_hint,
+            append=append,
+            mark_ready_for_review=mark_ready_for_review,
+            configured=True,
+        )
+
+    @server.tool(annotations=annotations)
+    async def list_report_runs(
+        workflow_id: Annotated[
+            str, Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", min_length=2, max_length=80)
+        ],
+        limit: Annotated[int, Field(ge=1, le=30, strict=True)] = 10,
+    ) -> dict:
+        """Inspect recent runs, review notes, and delivered artifacts for a fixed report workflow to preserve cross-period consistency."""
+        if not callable(getattr(datahub, "list_report_runs", None)):
+            raise ToolError("report_workflows_unavailable")
+        return await data_operation(
+            datahub.list_report_runs,
+            workflow_id,
+            limit=limit,
             configured=True,
         )
 

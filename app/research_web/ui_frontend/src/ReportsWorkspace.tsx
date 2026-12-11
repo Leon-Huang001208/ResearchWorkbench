@@ -1,203 +1,1123 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import './styles/reports.css';
 import {
   Badge,
   Button,
-  GlassCard,
+  GlassModal,
   RefreshButton,
   Select,
   StateView,
   StatusBanner,
-  type Tone,
+  ToggleSwitch,
 } from './components';
 import { ShellIcon } from './icons';
-import { DataTable, sanitizeHref } from './workspace-utils';
+import { sanitizeHref } from './workspace-utils';
 import type {
   ReportProjectDetailModel,
+  ReportProjectSummary,
   ReportRunDetailModel,
+  ReportRunStepStateModel,
   ReportsWorkspaceProps,
-  WorkspaceNoticeTone,
+  WorkspaceNotice,
 } from './workspace-types';
-import './styles/phase3-skills-reports.css';
 
 export interface ReportsWorkspaceComponentProps extends ReportsWorkspaceProps {
-  onReportAction?: (
-    action: 'prepareWeeklyProduction' | 'publishWeeklyProduction',
-    payload?: { projectId?: string; version?: number },
-  ) => void;
+  onReportAction?: (action: string, payload?: Record<string, unknown>) => void;
 }
 
-type WeeklyProductionExtras = {
-  enabled?: boolean;
-  dataSource?: string;
-  preparedVersion?: number | null;
+const WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'] as const;
+const FORMAT_OPTIONS = ['html', 'md', 'pdf', 'docx', 'xlsx', 'pptx'] as const;
+const GROUP_OPTIONS = [
+  { value: '', label: '未指定小组' },
+  { value: 'macro', label: '宏观经济组' },
+  { value: 'strategy', label: '策略研究组' },
+  { value: 'tech', label: '大科技产业组' },
+  { value: 'manufacturing', label: '制造与新能源组' },
+  { value: 'consumer', label: '大消费产业组' },
+  { value: 'healthcare', label: '医药保健组' },
+  { value: 'energy', label: '能源与基建组' },
+  { value: 'finance', label: '金融与地产组' },
+  { value: 'quant', label: '量化与基金组' },
+] as const;
+
+const CODEX_CRON_PROMPT = `调用 RWB MCP 的 list_report_workflows(due_only=true) 检查当前到期或待处理的固定报告。
+若 due_count == 0，直接汇报“当前无到期固定报告”并结束；
+否则对每条到期报告依次执行：
+1. 调用 claim_report_run(workflow_id=..., agent_name="codex") 认领任务并读取完整生产规范（brief，含 workflow_steps 与 workbook_policies）；
+2. 按 workflow_steps 顺序完成底稿刷新、DataHub 取数、Web Search / 知识库检索、图表表格更新与正文撰写，并用 update_report_run_status(run_id=..., status="running", step_updates=[...]) 同步各步进度；
+3. 生成必需格式文件后调用 submit_report_run_artifact 回传交付物（大文件可用 append=true 分片或直传 HTTP upload 端点）；
+4. 调用 update_report_run_status(run_id=..., status="awaiting_review", summary=..., data_status="passed", quality_status="passed") 提交人工审阅。`;
+
+const STEP_STATUS_LABELS: Record<ReportRunStepStateModel['status'], string> = {
+  pending: '待执行',
+  running: '执行中',
+  completed: '已完成',
+  skipped: '已跳过',
+  failed: '失败',
 };
 
-function toTone(tone: WorkspaceNoticeTone): Tone {
-  return tone === 'error' ? 'danger' : tone;
+function stepStatusDotTone(status: ReportRunStepStateModel['status']): 'success' | 'info' | 'danger' | 'neutral' {
+  if (status === 'completed') return 'success';
+  if (status === 'running') return 'info';
+  if (status === 'failed') return 'danger';
+  return 'neutral';
 }
 
-function reportHref(id = '', tab: 'production' | 'configuration' | 'history' = 'production', runId = ''): string {
+function formatShortRunId(id: string): string {
+  if (!id || id.length <= 16) return id;
+  return `${id.slice(0, 8)}…${id.slice(-8)}`;
+}
+
+const STEP_CHANNEL_PRESETS = [
+  'Wind Excel',
+  'Web Search',
+  '知识库检索',
+  'DataHub MCP',
+  '原生图表更新',
+  '动态表格回填',
+  '模板组装',
+  'RWB MCP 回传',
+] as const;
+
+function toTone(tone?: WorkspaceNotice['tone']): 'info' | 'success' | 'warning' | 'danger' {
+  if (tone === 'error') return 'danger';
+  if (tone === 'warning') return 'warning';
+  if (tone === 'success') return 'success';
+  return 'info';
+}
+
+function reportHref(
+  id: string,
+  tab: 'production' | 'configuration' | 'history' = 'production',
+  runId?: string,
+): string {
   if (!id) return '#/reports';
   const params = new URLSearchParams({ tab });
   if (runId) params.set('run', runId);
   return `#/reports/${encodeURIComponent(id)}?${params.toString()}`;
 }
 
-function selectRun(detail: ReportProjectDetailModel, selectedRunId?: string): ReportRunDetailModel | null {
-  if (selectedRunId) {
-    return detail.runs.find((r) => r.id === selectedRunId) || null;
+function runStatusTone(status: string): 'neutral' | 'info' | 'success' | 'warning' | 'danger' {
+  if (status === 'completed') return 'success';
+  if (status === 'awaiting_review') return 'warning';
+  if (status === 'dispatched' || status === 'running') return 'info';
+  if (status === 'failed' || status === 'revision_requested' || status === 'blocked_data') {
+    return 'danger';
   }
-  return detail.runs[0] || null;
+  return 'neutral';
 }
 
-function ReportDirectory({ props }: { props: ReportsWorkspaceProps }) {
-  const [query, setQuery] = useState(props.directoryFilters.query || '');
-  const [status, setStatus] = useState(props.directoryFilters.status || 'all');
+function gateTone(status?: string): 'neutral' | 'info' | 'success' | 'warning' | 'danger' {
+  if (status === 'passed' || status === 'complete' || status === 'finalized') return 'success';
+  if (status === 'awaiting_review' || status === 'incomplete') return 'warning';
+  if (status === 'dispatched' || status === 'running') return 'info';
+  if (
+    status === 'failed' ||
+    status === 'blocked_data' ||
+    status === 'rejected' ||
+    status === 'invalid' ||
+    status === 'invalidated'
+  ) {
+    return 'danger';
+  }
+  return 'neutral';
+}
 
-  useEffect(() => {
-    setQuery(props.directoryFilters.query || '');
-    setStatus(props.directoryFilters.status || 'all');
-  }, [props.directoryFilters.query, props.directoryFilters.status]);
+async function copyText(text: string, label: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    (globalThis as { __RWB_TOAST__?: { show?: (msg: string, opts?: Record<string, unknown>) => void } })
+      .__RWB_TOAST__?.show?.(`已复制${label}`, { tone: 'success' });
+    return true;
+  } catch {
+    (globalThis as { __RWB_TOAST__?: { show?: (msg: string, opts?: Record<string, unknown>) => void } })
+      .__RWB_TOAST__?.show?.('剪贴板不可用，请手动复制', { tone: 'warning' });
+    return false;
+  }
+}
 
-  const queryLower = query.trim().toLocaleLowerCase();
-  const visibleItems = props.items.filter(
-    (item) =>
-      (!queryLower ||
-        `${item.name} ${item.description || ''}`.toLocaleLowerCase().includes(queryLower)) &&
-      (!status || status === 'all' || item.status === status),
-  );
+function slugifyId(raw: string): string {
+  const ascii = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return ascii.length >= 2 ? ascii : '';
+}
+
+function McpGuideModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const mcpTools = [
+    ['list_report_workflows(due_only=true)', '扫描当前到期或待修订的固定报告清单'],
+    ['claim_report_run(workflow_id, agent_name)', '认领生产单（或按到期周期建单）并获取完整规范 Brief'],
+    ['get_report_workflow_brief(workflow_id)', '读取章节大纲、绑定 Skill、DataHub 工具与模板片段'],
+    ['submit_report_run_artifact(run_id, filename, content)', '回传报告文件（支持 utf-8 / base64 与分片 append）'],
+    ['update_report_run_status(run_id, status)', '上报进度、取证摘要或提交 awaiting_review 人工审阅'],
+    ['list_report_runs(workflow_id)', '回看历期产物与审阅批注，保持跨期口径一致'],
+  ] as const;
 
   return (
-    <div className="rwb-stack-md">
-      <div className="rwb-sticky-page-head">
-        <header className="rwb-section-head">
-          <div>
-            <span className="eyebrow">REPORTS</span>
-            <h1>报告项目</h1>
-            <p className="rwb-muted-sm">固定模板、每期生产与交付文件，在这里集中管理。</p>
-          </div>
-          <RefreshButton
+    <GlassModal
+      open={open}
+      onClose={onClose}
+      title="外部 Harness Agent · MCP 定时接入"
+      size="lg"
+      footer={
+        <div className="rwb-action-row">
+          <Button
+            variant="primary"
             size="sm"
-            label="刷新状态"
-            loading={Boolean(props.loading)}
-            disabled={props.busy || props.loading}
-            data-refresh-report-workspace=""
-            onClick={props.onRefresh}
-          />
-        </header>
+            onClick={() => void copyText(CODEX_CRON_PROMPT, 'Codex 定时任务 Prompt')}
+          >
+            <ShellIcon name="copy" />
+            <span>复制 Codex 定时 Prompt</span>
+          </Button>
+        </div>
+      }
+    >
+      <div className="rwb-stack-md">
+        <p className="rwb-muted-sm">
+          RWB 只承担控制面（规范、日程、派单、产物归档与审阅定稿），执行完全交给已接入 RWB MCP 的外部 Agent（如 Codex / Claude Code / Antigravity）。
+        </p>
 
-        <form
-          className="report-directory-filters"
-          data-report-directory-filter=""
-          onSubmit={(e) => {
-            e.preventDefault();
-            props.onDirectoryFilterChange?.({ query, status });
-          }}
-        >
-          <label className="rwb-search-box">
-            <ShellIcon name="search" />
+        <section className="rwb-report-guide-block">
+          <div className="rwb-report-guide-head">
+            <h3>1. Codex 定时任务提示词（建议按小时或收盘后定时运行）</h3>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void copyText(CODEX_CRON_PROMPT, 'Codex 定时 Prompt')}
+            >
+              <ShellIcon name="copy" />
+              <span>复制</span>
+            </Button>
+          </div>
+          <pre className="rwb-pre-code">{CODEX_CRON_PROMPT}</pre>
+        </section>
+
+        <section className="rwb-report-guide-block">
+          <div className="rwb-report-guide-head">
+            <h3>2. RWB Inbound MCP 报告工作流工具组</h3>
+          </div>
+          <div className="rwb-report-mcp-list">
+            {mcpTools.map(([sig, desc]) => (
+              <div key={sig} className="rwb-report-mcp-row">
+                <code className="rwb-mono-sm">{sig}</code>
+                <span className="rwb-muted-sm">{desc}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+    </GlassModal>
+  );
+}
+
+function DispatchModal({
+  open,
+  projectName,
+  defaultWebhookUrl,
+  busy,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean;
+  projectName: string;
+  defaultWebhookUrl?: string;
+  busy?: boolean;
+  onClose: () => void;
+  onConfirm: (payload: {
+    periodLabel?: string;
+    agentName?: string;
+    revisionNotes?: string;
+    webhookUrl?: string;
+    openHarnessBridge?: boolean;
+  }) => Promise<unknown> | void;
+}) {
+  const [periodLabel, setPeriodLabel] = useState('');
+  const [agentName, setAgentName] = useState('codex');
+  const [notes, setNotes] = useState('');
+  const [webhookUrl, setWebhookUrl] = useState(defaultWebhookUrl || '');
+  const [openBridge, setOpenBridge] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setPeriodLabel('');
+      setNotes('');
+      setWebhookUrl(defaultWebhookUrl || '');
+      setOpenBridge(false);
+    }
+  }, [open, defaultWebhookUrl]);
+
+  return (
+    <GlassModal
+      open={open}
+      onClose={onClose}
+      title={`派发本期 · ${projectName}`}
+      size="md"
+      footer={
+        <div className="rwb-action-row">
+          <Button variant="secondary" size="sm" onClick={onClose} disabled={busy}>
+            取消
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            pending={busy}
+            onClick={async () => {
+              const res = await onConfirm({
+                periodLabel: periodLabel.trim() || undefined,
+                agentName: agentName.trim() || undefined,
+                revisionNotes: notes.trim() || undefined,
+                webhookUrl: webhookUrl.trim() || undefined,
+                openHarnessBridge: openBridge,
+              });
+              if (res) onClose();
+            }}
+          >
+            创建生产单
+          </Button>
+        </div>
+      }
+    >
+      <div className="rwb-stack-md">
+        <p className="rwb-muted-sm">
+          创建后将锁定当前版本并进入「已派发待认领」，外部 Codex / Harness Agent 可通过 MCP 立即认领，也可复制任务包执行。
+        </p>
+        <div className="rwb-report-form-grid">
+          <label className="rwb-field">
+            <span>报告期标签（留空自动按周期生成）</span>
             <input
-              type="search"
-              name="q"
-              maxLength={120}
-              aria-label="搜索报告项目"
-              placeholder="搜索报告项目"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              className="rwb-input"
+              placeholder="例如：2026-W50"
+              value={periodLabel}
+              onChange={(e) => setPeriodLabel(e.target.value)}
             />
           </label>
-          <label className="rwb-filter-field">
-            <span className="sr-only">项目状态</span>
-            <Select
-              name="status"
-              aria-label="项目状态"
-              value={status}
-              onChange={(e) => {
-                const nextStatus = e.target.value;
-                setStatus(nextStatus);
-                props.onDirectoryFilterChange?.({ query, status: nextStatus });
-              }}
-            >
-              <option value="all">全部状态</option>
-              <option value="enabled">已启用</option>
-              <option value="needs_attention">待补齐</option>
-              <option value="draft">未发布</option>
-              <option value="disabled">已停用</option>
-            </Select>
+          <label className="rwb-field">
+            <span>预期执行 Agent</span>
+            <input
+              className="rwb-input"
+              placeholder="codex / claude-code"
+              value={agentName}
+              onChange={(e) => setAgentName(e.target.value)}
+            />
           </label>
-          <Button type="submit">筛选</Button>
-          <span className="rwb-muted-sm" role="status">
-            {visibleItems.length} 个报告项目
-          </span>
-        </form>
-      </div>
-
-      {props.loading && !visibleItems.length ? (
-        <StateView variant="loading" layout="table" title="正在读取报告项目…" />
-      ) : visibleItems.length ? (
-        <DataTable
-          ariaLabel="报告项目目录"
-          columns={[
-            { key: 'name', label: '报告项目', sortable: true },
-            { key: 'status', label: '项目状态', sortable: true },
-            { key: 'version', label: '当前版本' },
-            { key: 'latestRun', label: '最近生产' },
-            { key: 'finalization', label: '定稿状态' },
-            { key: 'action', label: '操作', align: 'right' },
-          ]}
-          rows={visibleItems.map((item) => ({
-            id: item.id,
-            href: sanitizeHref(reportHref(item.id)),
-            cells: {
-              name: (
-                <div className="rwb-stack-xs">
-                  <strong>{item.name}</strong>
-                  <span className="rwb-muted-sm">
-                    {item.deliveryFormats.join(' · ') || '未声明交付格式'}
-                  </span>
-                </div>
-              ),
-              status: (
-                <Badge
-                  tone={
-                    item.status === 'enabled'
-                      ? 'success'
-                      : item.status === 'needs_attention'
-                        ? 'warning'
-                        : 'neutral'
-                  }
-                  size="sm"
-                >
-                  {item.statusLabel}
-                </Badge>
-              ),
-              version: item.currentVersion ? `v${item.currentVersion}` : '—',
-              latestRun: item.latestRun
-                ? `${item.latestRun.statusLabel} · ${item.latestRun.updatedAtLabel}`
-                : '尚未运行',
-              finalization: item.latestRun?.finalizationLabel || '未确认',
-              action: (
-                <a
-                  className="rwb-button"
-                  data-report-workflow-detail={item.id}
-                  href={sanitizeHref(reportHref(item.id))}
-                >
-                  进入
-                </a>
-              ),
-            },
-          }))}
+        </div>
+        <label className="rwb-field">
+          <span>本期补充指令（可选）</span>
+          <textarea
+            className="rwb-textarea"
+            rows={3}
+            placeholder="例如：本周重点补充 FOMC 议息会议与算力链资金流变化"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+        </label>
+        <label className="rwb-field">
+          <span>顺带推送至外部 Webhook（可选）</span>
+          <input
+            className="rwb-input"
+            type="url"
+            placeholder="留空则通过 MCP 拉取或手动复制任务包"
+            value={webhookUrl}
+            onChange={(e) => setWebhookUrl(e.target.value)}
+          />
+        </label>
+        <ToggleSwitch
+          label="创建后同步打开 Harness 派发抽屉"
+          checked={openBridge}
+          onChange={(e) => setOpenBridge(e.target.checked)}
         />
-      ) : (
-        <StateView title="没有匹配的报告项目">
-          <p>请调整筛选；此处只展示真实项目。</p>
-        </StateView>
-      )}
+      </div>
+    </GlassModal>
+  );
+}
 
-      <p className="rwb-muted-sm">
-        项目已启用不代表本期已通过质量检查。历史验收稿与正式稿分别保留。
-      </p>
-    </div>
+function RejectReviewModal({
+  open,
+  busy,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean;
+  busy?: boolean;
+  onClose: () => void;
+  onConfirm: (notes: string, redispatch: boolean) => Promise<unknown> | void;
+}) {
+  const [notes, setNotes] = useState('');
+  const [redispatch, setRedispatch] = useState(true);
+
+  useEffect(() => {
+    if (open) {
+      setNotes('');
+      setRedispatch(true);
+    }
+  }, [open]);
+
+  return (
+    <GlassModal
+      open={open}
+      onClose={onClose}
+      title="退回修订"
+      size="md"
+      footer={
+        <div className="rwb-action-row">
+          <Button variant="secondary" size="sm" onClick={onClose} disabled={busy}>
+            取消
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            pending={busy}
+            onClick={async () => {
+              const res = await onConfirm(notes.trim(), redispatch);
+              if (res) onClose();
+            }}
+          >
+            {redispatch ? '退回并重派 Harness' : '确认退回'}
+          </Button>
+        </div>
+      }
+    >
+      <div className="rwb-stack-md">
+        <label className="rwb-field">
+          <span>修订批注（将直接附在下一轮任务包顶部）</span>
+          <textarea
+            className="rwb-textarea"
+            rows={4}
+            placeholder="写明需要补齐的数据口径、修改的段落或重新生成的格式"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+        </label>
+        <ToggleSwitch
+          label="自动创建带批注的新派发单，供外部 Agent 通过 MCP 立即接手"
+          checked={redispatch}
+          onChange={(e) => setRedispatch(e.target.checked)}
+        />
+      </div>
+    </GlassModal>
+  );
+}
+
+function railQuietTag(item: ReportProjectSummary): { text: string; tone: 'warning' | 'info' | 'danger' | 'muted' } | null {
+  const st = item.latestRun?.status;
+  if (st === 'awaiting_review') return { text: '待审', tone: 'warning' };
+  if (st === 'revision_requested') return { text: '待修', tone: 'danger' };
+  if (st === 'dispatched') return { text: '已派发', tone: 'info' };
+  if (st === 'running') return { text: '执行中', tone: 'info' };
+  if (item.status === 'draft' || item.status === 'needs_attention') return { text: '草稿', tone: 'muted' };
+  return null;
+}
+
+function ReportStudioRail({
+  allItems,
+  items,
+  activeId,
+  directoryFilters,
+  busy,
+  creating,
+  onSetCreating,
+  onQuickCreate,
+  onRenameWorkflow,
+  onReorderWorkflows,
+  onRequestDelete,
+  onSelectProject,
+  onFilterChange,
+}: {
+  allItems: ReportProjectSummary[];
+  items: ReportProjectSummary[];
+  activeId?: string;
+  directoryFilters: { query: string; status: string };
+  busy?: boolean;
+  creating: boolean;
+  onSetCreating: (next: boolean) => void;
+  onQuickCreate?: ReportsWorkspaceProps['onQuickCreate'];
+  onRenameWorkflow?: ReportsWorkspaceProps['onRenameWorkflow'];
+  onReorderWorkflows?: ReportsWorkspaceProps['onReorderWorkflows'];
+  onRequestDelete?: (item: ReportProjectSummary) => void;
+  onSelectProject: (id: string) => void;
+  onFilterChange?: ReportsWorkspaceProps['onDirectoryFilterChange'];
+}) {
+  const [query, setQuery] = useState(directoryFilters.query);
+  const [newName, setNewName] = useState('');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [optimisticOrder, setOptimisticOrder] = useState<string[] | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ id: string; position: 'before' | 'after' } | null>(null);
+  const createInputRef = useRef<HTMLInputElement | null>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const renameCommittedRef = useRef(false);
+
+  useEffect(() => {
+    setQuery(directoryFilters.query);
+  }, [directoryFilters.query]);
+
+  useEffect(() => {
+    if (creating) {
+      setNewName('');
+      setRenamingId(null);
+      requestAnimationFrame(() => createInputRef.current?.focus());
+    }
+  }, [creating]);
+
+  const baseItems = allItems.length ? allItems : items;
+  const serverOrderKey = baseItems.map((item) => item.id).join('|');
+  useEffect(() => {
+    setOptimisticOrder(null);
+  }, [serverOrderKey]);
+
+  const orderedItems = useMemo(() => {
+    if (!optimisticOrder?.length) return baseItems;
+    const byId = new Map(baseItems.map((item) => [item.id, item]));
+    const next: ReportProjectSummary[] = [];
+    for (const id of optimisticOrder) {
+      const found = byId.get(id);
+      if (found) {
+        next.push(found);
+        byId.delete(id);
+      }
+    }
+    for (const rest of byId.values()) next.push(rest);
+    return next;
+  }, [baseItems, optimisticOrder]);
+
+  const isSearching = query.trim().length > 0;
+  const visibleItems = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase();
+    if (!q) return orderedItems;
+    return orderedItems.filter((item) =>
+      `${item.name} ${item.id} ${item.description || ''}`.toLocaleLowerCase().includes(q),
+    );
+  }, [orderedItems, query]);
+
+  const submitCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = newName.trim();
+    if (!cleanName || busy) return;
+    const base = slugifyId(cleanName);
+    const suffix = Date.now().toString(36).slice(-4);
+    const workflowId = base ? `${base}-${suffix}` : `report-${Date.now().toString(36)}`;
+    const res = await onQuickCreate?.({
+      workflow_id: workflowId,
+      name: cleanName,
+      delivery_formats: ['html', 'md'],
+      publish: false,
+    });
+    if (res) {
+      setNewName('');
+      onSetCreating(false);
+    }
+  };
+
+  const startRename = (item: ReportProjectSummary) => {
+    if (busy) return;
+    onSetCreating(false);
+    renameCommittedRef.current = false;
+    setRenamingId(item.id);
+    setRenameDraft(item.name);
+    requestAnimationFrame(() => {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    });
+  };
+
+  const cancelRename = () => {
+    renameCommittedRef.current = true;
+    setRenamingId(null);
+    setRenameDraft('');
+  };
+
+  const commitRename = async (item: ReportProjectSummary) => {
+    if (renameCommittedRef.current) return;
+    renameCommittedRef.current = true;
+    const cleanName = renameDraft.trim();
+    setRenamingId(null);
+    if (!cleanName || cleanName === item.name) return;
+    await onRenameWorkflow?.(item.id, cleanName);
+  };
+
+  const handleDropOn = (targetId: string, position: 'before' | 'after') => {
+    if (!draggingId || draggingId === targetId || isSearching) {
+      setDraggingId(null);
+      setDropTarget(null);
+      return;
+    }
+    const ids = orderedItems.map((item) => item.id).filter((id) => id !== draggingId);
+    const targetIdx = ids.indexOf(targetId);
+    if (targetIdx < 0) {
+      setDraggingId(null);
+      setDropTarget(null);
+      return;
+    }
+    const insertAt = position === 'before' ? targetIdx : targetIdx + 1;
+    ids.splice(insertAt, 0, draggingId);
+    setDraggingId(null);
+    setDropTarget(null);
+    if (ids.join('|') === orderedItems.map((item) => item.id).join('|')) return;
+    setOptimisticOrder(ids);
+    void onReorderWorkflows?.(ids);
+  };
+
+  return (
+    <aside className="rwb-rep-rail" aria-label="固定报告列表">
+      <form
+        className="rwb-rep-rail-controls"
+        data-report-directory-filter=""
+        onSubmit={(e) => {
+          e.preventDefault();
+          onFilterChange?.({ query: query.trim(), status: 'all' });
+        }}
+      >
+        <div className={`rwb-search-box rwb-rep-rail-search${query ? ' has-value' : ''}`}>
+          <label className="sr-only" htmlFor="rwb-rep-search">
+            搜索固定报告
+          </label>
+          <input
+            id="rwb-rep-search"
+            type="search"
+            name="q"
+            maxLength={120}
+            aria-label="搜索固定报告"
+            placeholder="搜索报告…"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              if (!e.target.value && directoryFilters.query) {
+                onFilterChange?.({ query: '', status: 'all' });
+              }
+            }}
+          />
+        </div>
+        <button
+          type="button"
+          className={`rwb-rep-rail-add${creating ? ' is-active' : ''}`}
+          disabled={busy}
+          data-create-report-workflow=""
+          data-tooltip={creating ? '取消新建' : '新建报告任务'}
+          aria-label={creating ? '取消新建' : '新建报告任务'}
+          aria-expanded={creating}
+          onClick={() => onSetCreating(!creating)}
+        >
+          <ShellIcon name="plus" />
+        </button>
+      </form>
+
+      {creating ? (
+        <form className="rwb-rep-rail-create" onSubmit={(e) => void submitCreate(e)}>
+          <input
+            ref={createInputRef}
+            autoFocus
+            type="text"
+            className="rwb-rep-rail-create-input"
+            maxLength={120}
+            disabled={busy}
+            aria-label="新报告名称"
+            placeholder="输入报告名称，回车创建"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                onSetCreating(false);
+              }
+            }}
+            onBlur={() => {
+              if (!newName.trim() && !busy) onSetCreating(false);
+            }}
+          />
+          {newName.trim() ? (
+            <button
+              type="submit"
+              className="rwb-rep-rail-create-ok"
+              disabled={busy}
+              aria-label="确认创建"
+              onMouseDown={(e) => e.preventDefault()}
+            >
+              <ShellIcon name="check" />
+            </button>
+          ) : null}
+        </form>
+      ) : null}
+
+      <div className="rwb-rep-rail-list" role="listbox" aria-label="选择固定报告">
+        {visibleItems.length ? (
+          visibleItems.map((item) => {
+            const selected = item.id === activeId;
+            const tag = railQuietTag(item);
+            const isRenaming = renamingId === item.id;
+            const isDragging = draggingId === item.id;
+            const dropEdge = dropTarget?.id === item.id ? dropTarget.position : null;
+            const canDrag = !isRenaming && !isSearching && !busy && visibleItems.length > 1;
+
+            return (
+              <div
+                key={item.id}
+                data-report-row={item.id}
+                draggable={canDrag}
+                className={`rwb-rep-rail-row${selected ? ' is-selected' : ''}${isRenaming ? ' is-renaming' : ''}${isDragging ? ' is-dragging' : ''}${dropEdge ? ` is-drop-${dropEdge}` : ''}`}
+                onDragStart={(e) => {
+                  if (!canDrag) {
+                    e.preventDefault();
+                    return;
+                  }
+                  setDraggingId(item.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                  try {
+                    e.dataTransfer.setData('text/plain', item.id);
+                  } catch {
+                    /* ignore synthetic drag events */
+                  }
+                }}
+                onDragOver={(e) => {
+                  if (!draggingId || draggingId === item.id || isSearching) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const position: 'before' | 'after' =
+                    e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                  setDropTarget((prev) =>
+                    prev?.id === item.id && prev.position === position
+                      ? prev
+                      : { id: item.id, position },
+                  );
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setDropTarget((prev) => (prev?.id === item.id ? null : prev));
+                  }
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const position: 'before' | 'after' =
+                    e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                  handleDropOn(item.id, position);
+                }}
+                onDragEnd={() => {
+                  setDraggingId(null);
+                  setDropTarget(null);
+                }}
+              >
+                {isRenaming ? (
+                  <form
+                    className="rwb-rep-rail-rename"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void commitRename(item);
+                    }}
+                  >
+                    <input
+                      ref={renameInputRef}
+                      autoFocus
+                      type="text"
+                      className="rwb-rep-rail-rename-input"
+                      maxLength={160}
+                      disabled={busy}
+                      aria-label={`重命名 ${item.name}`}
+                      value={renameDraft}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          cancelRename();
+                        }
+                      }}
+                      onBlur={() => void commitRename(item)}
+                    />
+                  </form>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      className={`rwb-rep-rail-item${selected ? ' is-selected' : ''}`}
+                      onClick={() => onSelectProject(item.id)}
+                      onDoubleClick={() => startRename(item)}
+                    >
+                      <span className="rwb-rep-rail-name-txt" data-tooltip={item.name}>
+                        {item.name}
+                      </span>
+                      {tag ? <span className={`rwb-rep-rail-tag is-${tag.tone}`}>{tag.text}</span> : null}
+                    </button>
+                    <div className="rwb-rep-rail-actions" aria-label="报告操作">
+                      <button
+                        type="button"
+                        className="rwb-rep-rail-act"
+                        disabled={busy}
+                        data-rename-report-workflow={item.id}
+                        data-tooltip="重命名"
+                        aria-label={`重命名 ${item.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startRename(item);
+                        }}
+                      >
+                        <ShellIcon name="rename" />
+                      </button>
+                      <button
+                        type="button"
+                        className="rwb-rep-rail-act is-danger"
+                        disabled={busy}
+                        data-delete-report-workflow={item.id}
+                        data-tooltip="删除"
+                        aria-label={`删除 ${item.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRequestDelete?.(item);
+                        }}
+                      >
+                        <ShellIcon name="trash" />
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })
+        ) : (
+          <div className="rwb-rep-rail-empty">
+            <p className="rwb-muted-sm">无匹配报告</p>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+function ExecutionBlueprintSection({
+  detail,
+  run,
+}: {
+  detail: ReportProjectDetailModel;
+  run: ReportRunDetailModel | null;
+}) {
+  const [view, setView] = useState<'steps' | 'content'>('steps');
+  const [expandedStepIds, setExpandedStepIds] = useState<Record<string, boolean>>({});
+
+  const steps: ReportRunStepStateModel[] = useMemo(() => {
+    if (run?.stepStates?.length) return run.stepStates;
+    const inferredStatus: ReportRunStepStateModel['status'] =
+      run?.finalizationStatus === 'finalized' || run?.status === 'completed'
+        ? 'completed'
+        : 'pending';
+    return (detail.workflowSteps || []).map((step) => ({
+      ...step,
+      status: inferredStatus,
+      note: '',
+    }));
+  }, [run?.stepStates, run?.status, run?.finalizationStatus, detail.workflowSteps]);
+
+  const blueprint = detail.contentBlueprint;
+  const workbooks = detail.workbookPolicies || [];
+  const charts = blueprint?.charts || [];
+  const tables = blueprint?.tables || [];
+  const narratives = blueprint?.narratives || [];
+  const fields = blueprint?.fields || [];
+  const totalContentCount = workbooks.length + charts.length + tables.length + narratives.length + fields.length;
+
+  const allChannels = useMemo(() => {
+    const seen: string[] = [];
+    for (const step of steps) {
+      for (const ch of step.channels || []) {
+        if (ch && !seen.includes(ch)) seen.push(ch);
+      }
+    }
+    return seen;
+  }, [steps]);
+
+  const completedCount = steps.filter((s) => s.status === 'completed').length;
+  const runningStep = steps.find((s) => s.status === 'running');
+
+  if (!steps.length && !totalContentCount) return null;
+
+  const toggleExpand = (id: string) => {
+    setExpandedStepIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  return (
+    <section className="rwb-rep-pipeline" aria-label="执行步骤与更新内容清单">
+      <header className="rwb-rep-pipeline-head">
+        <div className="rwb-rep-pipeline-title">
+          <h3>执行步骤与更新清单</h3>
+          <span className="rwb-muted-sm rwb-mono-num">
+            {run
+              ? runningStep
+                ? `进行中：${runningStep.title}（${completedCount}/${steps.length}）`
+                : `已完成 ${completedCount}/${steps.length} 步`
+              : `共 ${steps.length} 步`}
+          </span>
+          {allChannels.length ? (
+            <span className="rwb-rep-pipeline-channels">
+              {allChannels.slice(0, 6).join(' · ')}
+            </span>
+          ) : null}
+        </div>
+
+        {totalContentCount > 0 ? (
+          <div className="rwb-rep-seg" role="tablist" aria-label="切换执行视图">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === 'steps'}
+              className={`rwb-rep-seg-btn${view === 'steps' ? ' is-active' : ''}`}
+              onClick={() => setView('steps')}
+            >
+              <span>执行步骤</span>
+              <span className="rwb-rep-tab-count rwb-mono-num">{steps.length}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === 'content'}
+              className={`rwb-rep-seg-btn${view === 'content' ? ' is-active' : ''}`}
+              onClick={() => setView('content')}
+            >
+              <span>更新内容</span>
+              <span className="rwb-rep-tab-count rwb-mono-num">{totalContentCount}</span>
+            </button>
+          </div>
+        ) : null}
+      </header>
+
+      {view === 'steps' ? (
+        <ol className="rwb-rep-step-list">
+          {steps.map((step, idx) => {
+            const expanded = Boolean(expandedStepIds[step.id]);
+            const targets = step.targets || [];
+            const visibleTargets = expanded ? targets : targets.slice(0, 5);
+            const hiddenCount = Math.max(0, targets.length - visibleTargets.length);
+            const dotTone = stepStatusDotTone(step.status);
+
+            return (
+              <li
+                key={`${step.id}-${idx}`}
+                className={`rwb-rep-step-row${step.status === 'running' ? ' is-running' : ''}`}
+                data-report-step={step.id}
+              >
+                <div className="rwb-rep-step-idx">
+                  <span className={`rwb-rep-dot is-${dotTone}`} aria-hidden="true" />
+                  <span className="rwb-mono-num">{String(step.order || idx + 1).padStart(2, '0')}</span>
+                </div>
+
+                <div className="rwb-rep-step-body">
+                  <div className="rwb-rep-step-title-line">
+                    <strong>{step.title}</strong>
+                    {(step.channels || []).map((ch) => (
+                      <span key={ch} className="rwb-rep-ch-chip">
+                        {ch}
+                      </span>
+                    ))}
+                  </div>
+                  {step.instruction ? (
+                    <p className="rwb-rep-step-desc">{step.instruction}</p>
+                  ) : null}
+                  {targets.length ? (
+                    <div className="rwb-rep-step-targets">
+                      {visibleTargets.map((target, tIdx) => (
+                        <span key={`${target}-${tIdx}`} className="rwb-rep-target-token" data-tooltip={target}>
+                          {target}
+                        </span>
+                      ))}
+                      {hiddenCount > 0 ? (
+                        <button
+                          type="button"
+                          className="rwb-rep-inline-btn rwb-rep-more-btn"
+                          onClick={() => toggleExpand(step.id)}
+                        >
+                          +{hiddenCount} 项
+                        </button>
+                      ) : expanded && targets.length > 5 ? (
+                        <button
+                          type="button"
+                          className="rwb-rep-inline-btn rwb-rep-more-btn"
+                          onClick={() => toggleExpand(step.id)}
+                        >
+                          收起
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {step.note ? (
+                    <p className="rwb-rep-step-note">
+                      <span>Agent 回执：</span>
+                      <span>{step.note}</span>
+                    </p>
+                  ) : null}
+                </div>
+
+                <div className="rwb-rep-step-status">
+                  <span className={`rwb-rep-step-state is-${dotTone}`}>
+                    {STEP_STATUS_LABELS[step.status]}
+                  </span>
+                  {step.updatedAtLabel ? (
+                    <span className="rwb-muted-sm rwb-mono-num">{step.updatedAtLabel}</span>
+                  ) : null}
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      ) : (
+        <div className="rwb-rep-content-groups">
+          {workbooks.length ? (
+            <div className="rwb-rep-content-group">
+              <div className="rwb-rep-content-group-head">
+                <h4>Excel 底稿刷新</h4>
+                <span className="rwb-muted-sm rwb-mono-num">{workbooks.length} 份</span>
+              </div>
+              <div className="rwb-rep-content-rows">
+                {workbooks.map((wb) => (
+                  <div key={wb.workbook} className="rwb-rep-content-row">
+                    <div className="rwb-rep-content-main">
+                      <strong className="rwb-mono-sm" data-tooltip={wb.workbook}>
+                        {wb.name || wb.workbook}
+                      </strong>
+                      <span className="rwb-rep-ch-chip">{wb.providersText}</span>
+                    </div>
+                    <div className="rwb-rep-content-meta rwb-mono-num">
+                      {wb.requiredCellCount ? (
+                        <span>
+                          必检 {wb.requiredCellCount} 格
+                          {wb.sheetGroups?.length ? `（${wb.sheetGroups.join('、')}）` : ''}
+                        </span>
+                      ) : (
+                        <span>图表公式全量刷新</span>
+                      )}
+                      {wb.requiredDateCell ? (
+                        <span>
+                          日期校验 {wb.requiredDateCell}
+                          {wb.maxAgeDays ? ` ≤${wb.maxAgeDays}天` : ''}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {charts.length ? (
+            <div className="rwb-rep-content-group">
+              <div className="rwb-rep-content-group-head">
+                <h4>原生图表更新</h4>
+                <span className="rwb-muted-sm rwb-mono-num">{charts.length} 张</span>
+              </div>
+              <div className="rwb-rep-content-rows">
+                {charts.map((ch) => (
+                  <div key={ch.id} className="rwb-rep-content-row">
+                    <div className="rwb-rep-content-main">
+                      <strong>{ch.title}</strong>
+                      <span className="rwb-rep-ch-chip">{ch.chartType}</span>
+                    </div>
+                    <div className="rwb-rep-content-meta">
+                      {[
+                        ch.workbook && ch.sheet ? `${ch.workbook} · ${ch.sheet}` : ch.workbook || ch.sheet,
+                        ch.series.length ? `序列：${ch.series.join(' / ')}` : '',
+                        ch.nativePart || '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || '随底稿同步更新'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {tables.length ? (
+            <div className="rwb-rep-content-group">
+              <div className="rwb-rep-content-group-head">
+                <h4>动态表格更新</h4>
+                <span className="rwb-muted-sm rwb-mono-num">{tables.length} 张</span>
+              </div>
+              <div className="rwb-rep-content-rows">
+                {tables.map((tb) => (
+                  <div key={tb.id} className="rwb-rep-content-row">
+                    <div className="rwb-rep-content-main">
+                      <strong>{tb.title}</strong>
+                      {tb.filterSummary ? (
+                        <span className="rwb-rep-ch-chip">{tb.filterSummary}</span>
+                      ) : null}
+                    </div>
+                    <div className="rwb-rep-content-meta">
+                      {[
+                        tb.workbook && tb.sheet ? `${tb.workbook} · ${tb.sheet}` : tb.workbook || tb.sheet,
+                        tb.columns.length ? `列：${tb.columns.join(' / ')}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || '结构化表格更新'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {narratives.length || fields.length ? (
+            <div className="rwb-rep-content-group">
+              <div className="rwb-rep-content-group-head">
+                <h4>正文段落与报告期字段</h4>
+                <span className="rwb-muted-sm rwb-mono-num">
+                  {narratives.length} 段{fields.length ? ` · ${fields.length} 字段` : ''}
+                </span>
+              </div>
+              <div className="rwb-rep-narrative-grid">
+                {narratives.map((item) => (
+                  <div key={item.id} className="rwb-rep-narrative-item">
+                    <div className="rwb-rep-narrative-head">
+                      <strong>{item.title}</strong>
+                      <span className="rwb-muted-sm rwb-mono-num">
+                        {item.targetWords ? `~${item.targetWords}字` : item.mode}
+                      </span>
+                    </div>
+                    <span className="rwb-rep-narrative-sub">
+                      {[
+                        item.mode,
+                        item.workbook ? `底稿 ${item.workbook}` : '',
+                        item.keywords.length ? `检索词：${item.keywords.slice(0, 4).join('、')}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </div>
+                ))}
+                {fields.map((fld) => (
+                  <div key={fld.id} className="rwb-rep-narrative-item">
+                    <div className="rwb-rep-narrative-head">
+                      <strong>{fld.title}</strong>
+                      <span className="rwb-muted-sm">自动字段</span>
+                    </div>
+                    <span className="rwb-rep-narrative-sub">按本期报告区间自动回填</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {blueprint?.retrieval || blueprint?.forbiddenTerms?.length ? (
+            <div className="rwb-rep-blueprint-foot">
+              {blueprint.retrieval ? (
+                <span>
+                  检索策略：{blueprint.retrieval.mode}
+                  {blueprint.retrieval.topK ? ` Top ${blueprint.retrieval.topK}` : ''}
+                  {blueprint.retrieval.rerankEnabled
+                    ? ` + ${blueprint.retrieval.rerankProvider || 'Rerank'}`
+                    : ''}
+                </span>
+              ) : null}
+              {blueprint.forbiddenTerms?.length ? (
+                <span>合规禁词校验：{blueprint.forbiddenTerms.join(' / ')}</span>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -207,56 +1127,163 @@ function ProductionTab({
   busy,
   onSelectRun,
   onCancelRun,
-  onRetryRun,
+  onUploadArtifact,
+  onReviewRun,
+  onFetchBrief,
+  onOpenDispatch,
 }: {
   detail: ReportProjectDetailModel;
   selectedRunId?: string;
   busy?: boolean;
   onSelectRun?: (runId: string) => void;
   onCancelRun?: (runId: string) => void;
-  onRetryRun?: (runId: string) => void;
+  onUploadArtifact?: ReportsWorkspaceProps['onUploadArtifact'];
+  onReviewRun?: ReportsWorkspaceProps['onReviewRun'];
+  onFetchBrief?: ReportsWorkspaceProps['onFetchBrief'];
+  onOpenDispatch: () => void;
 }) {
-  const run = selectRun(detail, selectedRunId);
-  if (selectedRunId && !run) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [previewArtifact, setPreviewArtifact] = useState<{ name: string; url: string } | null>(null);
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [briefPrompt, setBriefPrompt] = useState<string>('');
+  const [briefLoading, setBriefLoading] = useState(false);
+
+  const run: ReportRunDetailModel | null = selectedRunId
+    ? detail.runs.find((r) => r.id === selectedRunId) || null
+    : detail.runs[0] || null;
+
+  useEffect(() => {
+    const previewable = (run?.artifacts || []).filter((a) => a.valid && a.previewUrl);
+    const preferred =
+      previewable.find((a) => a.format === 'html' || a.format === 'pdf') || previewable[0];
+    setPreviewArtifact(
+      preferred?.previewUrl ? { name: preferred.name, url: preferred.previewUrl } : null,
+    );
+    setBriefPrompt('');
+  }, [run?.id]);
+
+  const historical = run?.executionPurpose === 'historical_acceptance';
+  const isExternal = run?.executionMode === 'external_harness';
+  const isFinalized = run?.finalizationStatus === 'finalized' && !historical;
+  const canReview = Boolean(run && isExternal && !isFinalized && run.artifacts.length > 0);
+  const canUpload = Boolean(run && isExternal && !isFinalized && run.status !== 'cancelled');
+
+  const gates = [
+    {
+      num: '01',
+      label: '任务派发',
+      value: run ? (run.agentName ? `${run.statusLabel} · ${run.agentName}` : run.statusLabel) : '待派发',
+      tone: run ? runStatusTone(run.status) : 'neutral',
+    },
+    {
+      num: '02',
+      label: '数据取证',
+      value: run ? run.dataStatusLabel : '未开始',
+      tone: gateTone(run?.dataStatus),
+    },
+    {
+      num: '03',
+      label: '产物交付',
+      value: run
+        ? `${run.deliveryStatusLabel}${run.artifacts.length ? ` (${run.artifacts.length})` : ''}`
+        : '未交付',
+      tone: gateTone(run?.deliveryStatus),
+    },
+    {
+      num: '04',
+      label: '审阅定稿',
+      value: run ? run.finalizationStatusLabel : '未定稿',
+      tone: gateTone(run?.finalizationStatus),
+    },
+  ] as const;
+
+  const loadBrief = async (copyAfter = false) => {
+    setBriefLoading(true);
+    try {
+      const brief = await onFetchBrief?.(detail.id, run?.id);
+      const text = brief?.clipboard_prompt || '';
+      if (text) {
+        setBriefPrompt(text);
+        if (copyAfter) await copyText(text, '本期生产任务包');
+      }
+    } finally {
+      setBriefLoading(false);
+    }
+  };
+
+  const openInHarnessBridge = async () => {
+    const brief = await onFetchBrief?.(detail.id, run?.id);
+    if (!brief?.clipboard_prompt) return;
+    globalThis.dispatchEvent?.(
+      new CustomEvent('rwb:harness-open', {
+        detail: {
+          groupId: detail.instituteGroup || 'strategy',
+          prompt: brief.clipboard_prompt,
+          primarySkill: detail.skillIds?.[0] || '',
+          attachedTools: detail.datahubTools || [],
+          statusMessage: `固定报告 ${detail.name}（${run?.periodLabel || '本期'}）`,
+        },
+      }),
+    );
+  };
+
+  if (!run) {
     return (
-      <StatusBanner tone="warning">
-        生产记录不存在或不属于此项目。没有改用其他记录。
-      </StatusBanner>
+      <div className="rwb-stack-md">
+        <StateView
+          variant="empty"
+          title={detail.ready ? '尚无生产记录' : '草稿尚未发布版本'}
+          action={
+            detail.ready ? (
+              <Button variant="primary" size="sm" disabled={busy} onClick={onOpenDispatch}>
+                派发首期给外部 Harness
+              </Button>
+            ) : (
+              <a
+                className="rwb-button"
+                data-variant="primary"
+                data-size="sm"
+                href={sanitizeHref(reportHref(detail.id, 'configuration'))}
+              >
+                前往规范页发布 v1
+              </a>
+            )
+          }
+        >
+          <p>
+            {detail.ready
+              ? '派发后可由接入 RWB MCP 的 Codex / Claude Code 自动认领并回传报告，也支持手动上传本地产出文件。'
+              : '请先在「规范与日程」页确认章节大纲与交付格式并发布 v1，发布后即可派发或开启定时拉取。'}
+          </p>
+        </StateView>
+        <ExecutionBlueprintSection detail={detail} run={null} />
+      </div>
     );
   }
 
-  const historical = run?.executionPurpose === 'historical_acceptance';
-  const isInvalid = Boolean(run?.invalid);
-  const clawSessionHref = run?.sessionId
-    ? sanitizeHref(`#/claw?session=${encodeURIComponent(run.sessionId)}`)
-    : undefined;
-
   return (
     <div className="rwb-stack-md">
-      <div className="report-period">
+      <div className="rwb-rep-period-bar">
         <div className="rwb-action-row">
-          <h2>{run ? run.periodLabel : '尚无生产记录'}</h2>
-          <Badge tone={historical ? 'warning' : 'neutral'} size="sm">
-            {historical
-              ? '历史验收稿 · 不得正式定稿'
-              : run?.executionPurpose === 'production'
-                ? '正式生产'
-                : '用途未记录'}
+          <h2 className="rwb-mono-num">{run.periodLabel}</h2>
+          <Badge size="sm" tone={runStatusTone(run.status)}>
+            {run.statusLabel}
           </Badge>
+          {run.agentName ? <span className="rwb-rep-ver rwb-mono-num">{run.agentName}</span> : null}
+          {historical ? <Badge size="sm" tone="warning">历史验收归档</Badge> : null}
         </div>
-
-        {detail.runs.length ? (
+        {detail.runs.length > 1 ? (
           <label className="report-record-select">
-            <span>查看记录</span>
+            <span>期次</span>
             <Select
-              data-report-run-select=""
               aria-label="选择生产记录"
-              value={run?.id || ''}
+              data-report-run-select=""
+              value={run.id}
               onChange={(e) => onSelectRun?.(e.target.value)}
             >
               {detail.runs.map((item) => (
                 <option key={item.id} value={item.id}>
-                  {`v${item.version} · ${item.createdAtLabel || ''} · ${item.statusLabel}`}
+                  {`${item.periodLabel} · v${item.version} · ${item.statusLabel}`}
                 </option>
               ))}
             </Select>
@@ -264,165 +1291,293 @@ function ProductionTab({
         ) : null}
       </div>
 
-      {run && (run.version !== detail.currentVersion || historical) ? (
-        <StatusBanner tone="warning">
-          正在查看{historical ? '历史验收' : '历史版本'}记录 v{run.version}；下列检查仅属于这次生产，不代表当前版本已验收。
+      <dl className="rwb-rep-gates" aria-label="四门质量与交付状态">
+        {gates.map((gate) => (
+          <div key={gate.num} className="rwb-rep-gate">
+            <dt>
+              <span className="rwb-mono-num">{gate.num}</span>
+              <span>{gate.label}</span>
+            </dt>
+            <dd>
+              <span className={`rwb-rep-dot is-${gate.tone === 'danger' ? 'danger' : gate.tone}`} aria-hidden="true" />
+              <span>{gate.value}</span>
+            </dd>
+          </div>
+        ))}
+      </dl>
+
+      {run.revisionNotes ? (
+        <StatusBanner tone="warning" title="本轮修订要求">
+          {run.revisionNotes}
         </StatusBanner>
       ) : null}
 
-      <dl className="report-quality-strip" aria-label="所选记录质量与交付状态">
-        <div>
-          <dt>01 数据就绪</dt>
-          <dd>{run?.dataStatusLabel || '未确认'}</dd>
-        </div>
-        <div>
-          <dt>02 内容质量</dt>
-          <dd>{run?.qualityStatusLabel || '未确认'}</dd>
-        </div>
-        <div>
-          <dt>03 文件交付</dt>
-          <dd>{run?.deliveryStatusLabel || '未确认'}</dd>
-        </div>
-        <div>
-          <dt>04 正式定稿</dt>
-          <dd>{run?.finalizationStatusLabel || '未确认'}</dd>
-        </div>
-      </dl>
+      {isFinalized ? (
+        <StatusBanner tone="success" title="本期已正式定稿">
+          {run.reviewedAtLabel ? `定稿时间：${run.reviewedAtLabel}` : '交付文件校验摘要已锁定。'}
+          {run.reviewNotes ? ` · 备注：${run.reviewNotes}` : ''}
+        </StatusBanner>
+      ) : null}
 
-      <div className="report-production-grid">
-        <GlassCard
-          compact
-          title="本次交付"
+      {!isExternal ? (
+        <StatusBanner
+          tone="info"
+          title="历史遗留运行记录（只读）"
           actions={
-            run ? (
-              <Badge tone={!historical && !isInvalid ? 'info' : 'warning'} size="sm">
-                {run.finalizationStatusLabel === '正式定稿' && !historical
-                  ? '正式稿'
-                  : historical
-                    ? '历史验收稿'
-                    : '未正式定稿'}
-              </Badge>
-            ) : null
-          }
-          footer={
-            <a
-              className="rwb-button"
-              href={sanitizeHref(reportHref(detail.id, 'history'))}
-            >
-              查看全部历史记录
-            </a>
+            detail.ready ? (
+              <Button size="sm" variant="secondary" disabled={busy} onClick={onOpenDispatch}>
+                派发新一期给外部 Harness
+              </Button>
+            ) : undefined
           }
         >
-          {run?.artifacts?.length ? (
+          该记录来自旧版内置执行引擎，仅保留归档回看；新期报告统一派发给外部 Harness Agent（Codex / Claude Code 等）执行并回传。
+        </StatusBanner>
+      ) : null}
+
+      {isExternal && !isFinalized ? (
+        <div className="rwb-rep-action-strip">
+          <div className="rwb-action-row">
+            {canReview ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busy}
+                  data-approve-report-run={run.id}
+                  onClick={() => void onReviewRun?.(run.id, { decision: 'approve' })}
+                >
+                  <ShellIcon name="check" />
+                  <span>确认正式定稿</span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  data-reject-report-run={run.id}
+                  onClick={() => setRejectOpen(true)}
+                >
+                  退回并重派
+                </Button>
+              </>
+            ) : null}
+            {canUpload ? (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  hidden
+                  accept=".md,.html,.htm,.pdf,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.svg,.csv,.json,.txt"
+                  onChange={(e) => {
+                    if (e.target.files?.length) {
+                      void onUploadArtifact?.(run.id, e.target.files, { markReadyForReview: true });
+                      e.target.value = '';
+                    }
+                  }}
+                />
+                <Button
+                  size="sm"
+                  variant={canReview ? 'ghost' : 'secondary'}
+                  disabled={busy}
+                  data-upload-report-artifact={run.id}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <ShellIcon name="shareUp" />
+                  <span>上传本期产物</span>
+                </Button>
+              </>
+            ) : null}
+            <Button
+              size="sm"
+              variant="ghost"
+              pending={briefLoading}
+              onClick={() => void loadBrief(true)}
+            >
+              <ShellIcon name="copy" />
+              <span>复制任务包</span>
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => void openInHarnessBridge()}>
+              <ShellIcon name="terminal" />
+              <span>Harness 派发</span>
+            </Button>
+          </div>
+          {run.canCancel ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              data-cancel-report-run={run.id}
+              onClick={() => onCancelRun?.(run.id)}
+            >
+              取消本次
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      <ExecutionBlueprintSection detail={detail} run={run} />
+
+      <div className="rwb-rep-split">
+        <section className="rwb-rep-pane">
+          <header className="rwb-rep-pane-head">
+            <h3>本期交付产物</h3>
+            <span className="rwb-muted-sm">{run.deliveryStatusLabel}</span>
+          </header>
+          {run.artifacts.length ? (
             <ul className="report-output-files">
-              {run.artifacts.map((file, idx) => {
-                const safeDownloadHref =
-                  !isInvalid && file.valid ? sanitizeHref(file.url) : undefined;
-                const safePreviewHref =
-                  !isInvalid && file.valid ? sanitizeHref(file.previewUrl) : undefined;
-                const downloadAllowed = Boolean(safeDownloadHref);
-                return (
-                  <li key={`${file.name}-${idx}`}>
-                    <span>{file.name}</span>
-                    <div className="rwb-action-row">
-                      {downloadAllowed && safePreviewHref ? (
-                        <a
-                          className="rwb-button"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          href={safePreviewHref}
-                        >
-                          预览报告
-                        </a>
-                      ) : null}
-                      {downloadAllowed && safeDownloadHref ? (
-                        <a className="rwb-button" href={safeDownloadHref}>
-                          <ShellIcon name="download" />
-                          <span>下载文件</span>
-                        </a>
-                      ) : (
-                        <span className="rwb-muted-sm">暂不可下载</span>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
+              {run.artifacts.map((file, idx) => (
+                <li key={`${file.name}-${idx}`}>
+                  <div className="rwb-stack-xs">
+                    <strong data-tooltip={file.name}>{file.name}</strong>
+                    <span className="rwb-muted-sm rwb-mono-num">
+                      {[file.format?.toUpperCase(), file.sizeLabel, file.source].filter(Boolean).join(' · ')}
+                    </span>
+                  </div>
+                  <div className="rwb-action-row">
+                    {file.valid && file.previewUrl ? (
+                      <Button
+                        size="sm"
+                        variant={previewArtifact?.name === file.name ? 'secondary' : 'ghost'}
+                        onClick={() =>
+                          setPreviewArtifact(
+                            previewArtifact?.name === file.name
+                              ? null
+                              : { name: file.name, url: file.previewUrl! },
+                          )
+                        }
+                      >
+                        {previewArtifact?.name === file.name ? '收起预览' : '页内预览'}
+                      </Button>
+                    ) : null}
+                    {file.valid && file.url ? (
+                      <a className="rwb-button" data-size="sm" data-variant="ghost" href={sanitizeHref(file.url)}>
+                        <ShellIcon name="download" />
+                        <span>下载</span>
+                      </a>
+                    ) : (
+                      <span className="rwb-muted-sm">暂不可下载</span>
+                    )}
+                  </div>
+                </li>
+              ))}
             </ul>
           ) : (
-            <StateView title="尚无本次交付文件">
-              <p>文件生成后在此查看；旧文件不计作本次通过。</p>
-            </StateView>
-          )}
-          {isInvalid ? (
-            <StatusBanner tone="warning">
-              所选记录的完整性检查未通过或已失效，下载已暂停。
-            </StatusBanner>
-          ) : null}
-        </GlassCard>
-
-        <GlassCard
-          compact
-          title="生产信息"
-          actions={run ? <Badge size="sm">{run.statusLabel}</Badge> : null}
-          footer={
-            <div className="rwb-action-row">
-              {clawSessionHref ? (
-                <a className="rwb-button" href={clawSessionHref}>
-                  查看 Claw 执行过程
-                </a>
-              ) : (
-                <span className="rwb-muted-sm">尚未创建执行会话</span>
-              )}
-              {run?.canCancel ? (
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  data-cancel-report-run={run.id}
-                  onClick={() => onCancelRun?.(run.id)}
-                >
-                  取消运行
-                </Button>
-              ) : null}
-              {run?.canRetry ? (
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  data-retry-report-run={run.id}
-                  onClick={() => onRetryRun?.(run.id)}
-                >
-                  {run.retryLabel || '手动重试'}
+            <div className="rwb-report-empty-box">
+              <p className="rwb-muted-sm">
+                等待外部 Harness Agent 回传交付物（必需格式：{detail.deliveryFormats.join(' · ')}）。
+              </p>
+              {canUpload ? (
+                <Button size="sm" variant="secondary" onClick={() => fileInputRef.current?.click()}>
+                  手动上传本地产物
                 </Button>
               ) : null}
             </div>
-          }
-        >
+          )}
+
+          {run.invalid ? (
+            <StatusBanner tone="warning">所选记录的完整性校验未通过或已失效，下载已暂停。</StatusBanner>
+          ) : null}
+
+          {previewArtifact ? (
+            <div className="rwb-rep-preview-section">
+              <div className="rwb-rep-pane-head">
+                <h3>预览 · {previewArtifact.name}</h3>
+                <div className="rwb-action-row">
+                  <a
+                    className="rwb-button"
+                    data-size="sm"
+                    data-variant="ghost"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    href={sanitizeHref(previewArtifact.url)}
+                  >
+                    新窗口打开
+                  </a>
+                  <Button size="sm" variant="ghost" onClick={() => setPreviewArtifact(null)}>
+                    收起
+                  </Button>
+                </div>
+              </div>
+              <iframe
+                className="rwb-report-preview-frame"
+                title={`预览 ${previewArtifact.name}`}
+                src={sanitizeHref(previewArtifact.url)}
+                sandbox="allow-same-origin"
+              />
+            </div>
+          ) : null}
+        </section>
+
+        <aside className="rwb-rep-pane rwb-rep-pane-side">
+          <header className="rwb-rep-pane-head">
+            <h3>生产元数据与取证</h3>
+          </header>
+          {run.summary ? (
+            <div className="rwb-report-summary-box">
+              <p>{run.summary}</p>
+            </div>
+          ) : null}
           <dl className="rwb-detail-facts">
             <div>
-              <dt>配置版本</dt>
-              <dd>{run?.version ? `v${run.version}` : '未记录'}</dd>
+              <dt>Run ID</dt>
+              <dd className="rwb-rep-id-cell">
+                <span className="rwb-mono-sm" data-tooltip={run.id}>
+                  {formatShortRunId(run.id)}
+                </span>
+                <button
+                  type="button"
+                  className="rwb-rep-inline-btn rwb-rep-copy-mini"
+                  onClick={() => void copyText(run.id, 'Run ID')}
+                >
+                  复制
+                </button>
+              </dd>
             </div>
             <div>
-              <dt>数据来源</dt>
-              <dd>{run?.weeklyDataSourceLabel || '未记录'}</dd>
+              <dt>锁定版本</dt>
+              <dd className="rwb-mono-num">v{run.version}</dd>
             </div>
             <div>
-              <dt>市场截止</dt>
-              <dd>{run?.weeklyCutoff || '未记录'}</dd>
+              <dt>触发方式</dt>
+              <dd>{run.trigger || 'manual'}</dd>
             </div>
             <div>
-              <dt>实际冻结</dt>
-              <dd>{run?.frozenAt || '未确认'}</dd>
+              <dt>执行 Agent</dt>
+              <dd>{run.agentName || '待认领'}</dd>
             </div>
             <div>
               <dt>最近更新</dt>
-              <dd>{run?.updatedAtLabel || '未记录'}</dd>
+              <dd className="rwb-mono-num">{run.updatedAtLabel || '—'}</dd>
             </div>
+            {run.webhookDelivery ? (
+              <div>
+                <dt>Webhook 投递</dt>
+                <dd className="rwb-mono-num">
+                  {run.webhookDelivery.status}
+                  {run.webhookDelivery.statusCode ? ` (${run.webhookDelivery.statusCode})` : ''}
+                </dd>
+              </div>
+            ) : null}
           </dl>
-        </GlassCard>
+
+          {run.evidence?.length ? (
+            <div className="rwb-stack-xs rwb-report-evidence-list">
+              <strong className="rwb-muted-sm">数据源取证记录</strong>
+              {run.evidence.map((ev, idx) => (
+                <div key={`ev-${idx}`} className="rwb-report-hairline-row rwb-report-evidence-row">
+                  <span className="rwb-mono-sm">{ev.tool || ev.source}</span>
+                  <span className="rwb-muted-sm">{[ev.asOf, ev.note].filter(Boolean).join(' · ')}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </aside>
       </div>
 
-      {run?.missing?.length ? (
-        <StatusBanner tone="warning" title="当前缺口">
+      {run.missing?.length &&
+      !(run.status === 'dispatched' && run.artifacts.length === 0) ? (
+        <StatusBanner tone="warning" title="待补齐项">
           <ul>
             {run.missing.map((gap, idx) => (
               <li key={`gap-${idx}`}>{gap}</li>
@@ -431,52 +1586,35 @@ function ProductionTab({
         </StatusBanner>
       ) : null}
 
-      {run ? (
-        <details className="report-original-evidence">
-          <summary>原始检查与失败信息</summary>
-          <div className="rwb-stack-sm">
-            <p className="rwb-muted-sm">{run.failureCode || '没有已记录的失败代码'}</p>
-            <dl className="rwb-detail-facts">
-              <div>
-                <dt>运行用途</dt>
-                <dd>
-                  {historical ? '历史验收稿（不得作为正式定稿）' : '正式生产'}
-                </dd>
-              </div>
-              <div>
-                <dt>内容质量</dt>
-                <dd>{run.qualityStatusLabel}</dd>
-              </div>
-              <div>
-                <dt>正式定稿</dt>
-                <dd>{run.finalizationStatusLabel}</dd>
-              </div>
-              <div>
-                <dt>Excel 刷新</dt>
-                <dd>刷新清单 {run.evidenceSummary?.refreshManifestCount ?? 0}</dd>
-              </div>
-              <div>
-                <dt>子代理协作</dt>
-                <dd>
-                  {Array.isArray(run.evidenceSummary?.subagents)
-                    ? run.evidenceSummary.subagents
-                        .map((s) => `${s.name}（${s.status}）`)
-                        .join('、') || 0
-                    : (run.evidenceSummary?.subagents ?? 0)}
-                </dd>
-              </div>
-              <div>
-                <dt>共享快照</dt>
-                <dd>
-                  {run.evidenceSummary?.datasetSnapshotSha256
-                    ? `${run.evidenceSummary.datasetSnapshotSha256.slice(0, 16)}…`
-                    : '尚未生成'}
-                </dd>
-              </div>
-            </dl>
-          </div>
-        </details>
-      ) : null}
+      <details
+        className="report-original-evidence"
+        onToggle={(e) => {
+          if ((e.target as HTMLDetailsElement).open && !briefPrompt) {
+            void loadBrief(false);
+          }
+        }}
+      >
+        <summary>
+          <ShellIcon name="chevronDown" className="report-evidence-chevron" />
+          <span>查看本期完整任务包 Prompt（rwb-report-dispatch-v1）</span>
+        </summary>
+        <div className="rwb-stack-sm">
+          {briefPrompt ? (
+            <pre className="rwb-pre-code">{briefPrompt}</pre>
+          ) : (
+            <p className="rwb-muted-sm">{briefLoading ? '正在编译任务包…' : '展开自动加载任务包。'}</p>
+          )}
+        </div>
+      </details>
+
+      <RejectReviewModal
+        open={rejectOpen}
+        busy={busy}
+        onClose={() => setRejectOpen(false)}
+        onConfirm={(notes, redispatch) =>
+          onReviewRun?.(run.id, { decision: 'reject', notes, redispatch })
+        }
+      />
     </div>
   );
 }
@@ -484,181 +1622,278 @@ function ProductionTab({
 function ConfigurationTab({
   detail,
   busy,
-  onProbeProvider,
   onSaveSchedule,
-  onReportAction,
+  onSaveSpec,
+  onUploadTemplate,
 }: {
   detail: ReportProjectDetailModel;
   busy?: boolean;
-  onProbeProvider?: (providerId: string) => void;
   onSaveSchedule?: ReportsWorkspaceProps['onSaveSchedule'];
-  onReportAction?: ReportsWorkspaceComponentProps['onReportAction'];
+  onSaveSpec?: ReportsWorkspaceProps['onSaveSpec'];
+  onUploadTemplate?: ReportsWorkspaceProps['onUploadTemplate'];
 }) {
-  const weekly = (
-    detail as ReportProjectDetailModel & { weeklyProduction?: WeeklyProductionExtras }
-  ).weeklyProduction;
-  const [kind, setKind] = useState<'manual' | 'once' | 'weekly'>(detail.schedule.kind);
+  const templateInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [kind, setKind] = useState<'manual' | 'once' | 'daily' | 'weekly' | 'monthly'>(
+    detail.schedule.kind,
+  );
+  const [dispatchMode, setDispatchMode] = useState<'mcp_pull' | 'webhook'>(
+    detail.schedule.dispatchMode === 'webhook' ? 'webhook' : 'mcp_pull',
+  );
+  const [webhookUrl, setWebhookUrl] = useState(detail.schedule.webhookUrl || '');
   const [onceAt, setOnceAt] = useState(detail.schedule.onceAt);
   const [weekday, setWeekday] = useState(detail.schedule.weekday);
+  const [dayOfMonth, setDayOfMonth] = useState(detail.schedule.dayOfMonth ?? 1);
   const [hour, setHour] = useState(detail.schedule.hour);
   const [minute, setMinute] = useState(detail.schedule.minute);
   const [enabled, setEnabled] = useState(detail.schedule.enabled);
 
+  const [description, setDescription] = useState(detail.description || '');
+  const [instituteGroup, setInstituteGroup] = useState(detail.instituteGroup || '');
+  const [skillText, setSkillText] = useState((detail.skillIds || []).join(', '));
+  const [toolsText, setToolsText] = useState((detail.datahubTools || []).join(', '));
+  const [instructions, setInstructions] = useState(detail.instructions || '');
+  const [formats, setFormats] = useState<string[]>(
+    detail.deliveryFormats.length ? detail.deliveryFormats.map((f) => f.toLowerCase()) : ['html', 'md'],
+  );
+  const [blocksText, setBlocksText] = useState(detail.blocks.map((b) => b.title).join('\n'));
+  const [stepDrafts, setStepDrafts] = useState<
+    Array<{ id: string; title: string; stage: string; channelsText: string; instruction: string; targets: string[] }>
+  >(() =>
+    (detail.workflowSteps || []).map((s, idx) => ({
+      id: s.id || `step_${idx + 1}`,
+      title: s.title,
+      stage: s.stage || 'custom',
+      channelsText: (s.channels || []).join(', '),
+      instruction: s.instruction || '',
+      targets: s.targets || [],
+    })),
+  );
+  const [stepsModified, setStepsModified] = useState(false);
+
   useEffect(() => {
     setKind(detail.schedule.kind);
+    setDispatchMode(detail.schedule.dispatchMode === 'webhook' ? 'webhook' : 'mcp_pull');
+    setWebhookUrl(detail.schedule.webhookUrl || '');
     setOnceAt(detail.schedule.onceAt);
     setWeekday(detail.schedule.weekday);
+    setDayOfMonth(detail.schedule.dayOfMonth ?? 1);
     setHour(detail.schedule.hour);
     setMinute(detail.schedule.minute);
     setEnabled(detail.schedule.enabled);
-  }, [detail.id, detail.schedule]);
+
+    setDescription(detail.description || '');
+    setInstituteGroup(detail.instituteGroup || '');
+    setSkillText((detail.skillIds || []).join(', '));
+    setToolsText((detail.datahubTools || []).join(', '));
+    setInstructions(detail.instructions || '');
+    setFormats(
+      detail.deliveryFormats.length ? detail.deliveryFormats.map((f) => f.toLowerCase()) : ['html', 'md'],
+    );
+    setBlocksText(detail.blocks.map((b) => b.title).join('\n'));
+    setStepDrafts(
+      (detail.workflowSteps || []).map((s, idx) => ({
+        id: s.id || `step_${idx + 1}`,
+        title: s.title,
+        stage: s.stage || 'custom',
+        channelsText: (s.channels || []).join(', '),
+        instruction: s.instruction || '',
+        targets: s.targets || [],
+      })),
+    );
+    setStepsModified(false);
+  }, [detail.id, detail.currentVersion, detail.schedule]);
+
+  const updateStepDraft = (
+    idx: number,
+    patch: Partial<{ title: string; channelsText: string; instruction: string }>,
+  ) => {
+    setStepsModified(true);
+    setStepDrafts((prev) => prev.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
+  };
+
+  const appendChannelPreset = (idx: number, preset: string) => {
+    setStepsModified(true);
+    setStepDrafts((prev) =>
+      prev.map((item, i) => {
+        if (i !== idx) return item;
+        const current = item.channelsText
+          .split(/[,\n，]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (current.includes(preset)) return item;
+        return { ...item, channelsText: [...current, preset].join(', ') };
+      }),
+    );
+  };
+
+  const moveStepDraft = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= stepDrafts.length) return;
+    setStepsModified(true);
+    setStepDrafts((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(idx, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  };
+
+  const removeStepDraft = (idx: number) => {
+    setStepsModified(true);
+    setStepDrafts((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const addStepDraft = () => {
+    setStepsModified(true);
+    setStepDrafts((prev) => [
+      ...prev,
+      {
+        id: `step_${Date.now().toString(36).slice(-4)}_${prev.length + 1}`,
+        title: '',
+        stage: 'custom',
+        channelsText: 'DataHub MCP, Web Search',
+        instruction: '',
+        targets: [],
+      },
+    ]);
+  };
+
+  const toggleFormat = (fmt: string) => {
+    setFormats((prev) =>
+      prev.includes(fmt) ? (prev.length > 1 ? prev.filter((item) => item !== fmt) : prev) : [...prev, fmt],
+    );
+  };
+
+  const handleSaveSpec = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const lines = blocksText
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const nextBlocks = lines.map((title, idx) => ({
+      id: detail.blocks[idx]?.id || `sec_${idx + 1}`,
+      title,
+      kind: detail.blocks[idx]?.kind || (/表|清单|数据/.test(title) ? 'table' : 'narrative'),
+      required: detail.blocks[idx]?.required ?? true,
+      source_refs: detail.blocks[idx]?.sourceRefs || [],
+    }));
+    const nextWorkflow = stepsModified
+      ? {
+          steps: stepDrafts
+            .filter((s) => s.title.trim())
+            .map((s, idx) => ({
+              id: s.id || `step_${idx + 1}`,
+              title: s.title.trim(),
+              type: s.stage || 'custom',
+              stage: s.stage || 'custom',
+              channels: s.channelsText
+                .split(/[,\n，]+/)
+                .map((c) => c.trim())
+                .filter(Boolean),
+              instruction: s.instruction.trim(),
+              ...(s.targets.length ? { targets: s.targets } : {}),
+            })),
+        }
+      : undefined;
+    await onSaveSpec?.(
+      detail.id,
+      {
+        description: description.trim(),
+        institute_group: instituteGroup,
+        execution_mode: 'external_harness',
+        skill_ids: skillText
+          .split(/[,\n，]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        datahub_tools: toolsText
+          .split(/[,\n，]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        instructions: instructions.trim(),
+        blocks: nextBlocks,
+        delivery: {
+          formats,
+        },
+      },
+      { publish: true, workflow: nextWorkflow },
+    );
+  };
 
   return (
-    <div className="rwb-stack-md">
-      {detail.weeklyProductionSummary ? (
-        <GlassCard compact title="周报自动生产合同" data-weekly-current-acceptance="">
-          <p>{detail.weeklyProductionSummary}</p>
-          <div className="rwb-action-row">
-            {!weekly?.enabled || weekly?.dataSource !== 'wind_excel' ? (
-              <Button
-                size="sm"
-                data-prepare-weekly-production={detail.id}
-                disabled={busy}
-                onClick={() =>
-                  onReportAction?.('prepareWeeklyProduction', { projectId: detail.id })
-                }
-              >
-                准备自动生产版本
-              </Button>
-            ) : null}
-            {typeof weekly?.preparedVersion === 'number' &&
-            Number.isInteger(weekly.preparedVersion) ? (
-              <Button
-                size="sm"
-                variant="primary"
-                data-publish-weekly-production={String(weekly.preparedVersion)}
-                disabled={busy}
-                onClick={() =>
-                  onReportAction?.('publishWeeklyProduction', {
-                    projectId: detail.id,
-                    version: weekly.preparedVersion as number,
-                  })
-                }
-              >
-                发布生产合同 v{weekly.preparedVersion}
-              </Button>
-            ) : null}
+    <div className="rwb-rep-config-grid">
+      <section className="rwb-rep-pane">
+        <header className="rwb-rep-pane-head">
+          <div>
+            <h3>定时调度与外部接入</h3>
+            <span className="rwb-muted-sm">
+              {detail.schedule.enabled
+                ? `${detail.schedule.kind} · ${detail.schedule.dispatchMode === 'webhook' ? 'Webhook' : 'MCP 拉取'}${detail.schedule.nextRunAtLabel ? ` · 下次 ${detail.schedule.nextRunAtLabel}` : ''}`
+                : '当前仅手动派发'}
+            </span>
           </div>
-        </GlassCard>
-      ) : null}
-
-      <div className="report-workflow-detail-grid">
-        <GlassCard compact title="模板与底稿">
-          {detail.resources.length ? (
-            <ul className="rwb-resource-list">
-              {detail.resources.map((res, idx) => (
-                <li key={`${res.path}-${idx}`} className={res.excluded ? 'resource-excluded' : ''}>
-                  <Badge size="sm">{res.roleLabel}</Badge>
-                  <strong>{res.path}</strong>
-                  <span className="rwb-muted-sm">{res.sizeLabel}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <StatusBanner tone="warning">当前版本没有资源清单。</StatusBanner>
-          )}
-        </GlassCard>
-
-        <GlassCard compact title="数据与插件要求">
-          {detail.providers.length ? (
-            <ul className="rwb-resource-list">
-              {detail.providers.map((prov) => (
-                <li key={prov.id}>
-                  <div>
-                    <strong>{prov.name}</strong>
-                    <p className="rwb-muted-sm">
-                      {prov.ready ? '依赖已就绪' : '依赖不可用'} · {prov.health}
-                    </p>
-                  </div>
-                  <Button
-                    size="sm"
-                    disabled={busy || !prov.ready}
-                    data-probe-report-provider={prov.id}
-                    onClick={() => onProbeProvider?.(prov.id)}
-                  >
-                    检测 {prov.name}
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="rwb-muted-sm">该报告不需要 Excel Provider。</p>
-          )}
-          {detail.workbookPolicies?.length ? (
-            <div className="rwb-editor-section">
-              <h3>工作簿策略</h3>
-              <ul className="rwb-resource-list">
-                {detail.workbookPolicies.map((policy, idx) => (
-                  <li key={`wb-policy-${idx}`}>
-                    <strong>{policy.workbook}</strong>
-                    <span className="rwb-muted-sm">{policy.providersText}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-        </GlassCard>
-
-        <GlassCard compact title="报告结构">
-          {detail.blocks.length ? (
-            <ol className="rwb-block-list">
-              {detail.blocks.map((blk, idx) => (
-                <li key={`${blk.title}-${idx}`}>
-                  <span>{blk.kind}</span> · <strong>{blk.title}</strong> ·{' '}
-                  <small>{blk.required ? '必需' : '可选'}</small>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <StatusBanner tone="warning">尚未解析出可组装的报告区块。</StatusBanner>
-          )}
-        </GlassCard>
-
-        <GlassCard compact title="一次 / 每周日程">
-          <p className="rwb-muted-sm">
-            {detail.schedule.enabled
-              ? `${detail.schedule.kind} · ${detail.schedule.timezone}`
-              : '未启用；仅手动运行'}
-          </p>
-          <form
-            className="report-schedule-form"
-            data-report-schedule-form={detail.id}
-            onSubmit={(e) => {
-              e.preventDefault();
-              onSaveSchedule?.(detail.id, {
-                kind,
-                onceAt: kind === 'once' ? onceAt : undefined,
-                weekday: kind === 'weekly' ? weekday : undefined,
-                hour: kind === 'weekly' ? hour : undefined,
-                minute: kind === 'weekly' ? minute : undefined,
-                enabled: kind !== 'manual' && enabled,
-              });
-            }}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => void copyText(CODEX_CRON_PROMPT, 'Codex 定时 Prompt')}
           >
+            <ShellIcon name="copy" />
+            <span>复制定时 Prompt</span>
+          </Button>
+        </header>
+
+        <form
+          className="report-schedule-form"
+          data-report-schedule-form={detail.id}
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSaveSchedule?.(detail.id, {
+              kind,
+              onceAt: kind === 'once' ? onceAt : undefined,
+              weekday: kind === 'weekly' ? weekday : undefined,
+              dayOfMonth: kind === 'monthly' ? dayOfMonth : undefined,
+              hour: ['daily', 'weekly', 'monthly'].includes(kind) ? hour : undefined,
+              minute: ['daily', 'weekly', 'monthly'].includes(kind) ? minute : undefined,
+              timezone: 'Asia/Shanghai',
+              enabled: kind !== 'manual' && enabled,
+              dispatchMode,
+              webhookUrl: dispatchMode === 'webhook' ? webhookUrl.trim() : undefined,
+            });
+          }}
+        >
+          <div className="rwb-report-form-grid">
             <label className="rwb-field">
-              <span>方式</span>
+              <span>周期</span>
               <Select
                 name="kind"
                 value={kind}
-                onChange={(e) => setKind(e.target.value as 'manual' | 'once' | 'weekly')}
+                onChange={(e) =>
+                  setKind(e.target.value as 'manual' | 'once' | 'daily' | 'weekly' | 'monthly')
+                }
               >
                 <option value="manual">仅手动</option>
-                <option value="once">一次性</option>
+                <option value="daily">每日</option>
                 <option value="weekly">每周</option>
+                <option value="monthly">每月</option>
+                <option value="once">一次性</option>
               </Select>
             </label>
             <label className="rwb-field">
-              <span>一次执行时间</span>
+              <span>调度方式</span>
+              <Select
+                name="dispatch_mode"
+                value={dispatchMode}
+                onChange={(e) => setDispatchMode(e.target.value as 'mcp_pull' | 'webhook')}
+              >
+                <option value="mcp_pull">MCP 定时拉取（Codex 推荐）</option>
+                <option value="webhook">Webhook 自动推送</option>
+              </Select>
+            </label>
+          </div>
+
+          {kind === 'once' ? (
+            <label className="rwb-field">
+              <span>执行时间</span>
               <input
                 type="datetime-local"
                 name="once_at"
@@ -666,6 +1901,9 @@ function ConfigurationTab({
                 onChange={(e) => setOnceAt(e.target.value)}
               />
             </label>
+          ) : null}
+
+          {kind === 'weekly' ? (
             <label className="rwb-field">
               <span>星期</span>
               <Select
@@ -673,16 +1911,33 @@ function ConfigurationTab({
                 value={String(weekday)}
                 onChange={(e) => setWeekday(Number(e.target.value))}
               >
-                {['周一', '周二', '周三', '周四', '周五', '周六', '周日'].map((lbl, idx) => (
+                {WEEKDAYS.map((lbl, idx) => (
                   <option key={lbl} value={String(idx)}>
                     {lbl}
                   </option>
                 ))}
               </Select>
             </label>
-            <div className="rwb-editor-grid">
+          ) : null}
+
+          {kind === 'monthly' ? (
+            <label className="rwb-field">
+              <span>每月几号</span>
+              <input
+                type="number"
+                name="day_of_month"
+                min={1}
+                max={31}
+                value={dayOfMonth}
+                onChange={(e) => setDayOfMonth(Number(e.target.value))}
+              />
+            </label>
+          ) : null}
+
+          {['daily', 'weekly', 'monthly'].includes(kind) ? (
+            <div className="rwb-report-form-grid">
               <label className="rwb-field">
-                <span>小时</span>
+                <span>小时（北京时间）</span>
                 <input
                   type="number"
                   name="hour"
@@ -704,45 +1959,305 @@ function ConfigurationTab({
                 />
               </label>
             </div>
-            <label className="rwb-check-label">
-              <input
-                type="checkbox"
-                name="enabled"
-                checked={enabled}
-                disabled={!detail.schedule.canEnable}
-                onChange={(e) => setEnabled(e.target.checked)}
-              />
-              <span>启用自动运行</span>
-            </label>
-            <Button type="submit" size="sm" disabled={busy}>
-              保存日程
-            </Button>
-          </form>
-          <p className="rwb-muted-sm">
-            {detail.schedule.canEnable
-              ? '已通过手动完整运行，可配置项目日程。'
-              : '手动完整运行通过后才能启用日程。'}
-          </p>
-        </GlassCard>
+          ) : null}
 
-        <GlassCard compact title="不可变版本">
+          {dispatchMode === 'webhook' ? (
+            <label className="rwb-field">
+              <span>外部 Harness Webhook URL</span>
+              <input
+                className="rwb-input"
+                type="url"
+                placeholder="https://your-harness-agent.example/dispatch"
+                value={webhookUrl}
+                onChange={(e) => setWebhookUrl(e.target.value)}
+              />
+            </label>
+          ) : null}
+
+          {kind !== 'manual' ? (
+            <ToggleSwitch
+              label="启用定时日程（到期后通过 MCP 暴露或 Webhook 推单，RWB 不在本地执行）"
+              checked={enabled}
+              onChange={(e) => setEnabled(e.target.checked)}
+            />
+          ) : null}
+
+          <div className="rwb-action-row">
+            <Button type="submit" size="sm" variant="secondary" disabled={busy}>
+              保存调度
+            </Button>
+          </div>
+        </form>
+
+        <div className="rwb-rep-subblock">
+          <header className="rwb-rep-pane-head">
+            <h3>模板与参考资产</h3>
+            <div>
+              <input
+                ref={templateInputRef}
+                type="file"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    void onUploadTemplate?.(detail.id, file, 'templates');
+                    e.target.value = '';
+                  }
+                }}
+              />
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => templateInputRef.current?.click()}
+              >
+                <ShellIcon name="shareUp" />
+                <span>上传模板</span>
+              </Button>
+            </div>
+          </header>
+          {detail.resources.length ? (
+            <ul className="rwb-resource-list">
+              {detail.resources.map((res, idx) => (
+                <li key={`${res.path}-${idx}`} className={res.excluded ? 'resource-excluded' : ''}>
+                  <div className="rwb-action-row">
+                    <span className="rwb-muted-sm">{res.roleLabel}</span>
+                    <strong className="rwb-mono-sm">{res.path}</strong>
+                  </div>
+                  <div className="rwb-action-row">
+                    <span className="rwb-muted-sm rwb-mono-num">{res.sizeLabel}</span>
+                    {res.downloadUrl ? (
+                      <a className="rwb-rep-inline-btn" href={sanitizeHref(res.downloadUrl)}>
+                        下载
+                      </a>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="rwb-muted-sm">尚未上传固定模板或映射表。上传后将自动随任务包提供给外部 Agent。</p>
+          )}
+        </div>
+
+        {detail.workbookPolicies.length ? (
+          <div className="rwb-rep-subblock">
+            <header className="rwb-rep-pane-head">
+              <h3>Excel 底稿刷新契约</h3>
+              <span className="rwb-muted-sm rwb-mono-num">{detail.workbookPolicies.length} 份</span>
+            </header>
+            <div className="rwb-rep-content-rows">
+              {detail.workbookPolicies.map((pol) => (
+                <div key={pol.workbook} className="rwb-rep-content-row">
+                  <div className="rwb-rep-content-main">
+                    <strong className="rwb-mono-sm">{pol.name || pol.workbook}</strong>
+                    <span className="rwb-rep-ch-chip">{pol.providersText}</span>
+                  </div>
+                  <div className="rwb-rep-content-meta rwb-mono-num">
+                    {pol.requiredCellCount ? <span>必检 {pol.requiredCellCount} 格</span> : <span>图表刷新</span>}
+                    {pol.requiredDateCell ? <span>日期 {pol.requiredDateCell}</span> : null}
+                    {pol.stabilityChecks ? <span>稳定校验 {pol.stabilityChecks} 次</span> : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </section>
+
+      <section className="rwb-rep-pane rwb-rep-pane-side">
+        <header className="rwb-rep-pane-head">
+          <h3>报告规范与章节大纲</h3>
+        </header>
+        <form className="rwb-stack-sm" onSubmit={(e) => void handleSaveSpec(e)}>
+          <label className="rwb-field">
+            <span>报告说明</span>
+            <input
+              className="rwb-input"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </label>
+          <div className="rwb-report-form-grid">
+            <label className="rwb-field">
+              <span>归属研究组</span>
+              <Select value={instituteGroup} onChange={(e) => setInstituteGroup(e.target.value)}>
+                {GROUP_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </Select>
+            </label>
+            <div className="rwb-field">
+              <span>必需交付格式</span>
+              <div className="rwb-action-row">
+                {FORMAT_OPTIONS.map((fmt) => {
+                  const active = formats.includes(fmt);
+                  return (
+                    <Button
+                      key={fmt}
+                      size="sm"
+                      variant={active ? 'secondary' : 'ghost'}
+                      pressed={active}
+                      onClick={() => toggleFormat(fmt)}
+                    >
+                      {fmt.toUpperCase()}
+                    </Button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+          <div className="rwb-report-form-grid">
+            <label className="rwb-field">
+              <span>绑定 Skill ID</span>
+              <input
+                className="rwb-input rwb-mono-sm"
+                placeholder="逗号分隔"
+                value={skillText}
+                onChange={(e) => setSkillText(e.target.value)}
+              />
+            </label>
+            <label className="rwb-field">
+              <span>优先 DataHub 工具</span>
+              <input
+                className="rwb-input rwb-mono-sm"
+                placeholder="逗号分隔"
+                value={toolsText}
+                onChange={(e) => setToolsText(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="rwb-rep-step-editor">
+            <div className="rwb-rep-step-editor-head">
+              <span>执行步骤编排（workflow.yaml）</span>
+              <button type="button" className="rwb-rep-inline-btn" onClick={addStepDraft}>
+                + 添加步骤
+              </button>
+            </div>
+            {stepDrafts.length ? (
+              <div className="rwb-rep-step-editor-list">
+                {stepDrafts.map((step, idx) => (
+                  <div key={step.id} className="rwb-rep-step-editor-row">
+                    <div className="rwb-rep-step-editor-bar">
+                      <span className="rwb-mono-num rwb-muted-sm">
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <input
+                        className="rwb-input"
+                        placeholder="步骤名称，如：刷新 Excel Wind 底稿"
+                        value={step.title}
+                        onChange={(e) => updateStepDraft(idx, { title: e.target.value })}
+                      />
+                      <div className="rwb-rep-step-editor-ops">
+                        <button
+                          type="button"
+                          className="rwb-rep-inline-btn"
+                          disabled={idx === 0}
+                          aria-label="上移步骤"
+                          onClick={() => moveStepDraft(idx, -1)}
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          className="rwb-rep-inline-btn"
+                          disabled={idx === stepDrafts.length - 1}
+                          aria-label="下移步骤"
+                          onClick={() => moveStepDraft(idx, 1)}
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          className="rwb-rep-inline-btn"
+                          aria-label="删除步骤"
+                          onClick={() => removeStepDraft(idx)}
+                        >
+                          删
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      className="rwb-input rwb-mono-sm"
+                      placeholder="涉及通道/工具（逗号分隔，如：Wind Excel, Web Search, 知识库检索）"
+                      value={step.channelsText}
+                      onChange={(e) => updateStepDraft(idx, { channelsText: e.target.value })}
+                    />
+                    <div className="rwb-rep-preset-row">
+                      {STEP_CHANNEL_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          className="rwb-rep-preset-btn"
+                          onClick={() => appendChannelPreset(idx, preset)}
+                        >
+                          +{preset}
+                        </button>
+                      ))}
+                    </div>
+                    <textarea
+                      className="rwb-textarea"
+                      rows={2}
+                      placeholder="说明这一步需要拉取哪些数据、更新哪些图表/表格或执行哪些校验"
+                      value={step.instruction}
+                      onChange={(e) => updateStepDraft(idx, { instruction: e.target.value })}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="rwb-muted-sm">暂未自定义步骤，将按章节大纲与工具自动生成默认流水线。</p>
+            )}
+          </div>
+
+          <label className="rwb-field">
+            <span>章节大纲（每行一节）</span>
+            <textarea
+              className="rwb-textarea"
+              rows={5}
+              value={blocksText}
+              onChange={(e) => setBlocksText(e.target.value)}
+            />
+          </label>
+          <label className="rwb-field">
+            <span>固定口径与写作规范</span>
+            <textarea
+              className="rwb-textarea"
+              rows={3}
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+            />
+          </label>
+          <div className="rwb-action-row">
+            <Button type="submit" size="sm" variant={detail.currentVersion ? 'secondary' : 'primary'} disabled={busy}>
+              {detail.currentVersion ? '保存并发布新版本' : '保存并发布 v1'}
+            </Button>
+          </div>
+        </form>
+
+        <div className="rwb-rep-subblock">
+          <header className="rwb-rep-pane-head">
+            <h3>不可变版本</h3>
+          </header>
           {detail.versions.length ? (
-            <div className="rwb-stack-sm">
+            <div className="rwb-stack-xs">
               {detail.versions.map((v) => (
-                <div key={v.version} className="rwb-list-row">
-                  <strong>v{v.version}</strong>
+                <div key={v.version} className="rwb-list-row rwb-report-hairline-row">
+                  <strong className="rwb-mono-num">v{v.version}</strong>
                   <span className="rwb-muted-sm">
-                    {v.current ? '当前' : ''}
-                    {v.published ? ' · 已发布' : ' · 未发布'}
+                    {v.current ? '当前生效 · ' : ''}
+                    {v.published ? '已发布' : '未发布'}
                   </span>
                 </div>
               ))}
             </div>
           ) : (
-            <p className="rwb-muted-sm">尚无版本。</p>
+            <p className="rwb-muted-sm">尚无已发布版本。</p>
           )}
-        </GlassCard>
-      </div>
+        </div>
+      </section>
     </div>
   );
 }
@@ -752,105 +2267,116 @@ function HistoryTab({
   busy,
   onSelectRun,
   onCancelRun,
-  onRetryRun,
 }: {
   detail: ReportProjectDetailModel;
   busy?: boolean;
   onSelectRun?: (runId: string) => void;
   onCancelRun?: (runId: string) => void;
-  onRetryRun?: (runId: string) => void;
 }) {
   return (
-    <div className="report-workflow-detail-grid">
-      <GlassCard compact title="运行与交付">
+    <div className="rwb-rep-split">
+      <section className="rwb-rep-pane">
+        <header className="rwb-rep-pane-head">
+          <h3>历期生产与定稿记录</h3>
+          <span className="rwb-muted-sm rwb-mono-num">{detail.runs.length}</span>
+        </header>
         {detail.runs.length ? (
-          <div className="rwb-stack-sm">
+          <div className="rwb-stack-xs">
             {detail.runs.map((run) => (
-              <div key={run.id} className="rwb-list-row">
-                <div>
-                  <strong>{run.id}</strong>
-                  <p className="rwb-muted-sm">
-                    {`v${run.version} · ${run.trigger} · ${
-                      run.executionPurpose === 'historical_acceptance'
-                        ? '历史验收稿（不得作为正式定稿）'
-                        : '正式生产'
-                    } · ${run.statusLabel}`}
-                  </p>
+              <div key={run.id} className="rwb-list-row rwb-report-hairline-row">
+                <div className="rwb-stack-xs">
+                  <div className="rwb-action-row">
+                    <strong className="rwb-mono-num">{run.periodLabel}</strong>
+                    <span className="rwb-muted-sm">{run.statusLabel}</span>
+                    {run.finalizationStatus === 'finalized' ? (
+                      <Badge size="sm" tone="success">
+                        正式定稿
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <span className="rwb-muted-sm rwb-mono-num">
+                    {[
+                      `v${run.version}`,
+                      run.agentName || run.trigger,
+                      `${run.artifacts.length} 文件`,
+                      run.updatedAtLabel,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
                 </div>
                 <div className="rwb-action-row">
-                  <Badge
-                    tone={
-                      run.status === 'completed'
-                        ? 'success'
-                        : run.canCancel
-                          ? 'info'
-                          : 'danger'
-                    }
-                    size="sm"
-                  >
-                    {run.deliveryStatusLabel}
-                  </Badge>
                   {run.canCancel ? (
-                    <Button
-                      size="sm"
+                    <button
+                      type="button"
+                      className="rwb-rep-inline-btn"
                       disabled={busy}
                       data-cancel-report-run={run.id}
                       onClick={() => onCancelRun?.(run.id)}
                     >
-                      取消运行
-                    </Button>
-                  ) : null}
-                  {run.canRetry ? (
-                    <Button
-                      size="sm"
-                      disabled={busy}
-                      data-retry-report-run={run.id}
-                      onClick={() => onRetryRun?.(run.id)}
-                    >
-                      {run.retryLabel || '失败重试'}
-                    </Button>
+                      取消
+                    </button>
                   ) : null}
                   <a
-                    className="rwb-button"
+                    className="rwb-rep-enter-link"
                     data-report-workflow-detail={detail.id}
                     href={sanitizeHref(reportHref(detail.id, 'production', run.id))}
                     onClick={() => onSelectRun?.(run.id)}
                   >
-                    查看本次生产
+                    <span>查看</span>
+                    <ShellIcon name="chevronRight" />
                   </a>
                 </div>
               </div>
             ))}
           </div>
         ) : (
-          <p className="rwb-muted-sm">尚无真实运行。旧历史产物不会计入本次交付。</p>
+          <p className="rwb-muted-sm">尚无生产记录。</p>
         )}
-      </GlassCard>
+      </section>
 
-      <GlassCard compact title="历史产物">
+      <aside className="rwb-rep-pane rwb-rep-pane-side">
+        <header className="rwb-rep-pane-head">
+          <h3>历史只读归档</h3>
+          <span className="rwb-muted-sm rwb-mono-num">{detail.historicalArtifacts.length}</span>
+        </header>
         {detail.historicalArtifacts.length ? (
-          <div className="rwb-stack-sm">
+          <div className="rwb-stack-xs">
             {detail.historicalArtifacts.map((art, idx) => (
-              <div key={`${art.name}-${idx}`} className="rwb-list-row">
-                <strong>{art.name}</strong>
-                <span className="rwb-muted-sm">{art.sizeLabel} · 只读历史</span>
+              <div key={`${art.name}-${idx}`} className="rwb-list-row rwb-report-hairline-row">
+                <strong data-tooltip={art.name}>{art.name}</strong>
+                <span className="rwb-muted-sm rwb-mono-num">{art.sizeLabel}</span>
               </div>
             ))}
           </div>
         ) : (
-          <p className="rwb-muted-sm">尚无历史产物索引。</p>
+          <p className="rwb-muted-sm">尚无历史迁移归档文件。</p>
         )}
-      </GlassCard>
+      </aside>
     </div>
   );
 }
 
 export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
+  const [dispatchOpen, setDispatchOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ReportProjectSummary | null>(null);
+  const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useState(false);
+
+  const allItems = props.allItems?.length ? props.allItems : props.items;
+
   if (!props.allowed) {
     return (
       <section className="report-workspace rwb-reports-workspace" data-rwb-react-reports="true" data-report-workspace="">
-        <h1>报告生产</h1>
-        <StatusBanner tone="warning">当前账户没有报告生产管理权限。</StatusBanner>
+        <div className="rwb-sticky-page-head">
+          <header className="rwb-section-head">
+            <h1>固定报告</h1>
+          </header>
+        </div>
+        <StateView variant="empty" title="暂无报告工作流管理权限">
+          <p>当前账户没有固定报告工作流权限。</p>
+        </StateView>
       </section>
     );
   }
@@ -858,10 +2384,22 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   if (props.invalid) {
     return (
       <section className="report-workspace rwb-reports-workspace" data-rwb-react-reports="true" data-report-workspace="">
-        <h1>报告地址无效</h1>
-        <a className="rwb-button" href={sanitizeHref('#/reports')}>
-          返回报告项目
-        </a>
+        <div className="rwb-sticky-page-head">
+          <header className="rwb-section-head">
+            <h1>报告地址无效</h1>
+          </header>
+        </div>
+        <StateView
+          variant="empty"
+          title="报告地址无效"
+          action={
+            <a className="rwb-button" data-variant="secondary" href={sanitizeHref('#/reports')}>
+              返回固定报告
+            </a>
+          }
+        >
+          <p>请返回固定报告目录重新选择。</p>
+        </StateView>
       </section>
     );
   }
@@ -878,7 +2416,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
           tone="danger"
           actions={
             <Button size="sm" data-refresh-report-workspace="" onClick={props.onRefresh}>
-              重试读取
+              重试
             </Button>
           }
         >
@@ -888,155 +2426,287 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
     </>
   );
 
-  if (!props.projectId) {
-    return (
-      <section
-        className="report-workspace rwb-reports-workspace"
-        data-rwb-react-reports="true"
-        data-report-workspace=""
-        aria-label="报告项目目录"
-      >
-        {noticeNodes}
-        <ReportDirectory props={props} />
-      </section>
-    );
-  }
-
   const detail = props.detail;
-  if (!detail || detail.id !== props.projectId) {
+  const explicitMissing = Boolean(props.projectId && (!detail || detail.id !== props.projectId));
+
+  if (explicitMissing && !props.loading) {
     return (
       <section
         className="report-workspace rwb-reports-workspace"
         data-rwb-react-reports="true"
         data-report-workspace=""
       >
+        <div className="rwb-sticky-page-head">
+          <header className="rwb-section-head">
+            <div className="rwb-report-head-title">
+              <a className="rwb-button" data-size="sm" data-variant="ghost" href={sanitizeHref('#/reports')}>
+                <ShellIcon name="chevronLeft" />
+                <span>固定报告</span>
+              </a>
+              <h1>报告不可访问</h1>
+            </div>
+          </header>
+        </div>
         {noticeNodes}
-        {props.loading ? (
-          <StateView variant="loading" layout="detail" title="正在读取报告项目…" />
-        ) : (
-          <StateView title="报告项目不存在或不可访问。">
-            <a className="rwb-button" href={sanitizeHref('#/reports')}>
-              返回报告项目
+        <StateView
+          variant="empty"
+          title="报告项目不存在或不可访问"
+          action={
+            <a className="rwb-button" data-variant="secondary" href={sanitizeHref('#/reports')}>
+              返回固定报告
             </a>
-          </StateView>
-        )}
+          }
+        />
       </section>
     );
   }
 
+  const activeId = props.projectId || detail?.id || allItems[0]?.id || '';
   const tab = props.activeTab;
+
+  const selectProject = (id: string) => {
+    if (!id) return;
+    if (props.onSelectProject) {
+      props.onSelectProject(id);
+    } else if (typeof window !== 'undefined') {
+      window.location.hash = reportHref(id, 'production');
+    }
+  };
+
+  const copyWorkflowBrief = async () => {
+    if (!detail) return;
+    const brief = await props.onFetchBrief?.(detail.id, props.selectedRunId);
+    if (brief?.clipboard_prompt) {
+      await copyText(brief.clipboard_prompt, '报告生产任务包');
+    }
+  };
 
   return (
     <section
-      className="report-workspace rwb-reports-workspace"
+      className="report-workspace rwb-reports-workspace rwb-rep-studio-root"
       data-rwb-react-reports="true"
       data-report-workspace=""
-      aria-label="报告项目详情"
+      aria-label="固定报告生产工作台"
     >
-      <div className="rwb-sticky-page-head">
-        <a className="rwb-button" href={sanitizeHref('#/reports')}>
-          <ShellIcon name="chevronLeft" />
-          <span>报告项目</span>
-        </a>
-
-        <header className="rwb-section-head">
-          <div>
-            <span className="eyebrow">REPORT PROJECT</span>
-            <h1>{detail.name}</h1>
-            <p className="rwb-muted-sm">
-              固定模板与底稿，每期独立生产、核验和交付。{' '}
-              <Badge size="sm">
-                {detail.currentVersion ? `v${detail.currentVersion}` : '未发布'}
-              </Badge>
-            </p>
-          </div>
-          <div className="rwb-action-row">
-            <RefreshButton
-              size="sm"
-              label="刷新状态"
-              loading={Boolean(props.loading)}
-              disabled={props.busy || props.loading}
-              data-refresh-report-workspace=""
-              onClick={props.onRefresh}
-            />
-            <Button
-              variant="primary"
-              data-report-trigger=""
-              data-run-historical-report-workflow={detail.isWeeklyExcel ? detail.id : undefined}
-              data-run-report-workflow={detail.isWeeklyExcel ? undefined : detail.id}
-              disabled={props.busy || props.loading || !detail.ready}
-              onClick={() => props.onTriggerRun?.(detail.id, detail.isWeeklyExcel)}
-            >
-              {detail.isWeeklyExcel ? '生成历史验收稿' : '生产新一期'}
-            </Button>
-          </div>
-        </header>
-
-        <nav className="report-workspace-tabs" role="tablist" aria-label="报告项目栏目">
-          {(
-            [
-              ['production', '生产与交付'],
-              ['configuration', '模板与配置'],
-              ['history', '历史记录'],
-            ] as const
-          ).map(([key, label]) => {
-            const active = tab === key;
-            return (
-              <a
-                key={key}
-                role="tab"
-                aria-selected={active}
-                aria-current={active ? 'page' : undefined}
-                href={sanitizeHref(reportHref(detail.id, key, props.selectedRunId))}
-                className={`rwb-subnav-tab${active ? ' is-active' : ''}`}
-                onClick={(e) => {
-                  if (props.onTabChange) {
-                    e.preventDefault();
-                    props.onTabChange(key);
-                  }
-                }}
-              >
-                {label}
-              </a>
-            );
-          })}
-        </nav>
-      </div>
-
       {noticeNodes}
 
-      {props.loading ? (
-        <p className="rwb-muted-sm" role="status">
-          正在刷新状态…
-        </p>
-      ) : null}
+      <div className={`rwb-rep-studio${railCollapsed ? ' is-rail-collapsed' : ''}`}>
+        {!railCollapsed ? (
+          <ReportStudioRail
+            allItems={allItems}
+            items={props.items}
+            activeId={activeId}
+            directoryFilters={props.directoryFilters}
+            busy={props.busy}
+            creating={createOpen}
+            onSetCreating={setCreateOpen}
+            onQuickCreate={props.onQuickCreate}
+            onRenameWorkflow={props.onRenameWorkflow}
+            onReorderWorkflows={props.onReorderWorkflows}
+            onRequestDelete={(item) => setDeleteTarget(item)}
+            onSelectProject={selectProject}
+            onFilterChange={props.onDirectoryFilterChange}
+          />
+        ) : null}
 
-      {tab === 'production' ? (
-        <ProductionTab
-          detail={detail}
-          selectedRunId={props.selectedRunId}
+        <div className="rwb-rep-canvas">
+          {!allItems.length && !props.loading && !detail ? (
+            <StateView
+              variant="empty"
+              title="尚无固定报告工作流"
+              action={
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    setRailCollapsed(false);
+                    setCreateOpen(true);
+                  }}
+                >
+                  新建固定报告
+                </Button>
+              }
+            >
+              <p>创建固定报告并配置执行步骤与周期后，接入 RWB MCP 的外部 Codex / Harness Agent 将按规范自动拉取并回传交付物。</p>
+            </StateView>
+          ) : !detail ? (
+            <StateView variant="loading" layout="detail" title="正在读取固定报告…" />
+          ) : (
+            <>
+              <div className="rwb-sticky-page-head rwb-rep-detail-head">
+                <header className="rwb-section-head rwb-report-page-head">
+                  <div className="rwb-report-head-title">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      data-tooltip={railCollapsed ? '展开报告列表' : '收起报告列表'}
+                      aria-label={railCollapsed ? '展开报告列表' : '收起报告列表'}
+                      onClick={() => setRailCollapsed((prev) => !prev)}
+                    >
+                      <ShellIcon name="sidebar" />
+                    </Button>
+                    <h1>{detail.name}</h1>
+                    {detail.currentVersion ? (
+                      <span className="rwb-rep-ver rwb-mono-num">v{detail.currentVersion}</span>
+                    ) : null}
+                  </div>
+                  <div className="rwb-action-row">
+                    <Button size="sm" variant="ghost" onClick={() => setMcpGuideOpen(true)}>
+                      <ShellIcon name="terminal" />
+                      <span>MCP 接入</span>
+                    </Button>
+                    <Button size="sm" variant="ghost" disabled={props.busy} onClick={() => void copyWorkflowBrief()}>
+                      <ShellIcon name="copy" />
+                      <span>复制任务包</span>
+                    </Button>
+                    <RefreshButton
+                      size="sm"
+                      iconOnly
+                      label="刷新状态"
+                      loading={Boolean(props.loading)}
+                      disabled={props.busy || props.loading}
+                      data-refresh-report-workspace=""
+                      onClick={props.onRefresh}
+                    />
+                    <Button
+                      size="sm"
+                      variant={
+                        tab === 'production' &&
+                        (detail.runs.find((r) => r.id === props.selectedRunId) || detail.runs[0])
+                          ?.status === 'awaiting_review'
+                          ? 'secondary'
+                          : 'primary'
+                      }
+                      data-report-trigger=""
+                      disabled={props.busy || props.loading || !detail.ready}
+                      onClick={() => setDispatchOpen(true)}
+                    >
+                      <span>派发本期</span>
+                    </Button>
+                  </div>
+                </header>
+
+                <nav className="rwb-rep-detail-tabs" role="tablist" aria-label="报告栏目">
+                  {(
+                    [
+                      ['production', '本期与审阅'],
+                      ['configuration', '规范与步骤'],
+                      ['history', '历史归档'],
+                    ] as const
+                  ).map(([key, label]) => {
+                    const active = tab === key;
+                    return (
+                      <a
+                        key={key}
+                        role="tab"
+                        aria-selected={active}
+                        aria-current={active ? 'page' : undefined}
+                        href={sanitizeHref(reportHref(detail.id, key, props.selectedRunId))}
+                        className={`rwb-rep-detail-tab${active ? ' is-active' : ''}`}
+                        onClick={(e) => {
+                          if (props.onTabChange) {
+                            e.preventDefault();
+                            props.onTabChange(key);
+                          }
+                        }}
+                      >
+                        <span>{label}</span>
+                        {key === 'history' && detail.runs.length ? (
+                          <span className="rwb-rep-tab-count rwb-mono-num">{detail.runs.length}</span>
+                        ) : null}
+                      </a>
+                    );
+                  })}
+                </nav>
+              </div>
+
+              {tab === 'production' ? (
+                <ProductionTab
+                  detail={detail}
+                  selectedRunId={props.selectedRunId}
+                  busy={props.busy}
+                  onSelectRun={props.onSelectRun}
+                  onCancelRun={props.onCancelRun}
+                  onUploadArtifact={props.onUploadArtifact}
+                  onReviewRun={props.onReviewRun}
+                  onFetchBrief={props.onFetchBrief}
+                  onOpenDispatch={() => setDispatchOpen(true)}
+                />
+              ) : tab === 'configuration' ? (
+                <ConfigurationTab
+                  detail={detail}
+                  busy={props.busy}
+                  onSaveSchedule={props.onSaveSchedule}
+                  onSaveSpec={props.onSaveSpec}
+                  onUploadTemplate={props.onUploadTemplate}
+                />
+              ) : (
+                <HistoryTab
+                  detail={detail}
+                  busy={props.busy}
+                  onSelectRun={props.onSelectRun}
+                  onCancelRun={props.onCancelRun}
+                />
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      {detail ? (
+        <DispatchModal
+          open={dispatchOpen}
+          projectName={detail.name}
+          defaultWebhookUrl={detail.schedule.webhookUrl}
           busy={props.busy}
-          onSelectRun={props.onSelectRun}
-          onCancelRun={props.onCancelRun}
-          onRetryRun={props.onRetryRun}
+          onClose={() => setDispatchOpen(false)}
+          onConfirm={(payload) => props.onDispatchHarness?.(detail.id, payload)}
         />
-      ) : tab === 'configuration' ? (
-        <ConfigurationTab
-          detail={detail}
-          busy={props.busy}
-          onProbeProvider={props.onProbeProvider}
-          onSaveSchedule={props.onSaveSchedule}
-          onReportAction={props.onReportAction}
-        />
-      ) : (
-        <HistoryTab
-          detail={detail}
-          busy={props.busy}
-          onSelectRun={props.onSelectRun}
-          onCancelRun={props.onCancelRun}
-          onRetryRun={props.onRetryRun}
-        />
-      )}
+      ) : null}
+      <McpGuideModal open={mcpGuideOpen} onClose={() => setMcpGuideOpen(false)} />
+      <GlassModal
+        open={Boolean(deleteTarget)}
+        size="sm"
+        title="删除固定报告"
+        onClose={() => {
+          if (!props.busy) setDeleteTarget(null);
+        }}
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={props.busy}
+              onClick={() => setDeleteTarget(null)}
+            >
+              取消
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              data-confirm-delete-report=""
+              disabled={props.busy}
+              onClick={async () => {
+                if (!deleteTarget) return;
+                const target = deleteTarget;
+                const res = await props.onDeleteWorkflow?.(target.id, target.name);
+                if (res) setDeleteTarget(null);
+              }}
+            >
+              确认删除
+            </Button>
+          </>
+        }
+      >
+        {deleteTarget ? (
+          <div className="rwb-rep-delete-confirm">
+            <p className="rwb-rep-delete-title">确定删除「{deleteTarget.name}」？</p>
+            <p className="rwb-muted-sm">
+              将同时移除该报告的规范草稿、历史版本与运行记录，此操作不可撤销。
+            </p>
+          </div>
+        ) : null}
+      </GlassModal>
     </section>
   );
 }

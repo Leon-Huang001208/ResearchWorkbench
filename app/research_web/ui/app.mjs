@@ -30,11 +30,11 @@ import { downloadAnswer } from './answer-actions.mjs';
 import { empty, isClawWelcome, renderClawWelcome, renderConversation, copyResearchText, renderHistory } from './views.mjs';
 import { icon } from './icons.mjs';
 import { renderReportWorkspace, reportHref } from './report-workspace.mjs';
-import { createReportOperations } from './report-operations.mjs';
+import { createReportOperations, createReportPageController } from './report-operations.mjs';
 import { researchRecipes, renderResearchRecipes } from './research-report.mjs';
 import { renderComposer, renderQuickSkills, removeTabbitMentionQuery, slashKey, skillMatches, tabbitKey, tabbitMentionQuery } from './composer.mjs';
 import { catalogLabel, focusContextControl, focusSidebarControl, renderGlobalResults, renderResearchAttention, renderContextPanel, primaryRailModel, renderAppearancePicker, renderPrimaryRail, renderSidebar, renderTopbar, runtimeLabel } from './shell.mjs';
-import { assetWorkspaceModel, contextPanelModel, createPhase3ModelBuilders, fingptWorkspaceModel, sidebarModel, topbarModel, workspaceNoticesModel } from './shell-bridge.mjs';
+import { assetWorkspaceModel, contextPanelModel, createPhase3ModelBuilders, fingptWorkspaceModel, pickDefaultReportWorkflowId, sidebarModel, topbarModel, workspaceNoticesModel } from './shell-bridge.mjs';
 
 import { createCapabilityController } from './capability-controller.mjs';
 import { renderCreationArtifacts } from './capabilities.mjs';
@@ -336,7 +336,7 @@ const workflowVersions = new Map();
 let pageGeneration = 0;
 const reportOperations = createReportOperations({
   api, scope: () => ({ generation: pageGeneration, page: state.route.page, projectId: state.route.reportProjectId }),
-  detail: () => reportWorkflowDetail, setDetail: value => { reportWorkflowDetail = value; },
+  detail: () => reportWorkflowDetail, setDetail: value => reportPageCtrl.remember(value),
   allowed: () => reportWorkflowsAllowed, busy: () => reportWorkflowBusy,
   setBusy: value => { reportWorkflowBusy = value; render(); },
   feedback: value => { state.error = value.error || ''; success = value.success || ''; },
@@ -1512,28 +1512,17 @@ function mainPage() {
   return capabilityPage();
 }
 
-async function loadReportPage(ticket = pageGeneration) {
-  const generation = ++reportReadGeneration;
-  const projectId = state.route.reportProjectId;
-  if (state.route.page !== 'reports' || !reportWorkflowsAllowed || state.route.reportInvalid) {
-    reportWorkflowDetail = null; reportPageLoading = false; reportPageError = ''; return;
-  }
-  reportPageLoading = true; reportPageError = '';
-  if (projectId && reportWorkflowDetail?.id !== projectId) reportWorkflowDetail = null;
-  render();
-  try {
-    await loadCatalog(['reportWorkflows']);
-    const detail = projectId ? await api.reportWorkflow(projectId) : null;
-    if (ticket !== pageGeneration || generation !== reportReadGeneration || state.route.page !== 'reports' || state.route.reportProjectId !== projectId) return;
-    reportWorkflowDetail = detail;
-    reportPageError = catalog.errors.reportWorkflows || '';
-  } catch (error) {
-    if (ticket === pageGeneration && generation === reportReadGeneration) reportPageError = error.message || '报告项目读取失败。';
-    safeLog('report_workspace_read_failed', { code: error.code || 'request_failed' });
-  } finally {
-    if (ticket === pageGeneration && generation === reportReadGeneration) { reportPageLoading = false; render(); }
-  }
-}
+const reportPageCtrl = createReportPageController({
+  api, getRoute: () => state.route, setRoute: r => { state.route = r; },
+  getTicket: () => pageGeneration, nextTicket: () => ++pageGeneration,
+  getCatalogList: () => catalog.reportWorkflows, getCatalogError: () => catalog.errors.reportWorkflows,
+  loadCatalogList: () => loadCatalog(['reportWorkflows']), allowed: () => reportWorkflowsAllowed,
+  getDetail: () => reportWorkflowDetail, setDetail: v => { reportWorkflowDetail = v; },
+  setLoading: v => { reportPageLoading = v; }, setError: v => { reportPageError = v; },
+  clearPageError: () => { state.error = ''; }, render, armRefresh: armReportRefresh,
+  clearRefresh: () => clearTimeout(reportRefreshTimer), pickDefaultId: pickDefaultReportWorkflowId, logger: safeLog,
+});
+const loadReportPage = (ticket = pageGeneration, opts) => reportPageCtrl.load(ticket, opts);
 
 function workbenchPage() {
   if(state.route.section==='hot')return renderHotWorkspace(hotController.state);
@@ -2920,6 +2909,7 @@ async function showRoute() {
     }
     return;
   }
+  if (await reportPageCtrl.trySamePageSwitch(requestedRoute)) return;
   assetBridge.topicNavigation = 0;
   if (isDossierRoute(requestedRoute)) controller.clearDossierHandoff(requestedRoute.dossierId || '');
   intelController.cancel();

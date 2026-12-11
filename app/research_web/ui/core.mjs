@@ -35,7 +35,7 @@ export function parseRoute(hash = '') {
     route.reportTab = ['production', 'configuration', 'history'].includes(params.get('tab')) ? params.get('tab') : 'production';
     route.reportRunId = /^[a-f0-9]{32}$/.test(params.get('run') || '') ? params.get('run') : '';
     route.reportQuery = (params.get('q') || '').slice(0, 120);
-    route.reportStatus = ['enabled', 'needs_attention', 'draft', 'disabled'].includes(params.get('status')) ? params.get('status') : 'all';
+    route.reportStatus = ['due', 'enabled', 'needs_attention', 'draft', 'disabled'].includes(params.get('status')) ? params.get('status') : 'all';
   }
   if (page === 'market') {
     route.marketView = ['overview', 'quotes', 'ranking', 'sectors', 'macro', 'calendar', 'workbench'].includes(params.get('view')) ? params.get('view') : params.has('view') ? 'overview' : 'dashboard';
@@ -383,6 +383,27 @@ export function createAPI({ fetcher = globalThis.fetch.bind(globalThis), EventSo
     previewReportScheduleMigrations: () => request('/automations/migrations/report-schedules/preview', { method: 'POST', body: {} }),
     applyReportScheduleMigrations: (workflowIds) => request('/automations/migrations/report-schedules/apply', { method: 'POST', body: { workflow_ids: workflowIds } }),
     reportWorkflow: (id) => request(`/report-workflows/${segment(id)}`),
+    dueReportWorkflows: (dueOnly = true) => request(`/report-workflows/due?due_only=${dueOnly ? 'true' : 'false'}`),
+    quickCreateReportWorkflow: (body) => request('/report-workflows/quick-create', { method: 'POST', body, userAction: true }),
+    renameReportWorkflow: (id, body) => request(`/report-workflows/${segment(id)}/rename`, { method: 'PATCH', body, userAction: true }),
+    reorderReportWorkflows: (workflowIds) => request('/report-workflows/order', { method: 'PUT', body: { workflow_ids: workflowIds }, userAction: true }),
+    deleteReportWorkflow: (id) => request(`/report-workflows/${segment(id)}`, { method: 'DELETE', userAction: true }),
+    updateReportWorkflowDraft: (id, body) => request(`/report-workflows/${segment(id)}/draft`, { method: 'PATCH', body, userAction: true }),
+    createReportWorkflowVersion: (id) => request(`/report-workflows/${segment(id)}/versions`, { method: 'POST', body: {}, userAction: true }),
+    uploadReportWorkflowResource: (id, formData) => request(`/report-workflows/${segment(id)}/resources`, { method: 'POST', body: formData, userAction: true }),
+    reportWorkflowBrief: (id, params = {}) => {
+      const q = new URLSearchParams();
+      if (params.runId) q.set('run_id', params.runId);
+      if (params.periodLabel) q.set('period_label', params.periodLabel);
+      if (params.includeTemplates === false) q.set('include_templates', 'false');
+      const qs = q.toString();
+      return request(`/report-workflows/${segment(id)}/brief${qs ? `?${qs}` : ''}`);
+    },
+    dispatchReportWorkflow: (id, body = {}) => request(`/report-workflows/${segment(id)}/dispatch`, { method: 'POST', body, userAction: true }),
+    reportRunBrief: (id) => request(`/report-runs/${segment(id)}/brief`),
+    uploadReportRunArtifact: (runId, formData) => request(`/report-runs/${segment(runId)}/artifacts`, { method: 'POST', body: formData, userAction: true }),
+    updateReportRunStatus: (runId, body) => request(`/report-runs/${segment(runId)}/status`, { method: 'PATCH', body, userAction: true }),
+    reviewReportRun: (runId, body) => request(`/report-runs/${segment(runId)}/review`, { method: 'POST', body, userAction: true }),
     prepareWeeklyProduction: (id) => request(`/report-workflows/${segment(id)}/weekly-production/prepare`, { method: 'POST', body: {} }),
     publishReportWorkflowVersion: (id, version) => request(`/report-workflows/${segment(id)}/versions/${segment(version)}/publish`, { method: 'POST', body: {} }),
     runReportWorkflow: (id) => request(`/report-workflows/${segment(id)}/runs`, { method: 'POST', body: {} }),

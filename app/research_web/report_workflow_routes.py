@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Form, Header, Request, UploadFile
 from fastapi.responses import FileResponse
@@ -34,9 +34,110 @@ class WorkflowCopy(BaseModel):
     version: int | None = Field(default=None, ge=1)
 
 
+class RenameWorkflowRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=160)
+
+
+class ReorderWorkflowsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    workflow_ids: list[str] = Field(min_length=1, max_length=500)
+
+
+class QuickCreateWorkflowRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    workflow_id: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", min_length=2, max_length=80)
+    name: str = Field(min_length=1, max_length=160)
+    description: str = Field(default="", max_length=4000)
+    institute_group: str = Field(default="", max_length=80)
+    skill_ids: list[str] = Field(default_factory=list, max_length=16)
+    datahub_tools: list[str] = Field(default_factory=list, max_length=64)
+    instructions: str = Field(default="", max_length=16000)
+    blocks: list[dict[str, Any]] = Field(default_factory=list, max_length=128)
+    steps: list[dict[str, Any]] = Field(default_factory=list, max_length=32)
+    delivery_formats: list[str] = Field(default_factory=lambda: ["html", "md"], max_length=7)
+    schedule: dict[str, Any] | None = None
+    publish: bool = True
+
+
+class DispatchRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    period_label: str = Field(default="", max_length=80)
+    agent_name: str = Field(default="", max_length=80)
+    revision_notes: str = Field(default="", max_length=4000)
+    webhook_url: str | None = Field(default=None, max_length=500)
+
+
+class ClaimRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str | None = Field(default=None, max_length=120)
+    agent_name: str = Field(default="codex", max_length=80)
+    period_label: str = Field(default="", max_length=80)
+
+
+class ExternalStatusUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["dispatched", "running", "awaiting_review", "failed"] | None = None
+    summary: str | None = Field(default=None, max_length=4000)
+    data_status: Literal["pending", "passed", "blocked_data"] | None = None
+    quality_status: Literal["pending", "passed", "incomplete"] | None = None
+    missing: list[str] | None = Field(default=None, max_length=50)
+    evidence: list[dict[str, Any]] | None = Field(default=None, max_length=40)
+    step_updates: list[dict[str, Any]] | None = Field(default=None, max_length=32)
+    failure_code: str | None = Field(default=None, max_length=120)
+    agent_name: str | None = Field(default=None, max_length=80)
+
+
+class ArtifactIngestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    filename: str = Field(min_length=1, max_length=160)
+    content: str
+    encoding: Literal["utf-8", "base64"] = "utf-8"
+    format_hint: str | None = Field(default=None, max_length=32)
+    append: bool = False
+    mark_ready_for_review: bool = False
+    source_label: str = Field(default="external_harness", max_length=60)
+
+
+class ReviewRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approve", "reject"]
+    notes: str = Field(default="", max_length=4000)
+    redispatch: bool = False
+
+
 @router.get("/report-workflows")
 async def report_workflows(request: Request):
     return {"items": request.app.state.research.report_workflows.list()}
+
+
+@router.get("/report-workflows/due")
+async def due_report_workflows(
+    request: Request,
+    due_only: bool = True,
+    include_drafts: bool = False,
+):
+    return request.app.state.research.report_workflows.harness.list_workflows(
+        due_only=due_only,
+        include_drafts=include_drafts,
+    )
+
+
+@router.post("/report-workflows/quick-create", status_code=201)
+async def quick_create_report_workflow(body: QuickCreateWorkflowRequest, request: Request):
+    manager = request.app.state.research.report_workflows
+    return manager.harness.quick_create_workflow(
+        **body.model_dump(),
+        manager=manager,
+    )
 
 
 @router.post("/report-workflows", status_code=201)
@@ -67,9 +168,70 @@ async def migrate_report_workflows(request: Request, dry_run: bool = True):
     return request.app.state.research.report_workflows.migrate_legacy(dry_run=dry_run)
 
 
+@router.put("/report-workflows/order")
+async def reorder_report_workflows(body: ReorderWorkflowsRequest, request: Request):
+    return {"items": request.app.state.research.report_workflows.reorder(body.workflow_ids)}
+
+
 @router.get("/report-workflows/{workflow_id}")
 async def report_workflow(workflow_id: str, request: Request):
     return request.app.state.research.report_workflows.detail(workflow_id)
+
+
+@router.patch("/report-workflows/{workflow_id}/rename")
+async def rename_report_workflow(workflow_id: str, body: RenameWorkflowRequest, request: Request):
+    return request.app.state.research.report_workflows.rename(workflow_id, body.name)
+
+
+@router.delete("/report-workflows/{workflow_id}")
+async def delete_report_workflow(workflow_id: str, request: Request):
+    return request.app.state.research.report_workflows.delete(workflow_id)
+
+
+@router.get("/report-workflows/{workflow_id}/brief")
+async def report_workflow_brief(
+    workflow_id: str,
+    request: Request,
+    run_id: str | None = None,
+    period_label: str | None = None,
+    include_templates: bool = True,
+):
+    return request.app.state.research.report_workflows.harness.build_brief(
+        workflow_id,
+        run_id=run_id,
+        period_label=period_label,
+        include_templates=include_templates,
+    )
+
+
+@router.post("/report-workflows/{workflow_id}/dispatch", status_code=201)
+async def dispatch_report_workflow(
+    workflow_id: str,
+    body: DispatchRunRequest,
+    request: Request,
+):
+    return await request.app.state.research.report_workflows.harness.dispatch_with_webhook(
+        workflow_id,
+        trigger="manual",
+        period_label=body.period_label,
+        agent_name=body.agent_name,
+        revision_notes=body.revision_notes,
+        webhook_url=body.webhook_url,
+    )
+
+
+@router.post("/report-workflows/{workflow_id}/claim")
+async def claim_report_workflow_run(
+    workflow_id: str,
+    body: ClaimRunRequest,
+    request: Request,
+):
+    return request.app.state.research.report_workflows.harness.claim_run(
+        workflow_id,
+        run_id=body.run_id,
+        agent_name=body.agent_name,
+        period_label=body.period_label,
+    )
 
 
 @router.post("/report-workflows/{workflow_id}/weekly-production/prepare")
@@ -230,3 +392,108 @@ async def report_delivery(run_id: str, request: Request):
         "artifacts": row.get("artifacts", []),
         "missing": row.get("missing", []),
     }
+
+
+@router.get("/report-runs/{run_id}/brief")
+async def report_run_brief(run_id: str, request: Request, include_templates: bool = True):
+    runtime = request.app.state.research.report_workflows.runtime
+    row = runtime._run(run_id)
+    return request.app.state.research.report_workflows.harness.build_brief(
+        row["workflow_id"],
+        version=row.get("version"),
+        run_id=run_id,
+        period_label=row.get("period_label"),
+        revision_notes=row.get("revision_notes"),
+        include_templates=include_templates,
+    )
+
+
+@router.patch("/report-runs/{run_id}/status")
+async def update_report_run_status(
+    run_id: str, body: ExternalStatusUpdateRequest, request: Request
+):
+    return request.app.state.research.report_workflows.harness.update_run_status(
+        run_id,
+        **body.model_dump(),
+    )
+
+
+@router.post("/report-runs/{run_id}/artifacts", status_code=201)
+async def upload_report_run_artifact(
+    run_id: str,
+    request: Request,
+    file: UploadFile,
+    mark_ready_for_review: Annotated[bool, Form()] = False,
+):
+    try:
+        raw = await file.read(32 * 1024 * 1024 + 1)
+        return request.app.state.research.report_workflows.harness.ingest_artifact(
+            run_id,
+            filename=file.filename or "report.md",
+            content_bytes=raw,
+            mark_ready_for_review=mark_ready_for_review,
+            source_label="manual_upload",
+        )
+    finally:
+        if file is not None:
+            await file.close()
+
+
+@router.post("/report-runs/{run_id}/artifacts/ingest", status_code=201)
+async def ingest_report_run_artifact(run_id: str, body: ArtifactIngestRequest, request: Request):
+    return request.app.state.research.report_workflows.harness.ingest_artifact_encoded(
+        run_id,
+        **body.model_dump(),
+    )
+
+
+@router.get("/report-runs/{run_id}/artifacts/{filename}/preview")
+async def preview_report_run_artifact(
+    run_id: str,
+    filename: str,
+    request: Request,
+):
+    path, media_type = request.app.state.research.report_workflows.harness.artifact_file(
+        run_id, filename
+    )
+    return FileResponse(
+        path,
+        media_type=media_type,
+        filename=path.name,
+        content_disposition_type="inline",
+        headers={
+            "Content-Security-Policy": (
+                "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
+            ),
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/report-runs/{run_id}/artifacts/{filename}")
+async def download_report_run_artifact(
+    run_id: str,
+    filename: str,
+    request: Request,
+    preview: bool = False,
+):
+    path, media_type = request.app.state.research.report_workflows.harness.artifact_file(
+        run_id, filename
+    )
+    disposition = "inline" if preview else "attachment"
+    return FileResponse(
+        path,
+        media_type=media_type,
+        filename=path.name,
+        content_disposition_type=disposition,
+    )
+
+
+@router.post("/report-runs/{run_id}/review")
+async def review_report_run(run_id: str, body: ReviewRunRequest, request: Request):
+    return request.app.state.research.report_workflows.harness.review_run(
+        run_id,
+        decision=body.decision,
+        notes=body.notes,
+        redispatch=body.redispatch,
+    )

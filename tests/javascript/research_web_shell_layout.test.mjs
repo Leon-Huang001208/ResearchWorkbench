@@ -72,7 +72,7 @@ test('primaryRailModel includes glyphName, core navigation links, and account su
   assert.ok(marketRail.links.every((link) => typeof link.glyphName === 'string' && link.glyphName.length > 0));
   assert.equal(marketRail.account?.username, 'alice');
   assert.equal(marketRail.account?.role, 'admin');
-  assert.equal(marketRail.links.some((link) => link.href === '#/reports'), false);
+  assert.equal(marketRail.links.some((link) => link.href === '#/reports'), true);
 
   const gatedRail = primaryRailModel({
     route: { page: 'skills' },

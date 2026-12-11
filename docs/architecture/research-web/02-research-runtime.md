@@ -963,3 +963,4 @@ AlphaDesk 会话由 Host 管理任务状态和独立报告验收。进程重启�
 > **2026-12-03（GJ-Research Phase 1–4）：核对 `runtime/guard.mjs` 只读工具白名单补齐与入站 MCP 混合发现元工具接入，运行时执行与取消对账模型保持不变。**
 > **2026-12-06（设置中心全 11 页重构）：`runtime/compatible-model.mjs` 允许带 API Key 的远端 `http://` OpenAI 兼容地址（无密钥模式仍限本机回环）；`DSHClient.list_subagents(activityOnly=True)` 对缺失历史父会话且无孤儿子会话返回空列表，避免阻塞模型配置保存。**
 > **2026-12-11（情报中心与深度研报检索升级 PR 2）：`api_parameter_docs.py` 补全 `/api/research/discovery/research-docs*` 与 `/research-charts*` 11 个查询参数中文说明并同步 `api-reference.json`（477 操作 / 472 参数），未改变运行时进程与安全边界。**
+> **2026-12-11（固定报告工作台与外部 Harness 编排 PR 3）：`report_workflows/external_harness.py` 与 `api_parameter_docs.py` 补全固定报告外部派发/认领/产物归档/审阅契约及 8 个查询/路径参数中文说明，同步 `api-reference.json`（492 操作），未改变进程拓扑与安全边界。**

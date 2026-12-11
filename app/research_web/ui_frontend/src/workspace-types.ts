@@ -2226,7 +2226,7 @@ export interface ReportProjectDetailModel {
   versions: Array<{ version: number; current: boolean; published: boolean }>;
   historicalArtifacts: Array<{ name: string; sizeLabel: string }>;
   schedule: {
-    kind: 'manual' | 'once' | 'weekly';
+    kind: 'manual' | 'once' | 'daily' | 'weekly' | 'monthly';
     onceAt: string;
     weekday: number;
     dayOfMonth?: number;
@@ -2267,7 +2267,7 @@ export interface ReportsWorkspaceProps {
   onRetryRun?: (runId: string) => void;
   onProbeProvider?: (providerId: string) => void;
   onSaveSchedule?: (projectId: string, values: {
-    kind: 'manual' | 'once' | 'weekly';
+    kind: 'manual' | 'once' | 'daily' | 'weekly' | 'monthly';
     onceAt?: string;
     weekday?: number;
     dayOfMonth?: number;

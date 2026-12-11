@@ -10939,7 +10939,7 @@ Classes:
   - methods: __init__, _get, read
 - `DataHubBackend`
   - Opt-in public queries on an already-running account Host/DataHub.
-  - methods: _backend, _request, _context, configured_catalog, configured_query, task_query, _submit_business_query, _owned_query, status, cancel, list_skills, get_skill_guide
+  - methods: _backend, _request, _context, configured_catalog, configured_query, task_query, _submit_business_query, _owned_query, status, cancel, list_skills, get_skill_guide, _clean_workflow_id, _clean_run_id, list_report_workflows, get_report_workflow_brief, claim_report_run, update_report_run_status, submit_report_run_artifact, list_report_runs
 
 Functions:
 - `canonical_id`
@@ -13668,14 +13668,30 @@ Imports:
 Classes:
 - `DraftUpdate`
 - `WorkflowCopy`
+- `RenameWorkflowRequest`
+- `ReorderWorkflowsRequest`
+- `QuickCreateWorkflowRequest`
+- `DispatchRunRequest`
+- `ClaimRunRequest`
+- `ExternalStatusUpdateRequest`
+- `ArtifactIngestRequest`
+- `ReviewRunRequest`
 
 Functions:
 - `report_workflows`
+- `due_report_workflows`
+- `quick_create_report_workflow`
 - `create_report_workflow`
 - `excel_providers`
 - `probe_excel_provider`
 - `migrate_report_workflows`
+- `reorder_report_workflows`
 - `report_workflow`
+- `rename_report_workflow`
+- `delete_report_workflow`
+- `report_workflow_brief`
+- `dispatch_report_workflow`
+- `claim_report_workflow_run`
 - `prepare_weekly_production`
 - `update_report_workflow_draft`
 - `copy_report_workflow`
@@ -13698,6 +13714,13 @@ Functions:
 - `retry_report_run`
 - `report_refresh_manifests`
 - `report_delivery`
+- `report_run_brief`
+- `update_report_run_status`
+- `upload_report_run_artifact`
+- `ingest_report_run_artifact`
+- `preview_report_run_artifact`
+- `download_report_run_artifact`
+- `review_report_run`
 
 
 ## `app/research_web/report_workflows/__init__.py`
@@ -13788,6 +13811,53 @@ Functions:
 - `weekly_business_observations`
 
 
+## `app/research_web/report_workflows/external_harness.py`
+
+Module docstring:
+> External Harness Agent control-plane coordinator for fixed report workflows.
+
+Imports:
+- `__future__`
+- `base64`
+- `calendar`
+- `contextlib`
+- `copy`
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `httpx`
+- `json`
+- `mimetypes`
+- `models`
+- `os`
+- `pathlib`
+- `tempfile`
+- `time`
+- `typing`
+- `urllib.parse`
+- `yaml`
+- `zoneinfo`
+
+Classes:
+- `ExternalHarnessCoordinator`
+  - Coordinate fixed report dispatches, MCP pull/claim, artifact ingestion, and review.
+  - methods: __init__, _effective_manifest, _read_yaml_safe, _package_dir, extract_blueprint, _schedule_due_info, list_workflows, build_brief, _advance_schedule_window_locked, create_dispatched_run, dispatch_with_webhook, claim_run, update_run_status, ingest_artifact, ingest_artifact_encoded, artifact_file, verify_external_finalization, review_run, quick_create_workflow
+
+Functions:
+- `_summarize_cell_groups`
+- `_normalize_step_channels`
+- `_sanitize_custom_steps`
+- `_zone`
+- `compute_next_run`
+  - Compute the next scheduled UTC ISO timestamp for once/daily/weekly/monthly schedules.
+- `default_period_label`
+- `_safe_filename`
+- `_canonical_format`
+- `_validate_webhook_url`
+- `_atomic_write`
+- `_sha256_bytes`
+
+
 ## `app/research_web/report_workflows/legacy_monitoring.py`
 
 Module docstring:
@@ -13846,6 +13916,7 @@ Imports:
 - `contextlib`
 - `copy`
 - `core.observability`
+- `external_harness`
 - `json`
 - `migration`
 - `models`
@@ -13854,6 +13925,8 @@ Imports:
 - `pathlib`
 - `pydantic`
 - `runtime`
+- `shutil`
+- `stat`
 - `tempfile`
 - `time`
 - `workbook`
@@ -13862,7 +13935,7 @@ Imports:
 Classes:
 - `ReportWorkflowManager`
   - Expose stable product operations without weakening the package boundary.
-  - methods: __init__, start, close, _row, _public_artifact, summary, list, detail, require_weekly_owner, weekly_production_status, prepare_weekly_production, create_draft, _atomic_yaml, update_draft, copy, versions, create_version, publish, rollback, disable, resource, upload_resource, provider_status, _dependency_readiness, probe, migrate_legacy, _managed_report_projects_available, _hardlink_tree, _migrate_managed_report_projects
+  - methods: __init__, start, close, _row, _public_artifact, _remove_tree_safe, _order_map, summary, list, detail, require_weekly_owner, weekly_production_status, prepare_weekly_production, create_draft, _atomic_yaml, update_draft, rename, reorder, delete, copy, versions, create_version, publish, rollback, disable, resource, upload_resource, provider_status, _dependency_readiness, probe, migrate_legacy, _managed_report_projects_available, _hardlink_tree, _migrate_managed_report_projects
 
 
 ## `app/research_web/report_workflows/migration.py`

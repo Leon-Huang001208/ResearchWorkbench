@@ -4,7 +4,7 @@ import { renderReportWorkflowDetail, renderRunEvidence } from './report-workflow
 
 const rows = value => Array.isArray(value) ? value : [];
 const projectLabels = { enabled: '已启用', needs_attention: '待补齐', draft: '未发布', disabled: '已停用' };
-const labels = { queued: '排队中', preparing_data: '准备数据', blocked_data: '数据阻断', blocked_approval: '等待审批', running: '生产中', validating: '检查中', completed: '执行已结束', historical_acceptance: '历史验收完成', failed: '未完成', cancelled: '已取消', delivery_incomplete: '交付不完整', quality_incomplete: '内容未通过', needs_attention: '待核对受理', pending: '待检查', passed: '已通过', invalid: '无效', incomplete: '未通过', complete: '已生成', finalized: '正式定稿', invalidated: '定稿已失效', not_eligible_historical: '历史验收，不得正式定稿', blocked: '已阻断', unverified: '尚未核验', not_run: '未执行' };
+const labels = { dispatched: '已派发待认领', awaiting_review: '待人工审阅', revision_requested: '退回待修订', rejected: '已退回', queued: '排队中', preparing_data: '准备数据', blocked_data: '数据阻断', blocked_approval: '等待审批', running: '外部执行中', validating: '检查中', completed: '已完成', historical_acceptance: '历史验收完成', failed: '未完成', cancelled: '已取消', delivery_incomplete: '交付不完整', quality_incomplete: '内容未通过', needs_attention: '待核对受理', pending: '待检查', passed: '已通过', invalid: '无效', incomplete: '未完整', complete: '已齐备', finalized: '正式定稿', invalidated: '定稿已失效', not_eligible_historical: '历史验收，不得正式定稿', blocked: '已阻断', unverified: '尚未核验', not_run: '未执行' };
 const label = value => labels[value] || value || '未确认';
 const stamp = value => {
   if (!value) return '未记录';

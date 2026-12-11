@@ -5,6 +5,7 @@ export const PRIMARY_NAVIGATION = [
   { page: 'intel', glyph: 'radar', title: '情报', href: '#/intel/discovery' },
   { page: 'frameworks', glyph: 'network', title: '逻辑', href: '#/frameworks' },
   { page: 'simulation', glyph: 'flask', title: '策略', href: '#/simulation/etf' },
+  { page: 'reports', glyph: 'document', title: '报告', href: '#/reports' },
   { page: 'skills', glyph: 'grid', title: '能力', href: '#/skills' },
 ];
 
