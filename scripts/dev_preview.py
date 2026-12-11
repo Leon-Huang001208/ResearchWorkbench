@@ -1275,6 +1275,12 @@ class DevPreviewMiddleware:
             "dev-admin": [],
             "dev-user": [],
         }
+        self._dev_mcp_raw_tokens: dict[str, str] = {}
+        self._dev_user_model_profiles: list[dict[str, Any]] = []
+        self._dev_user_active_profile_id: str | None = None
+        from app.research_web.multiuser.data_bridge import LocalDataBridgeBroker
+
+        self._dev_data_bridge = LocalDataBridgeBroker()
 
     @staticmethod
     def _parse_host_header(headers: Iterable[tuple[bytes, bytes]]) -> tuple[str, str] | None:
@@ -1326,11 +1332,52 @@ class DevPreviewMiddleware:
             return dict(self._dev_users[uid])
         return dict(self._dev_users["dev-admin"])
 
-    @staticmethod
-    def _isolated_dev_user_response(method: str, path: str) -> tuple[int, dict[str, Any]] | None:
+    def _mint_dev_mcp_token(self, user_id: str, label: str) -> tuple[str, dict[str, Any]]:
+        import secrets as _secrets
+
+        token_id = f"devtok-{_secrets.token_hex(6)}"
+        raw_token = f"rwb_pat_{_secrets.token_hex(24)}"
+        now_ts = time.time()
+        item = {
+            "id": token_id,
+            "label": label,
+            "token_prefix": raw_token[:16],
+            "prefix": raw_token[:16],
+            "created_at": now_ts,
+            "last_used_at": None,
+            "expires_at": None,
+            "revoked": False,
+        }
+        bucket = self._dev_mcp_tokens.setdefault(user_id, [])
+        bucket.insert(0, item)
+        self._dev_mcp_raw_tokens[raw_token] = user_id
+        return raw_token, item
+
+    def _bearer_dev_user_id(self, scope: dict[str, Any]) -> str | None:
+        for key, value in scope.get("headers", []):
+            if key.lower() == b"authorization":
+                raw = value.decode("latin-1").strip()
+                if raw.lower().startswith("bearer "):
+                    return self._dev_mcp_raw_tokens.get(raw[7:].strip())
+        return None
+
+    def _isolated_dev_user_response(
+        self, method: str, path: str
+    ) -> tuple[int, dict[str, Any]] | None:
         """Simulate a zero-config non-primary tenant in dev preview."""
         if method == "GET" and path == "/api/research/sessions":
             return 200, {"items": [], "dev_preview_isolated": True}
+        if method == "GET" and path == "/api/research/delivery-channels":
+            return 200, {"items": [], "dev_preview_isolated": True}
+        if method == "GET" and path == "/api/research/operations/overview":
+            return 200, {
+                "range": "7d",
+                "sessions": 0,
+                "active_sessions": 0,
+                "tokens": {"input": 0, "output": 0, "total": 0},
+                "cost_usd": None,
+                "dev_preview_isolated": True,
+            }
         if method == "GET" and path == "/api/research/operations/storage":
             return 200, {
                 "scope": "dev-preview-isolated/test",
@@ -1370,7 +1417,11 @@ class DevPreviewMiddleware:
         if method == "GET" and path == "/api/research/models":
             return 200, {"groups": [], "failures": [], "dev_preview_isolated": True}
         if method == "GET" and path == "/api/research/model-profiles":
-            return 200, {"items": [], "active_id": None, "dev_preview_isolated": True}
+            return 200, {
+                "items": [dict(item) for item in self._dev_user_model_profiles],
+                "active_id": self._dev_user_active_profile_id,
+                "dev_preview_isolated": True,
+            }
         if method == "GET" and path == "/api/research/runtime":
             return 200, {
                 "connected": False,
@@ -1787,32 +1838,113 @@ class DevPreviewMiddleware:
             )
             return
         if method == "GET" and path == "/api/server/data-bridge/status":
-            if logged_out:
+            bearer_uid = self._bearer_dev_user_id(working_scope)
+            if bearer_uid is None and logged_out:
                 await self._send_json_error(
                     send, 401, {"error": {"code": "login_required", "message": "login_required"}}
                 )
                 return
+            target_uid = bearer_uid or str(dev_user["id"])
+            bridge_state = await self._dev_data_bridge.status(target_uid)
             await self._send_json_error(
                 send,
                 200,
                 {
-                    "connected": False,
-                    "sources": [],
-                    "required": not is_primary,
+                    **bridge_state,
+                    "required": target_uid != "dev-admin",
                     "dev_preview": True,
                 },
             )
             return
+        if method == "POST" and path in {
+            "/api/server/data-bridge/poll",
+            "/api/server/data-bridge/result",
+            "/api/server/data-bridge/disconnect",
+        }:
+            bearer_uid = self._bearer_dev_user_id(working_scope)
+            if bearer_uid is None:
+                await self._send_json_error(
+                    send,
+                    401,
+                    {"error": {"code": "invalid_mcp_token", "message": "invalid_mcp_token"}},
+                )
+                return
+            chunks: list[bytes] = []
+            while True:
+                msg = await receive()
+                chunks.append(msg.get("body", b""))
+                if not msg.get("more_body", False):
+                    break
+            try:
+                body = json.loads(b"".join(chunks).decode("utf-8")) if chunks else {}
+            except (ValueError, UnicodeDecodeError):
+                body = {}
+            from app.research_web.multiuser.data_bridge import DataBridgeError
+
+            try:
+                if path.endswith("/poll"):
+                    job = await self._dev_data_bridge.poll(
+                        bearer_uid,
+                        client_id=str(body.get("client_id") or ""),
+                        host_platform=str(body.get("host_platform") or "darwin"),
+                        mode=str(body.get("mode") or "standalone"),
+                        sources=list(body.get("sources") or []),
+                        wait_seconds=float(body.get("wait_seconds", 25.0)),
+                        cache_stats=body.get("cache_stats"),
+                    )
+                    if job is None:
+                        await send(
+                            {
+                                "type": "http.response.start",
+                                "status": 204,
+                                "headers": [(b"cache-control", b"no-store")],
+                            }
+                        )
+                        await send({"type": "http.response.body", "body": b"", "more_body": False})
+                        return
+                    await self._send_json_error(send, 200, job)
+                    return
+                if path.endswith("/result"):
+                    await self._dev_data_bridge.submit_result(
+                        bearer_uid,
+                        client_id=str(body.get("client_id") or ""),
+                        job_id=str(body.get("job_id") or ""),
+                        ok=bool(body.get("ok")),
+                        result=body.get("result"),
+                        error_code=body.get("error_code"),
+                    )
+                    await self._send_json_error(send, 200, {"ok": True})
+                    return
+                await self._dev_data_bridge.disconnect(
+                    bearer_uid, client_id=str(body.get("client_id") or "") or None
+                )
+                await self._send_json_error(send, 200, {"ok": True})
+                return
+            except DataBridgeError as exc:
+                await self._send_json_error(
+                    send, exc.status, {"error": {"code": exc.code, "message": exc.code}}
+                )
+                return
         if method == "GET" and path == "/api/server/data-bridge/client-bundle":
-            if logged_out:
+            bearer_uid = self._bearer_dev_user_id(working_scope)
+            if bearer_uid is None and logged_out:
                 await self._send_json_error(
                     send, 401, {"error": {"code": "login_required", "message": "login_required"}}
                 )
                 return
             from app.research_web.multiuser.data_bridge import build_client_bundle_zip
 
+            query_str = working_scope.get("query_string", b"").decode("latin-1")
+            auto_token = "auto_token=0" not in query_str
+            preset_token: str | None = None
+            if bearer_uid is None and auto_token:
+                preset_token, _ = self._mint_dev_mcp_token(str(dev_user["id"]), "本机数据源启动包")
             bundle_origin = self.private_origin or f"http://127.0.0.1:{self.web_port}"
-            bundle = build_client_bundle_zip(bundle_origin, REPO_ROOT)
+            bundle = build_client_bundle_zip(
+                bundle_origin,
+                REPO_ROOT,
+                preset_token=preset_token,
+            )
             await send(
                 {
                     "type": "http.response.start",
@@ -1852,23 +1984,7 @@ class DevPreviewMiddleware:
             except (ValueError, UnicodeDecodeError):
                 body = {}
             label = str(body.get("label") or "").strip()[:64] or "dev-preview-device"
-            import secrets as _secrets
-            from datetime import datetime
-
-            token_id = f"devtok-{_secrets.token_hex(6)}"
-            raw_token = f"rwb_pat_{_secrets.token_hex(24)}"
-            now_iso = datetime.now(UTC).isoformat()
-            item = {
-                "id": token_id,
-                "label": label,
-                "token_prefix": raw_token[:16],
-                "prefix": raw_token[:16],
-                "created_at": now_iso,
-                "last_used_at": None,
-                "expires_at": None,
-                "revoked": False,
-            }
-            bucket.insert(0, item)
+            raw_token, item = self._mint_dev_mcp_token(uid, label)
             await self._send_json_error(
                 send, 201, {"token": raw_token, "item": item, "dev_preview": True}
             )
@@ -2072,6 +2188,52 @@ class DevPreviewMiddleware:
             return
 
         if not logged_out and not is_primary and path.startswith("/api/research/"):
+            if path == "/api/research/model-profiles" and method == "POST":
+                chunks = []
+                while True:
+                    msg = await receive()
+                    chunks.append(msg.get("body", b""))
+                    if not msg.get("more_body", False):
+                        break
+                try:
+                    body = json.loads(b"".join(chunks).decode("utf-8")) if chunks else {}
+                except (ValueError, UnicodeDecodeError):
+                    body = {}
+                import secrets as _secrets
+
+                pid = f"devmp-{_secrets.token_hex(4)}"
+                item = {
+                    "id": pid,
+                    "name": str(body.get("name") or body.get("model") or "自定义模型").strip()[:64],
+                    "provider": str(body.get("provider") or "openai-compatible"),
+                    "model": str(body.get("model") or ""),
+                    "base_url": str(body.get("base_url") or ""),
+                    "credential_mode": str(body.get("credential_mode") or "api_key"),
+                    "credential_required": str(body.get("credential_mode") or "api_key") != "none",
+                    "credential_configured": bool(body.get("api_key"))
+                    or str(body.get("credential_mode") or "") == "none",
+                    "active": len(self._dev_user_model_profiles) == 0,
+                }
+                self._dev_user_model_profiles.append(item)
+                if item["active"]:
+                    self._dev_user_active_profile_id = pid
+                await self._send_json_error(
+                    send, 200, {"configured": True, "id": pid, "dev_preview_isolated": True}
+                )
+                return
+            if path.startswith("/api/research/model-profiles/") and method == "DELETE":
+                pid = path.removeprefix("/api/research/model-profiles/").strip()
+                self._dev_user_model_profiles = [
+                    p for p in self._dev_user_model_profiles if p.get("id") != pid
+                ]
+                if self._dev_user_active_profile_id == pid:
+                    self._dev_user_active_profile_id = (
+                        self._dev_user_model_profiles[0]["id"]
+                        if self._dev_user_model_profiles
+                        else None
+                    )
+                await self._send_json_error(send, 200, {"ok": True, "dev_preview_isolated": True})
+                return
             isolated_response = self._isolated_dev_user_response(method, path)
             if isolated_response is not None:
                 status_code, payload = isolated_response

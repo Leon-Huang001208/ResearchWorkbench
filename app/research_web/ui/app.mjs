@@ -4615,7 +4615,7 @@ if ((!rawInitialHash || rawInitialHash === '#' || rawInitialHash === '#/') && ty
         const bridgeInfo = await bridgeRes.json();
         if (bridgeInfo && bridgeInfo.required === true && bridgeInfo.connected !== true) {
           try { sessionStorage.setItem(landingKey, '1'); } catch {}
-          location.hash = '#/account';
+          location.hash = '#/settings/data';
         }
       }
     }

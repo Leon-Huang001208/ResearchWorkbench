@@ -311,12 +311,21 @@ function withBase(path: string): string {
   return `${base}${path}`;
 }
 
+interface BridgeCacheStats {
+  entries?: number;
+  bytes?: number;
+  hits?: number;
+  misses?: number;
+  max_bytes?: number;
+}
+
 interface BridgeStatusData {
   connected: boolean;
   client_id?: string | null;
   host_platform?: string | null;
   mode?: string | null;
   sources: string[];
+  cache_stats?: BridgeCacheStats | null;
   last_seen_at?: number | null;
 }
 
@@ -324,21 +333,37 @@ interface MCPTokenItem {
   id: string;
   label: string;
   token_prefix: string;
-  created_at: number;
-  expires_at?: number | null;
-  last_used_at?: number | null;
+  created_at: number | string;
+  expires_at?: number | string | null;
+  last_used_at?: number | string | null;
   revoked: boolean;
 }
 
-function formatRelativeTime(ts?: number | null): string {
-  if (!ts) return '未使用';
-  const diffSec = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+function parseTimestampSec(ts?: number | string | null): number | null {
+  if (ts === null || ts === undefined || ts === '') return null;
+  if (typeof ts === 'number') {
+    if (!Number.isFinite(ts) || ts <= 0) return null;
+    return ts > 1e12 ? ts / 1000 : ts;
+  }
+  const numeric = Number(ts);
+  if (Number.isFinite(numeric) && numeric > 0) {
+    return numeric > 1e12 ? numeric / 1000 : numeric;
+  }
+  const parsed = Date.parse(String(ts));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed / 1000 : null;
+}
+
+function formatRelativeTime(ts?: number | string | null): string {
+  const sec = parseTimestampSec(ts);
+  if (sec === null) return '未使用';
+  const diffSec = Math.max(0, Math.floor(Date.now() / 1000 - sec));
   if (diffSec < 60) return '刚刚';
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
   if (diffSec < 86400 * 30) return `${Math.floor(diffSec / 86400)} 天前`;
   try {
-    const d = new Date(ts * 1000);
+    const d = new Date(sec * 1000);
+    if (Number.isNaN(d.getTime())) return '—';
     const m = String(d.getMonth() + 1).padStart(2, '0');
     const day = String(d.getDate()).padStart(2, '0');
     return `${m}-${day}`;
@@ -347,14 +372,52 @@ function formatRelativeTime(ts?: number | null): string {
   }
 }
 
-function formatFullTime(ts?: number | null): string {
-  if (!ts) return '尚未使用';
+function formatFullTime(ts?: number | string | null): string {
+  const sec = parseTimestampSec(ts);
+  if (sec === null) return '尚未使用';
   try {
-    return new Date(ts * 1000).toLocaleString();
+    const d = new Date(sec * 1000);
+    return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString();
   } catch {
     return '—';
   }
 }
+
+function formatBridgeBytes(bytes?: number | null): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function detectClientOs(): 'macos' | 'windows' {
+  if (typeof navigator === 'undefined') return 'macos';
+  const ua = `${navigator.platform || ''} ${navigator.userAgent || ''}`.toLowerCase();
+  return ua.includes('win') ? 'windows' : 'macos';
+}
+
+function buildOneLineInstallCommand(os: 'macos' | 'windows', publicOrigin: string, token: string): string {
+  const bundleUrl = `${publicOrigin}/api/server/data-bridge/client-bundle?auto_token=0`;
+  if (os === 'windows') {
+    return `$d="$env:USERPROFILE\\.rwb-bridge"; New-Item -ItemType Directory -Force "$d" | Out-Null; Invoke-WebRequest -Headers @{Authorization="Bearer ${token}"} "${bundleUrl}" -OutFile "$d\\bridge.zip"; Expand-Archive -Force "$d\\bridge.zip" "$d\\client"; Set-Content -Encoding ASCII "$env:USERPROFILE\\.rwb-bridge.env" "RWB_BRIDGE_URL=${publicOrigin}\`r\`nRWB_BRIDGE_TOKEN=${token}"; & "$d\\client\\rwb-local-data-bridge\\start-windows.bat"`;
+  }
+  return `curl -fsSL -H "Authorization: Bearer ${token}" "${bundleUrl}" -o /tmp/rwb-bridge.zip && rm -rf "$HOME/.rwb-bridge/client" && mkdir -p "$HOME/.rwb-bridge" && unzip -qo /tmp/rwb-bridge.zip -d "$HOME/.rwb-bridge/client" && printf "RWB_BRIDGE_URL=%s\\nRWB_BRIDGE_TOKEN=%s\\n" "${publicOrigin}" "${token}" > "$HOME/.rwb-bridge.env" && chmod 600 "$HOME/.rwb-bridge.env" && bash "$HOME/.rwb-bridge/client/rwb-local-data-bridge/start-macos.command"`;
+}
+
+const LOCAL_BRIDGE_SOURCE_CATALOG: ReadonlyArray<{
+  id: string;
+  name: string;
+  hint: string;
+}> = [
+  { id: 'wind', name: 'Wind 万得', hint: '在本机打开并登录个人 Wind 终端（Windows / macOS）后自动识别' },
+  { id: 'tinysoft', name: 'TinySoft 天软', hint: '启动包已内置 cjpy，在本机 ~/.rwb-bridge.env 添加 CJ_KEY 后重启即可' },
+  { id: 'akshare', name: 'AKShare 公开行情', hint: '启动包首次运行自动通过国内镜像安装' },
+  { id: 'baostock', name: 'BaoStock 历史数据', hint: '启动包首次运行自动通过国内镜像安装' },
+  { id: 'eastmoney_fund', name: '东方财富基金', hint: '无需额外依赖，通过你本机网络直连' },
+  { id: 'cls', name: '财联社快讯', hint: '无需额外依赖，通过你本机网络直连' },
+  { id: 'tushare', name: 'Tushare Pro', hint: '按需在 ~/.rwb-bridge.env 添加 TUSHARE_TOKEN 后启用' },
+];
 
 function formatPlatform(platform?: string | null): string {
   if (!platform) return '';
@@ -378,16 +441,257 @@ function showToast(message: string, tone: 'info' | 'success' | 'warning' | 'erro
   return false;
 }
 
+export function TenantLocalDataSourcesPanel({ mcpEnabled }: { mcpEnabled: boolean }) {
+  const [bridge, setBridge] = useState<BridgeStatusData | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [osTab, setOsTab] = useState<'macos' | 'windows'>(() => detectClientOs());
+  const [generatingCmd, setGeneratingCmd] = useState(false);
+  const [installCmd, setInstallCmd] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ tone: Tone; text: string } | null>(null);
+
+  const loadStatus = useCallback(async () => {
+    if (typeof fetch !== 'function') return;
+    setLoading(true);
+    try {
+      const res = await fetch(withBase('/api/server/data-bridge/status'), {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        setBridge((await res.json()) as BridgeStatusData);
+      }
+    } catch {
+      setFeedback({ tone: 'danger', text: '读取本机数据源状态失败，请稍后重试。' });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStatus();
+  }, [loadStatus]);
+
+  const publicOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin}${readBasePath()}`
+      : '';
+  const bundleHref = sanitizeHref(withBase('/api/server/data-bridge/client-bundle'));
+  const connected = Boolean(bridge?.connected);
+  const sources = Array.isArray(bridge?.sources) ? bridge.sources : [];
+  const sourceSet = new Set(sources);
+  const platformLabel = formatPlatform(bridge?.host_platform);
+  const cacheStats = bridge?.cache_stats || null;
+
+  const handleGenerateAndCopyCmd = async () => {
+    if (!mcpEnabled || generatingCmd || !publicOrigin) return;
+    setGeneratingCmd(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(withBase('/api/server/me/mcp-tokens'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          label: osTab === 'windows' ? 'Windows 本机数据源' : 'macOS 本机数据源',
+        }),
+      });
+      const body = (await res.json()) as { token?: string; error?: { message?: string } };
+      if (!res.ok || !body.token) {
+        setFeedback({ tone: 'danger', text: body.error?.message || '生成一键安装命令失败，请重试。' });
+        return;
+      }
+      const cmd = buildOneLineInstallCommand(osTab, publicOrigin, body.token);
+      setInstallCmd(cmd);
+      try {
+        await navigator.clipboard.writeText(cmd);
+        if (!showToast('一键安装命令已复制，请粘贴到终端回车执行。', 'success')) {
+          setFeedback({ tone: 'success', text: '一键安装命令已复制，请粘贴到终端回车执行。' });
+        }
+      } catch {
+        setFeedback({ tone: 'info', text: '已生成一键安装命令，请点击下方命令框手动复制。' });
+      }
+    } catch {
+      setFeedback({ tone: 'danger', text: '生成一键安装命令失败，请检查网络。' });
+    } finally {
+      setGeneratingCmd(false);
+    }
+  };
+
+  const extraSources = sources.filter(
+    (id) => !LOCAL_BRIDGE_SOURCE_CATALOG.some((item) => item.id === id),
+  );
+
+  return (
+    <div className="rwb-settings-stack" data-tenant-local-data-sources="true">
+      {feedback ? (
+        <StatusBanner tone={feedback.tone} onDismiss={() => setFeedback(null)}>
+          {feedback.text}
+        </StatusBanner>
+      ) : null}
+
+      <section className="rwb-acct-group" aria-label="本机数据源连接" data-account-data-bridge="">
+        <div className="rwb-acct-group-head">
+          <h2 className="rwb-acct-group-title">本机数据源连接</h2>
+          <RefreshButton loading={loading} onClick={() => void loadStatus()} />
+        </div>
+        <div className="rwb-acct-card">
+          <div className="rwb-acct-row">
+            <div className="rwb-acct-row-main">
+              <div className="rwb-acct-row-title">
+                <span
+                  className={`rwb-acct-dot${connected ? ' is-online' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{connected ? '已连接' : '未连接'}</span>
+                {connected ? (
+                  <span className="rwb-acct-meta rwb-acct-mono">
+                    {platformLabel ? `${platformLabel} · ` : ''}
+                    {sources.length} 源就绪
+                  </span>
+                ) : null}
+              </div>
+              <div className="rwb-acct-meta">
+                {connected
+                  ? cacheStats
+                    ? `本机缓存：${cacheStats.entries ?? 0} 条 · ${formatBridgeBytes(cacheStats.bytes)}（命中 ${cacheStats.hits ?? 0} 次，全部存于你的电脑）`
+                    : '所有行情与数据均经你本机获取并本地缓存，不与其他账号共享。'
+                  : '下载启动包已自动写入你的专属令牌，解压双击即可后台常驻运行（自动装依赖，支持 Windows / macOS）。'}
+              </div>
+            </div>
+            <div className="rwb-acct-row-right">
+              {bundleHref ? (
+                <a
+                  className={connected ? 'rwb-sp-btn' : 'rwb-acct-accent-btn'}
+                  href={bundleHref}
+                  download="rwb-local-data-bridge.zip"
+                  data-bridge-download=""
+                >
+                  下载启动包
+                </a>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="rwb-acct-row">
+            <div className="rwb-acct-row-main">
+              <div className="rwb-acct-row-title">
+                <span>一键终端安装启动</span>
+                <div className="rwb-acct-os-tabs" role="tablist" aria-label="选择系统">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={osTab === 'macos'}
+                    className={`rwb-acct-os-tab${osTab === 'macos' ? ' is-active' : ''}`}
+                    onClick={() => {
+                      setOsTab('macos');
+                      setInstallCmd(null);
+                    }}
+                  >
+                    macOS
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={osTab === 'windows'}
+                    className={`rwb-acct-os-tab${osTab === 'windows' ? ' is-active' : ''}`}
+                    onClick={() => {
+                      setOsTab('windows');
+                      setInstallCmd(null);
+                    }}
+                  >
+                    Windows
+                  </button>
+                </div>
+              </div>
+              <div className="rwb-acct-meta">
+                {osTab === 'macos'
+                  ? '打开 macOS「终端」粘贴回车即可，自动绕开系统未知开发者拦截并后台常驻。'
+                  : '打开 Windows PowerShell 粘贴回车即可，自动创建虚拟环境并后台常驻。'}
+              </div>
+            </div>
+            <div className="rwb-acct-row-right">
+              <button
+                type="button"
+                className="rwb-acct-accent-btn"
+                disabled={!mcpEnabled || generatingCmd}
+                onClick={() => void handleGenerateAndCopyCmd()}
+                data-bridge-copy-cmd=""
+              >
+                {generatingCmd ? '生成中…' : `复制 ${osTab === 'macos' ? 'macOS' : 'Windows'} 一键命令`}
+              </button>
+            </div>
+          </div>
+
+          {installCmd ? (
+            <div className="rwb-acct-create">
+              <code className="rwb-acct-cmd-box">{installCmd}</code>
+              <div className="rwb-acct-meta">
+                已为你签发一条永久个人令牌并嵌入上述命令（可在「设置 → 账号 → 个人令牌」随时吊销）。
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </section>
+
+      <section className="rwb-acct-group" aria-label="本机数据源清单">
+        <div className="rwb-acct-group-head">
+          <h2 className="rwb-acct-group-title">本机数据源清单（每账号完全隔离）</h2>
+        </div>
+        <div className="rwb-acct-card">
+          {LOCAL_BRIDGE_SOURCE_CATALOG.map((item) => {
+            const ready = connected && sourceSet.has(item.id);
+            return (
+              <div key={item.id} className="rwb-acct-row">
+                <div className="rwb-acct-row-main">
+                  <div className="rwb-acct-row-title">
+                    <span>{item.name}</span>
+                    <span className="rwb-acct-meta rwb-acct-mono">{item.id}</span>
+                  </div>
+                  <div className="rwb-acct-meta">{item.hint}</div>
+                </div>
+                <div className="rwb-acct-row-right">
+                  <span className={`rwb-acct-source-pill${ready ? ' is-ready' : ''}`}>
+                    <span className={`rwb-acct-dot${ready ? ' is-online' : ''}`} aria-hidden="true" />
+                    {ready ? '已就绪' : connected ? '未检测到' : '待连接'}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+          {extraSources.map((sourceId) => (
+            <div key={sourceId} className="rwb-acct-row">
+              <div className="rwb-acct-row-main">
+                <div className="rwb-acct-row-title">
+                  <span className="rwb-acct-mono">{sourceId}</span>
+                </div>
+                <div className="rwb-acct-meta">由本机桥接上报的自定义数据源</div>
+              </div>
+              <div className="rwb-acct-row-right">
+                <span className="rwb-acct-source-pill is-ready">
+                  <span className="rwb-acct-dot is-online" aria-hidden="true" />
+                  已就绪
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
 export function LocalDataBridgeSection({
   mcpEnabled,
   refreshTick,
   onBusyChange,
   showRefreshButton = false,
+  compactBridgeLink = false,
 }: {
   mcpEnabled: boolean;
   refreshTick: number;
   onBusyChange?: (busy: boolean) => void;
   showRefreshButton?: boolean;
+  compactBridgeLink?: boolean;
 }) {
   const [bridge, setBridge] = useState<BridgeStatusData | null>(null);
   const [tokens, setTokens] = useState<MCPTokenItem[]>([]);
@@ -554,11 +858,13 @@ export function LocalDataBridgeSection({
               )}
             </div>
             <div className="rwb-acct-row-right">
-              {bundleHref ? (
+              {compactBridgeLink ? (
+                <a className={connected ? 'rwb-sp-btn' : 'rwb-acct-accent-btn'} href="#/settings/data">
+                  {connected ? '管理数据源' : '前往配置'}
+                </a>
+              ) : bundleHref ? (
                 <a
-                  className="rwb-button"
-                  data-variant={connected ? 'secondary' : 'primary'}
-                  data-size="sm"
+                  className={connected ? 'rwb-sp-btn' : 'rwb-acct-accent-btn'}
                   href={bundleHref}
                   download="rwb-local-data-bridge.zip"
                   data-bridge-download=""

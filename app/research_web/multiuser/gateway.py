@@ -222,6 +222,7 @@ class DataBridgePollBody(StrictBody):
     mode: str = Field(default="standalone", min_length=3, max_length=16)
     sources: list[str] = Field(default_factory=list, max_length=128)
     wait_seconds: float = Field(default=25.0, ge=0.0, le=25.0)
+    cache_stats: dict[str, Any] | None = None
 
 
 class DataBridgeResultBody(StrictBody):
@@ -574,14 +575,15 @@ def create_gateway(
         client_ip = shield.resolve_client_ip(request)
         request.state.client_ip = client_ip
         supplied_origin = request.headers.get("origin")
-        bearer_bridge_status = request.url.path == "/api/server/data-bridge/status" and (
-            request.headers.get("authorization", "").lower().startswith("bearer ")
-        )
+        bearer_bridge_read = request.url.path in {
+            "/api/server/data-bridge/status",
+            "/api/server/data-bridge/client-bundle",
+        } and request.headers.get("authorization", "").lower().startswith("bearer ")
         machine = (
             (facade is not None and request.url.path in MACHINE_PATHS)
             or (fingpt is not None and request.url.path in FINGPT_MACHINE)
             or request.url.path in DATA_BRIDGE_MACHINE_PATHS
-            or bearer_bridge_status
+            or bearer_bridge_read
         )
         preflight = shield.check_request_preflight(request, client_ip, is_machine=machine)
         if not preflight.allowed:
@@ -957,6 +959,7 @@ def create_gateway(
             mode=body.mode,
             sources=body.sources,
             wait_seconds=body.wait_seconds,
+            cache_stats=body.cache_stats,
         )
         if job is None:
             return Response(status_code=204)
@@ -998,7 +1001,12 @@ def create_gateway(
 
     @app.get("/api/server/data-bridge/client-bundle")
     async def data_bridge_client_bundle(request: Request):
-        if request.state.user is None:
+        bearer_mode = request.headers.get("authorization", "").lower().startswith("bearer ")
+        if bearer_mode:
+            user_id = await asyncio.to_thread(_bridge_bearer_user_id, request)
+        elif request.state.user is not None:
+            user_id = request.state.user.id
+        else:
             return error("login_required", 401)
         prefix = _forwarded_prefix(request)
         xf_host = request.headers.get("x-forwarded-host", "").strip().lower()
@@ -1008,8 +1016,25 @@ def create_gateway(
             public_base = f"{scheme}://{xf_host}{prefix}"
         else:
             public_base = f"{origin}{prefix}"
+        preset_token: str | None = None
+        if not bearer_mode and request.query_params.get("auto_token") != "0" and facade is not None:
+            try:
+                raw_pat, _info = await asyncio.to_thread(
+                    facade.harness.tokens.create_token,
+                    user_id,
+                    label="本机数据源启动包",
+                    ttl_days=None,
+                )
+                preset_token = raw_pat
+            except AccountError:
+                log.warning("data_bridge_bundle_auto_token_skipped", user_id=user_id)
         project_root = Path(__file__).resolve().parents[3]
-        bundle = await asyncio.to_thread(build_client_bundle_zip, public_base, project_root)
+        bundle = await asyncio.to_thread(
+            build_client_bundle_zip,
+            public_base,
+            project_root,
+            preset_token=preset_token,
+        )
         return Response(
             content=bundle,
             media_type="application/zip",
@@ -1310,7 +1335,6 @@ def create_gateway(
                 "/api/research/report-projects",
                 "/api/research/automations",
                 "/api/research/automation-runs",
-                "/api/research/delivery-channels",
             )
         )
         if report_admin and (

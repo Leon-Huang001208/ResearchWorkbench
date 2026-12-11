@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import importlib
 import importlib.util
 import json
@@ -38,28 +39,206 @@ MAX_ROWS = 5000
 POLL_WAIT_SECONDS = 25.0
 REQUEST_TIMEOUT_SECONDS = 35.0
 DEFAULT_ENV_FILE = Path.home() / ".rwb-bridge.env"
+DEFAULT_CACHE_DIR = Path.home() / ".rwb-bridge" / "cache"
+DEFAULT_CACHE_MAX_MB = 2048
+
+_SHORT_TTL_CAPABILITIES = frozenset(
+    {
+        "realtime_quote",
+        "intraday_bars",
+        "market_snapshot",
+        "fund_flow",
+        "billboard",
+        "market_quote",
+    }
+)
+_MEDIUM_TTL_CAPABILITIES = frozenset(
+    {
+        "financial_news",
+        "announcements",
+        "macro_calendar",
+        "event_calendar",
+        "news",
+    }
+)
+
+
+def _ttl_for_capability(capability: str) -> float:
+    low = capability.strip().lower()
+    if low in _SHORT_TTL_CAPABILITIES or "realtime" in low or "quote" in low or "intraday" in low:
+        return 15.0
+    if low in _MEDIUM_TTL_CAPABILITIES or "news" in low or "announce" in low:
+        return 180.0
+    return 1800.0
+
+
+class LocalQueryCache:
+    """User-local disk cache (~/.rwb-bridge/cache) with per-capability TTL and LRU eviction."""
+
+    def __init__(
+        self,
+        cache_dir: Path | None = None,
+        *,
+        max_bytes: int | None = None,
+    ) -> None:
+        raw_dir = os.environ.get("RWB_BRIDGE_CACHE_DIR", "").strip()
+        self.cache_dir = cache_dir or (Path(raw_dir).expanduser() if raw_dir else DEFAULT_CACHE_DIR)
+        if max_bytes is None:
+            try:
+                mb = max(32, int(os.environ.get("RWB_BRIDGE_CACHE_MAX_MB", DEFAULT_CACHE_MAX_MB)))
+            except ValueError:
+                mb = DEFAULT_CACHE_MAX_MB
+            self.max_bytes = mb * 1024 * 1024
+        else:
+            self.max_bytes = max(1024 * 1024, int(max_bytes))
+        self.hits = 0
+        self.misses = 0
+
+    @staticmethod
+    def _key_for(query_payload: dict[str, Any]) -> str:
+        normalized = {
+            "capability": query_payload.get("capability"),
+            "source": query_payload.get("source"),
+            "parameters": query_payload.get("parameters") or {},
+        }
+        raw = json.dumps(normalized, sort_keys=True, ensure_ascii=False, default=str).encode(
+            "utf-8"
+        )
+        return hashlib.sha256(raw).hexdigest()
+
+    def get(self, query_payload: dict[str, Any]) -> dict[str, Any] | None:
+        if query_payload.get("bypass_cache"):
+            self.misses += 1
+            return None
+        path = self.cache_dir / f"{self._key_for(query_payload)}.json"
+        if not path.is_file() or path.is_symlink():
+            self.misses += 1
+            return None
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            expires_at = float(record.get("expires_at", 0.0))
+            if time.time() > expires_at:
+                path.unlink(missing_ok=True)
+                self.misses += 1
+                return None
+            result = record.get("result")
+            if not isinstance(result, dict):
+                self.misses += 1
+                return None
+            os.utime(path, None)
+            self.hits += 1
+            out = dict(result)
+            meta = dict(out.get("metadata") or {})
+            meta["local_cache_hit"] = True
+            out["metadata"] = meta
+            return out
+        except (OSError, ValueError, TypeError):
+            self.misses += 1
+            return None
+
+    def put(self, query_payload: dict[str, Any], result: dict[str, Any]) -> None:
+        if query_payload.get("bypass_cache"):
+            return
+        if not isinstance(result, dict) or result.get("status") not in {"complete", "partial"}:
+            return
+        capability = str(query_payload.get("capability") or "")
+        ttl = _ttl_for_capability(capability)
+        try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "cached_at": time.time(),
+                "expires_at": time.time() + ttl,
+                "capability": capability,
+                "result": result,
+            }
+            encoded = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+            if len(encoded) > min(self.max_bytes // 4, 8 * 1024 * 1024):
+                return
+            target = self.cache_dir / f"{self._key_for(query_payload)}.json"
+            tmp = self.cache_dir / f".tmp-{secrets.token_hex(6)}.json"
+            tmp.write_bytes(encoded)
+            os.replace(tmp, target)
+            self._evict_if_needed()
+        except OSError as exc:
+            log.debug("local_cache_write_skipped: %s", type(exc).__name__)
+
+    def _evict_if_needed(self) -> None:
+        try:
+            entries: list[tuple[float, int, Path]] = []
+            total = 0
+            for item in self.cache_dir.glob("*.json"):
+                if item.is_symlink() or not item.is_file():
+                    continue
+                st = item.stat()
+                total += st.st_size
+                entries.append((st.st_mtime, st.st_size, item))
+            if total <= self.max_bytes:
+                return
+            entries.sort(key=lambda row: row[0])
+            target_bytes = int(self.max_bytes * 0.85)
+            for _mtime, size, path in entries:
+                if total <= target_bytes:
+                    break
+                path.unlink(missing_ok=True)
+                total -= size
+        except OSError:
+            return
+
+    def clear(self) -> int:
+        removed = 0
+        if not self.cache_dir.is_dir():
+            return 0
+        for item in self.cache_dir.glob("*.json"):
+            try:
+                if not item.is_symlink() and item.is_file():
+                    item.unlink(missing_ok=True)
+                    removed += 1
+            except OSError:
+                continue
+        return removed
+
+    def stats(self) -> dict[str, int]:
+        entries = 0
+        total_bytes = 0
+        if self.cache_dir.is_dir():
+            for item in self.cache_dir.glob("*.json"):
+                try:
+                    if not item.is_symlink() and item.is_file():
+                        entries += 1
+                        total_bytes += item.stat().st_size
+                except OSError:
+                    continue
+        return {
+            "entries": entries,
+            "bytes": total_bytes,
+            "hits": self.hits,
+            "misses": self.misses,
+            "max_bytes": self.max_bytes,
+        }
 
 
 def load_local_env_file(path: Path = DEFAULT_ENV_FILE) -> None:
-    """Load simple KEY=VALUE lines from user-local env file without overriding set vars."""
-    try:
-        if not path.exists() or path.is_symlink() or not path.is_file():
-            return
-        if path.stat().st_size > 65536:
-            return
-        for raw_line in path.read_text(encoding="utf-8").splitlines():
-            line = raw_line.strip()
-            if not line or line.startswith("#") or "=" not in line:
+    """Load simple KEY=VALUE lines from user-local env and optional bundle preset."""
+    candidates = [path, Path(__file__).resolve().parent / ".rwb-bridge.preset.env"]
+    for candidate in candidates:
+        try:
+            if not candidate.exists() or candidate.is_symlink() or not candidate.is_file():
                 continue
-            key, val = line.split("=", 1)
-            key = key.strip()
-            val = val.strip()
-            if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
-                val = val[1:-1]
-            if key and key.isidentifier() and key not in os.environ and val:
-                os.environ[key] = val
-    except OSError as exc:
-        log.debug("local_env_file_skipped: %s", type(exc).__name__)
+            if candidate.stat().st_size > 65536:
+                continue
+            for raw_line in candidate.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, val = line.split("=", 1)
+                key = key.strip()
+                val = val.strip()
+                if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
+                    val = val[1:-1]
+                if key and key.isidentifier() and key not in os.environ and val:
+                    os.environ[key] = val
+        except OSError as exc:
+            log.debug("local_env_file_skipped: %s", type(exc).__name__)
 
 
 def _platform_name() -> str:
@@ -94,7 +273,13 @@ def _rwb_available() -> bool:
 class LocalExecutor:
     """Executes DataHub BusinessQuery payloads locally on this workstation."""
 
-    def __init__(self, mode: str = "auto", *, data_home: Path | None = None):
+    def __init__(
+        self,
+        mode: str = "auto",
+        *,
+        data_home: Path | None = None,
+        cache: LocalQueryCache | None = None,
+    ):
         if mode == "auto":
             self.mode = "rwb" if _rwb_available() else "standalone"
         elif mode in {"rwb", "standalone"}:
@@ -106,6 +291,7 @@ class LocalExecutor:
                 "RESEARCH_DATA_HOME", str(Path.home() / ".research-workbench/research-web")
             )
         )
+        self.cache = cache if cache is not None else LocalQueryCache()
 
     def detect_sources(self) -> list[str]:
         if self.mode == "rwb":
@@ -168,9 +354,16 @@ class LocalExecutor:
         return sorted(set(sources))
 
     def execute(self, query_payload: dict[str, Any]) -> dict[str, Any]:
-        if self.mode == "rwb":
-            return self._execute_rwb(query_payload)
-        return self._execute_standalone(query_payload)
+        cached = self.cache.get(query_payload)
+        if cached is not None:
+            return cached
+        result = (
+            self._execute_rwb(query_payload)
+            if self.mode == "rwb"
+            else self._execute_standalone(query_payload)
+        )
+        self.cache.put(query_payload, result)
+        return result
 
     def _execute_rwb(self, query_payload: dict[str, Any]) -> dict[str, Any]:
         from app.research_web.datahub import providers
@@ -477,16 +670,20 @@ class BridgeHTTPClient:
         mode: str,
         sources: list[str],
         wait_seconds: float = POLL_WAIT_SECONDS,
+        cache_stats: dict[str, Any] | None = None,
     ) -> tuple[int, dict[str, Any] | None]:
+        body: dict[str, Any] = {
+            "client_id": self.client_id,
+            "host_platform": _platform_name(),
+            "mode": mode,
+            "sources": sources,
+            "wait_seconds": wait_seconds,
+        }
+        if cache_stats is not None:
+            body["cache_stats"] = cache_stats
         return self._post_json(
             "/api/server/data-bridge/poll",
-            {
-                "client_id": self.client_id,
-                "host_platform": _platform_name(),
-                "mode": mode,
-                "sources": sources,
-                "wait_seconds": wait_seconds,
-            },
+            body,
             timeout=wait_seconds + 15.0,
         )
 
@@ -529,7 +726,15 @@ def run_once(
 ) -> bool:
     """Execute one poll cycle. Returns True if a job was processed."""
     sources = executor.detect_sources()
-    status, payload = client.poll(mode=executor.mode, sources=sources, wait_seconds=wait_seconds)
+    cache = getattr(executor, "cache", None)
+    poll_kwargs: dict[str, Any] = {
+        "mode": executor.mode,
+        "sources": sources,
+        "wait_seconds": wait_seconds,
+    }
+    if cache is not None and isinstance(client, BridgeHTTPClient):
+        poll_kwargs["cache_stats"] = cache.stats()
+    status, payload = client.poll(**poll_kwargs)
     if status == 204 or payload is None:
         return False
     if status != 200:
@@ -578,6 +783,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="仅检测本机可用数据源并打印 JSON，不连接服务器",
     )
     parser.add_argument(
+        "--clear-cache",
+        action="store_true",
+        help="清空本机查询缓存（~/.rwb-bridge/cache）后退出",
+    )
+    parser.add_argument(
         "--once",
         action="store_true",
         help="只执行一轮轮询（便于调试）",
@@ -593,6 +803,10 @@ def main(argv: list[str] | None = None) -> int:
     load_local_env_file()
     args = build_parser().parse_args(argv)
     executor = LocalExecutor(mode=args.mode)
+    if args.clear_cache:
+        removed = executor.cache.clear()
+        print(json.dumps({"cleared": removed, "cache_dir": str(executor.cache.cache_dir)}))
+        return 0
     sources = executor.detect_sources()
     if args.check:
         print(
@@ -601,6 +815,7 @@ def main(argv: list[str] | None = None) -> int:
                     "platform": _platform_name(),
                     "mode": executor.mode,
                     "sources": sources,
+                    "cache": executor.cache.stats(),
                 },
                 ensure_ascii=False,
                 indent=2,

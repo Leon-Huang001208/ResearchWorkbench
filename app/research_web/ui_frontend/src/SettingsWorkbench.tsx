@@ -14,7 +14,7 @@ import {
   ToggleSwitch,
 } from './components';
 import { hasShellIcon, ShellIcon } from './icons';
-import { LocalDataBridgeSection } from './AccountHistoryWorkspace';
+import { LocalDataBridgeSection, TenantLocalDataSourcesPanel } from './AccountHistoryWorkspace';
 import { OperationsWorkspace } from './OperationsWorkspace';
 import { ProgressWorkspace } from './ProgressWorkspace';
 import type { OperationsWorkspaceProps, ProgressWorkspaceProps } from './workspace-types';
@@ -1900,7 +1900,7 @@ function AccountSettingsTab({
               <span className="rwb-sp-row-desc">
                 {stats.loading
                   ? '正在读取在线设备数…'
-                  : `当前在线 ${stats.activeSessions ?? 1} 台设备 · 退出登录不会停止正在运行的研究。`}
+                  : `当前在线 ${stats.activeSessions ?? 1} 台设备 · 支持随时撤销其他设备的登录会话。`}
               </span>
             </div>
             <div className="rwb-sp-row-control">
@@ -1933,7 +1933,12 @@ function AccountSettingsTab({
         </div>
       </div>
 
-      <LocalDataBridgeSection mcpEnabled={mcpEnabled} refreshTick={0} showRefreshButton />
+      <LocalDataBridgeSection
+        mcpEnabled={mcpEnabled}
+        refreshTick={0}
+        showRefreshButton
+        compactBridgeLink={!account.primary}
+      />
     </div>
   );
 }
@@ -1968,11 +1973,7 @@ type ModelProfileDraft = {
 
 function isRestrictedCustomModelProvider(): boolean {
   const dataset = globalThis.document?.documentElement?.dataset;
-  return Boolean(
-    dataset?.rwbModelPolicy === 'official-only' ||
-      dataset?.rwbPrimary === 'false' ||
-      (Boolean((globalThis as Record<string, unknown>).__RWB_ACCOUNT__) && dataset?.rwbPrimary !== 'true'),
-  );
+  return dataset?.rwbModelPolicy === 'official-only';
 }
 
 type QuickAddPreset = {
@@ -8095,7 +8096,7 @@ export function SettingsWorkbench({
     {
       id: 'docs',
       label: '项目文档',
-      href: '/api/research/documentation/index.html',
+      href: `${((globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__ || '')}/api/research/documentation/index.html`,
       group: '项目',
       icon: 'document',
       active: false,
@@ -8351,7 +8352,11 @@ export function SettingsWorkbench({
 
               {activeId === 'data' ? (
                 <div className="rwb-settings-stack" data-settings-data-group="">
-                  {connections?.sources ? (
+                  {account && !account.primary ? (
+                    <TenantLocalDataSourcesPanel
+                      mcpEnabled={account.mcp_readonly_enabled !== false}
+                    />
+                  ) : connections?.sources ? (
                     <DataSourcesSettingsTab
                       connections={connections}
                       selectedConnectionId={selectedConnectionId}

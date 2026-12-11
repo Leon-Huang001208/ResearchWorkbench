@@ -3254,7 +3254,7 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                       className="rwb-button"
                       data-variant="primary"
                       data-size="sm"
-                      href="#/account"
+                      href="#/settings/data"
                     >
                       前往账号与设备
                     </a>

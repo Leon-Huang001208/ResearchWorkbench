@@ -415,7 +415,7 @@ export function mountGlobalQuickSearch({
       lastIndexSig = '';
       indicesTrack.classList.remove('is-scrolling');
       indicesTrack.innerHTML = bridgeOffline
-        ? '<a class="rwb-dock-placeholder" href="#/account">未连接本机数据源 · 前往「账号与设备」下载启动包</a>'
+        ? '<a class="rwb-dock-placeholder" href="#/settings/data">未连接本机数据源 · 前往「设置 → 数据源」一键连接</a>'
         : '<span class="rwb-dock-placeholder">暂未取得全球主要指数，点右侧刷新重试</span>';
       return;
     }

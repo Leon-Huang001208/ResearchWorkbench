@@ -44,11 +44,8 @@ _BLOCKED = (
     "/api/research/mcp",
     "/api/research/automations",
     "/api/research/automation-runs",
-    "/api/research/delivery-channels",
     "/api/research/data/connections",
-    "/api/research/data/warehouse",
     "/api/research/hot",
-    "/api/research/operations",
     "/api/research/resident",
     "/api/research/report-projects",
     "/api/research/report-runs",
@@ -62,13 +59,13 @@ def enabled() -> bool:
 
 
 def custom_model_providers_restricted() -> bool:
-    """Non-primary tenant backends restrict model connections to official-only."""
-    return enabled() and os.environ.get("RWB_TENANT_PRIMARY") != "1"
+    """Each tenant manages their own isolated model providers (official & openai-compatible)."""
+    return False
 
 
 def local_data_bridge_required() -> bool:
     """Non-primary tenant backends fetch all DataHub sources via the user's own local bridge."""
-    return custom_model_providers_restricted()
+    return enabled() and os.environ.get("RWB_TENANT_PRIMARY") != "1"
 
 
 def enforce_document_mode(mode: str) -> None:
