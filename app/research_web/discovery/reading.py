@@ -400,6 +400,15 @@ async def build_feed(reader, previous, horizon, acquired, event_limit=60, *, cls
     freshness["sources"] = source_health
     lane_statuses = [freshness["events"]["status"], freshness["news"]["status"]]
     if all(status == "unavailable" for status in lane_statuses) and not previous:
+        from ..datahub.bridge_client import bridge_status
+        from ..tenant_policy import local_data_bridge_required
+
+        if local_data_bridge_required() and not (bridge_status() or {}).get("connected"):
+            raise DiscoveryError(
+                "尚未连接本机数据源，请前往「账号与设备」下载并运行启动包。",
+                "local_data_bridge_offline",
+                503,
+            )
         raise DiscoveryError("发现来源暂不可用，请稍后重试", "discovery_source_unavailable", 502)
     themes = values["news"] + values["events"]
     any_ready = any(status in {"ready", "empty"} for status in lane_statuses)

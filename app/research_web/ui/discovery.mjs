@@ -43,6 +43,9 @@ export function discoveryItems(s) {
 export function discoveryEmptyState(s) {
   const lane = Array.isArray(s.feed?.news) && Array.isArray(s.feed?.events) ? (s.view === 'events' ? s.feed.events : s.feed.news) : list(s.feed?.themes);
   if (s.loading) return {title:'正在读取线索…',code:'loading'};
+  if (s.error && !lane.length && (s.errorCode === 'local_data_bridge_offline' || s.errorCode === 'local_data_bridge_required')) {
+    return {title:'尚未连接本机数据源',code:'bridge_offline'};
+  }
   if (s.error && !lane.length) return {title:'来源暂不可用',code:'source_error'};
   if (!lane.length) return {title:'当前来源暂无资料',code:'source_empty'};
   if (s.filters?.watchlist && !lane.some(item=>list(item.assets).length)) return {title:'来源未提供可核验资产关联',code:'association_unknown'};
@@ -88,7 +91,7 @@ function restorePrepareBody(draft, record) {
 }
 
 export function createDiscoveryController({ api, onChange = () => {}, onNavigate = () => {}, makeID = () => globalThis.crypto.randomUUID(), logger = safeLog } = {}) {
-  const state = { filters: {}, watchlists: [], scenarios: [], scenarioError: '', active: false, horizon: 'medium', feed: null, loading: false, error: '', query: '', view: 'news', publisher: '', associatedFeeds: {}, associationEvent: '', associationBusy: false, associationError: '', selected: '', chain: 0, tab: 'evidence', handoffs: [], historyError: '', tracks: [], tracksAvailable: null, tracksError: '', schedulerState: '', drawer: null, researchDrafts: {}, trackDrafts: {} };
+  const state = { filters: {}, watchlists: [], scenarios: [], scenarioError: '', active: false, horizon: 'medium', feed: null, loading: false, error: '', errorCode: '', query: '', view: 'news', publisher: '', associatedFeeds: {}, associationEvent: '', associationBusy: false, associationError: '', selected: '', chain: 0, tab: 'evidence', handoffs: [], historyError: '', tracks: [], tracksAvailable: null, tracksError: '', schedulerState: '', drawer: null, researchDrafts: {}, trackDrafts: {} };
   let generation = 0;
   let feedAbort;
   let tracksAbort;
@@ -140,7 +143,7 @@ export function createDiscoveryController({ api, onChange = () => {}, onNavigate
   async function load(refresh = false) {
     feedAbort?.abort(); feedAbort = new AbortController();
     const ticket = ++generation; const horizon = state.horizon;
-    state.loading = true; state.error = ''; changed();
+    state.loading = true; state.error = ''; state.errorCode = ''; changed();
     try {
       const result = await api.discoveryFeed(horizon, refresh, { signal: feedAbort.signal });
       if (ticket !== generation || !state.active || horizon !== state.horizon) return;
@@ -149,7 +152,9 @@ export function createDiscoveryController({ api, onChange = () => {}, onNavigate
       if (!result.themes.some(item => item.id === state.selected)) { state.selected = result.themes[0]?.id || ''; state.chain = 0; }
     } catch (error) {
       if (ticket !== generation || error.name === 'AbortError') return;
-      state.error = error.message || '来源暂不可用，已有资料仍保留。'; logger('discovery_feed_read_failed', { code: error.code || 'request_failed' });
+      state.error = error.message || '来源暂不可用，已有资料仍保留。';
+      state.errorCode = typeof error?.code === 'string' ? error.code : '';
+      logger('discovery_feed_read_failed', { code: error.code || 'request_failed' });
     } finally { if (ticket === generation) { state.loading = false; changed(); } }
   }
   async function activate() {

@@ -602,6 +602,23 @@ def resolve(
                 )
             )
             raise StoreError(message, unsupported_code, 400)
+        has_bridge_offline = any(
+            sources[source_id]["readiness"].get("failure_code") == "local_data_bridge_offline"
+            for source_id in ordered
+        )
+        all_bridge_offline = has_bridge_offline and all(
+            sources[source_id]["readiness"].get("failure_code") == "local_data_bridge_offline"
+            or not binding_by_source[source_id]["implemented"]
+            or sources[source_id]["readiness"].get("integration_state") == "disabled"
+            for source_id in ordered
+        )
+        if all_bridge_offline:
+            log.info("datahub_local_bridge_offline", capability=query.capability)
+            raise StoreError(
+                "尚未连接本机数据源，请前往「账号与设备」下载并运行启动包。",
+                "local_data_bridge_offline",
+                503,
+            )
         code = (
             "data_capability_unavailable"
             if any(binding_by_source[source_id]["implemented"] for source_id in ordered)

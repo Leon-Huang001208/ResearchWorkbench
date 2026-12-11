@@ -848,3 +848,38 @@ async def test_service_only_cold_web_and_frozen_mcp_read(tmp_path, attached):
             if guard is not None:
                 os.close(guard)
     assert not (state / "owner.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_non_primary_tenant_uses_private_credential_home_outside_data_root(
+    tmp_path, fake_processes, monkeypatch
+):
+    from app.research_web.credential_backend import (
+        PrivateFileCredentialBackend,
+        default_credential_backend,
+    )
+
+    pool = runtime.RuntimePool(config(tmp_path))
+    alice, bob = str(uuid4()), str(uuid4())
+    try:
+        await pool.backend_for(alice)
+        await pool.backend_for(bob)
+        envs = {
+            item.kwargs["env"]["RWB_TENANT_USER"]: item.kwargs["env"]
+            for item in fake_processes
+            if "RWB_TENANT_USER" in item.kwargs.get("env", {})
+        }
+        alice_cred = Path(envs[alice]["RESEARCH_CREDENTIAL_HOME"])
+        bob_cred = Path(envs[bob]["RESEARCH_CREDENTIAL_HOME"])
+        assert alice_cred == tmp_path / "server/users" / alice / "credentials"
+        assert bob_cred == tmp_path / "server/users" / bob / "credentials"
+        assert alice_cred != bob_cred
+        assert not str(alice_cred).startswith(envs[alice]["RESEARCH_DATA_HOME"])
+        assert (alice_cred.stat().st_mode & 0o777) == 0o700
+        monkeypatch.setenv("RESEARCH_CREDENTIAL_HOME", str(alice_cred))
+        backend = default_credential_backend()
+        assert isinstance(backend, PrivateFileCredentialBackend)
+        backend.set_password("rwb-test", "tenant-key", "secret-val")
+        assert backend.get_password("rwb-test", "tenant-key") == "secret-val"
+    finally:
+        await pool.close()

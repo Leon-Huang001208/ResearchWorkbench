@@ -3221,29 +3221,54 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
             </div>
           ) : !displayedThemes.length ? (() => {
             const emptyCode = discovery.emptyState?.code || (props.error && !allThemes.length ? 'source_error' : 'filtered_empty');
+            const isBridgeOffline = emptyCode === 'bridge_offline';
             const isSourceError = emptyCode === 'source_error';
             const isSourceEmpty = emptyCode === 'source_empty';
-            const emptyTitle = isSourceError
-              ? '实时资讯暂不可用'
-              : isSourceEmpty
-                ? '暂无实时资讯'
-                : emptyCode === 'association_unknown'
-                  ? discovery.emptyState?.title || '来源未提供可核验资产关联'
-                  : '暂无匹配的资讯';
-            const emptyDesc = isSourceError
-              ? props.error || '上游资讯源响应超时或暂时不可达，可稍后手动重试。'
-              : isSourceEmpty
-                ? '当前来源暂未返回最新内容，可稍后刷新查看。'
-                : emptyCode === 'association_unknown'
-                  ? '无法据此判断是否涉及自选。可取消自选筛选阅读原始资讯，不把缺关联解释为没有自选资讯。'
-                  : '尝试更换关键词，或切换分类查看全部实时资讯。';
+            const emptyTitle = isBridgeOffline
+              ? '尚未连接本机数据源'
+              : isSourceError
+                ? '实时资讯暂不可用'
+                : isSourceEmpty
+                  ? '暂无实时资讯'
+                  : emptyCode === 'association_unknown'
+                    ? discovery.emptyState?.title || '来源未提供可核验资产关联'
+                    : '暂无匹配的资讯';
+            const emptyDesc = isBridgeOffline
+              ? '当前账号使用你电脑本地的数据源。运行启动包后，实时资讯、行情与 Wind / 天软将自动接入。'
+              : isSourceError
+                ? props.error || '上游资讯源响应超时或暂时不可达，可稍后手动重试。'
+                : isSourceEmpty
+                  ? '当前来源暂未返回最新内容，可稍后刷新查看。'
+                  : emptyCode === 'association_unknown'
+                    ? '无法据此判断是否涉及自选。可取消自选筛选阅读原始资讯，不把缺关联解释为没有自选资讯。'
+                    : '尝试更换关键词，或切换分类查看全部实时资讯。';
             const triggerRefresh = () =>
               props.onDiscoveryAction ? props.onDiscoveryAction('refresh') : props.onRefresh?.();
             return (
               <section className="d-empty" role={isSourceError ? 'alert' : 'status'}>
                 <h2>{emptyTitle}</h2>
                 <p>{emptyDesc}</p>
-                {isSourceError || isSourceEmpty ? (
+                {isBridgeOffline ? (
+                  <div className="d-empty-actions">
+                    <a
+                      className="rwb-button"
+                      data-variant="primary"
+                      data-size="sm"
+                      href="#/account"
+                    >
+                      前往账号与设备
+                    </a>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={Boolean(props.loading)}
+                      data-discovery-action="refresh"
+                      onClick={triggerRefresh}
+                    >
+                      {props.loading ? '检测中…' : '重新检测'}
+                    </Button>
+                  </div>
+                ) : isSourceError || isSourceEmpty ? (
                   <Button
                     variant="ghost"
                     size="sm"

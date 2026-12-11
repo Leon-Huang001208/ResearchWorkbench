@@ -1908,6 +1908,20 @@
   margin-block-start: 0.5rem;
 }
 
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-news-page .d-empty .d-empty-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-news-page .d-empty .d-empty-actions .rwb-button {
+  margin-block-start: 0;
+  text-decoration: none;
+}
+
 [data-rwb-react-intel="true"] .rwb-hot-briefing-card.is-skel,
 [data-rwb-react-intel="true"] .rwb-cal-day-card.is-skel {
   pointer-events: none;

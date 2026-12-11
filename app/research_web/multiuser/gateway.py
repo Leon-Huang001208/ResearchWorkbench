@@ -370,6 +370,7 @@ def create_gateway(
     @app.get("/robots.txt")
     async def robots_txt():
         return _apply_extra_headers(PlainTextResponse(ROBOTS_TXT_BODY))
+
     if fingpt is not None:
 
         @app.get("/.well-known/openid-configuration")
@@ -988,7 +989,12 @@ def create_gateway(
             user_id = request.state.user.id
         else:
             return error("login_required", 401)
-        return await data_bridge.status(user_id)
+        status = await data_bridge.status(user_id)
+        primary_user_id = getattr(pool, "primary_user_id", None)
+        if primary_user_id is None:
+            primary_storage = getattr(getattr(pool, "config", None), "primary_storage", None)
+            primary_user_id = getattr(primary_storage, "user_id", None)
+        return {**status, "required": user_id != primary_user_id}
 
     @app.get("/api/server/data-bridge/client-bundle")
     async def data_bridge_client_bundle(request: Request):

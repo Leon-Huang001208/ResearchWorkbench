@@ -512,6 +512,10 @@ def test_client_bundle_endpoint_and_local_env_loader(tmp_path: Path, monkeypatch
             headers={"X-Forwarded-Prefix": "/rwb"},
         )
         assert resp.status_code == 200
+        status_resp = client.get("/api/server/data-bridge/status")
+        assert status_resp.status_code == 200
+        assert status_resp.json()["required"] is True
+        assert status_resp.json()["connected"] is False
         assert resp.headers["content-type"] == "application/zip"
         with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
             names = set(zf.namelist())
@@ -533,3 +537,33 @@ def test_client_bundle_endpoint_and_local_env_loader(tmp_path: Path, monkeypatch
         tok_body = tok_resp.json()
         assert tok_body["token"].startswith("rwb_pat_")
         assert tok_body["item"]["expires_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_bridge_offline_returns_explicit_code_in_broker_and_discovery(monkeypatch):
+    from app.research_web.client import RuntimeFailure
+    from app.research_web.datahub import bridge_client, broker
+    from app.research_web.datahub.contracts import BusinessQuery
+    from app.research_web.discovery.models import DiscoveryError
+    from app.research_web.discovery.reading import build_feed
+    from app.research_web.store import StoreError
+
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    monkeypatch.delenv("RWB_TENANT_PRIMARY", raising=False)
+    monkeypatch.setattr(
+        bridge_client, "bridge_status", lambda **_k: {"connected": False, "sources": []}
+    )
+
+    query = BusinessQuery(capability="search_news", parameters={"limit": 10})
+    with pytest.raises(StoreError) as exc:
+        broker.resolve(query)
+    assert exc.value.code == "local_data_bridge_offline"
+    assert exc.value.status == 503
+
+    async def failing_reader(*_args, **_kwargs):
+        raise RuntimeFailure("offline", "local_data_bridge_offline")
+
+    with pytest.raises(DiscoveryError) as disc_exc:
+        await build_feed(failing_reader, None, "medium", "2026-12-11T00:00:00Z", 20)
+    assert disc_exc.value.code == "local_data_bridge_offline"
+    assert disc_exc.value.status == 503

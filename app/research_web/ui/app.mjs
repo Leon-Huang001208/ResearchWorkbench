@@ -4600,6 +4600,29 @@ window.addEventListener('scroll', event => {
 document.querySelector('.skip-link').addEventListener('click', (event) => { event.preventDefault(); document.querySelector('#main')?.focus(); });
 window.addEventListener('unhandledrejection', (event) => { event.preventDefault(); safeLog('unhandled_async_error'); state.error = '操作出现异常，请刷新状态后重试。'; render(); });
 void syncAppearanceFromServer();
+const rawInitialHash = String(location.hash || '').trim();
+if ((!rawInitialHash || rawInitialHash === '#' || rawInitialHash === '#/') && typeof fetch === 'function') {
+  try {
+    const landingKey = 'rwb.bridge-landing.v1';
+    const seen = typeof sessionStorage !== 'undefined' && sessionStorage.getItem(landingKey) === '1';
+    if (!seen) {
+      const base = String(globalThis.__RWB_BASE_PATH__ || '');
+      const bridgeRes = await fetch(`${base}/api/server/data-bridge/status`, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (bridgeRes.ok) {
+        const bridgeInfo = await bridgeRes.json();
+        if (bridgeInfo && bridgeInfo.required === true && bridgeInfo.connected !== true) {
+          try { sessionStorage.setItem(landingKey, '1'); } catch {}
+          location.hash = '#/account';
+        }
+      }
+    }
+  } catch {
+    // Non-multiuser or offline check: continue to default home route.
+  }
+}
 const researchEntry = ['fingpt', 'qa', 'specialist'].includes(parseRoute(location.hash).page);
 if (researchEntry) await loadCatalog(['runtime']);
 await showRoute();

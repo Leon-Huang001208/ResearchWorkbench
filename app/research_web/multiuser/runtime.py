@@ -392,7 +392,13 @@ class RuntimePool:
         os.replace(temporary, owner)
 
     def _environment(
-        self, root: Path, state: Path, web_port: int, runtime_port: int | None
+        self,
+        root: Path,
+        state: Path,
+        web_port: int,
+        runtime_port: int | None,
+        *,
+        credentials_root: Path | None = None,
     ) -> dict[str, str]:
         return {
             "PATH": os.pathsep.join(
@@ -414,6 +420,11 @@ class RuntimePool:
             "PYTHONDONTWRITEBYTECODE": "1",
             "LOG_DIR": str(root / "logs"),
             "RESEARCH_DATA_HOME": str(root),
+            **(
+                {"RESEARCH_CREDENTIAL_HOME": str(credentials_root)}
+                if credentials_root is not None
+                else {}
+            ),
             "RESEARCH_RUN_MODE": "web-prod",
             "RESEARCH_PROJECT_ROOT": str(self.config.project),
             "OBJECT_STORAGE_PATH": str(root / "objects"),
@@ -627,9 +638,12 @@ class RuntimePool:
                 primary.assert_held()
                 root = primary.data_root
                 _directory(root, create=False)
+                credentials_root: Path | None = None
             else:
                 primary = None
                 _directory(root)
+                credentials_root = user_root / "credentials"
+                _directory(credentials_root)
             _directory(state)
             if (state / "owner.json").exists() or (state / "owner.json").is_symlink():
                 raise RuntimeErrorSafe("runtime_stale_owner")
@@ -661,7 +675,9 @@ class RuntimePool:
             record_owned = True
             self._instances[user] = entry
             _create_private(state / "gateway.key", entry.backend.key.encode("ascii"))
-            environment = self._environment(root, state, web_port, runtime_port)
+            environment = self._environment(
+                root, state, web_port, runtime_port, credentials_root=credentials_root
+            )
             environment.pop("RWB_TENANT_PRIMARY", None)
             environment.update(
                 RWB_TENANT_GENERATION=entry.generation,
@@ -952,7 +968,11 @@ class RuntimePool:
             web_port=web_port,
             runtime_port=runtime_port,
         )
-        environment = self._environment(root, entry.state, web_port, runtime_port)
+        credentials_root = self.config.root / "users" / entry.user / "credentials"
+        _directory(credentials_root)
+        environment = self._environment(
+            root, entry.state, web_port, runtime_port, credentials_root=credentials_root
+        )
         environment.update(
             RWB_TENANT_GENERATION=entry.generation,
             RWB_TENANT_MANAGER_INSTANCE=self.instance,
