@@ -36,7 +36,6 @@ from ..aihot_routes import router as aihot_router
 from ..documentation import DOCUMENT_NAMES
 from ..mcp_facade.config import MACHINE_PATHS
 from ..mcp_facade.config import enabled as mcp_feature_enabled
-from ..mcp_facade.harness import HarnessTokenStore
 from ..plugins import PluginError
 from .accounts import SESSION_TTL_SECONDS, AccountError, AccountStore
 from .data_bridge import DataBridgeError, LocalDataBridgeBroker
@@ -383,7 +382,7 @@ def create_gateway(
     configure_plugins(app, accounts, pool, client)
     app.include_router(plugin_router)
     data_bridge = LocalDataBridgeBroker()
-    bridge_tokens = facade.harness.tokens if facade is not None else HarnessTokenStore(accounts)
+    bridge_tokens = facade.harness.tokens if facade is not None else None
     app.state.data_bridge = data_bridge
     # One server-owned news store, outside every user's DSH/data/credential namespace.
     # Constructing the default bridge does no I/O and never starts a runtime or DB.
@@ -841,6 +840,8 @@ def create_gateway(
         return {"ok": True}
 
     def _bridge_bearer_user_id(request: Request) -> str:
+        if bridge_tokens is None:
+            raise DataBridgeError("data_bridge_disabled", 404)
         header = request.headers.get("authorization", "").strip()
         if not header.lower().startswith("bearer "):
             raise AccountError("invalid_mcp_token", 401)
