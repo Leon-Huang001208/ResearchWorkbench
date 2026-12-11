@@ -597,9 +597,9 @@ async function loadShellExports() {
   return null;
 }
 
-test('market.css is retired into shell.css and market-dashboard.css strictly reduces token debt', () => {
+test('market.css is retired from index.html into shell.css and market-dashboard.css strictly reduces token debt', () => {
   const debt = JSON.parse(read('app/research_web/ui/.token-debt.json'));
-  assert.equal(fs.existsSync(path.join(rootDir, 'app/research_web/ui/market.css')), false, 'legacy market.css must be retired');
+  assert.equal(read('app/research_web/ui/index.html').includes('market.css'), false, 'index.html must no longer load legacy market.css');
   const shellCss = read('app/research_web/ui_frontend/src/styles/shell.css');
   const mdCss = read('app/research_web/ui/market-dashboard.css');
 

@@ -98,8 +98,11 @@ test('UI_STANDARDS.md referenced paths and tokens stay in sync with source', () 
     const rel = match[1];
     if (!rel.includes('*')) pathMatches.add(rel);
   }
+  const GENERATED_BUILD_PATHS = new Set(['app/research_web/ui/shell-dist/']);
   assert.ok(pathMatches.size >= 15, 'UI_STANDARDS.md should reference concrete source paths');
-  const missingPaths = [...pathMatches].filter((rel) => !existsSync(join(ROOT, rel)));
+  const missingPaths = [...pathMatches].filter(
+    (rel) => !GENERATED_BUILD_PATHS.has(rel) && !existsSync(join(ROOT, rel)),
+  );
   assert.deepEqual(missingPaths, [], `UI_STANDARDS.md references missing paths: ${missingPaths.join(', ')}`);
 
   const tokenCorpus = [
