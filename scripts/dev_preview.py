@@ -1249,6 +1249,32 @@ class DevPreviewMiddleware:
             self._expected_port = None
             self._expected_authority = None
             self._base_private_origin = None
+        self._dev_users: dict[str, dict[str, Any]] = {
+            "dev-admin": {
+                "id": "dev-admin",
+                "username": "admin",
+                "email": "admin@example.com",
+                "role": "admin",
+                "enabled": True,
+                "active": True,
+                "primary": True,
+                "mcp_readonly_enabled": True,
+            },
+            "dev-user": {
+                "id": "dev-user",
+                "username": "testuser",
+                "email": "testuser@example.com",
+                "role": "user",
+                "enabled": True,
+                "active": True,
+                "primary": False,
+                "mcp_readonly_enabled": True,
+            },
+        }
+        self._dev_mcp_tokens: dict[str, list[dict[str, Any]]] = {
+            "dev-admin": [],
+            "dev-user": [],
+        }
 
     @staticmethod
     def _parse_host_header(headers: Iterable[tuple[bytes, bytes]]) -> tuple[str, str] | None:
@@ -1280,15 +1306,25 @@ class DevPreviewMiddleware:
         return raw_host, parsed.hostname.lower()
 
     @staticmethod
-    def _has_cookie(scope: dict[str, Any], name: str, expected: str) -> bool:
+    def _get_cookie(scope: dict[str, Any], name: str) -> str | None:
         for key, value in scope.get("headers", []):
             if key.lower() != b"cookie":
                 continue
             for part in value.decode("latin-1").split(";"):
                 k, sep, v = part.strip().partition("=")
-                if sep and k.strip() == name and v.strip() == expected:
-                    return True
-        return False
+                if sep and k.strip() == name:
+                    return v.strip()
+        return None
+
+    @staticmethod
+    def _has_cookie(scope: dict[str, Any], name: str, expected: str) -> bool:
+        return DevPreviewMiddleware._get_cookie(scope, name) == expected
+
+    def _current_dev_user(self, scope: dict[str, Any]) -> dict[str, Any]:
+        uid = self._get_cookie(scope, "rwb_dev_user")
+        if uid and uid in self._dev_users:
+            return dict(self._dev_users[uid])
+        return dict(self._dev_users["dev-admin"])
 
     @staticmethod
     async def _send_json_error(
@@ -1507,20 +1543,23 @@ class DevPreviewMiddleware:
         path = str(working_scope.get("path", ""))
 
         if method == "GET" and path == "/server-static/dev-session.mjs":
+            active_user = self._current_dev_user(working_scope)
+            is_primary = "true" if active_user.get("primary") else "false"
+            user_json = json.dumps(active_user, ensure_ascii=False)
             js_content = (
-                b"import { mountLegacyAccountMenu } from './account-menu.mjs';\n"
-                b"import { mountLegacyAccountWorkspace } from './account-workspace.mjs';\n"
-                b"import { safeLog } from '/static/core.mjs';\n"
-                b"const user = { id: 'dev-admin', username: 'admin', role: 'admin', active: true, primary: true };\n"
-                b"globalThis.__RWB_USER_ID__ = user.id;\n"
-                b"globalThis.__RWB_FINGPT_WORKSPACE__ = false;\n"
-                b"globalThis.__RWB_USER_ROLE__ = user.role;\n"
-                b"globalThis.__RWB_ACCOUNT__ = Object.freeze({ username: user.username, role: user.role, primary: true });\n"
-                b"document.documentElement.dataset.rwbPrimary = 'true';\n"
-                b"await import('/static/app.mjs');\n"
-                b"mountLegacyAccountMenu({ root: document.querySelector('#app'), user, logger: safeLog });\n"
-                b"mountLegacyAccountWorkspace({ root: document.querySelector('#app'), user, logger: safeLog });\n"
-            )
+                "import { mountLegacyAccountMenu } from './account-menu.mjs';\n"
+                "import { mountLegacyAccountWorkspace } from './account-workspace.mjs';\n"
+                "import { safeLog } from '/static/core.mjs';\n"
+                f"const user = {user_json};\n"
+                "globalThis.__RWB_USER_ID__ = user.id;\n"
+                "globalThis.__RWB_FINGPT_WORKSPACE__ = false;\n"
+                "globalThis.__RWB_USER_ROLE__ = user.role;\n"
+                "globalThis.__RWB_ACCOUNT__ = Object.freeze({ username: user.username, email: user.email, role: user.role, primary: Boolean(user.primary) });\n"
+                f"document.documentElement.dataset.rwbPrimary = '{is_primary}';\n"
+                "await import('/static/app.mjs');\n"
+                "mountLegacyAccountMenu({ root: document.querySelector('#app'), user, logger: safeLog });\n"
+                "mountLegacyAccountWorkspace({ root: document.querySelector('#app'), user, logger: safeLog });\n"
+            ).encode()
             await send(
                 {
                     "type": "http.response.start",
@@ -1566,14 +1605,8 @@ class DevPreviewMiddleware:
                     return
 
         logged_out = self._has_cookie(working_scope, "rwb_dev_logged_out", "1")
-        dev_user = {
-            "id": "dev-admin",
-            "username": "admin",
-            "role": "admin",
-            "enabled": True,
-            "active": True,
-            "primary": True,
-        }
+        dev_user = self._current_dev_user(working_scope)
+        is_primary = bool(dev_user.get("primary"))
         if method == "GET" and path == "/" and logged_out:
             await send(
                 {
@@ -1604,12 +1637,110 @@ class DevPreviewMiddleware:
                 200,
                 {
                     "user": dev_user,
-                    "primary": True,
+                    "primary": is_primary,
                     "fingpt_workspace": False,
                     "active_sessions": 1,
+                    "mcp_readonly_enabled": True,
                     "dev_preview": True,
                 },
             )
+            return
+        if method == "GET" and path == "/api/server/data-bridge/status":
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            await self._send_json_error(
+                send,
+                200,
+                {
+                    "connected": False,
+                    "sources": [],
+                    "required": not is_primary,
+                    "dev_preview": True,
+                },
+            )
+            return
+        if method == "GET" and path == "/api/server/data-bridge/client-bundle":
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            from app.research_web.multiuser.data_bridge import build_client_bundle_zip
+
+            bundle_origin = self.private_origin or f"http://127.0.0.1:{self.web_port}"
+            bundle = build_client_bundle_zip(bundle_origin, REPO_ROOT)
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 200,
+                    "headers": [
+                        (b"content-type", b"application/zip"),
+                        (
+                            b"content-disposition",
+                            b'attachment; filename="rwb-local-data-bridge.zip"',
+                        ),
+                        (b"cache-control", b"no-store"),
+                        (b"content-length", str(len(bundle)).encode("ascii")),
+                    ],
+                }
+            )
+            await send({"type": "http.response.body", "body": bundle, "more_body": False})
+            return
+        if path == "/api/server/me/mcp-tokens" and method in {"GET", "POST"}:
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            uid = str(dev_user["id"])
+            bucket = self._dev_mcp_tokens.setdefault(uid, [])
+            if method == "GET":
+                await self._send_json_error(send, 200, {"items": list(bucket), "dev_preview": True})
+                return
+            chunks = []
+            while True:
+                msg = await receive()
+                chunks.append(msg.get("body", b""))
+                if not msg.get("more_body", False):
+                    break
+            try:
+                body = json.loads(b"".join(chunks).decode("utf-8")) if chunks else {}
+            except (ValueError, UnicodeDecodeError):
+                body = {}
+            label = str(body.get("label") or "").strip()[:64] or "dev-preview-device"
+            import secrets as _secrets
+            from datetime import datetime
+
+            token_id = f"devtok-{_secrets.token_hex(6)}"
+            raw_token = f"rwb_pat_{_secrets.token_hex(24)}"
+            now_iso = datetime.now(UTC).isoformat()
+            item = {
+                "id": token_id,
+                "label": label,
+                "prefix": raw_token[:16],
+                "created_at": now_iso,
+                "last_used_at": None,
+                "expires_at": None,
+            }
+            bucket.insert(0, item)
+            await self._send_json_error(
+                send, 201, {"token": raw_token, "item": item, "dev_preview": True}
+            )
+            return
+        if method == "DELETE" and path.startswith("/api/server/me/mcp-tokens/"):
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            token_id = path.removeprefix("/api/server/me/mcp-tokens/").strip()
+            uid = str(dev_user["id"])
+            bucket = self._dev_mcp_tokens.setdefault(uid, [])
+            self._dev_mcp_tokens[uid] = [t for t in bucket if t.get("id") != token_id]
+            await self._send_json_error(send, 200, {"ok": True, "dev_preview": True})
             return
         if method == "POST" and path == "/api/server/me/password":
             chunks: list[bytes] = []
@@ -1652,7 +1783,7 @@ class DevPreviewMiddleware:
                 send,
                 200,
                 {
-                    "items": [dev_user],
+                    "items": [dict(u) for u in self._dev_users.values()],
                     "primary_user_id": "dev-admin",
                     "dev_preview": True,
                 },
@@ -1691,19 +1822,33 @@ class DevPreviewMiddleware:
                     {"error": {"code": "invalid_credentials", "message": "请输入账号和密码"}},
                 )
                 return
+            low = username.lower()
+            matched_user = None
+            for candidate in self._dev_users.values():
+                if low in {
+                    str(candidate.get("username", "")).lower(),
+                    str(candidate.get("email", "")).lower(),
+                }:
+                    matched_user = dict(candidate)
+                    break
+            if matched_user is None:
+                matched_user = {**self._dev_users["dev-user"], "username": username}
             raw_return = str(body.get("return_to") or "").strip()
             safe_return = (
                 raw_return
                 if raw_return.startswith("/") and not raw_return.startswith("//")
                 else "/"
             )
-            log.info("dev_preview_login", extra={"username": username})
+            log.info(
+                "dev_preview_login",
+                extra={"username": matched_user["username"], "user_id": matched_user["id"]},
+            )
             await self._send_json_error(
                 send,
                 200,
                 {
                     "ok": True,
-                    "user": {**dev_user, "username": username},
+                    "user": matched_user,
                     "return_to": safe_return,
                     "dev_preview": True,
                 },
@@ -1711,7 +1856,13 @@ class DevPreviewMiddleware:
                     (
                         b"set-cookie",
                         b"rwb_dev_logged_out=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict",
-                    )
+                    ),
+                    (
+                        b"set-cookie",
+                        f"rwb_dev_user={matched_user['id']}; Path=/; HttpOnly; SameSite=Strict".encode(
+                            "ascii"
+                        ),
+                    ),
                 ],
             )
             return
@@ -1750,7 +1901,7 @@ class DevPreviewMiddleware:
                 auth_html = auth_html_path.read_text(encoding="utf-8")
                 auth_html = auth_html.replace(
                     "请使用管理员为你创建的账号。会话和文件保存在服务器的个人空间。",
-                    f"开发预览模式（:{self.web_port}）：输入任意账号与密码（如 admin / preview）即可重新进入工作台。",
+                    f"开发预览模式（:{self.web_port}）：管理员用 admin，普通测试用户用 testuser（或 testuser@example.com），任意密码即可登录切换角色。",
                     1,
                 )
                 auth_bytes = auth_html.encode("utf-8")
