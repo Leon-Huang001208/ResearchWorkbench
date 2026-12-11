@@ -401,6 +401,11 @@ class AccountStore:
         if exists is not None:
             db.execute("UPDATE mcp_oauth_grants SET revoked=1 WHERE user_id=?", (user_id,))
             db.execute("UPDATE mcp_oauth_requests SET consumed=1 WHERE user_id=?", (user_id,))
+        pat_table = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mcp_api_tokens' LIMIT 1"
+        ).fetchone()
+        if pat_table is not None:
+            db.execute("UPDATE mcp_api_tokens SET revoked=1 WHERE user_id=?", (user_id,))
 
     def set_enabled(self, user_id: str, enabled: bool) -> Account:
         if not isinstance(enabled, bool):

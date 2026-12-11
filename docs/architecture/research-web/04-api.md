@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+> **2026-12-11 Harness MCP 与 Token 管理路由**：新增 `POST/GET /mcp/harness`、`GET/POST/DELETE /api/server/me/mcp-tokens*` 及管理员接口 `/api/server/users/{user_id}/mcp-tokens*`。
+
 > **2026-12-11 多用户登录与建号兼容**：`POST /api/server/login` 支持以 `username` 或绑定 `email`（上限 254 字符）登录同一账号，`POST /api/server/users` 支持可选 `email` 字段；未新增公开路由。
 
 > **2026-12-10 API 兼容说明**：`/api/research/events/calendar-feed` 与 `/api/research/discovery/research-docs(/detail)` 保持既有路由与响应结构兼容，仅补齐 `original_title` 中文映射与知丘详情附件/分节内容。

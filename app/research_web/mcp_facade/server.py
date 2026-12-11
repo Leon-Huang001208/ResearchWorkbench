@@ -25,6 +25,7 @@ from core.observability import get_logger
 from ..datahub.task_contracts import TASKS, business_directory
 from .authorization_store import AuthorizationStore
 from .backend import DataHubBackend, FrozenBackend
+from .harness import HarnessMCP
 from .http_policy import BoundedHTTP, BoundedMCPMethods
 from .models import CONFIGURED_DATA_SCOPE, SCOPE, WEKNORA_CLIENT_ID, client_scopes, has_data_scope
 from .oauth import OAuthProvider, OAuthVerifier, create_oauth_routes
@@ -101,6 +102,7 @@ class Facade:
         self.server.middleware.append(tools_only)
         self.backend = FrozenBackend(pool, self.client)
         self.datahub = DataHubBackend(pool, self.client)
+        self.harness = HarnessMCP(accounts, pool, self.client, origin=origin)
         register_tools(self.server, self.store, self.backend, self.datahub)
         self.routes = create_oauth_routes(OAuthProvider(self.store))
         security = TransportSecuritySettings(

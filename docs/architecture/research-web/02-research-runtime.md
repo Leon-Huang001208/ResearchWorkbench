@@ -1,5 +1,7 @@
 # 研究协议、执行状态与恢复
 
+> **2026-12-11 租户运行时容量与隔离**：`RuntimePool.max_instances` 上限提升至 10；`/mcp/harness` 严格调用归属用户的 `backend_for_readonly`，绝不跨账号回退主实例。
+
 > **2026-12-11 多用户会话运行时复核**：`session.mjs` 按 `<meta name="rwb-base-path">` 统一改写同源 `fetch`、`EventSource`、`XHR`、`window.open` 与 DOM 根路径资源并保留 `X-RWB-Page-User` / `rwb_user` 绑定。
 
 > **2026-12-10 运行时兼容说明**：`research_insights.py` 与 `calendar_insights.py` 仅增强现有聚合字段与详情传参契约，不新增进程、不改变运行时边界。

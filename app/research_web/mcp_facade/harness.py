@@ -1,0 +1,682 @@
+"""Universal Streamable HTTP MCP endpoint for domestic & international Harness Agents.
+
+Exposes only DataHub business tools and Research Skills behind revocable per-user
+Bearer Personal Access Tokens (PATs), without requiring OAuth client registration
+or a pre-opened browser tab.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import secrets
+import sqlite3
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+from fastapi import Request
+from fastapi.responses import JSONResponse, Response
+from pydantic import ValidationError
+
+from core.observability import get_logger
+
+from ..datahub.task_contracts import (
+    TASKS,
+    browse_business_domains,
+    business_directory,
+    describe_business_tool,
+    domain_metadata,
+)
+from ..multiuser.accounts import AccountError, AccountStore
+from .backend import DataHubBackend, ReadError
+from .models import CONFIGURED_DATA_SCOPE, SCOPE, TokenRecord
+from .tools import CONDITIONAL_DEFAULT_FIELDS
+
+log = get_logger(__name__)
+
+HARNESS_CLIENT_ID = "rwb-harness-pat"
+HARNESS_PATH = "/mcp/harness"
+HARNESS_SCOPES: tuple[str, ...] = (SCOPE, CONFIGURED_DATA_SCOPE)
+HARNESS_REQUEST_BYTES = 128 * 1024
+HARNESS_RESPONSE_BYTES = 512 * 1024
+HARNESS_RATE_LIMIT_PER_MIN = 60
+MAX_ACTIVE_TOKENS_PER_USER = 16
+MAX_TTL_DAYS = 365
+SUPPORTED_PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+DEFAULT_PROTOCOL = "2025-06-18"
+
+_PAT_RE = re.compile(r"rwb_pat_[A-Za-z0-9_-]{43}\Z", re.ASCII)
+_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z", re.ASCII)
+
+PAT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS mcp_api_tokens (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    label TEXT NOT NULL,
+    token_prefix TEXT NOT NULL,
+    token_hash TEXT UNIQUE NOT NULL,
+    scopes TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    expires_at REAL,
+    last_used_at REAL,
+    revoked INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS mcp_api_tokens_user ON mcp_api_tokens(user_id);
+"""
+
+
+@dataclass(frozen=True)
+class HarnessTokenInfo:
+    id: str
+    user_id: str
+    label: str
+    token_prefix: str
+    scopes: tuple[str, ...]
+    created_at: float
+    expires_at: float | None
+    last_used_at: float | None
+    revoked: bool
+
+    def public(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "label": self.label,
+            "token_prefix": self.token_prefix,
+            "scopes": list(self.scopes),
+            "created_at": self.created_at,
+            "expires_at": self.expires_at,
+            "last_used_at": self.last_used_at,
+            "revoked": self.revoked,
+        }
+
+
+def _hash_pat(raw_token: str) -> str:
+    if not isinstance(raw_token, str) or not _PAT_RE.fullmatch(raw_token):
+        raise AccountError("invalid_mcp_token", 401)
+    return hashlib.sha256(raw_token.encode("ascii")).hexdigest()
+
+
+def _clean_label(value: str) -> str:
+    if not isinstance(value, str):
+        raise AccountError("invalid_token_label", 400)
+    cleaned = value.strip()
+    if not 1 <= len(cleaned) <= 64 or any(ord(ch) < 32 for ch in cleaned):
+        raise AccountError("invalid_token_label", 400)
+    return cleaned
+
+
+def _row_to_info(row: sqlite3.Row) -> HarnessTokenInfo:
+    return HarnessTokenInfo(
+        id=row["id"],
+        user_id=row["user_id"],
+        label=row["label"],
+        token_prefix=row["token_prefix"],
+        scopes=tuple(row["scopes"].split()),
+        created_at=float(row["created_at"]),
+        expires_at=float(row["expires_at"]) if row["expires_at"] is not None else None,
+        last_used_at=float(row["last_used_at"]) if row["last_used_at"] is not None else None,
+        revoked=bool(row["revoked"]),
+    )
+
+
+class HarnessTokenStore:
+    """Durable per-user Bearer PAT store inside the existing accounts.sqlite3 database."""
+
+    def __init__(self, accounts: AccountStore):
+        self.accounts = accounts
+        with self.accounts._connection() as db:
+            for stmt in PAT_SCHEMA.split(";"):
+                if stmt.strip():
+                    db.execute(stmt)
+
+    def create_token(
+        self,
+        user_id: str,
+        *,
+        label: str = "harness",
+        ttl_days: int | None = 90,
+    ) -> tuple[str, HarnessTokenInfo]:
+        clean = _clean_label(label)
+        if ttl_days is not None and (
+            isinstance(ttl_days, bool)
+            or not isinstance(ttl_days, int)
+            or not 1 <= ttl_days <= MAX_TTL_DAYS
+        ):
+            raise AccountError("invalid_token_ttl", 400)
+        now = self.accounts._now()
+        expires_at = now + ttl_days * 86400 if ttl_days is not None else None
+        raw = "rwb_pat_" + secrets.token_urlsafe(32)
+        digest = _hash_pat(raw)
+        prefix = raw[:14] + "..."
+        token_id = str(uuid.uuid4())
+        scope_str = " ".join(HARNESS_SCOPES)
+        with self.accounts._connection() as db:
+            user_row = self.accounts._find(db, user_id)
+            if not user_row["enabled"]:
+                raise AccountError("account_disabled", 403)
+            active = db.execute(
+                "SELECT COUNT(*) FROM mcp_api_tokens "
+                "WHERE user_id=? AND revoked=0 AND (expires_at IS NULL OR expires_at>?)",
+                (user_id, now),
+            ).fetchone()[0]
+            if active >= MAX_ACTIVE_TOKENS_PER_USER:
+                raise AccountError("mcp_token_limit_reached", 409)
+            db.execute(
+                "INSERT INTO mcp_api_tokens "
+                "(id, user_id, label, token_prefix, token_hash, scopes, created_at, expires_at, last_used_at, revoked) "
+                "VALUES (?,?,?,?,?,?,?,?,NULL,0)",
+                (token_id, user_id, clean, prefix, digest, scope_str, now, expires_at),
+            )
+            row = db.execute("SELECT * FROM mcp_api_tokens WHERE id=?", (token_id,)).fetchone()
+        log.info("mcp_harness_token_created", account_id=user_id, token_id=token_id)
+        return raw, _row_to_info(row)
+
+    def list_tokens(self, user_id: str) -> list[HarnessTokenInfo]:
+        with self.accounts._connection() as db:
+            self.accounts._find(db, user_id)
+            rows = db.execute(
+                "SELECT * FROM mcp_api_tokens WHERE user_id=? ORDER BY created_at DESC, id DESC",
+                (user_id,),
+            ).fetchall()
+            return [_row_to_info(row) for row in rows]
+
+    def revoke_token(self, user_id: str, token_id: str) -> bool:
+        if not isinstance(token_id, str) or not _UUID_RE.fullmatch(token_id):
+            raise AccountError("mcp_token_not_found", 404)
+        with self.accounts._connection() as db:
+            self.accounts._find(db, user_id)
+            cur = db.execute(
+                "UPDATE mcp_api_tokens SET revoked=1 WHERE id=? AND user_id=?",
+                (token_id, user_id),
+            )
+            if not cur.rowcount:
+                raise AccountError("mcp_token_not_found", 404)
+        log.info("mcp_harness_token_revoked", account_id=user_id, token_id=token_id)
+        return True
+
+    def verify_token(self, raw_token: str, *, issuer: str, resource: str) -> TokenRecord:
+        digest = _hash_pat(raw_token)
+        now = self.accounts._now()
+        with self.accounts._connection() as db:
+            row = db.execute(
+                "SELECT t.*, a.enabled AS account_enabled "
+                "FROM mcp_api_tokens t "
+                "JOIN accounts a ON a.id = t.user_id "
+                "WHERE t.token_hash=?",
+                (digest,),
+            ).fetchone()
+            if (
+                row is None
+                or row["revoked"]
+                or not row["account_enabled"]
+                or (row["expires_at"] is not None and float(row["expires_at"]) <= now)
+            ):
+                raise AccountError("invalid_mcp_token", 401)
+            last_used = row["last_used_at"]
+            if last_used is None or now - float(last_used) >= 60:
+                db.execute("UPDATE mcp_api_tokens SET last_used_at=? WHERE id=?", (now, row["id"]))
+            return TokenRecord(
+                grant_id=row["id"],
+                user_id=row["user_id"],
+                client_id=HARNESS_CLIENT_ID,
+                issuer=issuer,
+                resource=resource,
+                scopes=tuple(row["scopes"].split()),
+                expires_at=(
+                    float(row["expires_at"]) if row["expires_at"] is not None else now + 31536000.0
+                ),
+            )
+
+
+class HarnessDataHubBackend(DataHubBackend):
+    """Strict per-user DataHub + Skills backend; never falls back to another account's runtime."""
+
+
+def _schema_without_extra(schema: dict[str, Any]) -> dict[str, Any]:
+    out = dict(schema)
+    out.setdefault("type", "object")
+    out["additionalProperties"] = False
+    return out
+
+
+def _static_tool_definitions() -> list[dict[str, Any]]:
+    ro = {
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    }
+    ex = {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": False,
+    }
+    tools: list[dict[str, Any]] = [
+        {
+            "name": "rwb_datahub_browse_domains",
+            "description": "Browse DataHub business domains and compact tool summaries for hybrid discovery.",
+            "inputSchema": _schema_without_extra(
+                {
+                    "type": "object",
+                    "properties": {
+                        "domain_id": {
+                            "type": ["string", "null"],
+                            "description": "Optional domain id to inspect one domain in detail.",
+                        }
+                    },
+                }
+            ),
+            "annotations": ro,
+        },
+        {
+            "name": "rwb_datahub_describe_tool",
+            "description": "Inspect full JSON schema and domain metadata for one DataHub business tool.",
+            "inputSchema": _schema_without_extra(
+                {
+                    "type": "object",
+                    "properties": {"tool_name": {"type": "string"}},
+                    "required": ["tool_name"],
+                }
+            ),
+            "annotations": ro,
+        },
+        {
+            "name": "rwb_datahub_catalog",
+            "description": "List DataHub sources, readiness, capability bindings, and business domains configured on this server.",
+            "inputSchema": _schema_without_extra({"type": "object", "properties": {}}),
+            "annotations": ro,
+        },
+        {
+            "name": "rwb_datahub_execute_tool",
+            "description": "Execute any registered DataHub business tool by name.",
+            "inputSchema": _schema_without_extra(
+                {
+                    "type": "object",
+                    "properties": {
+                        "tool_name": {"type": "string"},
+                        "arguments": {"type": ["object", "null"]},
+                    },
+                    "required": ["tool_name"],
+                }
+            ),
+            "annotations": ex,
+        },
+        {
+            "name": "rwb_datahub_status",
+            "description": "Check status and read paged dataset rows for a DataHub query_id.",
+            "inputSchema": _schema_without_extra(
+                {
+                    "type": "object",
+                    "properties": {
+                        "query_id": {"type": "string"},
+                        "offset": {"type": "integer", "minimum": 0, "default": 0},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100},
+                    },
+                    "required": ["query_id"],
+                }
+            ),
+            "annotations": ro,
+        },
+        {
+            "name": "rwb_datahub_cancel",
+            "description": "Cancel a running DataHub query owned by the current token.",
+            "inputSchema": _schema_without_extra(
+                {
+                    "type": "object",
+                    "properties": {"query_id": {"type": "string"}},
+                    "required": ["query_id"],
+                }
+            ),
+            "annotations": ex,
+        },
+        {
+            "name": "list_skills",
+            "description": "List enabled public Research Workbench skills (built-in and user-created) with institute routing and bound DataHub tools.",
+            "inputSchema": _schema_without_extra(
+                {
+                    "type": "object",
+                    "properties": {
+                        "institute_group": {"type": ["string", "null"]},
+                        "scope": {
+                            "type": ["string", "null"],
+                            "enum": ["shared", "dedicated", None],
+                        },
+                        "query": {"type": ["string", "null"]},
+                    },
+                }
+            ),
+            "annotations": ro,
+        },
+        {
+            "name": "get_skill_guide",
+            "description": "Read full SKILL.md instructions, required DataHub tools, inputs, and optional reference index for one enabled public skill.",
+            "inputSchema": _schema_without_extra(
+                {
+                    "type": "object",
+                    "properties": {
+                        "skill_id": {"type": "string", "pattern": r"^[a-z0-9][a-z0-9_-]{0,99}$"},
+                        "include_references": {"type": "boolean", "default": False},
+                    },
+                    "required": ["skill_id"],
+                }
+            ),
+            "annotations": ro,
+        },
+    ]
+    for name, task in TASKS.items():
+        schema = _schema_without_extra(task.schema.model_json_schema())
+        tools.append(
+            {
+                "name": name,
+                "description": task.description,
+                "inputSchema": schema,
+                "annotations": ro,
+                "_meta": {"rwb.business": domain_metadata(name)},
+            }
+        )
+    return tools
+
+
+HARNESS_TOOL_DEFINITIONS = _static_tool_definitions()
+HARNESS_TOOL_NAMES = frozenset(tool["name"] for tool in HARNESS_TOOL_DEFINITIONS)
+
+
+def _rpc_result(req_id: Any, result: Any) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+
+def _rpc_error(req_id: Any, code: int, message: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+
+def _negotiate_protocol(requested: Any) -> str:
+    if isinstance(requested, str) and requested in SUPPORTED_PROTOCOLS:
+        return requested
+    return DEFAULT_PROTOCOL
+
+
+def _extract_bearer(request: Request) -> str | None:
+    auth = request.headers.get("authorization", "")
+    parts = auth.split(None, 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return None
+    token = parts[1].strip()
+    return token or None
+
+
+class HarnessMCP:
+    """Stateless Streamable HTTP MCP handler exposing DataHub + Skills via Bearer PAT."""
+
+    def __init__(self, accounts: AccountStore, pool, client: httpx.AsyncClient, *, origin: str):
+        self.tokens = HarnessTokenStore(accounts)
+        self.datahub = HarnessDataHubBackend(pool, client)
+        self.issuer = origin
+        self.resource = origin + HARNESS_PATH
+        self._rate_windows: dict[str, list[float]] = {}
+
+    def _check_rate_limit(self, token_id: str) -> bool:
+        now = self.tokens.accounts._now()
+        cutoff = now - 60.0
+        history = [ts for ts in self._rate_windows.get(token_id, []) if ts > cutoff]
+        if len(history) >= HARNESS_RATE_LIMIT_PER_MIN:
+            self._rate_windows[token_id] = history
+            return False
+        history.append(now)
+        self._rate_windows[token_id] = history
+        return True
+
+    def _authenticate(self, request: Request) -> TokenRecord | None:
+        raw = _extract_bearer(request)
+        if raw is None:
+            return None
+        try:
+            return self.tokens.verify_token(raw, issuer=self.issuer, resource=self.resource)
+        except AccountError as exc:
+            if exc.status >= 500:
+                raise
+            return None
+
+    async def _call_tool(
+        self, record: TokenRecord, name: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        if name == "rwb_datahub_browse_domains":
+            domain_id = arguments.get("domain_id")
+            if domain_id is not None and not isinstance(domain_id, str):
+                raise ValueError("invalid_domain_id")
+            try:
+                return browse_business_domains(domain_id)
+            except KeyError:
+                raise ReadError("unknown_business_domain") from None
+
+        if name == "rwb_datahub_describe_tool":
+            tool_name = arguments.get("tool_name")
+            if not isinstance(tool_name, str) or not tool_name:
+                raise ValueError("invalid_tool_name")
+            try:
+                return describe_business_tool(tool_name)
+            except KeyError:
+                raise ReadError("unknown_business_tool") from None
+
+        if name == "rwb_datahub_catalog":
+            catalog = await self.datahub.configured_catalog(record)
+            directory = business_directory(list(TASKS))
+            return {
+                **catalog,
+                "business_directory_format": directory["format"],
+                "business_domains": directory["domains"],
+            }
+
+        if name == "rwb_datahub_execute_tool":
+            tool_name = arguments.get("tool_name")
+            tool_args = arguments.get("arguments")
+            if not isinstance(tool_name, str) or tool_name not in TASKS:
+                raise ReadError("unknown_business_tool")
+            if tool_args is not None and not isinstance(tool_args, dict):
+                raise ValueError("invalid_tool_arguments")
+            return await self.datahub.task_query(record, tool_name, dict(tool_args or {}))
+
+        if name == "rwb_datahub_status":
+            query_id = arguments.get("query_id")
+            offset = arguments.get("offset", 0)
+            limit = arguments.get("limit", 100)
+            if not isinstance(query_id, str):
+                raise ValueError("invalid_query_id")
+            if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+                raise ValueError("invalid_offset")
+            if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+                raise ValueError("invalid_limit")
+            return await self.datahub.status(record, query_id, offset=offset, limit=limit)
+
+        if name == "rwb_datahub_cancel":
+            query_id = arguments.get("query_id")
+            if not isinstance(query_id, str):
+                raise ValueError("invalid_query_id")
+            return await self.datahub.cancel(record, query_id)
+
+        if name == "list_skills":
+            return await self.datahub.list_skills(
+                record,
+                institute_group=arguments.get("institute_group"),
+                scope=arguments.get("scope"),
+                query=arguments.get("query"),
+            )
+
+        if name == "get_skill_guide":
+            skill_id = arguments.get("skill_id")
+            if not isinstance(skill_id, str):
+                raise ValueError("invalid_skill_id")
+            include_refs = bool(arguments.get("include_references", False))
+            return await self.datahub.get_skill_guide(
+                record, skill_id, include_references=include_refs
+            )
+
+        if name in TASKS:
+            cleaned = dict(arguments)
+            conditional_field = CONDITIONAL_DEFAULT_FIELDS.get(name)
+            if conditional_field is not None and cleaned.get(conditional_field) is None:
+                cleaned.pop(conditional_field, None)
+            return await self.datahub.task_query(record, name, cleaned)
+
+        raise ReadError("tool_not_found")
+
+    async def _dispatch_one(self, record: TokenRecord, msg: Any) -> dict[str, Any] | None:
+        if (
+            not isinstance(msg, dict)
+            or msg.get("jsonrpc") != "2.0"
+            or not isinstance(msg.get("method"), str)
+        ):
+            return _rpc_error(None, -32600, "invalid_request")
+        req_id = msg.get("id")
+        method = msg["method"]
+        params = msg.get("params")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            return _rpc_error(req_id, -32602, "invalid_params")
+
+        # JSON-RPC notifications (no "id") return no response payload.
+        if "id" not in msg:
+            return None
+
+        if method == "initialize":
+            version = _negotiate_protocol(params.get("protocolVersion"))
+            return _rpc_result(
+                req_id,
+                {
+                    "protocolVersion": version,
+                    "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": {"name": "research-workbench-harness", "version": "1.0.0"},
+                    "instructions": (
+                        "Research Workbench Harness MCP: DataHub financial data tools (7 domains) "
+                        "and Research Skills (list_skills / get_skill_guide)."
+                    ),
+                },
+            )
+
+        if method == "ping":
+            return _rpc_result(req_id, {})
+
+        if method == "tools/list":
+            directory = business_directory(list(TASKS))
+            return _rpc_result(
+                req_id,
+                {
+                    "tools": HARNESS_TOOL_DEFINITIONS,
+                    "_meta": {
+                        "rwb.business_directory_format": directory["format"],
+                        "rwb.business_domains": directory["domains"],
+                    },
+                },
+            )
+
+        if method == "tools/call":
+            tool_name = params.get("name")
+            tool_args = params.get("arguments")
+            if not isinstance(tool_name, str) or tool_name not in HARNESS_TOOL_NAMES:
+                return _rpc_error(req_id, -32601, "tool_not_found")
+            if tool_args is None:
+                tool_args = {}
+            if not isinstance(tool_args, dict):
+                return _rpc_error(req_id, -32602, "invalid_params")
+            try:
+                payload = await self._call_tool(record, tool_name, tool_args)
+            except (ReadError, ValueError, ValidationError) as exc:
+                code = str(exc) if isinstance(exc, ReadError) else "invalid_tool_arguments"
+                log.warning("mcp_harness_tool_failed", tool=tool_name, code=code)
+                err_payload = {"error": {"code": code, "message": code}}
+                return _rpc_result(
+                    req_id,
+                    {
+                        "content": [
+                            {"type": "text", "text": json.dumps(err_payload, ensure_ascii=False)}
+                        ],
+                        "isError": True,
+                    },
+                )
+            text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+            return _rpc_result(
+                req_id,
+                {
+                    "content": [{"type": "text", "text": text}],
+                    "structuredContent": payload,
+                    "isError": False,
+                },
+            )
+
+        return _rpc_error(req_id, -32601, "method_not_found")
+
+    async def handle(self, request: Request) -> Response:
+        try:
+            record = self._authenticate(request)
+        except AccountError:
+            log.warning("mcp_harness_auth_store_unavailable")
+            return JSONResponse({"error": {"code": "temporarily_unavailable"}}, status_code=503)
+        if record is None:
+            return JSONResponse(
+                {"error": {"code": "unauthorized", "message": "Valid Bearer token required"}},
+                status_code=401,
+                headers={"WWW-Authenticate": 'Bearer realm="research-workbench"'},
+            )
+        if request.method != "POST":
+            return JSONResponse(
+                {"error": {"code": "method_not_allowed"}},
+                status_code=405,
+                headers={"Allow": "POST"},
+            )
+        if not self._check_rate_limit(record.grant_id):
+            log.warning(
+                "mcp_harness_rate_limited", account_id=record.user_id, token_id=record.grant_id
+            )
+            return JSONResponse(
+                {"error": {"code": "rate_limited", "message": "Too many MCP requests"}},
+                status_code=429,
+                headers={"Retry-After": "60"},
+            )
+        body = await request.body()
+        if len(body) > HARNESS_REQUEST_BYTES:
+            return JSONResponse({"error": {"code": "request_too_large"}}, status_code=413)
+        try:
+            parsed = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return JSONResponse(_rpc_error(None, -32700, "parse_error"), status_code=400)
+
+        if isinstance(parsed, list):
+            if not parsed:
+                return JSONResponse(_rpc_error(None, -32600, "invalid_request"), status_code=400)
+            responses = []
+            for item in parsed[:32]:
+                out = await self._dispatch_one(record, item)
+                if out is not None:
+                    responses.append(out)
+            if not responses:
+                return Response(status_code=202)
+            encoded = json.dumps(responses, ensure_ascii=False, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        else:
+            out = await self._dispatch_one(record, parsed)
+            if out is None:
+                return Response(status_code=202)
+            encoded = json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+        if len(encoded) > HARNESS_RESPONSE_BYTES:
+            log.warning("mcp_harness_response_too_large", size=len(encoded))
+            return JSONResponse(
+                _rpc_error(
+                    parsed.get("id") if isinstance(parsed, dict) else None,
+                    -32603,
+                    "response_too_large",
+                ),
+                status_code=413,
+            )
+        return Response(
+            content=encoded,
+            status_code=200,
+            media_type="application/json; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )

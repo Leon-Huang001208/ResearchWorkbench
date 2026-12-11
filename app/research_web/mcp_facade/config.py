@@ -12,6 +12,7 @@ PROTOCOL = "2025-11-25"
 MACHINE_PATHS = frozenset(
     {
         "/mcp",
+        "/mcp/harness",
         "/authorize",
         "/token",
         "/revoke",

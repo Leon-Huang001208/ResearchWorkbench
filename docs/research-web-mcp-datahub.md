@@ -1,5 +1,7 @@
 # WeKnora 的 DataHub 入站工具
 
+> **2026-12-11 Harness MCP 通道接入**：`/mcp/harness` 复用既有 DataHub 7 域任务契约与公开技能查询，仅向持有有效个人 PAT 的外部 Harness Agent 暴露 DataHub 与 Skills 工具。
+
 get_stock_kline 的规范原始日线请求构造下沉至 DataHub contracts，供 MCP 与资产观察
 已覆盖的历史区块共用；MCP公共参数、原scope/grant、提交id和status读取保持不变。
 资产页面通过原资产API调用该内部合同，不借用外部应用令牌或跨账号MCP上下文。
