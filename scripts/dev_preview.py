@@ -3537,6 +3537,23 @@ class DevPreviewMiddleware:
                         {"type": "http.response.body", "body": pdf_bytes, "more_body": False}
                     )
                     return
+                if raw_flag and file_payload.get("kind") == "markdown":
+                    md_bytes = str(file_payload.get("content") or "").encode("utf-8")
+                    await send(
+                        {
+                            "type": "http.response.start",
+                            "status": 200,
+                            "headers": [
+                                (b"content-type", b"text/markdown; charset=utf-8"),
+                                (b"content-disposition", b"inline"),
+                                (b"x-content-type-options", b"nosniff"),
+                                (b"cache-control", b"no-store"),
+                                (b"content-length", str(len(md_bytes)).encode("ascii")),
+                            ],
+                        }
+                    )
+                    await send({"type": "http.response.body", "body": md_bytes, "more_body": False})
+                    return
                 await self._send_json_error(send, 200, file_payload)
                 return
             norm_path = self._validate_dev_report_rel_path(raw_path, allow_empty=False)

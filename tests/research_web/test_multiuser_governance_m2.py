@@ -26,7 +26,9 @@ from app.research_web.multiuser.runtime import (
     RuntimeErrorSafe,
     RuntimePool,
 )
-from tests.research_web.test_multiuser_runtime import fake_processes as runtime_fake_processes  # noqa: F401
+from tests.research_web import test_multiuser_runtime as _rt
+
+runtime_fake_processes = _rt.fake_processes
 
 ORIGIN = "http://localhost"
 ADMIN_PW = "a safe admin password"
@@ -58,7 +60,7 @@ def _base_config(tmp_path: Path, **overrides) -> RuntimeConfig:
 
 @pytest.mark.asyncio
 async def test_idle_hibernation_sweep_and_wakeup_preserves_disk(
-    tmp_path: Path, runtime_fake_processes  # noqa: F811
+    tmp_path: Path, runtime_fake_processes
 ):
     cfg = _base_config(tmp_path, max_instances=4, idle_timeout_seconds=10.0)
     pool = RuntimePool(cfg)
@@ -101,7 +103,7 @@ async def test_idle_hibernation_sweep_and_wakeup_preserves_disk(
 
 @pytest.mark.asyncio
 async def test_background_reaper_runs_and_cancels_cleanly_on_close(
-    tmp_path: Path, runtime_fake_processes  # noqa: F811
+    tmp_path: Path, runtime_fake_processes
 ):
     cfg = _base_config(tmp_path, max_instances=2, idle_timeout_seconds=0.05)
     pool = RuntimePool(cfg)
@@ -123,7 +125,7 @@ async def test_background_reaper_runs_and_cancels_cleanly_on_close(
 
 @pytest.mark.asyncio
 async def test_lru_eviction_prefers_non_primary_and_protects_busy_slots(
-    tmp_path: Path, runtime_fake_processes  # noqa: F811
+    tmp_path: Path, runtime_fake_processes
 ):
     primary = str(uuid4())
     user_a = str(uuid4())
@@ -211,7 +213,9 @@ def test_cli_serve_defaults_and_flags_for_idle_timeout_and_lru(tmp_path: Path, m
     assert captured[-1].idle_timeout_seconds == 420.0
     assert captured[-1].evict_lru_on_capacity is False
 
-    assert cli.main([*base_argv, "--idle-timeout", "90", "--lru-evict", "--max-instances", "10"]) == 0
+    assert (
+        cli.main([*base_argv, "--idle-timeout", "90", "--lru-evict", "--max-instances", "10"]) == 0
+    )
     assert captured[-1].idle_timeout_seconds == 90.0
     assert captured[-1].evict_lru_on_capacity is True
     assert captured[-1].max_instances == 10
@@ -259,7 +263,7 @@ def test_quota_directory_resolution_cache_and_summary(tmp_path: Path, monkeypatc
 
 
 def test_gateway_hibernate_governance_and_quota_enforcement(
-    tmp_path: Path, monkeypatch, runtime_fake_processes  # noqa: F811
+    tmp_path: Path, monkeypatch, runtime_fake_processes
 ):
     monkeypatch.setenv("RWB_DEFAULT_USER_QUOTA_MB", "1")  # 1 MiB default for test
     root = tmp_path / "server"
@@ -497,7 +501,12 @@ def test_dev_preview_m2_governance_parity(tmp_path: Path):
         # Non-admin denied.
         client.cookies.set("rwb_dev_user", "dev-user")
         assert client.post("/api/server/users/dev-user/hibernate").status_code == 403
-        assert client.patch("/api/server/users/dev-user/governance", json={"quota_mb": 1024}).status_code == 403
+        assert (
+            client.patch(
+                "/api/server/users/dev-user/governance", json={"quota_mb": 1024}
+            ).status_code
+            == 403
+        )
 
         # Admin hibernates dev-user & updates quota_mb.
         client.cookies.set("rwb_dev_user", "dev-admin")
@@ -506,7 +515,10 @@ def test_dev_preview_m2_governance_parity(tmp_path: Path):
         assert hib.status_code == 200
         assert hib.json()["runtime_status"] == "hibernated"
 
-        assert client.patch("/api/server/users/dev-user/governance", json={"quota_mb": 10}).status_code == 422
+        assert (
+            client.patch("/api/server/users/dev-user/governance", json={"quota_mb": 10}).status_code
+            == 422
+        )
         gov = client.patch("/api/server/users/dev-user/governance", json={"quota_mb": 1024})
         assert gov.status_code == 200
         assert gov.json()["quota_bytes"] == 1024 * 1024 * 1024
@@ -514,3 +526,129 @@ def test_dev_preview_m2_governance_parity(tmp_path: Path):
         client.cookies.set("rwb_dev_user", "dev-user")
         me_user = client.get("/api/server/me").json()
         assert me_user["storage_quota_bytes"] == 1024 * 1024 * 1024
+
+
+def test_quota_tracker_atomic_reservation_and_concurrent_gateway_writes(
+    tmp_path: Path, monkeypatch, runtime_fake_processes
+):
+    # 1. Unit-level atomic reservation & chunked release.
+    user_dir = tmp_path / "u_unit"
+    user_dir.mkdir()
+    (user_dir / "existing.bin").write_bytes(b"a" * 900)
+    tracker = quota.StorageQuotaTracker()
+    ok1, used1 = tracker.try_reserve("u1", user_dir, 80, 1000)
+    assert ok1 is True and used1 == 980
+    ok2, used2 = tracker.try_reserve("u1", user_dir, 80, 1000)
+    assert ok2 is False and used2 == 980
+    ok3, used3 = tracker.reserve_chunk("u1", user_dir, 20, 1000)
+    assert ok3 is True and used3 == 1000
+    ok4, used4 = tracker.reserve_chunk("u1", user_dir, 1, 1000)
+    assert ok4 is False and used4 == 1000
+    tracker.release("u1", 100)
+    ok5, used5 = tracker.try_reserve("u1", user_dir, 80, 1000)
+    assert ok5 is True and used5 == 980
+    tracker.release("u1", 80)
+
+    # 2. Gateway-level concurrent near-quota writes (Content-Length & chunked).
+    monkeypatch.setenv("RWB_DEFAULT_USER_QUOTA_MB", "1")
+    root = tmp_path / "server"
+    root.mkdir(mode=0o700)
+    accounts = AccountStore(root)
+    admin = accounts.create_user("admin", ADMIN_PW, "admin")
+    alice = accounts.create_user("alice", ALICE_PW, "user")
+
+    cfg = replace(
+        _base_config(
+            root.parent / "pool_root",
+            max_instances=10,
+            idle_timeout_seconds=1800.0,
+            evict_lru_on_capacity=True,
+            primary_user_id=admin.id,
+        ),
+        root=tmp_path / "runtime_pool",
+    )
+    pool = RuntimePool(cfg)
+
+    async def _run_concurrent():
+        first_entered = asyncio.Event()
+        release_first = asyncio.Event()
+
+        async def upstream(request: httpx.Request) -> httpx.Response:
+            if not first_entered.is_set():
+                first_entered.set()
+                await release_first.wait()
+            return httpx.Response(200, json={"ok": True})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        app = create_gateway(accounts, pool, origin=ORIGIN, upstream=client, mcp_enabled=True)
+        async with app.router.lifespan_context(app):
+            alice_user_dir = cfg.root / "users" / alice.id
+            alice_user_dir.mkdir(mode=0o700, exist_ok=True)
+            alice_files = alice_user_dir / "research-web"
+            alice_files.mkdir(mode=0o700, exist_ok=True)
+            (alice_files / "seed.bin").write_bytes(b"x" * (900 * 1024))
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url=ORIGIN) as ac:
+                login_resp = await ac.post(
+                    "/api/server/login",
+                    json={"username": "alice", "password": ALICE_PW},
+                    headers={"Origin": ORIGIN},
+                )
+                assert login_resp.status_code == 200
+                headers = {"Origin": ORIGIN, "X-RWB-Page-User": alice.id}
+
+                # Launch first 80 KiB write and wait until it holds the reservation upstream.
+                t1 = asyncio.create_task(
+                    ac.post(
+                        "/api/research/sessions",
+                        content=b"a" * (80 * 1024),
+                        headers={**headers, "Content-Type": "application/octet-stream"},
+                    )
+                )
+                await asyncio.wait_for(first_entered.wait(), timeout=2.0)
+
+                # Second concurrent 80 KiB write would push 900 + 80 + 80 = 1060 > 1024 KiB -> 507!
+                r2 = await ac.post(
+                    "/api/research/sessions",
+                    content=b"b" * (80 * 1024),
+                    headers={**headers, "Content-Type": "application/octet-stream"},
+                )
+                assert r2.status_code == 507
+                assert r2.json()["error"] == "storage_quota_exceeded"
+
+                release_first.set()
+                r1 = await t1
+                assert r1.status_code == 200
+
+                # Once r1 finishes and releases in finally, a fresh 80 KiB write succeeds again.
+                assert app.state.quota_tracker._reserved.get(alice.id, 0) == 0
+                r3 = await ac.post(
+                    "/api/research/sessions",
+                    content=b"c" * (80 * 1024),
+                    headers={**headers, "Content-Type": "application/octet-stream"},
+                )
+                assert r3.status_code == 200
+                assert app.state.quota_tracker._reserved.get(alice.id, 0) == 0
+
+                # Concurrent chunked transfers (no Content-Length) near quota.
+                chunk_barrier = asyncio.Event()
+
+                async def slow_chunks():
+                    yield b"d" * (80 * 1024)
+                    chunk_barrier.set()
+                    await asyncio.sleep(0.05)
+                    yield b"e" * (10 * 1024)
+
+                async def second_chunks():
+                    await asyncio.wait_for(chunk_barrier.wait(), timeout=2.0)
+                    yield b"f" * (80 * 1024)
+
+                res_a, res_b = await asyncio.gather(
+                    ac.post("/api/research/sessions", content=slow_chunks(), headers=headers),
+                    ac.post("/api/research/sessions", content=second_chunks(), headers=headers),
+                )
+                statuses = sorted([res_a.status_code, res_b.status_code])
+                assert statuses == [200, 507]
+                assert app.state.quota_tracker._reserved.get(alice.id, 0) == 0
+
+    asyncio.run(_run_concurrent())

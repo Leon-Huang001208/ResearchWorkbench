@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Badge,
   Button,
@@ -455,27 +455,52 @@ export function TenantLocalDataSourcesPanel({ mcpEnabled }: { mcpEnabled: boolea
   const [generatingCmd, setGeneratingCmd] = useState(false);
   const [installCmd, setInstallCmd] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: Tone; text: string } | null>(null);
+  const statusAbortRef = useRef<AbortController | null>(null);
+  const statusReqGenRef = useRef(0);
 
   const loadStatus = useCallback(async () => {
     if (typeof fetch !== 'function') return;
+    statusAbortRef.current?.abort();
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    statusAbortRef.current = controller;
+    const reqGen = ++statusReqGenRef.current;
     setLoading(true);
     try {
       const res = await fetch(withBase('/api/server/data-bridge/status'), {
         credentials: 'same-origin',
         cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {}),
       });
+      if (reqGen !== statusReqGenRef.current || controller?.signal.aborted) return;
       if (res.ok) {
-        setBridge((await res.json()) as BridgeStatusData);
+        const data = (await res.json()) as BridgeStatusData;
+        if (reqGen !== statusReqGenRef.current || controller?.signal.aborted) return;
+        setBridge(data);
       }
-    } catch {
+    } catch (err) {
+      if (
+        reqGen !== statusReqGenRef.current ||
+        controller?.signal.aborted ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        return;
+      }
       setFeedback({ tone: 'danger', text: '读取本机数据源状态失败，请稍后重试。' });
     } finally {
-      setLoading(false);
+      if (reqGen === statusReqGenRef.current) {
+        statusAbortRef.current = null;
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     void loadStatus();
+    return () => {
+      statusAbortRef.current?.abort();
+      statusAbortRef.current = null;
+      statusReqGenRef.current += 1;
+    };
   }, [loadStatus]);
 
   const publicOrigin =
@@ -877,6 +902,8 @@ export function LocalDataBridgeSection({
   const [label, setLabel] = useState('');
   const [createdToken, setCreatedToken] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: Tone; text: string } | null>(null);
+  const loadAllAbortRef = useRef<AbortController | null>(null);
+  const loadAllReqGenRef = useRef(0);
 
   useEffect(() => {
     setHarnessAllowed(initialAllowMcp);
@@ -884,21 +911,32 @@ export function LocalDataBridgeSection({
 
   const loadAll = useCallback(async () => {
     if (typeof fetch !== 'function') return;
+    loadAllAbortRef.current?.abort();
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    loadAllAbortRef.current = controller;
+    const reqGen = ++loadAllReqGenRef.current;
     setLoading(true);
     onBusyChange?.(true);
     try {
+      const fetchInit: RequestInit = {
+        credentials: 'same-origin',
+        ...(controller ? { signal: controller.signal } : {}),
+      };
       const [statusRes, tokensRes] = await Promise.all([
-        fetch(withBase('/api/server/data-bridge/status'), { credentials: 'same-origin' }),
+        fetch(withBase('/api/server/data-bridge/status'), fetchInit),
         mcpEnabled
-          ? fetch(withBase('/api/server/me/mcp-tokens'), { credentials: 'same-origin' })
+          ? fetch(withBase('/api/server/me/mcp-tokens'), fetchInit)
           : Promise.resolve(null),
       ]);
+      if (reqGen !== loadAllReqGenRef.current || controller?.signal.aborted) return;
       if (statusRes.ok) {
         const data = (await statusRes.json()) as BridgeStatusData;
+        if (reqGen !== loadAllReqGenRef.current || controller?.signal.aborted) return;
         setBridge(data);
       }
       if (tokensRes && tokensRes.ok) {
         const data = (await tokensRes.json()) as MCPTokensListResponse;
+        if (reqGen !== loadAllReqGenRef.current || controller?.signal.aborted) return;
         setTokens(Array.isArray(data.items) ? data.items.filter((item) => !item.revoked) : []);
         if (typeof data.allowed === 'boolean') {
           setHarnessAllowed(data.allowed);
@@ -915,16 +953,31 @@ export function LocalDataBridgeSection({
             : null,
         );
       }
-    } catch {
+    } catch (err) {
+      if (
+        reqGen !== loadAllReqGenRef.current ||
+        controller?.signal.aborted ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        return;
+      }
       setFeedback({ tone: 'danger', text: '读取桥接状态或令牌失败，请稍后重试。' });
     } finally {
-      setLoading(false);
-      onBusyChange?.(false);
+      if (reqGen === loadAllReqGenRef.current) {
+        loadAllAbortRef.current = null;
+        setLoading(false);
+        onBusyChange?.(false);
+      }
     }
   }, [mcpEnabled, onBusyChange]);
 
   useEffect(() => {
     void loadAll();
+    return () => {
+      loadAllAbortRef.current?.abort();
+      loadAllAbortRef.current = null;
+      loadAllReqGenRef.current += 1;
+    };
   }, [loadAll, refreshTick]);
 
   const copyText = async (text: string, okMsg: string) => {

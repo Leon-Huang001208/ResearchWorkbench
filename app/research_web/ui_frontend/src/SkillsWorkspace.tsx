@@ -3340,17 +3340,25 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
     lastConnectedAt: null,
     lastClientHint: null,
   }));
+  const harnessAbortRef = useRef<AbortController | null>(null);
+  const harnessReqGenRef = useRef(0);
 
   const loadHarnessStatus = useCallback(async () => {
     if (!isMultiuserSession || typeof fetch !== 'function') return;
+    harnessAbortRef.current?.abort();
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    harnessAbortRef.current = controller;
+    const reqGen = ++harnessReqGenRef.current;
     try {
       const res = await fetch(withSkillsBase('/api/server/me/mcp-tokens'), {
         credentials: 'same-origin',
         cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {}),
       });
+      if (reqGen !== harnessReqGenRef.current || controller?.signal.aborted) return;
       if (!res.ok) return;
       const data = (await res.json().catch(() => null)) as MCPTokensListResponse | null;
-      if (!data) return;
+      if (reqGen !== harnessReqGenRef.current || controller?.signal.aborted || !data) return;
       setHarnessStatus({
         loaded: true,
         allowed: typeof data.allowed === 'boolean' ? data.allowed : (currentAccount?.permissions?.allow_mcp_harness ?? true),
@@ -3366,6 +3374,10 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
       });
     } catch {
       /* silent fallback */
+    } finally {
+      if (reqGen === harnessReqGenRef.current) {
+        harnessAbortRef.current = null;
+      }
     }
   }, [isMultiuserSession, currentAccount?.permissions?.allow_mcp_harness]);
 
@@ -3373,6 +3385,11 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
     if (isMultiuserSession) {
       void loadHarnessStatus();
     }
+    return () => {
+      harnessAbortRef.current?.abort();
+      harnessAbortRef.current = null;
+      harnessReqGenRef.current += 1;
+    };
   }, [isMultiuserSession, loadHarnessStatus]);
 
   useEffect(() => {
@@ -3403,30 +3420,63 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
   const [publishError, setPublishError] = useState('');
   const [revokeTarget, setRevokeTarget] = useState<SharedTemplateItem | null>(null);
   const [revokeBusy, setRevokeBusy] = useState(false);
+  const teamAbortRef = useRef<AbortController | null>(null);
+  const teamReqGenRef = useRef(0);
 
   const loadTeamTemplates = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
     if (typeof fetch !== 'function') return;
+    teamAbortRef.current?.abort();
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    teamAbortRef.current = controller;
+    const reqGen = ++teamReqGenRef.current;
     if (!silent) setTeamLoading(true);
     setTeamError('');
     try {
       const res = await fetch(withSkillsBase('/api/server/shared-templates?kind=skill'), {
         credentials: 'same-origin',
         cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {}),
       });
       const data = (await res.json().catch(() => null)) as {
         items?: SharedTemplateItem[];
         error?: { message?: string };
       } | null;
+      if (reqGen !== teamReqGenRef.current || controller?.signal.aborted) return;
       if (!res.ok || !data || !Array.isArray(data.items)) {
         throw new Error(data?.error?.message || '读取团队模板失败，请稍后重试。');
       }
       setTeamTemplates(data.items);
       setTeamLoaded(true);
     } catch (err) {
+      if (
+        reqGen !== teamReqGenRef.current ||
+        controller?.signal.aborted ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        return;
+      }
       setTeamError(err instanceof Error ? err.message : '读取团队模板失败，请稍后重试。');
     } finally {
+      if (reqGen === teamReqGenRef.current) {
+        teamAbortRef.current = null;
+        setTeamLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (skillCatalogMode !== 'team') {
+      teamAbortRef.current?.abort();
+      teamAbortRef.current = null;
+      teamReqGenRef.current += 1;
       setTeamLoading(false);
     }
+  }, [skillCatalogMode]);
+
+  useEffect(() => () => {
+    teamAbortRef.current?.abort();
+    teamAbortRef.current = null;
+    teamReqGenRef.current += 1;
   }, []);
 
   useEffect(() => {

@@ -584,3 +584,82 @@ def test_dev_preview_m3_security_parity(tmp_path: Path):
         unlock = client.post("/api/server/security/unlock-account", json={"username": "test"})
         assert unlock.status_code == 200
         assert unlock.json()["ok"] is True
+
+
+def test_shield_embedded_pat_redaction_and_harness_get_rate_limit(tmp_path: Path):
+    from app.research_web.multiuser.security import _safe_display_label
+
+    assert _safe_display_label("Bearer rwb_pat_SecretToken_123.abc") == "bearer [redacted]"
+    assert _safe_display_label("alice RWB_PAT_MixedCase_99") == "alice [redacted]"
+    direct_fp = _safe_display_label("rwb_pat_DirectToken_01")
+    assert "rwb_pat_" not in direct_fp
+    assert len(direct_fp) == 12
+
+    clock = _FakeClock(start=7000.0)
+    cfg = SecurityConfig(
+        trusted_proxies=frozenset({"testclient", "127.0.0.1"}),
+        anon_ip_limit_per_min=60,
+        anon_ip_burst=2,
+        user_data_limit_per_min=60,
+        user_data_burst=2,
+    )
+    shield = GatewaySecurityShield(cfg, clock=clock)
+    shield.record_login_result("203.0.113.5", "Bearer rwb_pat_LeakedInLogin_99", success=False)
+    shield.record_user_call("user rwb_pat_LeakedInCall_88", "harness")
+    shield._emit_event(
+        now=clock(),
+        kind="bearer_failed",
+        ip="203.0.113.5",
+        path="/mcp/rwb_pat_LeakedInPath_77",
+        reason="invalid_mcp_token",
+        detail="auth=Bearer rwb_pat_LeakedInDetail_66",
+    )
+    snap_dump = json.dumps(shield.snapshot(limit=20))
+    assert "rwb_pat_" not in snap_dump
+    assert "LeakedInLogin" not in snap_dump
+    assert "LeakedInCall" not in snap_dump
+    assert "LeakedInPath" not in snap_dump
+    assert "LeakedInDetail" not in snap_dump
+
+    # Verify GET /mcp/harness enforces shield.check_rate_limit.
+    root = tmp_path / "server"
+    root.mkdir(mode=0o700)
+    accounts = AccountStore(root, clock=clock)
+    admin = accounts.create_user("admin", ADMIN_PW, "admin")
+    alice = accounts.create_user("alice", ALICE_PW, "user")
+    keys = {admin.id: "k" * 40, alice.id: "a" * 40}
+    pool = _FakePool(
+        {
+            admin.id: Backend("http://primary.local", keys[admin.id]),
+            alice.id: Backend("http://alice.local", keys[alice.id]),
+        },
+        keys,
+        primary_user_id=admin.id,
+    )
+    app = create_gateway(accounts, pool, origin=ORIGIN, mcp_enabled=True, security_shield=shield)
+    with TestClient(app, base_url=ORIGIN) as client:
+        _login(client, "alice", ALICE_PW, ip="203.0.113.90")
+        alice_pat = client.post(
+            "/api/server/me/mcp-tokens",
+            json={"label": "get-rate-limit"},
+            headers={"Origin": ORIGIN, "X-Forwarded-For": "203.0.113.90"},
+        ).json()["token"]
+
+        for _ in range(2):
+            resp = client.get(
+                "/mcp/harness",
+                headers={
+                    "Authorization": f"Bearer {alice_pat}",
+                    "X-Forwarded-For": "203.0.113.90",
+                },
+            )
+            assert resp.status_code != 429
+        limited = client.get(
+            "/mcp/harness",
+            headers={
+                "Authorization": f"Bearer {alice_pat}",
+                "X-Forwarded-For": "203.0.113.90",
+            },
+        )
+        assert limited.status_code == 429
+        assert limited.json()["error"]["code"] == "rate_limited"

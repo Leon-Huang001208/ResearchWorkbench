@@ -315,7 +315,7 @@ class LocalExecutor:
             resolved = self.reports_dir.expanduser().resolve()
             if resolved.exists() and resolved.is_dir():
                 return True, resolved.name or "reports"
-        except OSError:
+        except (OSError, RuntimeError):
             return False, None
         return False, None
 
@@ -401,10 +401,13 @@ class LocalExecutor:
             raise RuntimeError("reports_dir_not_mounted")
         try:
             reports_root = self.reports_dir.expanduser().resolve()
+        except (OSError, RuntimeError) as exc:
+            raise RuntimeError("file_not_found") from exc
+        try:
+            if not reports_root.exists() or not reports_root.is_dir():
+                raise RuntimeError("file_not_found")
         except OSError as exc:
             raise RuntimeError("file_not_found") from exc
-        if not reports_root.exists() or not reports_root.is_dir():
-            raise RuntimeError("file_not_found")
         return reports_root
 
     @staticmethod
@@ -427,20 +430,23 @@ class LocalExecutor:
             raise RuntimeError("path_outside_mount")
         if not allow_empty and not parts:
             raise RuntimeError("path_outside_mount")
+        has_hidden_unresolved = any(part.startswith(".") for part in parts)
         current = reports_root
         for part in parts:
             current = current / part
             try:
                 step_resolved = current.resolve()
-            except OSError as exc:
+                step_rel_parts = step_resolved.relative_to(reports_root).parts
+            except (OSError, RuntimeError, ValueError) as exc:
                 raise RuntimeError("path_outside_mount") from exc
-            if not step_resolved.is_relative_to(reports_root):
+            if not has_hidden_unresolved and any(seg.startswith(".") for seg in step_rel_parts):
                 raise RuntimeError("path_outside_mount")
         try:
             resolved_target = current.resolve()
-        except OSError as exc:
+            resolved_rel_parts = resolved_target.relative_to(reports_root).parts
+        except (OSError, RuntimeError, ValueError) as exc:
             raise RuntimeError("path_outside_mount") from exc
-        if not resolved_target.is_relative_to(reports_root):
+        if not has_hidden_unresolved and any(seg.startswith(".") for seg in resolved_rel_parts):
             raise RuntimeError("path_outside_mount")
         return resolved_target, parts
 
@@ -468,8 +474,11 @@ class LocalExecutor:
         )
         if any(part.startswith(".") for part in parts):
             raise RuntimeError("file_not_found")
-        if not target_dir.exists() or not target_dir.is_dir():
-            raise RuntimeError("file_not_found")
+        try:
+            if not target_dir.exists() or not target_dir.is_dir():
+                raise RuntimeError("file_not_found")
+        except OSError as exc:
+            raise RuntimeError("file_not_found") from exc
 
         entries: list[dict[str, Any]] = []
         try:
@@ -482,9 +491,10 @@ class LocalExecutor:
                 continue
             try:
                 resolved_item = item.resolve()
-            except OSError:
+                resolved_rel_parts = resolved_item.relative_to(reports_root).parts
+            except (OSError, RuntimeError, ValueError):
                 continue
-            if not resolved_item.is_relative_to(reports_root):
+            if any(seg.startswith(".") for seg in resolved_rel_parts):
                 continue
             try:
                 st = resolved_item.stat()
@@ -503,7 +513,12 @@ class LocalExecutor:
                 )
             elif resolved_item.is_file():
                 ext = item.suffix.lower()
-                if ext not in ALLOWED_REPORT_EXTENSIONS:
+                resolved_ext = resolved_item.suffix.lower()
+                if (
+                    ext not in ALLOWED_REPORT_EXTENSIONS
+                    or resolved_ext not in ALLOWED_REPORT_EXTENSIONS
+                    or (ext == ".pdf") != (resolved_ext == ".pdf")
+                ):
                     continue
                 entries.append(
                     {
@@ -547,10 +562,24 @@ class LocalExecutor:
             raise RuntimeError("path_outside_mount")
         if any(part.startswith(".") for part in parts):
             raise RuntimeError("file_not_found")
-        if not resolved_file.exists() or not resolved_file.is_file():
-            raise RuntimeError("file_not_found")
+        try:
+            resolved_rel_parts = resolved_file.relative_to(reports_root).parts
+        except ValueError as exc:
+            raise RuntimeError("path_outside_mount") from exc
+        if any(seg.startswith(".") for seg in resolved_rel_parts):
+            raise RuntimeError("path_outside_mount")
+        try:
+            if not resolved_file.exists() or not resolved_file.is_file():
+                raise RuntimeError("file_not_found")
+        except OSError as exc:
+            raise RuntimeError("file_not_found") from exc
         ext = Path(parts[-1]).suffix.lower()
-        if ext not in ALLOWED_REPORT_EXTENSIONS:
+        resolved_ext = resolved_file.suffix.lower()
+        if (
+            ext not in ALLOWED_REPORT_EXTENSIONS
+            or resolved_ext not in ALLOWED_REPORT_EXTENSIONS
+            or (ext == ".pdf") != (resolved_ext == ".pdf")
+        ):
             raise RuntimeError("unsupported_extension")
         try:
             size = int(resolved_file.stat().st_size)
@@ -562,7 +591,10 @@ class LocalExecutor:
         if ext == ".pdf":
             if size > REPORT_PDF_MAX_BYTES:
                 raise RuntimeError("file_too_large")
-            raw_bytes = resolved_file.read_bytes()
+            try:
+                raw_bytes = resolved_file.read_bytes()
+            except OSError as exc:
+                raise RuntimeError("file_not_found") from exc
             if len(raw_bytes) > REPORT_PDF_MAX_BYTES:
                 raise RuntimeError("file_too_large")
             return {
@@ -577,7 +609,10 @@ class LocalExecutor:
 
         if size > REPORT_MARKDOWN_MAX_BYTES:
             raise RuntimeError("file_too_large")
-        raw_bytes = resolved_file.read_bytes()
+        try:
+            raw_bytes = resolved_file.read_bytes()
+        except OSError as exc:
+            raise RuntimeError("file_not_found") from exc
         if len(raw_bytes) > REPORT_MARKDOWN_MAX_BYTES:
             raise RuntimeError("file_too_large")
         return {
@@ -1044,11 +1079,15 @@ def main(argv: list[str] | None = None) -> int:
     validated_reports_dir: Path | None = None
     raw_reports_arg = (args.reports_dir or "").strip()
     if raw_reports_arg:
-        candidate_dir = Path(raw_reports_arg).expanduser()
-        if not candidate_dir.exists() or not candidate_dir.is_dir():
-            log.error("--reports-dir 目录不存在或不是有效目录: %s", raw_reports_arg)
+        try:
+            candidate_dir = Path(raw_reports_arg).expanduser()
+            if not candidate_dir.exists() or not candidate_dir.is_dir():
+                log.error("--reports-dir 目录不存在或不是有效目录: %s", raw_reports_arg)
+                return 2
+            validated_reports_dir = candidate_dir.resolve()
+        except (OSError, RuntimeError):
+            log.error("--reports-dir 目录无效或存在符号链接循环: %s", raw_reports_arg)
             return 2
-        validated_reports_dir = candidate_dir.resolve()
     executor = LocalExecutor(mode=args.mode, reports_dir=validated_reports_dir)
     if args.clear_cache:
         removed = executor.cache.clear()

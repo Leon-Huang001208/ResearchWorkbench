@@ -138,6 +138,21 @@ def test_local_executor_reports_list_read_and_traversal_guards(tmp_path: Path):
     (reports / "escape-file.md").symlink_to(outside_secret)
     (reports / "escape-dir").symlink_to(outside)
 
+    # In-mount symlinks to hidden files/dirs, disallowed extensions, kind mismatch, and symlink loops.
+    (reports / ".env").write_text("SECRET=123\n", encoding="utf-8")
+    (reports / "secret.db").write_bytes(b"SQLite format 3\x00")
+    hidden_sub = reports / ".hidden_sub"
+    hidden_sub.mkdir()
+    (hidden_sub / "internal.md").write_text("# Hidden Internal", encoding="utf-8")
+    (reports / "sym_to_dotenv.md").symlink_to(reports / ".env")
+    (reports / "alias.md").symlink_to(reports / "secret.db")
+    (reports / "sym_hidden_dir").symlink_to(hidden_sub)
+    (reports / "fake.pdf").symlink_to(note)
+    (reports / "loop_a.md").symlink_to(reports / "loop_b.md")
+    (reports / "loop_b.md").symlink_to(reports / "loop_a.md")
+    (reports / "loop_dir_a").symlink_to(reports / "loop_dir_b")
+    (reports / "loop_dir_b").symlink_to(reports / "loop_dir_a")
+
     executor = LocalExecutor(mode="standalone", reports_dir=reports)
     assert executor.reports_mount_info() == (True, "reports")
 
@@ -148,10 +163,24 @@ def test_local_executor_reports_list_read_and_traversal_guards(tmp_path: Path):
     names = [entry["name"] for entry in listed["entries"]]
     assert names[0] == "macro"
     assert set(names) == {"macro", "alpha.md", "memo.txt", "brief.pdf"}
-    assert ".hidden.md" not in names
-    assert "ignored.py" not in names
-    assert "escape-file.md" not in names
-    assert "escape-dir" not in names
+    for skipped in (
+        ".hidden.md",
+        ".env",
+        ".hidden_sub",
+        "ignored.py",
+        "secret.db",
+        "escape-file.md",
+        "escape-dir",
+        "sym_to_dotenv.md",
+        "alias.md",
+        "sym_hidden_dir",
+        "fake.pdf",
+        "loop_a.md",
+        "loop_b.md",
+        "loop_dir_a",
+        "loop_dir_b",
+    ):
+        assert skipped not in names
 
     # Subfolder list & dynamic freshness (no LocalQueryCache staleness).
     (sub / "fresh.md").write_text("# Fresh", encoding="utf-8")
@@ -176,7 +205,7 @@ def test_local_executor_reports_list_read_and_traversal_guards(tmp_path: Path):
     assert pdf_res["mime"] == "application/pdf"
     assert base64.b64decode(pdf_res["content_base64"]) == pdf_bytes
 
-    # Traversal, absolute path, backslash, and symlink escape rejections.
+    # Traversal, absolute path, backslash, hidden symlink, symlink loop, and escape rejections.
     for bad in (
         "../outside/secret.md",
         "macro/../../outside/secret.md",
@@ -184,18 +213,30 @@ def test_local_executor_reports_list_read_and_traversal_guards(tmp_path: Path):
         "..\\outside\\secret.md",
         "escape-file.md",
         "escape-dir/secret.md",
+        "sym_to_dotenv.md",
+        "sym_hidden_dir/internal.md",
+        "loop_a.md",
         "",
     ):
-        with pytest.raises(RuntimeError, match="^path_outside_mount$"):
+        with pytest.raises(RuntimeError, match="^path_outside_mount$") as exc_info:
             executor.execute({"task": "reports.read", "rel_path": bad})
+        assert str(reports) not in str(exc_info.value)
 
-    for bad_sub in ("..", "macro/../../outside", "/etc", "escape-dir"):
+    for bad_sub in (
+        "..",
+        "macro/../../outside",
+        "/etc",
+        "escape-dir",
+        "sym_hidden_dir",
+        "loop_dir_a",
+    ):
         with pytest.raises(RuntimeError, match="^path_outside_mount$"):
             executor.execute({"task": "reports.list", "subpath": bad_sub})
 
-    # Unsupported extension & missing file.
-    with pytest.raises(RuntimeError, match="^unsupported_extension$"):
-        executor.execute({"task": "reports.read", "rel_path": "ignored.py"})
+    # Unsupported extension (including symlink to disallowed ext or PDF/markdown mismatch) & missing file.
+    for bad_ext in ("ignored.py", "alias.md", "fake.pdf"):
+        with pytest.raises(RuntimeError, match="^unsupported_extension$"):
+            executor.execute({"task": "reports.read", "rel_path": bad_ext})
     with pytest.raises(RuntimeError, match="^file_not_found$"):
         executor.execute({"task": "reports.read", "rel_path": "nonexistent.md"})
     with pytest.raises(RuntimeError, match="^file_not_found$"):
@@ -771,5 +812,58 @@ def test_dev_preview_m5_local_reports_and_mcp_connectivity(tmp_path: Path):
             assert tok_user.status_code == 200
             assert tok_user.json()["last_connected_at"] is None
             assert (await c.get("/api/server/local-reports")).status_code == 200
+
+            # Live-bridge raw=1 markdown parity in DevPreviewMiddleware.
+            c.cookies.set("rwb_dev_user", "dev-admin")
+
+            async def _live_bridge_worker():
+                job = await middleware._dev_data_bridge.poll(
+                    "dev-admin",
+                    client_id="dev-mac",
+                    host_platform="darwin",
+                    mode="standalone",
+                    sources=[],
+                    wait_seconds=2.0,
+                    reports_mounted=True,
+                    reports_root_name="live-reports",
+                )
+                assert job is not None
+                await middleware._dev_data_bridge.submit_result(
+                    "dev-admin",
+                    client_id="dev-mac",
+                    job_id=job["job_id"],
+                    ok=True,
+                    result={
+                        "kind": "markdown",
+                        "name": "live-note.md",
+                        "rel_path": "live-note.md",
+                        "ext": ".md",
+                        "size": 15,
+                        "content": "# Live Note\n\nHi",
+                    },
+                )
+
+            await middleware._dev_data_bridge.poll(
+                "dev-admin",
+                client_id="dev-mac",
+                host_platform="darwin",
+                mode="standalone",
+                sources=[],
+                wait_seconds=0.0,
+                reports_mounted=True,
+                reports_root_name="live-reports",
+            )
+            worker_task = asyncio.create_task(_live_bridge_worker())
+            await asyncio.sleep(0.02)
+            live_md_raw = await c.get(
+                "/api/server/local-reports/file",
+                params={"path": "live-note.md", "raw": 1},
+            )
+            await worker_task
+            assert live_md_raw.status_code == 200
+            assert live_md_raw.headers["content-type"] == "text/markdown; charset=utf-8"
+            assert live_md_raw.headers["content-disposition"] == "inline"
+            assert live_md_raw.headers["x-content-type-options"] == "nosniff"
+            assert live_md_raw.text == "# Live Note\n\nHi"
 
     asyncio.run(_exercise())

@@ -570,6 +570,34 @@ def test_gateway_m4_governance_mcp_toggle_custom_models_and_shared_templates(
         )
         assert expired_harness.status_code == 403
         assert expired_harness.json()["error"]["code"] == "account_expired"
+        for bridge_call in (
+            lambda: browser.post(
+                "/api/server/data-bridge/poll",
+                json={"client_id": "alice-mac", "sources": ["akshare"], "wait_seconds": 0},
+                headers={"Authorization": f"Bearer {raw_pat}"},
+            ),
+            lambda: browser.get(
+                "/api/server/data-bridge/status",
+                headers={"Authorization": f"Bearer {raw_pat}"},
+            ),
+            lambda: browser.post(
+                "/api/server/data-bridge/result",
+                json={"client_id": "alice-mac", "job_id": "job-12345678", "ok": True, "result": {}},
+                headers={"Authorization": f"Bearer {raw_pat}"},
+            ),
+            lambda: browser.post(
+                "/api/server/data-bridge/disconnect",
+                json={"client_id": "alice-mac"},
+                headers={"Authorization": f"Bearer {raw_pat}"},
+            ),
+            lambda: browser.get(
+                "/api/server/data-bridge/client-bundle",
+                headers={"Authorization": f"Bearer {raw_pat}"},
+            ),
+        ):
+            expired_bridge = bridge_call()
+            assert expired_bridge.status_code == 403
+            assert expired_bridge.json()["error"]["code"] == "account_expired"
         expired_login = browser.post(
             "/api/server/login",
             json={"username": "alice", "password": ALICE_PW},
@@ -578,7 +606,7 @@ def test_gateway_m4_governance_mcp_toggle_custom_models_and_shared_templates(
         assert expired_login.status_code == 403
         assert expired_login.json()["error"]["code"] == "account_expired"
 
-        # Admin clears expiry -> alice recovers immediately.
+        # Admin clears expiry -> alice recovers immediately (including DataBridge poll).
         _login(browser, "admin", ADMIN_PW)
         assert (
             browser.patch(
@@ -590,6 +618,33 @@ def test_gateway_m4_governance_mcp_toggle_custom_models_and_shared_templates(
         )
         _login(browser, "alice", ALICE_PW)
         assert browser.get("/api/server/me").json()["permissions"]["expires_at"] is None
+        recovered_poll = browser.post(
+            "/api/server/data-bridge/poll",
+            json={
+                "client_id": "alice-mac",
+                "sources": ["akshare"],
+                "wait_seconds": 0,
+                "reports_mounted": True,
+                "reports_root_name": "alice-reports",
+            },
+            headers={"Authorization": f"Bearer {raw_pat}"},
+        )
+        assert recovered_poll.status_code == 204
+        assert browser.get("/api/server/data-bridge/status").json()["connected"] is True
+
+        # Deleting a user disconnects active data_bridge & invalidates quota_tracker cache.
+        _login(browser, "admin", ADMIN_PW)
+        del_resp = browser.delete(
+            f"/api/server/users/{alice.id}",
+            headers={"Origin": ORIGIN},
+        )
+        assert del_resp.status_code == 200
+        import asyncio
+
+        bridge_after = asyncio.run(app.state.data_bridge.status(alice.id))
+        assert bridge_after["connected"] is False
+        assert bridge_after["reports_mounted"] is False
+        assert alice.id not in app.state.quota_tracker._cache
 
 
 def test_dev_preview_m4_policy_and_shared_templates_parity(tmp_path: Path):

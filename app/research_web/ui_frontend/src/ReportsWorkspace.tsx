@@ -196,12 +196,18 @@ function SharedReportTemplatesSection({ isAdmin }: { isAdmin: boolean }) {
   const [publishError, setPublishError] = useState('');
   const [revokeTarget, setRevokeTarget] = useState<SharedTemplateItem | null>(null);
   const [revokeBusy, setRevokeBusy] = useState(false);
+  const templatesAbortRef = useRef<AbortController | null>(null);
+  const templatesReqGenRef = useRef(0);
 
   const loadTemplates = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
     if (typeof fetch !== 'function') {
       setLoading(false);
       return;
     }
+    templatesAbortRef.current?.abort();
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    templatesAbortRef.current = controller;
+    const reqGen = ++templatesReqGenRef.current;
     if (silent) setRefreshing(true);
     else setLoading(true);
     setError('');
@@ -209,25 +215,42 @@ function SharedReportTemplatesSection({ isAdmin }: { isAdmin: boolean }) {
       const res = await fetch(withReportsBase('/api/server/shared-templates?kind=report_template'), {
         credentials: 'same-origin',
         cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {}),
       });
       const data = (await res.json().catch(() => null)) as {
         items?: SharedTemplateItem[];
         error?: { message?: string };
       } | null;
+      if (reqGen !== templatesReqGenRef.current || controller?.signal.aborted) return;
       if (!res.ok || !data || !Array.isArray(data.items)) {
         throw new Error(data?.error?.message || '读取团队报告模板失败，请稍后重试。');
       }
       setItems(data.items);
     } catch (err) {
+      if (
+        reqGen !== templatesReqGenRef.current ||
+        controller?.signal.aborted ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        return;
+      }
       setError(err instanceof Error ? err.message : '读取团队报告模板失败，请稍后重试。');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (reqGen === templatesReqGenRef.current) {
+        templatesAbortRef.current = null;
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     void loadTemplates();
+    return () => {
+      templatesAbortRef.current?.abort();
+      templatesAbortRef.current = null;
+      templatesReqGenRef.current += 1;
+    };
   }, [loadTemplates]);
 
   const filteredItems = useMemo(() => {
@@ -737,7 +760,9 @@ function LocalReportsSection() {
   const [fileData, setFileData] = useState<LocalReportFileResponse | null>(null);
   const [fileError, setFileError] = useState<LocalReportsErrorState | null>(null);
   const listReqRef = useRef(0);
+  const listAbortRef = useRef<AbortController | null>(null);
   const fileReqRef = useRef(0);
+  const fileAbortRef = useRef<AbortController | null>(null);
 
   const publicOrigin =
     typeof window !== 'undefined' && window.location?.origin
@@ -751,6 +776,9 @@ function LocalReportsSection() {
         setMountStatus('offline');
         return;
       }
+      listAbortRef.current?.abort();
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      listAbortRef.current = controller;
       const reqId = ++listReqRef.current;
       if (silent) setRefreshing(true);
       else setMountStatus((prev) => (prev === 'mounted' && entries.length > 0 ? prev : 'loading'));
@@ -761,11 +789,12 @@ function LocalReportsSection() {
         const res = await fetch(withReportsBase(`/api/server/local-reports${qs}`), {
           credentials: 'same-origin',
           cache: 'no-store',
+          ...(controller ? { signal: controller.signal } : {}),
         });
         const body = (await res.json().catch(() => null)) as
           | (LocalReportsListResponse & { error?: { code?: string; message?: string } })
           | null;
-        if (reqId !== listReqRef.current) return;
+        if (reqId !== listReqRef.current || controller?.signal.aborted) return;
 
         if (!res.ok) {
           const errCode = body?.error?.code || '';
@@ -798,12 +827,19 @@ function LocalReportsSection() {
         setRootName(body.root_name || '本机研报');
         setSubpath(typeof body.subpath === 'string' ? body.subpath : nextSubpath);
         setEntries(Array.isArray(body.entries) ? body.entries : []);
-      } catch {
-        if (reqId !== listReqRef.current) return;
+      } catch (err) {
+        if (
+          reqId !== listReqRef.current ||
+          controller?.signal.aborted ||
+          (err instanceof Error && err.name === 'AbortError')
+        ) {
+          return;
+        }
         setMountStatus('error');
         setListError(mapLocalReportsError(500, 'network_error', '网络请求失败，请检查服务连接。'));
       } finally {
         if (reqId === listReqRef.current) {
+          listAbortRef.current = null;
           setRefreshing(false);
         }
       }
@@ -813,9 +849,19 @@ function LocalReportsSection() {
 
   useEffect(() => {
     void loadDirectory('');
+    return () => {
+      listAbortRef.current?.abort();
+      listAbortRef.current = null;
+      listReqRef.current += 1;
+      fileAbortRef.current?.abort();
+      fileAbortRef.current = null;
+      fileReqRef.current += 1;
+    };
   }, []);
 
   const openFile = useCallback(async (entry: LocalReportEntry) => {
+    fileAbortRef.current?.abort();
+    fileAbortRef.current = null;
     setSelectedEntry(entry);
     setFileError(null);
     setFileData(null);
@@ -824,11 +870,14 @@ function LocalReportsSection() {
       if (typeof entry.size === 'number' && entry.size > 15 * 1024 * 1024) {
         setFileError(mapLocalReportsError(413, 'file_too_large'));
       }
+      fileReqRef.current += 1;
       setFileLoading(false);
       return;
     }
 
     if (typeof fetch !== 'function') return;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    fileAbortRef.current = controller;
     const reqId = ++fileReqRef.current;
     setFileLoading(true);
     try {
@@ -837,12 +886,13 @@ function LocalReportsSection() {
         {
           credentials: 'same-origin',
           cache: 'no-store',
+          ...(controller ? { signal: controller.signal } : {}),
         },
       );
       const body = (await res.json().catch(() => null)) as
         | (LocalReportFileResponse & { error?: { code?: string; message?: string } })
         | null;
-      if (reqId !== fileReqRef.current) return;
+      if (reqId !== fileReqRef.current || controller?.signal.aborted) return;
 
       if (!res.ok) {
         const mapped = mapLocalReportsError(
@@ -860,11 +910,18 @@ function LocalReportsSection() {
       if (body) {
         setFileData(body);
       }
-    } catch {
-      if (reqId !== fileReqRef.current) return;
+    } catch (err) {
+      if (
+        reqId !== fileReqRef.current ||
+        controller?.signal.aborted ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        return;
+      }
       setFileError(mapLocalReportsError(500, 'network_error', '读取研报文件失败，请重试。'));
     } finally {
       if (reqId === fileReqRef.current) {
+        fileAbortRef.current = null;
         setFileLoading(false);
       }
     }

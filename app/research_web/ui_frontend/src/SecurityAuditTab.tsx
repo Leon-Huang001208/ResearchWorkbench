@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
   Button,
@@ -182,6 +182,9 @@ export function SecurityAuditTab({
   const [pendingAction, setPendingAction] = useState<PendingReleaseAction | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
 
+  const overviewAbortRef = useRef<AbortController | null>(null);
+  const overviewReqGenRef = useRef(0);
+
   const apiFetch = useCallback(async (path: string, init?: RequestInit) => {
     const res = await fetch(withBase(path), {
       credentials: 'same-origin',
@@ -200,12 +203,20 @@ export function SecurityAuditTab({
         setLoading(false);
         return;
       }
+      overviewAbortRef.current?.abort();
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      overviewAbortRef.current = controller;
+      const reqGen = ++overviewReqGenRef.current;
       if (silent) setRefreshing(true);
       else setLoading((prev) => (overview === null ? true : prev));
       setActionError('');
       try {
-        const res = await apiFetch('/api/server/security/overview', { cache: 'no-store' });
+        const res = await apiFetch('/api/server/security/overview', {
+          cache: 'no-store',
+          ...(controller ? { signal: controller.signal } : {}),
+        });
         const data = (await res.json().catch(() => null)) as SecurityOverviewResponse | null;
+        if (reqGen !== overviewReqGenRef.current || controller?.signal.aborted) return;
         if (res.status === 403) {
           setForbidden(true);
           setError('');
@@ -218,12 +229,22 @@ export function SecurityAuditTab({
         setOverview(data);
         setError('');
       } catch (err) {
+        if (
+          reqGen !== overviewReqGenRef.current ||
+          controller?.signal.aborted ||
+          (err instanceof Error && err.name === 'AbortError')
+        ) {
+          return;
+        }
         const msg = err instanceof Error ? err.message : '读取安全与审计概览失败，请重试。';
         if (overview === null) setError(msg);
         else setActionError(msg);
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (reqGen === overviewReqGenRef.current) {
+          overviewAbortRef.current = null;
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [apiFetch, isAdmin, overview],
@@ -231,10 +252,18 @@ export function SecurityAuditTab({
 
   useEffect(() => {
     if (!isAdmin) {
+      overviewAbortRef.current?.abort();
+      overviewAbortRef.current = null;
+      overviewReqGenRef.current += 1;
       setLoading(false);
       return;
     }
     void loadOverview();
+    return () => {
+      overviewAbortRef.current?.abort();
+      overviewAbortRef.current = null;
+      overviewReqGenRef.current += 1;
+    };
     // Initial load when admin enters tab
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAdmin]);

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Badge,
   Button,
@@ -279,6 +279,11 @@ export function UsersManagementTab({
   const [confirmPending, setConfirmPending] = useState<ConfirmPendingAction | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
+  const usersAbortRef = useRef<AbortController | null>(null);
+  const usersReqGenRef = useRef(0);
+  const tokensAbortRef = useRef<AbortController | null>(null);
+  const tokensReqGenRef = useRef(0);
+
   const apiFetch = useCallback(async (path: string, init?: RequestInit) => {
     const res = await fetch(withBase(path), {
       credentials: 'same-origin',
@@ -294,12 +299,20 @@ export function UsersManagementTab({
   const loadUsers = useCallback(
     async ({ silent = false }: { silent?: boolean } = {}) => {
       if (typeof fetch !== 'function') return;
+      usersAbortRef.current?.abort();
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      usersAbortRef.current = controller;
+      const reqGen = ++usersReqGenRef.current;
       if (silent) setRefreshing(true);
       else setLoading((prev) => (users.length === 0 ? true : prev));
       setActionError('');
       try {
-        const res = await apiFetch('/api/server/users', { cache: 'no-store' });
+        const res = await apiFetch('/api/server/users', {
+          cache: 'no-store',
+          ...(controller ? { signal: controller.signal } : {}),
+        });
         const data = (await res.json().catch(() => null)) as ServerUsersResponse | null;
+        if (reqGen !== usersReqGenRef.current || controller?.signal.aborted) return;
         if (!res.ok || !data || !Array.isArray(data.items)) {
           throw new Error(resolveErrorMessage(data, '读取用户列表失败，请重试。'));
         }
@@ -308,12 +321,22 @@ export function UsersManagementTab({
         setPoolSummary(data.pool ?? null);
         setError('');
       } catch (err) {
+        if (
+          reqGen !== usersReqGenRef.current ||
+          controller?.signal.aborted ||
+          (err instanceof Error && err.name === 'AbortError')
+        ) {
+          return;
+        }
         const msg = err instanceof Error ? err.message : '读取用户列表失败，请重试。';
         if (users.length === 0) setError(msg);
         else setActionError(msg);
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (reqGen === usersReqGenRef.current) {
+          usersAbortRef.current = null;
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [apiFetch, users.length],
@@ -321,6 +344,14 @@ export function UsersManagementTab({
 
   useEffect(() => {
     void loadUsers();
+    return () => {
+      usersAbortRef.current?.abort();
+      usersAbortRef.current = null;
+      usersReqGenRef.current += 1;
+      tokensAbortRef.current?.abort();
+      tokensAbortRef.current = null;
+      tokensReqGenRef.current += 1;
+    };
     // Initial mount load only; subsequent reloads triggered explicitly
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -659,27 +690,56 @@ export function UsersManagementTab({
 
   const loadUserTokens = useCallback(
     async (user: ServerUserItem) => {
+      tokensAbortRef.current?.abort();
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      tokensAbortRef.current = controller;
+      const reqGen = ++tokensReqGenRef.current;
       setTokensLoading(true);
       setTokensError('');
       try {
         const res = await apiFetch(
           `/api/server/users/${encodeURIComponent(user.id)}/mcp-tokens`,
-          { cache: 'no-store' },
+          {
+            cache: 'no-store',
+            ...(controller ? { signal: controller.signal } : {}),
+          },
         );
         const data = (await res.json().catch(() => null)) as { items?: ServerMCPTokenItem[] } | null;
+        if (reqGen !== tokensReqGenRef.current || controller?.signal.aborted) return;
         if (!res.ok || !data) {
           throw new Error(resolveErrorMessage(data, '读取令牌列表失败，请重试。'));
         }
         setTokensItems(Array.isArray(data.items) ? data.items.filter((t) => !t.revoked) : []);
       } catch (err) {
+        if (
+          reqGen !== tokensReqGenRef.current ||
+          controller?.signal.aborted ||
+          (err instanceof Error && err.name === 'AbortError')
+        ) {
+          return;
+        }
         setTokensError(err instanceof Error ? err.message : '读取令牌列表失败，请重试。');
         setTokensItems([]);
       } finally {
-        setTokensLoading(false);
+        if (reqGen === tokensReqGenRef.current) {
+          tokensAbortRef.current = null;
+          setTokensLoading(false);
+        }
       }
     },
     [apiFetch],
   );
+
+  const closeTokensModal = useCallback(() => {
+    tokensAbortRef.current?.abort();
+    tokensAbortRef.current = null;
+    tokensReqGenRef.current += 1;
+    setTokensLoading(false);
+    setTokensTarget(null);
+    setTokensItems([]);
+    setTokensError('');
+    setTokensConfirmRevokeAll(false);
+  }, []);
 
   const openTokensModal = (user: ServerUserItem) => {
     setTokensTarget(user);
@@ -1511,12 +1571,7 @@ export function UsersManagementTab({
         title={tokensTarget ? `MCP 令牌 · ${tokensTarget.username}` : 'MCP 令牌'}
         open={Boolean(tokensTarget)}
         size="md"
-        onClose={() => {
-          setTokensTarget(null);
-          setTokensItems([]);
-          setTokensError('');
-          setTokensConfirmRevokeAll(false);
-        }}
+        onClose={closeTokensModal}
         footer={
           <>
             {tokensItems.length > 0 ? (
@@ -1552,12 +1607,7 @@ export function UsersManagementTab({
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => {
-                setTokensTarget(null);
-                setTokensItems([]);
-                setTokensError('');
-                setTokensConfirmRevokeAll(false);
-              }}
+              onClick={closeTokensModal}
             >
               关闭
             </Button>

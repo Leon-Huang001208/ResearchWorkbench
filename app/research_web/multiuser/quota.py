@@ -81,7 +81,9 @@ def resolve_user_storage_dir(pool: Any, user_id: str) -> Path | None:
         if isinstance(candidate, Path):
             return candidate
 
-    cfg = getattr(pool, "config", None) or getattr(getattr(pool, "private_pool", None), "config", None)
+    cfg = getattr(pool, "config", None) or getattr(
+        getattr(pool, "private_pool", None), "config", None
+    )
     root = getattr(cfg, "root", None) or getattr(pool, "root", None)
     if isinstance(root, Path):
         return root / "users" / user_id
@@ -179,22 +181,84 @@ class StorageQuotaTracker:
         self._ttl = ttl_seconds
         self._lock = threading.Lock()
         self._cache: dict[str, tuple[float, int, Path | None]] = {}
+        self._reserved: dict[str, int] = {}
+
+    def _get_used_bytes_locked(
+        self,
+        user_id: str,
+        target: Path | None,
+        *,
+        now: float | None = None,
+        use_cache: bool = True,
+    ) -> int:
+        cur = time.monotonic() if now is None else now
+        if use_cache and self._ttl > 0:
+            cached = self._cache.get(user_id)
+            if cached is not None and cached[2] == target and cur < cached[0]:
+                return cached[1]
+        total = _scan_directory_bytes(target) if target is not None else 0
+        if self._ttl > 0:
+            if len(self._cache) > 512:
+                self._cache.clear()
+            self._cache[user_id] = (time.monotonic() + self._ttl, total, target)
+        return total
 
     def get_used_bytes(self, user_id: str, pool: Any, *, use_cache: bool = True) -> int:
         target = resolve_user_storage_dir(pool, user_id)
+        with self._lock:
+            return self._get_used_bytes_locked(user_id, target, use_cache=use_cache)
+
+    def try_reserve(
+        self,
+        user_id: str,
+        user_root: Path | None,
+        needed_bytes: int,
+        quota_bytes: int,
+    ) -> tuple[bool, int]:
+        needed = max(0, int(needed_bytes))
+        quota = max(1, int(quota_bytes))
         now = time.monotonic()
-        if use_cache and self._ttl > 0:
-            with self._lock:
-                cached = self._cache.get(user_id)
-                if cached is not None and cached[2] == target and now < cached[0]:
-                    return cached[1]
-        total = _scan_directory_bytes(target) if target is not None else 0
-        if self._ttl > 0:
-            with self._lock:
-                if len(self._cache) > 512:
-                    self._cache.clear()
-                self._cache[user_id] = (time.monotonic() + self._ttl, total, target)
-        return total
+        with self._lock:
+            used = self._get_used_bytes_locked(user_id, user_root, now=now, use_cache=True)
+            reserved = self._reserved.get(user_id, 0)
+            effective_used = used + reserved
+            if effective_used >= quota or (needed > 0 and effective_used + needed > quota):
+                return False, effective_used
+            if needed > 0:
+                self._reserved[user_id] = reserved + needed
+            return True, effective_used + needed
+
+    def reserve_chunk(
+        self,
+        user_id: str,
+        user_root: Path | None,
+        chunk_bytes: int,
+        quota_bytes: int,
+    ) -> tuple[bool, int]:
+        chunk_len = max(0, int(chunk_bytes))
+        quota = max(1, int(quota_bytes))
+        now = time.monotonic()
+        with self._lock:
+            used = self._get_used_bytes_locked(user_id, user_root, now=now, use_cache=True)
+            reserved = self._reserved.get(user_id, 0)
+            effective_used = used + reserved
+            if effective_used >= quota or effective_used + chunk_len > quota:
+                return False, effective_used
+            if chunk_len > 0:
+                self._reserved[user_id] = reserved + chunk_len
+            return True, effective_used + chunk_len
+
+    def release(self, user_id: str, reserved_bytes: int) -> None:
+        amount = max(0, int(reserved_bytes))
+        if amount <= 0:
+            return
+        with self._lock:
+            current = self._reserved.get(user_id, 0)
+            remaining = current - amount
+            if remaining > 0:
+                self._reserved[user_id] = remaining
+            else:
+                self._reserved.pop(user_id, None)
 
     def invalidate(self, user_id: str | None = None) -> None:
         with self._lock:

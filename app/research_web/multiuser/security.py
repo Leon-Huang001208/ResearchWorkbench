@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import os
+import re
 import secrets
 import threading
 import time
@@ -168,6 +169,13 @@ def _valid_ip_text(value: str) -> str | None:
         return None
 
 
+_PAT_SUBSTRING_RE = re.compile(r"rwb_pat_[A-Za-z0-9._-]+", re.IGNORECASE)
+
+
+def _redact_pat_substrings(text: str) -> str:
+    return _PAT_SUBSTRING_RE.sub("[redacted]", text)
+
+
 def _identifier_fingerprint(identifier: str) -> str:
     normalized = identifier.strip().lower().encode("utf-8", errors="ignore")
     return hashlib.sha256(normalized).hexdigest()[:12]
@@ -177,7 +185,7 @@ def _safe_display_label(identifier: str) -> str:
     cleaned = "".join(ch for ch in identifier.strip() if ord(ch) >= 32 and ord(ch) != 127)
     if not cleaned or cleaned.lower().startswith("rwb_pat_"):
         return _identifier_fingerprint(identifier)
-    return cleaned.lower()[:128]
+    return _redact_pat_substrings(cleaned).lower()[:128]
 
 
 def _sanitize_event_path(path: str | None) -> str | None:
@@ -185,7 +193,7 @@ def _sanitize_event_path(path: str | None) -> str | None:
         return None
     base = path.split("?", 1)[0].split("#", 1)[0]
     cleaned = "".join(ch for ch in base if ord(ch) >= 32 and ord(ch) != 127)
-    return cleaned[:120] or None
+    return _redact_pat_substrings(cleaned)[:120] or None
 
 
 @dataclass(frozen=True)
@@ -379,7 +387,9 @@ class GatewaySecurityShield:
         safe_user = _safe_display_label(username) if username else None
         safe_path = _sanitize_event_path(path)
         safe_detail = (
-            "".join(ch for ch in detail if ord(ch) >= 32 and ord(ch) != 127)[:160]
+            _redact_pat_substrings(
+                "".join(ch for ch in detail if ord(ch) >= 32 and ord(ch) != 127)
+            )[:160]
             if detail
             else None
         )

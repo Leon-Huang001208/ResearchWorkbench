@@ -65,6 +65,7 @@ from .quota import (
     StorageQuotaTracker,
     quota_summary,
     resolve_user_quota_bytes,
+    resolve_user_storage_dir,
 )
 from .runtime import RuntimeErrorSafe
 from .security import (
@@ -517,6 +518,8 @@ def create_gateway(
             if not bearer_gate.allowed:
                 return _shield_response(bearer_gate)
             auth_header = request.headers.get("authorization", "").strip()
+            user_id: str | None = None
+            username: str | None = None
             if auth_header.lower().startswith("bearer "):
                 raw_pat = auth_header[7:].strip()
                 try:
@@ -526,12 +529,22 @@ def create_gateway(
                         issuer=origin,
                         resource=f"{origin}/mcp/harness",
                     )
+                    user_id = rec.user_id
+                    await asyncio.to_thread(accounts.touch_last_active, user_id)
+                    try:
+                        harness_user = await asyncio.to_thread(accounts.get_user, user_id)
+                        username = harness_user.username
+                    except AccountError:
+                        username = None
                 except AccountError:
                     shield.record_bearer_failure(client_ip, path="/mcp/harness")
-                else:
-                    denied = await _check_harness_user_policy(rec.user_id)
-                    if denied is not None:
-                        return denied
+            rate_gate = shield.check_rate_limit(request, client_ip, user_id, username=username)
+            if not rate_gate.allowed:
+                return _shield_response(rate_gate)
+            if user_id is not None:
+                denied = await _check_harness_user_policy(user_id)
+                if denied is not None:
+                    return denied
             return await facade.harness.handle(request)
 
     configure_plugins(app, accounts, pool, client)
@@ -1155,6 +1168,10 @@ def create_gateway(
         rate_gate = shield.check_rate_limit(request, client_ip, record.user_id)
         if not rate_gate.allowed:
             raise AccountError(rate_gate.error_code or "rate_limited", 429)
+        gov = accounts.get_user_governance(record.user_id)
+        expires_at = gov.get("expires_at")
+        if expires_at is not None and accounts._now() >= float(expires_at):
+            raise AccountError("account_expired", 403, "账号已过期，请联系管理员续期。")
         accounts.touch_last_active(record.user_id)
         return record.user_id
 
@@ -1766,6 +1783,8 @@ def create_gateway(
             if sum(1 for u in all_users if u.role == "admin" and u.enabled) <= 1:
                 raise AccountError("last_active_admin", 409)
         await pool.stop(user_id)
+        await data_bridge.disconnect(user_id)
+        quota_tracker.invalidate(user_id)
         if facade is not None:
             await asyncio.to_thread(facade.harness.tokens.revoke_all_tokens, user_id)
         await asyncio.to_thread(
@@ -1970,170 +1989,222 @@ def create_gateway(
         if not page_matches(request, user):
             return error("account_changed", 401)
         gov = await asyncio.to_thread(accounts.get_user_governance, user.id)
-        quota_remaining: int | None = None
-        quota_used = 0
+        quota_gated = _is_quota_gated_proxy_request(request.method, request.url.path)
         quota_limit = 0
-        if _is_quota_gated_proxy_request(request.method, request.url.path):
+        user_storage_root: Path | None = None
+        reserved_bytes = 0
+        raw_cl = request.headers.get("content-length")
+        cl_val = 0
+        if quota_gated:
             quota_limit = resolve_user_quota_bytes(gov.get("quota_bytes"))
-            quota_used = await asyncio.to_thread(_user_storage_bytes, user.id)
-            if quota_used >= quota_limit:
-                return _quota_exceeded_response(quota_used, quota_limit)
-            raw_cl = request.headers.get("content-length")
+            user_storage_root = resolve_user_storage_dir(pool, user.id)
             if raw_cl is not None:
                 try:
                     cl_val = int(raw_cl)
                 except ValueError:
                     return error("invalid_request", 400)
-                if quota_used + cl_val > quota_limit:
-                    return _quota_exceeded_response(quota_used, quota_limit)
-            quota_remaining = quota_limit - quota_used
-        try:
-            backend = await pool.backend_for(user.id)
-        except RuntimeErrorSafe as exc:
-            log.warning(
-                "multiuser_backend_unavailable", error_type=type(exc).__name__, code=exc.code
+                if cl_val < 0:
+                    return error("invalid_request", 400)
+            ok, quota_used = await asyncio.to_thread(
+                quota_tracker.try_reserve,
+                user.id,
+                user_storage_root,
+                cl_val,
+                quota_limit,
             )
-            return error(getattr(exc, "code", "runtime_unavailable"), getattr(exc, "status", 503))
-        # Never forward browser cookies, Authorization, proxy headers or a chosen tenant key.
-        headers = {k: v for k, v in request.headers.items() if k.lower() in REQUEST_HEADERS}
-        if backend.key:
-            headers[KEY_HEADER] = backend.key
-        headers[ALLOW_CUSTOM_MODELS_HEADER] = "1" if gov.get("allow_custom_models", True) else "0"
-        headers["Origin"] = backend.url
-        parts = []
-        size = 0
-        async for chunk in request.stream():
-            size += len(chunk)
-            if size > MAX_REQUEST_BYTES:
-                return error("request_too_large", 413)
-            if quota_remaining is not None and size > quota_remaining:
+            if not ok:
                 return _quota_exceeded_response(quota_used, quota_limit)
-            parts.append(chunk)
-        current = await asyncio.to_thread(accounts.authenticate, token)
-        if current is None or current.id != user.id:
-            return error("login_required", 401)
-        if report_admin and (
-            current.role != "admin" or current.id != getattr(pool, "primary_user_id", None)
-        ):
-            return error("primary_administrator_required", 403)
-        query = httpx.QueryParams(request.url.query).remove("rwb_user")
-        target = httpx.URL(backend.url + "/" + path).copy_with(query=str(query).encode())
-        outbound = client.build_request(
-            request.method, target, headers=headers, content=b"".join(parts)
-        )
-        # httpx's shared cookie jar may have learned a backend Set-Cookie.
-        # Backend authentication is exclusively the per-instance header.
-        outbound.headers.pop("cookie", None)
-        ticket = None
-        if request.method not in {"GET", "HEAD"} and hasattr(pool, "request_started"):
-            try:
-                ticket = await pool.request_started(user.id, backend)
-            except RuntimeErrorSafe as exc:
-                return error(exc.code, exc.status)
+            reserved_bytes = cl_val
+
+        transfer_to_stream = False
         try:
-            response = await client.send(outbound, stream=True, follow_redirects=False)
-        except httpx.HTTPError as exc:
-            if ticket is not None:
-                await pool.request_finished(user.id, ticket)
-            log.warning("multiuser_proxy_failed", error_type=type(exc).__name__)
-            return error("runtime_unavailable", 503)
-        if 300 <= response.status_code < 400:
-            await response.aclose()
-            if ticket is not None:
-                await pool.request_finished(user.id, ticket)
-            return error("runtime_redirect_denied", 502)
+            try:
+                backend = await pool.backend_for(user.id)
+            except RuntimeErrorSafe as exc:
+                log.warning(
+                    "multiuser_backend_unavailable", error_type=type(exc).__name__, code=exc.code
+                )
+                return error(
+                    getattr(exc, "code", "runtime_unavailable"), getattr(exc, "status", 503)
+                )
+            # Never forward browser cookies, Authorization, proxy headers or a chosen tenant key.
+            headers = {k: v for k, v in request.headers.items() if k.lower() in REQUEST_HEADERS}
+            if backend.key:
+                headers[KEY_HEADER] = backend.key
+            headers[ALLOW_CUSTOM_MODELS_HEADER] = (
+                "1" if gov.get("allow_custom_models", True) else "0"
+            )
+            headers["Origin"] = backend.url
+            parts = []
+            size = 0
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_REQUEST_BYTES:
+                    return error("request_too_large", 413)
+                if quota_gated:
+                    if raw_cl is None:
+                        ok_chunk, chunk_used = await asyncio.to_thread(
+                            quota_tracker.reserve_chunk,
+                            user.id,
+                            user_storage_root,
+                            len(chunk),
+                            quota_limit,
+                        )
+                        if not ok_chunk:
+                            return _quota_exceeded_response(chunk_used, quota_limit)
+                        reserved_bytes += len(chunk)
+                    elif size > reserved_bytes:
+                        extra = size - reserved_bytes
+                        ok_extra, extra_used = await asyncio.to_thread(
+                            quota_tracker.reserve_chunk,
+                            user.id,
+                            user_storage_root,
+                            extra,
+                            quota_limit,
+                        )
+                        if not ok_extra:
+                            return _quota_exceeded_response(extra_used, quota_limit)
+                        reserved_bytes += extra
+                parts.append(chunk)
+            current = await asyncio.to_thread(accounts.authenticate, token)
+            if current is None or current.id != user.id:
+                return error("login_required", 401)
+            if report_admin and (
+                current.role != "admin" or current.id != getattr(pool, "primary_user_id", None)
+            ):
+                return error("primary_administrator_required", 403)
+            query = httpx.QueryParams(request.url.query).remove("rwb_user")
+            target = httpx.URL(backend.url + "/" + path).copy_with(query=str(query).encode())
+            outbound = client.build_request(
+                request.method, target, headers=headers, content=b"".join(parts)
+            )
+            # httpx's shared cookie jar may have learned a backend Set-Cookie.
+            # Backend authentication is exclusively the per-instance header.
+            outbound.headers.pop("cookie", None)
+            ticket = None
+            if request.method not in {"GET", "HEAD"} and hasattr(pool, "request_started"):
+                try:
+                    ticket = await pool.request_started(user.id, backend)
+                except RuntimeErrorSafe as exc:
+                    return error(exc.code, exc.status)
+            try:
+                response = await client.send(outbound, stream=True, follow_redirects=False)
+            except httpx.HTTPError as exc:
+                if ticket is not None:
+                    await pool.request_finished(user.id, ticket)
+                log.warning("multiuser_proxy_failed", error_type=type(exc).__name__)
+                return error("runtime_unavailable", 503)
+            if 300 <= response.status_code < 400:
+                await response.aclose()
+                if ticket is not None:
+                    await pool.request_finished(user.id, ticket)
+                return error("runtime_redirect_denied", 502)
 
-        if (
-            response.status_code < 400
-            and request.method == "POST"
-            and request.url.path.startswith("/api/research/data/tools/")
-            and user.id == _resolve_primary_user_id()
-        ):
-            shield.record_user_call(user.username, "datahub")
+            if (
+                response.status_code < 400
+                and request.method == "POST"
+                and request.url.path.startswith("/api/research/data/tools/")
+                and user.id == _resolve_primary_user_id()
+            ):
+                shield.record_user_call(user.username, "datahub")
 
-        if request.url.path in DOCUMENT_PATHS:
-            # Sandboxed documents need a path-scoped cookie: a Strict session is not
-            # sent when the opaque sandbox navigates to the next reviewed document.
-            # The same revocable token is reused, so logout and account disablement
-            # revoke both cookies; the document cookie never unlocks another route.
-            token = _session_token(request)
-            stream = response
+            if request.url.path in DOCUMENT_PATHS:
+                # Sandboxed documents need a path-scoped cookie: a Strict session is not
+                # sent when the opaque sandbox navigates to the next reviewed document.
+                # The same revocable token is reused, so logout and account disablement
+                # revoke both cookies; the document cookie never unlocks another route.
+                token = _session_token(request)
+                stream = response
 
-            async def document_content():
+                async def document_content():
+                    try:
+                        iterator = (
+                            stream.aiter_bytes()
+                            if stream.is_stream_consumed
+                            else stream.aiter_raw()
+                        )
+                        async for chunk in iterator:
+                            yield chunk
+                    except httpx.HTTPError as exc:
+                        log.warning("multiuser_stream_failed", error_type=type(exc).__name__)
+                    finally:
+                        await stream.aclose()
+
+                rendered = StreamingResponse(
+                    document_content(),
+                    status_code=response.status_code,
+                    headers={
+                        k: v for k, v in response.headers.items() if k.lower() in RESPONSE_HEADERS
+                    },
+                )
+                rendered.set_cookie(
+                    DOCUMENT_COOKIE,
+                    token,
+                    max_age=SESSION_TTL_SECONDS,
+                    httponly=True,
+                    secure=secure,
+                    samesite="lax",
+                    path=_with_prefix(_forwarded_prefix(request), DOCUMENT_PREFIX),
+                )
+                return rendered
+
+            stream_reserved_bytes = reserved_bytes
+
+            async def content():
+                pending = None
                 try:
                     iterator = (
-                        stream.aiter_bytes() if stream.is_stream_consumed else stream.aiter_raw()
-                    )
-                    async for chunk in iterator:
+                        response.aiter_bytes()
+                        if response.is_stream_consumed
+                        else response.aiter_raw()
+                    ).__aiter__()
+                    while True:
+                        try:
+                            if await asyncio.to_thread(accounts.authenticate, token) is None:
+                                break
+                        except AccountError:
+                            break
+                        if pending is None:
+                            pending = asyncio.create_task(anext(iterator))
+                        done, _ = await asyncio.wait({pending}, timeout=1)
+                        if not done:
+                            continue
+                        try:
+                            chunk = pending.result()
+                        except StopAsyncIteration:
+                            break
+                        pending = None
+                        try:
+                            if await asyncio.to_thread(accounts.authenticate, token) is None:
+                                break
+                        except AccountError:
+                            break
                         yield chunk
                 except httpx.HTTPError as exc:
                     log.warning("multiuser_stream_failed", error_type=type(exc).__name__)
                 finally:
-                    await stream.aclose()
+                    if pending is not None:
+                        pending.cancel()
+                        await asyncio.gather(pending, return_exceptions=True)
+                    await response.aclose()
+                    if quota_gated:
+                        quota_tracker.release(user.id, stream_reserved_bytes)
+                    if request.method not in {"GET", "HEAD"}:
+                        quota_tracker.invalidate(user.id)
+                    if ticket is not None:
+                        await pool.request_finished(user.id, ticket)
 
-            rendered = StreamingResponse(
-                document_content(),
+            transfer_to_stream = True
+            return StreamingResponse(
+                content(),
                 status_code=response.status_code,
                 headers={
                     k: v for k, v in response.headers.items() if k.lower() in RESPONSE_HEADERS
                 },
             )
-            rendered.set_cookie(
-                DOCUMENT_COOKIE,
-                token,
-                max_age=SESSION_TTL_SECONDS,
-                httponly=True,
-                secure=secure,
-                samesite="lax",
-                path=_with_prefix(_forwarded_prefix(request), DOCUMENT_PREFIX),
-            )
-            return rendered
-
-        async def content():
-            pending = None
-            try:
-                iterator = (
-                    response.aiter_bytes() if response.is_stream_consumed else response.aiter_raw()
-                ).__aiter__()
-                while True:
-                    try:
-                        if await asyncio.to_thread(accounts.authenticate, token) is None:
-                            break
-                    except AccountError:
-                        break
-                    if pending is None:
-                        pending = asyncio.create_task(anext(iterator))
-                    done, _ = await asyncio.wait({pending}, timeout=1)
-                    if not done:
-                        continue
-                    try:
-                        chunk = pending.result()
-                    except StopAsyncIteration:
-                        break
-                    pending = None
-                    try:
-                        if await asyncio.to_thread(accounts.authenticate, token) is None:
-                            break
-                    except AccountError:
-                        break
-                    yield chunk
-            except httpx.HTTPError as exc:
-                log.warning("multiuser_stream_failed", error_type=type(exc).__name__)
-            finally:
-                if pending is not None:
-                    pending.cancel()
-                    await asyncio.gather(pending, return_exceptions=True)
-                await response.aclose()
-                if request.method not in {"GET", "HEAD"}:
-                    quota_tracker.invalidate(user.id)
-                if ticket is not None:
-                    await pool.request_finished(user.id, ticket)
-
-        return StreamingResponse(
-            content(),
-            status_code=response.status_code,
-            headers={k: v for k, v in response.headers.items() if k.lower() in RESPONSE_HEADERS},
-        )
+        finally:
+            if not transfer_to_stream and reserved_bytes > 0:
+                quota_tracker.release(user.id, reserved_bytes)
 
     methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]
     if facade is None:
