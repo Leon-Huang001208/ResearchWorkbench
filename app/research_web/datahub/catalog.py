@@ -1123,59 +1123,110 @@ def build_catalog(
     environ=None,
     mysql_status: dict | None = None,
     connection_statuses: dict[str, dict] | None = None,
+    local_bridge_status: dict | None = None,
+    local_bridge_only: bool | None = None,
 ) -> dict:
     """Return a fresh JSON-ready catalog without importing or constructing any connector."""
     env = dict(os.environ if environ is None else environ)
     probe_map = probes or {}
+    bridge_only = (
+        local_bridge_only
+        if local_bridge_only is not None
+        else (env.get("RWB_TENANT_MODE") == "1" and env.get("RWB_TENANT_PRIMARY") != "1")
+    )
+    bridge_info: dict | None = None
+    if bridge_only:
+        if local_bridge_status is not None:
+            bridge_info = local_bridge_status
+        else:
+            from .bridge_client import bridge_status_sync
+
+            bridge_info = bridge_status_sync()
+    bridge_connected = bool(bridge_info and bridge_info.get("connected"))
+    bridge_sources = (
+        frozenset(bridge_info.get("sources") or ())
+        if bridge_connected and isinstance(bridge_info, dict)
+        else frozenset()
+    )
     sources = []
     for source_spec in SOURCE_SPECS:
         sid, name, family, source_type, auth, keys, deps, markets, fee, limitation = source_spec
         integrated = sid in INTEGRATED
-        connection_status = (connection_statuses or {}).get(sid)
-        if sid == "mysql" and connection_status is None:
-            connection_status = mysql_status
-        if sid in {
-            "wind",
-            "tinysoft",
-            "ifind",
-            "tushare",
-            "zhiqiu_reports",
-            "zhiqiu_wechat",
-            "zhiqiu_transcript",
-            "tavily",
-            "bing",
-            "mysql",
-            "gsdatabase",
-        }:
-            configured = bool(connection_status and connection_status.get("configured"))
-            if sid != "wind":
-                configured = configured and bool((connection_status or {}).get("secret_configured"))
-        else:
-            configured = _configured(auth, keys, env)
-        if sid == "openbb":
-            from .providers_openbb import interpreter
-
-            dependency_ready, dependency_failure_code = (
-                (True, None) if interpreter() else (False, "blocked_dependency")
-            )
-        else:
-            dependency_ready, dependency_failure_code = _dependency_status(sid, deps)
-        if sid == "wind" and (connection_status or {}).get("preferred_adapter") == "client_api":
-            dependency_ready = False
         allowed = integrated and sid not in DISABLED
-        if sid in DISABLED or not integrated:
-            state: IntegrationState = "disabled"
-        elif not configured:
-            state = "blocked_config"
-        elif not dependency_ready:
-            state = "blocked_dependency"
+        if bridge_only:
+            if sid in DISABLED or not integrated:
+                configured = False
+                dependency_ready = False
+                dependency_failure_code = None
+                state: IntegrationState = "disabled"
+                probe = probe_map.get(sid, {})
+                health = probe.get("health", "untested")
+            elif sid in bridge_sources:
+                configured = True
+                dependency_ready = True
+                dependency_failure_code = None
+                state = "ready"
+                probe = probe_map.get(sid, {})
+                health = probe.get("health", "healthy")
+            else:
+                configured = False
+                dependency_ready = False
+                dependency_failure_code = (
+                    "local_data_bridge_source_unavailable"
+                    if bridge_connected
+                    else "local_data_bridge_offline"
+                )
+                state = "blocked_config"
+                probe = probe_map.get(sid, {})
+                health = "unavailable"
+            callable_now = state == "ready" and allowed and health not in {"unavailable"}
         else:
-            state = "ready"
-        if connection_status and not connection_status.get("credential_store_available", True):
-            state = "blocked_config"
-        probe = probe_map.get(sid, {})
-        health = probe.get("health", "untested")
-        callable_now = state == "ready" and allowed and health not in {"unavailable"}
+            connection_status = (connection_statuses or {}).get(sid)
+            if sid == "mysql" and connection_status is None:
+                connection_status = mysql_status
+            if sid in {
+                "wind",
+                "tinysoft",
+                "ifind",
+                "tushare",
+                "zhiqiu_reports",
+                "zhiqiu_wechat",
+                "zhiqiu_transcript",
+                "tavily",
+                "bing",
+                "mysql",
+                "gsdatabase",
+            }:
+                configured = bool(connection_status and connection_status.get("configured"))
+                if sid != "wind":
+                    configured = configured and bool(
+                        (connection_status or {}).get("secret_configured")
+                    )
+            else:
+                configured = _configured(auth, keys, env)
+            if sid == "openbb":
+                from .providers_openbb import interpreter
+
+                dependency_ready, dependency_failure_code = (
+                    (True, None) if interpreter() else (False, "blocked_dependency")
+                )
+            else:
+                dependency_ready, dependency_failure_code = _dependency_status(sid, deps)
+            if sid == "wind" and (connection_status or {}).get("preferred_adapter") == "client_api":
+                dependency_ready = False
+            if sid in DISABLED or not integrated:
+                state = "disabled"
+            elif not configured:
+                state = "blocked_config"
+            elif not dependency_ready:
+                state = "blocked_dependency"
+            else:
+                state = "ready"
+            if connection_status and not connection_status.get("credential_store_available", True):
+                state = "blocked_config"
+            probe = probe_map.get(sid, {})
+            health = probe.get("health", "untested")
+            callable_now = state == "ready" and allowed and health not in {"unavailable"}
         sources.append(
             DataSourceDescriptor(
                 id=sid,
@@ -1239,6 +1290,46 @@ def build_catalog(
                 ).model_dump(mode="json")
             )
     external_sources, external_bindings = catalog_entries(connection_statuses, probe_map)
+    if bridge_only:
+        for ext in external_sources:
+            readiness = ext.get("readiness")
+            if not isinstance(readiness, dict):
+                continue
+            sid = ext.get("id")
+            integrated = bool(readiness.get("integration_completed"))
+            allowed = integrated and sid not in DISABLED
+            if not allowed:
+                readiness.update(
+                    configured=False,
+                    dependency_ready=False,
+                    allowed=False,
+                    callable=False,
+                    integration_state="disabled",
+                )
+            elif sid in bridge_sources:
+                readiness.update(
+                    configured=True,
+                    dependency_ready=True,
+                    allowed=True,
+                    callable=True,
+                    integration_state="ready",
+                    health="healthy",
+                    failure_code=None,
+                )
+            else:
+                readiness.update(
+                    configured=False,
+                    dependency_ready=False,
+                    allowed=True,
+                    callable=False,
+                    integration_state="blocked_config",
+                    health="unavailable",
+                    failure_code=(
+                        "local_data_bridge_source_unavailable"
+                        if bridge_connected
+                        else "local_data_bridge_offline"
+                    ),
+                )
     sources.extend(external_sources)
     bindings.extend(external_bindings)
     by_source.update({source["id"]: source for source in external_sources})

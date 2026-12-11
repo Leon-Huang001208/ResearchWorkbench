@@ -407,5 +407,9 @@ class AttachedPool:
             raise AccountError("primary_account_protected", 409)
         await self.private_pool.stop(user_id)
 
+    def verify_tenant_key(self, user_id: str, provided_key: str) -> bool:
+        verify = getattr(self.private_pool, "verify_tenant_key", None)
+        return bool(callable(verify) and verify(user_id, provided_key))
+
     async def close(self) -> None:
         await self.private_pool.close()

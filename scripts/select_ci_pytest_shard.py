@@ -151,6 +151,7 @@ FULL_CI_SELECTORS: tuple[str, ...] = (
     "tests/research_web/test_iteration_resources.py",
     "tests/research_web/test_kapsarc_warehouse_integration.py",
     "tests/research_web/test_legacy_weekly_monitoring.py",
+    "tests/research_web/test_local_data_bridge.py",
     "tests/research_web/test_local_store_acceptance.py",
     "tests/research_web/test_local_store_challenger.py",
     "tests/research_web/test_local_store_core.py",

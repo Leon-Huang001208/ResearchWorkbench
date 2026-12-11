@@ -23,7 +23,7 @@ import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from .. import RUNTIME_CONTRACT
 
@@ -581,6 +581,8 @@ def _serve(arguments: argparse.Namespace, root: Path) -> int:
             node=str(arguments.node) if arguments.node is not None else None,
             max_instances=arguments.max_instances,
             service_only=arguments.service_only,
+            gateway_url=f"http://127.0.0.1:{arguments.port}",
+            gateway_host=urlsplit(origin).netloc.lower(),
         )
         pool = RuntimePool(config)
         try:

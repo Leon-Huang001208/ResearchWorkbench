@@ -1,5 +1,7 @@
 # 安全边界与验证方法
 
+> **2026-12-11 全数据源本机桥接隔离边界**：网关托管每用户内存态长轮询中枢 `multiuser/data_bridge.py`（`/api/server/data-bridge/{poll,result,disconnect,status}` 仅认个人可吊销 Bearer PAT，`/api/server/internal/data-bridge/{status,query}` 仅认 `X-RWB-Tenant-User` + `verify_tenant_key()` 恒定时间校验），空闲不占用租户后端槽位；非主租户全部 DataHub 请求严格绑定本人 `user_id` 桥接，严禁跨用户或回退宿主服务器取数。
+
 > **2026-12-11 Harness MCP 安全边界**：`/mcp/harness` 仅存 PAT SHA-256 哈希，改密/停用/重置自动吊销，工具面严格收口为 DataHub + Skills，禁止跨账号回退主实例并强制单 Token 每分钟 60 次限流。
 
 > **2026-12-11 邮箱登录限流与子路径安全边界**：同一账号的用户名与绑定邮箱共享登录失败限流计数（重置/改密同步清理双桶）；`X-Forwarded-Prefix` 严格限制为小写 ASCII 安全路径段并拒绝非法前缀，Cookie 作用域收窄至 `<prefix>/`，HTML 前缀通过 `<meta>` 传递以满足 `script-src 'self'` CSP。

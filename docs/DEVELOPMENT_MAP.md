@@ -1,5 +1,7 @@
 # Research Workbench Development Map
 
+> **2026-12-11 非主租户全数据源本机桥接隔离（Local Data Bridge）**：新增 `app/research_web/multiuser/data_bridge.py`、`app/research_web/datahub/bridge_client.py`、`scripts/rwb_data_bridge.py` 及 `tests/research_web/test_local_data_bridge.py`（已登记至 `scripts/select_ci_pytest_shard.py`），并在 `tenant_policy.py`、`datahub/{catalog,providers,providers_wind,providers_wind_api,probes,__init__}.py` 与 `multiuser/{gateway,runtime,resident_binding,resident,__main__}.py` 接线，实现非主租户全数据源服务端禁发并统一路由至用户本人电脑执行。
+
 > **2026-12-11 通用 Harness MCP（`/mcp/harness`）与 10 租户容量上限**：新增 `app/research_web/mcp_facade/harness.py` 及 `tests/research_web/test_mcp_facade_harness.py`（已登记至 `scripts/select_ci_pytest_shard.py`），在多用户网关挂载基于个人可吊销 Bearer PAT 的无状态 Streamable HTTP `/mcp/harness` 端点（仅暴露 DataHub 与 Skills，严格按用户隔离），并将 `RuntimePool` / CLI 活跃租户上限放宽至 10。
 
 > **2026-12-04 Batch 2 研究所分组与内置 Skill 收敛**：新增 `app/research_web/capabilities/institute.py` 定义「5 总量 + 6 产业 + 公共底座 + 33 大师视角」13 组目录与 `public`/`internal` 可见性映射，并在 `CapabilityCatalog.summary`/`list()` 投影输出；同步补齐 `industry-research` 的 `get_stock_financials` 与 33 位大师视角第三人称口径及只读 DataHub 指引，新增 `tests/research_web/test_institute_taxonomy.py` 并登记至 `scripts/select_ci_pytest_shard.py`。

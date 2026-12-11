@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
+import hmac
 import http.client
 import json
 import os
@@ -62,6 +63,8 @@ class RuntimeConfig:
     service_only: bool = False
     alphadesk_qa: bool = False
     primary_storage: PrimaryStorage | None = None
+    gateway_url: str | None = None
+    gateway_host: str | None = None
 
 
 @dataclass(frozen=True)
@@ -434,6 +437,14 @@ class RuntimePool:
                 else {}
             ),
             "RWB_TENANT_GATEWAY_KEY_FILE": str(state / "gateway.key"),
+            **(
+                {
+                    "RWB_DATA_BRIDGE_URL": self.config.gateway_url,
+                    "RWB_DATA_BRIDGE_HOST": self.config.gateway_host,
+                }
+                if self.config.gateway_url and self.config.gateway_host
+                else {}
+            ),
             "RWB_SHARED_PLUGINS_ROOT": str(self.config.root / "shared/plugin-approvals"),
             "RWB_PERSONAL_PLUGINS_ROOT": str(root.parent / "plugin-approvals"),
             "RESEARCH_AUTOMATIONS_ENABLED": "0",
@@ -1107,6 +1118,14 @@ class RuntimePool:
                 except (OSError, ValueError) as exc:
                     raise RuntimeErrorSafe("runtime_stop_unverified") from exc
                 del self._instances[user]
+
+    def verify_tenant_key(self, user_id: str, provided_key: str) -> bool:
+        if not isinstance(user_id, str) or not isinstance(provided_key, str) or not provided_key:
+            return False
+        entry = self._instances.get(user_id)
+        if entry is None or not entry.backend.key:
+            return False
+        return hmac.compare_digest(provided_key, entry.backend.key)
 
     async def close(self) -> None:
         async with self._lock:

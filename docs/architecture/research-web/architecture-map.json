@@ -6923,6 +6923,48 @@
       "source": "app/research_web/multiuser/gateway.py",
       "declaredPath": "/api/server/users/{user_id}/mcp-tokens/{token_id}",
       "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/data-bridge/poll",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/poll",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/data-bridge/result",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/result",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/data-bridge/disconnect",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/disconnect",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/data-bridge/status",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/status",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/internal/data-bridge/status",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/internal/data-bridge/status",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/internal/data-bridge/query",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/internal/data-bridge/query",
+      "prefix": ""
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",

@@ -4592,6 +4592,38 @@ Functions:
 - `archive_bridge`
 
 
+## `app/research_web/datahub/bridge_client.py`
+
+Module docstring:
+> Tenant-side client for dispatching DataHub queries to the user's Local Data Bridge.
+
+Imports:
+- `__future__`
+- `contracts`
+- `core.observability`
+- `http.client`
+- `httpx`
+- `json`
+- `os`
+- `providers`
+- `tenant_policy`
+- `typing`
+- `urllib.parse`
+
+Functions:
+- `_endpoint`
+- `bridge_configured`
+- `bridge_status_sync`
+  - Read this tenant's current Local Data Bridge status over loopback.
+- `bridge_status`
+  - Async status check for this tenant's Local Data Bridge.
+- `bridge_probe`
+  - Report source health solely from the user's own connected Local Data Bridge.
+- `_decode_result`
+- `bridge_execute`
+  - Execute one BusinessQuery strictly through this tenant's own Local Data Bridge.
+
+
 ## `app/research_web/datahub/broker.py`
 
 Module docstring:
@@ -12287,6 +12319,41 @@ Functions:
 - `_account`
 
 
+## `app/research_web/multiuser/data_bridge.py`
+
+Module docstring:
+> Per-user local DataHub bridge broker hosted by the multiuser gateway.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections`
+- `core.observability`
+- `dataclasses`
+- `json`
+- `re`
+- `secrets`
+- `time`
+- `typing`
+
+Classes:
+- `DataBridgeError`
+  - Stable, non-secret local bridge failure.
+  - methods: __init__
+- `_PendingJob`
+- `_UserBridgeState`
+  - methods: is_live, public_status
+- `LocalDataBridgeBroker`
+  - In-memory per-user long-poll job dispatcher for local workstation DataHubs.
+  - methods: __init__, _state_unlocked, _fail_all_unlocked, status, poll, _pop_live_job_unlocked, submit_result, disconnect, dispatch
+
+Functions:
+- `_validate_client_id`
+- `_validate_sources`
+- `_validate_platform`
+- `_validate_mode`
+
+
 ## `app/research_web/multiuser/fingpt.py`
 
 Module docstring:
@@ -12351,6 +12418,7 @@ Imports:
 - `asyncio`
 - `contextlib`
 - `core.observability`
+- `data_bridge`
 - `datetime`
 - `documentation`
 - `fastapi`
@@ -12361,6 +12429,7 @@ Imports:
 - `httpx`
 - `json`
 - `mcp_facade.config`
+- `mcp_facade.harness`
 - `origin`
 - `os`
 - `pathlib`
@@ -12371,7 +12440,7 @@ Imports:
 - `runtime`
 - `stat`
 - `typing`
-- `urllib.parse`
+- ... 1 more
 
 Classes:
 - `StrictBody`
@@ -12382,6 +12451,10 @@ Classes:
 - `NewPassword`
 - `DiscoveryTrackingControl`
 - `CreateMCPToken`
+- `DataBridgePollBody`
+- `DataBridgeResultBody`
+- `DataBridgeDisconnectBody`
+- `DataBridgeQueryBody`
 
 Functions:
 - `error`
@@ -12496,6 +12569,7 @@ Imports:
 - `research_workbench_entrypoint.resident.evidence`
 - `research_workbench_entrypoint.resident.gateway_source`
 - `sys`
+- `urllib.parse`
 
 Functions:
 - `run`
@@ -12528,7 +12602,7 @@ Classes:
   - methods: data_root, public_config, from_config, discover, _verify_storage_identity, _verified_manager, service_only_storage, verify
 - `AttachedPool`
   - Primary keeps its original directory and key namespace; others use the private pool.
-  - methods: __init__, _verify, start, backend_for, backend_for_readonly, health, stop, close
+  - methods: __init__, _verify, start, backend_for, backend_for_readonly, health, stop, verify_tenant_key, close
 
 Functions:
 - `read_json`
@@ -12570,6 +12644,7 @@ Imports:
 - `core.observability`
 - `dataclasses`
 - `fcntl`
+- `hmac`
 - `http.client`
 - `httpx`
 - `json`
@@ -12599,7 +12674,7 @@ Classes:
 - `_Instance`
 - `RuntimePool`
   - Never adopt old processes or evict an active user's research for capacity.
-  - methods: __init__, _assert_pool, _audit, _user, _record, _environment, _has_enabled_discovery, restore_discovery_tracks, backend_for, backend_for_readonly, _start, _spawn, _wait_runtime, _wait_backend, _stop_child, _dispose, request_started, request_finished, _restart_identity, _plugin_control, _replace_dsh, _wait_plugin_guard, restart_runtime, stop, close, _close_owned
+  - methods: __init__, _assert_pool, _audit, _user, _record, _environment, _has_enabled_discovery, restore_discovery_tracks, backend_for, backend_for_readonly, _start, _spawn, _wait_runtime, _wait_backend, _stop_child, _dispose, request_started, request_finished, _restart_identity, _plugin_control, _replace_dsh, _wait_plugin_guard, restart_runtime, stop, verify_tenant_key, close, _close_owned
 
 Functions:
 - `_directory`
@@ -17060,6 +17135,8 @@ Functions:
   - Only a manager-supplied explicit profile activates this boundary.
 - `custom_model_providers_restricted`
   - Non-primary tenant backends restrict model connections to official-only.
+- `local_data_bridge_required`
+  - Non-primary tenant backends fetch all DataHub sources via the user's own local bridge.
 - `enforce_document_mode`
   - Guard the execution entry point, including independently signed callbacks.
 - `enforce_model_configuration`
@@ -29134,6 +29211,52 @@ Functions:
 - `_parse_args`
 - `main`
 - `_trade_date_for_persist`
+
+
+## `scripts/rwb_data_bridge.py`
+
+Module docstring:
+> Research Workbench Per-User Local Data Bridge (Windows / macOS / Linux).
+
+Imports:
+- `__future__`
+- `argparse`
+- `asyncio`
+- `importlib`
+- `importlib.util`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `platform`
+- `secrets`
+- `signal`
+- `socket`
+- `ssl`
+- `sys`
+- `time`
+- `typing`
+- `urllib.error`
+- `urllib.parse`
+- `urllib.request`
+
+Classes:
+- `LocalExecutor`
+  - Executes DataHub BusinessQuery payloads locally on this workstation.
+  - methods: __init__, detect_sources, _detect_rwb_sources, _wind_standalone_ready, _detect_standalone_sources, execute, _execute_rwb, _execute_standalone, _execute_windpy_standalone, _execute_eastmoney_fund_standalone, _execute_cls_standalone
+- `BridgeHTTPClient`
+  - Pure-stdlib HTTPS long-poll client authenticated with a user's Bearer PAT.
+  - methods: __init__, _post_json, poll, submit_result, disconnect
+
+Functions:
+- `_platform_name`
+- `_default_client_id`
+- `_module_available`
+- `_rwb_available`
+- `run_once`
+  - Execute one poll cycle. Returns True if a job was processed.
+- `build_parser`
+- `main`
 
 
 ## `scripts/seed_factor_data.py`

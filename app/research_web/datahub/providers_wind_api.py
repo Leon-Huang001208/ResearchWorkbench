@@ -207,6 +207,11 @@ class WindClientAPIProvider:
         return contract
 
     def _fetch_sync(self, query: WindAPIQuery, spec: dict) -> dict:
+        if not self._injected:
+            from ..tenant_policy import local_data_bridge_required
+
+            if local_data_bridge_required():
+                raise ProviderError("local_data_bridge_required")
         sdk = self._sdk_factory()
         connected = getattr(sdk, "isconnected", None)
         if not callable(connected) or connected() is not True:

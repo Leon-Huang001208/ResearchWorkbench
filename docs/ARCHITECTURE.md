@@ -1,5 +1,7 @@
 # Research Workbench 架构总览
 
+> **2026-12-11 非主租户全数据源本机桥接隔离（Local Data Bridge）**：多用户模式下非主租户（`RWB_TENANT_MODE=1` 且 `RWB_TENANT_PRIMARY!=1`）严禁在服务端发出任何 DataHub 外部查询或访问宿主终端（Wind/天软/iFinD/公开源全部隔离）；所有数据请求经网关内每用户长轮询中枢（`multiuser/data_bridge.py`）与个人 Bearer PAT 转发至用户本人电脑（`scripts/rwb_data_bridge.py`）执行并返回冻结快照，空闲不占用租户后端槽位，未新增服务端进程、数据库或依赖。
+
 > **2026-12-03 DataHub 四通道收敛（Phase 2）**：HTTP API（`/api/research/data/tools*`）、入站 MCP（`/mcp`）、内部 DSH Agent（`runtime/public-data.mjs` + `datahub-tools-schema.json`）与 `./rwb data` CLI（`app/cli/commands/data.py`）四条通道共用同一套 7 域 52 工具契约；未新增进程、数据库或执行引擎，未配置商业凭据与 `planned` 工具保持 fail-closed。
 
 资产观察普通不复权历史日 K 与入站 MCP 共用 DataHub 的 stock_kline_query 请求合同，

@@ -658,6 +658,13 @@ def _invoke(query: BusinessQuery, adapter: Any) -> Any:
 
 
 async def fetch(query: BusinessQuery, *, adapter: Any | None = None) -> Result:
+    if adapter is None:
+        from ..tenant_policy import local_data_bridge_required
+
+        if local_data_bridge_required():
+            from .bridge_client import bridge_execute
+
+            return await bridge_execute(query)
     result = Result(provider_id="wind", source_url="wind://local-session")
     try:
         validate_supported_query(query)

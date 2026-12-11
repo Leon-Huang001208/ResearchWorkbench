@@ -566,6 +566,12 @@ async def _fetch_cls(query: BusinessQuery, *, transport=None) -> Result:
 async def fetch(query: BusinessQuery, *, transport=None, connections=None):
     if not isinstance(query, BusinessQuery):
         raise ProviderError("invalid_business_query")
+    from ..tenant_policy import local_data_bridge_required
+
+    if local_data_bridge_required():
+        from .bridge_client import bridge_execute
+
+        return await bridge_execute(query)
     if query.source == "openbb":
         from .providers_openbb import fetch as openbb_fetch
 
@@ -730,6 +736,12 @@ async def fetch(query: BusinessQuery, *, transport=None, connections=None):
 
 async def probe(source_id: str, *, transport=None, connections=None):
     """Minimal public read used only after an explicit per-source probe request."""
+    from ..tenant_policy import local_data_bridge_required
+
+    if local_data_bridge_required():
+        from .bridge_client import bridge_probe
+
+        return await bridge_probe(source_id)
     if source_id == "tinysoft":
         from .providers_cjpy import probe as cjpy_probe
 

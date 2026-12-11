@@ -1,5 +1,7 @@
 # Research Web DataHub
 
+> **2026-12-11 非主租户全数据源本机桥接隔离**：非主多用户租户（`RWB_TENANT_MODE=1` 且 `RWB_TENANT_PRIMARY!=1`）通过 `local_data_bridge_required()` 在目录、探测、Provider 执行（含 Wind/天软/iFinD 及全部公开源）与资产目录入口强制走 `bridge_client.py` 转发至用户本人电脑（`scripts/rwb_data_bridge.py`）；未连接桥接时服务端所有数据源保持 `blocked_config`/`unavailable`，绝不共享或调用宿主凭据、本地终端或服务器网络出口。
+
 > **2026-12-03 Phase 2 四通道收敛**：HTTP API（`/api/research/data/tools*`）、入站 MCP（`/mcp`）、内部 DSH Agent（`runtime/public-data.mjs` + `datahub-tools-schema.json`）与 `./rwb data` CLI（`app/cli/commands/data.py`）四条通道现已全部统一至 `app/research_web/datahub/task_contracts.py` 与 `domains.py` 定义的 **7 个 Wind 业务域共 52 个规范工具**；`DataHub.query_system` 与 `snapshots.py` 新增 `"cli"` 隔离作用域（`datahub_system/cli/`），`DataHub.execute_tool` 补齐 `"as_of"` 覆盖透传并保留 `EconomicData`/`FinancialData` 业务 `source` 字段不冲突。
 
 股票、指数与 ETF 的日线请求分别记运行时来源健康。指数日线 SDK 主接口失败时，可从已登记的新浪公开端点读取最近 400 条日线，只有请求的两个日期都在该窗口内，且截止日早于今天时才使用，快照保留上游端点和响应原件。未找到健康出口时，查询返回明确失败并结束轮询。

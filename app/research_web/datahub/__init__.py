@@ -355,6 +355,12 @@ class DataHub:
 
     async def _asset_directory(self) -> dict:
         """Keep the deployment admission lease through actual SDK completion."""
+        from ..tenant_policy import local_data_bridge_required
+
+        if local_data_bridge_required():
+            raise StoreError(
+                "服务器租户模式禁止使用宿主天软目录", "local_data_bridge_required", 403
+            )
         from .providers_cjpy import fetch_directory
 
         revision = self.directory_fingerprint()
@@ -1118,9 +1124,14 @@ class DataHub:
         async def fetch(resolution):
             self.execution_sources.setdefault((sid, call_id), set()).add(resolution.provider_id)
             before = self.source_configuration_digest(resolution.provider_id)
-            if resolution.provider_id == "wind" and self._latest_probes().get("wind", {}).get(
-                "health"
-            ) not in {"healthy", "degraded"}:
+            from ..tenant_policy import local_data_bridge_required
+
+            if (
+                resolution.provider_id == "wind"
+                and not local_data_bridge_required()
+                and self._latest_probes().get("wind", {}).get("health")
+                not in {"healthy", "degraded"}
+            ):
                 # Wind's availability check launches Excel and can burn the
                 # whole shared deadline. Without an explicit probe the source
                 # has no evidence of a live session, so skip it (a fallback
