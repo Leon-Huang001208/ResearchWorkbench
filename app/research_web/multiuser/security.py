@@ -1,0 +1,609 @@
+"""Layered security controls for the Research Web multiuser gateway.
+
+Provides bounded-memory, zero-dependency protections against:
+- Login and Bearer PAT brute-force attacks (IP rate limit + progressive account lockout)
+- Vulnerability scanners, automated scrapers, and search-engine indexing
+- Unauthenticated and authenticated CC/flood traffic (tiered token-bucket rate limits)
+- Authenticated bulk data scraping (dedicated data-endpoint budget + high-volume audit logs)
+- Spoofed X-Forwarded-For headers (trusted-proxy rightmost-hop client IP resolution)
+"""
+
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import os
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass
+from typing import Callable
+
+from fastapi import Request
+
+from core.observability import get_logger
+
+log = get_logger(__name__)
+
+ROBOTS_TXT_BODY = "User-agent: *\nDisallow: /\n"
+
+EXTRA_SECURITY_HEADERS: dict[str, str] = {
+    "X-Frame-Options": "DENY",
+    "X-Robots-Tag": "noindex, nofollow, noarchive, nosnippet",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+}
+
+SCANNER_PATH_FRAGMENTS: tuple[str, ...] = (
+    "/.env",
+    "/.git",
+    "/.svn",
+    "/.hg",
+    "/.aws",
+    "/.ssh",
+    "/.ds_store",
+    "/wp-login",
+    "/wp-admin",
+    "/wp-content",
+    "/wp-includes",
+    "/xmlrpc.php",
+    "/phpmyadmin",
+    "/pma/",
+    "/adminer",
+    "/actuator",
+    "/vendor/phpunit",
+    "/cgi-bin/",
+    "/boaform/",
+    "/eval-stdin.php",
+    "/shell.php",
+    "/backup.sql",
+    "/dump.sql",
+    "/config.php",
+    "/etc/passwd",
+)
+
+SCANNER_UA_MARKERS: tuple[str, ...] = (
+    "sqlmap",
+    "nikto",
+    "nmap",
+    "masscan",
+    "zgrab",
+    "nuclei",
+    "dirbuster",
+    "gobuster",
+    "ffuf",
+    "wpscan",
+    "acunetix",
+    "nessus",
+    "openvas",
+    "havij",
+    "w3af",
+    "hydra",
+    "medusa",
+    "nessus",
+    "censysinspect",
+    "shodan",
+)
+
+CRAWLER_UA_MARKERS: tuple[str, ...] = (
+    "scrapy",
+    "bytespider",
+    "gptbot",
+    "ccbot",
+    "claudebot",
+    "oai-searchbot",
+    "chatgpt-user",
+    "semrushbot",
+    "ahrefsbot",
+    "mj12bot",
+    "dotbot",
+    "petalbot",
+    "bingbot",
+    "googlebot",
+    "baiduspider",
+    "sogou",
+    "360spider",
+    "yandexbot",
+    "blexbot",
+    "dataforseobot",
+    "amazonbot",
+    "meta-externalagent",
+    "applebot-extended",
+    "facebookexternalhit",
+)
+
+DATA_INTENSIVE_PREFIXES: tuple[str, ...] = (
+    "/api/research/data/",
+    "/api/research/market/",
+    "/api/research/assets/",
+    "/api/research/reports/",
+    "/api/research/export",
+    "/mcp/harness",
+)
+
+
+def _env_int(name: str, default: int, *, minimum: int = 1) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return max(minimum, value)
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
+def _parse_trusted_proxies(raw: str) -> frozenset[str]:
+    items = [part.strip() for part in raw.split(",") if part.strip()]
+    return frozenset(items) if items else frozenset({"127.0.0.1", "::1"})
+
+
+def _valid_ip_text(value: str) -> str | None:
+    text = value.strip()
+    if not text:
+        return None
+    if text.startswith("[") and "]" in text:
+        text = text[1 : text.index("]")]
+    try:
+        return str(ipaddress.ip_address(text))
+    except ValueError:
+        return None
+
+
+def _identifier_fingerprint(identifier: str) -> str:
+    normalized = identifier.strip().lower().encode("utf-8", errors="ignore")
+    return hashlib.sha256(normalized).hexdigest()[:12]
+
+
+@dataclass(frozen=True)
+class SecurityConfig:
+    enabled: bool = True
+    trusted_proxies: frozenset[str] = frozenset({"127.0.0.1", "::1"})
+    login_ip_limit_per_min: int = 15
+    login_account_max_failures: int = 5
+    login_account_lock_seconds: int = 300
+    login_account_hard_failures: int = 10
+    login_account_hard_lock_seconds: int = 1800
+    bearer_fail_ip_limit_per_min: int = 20
+    bearer_fail_ban_seconds: int = 600
+    anon_ip_limit_per_min: int = 120
+    anon_ip_burst: int = 40
+    user_api_limit_per_min: int = 360
+    user_api_burst: int = 90
+    user_data_limit_per_min: int = 120
+    user_data_burst: int = 65
+    bridge_limit_per_min: int = 180
+    bridge_burst: int = 40
+    scanner_strike_window_seconds: int = 300
+    scanner_strike_threshold: int = 3
+    scanner_ban_seconds: int = 900
+    high_volume_data_window_seconds: int = 300
+    high_volume_data_audit_threshold: int = 150
+    max_tracked_keys: int = 10000
+
+    @classmethod
+    def from_env(cls) -> "SecurityConfig":
+        return cls(
+            enabled=_env_bool("RWB_SECURITY_SHIELD_ENABLED", True),
+            trusted_proxies=_parse_trusted_proxies(
+                os.environ.get("RWB_TRUSTED_PROXY_IPS", "127.0.0.1,::1")
+            ),
+            login_ip_limit_per_min=_env_int("RWB_LOGIN_IP_LIMIT_PER_MIN", 15),
+            login_account_max_failures=_env_int("RWB_LOGIN_MAX_FAILURES", 5),
+            login_account_lock_seconds=_env_int("RWB_LOGIN_LOCK_SECONDS", 300),
+            login_account_hard_failures=_env_int("RWB_LOGIN_HARD_FAILURES", 10),
+            login_account_hard_lock_seconds=_env_int("RWB_LOGIN_HARD_LOCK_SECONDS", 1800),
+            bearer_fail_ip_limit_per_min=_env_int("RWB_BEARER_FAIL_LIMIT_PER_MIN", 20),
+            bearer_fail_ban_seconds=_env_int("RWB_BEARER_FAIL_BAN_SECONDS", 600),
+            anon_ip_limit_per_min=_env_int("RWB_ANON_IP_LIMIT_PER_MIN", 120),
+            anon_ip_burst=_env_int("RWB_ANON_IP_BURST", 40),
+            user_api_limit_per_min=_env_int("RWB_USER_API_LIMIT_PER_MIN", 360),
+            user_api_burst=_env_int("RWB_USER_API_BURST", 90),
+            user_data_limit_per_min=_env_int("RWB_USER_DATA_LIMIT_PER_MIN", 120),
+            user_data_burst=_env_int("RWB_USER_DATA_BURST", 65),
+            bridge_limit_per_min=_env_int("RWB_BRIDGE_LIMIT_PER_MIN", 180),
+            bridge_burst=_env_int("RWB_BRIDGE_BURST", 40),
+            scanner_strike_threshold=_env_int("RWB_SCANNER_STRIKE_THRESHOLD", 3),
+            scanner_ban_seconds=_env_int("RWB_SCANNER_BAN_SECONDS", 900),
+            high_volume_data_audit_threshold=_env_int("RWB_DATA_AUDIT_THRESHOLD", 150),
+        )
+
+
+@dataclass(frozen=True)
+class ShieldDecision:
+    allowed: bool
+    status_code: int = 200
+    error_code: str = ""
+    retry_after: int | None = None
+
+
+@dataclass
+class _TokenBucket:
+    tokens: float
+    updated_at: float
+
+
+@dataclass
+class _AccountFailureState:
+    consecutive_failures: int = 0
+    locked_until: float = 0.0
+    last_attempt_at: float = 0.0
+
+
+class GatewaySecurityShield:
+    """In-process bounded security shield for the multiuser FastAPI gateway."""
+
+    def __init__(
+        self,
+        config: SecurityConfig | None = None,
+        *,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        self.config = config or SecurityConfig.from_env()
+        self._now = clock or time.monotonic
+        self._lock = threading.Lock()
+        self._buckets: dict[str, _TokenBucket] = {}
+        self._login_ip_hits: dict[str, deque[float]] = {}
+        self._account_failures: dict[str, _AccountFailureState] = {}
+        self._bearer_ip_fails: dict[str, deque[float]] = {}
+        self._scanner_strikes: dict[str, deque[float]] = {}
+        self._ip_bans: dict[str, tuple[float, str]] = {}
+        self._data_audit_hits: dict[str, deque[float]] = {}
+        self._data_audit_last_logged: dict[str, float] = {}
+
+    def resolve_client_ip(self, request: Request) -> str:
+        peer = request.client.host if request.client and request.client.host else ""
+        peer_ip = _valid_ip_text(peer) or peer or "unknown"
+        if peer_ip not in self.config.trusted_proxies:
+            return peer_ip
+
+        xff = request.headers.get("x-forwarded-for", "").strip()
+        if xff:
+            hops = [hop.strip() for hop in xff.split(",") if hop.strip()]
+            for hop in reversed(hops):
+                parsed = _valid_ip_text(hop)
+                if parsed and parsed not in self.config.trusted_proxies:
+                    return parsed
+
+        x_real = _valid_ip_text(request.headers.get("x-real-ip", ""))
+        if x_real and x_real not in self.config.trusted_proxies:
+            return x_real
+        return peer_ip
+
+    def _evict_if_full(self, store: dict) -> None:
+        cap = self.config.max_tracked_keys
+        if len(store) >= cap:
+            drop = max(1, cap // 10)
+            for key in list(store.keys())[:drop]:
+                store.pop(key, None)
+
+    def _prune_window(self, hits: deque[float], now: float, window: float) -> None:
+        cutoff = now - window
+        while hits and hits[0] <= cutoff:
+            hits.popleft()
+
+    def _record_window_hit(
+        self, store: dict[str, deque[float]], key: str, now: float, window: float
+    ) -> int:
+        hits = store.get(key)
+        if hits is None:
+            self._evict_if_full(store)
+            hits = deque()
+            store[key] = hits
+        self._prune_window(hits, now, window)
+        hits.append(now)
+        return len(hits)
+
+    def _consume_bucket(
+        self, key: str, rate_per_min: int, burst: int, now: float
+    ) -> tuple[bool, int]:
+        rate_per_sec = max(0.01, float(rate_per_min) / 60.0)
+        capacity = float(max(1, burst))
+        bucket = self._buckets.get(key)
+        if bucket is None:
+            self._evict_if_full(self._buckets)
+            bucket = _TokenBucket(tokens=capacity, updated_at=now)
+            self._buckets[key] = bucket
+        elapsed = max(0.0, now - bucket.updated_at)
+        bucket.tokens = min(capacity, bucket.tokens + elapsed * rate_per_sec)
+        bucket.updated_at = now
+        if bucket.tokens >= 1.0:
+            bucket.tokens -= 1.0
+            return True, 0
+        needed = 1.0 - bucket.tokens
+        retry_after = max(1, int((needed / rate_per_sec) + 0.999))
+        return False, retry_after
+
+    def _active_ban(self, client_ip: str, now: float) -> ShieldDecision | None:
+        entry = self._ip_bans.get(client_ip)
+        if entry is None:
+            return None
+        until, reason = entry
+        if until <= now:
+            self._ip_bans.pop(client_ip, None)
+            return None
+        retry_after = max(1, int(until - now + 0.999))
+        return ShieldDecision(
+            allowed=False,
+            status_code=429,
+            error_code=reason,
+            retry_after=retry_after,
+        )
+
+    def _strike_scanner(self, client_ip: str, now: float, *, kind: str, path: str) -> None:
+        count = self._record_window_hit(
+            self._scanner_strikes,
+            client_ip,
+            now,
+            float(self.config.scanner_strike_window_seconds),
+        )
+        if count >= self.config.scanner_strike_threshold:
+            self._evict_if_full(self._ip_bans)
+            self._ip_bans[client_ip] = (
+                now + self.config.scanner_ban_seconds,
+                "security_ip_temporarily_blocked",
+            )
+            log.warning(
+                "security_scanner_ip_banned",
+                client_ip=client_ip,
+                kind=kind,
+                strikes=count,
+                ban_seconds=self.config.scanner_ban_seconds,
+                path=path[:120],
+            )
+
+    def check_request_preflight(
+        self, request: Request, client_ip: str, *, is_machine: bool = False
+    ) -> ShieldDecision:
+        if not self.config.enabled:
+            return ShieldDecision(allowed=True)
+
+        path = request.url.path or "/"
+        lower_path = path.lower()
+        ua = request.headers.get("user-agent", "").strip().lower()
+        now = self._now()
+
+        with self._lock:
+            banned = self._active_ban(client_ip, now)
+            if banned is not None:
+                return banned
+
+            if lower_path == "/robots.txt":
+                return ShieldDecision(allowed=True)
+
+            if any(frag in lower_path for frag in SCANNER_PATH_FRAGMENTS):
+                log.warning(
+                    "security_scanner_path_blocked",
+                    client_ip=client_ip,
+                    path=lower_path[:120],
+                )
+                self._strike_scanner(client_ip, now, kind="path", path=lower_path)
+                return ShieldDecision(allowed=False, status_code=404, error_code="not_found")
+
+            if ua and any(marker in ua for marker in SCANNER_UA_MARKERS):
+                log.warning(
+                    "security_scanner_ua_blocked",
+                    client_ip=client_ip,
+                    path=lower_path[:120],
+                    ua=ua[:80],
+                )
+                self._strike_scanner(client_ip, now, kind="ua", path=lower_path)
+                return ShieldDecision(allowed=False, status_code=403, error_code="access_denied")
+
+            if not is_machine and ua and any(marker in ua for marker in CRAWLER_UA_MARKERS):
+                log.info(
+                    "security_crawler_ua_blocked",
+                    client_ip=client_ip,
+                    path=lower_path[:120],
+                    ua=ua[:80],
+                )
+                return ShieldDecision(allowed=False, status_code=403, error_code="crawler_blocked")
+
+        return ShieldDecision(allowed=True)
+
+    def check_login_allowed(self, client_ip: str, identifier: str) -> ShieldDecision:
+        if not self.config.enabled:
+            return ShieldDecision(allowed=True)
+        now = self._now()
+        acct_key = _identifier_fingerprint(identifier)
+        with self._lock:
+            banned = self._active_ban(client_ip, now)
+            if banned is not None:
+                return banned
+
+            state = self._account_failures.get(acct_key)
+            if state is not None and state.locked_until > now:
+                retry_after = max(1, int(state.locked_until - now + 0.999))
+                log.warning(
+                    "security_login_locked_rejected",
+                    client_ip=client_ip,
+                    identifier_hash=acct_key,
+                    retry_after=retry_after,
+                )
+                return ShieldDecision(
+                    allowed=False,
+                    status_code=429,
+                    error_code="login_temporarily_locked",
+                    retry_after=retry_after,
+                )
+
+            hits = self._login_ip_hits.get(client_ip)
+            if hits is None:
+                self._evict_if_full(self._login_ip_hits)
+                hits = deque()
+                self._login_ip_hits[client_ip] = hits
+            self._prune_window(hits, now, 60.0)
+            if len(hits) >= self.config.login_ip_limit_per_min:
+                oldest = hits[0]
+                retry_after = max(1, int(60.0 - (now - oldest) + 0.999))
+                log.warning(
+                    "security_login_ip_rate_limited",
+                    client_ip=client_ip,
+                    attempts=len(hits),
+                    retry_after=retry_after,
+                )
+                return ShieldDecision(
+                    allowed=False,
+                    status_code=429,
+                    error_code="login_rate_limited",
+                    retry_after=retry_after,
+                )
+            hits.append(now)
+
+        return ShieldDecision(allowed=True)
+
+    def record_login_result(self, client_ip: str, identifier: str, *, success: bool) -> None:
+        if not self.config.enabled:
+            return
+        now = self._now()
+        acct_key = _identifier_fingerprint(identifier)
+        with self._lock:
+            if success:
+                self._account_failures.pop(acct_key, None)
+                return
+            state = self._account_failures.get(acct_key)
+            if state is None:
+                self._evict_if_full(self._account_failures)
+                state = _AccountFailureState()
+                self._account_failures[acct_key] = state
+            elif now - state.last_attempt_at > self.config.login_account_hard_lock_seconds:
+                state.consecutive_failures = 0
+                state.locked_until = 0.0
+            state.consecutive_failures += 1
+            state.last_attempt_at = now
+            if state.consecutive_failures >= self.config.login_account_hard_failures:
+                state.locked_until = now + self.config.login_account_hard_lock_seconds
+                log.warning(
+                    "security_login_account_locked",
+                    client_ip=client_ip,
+                    identifier_hash=acct_key,
+                    failures=state.consecutive_failures,
+                    lock_seconds=self.config.login_account_hard_lock_seconds,
+                )
+            elif state.consecutive_failures >= self.config.login_account_max_failures:
+                state.locked_until = now + self.config.login_account_lock_seconds
+                log.warning(
+                    "security_login_account_locked",
+                    client_ip=client_ip,
+                    identifier_hash=acct_key,
+                    failures=state.consecutive_failures,
+                    lock_seconds=self.config.login_account_lock_seconds,
+                )
+
+    def check_bearer_allowed(self, client_ip: str) -> ShieldDecision:
+        if not self.config.enabled:
+            return ShieldDecision(allowed=True)
+        now = self._now()
+        with self._lock:
+            banned = self._active_ban(client_ip, now)
+            if banned is not None:
+                return banned
+        return ShieldDecision(allowed=True)
+
+    def record_bearer_failure(self, client_ip: str) -> None:
+        if not self.config.enabled:
+            return
+        now = self._now()
+        with self._lock:
+            count = self._record_window_hit(self._bearer_ip_fails, client_ip, now, 60.0)
+            if count >= self.config.bearer_fail_ip_limit_per_min:
+                self._evict_if_full(self._ip_bans)
+                self._ip_bans[client_ip] = (
+                    now + self.config.bearer_fail_ban_seconds,
+                    "bearer_rate_limited",
+                )
+                log.warning(
+                    "security_bearer_ip_banned",
+                    client_ip=client_ip,
+                    failures=count,
+                    ban_seconds=self.config.bearer_fail_ban_seconds,
+                )
+
+    def check_rate_limit(
+        self, request: Request, client_ip: str, user_id: str | None
+    ) -> ShieldDecision:
+        if not self.config.enabled:
+            return ShieldDecision(allowed=True)
+
+        path = request.url.path or "/"
+        if path in {"/api/server/health", "/robots.txt"}:
+            return ShieldDecision(allowed=True)
+
+        now = self._now()
+        is_bridge = path.startswith("/api/server/data-bridge/")
+        is_data = any(path.startswith(prefix) for prefix in DATA_INTENSIVE_PREFIXES)
+
+        with self._lock:
+            banned = self._active_ban(client_ip, now)
+            if banned is not None:
+                return banned
+
+            if is_bridge:
+                key = f"bridge:{user_id or client_ip}"
+                ok, retry = self._consume_bucket(
+                    key, self.config.bridge_limit_per_min, self.config.bridge_burst, now
+                )
+            elif user_id is None:
+                key = f"anon:{client_ip}"
+                ok, retry = self._consume_bucket(
+                    key, self.config.anon_ip_limit_per_min, self.config.anon_ip_burst, now
+                )
+            elif is_data:
+                key = f"data:{user_id}"
+                ok, retry = self._consume_bucket(
+                    key, self.config.user_data_limit_per_min, self.config.user_data_burst, now
+                )
+                audit_count = self._record_window_hit(
+                    self._data_audit_hits,
+                    user_id,
+                    now,
+                    float(self.config.high_volume_data_window_seconds),
+                )
+                last_logged = self._data_audit_last_logged.get(user_id, 0.0)
+                if (
+                    audit_count >= self.config.high_volume_data_audit_threshold
+                    and now - last_logged >= self.config.high_volume_data_window_seconds
+                ):
+                    self._evict_if_full(self._data_audit_last_logged)
+                    self._data_audit_last_logged[user_id] = now
+                    log.warning(
+                        "security_high_volume_data_access",
+                        user_id=user_id,
+                        client_ip=client_ip,
+                        count=audit_count,
+                        window_seconds=self.config.high_volume_data_window_seconds,
+                        path=path[:120],
+                    )
+            else:
+                key = f"api:{user_id}"
+                ok, retry = self._consume_bucket(
+                    key, self.config.user_api_limit_per_min, self.config.user_api_burst, now
+                )
+
+            if not ok:
+                log.warning(
+                    "security_rate_limited",
+                    bucket=key.split(":", 1)[0],
+                    user_id=user_id,
+                    client_ip=client_ip,
+                    path=path[:120],
+                    retry_after=retry,
+                )
+                return ShieldDecision(
+                    allowed=False,
+                    status_code=429,
+                    error_code="rate_limited",
+                    retry_after=retry,
+                )
+
+        return ShieldDecision(allowed=True)

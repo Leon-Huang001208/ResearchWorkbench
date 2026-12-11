@@ -12443,9 +12443,10 @@ Imports:
 - `pydantic`
 - `re`
 - `runtime`
+- `security`
 - `stat`
 - `typing`
-- `urllib.parse`
+- ... 1 more
 
 Classes:
 - `StrictBody`
@@ -12692,6 +12693,42 @@ Functions:
 - `_probe_backend`
 - `_exchange_auth`
   - Use stdlib HTTP so a startup URL containing a token never enters HTTP logs.
+
+
+## `app/research_web/multiuser/security.py`
+
+Module docstring:
+> Layered security controls for the Research Web multiuser gateway.
+
+Imports:
+- `__future__`
+- `collections`
+- `core.observability`
+- `dataclasses`
+- `fastapi`
+- `hashlib`
+- `ipaddress`
+- `os`
+- `threading`
+- `time`
+- `typing`
+
+Classes:
+- `SecurityConfig`
+  - methods: from_env
+- `ShieldDecision`
+- `_TokenBucket`
+- `_AccountFailureState`
+- `GatewaySecurityShield`
+  - In-process bounded security shield for the multiuser FastAPI gateway.
+  - methods: __init__, resolve_client_ip, _evict_if_full, _prune_window, _record_window_hit, _consume_bucket, _active_ban, _strike_scanner, check_request_preflight, check_login_allowed, record_login_result, check_bearer_allowed, record_bearer_failure, check_rate_limit
+
+Functions:
+- `_env_int`
+- `_env_bool`
+- `_parse_trusted_proxies`
+- `_valid_ip_text`
+- `_identifier_fingerprint`
 
 
 ## `app/research_web/navigation.py`
