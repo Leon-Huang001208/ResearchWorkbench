@@ -74,6 +74,7 @@ export function createAccountMenu({ root, user, document = globalThis.document, 
       const response = await fetcher(`${basePath()}/api/server/logout`, { method: 'POST', credentials: 'same-origin', signal: abort.signal });
       if (!response.ok && response.status !== 401) throw new Error('logout_failed');
       logger('account_logout_completed');
+      try { window.sessionStorage?.removeItem?.('rwb.bridge-landing.v1'); } catch {}
       window.location.assign(`${basePath()}/auth`);
     } catch {
       error = '退出未完成，请检查网络后重试。';

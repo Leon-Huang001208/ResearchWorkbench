@@ -378,17 +378,20 @@ function showToast(message: string, tone: 'info' | 'success' | 'warning' | 'erro
   return false;
 }
 
-function LocalDataBridgeSection({
+export function LocalDataBridgeSection({
   mcpEnabled,
   refreshTick,
   onBusyChange,
+  showRefreshButton = false,
 }: {
   mcpEnabled: boolean;
   refreshTick: number;
   onBusyChange?: (busy: boolean) => void;
+  showRefreshButton?: boolean;
 }) {
   const [bridge, setBridge] = useState<BridgeStatusData | null>(null);
   const [tokens, setTokens] = useState<MCPTokenItem[]>([]);
+  const [loading, setLoading] = useState(false);
   const [creatingOpen, setCreatingOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
@@ -398,6 +401,7 @@ function LocalDataBridgeSection({
 
   const loadAll = useCallback(async () => {
     if (typeof fetch !== 'function') return;
+    setLoading(true);
     onBusyChange?.(true);
     try {
       const [statusRes, tokensRes] = await Promise.all([
@@ -417,6 +421,7 @@ function LocalDataBridgeSection({
     } catch {
       setFeedback({ tone: 'danger', text: '读取桥接状态或令牌失败，请稍后重试。' });
     } finally {
+      setLoading(false);
       onBusyChange?.(false);
     }
   }, [mcpEnabled, onBusyChange]);
@@ -515,6 +520,9 @@ function LocalDataBridgeSection({
       <section className="rwb-acct-group" aria-label="本机数据源" data-account-data-bridge="">
         <div className="rwb-acct-group-head">
           <h2 className="rwb-acct-group-title">本机数据源</h2>
+          {showRefreshButton ? (
+            <RefreshButton loading={loading} onClick={() => void loadAll()} />
+          ) : null}
         </div>
         <div className="rwb-acct-card">
           <div className="rwb-acct-row">

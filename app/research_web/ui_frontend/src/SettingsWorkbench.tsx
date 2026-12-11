@@ -14,6 +14,7 @@ import {
   ToggleSwitch,
 } from './components';
 import { hasShellIcon, ShellIcon } from './icons';
+import { LocalDataBridgeSection } from './AccountHistoryWorkspace';
 import { OperationsWorkspace } from './OperationsWorkspace';
 import { ProgressWorkspace } from './ProgressWorkspace';
 import type { OperationsWorkspaceProps, ProgressWorkspaceProps } from './workspace-types';
@@ -1580,19 +1581,12 @@ function GeneralSettingsTab({
   );
 }
 
-function formatAccountBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
-
 function AccountSettingsTab({
   account,
 }: {
   account: NonNullable<SettingsWorkbenchProps['account']>;
 }) {
+  const basePath = (globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__ || '';
   const [signingOut, setSigningOut] = useState(false);
   const [actionError, setActionError] = useState('');
   const [actionNotice, setActionNotice] = useState('');
@@ -1602,18 +1596,13 @@ function AccountSettingsTab({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [pwBusy, setPwBusy] = useState(false);
   const [revokeBusy, setRevokeBusy] = useState(false);
+  const [mcpEnabled, setMcpEnabled] = useState(account.mcp_readonly_enabled === true);
   const [stats, setStats] = useState<{
     loading: boolean;
     activeSessions: number | null;
-    researchSessions: number | null;
-    artifactFiles: number | null;
-    totalBytes: number | null;
   }>({
     loading: true,
     activeSessions: null,
-    researchSessions: null,
-    artifactFiles: null,
-    totalBytes: null,
   });
 
   const initial = Array.from(String(account.username || 'A'))[0]?.toLocaleUpperCase() || 'A';
@@ -1622,63 +1611,44 @@ function AccountSettingsTab({
   useEffect(() => {
     let alive = true;
     const loadStats = async () => {
-      const [meRes, sessRes, storageRes] = await Promise.allSettled([
-        fetch('/api/server/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)),
-        fetch('/api/research/sessions', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)),
-        fetch('/api/research/operations/storage', { credentials: 'same-origin' }).then((r) =>
-          r.ok ? r.json() : null,
-        ),
-      ]);
-      if (!alive) return;
-      const meData = meRes.status === 'fulfilled' ? meRes.value : null;
-      const sessData = sessRes.status === 'fulfilled' ? sessRes.value : null;
-      const storageData = storageRes.status === 'fulfilled' ? storageRes.value : null;
-      const sessionList = Array.isArray(sessData?.items)
-        ? sessData.items
-        : Array.isArray(sessData?.sessions)
-          ? sessData.sessions
-          : Array.isArray(sessData)
-            ? sessData
-            : null;
-      const categories = Array.isArray(storageData?.categories) ? storageData.categories : [];
-      const artifactCat = categories.find(
-        (c: { id?: string }) => c?.id === 'artifacts' || c?.id === 'report_projects',
-      );
-      const totalBytes = categories.reduce(
-        (acc: number, c: { bytes?: number }) => acc + (Number(c?.bytes) || 0),
-        0,
-      );
-      setStats({
-        loading: false,
-        activeSessions:
-          typeof meData?.active_sessions === 'number' ? meData.active_sessions : 1,
-        researchSessions: sessionList ? sessionList.length : 0,
-        artifactFiles:
-          typeof artifactCat?.files === 'number'
-            ? categories
-                .filter((c: { id?: string }) => c?.id === 'artifacts' || c?.id === 'report_projects')
-                .reduce((acc: number, c: { files?: number }) => acc + (Number(c?.files) || 0), 0)
-            : 0,
-        totalBytes,
-      });
+      try {
+        const res = await fetch(`${basePath}/api/server/me`, { credentials: 'same-origin' });
+        const meData = res.ok ? await res.json() : null;
+        if (!alive) return;
+        if (typeof meData?.mcp_readonly_enabled === 'boolean') {
+          setMcpEnabled(meData.mcp_readonly_enabled);
+        }
+        setStats({
+          loading: false,
+          activeSessions:
+            typeof meData?.active_sessions === 'number' ? meData.active_sessions : 1,
+        });
+      } catch {
+        if (!alive) return;
+        setStats({ loading: false, activeSessions: 1 });
+      }
     };
     void loadStats();
     return () => {
       alive = false;
     };
-  }, []);
+  }, [basePath]);
 
   const handleLogout = async () => {
     if (signingOut) return;
     setSigningOut(true);
     setActionError('');
     try {
-      const res = await fetch('/api/server/logout', {
+      const res = await fetch(`${basePath}/api/server/logout`, {
         method: 'POST',
         credentials: 'same-origin',
       });
       if (!res.ok && res.status !== 401) throw new Error('退出登录失败，请重试。');
-      const basePath = (globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__ || '';
+      try {
+        sessionStorage.removeItem('rwb.bridge-landing.v1');
+      } catch {
+        // Ignore storage restrictions.
+      }
       globalThis.location?.assign?.(`${basePath}/auth`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '退出登录失败，请重试。');
@@ -1705,7 +1675,7 @@ function AccountSettingsTab({
     }
     setPwBusy(true);
     try {
-      const res = await fetch('/api/server/me/password', {
+      const res = await fetch(`${basePath}/api/server/me/password`, {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -1747,7 +1717,7 @@ function AccountSettingsTab({
     setActionError('');
     setActionNotice('');
     try {
-      const res = await fetch('/api/server/me/sessions/revoke-others', {
+      const res = await fetch(`${basePath}/api/server/me/sessions/revoke-others`, {
         method: 'POST',
         credentials: 'same-origin',
       });
@@ -1945,24 +1915,6 @@ function AccountSettingsTab({
             </div>
           </div>
 
-          <div className="rwb-sp-row" data-settings-authorized-apps="">
-            <div className="rwb-sp-row-copy">
-              <span className="rwb-sp-row-title">对外只读 MCP 授权</span>
-              <span className="rwb-sp-row-desc">
-                管理已授予当前账号只读 MCP 或 DataHub 访问权限的外部客户端。
-              </span>
-            </div>
-            <div className="rwb-sp-row-control">
-              {account.mcp_readonly_enabled === true ? (
-                <a className="rwb-sp-btn" href="/mcp/applications">
-                  管理已授权应用 ↗
-                </a>
-              ) : (
-                <span className="rwb-sp-status-pill is-muted">未开启入站 MCP</span>
-              )}
-            </div>
-          </div>
-
           {account.role === 'admin' ? (
             <div className="rwb-sp-row">
               <div className="rwb-sp-row-copy">
@@ -1981,46 +1933,7 @@ function AccountSettingsTab({
         </div>
       </div>
 
-      <div className="rwb-sp-group">
-        <div className="rwb-sp-group-header">
-          <h2 className="rwb-sp-group-title">个人空间</h2>
-        </div>
-        <div className="rwb-sp-card">
-          <div className="rwb-sp-account-stats-grid">
-            <div className="rwb-sp-account-stat">
-              <span className="rwb-sp-account-stat-label">研究会话</span>
-              <strong className="rwb-sp-account-stat-value">
-                {stats.loading ? '—' : `${stats.researchSessions ?? 0} 个`}
-              </strong>
-            </div>
-            <div className="rwb-sp-account-stat">
-              <span className="rwb-sp-account-stat-label">报告与产物</span>
-              <strong className="rwb-sp-account-stat-value">
-                {stats.loading ? '—' : `${stats.artifactFiles ?? 0} 份`}
-              </strong>
-            </div>
-            <div className="rwb-sp-account-stat">
-              <span className="rwb-sp-account-stat-label">空间占用</span>
-              <strong className="rwb-sp-account-stat-value">
-                {stats.loading ? '—' : formatAccountBytes(stats.totalBytes ?? 0)}
-              </strong>
-            </div>
-          </div>
-          <div className="rwb-sp-row">
-            <div className="rwb-sp-row-copy">
-              <span className="rwb-sp-row-title">研究历史与归档</span>
-              <span className="rwb-sp-row-desc">
-                会话、附件和报告保存在服务器的个人空间中，可随时回溯历史记录。
-              </span>
-            </div>
-            <div className="rwb-sp-row-control">
-              <a className="rwb-sp-btn" href="#/history">
-                打开研究历史
-              </a>
-            </div>
-          </div>
-        </div>
-      </div>
+      <LocalDataBridgeSection mcpEnabled={mcpEnabled} refreshTick={0} showRefreshButton />
     </div>
   );
 }
@@ -8046,9 +7959,17 @@ export function SettingsWorkbench({
     setRailSigningOut(true);
     setRailLogoutError('');
     try {
-      const res = await fetch('/api/server/logout', { method: 'POST', credentials: 'same-origin' });
-      if (!res.ok && res.status !== 401) throw new Error('退出登录失败，请重试。');
       const basePath = (globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__ || '';
+      const res = await fetch(`${basePath}/api/server/logout`, {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      if (!res.ok && res.status !== 401) throw new Error('退出登录失败，请重试。');
+      try {
+        sessionStorage.removeItem('rwb.bridge-landing.v1');
+      } catch {
+        // Ignore storage restrictions.
+      }
       globalThis.location?.assign?.(`${basePath}/auth`);
     } catch (err) {
       setRailLogoutError(err instanceof Error ? err.message : '退出登录失败，请重试。');

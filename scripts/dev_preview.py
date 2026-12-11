@@ -1262,8 +1262,8 @@ class DevPreviewMiddleware:
             },
             "dev-user": {
                 "id": "dev-user",
-                "username": "testuser",
-                "email": "testuser@example.com",
+                "username": "test",
+                "email": "test@example.com",
                 "role": "user",
                 "enabled": True,
                 "active": True,
@@ -1325,6 +1325,147 @@ class DevPreviewMiddleware:
         if uid and uid in self._dev_users:
             return dict(self._dev_users[uid])
         return dict(self._dev_users["dev-admin"])
+
+    @staticmethod
+    def _isolated_dev_user_response(method: str, path: str) -> tuple[int, dict[str, Any]] | None:
+        """Simulate a zero-config non-primary tenant in dev preview."""
+        if method == "GET" and path == "/api/research/sessions":
+            return 200, {"items": [], "dev_preview_isolated": True}
+        if method == "GET" and path == "/api/research/operations/storage":
+            return 200, {
+                "scope": "dev-preview-isolated/test",
+                "categories": [
+                    {
+                        "id": "attachments",
+                        "name": "附件",
+                        "files": 0,
+                        "bytes": 0,
+                        "last_24h_bytes": 0,
+                    },
+                    {
+                        "id": "datasets",
+                        "name": "数据集",
+                        "files": 0,
+                        "bytes": 0,
+                        "last_24h_bytes": 0,
+                    },
+                    {
+                        "id": "artifacts",
+                        "name": "报告与产物",
+                        "files": 0,
+                        "bytes": 0,
+                        "last_24h_bytes": 0,
+                    },
+                    {
+                        "id": "report_projects",
+                        "name": "报告项目、模板与历史产物",
+                        "files": 0,
+                        "bytes": 0,
+                        "last_24h_bytes": 0,
+                    },
+                ],
+                "read_only": True,
+                "dev_preview_isolated": True,
+            }
+        if method == "GET" and path == "/api/research/models":
+            return 200, {"groups": [], "failures": [], "dev_preview_isolated": True}
+        if method == "GET" and path == "/api/research/model-profiles":
+            return 200, {"items": [], "active_id": None, "dev_preview_isolated": True}
+        if method == "GET" and path == "/api/research/runtime":
+            return 200, {
+                "connected": False,
+                "health_check_passed": False,
+                "execution_engine": "dsh",
+                "provider": "",
+                "runtime_provider": "DSH",
+                "model": "",
+                "version": "",
+                "owned_runtime": True,
+                "credential_required": True,
+                "connection": {
+                    "provider": "",
+                    "protocol": "openai-completions",
+                    "model": "",
+                    "base_url": "",
+                    "credential_mode": "api_key",
+                    "revision": "",
+                },
+                "inference_verified": False,
+                "credential_configured": False,
+                "credential_code": "credential_missing",
+                "credential_storage": "tenant_local",
+                "configuration_saved": False,
+                "runtime_applied": False,
+                "configuration_uncertain": False,
+                "model_application_scope": "new_sessions",
+                "last_model_test": None,
+                "last_successful_communication_at": None,
+                "message": "尚未配置个人模型服务",
+                "dev_preview_isolated": True,
+            }
+        if method == "GET" and path == "/api/research/watchlists":
+            return 200, {"items": [], "dev_preview_isolated": True}
+        if method == "GET" and path == "/api/research/plugins":
+            return 200, {
+                "items": [],
+                "pending": [],
+                "deferred_updates": [],
+                "engine": "dsh",
+                "dev_preview_isolated": True,
+            }
+        if method == "GET" and path == "/api/research/data/catalog":
+            return 200, {
+                "summary": {"total_sources": 0, "callable_sources": 0, "configured_sources": 0},
+                "capabilities": [],
+                "sources": [],
+                "bindings": [],
+                "business_domains": [],
+                "runtime_health": {
+                    "local_data_bridge_required": True,
+                    "local_data_bridge_connected": False,
+                },
+                "dev_preview_isolated": True,
+            }
+        if method == "GET" and path == "/api/research/data/warehouse":
+            return 200, {
+                "configured": False,
+                "enabled": False,
+                "profile_id": None,
+                "configuration": {},
+                "password_configured": False,
+                "scope": "personal",
+                "shared_supported": False,
+                "calendar_ready": False,
+                "health": "untested",
+                "failure_code": None,
+                "dev_preview_isolated": True,
+            }
+        if method == "GET" and path == "/api/research/knowledge":
+            return 200, {
+                "enabled": False,
+                "configured": False,
+                "workspace_id": None,
+                "user_id": None,
+                "connectivity": "not_verified",
+                "last_verified_at": None,
+                "management_url": None,
+                "credential_cleanup_pending": False,
+                "sync": {"configured": False, "enabled": False},
+                "dev_preview_isolated": True,
+            }
+        if (method == "GET" and path == "/api/research/discovery/feed") or (
+            method == "POST"
+            and path.startswith("/api/research/data/tools/")
+            and path.endswith("/execute")
+        ):
+            return 503, {
+                "error": {
+                    "code": "local_data_bridge_offline",
+                    "message": "尚未连接本机数据源，请前往「账号」下载并运行本机数据源启动包。",
+                },
+                "dev_preview_isolated": True,
+            }
+        return None
 
     @staticmethod
     async def _send_json_error(
@@ -1554,7 +1695,7 @@ class DevPreviewMiddleware:
                 "globalThis.__RWB_USER_ID__ = user.id;\n"
                 "globalThis.__RWB_FINGPT_WORKSPACE__ = false;\n"
                 "globalThis.__RWB_USER_ROLE__ = user.role;\n"
-                "globalThis.__RWB_ACCOUNT__ = Object.freeze({ username: user.username, email: user.email, role: user.role, primary: Boolean(user.primary) });\n"
+                "globalThis.__RWB_ACCOUNT__ = Object.freeze({ username: user.username, email: user.email, role: user.role, primary: Boolean(user.primary), mcp_readonly_enabled: Boolean(user.mcp_readonly_enabled) });\n"
                 f"document.documentElement.dataset.rwbPrimary = '{is_primary}';\n"
                 "await import('/static/app.mjs');\n"
                 "mountLegacyAccountMenu({ root: document.querySelector('#app'), user, logger: safeLog });\n"
@@ -1720,10 +1861,12 @@ class DevPreviewMiddleware:
             item = {
                 "id": token_id,
                 "label": label,
+                "token_prefix": raw_token[:16],
                 "prefix": raw_token[:16],
                 "created_at": now_iso,
                 "last_used_at": None,
                 "expires_at": None,
+                "revoked": False,
             }
             bucket.insert(0, item)
             await self._send_json_error(
@@ -1901,7 +2044,7 @@ class DevPreviewMiddleware:
                 auth_html = auth_html_path.read_text(encoding="utf-8")
                 auth_html = auth_html.replace(
                     "请使用管理员为你创建的账号。会话和文件保存在服务器的个人空间。",
-                    f"开发预览模式（:{self.web_port}）：管理员用 admin，普通测试用户用 testuser（或 testuser@example.com），任意密码即可登录切换角色。",
+                    f"开发预览模式（:{self.web_port}）：管理员用 admin，普通测试用户用 test（或 test@example.com），任意密码即可登录切换角色。",
                     1,
                 )
                 auth_bytes = auth_html.encode("utf-8")
@@ -1927,6 +2070,13 @@ class DevPreviewMiddleware:
             )
             await send({"type": "http.response.body", "body": b"", "more_body": False})
             return
+
+        if not logged_out and not is_primary and path.startswith("/api/research/"):
+            isolated_response = self._isolated_dev_user_response(method, path)
+            if isolated_response is not None:
+                status_code, payload = isolated_response
+                await self._send_json_error(send, status_code, payload)
+                return
 
         if (method, path) not in STAGE2_BUFFERED_ROUTES:
             await self.app(working_scope, receive, send)
