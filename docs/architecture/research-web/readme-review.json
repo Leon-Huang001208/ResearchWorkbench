@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "根目录 README.md 已涵盖核心能力、数据源、安装入口与运行架构。本轮新增非主租户全数据源本机桥接隔离（Per-User Local Data Bridge）与客户端脚本 scripts/rwb_data_bridge.py，未改变项目定位或公开启动入口，无需修改 README.md。",
-  "reason": "2026-12-11 复核 README.md 与本轮全数据源本机桥接隔离保持一致。"
+  "summary": "根目录 README.md 已涵盖核心能力、数据源、安装入口与运行架构。本轮在账号页新增一键本机数据源桥接与个人令牌管理卡片，并新增下载内置 cjpy wheel 的跨平台启动包端点，未改变项目定位或公开启动入口，无需修改 README.md。",
+  "reason": "2026-12-11 复核 README.md 与账号页本机桥接卡片及一键启动包保持一致。"
 }

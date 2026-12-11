@@ -38,7 +38,7 @@ from ..mcp_facade.config import MACHINE_PATHS
 from ..mcp_facade.config import enabled as mcp_feature_enabled
 from ..plugins import PluginError
 from .accounts import SESSION_TTL_SECONDS, AccountError, AccountStore
-from .data_bridge import DataBridgeError, LocalDataBridgeBroker
+from .data_bridge import DataBridgeError, LocalDataBridgeBroker, build_client_bundle_zip
 from .fingpt import MACHINE as FINGPT_MACHINE
 from .fingpt import FinGPTConfig, FinGPTIdentity
 from .origin import validate_origin
@@ -906,6 +906,29 @@ def create_gateway(
         else:
             return error("login_required", 401)
         return await data_bridge.status(user_id)
+
+    @app.get("/api/server/data-bridge/client-bundle")
+    async def data_bridge_client_bundle(request: Request):
+        if request.state.user is None:
+            return error("login_required", 401)
+        prefix = _forwarded_prefix(request)
+        xf_host = request.headers.get("x-forwarded-host", "").strip().lower()
+        if xf_host and re.fullmatch(r"[a-z0-9.-]+(?::[0-9]{1,5})?\Z", xf_host):
+            xf_proto = request.headers.get("x-forwarded-proto", "").strip().lower()
+            scheme = xf_proto if xf_proto in {"http", "https"} else urlsplit(origin).scheme
+            public_base = f"{scheme}://{xf_host}{prefix}"
+        else:
+            public_base = f"{origin}{prefix}"
+        project_root = Path(__file__).resolve().parents[3]
+        bundle = await asyncio.to_thread(build_client_bundle_zip, public_base, project_root)
+        return Response(
+            content=bundle,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": 'attachment; filename="rwb-local-data-bridge.zip"',
+                "Cache-Control": "no-store",
+            },
+        )
 
     @app.get("/api/server/internal/data-bridge/status")
     async def internal_data_bridge_status(request: Request):

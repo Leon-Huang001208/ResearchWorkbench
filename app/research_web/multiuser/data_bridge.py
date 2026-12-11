@@ -10,12 +10,15 @@ slots while idle.
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import re
 import secrets
 import time
+import zipfile
 from collections import deque
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from core.observability import get_logger
@@ -329,3 +332,151 @@ class LocalDataBridgeBroker:
                     state.in_flight.pop(job_id, None)
                     state.queue = deque(item for item in state.queue if item.job_id != job_id)
             raise
+
+
+_BUNDLE_CJPY_REL = Path("vendor/cjpy/0.5.2/cjpy-0.5.2-py3-none-any.whl")
+_BUNDLE_SCRIPT_REL = Path("scripts/rwb_data_bridge.py")
+
+
+def _safe_repo_bytes(root: Path, rel: Path, *, max_bytes: int = 2 * 1024 * 1024) -> bytes | None:
+    path = root / rel
+    if not path.exists() or path.is_symlink() or not path.is_file():
+        return None
+    resolved = path.resolve()
+    try:
+        resolved.relative_to(root.resolve())
+    except ValueError:
+        return None
+    if resolved.stat().st_size > max_bytes:
+        return None
+    return resolved.read_bytes()
+
+
+def build_client_bundle_zip(base_url: str, project_root: Path) -> bytes:
+    """Build a self-contained Windows/macOS local data bridge starter zip."""
+    clean_url = base_url.strip().rstrip("/")
+    if not re.fullmatch(
+        r"https?://[A-Za-z0-9._:-]+(?:/[a-z0-9][a-z0-9_-]{0,31}){0,4}\Z", clean_url
+    ):
+        raise DataBridgeError("invalid_bridge_base_url", 400)
+    script_bytes = _safe_repo_bytes(project_root, _BUNDLE_SCRIPT_REL)
+    if script_bytes is None:
+        raise DataBridgeError("bridge_bundle_unavailable", 503)
+    cjpy_bytes = _safe_repo_bytes(project_root, _BUNDLE_CJPY_REL)
+
+    win_bat = (
+        "@echo off\r\n"
+        "chcp 65001 >nul\r\n"
+        "setlocal enabledelayedexpansion\r\n"
+        'cd /d "%~dp0"\r\n'
+        f'set "RWB_DEFAULT_URL={clean_url}"\r\n'
+        'set "ENV_FILE=%USERPROFILE%\\.rwb-bridge.env"\r\n'
+        'set "VENV_DIR=%~dp0.rwb-bridge-venv"\r\n'
+        "echo ======================================================\r\n"
+        "echo   Research Workbench 本机数据源桥接客户端 (Windows)\r\n"
+        "echo ======================================================\r\n"
+        "where python >nul 2>&1 || (\r\n"
+        "  echo [错误] 未找到 python，请先安装 Python 3.10+ 并勾选 Add to PATH。\r\n"
+        "  pause\r\n"
+        "  exit /b 1\r\n"
+        ")\r\n"
+        'if not exist "%ENV_FILE%" (\r\n'
+        "  echo.\r\n"
+        "  echo [首次配置] 凭据仅保存在你本机 %ENV_FILE%，不会上传服务器。\r\n"
+        '  set /p INPUT_TOKEN="1. 粘贴你在网页账号页生成的个人令牌 (rwb_pat_...): "\r\n'
+        '  set /p INPUT_CJ="2. 如使用天软，粘贴你的 CJ_KEY (不用请直接回车): "\r\n'
+        '  set /p INPUT_TS="3. 如使用 Tushare，粘贴你的 TUSHARE_TOKEN (不用请直接回车): "\r\n'
+        "  (\r\n"
+        "    echo RWB_BRIDGE_URL=%RWB_DEFAULT_URL%\r\n"
+        "    echo RWB_BRIDGE_TOKEN=!INPUT_TOKEN!\r\n"
+        '    if not "!INPUT_CJ!"=="" echo CJ_KEY=!INPUT_CJ!\r\n'
+        '    if not "!INPUT_TS!"=="" echo TUSHARE_TOKEN=!INPUT_TS!\r\n'
+        '  ) > "%ENV_FILE%"\r\n'
+        ")\r\n"
+        'if not exist "%VENV_DIR%\\Scripts\\python.exe" (\r\n'
+        "  echo [初始化] 创建独立虚拟环境 (保留本机 WindPy)...\r\n"
+        '  python -m venv --system-site-packages "%VENV_DIR%"\r\n'
+        '  if exist "%~dp0wheels\\cjpy-0.5.2-py3-none-any.whl" (\r\n'
+        '    "%VENV_DIR%\\Scripts\\python.exe" -m pip install --quiet requests "%~dp0wheels\\cjpy-0.5.2-py3-none-any.whl"\r\n'
+        "  )\r\n"
+        '  set /p INSTALL_PUB="是否顺手安装公开源包 akshare + baostock? [Y/n]: "\r\n'
+        '  if /i not "!INSTALL_PUB!"=="n" (\r\n'
+        '    "%VENV_DIR%\\Scripts\\python.exe" -m pip install --quiet akshare baostock\r\n'
+        "  )\r\n"
+        ")\r\n"
+        "echo [启动] 正在连接 %RWB_DEFAULT_URL% ...\r\n"
+        '"%VENV_DIR%\\Scripts\\python.exe" "%~dp0rwb_data_bridge.py" --url "%RWB_DEFAULT_URL%"\r\n'
+        "pause\r\n"
+    ).encode()
+
+    mac_cmd = (
+        "#!/bin/bash\n"
+        "set -e\n"
+        'cd "$(dirname "$0")"\n'
+        f'RWB_DEFAULT_URL="{clean_url}"\n'
+        'ENV_FILE="$HOME/.rwb-bridge.env"\n'
+        'VENV_DIR="$(pwd)/.rwb-bridge-venv"\n'
+        'echo "======================================================"\n'
+        'echo "  Research Workbench 本机数据源桥接客户端 (macOS)"\n'
+        'echo "======================================================"\n'
+        'PY_BIN="$(command -v python3 || true)"\n'
+        'if [ -z "$PY_BIN" ]; then\n'
+        '  echo "[错误] 未找到 python3，请先安装 Python 3.10+。"\n'
+        "  exit 1\n"
+        "fi\n"
+        'if [ ! -f "$ENV_FILE" ]; then\n'
+        '  echo ""\n'
+        '  echo "[首次配置] 凭据仅保存在你本机 $ENV_FILE (权限 600)，不会上传服务器。"\n'
+        '  read -r -p "1. 粘贴你在网页账号页生成的个人令牌 (rwb_pat_...): " INPUT_TOKEN\n'
+        '  read -r -p "2. 如使用天软，粘贴你的 CJ_KEY (不用请直接回车): " INPUT_CJ\n'
+        '  read -r -p "3. 如使用 Tushare，粘贴你的 TUSHARE_TOKEN (不用请直接回车): " INPUT_TS\n'
+        "  umask 077\n"
+        "  {\n"
+        '    printf "RWB_BRIDGE_URL=%s\\n" "$RWB_DEFAULT_URL"\n'
+        '    printf "RWB_BRIDGE_TOKEN=%s\\n" "$INPUT_TOKEN"\n'
+        '    [ -n "$INPUT_CJ" ] && printf "CJ_KEY=%s\\n" "$INPUT_CJ"\n'
+        '    [ -n "$INPUT_TS" ] && printf "TUSHARE_TOKEN=%s\\n" "$INPUT_TS"\n'
+        '  } > "$ENV_FILE"\n'
+        '  chmod 600 "$ENV_FILE"\n'
+        "fi\n"
+        'if [ ! -x "$VENV_DIR/bin/python" ]; then\n'
+        '  echo "[初始化] 创建独立虚拟环境 (保留本机 WindPy)..."\n'
+        '  "$PY_BIN" -m venv --system-site-packages "$VENV_DIR"\n'
+        '  if [ -f "./wheels/cjpy-0.5.2-py3-none-any.whl" ]; then\n'
+        '    "$VENV_DIR/bin/python" -m pip install --quiet requests ./wheels/cjpy-0.5.2-py3-none-any.whl\n'
+        "  fi\n"
+        '  read -r -p "是否顺手安装公开源包 akshare + baostock? [Y/n]: " INSTALL_PUB\n'
+        '  if [ "$INSTALL_PUB" != "n" ] && [ "$INSTALL_PUB" != "N" ]; then\n'
+        '    "$VENV_DIR/bin/python" -m pip install --quiet akshare baostock\n'
+        "  fi\n"
+        "fi\n"
+        'echo "[启动] 正在连接 $RWB_DEFAULT_URL ..."\n'
+        'exec "$VENV_DIR/bin/python" ./rwb_data_bridge.py --url "$RWB_DEFAULT_URL"\n'
+    ).encode()
+
+    readme = (
+        "Research Workbench 本机数据源桥接客户端\n"
+        "========================================\n\n"
+        f"预设服务器地址：{clean_url}\n\n"
+        "使用步骤：\n"
+        "1. 在网页「账号资料」页点击「生成新令牌」并复制 rwb_pat_... 令牌。\n"
+        "2. 如需使用 Wind，请先在本机打开并登录你自己的 Wind 终端。\n"
+        "3. 双击启动：\n"
+        "   - Windows：双击 start-windows.bat\n"
+        "   - macOS：首次可右键「打开」start-macos.command（或在终端运行 bash start-macos.command）\n"
+        "4. 首次运行会引导粘贴令牌及可选的个人 CJ_KEY / TUSHARE_TOKEN（仅保存在你本机 ~/.rwb-bridge.env），\n"
+        "   并自动安装随包内置的 cjpy（天软）及可选公开源包。\n"
+        "5. 启动成功后，回到网页「账号资料」页刷新即可看到绿灯「已连接」及本机可用数据源。\n"
+    ).encode()
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("rwb-local-data-bridge/rwb_data_bridge.py", script_bytes)
+        zf.writestr("rwb-local-data-bridge/start-windows.bat", win_bat)
+        info_mac = zipfile.ZipInfo("rwb-local-data-bridge/start-macos.command")
+        info_mac.external_attr = 0o100755 << 16
+        zf.writestr(info_mac, mac_cmd)
+        zf.writestr("rwb-local-data-bridge/README.txt", readme)
+        if cjpy_bytes is not None:
+            zf.writestr("rwb-local-data-bridge/wheels/cjpy-0.5.2-py3-none-any.whl", cjpy_bytes)
+    return buf.getvalue()

@@ -6954,6 +6954,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/server/data-bridge/client-bundle",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/client-bundle",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
       "path": "/api/server/internal/data-bridge/status",
       "source": "app/research_web/multiuser/gateway.py",
       "declaredPath": "/api/server/internal/data-bridge/status",

@@ -1,5 +1,7 @@
 # Research Web 前端
 
+> **2026-12-11 账号页一键本机数据源桥接与个人令牌卡片**：`AccountHistoryWorkspace.tsx` 复用 `GlassCard`、`Badge`、`Button`、`StatusBanner`、`RefreshButton` 新增「本机数据源桥接与个人令牌」卡片，实时展示本机桥接在线状态与可用数据源，支持一键生成/复制/吊销个人令牌、复制 Claude Code MCP 接入命令及一键下载内置 `cjpy` wheel 的跨平台启动包（`GET /api/server/data-bridge/client-bundle`），同步修正 `/mcp/applications` 链接适配子路径前缀。
+
 > **2026-12-11 多用户邮箱登录与子路径前缀支持**：登录页（`server-accounts.html`）提示支持账号/邮箱输入，`ui/server/*`、`app.mjs`、`appearance.css` 与 `SettingsWorkbench.tsx` 统一支持经 `<meta name="rwb-base-path">` 注入的反向代理子路径前缀（如 `/rwb`），根路径 `/` 行为保持不变。
 
 > **2026-12-10 情报模块 UI/UX 深度精炼、禁用左侧彩边与壳层自动恢复收口**：登记根目录 `UI_STANDARDS.md` 并明确禁止卡片/摘要框/列表行左侧彩色竖条，清零情报模块 5 处左侧彩边并修复能力中心「导入技能」按钮悬停 `border: 0` 变形；情报 4 页统一复用 `StateView` / `SafeMarkdown` / `data-tooltip` 与纯 GPU 合成层动效（双轨 `reduced-motion`、`tabular-nums`、`48rem` 阅读行宽）；`app.mjs` 将 `shell-dist` 探活修正为 `Range GET` 重试，浏览器端移除旧版降级页面并改用自动恢复提示页。
