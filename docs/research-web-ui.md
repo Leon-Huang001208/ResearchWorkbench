@@ -1,5 +1,7 @@
 # Research Web 前端
 
+> **2026-12-11 多用户邮箱登录与子路径前缀支持**：登录页（`server-accounts.html`）提示支持账号/邮箱输入，`ui/server/*`、`app.mjs`、`appearance.css` 与 `SettingsWorkbench.tsx` 统一支持经 `<meta name="rwb-base-path">` 注入的反向代理子路径前缀（如 `/rwb`），根路径 `/` 行为保持不变。
+
 > **2026-12-10 情报模块 UI/UX 深度精炼、禁用左侧彩边与壳层自动恢复收口**：登记根目录 `UI_STANDARDS.md` 并明确禁止卡片/摘要框/列表行左侧彩色竖条，清零情报模块 5 处左侧彩边并修复能力中心「导入技能」按钮悬停 `border: 0` 变形；情报 4 页统一复用 `StateView` / `SafeMarkdown` / `data-tooltip` 与纯 GPU 合成层动效（双轨 `reduced-motion`、`tabular-nums`、`48rem` 阅读行宽）；`app.mjs` 将 `shell-dist` 探活修正为 `Range GET` 重试，浏览器端移除旧版降级页面并改用自动恢复提示页。
 
 > **2026-12-10 能力模块（技能 / 连接器 / 插件）深度精炼与 GPU 动效对齐**：全局沉淀 `SegmentedControl`（`gliding` / `badge` / `hideLegend`）、`Tabs`（`gliding` / `badge` / 外置受控面板）与 `CopyableCode`（内置 `ShellIcon` 与全局 `Toast` 反馈）至 `components.tsx` / `shell.css` 供业务模块统一消费；精炼能力模块按钮与文案（移除连接器重复切换、统一「全部技能」「常用」「关闭」、补齐内置技能「复制为自定义技能」与版本快照「收起」、映射全部 `ext_*` 数据源可读名称、避免劫持全局 `/` 快捷键）；修复连接器 `+ 添加 MCP` 与插件页 `.button.primary` 的 `--action`/`--on-action` 对比度及插件导入栏换行问题；补齐卡片单行元数据条、悬浮快速收藏、工具弹窗参数优先级排序/默认值胶囊、数据源路由摘要与 `+N` 字段展开、在线调试可选参数折叠与结果 JSON 复制/数值列 `.is-num` 对齐；严格采用纯 GPU `transform`/`opacity` 与 `var(--glass-ease)` 动效（零 `width` 回流抖动、`backwards` 防破坏 `sticky`、`@starting-style` 原生弹窗进退场及双轨 `reduced-motion` 兼容）。

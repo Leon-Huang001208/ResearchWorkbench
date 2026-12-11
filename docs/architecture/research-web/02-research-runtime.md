@@ -1,5 +1,7 @@
 # 研究协议、执行状态与恢复
 
+> **2026-12-11 多用户会话运行时复核**：`session.mjs` 按 `<meta name="rwb-base-path">` 统一改写同源 `fetch`、`EventSource`、`XHR`、`window.open` 与 DOM 根路径资源并保留 `X-RWB-Page-User` / `rwb_user` 绑定。
+
 > **2026-12-10 运行时兼容说明**：`research_insights.py` 与 `calendar_insights.py` 仅增强现有聚合字段与详情传参契约，不新增进程、不改变运行时边界。
 
 > **2026-12-08 运行时工具清单与情报聚合契约同步**：`runtime/datahub-tools-schema.json` 同步 `get_stock_kline.adjustment`（`none` / `qfq` / `hfq`）枚举定义，总工具数仍维持 63 项；新增情报中心只读聚合端点及 OpenAPI 参数文档不改变 DSH 执行协议、会话恢复状态机或 Automation 调度边界。

@@ -1,5 +1,7 @@
 # DataHub、研究资料与实际文件
 
+> **2026-12-11 `accounts.sqlite3` 幂等迁移**：`accounts` 表新增可选唯一 `email` 列及部分唯一索引 `accounts_email`，启动时自动为存量库补列，不破坏现有账号数据。
+
 > **2026-12-10 数据文件兼容说明**：本轮宏观指标中文化与知丘研报/纪要聚合不改变持久化文件格式或落盘路径。
 
 > **2026-12-07 账号凭据库与前端工作区边界核对**：`AccountStore` 沿用现有 `0o700`/`0o600` 权限 SQLite 账本新增 `change_password`、`active_session_count` 与 `revoke_other_sessions`，仅存密码派生哈希与会话令牌摘要；DataHub 快照、用户工作区文件隔离与实际文件交付契约保持不变。
