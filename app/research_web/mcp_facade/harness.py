@@ -138,7 +138,7 @@ class HarnessTokenStore:
         user_id: str,
         *,
         label: str = "harness",
-        ttl_days: int | None = 90,
+        ttl_days: int | None = None,
     ) -> tuple[str, HarnessTokenInfo]:
         clean = _clean_label(label)
         if ttl_days is not None and (

@@ -119,6 +119,7 @@
 
 - 主题模式：`data-theme="light|dark"`
 - 色彩预设：`data-theme-preset` 默认 `zinc`（无属性），另支持 `rose`、`grove`、`ocean`、`ember`、`iris`（均含 Light/Dark 双套映射）
+- **全站外观主题色统一铁律**：头像底色/强调文字、主行动按钮（`--action` / `--on-action`）、焦点环（`--focus`）、选中胶囊以及在线/已连接状态圆点（`.tiny-dot.active` 等常规在线指示器）**全站统一跟随当前外观主题色 `--accent`**（而非混入割裂的散乱绿/蓝标签色）；仅警告（`--color-warning`）与错误/破坏性悬停（`--color-danger`）保留语义告警色，且破坏性行内操作（如「吊销」「删除」）常态保持低噪中性文字、仅在 Hover/Focus 时显现危险色。
 - 磨砂材质：`data-glass="frosted|clear|solid"`（配合 `--glass-panel`、`--glass-rail`、`--glass-card`、`--glass-overlay`、`--glass-edge`、`--glass-highlight`、`--glass-filter` 与 `--rwb-glass-opacity`；`solid` 下必须完全关闭 `backdrop-filter`）
 - 密度与对比度：`data-density="comfortable|compact"`、`data-contrast="standard|high"`、`data-contrast-level="low|medium|high"`
 - 字体缩放与动效：`data-font-scale="default|compact|large"`（`--glass-font-scale`: `1` / `0.9375` / `1.0625`）、`data-tabular-nums="on|off"`、`data-motion="system|reduced"`

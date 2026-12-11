@@ -475,3 +475,61 @@ def test_asset_directory_blocked_for_non_primary_tenant(tmp_path: Path, monkeypa
     with pytest.raises(StoreError) as exc:
         asyncio.run(service._asset_directory())
     assert exc.value.code == "local_data_bridge_required"
+
+
+def test_client_bundle_endpoint_and_local_env_loader(tmp_path: Path, monkeypatch):
+    import io
+    import zipfile
+
+    from scripts.rwb_data_bridge import load_local_env_file
+
+    # Local env loader reads KEY=VALUE without overriding existing environment variables.
+    env_file = tmp_path / ".rwb-bridge.env"
+    env_file.write_text(
+        "# comment\nRWB_BRIDGE_TOKEN=rwb_pat_from_file\nCJ_KEY=my_cj_key\n", encoding="utf-8"
+    )
+    monkeypatch.delenv("RWB_BRIDGE_TOKEN", raising=False)
+    monkeypatch.setenv("CJ_KEY", "already_set")
+    load_local_env_file(env_file)
+    assert os.environ["RWB_BRIDGE_TOKEN"] == "rwb_pat_from_file"
+    assert os.environ["CJ_KEY"] == "already_set"
+
+    app, _accounts, _pool, _keys, _admin, _alice, _bob = _make_gateway(tmp_path)
+    with TestClient(app, base_url=ORIGIN) as client:
+        # Unauthenticated download denied.
+        anon = client.get("/api/server/data-bridge/client-bundle")
+        assert anon.status_code == 401
+
+        login = client.post(
+            "/api/server/login",
+            json={"username": "alice", "password": "AlicePass1234!"},
+            headers={"Origin": ORIGIN},
+        )
+        assert login.status_code == 200
+
+        resp = client.get(
+            "/api/server/data-bridge/client-bundle",
+            headers={"X-Forwarded-Prefix": "/rwb"},
+        )
+        assert resp.status_code == 200
+        assert resp.headers["content-type"] == "application/zip"
+        with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+            names = set(zf.namelist())
+            assert "rwb-local-data-bridge/rwb_data_bridge.py" in names
+            assert "rwb-local-data-bridge/start-windows.bat" in names
+            assert "rwb-local-data-bridge/start-macos.command" in names
+            assert "rwb-local-data-bridge/README.txt" in names
+            assert "rwb-local-data-bridge/wheels/cjpy-0.5.2-py3-none-any.whl" in names
+            bat_text = zf.read("rwb-local-data-bridge/start-windows.bat").decode("utf-8")
+            assert f"{ORIGIN}/rwb" in bat_text
+
+        # Creating a personal token without ttl_days defaults to permanent (expires_at is None).
+        tok_resp = client.post(
+            "/api/server/me/mcp-tokens",
+            json={"label": "office-pc"},
+            headers={"Origin": ORIGIN},
+        )
+        assert tok_resp.status_code == 201
+        tok_body = tok_resp.json()
+        assert tok_body["token"].startswith("rwb_pat_")
+        assert tok_body["item"]["expires_at"] is None

@@ -12330,11 +12330,14 @@ Imports:
 - `collections`
 - `core.observability`
 - `dataclasses`
+- `io`
 - `json`
+- `pathlib`
 - `re`
 - `secrets`
 - `time`
 - `typing`
+- `zipfile`
 
 Classes:
 - `DataBridgeError`
@@ -12352,6 +12355,9 @@ Functions:
 - `_validate_sources`
 - `_validate_platform`
 - `_validate_mode`
+- `_safe_repo_bytes`
+- `build_client_bundle_zip`
+  - Build a self-contained Windows/macOS local data bridge starter zip.
 
 
 ## `app/research_web/multiuser/fingpt.py`
@@ -29242,12 +29248,14 @@ Imports:
 Classes:
 - `LocalExecutor`
   - Executes DataHub BusinessQuery payloads locally on this workstation.
-  - methods: __init__, detect_sources, _detect_rwb_sources, _wind_standalone_ready, _detect_standalone_sources, execute, _execute_rwb, _execute_standalone, _execute_windpy_standalone, _execute_eastmoney_fund_standalone, _execute_cls_standalone
+  - methods: __init__, detect_sources, _detect_rwb_sources, _wind_standalone_ready, _detect_standalone_sources, execute, _execute_rwb, _execute_standalone, _execute_tinysoft_standalone, _execute_windpy_standalone, _execute_eastmoney_fund_standalone, _execute_cls_standalone
 - `BridgeHTTPClient`
   - Pure-stdlib HTTPS long-poll client authenticated with a user's Bearer PAT.
   - methods: __init__, _post_json, poll, submit_result, disconnect
 
 Functions:
+- `load_local_env_file`
+  - Load simple KEY=VALUE lines from user-local env file without overriding set vars.
 - `_platform_name`
 - `_default_client_id`
 - `_module_available`

@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+> **2026-12-11 本机数据源桥接与一键启动包路由**：新增 `POST /api/server/data-bridge/{poll,result,disconnect}`、`GET /api/server/data-bridge/status`、`GET /api/server/data-bridge/client-bundle`（已登录浏览器会话下载含 `rwb_data_bridge.py`、内置 `cjpy` wheel 与 Windows/macOS 双击启动脚本的 `.zip`）及内部租户回调 `GET/POST /api/server/internal/data-bridge/{status,query}`。
+
 > **2026-12-11 Harness MCP 与 Token 管理路由**：新增 `POST/GET /mcp/harness`、`GET/POST/DELETE /api/server/me/mcp-tokens*` 及管理员接口 `/api/server/users/{user_id}/mcp-tokens*`。
 
 > **2026-12-11 多用户登录与建号兼容**：`POST /api/server/login` 支持以 `username` 或绑定 `email`（上限 254 字符）登录同一账号，`POST /api/server/users` 支持可选 `email` 字段；未新增公开路由。
