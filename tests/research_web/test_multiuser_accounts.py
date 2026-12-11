@@ -336,3 +336,82 @@ def test_eight_char_password_minimum_and_self_service_password_and_session_manag
     with error_code("invalid_credentials", 401):
         store.login("alice", "12345678")
     assert store.login("alice", "newpass88")[1] == alice
+
+
+def test_email_alias_login_shares_identity_rate_limit_and_migrates_legacy_db(tmp_path):
+    now = [1000.0]
+    root = tmp_path / "accounts"
+    store = AccountStore(root, clock=lambda: now[0])
+    alice = store.create_user("alice", PASSWORD, email="Alice@Example.COM")
+    assert alice.email == "alice@example.com"
+    assert alice.public() == {
+        "id": alice.id,
+        "username": "alice",
+        "role": "user",
+        "enabled": True,
+        "email": "alice@example.com",
+    }
+
+    with error_code("email_exists", 409):
+        store.create_user("bob", OTHER_PASSWORD, email="alice@example.com")
+    for bad_email in ("", "not-an-email", "a@b", " alice@example.com", "中文@example.com"):
+        with error_code("invalid_email", 400):
+            store.create_user("charlie", OTHER_PASSWORD, email=bad_email)
+
+    tok_user, acc_user = store.login("alice", PASSWORD)
+    tok_email, acc_email = store.login("ALICE@EXAMPLE.COM", PASSWORD)
+    assert acc_user == alice
+    assert acc_email == alice
+    assert store.authenticate(tok_user) == alice
+    assert store.authenticate(tok_email) == alice
+
+    # Rate limit is shared across username and email identifiers for the same account.
+    for _ in range(3):
+        with error_code("invalid_credentials", 401):
+            store.login("alice@example.com", "wrong password")
+    for _ in range(2):
+        with error_code("invalid_credentials", 401):
+            store.login("alice", "wrong password")
+    with error_code("login_rate_limited", 429):
+        store.login("alice@example.com", PASSWORD)
+    with error_code("login_rate_limited", 429):
+        store.login("alice", PASSWORD)
+
+    store.reset_password(alice.id, OTHER_PASSWORD)
+    _, acc_after_reset = store.login("alice@example.com", OTHER_PASSWORD)
+    assert acc_after_reset == alice
+
+    bob = store.create_user("bob", PASSWORD)
+    assert "email" not in bob.public()
+    with error_code("email_exists", 409):
+        store.set_email(bob.id, "alice@example.com")
+    bob = store.set_email(bob.id, "Bob.User@Example.com")
+    assert bob.email == "bob.user@example.com"
+    assert store.login("bob.user@example.com", PASSWORD)[1] == bob
+    bob = store.set_email(bob.id, None)
+    assert bob.email is None and "email" not in bob.public()
+    with error_code("invalid_credentials", 401):
+        store.login("bob.user@example.com", PASSWORD)
+
+    # Legacy DB without an email column migrates cleanly without losing existing users.
+    legacy_root = tmp_path / "legacy"
+    legacy_root.mkdir(mode=0o700)
+    legacy_db = legacy_root / "accounts.sqlite3"
+    legacy_db.touch(mode=0o600)
+    with sqlite3.connect(legacy_db) as db:
+        db.execute("""
+            CREATE TABLE accounts (
+                id TEXT PRIMARY KEY,
+                username TEXT UNIQUE NOT NULL,
+                role TEXT NOT NULL CHECK(role IN ('admin', 'user')),
+                enabled INTEGER NOT NULL CHECK(enabled IN (0, 1)),
+                salt BLOB NOT NULL,
+                password_hash BLOB NOT NULL,
+                scrypt_n INTEGER NOT NULL,
+                scrypt_r INTEGER NOT NULL,
+                scrypt_p INTEGER NOT NULL
+            )
+            """)
+    migrated = AccountStore(legacy_root)
+    user = migrated.create_user("legacy_user", PASSWORD, email="legacy@example.com")
+    assert migrated.login("legacy@example.com", PASSWORD)[1] == user

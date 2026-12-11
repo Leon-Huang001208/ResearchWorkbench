@@ -856,3 +856,36 @@ def test_me_password_change_and_revoke_other_sessions(server):
     assert revoked.json() == {"ok": True, "revoked": 1, "active_sessions": 1}
     assert store.authenticate(second_token) is None
     assert store.authenticate(current_token) == alice
+
+
+def test_gateway_supports_login_by_username_or_bound_email(server):
+    browser, store, _, _, _ = server
+    login(browser, "admin", "a safe admin password")
+    created = browser.post(
+        "/api/server/users",
+        json={
+            "username": "analyst_one",
+            "password": "a safe analyst password",
+            "role": "user",
+            "email": "analyst.one@example.com",
+        },
+        headers={"Origin": "http://localhost"},
+    )
+    assert created.status_code == 201
+    created_user = created.json()["user"]
+    assert created_user["username"] == "analyst_one"
+    assert created_user["email"] == "analyst.one@example.com"
+
+    by_email = browser.post(
+        "/api/server/login",
+        json={"username": "ANALYST.ONE@EXAMPLE.COM", "password": "a safe analyst password"},
+        headers={"Origin": "http://localhost"},
+    )
+    assert by_email.status_code == 200
+    assert by_email.json()["user"]["id"] == created_user["id"]
+    me = browser.get("/api/server/me")
+    assert me.status_code == 200
+    assert me.json()["user"]["id"] == created_user["id"]
+    assert me.json()["user"]["username"] == "analyst_one"
+    assert me.json()["user"]["email"] == "analyst.one@example.com"
+    assert store.login("analyst_one", "a safe analyst password")[1].id == created_user["id"]

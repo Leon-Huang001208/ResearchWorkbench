@@ -130,7 +130,7 @@ class StrictBody(BaseModel):
 
 
 class Login(StrictBody):
-    username: str = Field(max_length=64)
+    username: str = Field(max_length=254)
     password: str = Field(max_length=1024)
     return_to: str | None = Field(default=None, max_length=8192)
 
@@ -139,6 +139,7 @@ class NewUser(StrictBody):
     username: str = Field(max_length=64)
     password: str = Field(max_length=1024)
     role: str = "user"
+    email: str | None = Field(default=None, max_length=254)
 
 
 class UserStatus(StrictBody):
@@ -807,7 +808,7 @@ def create_gateway(
     async def create_user(body: NewUser, request: Request):
         admin(request)
         user = await asyncio.to_thread(
-            accounts.create_user, body.username, body.password, body.role
+            accounts.create_user, body.username, body.password, body.role, email=body.email
         )
         return {"user": user.public()}
 
