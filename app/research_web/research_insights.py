@@ -5,70 +5,90 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
-import math
 import re
 import time
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any
+from urllib.parse import quote
 
 from core.observability import get_logger
 
+from .discovery.opinions import _shanghai_stamp
 from .discovery.sources import safe_url, stamp, string
 from .hot_insights import is_quiet_hours_failure
+from .store import StoreError
 
 log = get_logger(__name__)
 CACHE_SECONDS = 90
 DETAIL_CACHE_SECONDS = 600
 _SHANGHAI_TZ = timezone(timedelta(hours=8))
-_DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _LOW_SIGNAL_REPORT_TITLES = {"alpha点评", "alpha晨会", "晨会纪要", "早报"}
-
-
-def _shanghai_stamp(value: Any) -> str | None:
-    """Normalize timestamps (epoch s/ms, ISO-8601, naive YYYY-MM-DD HH:MM) to Asia/Shanghai."""
-    if isinstance(value, bool) or value in (None, "", "unknown"):
-        return None
-    if isinstance(value, (int, float)):
-        if not math.isfinite(value):
-            return None
-        seconds = float(value) / 1000.0 if abs(float(value)) > 1e11 else float(value)
-        try:
-            return datetime.fromtimestamp(seconds, tz=_SHANGHAI_TZ).isoformat()
-        except (OverflowError, OSError, ValueError):
-            return None
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    if not text or text == "unknown":
-        return None
-    if re.fullmatch(r"-?\d+", text):
-        return _shanghai_stamp(int(text))
-    if _DATE_ONLY_RE.fullmatch(text):
-        try:
-            date.fromisoformat(text)
-            return text
-        except ValueError:
-            return None
-    try:
-        parsed = datetime.fromisoformat(text)
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=_SHANGHAI_TZ)
-        return parsed.astimezone(_SHANGHAI_TZ).isoformat()
-    except (ValueError, OverflowError, OSError):
-        pass
-    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d %H:%M"):
-        try:
-            parsed = datetime.strptime(text, fmt).replace(tzinfo=_SHANGHAI_TZ)
-            return parsed.isoformat()
-        except ValueError:
-            continue
-    return None
-
 
 _CN_ASSET_RE = re.compile(r"^\d{6}\.(?:SH|SZ|BJ)$", re.IGNORECASE)
 _US_ASSET_RE = re.compile(r"^[A-Z][A-Z0-9.-]{0,9}\.US$", re.IGNORECASE)
 _BARE_CN_RE = re.compile(r"^\d{6}$")
 _BARE_US_RE = re.compile(r"^[A-Z]{1,6}$", re.IGNORECASE)
+_ATTACH_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+PDF_CACHE_MAX_ITEMS = 8
+
+
+def _zhiqiu_pdf_preview_url(
+    attach_id: str,
+    filename: str = "",
+    *,
+    kind: str = "report",
+    download: bool = False,
+) -> str:
+    base = (
+        f"/api/research/discovery/research-docs/pdf/preview?attach_id={quote(attach_id, safe='')}"
+    )
+    if kind != "report":
+        base += f"&kind={quote(kind, safe='')}"
+    if filename:
+        base += f"&filename={quote(filename[:160], safe='')}"
+    if download:
+        base += "&download=1"
+    return base
+
+
+_CHANNEL_LABELS: dict[str, str] = {
+    "zhiqiu": "知丘",
+    "gangtise": "岗底斯",
+    "gjresearch": "国金",
+    "eastmoney": "东财",
+    "golddata": "GoldData",
+    "public": "海外公开",
+    "huayuan_quant": "金工论文",
+    "guosheng_quant": "高频因子",
+    "sec_edgar": "SEC EDGAR",
+    "fed_ecb": "美联储/欧央行",
+    "local": "本地",
+}
+
+_SEC_TICKER_CIKS: dict[str, tuple[str, str]] = {
+    "NVDA.US": ("0001045810", "NVIDIA"),
+    "AAPL.US": ("0000320193", "Apple"),
+    "MSFT.US": ("0000789019", "Microsoft"),
+    "TSLA.US": ("0001318605", "Tesla"),
+    "META.US": ("0001326801", "Meta"),
+    "AMZN.US": ("0001018724", "Amazon"),
+    "GOOGL.US": ("0001652044", "Alphabet"),
+    "BRK.US": ("0001067983", "Berkshire Hathaway"),
+    "AMD.US": ("0000002488", "AMD"),
+    "AVGO.US": ("0001730168", "Broadcom"),
+}
+
+_SEC_KEY_FORMS = frozenset({"10-K", "10-Q", "8-K", "20-F", "6-K", "13F-HR", "DEF 14A"})
+
+
+def _dedup_title_key(doc: dict[str, Any]) -> str:
+    title = re.sub(
+        r"[\s\-—–_:：·•【】\[\]()（）《》,，.。!！?？/]+", "", string(doc.get("title"), 160)
+    ).casefold()
+    day = string(doc.get("published_at"), 10)[:10]
+    tab = string(doc.get("tab_key"), 24)
+    return f"{tab}:{day}:{title[:48]}" if title else string(doc.get("id"), 120)
 
 
 def normalize_lookup_asset(raw: str | None) -> str:
@@ -120,6 +140,8 @@ def _normalize_golddata_reports(payload: dict[str, Any]) -> list[dict[str, Any]]
                 "id": f"rep:{rid}",
                 "doc_type": "卖方研报",
                 "tab_key": "report",
+                "source_channel": "golddata",
+                "source_label": _CHANNEL_LABELS["golddata"],
                 "title": title,
                 "source": _clean_report_source(string(row.get("source"), 160)),
                 "stock_code": "",
@@ -189,6 +211,8 @@ def _normalize_eastmoney_announcements(
                 "id": f"ann:{art_code}",
                 "doc_type": "公司公告",
                 "tab_key": "announcement",
+                "source_channel": "eastmoney",
+                "source_label": _CHANNEL_LABELS["eastmoney"],
                 "title": title,
                 "source": f"东方财富公告 · {col_label}",
                 "stock_code": asset,
@@ -220,6 +244,8 @@ def _normalize_transcripts(rows: list[dict[str, Any]], *, asset: str) -> list[di
                 "id": f"trn:{asset}:{idx}",
                 "doc_type": "业绩纪要",
                 "tab_key": "transcript",
+                "source_channel": "public",
+                "source_label": _CHANNEL_LABELS["public"],
                 "title": title,
                 "source": "Earnings Transcripts",
                 "stock_code": asset,
@@ -266,6 +292,8 @@ def _normalize_datahub_reports(
                 "id": f"dhrep:{rid}",
                 "doc_type": "卖方研报",
                 "tab_key": "report",
+                "source_channel": "gangtise",
+                "source_label": _CHANNEL_LABELS["gangtise"],
                 "title": title,
                 "source": publisher,
                 "stock_code": asset,
@@ -327,6 +355,8 @@ def _normalize_zhiqiu_reports(rows: list[dict[str, Any]]) -> list[dict[str, Any]
                 "id": f"zqrep:{rid}",
                 "doc_type": "卖方研报",
                 "tab_key": "report",
+                "source_channel": "zhiqiu",
+                "source_label": _CHANNEL_LABELS["zhiqiu"],
                 "title": title,
                 "source": (
                     f"{broker} · {industry}" if industry and industry not in broker else broker
@@ -385,6 +415,8 @@ def _normalize_zhiqiu_meetings(rows: list[dict[str, Any]]) -> list[dict[str, Any
                 "id": f"zqmtg:{mid}",
                 "doc_type": "业绩纪要",
                 "tab_key": "transcript",
+                "source_channel": "zhiqiu",
+                "source_label": _CHANNEL_LABELS["zhiqiu"],
                 "title": title,
                 "source": (
                     f"{broker} · {industry}" if industry and industry not in broker else broker
@@ -403,6 +435,672 @@ def _normalize_zhiqiu_meetings(rows: list[dict[str, Any]]) -> list[dict[str, Any
                 "url": safe_url(row.get("url") or row.get("source_url")),
                 "detail_kind": "zhiqiu_meeting",
                 "detail_id": mid,
+            }
+        )
+    return docs
+
+
+def _normalize_zhiqiu_investors(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    docs: list[dict[str, Any]] = []
+    for row in rows[:20]:
+        if not isinstance(row, dict):
+            continue
+        rid = string(row.get("doc_id") or row.get("id"), 120).strip()
+        title = string(row.get("title"), 240).strip()
+        if not rid or not title:
+            continue
+        attach_id = string(row.get("attach_obj_id") or row.get("attid"), 64).strip()
+        has_pdf = bool(attach_id and _ATTACH_ID_RE.fullmatch(attach_id))
+        stock_code = normalize_lookup_asset(string(row.get("stock_code"), 32))
+        stock_name = string(row.get("stock_name"), 60).strip()
+        org = (
+            string(row.get("org") or row.get("broker") or stock_name, 80).strip() or "上市公司调研"
+        )
+        summary = string(row.get("summary"), 420).strip()
+        published = _shanghai_stamp(row.get("published_at"))
+        pdf_preview = (
+            _zhiqiu_pdf_preview_url(attach_id, f"{title[:48]}.pdf", kind="investor", download=False)
+            if has_pdf
+            else safe_url(row.get("url"))
+        )
+        docs.append(
+            {
+                "id": f"zqinv:{rid}",
+                "doc_type": "调研纪要",
+                "tab_key": "transcript",
+                "source_channel": "zhiqiu",
+                "source_label": _CHANNEL_LABELS["zhiqiu"],
+                "title": title,
+                "source": org,
+                "stock_code": stock_code,
+                "stock_name": stock_name,
+                "published_at": published,
+                "pages": None,
+                "has_pdf": has_pdf,
+                "is_deep": True,
+                "is_watchlist": False,
+                "status_label": "调研 PDF" if has_pdf else "调研记录",
+                "summary": summary,
+                "body_preview": summary,
+                "attach_obj_id": attach_id if has_pdf else None,
+                "url": pdf_preview,
+                "detail_kind": "zhiqiu_investor",
+                "detail_id": attach_id if has_pdf else rid,
+            }
+        )
+    return docs
+
+
+def _normalize_zhiqiu_mornings(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    docs: list[dict[str, Any]] = []
+    for row in rows[:15]:
+        if not isinstance(row, dict):
+            continue
+        mid = string(row.get("doc_id") or row.get("id"), 120).strip()
+        title = string(row.get("title"), 240).strip()
+        if not mid or not title:
+            continue
+        published = _shanghai_stamp(row.get("published_at"))
+        txt_url = safe_url(row.get("txt_url"))
+        docs.append(
+            {
+                "id": f"zqmorn:{mid}",
+                "doc_type": "券商晨会",
+                "tab_key": "brief",
+                "source_channel": "zhiqiu",
+                "source_label": _CHANNEL_LABELS["zhiqiu"],
+                "title": title,
+                "source": "券商晨会集萃",
+                "stock_code": "",
+                "stock_name": "",
+                "published_at": published,
+                "pages": None,
+                "has_pdf": False,
+                "is_deep": False,
+                "is_watchlist": False,
+                "status_label": "晨会集萃",
+                "summary": f"{title}，点击原文查看完整晨会纪要或带入 Harness 提炼主线。",
+                "body_preview": f"{title}\n\n可点击上方原文链接查看完整晨会内容，或点击「AI 提炼要点」汇总今日券商共识。",
+                "url": txt_url,
+                "detail_kind": "inline",
+                "detail_id": f"zqmorn:{mid}",
+            }
+        )
+    return docs
+
+
+def _normalize_zhiqiu_comments(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    docs: list[dict[str, Any]] = []
+    for row in rows[:20]:
+        if not isinstance(row, dict):
+            continue
+        cid = string(row.get("doc_id") or row.get("id"), 120).strip()
+        title = string(row.get("title"), 240).strip()
+        if not cid or not title:
+            continue
+        org = string(row.get("org") or row.get("broker"), 80).strip() or "卖方点评"
+        summary = string(row.get("summary"), 600).strip()
+        stock_code = normalize_lookup_asset(string(row.get("stock_code"), 32))
+        stock_name = string(row.get("stock_name"), 60).strip()
+        published = _shanghai_stamp(row.get("published_at"))
+        docs.append(
+            {
+                "id": f"zqcms:{cid}",
+                "doc_type": "卖方点评",
+                "tab_key": "brief",
+                "source_channel": "zhiqiu",
+                "source_label": _CHANNEL_LABELS["zhiqiu"],
+                "title": title,
+                "source": org,
+                "stock_code": stock_code,
+                "stock_name": stock_name,
+                "published_at": published,
+                "pages": None,
+                "has_pdf": False,
+                "is_deep": False,
+                "is_watchlist": False,
+                "status_label": "即时点评",
+                "summary": summary[:320],
+                "body_preview": summary,
+                "url": safe_url(row.get("url")),
+                "detail_kind": "inline",
+                "detail_id": f"zqcms:{cid}",
+            }
+        )
+    return docs
+
+
+def _normalize_zhiqiu_concept_dailies(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    docs: list[dict[str, Any]] = []
+    for row in rows[:10]:
+        if not isinstance(row, dict):
+            continue
+        cid = string(row.get("doc_id") or row.get("id"), 120).strip()
+        title = string(row.get("question") or row.get("title"), 240).strip()
+        if not cid or not title:
+            continue
+        content = string(row.get("content") or row.get("outline"), 4000).strip()
+        published = _shanghai_stamp(row.get("published_at"))
+        docs.append(
+            {
+                "id": f"zqcd:{cid}",
+                "doc_type": "概念日报",
+                "tab_key": "brief",
+                "source_channel": "zhiqiu",
+                "source_label": _CHANNEL_LABELS["zhiqiu"],
+                "title": title,
+                "source": "热门概念深度日报",
+                "stock_code": "",
+                "stock_name": "",
+                "published_at": published,
+                "pages": None,
+                "has_pdf": False,
+                "is_deep": True,
+                "is_watchlist": False,
+                "status_label": "题材日报",
+                "summary": content[:300],
+                "body_preview": content,
+                "url": None,
+                "detail_kind": "inline",
+                "detail_id": f"zqcd:{cid}",
+            }
+        )
+    return docs
+
+
+def _normalize_zhiqiu_announcements(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    docs: list[dict[str, Any]] = []
+    for row in rows[:20]:
+        if not isinstance(row, dict):
+            continue
+        aid = string(row.get("doc_id") or row.get("id"), 120).strip()
+        title = string(row.get("title"), 240).strip()
+        if not aid or not title:
+            continue
+        stock_code = normalize_lookup_asset(string(row.get("stock_code"), 32))
+        stock_name = string(row.get("stock_name"), 60).strip()
+        summary = string(row.get("summary"), 420).strip()
+        published = _shanghai_stamp(row.get("published_at"))
+        docs.append(
+            {
+                "id": f"zqann:{aid}",
+                "doc_type": "公司公告",
+                "tab_key": "announcement",
+                "source_channel": "zhiqiu",
+                "source_label": _CHANNEL_LABELS["zhiqiu"],
+                "title": title,
+                "source": string(row.get("org") or stock_name, 80) or "交易所公告",
+                "stock_code": stock_code,
+                "stock_name": stock_name,
+                "published_at": published,
+                "pages": None,
+                "has_pdf": False,
+                "is_deep": any(
+                    k in title for k in ("年度报告", "半年度报告", "季度报告", "重大", "重组")
+                ),
+                "is_watchlist": False,
+                "status_label": "知丘公告",
+                "summary": summary,
+                "body_preview": summary,
+                "url": safe_url(row.get("url")),
+                "detail_kind": "inline",
+                "detail_id": f"zqann:{aid}",
+            }
+        )
+    return docs
+
+
+def _normalize_gangtise_announcements(
+    rows: list[dict[str, Any]], *, asset_fallback: str = ""
+) -> list[dict[str, Any]]:
+    docs: list[dict[str, Any]] = []
+    for idx, row in enumerate(rows[:20]):
+        if not isinstance(row, dict):
+            continue
+        title = string(row.get("title") or row.get("name"), 240).strip()
+        if not title:
+            continue
+        aid = (
+            string(row.get("id") or row.get("announcement_id"), 120).strip()
+            or f"{asset_fallback}:{idx}"
+        )
+        asset = normalize_lookup_asset(string(row.get("asset") or asset_fallback, 32))
+        summary = string(
+            row.get("summary") or row.get("abstract") or row.get("content"), 420
+        ).strip()
+        published = stamp(row.get("published_at") or row.get("document_date") or row.get("date"))
+        docs.append(
+            {
+                "id": f"gtann:{aid}",
+                "doc_type": "公司公告",
+                "tab_key": "announcement",
+                "source_channel": "gangtise",
+                "source_label": _CHANNEL_LABELS["gangtise"],
+                "title": title,
+                "source": string(row.get("publisher") or row.get("source"), 100) or "岗底斯公告",
+                "stock_code": asset,
+                "stock_name": string(row.get("stock_name") or row.get("name"), 60),
+                "published_at": published,
+                "pages": None,
+                "has_pdf": False,
+                "is_deep": any(
+                    k in title for k in ("年度报告", "半年度报告", "季度报告", "分配", "重大")
+                ),
+                "is_watchlist": False,
+                "status_label": "岗底斯公告",
+                "summary": summary,
+                "body_preview": summary,
+                "url": safe_url(row.get("url")),
+                "detail_kind": "inline",
+                "detail_id": f"gtann:{aid}",
+            }
+        )
+    return docs
+
+
+def _normalize_gjresearch_reports(
+    rows: list[dict[str, Any]], *, report_source: str = "domestic"
+) -> list[dict[str, Any]]:
+    docs: list[dict[str, Any]] = []
+    for idx, row in enumerate(rows[:20]):
+        if not isinstance(row, dict):
+            continue
+        low = {str(k).lower(): v for k, v in row.items()}
+        rid = string(
+            low.get("report_id") or low.get("reportid") or low.get("id") or low.get("doc_id"),
+            120,
+        ).strip()
+        title = string(
+            low.get("title") or low.get("report_title") or low.get("headline") or low.get("name"),
+            240,
+        ).strip()
+        if not title:
+            continue
+        if not rid:
+            rid = f"{report_source}:{idx}"
+        broker = string(
+            low.get("org_name")
+            or low.get("orgname")
+            or low.get("broker")
+            or low.get("institution")
+            or low.get("publisher")
+            or low.get("source"),
+            80,
+        ).strip() or ("外资机构" if report_source == "foreign" else "卖方研报")
+        stock_code = normalize_lookup_asset(
+            string(
+                low.get("stock_code")
+                or low.get("secu_code")
+                or low.get("stkcode")
+                or low.get("asset"),
+                32,
+            )
+        )
+        stock_name = string(
+            low.get("stock_name") or low.get("secu_name") or low.get("stkname"),
+            60,
+        ).strip()
+        summary = string(
+            low.get("summary") or low.get("abstract") or low.get("snippet") or low.get("content"),
+            420,
+        ).strip()
+        published = stamp(
+            low.get("published_at")
+            or low.get("publish_date")
+            or low.get("pub_date")
+            or low.get("report_date")
+            or low.get("date")
+        )
+        docs.append(
+            {
+                "id": f"gjrep:{report_source}:{rid}",
+                "doc_type": "外资研报" if report_source == "foreign" else "卖方研报",
+                "tab_key": "report",
+                "source_channel": "gjresearch",
+                "source_label": _CHANNEL_LABELS["gjresearch"],
+                "title": title,
+                "source": broker,
+                "stock_code": stock_code,
+                "stock_name": stock_name,
+                "published_at": published,
+                "pages": None,
+                "has_pdf": False,
+                "is_deep": True,
+                "is_watchlist": False,
+                "status_label": "外资摘要" if report_source == "foreign" else "国金全文",
+                "summary": summary,
+                "url": safe_url(low.get("url")),
+                "detail_kind": "gjresearch_report",
+                "detail_id": f"{report_source}:{rid}",
+            }
+        )
+    return docs
+
+
+def _parse_rss_or_iso_date(raw: Any) -> str:
+    text = string(raw, 80).strip()
+    if not text:
+        return ""
+    try:
+        dt = parsedate_to_datetime(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return dt.astimezone(UTC).isoformat()
+    except Exception:  # noqa: BLE001
+        return stamp(text)
+
+
+def _normalize_huayuan_papers(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    docs: list[dict[str, Any]] = []
+    for row in rows[:40]:
+        if not isinstance(row, dict):
+            continue
+        pid = string(row.get("paper_id") or row.get("id"), 80).strip()
+        title_zh = string(row.get("title_zh"), 240).strip()
+        title_en = string(row.get("title"), 240).strip()
+        title = title_zh or title_en
+        if not pid or not title:
+            continue
+        authors = string(row.get("authors"), 120).strip()
+        journal = string(row.get("journal") or row.get("source_provider"), 80).strip()
+        domain = string(row.get("domain") or row.get("primary_category"), 60).strip()
+        methodology = string(row.get("methodology"), 60).strip()
+        market = string(row.get("market"), 40).strip()
+        cites_raw = row.get("citation_count")
+        cites = int(cites_raw) if isinstance(cites_raw, (int, float)) and cites_raw > 0 else 0
+        meta_parts = [
+            title_en if (title_zh and title_en and title_en != title_zh) else "",
+            f"作者：{authors}" if authors else "",
+            f"领域：{domain}" if domain else "",
+            f"方法：{methodology}" if methodology else "",
+            f"市场：{market}" if market else "",
+            f"引用：{cites} 次" if cites else "",
+        ]
+        summary = " · ".join(p for p in meta_parts if p)[:420]
+        source_label = " · ".join(p for p in (journal or "金工论文库", domain) if p)
+        docs.append(
+            {
+                "id": f"hyqp:{pid}",
+                "doc_type": "量化论文",
+                "tab_key": "quant",
+                "source_channel": "huayuan_quant",
+                "source_label": _CHANNEL_LABELS["huayuan_quant"],
+                "title": title,
+                "source": source_label,
+                "stock_code": "",
+                "stock_name": "",
+                "published_at": stamp(row.get("publication_date")),
+                "pages": cites or None,
+                "has_pdf": False,
+                "is_deep": True,
+                "is_watchlist": False,
+                "status_label": (
+                    methodology
+                    if methodology and methodology.lower() != "others"
+                    else (domain if domain and domain.lower() != "others" else "金工论文")
+                ),
+                "summary": summary,
+                "url": safe_url(row.get("source_url")),
+                "detail_kind": "quant_paper",
+                "detail_id": pid,
+            }
+        )
+    return docs
+
+
+def _normalize_guosheng_reports(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    docs: list[dict[str, Any]] = []
+    for row in rows[:30]:
+        if not isinstance(row, dict):
+            continue
+        fname = string(row.get("filename"), 240).strip()
+        schema_name = string(row.get("schema_name"), 80).strip()
+        if not fname:
+            continue
+        title = re.sub(r"\.pdf$", "", fname, flags=re.IGNORECASE).strip() or fname
+        size_b = row.get("size_bytes")
+        size_mb = (
+            f"{size_b / (1024 * 1024):.1f} MB"
+            if isinstance(size_b, (int, float)) and size_b > 0
+            else ""
+        )
+        summary = " · ".join(
+            p
+            for p in (
+                f"因子簇库：{schema_name}" if schema_name else "",
+                f"文件：{fname}",
+                f"大小：{size_mb}" if size_mb else "",
+                "高频因子簇系列量化 PDF 研报。",
+            )
+            if p
+        )
+        docs.append(
+            {
+                "id": f"gsrep:{schema_name}:{fname}",
+                "doc_type": "因子研报",
+                "tab_key": "quant",
+                "source_channel": "guosheng_quant",
+                "source_label": _CHANNEL_LABELS["guosheng_quant"],
+                "title": title,
+                "source": f"高频因子 · {schema_name}" if schema_name else "高频因子",
+                "stock_code": "",
+                "stock_name": "",
+                "published_at": "",
+                "pages": None,
+                "has_pdf": True,
+                "is_deep": True,
+                "is_watchlist": False,
+                "status_label": size_mb or "因子 PDF",
+                "summary": summary,
+                "body_preview": summary,
+                "url": safe_url(row.get("download_path")),
+                "detail_kind": "inline",
+                "detail_id": f"{schema_name}:{fname}",
+            }
+        )
+    return docs
+
+
+def _normalize_sec_edgar_submissions(
+    rows: list[dict[str, Any]], *, ticker: str, company_name: str, cik: str
+) -> list[dict[str, Any]]:
+    docs: list[dict[str, Any]] = []
+    if not rows or not isinstance(rows[0], dict):
+        return docs
+    payload = rows[0]
+    entity_name = string(payload.get("name"), 120).strip() or company_name or ticker
+    recent = (payload.get("filings") or {}).get("recent")
+    if not isinstance(recent, dict):
+        return docs
+    forms = recent.get("form") if isinstance(recent.get("form"), list) else []
+    dates = recent.get("filingDate") if isinstance(recent.get("filingDate"), list) else []
+    acc_nums = (
+        recent.get("accessionNumber") if isinstance(recent.get("accessionNumber"), list) else []
+    )
+    primary_docs = (
+        recent.get("primaryDocument") if isinstance(recent.get("primaryDocument"), list) else []
+    )
+    descriptions = (
+        recent.get("primaryDocDescription")
+        if isinstance(recent.get("primaryDocDescription"), list)
+        else []
+    )
+    report_dates = recent.get("reportDate") if isinstance(recent.get("reportDate"), list) else []
+    cik_num = str(int(cik)) if cik.isdigit() else cik.lstrip("0")
+
+    for i, raw_form in enumerate(forms):
+        form = string(raw_form, 24).strip().upper()
+        if form not in _SEC_KEY_FORMS:
+            continue
+        fdate = string(dates[i] if i < len(dates) else "", 24).strip()
+        rdate = string(report_dates[i] if i < len(report_dates) else "", 24).strip()
+        acc = string(acc_nums[i] if i < len(acc_nums) else "", 40).strip()
+        pdoc = string(primary_docs[i] if i < len(primary_docs) else "", 160).strip()
+        desc = string(descriptions[i] if i < len(descriptions) else "", 160).strip()
+        if not acc:
+            continue
+        acc_clean = acc.replace("-", "")
+        sec_url = (
+            f"https://www.sec.gov/Archives/edgar/data/{cik_num}/{acc_clean}/{pdoc}"
+            if cik_num and acc_clean and pdoc
+            else f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik}&type={form}"
+        )
+        title = f"{entity_name} ({ticker}) · Form {form}" + (
+            f" · {desc}" if desc and desc.upper() != form else ""
+        )
+        summary = " · ".join(
+            p
+            for p in (
+                f"官方申报表：{form}",
+                f"申报日期：{fdate}" if fdate else "",
+                f"报告期：{rdate}" if rdate else "",
+                f"Accession：{acc}",
+            )
+            if p
+        )
+        docs.append(
+            {
+                "id": f"sec:{cik}:{acc}",
+                "doc_type": f"SEC {form}",
+                "tab_key": "overseas",
+                "source_channel": "sec_edgar",
+                "source_label": _CHANNEL_LABELS["sec_edgar"],
+                "title": title,
+                "source": f"SEC EDGAR · {entity_name}",
+                "stock_code": ticker,
+                "stock_name": company_name or entity_name,
+                "published_at": stamp(fdate),
+                "pages": None,
+                "has_pdf": False,
+                "is_deep": form in {"10-K", "10-Q", "20-F", "13F-HR"},
+                "is_watchlist": False,
+                "status_label": f"Form {form}",
+                "summary": summary,
+                "body_preview": (
+                    f"点击下方官方直链或右上角「原文 ↗」阅读完整 SEC 申报正文：\n\n- [打开 SEC EDGAR 官方申报文件（Form {form}）]({sec_url})"
+                ),
+                "url": safe_url(sec_url),
+                "detail_kind": "inline",
+                "detail_id": acc,
+            }
+        )
+        if len(docs) >= 12:
+            break
+    return docs
+
+
+def _normalize_sec_edgar_fulltext(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    docs: list[dict[str, Any]] = []
+    for row in rows[:20]:
+        if not isinstance(row, dict):
+            continue
+        src = row.get("_source") if isinstance(row.get("_source"), dict) else row
+        form = string(src.get("form") or src.get("root_forms"), 24).strip().upper() or "Filing"
+        names = src.get("display_names") if isinstance(src.get("display_names"), list) else []
+        entity = string(names[0] if names else src.get("entity"), 120).strip() or "SEC Registrant"
+        fdate = string(src.get("file_date") or src.get("filing_date"), 24).strip()
+        desc = string(src.get("file_description") or src.get("file_type"), 180).strip()
+        adsh = string(src.get("adsh") or row.get("_id"), 64).strip()
+        ciks = src.get("ciks") if isinstance(src.get("ciks"), list) else []
+        cik_raw = string(ciks[0] if ciks else "", 20).strip()
+        cik_num = cik_raw.lstrip("0") if cik_raw else ""
+        doc_part = ""
+        if ":" in adsh:
+            adsh_part, doc_part = adsh.split(":", 1)
+        else:
+            adsh_part = adsh
+        acc_clean = adsh_part.replace("-", "")
+        sec_url = (
+            f"https://www.sec.gov/Archives/edgar/data/{cik_num}/{acc_clean}/{doc_part}"
+            if cik_num and acc_clean and doc_part
+            else (
+                f"https://www.sec.gov/Archives/edgar/data/{cik_num}/{acc_clean}/"
+                if cik_num and acc_clean
+                else None
+            )
+        )
+        title = f"{entity} · Form {form}" + (f" · {desc}" if desc else "")
+        summary = " · ".join(
+            p
+            for p in (
+                f"SEC 全文命中 · Form {form}",
+                f"主体：{entity}",
+                f"申报日期：{fdate}" if fdate else "",
+                f"描述：{desc}" if desc else "",
+            )
+            if p
+        )
+        docs.append(
+            {
+                "id": f"secft:{adsh or fdate}:{len(docs)}",
+                "doc_type": f"SEC {form}",
+                "tab_key": "overseas",
+                "source_channel": "sec_edgar",
+                "source_label": _CHANNEL_LABELS["sec_edgar"],
+                "title": title,
+                "source": f"SEC EDGAR · {entity}",
+                "stock_code": "",
+                "stock_name": "",
+                "published_at": stamp(fdate),
+                "pages": None,
+                "has_pdf": False,
+                "is_deep": form in {"10-K", "10-Q", "20-F", "13F-HR"},
+                "is_watchlist": False,
+                "status_label": f"Form {form}",
+                "summary": summary,
+                "body_preview": (
+                    f"点击下方官方直链或右上角「原文 ↗」阅读完整 SEC 申报正文：\n\n- [打开 SEC EDGAR 官方申报文件（Form {form}）]({sec_url})"
+                    if sec_url
+                    else ""
+                ),
+                "url": safe_url(sec_url),
+                "detail_kind": "inline",
+                "detail_id": adsh or str(len(docs)),
+            }
+        )
+    return docs
+
+
+def _normalize_fed_ecb_rss(rows: list[dict[str, Any]], *, feed_key: str) -> list[dict[str, Any]]:
+    meta_map = {
+        "fed_press_monetary": ("美联储声明", "Federal Reserve · Monetary Policy"),
+        "fed_speeches": ("美联储演讲", "Federal Reserve · Speeches"),
+        "ecb_press": ("欧央行决议", "European Central Bank · Press"),
+    }
+    doc_type, source_name = meta_map.get(feed_key, ("央行原文", "Central Bank"))
+    docs: list[dict[str, Any]] = []
+    for idx, row in enumerate(rows[:15]):
+        if not isinstance(row, dict):
+            continue
+        title = string(row.get("title"), 240).strip()
+        if not title:
+            continue
+        link = safe_url(row.get("link"))
+        pub = _parse_rss_or_iso_date(row.get("published_at"))
+        raw_sum = re.sub(r"<[^>]+>", " ", string(row.get("summary"), 1600))
+        summary = re.sub(r"\s+", " ", raw_sum).strip()[:420]
+        docs.append(
+            {
+                "id": f"cb:{feed_key}:{idx}:{pub[:10]}",
+                "doc_type": doc_type,
+                "tab_key": "overseas",
+                "source_channel": "fed_ecb",
+                "source_label": _CHANNEL_LABELS["fed_ecb"],
+                "title": title,
+                "source": source_name,
+                "stock_code": "",
+                "stock_name": "",
+                "published_at": pub,
+                "pages": None,
+                "has_pdf": False,
+                "is_deep": True,
+                "is_watchlist": False,
+                "status_label": "央行官方",
+                "summary": summary or f"{source_name} 官方发布原文。",
+                "body_preview": summary or title,
+                "url": link,
+                "detail_kind": "inline",
+                "detail_id": f"{feed_key}:{idx}",
             }
         )
     return docs
@@ -485,6 +1183,8 @@ def _collect_local_docs(research: Any) -> list[dict[str, Any]]:
                         "id": f"loc:dossier:{did}",
                         "doc_type": "本地知识库",
                         "tab_key": "local",
+                        "source_channel": "local",
+                        "source_label": _CHANNEL_LABELS["local"],
                         "title": f"【研究档案】{title}",
                         "source": f"本地档案 · rev.{rev}" if rev else "本地研究档案",
                         "stock_code": (
@@ -531,6 +1231,8 @@ def _collect_local_docs(research: Any) -> list[dict[str, Any]]:
                     "id": f"loc:dossier:{did}",
                     "doc_type": "本地知识库",
                     "tab_key": "local",
+                    "source_channel": "local",
+                    "source_label": _CHANNEL_LABELS["local"],
                     "title": f"【研究档案】{title}",
                     "source": f"本地档案 · {len(records)} 条记录",
                     "stock_code": (
@@ -587,13 +1289,37 @@ def build_research_docs_response(
     watchlist_pairs: list[tuple[str, str]],
     sources_status: list[dict[str, Any]],
     knowledge_status: dict[str, Any],
+    briefs: list[dict[str, Any]] | None = None,
+    query_text: str = "",
+    active_source: str = "all",
     retrieved_at: str | None = None,
 ) -> dict[str, Any]:
     now_iso = retrieved_at or datetime.now(UTC).isoformat()
     wl_codes = {code.upper() for code, _ in watchlist_pairs}
     wl_names = {name.casefold() for _, name in watchlist_pairs if len(name) >= 2}
 
-    all_docs = [*announcements, *reports, *transcripts, *local_docs]
+    raw_docs = [*announcements, *reports, *transcripts, *(briefs or []), *local_docs]
+
+    # Cross-source deduplication: prefer items with PDF / richer summary / ZhiQiu or GJResearch full text
+    def _richness_score(doc: dict[str, Any]) -> tuple[int, int, int]:
+        return (
+            1 if doc.get("has_pdf") else 0,
+            1 if doc.get("source_channel") in {"zhiqiu", "gjresearch", "eastmoney"} else 0,
+            len(string(doc.get("summary"), 500)),
+        )
+
+    dedup_map: dict[str, dict[str, Any]] = {}
+    for doc in raw_docs:
+        if not doc.get("source_channel"):
+            doc["source_channel"] = "local" if doc.get("tab_key") == "local" else "golddata"
+        if not doc.get("source_label"):
+            doc["source_label"] = _CHANNEL_LABELS.get(str(doc["source_channel"]), "研究源")
+        key = _dedup_title_key(doc)
+        prev = dedup_map.get(key)
+        if prev is None or _richness_score(doc) > _richness_score(prev):
+            dedup_map[key] = doc
+
+    all_docs = list(dedup_map.values())
     for doc in all_docs:
         if not doc.get("is_watchlist"):
             code = string(doc.get("stock_code"), 40).upper()
@@ -618,8 +1344,21 @@ def build_research_docs_response(
         reverse=True,
     )
 
+    channel_counts: dict[str, int] = {"all": len(all_docs)}
+    for ch in _CHANNEL_LABELS:
+        cnt = sum(1 for d in all_docs if d.get("source_channel") == ch)
+        if cnt > 0:
+            channel_counts[ch] = cnt
+
+    clean_source = string(active_source, 32).strip().lower() or "all"
+    visible_docs = (
+        [d for d in all_docs if d.get("source_channel") == clean_source]
+        if clean_source != "all"
+        else all_docs
+    )
+
     featured = sorted(
-        all_docs,
+        visible_docs,
         key=lambda d: (
             0 if _is_low_signal(d) else 1,
             1 if d.get("is_watchlist") else 0,
@@ -630,18 +1369,24 @@ def build_research_docs_response(
     )[:6]
 
     counts = {
-        "all": len(all_docs),
-        "watchlist": sum(1 for d in all_docs if d.get("is_watchlist")),
-        "report": sum(1 for d in all_docs if d.get("tab_key") == "report"),
-        "announcement": sum(1 for d in all_docs if d.get("tab_key") == "announcement"),
-        "transcript": sum(1 for d in all_docs if d.get("tab_key") == "transcript"),
-        "local": sum(1 for d in all_docs if d.get("tab_key") == "local"),
+        "all": len(visible_docs),
+        "watchlist": sum(1 for d in visible_docs if d.get("is_watchlist")),
+        "report": sum(1 for d in visible_docs if d.get("tab_key") == "report"),
+        "announcement": sum(1 for d in visible_docs if d.get("tab_key") == "announcement"),
+        "transcript": sum(1 for d in visible_docs if d.get("tab_key") == "transcript"),
+        "brief": sum(1 for d in visible_docs if d.get("tab_key") == "brief"),
+        "quant": sum(1 for d in visible_docs if d.get("tab_key") == "quant"),
+        "overseas": sum(1 for d in visible_docs if d.get("tab_key") == "overseas"),
+        "local": sum(1 for d in visible_docs if d.get("tab_key") == "local"),
     }
 
     return {
-        "items": all_docs,
+        "items": visible_docs,
         "featured": featured,
         "counts": counts,
+        "channel_counts": channel_counts,
+        "query_text": query_text,
+        "active_source": clean_source,
         "sources_status": sources_status,
         "knowledge_status": knowledge_status,
         "watchlist_assets": [{"asset": code, "name": name} for code, name in watchlist_pairs[:12]],
@@ -656,16 +1401,39 @@ class ResearchInsightsService:
         self._lock = asyncio.Lock()
         self._cache: dict[str, tuple[float, dict[str, Any]]] = {}
         self._detail_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._pdf_cache: dict[str, tuple[float, bytes]] = {}
+        self._docqa_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._chart_search_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._chart_image_cache: dict[str, tuple[float, tuple[bytes, str]]] = {}
+        self._chart_excel_cache: dict[str, tuple[float, tuple[bytes, str, str]]] = {}
 
     async def list_docs(
         self,
         research: Any,
         *,
         asset: str | None = None,
+        query: str | None = None,
+        tab: str | None = None,
+        source: str | None = None,
+        sort_by: str = "date",
+        negative_only: bool = False,
         refresh: bool = False,
     ) -> dict[str, Any]:
+        clean_query = string(query, 160).strip()
         norm_asset = normalize_lookup_asset(asset)
-        cache_key = norm_asset or "__default__"
+        if not norm_asset and clean_query:
+            maybe_asset = normalize_lookup_asset(clean_query)
+            if maybe_asset:
+                norm_asset = maybe_asset
+                clean_query = ""
+        clean_tab = string(tab, 32).strip().lower() or "all"
+        clean_source = string(source, 32).strip().lower() or "all"
+        clean_sort = "citations" if sort_by == "citations" else "date"
+        is_full_search = bool(clean_query or norm_asset or negative_only)
+        cache_key = (
+            f"a={norm_asset}|q={clean_query}|t={clean_tab}|s={clean_source}"
+            f"|sort={clean_sort}|neg={int(negative_only)}"
+        )
         async with self._lock:
             cached = self._cache.get(cache_key)
             if cached and not refresh and time.monotonic() - cached[0] < CACHE_SECONDS:
@@ -675,11 +1443,10 @@ class ResearchInsightsService:
         wl_lookup = dict(watchlist_pairs)
         datahub = getattr(research, "datahub", None)
 
-        # Determine which A-share symbols to fetch disclosures for
         cn_targets: list[tuple[str, str, bool]] = []
         if norm_asset and _CN_ASSET_RE.fullmatch(norm_asset):
             cn_targets.append((norm_asset, wl_lookup.get(norm_asset, ""), norm_asset in wl_lookup))
-        else:
+        elif not clean_query:
             for code, name in watchlist_pairs:
                 if _CN_ASSET_RE.fullmatch(code):
                     cn_targets.append((code, name, True))
@@ -689,6 +1456,9 @@ class ResearchInsightsService:
                 cn_targets.append(("600519.SH", "贵州茅台", False))
 
         us_target = norm_asset if norm_asset and _US_ASSET_RE.fullmatch(norm_asset) else ""
+        end_d = datetime.now(UTC).date()
+        start_29d = (end_d - timedelta(days=29)).isoformat()
+        end_iso = end_d.isoformat()
 
         async def _query_rows(
             tool: str, args: dict[str, Any], *, timeout: float = 12.0, limit: int = 24
@@ -719,84 +1489,561 @@ class ResearchInsightsService:
             except Exception as exc:  # noqa: BLE001
                 if not is_quiet_hours_failure(exc):
                     log.debug(
-                        "research_insights_zhiqiu_query_skipped",
+                        "research_insights_channel_query_skipped",
                         tool=tool,
                         error_type=type(exc).__name__,
                     )
             return []
 
-        async def _fetch_zhiqiu_pair() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        async def _fetch_quant_dedicated() -> dict[str, Any]:
+            paper_args: dict[str, Any] = {
+                "view": "papers",
+                "sort_by": clean_sort,
+                "limit": 40,
+            }
+            if clean_query:
+                paper_args["query"] = clean_query
+
+            async def _fetch_gs_reports() -> list[dict[str, Any]]:
+                schemas: list[str] = []
+                flist = await _query_rows(
+                    "search_quant_factors",
+                    {"source": "gsdatabase", "limit": 30},
+                    timeout=10.0,
+                    limit=30,
+                )
+                for row in flist:
+                    sc = string(row.get("schema_name") or row.get("schema"), 64).strip()
+                    if sc and sc not in schemas:
+                        schemas.append(sc)
+                if not schemas:
+                    schemas = ["corr_alpha_set1"]
+                rep_results = await asyncio.gather(
+                    *[
+                        _query_rows(
+                            "search_quant_papers",
+                            {"view": "gs_reports", "schema_name": sc, "limit": 12},
+                            timeout=10.0,
+                            limit=12,
+                        )
+                        for sc in schemas[:3]
+                    ],
+                    return_exceptions=True,
+                )
+                merged_gs: list[dict[str, Any]] = []
+                for out in rep_results:
+                    if isinstance(out, list):
+                        merged_gs.extend(out)
+                docs_gs = _normalize_guosheng_reports(merged_gs)
+                if clean_query:
+                    ql = clean_query.casefold()
+                    docs_gs = [
+                        d
+                        for d in docs_gs
+                        if ql
+                        in f"{d.get('title', '')} {d.get('source', '')} {d.get('summary', '')}".casefold()
+                    ]
+                return docs_gs
+
+            hy_rows, gs_docs = await asyncio.gather(
+                _query_rows("search_quant_papers", paper_args, timeout=14.0, limit=40),
+                _fetch_gs_reports(),
+            )
+            hy_docs = _normalize_huayuan_papers(hy_rows)
+            all_quant = [*hy_docs, *gs_docs]
+            if clean_sort == "citations":
+                all_quant.sort(
+                    key=lambda d: (d.get("pages") or 0, d.get("published_at") or ""), reverse=True
+                )
+            else:
+                all_quant.sort(
+                    key=lambda d: (d.get("published_at") or "", d.get("pages") or 0), reverse=True
+                )
+            ch_counts: dict[str, int] = {"all": len(all_quant)}
+            for ch in ("huayuan_quant", "guosheng_quant"):
+                cnt = sum(1 for d in all_quant if d.get("source_channel") == ch)
+                if cnt > 0:
+                    ch_counts[ch] = cnt
+            visible = (
+                [d for d in all_quant if d.get("source_channel") == clean_source]
+                if clean_source != "all"
+                else all_quant
+            )
+            now_iso = datetime.now(UTC).isoformat()
+            return {
+                "items": visible,
+                "featured": visible[:6],
+                "counts": {
+                    "all": len(visible),
+                    "watchlist": 0,
+                    "report": 0,
+                    "announcement": 0,
+                    "transcript": 0,
+                    "brief": 0,
+                    "quant": len(visible),
+                    "overseas": 0,
+                    "local": 0,
+                },
+                "channel_counts": ch_counts,
+                "query_text": clean_query,
+                "active_source": clean_source,
+                "sources_status": [
+                    {
+                        "id": "huayuan_quant",
+                        "label": "金工论文库",
+                        "status": "ready" if hy_docs else "empty",
+                        "count": len(hy_docs),
+                    },
+                    {
+                        "id": "guosheng_quant",
+                        "label": "高频因子研报",
+                        "status": "ready" if gs_docs else "empty",
+                        "count": len(gs_docs),
+                    },
+                ],
+                "knowledge_status": {"configured": False, "enabled": False},
+                "watchlist_assets": [],
+                "retrieved_at": now_iso,
+            }
+
+        async def _fetch_overseas_dedicated() -> dict[str, Any]:
+            tasks: list[tuple[str, Any]] = []
+            # 1. SEC EDGAR: fulltext search when query provided, else company submissions
+            if clean_query:
+                tasks.append(
+                    (
+                        "sec_ft",
+                        _query_rows(
+                            "query_external_dataset",
+                            {
+                                "source": "ext_sec_edgar",
+                                "dataset": "fulltext_search",
+                                "arguments_json": {"query": clean_query, "limit": 20},
+                            },
+                            timeout=14.0,
+                            limit=20,
+                        ),
+                    )
+                )
+            else:
+                sec_targets: list[tuple[str, str, str]] = []
+                if us_target and us_target in _SEC_TICKER_CIKS:
+                    cik, cname = _SEC_TICKER_CIKS[us_target]
+                    sec_targets.append((us_target, cname, cik))
+                elif us_target:
+                    tasks.append(
+                        (
+                            "sec_ft",
+                            _query_rows(
+                                "query_external_dataset",
+                                {
+                                    "source": "ext_sec_edgar",
+                                    "dataset": "fulltext_search",
+                                    "arguments_json": {
+                                        "query": us_target.removesuffix(".US"),
+                                        "limit": 16,
+                                    },
+                                },
+                                timeout=14.0,
+                                limit=16,
+                            ),
+                        )
+                    )
+                else:
+                    for tk in ("NVDA.US", "AAPL.US", "MSFT.US"):
+                        cik, cname = _SEC_TICKER_CIKS[tk]
+                        sec_targets.append((tk, cname, cik))
+                for tk, cname, cik in sec_targets:
+                    tasks.append(
+                        (
+                            f"sec_sub:{tk}:{cname}:{cik}",
+                            _query_rows(
+                                "query_external_dataset",
+                                {
+                                    "source": "ext_sec_edgar",
+                                    "dataset": "submissions",
+                                    "arguments_json": {"asset": cik, "limit": 12},
+                                },
+                                timeout=14.0,
+                                limit=2,
+                            ),
+                        )
+                    )
+
+            # 2. Federal Reserve & ECB official RSS feeds
+            if not us_target:
+                for feed_key in ("fed_press_monetary", "fed_speeches", "ecb_press"):
+                    tasks.append(
+                        (
+                            f"cb:{feed_key}",
+                            _query_rows(
+                                "query_external_dataset",
+                                {
+                                    "source": "ext_fed_text",
+                                    "dataset": feed_key,
+                                    "arguments_json": {"limit": 12},
+                                },
+                                timeout=12.0,
+                                limit=12,
+                            ),
+                        )
+                    )
+
+            raw_results = await asyncio.gather(*(c for _, c in tasks), return_exceptions=True)
+            sec_docs: list[dict[str, Any]] = []
+            cb_docs: list[dict[str, Any]] = []
+            for (tag, _), rows in zip(tasks, raw_results, strict=False):
+                if not isinstance(rows, list) or not rows:
+                    continue
+                if tag == "sec_ft":
+                    sec_docs.extend(_normalize_sec_edgar_fulltext(rows))
+                elif tag.startswith("sec_sub:"):
+                    _, tk, cname, cik = tag.split(":", 3)
+                    sec_docs.extend(
+                        _normalize_sec_edgar_submissions(
+                            rows, ticker=tk, company_name=cname, cik=cik
+                        )
+                    )
+                elif tag.startswith("cb:"):
+                    fkey = tag.split(":", 1)[1]
+                    parsed = _normalize_fed_ecb_rss(rows, feed_key=fkey)
+                    if clean_query:
+                        ql = clean_query.casefold()
+                        parsed = [
+                            d
+                            for d in parsed
+                            if ql in f"{d.get('title', '')} {d.get('summary', '')}".casefold()
+                        ]
+                    cb_docs.extend(parsed)
+
+            all_overseas = [*sec_docs, *cb_docs]
+            all_overseas.sort(key=lambda d: d.get("published_at") or "", reverse=True)
+            ch_counts: dict[str, int] = {"all": len(all_overseas)}
+            for ch in ("sec_edgar", "fed_ecb"):
+                cnt = sum(1 for d in all_overseas if d.get("source_channel") == ch)
+                if cnt > 0:
+                    ch_counts[ch] = cnt
+            visible = (
+                [d for d in all_overseas if d.get("source_channel") == clean_source]
+                if clean_source != "all"
+                else all_overseas
+            )
+            now_iso = datetime.now(UTC).isoformat()
+            return {
+                "items": visible,
+                "featured": visible[:6],
+                "counts": {
+                    "all": len(visible),
+                    "watchlist": 0,
+                    "report": 0,
+                    "announcement": 0,
+                    "transcript": 0,
+                    "brief": 0,
+                    "quant": 0,
+                    "overseas": len(visible),
+                    "local": 0,
+                },
+                "channel_counts": ch_counts,
+                "query_text": clean_query,
+                "active_source": clean_source,
+                "sources_status": [
+                    {
+                        "id": "sec_edgar",
+                        "label": "SEC EDGAR",
+                        "status": "ready" if sec_docs else "empty",
+                        "count": len(sec_docs),
+                    },
+                    {
+                        "id": "fed_ecb",
+                        "label": "美联储/欧央行",
+                        "status": "ready" if cb_docs else "empty",
+                        "count": len(cb_docs),
+                    },
+                ],
+                "knowledge_status": {"configured": False, "enabled": False},
+                "watchlist_assets": [],
+                "retrieved_at": now_iso,
+            }
+
+        if clean_tab == "quant":
+            result = await _fetch_quant_dedicated()
+            async with self._lock:
+                self._cache[cache_key] = (time.monotonic(), result)
+                if len(self._cache) > 28:
+                    self._cache.pop(next(iter(self._cache)))
+            log.info(
+                "research_insights_quant_listed",
+                total=result["counts"]["quant"],
+                query=clean_query[:40] if clean_query else "",
+                sort_by=clean_sort,
+            )
+            return copy.deepcopy(result)
+
+        if clean_tab == "overseas":
+            result = await _fetch_overseas_dedicated()
+            async with self._lock:
+                self._cache[cache_key] = (time.monotonic(), result)
+                if len(self._cache) > 28:
+                    self._cache.pop(next(iter(self._cache)))
+            log.info(
+                "research_insights_overseas_listed",
+                total=result["counts"]["overseas"],
+                asset=us_target or "default",
+                query=clean_query[:40] if clean_query else "",
+            )
+            return copy.deepcopy(result)
+
+        async def _fetch_zhiqiu_bundle() -> tuple[
+            list[dict[str, Any]],
+            list[dict[str, Any]],
+            list[dict[str, Any]],
+            list[dict[str, Any]],
+        ]:
             if datahub is None or not hasattr(datahub, "query_system"):
-                return [], []
+                return [], [], [], []
             zq_reports: list[dict[str, Any]] = []
-            zq_meetings: list[dict[str, Any]] = []
-            if not norm_asset:
-                rep_rows = await _query_rows(
-                    "search_research_reports",
-                    {"source": "zhiqiu", "limit": 18},
-                    timeout=12.0,
-                    limit=18,
+            zq_transcripts: list[dict[str, Any]] = []
+            zq_briefs: list[dict[str, Any]] = []
+            zq_anns: list[dict[str, Any]] = []
+
+            tasks: list[tuple[str, Any]] = []
+            # 1. ZhiQiu sell-side reports (default latest 20, or full-library search by query/asset/negative)
+            rep_args: dict[str, Any] = {"source": "zhiqiu", "limit": 24 if is_full_search else 20}
+            if clean_query:
+                rep_args["query"] = clean_query
+            if norm_asset:
+                rep_args["asset"] = norm_asset
+            if negative_only:
+                rep_args["negative_only"] = True
+            tasks.append(
+                ("rep", _query_rows("search_research_reports", rep_args, timeout=14.0, limit=24))
+            )
+
+            # 2. ZhiQiu meetings (always in default or transcript/search)
+            if not negative_only and clean_tab in {"all", "watchlist", "transcript"}:
+                mtg_args: dict[str, Any] = {"source": "zhiqiu", "view": "meeting", "limit": 14}
+                if clean_query:
+                    mtg_args["query"] = clean_query
+                if norm_asset:
+                    mtg_args["asset"] = norm_asset
+                tasks.append(
+                    (
+                        "mtg",
+                        _query_rows("get_earnings_transcript", mtg_args, timeout=14.0, limit=14),
+                    )
                 )
-                zq_reports = _normalize_zhiqiu_reports(rep_rows)
-                mtg_rows = await _query_rows(
-                    "get_earnings_transcript",
-                    {"source": "zhiqiu", "view": "meeting", "limit": 14},
-                    timeout=12.0,
-                    limit=14,
+
+            # 3. ZhiQiu investor surveys (lazy on transcript tab OR during full-library search)
+            if not negative_only and (clean_tab == "transcript" or is_full_search):
+                inv_params: dict[str, Any] = {"limit": 16}
+                if clean_query:
+                    inv_params["query"] = clean_query
+                if norm_asset:
+                    inv_params["asset"] = norm_asset
+                tasks.append(
+                    (
+                        "inv",
+                        _query_rows(
+                            "query_external_dataset",
+                            {
+                                "source": "zhiqiu_transcript",
+                                "dataset": "investor",
+                                "arguments_json": inv_params,
+                            },
+                            timeout=14.0,
+                            limit=16,
+                        ),
+                    )
                 )
-                zq_meetings = _normalize_zhiqiu_meetings(mtg_rows)
-            return zq_reports, zq_meetings
+
+            # 4. ZhiQiu briefs (lazy on brief tab, or comments during keyword search)
+            if not negative_only and clean_tab == "brief":
+                tasks.append(
+                    (
+                        "morning",
+                        _query_rows(
+                            "get_intel_feed",
+                            {"feed": "zhiqiu_morning", "limit": 14},
+                            timeout=12.0,
+                            limit=14,
+                        ),
+                    )
+                )
+                tasks.append(
+                    (
+                        "concept",
+                        _query_rows(
+                            "get_intel_feed",
+                            {"feed": "zhiqiu_concept_daily", "limit": 8},
+                            timeout=12.0,
+                            limit=8,
+                        ),
+                    )
+                )
+                tasks.append(
+                    (
+                        "comment",
+                        _query_rows(
+                            "query_external_dataset",
+                            {
+                                "source": "zhiqiu_reports",
+                                "dataset": "comment",
+                                "arguments_json": {"query": clean_query or norm_asset, "limit": 16},
+                            },
+                            timeout=12.0,
+                            limit=16,
+                        ),
+                    )
+                )
+            elif not negative_only and clean_query:
+                tasks.append(
+                    (
+                        "comment",
+                        _query_rows(
+                            "query_external_dataset",
+                            {
+                                "source": "zhiqiu_reports",
+                                "dataset": "comment",
+                                "arguments_json": {"query": clean_query, "limit": 12},
+                            },
+                            timeout=12.0,
+                            limit=12,
+                        ),
+                    )
+                )
+
+            # 5. ZhiQiu announcements during full-library keyword/asset search
+            if not negative_only and (clean_query or norm_asset):
+                ann_args: dict[str, Any] = {"view": "zhiqiu", "limit": 14}
+                if clean_query:
+                    ann_args["query"] = clean_query
+                if norm_asset:
+                    ann_args["asset"] = norm_asset
+                tasks.append(
+                    (
+                        "zq_ann",
+                        _query_rows("search_announcements", ann_args, timeout=12.0, limit=14),
+                    )
+                )
+
+            settled = await asyncio.gather(*(coro for _, coro in tasks), return_exceptions=True)
+            for (tag, _), out in zip(tasks, settled, strict=False):
+                if not isinstance(out, list):
+                    continue
+                if tag == "rep":
+                    zq_reports.extend(_normalize_zhiqiu_reports(out))
+                elif tag == "mtg":
+                    zq_transcripts.extend(_normalize_zhiqiu_meetings(out))
+                elif tag == "inv":
+                    zq_transcripts.extend(_normalize_zhiqiu_investors(out))
+                elif tag == "morning":
+                    zq_briefs.extend(_normalize_zhiqiu_mornings(out))
+                elif tag == "concept":
+                    zq_briefs.extend(_normalize_zhiqiu_concept_dailies(out))
+                elif tag == "comment":
+                    zq_briefs.extend(_normalize_zhiqiu_comments(out))
+                elif tag == "zq_ann":
+                    zq_anns.extend(_normalize_zhiqiu_announcements(out))
+            return zq_reports, zq_transcripts, zq_briefs, zq_anns
 
         async def _fetch_reports() -> tuple[list[dict[str, Any]], dict[str, Any]]:
             docs: list[dict[str, Any]] = []
             from_cache = False
-            try:
-                payload = await research.discovery.reader(
-                    "/report-records", {"limit": 30, "offset": 0}
-                )
-                docs = _normalize_golddata_reports(payload)
-            except Exception as exc:  # noqa: BLE001
-                log.warning("research_insights_reports_failed", error_type=type(exc).__name__)
-                disk_payload = _latest_disk_reports_payload(datahub)
-                if disk_payload is not None:
-                    docs = _normalize_golddata_reports(disk_payload)
-                    from_cache = bool(docs)
-
-            # Optional secondary channel: DataHub search_research_reports for target CN stock
-            if (
-                datahub is not None
-                and hasattr(datahub, "query_system")
-                and cn_targets
-                and (not docs or norm_asset)
-            ):
-                target_code = cn_targets[0][0]
-                end_d = datetime.now(UTC).date()
-                start_d = end_d - timedelta(days=30)
+            # Default feed includes GoldData archive; during keyword search skip unfiltered GoldData noise unless matching
+            if not negative_only:
                 try:
-                    res = await datahub.query_system(
-                        "discovery",
-                        "search_research_reports",
-                        {
-                            "asset": target_code,
-                            "start_date": start_d.isoformat(),
-                            "end_date": end_d.isoformat(),
-                            "limit": 10,
-                        },
-                        refresh=True,
+                    payload = await research.discovery.reader(
+                        "/report-records", {"limit": 30, "offset": 0}
                     )
-                    if res.get("data_success"):
-                        ds_id = res.get("dataset_id")
-                        rows: list[dict[str, Any]] = []
-                        if isinstance(ds_id, str) and ds_id and hasattr(datahub, "rows"):
-                            page = datahub.rows("discovery", ds_id, 0, 10)
-                            rows = list(page.get("items") or []) if isinstance(page, dict) else []
-                        elif isinstance(res.get("sample"), list):
-                            rows = list(res["sample"])
-                        docs.extend(_normalize_datahub_reports(rows, asset_fallback=target_code))
+                    gd_docs = _normalize_golddata_reports(payload)
                 except Exception as exc:  # noqa: BLE001
-                    log.debug(
-                        "research_insights_datahub_reports_skipped", error_type=type(exc).__name__
+                    log.warning("research_insights_reports_failed", error_type=type(exc).__name__)
+                    disk_payload = _latest_disk_reports_payload(datahub)
+                    gd_docs = _normalize_golddata_reports(disk_payload) if disk_payload else []
+                    from_cache = bool(gd_docs)
+                if clean_query:
+                    q_low = clean_query.casefold()
+                    gd_docs = [
+                        d
+                        for d in gd_docs
+                        if q_low
+                        in f"{d.get('title', '')} {d.get('summary', '')} {d.get('source', '')}".casefold()
+                    ]
+                elif norm_asset:
+                    a_low = norm_asset.casefold()
+                    a_code = norm_asset.split(".")[0].casefold()
+                    a_name = wl_lookup.get(norm_asset, "").casefold()
+                    gd_docs = [
+                        d
+                        for d in gd_docs
+                        if a_low in f"{d.get('title', '')} {d.get('summary', '')}".casefold()
+                        or a_code in f"{d.get('title', '')} {d.get('summary', '')}".casefold()
+                        or (
+                            a_name
+                            and a_name in f"{d.get('title', '')} {d.get('summary', '')}".casefold()
+                        )
+                    ]
+                docs.extend(gd_docs)
+
+            extra_tasks: list[tuple[str, Any]] = []
+            # Gangtise domestic reports when A-share asset is targeted
+            if (
+                not negative_only
+                and datahub is not None
+                and norm_asset
+                and _CN_ASSET_RE.fullmatch(norm_asset)
+            ):
+                extra_tasks.append(
+                    (
+                        "gangtise",
+                        _query_rows(
+                            "search_research_reports",
+                            {
+                                "source": "gangtise",
+                                "asset": norm_asset,
+                                "start_date": start_29d,
+                                "end_date": end_iso,
+                                "limit": 15,
+                            },
+                            timeout=14.0,
+                            limit=15,
+                        ),
                     )
+                )
+
+            # GJ-Research domestic reports during keyword or asset search (or when gjresearch channel selected)
+            if (
+                not negative_only
+                and datahub is not None
+                and (is_full_search or clean_source == "gjresearch")
+            ):
+                gj_args: dict[str, Any] = {
+                    "source": "gjresearch",
+                    "report_source": "domestic",
+                    "limit": 14,
+                }
+                if clean_query:
+                    gj_args["query"] = clean_query
+                if norm_asset:
+                    gj_args["asset"] = norm_asset
+                extra_tasks.append(
+                    (
+                        "gj_domestic",
+                        _query_rows("search_research_reports", gj_args, timeout=14.0, limit=14),
+                    )
+                )
+
+            if extra_tasks:
+                settled = await asyncio.gather(
+                    *(coro for _, coro in extra_tasks), return_exceptions=True
+                )
+                for (tag, _), out in zip(extra_tasks, settled, strict=False):
+                    if not isinstance(out, list):
+                        continue
+                    if tag == "gangtise":
+                        docs.extend(_normalize_datahub_reports(out, asset_fallback=norm_asset))
+                    elif tag == "gj_domestic":
+                        docs.extend(_normalize_gjresearch_reports(out, report_source="domestic"))
 
             status = "ready" if docs else ("cached" if from_cache else "unavailable")
             return docs, {
@@ -807,39 +2054,48 @@ class ResearchInsightsService:
             }
 
         async def _fetch_announcements() -> tuple[list[dict[str, Any]], dict[str, Any]]:
-            if datahub is None or not hasattr(datahub, "query_system"):
+            if datahub is None or not hasattr(datahub, "query_system") or negative_only:
                 return [], {
                     "id": "announcements",
                     "label": "公司公告",
-                    "status": "unavailable",
+                    "status": "idle" if negative_only else "unavailable",
                     "count": 0,
                 }
             all_anns: list[dict[str, Any]] = []
             any_ok = False
 
-            async def _one(code: str, name: str, is_wl: bool) -> list[dict[str, Any]]:
-                res = await datahub.query_system(
-                    "discovery",
+            async def _one_em(code: str, name: str, is_wl: bool) -> list[dict[str, Any]]:
+                rows = await _query_rows(
                     "search_announcements",
                     {"asset": code, "view": "disclosure_list", "page": 1},
-                    refresh=True,
+                    timeout=10.0,
+                    limit=20,
                 )
-                if not res.get("data_success"):
-                    return []
-                ds_id = res.get("dataset_id")
-                rows: list[dict[str, Any]] = []
-                if isinstance(ds_id, str) and ds_id and hasattr(datahub, "rows"):
-                    page = datahub.rows("discovery", ds_id, 0, 20)
-                    rows = list(page.get("items") or []) if isinstance(page, dict) else []
-                elif isinstance(res.get("sample"), list):
-                    rows = list(res["sample"])
                 return _normalize_eastmoney_announcements(
                     rows, asset=code, stock_name_fallback=name, is_watchlist=is_wl
                 )
 
-            settled = await asyncio.gather(
-                *(_one(c, n, w) for c, n, w in cn_targets), return_exceptions=True
-            )
+            ann_tasks: list[Any] = [_one_em(c, n, w) for c, n, w in cn_targets]
+            if norm_asset and _CN_ASSET_RE.fullmatch(norm_asset):
+
+                async def _one_gt() -> list[dict[str, Any]]:
+                    rows = await _query_rows(
+                        "search_announcements",
+                        {
+                            "view": "gangtise",
+                            "asset": norm_asset,
+                            "start_date": start_29d,
+                            "end_date": end_iso,
+                            "limit": 15,
+                        },
+                        timeout=12.0,
+                        limit=15,
+                    )
+                    return _normalize_gangtise_announcements(rows, asset_fallback=norm_asset)
+
+                ann_tasks.append(_one_gt())
+
+            settled = await asyncio.gather(*ann_tasks, return_exceptions=True)
             for out in settled:
                 if isinstance(out, list):
                     any_ok = True
@@ -854,30 +2110,29 @@ class ResearchInsightsService:
             }
 
         async def _fetch_transcripts() -> tuple[list[dict[str, Any]], dict[str, Any]]:
-            if not us_target or datahub is None or not hasattr(datahub, "query_system"):
+            if (
+                not us_target
+                or datahub is None
+                or not hasattr(datahub, "query_system")
+                or negative_only
+            ):
                 return [], {
                     "id": "transcripts",
-                    "label": "业绩纪要",
+                    "label": "调研与纪要",
                     "status": "idle",
                     "count": 0,
                 }
             try:
-                res = await datahub.query_system(
-                    "discovery",
+                rows = await _query_rows(
                     "get_earnings_transcript",
-                    {"asset": us_target, "limit": 5},
-                    refresh=True,
+                    {"asset": us_target, "source": "public", "limit": 6},
+                    timeout=12.0,
+                    limit=6,
                 )
-                rows = list(res.get("sample") or [])
-                ds_id = res.get("dataset_id")
-                if isinstance(ds_id, str) and ds_id and hasattr(datahub, "rows"):
-                    page = datahub.rows("discovery", ds_id, 0, 10)
-                    if isinstance(page, dict) and isinstance(page.get("items"), list):
-                        rows = list(page["items"])
                 docs = _normalize_transcripts(rows, asset=us_target)
                 return docs, {
                     "id": "transcripts",
-                    "label": "业绩纪要",
+                    "label": "调研与纪要",
                     "status": "ready" if docs else "empty",
                     "count": len(docs),
                 }
@@ -885,34 +2140,40 @@ class ResearchInsightsService:
                 log.warning("research_insights_transcript_failed", error_type=type(exc).__name__)
                 return [], {
                     "id": "transcripts",
-                    "label": "业绩纪要",
+                    "label": "调研与纪要",
                     "status": "unavailable",
                     "count": 0,
                 }
 
-        (reports, rep_st), (anns, ann_st), (trns, trn_st), (zq_reports, zq_meetings) = (
-            await asyncio.gather(
-                _fetch_reports(),
-                _fetch_announcements(),
-                _fetch_transcripts(),
-                _fetch_zhiqiu_pair(),
-            )
+        (
+            (reports, rep_st),
+            (anns, ann_st),
+            (trns, trn_st),
+            (zq_reports, zq_transcripts, zq_briefs, zq_anns),
+        ) = await asyncio.gather(
+            _fetch_reports(),
+            _fetch_announcements(),
+            _fetch_transcripts(),
+            _fetch_zhiqiu_bundle(),
         )
         if zq_reports:
             reports = [*zq_reports, *reports]
-            rep_st = {
-                **rep_st,
-                "status": "ready",
-                "count": len(reports),
-            }
-        if zq_meetings:
-            trns = [*zq_meetings, *trns]
-            trn_st = {
-                **trn_st,
-                "status": "ready",
-                "count": len(trns),
-            }
+            rep_st = {**rep_st, "status": "ready", "count": len(reports)}
+        if zq_transcripts:
+            trns = [*zq_transcripts, *trns]
+            trn_st = {**trn_st, "status": "ready", "count": len(trns)}
+        if zq_anns:
+            anns = [*anns, *zq_anns]
+            ann_st = {**ann_st, "status": "ready", "count": len(anns)}
+
         local_docs = _collect_local_docs(research)
+        if clean_query:
+            q_low = clean_query.casefold()
+            local_docs = [
+                d
+                for d in local_docs
+                if q_low in f"{d.get('title', '')} {d.get('summary', '')}".casefold()
+            ]
 
         kb_svc = getattr(research, "knowledge", None)
         kb_status = kb_svc.status() if kb_svc is not None and hasattr(kb_svc, "status") else {}
@@ -925,6 +2186,12 @@ class ResearchInsightsService:
             ann_st,
             trn_st,
             {
+                "id": "briefs",
+                "label": "晨会与点评",
+                "status": "ready" if zq_briefs else "idle",
+                "count": len(zq_briefs),
+            },
+            {
                 "id": "local",
                 "label": "本地知识库",
                 "status": "ready" if local_docs else "empty",
@@ -936,17 +2203,25 @@ class ResearchInsightsService:
             reports=reports,
             announcements=anns,
             transcripts=trns,
+            briefs=zq_briefs,
             local_docs=local_docs,
             watchlist_pairs=watchlist_pairs,
             sources_status=sources_status,
             knowledge_status=knowledge_info,
+            query_text=clean_query,
+            active_source=clean_source,
         )
         async with self._lock:
             self._cache[cache_key] = (time.monotonic(), result)
-            if len(self._cache) > 12:
+            if len(self._cache) > 24:
                 self._cache.pop(next(iter(self._cache)))
         log.info(
-            "research_insights_listed", total=result["counts"]["all"], asset=norm_asset or "default"
+            "research_insights_listed",
+            total=result["counts"]["all"],
+            asset=norm_asset or "default",
+            query=clean_query[:40] if clean_query else "",
+            tab=clean_tab,
+            source=clean_source,
         )
         return copy.deepcopy(result)
 
@@ -1165,20 +2440,93 @@ class ResearchInsightsService:
                 raw_atts = (
                     first.get("attachments") if isinstance(first.get("attachments"), list) else []
                 )
-                attachments = [
-                    {
-                        "filename": string(a.get("filename") or a.get("name"), 200),
-                        "url": safe_url(a.get("url") or a.get("download_url")),
-                        "size_bytes": (
-                            a.get("size_bytes") if isinstance(a.get("size_bytes"), int) else None
-                        ),
-                    }
-                    for a in raw_atts[:6]
-                    if isinstance(a, dict)
-                ]
-                pdf_url = next((a["url"] for a in attachments if a.get("url")), None) or safe_url(
-                    first.get("pdf_url") or first.get("url")
+                attachments: list[dict[str, Any]] = []
+
+                def _is_pdf_name(name: str) -> bool:
+                    low_name = name.lower().strip()
+                    if not low_name or "." not in low_name:
+                        return True
+                    return low_name.endswith(".pdf")
+
+                for a in raw_atts[:8]:
+                    if not isinstance(a, dict):
+                        continue
+                    fname = string(a.get("filename") or a.get("name"), 200).strip()
+                    att_id = string(
+                        a.get("attach_obj_id") or a.get("OBJID") or a.get("objId") or a.get("id"),
+                        64,
+                    ).strip()
+                    is_pdf = _is_pdf_name(fname)
+                    ext_url = safe_url(a.get("url") or a.get("download_url"))
+                    preview_url = ext_url if is_pdf else None
+                    download_url = ext_url
+                    if is_pdf and not preview_url and att_id and _ATTACH_ID_RE.fullmatch(att_id):
+                        preview_url = _zhiqiu_pdf_preview_url(att_id, fname, download=False)
+                        download_url = _zhiqiu_pdf_preview_url(att_id, fname, download=True)
+                    attachments.append(
+                        {
+                            "attach_obj_id": att_id or None,
+                            "filename": fname,
+                            "is_pdf": is_pdf,
+                            "url": preview_url,
+                            "download_url": download_url,
+                            "pages": a.get("pages") if isinstance(a.get("pages"), int) else None,
+                            "size_bytes": (
+                                a.get("size_bytes")
+                                if isinstance(a.get("size_bytes"), int)
+                                else None
+                            ),
+                        }
+                    )
+                # Put PDF attachments first so preview and attachment list prioritize the main report PDF
+                attachments.sort(key=lambda a: (0 if a.get("is_pdf") else 1))
+                top_attach_id = string(first.get("attach_obj_id"), 64).strip()
+                has_pdf_att = any(a.get("is_pdf") and a.get("attach_obj_id") for a in attachments)
+                if (
+                    not has_pdf_att
+                    and top_attach_id
+                    and _ATTACH_ID_RE.fullmatch(top_attach_id)
+                    and not any(a.get("attach_obj_id") == top_attach_id for a in attachments)
+                ):
+                    attachments.insert(
+                        0,
+                        {
+                            "attach_obj_id": top_attach_id,
+                            "filename": f"report_{top_attach_id}.pdf",
+                            "is_pdf": True,
+                            "url": _zhiqiu_pdf_preview_url(top_attach_id, download=False),
+                            "download_url": _zhiqiu_pdf_preview_url(top_attach_id, download=True),
+                            "pages": None,
+                            "size_bytes": None,
+                        },
+                    )
+                pdf_url = next(
+                    (a["url"] for a in attachments if a.get("is_pdf") and a.get("url")), None
+                ) or safe_url(first.get("pdf_url") or first.get("url"))
+                primary_attach_id = next(
+                    (
+                        a["attach_obj_id"]
+                        for a in attachments
+                        if a.get("is_pdf") and a.get("attach_obj_id")
+                    ),
+                    None,
+                ) or (
+                    top_attach_id
+                    if _ATTACH_ID_RE.fullmatch(top_attach_id)
+                    and not any(
+                        a.get("attach_obj_id") == top_attach_id and not a.get("is_pdf")
+                        for a in attachments
+                    )
+                    else None
                 )
+                raw_analysts = (
+                    first.get("analysts") if isinstance(first.get("analysts"), list) else []
+                )
+                analysts = [
+                    string(a.get("name"), 40).strip()
+                    for a in raw_analysts[:6]
+                    if isinstance(a, dict) and string(a.get("name"), 40).strip()
+                ]
                 raw_speakers = (
                     first.get("speakers") if isinstance(first.get("speakers"), list) else []
                 )
@@ -1210,6 +2558,8 @@ class ResearchInsightsService:
                     "body": content,
                     "sections": sections,
                     "attachments": attachments,
+                    "attach_obj_id": primary_attach_id,
+                    "analysts": analysts,
                     "pdf_url": pdf_url,
                     "note": (
                         ""
@@ -1224,6 +2574,189 @@ class ResearchInsightsService:
                     "body": "",
                     "sections": [],
                     "note": "知丘正文暂时不可读取，请稍后重试。",
+                }
+
+        elif kind == "gjresearch_report":
+            datahub = getattr(research, "datahub", None)
+            if datahub is None or not hasattr(datahub, "query_system"):
+                return {
+                    "status": "unavailable",
+                    "body": "",
+                    "sections": [],
+                    "note": "国金研报读取通道未就绪。",
+                }
+            rep_src = "domestic"
+            actual_id = clean_id
+            if ":" in clean_id:
+                prefix, rest = clean_id.split(":", 1)
+                if prefix in {"domestic", "foreign"} and rest:
+                    rep_src, actual_id = prefix, rest
+            try:
+                res = await asyncio.wait_for(
+                    datahub.query_system(
+                        "discovery",
+                        "read_research_report",
+                        {
+                            "source": "gjresearch",
+                            "report_id": actual_id,
+                            "report_source": rep_src,
+                        },
+                        refresh=False,
+                    ),
+                    timeout=18.0,
+                )
+                rows: list[dict[str, Any]] = []
+                if isinstance(res.get("rows"), list):
+                    rows = [r for r in res["rows"] if isinstance(r, dict)]
+                elif (
+                    isinstance(res.get("dataset_id"), str)
+                    and res["dataset_id"]
+                    and hasattr(datahub, "rows")
+                ):
+                    page = datahub.rows("discovery", res["dataset_id"], 0, 5)
+                    rows = list(page.get("items") or []) if isinstance(page, dict) else []
+                elif isinstance(res.get("sample"), list):
+                    rows = [r for r in res["sample"] if isinstance(r, dict)]
+                first = rows[0] if rows else {}
+                content = string(
+                    first.get("markdown")
+                    or first.get("content")
+                    or first.get("text")
+                    or first.get("summary")
+                    or first.get("abstract"),
+                    24000,
+                ).strip()
+                result = {
+                    "status": "ready" if content else "empty",
+                    "title": string(first.get("title"), 240),
+                    "body": content,
+                    "sections": [],
+                    "pdf_url": safe_url(first.get("url")),
+                    "note": "" if content else "国金研报暂未返回正文，可带入 Harness 检索。",
+                }
+            except Exception as exc:  # noqa: BLE001
+                log.warning(
+                    "research_insights_gjresearch_detail_failed", error_type=type(exc).__name__
+                )
+                return {
+                    "status": "unavailable",
+                    "body": "",
+                    "sections": [],
+                    "note": "国金研报全文暂时不可读取，请稍后重试。",
+                }
+
+        elif kind == "zhiqiu_investor":
+            has_att = bool(_ATTACH_ID_RE.fullmatch(clean_id))
+            preview_url = (
+                _zhiqiu_pdf_preview_url(
+                    clean_id, f"investor_{clean_id}.pdf", kind="investor", download=False
+                )
+                if has_att
+                else None
+            )
+            download_url = (
+                _zhiqiu_pdf_preview_url(
+                    clean_id, f"investor_{clean_id}.pdf", kind="investor", download=True
+                )
+                if has_att
+                else None
+            )
+            attachments = (
+                [
+                    {
+                        "attach_obj_id": clean_id,
+                        "filename": f"investor_{clean_id}.pdf",
+                        "url": preview_url,
+                        "download_url": download_url,
+                        "pages": None,
+                        "size_bytes": None,
+                    }
+                ]
+                if has_att
+                else []
+            )
+            result = {
+                "status": "ready" if has_att else "empty",
+                "title": "",
+                "body": "",
+                "sections": [],
+                "attachments": attachments,
+                "attach_obj_id": clean_id if has_att else None,
+                "pdf_url": preview_url,
+                "note": "" if has_att else "该调研记录暂无可预览 PDF 附件。",
+            }
+
+        elif kind == "quant_paper":
+            datahub = getattr(research, "datahub", None)
+            if datahub is None or not hasattr(datahub, "query_system"):
+                return {
+                    "status": "empty",
+                    "body": "",
+                    "sections": [],
+                    "note": "量化论文知识图谱通道未就绪，可直接点击原文链接或带入 Harness 研读。",
+                }
+            try:
+                res = await asyncio.wait_for(
+                    datahub.query_system(
+                        "discovery",
+                        "search_quant_papers",
+                        {"view": "concepts", "paper_id": clean_id, "limit": 30},
+                        refresh=False,
+                    ),
+                    timeout=12.0,
+                )
+                rows: list[dict[str, Any]] = []
+                if isinstance(res.get("rows"), list):
+                    rows = [r for r in res["rows"] if isinstance(r, dict)]
+                elif (
+                    isinstance(res.get("dataset_id"), str)
+                    and res["dataset_id"]
+                    and hasattr(datahub, "rows")
+                ):
+                    page = datahub.rows("discovery", res["dataset_id"], 0, 30)
+                    rows = list(page.get("items") or []) if isinstance(page, dict) else []
+                elif isinstance(res.get("sample"), list):
+                    rows = [r for r in res["sample"] if isinstance(r, dict)]
+                grouped: dict[str, list[str]] = {}
+                for row in rows:
+                    cname = string(row.get("concept_name") or row.get("concept_key"), 120).strip()
+                    ctype = string(row.get("concept_type"), 48).strip() or "核心概念"
+                    conf = row.get("confidence")
+                    if not cname:
+                        continue
+                    label = (
+                        f"{cname}（置信度 {float(conf):.2f}）"
+                        if isinstance(conf, (int, float))
+                        else cname
+                    )
+                    grouped.setdefault(ctype, []).append(label)
+                sections = [
+                    {"title": f"知识图谱 · {ctype}", "text": "、".join(items[:20])}
+                    for ctype, items in grouped.items()
+                ]
+                result = {
+                    "status": "ready" if sections else "empty",
+                    "title": "",
+                    "body": "",
+                    "sections": sections,
+                    "pdf_url": None,
+                    "note": (
+                        ""
+                        if sections
+                        else "该论文暂未抽取图谱概念标签，可点击右上角原文链接查看完整论文，或一键带入 Harness 拆解公式与复现思路。"
+                    ),
+                }
+            except Exception as exc:  # noqa: BLE001
+                log.warning(
+                    "research_insights_quant_paper_detail_failed",
+                    paper_id=clean_id,
+                    error_type=type(exc).__name__,
+                )
+                return {
+                    "status": "unavailable",
+                    "body": "",
+                    "sections": [],
+                    "note": "暂未能读取论文知识图谱标签，可点击原文链接或带入 Harness 研读。",
                 }
 
         elif kind == "local_dossier":
@@ -1268,3 +2801,558 @@ class ResearchInsightsService:
                 if len(self._detail_cache) > 40:
                     self._detail_cache.pop(next(iter(self._detail_cache)))
         return copy.deepcopy(result)
+
+    async def read_pdf_bytes(self, research: Any, *, attach_id: str, kind: str = "report") -> bytes:
+        clean_id = string(attach_id, 64).strip()
+        if not clean_id or not _ATTACH_ID_RE.fullmatch(clean_id):
+            raise StoreError("研报附件编号无效", "invalid_attach_id", 400)
+        clean_kind = "investor" if kind == "investor" else "report"
+        pdf_cache_key = f"{clean_kind}:{clean_id}"
+
+        async with self._lock:
+            cached = self._pdf_cache.get(pdf_cache_key)
+            if cached and time.monotonic() - cached[0] < DETAIL_CACHE_SECONDS:
+                return cached[1]
+
+        datahub = getattr(research, "datahub", None)
+        snapshots = getattr(datahub, "snapshots", None)
+        if (
+            datahub is None
+            or not hasattr(datahub, "query_system")
+            or snapshots is None
+            or not hasattr(snapshots, "read_system_raw")
+        ):
+            raise StoreError("研报 PDF 下载通道未就绪", "pdf_channel_unavailable", 503)
+
+        try:
+            if clean_kind == "investor":
+                res = await asyncio.wait_for(
+                    datahub.query_system(
+                        "discovery",
+                        "query_external_dataset",
+                        {
+                            "source": "zhiqiu_transcript",
+                            "dataset": "investor_pdf",
+                            "arguments_json": {"report_id": clean_id},
+                        },
+                        refresh=False,
+                    ),
+                    timeout=25.0,
+                )
+            else:
+                res = await asyncio.wait_for(
+                    datahub.query_system(
+                        "discovery",
+                        "read_research_report",
+                        {"source": "zhiqiu", "view": "pdf", "report_id": clean_id},
+                        refresh=False,
+                    ),
+                    timeout=25.0,
+                )
+        except TimeoutError as exc:
+            log.warning("research_insights_pdf_timeout", attach_id=clean_id, kind=clean_kind)
+            raise StoreError("原版 PDF 下载超时，请稍后重试", "pdf_download_timeout", 504) from exc
+        except StoreError:
+            raise
+        except Exception as exc:
+            log.warning(
+                "research_insights_pdf_query_failed",
+                attach_id=clean_id,
+                kind=clean_kind,
+                error_type=type(exc).__name__,
+            )
+            raise StoreError(
+                "原版 PDF 暂时不可读取，请稍后重试", "pdf_download_failed", 502
+            ) from exc
+
+        if not isinstance(res, dict) or is_quiet_hours_failure(None, res):
+            raise StoreError(
+                "知丘处于夜间静默窗口（22:30–07:30），07:30 后可预览原版 PDF",
+                "pdf_quiet_hours",
+                503,
+            )
+        if not res.get("data_success"):
+            log.warning(
+                "research_insights_pdf_data_unsuccessful",
+                attach_id=clean_id,
+                kind=clean_kind,
+                status=res.get("status"),
+            )
+            raise StoreError("当前账号暂未获取到该 PDF 原件", "pdf_unavailable", 502)
+
+        dataset_id = res.get("dataset_id")
+        if not isinstance(dataset_id, str) or not dataset_id:
+            raise StoreError("未生成有效的 PDF 缓存快照", "pdf_snapshot_missing", 502)
+
+        try:
+            pdf_bytes = snapshots.read_system_raw("discovery", dataset_id, "raw-0001.bin")
+        except Exception as exc:
+            log.warning(
+                "research_insights_pdf_snapshot_read_failed",
+                attach_id=clean_id,
+                kind=clean_kind,
+                dataset_id=dataset_id,
+                error_type=type(exc).__name__,
+            )
+            raise StoreError("PDF 缓存校验读取失败", "pdf_snapshot_unreadable", 502) from exc
+
+        if not pdf_bytes or b"%PDF" not in pdf_bytes[:16]:
+            log.warning(
+                "research_insights_pdf_magic_invalid",
+                attach_id=clean_id,
+                kind=clean_kind,
+                size_bytes=len(pdf_bytes) if pdf_bytes else 0,
+            )
+            raise StoreError("返回文件不是有效的 PDF 文档", "pdf_invalid_payload", 502)
+
+        async with self._lock:
+            self._pdf_cache[pdf_cache_key] = (time.monotonic(), pdf_bytes)
+            if len(self._pdf_cache) > PDF_CACHE_MAX_ITEMS:
+                self._pdf_cache.pop(next(iter(self._pdf_cache)))
+
+        log.info(
+            "research_insights_pdf_served",
+            attach_id=clean_id,
+            kind=clean_kind,
+            size_bytes=len(pdf_bytes),
+        )
+        return pdf_bytes
+
+    async def ask_docqa(self, research: Any, *, attach_id: str, question: str) -> dict[str, Any]:
+        clean_id = string(attach_id, 64).strip()
+        clean_q = string(question, 500).strip()
+        if not clean_id or not _ATTACH_ID_RE.fullmatch(clean_id):
+            raise StoreError("研报附件编号无效", "invalid_attach_id", 400)
+        if not clean_q:
+            raise StoreError("请输入要向该研报提问的问题", "docqa_question_required", 400)
+
+        cache_key = f"{clean_id}:{clean_q}"
+        async with self._lock:
+            cached = self._docqa_cache.get(cache_key)
+            if cached and time.monotonic() - cached[0] < DETAIL_CACHE_SECONDS:
+                return copy.deepcopy(cached[1])
+
+        datahub = getattr(research, "datahub", None)
+        if datahub is None or not hasattr(datahub, "query_system"):
+            raise StoreError("研报 AI 问答通道未就绪", "docqa_channel_unavailable", 503)
+
+        def _extract_docqa_answer(payload_res: dict[str, Any]) -> str:
+            rows: list[dict[str, Any]] = []
+            if isinstance(payload_res.get("rows"), list):
+                rows = [r for r in payload_res["rows"] if isinstance(r, dict)]
+            elif (
+                isinstance(payload_res.get("dataset_id"), str)
+                and payload_res["dataset_id"]
+                and hasattr(datahub, "rows")
+            ):
+                page = datahub.rows("discovery", payload_res["dataset_id"], 0, 5)
+                rows = list(page.get("items") or []) if isinstance(page, dict) else []
+            elif isinstance(payload_res.get("sample"), list):
+                rows = [r for r in payload_res["sample"] if isinstance(r, dict)]
+            first = rows[0] if rows else {}
+            return string(
+                first.get("answer") or first.get("content") or first.get("text"), 8000
+            ).strip()
+
+        answer = ""
+        for attempt, force_refresh in enumerate((False, True)):
+            try:
+                res = await asyncio.wait_for(
+                    datahub.query_system(
+                        "discovery",
+                        "read_research_report",
+                        {
+                            "source": "zhiqiu",
+                            "view": "docqa",
+                            "report_id": clean_id,
+                            "question": clean_q,
+                        },
+                        refresh=force_refresh,
+                    ),
+                    timeout=40.0,
+                )
+            except TimeoutError as exc:
+                log.warning(
+                    "research_insights_docqa_timeout", attach_id=clean_id, attempt=attempt + 1
+                )
+                raise StoreError("研报 AI 问答超时，请稍后重试", "docqa_timeout", 504) from exc
+            except StoreError:
+                raise
+            except Exception as exc:
+                log.warning(
+                    "research_insights_docqa_failed",
+                    attach_id=clean_id,
+                    attempt=attempt + 1,
+                    error_type=type(exc).__name__,
+                )
+                raise StoreError("研报 AI 问答调用失败，请稍后重试", "docqa_failed", 502) from exc
+
+            if not isinstance(res, dict) or is_quiet_hours_failure(None, res):
+                raise StoreError(
+                    "知丘处于夜间静默窗口（22:30–07:30），07:30 后可使用研报问答",
+                    "docqa_quiet_hours",
+                    503,
+                )
+
+            answer = _extract_docqa_answer(res)
+            if answer:
+                break
+            if attempt == 0:
+                log.info("research_insights_docqa_empty_retry", attach_id=clean_id)
+                await asyncio.sleep(0.5)
+
+        if not answer:
+            raise StoreError(
+                "上游未返回该研报的问答内容，可改用右侧 AI 提炼要点", "docqa_empty", 502
+            )
+
+        payload = {
+            "status": "ready",
+            "attach_id": clean_id,
+            "question": clean_q,
+            "answer": answer,
+        }
+        async with self._lock:
+            self._docqa_cache[cache_key] = (time.monotonic(), payload)
+            if len(self._docqa_cache) > 32:
+                self._docqa_cache.pop(next(iter(self._docqa_cache)))
+        log.info("research_insights_docqa_completed", attach_id=clean_id, answer_len=len(answer))
+        return copy.deepcopy(payload)
+
+    async def search_charts(
+        self,
+        research: Any,
+        *,
+        query: str,
+        limit: int = 24,
+        refresh: bool = False,
+    ) -> dict[str, Any]:
+        clean_q = string(query, 120).strip()
+        if not clean_q:
+            raise StoreError("请输入要检索的研报图表关键词", "chart_query_required", 400)
+        safe_limit = max(1, min(int(limit or 24), 48))
+        cache_key = f"{clean_q}:{safe_limit}"
+
+        if not refresh:
+            async with self._lock:
+                cached = self._chart_search_cache.get(cache_key)
+                if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
+                    return copy.deepcopy(cached[1])
+
+        datahub = getattr(research, "datahub", None)
+        if datahub is None or not hasattr(datahub, "query_system"):
+            raise StoreError("研报图表检索通道未就绪", "chart_channel_unavailable", 503)
+
+        try:
+            res = await asyncio.wait_for(
+                datahub.query_system(
+                    "discovery",
+                    "query_external_dataset",
+                    {
+                        "source": "zhiqiu_reports",
+                        "dataset": "chart",
+                        "arguments_json": {"query": clean_q, "limit": safe_limit},
+                    },
+                    refresh=refresh,
+                ),
+                timeout=22.0,
+            )
+        except TimeoutError as exc:
+            log.warning("research_insights_chart_search_timeout", query=clean_q)
+            raise StoreError("研报图表检索超时，请稍后重试", "chart_search_timeout", 504) from exc
+        except StoreError:
+            raise
+        except Exception as exc:
+            log.warning(
+                "research_insights_chart_search_failed",
+                query=clean_q,
+                error_type=type(exc).__name__,
+            )
+            raise StoreError("研报图表检索失败，请稍后重试", "chart_search_failed", 502) from exc
+
+        now_iso = datetime.now(UTC).isoformat()
+        if not isinstance(res, dict) or is_quiet_hours_failure(None, res):
+            return {
+                "items": [],
+                "total": 0,
+                "query": clean_q,
+                "status": "quiet_hours",
+                "note": "知丘处于夜间静默窗口（22:30–07:30），07:30 后可检索研报图表。",
+                "retrieved_at": now_iso,
+            }
+
+        rows: list[dict[str, Any]] = []
+        if isinstance(res.get("rows"), list):
+            rows = [r for r in res["rows"] if isinstance(r, dict)]
+        elif (
+            isinstance(res.get("dataset_id"), str)
+            and res["dataset_id"]
+            and hasattr(datahub, "rows")
+        ):
+            page = datahub.rows("discovery", res["dataset_id"], 0, safe_limit)
+            rows = list(page.get("items") or []) if isinstance(page, dict) else []
+        elif isinstance(res.get("sample"), list):
+            rows = [r for r in res["sample"] if isinstance(r, dict)]
+
+        items: list[dict[str, Any]] = []
+        seen_pics: set[str] = set()
+        for row in rows[:safe_limit]:
+            pic_id = string(row.get("pic_id") or row.get("pic"), 64).strip()
+            if not pic_id or not _ATTACH_ID_RE.fullmatch(pic_id) or pic_id in seen_pics:
+                continue
+            seen_pics.add(pic_id)
+            src_doc_id = string(row.get("source_doc_id") or row.get("doc_id"), 64).strip()
+            if src_doc_id and not _ATTACH_ID_RE.fullmatch(src_doc_id):
+                src_doc_id = ""
+            title = string(row.get("title"), 240).strip() or f"研报图表 {pic_id}"
+            org = string(row.get("org"), 80).strip() or "卖方研报"
+            raw_authors = row.get("authors") if isinstance(row.get("authors"), list) else []
+            authors = [string(a, 40).strip() for a in raw_authors[:5] if string(a, 40).strip()]
+            doc_category = string(row.get("doc_category"), 60).strip()
+            published_at = stamp(row.get("published_at"))
+            preview_url = (
+                f"/api/research/discovery/research-charts/image?pic_id={quote(pic_id, safe='')}"
+                + (f"&doc_id={quote(src_doc_id, safe='')}" if src_doc_id else "")
+            )
+            excel_url = (
+                f"/api/research/discovery/research-charts/excel?pic_id={quote(pic_id, safe='')}"
+                f"&filename={quote(title[:80], safe='')}"
+            )
+            items.append(
+                {
+                    "chart_id": string(row.get("chart_id"), 64).strip() or pic_id,
+                    "pic_id": pic_id,
+                    "source_doc_id": src_doc_id or None,
+                    "title": title,
+                    "org": org,
+                    "authors": authors,
+                    "doc_category": doc_category,
+                    "published_at": published_at,
+                    "preview_url": preview_url,
+                    "excel_download_url": excel_url,
+                    "source_channel": "zhiqiu",
+                    "source_label": _CHANNEL_LABELS["zhiqiu"],
+                }
+            )
+
+        payload = {
+            "items": items,
+            "total": len(items),
+            "query": clean_q,
+            "status": "ready" if items else "empty",
+            "note": (
+                ""
+                if items
+                else f"未找到与「{clean_q}」匹配的研报图表，可尝试更通用的行业或指标关键词。"
+            ),
+            "retrieved_at": now_iso,
+        }
+        async with self._lock:
+            self._chart_search_cache[cache_key] = (time.monotonic(), payload)
+            if len(self._chart_search_cache) > 24:
+                self._chart_search_cache.pop(next(iter(self._chart_search_cache)))
+        log.info("research_insights_chart_search_ok", query=clean_q, count=len(items))
+        return copy.deepcopy(payload)
+
+    async def read_chart_image_bytes(
+        self, research: Any, *, pic_id: str, doc_id: str = ""
+    ) -> tuple[bytes, str]:
+        clean_pic = string(pic_id, 64).strip()
+        clean_doc = string(doc_id, 64).strip()
+        if not clean_pic or not _ATTACH_ID_RE.fullmatch(clean_pic):
+            raise StoreError("图表编号无效", "invalid_chart_pic_id", 400)
+        if clean_doc and not _ATTACH_ID_RE.fullmatch(clean_doc):
+            clean_doc = ""
+        cache_key = f"{clean_pic}:{clean_doc}"
+
+        async with self._lock:
+            cached = self._chart_image_cache.get(cache_key)
+            if cached and time.monotonic() - cached[0] < DETAIL_CACHE_SECONDS:
+                return cached[1]
+
+        datahub = getattr(research, "datahub", None)
+        snapshots = getattr(datahub, "snapshots", None)
+        if (
+            datahub is None
+            or not hasattr(datahub, "query_system")
+            or snapshots is None
+            or not hasattr(snapshots, "read_system_raw")
+        ):
+            raise StoreError("图表图片通道未就绪", "chart_image_channel_unavailable", 503)
+
+        try:
+            res = await asyncio.wait_for(
+                datahub.query_system(
+                    "discovery",
+                    "query_external_dataset",
+                    {
+                        "source": "zhiqiu_reports",
+                        "dataset": "chart_image",
+                        "arguments_json": {"report_id": clean_pic, "query": clean_doc},
+                    },
+                    refresh=False,
+                ),
+                timeout=22.0,
+            )
+        except TimeoutError as exc:
+            log.warning("research_insights_chart_image_timeout", pic_id=clean_pic)
+            raise StoreError("图表原图加载超时，请稍后重试", "chart_image_timeout", 504) from exc
+        except StoreError:
+            raise
+        except Exception as exc:
+            log.warning(
+                "research_insights_chart_image_failed",
+                pic_id=clean_pic,
+                error_type=type(exc).__name__,
+            )
+            raise StoreError("图表原图暂时不可读取", "chart_image_failed", 502) from exc
+
+        if not isinstance(res, dict) or is_quiet_hours_failure(None, res):
+            raise StoreError("知丘处于夜间静默窗口（22:30–07:30）", "chart_quiet_hours", 503)
+        dataset_id = res.get("dataset_id")
+        if not res.get("data_success") or not isinstance(dataset_id, str) or not dataset_id:
+            raise StoreError("暂未获取到该图表原图", "chart_image_unavailable", 502)
+
+        try:
+            img_bytes = snapshots.read_system_raw("discovery", dataset_id, "raw-0001.bin")
+        except Exception as exc:
+            log.warning(
+                "research_insights_chart_image_snapshot_failed",
+                pic_id=clean_pic,
+                error_type=type(exc).__name__,
+            )
+            raise StoreError("图表原图缓存校验读取失败", "chart_image_unreadable", 502) from exc
+
+        # Strictly sniff raster image magic bytes; never serve HTML/SVG
+        media_type = ""
+        if img_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+            media_type = "image/png"
+        elif img_bytes.startswith(b"\xff\xd8\xff"):
+            media_type = "image/jpeg"
+        elif img_bytes.startswith((b"GIF87a", b"GIF89a")):
+            media_type = "image/gif"
+        elif len(img_bytes) >= 12 and img_bytes[:4] == b"RIFF" and img_bytes[8:12] == b"WEBP":
+            media_type = "image/webp"
+        if not media_type:
+            log.warning(
+                "research_insights_chart_image_magic_invalid",
+                pic_id=clean_pic,
+                size_bytes=len(img_bytes) if img_bytes else 0,
+            )
+            raise StoreError("返回内容不是有效的图片格式", "chart_image_invalid_payload", 502)
+
+        result_pair = (img_bytes, media_type)
+        async with self._lock:
+            self._chart_image_cache[cache_key] = (time.monotonic(), result_pair)
+            if len(self._chart_image_cache) > 48:
+                self._chart_image_cache.pop(next(iter(self._chart_image_cache)))
+        return result_pair
+
+    async def read_chart_excel_bytes(self, research: Any, *, pic_id: str) -> tuple[bytes, str, str]:
+        clean_pic = string(pic_id, 64).strip()
+        if not clean_pic or not _ATTACH_ID_RE.fullmatch(clean_pic):
+            raise StoreError("图表编号无效", "invalid_chart_pic_id", 400)
+
+        async with self._lock:
+            cached = self._chart_excel_cache.get(clean_pic)
+            if cached and time.monotonic() - cached[0] < DETAIL_CACHE_SECONDS:
+                return cached[1]
+
+        datahub = getattr(research, "datahub", None)
+        snapshots = getattr(datahub, "snapshots", None)
+        if (
+            datahub is None
+            or not hasattr(datahub, "query_system")
+            or snapshots is None
+            or not hasattr(snapshots, "read_system_raw")
+        ):
+            raise StoreError("图表 Excel 下载通道未就绪", "chart_excel_channel_unavailable", 503)
+
+        try:
+            res = await asyncio.wait_for(
+                datahub.query_system(
+                    "discovery",
+                    "query_external_dataset",
+                    {
+                        "source": "zhiqiu_reports",
+                        "dataset": "chart_excel",
+                        "arguments_json": {"report_id": clean_pic},
+                    },
+                    refresh=False,
+                ),
+                timeout=22.0,
+            )
+        except TimeoutError as exc:
+            log.warning("research_insights_chart_excel_timeout", pic_id=clean_pic)
+            raise StoreError("图表 Excel 下载超时，请稍后重试", "chart_excel_timeout", 504) from exc
+        except StoreError as exc:
+            if "quiet" in str(getattr(exc, "code", "")).lower():
+                raise
+            log.warning(
+                "research_insights_chart_excel_store_error",
+                pic_id=clean_pic,
+                code=getattr(exc, "code", ""),
+            )
+            raise StoreError(
+                "该图表暂未提供可下载的原始 Excel 数据表", "chart_excel_unavailable", 404
+            ) from exc
+        except Exception as exc:
+            log.warning(
+                "research_insights_chart_excel_failed",
+                pic_id=clean_pic,
+                error_type=type(exc).__name__,
+            )
+            raise StoreError(
+                "该图表暂未提供可下载的原始 Excel 数据表", "chart_excel_unavailable", 502
+            ) from exc
+
+        if not isinstance(res, dict) or is_quiet_hours_failure(None, res):
+            raise StoreError("知丘处于夜间静默窗口（22:30–07:30）", "chart_quiet_hours", 503)
+        dataset_id = res.get("dataset_id")
+        if not res.get("data_success") or not isinstance(dataset_id, str) or not dataset_id:
+            raise StoreError("该图表暂未附带原始 Excel 数据表", "chart_excel_unavailable", 404)
+
+        try:
+            excel_bytes = snapshots.read_system_raw("discovery", dataset_id, "raw-0001.bin")
+        except Exception as exc:
+            log.warning(
+                "research_insights_chart_excel_snapshot_failed",
+                pic_id=clean_pic,
+                error_type=type(exc).__name__,
+            )
+            raise StoreError("图表 Excel 缓存读取失败", "chart_excel_unreadable", 502) from exc
+
+        if not excel_bytes:
+            raise StoreError("该图表暂未附带原始 Excel 数据表", "chart_excel_empty", 404)
+
+        head = excel_bytes[:16]
+        if head.startswith(b"PK\x03\x04"):
+            media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            ext = ".xlsx"
+        elif head.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+            media_type = "application/vnd.ms-excel"
+            ext = ".xls"
+        else:
+            head_low = excel_bytes[:64].lstrip().lower()
+            if head_low.startswith((b"<html", b"<!doctype", b"{", b"[")):
+                log.warning(
+                    "research_insights_chart_excel_non_spreadsheet",
+                    pic_id=clean_pic,
+                    size_bytes=len(excel_bytes),
+                )
+                raise StoreError("该图表暂未附带原始 Excel 数据表", "chart_excel_not_found", 404)
+            media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            ext = ".xlsx"
+
+        result_triple = (excel_bytes, media_type, ext)
+        async with self._lock:
+            self._chart_excel_cache[clean_pic] = (time.monotonic(), result_triple)
+            if len(self._chart_excel_cache) > 24:
+                self._chart_excel_cache.pop(next(iter(self._chart_excel_cache)))
+        log.info(
+            "research_insights_chart_excel_served",
+            pic_id=clean_pic,
+            size_bytes=len(excel_bytes),
+            ext=ext,
+        )
+        return result_triple

@@ -1189,4 +1189,45 @@ test('Intel Hub UI_STANDARDS alignment: compositor-only motion, dual reduced-mot
   assert.ok(tsx.includes('<StateView'), 'IntelWorkspace must reuse global StateView for empty states');
   assert.ok(tsx.includes('className="rwb-res-reader-body"'), 'Research reader must apply 48rem reading measure');
   assert.ok(tsx.includes('data-tooltip={formatOpinionClock('), 'Non-interactive clock must use data-tooltip');
+
+  // Research Insights (SearchWorkspaceView) global components, keyboard nav, zero dead CSS & zero native title
+  const searchStart = tsx.indexOf('function SearchWorkspaceView(');
+  const searchEnd = tsx.indexOf('function AihotWorkspaceView(');
+  assert.ok(searchStart > 0 && searchEnd > searchStart, 'SearchWorkspaceView bounds must resolve');
+  const searchSrc = tsx.slice(searchStart, searchEnd);
+  assert.ok(searchSrc.includes('<SegmentedControl'), 'SearchWorkspaceView must use global SegmentedControl for date range');
+  assert.ok(searchSrc.includes('<ToggleSwitch'), 'SearchWorkspaceView must use global ToggleSwitch for deepOnly filter');
+  assert.ok(searchSrc.includes('<GlassModal'), 'SearchWorkspaceView must render advanced DataHub snapshot inside global GlassModal drawer');
+  assert.ok(searchSrc.includes('docsAbortRef'), 'SearchWorkspaceView must protect research-docs fetches with AbortController');
+  assert.ok(searchSrc.includes("ev.key === 'j'") && searchSrc.includes("ev.key === 'k'"), 'SearchWorkspaceView must support j/k reader navigation');
+  assert.equal(
+    /<(?:a|article|aside|button|div|h[1-6]|input|label|li|p|section|span)\b[^>]*\btitle=/.test(searchSrc),
+    false,
+    'SearchWorkspaceView must use data-tooltip instead of native HTML title attributes'
+  );
+  assert.equal(searchSrc.includes('>返回重点精选<'), false, 'SearchWorkspaceView must not duplicate the back-to-featured button in the list header');
+  assert.ok(tsx.includes('function parseResearchQaContent('), 'IntelWorkspace must parse transcript Q&A blocks into structured cards');
+  assert.ok(searchSrc.includes('rwb-res-reader-toolbar'), 'SearchWorkspaceView must render a pinned reader toolbar');
+  assert.ok(searchSrc.includes('serverQuery'), 'SearchWorkspaceView must support full-library backend search via serverQuery');
+  assert.ok(searchSrc.includes('sourceChannel'), 'SearchWorkspaceView must support multi-source channel filter chips');
+  assert.ok(searchSrc.includes("key: 'brief'"), 'SearchWorkspaceView must include 晨会与点评 (brief) tab');
+  assert.ok(searchSrc.includes('data-res-docqa-toggle'), 'SearchWorkspaceView must expose 问 PDF (DocQA) toggle button');
+  assert.ok(searchSrc.includes('/api/research/discovery/research-docs/docqa'), 'SearchWorkspaceView must wire DocQA endpoint');
+  assert.ok(searchSrc.includes('rwb-res-docqa-panel'), 'SearchWorkspaceView must render DocQA interactive panel');
+  assert.ok(rawCss.includes('.rwb-res-docqa-panel'), 'phase3-intel.css must style .rwb-res-docqa-panel');
+  assert.ok(rawCss.includes('.rwb-res-type-badge.is-brief'), 'phase3-intel.css must style .rwb-res-type-badge.is-brief');
+  assert.ok(searchSrc.includes("key: 'charts'"), 'SearchWorkspaceView must include 研报图表 (charts) tab');
+  assert.ok(searchSrc.includes('/api/research/discovery/research-charts'), 'SearchWorkspaceView must wire research-charts endpoint');
+  assert.ok(searchSrc.includes('data-res-chart-lightbox'), 'SearchWorkspaceView must expose chart lightbox trigger');
+  assert.ok(searchSrc.includes('data-res-chart-excel'), 'SearchWorkspaceView must expose chart Excel download trigger');
+  assert.ok(rawCss.includes('.rwb-res-chart-grid'), 'phase3-intel.css must style .rwb-res-chart-grid');
+  assert.ok(rawCss.includes('.rwb-res-chart-lightbox'), 'phase3-intel.css must style .rwb-res-chart-lightbox');
+  assert.ok(searchSrc.includes("key: 'quant'"), 'SearchWorkspaceView must include 量化论文 (quant) tab');
+  assert.ok(searchSrc.includes("key: 'overseas'"), 'SearchWorkspaceView must include 海外官方 (overseas) tab');
+  assert.ok(searchSrc.includes('data-res-quant-preset'), 'SearchWorkspaceView must expose quant preset chips');
+  assert.ok(searchSrc.includes('data-res-overseas-ticker'), 'SearchWorkspaceView must expose overseas SEC ticker chips');
+  assert.ok(rawCss.includes('.rwb-res-type-badge.is-quant'), 'phase3-intel.css must style .rwb-res-type-badge.is-quant');
+  assert.ok(rawCss.includes('.rwb-res-type-badge.is-overseas'), 'phase3-intel.css must style .rwb-res-type-badge.is-overseas');
+  assert.equal(rawCss.includes('.rwb-res-filters'), false, 'phase3-intel.css must not retain dead .rwb-res-filters rules');
+  assert.equal(rawCss.includes('.rwb-res-topbar'), false, 'phase3-intel.css must not retain dead .rwb-res-topbar rules');
 });

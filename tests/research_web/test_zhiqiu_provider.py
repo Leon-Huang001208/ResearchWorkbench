@@ -1558,3 +1558,103 @@ async def test_human_schedule_policy_quiet_hours_circadian_rhythm_and_reading_pa
     assert mgr.reading_pause_remaining() == 0.0
     mgr.after_success()
     assert mgr.reading_pause_remaining() > 20.0
+
+
+def test_zhiqiu_normalizers_preserve_stock_broker_source_tag_and_tags():
+    from app.research_web.datahub.providers_zhiqiu import (
+        _normalize_article_rows,
+        _normalize_report_rows,
+    )
+
+    # 1. _normalize_report_rows must never stringify list-of-dicts `stock` into "[]" or quote JSON
+    report_payload = {
+        "reports": {
+            "reports": [
+                {
+                    "id": "65001",
+                    "title": "通化东宝胰岛素放量点评",
+                    "brokerName": "东吴证券",
+                    "stock": [
+                        {
+                            "code": "600867",
+                            "name": "通化东宝",
+                            "baseQuote": {"price": 9.8, "history": [9.5, 9.7, 9.8]},
+                        }
+                    ],
+                    "createat": 1796784789000,
+                },
+                {
+                    "id": "65002",
+                    "title": "空stock列表回退first_stockcode测试",
+                    "brokerName": "中金公司",
+                    "stock": [],
+                    "first_stockcode": "600867",
+                    "first_stockname": "通化东宝",
+                    "createat": 1796784789000,
+                },
+            ]
+        }
+    }
+    report_rows = _normalize_report_rows(report_payload, 10)
+    assert len(report_rows) == 2
+    for row in report_rows:
+        assert row["stock_code"] == "600867"
+        assert row["stock_name"] == "通化东宝"
+        assert row["stock_code"] != "[]"
+        assert "baseQuote" not in str(row["stock_code"])
+
+    # 2. _normalize_article_rows preserves broker, source_tag, tags, and entity_list_new stock_code
+    article_payload = {
+        "reports": {
+            "reports": [
+                {
+                    "id": "8614499",
+                    "title": "AI液冷与光模块行业跟踪",
+                    "openName": "卖方研究精选",
+                    "brokerName": "中信建投",
+                    "remark": "卖方研究",
+                    "cj_industry": "通信",
+                    "entity_list_new": [
+                        {"stkCode": "300308", "keyword": "中际旭创"},
+                        {"stkCode": "", "keyword": "光模块"},
+                        {"stkCode": "", "keyword": "液冷"},
+                        {"stkCode": "", "keyword": "光模块"},  # duplicate ignored
+                        {"stkCode": "", "keyword": "CPO"},
+                        {"stkCode": "", "keyword": "算力"},
+                        {"stkCode": "", "keyword": "超出四个标签应截断"},
+                        {
+                            "stkCode": "",
+                            "keyword": "这是一个明显超过二十四个字符长度限制的长实体关键词名称",
+                        },
+                    ],
+                    "createat": 1796796240000,
+                    "url": "https://mp.weixin.qq.com/s/test-tags",
+                    "feel": 1,
+                },
+                {
+                    "id": "71999",
+                    "title": "路演纪要",
+                    "sub_type": "路演会议",
+                    "first_stockcode": "600867",
+                    "first_stockname": "通化东宝",
+                    "hit": "核心纪要摘要",
+                    "createat": 1796799676000,
+                },
+            ]
+        }
+    }
+    news_rows = _normalize_article_rows(article_payload, 10, doc_type="wechat")
+    first = news_rows[0]
+    assert first["org"] == "卖方研究精选"
+    assert first["broker"] == "中信建投"
+    assert first["source_tag"] == "卖方研究"
+    assert first["stock_code"] == "300308"
+    assert len(first["tags"]) <= 4
+    assert "光模块" in first["tags"]
+    assert "液冷" in first["tags"]
+    assert all(len(t) <= 24 for t in first["tags"])
+
+    second = news_rows[1]
+    assert second["source_tag"] == "路演会议"
+    assert second["stock_code"] == "600867"
+    assert second["stock_name"] == "通化东宝"

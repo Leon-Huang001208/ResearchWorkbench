@@ -1,9 +1,11 @@
 """Current-user discovery reading and explicit research/tracking actions."""
 
-from typing import Annotated
+import re
+from typing import Annotated, Literal
+from urllib.parse import quote
 from uuid import UUID, uuid5
 
-from fastapi import APIRouter, Path, Query, Request
+from fastapi import APIRouter, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.observability import get_logger
@@ -57,15 +59,31 @@ def _action(request):
         raise StoreError("此操作需要明确用户动作", "discovery_user_action_required", 403)
 
 
+class ResearchDocQaRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    attach_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    question: str = Field(min_length=1, max_length=500)
+
+
 @router.get("/research-docs")
 async def research_docs(
     request: Request,
     asset: str | None = Query(default=None, max_length=40),
+    q: str | None = Query(default=None, max_length=160),
+    tab: str | None = Query(default=None, max_length=32),
+    source: str | None = Query(default=None, max_length=32),
+    sort_by: Literal["date", "citations"] = Query(default="date"),
+    negative_only: bool = Query(False),
     refresh: bool = Query(False),
 ):
     return await _RESEARCH_INSIGHTS.list_docs(
         _research(request),
         asset=asset,
+        query=q,
+        tab=tab,
+        source=source,
+        sort_by=sort_by,
+        negative_only=negative_only,
         refresh=refresh,
     )
 
@@ -80,6 +98,123 @@ async def research_doc_detail(
         _research(request),
         kind=kind,
         doc_id=id,
+    )
+
+
+@router.get("/research-docs/pdf/preview")
+async def research_doc_pdf_preview(
+    request: Request,
+    attach_id: Annotated[str, Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")],
+    kind: Literal["report", "investor"] = Query(default="report"),
+    filename: str | None = Query(default=None, max_length=180),
+    download: bool = Query(False),
+):
+    pdf_bytes = await _RESEARCH_INSIGHTS.read_pdf_bytes(
+        _research(request),
+        attach_id=attach_id,
+        kind=kind,
+    )
+    raw_name = (filename or f"{kind}_{attach_id}.pdf").strip()
+    clean_utf8 = re.sub(r'[\r\n"\\;/]+', "_", raw_name) or f"{kind}_{attach_id}.pdf"
+    if not clean_utf8.lower().endswith(".pdf"):
+        clean_utf8 = f"{clean_utf8}.pdf"
+    ascii_fallback = (
+        re.sub(r"[^A-Za-z0-9._-]+", "_", clean_utf8).strip("._") or f"{kind}_{attach_id}.pdf"
+    )
+    if not ascii_fallback.lower().endswith(".pdf"):
+        ascii_fallback = f"{ascii_fallback}.pdf"
+    disposition = "attachment" if download else "inline"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": (
+                f'{disposition}; filename="{ascii_fallback}"; '
+                f"filename*=UTF-8''{quote(clean_utf8, safe='')}"
+            ),
+            "Content-Security-Policy": (
+                "default-src 'none'; object-src 'self'; frame-ancestors 'self'"
+            ),
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.post("/research-docs/docqa")
+async def research_doc_docqa(body: ResearchDocQaRequest, request: Request):
+    _action(request)
+    return await _RESEARCH_INSIGHTS.ask_docqa(
+        _research(request),
+        attach_id=body.attach_id,
+        question=body.question,
+    )
+
+
+@router.get("/research-charts")
+async def research_charts(
+    request: Request,
+    q: Annotated[str, Query(min_length=1, max_length=120)],
+    limit: int = Query(default=24, ge=1, le=48),
+    refresh: bool = Query(False),
+):
+    return await _RESEARCH_INSIGHTS.search_charts(
+        _research(request),
+        query=q,
+        limit=limit,
+        refresh=refresh,
+    )
+
+
+@router.get("/research-charts/image")
+async def research_chart_image(
+    request: Request,
+    pic_id: Annotated[str, Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")],
+    doc_id: str | None = Query(default=None, max_length=64),
+):
+    img_bytes, media_type = await _RESEARCH_INSIGHTS.read_chart_image_bytes(
+        _research(request),
+        pic_id=pic_id,
+        doc_id=doc_id or "",
+    )
+    return Response(
+        content=img_bytes,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "private, max-age=600",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/research-charts/excel")
+async def research_chart_excel(
+    request: Request,
+    pic_id: Annotated[str, Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")],
+    filename: str | None = Query(default=None, max_length=120),
+):
+    excel_bytes, media_type, ext = await _RESEARCH_INSIGHTS.read_chart_excel_bytes(
+        _research(request),
+        pic_id=pic_id,
+    )
+    raw_name = (filename or f"chart_{pic_id}").strip()
+    clean_utf8 = re.sub(r'[\r\n"\\;/]+', "_", raw_name) or f"chart_{pic_id}"
+    if not clean_utf8.lower().endswith((".xlsx", ".xls")):
+        clean_utf8 = f"{clean_utf8}{ext}"
+    ascii_fallback = (
+        re.sub(r"[^A-Za-z0-9._-]+", "_", clean_utf8).strip("._") or f"chart_{pic_id}{ext}"
+    )
+    if not ascii_fallback.lower().endswith((".xlsx", ".xls")):
+        ascii_fallback = f"{ascii_fallback}{ext}"
+    return Response(
+        content=excel_bytes,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{ascii_fallback}"; '
+                f"filename*=UTF-8''{quote(clean_utf8, safe='')}"
+            ),
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
@@ -99,6 +234,15 @@ async def feed(request: Request, horizon: Horizon = "medium", refresh: bool = Qu
 async def opinions(request: Request, refresh: bool = Query(False)):
     clusters = _INSIGHTS_CACHE.peek_clusters()
     return await _OPINIONS_CACHE.get(_research(request), clusters=clusters, refresh=refresh)
+
+
+@router.get("/opinions/detail")
+async def opinion_detail(
+    request: Request,
+    kind: Annotated[Literal["wechat", "meeting", "report"], Query()],
+    id: Annotated[str, Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")],
+):
+    return await _OPINIONS_CACHE.get_detail(_research(request), kind=kind, doc_id=id)
 
 
 @router.post("/prepare")

@@ -822,4 +822,5 @@ DataHub 业务目录已扩展至全 7 个 Wind 业务域共 52 个工具（20 �
 
 ## 2026-12-11 市场盘前空行情最近有效交易日兜底
 
-- `app/research_web/datahub/__init__.py` 新增盘前空行情识别（`_is_preopen_empty_market_quotes`）与最近有效交易日快照策略（`_apply_market_preopen_session_policy`），在盘前上游返回空价/零额时保留最近有效交易日数据并在开盘后自动切回实时行情，配套离线单测见 `tests/research_web/test_market_preopen_fallback.py`。
+- `app/research_web/datahub/__init__.py` 新增盘前空行情识别（`_is_preopen_empty_market_quotes`）与最近有效交易日快照策略（`_apply_market_preopen_session_policy`），在盘前上游返回空价/零额时保留最近有效交易日数据并在开盘后自动切回实时行情，配套离线单测见 `tests/research_web/test_datahub_preopen_fallback.py`。
+- **2026-12-11（知丘研报与图表增强 PR 2）**：`app/research_web/datahub/providers_zhiqiu.py` 扩展研报 PDF 预览、图表检索与机构观点详情字段映射，配套测试见 `tests/research_web/test_zhiqiu_provider.py` 与 `tests/research_web/test_opinions.py`。

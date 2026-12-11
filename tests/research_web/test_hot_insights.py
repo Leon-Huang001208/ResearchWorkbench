@@ -277,6 +277,7 @@ async def test_aihot_remote_client_sse_and_stale_fallback():
 
 @pytest.mark.asyncio
 async def test_theme_enrichment_and_opinions_quiet_hours_graceful():
+    from app.research_web.discovery.opinions import DiscoveryOpinionsCache
     from app.research_web.hot_insights import (
         HotThemeEnrichmentCache,
         delete_tracked_theme,
@@ -301,6 +302,10 @@ async def test_theme_enrichment_and_opinions_quiet_hours_graceful():
     enricher = HotThemeEnrichmentCache()
     enriched = await enricher.enrich(research, cluster)
     assert enriched["zhiqiu_status"]["state"] == "quiet_hours"
+
+    opinions = await DiscoveryOpinionsCache().get(research, clusters=[cluster])
+    assert opinions["quiet_hours"] is True
+    assert opinions["status"] == "quiet_hours"
 
     # Tracked themes CRUD + delta
     save_tracked_theme(

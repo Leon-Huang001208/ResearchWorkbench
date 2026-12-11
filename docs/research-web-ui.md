@@ -1083,3 +1083,4 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 
 - 市场页升级为原生 React 五视图（市场全景 / 综合排名 / 板块与情绪 / 宏观与择时 / 财经日历），由 `market-hub.mjs` 与 `MarketWorkspace.tsx` 驱动；历史静态文件继续保留以满足既有安装校验契约。
 - 资产与自选新增 `asset-wind-rail.mjs`、`watchlist-tools.mjs` 与 F9/图表布局增强；全局壳层抽离 `shell-loader.mjs`（支持 `__RWB_BASE_PATH__` 子路径挂载）与 `page-guide-catalog.ts` 页面指引。
+- **2026-12-11（情报中心升级 PR 2）**：`IntelWorkspace.tsx` 与 `phase3-intel.css` 同步支持机构观点详情阅读、研报 PDF 预览/图表与 DocQA 交互，按 `UI_STANDARDS.md` 取消摘要块左侧彩边并保持零布局抖动。

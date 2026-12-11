@@ -3982,6 +3982,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/discovery/opinions/detail",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/opinions/detail",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/discovery/handoffs",
       "source": "app/research_web/discovery/routes.py",
       "declaredPath": "/handoffs",
@@ -4034,6 +4041,41 @@
       "path": "/api/research/discovery/research-docs/detail",
       "source": "app/research_web/discovery/routes.py",
       "declaredPath": "/research-docs/detail",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/discovery/research-docs/pdf/preview",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/research-docs/pdf/preview",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/discovery/research-docs/docqa",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/research-docs/docqa",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/discovery/research-charts",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/research-charts",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/discovery/research-charts/image",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/research-charts/image",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/discovery/research-charts/excel",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/research-charts/excel",
       "prefix": "/api/research/discovery"
     },
     {

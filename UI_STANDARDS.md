@@ -254,7 +254,8 @@
 
 | 状态场景 | 强制实现规范 | 禁止反模式 |
 | --- | --- | --- |
-| **首次加载（尚无数据）** | 使用 `<StateView variant="loading" layout="feed\|cards\|table\|split\|detail" />` 匹配目标内容骨架形态。 | 整页白屏、孤立无文案 Spinner、高度塌陷导致加载后大幅跳动。 |
+| **首次加载（整区尚无数据）** | 使用 `<StateView variant="loading" layout="feed\|cards\|table\|split\|detail" />` 匹配目标内容骨架形态。 | 整页白屏、孤立无文案 Spinner、高度塌陷导致加载后大幅跳动。 |
+| **局部 / 原生增强面板 / 图表与微图加载态** | **全模块所有首次无数据的加载区块（含表格、侧边目录、右侧预览、矩阵卡片微图、分时/K 线图、行内资讯与资金流）必须统一采用光影扫光骨架屏**，复用 `shell.css` 的 `.rwb-skel-bar`、`.rwb-inline-skel-rows`、`.rwb-inline-skel-chart`、`.rwb-skel-table`（统一 `rwbGlobalShimmer` 光影背景，并在双轨减动效下自动静默为柔和占位块）；加载说明写入 `role="status"` + `aria-label`，尺寸对齐真实内容高度防 CLS。 | 在内容容器内只放一行裸文字（如 `正在加载…`、`加载走势…`、`正在读取…`）或无光影的死灰静态块，导致同一页面内骨架与纯文字混杂割裂。 |
 | **静默刷新（已有数据重载 / 轮询 / 切参）** | **严禁清空现有内容或切回整页骨架屏！** 保持当前列表/图表稳定可读，仅通过 `RefreshButton` `loading={true}`、按钮 `pending` 或局部轻态指示表达刷新中（守卫条件：`loading && items.length === 0` 才显示骨架）。 | 每次点击刷新或切换排序都先清空数组闪一下骨架屏。 |
 | **空状态** | 使用 `<StateView variant="empty" title="..." action={...} />`，采用专业操作化文案（说明原因 + 下一步动作，如“当前筛选条件下暂无记录” + “重置筛选”按钮）。 | 空白区域无提示、娱乐化卖萌文案、不提供恢复路径。 |
 | **错误与部分降级** | 整区不可用使用 `<StateView variant="error" action={<Button ...>重试</Button>} />`；已有缓存/部分源可用时用 `<StatusBanner tone="warning\|danger" />` 保留可读内容并提供重试。 | 吞掉异常静默失败、把接口报错伪装成“暂无数据”、把未配置凭据的数据源伪报可用。 |
@@ -265,6 +266,7 @@
 | 快捷键 | 作用域 | 真实实现位置 | 规范行为 |
 | --- | --- | --- | --- |
 | `/` | 全局（非输入态） | `app/research_web/ui/global-quick-search.mjs` | 聚焦全局快捷搜索框并全选；当焦点位于 `input` / `textarea` / `select` / `contentEditable` 内时自动忽略。 |
+| `?` | 全局（非输入态） | `app/research_web/ui_frontend/src/Topbar.tsx`、`app/research_web/ui_frontend/src/page-guide-catalog.ts` | 打开或关闭当前页面的功能导览弹窗（入口固定在顶栏面包屑当前页标题右侧的 `ⓘ` 按钮；新增业务页面时须在 `page-guide-catalog.ts` 同步登记模块说明与使用步骤）。 |
 | `Cmd + ,` / `Ctrl + ,` | 全局 | `app/research_web/ui/app.mjs` | 打开或关闭设置浮层（存在已打开 `<dialog>` 时自动让位）。 |
 | `Esc` | 分层递进关闭 | `search-enhance.mjs`、`tooltip.mjs`、`multi-select.mjs`、`components.tsx` (`GlassModal`)、`confirm-dialog.mjs`、`OverlaysHost.tsx`、`app.mjs` | **严格按顶层优先逐层收起**：搜索框非空时先清空文本，空时失焦 → 关闭 Tooltip → 关闭下拉/多选浮层 → 关闭最顶层弹窗/确认框/抽屉 → 关闭全局搜索与移动侧栏；**关闭浮层后必须将焦点恢复到触发元素**。 |
 | `ArrowUp` / `ArrowDown` / `ArrowLeft` / `ArrowRight`、`Home` / `End` | 组件与搜索结果 | `components.tsx` (`Tabs` / `SegmentedControl`)、`app.mjs`、`global-quick-search.mjs` | 列表/页签/分段项键盘巡航。 |

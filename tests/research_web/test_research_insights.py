@@ -100,6 +100,9 @@ def test_build_research_docs_response_tags_watchlists_and_ranks_featured():
         "announcement": 1,
         "transcript": 0,
         "local": 0,
+        "brief": 0,
+        "overseas": 0,
+        "quant": 0,
     }
     rep1 = next(x for x in out["items"] if x["id"] == "rep:1")
     assert rep1["is_watchlist"] is True
@@ -118,11 +121,11 @@ async def test_research_insights_service_aggregates_and_reads_detail():
                 "items": [
                     {
                         "id": "r-100",
-                        "title": "光模块行业深度",
+                        "title": "NVDA 光模块行业深度",
                         "source": "C:\\raw\\path\\report.pdf",
                         "published_at": "2026-12-07T07:00:00Z",
                         "processing": {"status": "complete", "total": 20},
-                        "summary": "算力需求推动高速光模块放量。",
+                        "summary": "NVDA 算力需求推动高速光模块放量。",
                     }
                 ]
             }
