@@ -106,7 +106,10 @@ def test_robots_txt_security_headers_and_scanner_crawler_blocking(tmp_path: Path
         # Search/AI crawler UA blocked on regular pages but allowed on /robots.txt.
         bot_auth = client.get(
             "/auth",
-            headers={"User-Agent": "Mozilla/5.0 (compatible; GPTBot/1.0)", "X-Forwarded-For": "203.0.113.11"},
+            headers={
+                "User-Agent": "Mozilla/5.0 (compatible; GPTBot/1.0)",
+                "X-Forwarded-For": "203.0.113.11",
+            },
         )
         assert bot_auth.status_code == 403
         assert bot_auth.json()["error"]["code"] == "crawler_blocked"
@@ -233,3 +236,27 @@ def test_bearer_pat_brute_force_and_data_scraping_rate_limit_audit(tmp_path: Pat
         assert limited.status_code == 429
         assert limited.json()["error"]["code"] == "rate_limited"
         assert any(evt == "security_high_volume_data_access" for evt, _ in audit_events)
+
+
+def test_static_assets_use_dedicated_high_burst_bucket(tmp_path: Path):
+    clock = _FakeClock()
+    cfg = SecurityConfig(
+        trusted_proxies=frozenset({"testclient", "127.0.0.1"}),
+        anon_ip_burst=5,
+        user_api_burst=5,
+        static_burst=150,
+        static_limit_per_min=1800,
+    )
+    app, _accounts, _pool, _shield, _admin, _alice = _build_app(tmp_path, cfg, clock, mcp=False)
+    with TestClient(app, base_url=ORIGIN) as client:
+        # Simulates loading 120 parallel ESM/CSS static assets without hitting 429
+        # or consuming the API/anonymous buckets.
+        for _ in range(120):
+            resp = client.get(
+                "/static/theme.js",
+                headers={"X-Forwarded-For": "203.0.113.50"},
+            )
+            assert resp.status_code == 200
+        # Login page still loads cleanly right after static burst.
+        auth = client.get("/auth", headers={"X-Forwarded-For": "203.0.113.50"})
+        assert auth.status_code == 200
