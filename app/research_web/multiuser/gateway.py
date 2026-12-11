@@ -206,7 +206,7 @@ class DiscoveryTrackingControl(StrictBody):
 
 class CreateMCPToken(StrictBody):
     label: str = Field(default="harness", min_length=1, max_length=64)
-    ttl_days: int | None = Field(default=90, ge=1, le=365)
+    ttl_days: int | None = Field(default=None, ge=1, le=365)
 
 
 class DataBridgePollBody(StrictBody):

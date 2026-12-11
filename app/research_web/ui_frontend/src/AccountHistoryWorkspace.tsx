@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Badge,
   Button,
-  GlassCard,
   RefreshButton,
   Select,
   StateView,
@@ -307,8 +306,25 @@ interface MCPTokenItem {
   revoked: boolean;
 }
 
-function formatEpoch(ts?: number | null): string {
-  if (!ts) return '—';
+function formatRelativeTime(ts?: number | null): string {
+  if (!ts) return '未使用';
+  const diffSec = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+  if (diffSec < 60) return '刚刚';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  if (diffSec < 86400 * 30) return `${Math.floor(diffSec / 86400)} 天前`;
+  try {
+    const d = new Date(ts * 1000);
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${m}-${day}`;
+  } catch {
+    return '—';
+  }
+}
+
+function formatFullTime(ts?: number | null): string {
+  if (!ts) return '尚未使用';
   try {
     return new Date(ts * 1000).toLocaleString();
   } catch {
@@ -316,18 +332,49 @@ function formatEpoch(ts?: number | null): string {
   }
 }
 
-function LocalDataBridgeCard({ mcpEnabled }: { mcpEnabled: boolean }) {
+function formatPlatform(platform?: string | null): string {
+  if (!platform) return '';
+  const low = platform.toLowerCase();
+  if (low === 'windows' || low === 'win32') return 'Windows';
+  if (low === 'darwin' || low === 'macos') return 'macOS';
+  if (low === 'linux') return 'Linux';
+  return platform;
+}
+
+function showToast(message: string, tone: 'info' | 'success' | 'warning' | 'error' = 'info'): boolean {
+  const api = (
+    globalThis as {
+      __RWB_TOAST__?: { show?: (msg: string, opts?: { tone?: string }) => void };
+    }
+  ).__RWB_TOAST__;
+  if (api && typeof api.show === 'function') {
+    api.show(message, { tone });
+    return true;
+  }
+  return false;
+}
+
+function LocalDataBridgeSection({
+  mcpEnabled,
+  refreshTick,
+  onBusyChange,
+}: {
+  mcpEnabled: boolean;
+  refreshTick: number;
+  onBusyChange?: (busy: boolean) => void;
+}) {
   const [bridge, setBridge] = useState<BridgeStatusData | null>(null);
   const [tokens, setTokens] = useState<MCPTokenItem[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [creatingOpen, setCreatingOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
-  const [label, setLabel] = useState('my-workstation');
+  const [label, setLabel] = useState('');
   const [createdToken, setCreatedToken] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: Tone; text: string } | null>(null);
 
   const loadAll = useCallback(async () => {
-    setLoading(true);
+    if (typeof fetch !== 'function') return;
+    onBusyChange?.(true);
     try {
       const [statusRes, tokensRes] = await Promise.all([
         fetch(withBase('/api/server/data-bridge/status'), { credentials: 'same-origin' }),
@@ -346,18 +393,20 @@ function LocalDataBridgeCard({ mcpEnabled }: { mcpEnabled: boolean }) {
     } catch {
       setFeedback({ tone: 'danger', text: '读取桥接状态或令牌失败，请稍后重试。' });
     } finally {
-      setLoading(false);
+      onBusyChange?.(false);
     }
-  }, [mcpEnabled]);
+  }, [mcpEnabled, onBusyChange]);
 
   useEffect(() => {
     void loadAll();
-  }, [loadAll]);
+  }, [loadAll, refreshTick]);
 
   const copyText = async (text: string, okMsg: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setFeedback({ tone: 'success', text: okMsg });
+      if (!showToast(okMsg, 'success')) {
+        setFeedback({ tone: 'success', text: okMsg });
+      }
     } catch {
       setFeedback({ tone: 'warning', text: '浏览器限制了自动复制，请手动选中复制。' });
     }
@@ -373,7 +422,7 @@ function LocalDataBridgeCard({ mcpEnabled }: { mcpEnabled: boolean }) {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ label: label.trim() || 'my-workstation', ttl_days: 90 }),
+        body: JSON.stringify({ label: label.trim() || '办公电脑' }),
       });
       const body = (await res.json()) as { token?: string; error?: { message?: string } };
       if (!res.ok || !body.token) {
@@ -381,7 +430,7 @@ function LocalDataBridgeCard({ mcpEnabled }: { mcpEnabled: boolean }) {
         return;
       }
       setCreatedToken(body.token);
-      setFeedback({ tone: 'success', text: '新令牌已生成（仅展示这一次，请立即复制保存）。' });
+      setLabel('');
       await loadAll();
     } catch {
       setFeedback({ tone: 'danger', text: '生成令牌失败，请检查网络。' });
@@ -403,7 +452,9 @@ function LocalDataBridgeCard({ mcpEnabled }: { mcpEnabled: boolean }) {
         setFeedback({ tone: 'danger', text: '吊销令牌失败，请重试。' });
         return;
       }
-      setFeedback({ tone: 'info', text: '令牌已吊销，原桥接或 Agent 客户端将立即失效。' });
+      if (!showToast('令牌已吊销', 'info')) {
+        setFeedback({ tone: 'info', text: '令牌已吊销。' });
+      }
       await loadAll();
     } catch {
       setFeedback({ tone: 'danger', text: '吊销令牌失败，请检查网络。' });
@@ -412,168 +463,212 @@ function LocalDataBridgeCard({ mcpEnabled }: { mcpEnabled: boolean }) {
     }
   };
 
+  const closeCreatePanel = () => {
+    setCreatingOpen(false);
+    setCreatedToken(null);
+    setLabel('');
+  };
+
   const publicOrigin =
-    typeof window !== 'undefined' ? `${window.location.origin}${readBasePath()}` : '';
+    typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin}${readBasePath()}`
+      : '';
   const mcpUrl = `${publicOrigin}/mcp/harness`;
   const bundleHref = sanitizeHref(withBase('/api/server/data-bridge/client-bundle'));
+  const connected = Boolean(bridge?.connected);
+  const sources = Array.isArray(bridge?.sources) ? bridge.sources : [];
+  const platformLabel = formatPlatform(bridge?.host_platform);
+  const sourcesSummary = sources.join(' · ');
 
   return (
-    <GlassCard
-      title="本机数据源桥接与个人令牌"
-      subtitle="所有商业与公开数据源均在你本人电脑执行并返回；同一枚个人令牌同时用于本机桥接与外部 Agent MCP 接入。"
-      actions={
-        <RefreshButton
-          size="sm"
-          label="刷新桥接状态"
-          loading={loading}
-          onClick={() => void loadAll()}
-        />
-      }
-      data-account-data-bridge=""
-    >
-      <div className="rwb-ops-stack">
-        <div className="button-row">
-          <Badge tone={bridge?.connected ? 'success' : 'neutral'}>
-            {bridge?.connected
-              ? `本机桥接已连接 · ${bridge.host_platform || 'unknown'} (${bridge.mode || 'standalone'})`
-              : '本机桥接未连接'}
-          </Badge>
-          {bridge?.connected && bridge.sources?.length ? (
-            <Badge tone="info">可用数据源：{bridge.sources.length} 个</Badge>
-          ) : null}
-          {bundleHref ? (
-            <a
-              className="rwb-button"
-              data-variant="primary"
-              data-size="sm"
-              href={bundleHref}
-              download="rwb-local-data-bridge.zip"
-              data-bridge-download=""
-            >
-              下载本机桥接启动包 (.zip)
-            </a>
+    <>
+      {feedback ? (
+        <StatusBanner tone={feedback.tone} onDismiss={() => setFeedback(null)}>
+          {feedback.text}
+        </StatusBanner>
+      ) : null}
+
+      <section className="rwb-acct-group" aria-label="本机数据源" data-account-data-bridge="">
+        <div className="rwb-acct-group-head">
+          <h2 className="rwb-acct-group-title">本机数据源</h2>
+        </div>
+        <div className="rwb-acct-card">
+          <div className="rwb-acct-row">
+            <div className="rwb-acct-row-main">
+              <div className="rwb-acct-row-title">
+                <span
+                  className={`rwb-acct-dot${connected ? ' is-online' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{connected ? '已连接' : '未连接'}</span>
+                {connected ? (
+                  <span className="rwb-acct-meta rwb-acct-mono">
+                    {platformLabel ? `${platformLabel} · ` : ''}
+                    {sources.length} 源
+                  </span>
+                ) : null}
+              </div>
+              {connected && sources.length ? (
+                <div
+                  className="rwb-acct-meta rwb-acct-mono"
+                  data-tooltip={sourcesSummary}
+                >
+                  {sourcesSummary}
+                </div>
+              ) : (
+                <div className="rwb-acct-meta">
+                  解压运行启动包（内置 cjpy，自动识别 WindPy）
+                </div>
+              )}
+            </div>
+            <div className="rwb-acct-row-right">
+              {bundleHref ? (
+                <a
+                  className="rwb-button"
+                  data-variant={connected ? 'secondary' : 'primary'}
+                  data-size="sm"
+                  href={bundleHref}
+                  download="rwb-local-data-bridge.zip"
+                  data-bridge-download=""
+                >
+                  下载启动包
+                </a>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="rwb-acct-group" aria-label="个人令牌" data-account-pat-manager="">
+        <div className="rwb-acct-group-head">
+          <h2 className="rwb-acct-group-title">个人令牌</h2>
+          {mcpEnabled && !creatingOpen && !createdToken ? (
+            <Button size="sm" variant="secondary" onClick={() => setCreatingOpen(true)}>
+              + 新建令牌
+            </Button>
           ) : null}
         </div>
-
-        {bridge?.connected && bridge.sources?.length ? (
-          <div className="button-row" aria-label="本机可用数据源列表">
-            {bridge.sources.slice(0, 16).map((sid) => (
-              <Badge key={sid} tone="neutral" size="sm">
-                {sid}
-              </Badge>
-            ))}
-            {bridge.sources.length > 16 ? (
-              <Badge tone="neutral" size="sm">
-                +{bridge.sources.length - 16} 更多
-              </Badge>
-            ) : null}
-          </div>
-        ) : (
-          <p className="muted small">
-            下载并解压启动包后，Windows 双击 <code>start-windows.bat</code>、macOS 双击{' '}
-            <code>start-macos.command</code>（随包内置天软 <code>cjpy</code> 并自动识别本机 WindPy）。
-          </p>
-        )}
-
-        {feedback ? (
-          <StatusBanner tone={feedback.tone} onDismiss={() => setFeedback(null)}>
-            {feedback.text}
-          </StatusBanner>
-        ) : null}
-
-        {createdToken ? (
-          <StatusBanner tone="warning" title="一次性个人令牌（关闭后不再显示）">
-            <p>
-              <code>{createdToken}</code>
-            </p>
-            <div className="button-row">
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={() => void copyText(createdToken, '个人令牌已复制到剪贴板。')}
-              >
-                复制令牌
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() =>
-                  void copyText(
-                    `claude mcp add --transport http rwb-harness ${mcpUrl} --header "Authorization: Bearer ${createdToken}"`,
-                    'Claude Code MCP 命令已复制。'
-                  )
-                }
-              >
-                复制 Claude Code 命令
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => setCreatedToken(null)}
-              >
-                我已保存，隐藏
-              </Button>
+        <div className="rwb-acct-card">
+          {mcpEnabled && (creatingOpen || createdToken) ? (
+            <div className="rwb-acct-create">
+              {createdToken ? (
+                <>
+                  <div className="rwb-acct-secret-row">
+                    <code className="rwb-acct-secret-code" data-tooltip={createdToken}>
+                      {createdToken}
+                    </code>
+                    <div className="rwb-acct-row-right">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => void copyText(createdToken, '个人令牌已复制。')}
+                      >
+                        复制令牌
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => void copyText(mcpUrl, 'MCP 地址已复制。')}
+                      >
+                        复制 MCP 地址
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={closeCreatePanel}>
+                        完成
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="rwb-acct-meta">
+                    仅展示这一次，请立即保存（永久有效，改密自动失效）。
+                  </div>
+                </>
+              ) : (
+                <form className="rwb-acct-create-form" onSubmit={(e) => void handleCreateToken(e)}>
+                  <input
+                    className="rwb-acct-input"
+                    type="text"
+                    value={label}
+                    onChange={(e) => setLabel(e.target.value)}
+                    maxLength={64}
+                    placeholder="备注名称（如：办公电脑）"
+                    aria-label="令牌备注名称"
+                    autoFocus
+                  />
+                  <Button type="submit" variant="primary" size="sm" pending={creating}>
+                    生成
+                  </Button>
+                  <Button type="button" variant="ghost" size="sm" onClick={closeCreatePanel}>
+                    取消
+                  </Button>
+                </form>
+              )}
             </div>
-          </StatusBanner>
-        ) : null}
+          ) : null}
 
-        {mcpEnabled ? (
-          <>
-            <form className="button-row" onSubmit={(e) => void handleCreateToken(e)}>
-              <input
-                type="text"
-                value={label}
-                onChange={(e) => setLabel(e.target.value)}
-                maxLength={64}
-                placeholder="令牌名称（例如 my-workstation）"
-                aria-label="新个人令牌名称"
-              />
-              <Button type="submit" variant="secondary" size="sm" pending={creating}>
-                生成新令牌
-              </Button>
-            </form>
-
-            {tokens.length ? (
-              <div className="rwb-ops-stack" aria-label="已签发的个人令牌">
-                {tokens.map((item) => (
-                  <div key={item.id} className="button-row">
-                    <span>
-                      <strong>{item.label}</strong> <code>{item.token_prefix}…</code>{' '}
-                      <span className="muted small">
-                        创建于 {formatEpoch(item.created_at)}
-                        {item.last_used_at ? ` · 最近使用 ${formatEpoch(item.last_used_at)}` : ''}
-                      </span>
+          {!mcpEnabled ? (
+            <div className="rwb-acct-row">
+              <div className="rwb-acct-meta">当前服务器未启用个人令牌。</div>
+            </div>
+          ) : tokens.length === 0 ? (
+            <div className="rwb-acct-row">
+              <div className="rwb-acct-meta">
+                暂无令牌，点击右上角「+ 新建令牌」生成。
+              </div>
+            </div>
+          ) : (
+            tokens.map((item) => {
+              const ts = item.last_used_at || item.created_at;
+              return (
+                <div key={item.id} className="rwb-acct-row">
+                  <div className="rwb-acct-row-main">
+                    <div className="rwb-acct-row-title">
+                      <span>{item.label}</span>
+                      <span className="rwb-acct-meta rwb-acct-mono">{item.token_prefix}</span>
+                    </div>
+                  </div>
+                  <div className="rwb-acct-row-right">
+                    <span
+                      className="rwb-acct-meta rwb-acct-mono"
+                      data-tooltip={
+                        item.last_used_at
+                          ? `最近使用：${formatFullTime(item.last_used_at)}`
+                          : `创建于：${formatFullTime(item.created_at)}`
+                      }
+                    >
+                      {formatRelativeTime(ts)}
                     </span>
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      pending={revokingId === item.id}
+                    <button
+                      type="button"
+                      className="rwb-acct-revoke"
+                      disabled={revokingId === item.id}
                       onClick={() => void handleRevoke(item.id)}
                     >
-                      吊销
-                    </Button>
+                      {revokingId === item.id ? '吊销中…' : '吊销'}
+                    </button>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <p className="muted small">尚未签发个人令牌；点击「生成新令牌」后即可配置本机桥接与 MCP。</p>
-            )}
-          </>
-        ) : (
-          <p className="muted small">当前服务器未启用 MCP/个人令牌功能。</p>
-        )}
-      </div>
-    </GlassCard>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </section>
+    </>
   );
 }
 
 function AccountSection({ props }: { props: AccountHistoryWorkspaceProps }) {
   const user = props.account?.user || null;
+  const userEmail = (user as { email?: string | null } | null)?.email || null;
   const initial = user?.username
     ? Array.from(String(user.username))[0]?.toLocaleUpperCase() || '账'
     : '账';
   const historyHref = sanitizeHref('#/history');
-  const settingsHref = sanitizeHref('#/settings');
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [bridgeBusy, setBridgeBusy] = useState(false);
+
+  const handleRefreshAll = () => {
+    props.onAccountAction?.('refresh');
+    setRefreshTick((n) => n + 1);
+  };
 
   return (
     <div className="rwb-ops-stack">
@@ -601,34 +696,28 @@ function AccountSection({ props }: { props: AccountHistoryWorkspaceProps }) {
       ) : (
         <section className="account-profile" aria-label="账号资料" data-account-profile="">
           <div className="rwb-sticky-page-head">
-            <header className="account-profile-heading rwb-account-heading">
-              <span className="account-avatar rwb-account-avatar" aria-hidden="true">
-                {initial}
-              </span>
-              <div>
-                <h1>{user.username}</h1>
-                <Badge tone={user.role === 'admin' ? 'info' : 'neutral'}>
-                  {user.role === 'admin' ? '管理员' : '用户'}
-                </Badge>
+            <header className="rwb-acct-head">
+              <div className="rwb-acct-id">
+                <span className="rwb-acct-avatar" aria-hidden="true">
+                  {initial}
+                </span>
+                <div className="rwb-acct-identity-copy">
+                  <div className="rwb-acct-name-row">
+                    <h1>{user.username}</h1>
+                    <span className="rwb-acct-role">
+                      {user.role === 'admin' ? '管理员' : '用户'}
+                    </span>
+                  </div>
+                  {userEmail ? <div className="rwb-acct-sub">{userEmail}</div> : null}
+                </div>
               </div>
-              <div className="button-row rwb-account-actions">
-                <RefreshButton
-                  size="sm"
-                  label="刷新状态"
-                  data-account-action="refresh"
-                  onClick={() => props.onAccountAction?.('refresh')}
-                />
-                {historyHref ? (
-                  <a className="rwb-button" data-size="sm" data-account-action="history" href={historyHref}>
-                    研究历史
-                  </a>
-                ) : null}
-                {settingsHref ? (
-                  <a className="rwb-button" data-size="sm" data-account-action="settings" href={settingsHref}>
-                    系统设置
-                  </a>
-                ) : null}
-              </div>
+              <RefreshButton
+                size="sm"
+                label="刷新"
+                loading={bridgeBusy}
+                data-account-action="refresh"
+                onClick={handleRefreshAll}
+              />
             </header>
           </div>
 
@@ -638,32 +727,14 @@ function AccountSection({ props }: { props: AccountHistoryWorkspaceProps }) {
             </StatusBanner>
           ))}
 
-          <GlassCard title="个人空间">
-            <p>会话、附件和报告保存在服务器的个人空间中。</p>
-            <p className="muted">退出登录不会停止正在运行的研究。</p>
-          </GlassCard>
+          <LocalDataBridgeSection
+            mcpEnabled={user.mcp_readonly_enabled === true}
+            refreshTick={refreshTick}
+            onBusyChange={setBridgeBusy}
+          />
 
-          <GlassCard title="已授权应用" data-account-authorized-apps="">
-            <p>
-              管理已授予当前账号只读 MCP 或 DataHub 访问权限的外部客户端，支持随时撤销单个授权。
-            </p>
-            <div className="button-row">
-              {user.mcp_readonly_enabled === true ? (
-                <a className="rwb-button" data-variant="secondary" href={withBase('/mcp/applications')}>
-                  管理已授权应用 ↗
-                </a>
-              ) : (
-                <span className="muted small">
-                  当前未开启入站只读 MCP；开启后可在此管理并撤销已授权应用。
-                </span>
-              )}
-            </div>
-          </GlassCard>
-
-          <LocalDataBridgeCard mcpEnabled={user.mcp_readonly_enabled === true} />
-
-          <p className="account-help muted small">
-            账号由管理员创建。如需修改账号或重置密码，请联系管理员。
+          <p className="rwb-acct-foot">
+            会话与附件保存于服务器个人空间 · 退出登录不中断后台研究
           </p>
         </section>
       )}
