@@ -6,6 +6,7 @@ import asyncio
 import csv
 import io
 import json
+import math
 import os
 import re
 import secrets
@@ -48,6 +49,15 @@ from .fingpt import FinGPTConfig, FinGPTIdentity
 from .origin import validate_origin
 from .plugin_routes import configure as configure_plugins
 from .plugin_routes import router as plugin_router
+from .quota import (
+    QUOTA_EXCEEDED_MESSAGE,
+    QUOTA_MAX_MB,
+    QUOTA_MIN_MB,
+    StorageQuotaTracker,
+    quota_summary,
+    resolve_user_quota_bytes,
+    update_user_governance_fallback,
+)
 from .runtime import RuntimeErrorSafe
 from .security import (
     EXTRA_SECURITY_HEADERS,
@@ -222,6 +232,13 @@ class NewPassword(StrictBody):
     password: str = Field(max_length=1024)
 
 
+class UpdateUserGovernance(StrictBody):
+    quota_mb: int | None = Field(default=None, ge=QUOTA_MIN_MB, le=QUOTA_MAX_MB, strict=True)
+    allow_mcp_harness: bool | None = Field(default=None, strict=True)
+    allow_custom_models: bool | None = Field(default=None, strict=True)
+    expires_at: float | None = Field(default=None)
+
+
 class DiscoveryTrackingControl(StrictBody):
     action: Literal["refresh_status", "pause", "resume"]
     target_user_id: str | None = Field(default=None, min_length=1, max_length=128)
@@ -369,7 +386,9 @@ def create_gateway(
 
     app = FastAPI(title="Research Workbench Private Server", lifespan=lifespan)
     shield = security_shield or GatewaySecurityShield()
+    quota_tracker = StorageQuotaTracker()
     app.state.security_shield = shield
+    app.state.quota_tracker = quota_tracker
     app.state.accounts = accounts
     app.state.pool = pool
 
@@ -850,46 +869,34 @@ def create_gateway(
         return 10
 
     def _user_storage_bytes(user_id: str) -> int:
-        primary_id = _resolve_primary_user_id()
-        target: Path | None = None
-        if primary_id is not None and user_id == primary_id:
-            primary_storage = getattr(getattr(pool, "config", None), "primary_storage", None)
-            data_root = getattr(primary_storage, "data_root", None)
-            if isinstance(data_root, Path):
-                target = data_root
-            else:
-                binding = getattr(pool, "binding", None)
-                data_root = getattr(binding, "data_root", None)
-                if isinstance(data_root, Path):
-                    target = data_root
-        if target is None:
-            cfg = getattr(pool, "config", None) or getattr(
-                getattr(pool, "private_pool", None), "config", None
-            )
-            root = getattr(cfg, "root", None)
-            if isinstance(root, Path):
-                target = root / "users" / user_id
-        if target is None or not target.exists() or target.is_symlink() or not target.is_dir():
-            return 0
-        total = 0
-        stack = [target]
-        while stack:
-            current = stack.pop()
-            try:
-                with os.scandir(current) as entries:
-                    for entry in entries:
-                        try:
-                            if entry.is_symlink():
-                                continue
-                            if entry.is_dir(follow_symlinks=False):
-                                stack.append(Path(entry.path))
-                            elif entry.is_file(follow_symlinks=False):
-                                total += entry.stat(follow_symlinks=False).st_size
-                        except OSError:
-                            continue
-            except OSError:
-                continue
-        return total
+        return quota_tracker.get_used_bytes(user_id, pool)
+
+    def _quota_exceeded_response(used_bytes: int, quota_bytes: int) -> JSONResponse:
+        return JSONResponse(
+            {
+                "error": "storage_quota_exceeded",
+                "message": QUOTA_EXCEEDED_MESSAGE,
+                "used_bytes": int(used_bytes),
+                "quota_bytes": int(quota_bytes),
+            },
+            status_code=507,
+        )
+
+    @staticmethod
+    def _is_quota_gated_proxy_request(method: str, req_path: str) -> bool:
+        if method not in {"POST", "PUT", "PATCH"}:
+            return False
+        if req_path.startswith(("/api/research/data/tools/", "/api/research/probes/")):
+            return False
+        if req_path in {
+            "/api/research/sessions/search",
+            "/api/research/runtime/refresh",
+            "/api/research/runtime/model/test",
+        }:
+            return False
+        return not (
+            req_path.startswith("/api/research/sessions/") and req_path.endswith("/cancel")
+        )
 
     @app.get("/api/server/me")
     async def me(request: Request):
@@ -897,6 +904,9 @@ def create_gateway(
             accounts.active_session_count, request.state.user.id
         )
         gov = await asyncio.to_thread(accounts.get_user_governance, request.state.user.id)
+        used_bytes = await asyncio.to_thread(_user_storage_bytes, request.state.user.id)
+        quota_bytes = resolve_user_quota_bytes(gov.get("quota_bytes"))
+        q_summary = quota_summary(used_bytes, quota_bytes)
         return {
             "fingpt_workspace": fingpt is not None,
             "user": {
@@ -906,6 +916,7 @@ def create_gateway(
             "email": gov["email"],
             "primary": request.state.user.id == _resolve_primary_user_id(),
             "active_sessions": active_sessions,
+            **q_summary,
         }
 
     @app.post("/api/server/me/password")
@@ -1199,6 +1210,8 @@ def create_gateway(
             bridge_online = bool(bridge_raw.get("connected"))
             bridge_sources = list(bridge_raw.get("sources") or [])
             storage_bytes = await asyncio.to_thread(_user_storage_bytes, u.id)
+            quota_bytes = resolve_user_quota_bytes(gov.get("quota_bytes"))
+            q_summary = quota_summary(storage_bytes, quota_bytes)
             enriched_items.append(
                 {
                     **u.public(),
@@ -1216,7 +1229,8 @@ def create_gateway(
                         "sources": bridge_sources,
                     },
                     "storage_bytes": storage_bytes,
-                    "quota_bytes": gov.get("quota_bytes", 524288000),
+                    "quota_bytes": quota_bytes,
+                    "quota_status": q_summary["quota_status"],
                     "allow_mcp_harness": gov.get("allow_mcp_harness", True),
                     "allow_custom_models": gov.get("allow_custom_models", True),
                     "expires_at": gov.get("expires_at"),
@@ -1228,15 +1242,23 @@ def create_gateway(
             1 for item in enriched_items if item["runtime_status"] == "hibernated"
         )
         bridge_online_count = sum(1 for item in enriched_items if item["data_bridge"]["online"])
+        cfg = getattr(pool, "config", None) or getattr(
+            getattr(pool, "private_pool", None), "config", None
+        )
+        pool_payload: dict[str, Any] = {
+            "running_count": running_count,
+            "hibernated_count": hibernated_count,
+            "max_instances": max_instances,
+            "bridge_online_count": bridge_online_count,
+        }
+        if hasattr(cfg, "idle_timeout_seconds"):
+            pool_payload["idle_timeout_seconds"] = getattr(cfg, "idle_timeout_seconds", None)
+        if hasattr(cfg, "evict_lru_on_capacity"):
+            pool_payload["lru_evict"] = bool(getattr(cfg, "evict_lru_on_capacity", False))
         return {
             "items": enriched_items,
             "primary_user_id": primary_user_id,
-            "pool": {
-                "running_count": running_count,
-                "hibernated_count": hibernated_count,
-                "max_instances": max_instances,
-                "bridge_online_count": bridge_online_count,
-            },
+            "pool": pool_payload,
         }
 
     @app.get("/api/server/discovery-tracking-status")
@@ -1465,6 +1487,94 @@ def create_gateway(
         await pool.stop(user.id)
         return {"ok": True}
 
+    @app.post("/api/server/users/{user_id}/hibernate")
+    async def hibernate_user_route(user_id: str, request: Request):
+        admin(request)
+        user = await asyncio.to_thread(accounts.get_user, user_id)
+        hibernate = getattr(pool, "hibernate_user", None)
+        if callable(hibernate):
+            try:
+                result = await hibernate(user.id)
+            except RuntimeErrorSafe as exc:
+                return error(exc.code, exc.status)
+        else:
+            await pool.stop(user.id)
+            result = {"ok": True, "user_id": user.id, "runtime_status": "hibernated"}
+        snap_getter = getattr(pool, "runtime_snapshots", None)
+        snapshots = snap_getter() if callable(snap_getter) else {}
+        snap = snapshots.get(
+            user.id,
+            {
+                "runtime_status": result.get("runtime_status", "hibernated"),
+                "active_requests": 0,
+                "last_used_at": None,
+                "idle_seconds": None,
+            },
+        )
+        return {**result, "snapshot": snap}
+
+    @app.patch("/api/server/users/{user_id}/governance")
+    async def update_user_governance_route(
+        user_id: str, body: UpdateUserGovernance, request: Request
+    ):
+        admin(request)
+        if not body.model_fields_set:
+            return error("invalid_request", 400)
+        if "quota_mb" in body.model_fields_set and body.quota_mb is None:
+            return error("invalid_request", 422)
+        if "allow_mcp_harness" in body.model_fields_set and body.allow_mcp_harness is None:
+            return error("invalid_request", 422)
+        if "allow_custom_models" in body.model_fields_set and body.allow_custom_models is None:
+            return error("invalid_request", 422)
+        update_expires_at = "expires_at" in body.model_fields_set
+        if update_expires_at and body.expires_at is not None and (
+            type(body.expires_at) is bool
+            or not math.isfinite(body.expires_at)
+            or body.expires_at <= 0
+        ):
+            return error("invalid_request", 422)
+        primary_user_id = _resolve_primary_user_id()
+        if primary_user_id is not None and user_id == primary_user_id and (
+            body.allow_mcp_harness is False
+            or (update_expires_at and body.expires_at is not None)
+        ):
+            return error("primary_account_protected", 400)
+
+        updater = getattr(accounts, "update_user_governance", None)
+        if callable(updater):
+            gov = await asyncio.to_thread(
+                updater,
+                user_id,
+                quota_mb=body.quota_mb,
+                allow_mcp_harness=body.allow_mcp_harness,
+                allow_custom_models=body.allow_custom_models,
+                expires_at=body.expires_at,
+                update_expires_at=update_expires_at,
+            )
+        else:
+            gov = await asyncio.to_thread(
+                update_user_governance_fallback,
+                accounts,
+                user_id,
+                quota_mb=body.quota_mb,
+                allow_mcp_harness=body.allow_mcp_harness,
+                allow_custom_models=body.allow_custom_models,
+                expires_at=body.expires_at,
+                update_expires_at=update_expires_at,
+            )
+        used_bytes = await asyncio.to_thread(_user_storage_bytes, user_id)
+        quota_bytes = resolve_user_quota_bytes(gov.get("quota_bytes"))
+        q_summary = quota_summary(used_bytes, quota_bytes)
+        log.info("multiuser_user_governance_updated", target_user_id=user_id)
+        return {
+            "ok": True,
+            "user_id": user_id,
+            **gov,
+            "quota_bytes": quota_bytes,
+            "quota_mb": round(quota_bytes / (1024 * 1024)),
+            **q_summary,
+        }
+
     @app.delete("/api/server/users/{user_id}")
     async def delete_user(user_id: str, request: Request):
         actor = admin(request)
@@ -1612,6 +1722,24 @@ def create_gateway(
         token = _session_token(request)
         if not page_matches(request, user):
             return error("account_changed", 401)
+        quota_remaining: int | None = None
+        quota_used = 0
+        quota_limit = 0
+        if _is_quota_gated_proxy_request(request.method, request.url.path):
+            gov = await asyncio.to_thread(accounts.get_user_governance, user.id)
+            quota_limit = resolve_user_quota_bytes(gov.get("quota_bytes"))
+            quota_used = await asyncio.to_thread(_user_storage_bytes, user.id)
+            if quota_used >= quota_limit:
+                return _quota_exceeded_response(quota_used, quota_limit)
+            raw_cl = request.headers.get("content-length")
+            if raw_cl is not None:
+                try:
+                    cl_val = int(raw_cl)
+                except ValueError:
+                    return error("invalid_request", 400)
+                if quota_used + cl_val > quota_limit:
+                    return _quota_exceeded_response(quota_used, quota_limit)
+            quota_remaining = quota_limit - quota_used
         try:
             backend = await pool.backend_for(user.id)
         except RuntimeErrorSafe as exc:
@@ -1630,6 +1758,8 @@ def create_gateway(
             size += len(chunk)
             if size > MAX_REQUEST_BYTES:
                 return error("request_too_large", 413)
+            if quota_remaining is not None and size > quota_remaining:
+                return _quota_exceeded_response(quota_used, quota_limit)
             parts.append(chunk)
         current = await asyncio.to_thread(accounts.authenticate, token)
         if current is None or current.id != user.id:
@@ -1732,6 +1862,8 @@ def create_gateway(
                     pending.cancel()
                     await asyncio.gather(pending, return_exceptions=True)
                 await response.aclose()
+                if request.method not in {"GET", "HEAD"}:
+                    quota_tracker.invalidate(user.id)
                 if ticket is not None:
                     await pool.request_finished(user.id, ticket)
 

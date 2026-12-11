@@ -336,6 +336,8 @@ class AttachedPool:
         if primary.role != "admin" or not primary.enabled:
             raise RuntimeErrorSafe("legacy_owner_account_invalid")
         self.primary_user_id = primary.id
+        if getattr(private_pool, "primary_user_id", None) is None:
+            private_pool.primary_user_id = primary.id
         self.service_only = getattr(getattr(private_pool, "config", None), "service_only", False)
         if self.service_only:
             storage = private_pool.config.primary_storage
@@ -427,6 +429,27 @@ class AttachedPool:
         if user_id == self.primary_user_id:
             raise AccountError("primary_account_protected", 409)
         await self.private_pool.stop(user_id)
+
+    async def request_started(self, user_id: str, backend: Backend) -> str | None:
+        if user_id == self.primary_user_id and not self.service_only:
+            return None
+        starter = getattr(self.private_pool, "request_started", None)
+        if callable(starter):
+            return await starter(user_id, backend)
+        return None
+
+    async def request_finished(self, user_id: str, ticket: str | None) -> None:
+        if ticket is None or (user_id == self.primary_user_id and not self.service_only):
+            return
+        finisher = getattr(self.private_pool, "request_finished", None)
+        if callable(finisher):
+            await finisher(user_id, ticket)
+
+    async def sweep_idle(self) -> list[str]:
+        sweeper = getattr(self.private_pool, "sweep_idle", None)
+        if callable(sweeper):
+            return await sweeper()
+        return []
 
     def verify_tenant_key(self, user_id: str, provided_key: str) -> bool:
         verify = getattr(self.private_pool, "verify_tenant_key", None)

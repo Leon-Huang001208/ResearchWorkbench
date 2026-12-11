@@ -5936,6 +5936,13 @@ svg.rwb-sp-channel-quick-icon {
   color: var(--text);
 }
 
+.rwb-users-quota-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rwb-users-search,
   .rwb-users-inline-edit,

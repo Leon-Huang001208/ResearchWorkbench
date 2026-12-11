@@ -967,6 +967,59 @@
   margin-block-start: var(--space-0-5);
 }
 
+.rwb-ops-quota-row {
+  display: grid;
+  gap: var(--space-1-5);
+  padding: var(--space-2-5) 0;
+  border-block-end: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  min-width: 0;
+}
+
+.rwb-ops-quota-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rwb-ops-quota-label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.rwb-ops-quota-value {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rwb-ops-quota-track {
+  inline-size: 100%;
+  block-size: 0.25rem;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--line) 85%, transparent);
+  overflow: hidden;
+}
+
+.rwb-ops-quota-fill {
+  block-size: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent, var(--blue));
+  transition: background-color var(--duration-base) var(--ease-standard);
+}
+
+.rwb-ops-quota-fill[data-tone='warning'] {
+  background: var(--color-warning);
+}
+
+.rwb-ops-quota-fill[data-tone='danger'] {
+  background: var(--color-danger);
+}
+
 /* Progress Workspace */
 .rwb-progress-body {
   display: grid;

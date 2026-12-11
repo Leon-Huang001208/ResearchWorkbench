@@ -22,7 +22,14 @@ from research_workbench_entrypoint.resident.gateway_source import verify_local_c
 
 
 def run(root: Path) -> int:
-    from .__main__ import PROJECT, _configured_capacity, _configured_mcp_enabled, _server_context
+    from .__main__ import (
+        PROJECT,
+        _configured_capacity,
+        _configured_mcp_enabled,
+        _resolve_idle_timeout,
+        _resolve_lru_evict,
+        _server_context,
+    )
 
     with _server_context(root):
         import uvicorn
@@ -74,6 +81,8 @@ def run(root: Path) -> int:
             "max_additional_instances",
             "origin",
             "weknora_cookie_isolated",
+            "idle_timeout_seconds",
+            "evict_lru_on_capacity",
         ):
             if key in service_cfg:
                 effective_config[key] = service_cfg[key]
@@ -114,6 +123,16 @@ def run(root: Path) -> int:
         except UpdateBlocked as exc:
             raise RuntimeErrorSafe(str(exc)) from exc
         capacity = _configured_capacity(effective_config)
+        raw_idle = effective_config.get("idle_timeout_seconds")
+        idle_timeout_seconds = (
+            _resolve_idle_timeout(raw_idle)
+            if raw_idle is not None and type(raw_idle) is not bool and isinstance(raw_idle, (int, float))
+            else _resolve_idle_timeout(None)
+        )
+        raw_lru = effective_config.get("evict_lru_on_capacity")
+        evict_lru_on_capacity = (
+            raw_lru if type(raw_lru) is bool else _resolve_lru_evict(None)
+        )
         alphadesk_qa = effective_config.get("alphadesk_qa", False)
         if type(alphadesk_qa) is not bool or (alphadesk_qa and service_only):
             raise RuntimeErrorSafe("server_qa_configuration_invalid")
@@ -161,6 +180,9 @@ def run(root: Path) -> int:
                     primary_storage=primary_storage,
                     gateway_url=f"http://127.0.0.1:{port}",
                     gateway_host=urlsplit(effective_config["origin"]).netloc.lower(),
+                    idle_timeout_seconds=idle_timeout_seconds,
+                    evict_lru_on_capacity=evict_lru_on_capacity,
+                    primary_user_id=getattr(binding, "primary_user_id", None),
                 ),
                 recover=recover,
                 boot_id=boot,

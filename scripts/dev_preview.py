@@ -1424,6 +1424,14 @@ class DevPreviewMiddleware:
             and (tok.get("expires_at") is None or float(tok["expires_at"]) > now_ts)
         )
 
+    @staticmethod
+    def _dev_quota_summary(user_dict: Mapping[str, Any]) -> dict[str, Any]:
+        from app.research_web.multiuser.quota import DEFAULT_USER_QUOTA_BYTES, quota_summary
+
+        used = int(user_dict.get("storage_bytes", 0) or 0)
+        quota = int(user_dict.get("quota_bytes", DEFAULT_USER_QUOTA_BYTES) or DEFAULT_USER_QUOTA_BYTES)
+        return quota_summary(used, quota)
+
     async def _build_dev_users_payload(self) -> dict[str, Any]:
         items: list[dict[str, Any]] = []
         for uid, raw_user in self._dev_users.items():
@@ -1431,6 +1439,8 @@ class DevPreviewMiddleware:
             bridge_online = bool(bridge_raw.get("connected"))
             bridge_sources = list(bridge_raw.get("sources") or [])
             item = dict(raw_user)
+            q_summary = self._dev_quota_summary(item)
+            item["quota_status"] = q_summary["quota_status"]
             item["mcp_tokens_count"] = self._active_dev_tokens_count(uid)
             item["data_bridge"] = {
                 "online": bridge_online,
@@ -1451,6 +1461,8 @@ class DevPreviewMiddleware:
                 "hibernated_count": hibernated_count,
                 "max_instances": 10,
                 "bridge_online_count": bridge_online_count,
+                "idle_timeout_seconds": 1800.0,
+                "lru_evict": True,
             },
             "dev_preview": True,
         }
@@ -1830,8 +1842,9 @@ class DevPreviewMiddleware:
 
         if method == "GET" and path == "/server-static/dev-session.mjs":
             active_user = self._current_dev_user(working_scope)
+            active_quota = self._dev_quota_summary(active_user)
             is_primary = "true" if active_user.get("primary") else "false"
-            user_json = json.dumps(active_user, ensure_ascii=False)
+            user_json = json.dumps({**active_user, **active_quota}, ensure_ascii=False)
             js_content = (
                 "import { mountLegacyAccountMenu } from './account-menu.mjs';\n"
                 "import { mountLegacyAccountWorkspace } from './account-workspace.mjs';\n"
@@ -1840,7 +1853,16 @@ class DevPreviewMiddleware:
                 "globalThis.__RWB_USER_ID__ = user.id;\n"
                 "globalThis.__RWB_FINGPT_WORKSPACE__ = false;\n"
                 "globalThis.__RWB_USER_ROLE__ = user.role;\n"
-                "globalThis.__RWB_ACCOUNT__ = Object.freeze({ username: user.username, email: user.email, role: user.role, primary: Boolean(user.primary), mcp_readonly_enabled: Boolean(user.mcp_readonly_enabled) });\n"
+                "globalThis.__RWB_ACCOUNT__ = Object.freeze({ "
+                "username: user.username, "
+                "email: user.email, "
+                "role: user.role, "
+                "primary: Boolean(user.primary), "
+                "mcp_readonly_enabled: Boolean(user.mcp_readonly_enabled), "
+                "storage_used_bytes: user.storage_used_bytes, "
+                "storage_quota_bytes: user.storage_quota_bytes, "
+                "quota_status: user.quota_status "
+                "});\n"
                 f"document.documentElement.dataset.rwbPrimary = '{is_primary}';\n"
                 "await import('/static/app.mjs');\n"
                 "mountLegacyAccountMenu({ root: document.querySelector('#app'), user, logger: safeLog });\n"
@@ -1928,6 +1950,7 @@ class DevPreviewMiddleware:
                     "fingpt_workspace": False,
                     "active_sessions": int(dev_user.get("active_sessions", 1)),
                     "mcp_readonly_enabled": True,
+                    **self._dev_quota_summary(dev_user),
                     "dev_preview": True,
                 },
             )
@@ -2440,6 +2463,113 @@ class DevPreviewMiddleware:
                     return
                 target_user["runtime_status"] = "stopped"
                 await self._send_json_error(send, 200, {"ok": True, "dev_preview": True})
+                return
+
+            if len(parts) == 2 and parts[1] == "hibernate" and method == "POST":
+                if target_uid == "dev-admin":
+                    await self._send_json_error(
+                        send,
+                        409,
+                        {"error": {"code": "primary_account_protected", "message": "primary_account_protected"}},
+                    )
+                    return
+                if int(target_user.get("active_requests", 0) or 0) > 0:
+                    await self._send_json_error(
+                        send,
+                        409,
+                        {"error": {"code": "runtime_busy", "message": "runtime_busy"}},
+                    )
+                    return
+                target_user["runtime_status"] = "hibernated"
+                await self._send_json_error(
+                    send,
+                    200,
+                    {
+                        "ok": True,
+                        "user_id": target_uid,
+                        "runtime_status": "hibernated",
+                        "already_stopped": False,
+                        "snapshot": {
+                            "runtime_status": "hibernated",
+                            "active_requests": 0,
+                            "last_used_at": target_user.get("last_active_at"),
+                            "idle_seconds": 0.0,
+                        },
+                        "dev_preview": True,
+                    },
+                )
+                return
+
+            if len(parts) == 2 and parts[1] == "governance" and method == "PATCH":
+                body = await self._read_json_body(receive)
+                allowed_keys = {"quota_mb", "allow_mcp_harness", "allow_custom_models", "expires_at"}
+                if not body or not set(body.keys()).issubset(allowed_keys):
+                    await self._send_json_error(
+                        send, 400, {"error": {"code": "invalid_request", "message": "invalid_request"}}
+                    )
+                    return
+                if "quota_mb" in body:
+                    q_mb = body["quota_mb"]
+                    if type(q_mb) is not int or not 50 <= q_mb <= 51200:
+                        await self._send_json_error(
+                            send, 422, {"error": {"code": "invalid_request", "message": "invalid_request"}}
+                        )
+                        return
+                    target_user["quota_bytes"] = q_mb * 1024 * 1024
+                if "allow_mcp_harness" in body:
+                    if type(body["allow_mcp_harness"]) is not bool:
+                        await self._send_json_error(
+                            send, 422, {"error": {"code": "invalid_request", "message": "invalid_request"}}
+                        )
+                        return
+                    if target_uid == "dev-admin" and not body["allow_mcp_harness"]:
+                        await self._send_json_error(
+                            send,
+                            400,
+                            {"error": {"code": "primary_account_protected", "message": "primary_account_protected"}},
+                        )
+                        return
+                    target_user["allow_mcp_harness"] = body["allow_mcp_harness"]
+                if "allow_custom_models" in body:
+                    if type(body["allow_custom_models"]) is not bool:
+                        await self._send_json_error(
+                            send, 422, {"error": {"code": "invalid_request", "message": "invalid_request"}}
+                        )
+                        return
+                    target_user["allow_custom_models"] = body["allow_custom_models"]
+                if "expires_at" in body:
+                    exp = body["expires_at"]
+                    if exp is not None and (
+                        type(exp) is bool or not isinstance(exp, (int, float)) or exp <= 0
+                    ):
+                        await self._send_json_error(
+                            send, 422, {"error": {"code": "invalid_request", "message": "invalid_request"}}
+                        )
+                        return
+                    if target_uid == "dev-admin" and exp is not None:
+                        await self._send_json_error(
+                            send,
+                            400,
+                            {"error": {"code": "primary_account_protected", "message": "primary_account_protected"}},
+                        )
+                        return
+                    target_user["expires_at"] = float(exp) if exp is not None else None
+                q_summary = self._dev_quota_summary(target_user)
+                await self._send_json_error(
+                    send,
+                    200,
+                    {
+                        "ok": True,
+                        "user_id": target_uid,
+                        "quota_bytes": target_user["quota_bytes"],
+                        "quota_mb": round(target_user["quota_bytes"] / (1024 * 1024)),
+                        **q_summary,
+                        "allow_mcp_harness": target_user.get("allow_mcp_harness", True),
+                        "allow_custom_models": target_user.get("allow_custom_models", True),
+                        "expires_at": target_user.get("expires_at"),
+                        "dev_preview": True,
+                    },
+                )
                 return
 
             if len(parts) == 2 and parts[1] == "mcp-tokens" and method == "GET":

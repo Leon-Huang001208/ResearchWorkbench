@@ -25,7 +25,7 @@ import type {
 type UserFilterStatus = 'all' | 'running' | 'disabled';
 
 interface ConfirmPendingAction {
-  kind: 'force-logout' | 'toggle' | 'delete';
+  kind: 'force-logout' | 'toggle' | 'delete' | 'hibernate';
   user: ServerUserItem;
 }
 
@@ -49,6 +49,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   cannot_force_logout_self: '不能强退当前登录会话。',
   user_not_found: '目标用户不存在或已被删除。',
   mcp_disabled: '当前环境未启用 MCP 令牌服务。',
+  runtime_busy: '该用户有进行中的请求，暂无法休眠。',
+  invalid_quota: '空间配额须在 50 至 51200 MB 之间。',
 };
 
 function readBasePath(): string {
@@ -230,6 +232,12 @@ export function UsersManagementTab({
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordError, setPasswordError] = useState('');
 
+  // Quota modal (M2)
+  const [quotaTarget, setQuotaTarget] = useState<ServerUserItem | null>(null);
+  const [quotaMbInput, setQuotaMbInput] = useState('500');
+  const [quotaBusy, setQuotaBusy] = useState(false);
+  const [quotaError, setQuotaError] = useState('');
+
   // MCP Tokens modal
   const [tokensTarget, setTokensTarget] = useState<ServerUserItem | null>(null);
   const [tokensLoading, setTokensLoading] = useState(false);
@@ -296,11 +304,20 @@ export function UsersManagementTab({
     const bridgeOnlineCount =
       poolSummary?.bridge_online_count ??
       users.filter((u) => u.data_bridge?.online).length;
+    const idleTimeoutSec = (poolSummary as { idle_timeout_seconds?: number | null } | null)
+      ?.idle_timeout_seconds;
+    const idleTimeoutLabel =
+      typeof idleTimeoutSec === 'number' && Number.isFinite(idleTimeoutSec) && idleTimeoutSec > 0
+        ? idleTimeoutSec >= 60
+          ? `${Math.round(idleTimeoutSec / 60)}m`
+          : `${Math.round(idleTimeoutSec)}s`
+        : null;
     return {
       runningCount,
       maxInstances,
       bridgeOnlineCount,
       totalCount: users.length,
+      idleTimeoutLabel,
     };
   }, [poolSummary, users]);
 
@@ -472,6 +489,52 @@ export function UsersManagementTab({
     }
   };
 
+  const openQuotaModal = (user: ServerUserItem) => {
+    const defaultMb =
+      typeof user.quota_bytes === 'number' && Number.isFinite(user.quota_bytes) && user.quota_bytes > 0
+        ? Math.max(50, Math.round(user.quota_bytes / (1024 * 1024)))
+        : 500;
+    setQuotaTarget(user);
+    setQuotaMbInput(String(defaultMb));
+    setQuotaError('');
+  };
+
+  const handleQuotaSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!quotaTarget || quotaBusy) return;
+    setQuotaError('');
+    const parsed = Number(quotaMbInput.trim());
+    if (!Number.isInteger(parsed) || parsed < 50 || parsed > 51200) {
+      setQuotaError('请输入 50 至 51200 之间的整数配额（MB）。');
+      return;
+    }
+    setQuotaBusy(true);
+    try {
+      const res = await apiFetch(
+        `/api/server/users/${encodeURIComponent(quotaTarget.id)}/governance`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ quota_mb: parsed }),
+        },
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setQuotaError(resolveErrorMessage(data, '保存空间配额失败，请重试。'));
+        return;
+      }
+      notifyToast(`已将 ${quotaTarget.username} 的空间配额调整为 ${parsed} MB`, {
+        tone: 'success',
+      });
+      setQuotaTarget(null);
+      await loadUsers({ silent: true });
+    } catch (err) {
+      setQuotaError(err instanceof Error ? err.message : '保存空间配额失败，请重试。');
+    } finally {
+      setQuotaBusy(false);
+    }
+  };
+
   const openPasswordModal = (user: ServerUserItem) => {
     setPasswordTarget(user);
     setPasswordInput('');
@@ -625,6 +688,24 @@ export function UsersManagementTab({
           `已强制 ${user.username} 下线（撤销 ${data?.revoked_sessions ?? 0} 个会话）`,
           { tone: 'info' },
         );
+        setConfirmPending(null);
+        await loadUsers({ silent: true });
+        return;
+      }
+      if (kind === 'hibernate') {
+        const res = await apiFetch(
+          `/api/server/users/${encodeURIComponent(user.id)}/hibernate`,
+          { method: 'POST' },
+        );
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          const msg = resolveErrorMessage(data, '休眠实例失败，请重试。');
+          setActionError(msg);
+          notifyToast(msg, { tone: 'error' });
+          setConfirmPending(null);
+          return;
+        }
+        notifyToast(`已休眠 ${user.username} 的运行实例`, { tone: 'info' });
         setConfirmPending(null);
         await loadUsers({ silent: true });
         return;
@@ -790,6 +871,32 @@ export function UsersManagementTab({
           ),
         actions: (
           <div className="rwb-users-row-actions">
+            {user.enabled && user.runtime_status === 'running' ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busyRow || isPrimary || isSelf}
+                data-tooltip={
+                  isPrimary
+                    ? '主控账号不可休眠'
+                    : isSelf
+                      ? '不能休眠当前账号'
+                      : '休眠实例以释放内存'
+                }
+                onClick={() => setConfirmPending({ kind: 'hibernate', user })}
+              >
+                休眠
+              </Button>
+            ) : null}
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busyRow}
+              data-tooltip="调整个人服务端空间配额"
+              onClick={() => openQuotaModal(user)}
+            >
+              配额
+            </Button>
             {activeSessions > 0 && !isSelf ? (
               <Button
                 variant="ghost"
@@ -849,6 +956,7 @@ export function UsersManagementTab({
           <h2 className="rwb-users-title">用户管理</h2>
           <span className="rwb-users-summary-pill rwb-users-mono">
             活跃租户 {summary.runningCount} / {summary.maxInstances} · 本机数据源在线 {summary.bridgeOnlineCount} · 共 {summary.totalCount} 人
+            {summary.idleTimeoutLabel ? ` · 空闲休眠 ${summary.idleTimeoutLabel}` : ''}
           </span>
         </div>
         <div className="rwb-users-header-actions">
@@ -1391,6 +1499,77 @@ export function UsersManagementTab({
         </div>
       </GlassModal>
 
+      {/* Quota Modal */}
+      <GlassModal
+        title={quotaTarget ? `空间配额 · ${quotaTarget.username}` : '空间配额'}
+        open={Boolean(quotaTarget)}
+        size="sm"
+        onClose={() => {
+          if (!quotaBusy) {
+            setQuotaTarget(null);
+            setQuotaError('');
+          }
+        }}
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={quotaBusy}
+              onClick={() => {
+                setQuotaTarget(null);
+                setQuotaError('');
+              }}
+            >
+              取消
+            </Button>
+            <Button
+              type="submit"
+              form="rwb-users-quota-form"
+              variant="primary"
+              size="sm"
+              pending={quotaBusy}
+            >
+              保存配额
+            </Button>
+          </>
+        }
+      >
+        <form id="rwb-users-quota-form" className="rwb-users-modal-form" onSubmit={handleQuotaSubmit}>
+          {quotaError ? <StatusBanner tone="danger">{quotaError}</StatusBanner> : null}
+          <Field label="空间配额 (MB)" description="范围 50 – 51200 MB（50 GB），默认 500 MB。" required>
+            {(attrs) => (
+              <input
+                {...attrs}
+                type="number"
+                min={50}
+                max={51200}
+                step={1}
+                value={quotaMbInput}
+                onChange={(e) => setQuotaMbInput(e.currentTarget.value)}
+              />
+            )}
+          </Field>
+          <div className="rwb-users-quota-presets" role="group" aria-label="快捷配额预设">
+            {[500, 1024, 2048].map((presetMb) => {
+              const active = Number(quotaMbInput) === presetMb;
+              return (
+                <Button
+                  key={presetMb}
+                  size="sm"
+                  variant={active ? 'secondary' : 'ghost'}
+                  pressed={active}
+                  disabled={quotaBusy}
+                  onClick={() => setQuotaMbInput(String(presetMb))}
+                >
+                  {presetMb} MB
+                </Button>
+              );
+            })}
+          </div>
+        </form>
+      </GlassModal>
+
       {/* Confirm Destructive Action Modal */}
       <GlassModal
         title={
@@ -1398,7 +1577,9 @@ export function UsersManagementTab({
             ? '确认删除用户'
             : confirmPending?.kind === 'force-logout'
               ? '确认强制下线'
-              : '确认禁用账号'
+              : confirmPending?.kind === 'hibernate'
+                ? '确认休眠实例'
+                : '确认禁用账号'
         }
         open={Boolean(confirmPending)}
         size="sm"
@@ -1416,7 +1597,7 @@ export function UsersManagementTab({
               取消
             </Button>
             <Button
-              variant="danger"
+              variant={confirmPending?.kind === 'hibernate' ? 'primary' : 'danger'}
               size="sm"
               pending={confirmBusy}
               onClick={() => void executeConfirmedAction()}
@@ -1425,7 +1606,9 @@ export function UsersManagementTab({
                 ? '确认删除'
                 : confirmPending?.kind === 'force-logout'
                   ? '确认强退'
-                  : '确认禁用'}
+                  : confirmPending?.kind === 'hibernate'
+                    ? '确认休眠'
+                    : '确认禁用'}
             </Button>
           </>
         }
@@ -1435,7 +1618,9 @@ export function UsersManagementTab({
             ? `确定永久删除用户「${confirmPending.user.username}」？其全部会话与 MCP 令牌将被立即撤销。`
             : confirmPending?.kind === 'force-logout'
               ? `确定强制「${confirmPending.user.username}」下线？将撤销其全部 ${confirmPending.user.active_sessions ?? 0} 个登录会话。`
-              : `确定禁用「${confirmPending?.user.username ?? ''}」？禁用后将撤销其登录并停止运行实例。`}
+              : confirmPending?.kind === 'hibernate'
+                ? `确定休眠「${confirmPending.user.username}」的运行实例？内存将被释放，用户下次访问时自动拉起。`
+                : `确定禁用「${confirmPending?.user.username ?? ''}」？禁用后将撤销其登录并停止运行实例。`}
         </p>
       </GlassModal>
     </div>
