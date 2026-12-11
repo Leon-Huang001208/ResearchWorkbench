@@ -402,6 +402,27 @@ class AttachedPool:
             **({"execution_mode": "external"} if self.service_only else {}),
         }
 
+    def runtime_snapshots(self) -> dict[str, dict]:
+        getter = getattr(self.private_pool, "runtime_snapshots", None)
+        snaps = dict(getter()) if callable(getter) else {}
+        if not self.service_only and self.primary_user_id not in snaps:
+            snaps[self.primary_user_id] = {
+                "runtime_status": "running" if self._verified_at else "stopped",
+                "active_requests": 0,
+                "last_used_at": None,
+                "idle_seconds": None,
+            }
+        return snaps
+
+    async def hibernate_user(self, user_id: str) -> dict:
+        if user_id == self.primary_user_id:
+            raise AccountError("primary_account_protected", 409)
+        hibernate = getattr(self.private_pool, "hibernate_user", None)
+        if not callable(hibernate):
+            await self.private_pool.stop(user_id)
+            return {"ok": True, "user_id": user_id, "runtime_status": "hibernated"}
+        return await hibernate(user_id)
+
     async def stop(self, user_id: str) -> None:
         if user_id == self.primary_user_id:
             raise AccountError("primary_account_protected", 409)

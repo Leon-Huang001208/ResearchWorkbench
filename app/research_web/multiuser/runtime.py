@@ -83,6 +83,8 @@ class _Instance:
     backend: Backend
     children: list
     generation: str = field(default_factory=lambda: uuid4().hex)
+    last_activity_mono: float = field(default_factory=time.monotonic)
+    last_activity_wall: float = field(default_factory=time.time)
 
 
 def _directory(path: Path, *, create=True) -> None:
@@ -272,6 +274,7 @@ class RuntimePool:
         self.boot_id = boot_id
         self._lock = asyncio.Lock()
         self._instances: dict[str, _Instance] = {}
+        self._hibernated_users: set[str] = set()
         self._plugin_frozen: set[str] = set()
         self._request_tickets: dict[str, set[str]] = {}
         self._restart_results: dict[tuple[str, str, str], dict] = {}
@@ -561,12 +564,16 @@ class RuntimePool:
             if existing := self._instances.get(user):
                 if any(child.poll() is not None for child in existing.children):
                     raise RuntimeErrorSafe("runtime_process_exited")
+                existing.last_activity_mono = time.monotonic()
+                existing.last_activity_wall = time.time()
+                self._hibernated_users.discard(user)
                 if user in self.discovery_restoration:
                     self.discovery_restoration[user] = {"status": "restored"}
                 return existing.backend
             if len(self._instances) >= self.config.max_instances:
                 raise RuntimeErrorSafe("runtime_capacity_exceeded")
             backend = await self._start(user)
+            self._hibernated_users.discard(user)
             if user in self.discovery_restoration:
                 self.discovery_restoration[user] = {"status": "restored"}
             return backend
@@ -730,6 +737,9 @@ class RuntimePool:
             self._record(entry)
             await self._wait_backend(entry, deadline)
             self._instances[user] = entry
+            entry.last_activity_mono = time.monotonic()
+            entry.last_activity_wall = time.time()
+            self._hibernated_users.discard(user)
             self._audit(user, "runtime_ready")
             return entry.backend
         except BaseException as exc:
@@ -877,12 +887,17 @@ class RuntimePool:
                 raise RuntimeErrorSafe("runtime_generation_changed", 409)
             ticket = uuid4().hex
             self._request_tickets.setdefault(user, set()).add(ticket)
+            entry.last_activity_mono = time.monotonic()
+            entry.last_activity_wall = time.time()
             return ticket
 
     async def request_finished(self, user_id: str, ticket: str) -> None:
         user = self._user(user_id)
         async with self._lock:
             self._request_tickets.setdefault(user, set()).discard(ticket)
+            if entry := self._instances.get(user):
+                entry.last_activity_mono = time.monotonic()
+                entry.last_activity_wall = time.time()
 
     def _restart_identity(self, entry):
         self._assert_pool()
@@ -1122,11 +1137,70 @@ class RuntimePool:
             if not completed:
                 self._audit(user, "plugin_runtime_restart_deferred")
 
+    def runtime_snapshots(self) -> dict[str, dict]:
+        now_mono = time.monotonic()
+        snapshots: dict[str, dict] = {}
+        for user, entry in list(self._instances.items()):
+            alive = all(child.poll() is None for child in entry.children)
+            active_requests = len(self._request_tickets.get(user, ()))
+            idle_seconds = max(0.0, now_mono - entry.last_activity_mono)
+            snapshots[user] = {
+                "runtime_status": "running" if alive else "stopped",
+                "active_requests": active_requests,
+                "last_used_at": entry.last_activity_wall,
+                "idle_seconds": round(idle_seconds, 2),
+            }
+        for user in list(self._hibernated_users):
+            if user not in snapshots:
+                snapshots[user] = {
+                    "runtime_status": "hibernated",
+                    "active_requests": 0,
+                    "last_used_at": None,
+                    "idle_seconds": None,
+                }
+        return snapshots
+
+    async def hibernate_user(self, user_id: str) -> dict:
+        user = self._user(user_id)
+        async with self._lock:
+            if user in self._plugin_frozen:
+                raise RuntimeErrorSafe("runtime_restart_deferred", 409)
+            entry = self._instances.get(user)
+            if entry is None:
+                status = "hibernated" if user in self._hibernated_users else "stopped"
+                return {
+                    "ok": True,
+                    "user_id": user,
+                    "runtime_status": status,
+                    "already_stopped": True,
+                }
+            if self._request_tickets.get(user):
+                raise RuntimeErrorSafe("runtime_busy", 409)
+            cleanup = asyncio.create_task(self._dispose(entry))
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                await cleanup
+                del self._instances[user]
+                raise
+            except (OSError, ValueError) as exc:
+                raise RuntimeErrorSafe("runtime_stop_unverified") from exc
+            del self._instances[user]
+            self._hibernated_users.add(user)
+            log.info("multiuser_runtime_hibernated", user_id=user)
+            return {
+                "ok": True,
+                "user_id": user,
+                "runtime_status": "hibernated",
+                "already_stopped": False,
+            }
+
     async def stop(self, user_id: str) -> None:
         user = self._user(user_id)
         async with self._lock:
             if user in self._plugin_frozen:
                 raise RuntimeErrorSafe("runtime_restart_deferred", 409)
+            self._hibernated_users.discard(user)
             if entry := self._instances.get(user):
                 cleanup = asyncio.create_task(self._dispose(entry))
                 try:

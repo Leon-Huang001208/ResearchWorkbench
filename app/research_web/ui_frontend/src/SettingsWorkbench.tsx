@@ -17,7 +17,12 @@ import { hasShellIcon, ShellIcon } from './icons';
 import { LocalDataBridgeSection, TenantLocalDataSourcesPanel } from './AccountHistoryWorkspace';
 import { OperationsWorkspace } from './OperationsWorkspace';
 import { ProgressWorkspace } from './ProgressWorkspace';
-import type { OperationsWorkspaceProps, ProgressWorkspaceProps } from './workspace-types';
+import { UsersManagementTab } from './UsersManagementTab';
+import type {
+  AccountGovernancePermissions,
+  OperationsWorkspaceProps,
+  ProgressWorkspaceProps,
+} from './workspace-types';
 import './styles/settings-panel.css';
 
 export type SettingsSectionId =
@@ -181,7 +186,17 @@ export interface RuntimeDiagnosticData {
 export interface SettingsWorkbenchProps {
   section: SettingsSectionId;
   sections: SettingsSectionMeta[];
-  account: { username?: string; role?: string; primary?: boolean; mcp_readonly_enabled?: boolean } | null;
+  account: {
+    username?: string;
+    role?: string;
+    primary?: boolean;
+    mcp_readonly_enabled?: boolean;
+    email?: string | null;
+    storage_used_bytes?: number;
+    storage_quota_bytes?: number;
+    quota_status?: 'normal' | 'warning' | 'exceeded' | string;
+    permissions?: AccountGovernancePermissions;
+  } | null;
   busy: boolean;
   appearanceFields: AppearanceChoice[];
   appearanceSync?: AppearanceSyncState;
@@ -8064,6 +8079,7 @@ export function SettingsWorkbench({
     general: '默认首页 应用内通知 删除前确认 工作台 偏好 授权 home notice',
     appearance: '主题 浅色 深色 暗黑 跟随系统 预设 玫瑰 鸢尾 森林 海洋 暖橙 磨砂 玻璃 透明度 对比度 字体 等宽数字 涨跌配色 红涨绿跌 theme dark light font contrast',
     chart: 'k线 图表 副图 技术指标 macd kdj rsi boll ma ema wr cci atr obv 筹码分布 方案 预设 candle indicator chip',
+    users: '用户 账号 成员 权限 令牌 邮箱 批量 导入 强退 删除 租户 users',
     data: '数据源 wind 万得 天软 tinysoft 同花顺 ifind 华安 国金 道乐 tikhub 中金 公开来源 akshare 东财 新浪 腾讯 宏观 央行 行情 基金 商品 api key',
     knowledge: '知识库 weknora 研报 同步目录 入库 数据仓 postgresql pg mysql 数据库 warehouse',
     channels: '通知 渠道 飞书 企微 企业微信 钉钉 邮件 email webhook 推送 feishu wecom dingtalk',
@@ -8329,7 +8345,13 @@ export function SettingsWorkbench({
               ) : null}
 
               {activeId === 'users' ? (
-                <div data-account-management-slot="" className="rwb-island-host" />
+                <div
+                  data-account-management-slot=""
+                  data-rwb-react-users="true"
+                  className="rwb-island-host"
+                >
+                  <UsersManagementTab currentAccount={account} />
+                </div>
               ) : null}
 
               {activeId === 'model' ? (

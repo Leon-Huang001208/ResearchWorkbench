@@ -2759,3 +2759,79 @@ export interface OverlaysHostProps {
   onScenarioIndependent?: () => void;
   onScenarioClose?: () => void;
 }
+
+export interface AccountGovernancePermissions {
+  allow_mcp_harness: boolean;
+  allow_custom_models: boolean;
+  expires_at: number | null;
+}
+
+export interface ServerUserDataBridge {
+  online: boolean;
+  platform?: string | null;
+  sources_count: number;
+  sources?: string[];
+}
+
+export interface ServerUserItem {
+  id: string;
+  username: string;
+  email?: string | null;
+  role: 'admin' | 'user' | string;
+  enabled: boolean;
+  primary?: boolean;
+  active_sessions?: number;
+  mcp_tokens_count?: number;
+  last_active_at?: number | null;
+  runtime_status?: 'running' | 'hibernated' | 'stopped' | string;
+  data_bridge?: ServerUserDataBridge | null;
+  storage_bytes?: number;
+  quota_bytes?: number;
+  allow_mcp_harness?: boolean;
+  allow_custom_models?: boolean;
+  expires_at?: number | null;
+}
+
+export interface ServerUserPoolSummary {
+  running_count: number;
+  hibernated_count?: number;
+  max_instances: number;
+  bridge_online_count: number;
+}
+
+export interface ServerUsersResponse {
+  items: ServerUserItem[];
+  primary_user_id: string | null;
+  pool?: ServerUserPoolSummary | null;
+}
+
+export interface ServerMCPTokenItem {
+  id: string;
+  label: string;
+  token_prefix: string;
+  created_at: number | string;
+  expires_at?: number | string | null;
+  last_used_at?: number | string | null;
+  last_client_hint?: string | null;
+  revoked: boolean;
+}
+
+export interface ServerBatchCreateCreatedItem {
+  id: string;
+  username: string;
+  email?: string | null;
+  role: string;
+  temporary_password?: string;
+}
+
+export interface ServerBatchCreateErrorItem {
+  line?: number;
+  username?: string;
+  error: string;
+}
+
+export interface ServerBatchCreateResponse {
+  created: ServerBatchCreateCreatedItem[];
+  errors: ServerBatchCreateErrorItem[];
+}
+

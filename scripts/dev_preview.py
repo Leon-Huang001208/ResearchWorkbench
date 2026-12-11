@@ -5,15 +5,18 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import csv
 import errno
 import fcntl
 import gzip
 import hashlib
 import http.client
+import io
 import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -1249,6 +1252,7 @@ class DevPreviewMiddleware:
             self._expected_port = None
             self._expected_authority = None
             self._base_private_origin = None
+        now_ts = time.time()
         self._dev_users: dict[str, dict[str, Any]] = {
             "dev-admin": {
                 "id": "dev-admin",
@@ -1259,6 +1263,21 @@ class DevPreviewMiddleware:
                 "active": True,
                 "primary": True,
                 "mcp_readonly_enabled": True,
+                "active_sessions": 1,
+                "last_active_at": now_ts,
+                "runtime_status": "running",
+                "data_bridge": {
+                    "online": False,
+                    "connected": False,
+                    "platform": None,
+                    "sources_count": 0,
+                    "sources": [],
+                },
+                "storage_bytes": 24 * 1024 * 1024,
+                "quota_bytes": 524288000,
+                "allow_mcp_harness": True,
+                "allow_custom_models": True,
+                "expires_at": None,
             },
             "dev-user": {
                 "id": "dev-user",
@@ -1269,6 +1288,21 @@ class DevPreviewMiddleware:
                 "active": True,
                 "primary": False,
                 "mcp_readonly_enabled": True,
+                "active_sessions": 1,
+                "last_active_at": now_ts - 300.0,
+                "runtime_status": "running",
+                "data_bridge": {
+                    "online": False,
+                    "connected": False,
+                    "platform": None,
+                    "sources_count": 0,
+                    "sources": [],
+                },
+                "storage_bytes": 12 * 1024 * 1024,
+                "quota_bytes": 524288000,
+                "allow_mcp_harness": True,
+                "allow_custom_models": True,
+                "expires_at": None,
             },
         }
         self._dev_mcp_tokens: dict[str, list[dict[str, Any]]] = {
@@ -1276,6 +1310,7 @@ class DevPreviewMiddleware:
             "dev-user": [],
         }
         self._dev_mcp_raw_tokens: dict[str, str] = {}
+        self._dev_mcp_raw_by_id: dict[str, str] = {}
         self._dev_user_model_profiles: list[dict[str, Any]] = []
         self._dev_user_active_profile_id: str | None = None
         from app.research_web.multiuser.data_bridge import LocalDataBridgeBroker
@@ -1351,6 +1386,7 @@ class DevPreviewMiddleware:
         bucket = self._dev_mcp_tokens.setdefault(user_id, [])
         bucket.insert(0, item)
         self._dev_mcp_raw_tokens[raw_token] = user_id
+        self._dev_mcp_raw_by_id[token_id] = raw_token
         return raw_token, item
 
     def _bearer_dev_user_id(self, scope: dict[str, Any]) -> str | None:
@@ -1360,6 +1396,64 @@ class DevPreviewMiddleware:
                 if raw.lower().startswith("bearer "):
                     return self._dev_mcp_raw_tokens.get(raw[7:].strip())
         return None
+
+    @staticmethod
+    async def _read_json_body(
+        receive: Callable[[], Awaitable[dict[str, Any]]],
+    ) -> dict[str, Any]:
+        chunks: list[bytes] = []
+        while True:
+            msg = await receive()
+            chunks.append(msg.get("body", b""))
+            if not msg.get("more_body", False):
+                break
+        if not chunks:
+            return {}
+        try:
+            parsed = json.loads(b"".join(chunks).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+
+    def _active_dev_tokens_count(self, user_id: str) -> int:
+        now_ts = time.time()
+        return sum(
+            1
+            for tok in self._dev_mcp_tokens.get(user_id, [])
+            if not tok.get("revoked")
+            and (tok.get("expires_at") is None or float(tok["expires_at"]) > now_ts)
+        )
+
+    async def _build_dev_users_payload(self) -> dict[str, Any]:
+        items: list[dict[str, Any]] = []
+        for uid, raw_user in self._dev_users.items():
+            bridge_raw = await self._dev_data_bridge.status(uid)
+            bridge_online = bool(bridge_raw.get("connected"))
+            bridge_sources = list(bridge_raw.get("sources") or [])
+            item = dict(raw_user)
+            item["mcp_tokens_count"] = self._active_dev_tokens_count(uid)
+            item["data_bridge"] = {
+                "online": bridge_online,
+                "connected": bridge_online,
+                "platform": bridge_raw.get("host_platform"),
+                "sources_count": len(bridge_sources),
+                "sources": bridge_sources,
+            }
+            items.append(item)
+        running_count = sum(1 for item in items if item.get("runtime_status") == "running")
+        hibernated_count = sum(1 for item in items if item.get("runtime_status") == "hibernated")
+        bridge_online_count = sum(1 for item in items if item["data_bridge"]["online"])
+        return {
+            "items": items,
+            "primary_user_id": "dev-admin",
+            "pool": {
+                "running_count": running_count,
+                "hibernated_count": hibernated_count,
+                "max_instances": 10,
+                "bridge_online_count": bridge_online_count,
+            },
+            "dev_preview": True,
+        }
 
     def _isolated_dev_user_response(
         self, method: str, path: str
@@ -1829,9 +1923,10 @@ class DevPreviewMiddleware:
                 200,
                 {
                     "user": dev_user,
+                    "email": dev_user.get("email"),
                     "primary": is_primary,
                     "fingpt_workspace": False,
-                    "active_sessions": 1,
+                    "active_sessions": int(dev_user.get("active_sessions", 1)),
                     "mcp_readonly_enabled": True,
                     "dev_preview": True,
                 },
@@ -2037,15 +2132,362 @@ class DevPreviewMiddleware:
                 send, 200, {"ok": True, "revoked": 0, "active_sessions": 1, "dev_preview": True}
             )
             return
-        if method == "GET" and path == "/api/server/users":
+        if path == "/api/server/users" or path.startswith("/api/server/users/"):
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            if dev_user.get("role") != "admin":
+                await self._send_json_error(
+                    send,
+                    403,
+                    {"error": {"code": "administrator_required", "message": "administrator_required"}},
+                )
+                return
+            if method == "GET" and path == "/api/server/users":
+                await self._send_json_error(send, 200, await self._build_dev_users_payload())
+                return
+            if method == "POST" and path == "/api/server/users":
+                body = await self._read_json_body(receive)
+                username = str(body.get("username") or "").strip().lower()
+                password = str(body.get("password") or "")
+                role = str(body.get("role") or "user").strip() or "user"
+                raw_email = body.get("email")
+                email = str(raw_email).strip().lower() if isinstance(raw_email, str) and raw_email.strip() else None
+                if not re.fullmatch(r"[a-z][a-z0-9_.-]{2,63}", username):
+                    await self._send_json_error(
+                        send, 400, {"error": {"code": "invalid_username", "message": "invalid_username"}}
+                    )
+                    return
+                if len(password) < 8:
+                    await self._send_json_error(
+                        send, 400, {"error": {"code": "invalid_password", "message": "invalid_password"}}
+                    )
+                    return
+                if role not in {"admin", "user"}:
+                    await self._send_json_error(
+                        send, 400, {"error": {"code": "invalid_role", "message": "invalid_role"}}
+                    )
+                    return
+                if any(u.get("username") == username for u in self._dev_users.values()):
+                    await self._send_json_error(
+                        send, 409, {"error": {"code": "username_exists", "message": "username_exists"}}
+                    )
+                    return
+                if email and any(u.get("email") == email for u in self._dev_users.values()):
+                    await self._send_json_error(
+                        send, 409, {"error": {"code": "email_exists", "message": "email_exists"}}
+                    )
+                    return
+                uid = f"dev-{secrets.token_hex(6)}"
+                new_user = {
+                    "id": uid,
+                    "username": username,
+                    "email": email,
+                    "role": role,
+                    "enabled": True,
+                    "active": True,
+                    "primary": False,
+                    "mcp_readonly_enabled": True,
+                    "active_sessions": 0,
+                    "last_active_at": None,
+                    "runtime_status": "stopped",
+                    "data_bridge": {
+                        "online": False,
+                        "connected": False,
+                        "platform": None,
+                        "sources_count": 0,
+                        "sources": [],
+                    },
+                    "storage_bytes": 0,
+                    "quota_bytes": 524288000,
+                    "allow_mcp_harness": True,
+                    "allow_custom_models": True,
+                    "expires_at": None,
+                }
+                self._dev_users[uid] = new_user
+                self._dev_mcp_tokens[uid] = []
+                await self._send_json_error(send, 201, {"user": dict(new_user), "dev_preview": True})
+                return
+            if method == "POST" and path == "/api/server/users/batch":
+                body = await self._read_json_body(receive)
+                items_in = body.get("items")
+                csv_text = body.get("csv_text")
+                rows_to_create: list[tuple[int, str, str | None, str, str | None]] = []
+                if isinstance(items_in, list) and csv_text is None:
+                    if len(items_in) > 100:
+                        await self._send_json_error(
+                            send, 400, {"error": {"code": "batch_limit_exceeded", "message": "batch_limit_exceeded"}}
+                        )
+                        return
+                    for idx, item in enumerate(items_in, start=1):
+                        if not isinstance(item, dict):
+                            rows_to_create.append((idx, "", None, "user", "__INVALID__"))
+                            continue
+                        uname = str(item.get("username") or "").strip().lower()
+                        raw_em = item.get("email")
+                        uemail = str(raw_em).strip().lower() if isinstance(raw_em, str) and raw_em.strip() else None
+                        urole = str(item.get("role") or "user").strip() or "user"
+                        upw = str(item.get("password")) if item.get("password") else None
+                        rows_to_create.append((idx, uname, uemail, urole, upw))
+                elif isinstance(csv_text, str) and items_in is None:
+                    raw_lines = [
+                        (idx, line.strip())
+                        for idx, line in enumerate(csv_text.splitlines(), start=1)
+                        if line.strip() and not line.strip().startswith("#")
+                    ]
+                    if raw_lines:
+                        first_cols = next(csv.reader([raw_lines[0][1]]))
+                        if first_cols and first_cols[0].strip().lower() == "username":
+                            raw_lines = raw_lines[1:]
+                    if len(raw_lines) > 100:
+                        await self._send_json_error(
+                            send, 400, {"error": {"code": "batch_limit_exceeded", "message": "batch_limit_exceeded"}}
+                        )
+                        return
+                    for idx, line in raw_lines:
+                        cols = next(csv.reader(io.StringIO(line)))
+                        if not cols or len(cols) > 4:
+                            rows_to_create.append((idx, "", None, "user", "__INVALID__"))
+                            continue
+                        uname = cols[0].strip().lower()
+                        uemail = cols[1].strip().lower() if len(cols) >= 2 and cols[1].strip() else None
+                        urole = cols[2].strip() if len(cols) >= 3 and cols[2].strip() else "user"
+                        upw = cols[3].strip() if len(cols) >= 4 and cols[3].strip() else None
+                        rows_to_create.append((idx, uname, uemail, urole, upw))
+                else:
+                    await self._send_json_error(
+                        send, 400, {"error": {"code": "invalid_request", "message": "invalid_request"}}
+                    )
+                    return
+
+                created_batch: list[dict[str, Any]] = []
+                errors_batch: list[dict[str, Any]] = []
+                for line_no, uname, uemail, urole, upw in rows_to_create:
+                    if upw == "__INVALID__":
+                        errors_batch.append({"line": line_no, "username": uname, "error": "invalid_csv_columns"})
+                        continue
+                    if not re.fullmatch(r"[a-z][a-z0-9_.-]{2,63}", uname):
+                        errors_batch.append({"line": line_no, "username": uname, "error": "invalid_username"})
+                        continue
+                    if urole not in {"admin", "user"}:
+                        errors_batch.append({"line": line_no, "username": uname, "error": "invalid_role"})
+                        continue
+                    if any(u.get("username") == uname for u in self._dev_users.values()):
+                        errors_batch.append({"line": line_no, "username": uname, "error": "username_exists"})
+                        continue
+                    if uemail and any(u.get("email") == uemail for u in self._dev_users.values()):
+                        errors_batch.append({"line": line_no, "username": uname, "error": "email_exists"})
+                        continue
+                    temp_pw = upw if upw is not None else secrets.token_urlsafe(12)
+                    if len(temp_pw) < 8:
+                        errors_batch.append({"line": line_no, "username": uname, "error": "invalid_password"})
+                        continue
+                    uid = f"dev-{secrets.token_hex(6)}"
+                    self._dev_users[uid] = {
+                        "id": uid,
+                        "username": uname,
+                        "email": uemail,
+                        "role": urole,
+                        "enabled": True,
+                        "active": True,
+                        "primary": False,
+                        "mcp_readonly_enabled": True,
+                        "active_sessions": 0,
+                        "last_active_at": None,
+                        "runtime_status": "stopped",
+                        "data_bridge": {
+                            "online": False,
+                            "connected": False,
+                            "platform": None,
+                            "sources_count": 0,
+                            "sources": [],
+                        },
+                        "storage_bytes": 0,
+                        "quota_bytes": 524288000,
+                        "allow_mcp_harness": True,
+                        "allow_custom_models": True,
+                        "expires_at": None,
+                    }
+                    self._dev_mcp_tokens[uid] = []
+                    created_batch.append(
+                        {
+                            "id": uid,
+                            "username": uname,
+                            "email": uemail,
+                            "role": urole,
+                            "temporary_password": temp_pw,
+                        }
+                    )
+                await self._send_json_error(
+                    send, 200, {"created": created_batch, "errors": errors_batch, "dev_preview": True}
+                )
+                return
+
+            rest = path.removeprefix("/api/server/users/")
+            parts = [p for p in rest.split("/") if p]
+            if not parts:
+                await self._send_json_error(
+                    send, 404, {"error": {"code": "not_found", "message": "not_found"}}
+                )
+                return
+            target_uid = parts[0]
+            target_user = self._dev_users.get(target_uid)
+            if target_user is None:
+                await self._send_json_error(
+                    send, 404, {"error": {"code": "account_not_found", "message": "account_not_found"}}
+                )
+                return
+
+            if len(parts) == 1 and method == "PATCH":
+                body = await self._read_json_body(receive)
+                if "enabled" not in body and "email" not in body:
+                    await self._send_json_error(
+                        send, 400, {"error": {"code": "invalid_request", "message": "invalid_request"}}
+                    )
+                    return
+                if "enabled" in body:
+                    if not isinstance(body["enabled"], bool):
+                        await self._send_json_error(
+                            send, 400, {"error": {"code": "invalid_enabled", "message": "invalid_enabled"}}
+                        )
+                        return
+                    if not body["enabled"] and target_uid == "dev-admin":
+                        await self._send_json_error(
+                            send,
+                            409,
+                            {"error": {"code": "primary_account_protected", "message": "primary_account_protected"}},
+                        )
+                        return
+                    target_user["enabled"] = body["enabled"]
+                    target_user["active"] = body["enabled"]
+                    if not body["enabled"]:
+                        target_user["runtime_status"] = "stopped"
+                        target_user["active_sessions"] = 0
+                if "email" in body:
+                    raw_email = body["email"]
+                    new_email = (
+                        str(raw_email).strip().lower()
+                        if isinstance(raw_email, str) and raw_email.strip()
+                        else None
+                    )
+                    if new_email and any(
+                        uid != target_uid and u.get("email") == new_email
+                        for uid, u in self._dev_users.items()
+                    ):
+                        await self._send_json_error(
+                            send, 409, {"error": {"code": "email_exists", "message": "email_exists"}}
+                        )
+                        return
+                    target_user["email"] = new_email
+                await self._send_json_error(send, 200, {"user": dict(target_user), "dev_preview": True})
+                return
+
+            if len(parts) == 1 and method == "DELETE":
+                if target_uid == dev_user["id"]:
+                    await self._send_json_error(
+                        send, 409, {"error": {"code": "cannot_delete_self", "message": "cannot_delete_self"}}
+                    )
+                    return
+                if target_uid == "dev-admin":
+                    await self._send_json_error(
+                        send, 409, {"error": {"code": "cannot_delete_primary", "message": "cannot_delete_primary"}}
+                    )
+                    return
+                self._dev_users.pop(target_uid, None)
+                self._dev_mcp_tokens.pop(target_uid, None)
+                await self._send_json_error(
+                    send, 200, {"deleted": True, "id": target_uid, "dev_preview": True}
+                )
+                return
+
+            if len(parts) == 2 and parts[1] == "force-logout" and method == "POST":
+                if target_uid == dev_user["id"]:
+                    await self._send_json_error(
+                        send,
+                        409,
+                        {"error": {"code": "cannot_force_logout_self", "message": "cannot_force_logout_self"}},
+                    )
+                    return
+                revoked_sessions = int(target_user.get("active_sessions", 0))
+                target_user["active_sessions"] = 0
+                await self._send_json_error(
+                    send,
+                    200,
+                    {"ok": True, "revoked_sessions": revoked_sessions, "dev_preview": True},
+                )
+                return
+
+            if len(parts) == 2 and parts[1] == "password" and method == "POST":
+                body = await self._read_json_body(receive)
+                if len(str(body.get("password") or "")) < 8:
+                    await self._send_json_error(
+                        send, 400, {"error": {"code": "invalid_password", "message": "invalid_password"}}
+                    )
+                    return
+                target_user["active_sessions"] = 0
+                await self._send_json_error(send, 200, {"ok": True, "dev_preview": True})
+                return
+
+            if len(parts) == 2 and parts[1] == "stop" and method == "POST":
+                if target_uid == "dev-admin":
+                    await self._send_json_error(
+                        send,
+                        409,
+                        {"error": {"code": "primary_account_protected", "message": "primary_account_protected"}},
+                    )
+                    return
+                target_user["runtime_status"] = "stopped"
+                await self._send_json_error(send, 200, {"ok": True, "dev_preview": True})
+                return
+
+            if len(parts) == 2 and parts[1] == "mcp-tokens" and method == "GET":
+                await self._send_json_error(
+                    send,
+                    200,
+                    {"items": list(self._dev_mcp_tokens.get(target_uid, [])), "dev_preview": True},
+                )
+                return
+
+            if len(parts) == 2 and parts[1] == "mcp-tokens" and method == "POST":
+                body = await self._read_json_body(receive)
+                label = str(body.get("label") or "").strip()[:64] or "dev-preview-device"
+                raw_token, item = self._mint_dev_mcp_token(target_uid, label)
+                await self._send_json_error(
+                    send, 201, {"token": raw_token, "item": item, "dev_preview": True}
+                )
+                return
+
+            if len(parts) == 3 and parts[1] == "mcp-tokens" and parts[2] == "revoke-all" and method == "POST":
+                bucket = self._dev_mcp_tokens.get(target_uid, [])
+                revoked_count = 0
+                for tok in bucket:
+                    if not tok.get("revoked"):
+                        tok["revoked"] = True
+                        revoked_count += 1
+                    raw_tok = self._dev_mcp_raw_by_id.pop(str(tok.get("id") or ""), None)
+                    if raw_tok:
+                        self._dev_mcp_raw_tokens.pop(raw_tok, None)
+                await self._send_json_error(
+                    send, 200, {"ok": True, "revoked": revoked_count, "dev_preview": True}
+                )
+                return
+
+            if len(parts) == 3 and parts[1] == "mcp-tokens" and method == "DELETE":
+                tok_id = parts[2]
+                bucket = self._dev_mcp_tokens.get(target_uid, [])
+                for tok in bucket:
+                    if tok.get("id") == tok_id:
+                        tok["revoked"] = True
+                raw_tok = self._dev_mcp_raw_by_id.pop(tok_id, None)
+                if raw_tok:
+                    self._dev_mcp_raw_tokens.pop(raw_tok, None)
+                await self._send_json_error(send, 200, {"ok": True, "dev_preview": True})
+                return
+
             await self._send_json_error(
-                send,
-                200,
-                {
-                    "items": [dict(u) for u in self._dev_users.values()],
-                    "primary_user_id": "dev-admin",
-                    "dev_preview": True,
-                },
+                send, 404, {"error": {"code": "not_found", "message": "not_found"}}
             )
             return
         if method == "GET" and path == "/api/server/discovery-tracking-status":

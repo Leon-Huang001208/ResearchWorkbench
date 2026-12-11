@@ -184,6 +184,17 @@ class HarnessTokenStore:
             ).fetchall()
             return [_row_to_info(row) for row in rows]
 
+    def active_token_counts(self) -> dict[str, int]:
+        now = self.accounts._now()
+        with self.accounts._connection() as db:
+            rows = db.execute(
+                "SELECT user_id, COUNT(*) AS cnt FROM mcp_api_tokens "
+                "WHERE revoked=0 AND (expires_at IS NULL OR expires_at>?) "
+                "GROUP BY user_id",
+                (now,),
+            ).fetchall()
+            return {str(row["user_id"]): int(row["cnt"]) for row in rows}
+
     def revoke_token(self, user_id: str, token_id: str) -> bool:
         if not isinstance(token_id, str) or not _UUID_RE.fullmatch(token_id):
             raise AccountError("mcp_token_not_found", 404)
@@ -197,6 +208,17 @@ class HarnessTokenStore:
                 raise AccountError("mcp_token_not_found", 404)
         log.info("mcp_harness_token_revoked", account_id=user_id, token_id=token_id)
         return True
+
+    def revoke_all_tokens(self, user_id: str) -> int:
+        with self.accounts._connection() as db:
+            self.accounts._find(db, user_id)
+            cur = db.execute(
+                "UPDATE mcp_api_tokens SET revoked=1 WHERE user_id=? AND revoked=0",
+                (user_id,),
+            )
+            revoked = max(0, int(cur.rowcount or 0))
+        log.info("mcp_harness_all_tokens_revoked", account_id=user_id, revoked=revoked)
+        return revoked
 
     def verify_token(self, raw_token: str, *, issuer: str, resource: str) -> TokenRecord:
         digest = _hash_pat(raw_token)

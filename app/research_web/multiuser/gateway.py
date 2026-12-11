@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import json
 import os
 import re
+import secrets
 import stat
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
@@ -194,7 +197,20 @@ class NewUser(StrictBody):
 
 
 class UserStatus(StrictBody):
-    enabled: bool = Field(strict=True)
+    enabled: bool | None = Field(default=None, strict=True)
+    email: str | None = Field(default=None, max_length=254)
+
+
+class BatchUserItem(StrictBody):
+    username: str = Field(max_length=64)
+    email: str | None = Field(default=None, max_length=254)
+    role: str = "user"
+    password: str | None = Field(default=None, max_length=1024)
+
+
+class BatchCreateUsers(StrictBody):
+    items: list[BatchUserItem] | None = Field(default=None, max_length=100)
+    csv_text: str | None = Field(default=None, max_length=65536)
 
 
 class ChangePassword(StrictBody):
@@ -416,6 +432,7 @@ def create_gateway(
                         resource=f"{origin}/mcp/harness",
                     )
                     user_id = rec.user_id
+                    await asyncio.to_thread(accounts.touch_last_active, user_id)
                 except AccountError:
                     shield.record_bearer_failure(client_ip)
             rate_gate = shield.check_rate_limit(request, client_ip, user_id)
@@ -659,6 +676,8 @@ def create_gateway(
                         _with_prefix(_forwarded_prefix(request), "/auth"), status_code=303
                     )
                 return error("login_required", 401)
+            if user is not None and request.url.path != "/api/server/logout":
+                await asyncio.to_thread(accounts.touch_last_active, user.id)
             news = ai_path(request.url.path)
             news_admin = request.url.path in {
                 "/api/research/ai-news/status",
@@ -696,7 +715,11 @@ def create_gateway(
                 maximum = (
                     11 * 1024 * 1024
                     if request.url.path.startswith("/api/server/plugins/")
-                    else 65536 if news else 16384
+                    else (
+                        65536
+                        if news or request.url.path == "/api/server/users/batch"
+                        else 16384
+                    )
                 )
                 if length > maximum:
                     return error("request_too_large", 413)
@@ -810,18 +833,78 @@ def create_gateway(
         )
         return response
 
+    def _resolve_primary_user_id() -> str | None:
+        primary_id = getattr(pool, "primary_user_id", None)
+        if primary_id is None:
+            primary_storage = getattr(getattr(pool, "config", None), "primary_storage", None)
+            primary_id = getattr(primary_storage, "user_id", None)
+        return primary_id
+
+    def _resolve_max_instances() -> int:
+        cfg = getattr(pool, "config", None) or getattr(
+            getattr(pool, "private_pool", None), "config", None
+        )
+        val = getattr(cfg, "max_instances", None)
+        if isinstance(val, int) and val > 0:
+            return val
+        return 10
+
+    def _user_storage_bytes(user_id: str) -> int:
+        primary_id = _resolve_primary_user_id()
+        target: Path | None = None
+        if primary_id is not None and user_id == primary_id:
+            primary_storage = getattr(getattr(pool, "config", None), "primary_storage", None)
+            data_root = getattr(primary_storage, "data_root", None)
+            if isinstance(data_root, Path):
+                target = data_root
+            else:
+                binding = getattr(pool, "binding", None)
+                data_root = getattr(binding, "data_root", None)
+                if isinstance(data_root, Path):
+                    target = data_root
+        if target is None:
+            cfg = getattr(pool, "config", None) or getattr(
+                getattr(pool, "private_pool", None), "config", None
+            )
+            root = getattr(cfg, "root", None)
+            if isinstance(root, Path):
+                target = root / "users" / user_id
+        if target is None or not target.exists() or target.is_symlink() or not target.is_dir():
+            return 0
+        total = 0
+        stack = [target]
+        while stack:
+            current = stack.pop()
+            try:
+                with os.scandir(current) as entries:
+                    for entry in entries:
+                        try:
+                            if entry.is_symlink():
+                                continue
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(Path(entry.path))
+                            elif entry.is_file(follow_symlinks=False):
+                                total += entry.stat(follow_symlinks=False).st_size
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+        return total
+
     @app.get("/api/server/me")
     async def me(request: Request):
         active_sessions = await asyncio.to_thread(
             accounts.active_session_count, request.state.user.id
         )
+        gov = await asyncio.to_thread(accounts.get_user_governance, request.state.user.id)
         return {
             "fingpt_workspace": fingpt is not None,
             "user": {
                 **request.state.user.public(),
                 **({"mcp_readonly_enabled": True} if facade is not None else {}),
             },
-            "primary": request.state.user.id == getattr(pool, "primary_user_id", None),
+            "email": gov["email"],
+            "primary": request.state.user.id == _resolve_primary_user_id(),
             "active_sessions": active_sessions,
         }
 
@@ -905,6 +988,14 @@ def create_gateway(
         )
         return {"token": raw, "item": info.public()}
 
+    @app.post("/api/server/users/{user_id}/mcp-tokens/revoke-all")
+    async def admin_revoke_all_mcp_tokens(user_id: str, request: Request):
+        admin(request)
+        if facade is None:
+            return error("mcp_disabled", 404)
+        revoked = await asyncio.to_thread(facade.harness.tokens.revoke_all_tokens, user_id)
+        return {"ok": True, "revoked": revoked}
+
     @app.delete("/api/server/users/{user_id}/mcp-tokens/{token_id}")
     async def admin_revoke_mcp_token(user_id: str, token_id: str, request: Request):
         admin(request)
@@ -937,6 +1028,7 @@ def create_gateway(
         rate_gate = shield.check_rate_limit(request, client_ip, record.user_id)
         if not rate_gate.allowed:
             raise AccountError(rate_gate.error_code or "rate_limited", 429)
+        accounts.touch_last_active(record.user_id)
         return record.user_id
 
     def _bridge_tenant_user_id(request: Request) -> str:
@@ -1085,9 +1177,66 @@ def create_gateway(
     @app.get("/api/server/users")
     async def users(request: Request):
         admin(request)
+        user_list = await asyncio.to_thread(accounts.list_users)
+        gov_map = await asyncio.to_thread(accounts.list_governance_map)
+        session_counts = await asyncio.to_thread(accounts.active_session_counts)
+        token_counts = (
+            await asyncio.to_thread(facade.harness.tokens.active_token_counts)
+            if facade is not None
+            else {}
+        )
+        snap_getter = getattr(pool, "runtime_snapshots", None)
+        snapshots = snap_getter() if callable(snap_getter) else {}
+        primary_user_id = _resolve_primary_user_id()
+        max_instances = _resolve_max_instances()
+
+        enriched_items = []
+        for u in user_list:
+            gov = gov_map.get(u.id, {})
+            snap = snapshots.get(u.id, {})
+            runtime_status = snap.get("runtime_status", "stopped")
+            bridge_raw = await data_bridge.status(u.id)
+            bridge_online = bool(bridge_raw.get("connected"))
+            bridge_sources = list(bridge_raw.get("sources") or [])
+            storage_bytes = await asyncio.to_thread(_user_storage_bytes, u.id)
+            enriched_items.append(
+                {
+                    **u.public(),
+                    "email": gov.get("email"),
+                    "primary": u.id == primary_user_id,
+                    "active_sessions": session_counts.get(u.id, 0),
+                    "mcp_tokens_count": token_counts.get(u.id, 0),
+                    "last_active_at": gov.get("last_active_at"),
+                    "runtime_status": runtime_status,
+                    "data_bridge": {
+                        "online": bridge_online,
+                        "connected": bridge_online,
+                        "platform": bridge_raw.get("host_platform"),
+                        "sources_count": len(bridge_sources),
+                        "sources": bridge_sources,
+                    },
+                    "storage_bytes": storage_bytes,
+                    "quota_bytes": gov.get("quota_bytes", 524288000),
+                    "allow_mcp_harness": gov.get("allow_mcp_harness", True),
+                    "allow_custom_models": gov.get("allow_custom_models", True),
+                    "expires_at": gov.get("expires_at"),
+                }
+            )
+
+        running_count = sum(1 for item in enriched_items if item["runtime_status"] == "running")
+        hibernated_count = sum(
+            1 for item in enriched_items if item["runtime_status"] == "hibernated"
+        )
+        bridge_online_count = sum(1 for item in enriched_items if item["data_bridge"]["online"])
         return {
-            "items": [u.public() for u in await asyncio.to_thread(accounts.list_users)],
-            "primary_user_id": getattr(pool, "primary_user_id", None),
+            "items": enriched_items,
+            "primary_user_id": primary_user_id,
+            "pool": {
+                "running_count": running_count,
+                "hibernated_count": hibernated_count,
+                "max_instances": max_instances,
+                "bridge_online_count": bridge_online_count,
+            },
         }
 
     @app.get("/api/server/discovery-tracking-status")
@@ -1196,15 +1345,112 @@ def create_gateway(
         )
         return {"user": user.public()}
 
+    @app.post("/api/server/users/batch")
+    async def batch_create_users(body: BatchCreateUsers, request: Request):
+        admin(request)
+        has_items = body.items is not None
+        has_csv = body.csv_text is not None
+        if has_items == has_csv:
+            return error("invalid_request", 400)
+        rows_to_create: list[tuple[int, str, str | None, str, str | None]] = []
+        if has_items:
+            assert body.items is not None
+            if len(body.items) > 100:
+                return error("batch_limit_exceeded", 400)
+            for idx, item in enumerate(body.items, start=1):
+                clean_email = item.email.strip() if isinstance(item.email, str) else None
+                if clean_email == "":
+                    clean_email = None
+                clean_role = (item.role or "user").strip() or "user"
+                clean_pw = item.password if item.password else None
+                rows_to_create.append((idx, item.username.strip(), clean_email, clean_role, clean_pw))
+        else:
+            assert body.csv_text is not None
+            raw_lines = [
+                (idx, line.strip())
+                for idx, line in enumerate(body.csv_text.splitlines(), start=1)
+                if line.strip() and not line.strip().startswith("#")
+            ]
+            if raw_lines:
+                first_cols = next(csv.reader([raw_lines[0][1]]))
+                if first_cols and first_cols[0].strip().lower() == "username":
+                    raw_lines = raw_lines[1:]
+            if len(raw_lines) > 100:
+                return error("batch_limit_exceeded", 400)
+            for idx, line in raw_lines:
+                cols = next(csv.reader(io.StringIO(line)))
+                if not cols or len(cols) > 4:
+                    rows_to_create.append((idx, "", None, "user", "__INVALID_CSV_COLS__"))
+                    continue
+                uname = cols[0].strip()
+                uemail = cols[1].strip() if len(cols) >= 2 and cols[1].strip() else None
+                urole = cols[2].strip() if len(cols) >= 3 and cols[2].strip() else "user"
+                upw = cols[3].strip() if len(cols) >= 4 and cols[3].strip() else None
+                rows_to_create.append((idx, uname, uemail, urole, upw))
+
+        created: list[dict[str, Any]] = []
+        errors: list[dict[str, Any]] = []
+        for line_no, uname, uemail, urole, upw in rows_to_create:
+            if upw == "__INVALID_CSV_COLS__":
+                errors.append({"line": line_no, "username": uname, "error": "invalid_csv_columns"})
+                continue
+            temp_pw = upw if upw is not None else secrets.token_urlsafe(12)
+            try:
+                acc = await asyncio.to_thread(
+                    accounts.create_user, uname, temp_pw, urole, email=uemail
+                )
+            except AccountError as exc:
+                errors.append({"line": line_no, "username": uname, "error": exc.code})
+                continue
+            created.append(
+                {
+                    "id": acc.id,
+                    "username": acc.username,
+                    "email": acc.email,
+                    "role": acc.role,
+                    "temporary_password": temp_pw,
+                }
+            )
+        log.info(
+            "multiuser_batch_users_processed",
+            created_count=len(created),
+            error_count=len(errors),
+        )
+        return {"created": created, "errors": errors}
+
     @app.patch("/api/server/users/{user_id}")
     async def set_enabled(user_id: str, body: UserStatus, request: Request):
         admin(request)
-        if not body.enabled and user_id == getattr(pool, "primary_user_id", None):
-            raise AccountError("primary_account_protected", 409)
-        user = await asyncio.to_thread(accounts.set_enabled, user_id, body.enabled)
-        if not user.enabled:
-            await pool.stop(user.id)
+        has_enabled = "enabled" in body.model_fields_set
+        has_email = "email" in body.model_fields_set
+        if not has_enabled and not has_email:
+            return error("invalid_request", 400)
+        if has_enabled:
+            if body.enabled is None:
+                raise AccountError("invalid_enabled")
+            if not body.enabled and user_id == _resolve_primary_user_id():
+                raise AccountError("primary_account_protected", 409)
+        user = None
+        if has_email:
+            email_val = body.email.strip() if isinstance(body.email, str) else None
+            if email_val == "":
+                email_val = None
+            user = await asyncio.to_thread(accounts.set_email, user_id, email_val)
+        if has_enabled:
+            assert body.enabled is not None
+            user = await asyncio.to_thread(accounts.set_enabled, user_id, body.enabled)
+            if not user.enabled:
+                await pool.stop(user.id)
+        assert user is not None
         return {"user": user.public()}
+
+    @app.post("/api/server/users/{user_id}/force-logout")
+    async def force_logout(user_id: str, request: Request):
+        actor = admin(request)
+        if user_id == actor.id:
+            raise AccountError("cannot_force_logout_self", 409)
+        revoked = await asyncio.to_thread(accounts.revoke_all_sessions, user_id)
+        return {"ok": True, "revoked_sessions": revoked}
 
     @app.post("/api/server/users/{user_id}/password")
     async def reset_password(user_id: str, body: NewPassword, request: Request):
@@ -1218,6 +1464,27 @@ def create_gateway(
         user = await asyncio.to_thread(accounts.get_user, user_id)
         await pool.stop(user.id)
         return {"ok": True}
+
+    @app.delete("/api/server/users/{user_id}")
+    async def delete_user(user_id: str, request: Request):
+        actor = admin(request)
+        primary_user_id = _resolve_primary_user_id()
+        if user_id == actor.id:
+            raise AccountError("cannot_delete_self", 409)
+        if primary_user_id is not None and user_id == primary_user_id:
+            raise AccountError("cannot_delete_primary", 409)
+        target = await asyncio.to_thread(accounts.get_user, user_id)
+        if target.role == "admin" and target.enabled:
+            all_users = await asyncio.to_thread(accounts.list_users)
+            if sum(1 for u in all_users if u.role == "admin" and u.enabled) <= 1:
+                raise AccountError("last_active_admin", 409)
+        await pool.stop(user_id)
+        if facade is not None:
+            await asyncio.to_thread(facade.harness.tokens.revoke_all_tokens, user_id)
+        await asyncio.to_thread(
+            accounts.delete_user, user_id, actor.id, primary_user_id=primary_user_id
+        )
+        return {"deleted": True, "id": user_id}
 
     @app.get("/auth")
     async def auth_page(request: Request):
