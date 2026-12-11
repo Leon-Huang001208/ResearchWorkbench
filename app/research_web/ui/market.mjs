@@ -276,9 +276,9 @@ export function createMarketController({ api, onChange = () => {}, onNavigate = 
     const indexSet = extra.index_set || 'terminal-v2';
     if (section === 'quotes') return { key: 'quotes', tool: 'get_stock_quote', args: { exchange: 'ALL' } };
     if (section === 'indices') return { key: indexSet === 'core-v1' ? 'indices' : `indices:${indexSet}`, tool: 'get_index_quote', args: { index_set: indexSet, refresh: Boolean(extra.refresh) } };
-    if (section === 'industry' || section === 'concept') return { key: section, tool: 'get_index_basicinfo', args: { kind: section } };
-    if (section === 'flows') return { key: `flows:${kind}:${period}`, tool: 'get_index_technicals', args: { kind, period } };
-    if (section === 'members') return { key: `members:${extra.board_id}`, tool: 'get_index_basicinfo', args: { kind, board_id: extra.board_id } };
+    if (section === 'industry' || section === 'concept') return { key: section, tool: 'get_index_profile', args: { dataset: 'boards', kind: section } };
+    if (section === 'flows') return { key: `flows:${kind}:${period}`, tool: 'get_index_profile', args: { dataset: 'flows', kind, period } };
+    if (section === 'members') return { key: `members:${extra.board_id}`, tool: 'get_index_profile', args: { dataset: 'members', kind, board_id: extra.board_id } };
     const year = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric' }).format(new Date());
     return { key: 'calendar', tool: 'get_trading_calendar', args: { market: 'CN', start_date: `${year}-01-01`, end_date: `${year}-12-31` } };
   }
