@@ -17,6 +17,7 @@ from .store import StoreError
 
 log = get_logger(__name__)
 GATEWAY_HEADER = "X-RWB-Tenant-Gateway-Key"
+ALLOW_CUSTOM_MODELS_HEADER = "X-RWB-Allow-Custom-Models"
 _CALLBACKS = frozenset(
     {
         "/api/research/internal/data/business-query",
@@ -193,7 +194,11 @@ async def check_request(request) -> JSONResponse | None:
         return _denied()
     if path.startswith("/api/research/capabilities") and request.method not in {"GET", "HEAD"}:
         return _denied()
-    if custom_model_providers_restricted() and (
+    custom_models_restricted = (
+        custom_model_providers_restricted()
+        or request.headers.get(ALLOW_CUSTOM_MODELS_HEADER) == "0"
+    )
+    if custom_models_restricted and (
         (path == "/api/research/runtime/model" and request.method == "PUT")
         or (
             path.startswith("/api/research/model-profiles")

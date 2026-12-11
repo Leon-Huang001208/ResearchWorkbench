@@ -682,17 +682,26 @@ export function TenantLocalDataSourcesPanel({ mcpEnabled }: { mcpEnabled: boolea
 
 export function LocalDataBridgeSection({
   mcpEnabled,
+  allowMcpHarness,
   refreshTick,
   onBusyChange,
   showRefreshButton = false,
   compactBridgeLink = false,
 }: {
   mcpEnabled: boolean;
+  allowMcpHarness?: boolean;
   refreshTick: number;
   onBusyChange?: (busy: boolean) => void;
   showRefreshButton?: boolean;
   compactBridgeLink?: boolean;
 }) {
+  const globalAllowMcp = (
+    globalThis as {
+      __RWB_ACCOUNT__?: { permissions?: { allow_mcp_harness?: boolean } };
+    }
+  ).__RWB_ACCOUNT__?.permissions?.allow_mcp_harness;
+  const initialAllowMcp = allowMcpHarness ?? globalAllowMcp ?? true;
+  const [harnessAllowed, setHarnessAllowed] = useState<boolean>(initialAllowMcp);
   const [bridge, setBridge] = useState<BridgeStatusData | null>(null);
   const [tokens, setTokens] = useState<MCPTokenItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -702,6 +711,10 @@ export function LocalDataBridgeSection({
   const [label, setLabel] = useState('');
   const [createdToken, setCreatedToken] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: Tone; text: string } | null>(null);
+
+  useEffect(() => {
+    setHarnessAllowed(initialAllowMcp);
+  }, [initialAllowMcp]);
 
   const loadAll = useCallback(async () => {
     if (typeof fetch !== 'function') return;
@@ -719,8 +732,14 @@ export function LocalDataBridgeSection({
         setBridge(data);
       }
       if (tokensRes && tokensRes.ok) {
-        const data = (await tokensRes.json()) as { items?: MCPTokenItem[] };
+        const data = (await tokensRes.json()) as {
+          items?: MCPTokenItem[];
+          allowed?: boolean;
+        };
         setTokens(Array.isArray(data.items) ? data.items.filter((item) => !item.revoked) : []);
+        if (typeof data.allowed === 'boolean') {
+          setHarnessAllowed(data.allowed);
+        }
       }
     } catch {
       setFeedback({ tone: 'danger', text: '读取桥接状态或令牌失败，请稍后重试。' });
@@ -886,6 +905,11 @@ export function LocalDataBridgeSection({
             </Button>
           ) : null}
         </div>
+        {harnessAllowed === false ? (
+          <StatusBanner tone="warning">
+            管理员已关闭外部 Harness / MCP 接入（仅本机数据源 PAT 仍可用）
+          </StatusBanner>
+        ) : null}
         <div className="rwb-acct-card">
           {mcpEnabled && (creatingOpen || createdToken) ? (
             <div className="rwb-acct-create">
@@ -1067,6 +1091,7 @@ function AccountSection({ props }: { props: AccountHistoryWorkspaceProps }) {
 
           <LocalDataBridgeSection
             mcpEnabled={user.mcp_readonly_enabled === true}
+            allowMcpHarness={user.permissions?.allow_mcp_harness}
             refreshTick={refreshTick}
             onBusyChange={setBridgeBusy}
           />

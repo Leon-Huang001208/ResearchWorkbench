@@ -2606,6 +2606,7 @@ export interface AccountHistoryWorkspaceProps {
       username: string;
       role: 'admin' | 'user' | string;
       mcp_readonly_enabled?: boolean;
+      permissions?: AccountGovernancePermissions;
     } | null;
   } | null;
   onHistoryFilterChange?: (query: string) => void;
@@ -2892,5 +2893,18 @@ export interface SecurityOverviewResponse {
   locked_accounts: SecurityLockedAccountItem[];
   user_call_ranking_24h: SecurityUserCallRankingItem[];
   events: SecurityAuditEventItem[];
+}
+
+export type SharedTemplateKind = 'skill' | 'report_template';
+
+export interface SharedTemplateItem {
+  id: string;
+  kind: SharedTemplateKind;
+  title: string;
+  summary?: string;
+  category?: string;
+  content: string;
+  published_by?: string;
+  updated_at?: number | null;
 }
 

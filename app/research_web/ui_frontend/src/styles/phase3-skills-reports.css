@@ -4509,3 +4509,33 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-skill-guide-para {
   font-variant-numeric: tabular-nums;
   font-family: var(--font-mono);
 }
+
+.rwb-team-tpl-card {
+  cursor: default;
+  justify-content: space-between;
+}
+
+.rwb-team-tpl-foot {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.rwb-team-tpl-revoke-btn {
+  color: var(--muted);
+}
+
+.rwb-team-tpl-revoke-btn:hover:not(:disabled),
+.rwb-team-tpl-revoke-btn:focus-visible:not(:disabled) {
+  color: var(--color-danger);
+  background: var(--color-danger-bg);
+}
+
+.rwb-team-tpl-markdown {
+  max-width: 48rem;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  overflow-wrap: anywhere;
+}

@@ -655,6 +655,7 @@ function SettingsSelect({
   label,
   value,
   options,
+  disabled,
   onChange,
 }: {
   id: string;
@@ -662,11 +663,16 @@ function SettingsSelect({
   label: string;
   value: string;
   options: ReadonlyArray<readonly [string, string]>;
+  disabled?: boolean;
   onChange: (value: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const activeOption = options.find(([optVal]) => optVal === value) || options[0];
+
+  useEffect(() => {
+    if (disabled) setOpen(false);
+  }, [disabled]);
 
   useEffect(() => {
     if (!open) return;
@@ -698,6 +704,7 @@ function SettingsSelect({
         aria-hidden="true"
         data-appearance-option={name}
         value={value}
+        disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
       >
         {options.map(([optVal, optLabel]) => (
@@ -712,7 +719,10 @@ function SettingsSelect({
         aria-label={label}
         aria-haspopup="listbox"
         aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}
+        disabled={disabled}
+        onClick={() => {
+          if (!disabled) setOpen((prev) => !prev);
+        }}
       >
         <span className="rwb-sp-dropdown-value">{activeOption?.[1] || value}</span>
         <ShellIcon name="chevron" className="rwb-sp-dropdown-chevron" />
@@ -1952,6 +1962,7 @@ function AccountSettingsTab({
 
       <LocalDataBridgeSection
         mcpEnabled={mcpEnabled}
+        allowMcpHarness={account.permissions?.allow_mcp_harness}
         refreshTick={0}
         showRefreshButton
         compactBridgeLink={!account.primary}
@@ -2124,6 +2135,7 @@ function prefetchModelProfiles() {
 }
 
 function ModelSettingsTab({
+  account,
   runtime,
   runtimeLabel,
   runtimeError,
@@ -2138,6 +2150,7 @@ function ModelSettingsTab({
   onSubpageChange,
   busy,
 }: {
+  account?: SettingsWorkbenchProps['account'];
   runtime: RuntimeDiagnosticData | null;
   runtimeLabel: string;
   runtimeError?: string;
@@ -2209,9 +2222,51 @@ function ModelSettingsTab({
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [confirmClearId, setConfirmClearId] = useState<string | null>(null);
 
+  const globalAccount = (
+    globalThis as {
+      __RWB_ACCOUNT__?: { permissions?: AccountGovernancePermissions };
+    }
+  ).__RWB_ACCOUNT__;
+  const syncAllowCustomModels =
+    account?.permissions?.allow_custom_models ??
+    globalAccount?.permissions?.allow_custom_models ??
+    true;
+  const [allowCustomModels, setAllowCustomModels] = useState<boolean>(syncAllowCustomModels);
+
+  useEffect(() => {
+    setAllowCustomModels(syncAllowCustomModels);
+  }, [syncAllowCustomModels]);
+
+  useEffect(() => {
+    if (!(account || globalAccount) || typeof fetch !== 'function') return;
+    let active = true;
+    const basePath = (globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__ || '';
+    void fetch(`${basePath}/api/server/me`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data || typeof data !== 'object') return;
+        const nextAllowed = (data as { permissions?: { allow_custom_models?: unknown } }).permissions
+          ?.allow_custom_models;
+        if (typeof nextAllowed === 'boolean') {
+          setAllowCustomModels(nextAllowed);
+        }
+      })
+      .catch(() => {
+        /* ignore offline or standalone mode */
+      });
+    return () => {
+      active = false;
+    };
+  }, [account, globalAccount]);
+
   const customRestricted = isRestrictedCustomModelProvider();
+  const customModelsPolicyBlocked = allowCustomModels === false;
   const ownedRuntime = runtime ? runtime.owned_runtime !== false : true;
   const locked = busy || profileBusy || !ownedRuntime;
+  const mutationLocked = locked || customModelsPolicyBlocked;
 
   const defaultOfficialModels = [
     { id: 'deepseek-flash', name: 'DeepSeek-V41-Flash' },
@@ -2335,7 +2390,7 @@ function ModelSettingsTab({
   };
 
   const handleSaveProfile = async (id: string | null, clearKey = false) => {
-    if (locked) return;
+    if (mutationLocked) return;
     const trimmedName = draft.name.trim();
     const trimmedModel = draft.model.trim();
     if (!trimmedName) {
@@ -2387,6 +2442,14 @@ function ModelSettingsTab({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (res.status === 403) {
+          setAllowCustomModels(false);
+          throw new Error(
+            data?.error?.message ||
+              data?.detail ||
+              '当前账号由管理员禁用自定义模型修改，仅可使用默认模型。',
+          );
+        }
         throw new Error(data?.error?.message || data?.detail || data?.message || '保存模型连接失败');
       }
       setDraft((prev) => ({ ...prev, api_key: '' }));
@@ -2418,7 +2481,16 @@ function ModelSettingsTab({
         body: '{}',
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error?.message || data?.detail || data?.message || '切换当前服务商失败');
+      if (!res.ok) {
+        if (res.status === 403) {
+          throw new Error(
+            data?.error?.message ||
+              data?.detail ||
+              '当前账号由管理员禁用自定义模型修改，仅可使用默认模型。',
+          );
+        }
+        throw new Error(data?.error?.message || data?.detail || data?.message || '切换当前服务商失败');
+      }
       await loadProfiles();
       onRefreshRuntime?.();
     } catch (err) {
@@ -2429,7 +2501,7 @@ function ModelSettingsTab({
   };
 
   const handleRemoveProfile = async (id: string) => {
-    if (locked) return;
+    if (mutationLocked) return;
     setProfileBusy(true);
     setProfileError('');
     setProfileNotice('');
@@ -2440,7 +2512,17 @@ function ModelSettingsTab({
         headers: { 'X-Research-User-Action': '?1' },
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error?.message || data?.detail || data?.message || '移除连接失败');
+      if (!res.ok) {
+        if (res.status === 403) {
+          setAllowCustomModels(false);
+          throw new Error(
+            data?.error?.message ||
+              data?.detail ||
+              '当前账号由管理员禁用自定义模型修改，仅可使用默认模型。',
+          );
+        }
+        throw new Error(data?.error?.message || data?.detail || data?.message || '移除连接失败');
+      }
       setOpenProfileId(null);
       setConfirmRemoveId(null);
       await loadProfiles();
@@ -2503,7 +2585,7 @@ function ModelSettingsTab({
                   key={preset.id}
                   type="button"
                   className={`rwb-sp-channel-quick-btn${addPresetId === preset.id ? ' is-selected' : ''}`}
-                  disabled={locked}
+                  disabled={mutationLocked}
                   onClick={() => applyQuickPreset(preset)}
                 >
                   {preset.iconSrc ? (
@@ -2529,7 +2611,7 @@ function ModelSettingsTab({
               aria-label="连接名称"
               maxLength={80}
               value={draft.name}
-              disabled={locked}
+              disabled={mutationLocked}
               placeholder="例如 DeepSeek 官方"
               onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
             />
@@ -2546,6 +2628,7 @@ function ModelSettingsTab({
                 name="model_official_id"
                 label="默认模型"
                 value={draft.model}
+                disabled={mutationLocked}
                 options={officialChoices.map((m) => [
                   m.id,
                   m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id,
@@ -2565,7 +2648,7 @@ function ModelSettingsTab({
                   className="rwb-sp-compact-input is-wide"
                   aria-label="服务地址"
                   value={draft.base_url}
-                  disabled={locked}
+                  disabled={mutationLocked}
                   placeholder="https://api.example.com/v1"
                   onChange={(e) => setDraft((prev) => ({ ...prev, base_url: e.target.value }))}
                 />
@@ -2588,6 +2671,7 @@ function ModelSettingsTab({
                           name="model_compat_preset"
                           label="默认模型"
                           value={isCustomModel ? '__custom__' : draft.model}
+                          disabled={mutationLocked}
                           options={[...presets, ['__custom__', '自定义模型 ID…'] as const]}
                           onChange={(next) => {
                             if (next === '__custom__') {
@@ -2613,7 +2697,7 @@ function ModelSettingsTab({
                           className="rwb-sp-compact-input is-wide"
                           aria-label="模型 ID"
                           value={draft.model}
-                          disabled={locked}
+                          disabled={mutationLocked}
                           placeholder="例如 gpt-6.2-sol"
                           onChange={(e) => setDraft((prev) => ({ ...prev, model: e.target.value }))}
                         />
@@ -2633,6 +2717,7 @@ function ModelSettingsTab({
                   name="model_auth_mode"
                   label="认证方式"
                   value={draft.credential_mode}
+                  disabled={mutationLocked}
                   options={[
                     ['api_key', 'API Key'],
                     ['none', '本机服务，无需 Key'],
@@ -2663,7 +2748,7 @@ function ModelSettingsTab({
                 autoComplete="new-password"
                 spellCheck={false}
                 value={draft.api_key}
-                disabled={locked}
+                disabled={mutationLocked}
                 placeholder={editingItem ? '留空保留已有凭据' : '填写 API Key（可稍后配置）'}
                 onChange={(e) => setDraft((prev) => ({ ...prev, api_key: e.target.value }))}
               />
@@ -2697,7 +2782,7 @@ function ModelSettingsTab({
                   <button
                     type="button"
                     className="rwb-sp-btn is-danger"
-                    disabled={locked}
+                    disabled={mutationLocked}
                     onClick={() => void handleSaveProfile(editingItem.id, true)}
                   >
                     确认清除凭据
@@ -2706,7 +2791,7 @@ function ModelSettingsTab({
                   <button
                     type="button"
                     className="rwb-sp-btn"
-                    disabled={locked}
+                    disabled={mutationLocked}
                     onClick={() => {
                       setConfirmClearId(editingItem.id);
                       setConfirmRemoveId(null);
@@ -2721,7 +2806,7 @@ function ModelSettingsTab({
                   <button
                     type="button"
                     className="rwb-sp-btn is-danger"
-                    disabled={locked}
+                    disabled={mutationLocked}
                     onClick={() => void handleRemoveProfile(editingItem.id)}
                   >
                     确认移除
@@ -2730,7 +2815,7 @@ function ModelSettingsTab({
                   <button
                     type="button"
                     className="rwb-sp-btn is-danger"
-                    disabled={locked}
+                    disabled={mutationLocked}
                     onClick={() => {
                       setConfirmRemoveId(editingItem.id);
                       setConfirmClearId(null);
@@ -2758,7 +2843,7 @@ function ModelSettingsTab({
               <button
                 type="button"
                 className="rwb-sp-btn is-primary"
-                disabled={locked}
+                disabled={mutationLocked}
                 onClick={() => void handleSaveProfile(editingItem?.id || null, false)}
               >
                 {profileBusy ? '保存中…' : '保存连接'}
@@ -2833,7 +2918,7 @@ function ModelSettingsTab({
                     key={preset.id}
                     type="button"
                     className={`rwb-sp-channel-quick-btn${addPresetId === preset.id ? ' is-selected' : ''}`}
-                    disabled={locked}
+                    disabled={mutationLocked}
                     onClick={() => applyQuickPreset(preset)}
                   >
                     {preset.iconSrc ? (
@@ -2864,7 +2949,7 @@ function ModelSettingsTab({
                   aria-label="连接名称"
                   maxLength={80}
                   value={draft.name}
-                  disabled={locked}
+                  disabled={mutationLocked}
                   placeholder="例如 DeepSeek 官方"
                   onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
                 />
@@ -2878,6 +2963,7 @@ function ModelSettingsTab({
                     name="model_official_id"
                     label="默认模型"
                     value={draft.model}
+                    disabled={mutationLocked}
                     options={officialChoices.map((m) => [
                       m.id,
                       m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id,
@@ -2893,6 +2979,7 @@ function ModelSettingsTab({
                     name="model_auth_mode"
                     label="认证方式"
                     value={draft.credential_mode}
+                    disabled={mutationLocked}
                     options={[
                       ['api_key', 'API Key'],
                       ['none', '本机服务，无需 Key'],
@@ -2919,7 +3006,7 @@ function ModelSettingsTab({
                       className="rwb-sp-subpage-input"
                       aria-label="服务地址"
                       value={draft.base_url}
-                      disabled={locked}
+                      disabled={mutationLocked}
                       placeholder="https://api.example.com/v1"
                       onChange={(e) => setDraft((prev) => ({ ...prev, base_url: e.target.value }))}
                     />
@@ -2934,6 +3021,7 @@ function ModelSettingsTab({
                         name="model_compat_preset"
                         label="默认模型"
                         value={isCustomModel ? '__custom__' : draft.model}
+                        disabled={mutationLocked}
                         options={[...compatPresets, ['__custom__', '自定义模型 ID…'] as const]}
                         onChange={(next) => {
                           if (next === '__custom__') {
@@ -2960,7 +3048,7 @@ function ModelSettingsTab({
                         className="rwb-sp-subpage-input"
                         aria-label="模型 ID"
                         value={draft.model}
-                        disabled={locked}
+                        disabled={mutationLocked}
                         placeholder="例如 gpt-6.2-sol"
                         onChange={(e) => setDraft((prev) => ({ ...prev, model: e.target.value }))}
                       />
@@ -2982,7 +3070,7 @@ function ModelSettingsTab({
                     autoComplete="new-password"
                     spellCheck={false}
                     value={draft.api_key}
-                    disabled={locked}
+                    disabled={mutationLocked}
                     placeholder="填写 API Key（可稍后配置）"
                     onChange={(e) => setDraft((prev) => ({ ...prev, api_key: e.target.value }))}
                   />
@@ -3006,7 +3094,7 @@ function ModelSettingsTab({
             <button
               type="button"
               className="rwb-sp-btn is-primary"
-              disabled={locked}
+              disabled={mutationLocked}
               onClick={() => void handleSaveProfile(null, false)}
             >
               {profileBusy ? '保存中…' : '保存连接'}
@@ -3023,6 +3111,11 @@ function ModelSettingsTab({
       data-model-profiles-root="true"
       data-model-profiles-native="true"
     >
+      {customModelsPolicyBlocked ? (
+        <StatusBanner tone="warning">
+          当前账号由管理员禁用自定义模型修改，仅可使用默认模型。
+        </StatusBanner>
+      ) : null}
       {runtimeError ? (
         <StatusBanner
           tone="danger"
@@ -3057,7 +3150,7 @@ function ModelSettingsTab({
             <button
               type="button"
               className="rwb-sp-btn is-primary"
-              disabled={locked}
+              disabled={mutationLocked}
               onClick={openAddForm}
             >
               添加服务商
@@ -3099,7 +3192,12 @@ function ModelSettingsTab({
                     仅页面内轻量 AI 辅助（逻辑框架核验、热点研判）需要；深度研究与报告由外部 Harness 执行。
                   </span>
                 </div>
-                <button type="button" className="rwb-sp-btn is-primary" disabled={locked} onClick={openAddForm}>
+                <button
+                  type="button"
+                  className="rwb-sp-btn is-primary"
+                  disabled={mutationLocked}
+                  onClick={openAddForm}
+                >
                   添加服务商
                 </button>
               </div>
@@ -8363,6 +8461,7 @@ export function SettingsWorkbench({
 
               {activeId === 'model' ? (
                 <ModelSettingsTab
+                  account={account}
                   runtime={runtime}
                   runtimeLabel={runtimeLabel}
                   runtimeError={runtimeError}

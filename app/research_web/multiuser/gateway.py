@@ -42,6 +42,8 @@ from ..documentation import DOCUMENT_NAMES
 from ..mcp_facade.config import MACHINE_PATHS
 from ..mcp_facade.config import enabled as mcp_feature_enabled
 from ..plugins import PluginError
+from ..shared_templates import SharedTemplatesError, SharedTemplatesStore
+from ..tenant_policy import ALLOW_CUSTOM_MODELS_HEADER
 from .accounts import SESSION_TTL_SECONDS, AccountError, AccountStore
 from .data_bridge import DataBridgeError, LocalDataBridgeBroker, build_client_bundle_zip
 from .fingpt import MACHINE as FINGPT_MACHINE
@@ -56,7 +58,6 @@ from .quota import (
     StorageQuotaTracker,
     quota_summary,
     resolve_user_quota_bytes,
-    update_user_governance_fallback,
 )
 from .runtime import RuntimeErrorSafe
 from .security import (
@@ -113,8 +114,8 @@ RESPONSE_HEADERS = {
 }
 
 
-def error(code: str, status: int) -> JSONResponse:
-    return JSONResponse({"error": {"code": code, "message": code}}, status_code=status)
+def error(code: str, status: int, *, message: str | None = None) -> JSONResponse:
+    return JSONResponse({"error": {"code": code, "message": message or code}}, status_code=status)
 
 
 def ai_path(path: str) -> bool:
@@ -246,6 +247,14 @@ class UnbanIpBody(StrictBody):
 
 class UnlockAccountBody(StrictBody):
     username: str = Field(min_length=1, max_length=254)
+
+
+class SharedTemplateCreate(StrictBody):
+    kind: Literal["skill", "report_template"]
+    title: str = Field(min_length=1, max_length=120)
+    summary: str = Field(default="", max_length=400)
+    category: str = Field(default="", max_length=64)
+    content: str = Field(min_length=1, max_length=131072)
 
 
 class DiscoveryTrackingControl(StrictBody):
@@ -396,8 +405,10 @@ def create_gateway(
     app = FastAPI(title="Research Workbench Private Server", lifespan=lifespan)
     shield = security_shield or GatewaySecurityShield()
     quota_tracker = StorageQuotaTracker()
+    templates_store = SharedTemplatesStore(accounts.root / "shared")
     app.state.security_shield = shield
     app.state.quota_tracker = quota_tracker
+    app.state.shared_templates = templates_store
     app.state.accounts = accounts
     app.state.pool = pool
 
@@ -442,6 +453,15 @@ def create_gateway(
         app.state.mcp_facade = facade
         app.router.routes.extend(facade.routes)
 
+        async def _check_harness_user_policy(user_id: str) -> JSONResponse | None:
+            gov = await asyncio.to_thread(accounts.get_user_governance, user_id)
+            expires_at = gov.get("expires_at")
+            if expires_at is not None and accounts._now() >= float(expires_at):
+                return error("account_expired", 403, message="账号已过期，请联系管理员续期。")
+            if not gov.get("allow_mcp_harness", True):
+                return error("mcp_harness_disabled", 403)
+            return None
+
         @app.post("/mcp/harness")
         async def harness_mcp_post(request: Request):
             client_ip = getattr(request.state, "client_ip", shield.resolve_client_ip(request))
@@ -472,6 +492,10 @@ def create_gateway(
             rate_gate = shield.check_rate_limit(request, client_ip, user_id, username=username)
             if not rate_gate.allowed:
                 return _shield_response(rate_gate)
+            if user_id is not None:
+                denied = await _check_harness_user_policy(user_id)
+                if denied is not None:
+                    return denied
             response = await facade.harness.handle(request)
             if username is not None and response.status_code < 400:
                 shield.record_user_call(username, "harness")
@@ -483,6 +507,22 @@ def create_gateway(
             bearer_gate = shield.check_bearer_allowed(client_ip)
             if not bearer_gate.allowed:
                 return _shield_response(bearer_gate)
+            auth_header = request.headers.get("authorization", "").strip()
+            if auth_header.lower().startswith("bearer "):
+                raw_pat = auth_header[7:].strip()
+                try:
+                    rec = await asyncio.to_thread(
+                        facade.harness.tokens.verify_token,
+                        raw_pat,
+                        issuer=origin,
+                        resource=f"{origin}/mcp/harness",
+                    )
+                except AccountError:
+                    shield.record_bearer_failure(client_ip, path="/mcp/harness")
+                else:
+                    denied = await _check_harness_user_policy(rec.user_id)
+                    if denied is not None:
+                        return denied
             return await facade.harness.handle(request)
 
     configure_plugins(app, accounts, pool, client)
@@ -510,7 +550,7 @@ def create_gateway(
 
     @app.exception_handler(AccountError)
     async def account_error(request, exc):
-        return error(exc.code, exc.status)
+        return error(exc.code, exc.status, message=getattr(exc, "message", None))
 
     @app.exception_handler(DataBridgeError)
     async def data_bridge_error(request, exc):
@@ -519,6 +559,10 @@ def create_gateway(
     @app.exception_handler(PluginError)
     async def plugin_error(request, exc):
         return error(exc.code, exc.status)
+
+    @app.exception_handler(SharedTemplatesError)
+    async def shared_templates_error(request, exc):
+        return error(exc.code, exc.status, message=getattr(exc, "message", None))
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, exc):
@@ -695,11 +739,17 @@ def create_gateway(
                 # Resource server and token routes authenticate independently.
                 request.state.user = None
                 return _apply_extra_headers(await call_next(request))
-            user = (
-                None
-                if oauth_navigation
-                else await asyncio.to_thread(accounts.authenticate, _session_token(request))
-            )
+            try:
+                user = (
+                    None
+                    if oauth_navigation
+                    else await asyncio.to_thread(accounts.authenticate, _session_token(request))
+                )
+            except AccountError as exc:
+                if public and exc.code == "account_expired":
+                    user = None
+                else:
+                    raise
             request.state.user = user
             if request.url.path != "/api/server/login":
                 rate_gate = shield.check_rate_limit(
@@ -755,7 +805,15 @@ def create_gateway(
                 maximum = (
                     11 * 1024 * 1024
                     if request.url.path.startswith("/api/server/plugins/")
-                    else (65536 if news or request.url.path == "/api/server/users/batch" else 16384)
+                    else (
+                        262144
+                        if request.url.path == "/api/server/shared-templates"
+                        else (
+                            65536
+                            if news or request.url.path == "/api/server/users/batch"
+                            else 16384
+                        )
+                    )
                 )
                 if length > maximum:
                     return error("request_too_large", 413)
@@ -792,7 +850,7 @@ def create_gateway(
                 if news_admin and fresh.role != "admin":
                     return error("administrator_required", 403)
         except AccountError as exc:
-            response = error(exc.code, exc.status)
+            response = error(exc.code, exc.status, message=getattr(exc, "message", None))
         response.headers.update(
             {
                 "Cache-Control": "no-store",
@@ -932,6 +990,11 @@ def create_gateway(
             "primary": request.state.user.id == _resolve_primary_user_id(),
             "active_sessions": active_sessions,
             **q_summary,
+            "permissions": {
+                "allow_mcp_harness": bool(gov.get("allow_mcp_harness", True)),
+                "allow_custom_models": bool(gov.get("allow_custom_models", True)),
+                "expires_at": gov.get("expires_at"),
+            },
         }
 
     @app.post("/api/server/me/password")
@@ -968,7 +1031,11 @@ def create_gateway(
         if request.state.user is None:
             return error("login_required", 401)
         items = await asyncio.to_thread(facade.harness.tokens.list_tokens, request.state.user.id)
-        return {"items": [item.public() for item in items]}
+        gov = await asyncio.to_thread(accounts.get_user_governance, request.state.user.id)
+        return {
+            "items": [item.public() for item in items],
+            "allowed": bool(gov.get("allow_mcp_harness", True)),
+        }
 
     @app.post("/api/server/me/mcp-tokens", status_code=201)
     async def create_own_mcp_token(body: CreateMCPToken, request: Request):
@@ -1570,28 +1637,17 @@ def create_gateway(
         ):
             return error("primary_account_protected", 400)
 
-        updater = getattr(accounts, "update_user_governance", None)
-        if callable(updater):
-            gov = await asyncio.to_thread(
-                updater,
-                user_id,
-                quota_mb=body.quota_mb,
-                allow_mcp_harness=body.allow_mcp_harness,
-                allow_custom_models=body.allow_custom_models,
-                expires_at=body.expires_at,
-                update_expires_at=update_expires_at,
-            )
-        else:
-            gov = await asyncio.to_thread(
-                update_user_governance_fallback,
-                accounts,
-                user_id,
-                quota_mb=body.quota_mb,
-                allow_mcp_harness=body.allow_mcp_harness,
-                allow_custom_models=body.allow_custom_models,
-                expires_at=body.expires_at,
-                update_expires_at=update_expires_at,
-            )
+        gov_kwargs: dict[str, Any] = {}
+        if "quota_mb" in body.model_fields_set:
+            assert body.quota_mb is not None
+            gov_kwargs["quota_bytes"] = int(body.quota_mb) * 1024 * 1024
+        if "allow_mcp_harness" in body.model_fields_set:
+            gov_kwargs["allow_mcp_harness"] = body.allow_mcp_harness
+        if "allow_custom_models" in body.model_fields_set:
+            gov_kwargs["allow_custom_models"] = body.allow_custom_models
+        if update_expires_at:
+            gov_kwargs["expires_at"] = body.expires_at
+        gov = await asyncio.to_thread(accounts.update_user_governance, user_id, **gov_kwargs)
         used_bytes = await asyncio.to_thread(_user_storage_bytes, user_id)
         quota_bytes = resolve_user_quota_bytes(gov.get("quota_bytes"))
         q_summary = quota_summary(used_bytes, quota_bytes)
@@ -1666,6 +1722,35 @@ def create_gateway(
             "username": username.lower(),
             "summary": snap["summary"],
         }
+
+    @app.get("/api/server/shared-templates")
+    async def list_shared_templates(request: Request, kind: str | None = None):
+        if request.state.user is None:
+            return error("login_required", 401)
+        if kind is not None and kind not in {"skill", "report_template"}:
+            return error("invalid_request", 422)
+        items = await asyncio.to_thread(templates_store.list_templates, kind)
+        return {"items": items}
+
+    @app.post("/api/server/shared-templates", status_code=201)
+    async def create_shared_template(body: SharedTemplateCreate, request: Request):
+        actor = admin(request)
+        item = await asyncio.to_thread(
+            templates_store.create_template,
+            kind=body.kind,
+            title=body.title,
+            summary=body.summary,
+            category=body.category,
+            content=body.content,
+            published_by=actor.username,
+        )
+        return {"ok": True, "item": item}
+
+    @app.delete("/api/server/shared-templates/{template_id}")
+    async def delete_shared_template(template_id: str, request: Request):
+        admin(request)
+        await asyncio.to_thread(templates_store.delete_template, template_id)
+        return {"ok": True, "deleted": True, "id": template_id}
 
     @app.get("/auth")
     async def auth_page(request: Request):
@@ -1793,11 +1878,11 @@ def create_gateway(
         token = _session_token(request)
         if not page_matches(request, user):
             return error("account_changed", 401)
+        gov = await asyncio.to_thread(accounts.get_user_governance, user.id)
         quota_remaining: int | None = None
         quota_used = 0
         quota_limit = 0
         if _is_quota_gated_proxy_request(request.method, request.url.path):
-            gov = await asyncio.to_thread(accounts.get_user_governance, user.id)
             quota_limit = resolve_user_quota_bytes(gov.get("quota_bytes"))
             quota_used = await asyncio.to_thread(_user_storage_bytes, user.id)
             if quota_used >= quota_limit:
@@ -1822,6 +1907,7 @@ def create_gateway(
         headers = {k: v for k, v in request.headers.items() if k.lower() in REQUEST_HEADERS}
         if backend.key:
             headers[KEY_HEADER] = backend.key
+        headers[ALLOW_CUSTOM_MODELS_HEADER] = "1" if gov.get("allow_custom_models", True) else "0"
         headers["Origin"] = backend.url
         parts = []
         size = 0
@@ -1919,7 +2005,10 @@ def create_gateway(
                     response.aiter_bytes() if response.is_stream_consumed else response.aiter_raw()
                 ).__aiter__()
                 while True:
-                    if await asyncio.to_thread(accounts.authenticate, token) is None:
+                    try:
+                        if await asyncio.to_thread(accounts.authenticate, token) is None:
+                            break
+                    except AccountError:
                         break
                     if pending is None:
                         pending = asyncio.create_task(anext(iterator))
@@ -1931,7 +2020,10 @@ def create_gateway(
                     except StopAsyncIteration:
                         break
                     pending = None
-                    if await asyncio.to_thread(accounts.authenticate, token) is None:
+                    try:
+                        if await asyncio.to_thread(accounts.authenticate, token) is None:
+                            break
+                    except AccountError:
                         break
                     yield chunk
             except httpx.HTTPError as exc:

@@ -14,6 +14,7 @@ import http.client
 import io
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -31,7 +32,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -1313,6 +1314,38 @@ class DevPreviewMiddleware:
         self._dev_mcp_raw_by_id: dict[str, str] = {}
         self._dev_user_model_profiles: list[dict[str, Any]] = []
         self._dev_user_active_profile_id: str | None = None
+        self._dev_shared_templates: list[dict[str, Any]] = [
+            {
+                "id": "dev-tpl-skill-company",
+                "kind": "skill",
+                "title": "上市公司财报深度拆解",
+                "summary": "基于营业收入、毛利率与现金流结构快速形成财报核查要点。",
+                "category": "个股研究",
+                "content": (
+                    "# 上市公司财报深度拆解\n\n"
+                    "1. 核对近三年营收增速、毛利率与净利率变化。\n"
+                    "2. 对比经营性现金流净额与归母净利润匹配度。\n"
+                    "3. 标出应收账款、存货周转及资本开支异动。\n"
+                ),
+                "published_by": "admin",
+                "updated_at": round(now_ts - 3600.0, 3),
+            },
+            {
+                "id": "dev-tpl-report-weekly",
+                "kind": "report_template",
+                "title": "周度行业跟踪简报模板",
+                "summary": "适用于行业高频数据跟踪、核心标的估值对比与风险提示的标准结构。",
+                "category": "行业周报",
+                "content": (
+                    "# 周度行业跟踪简报\n\n"
+                    "## 一、本周核心结论\n- 景气度变化与边际催化\n\n"
+                    "## 二、高频数据跟踪\n- 价格、库存与开工率对比\n\n"
+                    "## 三、估值与风险提示\n- 同业估值分位及下行风险\n"
+                ),
+                "published_by": "admin",
+                "updated_at": round(now_ts - 1800.0, 3),
+            },
+        ]
         from app.research_web.multiuser.data_bridge import LocalDataBridgeBroker
 
         self._dev_data_bridge = LocalDataBridgeBroker()
@@ -1412,6 +1445,19 @@ class DevPreviewMiddleware:
         if uid and uid in self._dev_users:
             return dict(self._dev_users[uid])
         return dict(self._dev_users["dev-admin"])
+
+    @staticmethod
+    def _is_dev_user_expired(user_dict: Mapping[str, Any]) -> bool:
+        exp = user_dict.get("expires_at")
+        return exp is not None and time.time() >= float(exp)
+
+    @staticmethod
+    def _dev_permissions(user_dict: Mapping[str, Any]) -> dict[str, Any]:
+        return {
+            "allow_mcp_harness": bool(user_dict.get("allow_mcp_harness", True)),
+            "allow_custom_models": bool(user_dict.get("allow_custom_models", True)),
+            "expires_at": user_dict.get("expires_at"),
+        }
 
     def _mint_dev_mcp_token(self, user_id: str, label: str) -> tuple[str, dict[str, Any]]:
         import secrets as _secrets
@@ -1954,8 +2000,12 @@ class DevPreviewMiddleware:
         if method == "GET" and path == "/server-static/dev-session.mjs":
             active_user = self._current_dev_user(working_scope)
             active_quota = self._dev_quota_summary(active_user)
+            active_perms = self._dev_permissions(active_user)
             is_primary = "true" if active_user.get("primary") else "false"
-            user_json = json.dumps({**active_user, **active_quota}, ensure_ascii=False)
+            user_json = json.dumps(
+                {**active_user, **active_quota, "permissions": active_perms},
+                ensure_ascii=False,
+            )
             js_content = (
                 "import { mountLegacyAccountMenu } from './account-menu.mjs';\n"
                 "import { mountLegacyAccountWorkspace } from './account-workspace.mjs';\n"
@@ -1972,7 +2022,8 @@ class DevPreviewMiddleware:
                 "mcp_readonly_enabled: Boolean(user.mcp_readonly_enabled), "
                 "storage_used_bytes: user.storage_used_bytes, "
                 "storage_quota_bytes: user.storage_quota_bytes, "
-                "quota_status: user.quota_status "
+                "quota_status: user.quota_status, "
+                "permissions: Object.freeze({ ...user.permissions }) "
                 "});\n"
                 f"document.documentElement.dataset.rwbPrimary = '{is_primary}';\n"
                 "await import('/static/app.mjs');\n"
@@ -2051,6 +2102,19 @@ class DevPreviewMiddleware:
                     },
                 )
                 return
+            if self._is_dev_user_expired(dev_user):
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "account_expired",
+                            "message": "账号已过期，请联系管理员续期。",
+                        },
+                        "dev_preview": True,
+                    },
+                )
+                return
             await self._send_json_error(
                 send,
                 200,
@@ -2062,6 +2126,7 @@ class DevPreviewMiddleware:
                     "active_sessions": int(dev_user.get("active_sessions", 1)),
                     "mcp_readonly_enabled": True,
                     **self._dev_quota_summary(dev_user),
+                    "permissions": self._dev_permissions(dev_user),
                     "dev_preview": True,
                 },
             )
@@ -2197,10 +2262,31 @@ class DevPreviewMiddleware:
                     send, 401, {"error": {"code": "login_required", "message": "login_required"}}
                 )
                 return
+            if self._is_dev_user_expired(dev_user):
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "account_expired",
+                            "message": "账号已过期，请联系管理员续期。",
+                        },
+                        "dev_preview": True,
+                    },
+                )
+                return
             uid = str(dev_user["id"])
             bucket = self._dev_mcp_tokens.setdefault(uid, [])
             if method == "GET":
-                await self._send_json_error(send, 200, {"items": list(bucket), "dev_preview": True})
+                await self._send_json_error(
+                    send,
+                    200,
+                    {
+                        "items": list(bucket),
+                        "allowed": bool(dev_user.get("allow_mcp_harness", True)),
+                        "dev_preview": True,
+                    },
+                )
                 return
             chunks = []
             while True:
@@ -2763,7 +2849,10 @@ class DevPreviewMiddleware:
                 if "expires_at" in body:
                     exp = body["expires_at"]
                     if exp is not None and (
-                        type(exp) is bool or not isinstance(exp, (int, float)) or exp <= 0
+                        type(exp) is bool
+                        or not isinstance(exp, (int, float))
+                        or not math.isfinite(float(exp))
+                        or exp <= 0
                     ):
                         await self._send_json_error(
                             send,
@@ -2974,6 +3063,136 @@ class DevPreviewMiddleware:
                 send, 404, {"error": {"code": "not_found", "message": "not_found"}}
             )
             return
+        if path == "/api/server/shared-templates" or path.startswith(
+            "/api/server/shared-templates/"
+        ):
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            if self._is_dev_user_expired(dev_user):
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "account_expired",
+                            "message": "账号已过期，请联系管理员续期。",
+                        },
+                        "dev_preview": True,
+                    },
+                )
+                return
+            if method == "GET" and path == "/api/server/shared-templates":
+                qs = parse_qs(
+                    working_scope.get("query_string", b"").decode("latin-1"),
+                    keep_blank_values=True,
+                )
+                kind_vals = qs.get("kind")
+                kind_filter = kind_vals[0] if kind_vals else None
+                if kind_filter is not None and kind_filter not in {"skill", "report_template"}:
+                    await self._send_json_error(
+                        send,
+                        422,
+                        {"error": {"code": "invalid_request", "message": "invalid_request"}},
+                    )
+                    return
+                items = [
+                    dict(item)
+                    for item in self._dev_shared_templates
+                    if kind_filter is None or item.get("kind") == kind_filter
+                ]
+                await self._send_json_error(send, 200, {"items": items, "dev_preview": True})
+                return
+            if dev_user.get("role") != "admin":
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "administrator_required",
+                            "message": "administrator_required",
+                        }
+                    },
+                )
+                return
+            if method == "POST" and path == "/api/server/shared-templates":
+                body = await self._read_json_body(receive)
+                allowed_keys = {"kind", "title", "summary", "category", "content"}
+                if not body or not set(body.keys()).issubset(allowed_keys):
+                    await self._send_json_error(
+                        send,
+                        422,
+                        {"error": {"code": "invalid_request", "message": "invalid_request"}},
+                    )
+                    return
+                kind = body.get("kind")
+                title = body.get("title")
+                content = body.get("content")
+                summary = body.get("summary", "")
+                category = body.get("category", "")
+                if (
+                    kind not in {"skill", "report_template"}
+                    or not isinstance(title, str)
+                    or not title.strip()
+                    or len(title.strip()) > 120
+                    or not isinstance(content, str)
+                    or not content.strip()
+                    or len(content) > 131072
+                    or (
+                        summary is not None
+                        and (not isinstance(summary, str) or len(summary.strip()) > 400)
+                    )
+                    or (
+                        category is not None
+                        and (not isinstance(category, str) or len(category.strip()) > 64)
+                    )
+                ):
+                    await self._send_json_error(
+                        send,
+                        422,
+                        {"error": {"code": "invalid_request", "message": "invalid_request"}},
+                    )
+                    return
+                item = {
+                    "id": f"dev-tpl-{secrets.token_hex(4)}",
+                    "kind": kind,
+                    "title": title.strip(),
+                    "summary": summary.strip() if isinstance(summary, str) else "",
+                    "category": category.strip() if isinstance(category, str) else "",
+                    "content": content,
+                    "published_by": str(dev_user.get("username") or "admin"),
+                    "updated_at": round(time.time(), 3),
+                }
+                self._dev_shared_templates.insert(0, item)
+                await self._send_json_error(
+                    send, 201, {"ok": True, "item": dict(item), "dev_preview": True}
+                )
+                return
+            if method == "DELETE" and path.startswith("/api/server/shared-templates/"):
+                tpl_id = path.removeprefix("/api/server/shared-templates/").strip()
+                before = len(self._dev_shared_templates)
+                self._dev_shared_templates = [
+                    item for item in self._dev_shared_templates if item.get("id") != tpl_id
+                ]
+                if len(self._dev_shared_templates) == before:
+                    await self._send_json_error(
+                        send,
+                        404,
+                        {"error": {"code": "template_not_found", "message": "template_not_found"}},
+                    )
+                    return
+                await self._send_json_error(
+                    send,
+                    200,
+                    {"ok": True, "deleted": True, "id": tpl_id, "dev_preview": True},
+                )
+                return
+            await self._send_json_error(
+                send, 404, {"error": {"code": "not_found", "message": "not_found"}}
+            )
+            return
         if method == "GET" and path == "/api/server/discovery-tracking-status":
             await self._send_json_error(
                 send,
@@ -3018,6 +3237,26 @@ class DevPreviewMiddleware:
                     break
             if matched_user is None:
                 matched_user = {**self._dev_users["dev-user"], "username": username}
+            if not matched_user.get("enabled", True):
+                await self._send_json_error(
+                    send,
+                    401,
+                    {"error": {"code": "invalid_credentials", "message": "invalid_credentials"}},
+                )
+                return
+            if self._is_dev_user_expired(matched_user):
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "account_expired",
+                            "message": "账号已过期，请联系管理员续期。",
+                        },
+                        "dev_preview": True,
+                    },
+                )
+                return
             raw_return = str(body.get("return_to") or "").strip()
             safe_return = (
                 raw_return
@@ -3113,6 +3352,60 @@ class DevPreviewMiddleware:
             await send({"type": "http.response.body", "body": b"", "more_body": False})
             return
 
+        if (
+            not logged_out
+            and self._is_dev_user_expired(dev_user)
+            and path.startswith("/api/research/")
+        ):
+            await self._send_json_error(
+                send,
+                403,
+                {
+                    "error": {
+                        "code": "account_expired",
+                        "message": "账号已过期，请联系管理员续期。",
+                    },
+                    "dev_preview": True,
+                },
+            )
+            return
+
+        if (
+            not logged_out
+            and not bool(dev_user.get("allow_custom_models", True))
+            and (
+                (path == "/api/research/runtime/model" and method == "PUT")
+                or (
+                    path.startswith("/api/research/model-profiles")
+                    and method in {"POST", "PUT"}
+                    and not path.endswith("/activate")
+                )
+            )
+        ):
+            from app.research_web.store import StoreError
+            from app.research_web.tenant_policy import enforce_model_configuration
+
+            body = await self._read_json_body(receive)
+            try:
+                enforce_model_configuration(body)
+            except StoreError:
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "server_capability_disabled",
+                            "message": "服务器模式不允许此操作",
+                        },
+                        "dev_preview": True,
+                    },
+                )
+                return
+            await self._send_json_error(
+                send, 200, {"configured": True, "dev_preview_isolated": True}
+            )
+            return
+
         if not logged_out and not is_primary and path.startswith("/api/research/"):
             if path == "/api/research/model-profiles" and method == "POST":
                 chunks = []
@@ -3143,6 +3436,23 @@ class DevPreviewMiddleware:
                 self._dev_user_model_profiles.append(item)
                 if item["active"]:
                     self._dev_user_active_profile_id = pid
+                await self._send_json_error(
+                    send, 200, {"configured": True, "id": pid, "dev_preview_isolated": True}
+                )
+                return
+            if (
+                path.startswith("/api/research/model-profiles/")
+                and path.endswith("/activate")
+                and method == "POST"
+            ):
+                pid = (
+                    path.removeprefix("/api/research/model-profiles/")
+                    .removesuffix("/activate")
+                    .strip("/")
+                )
+                self._dev_user_active_profile_id = pid
+                for prof in self._dev_user_model_profiles:
+                    prof["active"] = prof.get("id") == pid
                 await self._send_json_error(
                     send, 200, {"configured": True, "id": pid, "dev_preview_isolated": True}
                 )

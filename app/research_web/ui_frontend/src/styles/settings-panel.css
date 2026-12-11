@@ -5943,6 +5943,47 @@ svg.rwb-sp-channel-quick-icon {
   gap: var(--space-1-5);
 }
 
+.rwb-users-policy-cues {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.rwb-users-gov-toggles {
+  display: grid;
+  gap: var(--space-2-5);
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+}
+
+.rwb-settings-modal .rwb-users-gov-toggles .rwb-toggle {
+  gap: var(--space-2-5);
+  align-items: flex-start;
+}
+
+.rwb-settings-modal .rwb-users-gov-toggles .rwb-toggle-copy {
+  display: grid;
+  gap: var(--space-0-5);
+}
+
+.rwb-users-expiry-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rwb-users-expiry-row .rwb-select {
+  flex: 1 1 9rem;
+}
+
+.rwb-users-date-input {
+  flex: 1 1 9rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rwb-users-search,
   .rwb-users-inline-edit,

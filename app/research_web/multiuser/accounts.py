@@ -75,13 +75,17 @@ CREATE TABLE IF NOT EXISTS login_failures (
 """
 
 
+_UNSET = object()
+
+
 class AccountError(Exception):
     """An API-safe error without database paths or submitted credentials."""
 
-    def __init__(self, code: str, status: int = 400):
+    def __init__(self, code: str, status: int = 400, message: str | None = None):
         super().__init__(code)
         self.code = code
         self.status = status
+        self.message = message or code
 
 
 @dataclass(frozen=True)
@@ -448,6 +452,58 @@ class AccountStore:
             rows = db.execute("SELECT * FROM accounts ORDER BY username").fetchall()
             return {str(row["id"]): self._governance_from_row(row) for row in rows}
 
+    def update_user_governance(
+        self,
+        user_id: str,
+        *,
+        quota_bytes: Any = _UNSET,
+        allow_mcp_harness: bool | None = None,
+        allow_custom_models: bool | None = None,
+        expires_at: Any = _UNSET,
+    ) -> dict[str, Any]:
+        updates: list[str] = []
+        params: list[Any] = []
+        if quota_bytes is not _UNSET:
+            if quota_bytes is None:
+                updates.append("quota_bytes=NULL")
+            else:
+                if type(quota_bytes) is not int or quota_bytes <= 0:
+                    raise AccountError("invalid_quota", 422)
+                updates.append("quota_bytes=?")
+                params.append(quota_bytes)
+        if allow_mcp_harness is not None:
+            if type(allow_mcp_harness) is not bool:
+                raise AccountError("invalid_governance_flag", 422)
+            updates.append("allow_mcp_harness=?")
+            params.append(1 if allow_mcp_harness else 0)
+        if allow_custom_models is not None:
+            if type(allow_custom_models) is not bool:
+                raise AccountError("invalid_governance_flag", 422)
+            updates.append("allow_custom_models=?")
+            params.append(1 if allow_custom_models else 0)
+        if expires_at is not _UNSET:
+            if expires_at is None:
+                updates.append("expires_at=NULL")
+            else:
+                if (
+                    type(expires_at) is bool
+                    or not isinstance(expires_at, (int, float))
+                    or not math.isfinite(float(expires_at))
+                    or float(expires_at) <= 0
+                ):
+                    raise AccountError("invalid_expires_at", 422)
+                updates.append("expires_at=?")
+                params.append(float(expires_at))
+
+        with self._connection() as db:
+            self._find(db, user_id)
+            if updates:
+                params.append(user_id)
+                db.execute(f"UPDATE accounts SET {', '.join(updates)} WHERE id=?", params)
+            gov = self._governance_from_row(self._find(db, user_id))
+        log.info("multiuser_account_governance_updated", account_id=user_id)
+        return gov
+
     def touch_last_active(
         self, user_id: str, now: float | None = None, min_interval: float = 60.0
     ) -> None:
@@ -736,6 +792,7 @@ class AccountStore:
         bucket = self._bucket(normalized)
         now = self._now()
         result = None
+        expired_account_id: str | None = None
         with self._connection() as db:
             # Future-dated buckets remain limiting if the system clock moves
             # backwards. Expired rows are removed so arbitrary names stay bounded.
@@ -766,25 +823,30 @@ class AccountStore:
                     raise AccountError("login_rate_limited", 429)
             verified = self._verify(row, encoded) if encoded else False
             if verified and row is not None and row["enabled"]:
-                token = secrets.token_urlsafe(32)
-                db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
-                # Keep the newest 15 before inserting the sixteenth session.
-                db.execute(
-                    "DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions "
-                    "WHERE user_id=? ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)",
-                    (row["id"], MAX_SESSIONS_PER_USER - 1),
-                )
-                db.execute(
-                    "INSERT INTO sessions VALUES (?,?,?,?)",
-                    (self._token_hash(token), row["id"], now, now + SESSION_TTL_SECONDS),
-                )
-                db.execute("UPDATE accounts SET last_active_at=? WHERE id=?", (now, row["id"]))
-                db.execute("DELETE FROM login_failures WHERE bucket=?", (bucket,))
-                if account_bucket is not None and account_bucket != bucket:
-                    db.execute("DELETE FROM login_failures WHERE bucket=?", (account_bucket,))
-                with self._touch_lock:
-                    self._last_active_touched[row["id"]] = now
-                result = (token, _account(row))
+                keys = row.keys()
+                raw_expires = row["expires_at"] if "expires_at" in keys else None
+                if raw_expires is not None and now >= float(raw_expires):
+                    expired_account_id = str(row["id"])
+                else:
+                    token = secrets.token_urlsafe(32)
+                    db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
+                    # Keep the newest 15 before inserting the sixteenth session.
+                    db.execute(
+                        "DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions "
+                        "WHERE user_id=? ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)",
+                        (row["id"], MAX_SESSIONS_PER_USER - 1),
+                    )
+                    db.execute(
+                        "INSERT INTO sessions VALUES (?,?,?,?)",
+                        (self._token_hash(token), row["id"], now, now + SESSION_TTL_SECONDS),
+                    )
+                    db.execute("UPDATE accounts SET last_active_at=? WHERE id=?", (now, row["id"]))
+                    db.execute("DELETE FROM login_failures WHERE bucket=?", (bucket,))
+                    if account_bucket is not None and account_bucket != bucket:
+                        db.execute("DELETE FROM login_failures WHERE bucket=?", (account_bucket,))
+                    with self._touch_lock:
+                        self._last_active_touched[row["id"]] = now
+                    result = (token, _account(row))
             else:
                 failure_buckets = ["global", bucket]
                 if account_bucket is not None and account_bucket != bucket:
@@ -795,6 +857,9 @@ class AccountStore:
                         "DO UPDATE SET failures=failures+1",
                         (name, now),
                     )
+        if expired_account_id is not None:
+            log.info("multiuser_login_expired", account_id=expired_account_id)
+            raise AccountError("account_expired", 403, "账号已过期，请联系管理员续期。")
         if result is None:
             log.info("multiuser_login_rejected")
             raise AccountError("invalid_credentials", 401)
@@ -813,7 +878,13 @@ class AccountStore:
                 "AND sessions.created_at<=? AND accounts.enabled=1",
                 (token_hash, now, now),
             ).fetchone()
-            return _account(row) if row is not None else None
+            if row is None:
+                return None
+            keys = row.keys()
+            raw_expires = row["expires_at"] if "expires_at" in keys else None
+            if raw_expires is not None and now >= float(raw_expires):
+                raise AccountError("account_expired", 403, "账号已过期，请联系管理员续期。")
+            return _account(row)
 
     def logout(self, token: str) -> None:
         token_hash = self._token_hash(token)

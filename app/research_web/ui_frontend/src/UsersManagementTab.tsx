@@ -10,6 +10,7 @@ import {
   Select,
   StateView,
   StatusBanner,
+  ToggleSwitch,
   notifyToast,
 } from './components';
 import { ShellIcon } from './icons';
@@ -23,6 +24,7 @@ import type {
 } from './workspace-types';
 
 type UserFilterStatus = 'all' | 'running' | 'disabled';
+type ExpiryPreset = 'forever' | '7d' | '30d' | '90d' | 'custom';
 
 interface ConfirmPendingAction {
   kind: 'force-logout' | 'toggle' | 'delete' | 'hibernate';
@@ -42,12 +44,14 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_username: '用户名需为 3–64 位字母、数字、点、下划线或短横线，且以字母开头。',
   invalid_password: '密码至少需要 8 个字符。',
   invalid_email: '邮箱格式不正确。',
+  invalid_request: '请求参数无效，请检查输入。',
   last_active_admin: '不能禁用最后一个活跃管理员。',
-  primary_account_protected: '主控账号受保护，不能在此禁用或删除。',
+  primary_account_protected: '主控账号受保护，不能限制或删除。',
   cannot_delete_self: '不能删除当前登录账号。',
   cannot_delete_primary: '不能删除主控账号。',
   cannot_force_logout_self: '不能强退当前登录会话。',
   user_not_found: '目标用户不存在或已被删除。',
+  account_expired: '账号已过期，请联系管理员续期。',
   mcp_disabled: '当前环境未启用 MCP 令牌服务。',
   runtime_busy: '该用户有进行中的请求，暂无法休眠。',
   invalid_quota: '空间配额须在 50 至 51200 MB 之间。',
@@ -163,6 +167,26 @@ function isAccountExpired(user: ServerUserItem): boolean {
   return exp !== null && Date.now() / 1000 >= exp;
 }
 
+function formatShortDate(sec: number): string {
+  try {
+    const d = new Date(sec * 1000);
+    if (Number.isNaN(d.getTime())) return '—';
+    return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  } catch {
+    return '—';
+  }
+}
+
+function formatDateInputValue(sec: number): string {
+  try {
+    const d = new Date(sec * 1000);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  } catch {
+    return '';
+  }
+}
+
 async function copyToClipboard(text: string, successMessage: string): Promise<boolean> {
   if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
     notifyToast('当前浏览器不支持自动复制，请手动复制。', { tone: 'warning' });
@@ -232,11 +256,16 @@ export function UsersManagementTab({
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordError, setPasswordError] = useState('');
 
-  // Quota modal (M2)
-  const [quotaTarget, setQuotaTarget] = useState<ServerUserItem | null>(null);
+  // Quota & Governance modal (M2 + M4)
+  const [govTarget, setGovTarget] = useState<ServerUserItem | null>(null);
   const [quotaMbInput, setQuotaMbInput] = useState('500');
-  const [quotaBusy, setQuotaBusy] = useState(false);
-  const [quotaError, setQuotaError] = useState('');
+  const [govAllowMcp, setGovAllowMcp] = useState(true);
+  const [govAllowCustomModels, setGovAllowCustomModels] = useState(true);
+  const [govExpiryPreset, setGovExpiryPreset] = useState<ExpiryPreset>('forever');
+  const [govCustomDate, setGovCustomDate] = useState('');
+  const [govOriginalExpiresAt, setGovOriginalExpiresAt] = useState<number | null>(null);
+  const [govBusy, setGovBusy] = useState(false);
+  const [govError, setGovError] = useState('');
 
   // MCP Tokens modal
   const [tokensTarget, setTokensTarget] = useState<ServerUserItem | null>(null);
@@ -489,49 +518,98 @@ export function UsersManagementTab({
     }
   };
 
-  const openQuotaModal = (user: ServerUserItem) => {
+  const openGovernanceModal = (user: ServerUserItem) => {
     const defaultMb =
       typeof user.quota_bytes === 'number' && Number.isFinite(user.quota_bytes) && user.quota_bytes > 0
         ? Math.max(50, Math.round(user.quota_bytes / (1024 * 1024)))
         : 500;
-    setQuotaTarget(user);
+    const expSec = parseEpochSec(user.expires_at ?? null);
+    setGovTarget(user);
     setQuotaMbInput(String(defaultMb));
-    setQuotaError('');
+    setGovAllowMcp(user.allow_mcp_harness !== false);
+    setGovAllowCustomModels(user.allow_custom_models !== false);
+    setGovOriginalExpiresAt(expSec);
+    if (expSec !== null) {
+      setGovExpiryPreset('custom');
+      setGovCustomDate(formatDateInputValue(expSec));
+    } else {
+      setGovExpiryPreset('forever');
+      setGovCustomDate('');
+    }
+    setGovError('');
   };
 
-  const handleQuotaSubmit = async (event: FormEvent) => {
+  const handleGovernanceSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!quotaTarget || quotaBusy) return;
-    setQuotaError('');
-    const parsed = Number(quotaMbInput.trim());
-    if (!Number.isInteger(parsed) || parsed < 50 || parsed > 51200) {
-      setQuotaError('请输入 50 至 51200 之间的整数配额（MB）。');
+    if (!govTarget || govBusy) return;
+    setGovError('');
+    const parsedQuota = Number(quotaMbInput.trim());
+    if (!Number.isInteger(parsedQuota) || parsedQuota < 50 || parsedQuota > 51200) {
+      setGovError('请输入 50 至 51200 之间的整数配额（MB）。');
       return;
     }
-    setQuotaBusy(true);
+
+    const govIsPrimary = Boolean(
+      govTarget.primary || (primaryUserId && govTarget.id === primaryUserId),
+    );
+    const body: Record<string, unknown> = {
+      quota_mb: parsedQuota,
+      allow_custom_models: govAllowCustomModels,
+    };
+
+    if (!govIsPrimary) {
+      body.allow_mcp_harness = govAllowMcp;
+      if (govExpiryPreset === 'forever') {
+        body.expires_at = null;
+      } else if (govExpiryPreset === '7d' || govExpiryPreset === '30d' || govExpiryPreset === '90d') {
+        const days = govExpiryPreset === '7d' ? 7 : govExpiryPreset === '30d' ? 30 : 90;
+        body.expires_at = Math.floor(Date.now() / 1000) + days * 86400;
+      } else {
+        const trimmedDate = govCustomDate.trim();
+        if (!trimmedDate) {
+          setGovError('请选择有效的账号到期日期。');
+          return;
+        }
+        if (
+          govOriginalExpiresAt !== null &&
+          trimmedDate === formatDateInputValue(govOriginalExpiresAt)
+        ) {
+          body.expires_at = govOriginalExpiresAt;
+        } else {
+          const parsedMs = Date.parse(`${trimmedDate}T23:59:59`);
+          if (!Number.isFinite(parsedMs) || parsedMs <= 0) {
+            setGovError('日期格式无效，请重新选择。');
+            return;
+          }
+          body.expires_at = Math.floor(parsedMs / 1000);
+        }
+      }
+    }
+
+    setGovBusy(true);
     try {
       const res = await apiFetch(
-        `/api/server/users/${encodeURIComponent(quotaTarget.id)}/governance`,
+        `/api/server/users/${encodeURIComponent(govTarget.id)}/governance`,
         {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ quota_mb: parsed }),
+          body: JSON.stringify(body),
         },
       );
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        setQuotaError(resolveErrorMessage(data, '保存空间配额失败，请重试。'));
+        setGovError(resolveErrorMessage(data, '保存配额与权限失败，请重试。'));
         return;
       }
-      notifyToast(`已将 ${quotaTarget.username} 的空间配额调整为 ${parsed} MB`, {
+      notifyToast(`已更新 ${govTarget.username} 的配额与权限`, {
         tone: 'success',
       });
-      setQuotaTarget(null);
+      setGovTarget(null);
       await loadUsers({ silent: true });
     } catch (err) {
-      setQuotaError(err instanceof Error ? err.message : '保存空间配额失败，请重试。');
+      setGovError(err instanceof Error ? err.message : '保存配额与权限失败，请重试。');
     } finally {
-      setQuotaBusy(false);
+      setGovBusy(false);
     }
   };
 
@@ -782,6 +860,10 @@ export function UsersManagementTab({
     const activeSessions = user.active_sessions ?? 0;
     const mcpTokensCount = user.mcp_tokens_count ?? 0;
     const lastActiveFull = formatFullTimestamp(user.last_active_at);
+    const expSec = parseEpochSec(user.expires_at ?? null);
+    const mcpDisabled = user.allow_mcp_harness === false;
+    const customModelsDisabled = user.allow_custom_models === false;
+    const hasPolicyCue = mcpDisabled || customModelsDisabled || expSec !== null;
 
     return {
       id: user.id,
@@ -819,6 +901,29 @@ export function UsersManagementTab({
                 <ShellIcon name="pencil" />
               </button>
             </div>
+            {hasPolicyCue ? (
+              <div className="rwb-users-policy-cues">
+                {mcpDisabled ? (
+                  <Badge size="sm" tone="warning" data-tooltip="已关闭外部 Harness / MCP 接入">
+                    MCP 关
+                  </Badge>
+                ) : null}
+                {customModelsDisabled ? (
+                  <Badge size="sm" tone="warning" data-tooltip="已禁用自定义模型修改">
+                    禁自定模型
+                  </Badge>
+                ) : null}
+                {expSec !== null ? (
+                  <Badge
+                    size="sm"
+                    tone={expired ? 'danger' : 'neutral'}
+                    data-tooltip={`账号有效期至 ${formatFullTimestamp(expSec) || formatShortDate(expSec)}`}
+                  >
+                    {expired ? '已过期' : `至 ${formatShortDate(expSec)}`}
+                  </Badge>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         ),
         status: statusBadge,
@@ -892,10 +997,10 @@ export function UsersManagementTab({
               variant="ghost"
               size="sm"
               disabled={busyRow}
-              data-tooltip="调整个人服务端空间配额"
-              onClick={() => openQuotaModal(user)}
+              data-tooltip="配置空间配额、MCP/模型权限与有效期"
+              onClick={() => openGovernanceModal(user)}
             >
-              配额
+              配额与权限
             </Button>
             {activeSessions > 0 && !isSelf ? (
               <Button
@@ -1499,76 +1604,145 @@ export function UsersManagementTab({
         </div>
       </GlassModal>
 
-      {/* Quota Modal */}
-      <GlassModal
-        title={quotaTarget ? `空间配额 · ${quotaTarget.username}` : '空间配额'}
-        open={Boolean(quotaTarget)}
-        size="sm"
-        onClose={() => {
-          if (!quotaBusy) {
-            setQuotaTarget(null);
-            setQuotaError('');
-          }
-        }}
-        footer={
-          <>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={quotaBusy}
-              onClick={() => {
-                setQuotaTarget(null);
-                setQuotaError('');
-              }}
-            >
-              取消
-            </Button>
-            <Button
-              type="submit"
-              form="rwb-users-quota-form"
-              variant="primary"
-              size="sm"
-              pending={quotaBusy}
-            >
-              保存配额
-            </Button>
-          </>
-        }
-      >
-        <form id="rwb-users-quota-form" className="rwb-users-modal-form" onSubmit={handleQuotaSubmit}>
-          {quotaError ? <StatusBanner tone="danger">{quotaError}</StatusBanner> : null}
-          <Field label="空间配额 (MB)" description="范围 50 – 51200 MB（50 GB），默认 500 MB。" required>
-            {(attrs) => (
-              <input
-                {...attrs}
-                type="number"
-                min={50}
-                max={51200}
-                step={1}
-                value={quotaMbInput}
-                onChange={(e) => setQuotaMbInput(e.currentTarget.value)}
-              />
-            )}
-          </Field>
-          <div className="rwb-users-quota-presets" role="group" aria-label="快捷配额预设">
-            {[500, 1024, 2048].map((presetMb) => {
-              const active = Number(quotaMbInput) === presetMb;
-              return (
+      {/* Governance & Quota Modal */}
+      {(() => {
+        const govIsPrimary = Boolean(
+          govTarget && (govTarget.primary || (primaryUserId && govTarget.id === primaryUserId)),
+        );
+        return (
+          <GlassModal
+            title={govTarget ? `配额与权限 · ${govTarget.username}` : '配额与权限'}
+            open={Boolean(govTarget)}
+            size="sm"
+            onClose={() => {
+              if (!govBusy) {
+                setGovTarget(null);
+                setGovError('');
+              }
+            }}
+            footer={
+              <>
                 <Button
-                  key={presetMb}
+                  variant="ghost"
                   size="sm"
-                  variant={active ? 'secondary' : 'ghost'}
-                  pressed={active}
-                  disabled={quotaBusy}
-                  onClick={() => setQuotaMbInput(String(presetMb))}
+                  disabled={govBusy}
+                  onClick={() => {
+                    setGovTarget(null);
+                    setGovError('');
+                  }}
                 >
-                  {presetMb} MB
+                  取消
                 </Button>
-              );
-            })}
-          </div>
-        </form>
-      </GlassModal>
+                <Button
+                  type="submit"
+                  form="rwb-users-gov-form"
+                  variant="primary"
+                  size="sm"
+                  pending={govBusy}
+                >
+                  保存配置
+                </Button>
+              </>
+            }
+          >
+            <form id="rwb-users-gov-form" className="rwb-users-modal-form" onSubmit={handleGovernanceSubmit}>
+              {govError ? <StatusBanner tone="danger">{govError}</StatusBanner> : null}
+              <Field label="空间配额 (MB)" description="范围 50 – 51200 MB（50 GB），默认 500 MB。" required>
+                {(attrs) => (
+                  <input
+                    {...attrs}
+                    type="number"
+                    min={50}
+                    max={51200}
+                    step={1}
+                    disabled={govBusy}
+                    value={quotaMbInput}
+                    onChange={(e) => setQuotaMbInput(e.currentTarget.value)}
+                  />
+                )}
+              </Field>
+              <div className="rwb-users-quota-presets" role="group" aria-label="快捷配额预设">
+                {[500, 1024, 2048].map((presetMb) => {
+                  const active = Number(quotaMbInput) === presetMb;
+                  return (
+                    <Button
+                      key={presetMb}
+                      size="sm"
+                      variant={active ? 'secondary' : 'ghost'}
+                      pressed={active}
+                      disabled={govBusy}
+                      onClick={() => setQuotaMbInput(String(presetMb))}
+                    >
+                      {presetMb} MB
+                    </Button>
+                  );
+                })}
+              </div>
+
+              <div className="rwb-users-gov-toggles">
+                <ToggleSwitch
+                  label="允许外部 Harness / MCP 接入"
+                  description={
+                    govIsPrimary
+                      ? '主控账号始终保留外部 MCP 接入权限。'
+                      : '关闭后禁止调用 /mcp/harness，本机数据源 PAT 仍可用。'
+                  }
+                  checked={govIsPrimary ? true : govAllowMcp}
+                  disabled={govBusy || govIsPrimary}
+                  onChange={(e) => setGovAllowMcp(e.currentTarget.checked)}
+                />
+                <ToggleSwitch
+                  label="允许自定义模型服务"
+                  description="关闭后仅可使用默认模型，禁止新增或修改模型服务商。"
+                  checked={govAllowCustomModels}
+                  disabled={govBusy}
+                  onChange={(e) => setGovAllowCustomModels(e.currentTarget.checked)}
+                />
+              </div>
+
+              <Field
+                label="账号有效期"
+                description={govIsPrimary ? '主控账号永久有效。' : undefined}
+              >
+                {(attrs) => (
+                  <div className="rwb-users-expiry-row">
+                    <Select
+                      {...attrs}
+                      value={govIsPrimary ? 'forever' : govExpiryPreset}
+                      disabled={govBusy || govIsPrimary}
+                      onChange={(e) => {
+                        const next = e.currentTarget.value as ExpiryPreset;
+                        setGovExpiryPreset(next);
+                        if (next === 'custom' && !govCustomDate) {
+                          setGovCustomDate(
+                            formatDateInputValue(Math.floor(Date.now() / 1000) + 30 * 86400),
+                          );
+                        }
+                      }}
+                    >
+                      <option value="forever">永久有效</option>
+                      <option value="7d">7 天</option>
+                      <option value="30d">30 天</option>
+                      <option value="90d">90 天</option>
+                      <option value="custom">自定义日期</option>
+                    </Select>
+                    {!govIsPrimary && govExpiryPreset === 'custom' ? (
+                      <input
+                        type="date"
+                        className="rwb-users-date-input"
+                        aria-label="自定义到期日期"
+                        value={govCustomDate}
+                        disabled={govBusy}
+                        onChange={(e) => setGovCustomDate(e.currentTarget.value)}
+                      />
+                    ) : null}
+                  </div>
+                )}
+              </Field>
+            </form>
+          </GlassModal>
+        );
+      })()}
 
       {/* Confirm Destructive Action Modal */}
       <GlassModal
