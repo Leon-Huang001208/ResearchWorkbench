@@ -155,7 +155,7 @@ function startShellRecovery() {
   const tick = async () => {
     n += 1;
     try {
-      const r = await fetch(`/static/shell-dist/shell.js?recover=${n}&t=${Date.now()}`, { method: 'GET', headers: { Range: 'bytes=0-0' }, cache: 'no-store' });
+      const r = await fetch(`${globalThis.__RWB_BASE_PATH__ || ''}/static/shell-dist/shell.js?recover=${n}&t=${Date.now()}`, { method: 'GET', headers: { Range: 'bytes=0-0' }, cache: 'no-store' });
       r.body?.cancel?.();
       if (r.status === 200 || r.status === 206) { window.location.reload(); return; }
     } catch {}
@@ -164,7 +164,7 @@ function startShellRecovery() {
   setTimeout(tick, 2000);
 }
 async function importWorkbenchShell() {
-  const u = '/static/shell-dist/shell.js';
+  const u = `${globalThis.__RWB_BASE_PATH__ || ''}/static/shell-dist/shell.js`;
   try {
     return await import(u);
   } catch (firstErr) {
@@ -188,7 +188,7 @@ const workbench = await importWorkbenchShell().then(async ({ createWorkbench }) 
   await new Promise((resolve) => {
     const css = document.createElement('link');
     css.rel = 'stylesheet';
-    css.href = '/static/shell-dist/shell.css';
+    css.href = `${globalThis.__RWB_BASE_PATH__ || ''}/static/shell-dist/shell.css`;
     let settled = false;
     const done = () => {
       if (settled) return;

@@ -1678,7 +1678,8 @@ function AccountSettingsTab({
         credentials: 'same-origin',
       });
       if (!res.ok && res.status !== 401) throw new Error('退出登录失败，请重试。');
-      globalThis.location?.assign?.('/auth');
+      const basePath = (globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__ || '';
+      globalThis.location?.assign?.(`${basePath}/auth`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '退出登录失败，请重试。');
       setSigningOut(false);
@@ -7591,7 +7592,8 @@ export function SettingsWorkbench({
     try {
       const res = await fetch('/api/server/logout', { method: 'POST', credentials: 'same-origin' });
       if (!res.ok && res.status !== 401) throw new Error('退出登录失败，请重试。');
-      globalThis.location?.assign?.('/auth');
+      const basePath = (globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__ || '';
+      globalThis.location?.assign?.(`${basePath}/auth`);
     } catch (err) {
       setRailLogoutError(err instanceof Error ? err.message : '退出登录失败，请重试。');
       setRailSigningOut(false);

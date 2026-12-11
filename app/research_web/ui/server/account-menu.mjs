@@ -6,6 +6,7 @@ const paths = {
 };
 const icon = name => `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
 
+const basePath = () => (typeof globalThis.__RWB_BASE_PATH__ === 'string' && /^(?:\/[a-z0-9][a-z0-9_-]{0,31}){1,4}$/.test(globalThis.__RWB_BASE_PATH__) ? globalThis.__RWB_BASE_PATH__ : '');
 const avatar = user => `<span class="account-avatar" aria-hidden="true">${e(Array.from(String(user.username || '账号').trim())[0]?.toLocaleUpperCase() || '账')}</span>`;
 
 export function renderAccountTrigger(user) {
@@ -70,10 +71,10 @@ export function createAccountMenu({ root, user, document = globalThis.document, 
     const abort = new AbortController();
     const timer = window.setTimeout(() => abort.abort(), 15000);
     try {
-      const response = await fetcher('/api/server/logout', { method: 'POST', credentials: 'same-origin', signal: abort.signal });
+      const response = await fetcher(`${basePath()}/api/server/logout`, { method: 'POST', credentials: 'same-origin', signal: abort.signal });
       if (!response.ok && response.status !== 401) throw new Error('logout_failed');
       logger('account_logout_completed');
-      window.location.assign('/auth');
+      window.location.assign(`${basePath()}/auth`);
     } catch {
       error = '退出未完成，请检查网络后重试。';
       logger('account_logout_failed', { status: 'request_failed' });

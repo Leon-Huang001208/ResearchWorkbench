@@ -78,8 +78,8 @@ p { text-wrap: pretty; }
     position: absolute;
     inset: 0;
     background-color: var(--accent, var(--blue));
-    -webkit-mask-image: url('/static/assets/brand/brand-mark.png');
-    mask-image: url('/static/assets/brand/brand-mark.png');
+    -webkit-mask-image: url('./assets/brand/brand-mark.png');
+    mask-image: url('./assets/brand/brand-mark.png');
     -webkit-mask-repeat: no-repeat;
     mask-repeat: no-repeat;
     -webkit-mask-position: center;

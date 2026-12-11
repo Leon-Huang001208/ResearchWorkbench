@@ -12339,6 +12339,10 @@ Functions:
 - `documentation_navigation`
   - Top-level navigation into the fixed, isolated documentation allowlist.
 - `home_navigation`
+- `_forwarded_prefix`
+  - Return one validated reverse-proxy mount prefix such as '/rwb', or ''.
+- `_with_prefix`
+- `_apply_html_base`
 - `_session_token`
   - The document cookie is only accepted for the fixed documentation allowlist.
 - `_weknora_oauth_navigation`
