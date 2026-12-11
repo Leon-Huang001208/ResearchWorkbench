@@ -1037,28 +1037,176 @@ test('light mode uses high-contrast BOLL and MA palette in chart series and over
   c.dispose();
 });
 
-test('eventMarkers render grouped markPoint pins on daily K-line when showEventMarkers is enabled and stay absent otherwise', () => {
+test('eventMarkers render grouped bottom-rail pins with category classification and clustering', () => {
   const input = enrichMarketBars(rows(30));
   const targetDayA = input[10].date;
   const targetDayB = input[20].date;
+  const targetDayC = input[25].date;
+  const targetDayCNext = input[26].date;
   const markers = [
     { date: targetDayA, title: '2026Q3 业绩预告', kind: 'earnings' },
     { date: targetDayA, title: '董事会决议公告', kind: 'announcement' },
     { date: targetDayB, title: '股东增持进展公告', kind: 'announcement' },
+    { date: targetDayC, title: '2026年中期分红派息实施公告', kind: 'announcement' },
+    { date: targetDayCNext, title: '关于回购公司股份进展公告', kind: 'announcement' },
   ];
   const offOpt = buildMarketChartOption(input, { panels: ['volume'] }, { showEventMarkers: false, eventMarkers: markers });
   assert.equal(offOpt.series[0].markPoint, undefined);
 
   const onOpt = buildMarketChartOption(input, { panels: ['volume'] }, { showEventMarkers: true, eventMarkers: markers });
   assert.ok(onOpt.series[0].markPoint);
-  assert.equal(onOpt.series[0].markPoint.data.length, 2);
+  // Bars 25 & 26 are within 2 bars and cluster into a single pin with priority 红 > 回
+  assert.equal(onOpt.series[0].markPoint.data.length, 3);
   const ptA = onOpt.series[0].markPoint.data.find(p => p.coord[0] === 10);
   const ptB = onOpt.series[0].markPoint.data.find(p => p.coord[0] === 20);
+  const ptC = onOpt.series[0].markPoint.data.find(p => p.coord[0] === 25);
   assert.equal(ptA.value, '财');
   assert.equal(ptA.eventCount, 2);
   assert.equal(ptB.value, '公');
   assert.equal(ptB.eventCount, 1);
+  assert.equal(ptC.value, '红');
+  assert.equal(ptC.eventCount, 2);
+  // Bottom rail sits strictly below candlestick low
+  assert.ok(ptA.coord[1] < input[10].low);
+  assert.ok(onOpt.series.some((s) => s.id === 'asset-kline-event-stems'));
 
   const minuteOpt = buildMarketChartOption(input, { panels: ['volume'] }, { showEventMarkers: true, minute_k: true, eventMarkers: markers });
   assert.equal(minuteOpt.series[0].markPoint, undefined);
+});
+
+test('volume anomaly, platform breakout box, chanlun stroke/center, and benchmark overlay render real chart structures', async () => {
+  const {
+    computeBenchmarkProjection,
+    computeChanlunCenters,
+    computeChanlunStrokes,
+    computePlatformBreakouts,
+    computeVolumeAnomalies,
+  } = await import('../../app/research_web/ui/asset-chart.mjs');
+  // Build 48 bars: bars 0..24 sideways box around 12.0 (±4%), bar 25 volume-confirmed upward breakout, then swings for Chanlun.
+  const synthetic = Array.from({ length: 48 }, (_, i) => {
+    let price;
+    if (i < 25) {
+      price = 12.0 + Math.sin(i * 0.9) * 0.35;
+    } else if (i < 31) {
+      price = 13.0 + (i - 25) * 0.35;
+    } else if (i < 39) {
+      price = 14.8 - (i - 31) * 0.25;
+    } else {
+      price = 12.9 + (i - 39) * 0.3;
+    }
+    const vol = i === 25 ? 90000 : 10000;
+    return {
+      date: day(i),
+      open: Number((price - 0.1).toFixed(2)),
+      high: Number((price + 0.25).toFixed(2)),
+      low: Number((price - 0.25).toFixed(2)),
+      close: Number(price.toFixed(2)),
+      volume: vol,
+    };
+  });
+  const bars = enrichMarketBars(synthetic);
+  const anomalies = computeVolumeAnomalies(bars);
+  assert.ok(anomalies.some((a) => a.barIndex === 25 && a.ratio >= 2 && a.isExtreme));
+
+  const breakouts = computePlatformBreakouts(bars);
+  const upBreak = breakouts.find((b) => b.kind === 'break_up' && b.barIndex === 25);
+  assert.ok(upBreak);
+  assert.equal(upBreak.volConfirmed, true);
+  assert.ok(upBreak.amplitudePct <= 18);
+
+  // Steep continuous downtrend (>25% drop over 20 bars) must NOT trigger false platform breakdown signals.
+  const downtrend = enrichMarketBars(
+    Array.from({ length: 35 }, (_, i) => {
+      const p = 100 - i * 1.6;
+      return { date: day(i), open: p + 0.3, high: p + 0.5, low: p - 0.5, close: p, volume: 10000 };
+    }),
+  );
+  assert.equal(computePlatformBreakouts(downtrend).length, 0);
+
+  const strokes = computeChanlunStrokes(bars);
+  assert.ok(strokes.length >= 2);
+  for (let i = 1; i < strokes.length; i += 1) {
+    assert.notEqual(strokes[i].type, strokes[i - 1].type);
+  }
+  const sampleCenters = computeChanlunCenters([
+    { type: 'bottom', barIndex: 2, price: 10 },
+    { type: 'top', barIndex: 8, price: 14 },
+    { type: 'bottom', barIndex: 14, price: 11 },
+    { type: 'top', barIndex: 20, price: 15 },
+  ]);
+  assert.equal(sampleCenters.length, 1);
+  assert.equal(sampleCenters[0].zd, 11);
+  assert.equal(sampleCenters[0].zg, 14);
+
+  const benchBars = bars.map((b, i) => ({ date: b.date, close: 3000 + i * 10 }));
+  const proj = computeBenchmarkProjection(bars, benchBars, 0);
+  assert.ok(proj && proj.projected.length === bars.length);
+  assert.equal(proj.projected[0][1], bars[0].close);
+
+  const opt = buildMarketChartOption(bars, { panels: ['volume'] }, {
+    showVolumeAnomaly: true,
+    showPlatformBreakout: true,
+    showChanlunStroke: true,
+    benchmark: { symbol: '000300.SH', name: '沪深300', bars: benchBars },
+  });
+  assert.ok(opt.series[0].markPoint?.data?.some((d) => d.overlayKind === 'volume_anomaly'));
+  assert.ok(opt.series[0].markPoint?.data?.some((d) => d.overlayKind === 'platform_breakout'));
+  assert.ok(opt.series[0].markArea?.data?.length >= 1);
+  const volSeries = opt.series.find((s) => s.name === '成交量');
+  assert.ok(volSeries?.markPoint?.data?.some((d) => d.coord[0] === 25 && String(d.value).endsWith('x')));
+  const chanlunSeries = opt.series.find((s) => s.id === 'asset-kline-chanlun');
+  assert.ok(chanlunSeries);
+  assert.equal(chanlunSeries.lineStyle.color, '#facc15');
+  assert.ok(opt.series.some((s) => s.id === 'asset-kline-benchmark'));
+
+  // Multi-select annotate dropdown + free-select benchmark picker render inside toolbar
+  const html = renderMarketTerminal(synthetic, { panels: ['volume'] }, {
+    showVolumeAnomaly: true,
+    showChanlunStroke: true,
+    showMorphology: true,
+    benchmark: { symbol: '600519.SH', name: '贵州茅台', bars: benchBars },
+    benchmarkWatchlist: [{ symbol: '600519.SH', name: '贵州茅台', assetType: 'stock' }],
+  });
+  assert.ok(html.includes('data-asset-chart-annotate'));
+  assert.ok(html.includes('data-asset-annotate-toggle="1"'));
+  assert.ok(html.includes('data-asset-annotate-panel'));
+  assert.ok(html.includes('标注 (3)'));
+  assert.ok(html.includes('data-asset-annotate-item="platform_breakout"'));
+  assert.ok(html.includes('data-asset-annotate-item="morphology"'));
+  assert.ok(html.includes('data-asset-annotate-bulk="clear"'));
+  assert.ok(html.includes('data-asset-benchmark-toggle="1"'));
+  assert.ok(html.includes('data-asset-benchmark-input'));
+  assert.ok(html.includes('对比: 贵州茅台'));
+  assert.ok(html.includes('自选快捷对比'));
+  assert.ok(html.includes('data-asset-benchmark-clear="1"'));
+});
+
+test('computeChartMorphology detects candlestick reversals and W-bottom structure with neckline', async () => {
+  const { computeChartMorphology } = await import('../../app/research_web/ui/asset-chart.mjs');
+  // Downtrend bars 0..7, bullish engulfing at bar 8, bounce peak at bar 14, second bottom near bar 20, rally to bar 26 -> W-bottom
+  const seq = [
+    [13.0, 12.8], [12.8, 12.4], [12.4, 12.0], [12.0, 11.6], [11.6, 11.2],
+    [11.2, 10.8], [10.8, 10.4], [10.4, 10.1], [10.05, 10.55], // bar 8: bullish engulfing after downtrend
+    [10.6, 10.9], [10.9, 11.3], [11.3, 11.7], [11.7, 12.1], [12.1, 12.4], [12.4, 12.6], // peak around bar 14
+    [12.5, 12.1], [12.1, 11.6], [11.6, 11.1], [11.1, 10.6], [10.6, 10.25], [10.25, 10.15], // second bottom around bar 20
+    [10.2, 10.6], [10.6, 11.1], [11.1, 11.7], [11.7, 12.3], [12.3, 12.9], [12.9, 13.3],
+  ];
+  const morphBars = enrichMarketBars(
+    seq.map(([o, c], i) => ({
+      date: day(i),
+      open: o,
+      close: c,
+      high: Number((Math.max(o, c) + 0.12).toFixed(2)),
+      low: Number((Math.min(o, c) - 0.12).toFixed(2)),
+      volume: i === 8 ? 15000 : 10000,
+    })),
+  );
+  const morph = computeChartMorphology(morphBars);
+  assert.ok(morph.candlePatterns.some((p) => p.kind === 'bull_engulf' && p.barIndex === 8));
+  assert.ok(morph.structurePatterns.some((s) => s.kind === 'double_bottom'));
+
+  const opt = buildMarketChartOption(morphBars, { panels: ['volume'] }, { showMorphology: true });
+  assert.ok(opt.series[0].markPoint?.data?.some((d) => d.overlayKind === 'morphology' && d.patternKind === 'bull_engulf'));
+  assert.ok(opt.series[0].markPoint?.data?.some((d) => d.overlayKind === 'morphology_structure' && d.patternKind === 'double_bottom'));
+  assert.ok(opt.series.some((s) => s.id === 'asset-kline-morphology'));
 });

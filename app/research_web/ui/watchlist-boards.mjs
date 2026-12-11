@@ -638,6 +638,7 @@ export function createWatchlistBoardsController({
   let sortDir = 'descending';
   let displayLimit = PAGE_STEP;
   let selectedSymbol = '';
+  const previewHealTs = new Map();
   let loadGeneration = 0;
   let lastSparkReqKey = '';
   let lastSortedRows = [];
@@ -787,6 +788,17 @@ export function createWatchlistBoardsController({
       }
     }
     if (lastRoot) syncAll(lastRoot);
+    if (!normalizedClass && changed) {
+      const terminal = getTerminal();
+      const nativeCode = String(
+        terminal?.querySelector?.('.asset-wl-preview .asset-wl-preview-head .asset-recent-code')?.textContent || '',
+      )
+        .trim()
+        .toUpperCase();
+      if (/^[0-9A-Z._-]{4,16}$/.test(nativeCode)) {
+        void requestPreviewKline(nativeCode);
+      }
+    }
   }
 
   function setBoardsMode(next, opts = {}) {
@@ -796,6 +808,7 @@ export function createWatchlistBoardsController({
   function selectStock(sym) {
     if (!sym) return;
     selectedSymbol = sym;
+    previewHealTs.set(sym, Date.now());
     const terminal = getTerminal();
     if (terminal) {
       const tbody = terminal.querySelector?.('.rwb-wlb-table tbody');
@@ -869,6 +882,7 @@ export function createWatchlistBoardsController({
         if (!normalized.sourceKind || normalized.sourceKind === 'stock') {
           void requestQuote([selectedSymbol]);
         }
+        previewHealTs.set(selectedSymbol, Date.now());
         void requestPreviewKline(selectedSymbol);
       }
     }
@@ -1202,7 +1216,14 @@ export function createWatchlistBoardsController({
     if (!listEl) return;
 
     if (isStocks && (dirTab === 'industry' || dirTab === 'concept') && catalogLoading[dirTab] && !catalogCache[dirTab]) {
-      listEl.innerHTML = `<div class="rwb-wlb-dir-empty">正在加载全部${dirTab === 'industry' ? '行业' : '主题'}板块…</div>`;
+      const label = `正在加载全部${dirTab === 'industry' ? '行业' : '主题'}板块`;
+      const widths = ['66%', '52%', '74%', '58%', '70%', '48%', '64%'];
+      listEl.innerHTML = `<div class="rwb-inline-skel-rows rwb-wlb-dir-skel" role="status" aria-label="${label}">${widths
+        .map(
+          (w) =>
+            `<div class="rwb-wlb-dir-skel-row"><span class="rwb-skel-bar" style="width:${w}"></span><span class="rwb-skel-bar is-badge-sm"></span></div>`,
+        )
+        .join('')}</div>`;
       return;
     }
 
@@ -1415,11 +1436,11 @@ export function createWatchlistBoardsController({
               ${icon('search')}
               <input type="search" class="rwb-wlb-filter" placeholder="筛选代码 / 名称…" aria-label="筛选板块成分股" />
             </label>
-            <button type="button" class="rwb-wlb-act is-icon" data-wlb-refresh="" aria-label="刷新板块成分与实时行情" data-tooltip="刷新板块成分与实时行情">${icon('refresh')}</button>
+            <button type="button" class="rwb-wlb-act is-icon" data-wlb-refresh="" aria-label="刷新板块成分与实时行情" data-tooltip="刷新板块行情">${icon('refresh')}</button>
             <button type="button" class="rwb-wlb-act is-primary" data-wlb-save="" data-tooltip="将当前列表存为我的自定义板块">存为自选</button>
             <span class="rwb-wlb-sep" aria-hidden="true"></span>
-            <button type="button" class="rwb-wlb-act" data-wlb-cols="" data-tooltip="自定义显示列、排序、冻结前 N 列与 Wind 模板">设置指标</button>
-            <button type="button" class="rwb-wlb-act" data-wlb-copy="" data-tooltip="复制当前表格为 TSV">复制表格</button>
+            <button type="button" class="rwb-wlb-act" data-wlb-cols="" data-tooltip="自定义显示列、排序、冻结前 N 列与 Wind 模板">指标列</button>
+            <button type="button" class="rwb-wlb-act" data-wlb-copy="" data-tooltip="复制当前表格（TSV，可直贴 Excel）">复制</button>
           </div>
         </div>
         <div class="asset-wl-table-wrap market-table-scroll rwb-wlb-table-wrap" tabIndex="0" role="region" aria-label="预定义板块成分股实时行情表"></div>
@@ -1553,6 +1574,7 @@ export function createWatchlistBoardsController({
 
   function hydrateVisibleWindow(wrap) {
     if (!activeBoard || !lastSortedRows.length) return;
+    if (wrap?.classList?.contains?.('rwb-matrix-hidden')) return;
     const cfg = getColumnConfig() || { columns: [] };
     const columns = Array.isArray(cfg.columns) ? cfg.columns : [];
     const needSparkline = columns.includes('sparkline');
@@ -1649,7 +1671,13 @@ export function createWatchlistBoardsController({
 
     if (boardLoading && !boardMembers.length) {
       lastSortedRows = [];
-      wrap.innerHTML = `<div class="rwb-wlb-state">正在加载「${e(activeBoard.name)}」全部成分股与实时行情…</div>`;
+      if (wrap.dataset) wrap.dataset.wlbTableHtml = '';
+      const skelRows = Array.from(
+        { length: 8 },
+        (_, i) =>
+          `<div class="rwb-skel-table-row"><span class="rwb-skel-bar is-col-sm"></span><span class="rwb-skel-bar is-col-md"></span><span class="rwb-skel-bar is-col-lg is-w${(i % 3) + 1}"></span><span class="rwb-skel-bar is-col-sm"></span></div>`,
+      ).join('');
+      wrap.innerHTML = `<div class="rwb-skel-table rwb-wlb-skel-table" role="status" aria-label="正在加载「${e(activeBoard.name)}」全部成分股与实时行情"><div class="rwb-skel-table-head"><span class="rwb-skel-bar is-col-sm"></span><span class="rwb-skel-bar is-col-md"></span><span class="rwb-skel-bar is-col-lg"></span><span class="rwb-skel-bar is-col-sm"></span></div>${skelRows}</div>`;
       if (footerEl) footerEl.hidden = true;
       return;
     }
@@ -1722,7 +1750,7 @@ export function createWatchlistBoardsController({
 
     const prevScrollTop = wrap.scrollTop || 0;
     const prevScrollLeft = wrap.scrollLeft || 0;
-    wrap.innerHTML = sorted.length
+    const nextTableHtml = sorted.length
       ? `
       <table class="asset-wl-table rwb-wlb-table">
         <thead>
@@ -1738,17 +1766,21 @@ export function createWatchlistBoardsController({
       </table>
     `
       : emptyState;
-    if (prevScrollTop) wrap.scrollTop = prevScrollTop;
-    if (prevScrollLeft) wrap.scrollLeft = prevScrollLeft;
+    if (wrap.dataset?.wlbTableHtml !== nextTableHtml) {
+      wrap.innerHTML = nextTableHtml;
+      if (wrap.dataset) wrap.dataset.wlbTableHtml = nextTableHtml;
+      if (prevScrollTop) wrap.scrollTop = prevScrollTop;
+      if (prevScrollLeft) wrap.scrollLeft = prevScrollLeft;
+    }
 
     if (footerEl) {
       if (sorted.length > 0 && remaining > 0) {
         footerEl.hidden = false;
         footerEl.innerHTML = `
-          <span class="rwb-wlb-footer-info">已显示 <strong>${visibleRows.length}</strong> / ${sorted.length} 只 · 下滑自动续载</span>
+          <span class="rwb-wlb-footer-info">已显示 <strong>${visibleRows.length}</strong> / ${sorted.length}</span>
           <div class="rwb-wlb-footer-actions">
-            <button type="button" class="rwb-wlb-footer-btn" data-wlb-more="next">加载更多 +${Math.min(PAGE_STEP, remaining)}</button>
-            <button type="button" class="rwb-wlb-footer-btn is-accent" data-wlb-more="all">显示全部 (${sorted.length})</button>
+            <button type="button" class="rwb-wlb-footer-btn" data-wlb-more="next">+${Math.min(PAGE_STEP, remaining)}</button>
+            <button type="button" class="rwb-wlb-footer-btn is-accent" data-wlb-more="all">全部 (${sorted.length})</button>
           </div>
         `;
       } else {
@@ -1807,7 +1839,13 @@ export function createWatchlistBoardsController({
 
     const row = boardMembers.find((r) => r.symbol === selectedSymbol) || boardMembers[0] || null;
     if (!row) {
-      pane.innerHTML = `<div class="asset-wl-preview-empty">${boardLoading ? '正在加载板块成分股…' : '点击任意成分股查看实时盘口、走势与深度快览。'}</div>`;
+      const nextEmptyHtml = boardLoading
+        ? `<div class="rwb-wlb-preview-skel" role="status" aria-label="正在加载板块成分股"><div class="rwb-skel-row"><span class="rwb-skel-bar is-title is-w2"></span><span class="rwb-skel-bar is-badge-sm"></span></div><div class="rwb-skel-bar is-hero-title"></div><div class="rwb-inline-skel-chart"><div class="rwb-skel-bar is-chart"></div></div><div class="rwb-inline-skel-rows"><span class="rwb-skel-bar" style="width:90%"></span><span class="rwb-skel-bar" style="width:74%"></span><span class="rwb-skel-bar" style="width:82%"></span></div></div>`
+        : '<div class="asset-wl-preview-empty">点击任意成分股查看实时盘口、走势与深度快览。</div>';
+      if (pane.dataset?.boardPreviewHtml !== nextEmptyHtml) {
+        pane.innerHTML = nextEmptyHtml;
+        if (pane.dataset) pane.dataset.boardPreviewHtml = nextEmptyHtml;
+      }
       onPreviewSync();
       return;
     }
@@ -1816,6 +1854,14 @@ export function createWatchlistBoardsController({
     const q = quotes[row.symbol] || {};
     const preview = getPreviewBars() || { symbol: '', bars: [] };
     const bars = preview.symbol === row.symbol && Array.isArray(preview.bars) ? preview.bars : [];
+    if (bars.length < 2 && row.symbol) {
+      const nowHeal = Date.now();
+      const lastHeal = previewHealTs.get(row.symbol) || 0;
+      if (nowHeal - lastHeal >= (preview.symbol !== row.symbol ? 1200 : 15000)) {
+        previewHealTs.set(row.symbol, nowHeal);
+        void requestPreviewKline(row.symbol);
+      }
+    }
 
     const price = fmtPrice(q.close ?? q.price ?? row.price, row.asset_type);
     const chg = fmtSigned(q.change ?? row.change);
@@ -1848,7 +1894,7 @@ export function createWatchlistBoardsController({
           <strong>${e(row.name)}</strong>
           <span class="asset-recent-code">${e(row.symbol)}</span>
         </div>
-        <button type="button" class="asset-rail-link" data-wlb-detail="${e(row.symbol)}">进入详情 ↗</button>
+        <button type="button" class="asset-rail-link" data-wlb-detail="${e(row.symbol)}" aria-label="进入 ${e(row.name)} 详情">详情 ↗</button>
       </div>
       <div class="asset-wl-preview-price">
         <strong class="asset-rail-price${toneCls}">${e(price)}</strong>

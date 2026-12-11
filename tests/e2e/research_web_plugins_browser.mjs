@@ -105,28 +105,16 @@ try {
     assert.equal(await page.locator('#capability-kind-skill').getAttribute('aria-selected'), 'true');
   }
   await page.goto(url + '/#/skills?kind=connector');
-  await page.getByRole('heading', {name: 'MCP 连接器', exact: true}).waitFor();
-  assert.equal(await page.locator('[data-tool-detail]').count(), 0, 'default connector cards do not become a naked tool directory');
-  await page.getByRole('searchbox', {name: '搜索连接器'}).fill('Excel');
-  assert.ok((await page.locator('[aria-label="本机连接器"]').innerText()).includes('Excel'));
-  await page.getByRole('searchbox', {name: '搜索连接器'}).fill('');
+  await page.locator('#capability-kind-connector[aria-selected="true"]').waitFor();
+  assert.equal(await page.getByRole('heading', {name: 'MCP 市场', exact: true}).count(), 0);
   await page.screenshot({path: output + '/06-connectors.png', fullPage: true});
-  await page.goto(url + '/#/skills?kind=tool');
-  await page.getByText('旧工具链接 · 工具声明', {exact: true}).waitFor();
-  const firstTool = page.locator('[data-tool-detail]').first();
-  const toolID = await firstTool.getAttribute('data-tool-detail');
-  await firstTool.click();
-  await page.getByRole('dialog', {name: /.+/}).waitFor();
-  await page.getByRole('button', {name: '进入管理', exact: true}).click();
-  await page.getByRole('heading', {name: /.+/}).first().waitFor();
-  assert.equal(await page.locator('[aria-label="只读工具详情"]').count(), 1);
-  assert.ok((await page.locator('[aria-label="只读工具详情"]').innerText()).includes(toolID));
-  await page.screenshot({path: output + '/07-tool-detail.png', fullPage: true});
-  for (const [suffix, heading] of [['kind=data', 'DataHub 数据能力'], ['kind=data&view=connections', 'DataHub 数据源'], ['kind=tool&view=market', 'MCP 市场'], ['view=connections', '本机集成']]) {
+  await page.goto(url + '/#/skills?kind=tool&view=market');
+  await page.locator('#capability-kind-connector[aria-selected="true"]').waitFor();
+  assert.equal(await page.getByRole('heading', {name: 'MCP 市场', exact: true}).count(), 0);
+  for (const [suffix, heading] of [['kind=data', 'DataHub 数据能力'], ['kind=data&view=connections', 'DataHub 数据源'], ['view=connections', '本机集成']]) {
     await page.goto(url + '/#/skills?' + suffix);
     await page.locator('#capability-kind-connector[aria-selected="true"]').waitFor();
     await page.getByRole('heading', {name: heading, exact: true}).waitFor();
-    if (heading === 'MCP 市场') await page.screenshot({path: output + '/09-legacy-mcp-market.png', fullPage: true});
   }
   await page.goto(url + '/#/skills?kind=workflow&view=plans');
   await page.getByRole('heading', {name: '定时任务', exact: true}).first().waitFor();

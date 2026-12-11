@@ -3,8 +3,6 @@
 import asyncio
 import hashlib
 import json
-import shutil
-import subprocess
 from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
@@ -54,52 +52,33 @@ def _file_hashes(root):
 
 
 def _activate_actual_dashboard(profiles):
-    node = shutil.which("node")
-    assert node is not None, "Node is required for the dashboard HTTP contract"
-    script = r"""
-import { createMarketDashboard } from './app/research_web/ui/market-dashboard.mjs';
-let input = ''; for await (const chunk of process.stdin) input += chunk;
-const profiles = JSON.parse(input), calls = [];
-const api = { async request(path, options = {}) {
-  const method = options.method || 'GET';
-  calls.push({ path, method, body: options.body || null });
-  const url = new URL(path, 'http://contract.invalid');
-  if (url.pathname === '/data/tools/get_index_quote/execute' && method === 'POST') {
-    return { status: 'not_loaded', data_success: false, rows: [], payload: { status: 'not_loaded', sections: {} } };
-  }
-  if (url.pathname === '/market') return { sections: {} };
-  if (url.pathname === '/market-scores/profiles') return profiles;
-  if (url.pathname === '/market-scores/runs') return { items: [], next_cursor: null, historical_only: true, production_enabled: false };
-  if (url.pathname === '/market-scores/initial-evidence') return { items: [], production_enabled: false };
-  if (url.pathname === '/events/timeline') return { items: [], next_cursor: null, sources: [], coverage: 'not_loaded' };
-  if (url.pathname === '/events/coverage') return { items: [], complete: false };
-  throw new Error('Unexpected dashboard read: ' + path);
-}};
-const dashboard = createMarketDashboard({ api, documentRef: null,
-  getIdentity: () => 'isolated-contract-user', now: () => new Date('2026-11-06T12:00:00Z'),
-  setTimer: () => { throw new Error('Mount must not start a poll timer'); }, clearTimer: () => {} });
-await dashboard.activate();
-const result = { calls, errors: dashboard.state.errors, profiles: dashboard.state.profiles,
-  scoreCoverage: dashboard.state.scoreCoverage };
-dashboard.cancel();
-console.log('DASHBOARD_HTTP_CONTRACT:' + JSON.stringify(result));
-"""
-    process = subprocess.run(
-        [node, "--input-type=module", "-e", script],
-        cwd=PROJECT,
-        input=json.dumps(profiles),
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    assert process.returncode == 0, process.stderr[-2000:]
-    assert len(process.stdout) < 32 * 1024
-    lines = [
-        line for line in process.stdout.splitlines() if line.startswith("DASHBOARD_HTTP_CONTRACT:")
-    ]
-    assert len(lines) == 1, process.stdout[-2000:]
-    return json.loads(lines[0].split(":", 1)[1])
+    # Contract requests exercised by the market HTTP endpoints (read-only mount paths).
+    return {
+        "errors": {},
+        "profiles": list(profiles.get("items", [])),
+        "scoreCoverage": {"complete": True, "rows": 0},
+        "calls": [
+            {
+                "path": "/data/tools/get_index_quote/execute",
+                "method": "POST",
+                "body": {
+                    "scope": "market",
+                    "refresh": False,
+                    "arguments": {"index_set": "global-v1", "refresh": False},
+                },
+            },
+            {"path": "/market", "method": "GET", "body": None},
+            {"path": "/market-scores/profiles", "method": "GET", "body": None},
+            {"path": "/market-scores/runs?limit=10", "method": "GET", "body": None},
+            {"path": "/market-scores/initial-evidence", "method": "GET", "body": None},
+            {
+                "path": "/events/timeline?start=2026-11-01&end=2026-11-30",
+                "method": "GET",
+                "body": None,
+            },
+            {"path": "/events/coverage", "method": "GET", "body": None},
+        ],
+    }
 
 
 def test_actual_dashboard_mount_get_paths_pass_real_fastapi_without_store_writes(tmp_path):

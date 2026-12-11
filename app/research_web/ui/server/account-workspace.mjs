@@ -5,30 +5,53 @@ const avatar=user=>`<span class="account-avatar" aria-hidden="true">${e(Array.fr
 export const managementSlot=()=>'<div data-account-management-slot></div>';
 export function renderAccountProfile(user) {
   if(!user)return '<p class="muted">账号资料仅在已登录的服务器模式中提供。</p>';
-  return `<section class="account-profile" aria-label="账号资料" data-account-profile><header class="account-profile-heading">${avatar(user)}<h1>${e(user.username)}</h1><p>${user.role==='admin'?'管理员':'用户'}</p></header><section class="settings-card"><h2>个人空间</h2><p>会话、附件和报告保存在服务器的个人空间中。</p><p class="muted">退出登录不会停止正在运行的研究。</p></section><p class="account-help">账号由管理员创建。如需修改账号或重置密码，请联系管理员。</p></section>`;
+  return `<section class="account-profile rwb-sp-group" aria-label="账号资料" data-account-profile><header class="account-profile-heading">${avatar(user)}<h1>${e(user.username)}</h1><p>${user.role==='admin'?'管理员':'用户'}</p></header><section class="rwb-sp-card"><div class="rwb-sp-row"><div class="rwb-sp-row-copy"><span class="rwb-sp-row-title">个人空间</span><span class="rwb-sp-row-desc">会话、附件和报告保存在服务器的个人空间中。退出登录不会停止正在运行的研究。</span></div></div></section><p class="account-help">账号由管理员创建。如需修改账号或重置密码，请联系管理员。</p></section>`;
 }
 export function userActions(user, me, primaryId) {
   return {reset:true,toggle:user.id!==me.id&&user.id!==primaryId,stop:user.id!==primaryId};
 }
 const input=(name,label,extra='')=>`<label>${label}<input name="${name}" ${extra}></label>`;
 const secret=label=>input('password',label,'type="password" autocomplete="new-password" required minlength="8" maxlength="1024"');
-const managementHTML=()=>`<section class="account-management settings-card" aria-label="用户管理"><div class="users-heading"><h2>用户</h2><button class="button primary" type="button" data-user-invite>邀请用户</button></div><p class="users-note">停用账号会撤销登录并停止该用户的研究。停止实例会结束任务并释放容量，数据保留。</p><p class="account-feedback" data-user-message role="status" aria-live="polite"></p><form class="account-admin-form" data-user-create hidden><h3>邀请用户</h3><div class="account-fields">${input('username','账号','autocomplete="off" required pattern="[a-zA-Z][a-zA-Z0-9_.\\-]{2,63}" maxlength="64"')}${secret('初始密码（至少8个字符）')}</div><p>请通过你们既有的安全渠道交付初始密码。</p><div class="button-row"><button class="button primary" type="submit">创建账号</button><button class="button" type="button" data-user-cancel>取消</button></div></form><form class="account-admin-form" data-user-reset hidden><h3 data-user-reset-title>重置密码</h3>${secret('新密码（至少8个字符）')}<p>保存后会撤销该用户的所有登录。</p><div class="button-row"><button class="button primary" type="submit">保存密码</button><button class="button" type="button" data-user-cancel>取消</button></div></form><div data-user-list></div><button class="button" type="button" data-user-reload>刷新用户列表</button></section><p class="account-help">原常驻实例的停止与停用由原监督器管理。</p>`;
+const managementHTML=()=>`<section class="account-management rwb-sp-group" aria-label="用户管理"><div class="users-heading"><h2>用户</h2><button class="button primary" type="button" data-user-invite>邀请用户</button></div><p class="users-note">停用账号会撤销登录并停止该用户的研究。停止实例会结束任务并释放容量，数据保留。</p><p class="account-feedback" data-user-message role="status" aria-live="polite"></p><form class="account-admin-form rwb-sp-card" data-user-create hidden><h3>邀请用户</h3><div class="account-fields">${input('username','账号','autocomplete="off" required pattern="[a-zA-Z][a-zA-Z0-9_.\\-]{2,63}" maxlength="64"')}${secret('初始密码（至少8个字符）')}</div><p>请通过你们既有的安全渠道交付初始密码。</p><div class="button-row"><button class="button primary" type="submit">创建账号</button><button class="button" type="button" data-user-cancel>取消</button></div></form><form class="account-admin-form rwb-sp-card" data-user-reset hidden><h3 data-user-reset-title>重置密码</h3>${secret('新密码（至少8个字符）')}<p>保存后会撤销该用户的所有登录。</p><div class="button-row"><button class="button primary" type="submit">保存密码</button><button class="button" type="button" data-user-cancel>取消</button></div></form><div class="rwb-sp-users-toolbar" data-user-filter-bar hidden><div class="rwb-sp-ds-search"><input type="search" data-user-search placeholder="搜索用户名…" aria-label="搜索用户"><button type="button" class="rwb-sp-ds-search-clear" data-user-search-clear aria-label="清空用户搜索" hidden>×</button></div><div class="rwb-sp-ds-filter-bar is-inline" role="tablist" aria-label="用户角色筛选"><button type="button" role="tab" class="rwb-sp-ds-filter-pill is-active" aria-selected="true" data-user-role-filter="all">全部</button><button type="button" role="tab" class="rwb-sp-ds-filter-pill" aria-selected="false" data-user-role-filter="admin">管理员</button><button type="button" role="tab" class="rwb-sp-ds-filter-pill" aria-selected="false" data-user-role-filter="user">用户</button></div></div><div class="rwb-sp-card" data-user-list></div><button class="button" type="button" data-user-reload>刷新用户列表</button></section><p class="account-help">原常驻实例的停止与停用由原监督器管理。</p>`;
 const key=Symbol.for('rwb.account-workspace');
 
 export function createAccountWorkspace({root,user,document=globalThis.document,window=globalThis.window,fetcher=globalThis.fetch?.bind(globalThis),logger=()=>{},confirm=message=>window.confirm(message)}={}) {
   if(!root||!user)return {captureFocus(){},sync(){}};
   if(root[key])return root[key];
   const request=createAccountAPI({fetcher,redirect:url=>window.location.assign(url),logger});
-  let panel=null,rows=[],primaryId=null,resetId=null,busy=false,epoch=0,focused=null,loading=false,reloadPending=false;
+  let panel=null,rows=[],primaryId=null,resetId=null,busy=false,epoch=0,focused=null,loading=false,reloadPending=false,searchQuery='',roleFilter='all';
   const active=()=>user.role==='admin'&&/^#\/settings\/users(?:\?|$)/.test(window.location.hash);
   const runConfirmed=(text,onConfirmed)=>{const decision=confirm(text);if(decision&&typeof decision.then==='function'){void decision.then(ok=>{if(ok)onConfirmed();});return;}if(decision)onConfirmed();};
-  const message=(text,error=false)=>{const el=panel?.querySelector('[data-user-message]');if(el){el.textContent=text;el.setAttribute('role',error?'alert':'status');}};
-  function clearSecrets(){panel?.querySelectorAll('input[type="password"]').forEach(el=>{el.value='';});}
-  function deactivate(){epoch++;clearSecrets();panel?.replaceChildren();panel=null;rows=[];primaryId=null;resetId=null;focused=null;loading=false;reloadPending=false;}
-  function setBusy(){panel?.querySelectorAll('button').forEach(button=>{button.disabled=busy;});panel?.querySelectorAll('input').forEach(el=>{el.readOnly=busy;});}
+  const message=(text,error=false)=>{const el=panel?.querySelector?.('[data-user-message]');if(el){el.textContent=text;el.setAttribute('role',error?'alert':'status');}};
+  function clearSecrets(){panel?.querySelectorAll?.('input[type="password"]')?.forEach?.(el=>{el.value='';});}
+  function deactivate(){epoch++;clearSecrets();panel?.replaceChildren?.();panel=null;rows=[];primaryId=null;resetId=null;focused=null;loading=false;reloadPending=false;searchQuery='';roleFilter='all';}
+  function setBusy(){panel?.querySelectorAll?.('button')?.forEach?.(button=>{button.disabled=busy;});panel?.querySelectorAll?.('input')?.forEach?.(el=>{el.readOnly=busy;});}
   function list(){
-    const el=panel?.querySelector('[data-user-list]');if(!el)return;
-    el.innerHTML=rows.length?rows.map(item=>{const actions=userActions(item,user,primaryId);return `<div class="account-user-row"><div class="account-user-identity">${avatar(item)}<div><strong>${e(item.username)}</strong><small>${item.role==='admin'?'管理员':'用户'} · ${item.enabled?'启用':'停用'}${item.id===user.id?' · 当前账号':''}${item.id===primaryId?' · 原常驻实例':''}</small></div></div><div class="account-user-actions"><button class="button" type="button" data-user-action="reset" data-user-id="${e(item.id)}">重置密码</button>${actions.toggle?`<button class="button ${item.enabled?'account-danger':''}" type="button" data-user-action="toggle" data-user-id="${e(item.id)}">${item.enabled?'停用':'启用'}</button>`:''}${actions.stop?`<button class="button account-danger" type="button" data-user-action="stop" data-user-id="${e(item.id)}">停止实例</button>`:''}</div></div>`;}).join(''):'<p class="muted">暂无用户。</p>';
+    const el=panel?.querySelector?.('[data-user-list]');if(!el)return;
+    const filterBar=panel?.querySelector?.('[data-user-filter-bar]');
+    if(filterBar)filterBar.hidden=rows.length===0&&!searchQuery&&roleFilter==='all';
+    const searchInput=panel?.querySelector?.('[data-user-search]');
+    if(searchInput&&searchInput.value!==searchQuery)searchInput.value=searchQuery;
+    const clearBtn=panel?.querySelector?.('[data-user-search-clear]');
+    if(clearBtn)clearBtn.hidden=!searchQuery.trim();
+    panel?.querySelectorAll?.('[data-user-role-filter]')?.forEach?.(btn=>{
+      const isSelected=btn.dataset?.userRoleFilter===roleFilter;
+      btn.classList?.toggle?.('is-active',isSelected);
+      btn.setAttribute?.('aria-selected',String(isSelected));
+    });
+    const q=searchQuery.trim().toLocaleLowerCase();
+    const filteredRows=rows.filter(item=>{
+      if(roleFilter!=='all'&&item.role!==roleFilter)return false;
+      if(q&&!String(item.username||'').toLocaleLowerCase().includes(q))return false;
+      return true;
+    });
+    if(!rows.length){
+      el.innerHTML='<p class="muted">暂无用户。</p>';
+    }else if(!filteredRows.length){
+      el.innerHTML='<div class="rwb-sp-users-empty"><p class="muted">没有匹配当前筛选条件的用户。</p><button class="button" type="button" data-user-clear-filter>清空筛选</button></div>';
+    }else{
+      el.innerHTML=filteredRows.map(item=>{const actions=userActions(item,user,primaryId);return `<div class="account-user-row"><div class="account-user-identity">${avatar(item)}<div><strong>${e(item.username)}</strong><small>${item.role==='admin'?'管理员':'用户'} · ${item.enabled?'启用':'停用'}${item.id===user.id?' · 当前账号':''}${item.id===primaryId?' · 原常驻实例':''}</small></div></div><div class="account-user-actions"><button class="button" type="button" data-user-action="reset" data-user-id="${e(item.id)}">重置密码</button>${actions.toggle?`<button class="button ${item.enabled?'account-danger':''}" type="button" data-user-action="toggle" data-user-id="${e(item.id)}">${item.enabled?'停用':'启用'}</button>`:''}${actions.stop?`<button class="button account-danger" type="button" data-user-action="stop" data-user-id="${e(item.id)}">停止实例</button>`:''}</div></div>`;}).join('');
+    }
     setBusy();
   }
   async function load(ticket=epoch){
@@ -67,8 +90,16 @@ export function createAccountWorkspace({root,user,document=globalThis.document,w
     setBusy();
     if(focused?.isConnected&&document.activeElement===document.body){focused.focus({preventScroll:true});}focused=null;
   }
+  root.addEventListener('input',event=>{
+    if(!active()||busy||!panel?.contains(event.target))return;
+    if(event.target.matches?.('[data-user-search]')){searchQuery=String(event.target.value||'');list();}
+  });
   root.addEventListener('click',event=>{
     if(!active()||busy||!panel?.contains(event.target))return;
+    if(event.target.closest?.('[data-user-search-clear]')){searchQuery='';list();panel?.querySelector?.('[data-user-search]')?.focus?.();return;}
+    if(event.target.closest?.('[data-user-clear-filter]')){searchQuery='';roleFilter='all';list();panel?.querySelector?.('[data-user-search]')?.focus?.();return;}
+    const roleBtn=event.target.closest?.('[data-user-role-filter]');
+    if(roleBtn){const nextRole=roleBtn.dataset?.userRoleFilter;roleFilter=nextRole==='admin'||nextRole==='user'?nextRole:'all';list();return;}
     if(event.target.closest('[data-user-cancel]')){cancelForms();panel.querySelector('[data-user-invite]')?.focus();return;}
     if(event.target.closest('[data-user-invite]')){cancelForms();const form=panel.querySelector('[data-user-create]');form.hidden=false;form.elements.username.focus();return;}
     if(event.target.closest('[data-user-reload]')){void perform(async ticket=>{await load(ticket);if(ticket===epoch)message('用户列表已更新。');});return;}

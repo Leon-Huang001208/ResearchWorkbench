@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const UI = new URL('../../app/research_web/ui/', import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const UI = fileURLToPath(new URL('../../app/research_web/ui/', import.meta.url));
 
 test('token scale is defined and reachable from the shell', () => {
   const tokens = readFileSync(join(UI, 'tokens.css'), 'utf8');
@@ -84,4 +86,46 @@ test('bare colour stays inside the recorded budget', async () => {
     assert.notEqual(budget, undefined, `${name} is new; use a var(--color-*) role`);
     assert.ok(count <= budget, `${name}: ${count} bare colours exceeds budget ${budget}`);
   }
+});
+
+test('UI_STANDARDS.md referenced paths and tokens stay in sync with source', () => {
+  const standardsPath = join(ROOT, 'UI_STANDARDS.md');
+  assert.ok(existsSync(standardsPath), 'UI_STANDARDS.md must exist at repository root');
+  const doc = readFileSync(standardsPath, 'utf8');
+
+  const pathMatches = new Set();
+  for (const match of doc.matchAll(/`((?:app|docs|scripts|tests)\/[A-Za-z0-9_./-]+)`/g)) {
+    const rel = match[1];
+    if (!rel.includes('*')) pathMatches.add(rel);
+  }
+  const GENERATED_BUILD_PATHS = new Set(['app/research_web/ui/shell-dist/']);
+  assert.ok(pathMatches.size >= 15, 'UI_STANDARDS.md should reference concrete source paths');
+  const missingPaths = [...pathMatches].filter(
+    (rel) => !GENERATED_BUILD_PATHS.has(rel) && !existsSync(join(ROOT, rel)),
+  );
+  assert.deepEqual(missingPaths, [], `UI_STANDARDS.md references missing paths: ${missingPaths.join(', ')}`);
+
+  const tokenCorpus = [
+    'app/research_web/ui/tokens.css',
+    'app/research_web/ui/appearance.css',
+    'app/research_web/ui/styles.css',
+    'app/research_web/ui/theme.js',
+    'app/research_web/ui_frontend/src/styles/shell.css',
+    'app/research_web/ui_frontend/src/styles/workspace-polish.css',
+  ]
+    .map((rel) => readFileSync(join(ROOT, rel), 'utf8'))
+    .join('\n');
+
+  const tokenMatches = new Set();
+  for (const match of doc.matchAll(/`(--[a-z0-9-]+)`/g)) {
+    tokenMatches.add(match[1]);
+  }
+  assert.ok(tokenMatches.size >= 50, 'UI_STANDARDS.md should document real CSS tokens');
+  const missingTokens = [...tokenMatches].filter(
+    (token) =>
+      !tokenCorpus.includes(`${token}:`) &&
+      !tokenCorpus.includes(`'${token}'`) &&
+      !tokenCorpus.includes(`"${token}"`),
+  );
+  assert.deepEqual(missingTokens, [], `UI_STANDARDS.md references undefined tokens: ${missingTokens.join(', ')}`);
 });

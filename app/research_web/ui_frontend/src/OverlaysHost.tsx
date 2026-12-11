@@ -1224,15 +1224,32 @@ function ScenarioDrawerOverlay({ props }: { props: OverlaysHostProps }) {
 
             <Field id="scenario-query" label="搜索场景">
               {(attrs) => (
-                <input
-                  {...attrs}
-                  ref={queryRef}
-                  type="search"
-                  data-scenario-field="query"
-                  disabled={locked}
-                  value={scenario.query}
-                  onChange={(e) => props.onScenarioFieldChange?.('query', e.currentTarget.value)}
-                />
+                <div className="rwb-scenario-query-row">
+                  <input
+                    {...attrs}
+                    ref={queryRef}
+                    type="search"
+                    data-scenario-field="query"
+                    disabled={locked}
+                    value={scenario.query}
+                    onChange={(e) => props.onScenarioFieldChange?.('query', e.currentTarget.value)}
+                  />
+                  {scenario.query && !locked ? (
+                    <button
+                      type="button"
+                      className="rwb-search-clear-btn"
+                      data-scenario-clear-query=""
+                      aria-label="清空场景搜索"
+                      title="清空场景搜索"
+                      onClick={() => {
+                        props.onScenarioFieldChange?.('query', '');
+                        queryRef.current?.focus({ preventScroll: true });
+                      }}
+                    >
+                      <ShellIcon name="close" />
+                    </button>
+                  ) : null}
+                </div>
               )}
             </Field>
 
@@ -1256,7 +1273,22 @@ function ScenarioDrawerOverlay({ props }: { props: OverlaysHostProps }) {
               )}
             </Field>
 
-            {!options.length ? <p className="muted">没有匹配的场景。</p> : null}
+            {!options.length ? (
+              <div className="rwb-scenario-empty">
+                <p className="muted">没有匹配的场景。</p>
+                {scenario.query && !locked ? (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      props.onScenarioFieldChange?.('query', '');
+                      queryRef.current?.focus({ preventScroll: true });
+                    }}
+                  >
+                    清空搜索
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
 
             {selectedItem ? (
               <section className="rwb-scenario-overview">

@@ -9,6 +9,8 @@ import {
   StatusBanner,
   type Tone,
 } from './components';
+import { ShellIcon } from './icons';
+import './styles/phase3-simulation.css';
 import { DataTable, sanitizeHref, type DataTableColumn, type DataTableRow } from './workspace-utils';
 import type {
   EventLabDetailModel,
@@ -315,8 +317,11 @@ function EventDetailPanel({
 
         {isEventEdit && event && !event.supersededBy ? (
           <div className="event-lab-edit-disclosures">
-            <details>
-              <summary>修订事件事实或日程</summary>
+            <details className="rwb-ev-disclosure">
+              <summary className="rwb-ev-disclosure-summary">
+                <ShellIcon name="chevronDown" className="rwb-ev-disclosure-chevron" />
+                <span>修订事件事实或日程</span>
+              </summary>
               <p className="rwb-muted">
                 保存基于版本 {detail.revision ?? event.revision ?? 1}；并发变更会拒绝提交，需重新读取并核对。修订后重新待确认，不补造历史可得性。
               </p>
@@ -478,8 +483,11 @@ function EventDetailPanel({
               </form>
             </details>
 
-            <details>
-              <summary>拆分为两个事件候选</summary>
+            <details className="rwb-ev-disclosure">
+              <summary className="rwb-ev-disclosure-summary">
+                <ShellIcon name="chevronDown" className="rwb-ev-disclosure-chevron" />
+                <span>拆分为两个事件候选</span>
+              </summary>
               <p className="rwb-muted">
                 两个子事件沿用本版本的类别、市场、状态、时间精度和说明；分别核对名称与时间。父事件保留并标记被替代，子事件重新待确认。
               </p>
@@ -619,7 +627,7 @@ function EventDetailPanel({
                 读取当前版本
               </Button>
             ) : null}
-            <ul>
+            <ul className="event-lab-hairline-list">
               {detail.versions.map((ver) => (
                 <li key={ver.revision}>
                   <Button
@@ -631,7 +639,7 @@ function EventDetailPanel({
                   >
                     版本 {ver.revision} · {ver.title}
                   </Button>
-                  {ver.revisionReason ? <span> · {ver.revisionReason}</span> : null}
+                  {ver.revisionReason ? <span className="rwb-muted"> · {ver.revisionReason}</span> : null}
                 </li>
               ))}
             </ul>
@@ -641,7 +649,7 @@ function EventDetailPanel({
         {detail.kind === 'event_split' && detail.splitChildren?.length ? (
           <div className="event-lab-split-children">
             <p>拆分完成；子事件仍须确认与冻结。</p>
-            <ul>
+            <ul className="event-lab-hairline-list">
               {detail.splitChildren.map((child) => (
                 <li key={child.id}>
                   <Button
@@ -659,7 +667,7 @@ function EventDetailPanel({
         ) : null}
 
         {detail.kind === 'study_history' && detail.historyRuns?.length ? (
-          <ul className="event-lab-history-list">
+          <ul className="event-lab-history-list event-lab-hairline-list">
             {detail.historyRuns.map((run) => (
               <li key={run.id}>
                 <Button
@@ -705,8 +713,11 @@ function EventDetailPanel({
         ) : null}
 
         {detail.rawJson ? (
-          <details>
-            <summary>来源、版本、计算与缺口</summary>
+          <details className="rwb-ev-disclosure">
+            <summary className="rwb-ev-disclosure-summary">
+              <ShellIcon name="chevronDown" className="rwb-ev-disclosure-chevron" />
+              <span>来源、版本、计算与缺口</span>
+            </summary>
             <pre className="rwb-md-pre">{detail.rawJson}</pre>
           </details>
         ) : null}
@@ -849,6 +860,29 @@ export function EventLabSection(props: EventLabSectionProps) {
     const next = { ...filterDraft, [key]: val };
     setFilterDraft(next);
     onFilterChange?.(next);
+  };
+
+  const hasActiveTimelineFilters = Boolean(
+    (filterDraft.period && filterDraft.period !== 'future') ||
+      filterDraft.market ||
+      filterDraft.category ||
+      filterDraft.start ||
+      filterDraft.end ||
+      (filterDraft.q || '').trim(),
+  );
+
+  const clearTimelineFilters = () => {
+    const reset: EventLabFilterState = {
+      period: 'future',
+      market: '',
+      category: '',
+      start: '',
+      end: '',
+      q: '',
+    };
+    setFilterDraft(reset);
+    onFilterChange?.(reset);
+    onApplyFilters?.(reset);
   };
 
   const timelineColumns: DataTableColumn[] = [
@@ -1063,20 +1097,47 @@ export function EventLabSection(props: EventLabSectionProps) {
               </Field>
               <Field label="搜索">
                 {(attrs) => (
-                  <input
-                    {...attrs}
-                    name="q"
-                    type="search"
-                    maxLength={120}
-                    data-event-filter="q"
-                    value={filterDraft.q || ''}
-                    onChange={(e) => updateFilterField('q', e.currentTarget.value)}
-                  />
+                  <div className="rwb-ev-search-wrap">
+                    <input
+                      {...attrs}
+                      name="q"
+                      type="search"
+                      maxLength={120}
+                      data-event-filter="q"
+                      value={filterDraft.q || ''}
+                      onChange={(e) => updateFilterField('q', e.currentTarget.value)}
+                    />
+                    {filterDraft.q ? (
+                      <button
+                        type="button"
+                        className="rwb-search-clear"
+                        aria-label="清空事件搜索"
+                        data-event-search-clear=""
+                        onClick={() => updateFilterField('q', '')}
+                      >
+                        <ShellIcon name="close" />
+                      </button>
+                    ) : null}
+                  </div>
                 )}
               </Field>
-              <Button type="submit" variant="primary" disabled={loading}>
-                筛选
-              </Button>
+              <div className="rwb-ev-filter-actions">
+                <Button type="submit" variant="primary" disabled={loading}>
+                  筛选
+                </Button>
+                {hasActiveTimelineFilters ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-event-filter-clear=""
+                    disabled={loading}
+                    onClick={clearTimelineFilters}
+                  >
+                    清空筛选
+                  </Button>
+                ) : null}
+              </div>
             </form>
           </GlassCard>
 
@@ -1135,8 +1196,11 @@ export function EventLabSection(props: EventLabSectionProps) {
           />
 
           <div className="event-lab-disclosures">
-            <details>
-              <summary>合并所选事件（{selectedRecords.length} 项）</summary>
+            <details className="rwb-ev-disclosure">
+              <summary className="rwb-ev-disclosure-summary">
+                <ShellIcon name="chevronDown" className="rwb-ev-disclosure-chevron" />
+                <span>合并所选事件（{selectedRecords.length} 项）</span>
+              </summary>
               <p className="rwb-muted">
                 选择 2 至 30 项当前事件，将保留父事件与合并理由；新事件重新进入待确认状态。
               </p>
@@ -1190,8 +1254,11 @@ export function EventLabSection(props: EventLabSectionProps) {
               </form>
             </details>
 
-            <details>
-              <summary>人工录入事件候选</summary>
+            <details className="rwb-ev-disclosure">
+              <summary className="rwb-ev-disclosure-summary">
+                <ShellIcon name="chevronDown" className="rwb-ev-disclosure-chevron" />
+                <span>人工录入事件候选</span>
+              </summary>
               <p className="rwb-muted">
                 人工候选保留录入时间，出处与历史可得性另行核验；录入或确认不等于预测因子准入。
               </p>
@@ -1337,8 +1404,11 @@ export function EventLabSection(props: EventLabSectionProps) {
               </form>
             </details>
 
-            <details>
-              <summary>公开来源与采集计划</summary>
+            <details className="rwb-ev-disclosure">
+              <summary className="rwb-ev-disclosure-summary">
+                <ShellIcon name="chevronDown" className="rwb-ev-disclosure-chevron" />
+                <span>公开来源与采集计划</span>
+              </summary>
               <form
                 data-event-source=""
                 onSubmit={(e) => {
@@ -1631,8 +1701,11 @@ export function EventLabSection(props: EventLabSectionProps) {
           </GlassCard>
 
           <div className="event-lab-disclosures">
-            <details>
-              <summary>登记已有行情与日历</summary>
+            <details className="rwb-ev-disclosure">
+              <summary className="rwb-ev-disclosure-summary">
+                <ShellIcon name="chevronDown" className="rwb-ev-disclosure-chevron" />
+                <span>登记已有行情与日历</span>
+              </summary>
               <form
                 data-event-import=""
                 onSubmit={(e) => {
@@ -1746,8 +1819,11 @@ export function EventLabSection(props: EventLabSectionProps) {
               </p>
             </details>
 
-            <details>
-              <summary>登记原生证据与交易代理</summary>
+            <details className="rwb-ev-disclosure">
+              <summary className="rwb-ev-disclosure-summary">
+                <ShellIcon name="chevronDown" className="rwb-ev-disclosure-chevron" />
+                <span>登记原生证据与交易代理</span>
+              </summary>
               <form
                 data-event-native=""
                 onSubmit={(e) => {
@@ -1821,8 +1897,11 @@ export function EventLabSection(props: EventLabSectionProps) {
               </form>
             </details>
 
-            <details>
-              <summary>组合研究输入</summary>
+            <details className="rwb-ev-disclosure">
+              <summary className="rwb-ev-disclosure-summary">
+                <ShellIcon name="chevronDown" className="rwb-ev-disclosure-chevron" />
+                <span>组合研究输入</span>
+              </summary>
               <form
                 data-event-links=""
                 onSubmit={(e) => {
@@ -1931,36 +2010,39 @@ export function EventLabSection(props: EventLabSectionProps) {
                   <Button
                     variant="ghost"
                     size="sm"
+                    className="event-lab-study-title-btn"
                     data-study-detail={record.id}
                     onClick={() => onViewStudyDetail?.(record.id)}
                   >
                     {record.specTitle || record.title}
                   </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    data-study-analyze={record.id}
-                    disabled={busy}
-                    onClick={() => onAnalyzeStudy?.(record.id)}
-                  >
-                    计算描述统计
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    data-study-preflight={record.id}
-                    onClick={() => onPreflightStudy?.(record.id)}
-                  >
-                    检查资格
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    data-study-history={record.id}
-                    onClick={() => onViewStudyHistory?.(record.id)}
-                  >
-                    已保存结果
-                  </Button>
+                  <div className="event-lab-row-actions">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      data-study-analyze={record.id}
+                      disabled={busy}
+                      onClick={() => onAnalyzeStudy?.(record.id)}
+                    >
+                      计算描述统计
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      data-study-preflight={record.id}
+                      onClick={() => onPreflightStudy?.(record.id)}
+                    >
+                      检查资格
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      data-study-history={record.id}
+                      onClick={() => onViewStudyHistory?.(record.id)}
+                    >
+                      已保存结果
+                    </Button>
+                  </div>
                 </li>
               ))}
             </ul>
@@ -1970,8 +2052,11 @@ export function EventLabSection(props: EventLabSectionProps) {
             </StateView>
           )}
 
-          <details>
-            <summary>封存与独立验证</summary>
+          <details className="rwb-ev-disclosure">
+            <summary className="rwb-ev-disclosure-summary">
+              <ShellIcon name="chevronDown" className="rwb-ev-disclosure-chevron" />
+              <span>封存与独立验证</span>
+            </summary>
             <p className="rwb-muted">
               先固定窗口、方向和完整试验家族。打开测试集后，修改规则不能重复使用同一区间作为未见数据。
             </p>
@@ -2153,18 +2238,20 @@ export function EventLabSection(props: EventLabSectionProps) {
                     : String(record.researchScore);
                 return (
                   <li key={record.id} data-event-study-run={record.id}>
-                    <span>
+                    <span className="event-lab-score-title">
                       {record.indexId || record.title} · {STATUS_LABELS[status] || status} · 历史研究分{' '}
                       {scoreText}
                     </span>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      data-score-detail={record.id}
-                      onClick={() => onViewScoreDetail?.(record.id)}
-                    >
-                      查看证据
-                    </Button>
+                    <div className="event-lab-row-actions">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        data-score-detail={record.id}
+                        onClick={() => onViewScoreDetail?.(record.id)}
+                      >
+                        查看证据
+                      </Button>
+                    </div>
                   </li>
                 );
               })}

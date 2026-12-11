@@ -5,11 +5,15 @@
  */
 import { createAssetChartController } from './asset-chart.mjs';
 import { createAssetF9Controller } from './asset-f9-view.mjs';
-import { createAssetDataHubController, detectAssetType, lookupCatalogAsset, normalizeAssetSymbol } from './asset-datahub.mjs';
+import { cleanSecurityName, createAssetDataHubController, detectAssetType, lookupCatalogAsset, normalizeAssetSymbol, searchMultiAssetCatalog } from './asset-datahub.mjs';
 import { normalizeChipSettings } from './asset-chips.mjs';
 import { normalizeFavorites, normalizeIndicatorSettings, validIndicatorIds } from './asset-indicator-library.mjs';
 import { assetHref } from './asset-navigation.mjs';
 import { mountAssetSearch } from './asset-search.mjs';
+import { buildWindRailViewModel, renderWindRailBodyHtml } from './asset-wind-rail.mjs';
+
+const RAIL_LAYOUT_STORAGE_KEY = 'rwb.asset.railLayout.v1';
+const RAIL_OB_UNIT_STORAGE_KEY = 'rwb.asset.obUnit.v1';
 
 const emptyAssetHistory = Object.freeze([]);
 const DEFAULT_PREFERENCES = Object.freeze({ panels: ['volume', 'macd'] });
@@ -149,6 +153,22 @@ function buildTerminalQuote(quote, bars = []) {
   };
 }
 
+function normalizeWatchlistItems(lists) {
+  if (!Array.isArray(lists)) return [];
+  return lists.map((wl) => {
+    if (!wl || typeof wl !== 'object') return wl;
+    if (!Array.isArray(wl.items)) return wl;
+    return {
+      ...wl,
+      items: wl.items.map((item) =>
+        item && typeof item === 'object' && typeof item.name === 'string'
+          ? { ...item, name: cleanSecurityName(item.name) || item.name }
+          : item,
+      ),
+    };
+  });
+}
+
 function normalizePreferencesPayload(data) {
   if (!data || typeof data !== 'object') return { ...DEFAULT_PREFERENCES };
   const panels = Array.isArray(data.panels) ? validIndicatorIds(data.panels) : DEFAULT_PREFERENCES.panels;
@@ -186,10 +206,66 @@ export function createAssetPageBridge({
   let assetTopicNavigation = 0;
   let configuredAssetHistory = null;
   let configuredAssetSignature = '';
-  let eventMarkersEnabled = false;
+  const klineOverlays = {
+    volume_anomaly: false,
+    platform_breakout: false,
+    chanlun_stroke: false,
+    morphology: false,
+    event_markers: false,
+  };
   let personalAccount = String(globalThis.__RWB_USER_ID__ || 'single-user');
   let personalReadVersion = 0;
   let preferencesLoaded = false;
+  let railLayoutPref = (() => {
+    try {
+      const saved = globalThis.localStorage?.getItem?.(RAIL_LAYOUT_STORAGE_KEY);
+      return saved === 'single' ? 'single' : 'dual';
+    } catch {
+      return 'dual';
+    }
+  })();
+  let railActiveTab = 'basic';
+  let railObUnit = (() => {
+    try {
+      const saved = globalThis.localStorage?.getItem?.(RAIL_OB_UNIT_STORAGE_KEY);
+      return saved === 'lots' ? 'lots' : 'amount';
+    } catch {
+      return 'amount';
+    }
+  })();
+  let railLastSymbol = '';
+
+  function persistRailObUnit(nextUnit) {
+    railObUnit = nextUnit === 'lots' ? 'lots' : 'amount';
+    try {
+      globalThis.localStorage?.setItem?.(RAIL_OB_UNIT_STORAGE_KEY, railObUnit);
+    } catch {
+      // Ignore storage failures.
+    }
+  }
+  let railLoadingTab = '';
+  let lastWideViewport = null;
+  const extendedRequestedSymbols = new Set();
+  const dualPrefetchedSymbols = new Set();
+
+  function isWideRailViewport() {
+    if (typeof window?.matchMedia === 'function') {
+      return Boolean(window.matchMedia('(min-width: 90rem)').matches);
+    }
+    if (typeof window?.innerWidth === 'number') {
+      return window.innerWidth >= 1440;
+    }
+    return true;
+  }
+
+  function persistRailLayoutPref(nextPref) {
+    railLayoutPref = nextPref === 'single' ? 'single' : 'dual';
+    try {
+      globalThis.localStorage?.setItem?.(RAIL_LAYOUT_STORAGE_KEY, railLayoutPref);
+    } catch {
+      // Ignore storage quota / private mode failures.
+    }
+  }
 
   const isAssetPage = () => {
     const route = getState().route;
@@ -230,12 +306,68 @@ export function createAssetPageBridge({
       void savePreferences(personalState.preferences.panels, settings);
     },
     onOpenF9: () => assetF9.open('overview'),
+    onBenchmarkChange: (sym, name = '') => assetDataHub.setBenchmarkOverlay?.(sym, name),
+    onBenchmarkSearch: async (query) => {
+      const q = String(query || '').trim();
+      if (!q) return [];
+      const currentSym = normalizeAssetSymbol(getState().route?.asset || assetDataHub.state.symbol || '');
+      const seen = new Set();
+      const out = [];
+      const pushHit = (rawSym, rawName, rawType) => {
+        const sym = normalizeAssetSymbol(rawSym);
+        if (!sym || sym === currentSym || seen.has(sym)) return;
+        const assetType = detectAssetType(sym, rawType);
+        if (!['stock', 'index', 'etf', 'bond'].includes(assetType)) return;
+        seen.add(sym);
+        out.push({ symbol: sym, name: cleanSecurityName(rawName) || sym, assetType });
+      };
+      for (const hit of searchMultiAssetCatalog(q, { limit: 6 }) || []) {
+        pushHit(hit.symbol || hit.code, hit.name, hit.assetType || hit.asset_type);
+      }
+      if (typeof api.searchAssets === 'function') {
+        try {
+          const data = await api.searchAssets(q, { limit: 12 });
+          for (const item of Array.isArray(data?.items) ? data.items : []) {
+            pushHit(item.asset || item.symbol || item.code, item.name || item.title, item.asset_type || item.type);
+          }
+        } catch {
+          // Keep local catalog matches if search API fails.
+        }
+      }
+      return out.slice(0, 8);
+    },
+    onOverlayToggle: (id, enabled) => {
+      if (id === '__all__') {
+        for (const k of Object.keys(klineOverlays)) klineOverlays[k] = Boolean(enabled);
+      } else if (Object.hasOwn(klineOverlays, id)) {
+        klineOverlays[id] = Boolean(enabled);
+      } else {
+        return false;
+      }
+      if (klineOverlays.event_markers && typeof assetDataHub.loadTopic === 'function') {
+        const dh = activeDataHubSnapshot();
+        if (!dh?.loadedTopics?.announcements && !(dh?.announcements?.length)) {
+          void assetDataHub.loadTopic('announcements');
+        }
+      }
+      configureTerminal();
+      return true;
+    },
+    onEventMarkerClick: (markerData) => {
+      const url = String(markerData?.eventUrl || '').trim();
+      if (url && /^https?:\/\//i.test(url) && typeof window?.open === 'function') {
+        window.open(url, '_blank', 'noopener,noreferrer');
+        return true;
+      }
+      assetF9.open('announcements');
+      return true;
+    },
     onAnalyzeRange: ({ selection, result, context } = {}) => {
       if (!result?.range?.count || !window?.dispatchEvent) return false;
       const dh = activeDataHubSnapshot();
       const meta = context?.metadata || {};
       const sym = normalizeAssetSymbol(meta.asset || dh?.symbol || getState().route?.asset || '');
-      const name = String(meta.name || dh?.quote?.['简称'] || dh?.quote?.name || sym || '当前标的').trim();
+      const name = cleanSecurityName(meta.name || dh?.quote?.['简称'] || dh?.quote?.name || sym || '当前标的');
       const range = result.range;
       const metrics = result.metrics || {};
       const fmtVal = (key, suffix = '') => {
@@ -362,7 +494,7 @@ export function createAssetPageBridge({
           }
           if (!listId) return false;
           const resolvedType = detectAssetType(sym, getState().route.assetType || 'stock');
-          await api.addWatchlistItem(listId, { asset: sym, asset_type: resolvedType, name: name || sym });
+          await api.addWatchlistItem(listId, { asset: sym, asset_type: resolvedType, name: cleanSecurityName(name) || sym });
         }
         await loadPersonal({ reload: true });
         render();
@@ -381,7 +513,7 @@ export function createAssetPageBridge({
         const created = await api.createWatchlist({ name: clean });
         if (created?.id) {
           const resolvedType = detectAssetType(sym, getState().route.assetType || 'stock');
-          await api.addWatchlistItem(created.id, { asset: sym, asset_type: resolvedType, name: name || sym });
+          await api.addWatchlistItem(created.id, { asset: sym, asset_type: resolvedType, name: cleanSecurityName(name) || sym });
         }
         await loadPersonal({ reload: true });
         render();
@@ -416,7 +548,7 @@ export function createAssetPageBridge({
     if (typeof api.watchlists !== 'function') return;
     try {
       const result = await api.watchlists();
-      personalState.watchlists = Array.isArray(result?.items) ? result.items : [];
+      personalState.watchlists = normalizeWatchlistItems(result?.items);
       delete personalState.errors.watchlists;
       if (isAssetPage()) render();
     } catch (error) {
@@ -450,7 +582,7 @@ export function createAssetPageBridge({
       typeof api.watchlists === 'function'
         ? api.watchlists().then((res) => {
             if (version !== personalReadVersion) return;
-            personalState.watchlists = Array.isArray(res?.items) ? res.items : [];
+            personalState.watchlists = normalizeWatchlistItems(res?.items);
             delete personalState.errors.watchlists;
           }).catch((error) => {
             if (version !== personalReadVersion) return;
@@ -503,11 +635,16 @@ export function createAssetPageBridge({
     return snap;
   }
 
-  function syncEventMarkersToggleFromDom() {
-    const btn = root?.querySelector?.('[data-kline-overlay="event_markers"]');
-    if (!btn) return eventMarkersEnabled;
-    eventMarkersEnabled = btn.getAttribute?.('aria-pressed') === 'true' || Boolean(btn.classList?.contains?.('is-active'));
-    return eventMarkersEnabled;
+  function syncKlineOverlaysFromDom() {
+    const buttons = root?.querySelectorAll?.('[data-kline-overlay]') || [];
+    if (!buttons.length) return { ...klineOverlays };
+    for (const btn of buttons) {
+      const id = String(btn.getAttribute?.('data-kline-overlay') || btn.dataset?.klineOverlay || '').trim();
+      if (Object.hasOwn(klineOverlays, id)) {
+        klineOverlays[id] = btn.getAttribute?.('aria-pressed') === 'true' || Boolean(btn.classList?.contains?.('is-active'));
+      }
+    }
+    return { ...klineOverlays };
   }
 
   function buildKLineEventMarkers(dh) {
@@ -522,7 +659,12 @@ export function createAssetPageBridge({
       const key = `${date}|${title}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      out.push({ date, title, kind: isEarnings(title) ? 'earnings' : 'announcement' });
+      out.push({
+        date,
+        title,
+        kind: isEarnings(title) ? 'earnings' : 'announcement',
+        url: typeof row?.url === 'string' ? row.url : '',
+      });
     }
     for (const row of Array.isArray(dh.financials) ? dh.financials : []) {
       const date = String(row?.NOTICE_DATE || row?.UPDATE_DATE || row?.REPORT_DATE || '').slice(0, 10);
@@ -532,7 +674,7 @@ export function createAssetPageBridge({
       const key = `${date}|${title}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      out.push({ date, title, kind: 'earnings' });
+      out.push({ date, title, kind: 'earnings', url: '' });
     }
     return out.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 60);
   }
@@ -542,7 +684,11 @@ export function createAssetPageBridge({
     const dh = activeDataHubSnapshot();
     const resolvedAsset = normalizeAssetSymbol(route.asset || dh?.symbol || assetDataHub.state.symbol || '');
     const assetType = detectAssetType(resolvedAsset, dh?.assetType || route.assetType || 'stock');
-    const chartMode = isTimeshare ? 'timeshare' : dh?.chartMode || (['fund', 'etf', 'bond', 'commodity'].includes(assetType) ? 'line' : 'kline');
+    const chartMode = isTimeshare
+      ? 'timeshare'
+      : isMinuteK
+        ? 'kline'
+        : dh?.chartMode || (['fund', 'etf', 'bond', 'commodity'].includes(assetType) ? 'line' : 'kline');
     const hideChipPanel = assetType !== 'stock' || isTimeshare || isMinuteK;
     const dhQuote = dh?.quote || null;
     const bars = Array.isArray(enrichedRows) ? enrichedRows : dh?.klineRows || emptyAssetHistory;
@@ -590,9 +736,29 @@ export function createAssetPageBridge({
     const currentAdjustment = assetType === 'stock' ? (dh?.klineAdjustment || dh?.klineMeta?.adjustment || 'qfq') : 'none';
     const canonicalVersion = `datahub-${isTimeshare ? 'ts' : isMinuteK ? activePeriod : 'daily'}-v1:${assetType}:${currentAdjustment}`;
     const supportsIntraday =
-      assetType === 'stock' || (assetType === 'index' && /\.(SH|SZ|BJ)$/i.test(resolvedAsset));
-    const showEventMarkers = eventMarkersEnabled && !isTimeshare && !isMinuteK;
+      assetType === 'stock'
+      || (assetType === 'index' && /\.(SH|SZ|BJ)$/i.test(resolvedAsset))
+      || (assetType === 'etf' && /^(?:5[168][0-9]{4}\.SH|159[0-9]{3}\.SZ)$/i.test(resolvedAsset));
+    const showEventMarkers = klineOverlays.event_markers && !isTimeshare && !isMinuteK;
+    const showVolumeAnomaly = klineOverlays.volume_anomaly && !isTimeshare;
+    const showPlatformBreakout = klineOverlays.platform_breakout && !isTimeshare && !isMinuteK;
+    const showChanlunStroke = klineOverlays.chanlun_stroke && !isTimeshare;
+    const showMorphology = klineOverlays.morphology && !isTimeshare && !isMinuteK;
     const eventMarkers = showEventMarkers ? buildKLineEventMarkers(dh) : [];
+    const benchmarkWatchlist = [];
+    const wlSeen = new Set([resolvedAsset]);
+    for (const wl of personalState.watchlists || []) {
+      for (const item of Array.isArray(wl?.items) ? wl.items : []) {
+        const sym = normalizeAssetSymbol(item?.asset || item?.symbol || '');
+        if (!sym || wlSeen.has(sym)) continue;
+        const t = detectAssetType(sym, item?.asset_type || '');
+        if (!['stock', 'index', 'etf', 'bond'].includes(t)) continue;
+        wlSeen.add(sym);
+        benchmarkWatchlist.push({ symbol: sym, name: cleanSecurityName(item?.name) || sym, assetType: t });
+        if (benchmarkWatchlist.length >= 6) break;
+      }
+      if (benchmarkWatchlist.length >= 6) break;
+    }
     return {
       accountIdentity: String(globalThis.__RWB_USER_ID__ || 'single-user'),
       frequency: isMinuteK ? 'minute' : 'daily',
@@ -603,7 +769,21 @@ export function createAssetPageBridge({
       intradayLoading: Boolean(dh?.intradayLoading),
       intradayError: String(dh?.intradayError || ''),
       showEventMarkers,
+      showVolumeAnomaly,
+      showPlatformBreakout,
+      showChanlunStroke,
+      showMorphology,
       eventMarkers,
+      benchmarkWatchlist,
+      benchmark: assetDataHub.state.benchmarkSymbol
+        ? {
+            symbol: assetDataHub.state.benchmarkSymbol,
+            name: assetDataHub.state.benchmarkName,
+            bars: assetDataHub.state.benchmarkBars,
+            loading: Boolean(assetDataHub.state.benchmarkLoading),
+            error: assetDataHub.state.benchmarkError || '',
+          }
+        : null,
       ...(isTimeshare ? { timeshareTimeline } : {}),
       adjustment: currentAdjustment,
       assetType,
@@ -621,12 +801,13 @@ export function createAssetPageBridge({
       resetToLatestOnLeave: true,
       showF9Trigger: false,
       asset: resolvedAsset,
-      name:
+      name: cleanSecurityName(
         dhQuote?.['简称'] ||
         dhQuote?.name ||
         dh?.profile?.SECURITY_NAME_ABBR ||
         lookupCatalogAsset(resolvedAsset)?.name ||
         resolvedAsset,
+      ),
       currentQuote: buildTerminalQuote(dhQuote, bars),
       asset_history: {
         canonical_version: canonicalVersion,
@@ -669,7 +850,9 @@ export function createAssetPageBridge({
     const resolvedType = detectAssetType(resolvedAsset, dh?.assetType || route.assetType || 'stock');
     const currentAdjustment = dh?.klineAdjustment || dh?.klineMeta?.adjustment || 'qfq';
     const supportsIntraday =
-      resolvedType === 'stock' || (resolvedType === 'index' && /\.(SH|SZ|BJ)$/i.test(resolvedAsset));
+      resolvedType === 'stock'
+      || (resolvedType === 'index' && /\.(SH|SZ|BJ)$/i.test(resolvedAsset))
+      || (resolvedType === 'etf' && /^(?:5[168][0-9]{4}\.SH|159[0-9]{3}\.SZ)$/i.test(resolvedAsset));
     const activePeriod = supportsIntraday ? (dh?.activePeriod || 'day') : 'day';
     const isTimeshare = supportsIntraday && (activePeriod === 'timeshare' || activePeriod === 'multiday');
     const isMinuteK = supportsIntraday && ['1m', '5m', '15m', '30m', '60m', '120m'].includes(activePeriod);
@@ -720,7 +903,15 @@ export function createAssetPageBridge({
       shareBasis: shareBasis ? Math.round(shareBasis) : 0,
       hasTurnover: Boolean(metadata.fields?.turnover_rate_pct),
       showEventMarkers: Boolean(metadata.showEventMarkers),
+      showVolumeAnomaly: Boolean(metadata.showVolumeAnomaly),
+      showPlatformBreakout: Boolean(metadata.showPlatformBreakout),
+      showChanlunStroke: Boolean(metadata.showChanlunStroke),
+      showMorphology: Boolean(metadata.showMorphology),
       eventMarkerCount: Array.isArray(metadata.eventMarkers) ? metadata.eventMarkers.length : 0,
+      benchmarkSymbol: metadata.benchmark?.symbol || '',
+      benchmarkBars: metadata.benchmark?.bars?.length || 0,
+      benchmarkLoading: Boolean(metadata.benchmark?.loading),
+      benchmarkError: metadata.benchmark?.error || '',
       accountIdentity: metadata.accountIdentity,
       historySource: metadata.historySource,
       panels: personalState.preferences?.panels,
@@ -756,7 +947,7 @@ export function createAssetPageBridge({
     const hero = page?.querySelector?.('.asset-rail-hero');
     const stamp = hero?.querySelector?.('.asset-rail-stamp');
     if (!hero || !stamp || hero.querySelector('.asset-rail-identity')) return;
-    const titleText = String(page.querySelector('.asset-page-head h1')?.textContent || '').trim();
+    const titleText = cleanSecurityName(page.querySelector('.asset-page-head h1')?.textContent || '');
     const codeText = String(page.querySelector('.asset-page-head .asset-code-chip')?.textContent || '').trim();
     const dateText = String(stamp.querySelector('span')?.textContent || '').trim();
     const upper = codeText.toUpperCase();
@@ -780,6 +971,173 @@ export function createAssetPageBridge({
     else delete hero.dataset.railMeta;
   }
 
+  function syncWindRightRail(page) {
+    const rail = page?.querySelector?.('.asset-cockpit-rail');
+    const cockpit = page?.querySelector?.('.asset-wind-cockpit');
+    if (!rail) return;
+    const dh = activeDataHubSnapshot();
+    const isStock = dh?.assetType === 'stock';
+    const existingBody = rail.querySelector?.('[data-rwb-wind-rail]');
+    const existingTools = rail.querySelector?.('[data-rwb-rail-head-tools]');
+    const existingLiveStamp = rail.querySelector?.('[data-rwb-rail-live-stamp]');
+    const legacyOb = rail.querySelector?.('[data-rwb-orderbook]');
+    legacyOb?.remove?.();
+
+    if (!isStock || !rail.querySelector?.('.asset-rail-hero')) {
+      existingBody?.remove?.();
+      existingTools?.remove?.();
+      existingLiveStamp?.remove?.();
+      rail.classList?.remove?.('rwb-has-wind-rail', 'is-dual', 'is-single');
+      cockpit?.classList?.remove?.('rwb-rail-dual', 'rwb-rail-single');
+      return;
+    }
+
+    const sym = normalizeAssetSymbol(dh.symbol || getState().route?.asset || '');
+    if (sym && sym !== railLastSymbol) {
+      railLastSymbol = sym;
+      railActiveTab = 'basic';
+      railLoadingTab = '';
+    }
+
+    const ext = sym ? assetDataHub.state.watchlistExtended?.[sym] || null : null;
+    if (sym && !ext?.total_market_cap && !extendedRequestedSymbols.has(sym) && typeof assetDataHub.loadWatchlistExtendedMetrics === 'function') {
+      extendedRequestedSymbols.add(sym);
+      void assetDataHub.loadWatchlistExtendedMetrics([sym], {
+        needMarketSnapshot: true,
+        needSparkline: false,
+        needProfile: false,
+        needMargin: false,
+      });
+    }
+
+    const vm = buildWindRailViewModel({ dh, ext });
+    if (!vm) return;
+
+    const wide = isWideRailViewport();
+    lastWideViewport = wide;
+    const isDual = railLayoutPref === 'dual' && wide;
+
+    // Dual mode shows capital + news/announcements inline; prefetch silently once per symbol (non-TinySoft endpoints).
+    if (isDual && sym && !dualPrefetchedSymbols.has(sym) && typeof assetDataHub.loadTopic === 'function') {
+      dualPrefetchedSymbols.add(sym);
+      const runDualPrefetch = () => {
+        if (!isAssetPage()) return;
+        const curDh = activeDataHubSnapshot();
+        if (normalizeAssetSymbol(curDh?.symbol || '') !== sym) return;
+        const tasks = [];
+        if (!curDh?.loadedTopics?.capital) tasks.push(Promise.resolve(assetDataHub.loadTopic('capital')));
+        if (!curDh?.loadedTopics?.announcements && !(curDh?.announcements?.length)) {
+          tasks.push(Promise.resolve(assetDataHub.loadTopic('announcements')));
+        }
+        if (!curDh?.loadedTopics?.news && !(curDh?.news?.length)) {
+          tasks.push(Promise.resolve(assetDataHub.loadTopic('news')));
+        }
+        if (tasks.length) {
+          void Promise.allSettled(tasks).finally(() => {
+            const curPage = root.querySelector('[data-asset-identity]');
+            if (curPage) syncWindRightRail(curPage);
+          });
+        }
+      };
+      if (typeof globalThis.setTimeout === 'function') globalThis.setTimeout(runDualPrefetch, 200);
+      else runDualPrefetch();
+    }
+
+    rail.classList?.add?.('rwb-has-wind-rail');
+    rail.classList?.toggle?.('is-dual', isDual);
+    rail.classList?.toggle?.('is-single', !isDual);
+    cockpit?.classList?.toggle?.('rwb-rail-dual', isDual);
+    cockpit?.classList?.toggle?.('rwb-rail-single', !isDual);
+
+    // Enhance hero meta line: live timestamp/status + board badges + dual/single layout toggle
+    const metaBar = rail.querySelector?.('.asset-rail-meta');
+    const metaStamp = metaBar?.querySelector?.('.asset-rail-meta-stamp');
+    if (metaStamp && document?.createElement) {
+      let liveEl = existingLiveStamp;
+      if (vm.liveTime || vm.tradingStatus) {
+        if (!liveEl) {
+          liveEl = document.createElement('span');
+          liveEl.className = 'rwb-rail-live-stamp';
+          liveEl.setAttribute('data-rwb-rail-live-stamp', '1');
+          metaStamp.appendChild?.(liveEl);
+        }
+        const statusDot = vm.tradingStatus === '交易中' ? '<i class="rwb-rail-status-dot"></i>' : '';
+        const stampText = [vm.liveTime, vm.tradingStatus].filter(Boolean).join(' ');
+        const stampHtml = `${statusDot}<span>${stampText}</span>`;
+        if (liveEl.innerHTML !== stampHtml) liveEl.innerHTML = stampHtml;
+      } else {
+        liveEl?.remove?.();
+      }
+    }
+
+    if (metaBar && document?.createElement) {
+      let toolsEl = existingTools;
+      if (!toolsEl) {
+        toolsEl = document.createElement('div');
+        toolsEl.className = 'rwb-rail-head-tools';
+        toolsEl.setAttribute('data-rwb-rail-head-tools', '1');
+        metaBar.appendChild?.(toolsEl);
+      }
+      const badgesHtml = vm.badges
+        .map((b) => `<span class="rwb-rail-tag">${b}</span>`)
+        .join('');
+      const toggleLabel = isDual ? '切单栏' : '切双栏';
+      const toggleTitle = isDual ? '收起为单栏以扩大 K 线主图区' : '展开为 Wind 双栏全览';
+      const toggleHtml = wide
+        ? `<button type="button" class="rwb-rail-mode-btn" data-rwb-rail-layout-toggle="1" title="${toggleTitle}" aria-pressed="${isDual}">${toggleLabel}</button>`
+        : '';
+      const toolsHtml = `${badgesHtml}${toggleHtml}`;
+      if (toolsEl.innerHTML !== toolsHtml) toolsEl.innerHTML = toolsHtml;
+    }
+
+    const bodyHtml = renderWindRailBodyHtml(vm, {
+      activeTab: railActiveTab,
+      isDual,
+      loadingTab: railLoadingTab,
+      orderBookUnit: railObUnit,
+    });
+    let host = existingBody;
+    if (!host && document?.createElement) {
+      host = document.createElement('div');
+      host.className = 'rwb-wind-rail-host';
+      host.setAttribute('data-rwb-wind-rail', '1');
+      rail.appendChild?.(host);
+    }
+    if (host && host.innerHTML !== bodyHtml) {
+      const savedScrolls = {
+        scroll: host.querySelector?.('.rwb-wr-scroll')?.scrollTop || 0,
+        left: host.querySelector?.('.rwb-wr-left')?.scrollTop || 0,
+        pane: host.querySelector?.('.rwb-wr-pane')?.scrollTop || 0,
+      };
+      host.innerHTML = bodyHtml;
+      if (savedScrolls.scroll > 0) {
+        const el = host.querySelector?.('.rwb-wr-scroll');
+        if (el) el.scrollTop = savedScrolls.scroll;
+      }
+      if (savedScrolls.left > 0) {
+        const el = host.querySelector?.('.rwb-wr-left');
+        if (el) el.scrollTop = savedScrolls.left;
+      }
+      if (savedScrolls.pane > 0) {
+        const el = host.querySelector?.('.rwb-wr-pane');
+        if (el) el.scrollTop = savedScrolls.pane;
+      }
+    }
+  }
+
+  let resizeListenerBound = false;
+  function handleRailViewportResize() {
+    if (!isAssetPage()) return;
+    const wide = isWideRailViewport();
+    if (wide === lastWideViewport) return;
+    const page = root.querySelector('[data-asset-identity]');
+    if (page) syncWindRightRail(page);
+  }
+  if (typeof window?.addEventListener === 'function' && !resizeListenerBound) {
+    resizeListenerBound = true;
+    window.addEventListener('resize', handleRailViewportResize);
+  }
+
   function mountIndicators(keepTerminal = false) {
     if (!isAssetPage()) {
       if (!keepTerminal) assetF9.hide();
@@ -791,9 +1149,9 @@ export function createAssetPageBridge({
       return;
     }
     try {
-      syncEventMarkersToggleFromDom();
       configureTerminal();
       syncRailHeroIdentity(page);
+      syncWindRightRail(page);
       const currentSym = normalizeAssetSymbol(getState().route?.asset || assetDataHub.state.symbol || '');
       const pendingFresh = pendingF9Request && Date.now() - pendingF9Request.ts <= 8000;
       if (pendingFresh && (!pendingF9Request.symbol || pendingF9Request.symbol === currentSym)) {
@@ -894,10 +1252,10 @@ export function createAssetPageBridge({
 
   async function handleClick(event) {
     if (!isAssetPage()) return false;
-    if (event.target.closest?.('[data-kline-overlay="event_markers"]')) {
+    if (event.target.closest?.('[data-kline-overlay]')) {
       const syncOverlay = () => {
-        const enabled = syncEventMarkersToggleFromDom();
-        if (enabled && typeof assetDataHub.loadTopic === 'function') {
+        const nextOverlays = syncKlineOverlaysFromDom();
+        if (nextOverlays.event_markers && typeof assetDataHub.loadTopic === 'function') {
           const dh = activeDataHubSnapshot();
           if (!dh?.loadedTopics?.announcements && !(dh?.announcements?.length)) {
             void assetDataHub.loadTopic('announcements');
@@ -913,6 +1271,83 @@ export function createAssetPageBridge({
         }
       });
       return false;
+    }
+    if (event.target.closest?.('[data-rwb-ob-unit-toggle]')) {
+      event.preventDefault();
+      persistRailObUnit(railObUnit === 'amount' ? 'lots' : 'amount');
+      const page = root.querySelector('[data-asset-identity]');
+      if (page) syncWindRightRail(page);
+      return true;
+    }
+    const railToggle = event.target.closest?.('[data-rwb-rail-layout-toggle]');
+    if (railToggle) {
+      event.preventDefault();
+      persistRailLayoutPref(railLayoutPref === 'dual' ? 'single' : 'dual');
+      const page = root.querySelector('[data-asset-identity]');
+      if (page) syncWindRightRail(page);
+      if (typeof window?.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => {
+          try {
+            window.dispatchEvent(new Event('resize'));
+          } catch {
+            // ignore
+          }
+        });
+      }
+      return true;
+    }
+    const railTabBtn = event.target.closest?.('[data-rwb-rail-tab]');
+    if (railTabBtn) {
+      event.preventDefault();
+      const nextTab = String(railTabBtn.getAttribute('data-rwb-rail-tab') || 'basic');
+      if (['basic', 'capital', 'news'].includes(nextTab)) {
+        railActiveTab = nextTab;
+        const dh = activeDataHubSnapshot();
+        const page = root.querySelector('[data-asset-identity]');
+        const syncAndRevealTab = () => {
+          if (!page) return;
+          syncWindRightRail(page);
+          if (nextTab !== 'basic') {
+            page.querySelector?.('.rwb-wr-body.is-single .rwb-wr-pane')?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+          }
+        };
+        if (nextTab === 'capital' && !dh?.loadedTopics?.capital && typeof assetDataHub.loadTopic === 'function') {
+          railLoadingTab = 'capital';
+          syncAndRevealTab();
+          void Promise.resolve(assetDataHub.loadTopic('capital')).finally(() => {
+            if (railLoadingTab === 'capital') railLoadingTab = '';
+            const curPage = root.querySelector('[data-asset-identity]');
+            if (curPage) syncWindRightRail(curPage);
+          });
+          return true;
+        }
+        if (nextTab === 'news' && typeof assetDataHub.loadTopic === 'function') {
+          const needNews = !dh?.loadedTopics?.news && !(dh?.news?.length);
+          const needAnn = !dh?.loadedTopics?.announcements && !(dh?.announcements?.length);
+          if (needNews || needAnn) {
+            railLoadingTab = 'news';
+            syncAndRevealTab();
+            const tasks = [];
+            if (needNews) tasks.push(Promise.resolve(assetDataHub.loadTopic('news')));
+            if (needAnn) tasks.push(Promise.resolve(assetDataHub.loadTopic('announcements')));
+            void Promise.allSettled(tasks).finally(() => {
+              if (railLoadingTab === 'news') railLoadingTab = '';
+              const curPage = root.querySelector('[data-asset-identity]');
+              if (curPage) syncWindRightRail(curPage);
+            });
+            return true;
+          }
+        }
+        syncAndRevealTab();
+      }
+      return true;
+    }
+    const railF9Btn = event.target.closest?.('[data-rwb-rail-f9-tab]');
+    if (railF9Btn) {
+      event.preventDefault();
+      const targetTab = String(railF9Btn.getAttribute('data-rwb-rail-f9-tab') || 'overview');
+      assetF9.open(targetTab);
+      return true;
     }
     if (event.target.closest?.('[data-asset-metrics-toggle]')) {
       setMetricsDrawer(!root.querySelector('.asset-wind-metrics')?.classList.contains('is-open'));
@@ -950,6 +1385,28 @@ export function createAssetPageBridge({
       }
     }
     if (event.key === 'Escape') {
+      const openBench = root.querySelector('[data-asset-chart-benchmark].is-open');
+      if (openBench) {
+        event.preventDefault();
+        openBench.classList.remove('is-open');
+        const panel = openBench.querySelector('[data-asset-benchmark-panel]');
+        if (panel) panel.hidden = true;
+        const trigger = openBench.querySelector('[data-asset-benchmark-toggle]');
+        trigger?.setAttribute?.('aria-expanded', 'false');
+        trigger?.focus?.();
+        return true;
+      }
+      const openAnnotate = root.querySelector('[data-asset-chart-annotate].is-open');
+      if (openAnnotate) {
+        event.preventDefault();
+        openAnnotate.classList.remove('is-open');
+        const panel = openAnnotate.querySelector('[data-asset-annotate-panel]');
+        if (panel) panel.hidden = true;
+        const trigger = openAnnotate.querySelector('[data-asset-annotate-toggle]');
+        trigger?.setAttribute?.('aria-expanded', 'false');
+        trigger?.focus?.();
+        return true;
+      }
       const menu = event.target.closest?.('.asset-header-actions details[open]');
       if (menu) {
         event.preventDefault();

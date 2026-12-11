@@ -8,28 +8,53 @@ const reasons = {mcp_offline_python_sandbox_required:'仅支持 macOS 离线 Pyt
 const button = (action, label, busy, extra = '') => `<button type="button" class="button${action === 'uninstall' ? ' danger-outline' : ''}" data-plugin-action="${action}" ${busy ? 'disabled' : ''} ${extra}>${label}</button>`;
 const REFRESH_SVG = '<svg class="ui-icon rwb-refresh-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>';
 const UPLOAD_SVG = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>';
-const PACKAGE_SVG = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>';
-const SHIELD_SVG = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>';
 const messageTone = text => /失败|未标为就绪|等待|未知|受限|停用/.test(String(text || '')) ? 'warning' : 'live';
 
 function renderCallApprovals(state) {
   const session = state.approvalSessionId || '';
   const pending = list(state.mcpApprovals).filter(item => item.status === 'pending' && item.session_id === session);
-  return `<section class="plugin-call-approvals"><h4>待审工具调用</h4><label>待审批会话 <select data-plugin-approval-session ${state.busy ? 'disabled' : ''}><option value="">选择当前用户的研究会话</option>${list(state.sessions).map(item => `<option value="${e(item.id)}" ${item.id === session ? 'selected' : ''}>${e(item.title || item.id)}</option>`).join('')}</select></label>${button('mcp-approvals', '刷新待审调用', state.busy || !session)}<p class="muted">批准仅适用于本次调用、所选会话及已锁定的工具和输入摘要；参数正文不会在此显示。</p>${pending.map(item => `<article class="plugin-tool"><strong>${e(item.tool_name)}</strong><small>v${e(item.version)}</small><div class="button-row">${button('mcp-call-deny', '拒绝本次调用', state.busy, `data-approval="${e(item.id)}"`)}${button('mcp-call-approve', '批准本次调用', state.busy, `data-approval="${e(item.id)}"`)}</div></article>`).join('') || (session ? '<p class="muted">当前会话没有待审调用。</p>' : '')}</section>`;
+  return `<section class="rwb-sp-plugin-section plugin-call-approvals"><h4>待审工具调用</h4><label>待审批会话 <select data-plugin-approval-session ${state.busy ? 'disabled' : ''}><option value="">选择当前用户的研究会话</option>${list(state.sessions).map(item => `<option value="${e(item.id)}" ${item.id === session ? 'selected' : ''}>${e(item.title || item.id)}</option>`).join('')}</select></label>${button('mcp-approvals', '刷新待审调用', state.busy || !session)}<p class="muted">批准仅适用于本次调用、所选会话及已锁定的工具和输入摘要；参数正文不会在此显示。</p>${pending.map(item => `<div class="rwb-sp-plugin-tool-row plugin-tool"><strong>${e(item.tool_name)}</strong><small>v${e(item.version)}</small><div class="button-row">${button('mcp-call-deny', '拒绝本次调用', state.busy, `data-approval="${e(item.id)}"`)}${button('mcp-call-approve', '批准本次调用', state.busy, `data-approval="${e(item.id)}"`)}</div></div>`).join('') || (session ? '<p class="muted">当前会话没有待审调用。</p>' : '')}</section>`;
 }
 
 export function renderPluginWorkspace(state) {
-  const item = state.items.find(row => row.digest === state.selected);
+  const items = list(state.items);
+  const rawQuery = typeof state.pluginQuery === 'string' ? state.pluginQuery : '';
+  const query = rawQuery.trim().toLocaleLowerCase();
+  const tools = list(state.mcpSnapshot?.capabilities?.tools);
+  const filteredTools = query
+    ? tools.filter(tool => [tool.name, tool.description].filter(Boolean).join(' ').toLocaleLowerCase().includes(query))
+    : tools;
+  const filteredItems = query
+    ? items.filter(row => {
+        const hay = [row.name, row.version, row.digest, ...list(row.components).map(c => `${c.kind || ''} ${c.key || ''}`)]
+          .filter(Boolean)
+          .join(' ')
+          .toLocaleLowerCase();
+        if (hay.includes(query)) return true;
+        return row.digest === state.selected && filteredTools.length > 0;
+      })
+    : items;
+  const item = filteredItems.find(row => row.digest === state.selected) || (query ? filteredItems[0] : items.find(row => row.digest === state.selected));
+  const isSelectedActive = Boolean(item && item.digest === state.selected);
+  const grantsSet = isSelectedActive
+    ? (state.grants instanceof Set ? state.grants : new Set(Array.isArray(state.grants) ? state.grants : []))
+    : new Set();
+  const pendingList = Array.isArray(state.pending) ? state.pending : [];
+  const scopedState = isSelectedActive
+    ? state
+    : { ...state, mcpKey: '', mcpPreview: null, mcpSnapshot: null, mcpApprovals: [], approvalSessionId: '', mcpCredential: null, mcpCandidate: null, mcpEvaluationPreview: null, mcpEvaluationCutoff: '', mcpBudget: null };
+  const activeFilteredTools = isSelectedActive ? filteredTools : [];
+  const activeTools = isSelectedActive ? tools : [];
   const admin = !state.user || state.user.role === 'admin';
   const busy = state.busy;
-  const runtime = state.runtimeItems.find(row => row.digest === item?.digest);
+  const runtime = list(state.runtimeItems).find(row => row.digest === item?.digest);
   const projected = runtime || item;
   const grants = list(item?.permissions);
-  const allGranted = grants.every(grant => state.grants.has(grant));
+  const allGranted = grants.every(grant => grantsSet.has(grant));
   const mcp = list(projected?.components).filter(component => component.kind === 'mcp' && component.selection);
-  const selectedMCP = mcp.find(component => component.key === state.mcpKey) || mcp[0];
+  const selectedMCP = mcp.find(component => component.key === scopedState.mcpKey) || mcp[0];
   const localMCPBlocked = selectedMCP?.selection?.package_index != null && (selectedMCP.sandbox_available === false || selectedMCP.reason === 'mcp_managed_local_process_isolation_required');
-  const tools = list(state.mcpSnapshot?.capabilities?.tools);
+  const showFilter = items.length + tools.length > 3 || query !== '';
   return `<section class="plugin-workspace rwb-sp-plugins" aria-label="插件管理" aria-busy="${Boolean(busy)}">
     <div class="rwb-sp-group">
       <div class="rwb-sp-group-header">
@@ -37,7 +62,7 @@ export function renderPluginWorkspace(state) {
         <button type="button" class="rwb-refresh-btn is-sm${busy ? ' is-spinning' : ''}" data-plugin-action="reload" ${busy ? 'disabled' : ''} aria-label="刷新状态" title="刷新状态">${REFRESH_SVG}<span>刷新状态</span></button>
       </div>
       <div class="rwb-sp-card">
-        ${state.user ? `<div class="rwb-sp-row">
+        ${state.user ? `<div class="rwb-sp-row rwb-sp-plugin-row">
           <div class="rwb-sp-row-copy">
             <span class="rwb-sp-row-title">审批范围</span>
             <span class="rwb-sp-row-desc">管理员共享对所有用户生效；个人范围仅对当前账号生效。</span>
@@ -53,7 +78,7 @@ export function renderPluginWorkspace(state) {
             ${button('refresh-runtime', '应用到当前实例', busy)}
           </div>
         </div>` : ''}
-        ${admin ? `<form data-plugin-import class="rwb-sp-row plugin-import">
+        ${admin ? `<form data-plugin-import class="rwb-sp-row rwb-sp-plugin-row plugin-import">
           <div class="rwb-sp-row-copy">
             <span class="rwb-sp-row-title">导入固定版本插件 ZIP</span>
             <span class="rwb-sp-row-desc">${state.file ? `<span class="rwb-sp-file-chip">${e(state.file.name)}</span>` : '仅做离线拆包与权限指纹预览，不执行包内任何脚本。'}</span>
@@ -62,42 +87,49 @@ export function renderPluginWorkspace(state) {
             <label class="rwb-sp-file-trigger">${UPLOAD_SVG}<span>${state.file ? '重新选择' : '选择 ZIP'}</span><input name="file" type="file" accept=".zip,application/zip" ${busy ? 'disabled' : ''}></label>
             <button class="button primary" type="submit" ${busy ? 'disabled' : ''}>安全预览</button>
           </div>
-        </form>` : '<div class="rwb-sp-row"><div class="rwb-sp-row-copy"><span class="rwb-sp-row-desc">仅管理员可导入、审核和分发插件。你可以查看支持状态，并为已批准的 MCP 配置自己的凭据与会话授权。</span></div></div>'}
-        <div data-plugin-section="status">${state.message ? `<div class="rwb-sp-row rwb-sp-plugin-status-row is-${messageTone(state.message)}"><span class="rwb-sp-dot is-${messageTone(state.message)}" aria-hidden="true"></span><p role="status" aria-live="polite" class="rwb-sp-row-desc">${e(state.message)}</p></div>` : '<p role="status" aria-live="polite" class="sr-only"></p>'}${state.error ? `<div class="rwb-sp-row rwb-sp-plugin-status-row is-danger"><span class="rwb-sp-dot is-danger" aria-hidden="true"></span><p role="alert" class="rwb-sp-plugin-error-text">${e(state.error)}</p></div>` : ''}</div>
+        </form>` : '<div class="rwb-sp-row rwb-sp-plugin-row"><div class="rwb-sp-row-copy"><span class="rwb-sp-row-desc">仅管理员可导入、审核和分发插件。你可以查看支持状态，并为已批准的 MCP 配置自己的凭据与会话授权。</span></div></div>'}
+        <div data-plugin-section="status">${state.message ? `<div class="rwb-sp-row rwb-sp-plugin-row rwb-sp-plugin-status-row is-${messageTone(state.message)}"><span class="rwb-sp-dot is-${messageTone(state.message)}" aria-hidden="true"></span><p role="status" aria-live="polite" class="rwb-sp-row-desc">${e(state.message)}</p></div>` : '<p role="status" aria-live="polite" class="sr-only"></p>'}${state.error ? `<div class="rwb-sp-row rwb-sp-plugin-row rwb-sp-plugin-status-row is-danger"><span class="rwb-sp-dot is-danger" aria-hidden="true"></span><p role="alert" class="rwb-sp-plugin-error-text">${e(state.error)}</p></div>` : ''}</div>
       </div>
     </div>
 
+    ${showFilter ? `<div class="rwb-sp-plugin-filter-bar" data-plugin-section="filter">
+      <div class="rwb-sp-ds-search">
+        <input type="search" data-plugin-filter value="${e(rawQuery)}" placeholder="搜索已导入插件、组件或工具…" aria-label="搜索插件或工具" ${busy ? 'disabled' : ''}>
+        <button type="button" class="rwb-sp-ds-search-clear" data-plugin-action="clear-filter" aria-label="清空插件搜索" ${query ? '' : 'hidden'} ${busy ? 'disabled' : ''}>×</button>
+      </div>
+    </div>` : ''}
+
     <div class="rwb-sp-group" data-plugin-section="inventory">
       <div class="rwb-sp-group-header">
-        <h2 class="rwb-sp-group-title">已导入扩展包${state.items.length ? `<span class="rwb-sp-group-count">${state.items.length}</span>` : ''}</h2>
+        <h2 class="rwb-sp-group-title">已导入扩展包${items.length ? `<span class="rwb-sp-group-count">${query ? `${filteredItems.length}/${items.length}` : items.length}</span>` : ''}</h2>
       </div>
       <div class="rwb-sp-card rwb-sp-plugin-inventory-card">
-        <div class="plugin-layout${state.items.length ? '' : ' is-empty'}"><nav aria-label="插件版本" class="plugin-versions">${state.items.length ? state.items.map(row => `<button type="button" class="plugin-version ${row.digest === state.selected ? 'selected' : ''}" data-plugin-select="${e(row.digest)}" ${busy ? 'disabled' : ''}><strong>${e(row.name)}</strong><span>v${e(row.version)} · ${row.enabled ? (state.user ? '批准分发' : '已启用投影') : row.state === 'superseded' ? '旧会话保留' : row.review ? '已审核' : '待审核'}</span><small>${e(row.digest.slice(0, 16))}</small></button>`).join('') : `<div class="rwb-sp-plugin-empty-state"><span class="rwb-sp-plugin-empty-icon" aria-hidden="true">${PACKAGE_SVG}</span><div class="rwb-sp-row-copy"><span class="rwb-sp-row-title">尚未导入扩展包</span><p class="rwb-sp-row-desc rwb-sp-plugin-empty">导入固定版本 ZIP 后，可逐项查看权限、SHA-256 指纹与组件支持状态。</p></div></div>`}</nav>
+        ${items.length && !filteredItems.length ? `<div class="rwb-sp-plugin-empty-state is-borderless"><div class="rwb-sp-row-copy"><span class="rwb-sp-row-title">未找到匹配「${e(rawQuery.trim())}」的插件或工具</span><p class="rwb-sp-row-desc rwb-sp-plugin-empty">可更换关键词或清空搜索条件查看全部已导入扩展包。</p></div>${button('clear-filter', '清空搜索', busy)}</div>` : `<div class="plugin-layout${items.length ? '' : ' is-empty'}"><nav aria-label="插件版本" class="plugin-versions">${filteredItems.length ? filteredItems.map(row => `<button type="button" class="plugin-version ${row.digest === item?.digest ? 'selected' : ''}" data-plugin-select="${e(row.digest)}" ${busy ? 'disabled' : ''}><strong>${e(row.name)}</strong><span>v${e(row.version)} · ${row.enabled ? (state.user ? '批准分发' : '已启用投影') : row.state === 'superseded' ? '旧会话保留' : row.review ? '已审核' : '待审核'}</span><small>${e(row.digest.slice(0, 16))}</small></button>`).join('') : `<div class="rwb-sp-plugin-empty-state is-borderless"><div class="rwb-sp-row-copy"><span class="rwb-sp-row-title">尚未导入扩展包</span><p class="rwb-sp-row-desc rwb-sp-plugin-empty">导入固定版本 ZIP 后，可逐项查看权限、SHA-256 指纹与组件支持状态。</p></div></div>`}</nav>
         <div class="plugin-detail">${item ? `<h3>${e(item.name)} <span class="muted">v${e(item.version)}</span></h3><p class="plugin-digest">SHA-256 ${e(item.digest)}</p><p class="muted">${runtime ? '以下就绪状态来自当前 Host。' : state.user ? '此版本是审批仓记录，尚未在当前 Host 发现。' : '发布投影与 DSH 发现分开记录；下一次研究会话会核对原生加载。'}</p>
           <table class="plugin-components"><thead><tr><th>组件</th><th>兼容程度</th><th>当前执行状态</th></tr></thead><tbody>${list(projected.components).map(component => `<tr><td>${e(component.kind)} / ${e(component.key)}</td><td>${e(support[component.support] || '未知')}</td><td><span data-plugin-reason="${e(component.reason || '')}">${component.ready ? 'Host 已加载并授权' : e(reasons[component.reason] || component.reason || '尚未就绪')}</span>${component.issues?.length ? `<ul>${component.issues.map(issue => `<li>${e(issue.code)}：${e(issue.message)}</li>`).join('')}</ul>` : ''}</td></tr>`).join('')}</tbody></table>
-          <details><summary>检查原始文件与内容摘要（${list(item.file_inventory).length} 个）</summary><ul class="plugin-files">${list(item.file_inventory).map(file => `<li><a href="${e(state.sourcePrefix + '/' + item.digest + '/files/' + file.path.split('/').map(encodeURIComponent).join('/'))}" download>${e(file.path)}</a> · ${file.bytes} B <code>${e(file.sha256)}</code></li>`).join('')}</ul></details>
-          ${admin ? `<fieldset ${busy ? 'disabled' : ''}><legend>本版本请求的权限</legend>${grants.map((grant, index) => `<label class="plugin-grant"><input type="checkbox" data-plugin-grant="${index}" ${state.grants.has(grant) ? 'checked' : ''}> <code>${e(grant)}</code></label>`).join('') || '<p>此包没有可执行组件权限。</p>'}<div class="button-row">${button('select-grants', '选择本版本全部权限', busy)}${button('review', '审核并授权所选权限', busy || !allGranted)}</div><p class="muted">授权绑定本包摘要与全部权限。版本、脚本、依赖或新权限变化需要重新审核；安装不会运行包内安装脚本。</p></fieldset>
-          <div class="button-row">${button('enable', state.items.some(row => row.name === item.name && row.enabled && row.digest !== item.digest) ? '回滚到此已审版本' : '启用此已审版本', busy || !item.review)}${button('disable', '撤权并停用', busy || !(item.approved_for_sessions || item.enabled))}${button('uninstall', '卸载本版本', busy)}</div>` : ''}
-          ${mcp.length ? `<hr><h3>此插件的 MCP</h3><label>组件 <select data-plugin-mcp ${busy ? 'disabled' : ''}>${mcp.map(component => `<option value="${e(component.key)}" ${component.key === selectedMCP?.key ? 'selected' : ''}>${e(component.key)}</option>`).join('')}</select></label><p class="muted">包审批、原生安装确认、实际字节/schema 审批、启用和会话授权各自保留。macOS 受管本地 MCP 仅开放离线 Python，安装包只读、独立临时目录可写，禁止网络、子进程与供应商凭据；其他本地运行方式保持停用。固定远程端点保留原审核流程。服务器 OAuth 回调尚未适配；需要 OAuth 的连接保持未就绪。</p><div class="button-row">${button('mcp-preview', '生成原生安装预览', busy || localMCPBlocked || !item.review)}${button('mcp-probe', '探测已安装组件', busy || localMCPBlocked)}${button('mcp-status', '查看当前工具与审批快照', busy)}${button('mcp-enable', '空闲时启用 MCP', busy || localMCPBlocked)}${button('mcp-disable', '停用 MCP', busy)}</div>
-          ${state.mcpPreview && !localMCPBlocked ? `<form data-plugin-mcp-install><h4>确认此固定安装计划</h4><pre>${e(JSON.stringify(state.mcpPreview.plan, null, 2))}</pre>${list(state.mcpPreview.plan?.environment_names).map(name => `<label>${e(name)} <input type="password" name="${e(name)}" autocomplete="off" required ${busy ? 'disabled' : ''}></label>`).join('')}<button class="button primary" type="submit" ${busy ? 'disabled' : ''}>确认原生安装</button></form>` : ''}
-          ${state.mcpSnapshot ? `<h4>实际安装与工具快照</h4><pre>${e(JSON.stringify(state.mcpSnapshot.fingerprint, null, 2))}</pre>${!state.user && admin ? button('mcp-review', '审核并锁定这份工具 schema', busy) : ''}${tools.map(tool => `<article class="plugin-tool"><strong>${e(tool.name)}</strong><p>${e(tool.description || '')}</p><code>${e(tool.schema_sha256 || 'schema 尚未登记')}</code>${admin ? `<label>人工风险分类 <select data-plugin-risk="${e(tool.name)}" ${busy ? 'disabled' : ''}>${['read_only', 'private_data', 'external_write_high_risk'].map(risk => `<option value="${risk}" ${tool.risk_tier === risk ? 'selected' : ''}>${risk}</option>`).join('')}</select></label>${button('mcp-classify', '保存此工具风险分类', busy, `data-tool="${e(tool.name)}"`)}` : ''}<form data-plugin-authorize data-tool="${e(tool.name)}"><label>授权到已有会话 <select name="session_id" required ${busy ? 'disabled' : ''}><option value="">选择当前用户的研究会话</option>${state.sessions.map(session => `<option value="${e(session.id)}">${e(session.title || session.id)}</option>`).join('')}</select></label><button class="button" type="submit" ${busy || !tool.schema_sha256 ? 'disabled' : ''}>授予这个会话的固定工具权限</button></form></article>`).join('')}` : ''}` : ''}
-          ${renderMCPCredentials(state, selectedMCP)}
-          ${mcp.length ? renderCallApprovals(state) : ''}
-        ` : ''}</div></div>
+          <details class="rwb-sp-plugin-inspect"><summary>检查原始文件与内容摘要（${list(item.file_inventory).length} 个）</summary><ul class="plugin-files">${list(item.file_inventory).map(file => `<li><a href="${e(state.sourcePrefix + '/' + item.digest + '/files/' + file.path.split('/').map(encodeURIComponent).join('/'))}" download>${e(file.path)}</a> · ${e(String(file.bytes ?? ''))} B <code>${e(file.sha256)}</code></li>`).join('')}</ul></details>
+          ${admin ? `<section class="rwb-sp-plugin-section rwb-sp-plugin-grants" aria-label="本版本请求的权限"><h4>本版本请求的权限</h4>${grants.map((grant, index) => `<label class="plugin-grant"><input type="checkbox" data-plugin-grant="${index}" ${grantsSet.has(grant) ? 'checked' : ''} ${busy ? 'disabled' : ''}> <code>${e(grant)}</code></label>`).join('') || '<p class="muted">此包没有可执行组件权限。</p>'}<div class="button-row">${button('select-grants', '选择本版本全部权限', busy)}${button('review', '审核并授权所选权限', busy || !allGranted)}</div><p class="muted">授权绑定本包摘要与全部权限。版本、脚本、依赖或新权限变化需要重新审核；安装不会运行包内安装脚本。</p></section>
+          <div class="button-row">${button('enable', items.some(row => row.name === item.name && row.enabled && row.digest !== item.digest) ? '回滚到此已审版本' : '启用此已审版本', busy || !item.review)}${button('disable', '撤权并停用', busy || !(item.approved_for_sessions || item.enabled))}${button('uninstall', '卸载本版本', busy)}</div>` : ''}
+          ${mcp.length ? `<section class="rwb-sp-plugin-section"><h3>此插件的 MCP</h3><label>组件 <select data-plugin-mcp ${busy ? 'disabled' : ''}>${mcp.map(component => `<option value="${e(component.key)}" ${component.key === selectedMCP?.key ? 'selected' : ''}>${e(component.key)}</option>`).join('')}</select></label><p class="muted">包审批、原生安装确认、实际字节/schema 审批、启用和会话授权各自保留。macOS 受管本地 MCP 仅开放离线 Python，安装包只读、独立临时目录可写，禁止网络、子进程与供应商凭据；其他本地运行方式保持停用。固定远程端点保留原审核流程。服务器 OAuth 回调尚未适配；需要 OAuth 的连接保持未就绪。</p><div class="button-row">${button('mcp-preview', '生成原生安装预览', busy || localMCPBlocked || !item.review)}${button('mcp-probe', '探测已安装组件', busy || localMCPBlocked)}${button('mcp-status', '查看当前工具与审批快照', busy)}${button('mcp-enable', '空闲时启用 MCP', busy || localMCPBlocked)}${button('mcp-disable', '停用 MCP', busy)}</div>
+          ${scopedState.mcpPreview && !localMCPBlocked ? `<form data-plugin-mcp-install class="rwb-sp-plugin-subform"><h4>确认此固定安装计划</h4><details class="rwb-sp-plugin-inspect"><summary>查看固定安装计划</summary><pre class="rwb-sp-plugin-pre">${e(JSON.stringify(scopedState.mcpPreview.plan, null, 2))}</pre></details>${list(scopedState.mcpPreview.plan?.environment_names).map(name => `<label>${e(name)} <input type="password" name="${e(name)}" autocomplete="off" required ${busy ? 'disabled' : ''}></label>`).join('')}<button class="button primary" type="submit" ${busy ? 'disabled' : ''}>确认原生安装</button></form>` : ''}
+          ${scopedState.mcpSnapshot ? `<h4>实际安装与工具快照</h4><details class="rwb-sp-plugin-inspect"><summary>查看安装指纹与 schema</summary><pre class="rwb-sp-plugin-pre">${e(JSON.stringify(scopedState.mcpSnapshot.fingerprint, null, 2))}</pre></details>${!state.user && admin ? button('mcp-review', '审核并锁定这份工具 schema', busy) : ''}<div class="rwb-sp-plugin-tool-list">${activeFilteredTools.length ? activeFilteredTools.map(tool => `<div class="rwb-sp-plugin-tool-row plugin-tool"><strong>${e(tool.name)}</strong><p>${e(tool.description || '')}</p><code>${e(tool.schema_sha256 || 'schema 尚未登记')}</code>${admin ? `<label>人工风险分类 <select data-plugin-risk="${e(tool.name)}" ${busy ? 'disabled' : ''}>${['read_only', 'private_data', 'external_write_high_risk'].map(risk => `<option value="${risk}" ${tool.risk_tier === risk ? 'selected' : ''}>${risk}</option>`).join('')}</select></label>${button('mcp-classify', '保存此工具风险分类', busy, `data-tool="${e(tool.name)}"`)}` : ''}<form data-plugin-authorize data-tool="${e(tool.name)}"><label>授权到已有会话 <select name="session_id" required ${busy ? 'disabled' : ''}><option value="">选择当前用户的研究会话</option>${list(state.sessions).map(session => `<option value="${e(session.id)}">${e(session.title || session.id)}</option>`).join('')}</select></label><button class="button" type="submit" ${busy || !tool.schema_sha256 ? 'disabled' : ''}>授予这个会话的固定工具权限</button></form></div>`).join('') : activeTools.length ? '<p class="muted">当前筛选下没有匹配的工具。</p>' : ''}</div>` : ''}</section>` : ''}
+          ${renderMCPCredentials(scopedState, selectedMCP)}
+          ${mcp.length ? renderCallApprovals(scopedState) : ''}
+        ` : ''}</div></div>`}
       </div>
     </div>
 
     ${state.user?.role === 'admin' ? `<div class="rwb-sp-group" data-plugin-section="pending">
       <div class="rwb-sp-group-header">
-        <h2 class="rwb-sp-group-title">待审的个人 MCP 实际快照${state.pending.length ? `<span class="rwb-sp-group-count">${state.pending.length}</span>` : ''}</h2>
+        <h2 class="rwb-sp-group-title">待审的个人 MCP 实际快照${pendingList.length ? `<span class="rwb-sp-group-count">${pendingList.length}</span>` : ''}</h2>
       </div>
-      <div class="rwb-sp-card">${state.pending.map(review => `<div class="rwb-sp-row rwb-sp-row-stacked"><div class="rwb-sp-row-top"><div class="rwb-sp-row-copy"><span class="rwb-sp-row-title">用户 ${e(review.owner)} · ${e(review.component)}</span></div><div class="rwb-sp-row-control">${button('approve-native', '批准这份固定快照', busy, `data-review="${e(review.id)}"`)}</div></div><pre class="rwb-sp-plugin-pre">${e(JSON.stringify(review.snapshot, null, 2))}</pre></div>`).join('') || `<div class="rwb-sp-row"><div class="rwb-sp-plugin-empty-state"><span class="rwb-sp-plugin-empty-icon" aria-hidden="true">${SHIELD_SVG}</span><div class="rwb-sp-row-copy"><span class="rwb-sp-row-title">暂无待审快照</span><span class="rwb-sp-row-desc">用户探测组件后，由服务器生成锁定用户和安装的待审记录。</span></div></div></div>`}</div>
+      <div class="rwb-sp-card">${pendingList.map(review => `<div class="rwb-sp-row rwb-sp-plugin-row rwb-sp-row-stacked"><div class="rwb-sp-row-top"><div class="rwb-sp-row-copy"><span class="rwb-sp-row-title">用户 ${e(review.owner)} · ${e(review.component)}</span></div><div class="rwb-sp-row-control">${button('approve-native', '批准这份固定快照', busy, `data-review="${e(review.id)}"`)}</div></div><details class="rwb-sp-plugin-inspect"><summary>查看个人 MCP 快照</summary><pre class="rwb-sp-plugin-pre">${e(JSON.stringify(review.snapshot, null, 2))}</pre></details></div>`).join('') || `<div class="rwb-sp-row rwb-sp-plugin-row"><div class="rwb-sp-plugin-empty-state is-borderless"><div class="rwb-sp-row-copy"><span class="rwb-sp-row-title">暂无待审快照</span><span class="rwb-sp-row-desc">用户探测组件后，由服务器生成锁定用户和安装的待审记录。</span></div></div></div>`}</div>
     </div>` : ''}
   </section>`;
 }
 
 export function createPluginWorkspace({ root, user = null, fetcher = globalThis.fetch.bind(globalThis), logger = () => {} } = {}) {
-  const state = { user, scope: 'shared', items: [], runtimeItems: [], sessions: [], pending: [], selected: '', grants: new Set(), busy: false, error: '', message: '', mcpKey: '', mcpPreview: null, mcpSnapshot: null, mcpApprovals: [], approvalSessionId: '', sourcePrefix: '', file: null };
+  const state = { user, scope: 'shared', items: [], runtimeItems: [], sessions: [], pending: [], selected: '', grants: new Set(), busy: false, error: '', message: '', mcpKey: '', mcpPreview: null, mcpSnapshot: null, mcpApprovals: [], approvalSessionId: '', sourcePrefix: '', file: null, pluginQuery: '' };
   let panel = null, loaded = false, epoch = 0;
   const sourcePrefix = () => user ? `/api/server/plugins/${state.scope}` : '/api/research/plugins';
   const selected = () => state.items.find(item => item.digest === state.selected);
@@ -122,6 +154,23 @@ export function createPluginWorkspace({ root, user = null, fetcher = globalThis.
             curEl.innerHTML = nextEl.innerHTML;
           }
         }
+        const curFilter = curRoot.querySelector('[data-plugin-section="filter"]');
+        const nextFilter = nextRoot.querySelector('[data-plugin-section="filter"]');
+        if (curFilter && nextFilter) {
+          const curClear = curFilter.querySelector('[data-plugin-action="clear-filter"]');
+          const nextClear = nextFilter.querySelector('[data-plugin-action="clear-filter"]');
+          if (curClear && nextClear) curClear.hidden = nextClear.hidden;
+          const curInput = curFilter.querySelector('[data-plugin-filter]');
+          if (curInput) {
+            curInput.disabled = Boolean(state.busy);
+            if (curInput.value !== state.pluginQuery) curInput.value = state.pluginQuery;
+          }
+        } else if (!curFilter && nextFilter) {
+          const inv = curRoot.querySelector('[data-plugin-section="inventory"]');
+          inv?.parentNode?.insertBefore(nextFilter, inv);
+        } else if (curFilter && !nextFilter) {
+          curFilter.remove();
+        }
         curRoot.querySelectorAll?.('[data-plugin-scope]').forEach(input => {
           input.checked = input.value === state.scope;
         });
@@ -133,7 +182,20 @@ export function createPluginWorkspace({ root, user = null, fetcher = globalThis.
         return;
       }
     }
+    const prevInput = panel.querySelector?.('[data-plugin-filter]');
+    const wasFilterFocused = Boolean(prevInput && globalThis.document?.activeElement === prevInput);
+    const selStart = wasFilterFocused ? prevInput.selectionStart : null;
+    const selEnd = wasFilterFocused ? prevInput.selectionEnd : null;
     panel.innerHTML = nextHtml;
+    if (wasFilterFocused) {
+      const nextInput = panel.querySelector?.('[data-plugin-filter]');
+      if (nextInput) {
+        nextInput.focus?.({ preventScroll: true });
+        if (typeof selStart === 'number' && typeof selEnd === 'number' && typeof nextInput.setSelectionRange === 'function') {
+          nextInput.setSelectionRange(selStart, selEnd);
+        }
+      }
+    }
   }
   async function request(path, method = 'GET', body) {
     const abort = new AbortController();
@@ -221,13 +283,58 @@ export function createPluginWorkspace({ root, user = null, fetcher = globalThis.
     if (event.target.matches('[data-plugin-approval-session]')) { state.approvalSessionId = state.sessions.some(item => item.id === event.target.value) ? event.target.value : ''; state.mcpApprovals = []; paint(); }
     if (event.target.matches('[data-plugin-scope]')) { state.scope = event.target.value === 'personal' ? 'personal' : 'shared'; state.selected = ''; state.grants.clear(); resetMCP(); state.file = null; void operation(load, { smooth: true }); }
   });
-  root.addEventListener('input', event => { if (panel?.contains(event.target)) event.stopImmediatePropagation(); });
+  function syncFilteredSelection() {
+    const q = String(state.pluginQuery || '').trim().toLocaleLowerCase();
+    const items = list(state.items);
+    if (!q) {
+      if (!state.selected && items.length) {
+        state.selected = items[0].digest;
+        state.grants.clear();
+        resetMCP();
+      }
+      return;
+    }
+    const tools = list(state.mcpSnapshot?.capabilities?.tools);
+    const matchingTools = tools.filter(tool => [tool.name, tool.description].filter(Boolean).join(' ').toLocaleLowerCase().includes(q));
+    const filteredItems = items.filter(row => {
+      const hay = [row.name, row.version, row.digest, ...list(row.components).map(c => `${c.kind || ''} ${c.key || ''}`)]
+        .filter(Boolean)
+        .join(' ')
+        .toLocaleLowerCase();
+      if (hay.includes(q)) return true;
+      return row.digest === state.selected && matchingTools.length > 0;
+    });
+    if (!filteredItems.some(row => row.digest === state.selected)) {
+      const nextSelected = filteredItems[0]?.digest || '';
+      if (nextSelected !== state.selected) {
+        state.selected = nextSelected;
+        state.grants.clear();
+        resetMCP();
+      }
+    }
+  }
+  root.addEventListener('input', event => {
+    if (!panel?.contains(event.target)) return;
+    event.stopImmediatePropagation();
+    if (event.target.matches?.('[data-plugin-filter]')) {
+      state.pluginQuery = String(event.target.value || '');
+      syncFilteredSelection();
+      paint({ patchOnly: true });
+    }
+  });
   root.addEventListener('click', event => {
     if (panel?.contains(event.target)) event.stopImmediatePropagation();
     const target = event.target.closest('[data-plugin-action], [data-plugin-select]');
     if (!target || !panel?.contains(target) || state.busy) return;
     if (target.dataset.pluginSelect) { state.selected = target.dataset.pluginSelect; state.grants.clear(); resetMCP(); paint(); return; }
     const action = target.dataset.pluginAction;
+    if (action === 'clear-filter') {
+      state.pluginQuery = '';
+      syncFilteredSelection();
+      paint({ patchOnly: true });
+      panel?.querySelector?.('[data-plugin-filter]')?.focus?.();
+      return;
+    }
     if (action === 'reload') { void operation(load); return; }
     if (action === 'select-grants') { state.grants = new Set(selected()?.permissions || []); paint(); return; }
     const risk = action === 'mcp-classify' ? panel.querySelector(`[data-plugin-risk="${CSS.escape(target.dataset.tool)}"]`)?.value : null;

@@ -174,7 +174,7 @@ test('workspace shows one heading and one tab row while retaining all legacy ana
     const html = renderMarketWorkspace(workspace, { marketView: view });
     assert.equal((html.match(/<h1>/g) || []).length, 1);
     assert.equal((html.match(/aria-label="全市场概览页面"/g) || []).length, 1);
-    assert.match(html, /行情分析/); assert.match(html, /研究工作台/);
+    assert.match(html, /市场全景/); assert.match(html, /板块与情绪/);
   }
   workspace.cancel();
 });

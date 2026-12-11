@@ -205,12 +205,73 @@ function displayBars(rows, state, metadata) {
   const bars = enrichMarketBars(rows, {timestamp: metadata.minute_k === true}); const source = sourceFrequency(metadata.frequency);
   return calculatePanelIndicators(source === 'day' && ['week', 'month'].includes(state.period) ? aggregateMarketBars(bars, state.period) : bars, state.indicatorSettings);
 }
-function priceDomain(bars, state, metadata = {}) {
+const BENCHMARK_PRESETS = [
+  ['000300.SH', '沪深300'],
+  ['000001.SH', '上证指数'],
+  ['399006.SZ', '创业板指'],
+  ['000688.SH', '科创50'],
+  ['000905.SH', '中证500'],
+  ['HSTECH', '恒生科技'],
+];
+
+export function computeBenchmarkProjection(bars = [], benchmarkBars = [], startIdx = 0) {
+  if (!Array.isArray(bars) || bars.length < 2 || !Array.isArray(benchmarkBars) || !benchmarkBars.length) {
+    return null;
+  }
+  const byDate = new Map();
+  for (const row of benchmarkBars) {
+    const d = String(row?.date || '').slice(0, 10);
+    const c = finite(row?.close);
+    if (d && c !== null && c > 0) byDate.set(d, c);
+  }
+  if (!byDate.size) return null;
+  const clampedStart = clamp(Math.floor(startIdx || 0), 0, bars.length - 1);
+  let anchorAsset = null;
+  let anchorBench = null;
+  let anchorIdx = -1;
+  for (let i = clampedStart; i < bars.length; i += 1) {
+    const d = String(bars[i]?.source_end_date || bars[i]?.date || '').slice(0, 10);
+    const ac = finite(bars[i]?.close);
+    const bc = byDate.get(d) ?? null;
+    if (ac !== null && ac > 0 && bc !== null && bc > 0) {
+      anchorAsset = ac;
+      anchorBench = bc;
+      anchorIdx = i;
+      break;
+    }
+  }
+  if (anchorIdx < 0) return null;
+  const projected = [];
+  const benchRetByIdx = new Map();
+  const assetRetByIdx = new Map();
+  let lastBench = anchorBench;
+  for (let i = 0; i < bars.length; i += 1) {
+    const d = String(bars[i]?.source_end_date || bars[i]?.date || '').slice(0, 10);
+    const ac = finite(bars[i]?.close);
+    const exactBench = byDate.get(d);
+    if (exactBench !== undefined) lastBench = exactBench;
+    const bc = exactBench !== undefined ? exactBench : (i >= anchorIdx ? lastBench : null);
+    if (bc !== null && bc > 0) {
+      const scaled = anchorAsset * (bc / anchorBench);
+      projected.push([i, Number(scaled.toFixed(4))]);
+      benchRetByIdx.set(i, ((bc / anchorBench) - 1) * 100);
+      if (ac !== null && ac > 0) {
+        assetRetByIdx.set(i, ((ac / anchorAsset) - 1) * 100);
+      }
+    } else {
+      projected.push([i, null]);
+    }
+  }
+  return { anchorIdx, anchorAsset, anchorBench, projected, benchRetByIdx, assetRetByIdx };
+}
+
+function priceDomain(bars, state, metadata = {}, extraValues = []) {
   const { start, end } = rangeFor(bars.length, state); const keys = metadata?.lockPriceDomainToCandles ? [] : overlayKeys(state); const values = [];
   for (const bar of bars.slice(start, end)) {
     if (bar.validOHLC && !bar.gap) values.push(bar.low, bar.high);
     for (const key of keys) if (finite(bar[key]) !== null) values.push(bar[key]);
   }
+  for (const v of extraValues) if (finite(v) !== null) values.push(v);
   if (!values.length) return [0, 1];
   const low = Math.min(...values); const high = Math.max(...values); const padding = Math.max((high - low) * .08, .01);
   const baseLow = low - padding; const baseHigh = high + padding;
@@ -288,7 +349,9 @@ function metadataLabel(metadata) {
 }
 function timeshareReadout(point, timeline = {}, metadata = {}) {
   if (!point) {
-    if (metadata.intradayLoading) return '<span>正在加载分时行情…</span>';
+    if (metadata.intradayLoading) {
+      return '<span class="rwb-inline-skel-pill" role="status" aria-label="正在加载分时行情"><i class="rwb-skel-bar"></i></span>';
+    }
     if (metadata.intradayError) return `<span class="asset-chart-warning">${e(metadata.intradayError)}</span>`;
     return '<span>暂无分时行情数据。</span>';
   }
@@ -322,6 +385,457 @@ function timeshareOverlayReadout(point, timeline = {}, palette = CHART_THEMES.da
     ...(base !== null ? [`<span style="--asset-series-color:${baseColor}">昨收: ${e(fmt(base))}</span>`] : []),
   ].join('');
 }
+export function computeVolumeAnomalies(bars = [], { window = 20, ratioThreshold = 2.0, extremeThreshold = 3.0 } = {}) {
+  if (!Array.isArray(bars) || bars.length <= window) return [];
+  const out = [];
+  let rollingSum = 0;
+  for (let i = 0; i < bars.length; i += 1) {
+    const vol = finite(bars[i]?.volume);
+    if (i >= window) {
+      const avg = rollingSum / window;
+      if (vol !== null && avg > 0 && vol / avg >= ratioThreshold && bars[i]?.validOHLC) {
+        const ratio = Number((vol / avg).toFixed(1));
+        const up = Number(bars[i].close) >= Number(bars[i].open);
+        out.push({
+          barIndex: i,
+          date: String(bars[i].date || '').slice(0, 10),
+          ratio,
+          isExtreme: ratio >= extremeThreshold,
+          volume: vol,
+          kind: up ? 'vol_up' : 'vol_down',
+          y: finite(bars[i].low) ?? finite(bars[i].close),
+        });
+      }
+      const leaving = finite(bars[i - window]?.volume);
+      if (leaving !== null && leaving > 0) rollingSum -= leaving;
+    }
+    if (vol !== null && vol > 0) rollingSum += vol;
+  }
+  return out.length > 40 ? out.slice(-40) : out;
+}
+
+export function computePlatformBreakouts(
+  bars = [],
+  { lookback = 20, maxAmplitudePct = 18, maxDriftPct = 14, volConfirmRatio = 1.3, cooldown = 10 } = {},
+) {
+  if (!Array.isArray(bars) || bars.length <= lookback) return [];
+  const out = [];
+  let lastUpIdx = -cooldown - 1;
+  let lastDownIdx = -cooldown - 1;
+  for (let i = lookback; i < bars.length; i += 1) {
+    const cur = bars[i];
+    const prev = bars[i - 1];
+    if (!cur?.validOHLC || !prev?.validOHLC) continue;
+    let boxHigh = -Infinity;
+    let boxLow = Infinity;
+    let volSum = 0;
+    let volCount = 0;
+    for (let j = i - lookback; j < i; j += 1) {
+      const h = finite(bars[j]?.high);
+      const l = finite(bars[j]?.low);
+      const v = finite(bars[j]?.volume);
+      if (h !== null && h > boxHigh) boxHigh = h;
+      if (l !== null && l < boxLow) boxLow = l;
+      if (v !== null && v > 0) {
+        volSum += v;
+        volCount += 1;
+      }
+    }
+    if (!Number.isFinite(boxHigh) || !Number.isFinite(boxLow) || boxLow <= 0 || boxHigh <= boxLow) continue;
+    const amplitudePct = ((boxHigh - boxLow) / boxLow) * 100;
+    if (amplitudePct > maxAmplitudePct) continue;
+    const startClose = finite(bars[i - lookback]?.close);
+    const endClose = finite(prev.close);
+    if (startClose !== null && endClose !== null) {
+      const driftPct = (Math.abs(endClose - startClose) / boxLow) * 100;
+      if (driftPct > maxDriftPct) continue;
+    }
+    const avgVol = volCount > 0 ? volSum / volCount : 0;
+    const curVol = finite(cur.volume);
+    const volRatio = avgVol > 0 && curVol !== null && curVol > 0 ? Number((curVol / avgVol).toFixed(2)) : null;
+    const volConfirmed = volRatio !== null && volRatio >= volConfirmRatio;
+
+    if (cur.close > boxHigh && prev.close <= boxHigh && i - lastUpIdx >= cooldown) {
+      lastUpIdx = i;
+      out.push({
+        barIndex: i,
+        boxStartIdx: i - lookback,
+        boxEndIdx: i - 1,
+        date: String(cur.date || '').slice(0, 10),
+        kind: 'break_up',
+        level: Number(boxHigh.toFixed(2)),
+        boxHigh: Number(boxHigh.toFixed(2)),
+        boxLow: Number(boxLow.toFixed(2)),
+        amplitudePct: Number(amplitudePct.toFixed(1)),
+        volRatio,
+        volConfirmed,
+        y: finite(cur.high) ?? cur.close,
+      });
+    } else if (cur.close < boxLow && prev.close >= boxLow && i - lastDownIdx >= cooldown) {
+      lastDownIdx = i;
+      out.push({
+        barIndex: i,
+        boxStartIdx: i - lookback,
+        boxEndIdx: i - 1,
+        date: String(cur.date || '').slice(0, 10),
+        kind: 'break_down',
+        level: Number(boxLow.toFixed(2)),
+        boxHigh: Number(boxHigh.toFixed(2)),
+        boxLow: Number(boxLow.toFixed(2)),
+        amplitudePct: Number(amplitudePct.toFixed(1)),
+        volRatio,
+        volConfirmed,
+        y: finite(cur.low) ?? cur.close,
+      });
+    }
+  }
+  return out.length > 12 ? out.slice(-12) : out;
+}
+
+/** Standard Chanlun centers (中枢): price overlap [ZD, ZG] of 3 consecutive strokes. */
+export function computeChanlunCenters(pivots = []) {
+  if (!Array.isArray(pivots) || pivots.length < 4) return [];
+  const centers = [];
+  let i = 0;
+  while (i <= pivots.length - 4) {
+    const s1High = Math.max(pivots[i].price, pivots[i + 1].price);
+    const s1Low = Math.min(pivots[i].price, pivots[i + 1].price);
+    const s2High = Math.max(pivots[i + 1].price, pivots[i + 2].price);
+    const s2Low = Math.min(pivots[i + 1].price, pivots[i + 2].price);
+    const s3High = Math.max(pivots[i + 2].price, pivots[i + 3].price);
+    const s3Low = Math.min(pivots[i + 2].price, pivots[i + 3].price);
+    const zg = Math.min(s1High, s2High, s3High);
+    const zd = Math.max(s1Low, s2Low, s3Low);
+    if (zg > zd) {
+      let endPivotIdx = i + 3;
+      // Extend center across subsequent strokes that still overlap [zd, zg]
+      while (endPivotIdx + 1 < pivots.length) {
+        const nextHigh = Math.max(pivots[endPivotIdx].price, pivots[endPivotIdx + 1].price);
+        const nextLow = Math.min(pivots[endPivotIdx].price, pivots[endPivotIdx + 1].price);
+        if (nextLow <= zg && nextHigh >= zd) {
+          endPivotIdx += 1;
+        } else {
+          break;
+        }
+      }
+      centers.push({
+        startIdx: pivots[i + 1].barIndex,
+        endIdx: pivots[endPivotIdx].barIndex,
+        zg: Number(zg.toFixed(2)),
+        zd: Number(zd.toFixed(2)),
+      });
+      i = endPivotIdx;
+    } else {
+      i += 1;
+    }
+  }
+  return centers.length > 3 ? centers.slice(-3) : centers;
+}
+
+/**
+ * Classic price-action morphology:
+ * 1) Context-filtered candlestick reversal patterns (Engulfing, Morning/Evening Star, Hammer, Shooting Star).
+ * 2) Swing structural patterns (W-Bottom, M-Top, Head & Shoulders Top/Bottom) derived from strict pivots.
+ */
+export function computeChartMorphology(bars = [], { cooldown = 6 } = {}) {
+  const empty = { candlePatterns: [], structurePatterns: [] };
+  if (!Array.isArray(bars) || bars.length < 8) return empty;
+
+  const candlePatterns = [];
+  let lastBullIdx = -cooldown - 1;
+  let lastBearIdx = -cooldown - 1;
+
+  for (let i = 5; i < bars.length; i += 1) {
+    const cur = bars[i];
+    const prev = bars[i - 1];
+    const prev2 = bars[i - 2];
+    if (!cur?.validOHLC || !prev?.validOHLC) continue;
+    const o = finite(cur.open);
+    const c = finite(cur.close);
+    const h = finite(cur.high);
+    const l = finite(cur.low);
+    const po = finite(prev.open);
+    const pc = finite(prev.close);
+    const base5 = finite(bars[i - 5]?.close);
+    if (o === null || c === null || h === null || l === null || po === null || pc === null || base5 === null || base5 <= 0) continue;
+
+    const range = h - l;
+    if (range <= 0) continue;
+    const body = Math.abs(c - o);
+    const bodyPct = (body / o) * 100;
+    const prevBody = Math.abs(pc - po);
+    const upperShadow = h - Math.max(o, c);
+    const lowerShadow = Math.min(o, c) - l;
+    const trend5Pct = ((pc - base5) / base5) * 100;
+    const curVol = finite(cur.volume) ?? 0;
+    const prevVol = finite(prev.volume) ?? 0;
+
+    let hit = null;
+
+    // 1. Morning Star (启明星) / Evening Star (黄昏星)
+    if (prev2?.validOHLC) {
+      const p2o = finite(prev2.open);
+      const p2c = finite(prev2.close);
+      if (p2o !== null && p2c !== null && p2o > 0) {
+        const p2BodyPct = (Math.abs(p2c - p2o) / p2o) * 100;
+        const p1BodyPct = (prevBody / po) * 100;
+        const p2Mid = (p2o + p2c) / 2;
+        if (
+          trend5Pct <= -2.0 &&
+          p2c < p2o &&
+          p2BodyPct >= 1.5 &&
+          p1BodyPct <= 0.9 &&
+          c > o &&
+          c > p2Mid &&
+          bodyPct >= 1.2 &&
+          i - lastBullIdx >= cooldown
+        ) {
+          hit = { kind: 'morning_star', label: '启明', fullName: '启明星（看涨反转）', dir: 'bull' };
+        } else if (
+          trend5Pct >= 2.0 &&
+          p2c > p2o &&
+          p2BodyPct >= 1.5 &&
+          p1BodyPct <= 0.9 &&
+          c < o &&
+          c < p2Mid &&
+          bodyPct >= 1.2 &&
+          i - lastBearIdx >= cooldown
+        ) {
+          hit = { kind: 'evening_star', label: '黄昏', fullName: '黄昏星（看跌反转）', dir: 'bear' };
+        }
+      }
+    }
+
+    // 2. Bullish / Bearish Engulfing (看涨/看跌吞没)
+    if (!hit && bodyPct >= 1.8 && prevBody > 0) {
+      if (
+        trend5Pct <= -1.5 &&
+        pc < po &&
+        c > o &&
+        o <= pc &&
+        c >= po &&
+        body > prevBody * 1.15 &&
+        (prevVol <= 0 || curVol >= prevVol * 0.9) &&
+        i - lastBullIdx >= cooldown
+      ) {
+        hit = { kind: 'bull_engulf', label: '吞没', fullName: '看涨吞没', dir: 'bull' };
+      } else if (
+        trend5Pct >= 1.5 &&
+        pc > po &&
+        c < o &&
+        o >= pc &&
+        c <= po &&
+        body > prevBody * 1.15 &&
+        i - lastBearIdx >= cooldown
+      ) {
+        hit = { kind: 'bear_engulf', label: '吞没', fullName: '看跌吞没', dir: 'bear' };
+      }
+    }
+
+    // 3. Hammer (低位锤子线) / Shooting Star (高位流星线)
+    if (!hit && body > 0 && range / o >= 0.02) {
+      if (
+        trend5Pct <= -3.0 &&
+        lowerShadow >= body * 2.2 &&
+        lowerShadow / range >= 0.6 &&
+        upperShadow <= body * 0.55 &&
+        i - lastBullIdx >= cooldown
+      ) {
+        hit = { kind: 'hammer', label: '锤子', fullName: '低位锤子线', dir: 'bull' };
+      } else if (
+        trend5Pct >= 3.0 &&
+        upperShadow >= body * 2.2 &&
+        upperShadow / range >= 0.6 &&
+        lowerShadow <= body * 0.55 &&
+        i - lastBearIdx >= cooldown
+      ) {
+        hit = { kind: 'shooting_star', label: '流星', fullName: '高位流星线', dir: 'bear' };
+      }
+    }
+
+    if (hit) {
+      if (hit.dir === 'bull') lastBullIdx = i;
+      else lastBearIdx = i;
+      candlePatterns.push({
+        barIndex: i,
+        date: String(cur.date || '').slice(0, 10),
+        ...hit,
+        y: hit.dir === 'bull' ? l : h,
+      });
+    }
+  }
+
+  // Swing structural patterns from strict Chanlun pivots
+  const pivots = computeChanlunStrokes(bars);
+  const structurePatterns = [];
+  const usedUntilIdx = { value: -1 };
+
+  // Prefer 5-pivot Head & Shoulders first, then 3-pivot Double Bottom / Double Top
+  for (let p = 0; p < pivots.length; p += 1) {
+    if (pivots[p].barIndex <= usedUntilIdx.value) continue;
+    // Head & Shoulders Bottom (bottom-top-bottom-top-bottom) / Top (top-bottom-top-bottom-top)
+    if (p + 4 < pivots.length) {
+      const [p0, p1, p2, p3, p4] = pivots.slice(p, p + 5);
+      if (p0.type === 'bottom' && p1.type === 'top' && p2.type === 'bottom' && p3.type === 'top' && p4.type === 'bottom') {
+        const shoulderDiff = Math.abs(p4.price - p0.price) / Math.max(0.01, p0.price);
+        const headDepth = (Math.min(p0.price, p4.price) - p2.price) / Math.max(0.01, p2.price);
+        const neckAvg = (p1.price + p3.price) / 2;
+        if (shoulderDiff <= 0.05 && headDepth >= 0.03 && neckAvg > Math.max(p0.price, p4.price) * 1.03) {
+          structurePatterns.push({
+            kind: 'hs_bottom',
+            label: '头肩底',
+            dir: 'bull',
+            startIdx: p0.barIndex,
+            endIdx: p4.barIndex,
+            neckStartIdx: p1.barIndex,
+            neckEndIdx: p4.barIndex,
+            neckStartPrice: Number(p1.price.toFixed(2)),
+            neckEndPrice: Number(p3.price.toFixed(2)),
+            anchorIdx: p4.barIndex,
+            anchorPrice: Number(p4.price.toFixed(2)),
+          });
+          usedUntilIdx.value = p4.barIndex;
+          continue;
+        }
+      } else if (p0.type === 'top' && p1.type === 'bottom' && p2.type === 'top' && p3.type === 'bottom' && p4.type === 'top') {
+        const shoulderDiff = Math.abs(p4.price - p0.price) / Math.max(0.01, p0.price);
+        const headHeight = (p2.price - Math.max(p0.price, p4.price)) / Math.max(0.01, p0.price);
+        const neckAvg = (p1.price + p3.price) / 2;
+        if (shoulderDiff <= 0.05 && headHeight >= 0.03 && neckAvg < Math.min(p0.price, p4.price) * 0.97) {
+          structurePatterns.push({
+            kind: 'hs_top',
+            label: '头肩顶',
+            dir: 'bear',
+            startIdx: p0.barIndex,
+            endIdx: p4.barIndex,
+            neckStartIdx: p1.barIndex,
+            neckEndIdx: p4.barIndex,
+            neckStartPrice: Number(p1.price.toFixed(2)),
+            neckEndPrice: Number(p3.price.toFixed(2)),
+            anchorIdx: p4.barIndex,
+            anchorPrice: Number(p4.price.toFixed(2)),
+          });
+          usedUntilIdx.value = p4.barIndex;
+          continue;
+        }
+      }
+    }
+
+    // Double Bottom (W底) / Double Top (M头)
+    if (p + 2 < pivots.length) {
+      const [p0, p1, p2] = pivots.slice(p, p + 3);
+      if (p0.type === 'bottom' && p1.type === 'top' && p2.type === 'bottom') {
+        const diff = Math.abs(p2.price - p0.price) / Math.max(0.01, p0.price);
+        const rise = (p1.price - Math.min(p0.price, p2.price)) / Math.max(0.01, Math.min(p0.price, p2.price));
+        if (diff <= 0.035 && rise >= 0.05) {
+          structurePatterns.push({
+            kind: 'double_bottom',
+            label: 'W底',
+            dir: 'bull',
+            startIdx: p0.barIndex,
+            endIdx: p2.barIndex,
+            neckStartIdx: p0.barIndex,
+            neckEndIdx: p2.barIndex,
+            neckStartPrice: Number(p1.price.toFixed(2)),
+            neckEndPrice: Number(p1.price.toFixed(2)),
+            anchorIdx: p2.barIndex,
+            anchorPrice: Number(p2.price.toFixed(2)),
+          });
+          usedUntilIdx.value = p2.barIndex;
+        }
+      } else if (p0.type === 'top' && p1.type === 'bottom' && p2.type === 'top') {
+        const diff = Math.abs(p2.price - p0.price) / Math.max(0.01, p0.price);
+        const drop = (Math.max(p0.price, p2.price) - p1.price) / Math.max(0.01, p1.price);
+        if (diff <= 0.035 && drop >= 0.05) {
+          structurePatterns.push({
+            kind: 'double_top',
+            label: 'M头',
+            dir: 'bear',
+            startIdx: p0.barIndex,
+            endIdx: p2.barIndex,
+            neckStartIdx: p0.barIndex,
+            neckEndIdx: p2.barIndex,
+            neckStartPrice: Number(p1.price.toFixed(2)),
+            neckEndPrice: Number(p1.price.toFixed(2)),
+            anchorIdx: p2.barIndex,
+            anchorPrice: Number(p2.price.toFixed(2)),
+          });
+          usedUntilIdx.value = p2.barIndex;
+        }
+      }
+    }
+  }
+
+  return {
+    candlePatterns: candlePatterns.length > 24 ? candlePatterns.slice(-24) : candlePatterns,
+    structurePatterns: structurePatterns.length > 4 ? structurePatterns.slice(-4) : structurePatterns,
+  };
+}
+
+export function computeChanlunStrokes(bars = []) {
+  if (!Array.isArray(bars) || bars.length < 7) return [];
+  // Step 1: K-line containment merging
+  const merged = [];
+  for (let i = 0; i < bars.length; i += 1) {
+    const b = bars[i];
+    if (!b?.validOHLC) continue;
+    const h = finite(b.high);
+    const l = finite(b.low);
+    if (h === null || l === null) continue;
+    if (!merged.length) {
+      merged.push({ high: h, low: l, highIdx: i, lowIdx: i });
+      continue;
+    }
+    const last = merged[merged.length - 1];
+    const contained = (h <= last.high && l >= last.low) || (h >= last.high && l <= last.low);
+    if (contained) {
+      const prev = merged.length >= 2 ? merged[merged.length - 2] : null;
+      const trendUp = prev ? last.high >= prev.high : h >= last.high;
+      if (trendUp) {
+        if (h >= last.high) { last.high = h; last.highIdx = i; }
+        if (l > last.low) { last.low = l; last.lowIdx = i; }
+      } else {
+        if (h < last.high) { last.high = h; last.highIdx = i; }
+        if (l <= last.low) { last.low = l; last.lowIdx = i; }
+      }
+    } else {
+      merged.push({ high: h, low: l, highIdx: i, lowIdx: i });
+    }
+  }
+  if (merged.length < 5) return [];
+  // Step 2: Top & bottom fractals
+  const fractals = [];
+  for (let k = 1; k < merged.length - 1; k += 1) {
+    const a = merged[k - 1], m = merged[k], c = merged[k + 1];
+    if (m.high > a.high && m.high > c.high && m.low > a.low && m.low > c.low) {
+      fractals.push({ type: 'top', mergedIdx: k, barIndex: m.highIdx, price: m.high });
+    } else if (m.low < a.low && m.low < c.low && m.high < a.high && m.high < c.high) {
+      fractals.push({ type: 'bottom', mergedIdx: k, barIndex: m.lowIdx, price: m.low });
+    }
+  }
+  if (fractals.length < 2) return [];
+  // Step 3: Strict alternating strokes (>= 4 merged bars between opposite pivots)
+  const pivots = [];
+  for (const fx of fractals) {
+    if (!pivots.length) {
+      pivots.push(fx);
+      continue;
+    }
+    const last = pivots[pivots.length - 1];
+    if (fx.type === last.type) {
+      if ((fx.type === 'top' && fx.price >= last.price) || (fx.type === 'bottom' && fx.price <= last.price)) {
+        pivots[pivots.length - 1] = fx;
+      }
+      continue;
+    }
+    if (fx.mergedIdx - last.mergedIdx < 4) continue;
+    if (last.type === 'top' && fx.price >= last.price) continue;
+    if (last.type === 'bottom' && fx.price <= last.price) continue;
+    pivots.push(fx);
+  }
+  return pivots.length >= 2 ? pivots : [];
+}
+
 function findEventsForBar(bar, metadata = {}) {
   if (!bar || !metadata.showEventMarkers || metadata.minute_k) return [];
   const markers = Array.isArray(metadata.eventMarkers) ? metadata.eventMarkers : [];
@@ -334,75 +848,270 @@ function findEventsForBar(bar, metadata = {}) {
     return d && d >= start && d <= end;
   });
 }
-function buildEventMarkerPoints(bars, metadata = {}, palette = CHART_THEMES.dark) {
-  if (!metadata.showEventMarkers || metadata.minute_k || !Array.isArray(bars) || !bars.length) return undefined;
-  const markers = Array.isArray(metadata.eventMarkers) ? metadata.eventMarkers : [];
-  if (!markers.length) return undefined;
-  const isLight = palette?.mode === 'light';
-  const grouped = new Map();
-  for (const marker of markers) {
-    const d = String(marker?.date || '').slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
-    let barIdx = -1;
-    for (let i = 0; i < bars.length; i += 1) {
-      const b = bars[i];
-      const bStart = String(b?.source_start_date || b?.date || '').slice(0, 10);
-      const bEnd = String(b?.source_end_date || b?.date || '').slice(0, 10);
-      if (d >= bStart && d <= bEnd) {
-        barIdx = i;
-        break;
-      }
-      if (bStart > d) {
-        barIdx = i;
-        break;
-      }
-    }
-    if (barIdx < 0) continue;
-    const bar = bars[barIdx];
-    const y = finite(bar?.high) ?? finite(bar?.close);
-    if (y === null) continue;
-    let bucket = grouped.get(barIdx);
-    if (!bucket) {
-      bucket = { barIndex: barIdx, y, date: String(bar.date || d).slice(0, 10), isEarnings: false, titles: [] };
-      grouped.set(barIdx, bucket);
-    }
-    if (marker.kind === 'earnings') bucket.isEarnings = true;
-    const title = String(marker.title || '').trim();
-    if (title && !bucket.titles.includes(title)) bucket.titles.push(title);
+function classifyEventMarker(marker = {}) {
+  const title = String(marker?.title || '').trim();
+  if (/分红|派息|权益分派|利润分配/.test(title)) {
+    return { category: 'dividend', badge: '红', priority: 3 };
   }
-  if (!grouped.size) return undefined;
-  const earningsColor = isLight ? '#d97706' : '#f59e0b';
-  const noticeColor = isLight ? '#7c3aed' : '#a855f7';
-  const data = [...grouped.values()].map((pt) => {
-    const badge = pt.isEarnings ? '财' : '公';
-    return {
-      name: pt.titles[0] || (pt.isEarnings ? '财报/业绩' : '公司公告'),
-      coord: [pt.barIndex, pt.y],
-      value: badge,
-      eventDate: pt.date,
-      eventCount: pt.titles.length,
-      eventTitles: pt.titles,
-      itemStyle: {
-        color: pt.isEarnings ? earningsColor : noticeColor,
-        borderColor: palette.surface,
-        borderWidth: 1.5,
-      },
-      label: {
-        show: true,
-        formatter: badge,
-        color: '#ffffff',
-        fontSize: 9,
-        fontWeight: 700,
-      },
+  if (/回购/.test(title)) {
+    return { category: 'buyback', badge: '回', priority: 2 };
+  }
+  if (marker?.kind === 'earnings' || /业绩|年报|中报|季报|半年报|快报/.test(title)) {
+    return { category: 'earnings', badge: '财', priority: 4 };
+  }
+  return { category: 'announcement', badge: '公', priority: 1 };
+}
+
+function buildEventMarkerPoints(bars, metadata = {}, palette = CHART_THEMES.dark, domain = null, precomputed = {}) {
+  if (!Array.isArray(bars) || !bars.length) return { markPoint: undefined, eventStems: [] };
+  const isLight = palette?.mode === 'light';
+  const upColor = palette.up || UP;
+  const downColor = palette.down || DOWN;
+  const data = [];
+  const eventStems = [];
+
+  if (metadata.showEventMarkers && !metadata.minute_k && Array.isArray(metadata.eventMarkers) && metadata.eventMarkers.length) {
+    const byBar = new Map();
+    for (const marker of metadata.eventMarkers) {
+      const d = String(marker?.date || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+      let barIdx = -1;
+      for (let i = 0; i < bars.length; i += 1) {
+        const b = bars[i];
+        const bStart = String(b?.source_start_date || b?.date || '').slice(0, 10);
+        const bEnd = String(b?.source_end_date || b?.date || '').slice(0, 10);
+        if (d >= bStart && d <= bEnd) {
+          barIdx = i;
+          break;
+        }
+        if (bStart > d) {
+          barIdx = i;
+          break;
+        }
+      }
+      if (barIdx < 0) continue;
+      const bar = bars[barIdx];
+      const lowY = finite(bar?.low) ?? finite(bar?.close);
+      if (lowY === null) continue;
+      const cls = classifyEventMarker(marker);
+      let bucket = byBar.get(barIdx);
+      if (!bucket) {
+        bucket = {
+          barIndex: barIdx,
+          lowY,
+          date: String(bar.date || d).slice(0, 10),
+          category: cls.category,
+          badge: cls.badge,
+          priority: cls.priority,
+          titles: [],
+          url: '',
+        };
+        byBar.set(barIdx, bucket);
+      } else if (cls.priority > bucket.priority) {
+        bucket.category = cls.category;
+        bucket.badge = cls.badge;
+        bucket.priority = cls.priority;
+      }
+      const title = String(marker.title || '').trim();
+      if (title && !bucket.titles.includes(title)) bucket.titles.push(title);
+      if (!bucket.url && typeof marker.url === 'string' && /^https?:\/\//i.test(marker.url)) {
+        bucket.url = marker.url;
+      }
+    }
+
+    // Merge dense adjacent event bars (within 2 bars) into a single clean cluster pin
+    const sortedBuckets = [...byBar.values()].sort((a, b) => a.barIndex - b.barIndex);
+    const clustered = [];
+    for (const bucket of sortedBuckets) {
+      const prev = clustered[clustered.length - 1];
+      if (prev && bucket.barIndex - prev.barIndex <= 2) {
+        if (bucket.priority > prev.priority) {
+          prev.category = bucket.category;
+          prev.badge = bucket.badge;
+          prev.priority = bucket.priority;
+        }
+        for (const t of bucket.titles) {
+          if (!prev.titles.includes(t)) prev.titles.push(t);
+        }
+        if (!prev.url && bucket.url) prev.url = bucket.url;
+      } else {
+        clustered.push({ ...bucket, titles: [...bucket.titles] });
+      }
+    }
+
+    const catColors = {
+      earnings: isLight ? '#d97706' : '#f59e0b',
+      dividend: isLight ? '#db2777' : '#ec4899',
+      buyback: isLight ? '#0d9488' : '#14b8a6',
+      announcement: isLight ? '#7c3aed' : '#8b5cf6',
     };
-  });
+    const railY =
+      Array.isArray(domain) && Number.isFinite(domain[0]) && Number.isFinite(domain[1]) && domain[1] > domain[0]
+        ? Number((domain[0] + (domain[1] - domain[0]) * 0.032).toFixed(4))
+        : null;
+
+    for (const pt of clustered) {
+      const y = railY !== null ? railY : pt.lowY;
+      const color = catColors[pt.category] || catColors.announcement;
+      const labelText = pt.titles.length > 1 ? `${pt.badge}${pt.titles.length}` : pt.badge;
+      if (railY !== null && pt.lowY > railY) {
+        eventStems.push([
+          { coord: [pt.barIndex, railY], lineStyle: { color, opacity: 0.28, width: 1, type: 'dotted' } },
+          { coord: [pt.barIndex, pt.lowY] },
+        ]);
+      }
+      data.push({
+        name: pt.titles[0] || '公司公告',
+        coord: [pt.barIndex, y],
+        value: pt.badge,
+        symbol: pt.titles.length > 1 ? 'roundRect' : 'circle',
+        symbolSize: pt.titles.length > 1 ? [22, 15] : 15,
+        symbolOffset: [0, 0],
+        eventDate: pt.date,
+        eventCategory: pt.category,
+        eventCount: pt.titles.length,
+        eventTitles: pt.titles,
+        eventUrl: pt.url || '',
+        itemStyle: {
+          color,
+          borderColor: palette.surface,
+          borderWidth: 1.25,
+        },
+        label: { show: true, formatter: labelText, color: '#ffffff', fontSize: 9, fontWeight: 700 },
+      });
+    }
+  }
+
+  if (metadata.showPlatformBreakout && !metadata.minute_k) {
+    const breakouts = Array.isArray(precomputed.breakouts) ? precomputed.breakouts : computePlatformBreakouts(bars);
+    for (const pt of breakouts) {
+      const isUp = pt.kind === 'break_up';
+      const tag = `${isUp ? '突' : '破'} ${pt.level.toFixed(2)}${pt.volConfirmed ? '·量' : ''}`;
+      data.push({
+        name: `${isUp ? '平台向上突破' : '平台向下跌破'} ${pt.level}（箱体振幅 ${pt.amplitudePct}%${pt.volRatio ? ` · 量比 ${pt.volRatio}x` : ''}）`,
+        coord: [pt.barIndex, pt.y],
+        value: isUp ? '突' : '破',
+        symbol: 'triangle',
+        symbolRotate: isUp ? 0 : 180,
+        symbolSize: 10,
+        symbolOffset: [0, isUp ? -9 : 9],
+        overlayKind: 'platform_breakout',
+        breakLevel: pt.level,
+        amplitudePct: pt.amplitudePct,
+        volRatio: pt.volRatio,
+        volConfirmed: pt.volConfirmed,
+        itemStyle: {
+          color: isUp ? upColor : downColor,
+          borderColor: palette.surface,
+          borderWidth: 1,
+        },
+        label: {
+          show: true,
+          position: isUp ? 'top' : 'bottom',
+          distance: 3,
+          formatter: tag,
+          color: isUp ? upColor : downColor,
+          fontSize: 9,
+          fontWeight: 600,
+        },
+      });
+    }
+  }
+
+  if (metadata.showVolumeAnomaly) {
+    const anomalies = Array.isArray(precomputed.anomalies) ? precomputed.anomalies : computeVolumeAnomalies(bars);
+    const extremeColor = isLight ? '#d97706' : '#facc15';
+    for (const pt of anomalies) {
+      const isUp = pt.kind === 'vol_up';
+      data.push({
+        name: `${pt.isExtreme ? '巨量异动' : '放量异动'} ${pt.ratio}x`,
+        coord: [pt.barIndex, pt.y],
+        value: `${pt.ratio}x`,
+        symbol: 'circle',
+        symbolSize: pt.isExtreme ? 7 : 5,
+        symbolOffset: [0, 8],
+        overlayKind: 'volume_anomaly',
+        volumeRatio: pt.ratio,
+        isExtreme: pt.isExtreme,
+        itemStyle: {
+          color: isUp ? upColor : downColor,
+          borderColor: pt.isExtreme ? extremeColor : palette.surface,
+          borderWidth: pt.isExtreme ? 1.5 : 1,
+        },
+        label: { show: false },
+      });
+    }
+  }
+
+  if (metadata.showMorphology && !metadata.minute_k) {
+    const morph = precomputed.morphology || computeChartMorphology(bars);
+    const bullBg = isLight ? 'rgba(220, 38, 38, 0.14)' : 'rgba(255, 77, 79, 0.18)';
+    const bearBg = isLight ? 'rgba(5, 150, 105, 0.14)' : 'rgba(0, 200, 150, 0.18)';
+    for (const pt of morph.candlePatterns || []) {
+      const isBull = pt.dir === 'bull';
+      const tone = isBull ? upColor : downColor;
+      data.push({
+        name: pt.fullName,
+        coord: [pt.barIndex, pt.y],
+        value: pt.label,
+        symbol: 'roundRect',
+        symbolSize: [28, 15],
+        symbolOffset: [0, isBull ? 13 : -13],
+        overlayKind: 'morphology',
+        patternKind: pt.kind,
+        itemStyle: {
+          color: isBull ? bullBg : bearBg,
+          borderColor: tone,
+          borderWidth: 1,
+        },
+        label: {
+          show: true,
+          formatter: pt.label,
+          color: tone,
+          fontSize: 9,
+          fontWeight: 600,
+        },
+      });
+    }
+    for (const st of morph.structurePatterns || []) {
+      const isBull = st.dir === 'bull';
+      const tone = isBull ? upColor : downColor;
+      data.push({
+        name: `${st.label}（颈线 ${st.neckEndPrice}）`,
+        coord: [st.anchorIdx, st.anchorPrice],
+        value: st.label,
+        symbol: 'roundRect',
+        symbolSize: [st.label.length >= 3 ? 38 : 30, 16],
+        symbolOffset: [0, isBull ? 16 : -16],
+        overlayKind: 'morphology_structure',
+        patternKind: st.kind,
+        itemStyle: {
+          color: tone,
+          borderColor: palette.surface,
+          borderWidth: 1,
+        },
+        label: {
+          show: true,
+          formatter: st.label,
+          color: '#ffffff',
+          fontSize: 9,
+          fontWeight: 700,
+        },
+      });
+    }
+  }
+
   return {
-    symbol: 'circle',
-    symbolSize: 16,
-    symbolOffset: [0, -11],
-    silent: false,
-    animation: false,
-    data,
+    markPoint: data.length
+      ? {
+          symbol: 'circle',
+          symbolSize: 15,
+          silent: false,
+          animation: false,
+          data,
+        }
+      : undefined,
+    eventStems,
   };
 }
 function readout(bar, previous, metadata = {}) {
@@ -480,6 +1189,55 @@ function historyStatus(state, metadata) {
   if ((state.historySource || metadata.historySource) === 'unknown') return '历史来源未知 · 请核验快照';
   return completeHistory(metadata) ? '全部历史已加载' : (state.historySource || metadata.historySource || 'tinysoft') !== 'tinysoft' ? '近期不复权 · 更早/全历史请先选择固定天软' : metadata.canLoadHistory ? '可向前加载更多历史' : '旧快照 · 全历史尚未接入';
 }
+const KLINE_ANNOTATE_OPTIONS = Object.freeze([
+  { id: 'volume_anomaly', metaKey: 'showVolumeAnomaly', label: '量能异动', hint: '20日均量≥2x · 副图标倍数' },
+  { id: 'platform_breakout', metaKey: 'showPlatformBreakout', label: '平台突破', hint: '20日横盘振幅≤18%箱体' },
+  { id: 'chanlun_stroke', metaKey: 'showChanlunStroke', label: '缠论笔', hint: '严格笔 · 端点价 · 中枢' },
+  { id: 'morphology', metaKey: 'showMorphology', label: '形态学', hint: '吞没/启明/锤子 · W底/M头/头肩' },
+  { id: 'event_markers', metaKey: 'showEventMarkers', label: '事件节点', hint: '财/红/回/公 · 底部事件轨' },
+]);
+
+function renderAnnotateDropdown(metadata = {}, isTimeshare = false, isLineMode = false) {
+  const hideMenu = isTimeshare || isLineMode;
+  const activeCount = KLINE_ANNOTATE_OPTIONS.reduce((n, item) => n + (metadata[item.metaKey] ? 1 : 0), 0);
+  const triggerLabel = activeCount > 0 ? `标注 (${activeCount})` : '标注';
+  const itemsHtml = KLINE_ANNOTATE_OPTIONS.map((item) => {
+    const checked = Boolean(metadata[item.metaKey]);
+    const unsupportedInMin = Boolean(
+      metadata.minute_k && (item.id === 'platform_breakout' || item.id === 'event_markers' || item.id === 'morphology'),
+    );
+    return `<label class="kline-annotate-item${checked ? ' is-checked' : ''}${unsupportedInMin ? ' is-disabled' : ''}"><input type="checkbox" data-asset-annotate-item="${item.id}"${checked ? ' checked' : ''}${unsupportedInMin ? ' disabled' : ''}><span class="kline-annotate-item-body"><span class="kline-annotate-item-lbl">${item.label}</span><span class="kline-annotate-item-hint">${unsupportedInMin ? '日/周/月K可用' : item.hint}</span></span></label>`;
+  }).join('');
+  return `<div class="kline-annotate-menu" data-asset-chart-annotate${hideMenu ? ' hidden' : ''}><button type="button" class="kline-annotate-trigger${activeCount > 0 ? ' is-active' : ''}" data-asset-annotate-toggle="1" aria-haspopup="true" aria-expanded="false" aria-label="K线标注多选">${triggerLabel}</button><div class="kline-annotate-panel" data-asset-annotate-panel role="group" aria-label="K线标注多选" hidden>${itemsHtml}<div class="kline-annotate-foot"><button type="button" class="kline-annotate-foot-btn" data-asset-annotate-bulk="all">全选</button><button type="button" class="kline-annotate-foot-btn" data-asset-annotate-bulk="clear">清空</button></div></div></div>`;
+}
+
+function renderBenchmarkPicker(metadata = {}, hideBench = false) {
+  const activeSym = String(metadata.benchmark?.symbol || '');
+  const activeName = String(metadata.benchmark?.name || activeSym || '');
+  const loading = Boolean(metadata.benchmark?.loading);
+  const hasBars = Boolean(metadata.benchmark?.bars?.length);
+  const benchErr = String(metadata.benchmark?.error || '');
+  const noDataSuffix = activeSym && !loading && !hasBars && benchErr ? ' (无数据)' : '';
+  const triggerText = activeSym
+    ? `对比: ${activeName.slice(0, 6)}${loading ? '…' : noDataSuffix}`
+    : '对比';
+  const presetsHtml = BENCHMARK_PRESETS.map(
+    ([sym, lbl]) =>
+      `<button type="button" class="kline-compare-chip${activeSym === sym ? ' is-active' : ''}" data-asset-benchmark-pick="${e(sym)}" data-asset-benchmark-name="${e(lbl)}">${e(lbl)}</button>`,
+  ).join('');
+  const wlItems = (Array.isArray(metadata.benchmarkWatchlist) ? metadata.benchmarkWatchlist : []).slice(0, 6);
+  const wlHtml = wlItems.length
+    ? `<div class="kline-compare-section" data-asset-benchmark-wl><div class="kline-compare-sec-lbl">自选快捷对比</div><div class="kline-compare-list">${wlItems
+        .map(
+          (item) =>
+            `<button type="button" class="kline-compare-row${activeSym === item.symbol ? ' is-active' : ''}" data-asset-benchmark-pick="${e(item.symbol)}" data-asset-benchmark-name="${e(item.name || item.symbol)}"><span class="kline-compare-row-name">${e(item.name || item.symbol)}</span><span class="kline-compare-row-code">${e(item.symbol)}</span></button>`,
+        )
+        .join('')}</div></div>`
+    : '';
+  const clearHtml = `<div class="kline-compare-foot" data-asset-benchmark-foot${activeSym ? '' : ' hidden'}><span class="kline-compare-cur" data-asset-benchmark-cur>${activeSym ? `当前：${e(activeName)}` : ''}</span><button type="button" class="kline-annotate-foot-btn" data-asset-benchmark-clear="1">清除对比</button></div>`;
+  return `<div class="kline-compare-menu" data-asset-chart-benchmark${hideBench ? ' hidden' : ''}><button type="button" class="kline-compare-trigger${activeSym ? ' is-active' : ''}" data-asset-benchmark-toggle="1" aria-haspopup="true" aria-expanded="false" aria-label="叠加对比标的" title="叠加任意个股、指数、ETF 或可转债对比收益率">${e(triggerText)}</button><div class="kline-compare-panel" data-asset-benchmark-panel role="dialog" aria-label="选择叠加对比标的" hidden><div class="kline-compare-search-wrap"><input type="search" class="kline-compare-input" data-asset-benchmark-input placeholder="代码 / 简称 / 简拼" autocomplete="off" spellcheck="false" aria-label="搜索叠加对比标的"></div><div class="kline-compare-results" data-asset-benchmark-results hidden></div><div class="kline-compare-defaults" data-asset-benchmark-defaults><div class="kline-compare-section"><div class="kline-compare-sec-lbl">常用指数</div><div class="kline-compare-chips">${presetsHtml}</div></div>${wlHtml}</div>${clearHtml}</div></div>`;
+}
+
 function controls(state, length, metadata) {
   const source = sourceFrequency(metadata.frequency); const pending = busyHistory(metadata) || state.historyRequestPending;
   const isLineMode = metadata.chartMode === 'line';
@@ -523,7 +1281,10 @@ function controls(state, length, metadata) {
   const f9Btn = metadata.showF9Trigger
     ? '<button type="button" class="kline-btn asset-f9-btn" data-asset-chart-action="open-f9" title="切换到 F9 深度资料（快捷键 F9）">F9 资料</button>'
     : '';
-  return `<div class="asset-chart-toolbar"><div class="kline-period-group" role="group" aria-label="行情周期">${periods}</div><select class="asset-chart-adjustment" data-asset-chart-adjustment name="adjustment" aria-label="复权方式"${hideAdjustment ? ' hidden' : ''}${pending || !metadata.canLoadHistory ? ' disabled' : ''}>${[['qfq', '前复权'], ['hfq', '后复权'], ['none', '不复权']].map(([value, label]) => `<option value="${value}"${state.adjustment === value ? ' selected' : ''}>${label}</option>`).join('')}</select><span class="asset-intraday-status" data-asset-intraday-status role="status"${intradayStatusText ? '' : ' hidden'}>${e(intradayStatusText)}</span><span class="asset-history-status" data-asset-history-status role="status" hidden>${e(historyStatus(state, metadata))}</span>${button('history-cancel', '取消', false, false, pending ? '' : ' hidden')}${button('history-retry', '重试', false, pending || !metadata.canLoadHistory, failed ? '' : ' hidden')}<div class="asset-overlay-controls" role="group" aria-label="主图叠加指标"${isTimeshare ? ' hidden' : ''}>${button('overlay-ma', 'MA', state.overlay === 'ma')}${button('overlay-boll', 'BOLL', state.overlay === 'boll')}${button('overlay-none', isLineMode ? '纯走势' : '裸K', state.overlay === 'none')}</div>${f9Btn}</div>`;
+  const hideBench = isTimeshare || Boolean(metadata.minute_k);
+  const benchPicker = renderBenchmarkPicker(metadata, hideBench);
+  const annotateDropdown = renderAnnotateDropdown(metadata, isTimeshare, isLineMode);
+  return `<div class="asset-chart-toolbar"><div class="kline-period-group" role="group" aria-label="行情周期">${periods}</div><select class="asset-chart-adjustment" data-asset-chart-adjustment name="adjustment" aria-label="复权方式"${hideAdjustment ? ' hidden' : ''}${pending || !metadata.canLoadHistory ? ' disabled' : ''}>${[['qfq', '前复权'], ['hfq', '后复权'], ['none', '不复权']].map(([value, label]) => `<option value="${value}"${state.adjustment === value ? ' selected' : ''}>${label}</option>`).join('')}</select><span class="asset-intraday-status" data-asset-intraday-status role="status"${intradayStatusText ? '' : ' hidden'}>${e(intradayStatusText)}</span><span class="asset-history-status" data-asset-history-status role="status" hidden>${e(historyStatus(state, metadata))}</span>${button('history-cancel', '取消', false, false, pending ? '' : ' hidden')}${button('history-retry', '重试', false, pending || !metadata.canLoadHistory, failed ? '' : ' hidden')}<div class="asset-overlay-controls" role="group" aria-label="主图叠加指标"${isTimeshare ? ' hidden' : ''}>${button('overlay-ma', 'MA', state.overlay === 'ma')}${button('overlay-boll', 'BOLL', state.overlay === 'boll')}${button('overlay-none', isLineMode ? '纯走势' : '裸K', state.overlay === 'none')}</div>${benchPicker}${annotateDropdown}${f9Btn}</div>`;
 }
 function safeIndicatorSettings(settings) { try { return normalizeIndicatorSettings(settings || {}); } catch { safeLog('asset_indicator_settings_restore_failed', {status:'invalid'}); return normalizeIndicatorSettings(); } }
 function safeFavorites(favorites) { try { return normalizeFavorites(favorites); } catch { safeLog('asset_indicator_favorites_restore_failed', {status:'invalid'}); return [...DEFAULT_FAVORITES]; } }
@@ -828,16 +1589,94 @@ export function buildTimeshareChartOption(timeline = {}, state = {}, metadata = 
 export function buildMarketChartOption(bars, state = {}, metadata = {}, theme, chip = null) {
   const palette = chartTheme(theme); const layout = chartLayout(state); const panels = layout.panels;
   bars = calculatePanelIndicators(bars, state.indicatorSettings);
-  const range = rangeFor(bars.length, state); const domain = priceDomain(bars, state, metadata); const dates = bars.map(bar => bar.date);
+  const range = rangeFor(bars.length, state);
+  const benchProj = !metadata.minute_k && metadata.benchmark?.bars?.length
+    ? computeBenchmarkProjection(bars, metadata.benchmark.bars, range.start)
+    : null;
+  const visibleBenchVals = benchProj
+    ? benchProj.projected.slice(range.start, range.end).map((pt) => pt[1]).filter((v) => finite(v) !== null)
+    : [];
+  const domain = priceDomain(bars, state, metadata, visibleBenchVals);
+  const dates = bars.map(bar => bar.date);
   const line = (name, key, axis, color, width = 1) => ({ name, type: 'line', xAxisIndex: axis, yAxisIndex: axis, data: bars.map((bar, index) => [index, bar[key]]), smooth: false, connectNulls: false, lineStyle: { width, color }, itemStyle: { color }, symbol: 'none', showSymbol: false });
   const upColor = palette.up || UP;
   const downColor = palette.down || DOWN;
   const maPalette = palette.maColors || COLORS;
   const bollPalette = palette.bollColors || CHART_THEMES.dark.bollColors;
   const lineColor = palette.lineColor || CHART_THEMES.dark.lineColor;
-  const volume = axis => ({ name: '成交量', type: 'bar', xAxisIndex: axis, yAxisIndex: axis, data: bars.map((bar, index) => [index, bar.volume, bar.validOHLC ? (bar.close >= bar.open ? 1 : -1) : 0]), barWidth: '60%', itemStyle: { color: params => params.data[2] > 0 ? upColor : params.data[2] < 0 ? downColor : palette.muted } });
   const isLineMode = metadata.chartMode === 'line';
-  const eventMarkPoint = buildEventMarkerPoints(bars, metadata, palette);
+  const preBreakouts = metadata.showPlatformBreakout && !metadata.minute_k ? computePlatformBreakouts(bars) : [];
+  const preAnomalies = metadata.showVolumeAnomaly ? computeVolumeAnomalies(bars) : [];
+  const preMorphology = metadata.showMorphology && !metadata.minute_k && !isLineMode ? computeChartMorphology(bars) : null;
+  const { markPoint: eventMarkPoint, eventStems } = buildEventMarkerPoints(bars, metadata, palette, domain, {
+    breakouts: preBreakouts,
+    anomalies: preAnomalies,
+    morphology: preMorphology,
+  });
+  const isLightMode = palette.mode === 'light';
+  const volumeAnomalyMarkPoint =
+    metadata.showVolumeAnomaly && preAnomalies.length
+      ? {
+          symbol: 'pin',
+          symbolSize: 1,
+          silent: true,
+          animation: false,
+          data: preAnomalies.map((pt) => {
+            const isUp = pt.kind === 'vol_up';
+            const badgeColor = pt.isExtreme ? (isLightMode ? '#b45309' : '#facc15') : isUp ? upColor : downColor;
+            return {
+              coord: [pt.barIndex, pt.volume],
+              value: `${pt.ratio}x`,
+              itemStyle: { color: 'transparent' },
+              label: {
+                show: true,
+                position: 'top',
+                distance: 2,
+                formatter: `${pt.ratio}x`,
+                color: badgeColor,
+                fontSize: 9,
+                fontWeight: pt.isExtreme ? 700 : 600,
+              },
+            };
+          }),
+        }
+      : undefined;
+  const volume = axis => ({
+    name: '成交量',
+    type: 'bar',
+    xAxisIndex: axis,
+    yAxisIndex: axis,
+    data: bars.map((bar, index) => [index, bar.volume, bar.validOHLC ? (bar.close >= bar.open ? 1 : -1) : 0]),
+    barWidth: '60%',
+    itemStyle: { color: params => params.data[2] > 0 ? upColor : params.data[2] < 0 ? downColor : palette.muted },
+    ...(volumeAnomalyMarkPoint ? { markPoint: volumeAnomalyMarkPoint } : {}),
+  });
+  const platformMarkAreas = preBreakouts.slice(-6).map((pt) => {
+    const isUp = pt.kind === 'break_up';
+    const boxTone = isUp ? upColor : downColor;
+    return [
+      {
+        name: `平台 ${pt.amplitudePct}%`,
+        xAxis: pt.boxStartIdx,
+        yAxis: pt.boxLow,
+        itemStyle: {
+          color: isUp ? 'rgba(255, 77, 79, 0.07)' : 'rgba(0, 200, 150, 0.07)',
+          borderColor: boxTone,
+          borderWidth: 1,
+          borderType: 'dashed',
+        },
+        label: {
+          show: true,
+          position: 'insideTopLeft',
+          color: boxTone,
+          fontSize: 9,
+          fontWeight: 500,
+          distance: 3,
+        },
+      },
+      { xAxis: pt.barIndex, yAxis: pt.boxHigh },
+    ];
+  });
   const mainSeries = isLineMode
     ? {
         id: 'asset-kline-price',
@@ -871,6 +1710,7 @@ export function buildMarketChartOption(bars, state = {}, metadata = {}, theme, c
         id: 'asset-kline-price',
         markLine: chipPeakLines(chip, palette),
         ...(eventMarkPoint ? { markPoint: eventMarkPoint } : {}),
+        ...(platformMarkAreas.length ? { markArea: { silent: true, animation: false, data: platformMarkAreas } } : {}),
         name: 'K线',
         type: 'candlestick',
         large: false,
@@ -884,6 +1724,166 @@ export function buildMarketChartOption(bars, state = {}, metadata = {}, theme, c
     ...MA_PERIODS.map((period, index) => line(`MA${period}`, `ma${period}`, 0, maPalette[index] || COLORS[index])),
     ...BOLL.map(([key, name], index) => line(name, key, 0, bollPalette[index] || CHART_THEMES.dark.bollColors[index], 1.25)),
   ];
+  if (eventStems.length) {
+    series.push({
+      id: 'asset-kline-event-stems',
+      name: '事件对齐线',
+      type: 'line',
+      xAxisIndex: 0,
+      yAxisIndex: 0,
+      data: [],
+      silent: true,
+      animation: false,
+      markLine: { silent: true, animation: false, symbol: ['none', 'none'], label: { show: false }, data: eventStems },
+      z: 2,
+    });
+  }
+  if (metadata.showChanlunStroke && !isLineMode) {
+    const pivots = computeChanlunStrokes(bars);
+    if (pivots.length >= 2) {
+      const strokeColor = isLightMode ? '#b45309' : '#facc15';
+      const centers = computeChanlunCenters(pivots);
+      const centerAreas = centers.map((c) => [
+        {
+          name: `中枢 ${c.zd}-${c.zg}`,
+          xAxis: c.startIdx,
+          yAxis: c.zd,
+          itemStyle: {
+            color: isLightMode ? 'rgba(180, 83, 9, 0.08)' : 'rgba(250, 204, 21, 0.08)',
+            borderColor: isLightMode ? 'rgba(180, 83, 9, 0.42)' : 'rgba(250, 204, 21, 0.38)',
+            borderWidth: 1,
+            borderType: 'solid',
+          },
+          label: {
+            show: true,
+            position: 'insideTopRight',
+            color: strokeColor,
+            fontSize: 9,
+            fontWeight: 500,
+            distance: 3,
+          },
+        },
+        { xAxis: c.endIdx, yAxis: c.zg },
+      ]);
+      const labelStartIdx = Math.max(0, pivots.length - 6);
+      const pivotData = pivots.map((p, idx) => ({
+        value: [p.barIndex, p.price],
+        label: {
+          show: idx >= labelStartIdx,
+          position: p.type === 'top' ? 'top' : 'bottom',
+          distance: 4,
+          formatter: p.price.toFixed(2),
+          color: strokeColor,
+          fontSize: 9,
+          fontWeight: 600,
+        },
+      }));
+      series.push({
+        id: 'asset-kline-chanlun',
+        name: '缠论笔',
+        type: 'line',
+        xAxisIndex: 0,
+        yAxisIndex: 0,
+        data: pivotData,
+        smooth: false,
+        connectNulls: true,
+        symbol: 'circle',
+        symbolSize: 5,
+        lineStyle: { width: 1.8, color: strokeColor, type: 'solid' },
+        itemStyle: { color: strokeColor, borderColor: palette.surface, borderWidth: 1 },
+        ...(centerAreas.length ? { markArea: { silent: true, animation: false, data: centerAreas } } : {}),
+        z: 6,
+      });
+      // Unfinished tail stroke (dashed) from last confirmed pivot to latest extreme bar
+      const lastPivot = pivots[pivots.length - 1];
+      if (bars.length - 1 - lastPivot.barIndex >= 3) {
+        let extIdx = -1;
+        let extPrice = lastPivot.type === 'top' ? Infinity : -Infinity;
+        for (let k = lastPivot.barIndex + 1; k < bars.length; k += 1) {
+          const b = bars[k];
+          if (!b?.validOHLC) continue;
+          if (lastPivot.type === 'top' && finite(b.low) !== null && b.low < extPrice) {
+            extPrice = b.low;
+            extIdx = k;
+          } else if (lastPivot.type === 'bottom' && finite(b.high) !== null && b.high > extPrice) {
+            extPrice = b.high;
+            extIdx = k;
+          }
+        }
+        if (extIdx > lastPivot.barIndex && Number.isFinite(extPrice)) {
+          series.push({
+            id: 'asset-kline-chanlun-tail',
+            name: '缠论未成笔',
+            type: 'line',
+            xAxisIndex: 0,
+            yAxisIndex: 0,
+            data: [
+              [lastPivot.barIndex, lastPivot.price],
+              [extIdx, extPrice],
+            ],
+            smooth: false,
+            symbol: 'circle',
+            symbolSize: 4,
+            lineStyle: { width: 1.4, color: strokeColor, type: 'dashed', opacity: 0.85 },
+            itemStyle: { color: strokeColor, borderColor: palette.surface, borderWidth: 1 },
+            silent: true,
+            z: 6,
+          });
+        }
+      }
+    }
+  }
+  if (preMorphology?.structurePatterns?.length && !isLineMode) {
+    const neckLines = preMorphology.structurePatterns.map((st) => {
+      const tone = st.dir === 'bull' ? upColor : downColor;
+      return [
+        {
+          name: `${st.label}颈线 ${st.neckEndPrice}`,
+          coord: [st.neckStartIdx, st.neckStartPrice],
+          lineStyle: { color: tone, width: 1.4, type: 'dashed', opacity: 0.85 },
+          label: {
+            show: true,
+            position: 'end',
+            formatter: `${st.label}颈线 ${st.neckEndPrice}`,
+            color: tone,
+            fontSize: 9,
+            fontWeight: 600,
+          },
+        },
+        { coord: [st.neckEndIdx, st.neckEndPrice] },
+      ];
+    });
+    series.push({
+      id: 'asset-kline-morphology',
+      name: '形态颈线',
+      type: 'line',
+      xAxisIndex: 0,
+      yAxisIndex: 0,
+      data: [],
+      silent: true,
+      animation: false,
+      markLine: { silent: true, animation: false, symbol: ['none', 'none'], data: neckLines },
+      z: 5,
+    });
+  }
+  if (benchProj) {
+    const benchColor = palette.mode === 'light' ? '#d97706' : '#f59e0b';
+    series.push({
+      id: 'asset-kline-benchmark',
+      name: `基准 ${metadata.benchmark?.name || metadata.benchmark?.symbol || ''}`,
+      type: 'line',
+      xAxisIndex: 0,
+      yAxisIndex: 0,
+      data: benchProj.projected,
+      smooth: false,
+      connectNulls: true,
+      symbol: 'none',
+      showSymbol: false,
+      lineStyle: { width: 1.5, color: benchColor, type: 'dashed' },
+      itemStyle: { color: benchColor },
+      z: 5,
+    });
+  }
   panels.forEach((id, index) => {
     const axis = index + 1;
     for (const [seriesIndex,item] of indicatorSeries(id).entries()) {
@@ -911,7 +1911,7 @@ export function buildChipChartOption(chip, domain, echarts = null, theme, tab = 
   return chipChartOption(chip, domain, echarts, chartTheme(theme), tab, overlay);
 }
 
-export function createAssetChartController({ onChange = () => {}, onPanelsChange = () => {}, onIndicatorPreferencesChange = null, onChipSettingsChange = () => {}, onHistoryRequest = () => {}, onPeriodRequest = null, onAnalyzeRange = null, onOpenF9 = () => false, logger = safeLog } = {}) {
+export function createAssetChartController({ onChange = () => {}, onPanelsChange = () => {}, onIndicatorPreferencesChange = null, onChipSettingsChange = () => {}, onHistoryRequest = () => {}, onPeriodRequest = null, onAnalyzeRange = null, onEventMarkerClick = null, onBenchmarkChange = null, onBenchmarkSearch = null, onOverlayToggle = null, onOpenF9 = () => false, logger = safeLog } = {}) {
   let rawRows = []; let daily = []; let bars = []; let identity; let datasetKey = ''; let metadata = {}; let source = 'day';
   let indicatorEditor = null; let rangeController = null; let rangeHost = null;
   let state = { indicatorSettings: normalizeIndicatorSettings(), favorites: [...DEFAULT_FAVORITES], activePanel: 'macd', chipSettings: normalizeChipSettings(), chipTab: 'statistics', historySource: metadata.historySource, overlay: 'ma', enabledMA: [...MA_PERIODS], panels: [...DEFAULT_PANELS], period: 'day', adjustment: 'qfq', requestedAdjustment: null, selectedDate: '', historyViewAllRequested: false, showAll: false, ...initialRange(0), timeshareIndex: -1, crosshairY: null, crosshairVisible: false, historyRequestPending: false, stageHeight: null, mainHeightRatio: readSavedMainRatio(), priceScale: 1 };
@@ -1044,7 +2044,25 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     const history = find('[data-asset-history]');
     if (history) history.innerHTML = tsMode ? timeshareReadout(tsPoint, metadata.timeshareTimeline, metadata) : readout(bar, bars[state.activeIndex - 1], metadata);
     const overlay = find('[data-asset-overlay-label]');
-    if (overlay) overlay.innerHTML = tsMode ? timeshareOverlayReadout(tsPoint, metadata.timeshareTimeline, theme) : overlayReadout(bars[state.activeIndex], state, theme);
+    if (overlay) {
+      let overlayHtml = tsMode ? timeshareOverlayReadout(tsPoint, metadata.timeshareTimeline, theme) : overlayReadout(bars[state.activeIndex], state, theme);
+      if (!tsMode && !metadata.minute_k && metadata.benchmark?.bars?.length) {
+        const proj = computeBenchmarkProjection(bars, metadata.benchmark.bars, state.start);
+        const bRet = proj?.benchRetByIdx?.get(state.activeIndex);
+        const aRet = proj?.assetRetByIdx?.get(state.activeIndex);
+        const benchColor = theme?.mode === 'light' ? '#d97706' : '#f59e0b';
+        const bLabel = metadata.benchmark.name || metadata.benchmark.symbol;
+        if (finite(bRet) !== null) {
+          const alpha = finite(aRet) !== null ? aRet - bRet : null;
+          const bTxt = `${bRet >= 0 ? '+' : ''}${bRet.toFixed(2)}%`;
+          const alphaTxt = alpha !== null ? ` · 超额 ${alpha >= 0 ? '+' : ''}${alpha.toFixed(2)}%` : '';
+          overlayHtml += `<span style="--asset-series-color:${benchColor}">${e(bLabel)}: ${e(bTxt)}${e(alphaTxt)}</span>`;
+        } else if (metadata.benchmark.loading) {
+          overlayHtml += `<span style="--asset-series-color:${benchColor}">${e(bLabel)}: 加载中…</span>`;
+        }
+      }
+      overlay.innerHTML = overlayHtml;
+    }
     const summary = find('[data-asset-range-summary]'); if (summary) summary.textContent = tsMode ? `${metadata.timeshareTimeline?.multiDay ? `${metadata.timeshareTimeline?.days || metadata.multidayCount || 5}日分时` : '当日分时'} · 共 ${metadata.timeshareTimeline?.points?.filter(Boolean).length || 0} 分钟` : `第 ${bars.length ? state.start + 1 : 0}–${state.end} 条 / 共 ${bars.length} 条`;
     const date = find('[data-asset-selected-date]'); if (date) {
       if (date.value !== state.selectedDate) date.value = state.selectedDate;
@@ -1060,6 +2078,58 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       const targetVal = isMultiday ? String(Math.max(2, Math.min(10, Number(metadata.multidayCount) || 5))) : '';
       if (multidaySelect.value !== targetVal) multidaySelect.value = targetVal;
       multidaySelect.classList?.toggle?.('is-active', isMultiday);
+    }
+    const benchMenu = find('[data-asset-chart-benchmark]');
+    if (benchMenu) {
+      const targetBench = String(metadata.benchmark?.symbol || '');
+      const targetName = String(metadata.benchmark?.name || targetBench || '');
+      const loading = Boolean(metadata.benchmark?.loading);
+      const hasBars = Boolean(metadata.benchmark?.bars?.length);
+      const benchErr = String(metadata.benchmark?.error || '');
+      const noDataSuffix = targetBench && !loading && !hasBars && benchErr ? ' (无数据)' : '';
+      const hideBench = Boolean(hideIntradayControls || metadata.minute_k);
+      benchMenu.hidden = hideBench;
+      if (hideBench) setBenchmarkMenuOpen(false);
+      const trigger = benchMenu.querySelector?.('[data-asset-benchmark-toggle]');
+      if (trigger) {
+        const nextTxt = targetBench ? `对比: ${targetName.slice(0, 6)}${loading ? '…' : noDataSuffix}` : '对比';
+        if (trigger.textContent !== nextTxt) trigger.textContent = nextTxt;
+        trigger.classList?.toggle?.('is-active', Boolean(targetBench));
+      }
+      for (const btn of benchMenu.querySelectorAll?.('[data-asset-benchmark-pick]') || []) {
+        btn.classList?.toggle?.('is-active', btn.getAttribute?.('data-asset-benchmark-pick') === targetBench);
+      }
+      const foot = benchMenu.querySelector?.('[data-asset-benchmark-foot]');
+      if (foot) foot.hidden = !targetBench;
+      const curEl = benchMenu.querySelector?.('[data-asset-benchmark-cur]');
+      if (curEl) curEl.textContent = targetBench ? `当前：${targetName}${noDataSuffix}` : '';
+    }
+    const annotateMenu = find('[data-asset-chart-annotate]');
+    if (annotateMenu) {
+      const isLine = metadata.chartMode === 'line';
+      const hideMenu = Boolean(hideIntradayControls || isLine);
+      annotateMenu.hidden = hideMenu;
+      if (hideMenu) setAnnotateMenuOpen(false);
+      const activeCount = KLINE_ANNOTATE_OPTIONS.reduce((n, item) => n + (metadata[item.metaKey] ? 1 : 0), 0);
+      const trigger = annotateMenu.querySelector?.('[data-asset-annotate-toggle]');
+      if (trigger) {
+        const nextText = activeCount > 0 ? `标注 (${activeCount})` : '标注';
+        if (trigger.textContent !== nextText) trigger.textContent = nextText;
+        trigger.classList?.toggle?.('is-active', activeCount > 0);
+      }
+      for (const item of KLINE_ANNOTATE_OPTIONS) {
+        const input = annotateMenu.querySelector?.(`[data-asset-annotate-item="${item.id}"]`);
+        if (!input) continue;
+        const checked = Boolean(metadata[item.metaKey]);
+        const disabled = Boolean(
+          metadata.minute_k && (item.id === 'platform_breakout' || item.id === 'event_markers' || item.id === 'morphology'),
+        );
+        if (input.checked !== checked) input.checked = checked;
+        if (input.disabled !== disabled) input.disabled = disabled;
+        const row = input.closest?.('.kline-annotate-item');
+        row?.classList?.toggle?.('is-checked', checked);
+        row?.classList?.toggle?.('is-disabled', disabled);
+      }
     }
     const overlayGroup = find('.asset-overlay-controls'); if (overlayGroup) overlayGroup.hidden = hideIntradayControls;
     const intradayStatus = find('[data-asset-intraday-status]');
@@ -1252,6 +2322,11 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     main = library.init(mainNode, null, { devicePixelRatio: view?.devicePixelRatio || 1 });
     chips = chipNode ? library.init(chipNode, null, { devicePixelRatio: view?.devicePixelRatio || 1 }) : null;
     const on = (name, handler) => { const safe = event => guarded('interaction', () => handler(event)); main.on(name, safe); chartListeners.push([main, name, safe]); };
+    on('click', params => {
+      if (params?.componentType === 'markPoint' && params?.data?.eventTitles?.length && typeof onEventMarkerClick === 'function') {
+        onEventMarkerClick(params.data);
+      }
+    });
     on('updateAxisPointer', event => {
       if (applying || pointerBlocked || dragging || event?.currTrigger === 'leave') return;
       const axis = event?.axesInfo?.find(item => item.axisDim === 'x'); if (!axis) return;
@@ -1477,6 +2552,108 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     closeIndicators(); return persistPanels(next);
   }
   const modalOwnsEscape = event => event?.type==='keydown' && event.key==='Escape' && Boolean(event.target?.closest?.('dialog[open], [aria-modal="true"]') || slot?.ownerDocument?.activeElement?.closest?.('dialog[open], [aria-modal="true"]'));
+  let benchmarkSearchTimer = null;
+  let benchmarkSearchSeq = 0;
+  let lastBenchmarkResults = [];
+  function setAnnotateMenuOpen(open) {
+    const menu = find('[data-asset-chart-annotate]');
+    if (!menu) return false;
+    const panel = menu.querySelector?.('[data-asset-annotate-panel]');
+    const trigger = menu.querySelector?.('[data-asset-annotate-toggle]');
+    const next = Boolean(open);
+    if (next) setBenchmarkMenuOpen(false);
+    menu.classList?.toggle?.('is-open', next);
+    if (panel) panel.hidden = !next;
+    trigger?.setAttribute?.('aria-expanded', String(next));
+    return true;
+  }
+  function setBenchmarkMenuOpen(open) {
+    const menu = find('[data-asset-chart-benchmark]');
+    if (!menu) return false;
+    const panel = menu.querySelector?.('[data-asset-benchmark-panel]');
+    const trigger = menu.querySelector?.('[data-asset-benchmark-toggle]');
+    const next = Boolean(open);
+    if (next) {
+      const ann = find('[data-asset-chart-annotate]');
+      if (ann?.classList?.contains?.('is-open')) {
+        ann.classList.remove('is-open');
+        const ap = ann.querySelector?.('[data-asset-annotate-panel]');
+        if (ap) ap.hidden = true;
+        ann.querySelector?.('[data-asset-annotate-toggle]')?.setAttribute?.('aria-expanded', 'false');
+      }
+    }
+    menu.classList?.toggle?.('is-open', next);
+    if (panel) panel.hidden = !next;
+    trigger?.setAttribute?.('aria-expanded', String(next));
+    if (next) {
+      const input = menu.querySelector?.('[data-asset-benchmark-input]');
+      if (input) {
+        input.value = '';
+        renderBenchmarkResults([], '');
+        input.focus?.({ preventScroll: true });
+      }
+    }
+    return true;
+  }
+  function renderBenchmarkResults(items = [], query = '', loading = false) {
+    lastBenchmarkResults = Array.isArray(items) ? items : [];
+    const resultsEl = find('[data-asset-benchmark-results]');
+    const defaultsEl = find('[data-asset-benchmark-defaults]');
+    const trimmed = String(query || '').trim();
+    if (!resultsEl || !defaultsEl) return;
+    if (!trimmed) {
+      resultsEl.hidden = true;
+      resultsEl.innerHTML = '';
+      defaultsEl.hidden = false;
+      return;
+    }
+    defaultsEl.hidden = true;
+    resultsEl.hidden = false;
+    if (loading && !lastBenchmarkResults.length) {
+      resultsEl.innerHTML = '<div class="kline-compare-empty">搜索中…</div>';
+      return;
+    }
+    if (!lastBenchmarkResults.length) {
+      resultsEl.innerHTML = '<div class="kline-compare-empty">未找到匹配标的，可输入 6 位代码回车直达</div>';
+      return;
+    }
+    const typeLbl = (t) => ({ stock: '个股', index: '指数', etf: 'ETF', fund: '基金', bond: '债券' })[t] || '';
+    resultsEl.innerHTML = `<div class="kline-compare-list">${lastBenchmarkResults
+      .slice(0, 8)
+      .map((item) => {
+        const badge = typeLbl(item.assetType);
+        return `<button type="button" class="kline-compare-row" data-asset-benchmark-pick="${e(item.symbol)}" data-asset-benchmark-name="${e(item.name || item.symbol)}"><span class="kline-compare-row-name">${e(item.name || item.symbol)}${badge ? `<em class="kline-compare-tag">${e(badge)}</em>` : ''}</span><span class="kline-compare-row-code">${e(item.symbol)}</span></button>`;
+      })
+      .join('')}</div>`;
+  }
+  function triggerBenchmarkSearch(rawQuery) {
+    const query = String(rawQuery || '').trim();
+    if (benchmarkSearchTimer) {
+      globalThis.clearTimeout?.(benchmarkSearchTimer);
+      benchmarkSearchTimer = null;
+    }
+    const seq = ++benchmarkSearchSeq;
+    if (!query) {
+      renderBenchmarkResults([], '');
+      return;
+    }
+    if (typeof onBenchmarkSearch !== 'function') {
+      const q = query.toLowerCase();
+      const hits = BENCHMARK_PRESETS
+        .filter(([sym, lbl]) => sym.toLowerCase().includes(q) || lbl.toLowerCase().includes(q))
+        .map(([symbol, name]) => ({ symbol, name, assetType: 'index' }));
+      renderBenchmarkResults(hits, query);
+      return;
+    }
+    renderBenchmarkResults([], query, true);
+    benchmarkSearchTimer = globalThis.setTimeout?.(() => {
+      benchmarkSearchTimer = null;
+      Promise.resolve(guarded('benchmark_search', () => onBenchmarkSearch(query))).then((items) => {
+        if (seq !== benchmarkSearchSeq) return;
+        renderBenchmarkResults(Array.isArray(items) ? items : [], query, false);
+      });
+    }, 120);
+  }
   function handle(event) {
     return guarded('interaction', () => {
       if (event?.assetChartHandled) return true;
@@ -1496,6 +2673,10 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       if (modalOwnsEscape(event)) return false;
       if(rangeController?.handle(event))return true;
       if (event?.type === 'mouseleave' || event?.type === 'pointerleave') return hidePointer();
+      if (event?.type === 'input' && event.target?.matches?.('[data-asset-benchmark-input]')) {
+        triggerBenchmarkSearch(event.target.value);
+        return true;
+      }
       if (event?.type === 'input' && event.target?.matches?.('[data-asset-indicator-search]') && indicatorEditor) {
         indicatorEditor.query=event.target.value; return renderIndicators(true);
       }
@@ -1548,6 +2729,22 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
           if (!Number.isInteger(days) || days < 1 || days > 10) return false;
           return changePeriod(`multiday-${days}`);
         }
+        if (event.target?.matches?.('[data-asset-annotate-item]')) {
+          const id = String(event.target.getAttribute('data-asset-annotate-item') || '');
+          const checked = Boolean(event.target.checked);
+          if (id && typeof onOverlayToggle === 'function') {
+            guarded('overlay_toggle', () => onOverlayToggle(id, checked));
+            return true;
+          }
+          return false;
+        }
+        if (event.target?.matches?.('[data-asset-chart-benchmark]')) {
+          if (typeof onBenchmarkChange === 'function') {
+            guarded('benchmark', () => onBenchmarkChange(String(event.target.value || '')));
+            return true;
+          }
+          return false;
+        }
         if (event.target?.matches?.('[data-asset-chart-adjustment]')) {
           const adjustment = event.target.value; if (!['none', 'qfq', 'hfq'].includes(adjustment) || !metadata.canLoadHistory || busyHistory(metadata) || state.historyRequestPending) return false;
           if (adjustment === state.adjustment) return false;
@@ -1566,6 +2763,62 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
         return true;
       }
       if (event?.type === 'click') {
+        const benchmarkToggle = event.target?.closest?.('[data-asset-benchmark-toggle]');
+        if (benchmarkToggle) {
+          event.preventDefault?.();
+          const menu = benchmarkToggle.closest?.('[data-asset-chart-benchmark]');
+          setBenchmarkMenuOpen(!menu?.classList?.contains?.('is-open'));
+          return true;
+        }
+        const benchmarkPick = event.target?.closest?.('[data-asset-benchmark-pick]');
+        if (benchmarkPick) {
+          event.preventDefault?.();
+          const sym = String(benchmarkPick.getAttribute?.('data-asset-benchmark-pick') || '');
+          const name = String(benchmarkPick.getAttribute?.('data-asset-benchmark-name') || '');
+          setBenchmarkMenuOpen(false);
+          if (sym && typeof onBenchmarkChange === 'function') {
+            guarded('benchmark', () => onBenchmarkChange(sym, name));
+          }
+          return true;
+        }
+        if (event.target?.closest?.('[data-asset-benchmark-clear]')) {
+          event.preventDefault?.();
+          setBenchmarkMenuOpen(false);
+          if (typeof onBenchmarkChange === 'function') {
+            guarded('benchmark', () => onBenchmarkChange('', ''));
+          }
+          return true;
+        }
+        if (event.target?.closest?.('[data-asset-benchmark-panel]')) {
+          return false;
+        }
+        if (find('[data-asset-chart-benchmark].is-open')) {
+          setBenchmarkMenuOpen(false);
+        }
+        const annotateToggle = event.target?.closest?.('[data-asset-annotate-toggle]');
+        if (annotateToggle) {
+          event.preventDefault?.();
+          const menu = annotateToggle.closest?.('[data-asset-chart-annotate]');
+          const isOpen = Boolean(menu?.classList?.contains?.('is-open'));
+          setAnnotateMenuOpen(!isOpen);
+          return true;
+        }
+        const annotateBulk = event.target?.closest?.('[data-asset-annotate-bulk]');
+        if (annotateBulk) {
+          event.preventDefault?.();
+          const mode = annotateBulk.getAttribute?.('data-asset-annotate-bulk');
+          if (typeof onOverlayToggle === 'function') {
+            guarded('overlay_toggle', () => onOverlayToggle('__all__', mode === 'all'));
+            return true;
+          }
+          return false;
+        }
+        if (event.target?.closest?.('[data-asset-annotate-panel]')) {
+          return false;
+        }
+        if (find('[data-asset-chart-annotate].is-open')) {
+          setAnnotateMenuOpen(false);
+        }
         const group=event.target?.closest?.('[data-asset-indicator-group]');
         if (group && indicatorEditor) {indicatorEditor.group=group.dataset.assetIndicatorGroup;return renderIndicators();}
         const button = event.target?.closest?.('[data-asset-chart-action]'); if (!button || button.disabled) return false; const action = button.dataset.assetChartAction;
@@ -1661,6 +2914,27 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
         if (action === 'pan-back') return pan(-Math.max(1, Math.round((state.end - state.start) / 4))); if (action === 'pan-forward') return pan(Math.max(1, Math.round((state.end - state.start) / 4))); return false;
       }
       if (event?.type === 'keydown' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        if (event.target?.matches?.('[data-asset-benchmark-input]')) {
+          if (event.key === 'Escape') {
+            event.preventDefault?.();
+            setBenchmarkMenuOpen(false);
+            find('[data-asset-benchmark-toggle]')?.focus?.();
+            return true;
+          }
+          if (event.key === 'Enter') {
+            event.preventDefault?.();
+            const top = lastBenchmarkResults[0];
+            const raw = String(event.target.value || '').trim();
+            const sym = top?.symbol || raw;
+            const name = top?.name || '';
+            if (sym && typeof onBenchmarkChange === 'function') {
+              setBenchmarkMenuOpen(false);
+              guarded('benchmark', () => onBenchmarkChange(sym, name));
+            }
+            return true;
+          }
+          return false;
+        }
         if (!event.target?.closest?.('[data-asset-chart]')) return false;
         let handled = true;
         if (event.key === 'ArrowLeft') select(state.activeIndex - 1); else if (event.key === 'ArrowRight') select(state.activeIndex + 1); else if (event.key === 'Home') select(0); else if (event.key === 'End') select(bars.length - 1); else if (['+', '='].includes(event.key)) zoom(.75); else if (['-', '−', '_'].includes(event.key)) zoom(1.4); else if (event.key === 'Escape') hidePointer(); else handled = false;
@@ -1786,6 +3060,16 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
           if (!ev?.key || ev.key === CHART_PRESETS_STORAGE_KEY) {
             syncLabels();
             if (indicatorEditor) renderIndicators();
+          }
+        });
+      }
+      if (slot?.ownerDocument?.addEventListener) {
+        listen(slot.ownerDocument, 'click', (ev) => {
+          if (find('[data-asset-chart-annotate].is-open') && !ev.target?.closest?.('[data-asset-chart-annotate]')) {
+            setAnnotateMenuOpen(false);
+          }
+          if (find('[data-asset-chart-benchmark].is-open') && !ev.target?.closest?.('[data-asset-chart-benchmark]')) {
+            setBenchmarkMenuOpen(false);
           }
         });
       }

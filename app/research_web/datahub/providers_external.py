@@ -417,7 +417,9 @@ def stock_source_projection(source, dataset, raw, args):
             data = payload["data"]
             if data is None:
                 return [], None, None
-            if str(data["qdate"]) != str(params["date"]):
+            qdate = str(data.get("qdate") or "")
+            req_date = str(params["date"])
+            if not re.fullmatch(r"[0-9]{8}", qdate) or qdate < req_date:
                 raise ValueError("unexpected_trade_date")
             rows, total, keys = data["pool"], _nonnegative(data["tc"]), ("c", "p", "lbc")
             page_size, page = 400, 1

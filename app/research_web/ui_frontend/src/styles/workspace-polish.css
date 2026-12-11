@@ -739,3 +739,127 @@ dialog.rwb-dialog[data-closing='true']::backdrop {
   animation: none !important;
   transition: none !important;
 }
+
+/* ==========================================================================
+   9. M4 Skills Plans, DataCatalog Truth Strips & FinGPT Calm Summary Polish
+   ========================================================================== */
+
+#app .app-shell #main .rwb-truth-strip {
+  padding-top: var(--space-2);
+  margin-top: var(--space-2);
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  gap: var(--space-1-5);
+}
+
+#app .app-shell #main .rwb-truth-strip + .capability-card-meta {
+  margin-top: var(--space-2);
+}
+
+.rwb-plans-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-block-start: var(--space-4);
+  border-block-start: 1px solid color-mix(in srgb, var(--line) 58%, transparent);
+  min-width: 0;
+}
+
+.rwb-plans-section:first-of-type {
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+
+.rwb-plans-sec-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+}
+
+.rwb-plans-sec-head h2 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.rwb-plans-list {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+}
+
+.rwb-plan-row {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3-5) 0;
+  border-block-start: 1px solid color-mix(in srgb, var(--line) 58%, transparent);
+  min-width: 0;
+}
+
+.rwb-plan-row:first-child {
+  border-block-start: 0;
+  padding-block-start: var(--space-1);
+}
+
+.rwb-plan-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+
+.rwb-plan-title-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+#app .app-shell #main .rwb-plan-compact-row {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: var(--space-3) 0;
+  border-block-start: 1px solid color-mix(in srgb, var(--line) 58%, transparent);
+}
+
+#app .app-shell #main .rwb-plan-compact-row:first-child {
+  border-block-start: 0;
+  padding-block-start: var(--space-1);
+}
+
+#app .app-shell #main .rwb-fingpt-calm-card {
+  box-shadow: none;
+  border-color: color-mix(in srgb, var(--line) 75%, transparent);
+}
+
+#app .app-shell #main .specialist-panel .specialist-budget {
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--line) 58%, transparent);
+  border-radius: 0;
+  margin: var(--space-2-5) 0;
+  padding: var(--space-2-5) 0 0;
+}
+
+#app .app-shell #main .fingpt-landing-card {
+  border: 0;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  padding: var(--space-2) 0;
+}
+
+#app .app-shell #main .fingpt-recipe-card {
+  border: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
+  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 68%), transparent);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+#app .app-shell #main .fingpt-recipe-card:hover {
+  border-color: color-mix(in srgb, var(--text) 20%, var(--line));
+  background: var(--hover);
+}

@@ -26,15 +26,11 @@ test('legacy routes map to canonical module and active section', () => {
 });
 test('market sidebar preserves discoverable destinations when duplicate inner tabs are hidden', () => {
   const destinations = [
-    ['dashboard', '综合总览', '#/market'],
-    ['overview', '行情分析', '#/market?view=overview'],
-    ['quotes', '沪深北行情', '#/market?view=quotes'],
-    ['indexes', '指数看板', '#/assets/indexes'],
-    ['funds', '基金与ETF', '#/assets/funds'],
-    ['bonds', '债券与商品', '#/assets/bonds'],
-    ['sectors', '板块与资金', '#/market?view=sectors'],
+    ['dashboard', '市场全景', '#/market'],
+    ['ranking', '综合排名', '#/market?view=ranking'],
+    ['sectors', '板块与情绪', '#/market?view=sectors'],
+    ['macro', '宏观与择时', '#/market?view=macro'],
     ['calendar', '财经日历', '#/market?view=calendar'],
-    ['workbench', '研究工作台', '#/market?view=workbench'],
   ];
   for (const [id, label, href] of destinations.filter(([, , h]) => h.startsWith('#/market'))) {
     const route = parseRoute(href), items = secondaryEntries(route);

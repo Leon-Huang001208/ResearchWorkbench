@@ -26,6 +26,8 @@ export function createTooltipController({
   let hideTimer = null;
   let hoveringBubble = false;
   let mounted = false;
+  let lastPointerDownAt = 0;
+  let suppressOrigin = null;
 
   function supportsManualPopover(node) {
     return Boolean(node && typeof node.showPopover === 'function' && typeof node.hidePopover === 'function');
@@ -108,7 +110,7 @@ export function createTooltipController({
 
   function positionBubble(trigger, node) {
     const rect = trigger.getBoundingClientRect?.();
-    if (!rect) return;
+    if (!rect || (rect.width === 0 && rect.height === 0)) return false;
     const vw = win?.innerWidth || 1280;
     const vh = win?.innerHeight || 800;
     const gap = 8;
@@ -131,6 +133,7 @@ export function createTooltipController({
     node.dataset.placement = placement;
     node.style.top = `${Math.round(top)}px`;
     node.style.left = `${Math.round(left)}px`;
+    return true;
   }
 
   function showNow(trigger) {
@@ -178,7 +181,10 @@ export function createTooltipController({
         /* Fallback to fixed layout below. */
       }
     }
-    positionBubble(trigger, node);
+    if (positionBubble(trigger, node) === false) {
+      hideNow();
+      return;
+    }
     node.classList?.add?.('is-open');
   }
 
@@ -237,7 +243,25 @@ export function createTooltipController({
     }, hideDelay);
   }
 
+  function onPointerMove(event) {
+    if (!suppressOrigin) return;
+    const dx = (event?.clientX ?? suppressOrigin.x) - suppressOrigin.x;
+    const dy = (event?.clientY ?? suppressOrigin.y) - suppressOrigin.y;
+    if (Math.hypot(dx, dy) > 5) {
+      suppressOrigin = null;
+    }
+  }
+
   function onPointerOver(event) {
+    if (activeTrigger && activeTrigger.isConnected === false) {
+      hideNow();
+    }
+    if (suppressOrigin && Number.isFinite(event?.clientX) && Number.isFinite(event?.clientY)) {
+      const dx = event.clientX - suppressOrigin.x;
+      const dy = event.clientY - suppressOrigin.y;
+      if (Math.hypot(dx, dy) <= 5) return;
+      suppressOrigin = null;
+    }
     const trigger = findTrigger(event.target);
     if (!trigger) return;
     // Immediately suppress native title on enter so browser never flashes a duplicate bubble.
@@ -254,6 +278,10 @@ export function createTooltipController({
   }
 
   function onPointerOut(event) {
+    if (activeTrigger && activeTrigger.isConnected === false) {
+      hideNow();
+      return;
+    }
     if (!activeTrigger && !pendingTrigger) return;
     const fromTrigger = event.target?.closest?.('[data-rwb-saved-title], [data-tooltip], [title]');
     if (!fromTrigger) return;
@@ -273,50 +301,79 @@ export function createTooltipController({
   }
 
   function onFocusIn(event) {
+    if (Date.now() - lastPointerDownAt < 500) return;
     const trigger = findTrigger(event.target);
-    if (trigger) scheduleShow(trigger, true);
+    if (!trigger) return;
+    // In real browsers, only show focus tooltips for keyboard (:focus-visible) focus.
+    if (win?.navigator?.userAgent && typeof trigger.matches === 'function') {
+      try {
+        if (!trigger.matches(':focus-visible')) return;
+      } catch {
+        /* Ignore unsupported selector in lightweight DOMs. */
+      }
+    }
+    scheduleShow(trigger, true);
   }
 
   function onFocusOut(event) {
-    if (activeTrigger && activeTrigger.contains?.(event.target)) {
+    if (activeTrigger && (activeTrigger.isConnected === false || activeTrigger.contains?.(event.target))) {
       hideNow();
     }
   }
 
   function onKeyDown(event) {
-    if (event.key === 'Escape' && activeTrigger) {
+    if (event.key === 'Escape' && (activeTrigger || pendingTrigger)) {
       hideNow();
     }
   }
 
+  function onPointerDown(event) {
+    lastPointerDownAt = Date.now();
+    if (Number.isFinite(event?.clientX) && Number.isFinite(event?.clientY)) {
+      suppressOrigin = { x: event.clientX, y: event.clientY };
+    }
+    if (activeTrigger || pendingTrigger) hideNow();
+  }
+
   function onDismissEvent() {
-    if (activeTrigger) hideNow();
+    if (activeTrigger || pendingTrigger) hideNow();
   }
 
   function mount() {
     if (mounted || !doc?.addEventListener) return;
     mounted = true;
+    doc.addEventListener('pointermove', onPointerMove, true);
     doc.addEventListener('pointerover', onPointerOver, true);
     doc.addEventListener('pointerout', onPointerOut, true);
     doc.addEventListener('focusin', onFocusIn, true);
     doc.addEventListener('focusout', onFocusOut, true);
     doc.addEventListener('keydown', onKeyDown, true);
-    doc.addEventListener('pointerdown', onDismissEvent, true);
+    doc.addEventListener('pointerdown', onPointerDown, true);
+    doc.addEventListener('click', onDismissEvent, true);
     win?.addEventListener?.('scroll', onDismissEvent, true);
     win?.addEventListener?.('resize', onDismissEvent);
+    win?.addEventListener?.('hashchange', onDismissEvent);
+    win?.addEventListener?.('popstate', onDismissEvent);
+    win?.addEventListener?.('blur', onDismissEvent);
   }
 
   function dispose() {
     hideNow();
+    suppressOrigin = null;
     if (mounted && doc?.removeEventListener) {
+      doc.removeEventListener('pointermove', onPointerMove, true);
       doc.removeEventListener('pointerover', onPointerOver, true);
       doc.removeEventListener('pointerout', onPointerOut, true);
       doc.removeEventListener('focusin', onFocusIn, true);
       doc.removeEventListener('focusout', onFocusOut, true);
       doc.removeEventListener('keydown', onKeyDown, true);
-      doc.removeEventListener('pointerdown', onDismissEvent, true);
+      doc.removeEventListener('pointerdown', onPointerDown, true);
+      doc.removeEventListener('click', onDismissEvent, true);
       win?.removeEventListener?.('scroll', onDismissEvent, true);
       win?.removeEventListener?.('resize', onDismissEvent);
+      win?.removeEventListener?.('hashchange', onDismissEvent);
+      win?.removeEventListener?.('popstate', onDismissEvent);
+      win?.removeEventListener?.('blur', onDismissEvent);
       mounted = false;
     }
     bubble?.remove?.();

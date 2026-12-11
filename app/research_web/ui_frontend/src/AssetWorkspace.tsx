@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Badge, Button, GlassCard, GlassSurface, RefreshButton, StateView, StatusBanner, type Tone } from './components';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Badge, Button, GlassCard, GlassModal, GlassSurface, RefreshButton, StateView, StatusBanner, type Tone } from './components';
 import { ShellIcon } from './icons';
 import { KlineOverlayToolbar, StockResonancePanel } from './StockResonancePanel';
 import type {
@@ -588,20 +588,17 @@ function WatchlistManagerModal({
   }, [open, initialGroupId]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !pendingConfirm) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (pendingConfirm) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         setPendingConfirm(null);
-        return;
-      }
-      if (!creating && !renamingId && !quickOpen) {
-        onClose();
       }
     };
-    globalThis.addEventListener?.('keydown', onKey);
-    return () => globalThis.removeEventListener?.('keydown', onKey);
-  }, [open, creating, renamingId, quickOpen, pendingConfirm, onClose]);
+    globalThis.addEventListener?.('keydown', onKey, true);
+    return () => globalThis.removeEventListener?.('keydown', onKey, true);
+  }, [open, pendingConfirm]);
 
   useEffect(() => {
     if (!open) return;
@@ -629,8 +626,6 @@ function WatchlistManagerModal({
     }, 120);
     return () => globalThis.clearTimeout(timer);
   }, [open, quickQuery]);
-
-  if (!open) return null;
 
   const activeGroup = watchlists.find((w) => w.id === activeGroupId) || watchlists[0] || null;
   const activeGroupIdx = activeGroup ? watchlists.findIndex((w) => w.id === activeGroup.id) : -1;
@@ -781,54 +776,46 @@ function WatchlistManagerModal({
   };
 
   return (
-    <div
-      className="asset-wl-mgr-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="板块管理"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <GlassModal
+      open={open}
+      onClose={onClose}
+      title="板块管理"
+      size="lg"
+      closeOnEscape={!creating && !renamingId && !quickOpen && !pendingConfirm}
+      className="asset-wl-mgr-dialog"
     >
       <div className="asset-wl-mgr-modal">
-        <header className="asset-wl-mgr-header">
-          <strong>板块管理</strong>
-          <button type="button" className="asset-wl-mgr-close" aria-label="关闭板块管理" onClick={onClose}>
-            ×
-          </button>
-        </header>
-
         <div className="asset-wl-mgr-toolbar">
           <div className="asset-wl-mgr-tools-left">
-            <button
-              type="button"
-              className="asset-wl-mgr-tbtn"
+            <Button
+              variant={creating ? 'ghost' : 'secondary'}
+              size="sm"
               onClick={() => {
                 setCreating((v) => !v);
                 setCreateName('');
               }}
             >
               {creating ? '取消' : '新建'}
-            </button>
-            <button
-              type="button"
-              className="asset-wl-mgr-tbtn"
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
               disabled={!activeGroup || activeGroupIdx <= 0}
               onClick={() => moveGroup(-1)}
             >
               上移
-            </button>
-            <button
-              type="button"
-              className="asset-wl-mgr-tbtn"
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
               disabled={!activeGroup || activeGroupIdx < 0 || activeGroupIdx >= watchlists.length - 1}
               onClick={() => moveGroup(1)}
             >
               下移
-            </button>
-            <button
-              type="button"
-              className="asset-wl-mgr-tbtn"
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
               disabled={!activeGroup || !onRenameWatchlist}
               onClick={() => {
                 if (!activeGroup) return;
@@ -837,10 +824,10 @@ function WatchlistManagerModal({
               }}
             >
               更名
-            </button>
-            <button
-              type="button"
-              className="asset-wl-mgr-tbtn is-danger"
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
               disabled={!activeGroup || !onDeleteWatchlist || busy}
               onClick={() => {
                 if (!activeGroup) return;
@@ -853,20 +840,21 @@ function WatchlistManagerModal({
               }}
             >
               删除
-            </button>
+            </Button>
           </div>
           <div className="asset-wl-mgr-tools-right">
-            <button
-              type="button"
-              className="asset-wl-mgr-tbtn is-danger"
+            <Button
+              variant="danger"
+              size="sm"
               disabled={!validSelected.length || !onRemoveWatchlistItem || busy}
               onClick={() => void handleDeleteSelectedItems()}
             >
               删除品种{validSelected.length > 0 ? ` (${validSelected.length})` : ''}
-            </button>
-            <button
-              type="button"
-              className="asset-wl-mgr-tbtn is-danger"
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="is-danger-ghost"
               disabled={!groupItems.length || !onRemoveWatchlistItem || busy}
               onClick={() => {
                 if (!activeGroup) return;
@@ -879,18 +867,18 @@ function WatchlistManagerModal({
               }}
             >
               清空板块
-            </button>
-            <button
-              type="button"
-              className="asset-wl-mgr-tbtn"
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
               disabled={!groupItems.length}
               onClick={() => {
                 const sel = new Set(validSelected);
                 setSelectedSyms(groupItems.filter((i) => !sel.has(i.symbol)).map((i) => i.symbol));
               }}
             >
-              反向选择
-            </button>
+              反选
+            </Button>
           </div>
         </div>
 
@@ -902,18 +890,19 @@ function WatchlistManagerModal({
                 : `确认清空板块「${pendingConfirm.name}」内的全部 ${pendingConfirm.count} 只自选股？`}
             </span>
             <div className="asset-wl-mgr-confirm-actions">
-              <button
-                type="button"
-                className="asset-wl-mgr-confirm-cancel"
+              <Button
+                variant="secondary"
+                size="sm"
                 disabled={busy}
+                autoFocus
                 onClick={() => setPendingConfirm(null)}
               >
                 取消
-              </button>
-              <button
-                type="button"
-                className="asset-wl-mgr-confirm-ok"
-                disabled={busy}
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                pending={busy}
                 onClick={() => {
                   const target = pendingConfirm;
                   setPendingConfirm(null);
@@ -922,7 +911,7 @@ function WatchlistManagerModal({
                 }}
               >
                 {pendingConfirm.kind === 'delete_group' ? '确认删除' : '确认清空'}
-              </button>
+              </Button>
             </div>
           </div>
         ) : null}
@@ -1119,51 +1108,55 @@ function WatchlistManagerModal({
               </div>
 
               <div className="asset-wl-mgr-rail" aria-label="排序控制">
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="sm"
                   className="asset-wl-mgr-rail-btn"
-                  title="置顶"
+                  data-tooltip="置顶"
                   aria-label="置顶所选品种"
                   disabled={!validSelected.length || !onReorderWatchlistItems}
                   onClick={() => moveSelectedItems('top')}
                 >
                   ⤒
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
                   className="asset-wl-mgr-rail-btn"
-                  title="上移"
+                  data-tooltip="上移"
                   aria-label="上移所选品种"
                   disabled={!validSelected.length || !onReorderWatchlistItems}
                   onClick={() => moveSelectedItems('up')}
                 >
                   ↑
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
                   className="asset-wl-mgr-rail-btn"
-                  title="下移"
+                  data-tooltip="下移"
                   aria-label="下移所选品种"
                   disabled={!validSelected.length || !onReorderWatchlistItems}
                   onClick={() => moveSelectedItems('down')}
                 >
                   ↓
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
                   className="asset-wl-mgr-rail-btn"
-                  title="置底"
+                  data-tooltip="置底"
                   aria-label="置底所选品种"
                   disabled={!validSelected.length || !onReorderWatchlistItems}
                   onClick={() => moveSelectedItems('bottom')}
                 >
                   ⤓
-                </button>
+                </Button>
               </div>
             </div>
 
             <div className="asset-wl-mgr-footer">
-              <span className="asset-wl-mgr-foot-lbl">快速添加证券</span>
+              <span className="asset-wl-mgr-foot-lbl">快速添加</span>
               <div className="asset-wl-mgr-quick-wrap">
                 <input
                   type="text"
@@ -1198,11 +1191,11 @@ function WatchlistManagerModal({
                       void handleQuickAddEnter();
                     }
                   }}
-                  placeholder="代码 / 名称 / 简拼（如 600519、gzmt）"
+                  placeholder="代码 / 简称 / 简拼，回车加入"
                   disabled={busy}
                   autoComplete="off"
                 />
-                {quickError ? <span className="asset-wl-add-err">{quickError}</span> : null}
+                {quickError ? <span className="asset-wl-add-err" role="alert">{quickError}</span> : null}
                 {quickOpen ? (
                   <div className="asset-wl-suggest-popup is-upward" role="listbox" aria-label="快速添加候选">
                     {quickSuggestions.length > 0 ? (
@@ -1234,7 +1227,7 @@ function WatchlistManagerModal({
           </div>
         </div>
       </div>
-    </div>
+    </GlassModal>
   );
 }
 
@@ -1302,6 +1295,10 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
 
   const [drawerOpen, setDrawerOpen] = useState(Boolean(listDrawerOpen));
   const [wbQuery, setWbQuery] = useState(workbenchQuery);
+  const [listFilterQuery, setListFilterQuery] = useState('');
+  const wbSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const listFilterInputRef = useRef<HTMLInputElement | null>(null);
+  const listDrawerAsideRef = useRef<HTMLElement | null>(null);
   const [selectedListFilter, setSelectedListFilter] = useState<string>('');
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
@@ -1354,6 +1351,14 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
   useEffect(() => {
     setWbQuery(workbenchQuery);
   }, [workbenchQuery]);
+
+  useLayoutEffect(() => {
+    const aside = listDrawerAsideRef.current;
+    if (!aside) return;
+    for (const row of aside.querySelectorAll?.('[data-asset-list-code]') || []) {
+      (row as HTMLElement).hidden = false;
+    }
+  }, [listFilterQuery, watchlistItems, drawerOpen]);
 
   useEffect(() => {
     setRecentAssets(readRecentAssets(accountNamespace));
@@ -1539,17 +1544,36 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
 
         <GlassSurface className="rwb-card asset-workbench-toolbar">
           <div className="market-filter-controls">
-            <input
-              type="search"
-              className="rwb-input"
-              placeholder={searchPlaceholder}
-              value={wbQuery}
-              onChange={(e) => {
-                const next = e.currentTarget.value;
-                setWbQuery(next);
-                onWorkbenchSearch?.(next);
-              }}
-            />
+            <div className="market-search-input-wrap">
+              <input
+                ref={wbSearchInputRef}
+                type="search"
+                className="rwb-input"
+                aria-label={searchPlaceholder}
+                placeholder={searchPlaceholder}
+                value={wbQuery}
+                onChange={(e) => {
+                  const next = e.currentTarget.value;
+                  setWbQuery(next);
+                  onWorkbenchSearch?.(next);
+                }}
+              />
+              {wbQuery ? (
+                <button
+                  type="button"
+                  className="market-search-clear"
+                  data-workbench-search-clear=""
+                  aria-label="清空筛选"
+                  onClick={() => {
+                    setWbQuery('');
+                    onWorkbenchSearch?.('');
+                    wbSearchInputRef.current?.focus?.({ preventScroll: true });
+                  }}
+                >
+                  ×
+                </button>
+              ) : null}
+            </div>
           </div>
           {section === 'bonds' ? (
             <p className="asset-inline-note">债券数据源待接入，后续按已核验来源开放。</p>
@@ -1711,7 +1735,27 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
             />
           </GlassCard>
         ) : (
-          <StateView variant="empty" title="暂无匹配资产">
+          <StateView
+            variant="empty"
+            title="暂无匹配资产"
+            action={
+              wbQuery.trim() ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-workbench-search-clear=""
+                  onClick={() => {
+                    setWbQuery('');
+                    onWorkbenchSearch?.('');
+                    wbSearchInputRef.current?.focus?.({ preventScroll: true });
+                  }}
+                >
+                  清空筛选
+                </Button>
+              ) : undefined
+            }
+          >
             <p>请调整搜索关键字或使用右下角 Harness Agent 发起检索。</p>
           </StateView>
         )}
@@ -1873,6 +1917,35 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
     };
 
     if (landingMode === 'search') {
+      const quickJumpGroups = [
+        {
+          label: '宽基指数',
+          items: [
+            { symbol: '000300.SH', name: '沪深300', tag: '指数' },
+            { symbol: '399006.SZ', name: '创业板指', tag: '指数' },
+            { symbol: '000688.SH', name: '科创50', tag: '指数' },
+            { symbol: '000905.SH', name: '中证500', tag: '指数' },
+          ],
+        },
+        {
+          label: '核心个股',
+          items: [
+            { symbol: '600519.SH', name: '贵州茅台', tag: '白酒' },
+            { symbol: '000858.SZ', name: '五粮液', tag: '白酒' },
+            { symbol: '300750.SZ', name: '宁德时代', tag: '新能源' },
+            { symbol: '600036.SH', name: '招商银行', tag: '银行' },
+          ],
+        },
+        {
+          label: '热门 ETF',
+          items: [
+            { symbol: '510300.SH', name: '沪深300ETF', tag: 'ETF' },
+            { symbol: '518880.SH', name: '黄金ETF', tag: '商品' },
+            { symbol: '588000.SH', name: '科创50ETF', tag: 'ETF' },
+            { symbol: '511090.SH', name: '30年国债ETF', tag: '债券' },
+          ],
+        },
+      ];
       return (
         <section
           className="asset-landing-page is-search-mode"
@@ -1880,24 +1953,31 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
           data-asset-landing="true"
           data-asset-subpage="search"
         >
-          <div className="asset-subnav-bar">
-            <nav className="asset-subnav-links" aria-label="资产子页面">
-              <a href="#/assets" className="asset-subnav-tab">自选</a>
-              <a href="#/assets/search" className="asset-subnav-tab is-active">搜索</a>
-            </nav>
+          <div className="rwb-sticky-page-head asset-landing-sticky-head">
+            <div className="asset-subnav-bar">
+              <nav className="asset-subnav-links" aria-label="资产子页面">
+                <a href="#/assets" className="asset-subnav-tab">自选</a>
+                <a href="#/assets/search" className="asset-subnav-tab is-active">搜索</a>
+              </nav>
+            </div>
           </div>
 
           <div className="asset-landing-top is-search-mode">
             <header className="asset-landing-hero">
               <h1>全市场资产看盘</h1>
               <p className="asset-landing-subtitle">
-                个股、指数、ETF、公募基金、债券与期货商品统一入口，K 线与净值趋势线一页看全。
+                个股 · 指数 · ETF · 基金 · 债券 · 商品，一页直达 K 线看盘与 F9 深研
               </p>
               <div
                 className="asset-landing-search"
                 data-asset-search-slot=""
-                data-placeholder="输入代码 / 名称 / 拼音，如 600519、沪深300、510300、110011"
+                data-placeholder="输入代码 / 简称 / 简拼，如 600519、沪深300、510300"
               />
+              <div className="asset-search-kbd-hint" aria-hidden="true">
+                <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+                <span><kbd>Enter</kbd> 直达看盘</span>
+                <span><kbd>F5</kbd> / <kbd>F9</kbd> 视图切换</span>
+              </div>
             </header>
 
             <section className="asset-landing-recent-bar" aria-label="最近浏览">
@@ -1933,8 +2013,39 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
                   ))}
                 </div>
               ) : (
-                <p className="asset-recent-empty">暂无浏览记录，在上方输入代码、名称或简拼即可进入个股页。</p>
+                <p className="asset-recent-empty">暂无浏览记录，可从下方热门标的快速切入。</p>
               )}
+            </section>
+
+            <section className="asset-landing-quick-section" aria-label="热门标的直达">
+              <div className="asset-landing-sec-head">
+                <span className="asset-landing-sec-title">热门标的直达</span>
+                <a href="#/assets" className="asset-landing-action-btn">返回自选终端 →</a>
+              </div>
+              <div className="asset-quick-groups">
+                {quickJumpGroups.map((group) => (
+                  <div key={group.label} className="asset-quick-group">
+                    <span className="asset-quick-group-label">{group.label}</span>
+                    <div className="asset-quick-grid">
+                      {group.items.map((item) => (
+                        <button
+                          key={item.symbol}
+                          type="button"
+                          className="asset-quick-card"
+                          data-asset-quick-jump={item.symbol}
+                          onClick={() => navigateToStock(item.symbol)}
+                        >
+                          <span className="asset-quick-card-top">
+                            <strong className="asset-quick-name">{item.name}</strong>
+                            <span className="asset-quick-tag">{item.tag}</span>
+                          </span>
+                          <span className="asset-quick-code">{item.symbol}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
             </section>
           </div>
         </section>
@@ -1956,7 +2067,7 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
           <div
             className="asset-subnav-search"
             data-asset-search-slot=""
-            data-placeholder="搜索代码 / 简称 / 简拼（个股·指数·ETF·基金·债券），回车直达"
+            data-placeholder="搜索代码 / 简称 / 简拼"
           />
         </div>
 
@@ -2174,7 +2285,12 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
               <div className="asset-wl-toolbar-title">
                 <strong>{activeGroupTitle}</strong>
                 <span className="asset-count-pill">{sortedWatchlist.length}</span>
-                {watchlistLoading ? <span className="asset-wl-syncing">行情同步中…</span> : null}
+                {watchlistLoading ? (
+                  <span className="asset-wl-syncing" role="status" aria-live="polite">
+                    <i className="asset-wl-sync-dot" aria-hidden="true" />
+                    同步中
+                  </span>
+                ) : null}
               </div>
             </div>
 
@@ -2324,15 +2440,15 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
                           <td className="col-name">
                             <span className="asset-wl-name-text">{item.name}</span>
                           </td>
-                          <td className={`col-num${toneCls}`}>{item.price || '--'}</td>
-                          <td className={`col-num${toneCls}`}>{item.change || '--'}</td>
-                          <td className={`col-num${toneCls}`}>{item.changePct || '--'}</td>
-                          <td className="col-num">{item.amplitude || '--'}</td>
-                          <td className="col-num">{item.open || '--'}</td>
-                          <td className="col-num">{item.high || '--'}</td>
-                          <td className="col-num">{item.low || '--'}</td>
-                          <td className="col-num">{item.volume || '--'}</td>
-                          <td className="col-num">{item.amount || '--'}</td>
+                          <td className={`col-num${toneCls}`}>{item.price || '—'}</td>
+                          <td className={`col-num${toneCls}`}>{item.change || '—'}</td>
+                          <td className={`col-num${toneCls}`}>{item.changePct || '—'}</td>
+                          <td className="col-num">{item.amplitude || '—'}</td>
+                          <td className="col-num">{item.open || '—'}</td>
+                          <td className="col-num">{item.high || '—'}</td>
+                          <td className="col-num">{item.low || '—'}</td>
+                          <td className="col-num">{item.volume || '—'}</td>
+                          <td className="col-num">{item.amount || '—'}</td>
                           {!isRecentTab && onRemoveWatchlistItem ? (
                             <td className="col-act">
                               <button
@@ -2357,8 +2473,8 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
                     <tr className="asset-wl-empty-row">
                       <td colSpan={!isRecentTab && onRemoveWatchlistItem ? 13 : 12} className="asset-wl-empty-cell">
                         {isRecentTab
-                          ? '暂无浏览记录。'
-                          : '当前板块暂无自选股，在下方输入代码、名称或简拼（如 600519、gzmt）回车即可加入。'}
+                          ? '暂无浏览记录'
+                          : '当前板块暂无自选，下方输入代码或简拼回车加入'}
                       </td>
                     </tr>
                   )}
@@ -2417,7 +2533,7 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
                       autoComplete="off"
                       required
                       disabled={addBusy}
-                      placeholder="添加自选：输入代码 / 名称 / 简拼（如 600519、gzmt）选择或回车加入"
+                      placeholder="添加自选：代码 / 简称 / 简拼，回车加入"
                       aria-label="添加自选股"
                       aria-expanded={addOpen}
                       aria-autocomplete="list"
@@ -2471,14 +2587,15 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
                   <button
                     type="button"
                     className="asset-rail-link"
+                    aria-label={`进入 ${activePreviewItem.name} 详情`}
                     onClick={() => navigateToStock(activePreviewItem.symbol)}
                   >
-                    进入详情 ↗
+                    详情 ↗
                   </button>
                 </div>
                 <div className="asset-wl-preview-price">
                   <strong className={`asset-rail-price${activePreviewItem.tone && activePreviewItem.tone !== 'flat' ? ` tone-${activePreviewItem.tone}` : ''}`}>
-                    {activePreviewItem.price || '--'}
+                    {activePreviewItem.price || '—'}
                   </strong>
                   <span className={`asset-rail-delta${activePreviewItem.tone && activePreviewItem.tone !== 'flat' ? ` tone-${activePreviewItem.tone}` : ''}`}>
                     {activePreviewItem.change || ''} {activePreviewItem.changePct || ''}
@@ -2493,18 +2610,18 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
                 />
                 <WatchlistMiniChart bars={activePreviewBars} tone={activePreviewItem.tone} />
                 <div className="asset-rail-kv asset-wl-preview-kv">
-                  <div className="asset-rail-kv-row"><span className="asset-rail-k">今开</span><strong className="asset-rail-v">{activePreviewItem.open || '--'}</strong></div>
-                  <div className="asset-rail-kv-row"><span className="asset-rail-k">昨收</span><strong className="asset-rail-v">{activePreviewItem.yclose || '--'}</strong></div>
-                  <div className="asset-rail-kv-row"><span className="asset-rail-k">最高</span><strong className="asset-rail-v">{activePreviewItem.high || '--'}</strong></div>
-                  <div className="asset-rail-kv-row"><span className="asset-rail-k">最低</span><strong className="asset-rail-v">{activePreviewItem.low || '--'}</strong></div>
-                  <div className="asset-rail-kv-row"><span className="asset-rail-k">成交量</span><strong className="asset-rail-v">{activePreviewItem.volume || '--'}</strong></div>
-                  <div className="asset-rail-kv-row"><span className="asset-rail-k">成交额</span><strong className="asset-rail-v">{activePreviewItem.amount || '--'}</strong></div>
-                  <div className="asset-rail-kv-row"><span className="asset-rail-k">振幅</span><strong className="asset-rail-v">{activePreviewItem.amplitude || '--'}</strong></div>
+                  <div className="asset-rail-kv-row"><span className="asset-rail-k">今开</span><strong className="asset-rail-v">{activePreviewItem.open || '—'}</strong></div>
+                  <div className="asset-rail-kv-row"><span className="asset-rail-k">昨收</span><strong className="asset-rail-v">{activePreviewItem.yclose || '—'}</strong></div>
+                  <div className="asset-rail-kv-row"><span className="asset-rail-k">最高</span><strong className="asset-rail-v">{activePreviewItem.high || '—'}</strong></div>
+                  <div className="asset-rail-kv-row"><span className="asset-rail-k">最低</span><strong className="asset-rail-v">{activePreviewItem.low || '—'}</strong></div>
+                  <div className="asset-rail-kv-row"><span className="asset-rail-k">成交量</span><strong className="asset-rail-v">{activePreviewItem.volume || '—'}</strong></div>
+                  <div className="asset-rail-kv-row"><span className="asset-rail-k">成交额</span><strong className="asset-rail-v">{activePreviewItem.amount || '—'}</strong></div>
+                  <div className="asset-rail-kv-row"><span className="asset-rail-k">振幅</span><strong className="asset-rail-v">{activePreviewItem.amplitude || '—'}</strong></div>
                 </div>
               </>
             ) : (
               <div className="asset-wl-preview-empty">
-                添加自选股后，点击任意行可在此查看实时盘口与近期日线走势，双击直达完整 K 线与深度研究页。
+                点击任意标的查看实时盘口与走势，双击进入 K 线与深研页
               </div>
             )}
           </aside>
@@ -2526,51 +2643,50 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
           onReorderWatchlistItems={onReorderWatchlistItems}
         />
 
-        {confirmDeleteGroup ? (
-          <div
-            className="asset-wl-mgr-backdrop"
-            role="alertdialog"
-            aria-modal="true"
-            aria-label="确认删除板块"
-            onMouseDown={(e) => {
-              if (e.target === e.currentTarget) setConfirmDeleteGroup(null);
-            }}
-          >
-            <div className="asset-wl-confirm-card">
-              <strong className="asset-wl-confirm-title">删除板块</strong>
-              <p className="asset-wl-confirm-desc">
-                确认删除板块「{confirmDeleteGroup.name}」吗？
-                {confirmDeleteGroup.count > 0
-                  ? `内含的 ${confirmDeleteGroup.count} 只自选股也将从该板块移除。`
-                  : '删除后无法恢复。'}
-              </p>
-              <div className="asset-wl-mgr-confirm-actions">
-                <button
-                  type="button"
-                  className="asset-wl-mgr-confirm-cancel"
-                  onClick={() => setConfirmDeleteGroup(null)}
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  className="asset-wl-mgr-confirm-ok"
-                  onClick={() => {
-                    const target = confirmDeleteGroup;
-                    setConfirmDeleteGroup(null);
-                    if (activeWatchlist?.id === target.id) {
-                      const nextWl = watchlists.find((w) => w.id !== target.id);
-                      setSelectedListFilter(nextWl?.id || '');
-                    }
-                    void onDeleteWatchlist?.(target.id);
-                  }}
-                >
-                  确认删除
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : null}
+        <GlassModal
+          open={Boolean(confirmDeleteGroup)}
+          onClose={() => setConfirmDeleteGroup(null)}
+          title="删除板块"
+          size="sm"
+          className="asset-wl-confirm-dialog"
+          footer={
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                autoFocus
+                onClick={() => setConfirmDeleteGroup(null)}
+              >
+                取消
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={() => {
+                  const target = confirmDeleteGroup;
+                  if (!target) return;
+                  setConfirmDeleteGroup(null);
+                  if (activeWatchlist?.id === target.id) {
+                    const nextWl = watchlists.find((w) => w.id !== target.id);
+                    setSelectedListFilter(nextWl?.id || '');
+                  }
+                  void onDeleteWatchlist?.(target.id);
+                }}
+              >
+                确认删除
+              </Button>
+            </>
+          }
+        >
+          {confirmDeleteGroup ? (
+            <p className="asset-wl-confirm-desc">
+              确认删除板块「{confirmDeleteGroup.name}」吗？
+              {confirmDeleteGroup.count > 0
+                ? `内含的 ${confirmDeleteGroup.count} 只自选股也将从该板块移除。`
+                : '删除后无法恢复。'}
+            </p>
+          ) : null}
+        </GlassModal>
       </section>
     );
   }
@@ -2595,13 +2711,15 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
           <input type="hidden" name="name" value={assetName || symbol} />
           <input type="hidden" name="watchlist_id" value={defaultWatchlistId} />
         </form>
-        <button
-          type="button"
-          className={`rwb-btn rwb-btn-ghost asset-star-btn${isInWatchlist ? ' is-starred' : ''}`}
+        <Button
+          variant="ghost"
+          size="sm"
+          className={`asset-star-btn${isInWatchlist ? ' is-starred' : ''}`}
           disabled={!symbol}
+          pressed={isInWatchlist}
           aria-expanded={starMenuOpen}
           aria-haspopup="menu"
-          title={isInWatchlist ? '管理所在自选板块' : '加入自选板块'}
+          data-tooltip={isInWatchlist ? '管理所在自选板块' : '加入自选板块'}
           onClick={() => {
             if (!symbol) return;
             if (!watchlists.length && onAddWatchlistSymbol) {
@@ -2612,7 +2730,7 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
           }}
         >
           {isInWatchlist ? '★ 已自选' : '☆ 加自选'}
-        </button>
+        </Button>
         {starMenuOpen ? (
           <div className="asset-star-popover" role="menu" aria-label="选择自选板块">
             <div className="asset-star-pop-head">加入自选板块</div>
@@ -2724,6 +2842,10 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
     </div>
   );
 
+  const hasCockpitData = Boolean(
+    terminalSnapshot || quoteMetrics.length > 0 || windMetrics.length > 0 || topicBlocks.length > 0,
+  );
+
   return (
     <section
       className="asset-observation-page"
@@ -2737,12 +2859,12 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
         <input type="hidden" name="asset_type" defaultValue={assetType} />
       </form>
 
-      {!terminalSnapshot || error || loading ? (
+      {!terminalSnapshot || error ? (
         <div className="rwb-sticky-page-head">
           <header className="asset-page-head">
             <div className="asset-title-group">
               <div className="asset-title-row">
-                <a className="asset-back-link" href="#/assets" title="返回自选行情">
+                <a className="asset-back-link" href="#/assets" data-tooltip="返回自选行情">
                   ← 自选
                 </a>
                 <h1>{assetName || title}</h1>
@@ -2764,7 +2886,7 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
       </div>
 
       {drawerOpen ? (
-        <aside className="asset-list-drawer" aria-label="自选与持仓清单">
+        <aside ref={listDrawerAsideRef} className="asset-list-drawer" aria-label="自选与持仓清单">
           <GlassCard
             title="自选股与观察列表"
             elevated
@@ -2791,15 +2913,38 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
                 ))}
               </div>
             ) : null}
-            <form className="asset-list-filter" data-asset-list-filter="">
+            <form
+              className="asset-list-filter"
+              data-asset-list-filter=""
+              onSubmit={(e) => e.preventDefault()}
+            >
               <input
+                ref={listFilterInputRef}
                 name="query"
                 type="search"
                 className="rwb-input"
                 data-asset-list-query=""
+                aria-label="筛选自选股"
                 placeholder="输入代码筛选"
                 autoComplete="off"
+                value={listFilterQuery}
+                onChange={(e) => setListFilterQuery(e.currentTarget.value)}
               />
+              {listFilterQuery ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-asset-list-filter-clear=""
+                  aria-label="清空自选筛选"
+                  onClick={() => {
+                    setListFilterQuery('');
+                    listFilterInputRef.current?.focus?.({ preventScroll: true });
+                  }}
+                >
+                  清空
+                </Button>
+              ) : null}
             </form>
             <form className="asset-watchlist-create" data-asset-watchlist-create="">
               <input
@@ -2820,49 +2965,84 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
               listsJson={listsJson}
               onImportWatchlist={onImportWatchlist}
             />
-            {watchlistItems.length > 0 ? (
-              <div className="asset-watchlist-items">
-                {watchlistItems.map((item) => (
-                  <button
-                    key={`${item.listName || 'default'}-${item.symbol}`}
-                    type="button"
-                    className={`asset-watchlist-row${item.active || item.symbol === symbol ? ' is-active' : ''}`}
-                    data-asset-watchlist-symbol={item.symbol}
-                    data-asset-list-code={item.symbol}
-                    onClick={onSelectSymbol ? () => onSelectSymbol(item.symbol) : undefined}
-                  >
-                    <div className="asset-watchlist-title">
-                      <strong>{item.name}</strong>
-                      <span className="rwb-muted">{item.symbol}</span>
-                    </div>
-                    <div className="asset-watchlist-quote">
-                      {item.price ? <span>{item.price}</span> : null}
-                      {item.changePct ? (
-                        <span className={item.tone && item.tone !== 'flat' ? `tone-${item.tone}` : undefined}>
-                          {item.changePct}
-                        </span>
-                      ) : null}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <div className="rwb-muted">当前分组暂无标的，可上传或导入自选列表。</div>
-            )}
+            {(() => {
+              if (!watchlistItems.length) {
+                return <div className="rwb-muted">当前分组暂无标的，可上传或导入自选列表。</div>;
+              }
+              const q = listFilterQuery.trim().toUpperCase();
+              const filteredItems = q
+                ? watchlistItems.filter(
+                    (item) =>
+                      item.symbol.toUpperCase().includes(q) ||
+                      (item.name || '').toUpperCase().includes(q),
+                  )
+                : watchlistItems;
+              if (!filteredItems.length) {
+                return (
+                  <div className="asset-wl-filter-empty" role="status">
+                    <span>未匹配到「{listFilterQuery.trim()}」的自选标的</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-asset-list-filter-clear=""
+                      onClick={() => {
+                        setListFilterQuery('');
+                        listFilterInputRef.current?.focus?.({ preventScroll: true });
+                      }}
+                    >
+                      清空筛选
+                    </Button>
+                  </div>
+                );
+              }
+              return (
+                <div className="asset-watchlist-items">
+                  {filteredItems.map((item) => (
+                    <button
+                      key={`${item.listName || 'default'}-${item.symbol}`}
+                      type="button"
+                      className={`asset-watchlist-row${item.active || item.symbol === symbol ? ' is-active' : ''}`}
+                      data-asset-watchlist-symbol={item.symbol}
+                      data-asset-list-code={`${item.symbol.toUpperCase()} ${(item.name || '').toUpperCase()}`.trim()}
+                      onClick={onSelectSymbol ? () => onSelectSymbol(item.symbol) : undefined}
+                    >
+                      <div className="asset-watchlist-title">
+                        <strong>{item.name}</strong>
+                        <span className="rwb-muted">{item.symbol}</span>
+                      </div>
+                      <div className="asset-watchlist-quote">
+                        {item.price ? <span>{item.price}</span> : null}
+                        {item.changePct ? (
+                          <span className={item.tone && item.tone !== 'flat' ? `tone-${item.tone}` : undefined}>
+                            {item.changePct}
+                          </span>
+                        ) : null}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
           </GlassCard>
         </aside>
       ) : null}
 
-      {error ? (
+      {error && !hasCockpitData ? (
         <StateView variant="error" title="标的数据加载失败">
           <p>{error}</p>
         </StateView>
-      ) : loading ? (
+      ) : loading && !hasCockpitData ? (
         <StateView variant="loading" layout="split" title="正在加载标的工作台">
           <p>正在同步 {symbol || '标的'} 行情与研究数据。</p>
         </StateView>
       ) : (
         <>
+          {error ? (
+            <StatusBanner tone="danger" title="行情刷新异常">
+              {error}
+            </StatusBanner>
+          ) : null}
           <div className={`asset-wind-cockpit${terminalSnapshot || quoteMetrics.length > 0 || windMetrics.length > 0 ? ' has-rail' : ''}`}>
             <GlassSurface className="rwb-card asset-chart-card asset-cockpit-main">
               <KlineOverlayToolbar symbol={symbol} />
@@ -2984,7 +3164,7 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
                                 <div
                                   key={bar.label}
                                   className="asset-rail-bar-col"
-                                  title={`${bar.label}｜营收 ${bar.revenueText}｜归母净利 ${bar.profitText}`}
+                                  data-tooltip={`${bar.label}｜营收 ${bar.revenueText}｜归母净利 ${bar.profitText}`}
                                 >
                                   <div className="asset-rail-bar-pair">
                                     <span className="asset-bar-rev" style={{ height: `${bar.revPct}%` }} />
@@ -3007,7 +3187,7 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
                         {terminalSnapshot.profileRows.map((row) => (
                           <div key={row.label} className="asset-rail-profile-row">
                             <span className="asset-rail-k">{row.label}</span>
-                            <span className="asset-rail-pv" title={row.value}>{row.value}</span>
+                            <span className="asset-rail-pv" data-tooltip={row.value}>{row.value}</span>
                           </div>
                         ))}
                       </div>

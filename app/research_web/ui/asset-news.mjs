@@ -28,8 +28,8 @@ export function createAssetNewsController({ fetcher = (...args) => fetch(...args
       const expired = new Promise((_, reject) => { timer = setTimeout(() => { requestAbort.abort(); reject(new Error('资讯读取超时，请重试。')); }, timeoutMs); });
       const result = await Promise.race([(async () => {
         const canonical = view === 'news' ? shSzAsset(code) : null;
-        const toolName = view === 'announcements' ? 'get_intel_feed' : (canonical ? 'get_stock_news' : 'get_intel_feed');
-        const toolArgs = toolName === 'get_stock_news' ? { asset: canonical, limit: 50 } : { feed: view === 'announcements' ? 'announcements' : 'news', code };
+        const toolName = view === 'announcements' ? 'get_intel_feed' : (canonical ? 'get_financial_news' : 'get_intel_feed');
+        const toolArgs = toolName === 'get_financial_news' ? { asset: canonical, limit: 50 } : { feed: view === 'announcements' ? 'announcements' : 'news', code };
         const data = await executeDataTool(fetcher, toolName, toolArgs, { scope: 'intel', refresh, signal });
         if (data && typeof data === 'object' && !Array.isArray(data) && data.data_success === false) {
           throw new Error(`资讯读取失败（${data.limitations?.[0] || data.status || 'failed'}）`);

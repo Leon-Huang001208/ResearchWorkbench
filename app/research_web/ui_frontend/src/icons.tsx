@@ -41,6 +41,13 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
       <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" />
     </>
   ),
+  navReports: (
+    <>
+      <path d="M14 3.5H7.25A2.25 2.25 0 0 0 5 5.75v12.5a2.25 2.25 0 0 0 2.25 2.25h9.5A2.25 2.25 0 0 0 19 18.25V8.5L14 3.5Z" fill="currentColor" fillOpacity="0.11" />
+      <path d="M14 3.5V8.5h5" />
+      <path d="M8.5 12.25h7M8.5 15.75h4.75" />
+    </>
+  ),
   navCapability: (
     <>
       <rect x="3.5" y="3.5" width="7" height="7" rx="2" fill="currentColor" fillOpacity="0.13" />
@@ -213,6 +220,13 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
     <>
       <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.74v-.51a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
       <circle cx="12" cy="12" r="3" fill="currentColor" fillOpacity="0.16" />
+    </>
+  ),
+  info: (
+    <>
+      <circle cx="12" cy="12" r="9.25" fill="currentColor" fillOpacity="0.08" />
+      <path d="M12 11.25v4.5" />
+      <circle cx="12" cy="8.25" r="0.85" fill="currentColor" stroke="none" />
     </>
   ),
   sidebar: (

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseRoute } from '../../app/research_web/ui/core.mjs';
 import { createDisclosureState } from '../../app/research_web/ui/disclosures.mjs';
-import { createMarketWorkspace, renderMarketWorkspace } from '../../app/research_web/ui/market-dashboard.mjs';
+import { createFinancialCalendarController, renderFinancialCalendar } from '../../app/research_web/ui/market-calendar.mjs';
 import { renderModuleSidebar } from '../../app/research_web/ui/module-navigation.mjs';
 
 const clock = () => new Date('2026-11-07T16:30:00Z');
@@ -24,15 +24,15 @@ test('financial calendar is a direct market subpage and leaves existing market l
   assert.equal(route.marketView, 'calendar');
   assert.equal(parseRoute('#/market?view=quotes&board_id=BK1234').marketBoardId, 'BK1234');
   assert.match(renderModuleSidebar({ route }), /view=calendar" aria-current="page">财经日历/);
-  const html = renderMarketWorkspace({ calendar: { state: {} } }, route);
+  const html = renderFinancialCalendar({});
   assert.match(html, /<h1[^>]*>财经日历<\/h1>/);
   assert.doesNotMatch(html, /data-market-action="(?:pause|refresh)"/);
 });
 
-test('market workspace starts only same-origin calendar reads via DataHub official schedule tool', async () => {
+test('financial calendar controller starts only same-origin calendar reads via DataHub official schedule tool', async () => {
   const calls = [];
-  const controller = createMarketWorkspace({ api: { request: async (path, options) => { calls.push({ path, method: options.method, body: options.body }); return toolResult(); } }, now: clock, storage: null });
-  await controller.activate({ marketView: 'calendar' });
+  const controller = createFinancialCalendarController({ api: { request: async (path, options) => { calls.push({ path, method: options.method, body: options.body }); return toolResult(); } }, now: clock });
+  await controller.activate();
   controller.cancel();
   assert.equal(calls.length, 6);
   assert.ok(calls.every(c => c.path === '/data/tools/get_economic_calendar/execute' && c.method === 'POST' && c.body.scope === 'calendar' && c.body.arguments.scope === 'official_schedule'));

@@ -1021,8 +1021,8 @@ export function FinGPTWorkspace(props: FinGPTWorkspaceProps) {
         <GlassCard
           title={specialist.title || '专家深度研究模式'}
           subtitle={specialist.subtitle}
-          className="specialist-panel"
-          elevated
+          className="specialist-panel rwb-fingpt-calm-card"
+          compact
           actions={
             <Badge tone={specialist.confirmed ? 'success' : 'info'}>
               {specialist.confirmed ? '预算已确认' : '待确认预算'}
@@ -1126,7 +1126,8 @@ export function FinGPTWorkspace(props: FinGPTWorkspaceProps) {
             <GlassCard
               title="开始机构级投研协作"
               subtitle="选择研究模板、快捷技能或直接在下方输入问题。"
-              className="fingpt-landing-card"
+              className="fingpt-landing-card rwb-fingpt-calm-card"
+              compact
             >
               {landingRecipes.length > 0 ? (
                 <div className="fingpt-recipe-grid">

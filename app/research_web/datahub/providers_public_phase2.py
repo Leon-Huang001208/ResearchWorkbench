@@ -141,7 +141,9 @@ def _build_request(source: str, query: Any) -> tuple[str, dict[str, Any], dict[s
             if params.get("end_date"):
                 query_params["enddt"] = str(params["end_date"])
             return url, query_params, headers, "json"
-        cik = normalize_cik(params.get("cik") or params.get("code") or "0000320193")
+        cik = normalize_cik(
+            params.get("cik") or params.get("code") or params.get("asset") or "0000320193"
+        )
         if dataset == "companyfacts":
             url = f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
         else:

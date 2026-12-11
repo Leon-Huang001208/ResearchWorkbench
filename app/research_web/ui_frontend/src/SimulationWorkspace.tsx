@@ -1,9 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
   Button,
   Field,
-  GlassCard,
   RefreshButton,
   Select,
   StateView,
@@ -73,6 +72,19 @@ function sanitizeIframeSrc(url?: string | null): string | undefined {
   return safe;
 }
 
+const FRAMEWORK_DOMAIN_LABELS: Record<string, string> = {
+  COMMODITY: '大宗商品',
+  LIQUIDITY: '流动性',
+  INDUSTRY: '产业研究',
+  MACRO: '宏观',
+  STRATEGY: '策略',
+};
+
+function formatDomainLabel(domain: string): string {
+  const key = domain.trim().toUpperCase();
+  return FRAMEWORK_DOMAIN_LABELS[key] || domain;
+}
+
 function FrameworkHubView({
   title,
   subtitle,
@@ -82,6 +94,58 @@ function FrameworkHubView({
   subtitle?: string;
   items: FrameworkCatalogCard[];
 }) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedDomain, setSelectedDomain] = useState<string>('ALL');
+
+  const domains = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of items) {
+      const domain = (item.domain || '').trim();
+      if (!domain) continue;
+      counts.set(domain, (counts.get(domain) || 0) + 1);
+    }
+    return Array.from(counts.entries()).map(([id, count]) => ({
+      id,
+      label: formatDomainLabel(id),
+      count,
+    }));
+  }, [items]);
+
+  const activeDomain =
+    selectedDomain === 'ALL' || domains.some((d) => d.id === selectedDomain)
+      ? selectedDomain
+      : 'ALL';
+  const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
+
+  const filteredItems = useMemo(
+    () =>
+      items.filter((item) => {
+        if (activeDomain !== 'ALL' && (item.domain || '').trim() !== activeDomain) {
+          return false;
+        }
+        if (!normalizedQuery) return true;
+        const haystack = [
+          item.name,
+          item.question,
+          item.domain,
+          formatDomainLabel(item.domain || ''),
+          item.symbol,
+          item.slug,
+          ...(item.chain || []),
+        ]
+          .join(' ')
+          .toLocaleLowerCase();
+        return haystack.includes(normalizedQuery);
+      }),
+    [items, activeDomain, normalizedQuery],
+  );
+
+  const hasFilter = Boolean(normalizedQuery) || activeDomain !== 'ALL';
+  const clearFilters = () => {
+    setSearchQuery('');
+    setSelectedDomain('ALL');
+  };
+
   return (
     <section className="framework-hub" data-frameworks-hub="">
       <div className="rwb-sticky-page-head">
@@ -95,57 +159,139 @@ function FrameworkHubView({
             </p>
           </div>
           <div className="framework-hub-count">
-            <strong className="mono">{String(items.length).padStart(2, '0')}</strong>
-            <span>已注册框架</span>
+            <strong className="mono">{String(filteredItems.length).padStart(2, '0')}</strong>
+            <span>{hasFilter ? `匹配 / 共 ${items.length}` : '已注册框架'}</span>
           </div>
         </header>
       </div>
       <ThesisSandboxPanel />
-      <div className="framework-card-grid">
-        {items.map((item) => {
-          const href = sanitizeHref(`#/frameworks/${encodeURIComponent(item.slug)}`) || '#/frameworks';
-          return (
-            <a
-              key={item.slug}
-              className="framework-card"
-              href={href}
-              data-framework-card={item.slug}
+      <div className="framework-hub-toolbar" data-framework-hub-filters="">
+        <label className="rwb-search-box framework-search-box">
+          <ShellIcon name="search" />
+          <input
+            type="search"
+            name="framework_q"
+            maxLength={120}
+            aria-label="搜索研究框架"
+            placeholder="搜索框架名称、核心问题、领域或传导链…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.currentTarget.value)}
+          />
+          {searchQuery ? (
+            <button
+              type="button"
+              className="rwb-search-clear"
+              aria-label="清空研究框架搜索"
+              data-framework-search-clear=""
+              onClick={() => setSearchQuery('')}
             >
-              <div className="framework-card-top">
-                <span className="framework-symbol">{item.symbol}</span>
-                <Badge size="sm">{`V${item.version || '—'}`}</Badge>
-              </div>
-              <div className="framework-card-body">
-                <span className="eyebrow">{item.domain}</span>
-                <h2>{item.name}</h2>
-                <p>{item.question}</p>
-              </div>
-              <div className="framework-card-chain">
-                {item.chain.map((part) => (
-                  <span key={`${item.slug}-${part}`}>{part}</span>
-                ))}
-              </div>
-              <footer>
-                <span>
-                  状态 <strong>{item.status || '等待服务'}</strong>
-                </span>
-                <span>
-                  覆盖{' '}
-                  <strong className="mono">
-                    {item.coverage == null ? '—' : `${item.coverage}%`}
-                  </strong>
-                </span>
-                <span>
-                  更新 <strong className="mono">{item.updatedAt || '—'}</strong>
-                </span>
-                <span className="framework-card-arrow" aria-hidden="true">
-                  →
-                </span>
-              </footer>
-            </a>
-          );
-        })}
+              <ShellIcon name="close" />
+            </button>
+          ) : null}
+        </label>
+        {domains.length > 0 ? (
+          <div className="framework-filter-pills" role="group" aria-label="研究框架领域筛选">
+            <button
+              type="button"
+              className={`framework-filter-pill${activeDomain === 'ALL' ? ' is-active' : ''}`}
+              aria-pressed={activeDomain === 'ALL'}
+              data-framework-domain="ALL"
+              onClick={() => setSelectedDomain('ALL')}
+            >
+              <span>全部</span>
+              <span className="framework-filter-count">{items.length}</span>
+            </button>
+            {domains.map((dom) => {
+              const active = activeDomain === dom.id;
+              return (
+                <button
+                  key={dom.id}
+                  type="button"
+                  className={`framework-filter-pill${active ? ' is-active' : ''}`}
+                  aria-pressed={active}
+                  data-framework-domain={dom.id}
+                  onClick={() => setSelectedDomain(active ? 'ALL' : dom.id)}
+                >
+                  <span>{dom.label}</span>
+                  <span className="framework-filter-count">{dom.count}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
+      {filteredItems.length > 0 ? (
+        <div className="framework-card-grid">
+          {filteredItems.map((item) => {
+            const href =
+              sanitizeHref(`#/frameworks/${encodeURIComponent(item.slug)}`) || '#/frameworks';
+            return (
+              <a
+                key={item.slug}
+                className="framework-card"
+                href={href}
+                data-framework-card={item.slug}
+              >
+                <div className="framework-card-top">
+                  <span className="framework-symbol">{item.symbol}</span>
+                  <Badge size="sm">{`V${item.version || '—'}`}</Badge>
+                </div>
+                <div className="framework-card-body">
+                  <span className="eyebrow">{item.domain}</span>
+                  <h2>{item.name}</h2>
+                  <p>{item.question}</p>
+                </div>
+                <div className="framework-card-chain">
+                  {item.chain.map((part) => (
+                    <span key={`${item.slug}-${part}`}>{part}</span>
+                  ))}
+                </div>
+                <footer>
+                  <span>
+                    状态 <strong>{item.status || '等待服务'}</strong>
+                  </span>
+                  <span>
+                    覆盖{' '}
+                    <strong className="mono">
+                      {item.coverage == null ? '—' : `${item.coverage}%`}
+                    </strong>
+                  </span>
+                  <span>
+                    更新 <strong className="mono">{item.updatedAt || '—'}</strong>
+                  </span>
+                  <span className="framework-card-arrow" aria-hidden="true">
+                    →
+                  </span>
+                </footer>
+              </a>
+            );
+          })}
+        </div>
+      ) : (
+        <StateView
+          variant="empty"
+          title={hasFilter ? '未找到匹配的研究框架' : '暂无已注册研究框架'}
+          action={
+            hasFilter ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-framework-clear-filters=""
+                onClick={clearFilters}
+              >
+                清空筛选
+              </Button>
+            ) : undefined
+          }
+        >
+          <p>
+            {hasFilter
+              ? '当前搜索关键词或领域筛选无匹配结果，可清空筛选条件查看全部框架。'
+              : '服务端注册研究框架后将在此列出。'}
+          </p>
+        </StateView>
+      )}
     </section>
   );
 }
@@ -364,12 +510,25 @@ function FrameworkDetailView({
   if (!matchedItem && !detail && frameworks.status !== 'loading') {
     return (
       <section className="framework-not-found">
-        <span className="eyebrow">FRAMEWORK NOT FOUND</span>
-        <h1>研究框架不存在</h1>
-        <p>当前注册的研究框架未包含该标识。</p>
-        <a className="rwb-button" data-variant="secondary" href="#/frameworks">
-          返回研究框架
-        </a>
+        <div className="rwb-sticky-page-head">
+          <nav className="embedded-toolbar" aria-label="框架导航">
+            <a className="framework-back" href="#/frameworks">
+              ← 研究框架
+            </a>
+            <span className="rwb-muted">研究框架不存在</span>
+          </nav>
+        </div>
+        <StateView
+          variant="empty"
+          title="研究框架不存在"
+          action={
+            <a className="rwb-button" data-variant="secondary" href="#/frameworks">
+              返回研究框架
+            </a>
+          }
+        >
+          <p>当前注册的研究框架未包含该标识。</p>
+        </StateView>
       </section>
     );
   }
@@ -377,6 +536,14 @@ function FrameworkDetailView({
   if (frameworks.status === 'loading' && !detail) {
     return (
       <section className="framework-loading" role="status">
+        <div className="rwb-sticky-page-head">
+          <nav className="embedded-toolbar" aria-label="框架导航">
+            <a className="framework-back" href="#/frameworks">
+              ← 研究框架
+            </a>
+            <span className="rwb-muted">{matchedItem?.name || '读取框架'}</span>
+          </nav>
+        </div>
         <StateView variant="loading" layout="detail" title={`正在读取${matchedItem?.name || '框架详情'}…`} busy>
           <p>正在校验最新研究快照与交互协议。</p>
         </StateView>
@@ -387,13 +554,26 @@ function FrameworkDetailView({
   if (frameworks.status === 'error' && !detail) {
     return (
       <section className="framework-not-found" role="alert">
+        <div className="rwb-sticky-page-head">
+          <nav className="embedded-toolbar" aria-label="框架导航">
+            <a className="framework-back" href="#/frameworks">
+              ← 研究框架
+            </a>
+            <span className="rwb-muted">{matchedItem?.name || '框架详情'}</span>
+          </nav>
+        </div>
         <StateView
           variant="error"
           title="框架数据暂时不可用"
           action={
-            <Button type="button" variant="secondary" data-framework-retry="" onClick={onRetry}>
-              重新读取
-            </Button>
+            <div className="sim-actions-row">
+              <Button type="button" variant="secondary" data-framework-retry="" onClick={onRetry}>
+                重新读取
+              </Button>
+              <a className="rwb-button" data-variant="ghost" href="#/frameworks">
+                返回研究框架
+              </a>
+            </div>
           }
         >
           <p>{frameworks.error || '请稍后刷新。'}</p>
@@ -405,7 +585,23 @@ function FrameworkDetailView({
   if (!detail) {
     return (
       <section className="framework-not-found" role="status">
-        <StateView variant="empty" title="框架快照尚未生成">
+        <div className="rwb-sticky-page-head">
+          <nav className="embedded-toolbar" aria-label="框架导航">
+            <a className="framework-back" href="#/frameworks">
+              ← 研究框架
+            </a>
+            <span className="rwb-muted">{matchedItem?.name || '框架详情'}</span>
+          </nav>
+        </div>
+        <StateView
+          variant="empty"
+          title="框架快照尚未生成"
+          action={
+            <a className="rwb-button" data-variant="secondary" href="#/frameworks">
+              返回研究框架
+            </a>
+          }
+        >
           <p>服务端完成首次采集后再显示数据，不使用浏览器样例冒充实时结果。</p>
         </StateView>
       </section>
@@ -426,39 +622,41 @@ function FrameworkDetailView({
         <span id={`framework-${anchor}`} className="sr-only" aria-hidden="true" />
       ) : null}
 
+      <div className="rwb-sticky-page-head">
+        <nav className="embedded-toolbar" aria-label="框架导航">
+          <a className="framework-back" href="#/frameworks">
+            ← 研究框架
+          </a>
+          <span className="rwb-muted">
+            {detail.native
+              ? `原生数据快照 · ${detail.asOf || '尚无观测'} · ${detail.revision.slice(0, 8)}`
+              : `静态导入 · ${detail.importedAt || '2026-10-14'}`}
+          </span>
+          {detail.native ? (
+            <RefreshButton
+              size="sm"
+              label="刷新快照"
+              data-framework-retry=""
+              onClick={onRetry}
+            />
+          ) : null}
+          <a
+            className="embedded-open-link"
+            href={safeOpenHref}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`在新标签页打开${detail.name}`}
+          >
+            ↗ 打开
+          </a>
+        </nav>
+      </div>
+
       {frameworks.status === 'error' && frameworks.error ? (
         <StatusBanner tone="warning" title="刷新失败，保留上次快照">
           {frameworks.error}
         </StatusBanner>
       ) : null}
-
-      <nav className="embedded-toolbar" aria-label="框架导航">
-        <a className="framework-back" href="#/frameworks">
-          ← 研究框架
-        </a>
-        <span className="rwb-muted">
-          {detail.native
-            ? `原生数据快照 · ${detail.asOf || '尚无观测'} · ${detail.revision.slice(0, 8)}`
-            : `静态导入 · ${detail.importedAt || '2026-10-14'}`}
-        </span>
-        {detail.native ? (
-          <RefreshButton
-            size="sm"
-            label="刷新快照"
-            data-framework-retry=""
-            onClick={onRetry}
-          />
-        ) : null}
-        <a
-          className="embedded-open-link"
-          href={safeOpenHref}
-          target="_blank"
-          rel="noreferrer"
-          aria-label={`在新标签页打开${detail.name}`}
-        >
-          ↗ 打开
-        </a>
-      </nav>
 
       <div className="embedded-native-layout">
         <div className="embedded-iframe-wrap" key={detail.slug}>
@@ -584,7 +782,10 @@ function EtfPaperView({
         ) : null}
       </StatusBanner>
 
-      <GlassCard title="运行工程验证回放" compact>
+      <section className="sim-ops-section">
+        <div className="sim-ops-section-head">
+          <h2>运行工程验证回放</h2>
+        </div>
         <form
           data-etf-replay=""
           className="sim-etf-form"
@@ -641,14 +842,14 @@ function EtfPaperView({
             </Field>
           </div>
         ) : null}
-      </GlassCard>
+      </section>
 
       {result ? (
-        <GlassCard
-          title={`模拟结果 · ${result.version}`}
-          subtitle={`数据来源：${result.dataSource} · 截止：${result.dataCutoff} · 工程输入`}
-          className="desk-result"
-        >
+        <section className="sim-ops-section desk-result">
+          <div className="sim-ops-section-head">
+            <h2>{`模拟结果 · ${result.version}`}</h2>
+            <p className="rwb-muted">{`数据来源：${result.dataSource} · 截止：${result.dataCutoff} · 工程输入`}</p>
+          </div>
           <div className="sim-result-stack">
             {result.ledgerGapDay ? (
               <StatusBanner tone="warning">
@@ -698,7 +899,10 @@ function EtfPaperView({
 
             {result.reconciliationJson ? (
               <details className="sim-disclosure">
-                <summary>信号、裁决、成交与资金对账</summary>
+                <summary>
+                  <ShellIcon name="chevronDown" className="sim-disclosure-chevron" />
+                  <span>信号、裁决、成交与资金对账</span>
+                </summary>
                 <pre className="rwb-md-pre">{result.reconciliationJson}</pre>
               </details>
             ) : null}
@@ -720,7 +924,7 @@ function EtfPaperView({
               </p>
             ) : null}
           </div>
-        </GlassCard>
+        </section>
       ) : (
         <StateView variant="empty" title="尚无模拟结果">
           <p>输入校验、计算和账本保存完成后显示结果。页面打开不会联网取数或执行策略。</p>
@@ -889,7 +1093,10 @@ function StrategyValidationView({
         </header>
       </div>
 
-      <GlassCard title="冻结行情" compact>
+      <section className="sim-ops-section">
+        <div className="sim-ops-section-head">
+          <h2>冻结行情</h2>
+        </div>
         <form
           data-strategy-import=""
           className="sim-inline-form"
@@ -919,9 +1126,12 @@ function StrategyValidationView({
         {strategies.selectedFileName ? (
           <p className="rwb-muted">选定 {strategies.selectedFileName}</p>
         ) : null}
-      </GlassCard>
+      </section>
 
-      <GlassCard title="配置验证" compact>
+      <section className="sim-ops-section">
+        <div className="sim-ops-section-head">
+          <h2>配置验证</h2>
+        </div>
         <form
           data-strategy-config=""
           className="sim-strategy-form"
@@ -1055,9 +1265,12 @@ function StrategyValidationView({
             </Button>
           </div>
         </form>
-      </GlassCard>
+      </section>
 
-      <GlassCard title="验证历史" data-strategy-history="" compact>
+      <section className="sim-ops-section" data-strategy-history="">
+        <div className="sim-ops-section-head">
+          <h2>验证历史</h2>
+        </div>
         <DataTable
           columns={historyColumns}
           rows={historyRows}
@@ -1070,15 +1283,15 @@ function StrategyValidationView({
             正在读取验证结果…
           </p>
         ) : null}
-      </GlassCard>
+      </section>
 
       {detail ? (
         <>
-          <GlassCard
-            title="验证结果"
-            subtitle={`${detail.datasetName} · 第 ${detail.horizon} 个交易日 · ${detail.createdAt}`}
-            data-strategy-result=""
-          >
+          <section className="sim-ops-section" data-strategy-result="">
+            <div className="sim-ops-section-head">
+              <h2>验证结果</h2>
+              <p className="rwb-muted">{`${detail.datasetName} · 第 ${detail.horizon} 个交易日 · ${detail.createdAt}`}</p>
+            </div>
             <div className="sim-result-stack">
               <p className="rwb-muted">
                 下跌率以有完整后续行情的事件为分母。卖出胜率比较同一事件次日开盘卖出与持有至指定期限收盘卖出，平局计入分母。相似对照只使用信号当日及之前的数据配对。
@@ -1095,7 +1308,10 @@ function StrategyValidationView({
               ) : null}
               {detail.configurationRows?.length ? (
                 <details className="sim-disclosure" data-strategy-run-configuration="">
-                  <summary>本次运行参数</summary>
+                  <summary>
+                    <ShellIcon name="chevronDown" className="sim-disclosure-chevron" />
+                    <span>本次运行参数</span>
+                  </summary>
                   <dl className="sim-metrics-grid">
                     {detail.configurationRows.map((row) => (
                       <div key={row.label} className="sim-metric-card">
@@ -1107,9 +1323,12 @@ function StrategyValidationView({
                 </details>
               ) : null}
             </div>
-          </GlassCard>
+          </section>
 
-          <GlassCard title="逐笔验证结果" data-strategy-events="">
+          <section className="sim-ops-section" data-strategy-events="">
+            <div className="sim-ops-section-head">
+              <h2>逐笔验证结果</h2>
+            </div>
             <div className="sim-result-stack">
               <Field label="筛选策略" id="strategy-event-rule">
                 {(attrs) => (
@@ -1175,7 +1394,7 @@ function StrategyValidationView({
                 </div>
               ) : null}
             </div>
-          </GlassCard>
+          </section>
         </>
       ) : null}
     </section>

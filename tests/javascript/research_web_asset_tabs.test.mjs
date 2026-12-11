@@ -195,7 +195,7 @@ async function buildBridgeSandbox({ assetDataHub, personalState, getState, asset
   const toNum = (v) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
   return new Function(
     'assetDataHub', 'personalState', 'getState', 'assetChart', 'cleanSecurityName', 'normalizeAssetSymbol', 'detectAssetType', 'lookupCatalogAsset', 'appendLiveQuoteBar', 'toNum', 'computeEightMonthVisibleBars', 'enrichBarsForChips', 'deriveShareBasis', 'buildTerminalQuote',
-    `const emptyAssetHistory = Object.freeze([]); let configuredAssetHistory = null; let configuredAssetSignature = ''; let eventMarkersEnabled = false; ${functions}; return { metadata: terminalMetadata, configure: configureTerminal };`,
+    `const emptyAssetHistory = Object.freeze([]); let configuredAssetHistory = null; let configuredAssetSignature = ''; let eventMarkersEnabled = false; const klineOverlays = { volume_anomaly: false, platform_breakout: false, chanlun_stroke: false, morphology: false, event_markers: false }; ${functions}; return { metadata: terminalMetadata, configure: configureTerminal };`,
   )(
     assetDataHub,
     personalState,

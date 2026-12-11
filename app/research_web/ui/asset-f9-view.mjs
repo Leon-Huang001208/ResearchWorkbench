@@ -5,6 +5,7 @@
  */
 
 import { safeLog } from './core.mjs';
+import { cleanSecurityName } from './asset-datahub.mjs';
 
 const SAFE_HTTP_RE = /^https?:\/\//i;
 
@@ -20,14 +21,332 @@ const F9_TABS = [
 ];
 
 const RESONANCE_DIMS = [
-  { index: '01', id: 'fundamental', title: '基本面与经营', tag: '公司阿尔法', factors: '营收/利润增速、ROE、毛利率、现金流与估值分位' },
-  { index: '02', id: 'prosperity', title: '行业景气度', tag: '中观贝塔', factors: '高频量价、库存周期、CapEx 斜率与同业验证' },
-  { index: '03', id: 'capital', title: '资金与筹码', tag: '资金博弈', factors: '主力净流向、筹码峰重心、融资融券与套牢盘结构' },
-  { index: '04', id: 'policy', title: '政策与事件', tag: '事件窗口', factors: '产业政策、财报/分红/回购/解禁与公告催化' },
-  { index: '05', id: 'sentiment', title: '情绪与题材', tag: '主线情绪', factors: '板块拥挤度、市场主线共振与预期差变化' },
-  { index: '06', id: 'technical', title: '量价与技术', tag: '量价择时', factors: '均线结构、平台突破、缠论笔形态与动量强弱' },
-  { index: '07', id: 'macro_risk', title: '系统性风险', tag: '风险底线', factors: '大盘 ERP、市场宽度、宏观流动性与回撤约束' },
+  { index: '01', id: 'fundamental', title: '基本面与经营', tag: '公司阿尔法', factors: '营收/利润增速、ROE、毛利率与估值水位' },
+  { index: '02', id: 'prosperity', title: '行业景气度', tag: '中观贝塔', factors: '机构研报覆盖、毛利率水平与中期趋势' },
+  { index: '03', id: 'capital', title: '资金与筹码', tag: '资金博弈', factors: '主力净流向、融资余额变动与量能重心' },
+  { index: '04', id: 'policy', title: '政策与事件', tag: '事件窗口', factors: '近30日财报/分红/回购/增减持公告与资讯催化' },
+  { index: '05', id: 'sentiment', title: '情绪与题材', tag: '主线情绪', factors: '5/20日动量强弱、换手活跃度与60日分位' },
+  { index: '06', id: 'technical', title: '量价与技术', tag: '量价择时', factors: 'MA5/MA20/MA60 均线结构、箱体位置与量价配合' },
+  { index: '07', id: 'macro_risk', title: '系统性风险', tag: '风险底线', factors: '60日最大回撤、20日年化波动与高位风险约束' },
 ];
+
+const clampScore = (val) => Math.max(5, Math.min(98, Math.round(val)));
+
+function scoreToneAndLabel(score) {
+  if (score === null || score === undefined) return { tone: 'muted', label: '待取得' };
+  if (score >= 75) return { tone: 'up', label: '强共振' };
+  if (score >= 60) return { tone: 'mid', label: '偏强' };
+  if (score >= 45) return { tone: 'flat', label: '中性' };
+  return { tone: 'down', label: '偏弱' };
+}
+
+/**
+ * Compute transparent, traceable 7-dimension resonance scores strictly from
+ * real DataHub snapshot fields. Missing dimensions remain `score: null`.
+ */
+export function computeSevenDimensionResonance(dh = {}) {
+  const quote = dh?.quote || {};
+  const bars = Array.isArray(dh?.klineRows) ? dh.klineRows.filter((b) => toNum(b?.close) !== null) : [];
+  const financials = Array.isArray(dh?.financials) ? dh.financials : [];
+  const fundFlow = Array.isArray(dh?.fundFlow) ? dh.fundFlow : [];
+  const margin = Array.isArray(dh?.margin) ? dh.margin : [];
+  const announcements = Array.isArray(dh?.announcements) ? dh.announcements : [];
+  const news = Array.isArray(dh?.news) ? dh.news : [];
+  const research = Array.isArray(dh?.research) ? dh.research : [];
+
+  const closes = bars.map((b) => toNum(b.close));
+  const latestClose = toNum(quote.close ?? quote.price ?? quote['收盘']) ?? closes.at(-1) ?? null;
+  const avgSlice = (arr, n) => {
+    if (arr.length < n) return null;
+    let sum = 0;
+    for (let i = arr.length - n; i < arr.length; i += 1) sum += arr[i];
+    return sum / n;
+  };
+  const retOver = (n) => {
+    if (closes.length <= n || latestClose === null) return null;
+    const base = closes[closes.length - 1 - n];
+    return base > 0 ? ((latestClose - base) / base) * 100 : null;
+  };
+
+  // 01 基本面与经营
+  const fin0 = financials[0] || {};
+  const revYoy = toNum(fin0.TOTALOPERATEREVETZ ?? fin0.REVENUE_YOY ?? fin0.YSTZ ?? fin0['营业总收入同比增长']);
+  const npYoy = toNum(fin0.PARENTNETPROFITTZ ?? fin0.NETPROFIT_YOY ?? fin0.SJLTZ ?? fin0['归属净利润同比增长']);
+  const roe = toNum(fin0.ROEJQ ?? fin0.ROE_DILUTED ?? fin0.ROE ?? fin0['净资产收益率']);
+  const grossMargin = toNum(fin0.XSMLL ?? fin0.GROSS_PROFIT_RATIO ?? fin0['销售毛利率']);
+  const pe = toNum(quote.pe_ttm ?? quote.pe ?? quote['市盈率(动)'] ?? quote['市盈率']);
+  const pb = toNum(quote.pb ?? quote['市净率']);
+  let dim01 = { score: null, evidence: '待加载财务与估值指标' };
+  if (revYoy !== null || npYoy !== null || roe !== null || pe !== null) {
+    let s = 54;
+    const notes = [];
+    if (revYoy !== null) {
+      s += revYoy >= 20 ? 15 : revYoy >= 5 ? 8 : revYoy < -10 ? -14 : revYoy < 0 ? -6 : 2;
+      notes.push(`营收同比 ${revYoy >= 0 ? '+' : ''}${revYoy.toFixed(1)}%`);
+    }
+    if (npYoy !== null) {
+      s += npYoy >= 20 ? 16 : npYoy >= 5 ? 9 : npYoy < -15 ? -16 : npYoy < 0 ? -7 : 2;
+      notes.push(`净利同比 ${npYoy >= 0 ? '+' : ''}${npYoy.toFixed(1)}%`);
+    }
+    if (roe !== null) {
+      s += roe >= 15 ? 11 : roe >= 8 ? 5 : roe < 0 ? -12 : -2;
+      notes.push(`ROE ${roe.toFixed(1)}%`);
+    }
+    if (pe !== null && pe > 0) {
+      s += pe <= 22 ? 6 : pe >= 80 ? -8 : 0;
+      notes.push(`PE ${pe.toFixed(1)}`);
+    } else if (pb !== null && pb > 0) {
+      notes.push(`PB ${pb.toFixed(2)}`);
+    }
+    dim01 = { score: clampScore(s), evidence: notes.join(' · ') };
+  }
+
+  // 02 行业景气度（基于研报热度 + 毛利率水平 + 60日中期趋势）
+  const ret60 = retOver(60);
+  let dim02 = { score: null, evidence: '缺少研报/毛利率及中期数据，暂无景气度判断' };
+  if (research.length > 0 || grossMargin !== null || ret60 !== null) {
+    let s = 52;
+    const notes = [];
+    if (research.length > 0) {
+      s += research.length >= 10 ? 14 : research.length >= 4 ? 8 : 3;
+      notes.push(`近期机构研报 ${research.length} 篇`);
+    }
+    if (grossMargin !== null) {
+      s += grossMargin >= 40 ? 12 : grossMargin >= 20 ? 5 : grossMargin < 10 ? -8 : 0;
+      notes.push(`毛利率 ${grossMargin.toFixed(1)}%`);
+    }
+    if (ret60 !== null) {
+      s += ret60 >= 15 ? 14 : ret60 >= 3 ? 7 : ret60 <= -15 ? -14 : ret60 < 0 ? -5 : 0;
+      notes.push(`60日趋势 ${ret60 >= 0 ? '+' : ''}${ret60.toFixed(1)}%`);
+    }
+    dim02 = { score: clampScore(s), evidence: notes.join(' · ') };
+  }
+
+  // 03 资金与筹码
+  const recentFlows = fundFlow.slice(-5).map((r) => toNum(r.main_net_inflow ?? r.net_inflow ?? r['主力净流入'])).filter((v) => v !== null);
+  const flowSum = recentFlows.length ? recentFlows.reduce((a, b) => a + b, 0) : null;
+  const marginBalances = margin.slice(-6).map((r) => toNum(r.rzye ?? r.financing_balance ?? r['融资余额'])).filter((v) => v !== null);
+  const marginChgPct =
+    marginBalances.length >= 2 && marginBalances[0] > 0
+      ? ((marginBalances.at(-1) - marginBalances[0]) / marginBalances[0]) * 100
+      : null;
+  const vols = bars.map((b) => toNum(b.volume)).filter((v) => v !== null && v >= 0);
+  const avgV5 = avgSlice(vols, 5);
+  const avgV20 = avgSlice(vols, 20);
+  const volRatio5 = avgV5 !== null && avgV20 > 0 ? avgV5 / avgV20 : null;
+  const vwap60 = avgSlice(closes, Math.min(60, closes.length));
+  let dim03 = { score: null, evidence: '主力资金与筹码量能数据未就绪' };
+  if (flowSum !== null || marginChgPct !== null || (volRatio5 !== null && vwap60 !== null && latestClose !== null)) {
+    let s = 52;
+    const notes = [];
+    if (flowSum !== null) {
+      s += flowSum > 0 ? 15 : flowSum < 0 ? -13 : 0;
+      const yi = flowSum / 1e8;
+      notes.push(`近${recentFlows.length}日主力 ${yi >= 0 ? '+' : ''}${Math.abs(yi) >= 0.1 ? `${yi.toFixed(2)}亿` : `${(flowSum / 1e4).toFixed(0)}万`}`);
+    }
+    if (marginChgPct !== null) {
+      s += marginChgPct > 1.5 ? 10 : marginChgPct < -1.5 ? -8 : 0;
+      notes.push(`融资余额 ${marginChgPct >= 0 ? '+' : ''}${marginChgPct.toFixed(2)}%`);
+    }
+    if (vwap60 !== null && vwap60 > 0 && latestClose !== null) {
+      const dev = ((latestClose - vwap60) / vwap60) * 100;
+      s += dev > 2 && dev < 20 ? 10 : dev < -8 ? -10 : 0;
+      notes.push(`相对60日均成本 ${dev >= 0 ? '+' : ''}${dev.toFixed(1)}%`);
+    }
+    if (volRatio5 !== null) {
+      s += volRatio5 >= 1.25 ? 6 : volRatio5 <= 0.7 ? -5 : 0;
+      notes.push(`5/20日量比 ${volRatio5.toFixed(2)}x`);
+    }
+    dim03 = { score: clampScore(s), evidence: notes.join(' · ') };
+  }
+
+  // 04 政策与事件
+  let dim04 = { score: null, evidence: '公告与资讯尚未加载，请稍候自动同步' };
+  const eventPool = [...announcements.slice(0, 20), ...news.slice(0, 15)];
+  if (eventPool.length > 0) {
+    const posRe = /回购|增持|分红|派息|预增|中标|签约|获批|突破|新高|盈利|超预期|股权激励/;
+    const negRe = /减持|质押|诉讼|问询|警示|预亏|亏损|违规|处罚|退市|立案|下滑/;
+    let pos = 0;
+    let neg = 0;
+    for (const item of eventPool) {
+      const t = String(item?.title || '');
+      if (posRe.test(t)) pos += 1;
+      if (negRe.test(t)) neg += 1;
+    }
+    const s = clampScore(56 + pos * 8 - neg * 11);
+    dim04 = {
+      score: s,
+      evidence: `近期公告 ${announcements.length} 条 · 资讯 ${news.length} 条 · 催化 ${pos} / 风险 ${neg}`,
+    };
+  }
+
+  // 05 情绪与题材
+  const ret5 = retOver(5);
+  const ret20 = retOver(20);
+  const recent60 = bars.slice(-60);
+  const hi60 = recent60.length >= 2 ? Math.max(...recent60.map((b) => toNum(b.high) ?? toNum(b.close) ?? -Infinity)) : null;
+  const lo60 = recent60.length >= 2 ? Math.min(...recent60.map((b) => toNum(b.low) ?? toNum(b.close) ?? Infinity)) : null;
+  const pct60 =
+    hi60 !== null && lo60 !== null && hi60 > lo60 && latestClose !== null
+      ? Math.max(0, Math.min(100, Math.round(((latestClose - lo60) / (hi60 - lo60)) * 100)))
+      : null;
+  let dim05 = { score: null, evidence: '缺少近期日线序列' };
+  if (ret5 !== null || ret20 !== null || pct60 !== null) {
+    let s = 52;
+    const notes = [];
+    if (ret5 !== null) {
+      s += ret5 >= 4 ? 12 : ret5 >= 0 ? 4 : ret5 <= -6 ? -12 : -4;
+      notes.push(`5日 ${ret5 >= 0 ? '+' : ''}${ret5.toFixed(1)}%`);
+    }
+    if (ret20 !== null) {
+      s += ret20 >= 10 ? 14 : ret20 >= 2 ? 7 : ret20 <= -10 ? -14 : ret20 < 0 ? -5 : 0;
+      notes.push(`20日 ${ret20 >= 0 ? '+' : ''}${ret20.toFixed(1)}%`);
+    }
+    if (pct60 !== null) {
+      s += pct60 >= 40 && pct60 <= 85 ? 8 : pct60 > 95 ? -4 : pct60 < 20 ? -8 : 0;
+      notes.push(`60日分位 ${pct60}%`);
+    }
+    dim05 = { score: clampScore(s), evidence: notes.join(' · ') };
+  }
+
+  // 06 量价与技术
+  const ma5 = avgSlice(closes, 5);
+  const ma20 = avgSlice(closes, 20);
+  const ma60 = avgSlice(closes, 60);
+  let dim06 = { score: null, evidence: '需要至少 20 个交易日 K 线' };
+  if (latestClose !== null && ma5 !== null && ma20 !== null) {
+    let s = 50;
+    const notes = [];
+    if (latestClose > ma5 && ma5 > ma20 && (ma60 === null || ma20 > ma60)) {
+      s += 26;
+      notes.push('均线多头排列');
+    } else if (latestClose > ma20) {
+      s += 12;
+      notes.push('站上 MA20');
+    } else if (latestClose < ma5 && ma5 < ma20 && (ma60 === null || ma20 < ma60)) {
+      s -= 22;
+      notes.push('均线空头排列');
+    } else {
+      s -= 8;
+      notes.push('位于 MA20 下方');
+    }
+    notes.push(`MA20 ${ma20.toFixed(2)}`);
+    if (ma60 !== null) notes.push(`MA60 ${ma60.toFixed(2)}`);
+    const last10 = bars.slice(-10);
+    let upVol = 0;
+    let downVol = 0;
+    for (const b of last10) {
+      const v = toNum(b.volume) || 0;
+      if (toNum(b.close) >= toNum(b.open)) upVol += v;
+      else downVol += v;
+    }
+    if (upVol + downVol > 0) {
+      const ratio = upVol / (upVol + downVol);
+      s += ratio >= 0.6 ? 12 : ratio <= 0.4 ? -10 : 0;
+      notes.push(`近10日阳量占比 ${Math.round(ratio * 100)}%`);
+    }
+    dim06 = { score: clampScore(s), evidence: notes.join(' · ') };
+  }
+
+  // 07 系统性风险（60日最大回撤 + 20日年化波动率）
+  let dim07 = { score: null, evidence: '缺少波动与回撤区间样本' };
+  if (recent60.length >= 15) {
+    let peak = -Infinity;
+    let maxDD = 0;
+    for (const b of recent60) {
+      const c = toNum(b.close);
+      if (c === null || c <= 0) continue;
+      if (c > peak) peak = c;
+      const dd = ((c - peak) / peak) * 100;
+      if (dd < maxDD) maxDD = dd;
+    }
+    const r20 = [];
+    const slice21 = closes.slice(-21);
+    for (let i = 1; i < slice21.length; i += 1) {
+      if (slice21[i - 1] > 0) r20.push(Math.log(slice21[i] / slice21[i - 1]));
+    }
+    let annVol = null;
+    if (r20.length >= 10) {
+      const mean = r20.reduce((a, b) => a + b, 0) / r20.length;
+      const variance = r20.reduce((a, b) => a + (b - mean) ** 2, 0) / (r20.length - 1);
+      annVol = Math.sqrt(variance) * Math.sqrt(252) * 100;
+    }
+    let s = 74;
+    s += maxDD >= -8 ? 14 : maxDD >= -15 ? 4 : maxDD <= -28 ? -28 : -12;
+    if (annVol !== null) {
+      s += annVol <= 25 ? 8 : annVol >= 55 ? -18 : annVol >= 40 ? -8 : 0;
+    }
+    dim07 = {
+      score: clampScore(s),
+      evidence: `60日最大回撤 ${maxDD.toFixed(1)}%${annVol !== null ? ` · 20日年化波动 ${annVol.toFixed(1)}%` : ''}`,
+    };
+  }
+
+  const byId = {
+    fundamental: dim01,
+    prosperity: dim02,
+    capital: dim03,
+    policy: dim04,
+    sentiment: dim05,
+    technical: dim06,
+    macro_risk: dim07,
+  };
+  const dims = RESONANCE_DIMS.map((def) => {
+    const calc = byId[def.id] || { score: null, evidence: '' };
+    const meta = scoreToneAndLabel(calc.score);
+    return {
+      ...def,
+      score: calc.score,
+      tone: meta.tone,
+      status: meta.label,
+      evidence: calc.evidence || def.factors,
+    };
+  });
+  const scored = dims.filter((d) => d.score !== null);
+  const composite = scored.length
+    ? Math.round(scored.reduce((acc, d) => acc + d.score, 0) / scored.length)
+    : null;
+  const compMeta = scoreToneAndLabel(composite);
+  return {
+    dims,
+    composite,
+    scoredCount: scored.length,
+    totalCount: dims.length,
+    tone: compMeta.tone,
+    label: compMeta.label,
+  };
+}
+
+function renderResonanceCardsHtml(res) {
+  const dimCards = res.dims
+    .map((dim) => {
+      const scoreText = dim.score === null ? '--' : String(dim.score);
+      const barHtml = dim.score === null
+        ? '<div class="rwb-f9-res-bar is-pending"><i></i></div>'
+        : `<div class="rwb-f9-res-bar"><i class="tone-${dim.tone}" style="width:${dim.score}%"></i></div>`;
+      return `<div class="rwb-f9-res-card${dim.score === null ? ' is-pending' : ''}" data-f9-res-dim="${dim.id}"><div class="rwb-f9-res-head"><span class="rwb-f9-res-idx">${dim.index}</span><strong>${escapeHtml(dim.title)}</strong><span class="rwb-f9-res-tag">${escapeHtml(dim.tag)}</span></div><div class="rwb-f9-res-score-row"><span class="rwb-f9-res-score tone-${dim.tone}">${scoreText}</span><span class="rwb-f9-res-status tone-${dim.tone}">${escapeHtml(dim.status)}</span></div>${barHtml}<p class="rwb-f9-res-factors">${escapeHtml(dim.evidence)}</p></div>`;
+    })
+    .join('');
+
+  const scored = res.dims.filter((d) => d.score !== null);
+  const missing = res.dims.filter((d) => d.score === null);
+  const sortedByScore = [...scored].sort((a, b) => b.score - a.score);
+  const strongest = sortedByScore[0] || null;
+  const weakest = sortedByScore.length > 1 ? sortedByScore.at(-1) : null;
+  const strongCount = scored.filter((d) => d.score >= 70).length;
+  const spectrumHtml = res.dims
+    .map((d) => {
+      const h = d.score === null ? 10 : Math.max(14, Math.min(100, d.score));
+      const tip = `${d.index} ${d.title}：${d.score === null ? '待取得' : `${d.score} 分（${d.status}）`}`;
+      return `<div class="rwb-f9-res-spec-col" data-tooltip="${escapeHtml(tip)}"><span class="rwb-f9-res-spec-val">${d.score === null ? '—' : d.score}</span><div class="rwb-f9-res-spec-track"><i class="tone-${d.tone}${d.score === null ? ' is-pending' : ''}" style="height:${h}%"></i></div><span class="rwb-f9-res-spec-idx">${d.index}</span></div>`;
+    })
+    .join('');
+  const jumpTab = missing.some((d) => d.id === 'fundamental')
+    ? { tab: 'financials', label: '补齐财务数据 →' }
+    : { tab: 'overview', label: '查看 F9 资料 →' };
+  const summaryCard = `<div class="rwb-f9-res-card rwb-f9-res-overview-card" data-f9-res-overview="1"><div class="rwb-f9-res-head"><span class="rwb-f9-res-idx">Σ</span><strong>共振结构总览</strong><span class="rwb-f9-res-tag">${res.scoredCount}/${res.totalCount} 维已量化</span></div><div class="rwb-f9-res-overview-body"><div class="rwb-f9-res-spectrum" role="img" aria-label="七维共振分值谱图">${spectrumHtml}</div><div class="rwb-f9-res-insights"><div class="rwb-f9-res-insight-row"><span>强共振维</span><strong>${strongCount} / ${scored.length || res.totalCount} 项</strong></div>${strongest ? `<div class="rwb-f9-res-insight-row"><span>最强催化</span><strong class="tone-${strongest.tone}">${escapeHtml(strongest.title)} · ${strongest.score}</strong></div>` : ''}${weakest ? `<div class="rwb-f9-res-insight-row"><span>相对偏弱</span><strong class="tone-${weakest.tone}">${escapeHtml(weakest.title)} · ${weakest.score}</strong></div>` : ''}${missing.length ? `<div class="rwb-f9-res-insight-row"><span>待补维度</span><strong>${escapeHtml(missing.map((d) => d.title).join('、'))}</strong></div>` : ''}<div class="rwb-f9-res-overview-foot"><button type="button" class="rwb-f9-link" data-f9-res-jump-tab="${jumpTab.tab}">${jumpTab.label}</button></div></div></div></div>`;
+  return `${dimCards}${summaryCard}`;
+}
 
 function escapeHtml(raw) {
   return String(raw ?? '')
@@ -250,9 +569,9 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
         ? ((closeNum - ycloseNum) / ycloseNum) * 100
         : toNum(quote?.['涨跌幅'] ?? quote?.change_pct);
 
-  const name = String(
+  const name = cleanSecurityName(
     quote?.['简称'] || quote?.name || profile?.SECURITY_NAME_ABBR || profile?.ORG_NAME || symbol || (ASSET_TYPE_BADGES[assetType] || '个股'),
-  ).trim();
+  );
   const quoteDate = fmtDate(quote?.['时间'] || quote?.date || dh?.quoteMeta?.asOf || latestBar?.date);
   const tone = changePctNum === null ? 'flat' : changePctNum > 0 ? 'up' : changePctNum < 0 ? 'down' : 'flat';
   const priceDecimals = isFundLike && closeNum !== null && Math.abs(closeNum) < 20 ? 4 : 2;
@@ -521,6 +840,21 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
           },
         ];
 
+  const rawOperations = Array.isArray(dh?.operations) ? dh.operations : [];
+  const operationsHighlights = [...rawOperations]
+    .filter((r) => r && (r.MAINPOINT_CONTENT || r.KEYWORD || r.KEY_CLASSIF))
+    .sort((a, b) => Number(String(b?.IS_POINT || '0') === '1') - Number(String(a?.IS_POINT || '0') === '1'))
+    .slice(0, 4)
+    .map((r) => {
+      const content = String(r.MAINPOINT_CONTENT || '').replace(/\s+/g, ' ').trim();
+      return {
+        category: String(r.KEY_CLASSIF || '经营要点').trim(),
+        keyword: String(r.KEYWORD || '').trim(),
+        isPoint: String(r.IS_POINT || '0') === '1',
+        snippet: content.length > 96 ? `${content.slice(0, 96).trimEnd()}…` : content,
+      };
+    });
+
   return {
     symbol,
     assetType,
@@ -533,6 +867,7 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
     marketStamp: marketStampFor(symbol, assetType),
     quoteDate: quoteDate !== '--' ? quoteDate : '',
     intro,
+    operationsHighlights,
     latestFinPeriod,
     latestHoldingPeriod,
     fundTopHoldings,
@@ -552,17 +887,8 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
   };
 }
 
-export function renderF9OverviewMarkup(model, { feedTab = 'news', loadingNews = false, loadingAnn = false } = {}) {
-  const isStock = !model.assetType || model.assetType === 'stock';
-  const isFundLike = model.assetType === 'fund' || model.assetType === 'etf';
-  const aiHtml = model.aiPrompts
-    .map(
-      (item) =>
-        `<button type="button" class="rwb-f9-ai-tile" data-f9-ai="${escapeHtml(item.id)}"><strong><span>${escapeHtml(item.title)}</span><em aria-hidden="true">AI 深研 ↗</em></strong><small>${escapeHtml(item.desc)}</small></button>`,
-    )
-    .join('');
-
-  const statsHtml = model.keyStats.length
+function renderF9OverviewStatsHtml(model) {
+  return model.keyStats.length
     ? model.keyStats
         .map(
           (row) =>
@@ -570,12 +896,25 @@ export function renderF9OverviewMarkup(model, { feedTab = 'news', loadingNews = 
         )
         .join('')
     : '<div class="rwb-f9-empty">暂无关键统计快照</div>';
+}
+
+export function renderF9OverviewMarkup(model, { feedTab = 'news', loadingNews = false, loadingAnn = false } = {}) {
+  const isStock = !model.assetType || model.assetType === 'stock';
+  const isFundLike = model.assetType === 'fund' || model.assetType === 'etf';
+  const aiHtml = model.aiPrompts
+    .map(
+      (item) =>
+        `<button type="button" class="rwb-f9-ai-tile" data-f9-ai="${escapeHtml(item.id)}"><strong><span>${escapeHtml(item.title)}</span><em aria-hidden="true">↗</em></strong><small>${escapeHtml(item.desc)}</small></button>`,
+    )
+    .join('');
+
+  const statsHtml = renderF9OverviewStatsHtml(model);
 
   const profileHtml = model.profileRows.length
     ? `<div class="rwb-f9-profile-list">${model.profileRows
         .map(
           (r) =>
-            `<div class="rwb-f9-profile-row"><span class="rwb-f9-kv-k">${escapeHtml(r.label)}</span><span class="rwb-f9-profile-v" title="${escapeHtml(r.value)}">${escapeHtml(r.value)}</span></div>`,
+            `<div class="rwb-f9-profile-row"><span class="rwb-f9-kv-k">${escapeHtml(r.label)}</span><span class="rwb-f9-profile-v" data-tooltip="${escapeHtml(r.value)}">${escapeHtml(r.value)}</span></div>`,
         )
         .join('')}</div>`
     : '';
@@ -629,7 +968,7 @@ export function renderF9OverviewMarkup(model, { feedTab = 'news', loadingNews = 
               <h3>${isFundLike ? '净值与收益统计' : '行情与区间统计'}</h3>
               ${model.quoteDate ? `<span class="rwb-f9-sec-meta">${escapeHtml(model.quoteDate)}</span>` : ''}
             </div>
-            <div class="rwb-f9-kv-grid">${statsHtml}</div>
+            <div class="rwb-f9-kv-grid" data-f9-kv-grid="1">${statsHtml}</div>
           </section>
           ${
             profileHtml
@@ -653,21 +992,33 @@ export function renderF9OverviewMarkup(model, { feedTab = 'news', loadingNews = 
     ? feedItems
         .map((item) => {
           const titleNode = item.href
-            ? `<a class="rwb-f9-feed-title" href="${escapeHtml(item.href)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</a>`
-            : `<span class="rwb-f9-feed-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</span>`;
+            ? `<a class="rwb-f9-feed-title" href="${escapeHtml(item.href)}" target="_blank" rel="noopener noreferrer" data-tooltip="${escapeHtml(item.title)}">${escapeHtml(item.title)}</a>`
+            : `<span class="rwb-f9-feed-title" data-tooltip="${escapeHtml(item.title)}">${escapeHtml(item.title)}</span>`;
           return `<div class="rwb-f9-feed-row"><span class="rwb-f9-feed-date">${escapeHtml(item.date)}</span>${titleNode}<span class="rwb-f9-feed-src">${escapeHtml(item.source)}</span></div>`;
         })
         .join('')
-    : `<div class="rwb-f9-empty">${isFeedLoading ? '正在同步实时数据…' : feedTab === 'announcements' ? '近 30 日暂无公司公告' : '暂无相关个股资讯'}</div>`;
+    : isFeedLoading
+      ? '<div class="rwb-inline-skel-rows" role="status" aria-label="正在同步实时动态"><span class="rwb-skel-bar" style="width:92%"></span><span class="rwb-skel-bar" style="width:78%"></span><span class="rwb-skel-bar" style="width:85%"></span><span class="rwb-skel-bar" style="width:68%"></span></div>'
+      : `<div class="rwb-f9-empty">${feedTab === 'announcements' ? '近 30 日暂无公司公告' : '暂无相关个股资讯'}</div>`;
 
   const barsHtml = model.miniBars.length
-    ? `<div class="rwb-f9-mini-chart" role="img" aria-label="营收与归母净利润趋势">${model.miniBars
+    ? `<div class="rwb-f9-mini-legend" aria-hidden="true"><span><i class="is-rev"></i>营业总收入</span><span><i class="is-np"></i>归母净利润</span></div><div class="rwb-f9-mini-chart" role="img" aria-label="营收与归母净利润趋势">${model.miniBars
         .map(
           (b) =>
-            `<div class="rwb-f9-bar-col" title="${escapeHtml(`${b.label}｜营收 ${b.revText}｜归母净利 ${b.npText}`)}"><div class="rwb-f9-bar-pair"><span class="rwb-f9-bar-rev" style="height:${b.revPct}%"></span><span class="rwb-f9-bar-np" style="height:${b.npPct}%"></span></div><span class="rwb-f9-bar-lbl">${escapeHtml(b.label)}</span></div>`,
+            `<div class="rwb-f9-bar-col" data-tooltip="${escapeHtml(`${b.label}｜营收 ${b.revText}｜归母净利 ${b.npText}`)}"><div class="rwb-f9-bar-pair"><span class="rwb-f9-bar-rev" style="height:${b.revPct}%"></span><span class="rwb-f9-bar-np" style="height:${b.npPct}%"></span></div><span class="rwb-f9-bar-lbl">${escapeHtml(b.label)}</span></div>`,
         )
         .join('')}</div>`
     : '';
+
+  const opsPreviewHtml =
+    Array.isArray(model.operationsHighlights) && model.operationsHighlights.length
+      ? `<div class="rwb-f9-ops-preview" aria-label="核心经营要点">${model.operationsHighlights
+          .map(
+            (op) =>
+              `<div class="rwb-f9-ops-item${op.isPoint ? ' is-key' : ''}"><div class="rwb-f9-ops-head"><span class="rwb-f9-ops-cat">${escapeHtml(op.category)}</span>${op.keyword && op.keyword !== op.category ? `<strong class="rwb-f9-ops-kw">${escapeHtml(op.keyword)}</strong>` : ''}${op.isPoint ? '<span class="rwb-f9-ops-flag">重点</span>' : ''}</div><p class="rwb-f9-ops-txt">${escapeHtml(op.snippet)}</p></div>`,
+          )
+          .join('')}</div>`
+      : '';
 
   return `
     <div class="rwb-f9-grid">
@@ -678,7 +1029,11 @@ export function renderF9OverviewMarkup(model, { feedTab = 'news', loadingNews = 
             <button type="button" class="rwb-f9-link" data-f9-tab="materials">完整档案 →</button>
           </div>
           <p class="rwb-f9-intro">${escapeHtml(model.intro || '暂无公司简介，可点击「完整档案」或刷新获取。')}</p>
-          <div class="rwb-f9-ai-grid" aria-label="AI 投研速览入口">${aiHtml}</div>
+          ${opsPreviewHtml}
+          <div class="rwb-f9-ai-block">
+            <div class="rwb-f9-ai-head"><span>AI 专题深研</span></div>
+            <div class="rwb-f9-ai-grid" aria-label="AI 投研速览入口">${aiHtml}</div>
+          </div>
         </section>
         <section class="rwb-f9-sec">
           <div class="rwb-f9-sec-head">
@@ -698,7 +1053,7 @@ export function renderF9OverviewMarkup(model, { feedTab = 'news', loadingNews = 
             <h3>关键统计</h3>
             ${model.latestFinPeriod ? `<span class="rwb-f9-sec-meta">${escapeHtml(model.latestFinPeriod)}</span>` : ''}
           </div>
-          <div class="rwb-f9-kv-grid">${statsHtml}</div>
+          <div class="rwb-f9-kv-grid" data-f9-kv-grid="1">${statsHtml}</div>
         </section>
         <section class="rwb-f9-sec">
           <div class="rwb-f9-sec-head">
@@ -742,8 +1097,8 @@ function renderSubItems(items, emptyText) {
 }
 
 const FIN_PERIOD_FILTERS = Object.freeze([
-  { id: 'all', label: '全部报告期', suffix: '' },
-  { id: 'fy', label: '仅年报', suffix: '-12-31' },
+  { id: 'all', label: '全部', suffix: '' },
+  { id: 'fy', label: '年报', suffix: '-12-31' },
   { id: 'q3', label: '三季报', suffix: '-09-30' },
   { id: 'h1', label: '中报', suffix: '-06-30' },
   { id: 'q1', label: '一季报', suffix: '-03-31' },
@@ -983,7 +1338,9 @@ export function buildF9FinancialsChartOption(rawRows = [], palette = {}, periodF
 export function renderF9SubTabMarkup(tabId, dh = {}, { finPeriod = 'all' } = {}) {
   const errors = dh?.errors || {};
   const loading = Boolean(dh?.loadingTopic === tabId);
-  if (loading) return '<div class="rwb-f9-empty">正在加载专题数据…</div>';
+  if (loading) {
+    return '<div class="rwb-f9-sub"><div class="rwb-inline-skel-rows" role="status" aria-label="正在加载专题数据"><span class="rwb-skel-bar" style="width:42%"></span><span class="rwb-skel-bar" style="width:96%"></span><span class="rwb-skel-bar" style="width:88%"></span><span class="rwb-skel-bar" style="width:92%"></span><span class="rwb-skel-bar" style="width:76%"></span></div></div>';
+  }
 
   if (tabId === 'financials') {
     const filtered = filterFinancialRows(dh?.financials, finPeriod).slice(0, 20);
@@ -1069,6 +1426,24 @@ export function renderF9SubTabMarkup(tabId, dh = {}, { finPeriod = 'all' } = {})
           '',
         )
       : `<div class="rwb-f9-empty">${escapeHtml(errors.fundFlow || '上游主力资金流向暂不可用')}</div>`;
+    const billboardRows = (Array.isArray(dh?.billboard) ? dh.billboard : []).slice(0, 20).map((r) => ({
+      date: fmtDate(r?.TRADE_DATE || r?.trade_date || r?.date),
+      chg: toNum(r?.CHANGE_RATE ?? r?.change_pct) !== null ? fmtSigned(toNum(r?.CHANGE_RATE ?? r?.change_pct), '%') : '--',
+      net: toNum(r?.BILLBOARD_NET_AMT ?? r?.net_amt) !== null ? fmtAmount(toNum(r?.BILLBOARD_NET_AMT ?? r?.net_amt), true) : '--',
+      reason: String(r?.EXPLANATION || r?.reason || '--'),
+      freeMv: toNum(r?.FREE_MARKET_CAP) !== null ? fmtAmount(toNum(r?.FREE_MARKET_CAP)) : '--',
+    }));
+    const billboardSection = `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>历史龙虎榜异动${billboardRows.length ? ` <span class="rwb-f9-sec-meta">近 ${billboardRows.length} 次上榜 · 东财</span>` : ''}</h3></div>${renderSubTable(
+      [
+        { key: 'date', label: '上榜日期' },
+        { key: 'chg', label: '当日涨跌幅', align: 'right' },
+        { key: 'net', label: '龙虎榜净买额', align: 'right' },
+        { key: 'freeMv', label: '流通市值', align: 'right' },
+        { key: 'reason', label: '上榜原因' },
+      ],
+      billboardRows,
+      errors.billboard || '近期无龙虎榜上榜记录',
+    )}</section>`;
     return `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>融资融券走势与明细</h3>${moreMarginBtn}</div>${marginChartHtml}${renderSubTable(
       [
         { key: 'date', label: '交易日' },
@@ -1080,7 +1455,7 @@ export function renderF9SubTabMarkup(tabId, dh = {}, { finPeriod = 'all' } = {})
       ],
       marginRows,
       errors.margin || '暂无融资融券数据',
-    )}</section><section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>主力资金流向</h3></div>${flowTable}</section>`;
+    )}</section>${billboardSection}<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>主力资金流向</h3></div>${flowTable}</section>`;
   }
 
   if (tabId === 'holders') {
@@ -1265,14 +1640,116 @@ export function renderF9SubTabMarkup(tabId, dh = {}, { finPeriod = 'all' } = {})
     const introHtml = p.ORG_PROFILE
       ? `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>主营与公司介绍</h3></div><p class="rwb-f9-intro">${escapeHtml(p.ORG_PROFILE)}</p></section>`
       : '';
-    return `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>公司完整档案</h3></div>${kvHtml}</section>${introHtml}`;
+    const rawOps = Array.isArray(dh?.operations) ? dh.operations : [];
+    const opsHtml = rawOps.length
+      ? `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>经营要点与核心竞争力 <span class="rwb-f9-sec-meta">东财 F10 · 共 ${rawOps.length} 项</span></h3></div><div class="rwb-f9-ops-list">${rawOps
+          .map((op) => {
+            const cat = String(op?.KEY_CLASSIF || '经营要点').trim();
+            const kw = String(op?.KEYWORD || '').trim();
+            const isPoint = String(op?.IS_POINT || '0') === '1';
+            const content = String(op?.MAINPOINT_CONTENT || '').trim();
+            return `<article class="rwb-f9-ops-card${isPoint ? ' is-key' : ''}"><header class="rwb-f9-ops-head"><span class="rwb-f9-ops-cat">${escapeHtml(cat)}</span>${kw && kw !== cat ? `<strong class="rwb-f9-ops-kw">${escapeHtml(kw)}</strong>` : ''}${isPoint ? '<span class="rwb-f9-ops-flag">核心亮点</span>' : ''}</header><p class="rwb-f9-ops-body">${escapeHtml(content)}</p></article>`;
+          })
+          .join('')}</div></section>`
+      : '';
+    return `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>公司完整档案</h3></div>${kvHtml}</section>${introHtml}${opsHtml}`;
   }
 
   if (tabId === 'research') {
+    const exp = dh?.consensusExpect && typeof dh.consensusExpect === 'object' ? dh.consensusExpect : null;
+    const quiet = Boolean(dh?.consensusQuietHours);
+    const livePx = toNum(dh?.quote?.close ?? dh?.quote?.price ?? dh?.klineRows?.at(-1)?.close ?? exp?.price);
+    const ratingCodeMap = { 1: '买入', 2: '增持', 3: '中性', 4: '减持', 5: '卖出' };
+    let consensusHtml = '';
+    if (exp) {
+      const epsMap = exp.eps_consensus && typeof exp.eps_consensus === 'object' ? exp.eps_consensus : {};
+      const profMap = exp.profit_consensus && typeof exp.profit_consensus === 'object' ? exp.profit_consensus : {};
+      const years = [...new Set([...Object.keys(epsMap), ...Object.keys(profMap)])]
+        .filter((y) => /^\d{4}$/.test(y))
+        .sort()
+        .slice(-4);
+      const curYear = new Date().getFullYear();
+      const targetPx = toNum(exp.target_price);
+      const upside = toNum(exp.target_upside_pct);
+      const rCode = toNum(exp.rating_code);
+      const rScore = toNum(exp.rating_score);
+      const fmtConsProfit = (v) => {
+        const n = toNum(v);
+        if (n === null) return '--';
+        return Math.abs(n) < 1e5 ? `${Math.abs(n) >= 100 ? n.toFixed(1) : n.toFixed(2)}亿` : fmtAmount(n);
+      };
+      const kpis = [
+        { k: '一致目标价', v: targetPx !== null ? targetPx.toFixed(2) : '--' },
+        {
+          k: '目标空间',
+          v: upside !== null ? `${upside > 0 ? '+' : ''}${upside.toFixed(2)}%` : '--',
+          tone: upside !== null ? (upside > 0 ? 'up' : upside < 0 ? 'down' : 'flat') : 'flat',
+        },
+        {
+          k: '综合评级',
+          v: (rCode !== null && ratingCodeMap[rCode]) || (rScore !== null ? `${rScore.toFixed(2)}分` : '--'),
+        },
+        { k: '统计日期', v: String(exp.calc_date || '--').slice(0, 10) },
+      ];
+      const kpiHtml = `<div class="rwb-f9-cons-kpis">${kpis
+        .map(
+          (item) =>
+            `<div class="rwb-f9-cons-kpi"><span class="rwb-f9-kv-k">${escapeHtml(item.k)}</span><strong class="rwb-f9-kv-v${item.tone && item.tone !== 'flat' ? ` tone-${item.tone}` : ''}">${escapeHtml(item.v)}</strong></div>`,
+        )
+        .join('')}</div>`;
+      const forecastRows = years.map((y) => {
+        const eps = toNum(epsMap[y]);
+        const pe = livePx !== null && eps !== null && eps > 0 ? `${(livePx / eps).toFixed(2)}x` : '--';
+        return {
+          year: Number(y) >= curYear ? `${y}E` : y,
+          eps: eps !== null ? eps.toFixed(2) : '--',
+          profit: fmtConsProfit(profMap[y]),
+          pe,
+        };
+      });
+      const tableHtml = forecastRows.length
+        ? renderSubTable(
+            [
+              { key: 'year', label: '预测年度' },
+              { key: 'eps', label: '一致预测 EPS（元）', num: true },
+              { key: 'profit', label: '一致预测归母净利', num: true },
+              { key: 'pe', label: '隐含预测 PE', num: true },
+            ],
+            forecastRows,
+            '暂无分年度盈利预测',
+          )
+        : '';
+      consensusHtml = `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>卖方一致预期与盈利预测 <span class="rwb-f9-sec-meta">知丘一致预期</span></h3></div>${kpiHtml}${tableHtml}</section>`;
+    } else if (quiet) {
+      consensusHtml = `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>卖方一致预期与机构调研 <span class="rwb-f9-sec-meta">知丘数据源</span></h3></div><div class="rwb-f9-cons-note">知丘数据源当前处于夜间静默时段（quiet_hours），白天交易与研究时段将自动同步一致预期、券商评级、机构调研纪要与互动易问答；下方机构研报已自动切换兜底源展示。</div></section>`;
+    }
+
+    const rawRatings = Array.isArray(dh?.consensusRating) ? dh.consensusRating : [];
+    const ratingRows = rawRatings.slice(0, 12).map((r) => ({
+      date: fmtDate(r?.published_at),
+      org: String(r?.org || '--'),
+      rating: String(r?.rating || '--'),
+      target: toNum(r?.target_price) !== null ? Number(r.target_price).toFixed(2) : '--',
+      title: String(r?.title || '--'),
+    }));
+    const ratingHtml = ratingRows.length
+      ? `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>券商评级与目标价 <span class="rwb-f9-sec-meta">近 ${ratingRows.length} 条</span></h3></div>${renderSubTable(
+          [
+            { key: 'date', label: '日期' },
+            { key: 'org', label: '机构' },
+            { key: 'rating', label: '评级' },
+            { key: 'target', label: '目标价', num: true },
+            { key: 'title', label: '报告标题' },
+          ],
+          ratingRows,
+          '暂无评级变动记录',
+        )}</section>`
+      : '';
+
     const rawRep = Array.isArray(dh?.research) ? dh.research : [];
     const items = rawRep.map((r) => ({
       title: String(r?.title || '机构研报'),
-      meta: [r?.org_name || r?.institution || r?.publisher, r?.rating, fmtDate(r?.published_at || r?.publish_date)]
+      meta: [r?.org_name || r?.institution || r?.publisher || r?.org, r?.rating, fmtDate(r?.published_at || r?.publish_date || r?.document_date)]
         .filter((x) => x && x !== '--')
         .join(' · '),
       summary: String(r?.summary || r?.abstract || ''),
@@ -1289,18 +1766,39 @@ export function renderF9SubTabMarkup(tabId, dh = {}, { finPeriod = 'all' } = {})
         ? `<button type="button" class="rwb-f9-more-btn" data-f9-more="research"${loadingMore ? ' disabled' : ''}>${loadingMore ? '正在加载更早研报…' : `已查近 ${daysLoaded} 日共 ${items.length} 篇 · 加载更早 30 日研报`}</button>`
         : `已查近 ${daysLoaded} 日全部 ${items.length} 篇研报`
     }</div>`;
-    return `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>机构研报汇总 <span class="rwb-f9-sec-meta">近 ${daysLoaded} 日 · 共 ${items.length} 篇</span></h3>${moreBtn}</div>${renderSubItems(
+    const reportsHtml = `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>机构研报汇总 <span class="rwb-f9-sec-meta">近 ${daysLoaded} 日 · 共 ${items.length} 篇</span></h3>${moreBtn}</div>${renderSubItems(
       items,
       errors.research || `近 ${daysLoaded} 日暂无机构研报记录`,
     )}${footBar}</section>`;
+
+    const rawInvestor = Array.isArray(dh?.consensusInvestor) ? dh.consensusInvestor : [];
+    const investorItems = rawInvestor.slice(0, 8).map((r) => ({
+      title: String(r?.title || '机构调研纪要'),
+      meta: [r?.org || r?.authors, fmtDate(r?.published_at)].filter((x) => x && x !== '--').join(' · '),
+      summary: String(r?.summary || ''),
+      href: safeHref(r?.url),
+    }));
+    const rawInteraction = Array.isArray(dh?.consensusInteraction) ? dh.consensusInteraction : [];
+    const interItems = rawInteraction.slice(0, 8).map((r) => ({
+      title: String(r?.title || '投资者互动问答'),
+      meta: [r?.org, fmtDate(r?.published_at)].filter((x) => x && x !== '--').join(' · '),
+      summary: String(r?.summary || ''),
+      href: safeHref(r?.url),
+    }));
+    const engagementHtml =
+      investorItems.length || interItems.length
+        ? `<div class="rwb-f9-cons-split"><section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>机构调研纪要 <span class="rwb-f9-sec-meta">${investorItems.length} 条</span></h3></div>${renderSubItems(investorItems, '暂无机构调研纪要')}</section><section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>互动易问答 <span class="rwb-f9-sec-meta">${interItems.length} 条</span></h3></div>${renderSubItems(interItems, '暂无互动易问答')}</section></div>`
+        : '';
+
+    return `${consensusHtml}${ratingHtml}${reportsHtml}${engagementHtml}`;
   }
 
   if (tabId === 'resonance') {
-    const cards = RESONANCE_DIMS.map(
-      (dim) =>
-        `<div class="rwb-f9-res-card" data-f9-res-dim="${dim.id}"><div class="rwb-f9-res-head"><span class="rwb-f9-res-idx">${dim.index}</span><strong>${escapeHtml(dim.title)}</strong><span class="rwb-f9-res-tag">${escapeHtml(dim.tag)}</span></div><div class="rwb-f9-res-score-row"><span class="rwb-f9-res-score">--</span><span class="rwb-f9-res-status">量化评分待接入</span></div><p class="rwb-f9-res-factors">${escapeHtml(dim.factors)}</p></div>`,
-    ).join('');
-    return `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><div class="rwb-f9-res-summary"><h3>七维共振量化评分</h3><span class="rwb-f9-res-pill">模型算法待接入 · 综合分 --</span></div><button type="button" class="rwb-f9-deep-btn" data-f9-ai="resonance">发起 AI 七维预研 ↗</button></div><div class="rwb-f9-res-grid">${cards}</div></section>`;
+    const res = computeSevenDimensionResonance(dh);
+    const pillText = res.composite !== null
+      ? `综合分 ${res.composite} · ${res.label}（已量化 ${res.scoredCount}/${res.totalCount} 维）`
+      : `数据同步中 · 综合分 --`;
+    return `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><div class="rwb-f9-res-summary"><h3>七维共振量化评分</h3><span class="rwb-f9-res-pill tone-${res.tone}">${escapeHtml(pillText)}</span></div><button type="button" class="rwb-f9-deep-btn" data-f9-ai="resonance">AI 七维深研 ↗</button></div><div class="rwb-f9-res-grid">${renderResonanceCardsHtml(res)}</div></section>`;
   }
 
   return '';
@@ -1332,36 +1830,104 @@ export function createAssetF9Controller({
   let refreshing = false;
   let barEl = null;
   let layer = null;
+  let tabsNavEl = null;
+  let bodyEl = null;
   let resModalEl = null;
   let f9Chart = null;
   let resizeObserver = null;
   let disposed = false;
   let lastPrefetchSymbol = '';
+  let lastBarHtml = '';
+  let lastBarStructureKey = '';
+  let lastResModalHtml = '';
+  let lastResModalSymbol = '';
+  let lastTabsHtml = '';
+  let lastBodyHtml = '';
+  let lastBodyViewKey = '';
+  let lastOverviewStaticHtml = '';
+  let lastOverviewStatsHtml = '';
+  let lastLayerFallbackHtml = '';
+  let lastChartKey = '';
+
+  const resetLayerCache = () => {
+    tabsNavEl = null;
+    bodyEl = null;
+    lastTabsHtml = '';
+    lastBodyHtml = '';
+    lastBodyViewKey = '';
+    lastOverviewStaticHtml = '';
+    lastOverviewStatsHtml = '';
+    lastLayerFallbackHtml = '';
+    lastChartKey = '';
+  };
 
   const disposeF9Chart = () => {
     if (!f9Chart) return;
     try { f9Chart.dispose?.(); } catch { /* ignore */ }
     f9Chart = null;
+    lastChartKey = '';
   };
 
-  const mountF9Chart = (tabId, dh) => {
-    disposeF9Chart();
-    if (!layer || mode !== 'f9') return;
+  const computeChartDataSig = (kind, dh) => {
+    if (kind === 'margin') {
+      const rows = Array.isArray(dh?.margin) ? dh.margin : [];
+      const first = rows[0] || {};
+      const last = rows.at(-1) || {};
+      return `m:${rows.length}:${first.date || first.TRADE_DATE || ''}:${last.date || last.TRADE_DATE || ''}:${last.rzye ?? last.financing_balance ?? ''}:${last.rqye ?? ''}`;
+    }
+    if (kind === 'financials') {
+      const rows = Array.isArray(dh?.financials) ? dh.financials : [];
+      const first = rows[0] || {};
+      const last = rows.at(-1) || {};
+      return `f:${finPeriod}:${rows.length}:${first.REPORTDATE || first.REPORT_DATE || first.date || ''}:${last.REPORTDATE || last.REPORT_DATE || last.date || ''}:${first.TOTAL_OPERATE_INCOME ?? first.TOTALOPERATEREVE ?? ''}:${first.PARENT_NETPROFIT ?? first.PARENTNETPROFIT ?? ''}`;
+    }
+    return '';
+  };
+
+  const mountF9Chart = (tabId, dh, { bodyReplaced = true } = {}) => {
+    if (!layer || mode !== 'f9') {
+      disposeF9Chart();
+      return;
+    }
     const echartsLib = win?.echarts || globalThis.echarts;
-    if (!echartsLib?.init) return;
+    if (!echartsLib?.init) {
+      disposeF9Chart();
+      return;
+    }
     const target = layer.querySelector?.('[data-f9-chart]');
-    if (!target) return;
+    if (!target) {
+      disposeF9Chart();
+      return;
+    }
     const kind = target.getAttribute('data-f9-chart');
     const palette = readF9Palette(win, layer);
+    const chartKey = `${dh?.symbol || ''}|${tabId}|${kind}|${computeChartDataSig(kind, dh)}|${JSON.stringify(palette)}`;
+    if (!bodyReplaced && f9Chart && chartKey === lastChartKey) {
+      return;
+    }
     const option = kind === 'margin'
       ? buildF9MarginChartOption(dh?.margin, palette)
       : kind === 'financials'
         ? buildF9FinancialsChartOption(dh?.financials, palette, finPeriod)
         : null;
-    if (!option) return;
+    if (!option) {
+      disposeF9Chart();
+      return;
+    }
+    if (!bodyReplaced && f9Chart) {
+      try {
+        f9Chart.setOption(option, true);
+        lastChartKey = chartKey;
+        return;
+      } catch {
+        // Fallback to clean re-init below
+      }
+    }
+    disposeF9Chart();
     try {
       f9Chart = echartsLib.init(target, null, { devicePixelRatio: win?.devicePixelRatio || 1 });
       f9Chart.setOption(option, true);
+      lastChartKey = chartKey;
     } catch (err) {
       disposeF9Chart();
       safeLog('asset_f9_chart_failed', { kind, status: err?.name || 'failed' });
@@ -1543,37 +2109,108 @@ export function createAssetF9Controller({
     return resModalEl;
   };
 
+  const ensureLayerShell = (host) => {
+    if (!host || typeof host.appendChild !== 'function' || typeof doc?.createElement !== 'function') {
+      return null;
+    }
+    if (tabsNavEl && bodyEl && tabsNavEl.parentNode === host && bodyEl.parentNode === host) {
+      return { tabsNavEl, bodyEl };
+    }
+    host.innerHTML = '';
+    tabsNavEl = doc.createElement('nav');
+    tabsNavEl.className = 'rwb-f9-tabs';
+    tabsNavEl.setAttribute('role', 'tablist');
+    tabsNavEl.setAttribute('aria-label', 'F9 深度资料专题');
+    bodyEl = doc.createElement('div');
+    bodyEl.className = 'rwb-f9-body';
+    host.appendChild(tabsNavEl);
+    host.appendChild(bodyEl);
+    lastTabsHtml = '';
+    lastBodyHtml = '';
+    lastBodyViewKey = '';
+    lastOverviewStaticHtml = '';
+    lastOverviewStatsHtml = '';
+    return { tabsNavEl, bodyEl };
+  };
+
+  const patchOverviewStatsInPlace = (container, keyStats, statsHtml) => {
+    const kvGrid = container?.querySelector?.('[data-f9-kv-grid]');
+    if (!kvGrid) return false;
+    if (!keyStats.length) {
+      kvGrid.innerHTML = statsHtml;
+      return true;
+    }
+    const rows = kvGrid.querySelectorAll?.('.rwb-f9-kv-row');
+    if (rows && rows.length === keyStats.length) {
+      let labelsMatch = true;
+      for (let i = 0; i < keyStats.length; i += 1) {
+        const kEl = rows[i]?.querySelector?.('.rwb-f9-kv-k');
+        if (!kEl || kEl.textContent !== keyStats[i].label) {
+          labelsMatch = false;
+          break;
+        }
+      }
+      if (labelsMatch) {
+        for (let i = 0; i < keyStats.length; i += 1) {
+          const vEl = rows[i]?.querySelector?.('.rwb-f9-kv-v');
+          if (!vEl) continue;
+          const nextClass = `rwb-f9-kv-v${keyStats[i].tone && keyStats[i].tone !== 'flat' ? ` tone-${keyStats[i].tone}` : ''}`;
+          if (vEl.className !== nextClass) vEl.className = nextClass;
+          if (vEl.textContent !== keyStats[i].value) vEl.textContent = keyStats[i].value;
+        }
+        return true;
+      }
+    }
+    kvGrid.innerHTML = statsHtml;
+    return true;
+  };
+
   const renderResonanceModal = (model) => {
     if (!resonanceOpen) {
+      lastResModalHtml = '';
+      lastResModalSymbol = '';
       if (resModalEl) {
         resModalEl.hidden = true;
+        resModalEl.classList?.remove?.('is-f9-live-update');
         resModalEl.innerHTML = '';
       }
       return;
     }
     const modal = ensureResModal();
     if (!modal) return;
-    const cards = RESONANCE_DIMS.map(
-      (dim) =>
-        `<div class="rwb-f9-res-card" data-f9-res-dim="${dim.id}"><div class="rwb-f9-res-head"><span class="rwb-f9-res-idx">${dim.index}</span><strong>${escapeHtml(dim.title)}</strong><span class="rwb-f9-res-tag">${escapeHtml(dim.tag)}</span></div><div class="rwb-f9-res-score-row"><span class="rwb-f9-res-score">--</span><span class="rwb-f9-res-status">量化评分待接入</span></div><p class="rwb-f9-res-factors">${escapeHtml(dim.factors)}</p></div>`,
-    ).join('');
-    modal.innerHTML = `
+    const dh = getSnapshot() || {};
+    const res = computeSevenDimensionResonance(dh);
+    const pillText = res.composite !== null
+      ? `综合分 ${res.composite} · ${res.label}（已量化 ${res.scoredCount}/${res.totalCount} 维）`
+      : '数据同步中 · 综合分 --';
+    const nextModalHtml = `
       <div class="rwb-f9-res-dialog">
         <header class="rwb-f9-res-modal-head">
           <div class="rwb-f9-res-summary">
             <h3>七维共振量化评分</h3>
             <span class="rwb-f9-code">${escapeHtml(model.name)} ${escapeHtml(model.symbol)}</span>
-            <span class="rwb-f9-res-pill">模型算法待接入 · 综合分 --</span>
+            <span class="rwb-f9-res-pill tone-${res.tone}">${escapeHtml(pillText)}</span>
           </div>
           <div class="rwb-f9-res-modal-actions">
-            <button type="button" class="rwb-f9-deep-btn" data-f9-ai="resonance">发起 AI 七维预研 ↗</button>
+            <button type="button" class="rwb-f9-deep-btn" data-f9-ai="resonance">AI 七维深研 ↗</button>
             <button type="button" class="rwb-f9-refresh-btn" data-f9-resonance-close aria-label="关闭七维共振弹窗" title="关闭">×</button>
           </div>
         </header>
-        <div class="rwb-f9-res-grid">${cards}</div>
+        <div class="rwb-f9-res-grid">${renderResonanceCardsHtml(res)}</div>
       </div>
     `;
+    if (!modal.hidden && nextModalHtml === lastResModalHtml) return;
+    const wasOpenSameSymbol = !modal.hidden && lastResModalSymbol === model.symbol;
+    const prevDialogScroll = modal.querySelector?.('.rwb-f9-res-dialog')?.scrollTop || 0;
+    modal.classList?.toggle?.('is-f9-live-update', wasOpenSameSymbol);
+    modal.innerHTML = nextModalHtml;
     modal.hidden = false;
+    if (wasOpenSameSymbol && prevDialogScroll > 0) {
+      const nextDialog = modal.querySelector?.('.rwb-f9-res-dialog');
+      if (nextDialog) nextDialog.scrollTop = prevDialogScroll;
+    }
+    lastResModalHtml = nextModalHtml;
+    lastResModalSymbol = model.symbol;
   };
 
   const renderBar = (model) => {
@@ -1618,20 +2255,40 @@ export function createAssetF9Controller({
     const resonanceBtnHtml = !model.assetType || model.assetType === 'stock'
       ? `<button type="button" class="rwb-f9-star-btn${resonanceOpen ? ' is-res-active' : ''}" data-f9-resonance-open aria-expanded="${resonanceOpen}" aria-haspopup="dialog" title="查看七维共振量化评估">七维共振</button>`
       : '';
+    const hasDelta = Boolean(model.change || model.changePct);
+    const deltaText = hasDelta ? `${model.change} ${model.changePct}` : '';
+    const stampText = [model.marketStamp, model.quoteDate].filter(Boolean).join(' · ');
+    const wlSig = watchlists
+      .map((wl) => `${wl?.id || ''}:${wl?.name || ''}:${Array.isArray(wl?.items) ? wl.items.length : 0}:${starredIds.has(String(wl?.id || '')) ? 1 : 0}`)
+      .join(',');
+    const barStructureKey = [
+      model.symbol,
+      model.assetTypeBadge,
+      model.name,
+      isF5 ? 'f5' : 'f9',
+      resonanceOpen ? '1' : '0',
+      isStarred ? '1' : '0',
+      starMenuOpen ? '1' : '0',
+      starBusyId,
+      refreshing ? '1' : '0',
+      hasDelta ? '1' : '0',
+      stampText ? '1' : '0',
+      wlSig,
+    ].join('|');
 
-    bar.innerHTML = `
+    const nextBarHtml = `
       <div class="rwb-f9-identity">
         ${typeBadgeHtml}
         <strong class="rwb-f9-name">${escapeHtml(model.name)}</strong>
         <span class="rwb-f9-code">${escapeHtml(model.symbol)}</span>
         <strong class="rwb-f9-price${model.tone !== 'flat' ? ` tone-${model.tone}` : ''}">${escapeHtml(model.price)}</strong>
-        ${model.change || model.changePct ? `<span class="rwb-f9-delta${model.tone !== 'flat' ? ` tone-${model.tone}` : ''}">${escapeHtml(model.change)} ${escapeHtml(model.changePct)}</span>` : ''}
-        ${model.marketStamp || model.quoteDate ? `<span class="rwb-f9-stamp">${escapeHtml([model.marketStamp, model.quoteDate].filter(Boolean).join(' · '))}</span>` : ''}
+        ${hasDelta ? `<span class="rwb-f9-delta${model.tone !== 'flat' ? ` tone-${model.tone}` : ''}">${escapeHtml(model.change)} ${escapeHtml(model.changePct)}</span>` : ''}
+        ${stampText ? `<span class="rwb-f9-stamp">${escapeHtml(stampText)}</span>` : ''}
       </div>
       <div class="rwb-f9-actions">
         <div class="rwb-f9-mode-switch" role="group" aria-label="看盘与深度资料切换">
           <button type="button" class="rwb-f9-mode-btn${isF5 ? ' is-active' : ''}" data-f9-mode="f5" aria-pressed="${isF5}" title="F5 看盘模式（快捷键 F5）">F5 看盘</button>
-          <button type="button" class="rwb-f9-mode-btn${!isF5 ? ' is-active' : ''}" data-f9-mode="f9" aria-pressed="${!isF5}" title="F9 深度资料（快捷键 F9）">F9 深度资料</button>
+          <button type="button" class="rwb-f9-mode-btn${!isF5 ? ' is-active' : ''}" data-f9-mode="f9" aria-pressed="${!isF5}" title="F9 深度资料（快捷键 F9）">F9 资料</button>
         </div>
         ${resonanceBtnHtml}
         <div class="rwb-f9-star-wrap">
@@ -1642,6 +2299,40 @@ export function createAssetF9Controller({
         <button type="button" class="rwb-refresh-btn rwb-f9-refresh-btn${refreshing ? ' is-spinning' : ''}" data-size="sm" data-icon-only="true"${refreshing ? ' data-loading="true" aria-busy="true"' : ''} data-f9-refresh title="刷新标的实时数据" aria-label="刷新标的实时数据"${!model.symbol ? ' disabled' : ''}><span class="rwb-refresh-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></span></button>
       </div>
     `;
+
+    if (!bar.hidden && nextBarHtml === lastBarHtml) {
+      setPinnedBodyClass(true);
+      return;
+    }
+
+    if (!bar.hidden && barStructureKey === lastBarStructureKey && typeof bar.querySelector === 'function') {
+      const priceEl = bar.querySelector('.rwb-f9-price');
+      if (priceEl) {
+        const toneSuffix = model.tone !== 'flat' ? ` tone-${model.tone}` : '';
+        const nextPriceClass = `rwb-f9-price${toneSuffix}`;
+        if (priceEl.className !== nextPriceClass) priceEl.className = nextPriceClass;
+        if (priceEl.textContent !== model.price) priceEl.textContent = model.price;
+        if (hasDelta) {
+          const deltaEl = bar.querySelector('.rwb-f9-delta');
+          if (deltaEl) {
+            const nextDeltaClass = `rwb-f9-delta${toneSuffix}`;
+            if (deltaEl.className !== nextDeltaClass) deltaEl.className = nextDeltaClass;
+            if (deltaEl.textContent !== deltaText) deltaEl.textContent = deltaText;
+          }
+        }
+        if (stampText) {
+          const stampEl = bar.querySelector('.rwb-f9-stamp');
+          if (stampEl && stampEl.textContent !== stampText) stampEl.textContent = stampText;
+        }
+        lastBarHtml = nextBarHtml;
+        setPinnedBodyClass(true);
+        return;
+      }
+    }
+
+    bar.innerHTML = nextBarHtml;
+    lastBarHtml = nextBarHtml;
+    lastBarStructureKey = barStructureKey;
     bar.hidden = false;
     setPinnedBodyClass(true);
   };
@@ -1650,6 +2341,11 @@ export function createAssetF9Controller({
     mode = 'f5';
     starMenuOpen = false;
     resonanceOpen = false;
+    lastBarHtml = '';
+    lastBarStructureKey = '';
+    lastResModalHtml = '';
+    lastResModalSymbol = '';
+    resetLayerCache();
     disposeF9Chart();
     setPinnedBodyClass(false);
     setF9BodyClass(false);
@@ -1663,6 +2359,7 @@ export function createAssetF9Controller({
     }
     if (resModalEl) {
       resModalEl.hidden = true;
+      resModalEl.classList?.remove?.('is-f9-live-update');
       resModalEl.innerHTML = '';
     }
   };
@@ -1681,6 +2378,7 @@ export function createAssetF9Controller({
 
     if (mode !== 'f9') {
       disposeF9Chart();
+      resetLayerCache();
       setF9BodyClass(false);
       if (layer) {
         layer.hidden = true;
@@ -1713,14 +2411,75 @@ export function createAssetF9Controller({
           })
         : renderF9SubTabMarkup(activeTab, dh, { finPeriod });
 
-    disposeF9Chart();
-    host.innerHTML = `
+    const viewKey = `${model.symbol}|${activeTab}|${feedTab}|${finPeriod}`;
+    const wasHidden = Boolean(host.hidden);
+    const shell = ensureLayerShell(host);
+    let bodyReplaced = false;
+
+    if (shell) {
+      if (tabsHtml !== lastTabsHtml) {
+        shell.tabsNavEl.innerHTML = tabsHtml;
+        lastTabsHtml = tabsHtml;
+      }
+
+      const sameView = !wasHidden && viewKey === lastBodyViewKey && lastBodyHtml !== '';
+      const overviewStatsHtml = activeTab === 'overview' ? renderF9OverviewStatsHtml(model) : '';
+      const overviewStatsBlock = activeTab === 'overview'
+        ? `<div class="rwb-f9-kv-grid" data-f9-kv-grid="1">${overviewStatsHtml}</div>`
+        : '';
+      const overviewStaticHtml = activeTab === 'overview' && overviewStatsBlock
+        ? bodyHtml.replace(overviewStatsBlock, '<div class="rwb-f9-kv-grid" data-f9-kv-grid="1">__F9_STATS__</div>')
+        : '';
+
+      if (sameView && bodyHtml === lastBodyHtml) {
+        bodyReplaced = false;
+      } else if (
+        sameView &&
+        activeTab === 'overview' &&
+        overviewStaticHtml &&
+        overviewStaticHtml === lastOverviewStaticHtml &&
+        patchOverviewStatsInPlace(shell.bodyEl, model.keyStats, overviewStatsHtml)
+      ) {
+        lastBodyHtml = bodyHtml;
+        lastOverviewStatsHtml = overviewStatsHtml;
+        bodyReplaced = false;
+      } else {
+        const prevScrollTop = sameView ? Number(shell.bodyEl.scrollTop) || 0 : 0;
+        shell.bodyEl.classList?.toggle?.('is-f9-live-update', sameView);
+        disposeF9Chart();
+        shell.bodyEl.innerHTML = bodyHtml;
+        if (sameView) {
+          if (prevScrollTop > 0) shell.bodyEl.scrollTop = prevScrollTop;
+        } else {
+          shell.bodyEl.scrollTop = 0;
+        }
+        lastBodyHtml = bodyHtml;
+        lastBodyViewKey = viewKey;
+        lastOverviewStaticHtml = overviewStaticHtml;
+        lastOverviewStatsHtml = overviewStatsHtml;
+        bodyReplaced = true;
+      }
+      host.hidden = false;
+    } else {
+      const nextLayerHtml = `
       <nav class="rwb-f9-tabs" role="tablist" aria-label="F9 深度资料专题">${tabsHtml}</nav>
       <div class="rwb-f9-body">${bodyHtml}</div>
     `;
-    host.hidden = false;
-    positionElements();
-    mountF9Chart(activeTab, dh);
+      if (wasHidden || nextLayerHtml !== lastLayerFallbackHtml) {
+        disposeF9Chart();
+        host.innerHTML = nextLayerHtml;
+        lastLayerFallbackHtml = nextLayerHtml;
+        lastBodyHtml = bodyHtml;
+        lastBodyViewKey = viewKey;
+        bodyReplaced = true;
+      }
+      host.hidden = false;
+    }
+
+    if (wasHidden || bodyReplaced) {
+      positionElements();
+    }
+    mountF9Chart(activeTab, dh, { bodyReplaced });
     triggerTabData(activeTab, dh);
   };
 
@@ -1777,6 +2536,12 @@ export function createAssetF9Controller({
     if (event.target?.closest?.('[data-f9-resonance-open]')) {
       resonanceOpen = !resonanceOpen;
       starMenuOpen = false;
+      if (resonanceOpen) {
+        const dh = getSnapshot() || {};
+        for (const topic of ['financials', 'capital', 'announcements', 'news', 'research']) {
+          if (!dh.loadedTopics?.[topic]) safeLoadTopic(topic);
+        }
+      }
       renderUI();
       return;
     }
@@ -1785,6 +2550,13 @@ export function createAssetF9Controller({
         resonanceOpen = false;
         renderUI();
       }
+      return;
+    }
+    const resJumpBtn = event.target?.closest?.('[data-f9-res-jump-tab]');
+    if (resJumpBtn) {
+      const targetTab = resJumpBtn.getAttribute('data-f9-res-jump-tab') || 'overview';
+      resonanceOpen = false;
+      open(targetTab);
       return;
     }
     if (event.target?.closest?.('[data-f9-star-toggle]')) {
@@ -1978,6 +2750,11 @@ export function createAssetF9Controller({
       barEl?.removeEventListener?.('submit', onBarSubmit);
       barEl?.remove?.();
       barEl = null;
+      lastBarHtml = '';
+      lastBarStructureKey = '';
+      lastResModalHtml = '';
+      lastResModalSymbol = '';
+      resetLayerCache();
       disposeF9Chart();
       setF9BodyClass(false);
       layer?.removeEventListener?.('click', onControlClick);

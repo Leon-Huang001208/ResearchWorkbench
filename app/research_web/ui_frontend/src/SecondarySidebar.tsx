@@ -413,19 +413,17 @@ function ModuleSecondarySidebar(props: ModuleSidebarProps) {
             const hrefLower = String(link.href || '').toLowerCase();
             const inferredIcon =
               (link.icon && hasShellIcon(link.icon) && link.icon) ||
-              (hrefLower.includes('/market/dashboard') || hrefLower === '#/market'
-                ? 'gauge'
-                : hrefLower.includes('/market/quotes')
-                  ? 'candles'
-                  : hrefLower.includes('/market/cn')
+              (hrefLower.includes('view=ranking')
+                ? 'candles'
+                : hrefLower.includes('view=sectors') || hrefLower.includes('/market/sectors')
+                  ? 'network'
+                  : hrefLower.includes('view=macro')
                     ? 'globe'
-                    : hrefLower.includes('/market/sectors')
-                      ? 'network'
-                      : hrefLower.includes('/market/calendar')
-                        ? 'calendarClock'
-                        : hrefLower.includes('/market/workbench')
-                          ? 'slidersHorizontal'
-                          : hrefLower.includes('/assets/funds')
+                    : hrefLower.includes('view=calendar') || hrefLower.includes('/market/calendar')
+                      ? 'calendarClock'
+                      : hrefLower === '#/market' || hrefLower.includes('/market/dashboard')
+                        ? 'gauge'
+                        : hrefLower.includes('/assets/funds')
                             ? 'database'
                             : hrefLower.includes('/assets/indexes')
                               ? 'gauge'

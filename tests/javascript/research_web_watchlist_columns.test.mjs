@@ -731,3 +731,197 @@ test('watchlistPreviewController injects 分时/近60日 switch on real .asset-w
   assert.match(tsHost.innerHTML, /rwb-wlp-ts-chart/);
   preview.dispose();
 });
+
+test('watchlistTools parses batch tokens, renders matrix SVG, and toggles list vs matrix view', async () => {
+  const {
+    buildMatrixTileSVG,
+    createWatchlistToolsController,
+    parseBatchAssetTokens,
+  } = await import('../../app/research_web/ui/watchlist-tools.mjs');
+  assert.deepEqual(
+    parseBatchAssetTokens('600519, 000858.SZ\n300308  中际旭创；600519'),
+    ['600519', '000858.SZ', '300308', '中际旭创'],
+  );
+  assert.match(buildMatrixTileSVG([10, 11, 10.8, 12], 'up'), /<svg class="rwb-wlm-svg tone-up"/);
+  assert.match(buildMatrixTileSVG([10], 'flat'), /加载走势/);
+
+  const { doc, table } = buildWatchlistDom();
+  const tools = createWatchlistToolsController({
+    doc,
+    getQuotes: () => ({
+      '000858.SZ': { name: '五粮液', close: 76.9, yclose: 76.59 },
+      '600519.SH': { name: '贵州茅台', close: 1510, yclose: 1500 },
+    }),
+    getExtended: () => ({
+      '000858.SZ': { sparkline: [75, 76, 76.9] },
+      '600519.SH': { sparkline: [1490, 1500, 1510] },
+    }),
+  });
+  tools.scan(doc.body);
+  assert.ok(doc.body.querySelector('.rwb-wl-matrix-trigger'));
+  assert.ok(doc.body.querySelector('.rwb-wl-batch-trigger'));
+  tools.setMatrixMode(true);
+  assert.equal(table.parentNode.classList.contains('rwb-matrix-hidden'), true);
+  const matrixHost = doc.body.querySelector('.rwb-wl-matrix');
+  assert.ok(matrixHost);
+  assert.match(matrixHost.innerHTML, /000858\.SZ/);
+  assert.match(matrixHost.innerHTML, /600519\.SH/);
+  tools.dispose();
+
+  // Predefined board pane (.rwb-wlb-pane .rwb-wlb-toolbar-right) gets 同屏矩阵 before 设置指标
+  const boardPane = doc.createElement('div');
+  boardPane.className = 'rwb-wlb-pane';
+  const boardRight = doc.createElement('div');
+  boardRight.className = 'rwb-wlb-toolbar-right';
+  const boardColsBtn = doc.createElement('button');
+  boardColsBtn.setAttribute('data-wlb-cols', '');
+  boardColsBtn.textContent = '设置指标';
+  boardRight.appendChild(boardColsBtn);
+  boardPane.appendChild(boardRight);
+  const boardWrap = doc.createElement('div');
+  boardWrap.className = 'asset-wl-table-wrap rwb-wlb-table-wrap';
+  const boardTable = doc.createElement('table');
+  boardTable.className = 'asset-wl-table rwb-wlb-table';
+  const boardTbody = doc.createElement('tbody');
+  const bTr = doc.createElement('tr');
+  bTr.dataset.symbol = '510300.SH';
+  const bTd0 = doc.createElement('td'); bTd0.textContent = '1';
+  const bTd1 = doc.createElement('td'); bTd1.setAttribute('data-wlb-col', 'code'); bTd1.textContent = '510300.SH';
+  const bTd2 = doc.createElement('td'); bTd2.setAttribute('data-wlb-col', 'name'); bTd2.textContent = '沪深300ETF';
+  const bTd3 = doc.createElement('td'); bTd3.setAttribute('data-wlb-col', 'price'); bTd3.textContent = '4.120';
+  const bTd4 = doc.createElement('td'); bTd4.setAttribute('data-wlb-col', 'change_pct'); bTd4.textContent = '+1.25%';
+  bTr.appendChild(bTd0); bTr.appendChild(bTd1); bTr.appendChild(bTd2); bTr.appendChild(bTd3); bTr.appendChild(bTd4);
+  boardTbody.appendChild(bTr);
+  boardTable.appendChild(boardTbody);
+  boardWrap.appendChild(boardTable);
+  boardPane.appendChild(boardWrap);
+  doc.body.appendChild(boardPane);
+
+  const boardTools = createWatchlistToolsController({
+    doc,
+    getQuotes: () => ({}),
+    getExtended: () => ({ '510300.SH': { sparkline: [4.0, 4.08, 4.12] } }),
+  });
+  boardTools.scan(doc.body);
+  const boardMatrixBtn = boardRight.querySelector('.rwb-wl-matrix-trigger');
+  assert.ok(boardMatrixBtn, 'predefined board toolbar must mount 同屏矩阵 button');
+  assert.equal(boardMatrixBtn.classList.contains('rwb-wlb-act'), true);
+  assert.equal(boardRight.querySelector('.rwb-wl-batch-trigger'), null);
+  boardTools.setMatrixMode(true);
+  const boardMatrixHost = boardPane.querySelector('.rwb-wl-matrix');
+  assert.ok(boardMatrixHost);
+  assert.match(boardMatrixHost.innerHTML, /510300\.SH/);
+  assert.match(boardMatrixHost.innerHTML, /4\.120/);
+  assert.match(boardMatrixHost.innerHTML, /\+1\.25%/);
+  boardTools.dispose();
+});
+
+test('watchlistPreview self-heals when previewSymbol drifted away from active native watchlist stock', async () => {
+  const { createWatchlistPreviewController } = await import('../../app/research_web/ui/watchlist-preview.mjs');
+  const { doc } = buildWatchlistDom();
+  const aside = doc.createElement('aside');
+  aside.className = 'asset-wl-preview';
+  const head = doc.createElement('div');
+  head.className = 'asset-wl-preview-head';
+  const code = doc.createElement('span');
+  code.className = 'asset-recent-code';
+  code.textContent = '000858.SZ';
+  head.appendChild(code);
+  aside.appendChild(head);
+  const skel = doc.createElement('div');
+  skel.className = 'asset-wl-chart-empty';
+  aside.appendChild(skel);
+  doc.body.appendChild(aside);
+
+  const requested = [];
+  const preview = createWatchlistPreviewController({
+    doc,
+    getQuotes: () => ({ '000858.SZ': { close: 77.0, yclose: 76.59 } }),
+    getExtended: () => ({ '000858.SZ': { sparkline: [75, 76, 77] } }),
+    // Shared previewSymbol drifted to a board stock while native preview displays 000858.SZ
+    getPreviewBars: () => ({ symbol: '688981.SH', bars: [{ date: '2026-12-08', close: 80 }, { date: '2026-12-09', close: 81 }] }),
+    requestPreviewKline: (sym) => {
+      requested.push(sym);
+    },
+  });
+  preview.scan(doc.body);
+  assert.deepEqual(requested, ['000858.SZ']);
+  preview.dispose();
+});
+
+test('watchlistTools cools down sparkline requests and updates matrix tiles in-place without DOM wipe', async () => {
+  const { createWatchlistToolsController } = await import('../../app/research_web/ui/watchlist-tools.mjs');
+  const { doc } = buildWatchlistDom();
+  const extendedCalls = [];
+  let livePrice = 76.9;
+  let liveSpark = [];
+
+  const tools = createWatchlistToolsController({
+    doc,
+    getQuotes: () => ({
+      '000858.SZ': { name: '五粮液', close: livePrice, yclose: 76.59 },
+      '600519.SH': { name: '贵州茅台', close: 1510, yclose: 1500 },
+    }),
+    getExtended: () => ({
+      '000858.SZ': liveSpark.length ? { sparkline: liveSpark } : {},
+      '600519.SH': { sparkline: [1490, 1500, 1510] },
+    }),
+    requestExtended: (syms) => {
+      extendedCalls.push(syms);
+    },
+  });
+
+  tools.scan(doc.body);
+  tools.setMatrixMode(true);
+  // First matrix render requests sparkline for 000858.SZ once
+  assert.equal(extendedCalls.length, 1);
+  assert.deepEqual(extendedCalls[0], ['000858.SZ']);
+
+  // Repeated scans while sparkline is still missing must respect cooldown
+  tools.scan(doc.body);
+  tools.scan(doc.body);
+  assert.equal(extendedCalls.length, 1, 'repeated scan must not spam requestExtended during cooldown');
+
+  // Simulate real DOM tiles mounted inside matrix host to assert in-place patching
+  const host = doc.body.querySelector('.rwb-wl-matrix');
+  assert.ok(host);
+  const makeTile = (sym) => {
+    const tile = doc.createElement('article');
+    tile.className = 'rwb-wlm-tile';
+    tile.dataset.wlmSym = sym;
+    const price = doc.createElement('span');
+    price.className = 'rwb-wlm-price tone-up';
+    price.textContent = '0';
+    const pct = doc.createElement('span');
+    pct.className = 'rwb-wlm-pct tone-up';
+    pct.textContent = '0%';
+    const sub = doc.createElement('span');
+    sub.className = 'rwb-wlm-sub';
+    sub.textContent = '';
+    const chart = doc.createElement('div');
+    chart.className = 'rwb-wlm-chart';
+    chart.dataset.wlmChartKey = '';
+    tile.appendChild(price);
+    tile.appendChild(pct);
+    tile.appendChild(sub);
+    tile.appendChild(chart);
+    return { tile, price, pct, sub, chart };
+  };
+  const t1 = makeTile('000858.SZ');
+  const t2 = makeTile('600519.SH');
+  host.appendChild(t1.tile);
+  host.appendChild(t2.tile);
+  const initialHostHtml = host.innerHTML;
+
+  // Update quote + sparkline and re-scan -> must patch tiles in place without replacing host.innerHTML
+  livePrice = 78.2;
+  liveSpark = [75, 76.5, 78.2];
+  tools.scan(doc.body);
+
+  assert.equal(host.innerHTML, initialHostHtml, 'host.innerHTML must not be wiped when page symbols are unchanged');
+  assert.equal(t1.price.textContent, '78.20');
+  assert.match(t1.chart.innerHTML, /<svg class="rwb-wlm-svg tone-up"/);
+  assert.equal(t1.sub.textContent, '近3日 +4.3%');
+
+  tools.dispose();
+});

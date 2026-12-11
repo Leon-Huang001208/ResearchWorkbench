@@ -3,7 +3,6 @@ import {
   Badge,
   Button,
   Field,
-  GlassCard,
   RefreshButton,
   Select,
   StateView,
@@ -125,7 +124,7 @@ function ResearchBotsSection({
   const history = bots?.history || null;
 
   return (
-    <div className="rwb-ops-stack" data-research-bots="">
+    <div className="rwb-ops-stack rwb-sp-ops-editorial" data-research-bots="">
       <div className="rwb-sticky-page-head">
         <header className="page-header rwb-ops-header">
           <div>
@@ -170,10 +169,19 @@ function ResearchBotsSection({
       ) : null}
 
       {draftState ? (
-        <GlassCard
-          title={`${draftState.existingId ? '编辑' : '新建'} Research Bot`}
-          subtitle="新建和编辑保存后均停用。开启监控或立即运行会使用所选模型。运行状态未知时请先检查历史。"
-          actions={
+        <section
+          className="rwb-sp-ops-section rwb-ops-form-section"
+          aria-label={`${draftState.existingId ? '编辑' : '新建'} Research Bot`}
+        >
+          <div className="rwb-sp-ops-sec-head">
+            <div className="rwb-ops-sec-heading">
+              <h2 className="rwb-sp-ops-sec-title">
+                {`${draftState.existingId ? '编辑' : '新建'} Research Bot`}
+              </h2>
+              <p className="rwb-sp-ops-empty-desc">
+                新建和编辑保存后均停用。开启监控或立即运行会使用所选模型。运行状态未知时请先检查历史。
+              </p>
+            </div>
             <Button
               variant="ghost"
               size="sm"
@@ -183,8 +191,7 @@ function ResearchBotsSection({
             >
               关闭
             </Button>
-          }
-        >
+          </div>
           <form className="rwb-bot-form" data-bot-form="" onSubmit={handleSubmit}>
             <div className="rwb-ops-form-grid">
               <Field id="bot-name" label="名称" required>
@@ -308,7 +315,11 @@ function ResearchBotsSection({
             </Field>
 
             <div className="rwb-ops-form-grid">
-              <Field id="bot-tools" label="批准的研究工具（不选择则不能取行情、检索网页或执行脚本）">
+              <Field
+                id="bot-tools"
+                label="批准的研究工具（不选择则不能取行情、检索网页或执行脚本）"
+                description={`已选 ${draftState.approvedTools.length} 项`}
+              >
                 {(attrs) => (
                   <select
                     {...attrs}
@@ -333,7 +344,11 @@ function ResearchBotsSection({
                 )}
               </Field>
 
-              <Field id="bot-skills" label="绑定已发布技能（最多12项，可多选）">
+              <Field
+                id="bot-skills"
+                label="绑定已发布技能（最多12项，可多选）"
+                description={`已选 ${draftState.skills.length} 项`}
+              >
                 {(attrs) => (
                   <select
                     {...attrs}
@@ -382,7 +397,7 @@ function ResearchBotsSection({
               </Button>
             </div>
           </form>
-        </GlassCard>
+        </section>
       ) : null}
 
       {!props.loading && !props.error && !items.length ? (
@@ -397,115 +412,118 @@ function ResearchBotsSection({
         >
           <p>创建第一个 Research Bot。保存设置后可开启监控。</p>
         </StateView>
-      ) : (
-        <div className="rwb-bot-grid">
-          {items.map((item) => {
-            const avatarGlyph = Object.hasOwn(BOT_AVATARS, item.avatar)
-              ? BOT_AVATARS[item.avatar]
-              : BOT_AVATARS.cow;
-            const actions: Array<{
-              action: 'edit' | 'run' | 'enable' | 'disable' | 'history' | 'delete';
-              label: string;
-            }> = [
-              { action: 'edit', label: '编辑' },
-              { action: 'run', label: '立即运行' },
-              { action: item.enabled ? 'disable' : 'enable', label: item.enabled ? '停用' : '开启监控' },
-              { action: 'history', label: '历史与来源' },
-              { action: 'delete', label: '移除' },
-            ];
-            return (
-              <GlassCard
-                key={item.id}
-                compact
-                title={
-                  <span className="rwb-bot-card-title">
-                    <span className="rwb-bot-avatar" aria-hidden="true">
-                      {avatarGlyph}
+      ) : items.length ? (
+        <section className="rwb-sp-ops-section" aria-label="已配置 Research Bot">
+          <div className="rwb-sp-ops-sec-head">
+            <h2 className="rwb-sp-ops-sec-title">
+              已配置 Bot
+              <span className="rwb-sp-ops-sec-sub">{items.length} 项</span>
+            </h2>
+          </div>
+          <div className="rwb-bot-list">
+            {items.map((item) => {
+              const avatarGlyph = Object.hasOwn(BOT_AVATARS, item.avatar)
+                ? BOT_AVATARS[item.avatar]
+                : BOT_AVATARS.cow;
+              const actions: Array<{
+                action: 'edit' | 'run' | 'enable' | 'disable' | 'history' | 'delete';
+                label: string;
+              }> = [
+                { action: 'edit', label: '编辑' },
+                { action: 'run', label: '立即运行' },
+                { action: item.enabled ? 'disable' : 'enable', label: item.enabled ? '停用' : '开启监控' },
+                { action: 'history', label: '历史与来源' },
+                { action: 'delete', label: '移除' },
+              ];
+              return (
+                <article key={item.id} className="rwb-sp-row rwb-bot-row">
+                  <div className="rwb-bot-row-head">
+                    <span className="rwb-bot-card-title">
+                      <span className="rwb-bot-avatar" aria-hidden="true">
+                        {avatarGlyph}
+                      </span>
+                      <strong className="rwb-sp-row-title">{item.name}</strong>
+                      <Badge tone={item.enabled ? 'success' : 'neutral'} size="sm">
+                        {item.enabled ? '监控已启用' : '已停用'}
+                      </Badge>
                     </span>
-                    <span>{item.name}</span>
-                  </span>
-                }
-                actions={
-                  <Badge tone={item.enabled ? 'success' : 'neutral'}>
-                    {item.enabled ? '监控已启用' : '已停用'}
-                  </Badge>
-                }
-              >
-                <p className="rwb-bot-objective">{item.objective || '尚未填写研究目标'}</p>
-                <p className="muted small">
-                  关键词：{item.keywords.join('、') || '全部'} · 标的：{item.watchlist.join('、') || '无'} · 技能{' '}
-                  {item.skillsCount} 项
-                </p>
-                <dl className="rwb-ops-dl">
-                  <div>
-                    <dt>间隔</dt>
-                    <dd>{item.intervalMinutes} 分钟</dd>
+                    <div className="button-row rwb-bot-actions">
+                      {actions.map(({ action, label }) => (
+                        <Button
+                          key={action}
+                          size="sm"
+                          variant={action === 'delete' ? 'danger' : 'secondary'}
+                          data-bot-action={action}
+                          data-bot-id={item.id}
+                          disabled={disabled}
+                          onClick={() => props.onBotAction?.(item.id, action)}
+                        >
+                          {label}
+                        </Button>
+                      ))}
+                    </div>
                   </div>
-                  <div>
-                    <dt>下次检查</dt>
-                    <dd>{item.nextRunAt || '未启用'}</dd>
-                  </div>
-                  <div>
-                    <dt>运行</dt>
-                    <dd>{item.latestRun?.statusLabel || '尚未运行'}</dd>
-                  </div>
-                  <div>
-                    <dt>模型</dt>
-                    <dd>{item.modelId || '未指定'}</dd>
-                  </div>
-                </dl>
-                {item.latestRun?.botResult ? (
-                  <div className="rwb-bot-result">
-                    <strong>{item.latestRun.botResult.headline}</strong>
-                    <p>{item.latestRun.botResult.judgment}</p>
-                    <p className="small">
-                      研判：{item.latestRun.botResult.signal} · 置信度：
-                      {item.latestRun.botResult.confidence ?? '未提供'}（非收益概率）
-                    </p>
-                    <p className="small">
-                      观察条件：{item.latestRun.botResult.buyZone || '未提供'} · 失效条件：
-                      {item.latestRun.botResult.sellZone || '未提供'}
-                    </p>
-                    {item.latestRun.botResult.risks?.length ? (
-                      <p className="small">风险：{item.latestRun.botResult.risks.join('；')}</p>
-                    ) : null}
-                    {item.latestRun.botResult.triggers?.length ? (
-                      <p className="small">下一验证点：{item.latestRun.botResult.triggers.join('；')}</p>
-                    ) : null}
-                  </div>
-                ) : item.latestRun?.summary ? (
-                  <p className="small">{item.latestRun.summary}</p>
-                ) : null}
-                {item.latestRun?.failureCode ? (
-                  <StatusBanner tone="danger">
-                    {item.latestRun.failureCode}；请检查原运行记录。
-                  </StatusBanner>
-                ) : null}
-                <div className="button-row rwb-bot-actions">
-                  {actions.map(({ action, label }) => (
-                    <Button
-                      key={action}
-                      size="sm"
-                      variant={action === 'delete' ? 'danger' : 'secondary'}
-                      data-bot-action={action}
-                      data-bot-id={item.id}
-                      disabled={disabled}
-                      onClick={() => props.onBotAction?.(item.id, action)}
-                    >
-                      {label}
-                    </Button>
-                  ))}
-                </div>
-              </GlassCard>
-            );
-          })}
-        </div>
-      )}
+                  <p className="rwb-bot-objective">{item.objective || '尚未填写研究目标'}</p>
+                  <p className="muted small rwb-bot-meta">
+                    关键词：{item.keywords.join('、') || '全部'} · 标的：{item.watchlist.join('、') || '无'} · 技能{' '}
+                    {item.skillsCount} 项
+                  </p>
+                  <dl className="rwb-ops-dl">
+                    <div>
+                      <dt>间隔</dt>
+                      <dd>{item.intervalMinutes} 分钟</dd>
+                    </div>
+                    <div>
+                      <dt>下次检查</dt>
+                      <dd>{item.nextRunAt || '未启用'}</dd>
+                    </div>
+                    <div>
+                      <dt>运行</dt>
+                      <dd>{item.latestRun?.statusLabel || '尚未运行'}</dd>
+                    </div>
+                    <div>
+                      <dt>模型</dt>
+                      <dd>{item.modelId || '未指定'}</dd>
+                    </div>
+                  </dl>
+                  {item.latestRun?.botResult ? (
+                    <div className="rwb-bot-result">
+                      <strong>{item.latestRun.botResult.headline}</strong>
+                      <p>{item.latestRun.botResult.judgment}</p>
+                      <p className="small">
+                        研判：{item.latestRun.botResult.signal} · 置信度：
+                        {item.latestRun.botResult.confidence ?? '未提供'}（非收益概率）
+                      </p>
+                      <p className="small">
+                        观察条件：{item.latestRun.botResult.buyZone || '未提供'} · 失效条件：
+                        {item.latestRun.botResult.sellZone || '未提供'}
+                      </p>
+                      {item.latestRun.botResult.risks?.length ? (
+                        <p className="small">风险：{item.latestRun.botResult.risks.join('；')}</p>
+                      ) : null}
+                      {item.latestRun.botResult.triggers?.length ? (
+                        <p className="small">下一验证点：{item.latestRun.botResult.triggers.join('；')}</p>
+                      ) : null}
+                    </div>
+                  ) : item.latestRun?.summary ? (
+                    <p className="small rwb-bot-summary">{item.latestRun.summary}</p>
+                  ) : null}
+                  {item.latestRun?.failureCode ? (
+                    <StatusBanner tone="danger">
+                      {item.latestRun.failureCode}；请检查原运行记录。
+                    </StatusBanner>
+                  ) : null}
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
 
       {history ? (
-        <GlassCard
-          title={`运行历史与来源 · ${history.botName}`}
-          actions={
+        <section className="rwb-sp-ops-section rwb-bot-history-section" aria-label={`运行历史与来源 · ${history.botName}`}>
+          <div className="rwb-sp-ops-sec-head">
+            <h2 className="rwb-sp-ops-sec-title">{`运行历史与来源 · ${history.botName}`}</h2>
             <Button
               size="sm"
               variant="ghost"
@@ -514,8 +532,7 @@ function ResearchBotsSection({
             >
               关闭
             </Button>
-          }
-        >
+          </div>
           {history.error ? <StatusBanner tone="danger">{history.error}</StatusBanner> : null}
           {!history.items.length && !history.loading && !history.error ? (
             <p className="muted">暂无运行历史。</p>
@@ -566,7 +583,7 @@ function ResearchBotsSection({
               </Button>
             </div>
           ) : null}
-        </GlassCard>
+        </section>
       ) : null}
     </div>
   );
@@ -579,6 +596,10 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
   const [newName, setNewName] = useState(claw?.newProjectName || '');
   const [renameName, setRenameName] = useState(claw?.renameValue || '');
   const [targetSession, setTargetSession] = useState(claw?.targetSessionId || '');
+  const [projectFilter, setProjectFilter] = useState('');
+  const [sessionFilter, setSessionFilter] = useState('');
+  const [runFilter, setRunFilter] = useState('');
+  const [skillFilter, setSkillFilter] = useState('');
 
   useEffect(() => {
     setNewName(claw?.newProjectName || '');
@@ -604,8 +625,16 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
     const automations = claw.automations || [];
     const runs = claw.runs || [];
     const reportsHref = sanitizeHref('#/reports');
+    const runQuery = runFilter.trim().toLowerCase();
+    const filteredRuns = runQuery
+      ? runs.filter((r) =>
+          `${r.name} ${r.statusLabel} ${r.triggerLabel} ${r.automationId} ${r.versionLabel}`
+            .toLowerCase()
+            .includes(runQuery),
+        )
+      : runs;
     return (
-      <div className="rwb-ops-stack" data-claw-schedules="">
+      <div className="rwb-ops-stack rwb-sp-ops-editorial" data-claw-schedules="">
         <div className="rwb-sticky-page-head">
           <header className="page-header rwb-ops-header">
             <div>
@@ -638,7 +667,15 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
 
         {renderNoticeStack(props.notices, props.error, props.message)}
 
-        <GlassCard title="已确认日程">
+        <section className="rwb-sp-ops-section" aria-label="已确认日程">
+          <div className="rwb-sp-ops-sec-head">
+            <h2 className="rwb-sp-ops-sec-title">
+              已确认日程
+              {automations.length ? (
+                <span className="rwb-sp-ops-sec-sub">{automations.length} 项</span>
+              ) : null}
+            </h2>
+          </div>
           <div className="market-table-scroll" tabIndex={0} role="region" aria-label="已确认日程">
             <table className="market-table rwb-data-table">
               <thead>
@@ -725,14 +762,59 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
               </tbody>
             </table>
           </div>
-        </GlassCard>
+        </section>
 
-        <GlassCard title="执行记录">
+        <section className="rwb-sp-ops-section" aria-label="执行记录">
+          <div className="rwb-sp-ops-sec-head">
+            <h2 className="rwb-sp-ops-sec-title">
+              执行记录
+              {runs.length ? (
+                <span className="rwb-sp-ops-sec-sub">
+                  {runQuery ? `${filteredRuns.length}/${runs.length}` : `${runs.length} 条`}
+                </span>
+              ) : null}
+            </h2>
+            {runs.length > 3 ? (
+              <div className="rwb-ops-filter-box">
+                <ShellIcon name="search" />
+                <input
+                  type="search"
+                  data-claw-run-filter=""
+                  aria-label="筛选执行记录"
+                  placeholder="筛选执行记录…"
+                  value={runFilter}
+                  onChange={(e) => setRunFilter(e.currentTarget.value)}
+                />
+                {runFilter ? (
+                  <button
+                    type="button"
+                    className="rwb-search-clear-btn"
+                    aria-label="清空执行记录筛选"
+                    onClick={() => setRunFilter('')}
+                  >
+                    <ShellIcon name="close" />
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
           {!runs.length ? (
             <p className="muted">尚无执行记录。</p>
+          ) : !filteredRuns.length ? (
+            <StateView
+              variant="empty"
+              title="没有匹配的运行记录"
+              action={
+                <Button size="sm" onClick={() => setRunFilter('')}>
+                  清空筛选
+                </Button>
+              }
+            >
+              <p>试试其他任务名称或状态关键词。</p>
+            </StateView>
           ) : (
             <div className="rwb-claw-runs" aria-label="日程运行记录">
-              {runs.map((r) => {
+              {filteredRuns.map((r) => {
                 const sessionHref = r.sessionId
                   ? sanitizeHref(`#/claw?session=${encodeURIComponent(r.sessionId)}`)
                   : undefined;
@@ -802,7 +884,7 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
               })}
             </div>
           )}
-        </GlassCard>
+        </section>
 
         {reportsHref ? (
           <div>
@@ -818,8 +900,14 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
   if (view === 'skills') {
     const skillsHref = sanitizeHref('#/skills');
     const capabilities = claw.capabilities || [];
+    const skillQuery = skillFilter.trim().toLowerCase();
+    const filteredCapabilities = skillQuery
+      ? capabilities.filter((c) =>
+          `${c.name} ${c.description || ''} ${c.id}`.toLowerCase().includes(skillQuery),
+        )
+      : capabilities;
     return (
-      <div className="rwb-ops-stack" data-claw-skills="">
+      <div className="rwb-ops-stack rwb-sp-ops-editorial" data-claw-skills="">
         <div className="rwb-sticky-page-head">
           <header className="page-header rwb-ops-header">
             <div>
@@ -842,30 +930,78 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
             <p>可前往能力中心查看或发布研究技能与工作流。</p>
           </StateView>
         ) : (
-          <div className="rwb-claw-file-grid">
-            {capabilities.map((c) => (
-              <GlassCard
-                key={c.id}
-                compact
-                title={c.name}
-                subtitle={c.description || '无描述'}
-                actions={
-                  <Button
-                    size="sm"
-                    data-skill-shortcut={c.id}
-                    disabled={c.enabled === false}
-                    onClick={() => props.onClawSkillShortcut?.(c.id)}
-                  >
-                    选择能力
+          <section className="rwb-sp-ops-section" aria-label="可选能力列表">
+            <div className="rwb-sp-ops-sec-head">
+              <h2 className="rwb-sp-ops-sec-title">
+                可用能力
+                <span className="rwb-sp-ops-sec-sub">
+                  {skillQuery ? `${filteredCapabilities.length}/${capabilities.length}` : `${capabilities.length} 项`}
+                </span>
+              </h2>
+              {capabilities.length > 3 ? (
+                <div className="rwb-ops-filter-box">
+                  <ShellIcon name="search" />
+                  <input
+                    type="search"
+                    data-claw-skill-filter=""
+                    aria-label="筛选可选能力"
+                    placeholder="筛选能力名称或描述…"
+                    value={skillFilter}
+                    onChange={(e) => setSkillFilter(e.currentTarget.value)}
+                  />
+                  {skillFilter ? (
+                    <button
+                      type="button"
+                      className="rwb-search-clear-btn"
+                      aria-label="清空能力筛选"
+                      onClick={() => setSkillFilter('')}
+                    >
+                      <ShellIcon name="close" />
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+            {!filteredCapabilities.length ? (
+              <StateView
+                variant="empty"
+                title="没有匹配的能力"
+                action={
+                  <Button size="sm" onClick={() => setSkillFilter('')}>
+                    清空筛选
                   </Button>
                 }
               >
-                <Badge tone={c.enabled !== false ? 'success' : 'neutral'}>
-                  {c.enabled !== false ? '已启用' : '未启用'}
-                </Badge>
-              </GlassCard>
-            ))}
-          </div>
+                <p>试试其他能力名称或关键词。</p>
+              </StateView>
+            ) : (
+              <div className="rwb-claw-file-grid">
+                {filteredCapabilities.map((c) => (
+                  <article key={c.id} className="rwb-sp-row rwb-claw-project-row">
+                    <div className="rwb-sp-row-copy">
+                      <div className="rwb-claw-row-title-line">
+                        <strong className="rwb-sp-row-title">{c.name}</strong>
+                        <Badge tone={c.enabled !== false ? 'success' : 'neutral'} size="sm">
+                          {c.enabled !== false ? '已启用' : '未启用'}
+                        </Badge>
+                      </div>
+                      <span className="rwb-sp-row-desc">{c.description || '无描述'}</span>
+                    </div>
+                    <div className="rwb-sp-row-control">
+                      <Button
+                        size="sm"
+                        data-skill-shortcut={c.id}
+                        disabled={c.enabled === false}
+                        onClick={() => props.onClawSkillShortcut?.(c.id)}
+                      >
+                        选择能力
+                      </Button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
         )}
       </div>
     );
@@ -875,9 +1011,20 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
   const detail = claw.projectDetail;
   const activeProjects = claw.projects.filter((p) => !p.archived);
   const sessions = detail?.sessions || [];
+  const selectedProjectId = detail?.id || claw.projectId || 'default';
+  const projQuery = projectFilter.trim().toLowerCase();
+  const visibleProjects = projQuery
+    ? claw.projects.filter(
+        (p) => p.id === selectedProjectId || p.name.toLowerCase().includes(projQuery),
+      )
+    : claw.projects;
+  const sessQuery = sessionFilter.trim().toLowerCase();
+  const filteredSessions = sessQuery
+    ? sessions.filter((s) => s.title.toLowerCase().includes(sessQuery))
+    : sessions;
 
   return (
-    <div className="rwb-ops-stack" data-claw-projects="">
+    <div className="rwb-ops-stack rwb-sp-ops-editorial" data-claw-projects="">
       <div className="rwb-sticky-page-head">
         <header className="page-header rwb-ops-header">
           <div>
@@ -898,7 +1045,33 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
 
       {renderNoticeStack(props.notices, props.error, props.message)}
 
-      <GlassCard title="项目切换与新建">
+      <section className="rwb-sp-ops-section" aria-label="项目切换与新建">
+        <div className="rwb-sp-ops-sec-head">
+          <h2 className="rwb-sp-ops-sec-title">项目切换与新建</h2>
+          {claw.projects.length > 3 ? (
+            <div className="rwb-ops-filter-box">
+              <ShellIcon name="search" />
+              <input
+                type="search"
+                data-claw-project-filter=""
+                aria-label="筛选项目"
+                placeholder="筛选项目名称…"
+                value={projectFilter}
+                onChange={(e) => setProjectFilter(e.currentTarget.value)}
+              />
+              {projectFilter ? (
+                <button
+                  type="button"
+                  className="rwb-search-clear-btn"
+                  aria-label="清空项目筛选"
+                  onClick={() => setProjectFilter('')}
+                >
+                  <ShellIcon name="close" />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
         <div className="rwb-claw-project-toolbar">
           <Field id="claw-project-select" label="项目">
             {(attrs) => (
@@ -906,10 +1079,10 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
                 {...attrs}
                 data-claw-project-select=""
                 disabled={busy}
-                value={detail?.id || claw.projectId || 'default'}
+                value={selectedProjectId}
                 onChange={(e) => props.onClawProjectSelect?.(e.currentTarget.value)}
               >
-                {claw.projects.map((p) => (
+                {visibleProjects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                     {p.archived ? ' · 已归档' : ''}
@@ -945,7 +1118,7 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
             </Button>
           </form>
         </div>
-      </GlassCard>
+      </section>
 
       {!detail ? (
         <StateView variant="loading" layout="detail" title="正在读取项目…">
@@ -953,10 +1126,12 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
         </StateView>
       ) : (
         <>
-          <GlassCard
-            title={`${detail.name}${detail.archived ? ' · 已归档' : ''}`}
-            actions={
-              !detail.archived ? (
+          <section className="rwb-sp-ops-section" aria-label={detail.name}>
+            <div className="rwb-sp-ops-sec-head">
+              <h2 className="rwb-sp-ops-sec-title">
+                {`${detail.name}${detail.archived ? ' · 已归档' : ''}`}
+              </h2>
+              {!detail.archived ? (
                 <Button
                   variant="primary"
                   size="sm"
@@ -968,9 +1143,8 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
                 </Button>
               ) : (
                 <Badge tone="warning">已归档</Badge>
-              )
-            }
-          >
+              )}
+            </div>
             {detail.id !== 'default' ? (
               <form
                 className="rwb-claw-inline-form"
@@ -1009,15 +1183,62 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
                 </Button>
               </form>
             ) : null}
-          </GlassCard>
+          </section>
 
-          <GlassCard title="研究会话">
-            {sessions.length ? (
+          <section className="rwb-sp-ops-section" aria-label="研究会话">
+            <div className="rwb-sp-ops-sec-head">
+              <h2 className="rwb-sp-ops-sec-title">
+                研究会话
+                {sessions.length ? (
+                  <span className="rwb-sp-ops-sec-sub">
+                    {sessQuery ? `${filteredSessions.length}/${sessions.length}` : `${sessions.length} 项`}
+                  </span>
+                ) : null}
+              </h2>
+              {sessions.length > 3 ? (
+                <div className="rwb-ops-filter-box">
+                  <ShellIcon name="search" />
+                  <input
+                    type="search"
+                    data-claw-session-filter=""
+                    aria-label="筛选研究会话"
+                    placeholder="筛选会话标题…"
+                    value={sessionFilter}
+                    onChange={(e) => setSessionFilter(e.currentTarget.value)}
+                  />
+                  {sessionFilter ? (
+                    <button
+                      type="button"
+                      className="rwb-search-clear-btn"
+                      aria-label="清空会话筛选"
+                      onClick={() => setSessionFilter('')}
+                    >
+                      <ShellIcon name="close" />
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+            {!sessions.length ? (
+              <p className="muted">项目内尚无会话。</p>
+            ) : !filteredSessions.length ? (
+              <StateView
+                variant="empty"
+                title="没有匹配的研究会话"
+                action={
+                  <Button size="sm" onClick={() => setSessionFilter('')}>
+                    清空筛选
+                  </Button>
+                }
+              >
+                <p>试试其他会话关键词。</p>
+              </StateView>
+            ) : (
               <div className="rwb-claw-file-grid">
-                {sessions.map((s) => {
+                {filteredSessions.map((s) => {
                   const safeSessionHref = sanitizeHref(s.href);
                   return (
-                    <article key={s.id} className="rwb-claw-project-row">
+                    <article key={s.id} className="rwb-sp-row rwb-claw-project-row">
                       {safeSessionHref ? (
                         <a className="text-button" href={safeSessionHref}>
                           {s.title}
@@ -1048,12 +1269,18 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
                   );
                 })}
               </div>
-            ) : (
-              <p className="muted">项目内尚无会话。</p>
             )}
-          </GlassCard>
+          </section>
 
-          <GlassCard title="资料与产物">
+          <section className="rwb-sp-ops-section" aria-label="资料与产物">
+            <div className="rwb-sp-ops-sec-head">
+              <h2 className="rwb-sp-ops-sec-title">
+                资料与产物
+                {detail.files.length ? (
+                  <span className="rwb-sp-ops-sec-sub">{detail.files.length} 项</span>
+                ) : null}
+              </h2>
+            </div>
             <Field id="claw-reference-target" label="显式引用到">
               {(attrs) => (
                 <Select
@@ -1083,7 +1310,7 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
                   const safePreview = sanitizeHref(f.previewUrl);
                   const safeUrl = sanitizeHref(f.url);
                   return (
-                    <article key={f.id} className="rwb-claw-project-row">
+                    <article key={f.id} className="rwb-sp-row rwb-claw-project-row">
                       <div>
                         <strong>{f.name}</strong>
                         <p className="muted small">
@@ -1133,9 +1360,17 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
             ) : (
               <p className="muted">尚无可用文件。</p>
             )}
-          </GlassCard>
+          </section>
 
-          <GlassCard title="数据资料快照">
+          <section className="rwb-sp-ops-section" aria-label="数据资料快照">
+            <div className="rwb-sp-ops-sec-head">
+              <h2 className="rwb-sp-ops-sec-title">
+                数据资料快照
+                {detail.datasets.length ? (
+                  <span className="rwb-sp-ops-sec-sub">{detail.datasets.length} 项</span>
+                ) : null}
+              </h2>
+            </div>
             {detail.datasets.length ? (
               <ul className="rwb-ops-simple-list">
                 {detail.datasets.map((d) => {
@@ -1160,7 +1395,7 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
             ) : (
               <p className="muted">尚无数据资料；查看来源会话不会自动载入其他会话。</p>
             )}
-          </GlassCard>
+          </section>
         </>
       )}
     </div>

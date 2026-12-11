@@ -91,7 +91,10 @@ export const catalogLabel = name => catalogLabels[name] || name;
 export function primaryRailModel({ route = null, page, section = '', capabilityView = '', account = null } = {}) {
   if (route) ({page, section = '', capabilityView = ''} = route);
   const primaryPage = moduleKey({ page, section, capabilityView });
-  const links = navItems.map(item => ({ href: item.href, title: item.title, glyph: icon(item.glyph), glyphName: item.glyph, active: primaryPage === item.page }));
+  const reportsAllowed = account ? canUseReportWorkflows(account.id, account) : true;
+  const links = navItems
+    .filter(item => item.page !== 'reports' || reportsAllowed)
+    .map(item => ({ href: item.href, title: item.title, glyph: icon(item.glyph), glyphName: item.glyph, active: primaryPage === item.page }));
   return {
     links,
     page: primaryPage,

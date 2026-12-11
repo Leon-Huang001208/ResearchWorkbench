@@ -217,7 +217,7 @@ export function createAssetSearchController({ api, onChange = () => {}, onSelect
 
 export function mountAssetSearch(slot, { asset = '', onSelect, api, account, storage, placeholder, multiAsset = false } = {}) {
   let currentAsset = asset;
-  const resolvedPlaceholder = placeholder || (multiAsset ? '搜索代码 / 简称 / 简拼（个股·指数·ETF·基金·债券）' : slot?.dataset?.placeholder || '代码 / 名称 / 简拼');
+  const resolvedPlaceholder = placeholder || slot?.dataset?.placeholder || (multiAsset ? '搜索代码 / 简称 / 简拼' : '代码 / 名称 / 简拼');
   slot.innerHTML = renderAssetSearch({}, { placeholder: resolvedPlaceholder });
   const input = slot.querySelector('input'); const results = slot.querySelector('[data-asset-search-results]');
   const controller = createAssetSearchController({

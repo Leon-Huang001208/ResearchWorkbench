@@ -45,15 +45,11 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     href: '#/market',
     icon: 'navMarket',
     items: [
-      { id: 'dashboard', label: '综合总览', href: '#/market', icon: 'gauge' },
-      { id: 'overview', label: '行情分析', href: '#/market?view=overview', icon: 'candles' },
-      { id: 'quotes', label: '沪深北行情', href: '#/market?view=quotes', icon: 'globe' },
-      { id: 'indexes', label: '指数看板', href: '#/assets/indexes', icon: 'gauge' },
-      { id: 'funds', label: '基金与 ETF', href: '#/assets/funds', icon: 'pieChart' },
-      { id: 'bonds', label: '债券与商品', href: '#/assets/bonds', icon: 'document' },
-      { id: 'sectors', label: '板块与资金', href: '#/market?view=sectors', icon: 'network' },
+      { id: 'dashboard', label: '市场全景', href: '#/market', icon: 'gauge' },
+      { id: 'ranking', label: '综合排名', href: '#/market?view=ranking', icon: 'candles' },
+      { id: 'sectors', label: '板块与情绪', href: '#/market?view=sectors', icon: 'network' },
+      { id: 'macro', label: '宏观与择时', href: '#/market?view=macro', icon: 'globe' },
       { id: 'calendar', label: '财经日历', href: '#/market?view=calendar', icon: 'calendarClock' },
-      { id: 'workbench', label: '研究工作台', href: '#/market?view=workbench', icon: 'slidersHorizontal' },
     ],
   },
   {
@@ -95,6 +91,15 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
       { id: 'strategies', label: '策略验证', href: '#/simulation/strategies', icon: 'slidersHorizontal' },
       { id: 'events', label: '事件与日历研究', href: '#/simulation/events', icon: 'calendarClock' },
       { id: 'scores', label: '六维评分', href: '#/simulation/scores', icon: 'gauge' },
+    ],
+  },
+  {
+    page: 'reports',
+    title: '报告',
+    href: '#/reports',
+    icon: 'navReports',
+    items: [
+      { id: 'all', label: '固定报告', href: '#/reports', icon: 'document' },
     ],
   },
   {
@@ -143,6 +148,9 @@ function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: s
   }
   if (item.href === '#/assets') {
     return h === '#/assets' || h === '#/assets/';
+  }
+  if (item.href === '#/reports') {
+    return h === '#/reports' || h === '#/reports/' || h.startsWith('#/reports/') || h.startsWith('#/reports?');
   }
   if (item.href === '#/skills?kind=skill') {
     return h === '#/skills' || h.startsWith('#/skills?kind=skill');
