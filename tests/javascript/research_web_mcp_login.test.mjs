@@ -53,7 +53,7 @@ test('authorized applications link is removed from account menu and consolidated
 });
 
 test('server bootstrap preserves exact enabled flag on window account without injecting menu link', async () => {
-  const bootstrap = readFileSync(new URL('../../app/research_web/ui/server/session.mjs', import.meta.url), 'utf8').replace(/^import .*;$/gm, '').replace("await import('/static/app.mjs');", '');
+  const bootstrap = readFileSync(new URL('../../app/research_web/ui/server/session.mjs', import.meta.url), 'utf8').replace(/^import .*;$/gm, '').replace(/await import\([^)]+\);/, '');
   for (const flag of [true, false, undefined, 'true']) {
     const context = { window: { fetch: async () => ({ ok: true, json: async () => ({ user: { id: 'synthetic', username: '<user>', role: 'user', mcp_readonly_enabled: flag } }) }), EventSource: class {} }, document: { documentElement: { dataset: {} }, createElement: () => ({}), head: { append() {} }, body: {}, querySelector: () => null }, MutationObserver: class { observe() {} }, mountLegacyAccountMenu() {}, mountLegacyAccountWorkspace() {}, safeLog() {}, location: {}, URL, Request };
     await vm.runInNewContext(`(async()=>{${bootstrap}})()`, context);

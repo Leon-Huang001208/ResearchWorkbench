@@ -1,5 +1,5 @@
 /** Account workspace and persistent DOM-owned management forms; no secret storage. */
-import {createAccountAPI, legacyAccountTarget} from './account-api.mjs';
+import {createAccountAPI, legacyAccountTarget, withBasePath} from './account-api.mjs';
 const e=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const avatar=user=>`<span class="account-avatar" aria-hidden="true">${e(Array.from(String(user.username||'账号'))[0]?.toLocaleUpperCase()||'账')}</span>`;
 export const managementSlot=()=>'<div data-account-management-slot></div>';
@@ -87,7 +87,7 @@ export function createAccountWorkspace({root,user,document=globalThis.document,w
     const proceed=()=>void perform(async ticket=>{
       try {
         await request(create?'users':`users/${encodeURIComponent(targetId)}/password`,'POST',create?{username:form.elements.username.value,password:form.elements.password.value}:{password:form.elements.password.value});
-        if(!create&&targetId===user.id){window.location.assign('/auth');return;}
+        if(!create&&targetId===user.id){window.location.assign(withBasePath('/auth'));return;}
         if(ticket!==epoch)return;
         form.reset();form.hidden=true;resetId=null;
         if(create)await load(ticket);

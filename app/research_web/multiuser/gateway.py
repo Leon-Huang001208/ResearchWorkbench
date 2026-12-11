@@ -50,6 +50,7 @@ COOKIE = "rwb_session"
 DOCUMENT_COOKIE = "rwb_documentation"
 DOCUMENT_PREFIX = "/api/research/documentation/"
 DOCUMENT_PATHS = frozenset(f"{DOCUMENT_PREFIX}{name}" for name in DOCUMENT_NAMES)
+_FORWARDED_PREFIX = re.compile(r"(?:/[a-z0-9][a-z0-9_-]{0,31}){1,4}\Z", re.ASCII)
 KEY_HEADER = "X-RWB-Tenant-Gateway-Key"
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
 AI_PREFIXES = ("/api/research/ai-news", "/api/research/aihot")
@@ -117,6 +118,37 @@ def home_navigation(request: Request) -> bool:
     )
 
 
+def _forwarded_prefix(request: Request) -> str:
+    """Return one validated reverse-proxy mount prefix such as '/rwb', or ''."""
+    raw = request.headers.get("x-forwarded-prefix", "").strip()
+    if not raw or raw == "/":
+        return ""
+    normalized = raw.rstrip("/")
+    if not _FORWARDED_PREFIX.fullmatch(normalized):
+        return ""
+    return normalized
+
+
+def _with_prefix(prefix: str, path: str) -> str:
+    if not prefix or not path.startswith("/"):
+        return path
+    if path == prefix or path.startswith(f"{prefix}/"):
+        return path
+    return f"{prefix}{path}"
+
+
+def _apply_html_base(html: str, prefix: str) -> str:
+    if not prefix:
+        return html
+    meta = f'<meta name="rwb-base-path" content="{prefix}">'
+    if "<head>" in html:
+        html = html.replace("<head>", f"<head>\n  {meta}", 1)
+    for attr in ("href", "src"):
+        for root_dir in ("/static/", "/server-static/"):
+            html = html.replace(f'{attr}="{root_dir}', f'{attr}="{prefix}{root_dir}')
+    return html.replace('href="/"', f'href="{prefix}/"')
+
+
 def _session_token(request: Request) -> str:
     """The document cookie is only accepted for the fixed documentation allowlist."""
     token = request.cookies.get(COOKIE, "")
@@ -130,7 +162,7 @@ class StrictBody(BaseModel):
 
 
 class Login(StrictBody):
-    username: str = Field(max_length=64)
+    username: str = Field(max_length=254)
     password: str = Field(max_length=1024)
     return_to: str | None = Field(default=None, max_length=8192)
 
@@ -139,6 +171,7 @@ class NewUser(StrictBody):
     username: str = Field(max_length=64)
     password: str = Field(max_length=1024)
     role: str = "user"
+    email: str | None = Field(default=None, max_length=254)
 
 
 class UserStatus(StrictBody):
@@ -462,9 +495,11 @@ def create_gateway(
         if length < 0 or length > MAX_REQUEST_BYTES:
             return error("request_too_large", 413)
         if home_entry:
+            prefix = _forwarded_prefix(request)
+            target_home = f"{prefix}/" if prefix else "/"
             log.info("multiuser_home_navigation")
             return HTMLResponse(
-                '<!doctype html><title>返回 Research Web</title><script>location.replace("/")</script>',
+                f'<!doctype html><title>返回 Research Web</title><script>location.replace("{target_home}")</script>',
                 headers={
                     "Cache-Control": "no-store",
                     "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -491,7 +526,9 @@ def create_gateway(
             request.state.user = user
             if user is None and not public:
                 if request.url.path in {"/", "/account"}:
-                    return RedirectResponse("/auth", status_code=303)
+                    return RedirectResponse(
+                        _with_prefix(_forwarded_prefix(request), "/auth"), status_code=303
+                    )
                 return error("login_required", 401)
             news = ai_path(request.url.path)
             news_admin = request.url.path in {
@@ -596,8 +633,10 @@ def create_gateway(
         return user
 
     @app.post("/api/server/login")
-    async def login(body: Login):
+    async def login(body: Login, request: Request):
         token, user = await asyncio.to_thread(accounts.login, body.username, body.password)
+        prefix = _forwarded_prefix(request)
+        cookie_path = f"{prefix}/" if prefix else "/"
         payload = {"user": user.public()}
         if facade is not None:
             from ..mcp_facade.oauth_views import validated_login_return
@@ -613,7 +652,7 @@ def create_gateway(
             httponly=True,
             secure=secure,
             samesite="strict",
-            path="/",
+            path=cookie_path,
         )
         log.info("multiuser_login", user_id=user.id)
         return response
@@ -621,10 +660,15 @@ def create_gateway(
     @app.post("/api/server/logout")
     async def logout(request: Request):
         await asyncio.to_thread(accounts.logout, request.cookies.get(COOKIE, ""))
+        prefix = _forwarded_prefix(request)
+        cookie_path = f"{prefix}/" if prefix else "/"
+        doc_cookie_path = _with_prefix(prefix, DOCUMENT_PREFIX)
         response = JSONResponse({"ok": True})
-        response.delete_cookie(COOKIE, path="/", secure=secure, httponly=True, samesite="strict")
         response.delete_cookie(
-            DOCUMENT_COOKIE, path=DOCUMENT_PREFIX, secure=secure, httponly=True, samesite="lax"
+            COOKIE, path=cookie_path, secure=secure, httponly=True, samesite="strict"
+        )
+        response.delete_cookie(
+            DOCUMENT_COOKIE, path=doc_cookie_path, secure=secure, httponly=True, samesite="lax"
         )
         return response
 
@@ -807,7 +851,7 @@ def create_gateway(
     async def create_user(body: NewUser, request: Request):
         admin(request)
         user = await asyncio.to_thread(
-            accounts.create_user, body.username, body.password, body.role
+            accounts.create_user, body.username, body.password, body.role, email=body.email
         )
         return {"user": user.public()}
 
@@ -836,30 +880,37 @@ def create_gateway(
 
     @app.get("/auth")
     async def auth_page(request: Request):
+        prefix = _forwarded_prefix(request)
         if request.state.user is not None:
             target = None
             if facade is not None:
                 from ..mcp_facade.oauth_views import validated_login_return
 
                 target = validated_login_return(request.query_params.get("return_to", ""))
-            return RedirectResponse(target or "/", status_code=303)
-        return HTMLResponse((UI / "server-accounts.html").read_text(encoding="utf-8"))
+            dest = _with_prefix(prefix, target) if target else (f"{prefix}/" if prefix else "/")
+            return RedirectResponse(dest, status_code=303)
+        return HTMLResponse(
+            _apply_html_base((UI / "server-accounts.html").read_text(encoding="utf-8"), prefix)
+        )
 
     @app.get("/account")
-    async def account_page():
-        return HTMLResponse((UI / "server-accounts.html").read_text(encoding="utf-8"))
+    async def account_page(request: Request):
+        prefix = _forwarded_prefix(request)
+        return HTMLResponse(
+            _apply_html_base((UI / "server-accounts.html").read_text(encoding="utf-8"), prefix)
+        )
 
     @app.get("/")
     async def research_page(request: Request):
+        prefix = _forwarded_prefix(request)
         ui = (
             getattr(pool, "primary_ui", UI)
             if request.state.user.id == getattr(pool, "primary_user_id", None)
             else UI
         )
         source = (ui / "index.html").read_text(encoding="utf-8")
-        return HTMLResponse(
-            source.replace('src="/static/app.mjs"', 'src="/server-static/session.mjs"')
-        )
+        html = source.replace('src="/static/app.mjs"', 'src="/server-static/session.mjs"')
+        return HTMLResponse(_apply_html_base(html, prefix))
 
     from ..qa_assets import qa_assets_root
 
@@ -1041,7 +1092,7 @@ def create_gateway(
                 httponly=True,
                 secure=secure,
                 samesite="lax",
-                path=DOCUMENT_PREFIX,
+                path=_with_prefix(_forwarded_prefix(request), DOCUMENT_PREFIX),
             )
             return rendered
 

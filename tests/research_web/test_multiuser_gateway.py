@@ -856,3 +856,78 @@ def test_me_password_change_and_revoke_other_sessions(server):
     assert revoked.json() == {"ok": True, "revoked": 1, "active_sessions": 1}
     assert store.authenticate(second_token) is None
     assert store.authenticate(current_token) == alice
+
+
+def test_gateway_supports_login_by_username_or_bound_email(server):
+    browser, store, _, _, _ = server
+    login(browser, "admin", "a safe admin password")
+    created = browser.post(
+        "/api/server/users",
+        json={
+            "username": "analyst_one",
+            "password": "a safe analyst password",
+            "role": "user",
+            "email": "analyst.one@example.com",
+        },
+        headers={"Origin": "http://localhost"},
+    )
+    assert created.status_code == 201
+    created_user = created.json()["user"]
+    assert created_user["username"] == "analyst_one"
+    assert created_user["email"] == "analyst.one@example.com"
+
+    by_email = browser.post(
+        "/api/server/login",
+        json={"username": "ANALYST.ONE@EXAMPLE.COM", "password": "a safe analyst password"},
+        headers={"Origin": "http://localhost"},
+    )
+    assert by_email.status_code == 200
+    assert by_email.json()["user"]["id"] == created_user["id"]
+    me = browser.get("/api/server/me")
+    assert me.status_code == 200
+    assert me.json()["user"]["id"] == created_user["id"]
+    assert me.json()["user"]["username"] == "analyst_one"
+    assert me.json()["user"]["email"] == "analyst.one@example.com"
+    assert store.login("analyst_one", "a safe analyst password")[1].id == created_user["id"]
+
+
+def test_gateway_supports_forwarded_subpath_prefix_and_rejects_invalid_prefixes(server):
+    browser, _, _, _, _ = server
+    prefixed_headers = {"X-Forwarded-Prefix": "/rwb"}
+
+    redirect_home = browser.get("/", headers=prefixed_headers, follow_redirects=False)
+    assert redirect_home.status_code == 303
+    assert redirect_home.headers["location"] == "/rwb/auth"
+
+    auth_resp = browser.get("/auth", headers=prefixed_headers)
+    assert auth_resp.status_code == 200
+    assert '<meta name="rwb-base-path" content="/rwb">' in auth_resp.text
+    assert 'href="/rwb/static/appearance.css"' in auth_resp.text
+    assert 'src="/rwb/server-static/accounts.mjs"' in auth_resp.text
+    assert 'href="/rwb/"' in auth_resp.text
+
+    login_resp = browser.post(
+        "/api/server/login",
+        json={"username": "alice", "password": "a safe alice password"},
+        headers={"Origin": "http://localhost", **prefixed_headers},
+    )
+    assert login_resp.status_code == 200
+    assert "Path=/rwb/" in login_resp.headers["set-cookie"]
+    token = login_resp.cookies["rwb_session"]
+
+    # Simulate reverse proxy forwarding the /rwb/ cookie to stripped upstream path '/'.
+    index_resp = browser.get("/", headers={**prefixed_headers, "Cookie": f"rwb_session={token}"})
+    assert index_resp.status_code == 200
+    assert '<meta name="rwb-base-path" content="/rwb">' in index_resp.text
+    assert 'href="/rwb/static/styles.css"' in index_resp.text
+    assert 'src="/rwb/server-static/session.mjs"' in index_resp.text
+
+    # Invalid / unsafe prefixes fail closed to root path.
+    for bad_prefix in ("//evil.com", "/../escape", "/RWB", '/rwb"onload=x'):
+        bad_auth = browser.get(
+            "/auth",
+            headers={"X-Forwarded-Prefix": bad_prefix},
+            follow_redirects=False,
+        )
+        assert bad_auth.status_code == 200
+        assert "rwb-base-path" not in bad_auth.text

@@ -1,5 +1,7 @@
 # Research Web 外观与主题
 
+> **2026-12-11 子路径样式资源兼容**：`appearance.css` 品牌遮罩图标路径改为相对引用 `./assets/brand/brand-mark.png`，确保根路径 `/` 与反向代理子路径挂载下浅色主题图标均正常加载。
+
 > **2026-12-10 `UI_STANDARDS.md` 视觉红线同步**：明确禁止卡片、摘要框与列表行使用左侧彩色粗竖条或 `::before` 强调条，统一以 `--color-well` / `--color-selected-wash` 与四周 `1px` 细边表达层级；情报模块新增动效全面对齐双轨 `reduced-motion`（`@media (prefers-reduced-motion: reduce)` 与 `:root[data-motion='reduced']`）。
 
 > **2026-12-10 能力模块全局组件与零抖动 GPU 动效对齐**：在 `shell.css` 沉淀 `.rwb-glider-pill`（消费统一 `--accent` 激活胶囊令牌，仅驱动 GPU `transform`/`opacity`、零 `width` 过渡）与 `.rwb-copy-id-btn` 样式；统一连接器 `a.rwb-button.rwb-skills-btn-primary` 与插件页 `.rwb-sp-plugins .button.primary` 消费 `--action` / `--on-action` / `--action-hover` / `--action-pressed`；全部能力中心弹窗与面板动效对齐 `var(--glass-ease)`、`@starting-style` / `[data-closing='true']` 与双轨 `prefers-reduced-motion` / `data-motion='reduced'`，并保持零新增裸像素与裸色值。

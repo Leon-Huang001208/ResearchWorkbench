@@ -6,7 +6,7 @@ import { mountLegacyAccountMenu } from '../../app/research_web/ui/server/account
 import { mountLegacyAccountWorkspace } from '../../app/research_web/ui/server/account-workspace.mjs';
 
 test('server fetch wrapper preserves RequestInit overrides and binds requests and streams to the page account', async () => {
-  const source = fs.readFileSync(new URL('../../app/research_web/ui/server/session.mjs', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace("await import('/static/app.mjs');", '');
+  const source = fs.readFileSync(new URL('../../app/research_web/ui/server/session.mjs', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/await import\([^)]+\);/, '');
   const userId = '11111111-1111-4111-8111-111111111111';
   const sent = [];
   const window = {
@@ -41,7 +41,7 @@ for (const { name, role, primary, expected } of [
   { name: 'untrusted primary string', role: 'admin', primary: 'true', expected: 'false' },
 ]) {
   test(`server profile exposes the trusted primary identity before loading CSS: ${name}`, async () => {
-    const source = fs.readFileSync(new URL('../../app/research_web/ui/server/session.mjs', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace("await import('/static/app.mjs');", '');
+    const source = fs.readFileSync(new URL('../../app/research_web/ui/server/session.mjs', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/await import\([^)]+\);/, '');
     const documentElement = { dataset: {} };
     let primaryAtProfileLoad;
     const context = {
@@ -58,7 +58,7 @@ for (const { name, role, primary, expected } of [
 }
 
 test('server session restricts both modern and legacy openai-compatible selectors and re-enforces on disabled reset', async () => {
-  const source = fs.readFileSync(new URL('../../app/research_web/ui/server/session.mjs', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace("await import('/static/app.mjs');", '');
+  const source = fs.readFileSync(new URL('../../app/research_web/ui/server/session.mjs', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/await import\([^)]+\);/, '');
   const attrs = new Map();
   let disabledSetterCalls = 0;
   let modernDisabled = false;
@@ -118,4 +118,61 @@ test('server session restricts both modern and legacy openai-compatible selector
   observerCallback();
   assert.equal(modernDenied.disabled, true);
   assert.equal(disabledSetterCalls, callsAfterBoot + 1);
+});
+
+test('server session prefixes fetch, EventSource, stylesheets, and 401 redirects when mounted under a subpath', async () => {
+  const source = fs.readFileSync(new URL('../../app/research_web/ui/server/session.mjs', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/await import\([^)]+\);/, '');
+  const userId = '22222222-2222-4222-8222-222222222222';
+  const sent = [];
+  const styles = [];
+  const redirects = [];
+  const window = {
+    fetch: async input => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url === '/rwb/api/server/me') {
+        return { ok: true, json: async () => ({ user: { id: userId, username: 'alice', role: 'user' } }) };
+      }
+      sent.push(input);
+      if (url.includes('expired')) return { status: 401 };
+      return { status: 200 };
+    },
+    EventSource: class { constructor(url) { this.url = url; } },
+  };
+  const context = {
+    window,
+    Request,
+    URL,
+    mountLegacyAccountMenu,
+    mountLegacyAccountWorkspace,
+    safeLog() {},
+    MutationObserver: class { observe() {} },
+    location: {
+      href: 'https://www.example.com/rwb/',
+      origin: 'https://www.example.com',
+      replace(url) { redirects.push(url); },
+    },
+    document: {
+      documentElement: { dataset: {} },
+      createElement: () => ({ style: {}, setAttribute() {} }),
+      body: { append() {} },
+      head: { append(node) { styles.push(node.href); } },
+      querySelector: sel => (sel === 'meta[name="rwb-base-path"]' ? { getAttribute: () => '/rwb' } : null),
+    },
+  };
+  await runInNewContext(`(async () => {${source}\n})()`, context);
+  assert.equal(context.__RWB_BASE_PATH__, '/rwb');
+  assert.deepEqual(styles, [
+    '/rwb/server-static/profile.css',
+    '/rwb/server-static/account-menu.css',
+    '/rwb/server-static/account-workspace.css',
+  ]);
+  await window.fetch('/api/research/sessions');
+  assert.equal(sent[0].url, 'https://www.example.com/rwb/api/research/sessions');
+  assert.equal(sent[0].headers.get('X-RWB-Page-User'), userId);
+  await window.fetch('/api/research/expired');
+  assert.deepEqual(redirects, ['/rwb/auth']);
+  const events = new window.EventSource('/api/research/sessions/1/events');
+  const eventUrl = new URL(events.url);
+  assert.equal(eventUrl.pathname, '/rwb/api/research/sessions/1/events');
+  assert.equal(eventUrl.searchParams.get('rwb_user'), userId);
 });

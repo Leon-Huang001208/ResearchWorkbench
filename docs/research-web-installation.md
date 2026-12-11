@@ -1,5 +1,7 @@
 # Research Web Native / Docker 安装与运行
 
+> **2026-12-11 反向代理子路径挂载说明**：多用户网关支持前置反代透传合法 `X-Forwarded-Prefix`（如 `/rwb`）进行子路径挂载，并自动将 `rwb_session` Cookie 路径限定在 `<prefix>/`；既有安装入口与根路径部署保持不变。
+
 > **Mac mini Tailscale 主机名恢复与双入口 HTTPS（2026-12-06）**：Mac mini 宿主机组网域名恢复为 `mac-mini.tail947973.ts.net`（消除遗留重复后缀节点名），同步更新 `research_workbench_entrypoint/resident/model_provider_upgrade.py` 的 `LOCAL_KNOWLEDGE_ORIGIN`（`https://mac-mini.tail947973.ts.net:9443`）；同时 `scripts/dev_preview.py` 新增可选 `--private-origin` / `RWB_DEV_PREVIEW_PRIVATE_ORIGIN` 以支持开发预览经 Tailscale Serve（如 `https://mac-mini.tail947973.ts.net:18088`）访问。本次未修改公开安装入口（`./setup-web.sh`、`setup-web.cmd`、`scripts/setup_web.py`）、`requirements/web.in`、`requirements/web.lock` 或 `app/research_web/main.py` 私网端口契约。
 
 > **不可变 Release-Slot 与解耦运行入口（2026-12-02）**：Mac mini 本地常驻服务支持通过 `rwb resident deploy` 部署到 `<home>/releases/<sha8>-<ts>/` 并在 `<home>/current` 与 `<home>/previous` 间原子切换（支持 `RESEARCH_HOME` 指定独立私有根）。单点运维配置位于 `<home>/resident/service.json` 并同步至 `install/manifest.json` 与 `server/resident.json`。`rwb web start/restart`、`WebServiceManager`、`/api/research/resident` 与 `LegacyBinding` 优先读取 `<home>/current`、`.rwb-release.json` 与 `resident/service.json`，不再要求在 Web 子进程中注入隐藏的 `RESEARCH_RESIDENT_REVISION` 环境变量即可在同槽位下安全启动与自重启。

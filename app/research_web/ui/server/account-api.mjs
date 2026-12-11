@@ -6,12 +6,24 @@ const messages = {
   primary_account_protected:'原常驻实例由原监督器管理，不能在此停止或停用。',
   login_required:'登录已过期，请重新登录。', forbidden:'没有管理用户的权限。',
 };
+export function readBasePath(doc = globalThis.document) {
+  const fromGlobal = typeof globalThis.__RWB_BASE_PATH__ === 'string' ? globalThis.__RWB_BASE_PATH__ : '';
+  const raw = fromGlobal || doc?.querySelector?.('meta[name="rwb-base-path"]')?.getAttribute?.('content') || '';
+  return /^(?:\/[a-z0-9][a-z0-9_-]{0,31}){1,4}$/.test(raw) ? raw : '';
+}
+
+export function withBasePath(path, base = readBasePath()) {
+  if (!base || typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) return path;
+  if (path === base || path.startsWith(`${base}/`)) return path;
+  return `${base}${path}`;
+}
+
 export function createAccountAPI({fetcher=globalThis.fetch?.bind(globalThis), redirect=url=>globalThis.location.assign(url), logger=()=>{}, timeout=15000}={}) {
   return async function request(path, method='GET', body) {
     const abort=new AbortController(); const timer=setTimeout(()=>abort.abort(),timeout);
     try {
-      const response=await fetcher(`/api/server/${path}`,{method,credentials:'same-origin',signal:abort.signal,...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
-      if(response.status===401&&path!=='login') {redirect('/auth');throw Object.assign(Error(messages.login_required),{code:'login_required',status:401});}
+      const response=await fetcher(withBasePath(`/api/server/${path}`),{method,credentials:'same-origin',signal:abort.signal,...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
+      if(response.status===401&&path!=='login') {redirect(withBasePath('/auth'));throw Object.assign(Error(messages.login_required),{code:'login_required',status:401});}
       let value;
       try {value=await response.json();} catch {throw Object.assign(Error('服务器返回异常，请稍后重试。'),{code:'account_response_invalid'});}
       if(!response.ok) {
@@ -27,6 +39,7 @@ export function createAccountAPI({fetcher=globalThis.fetch?.bind(globalThis), re
   };
 }
 
-export function legacyAccountTarget(pathname, hash='') {
-  return pathname==='/account'||/^#\/settings\/account(?:\?|$)/.test(hash)?'/#/account':null;
+export function legacyAccountTarget(pathname, hash='', base = readBasePath()) {
+  const normalized = base && typeof pathname === 'string' && pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : pathname;
+  return normalized==='/account'||/^#\/settings\/account(?:\?|$)/.test(hash)?`${base}/#/account`:null;
 }

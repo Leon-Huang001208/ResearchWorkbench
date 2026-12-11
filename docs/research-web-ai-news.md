@@ -1,5 +1,7 @@
 # AI 资讯自主引擎与本机桥接
 
+> **2026-12-11 多用户网关子路径复核**：`gateway.py` 对 `X-Forwarded-Prefix` 的前缀改写不改变 `/api/research/ai-news` 与 `/api/research/aihot` 共享阅读路由与权限边界。
+
 附接 MCP 保全的当前五模式 forward／限定 preparing 恢复在原围栏内复查前版账号资料和健康，
 失败保留准备 journal，且不开始停机或切源。此操作员校验不启停资讯、恢复日程、重发未知作业
 或更改共享／发布权限；完成后回滚和 Trial 仍按原语义处理，资讯实跑仍须独立验收。

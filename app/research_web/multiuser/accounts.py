@@ -38,6 +38,10 @@ SCRYPT_P = 1
 SCRYPT_BYTES = 32
 SCRYPT_SALT_BYTES = 16
 _USERNAME = re.compile(r"[a-z][a-z0-9_.-]{2,63}\Z", re.ASCII)
+_EMAIL = re.compile(
+    r"[a-z0-9][a-z0-9_.+-]{0,63}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\Z",
+    re.ASCII,
+)
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}\Z", re.ASCII)
 _DUMMY_SALT = b"rwb-login-dummy!!"
 _SCHEMA = """
@@ -50,7 +54,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     password_hash BLOB NOT NULL,
     scrypt_n INTEGER NOT NULL,
     scrypt_r INTEGER NOT NULL,
-    scrypt_p INTEGER NOT NULL
+    scrypt_p INTEGER NOT NULL,
+    email TEXT
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
@@ -82,14 +87,18 @@ class Account:
     username: str
     role: str
     enabled: bool
+    email: str | None = None
 
     def public(self) -> dict[str, str | bool]:
-        return {
+        data: dict[str, str | bool] = {
             "id": self.id,
             "username": self.username,
             "role": self.role,
             "enabled": self.enabled,
         }
+        if self.email is not None:
+            data["email"] = self.email
+        return data
 
 
 def _username(value: str) -> str:
@@ -98,6 +107,17 @@ def _username(value: str) -> str:
     result = value.lower()
     if not value.isascii() or not _USERNAME.fullmatch(result):
         raise AccountError("invalid_username")
+    return result
+
+
+def _email(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) > 254:
+        raise AccountError("invalid_email")
+    result = value.lower()
+    if not value.isascii() or not _EMAIL.fullmatch(result):
+        raise AccountError("invalid_email")
     return result
 
 
@@ -126,7 +146,7 @@ def _derive(password: bytes, salt: bytes) -> bytes:
 
 
 def _account(row: sqlite3.Row) -> Account:
-    return Account(row["id"], row["username"], row["role"], bool(row["enabled"]))
+    return Account(row["id"], row["username"], row["role"], bool(row["enabled"]), row["email"])
 
 
 class AccountStore:
@@ -156,6 +176,13 @@ class AccountStore:
                 for statement in _SCHEMA.split(";"):
                     if statement.strip():
                         db.execute(statement)
+                columns = {row[1] for row in db.execute("PRAGMA table_info(accounts)").fetchall()}
+                if "email" not in columns:
+                    db.execute("ALTER TABLE accounts ADD COLUMN email TEXT")
+                db.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS accounts_email "
+                    "ON accounts(email) WHERE email IS NOT NULL"
+                )
                 if (
                     db.execute("PRAGMA quick_check").fetchone()[0] != "ok"
                     or db.execute("PRAGMA foreign_key_check").fetchone() is not None
@@ -287,29 +314,73 @@ class AccountStore:
             raise AccountError("account_not_found", 404)
         return row
 
-    def create_user(self, username: str, password: str, role: str = "user") -> Account:
+    def create_user(
+        self, username: str, password: str, role: str = "user", *, email: str | None = None
+    ) -> Account:
         normalized = _username(username)
+        normalized_email = _email(email)
         encoded = _password(password)
         if role not in ("admin", "user"):
             raise AccountError("invalid_role")
         try:
             salt = secrets.token_bytes(SCRYPT_SALT_BYTES)
             derived = _derive(encoded, salt)
-            account = Account(str(uuid.uuid4()), normalized, role, True)
+            account = Account(str(uuid.uuid4()), normalized, role, True, normalized_email)
             with self._connection() as db:
                 if db.execute("SELECT 1 FROM accounts WHERE username=?", (normalized,)).fetchone():
                     raise AccountError("username_exists", 409)
+                if (
+                    normalized_email is not None
+                    and db.execute(
+                        "SELECT 1 FROM accounts WHERE email=?", (normalized_email,)
+                    ).fetchone()
+                ):
+                    raise AccountError("email_exists", 409)
                 if db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] >= MAX_ACCOUNTS:
                     raise AccountError("account_limit_reached", 409)
                 db.execute(
-                    "INSERT INTO accounts VALUES (?,?,?,?,?,?,?,?,?)",
-                    (account.id, normalized, role, 1, salt, derived, SCRYPT_N, SCRYPT_R, SCRYPT_P),
+                    "INSERT INTO accounts "
+                    "(id, username, role, enabled, salt, password_hash, "
+                    "scrypt_n, scrypt_r, scrypt_p, email) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        account.id,
+                        normalized,
+                        role,
+                        1,
+                        salt,
+                        derived,
+                        SCRYPT_N,
+                        SCRYPT_R,
+                        SCRYPT_P,
+                        normalized_email,
+                    ),
                 )
         except AccountError:
             raise
         except (OSError, ValueError) as exc:
             self._failed(exc)
         log.info("multiuser_account_created", account_id=account.id, role=role)
+        return account
+
+    def set_email(self, user_id: str, email: str | None) -> Account:
+        normalized_email = _email(email)
+        with self._connection() as db:
+            self._find(db, user_id)
+            if (
+                normalized_email is not None
+                and db.execute(
+                    "SELECT 1 FROM accounts WHERE email=? AND id!=?", (normalized_email, user_id)
+                ).fetchone()
+            ):
+                raise AccountError("email_exists", 409)
+            db.execute("UPDATE accounts SET email=? WHERE id=?", (normalized_email, user_id))
+            account = _account(self._find(db, user_id))
+        log.info(
+            "multiuser_account_email_updated",
+            account_id=user_id,
+            has_email=normalized_email is not None,
+        )
         return account
 
     def list_users(self) -> list[Account]:
@@ -363,9 +434,11 @@ class AccountStore:
                 )
                 db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
                 self._revoke_oauth(db, user_id)
-                db.execute(
-                    "DELETE FROM login_failures WHERE bucket=?", (self._bucket(row["username"]),)
-                )
+                buckets = [self._bucket(row["username"])]
+                if row["email"]:
+                    buckets.append(self._bucket(row["email"]))
+                for bucket_name in buckets:
+                    db.execute("DELETE FROM login_failures WHERE bucket=?", (bucket_name,))
         except AccountError:
             raise
         except (OSError, ValueError) as exc:
@@ -402,9 +475,11 @@ class AccountStore:
                     cur = db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
                 revoked = max(0, int(cur.rowcount or 0))
                 self._revoke_oauth(db, user_id)
-                db.execute(
-                    "DELETE FROM login_failures WHERE bucket=?", (self._bucket(row["username"]),)
-                )
+                buckets = [self._bucket(row["username"])]
+                if row["email"]:
+                    buckets.append(self._bucket(row["email"]))
+                for bucket_name in buckets:
+                    db.execute("DELETE FROM login_failures WHERE bucket=?", (bucket_name,))
         except AccountError:
             raise
         except (OSError, ValueError) as exc:
@@ -469,10 +544,18 @@ class AccountStore:
         return hmac.compare_digest(_derive(password, row["salt"]), row["password_hash"])
 
     def login(self, username: str, password: str) -> tuple[str, Account]:
-        try:
-            normalized = _username(username)
-        except AccountError:
-            normalized = "!invalid"
+        lookup_column = "username"
+        if isinstance(username, str) and "@" in username:
+            try:
+                normalized = _email(username) or "!invalid"
+                lookup_column = "email"
+            except AccountError:
+                normalized = "!invalid"
+        else:
+            try:
+                normalized = _username(username)
+            except AccountError:
+                normalized = "!invalid"
         try:
             encoded = _password(password)
         except AccountError:
@@ -495,7 +578,19 @@ class AccountStore:
                 ).fetchone()
                 if failure is not None and failure[0] >= limit:
                     raise AccountError("login_rate_limited", 429)
-            row = db.execute("SELECT * FROM accounts WHERE username=?", (normalized,)).fetchone()
+            if lookup_column == "email":
+                row = db.execute("SELECT * FROM accounts WHERE email=?", (normalized,)).fetchone()
+            else:
+                row = db.execute(
+                    "SELECT * FROM accounts WHERE username=?", (normalized,)
+                ).fetchone()
+            account_bucket = self._bucket(row["username"]) if row is not None else None
+            if account_bucket is not None and account_bucket != bucket:
+                failure = db.execute(
+                    "SELECT failures FROM login_failures WHERE bucket=?", (account_bucket,)
+                ).fetchone()
+                if failure is not None and failure[0] >= LOGIN_USERNAME_FAILURE_LIMIT:
+                    raise AccountError("login_rate_limited", 429)
             verified = self._verify(row, encoded) if encoded else False
             if verified and row is not None and row["enabled"]:
                 token = secrets.token_urlsafe(32)
@@ -511,9 +606,14 @@ class AccountStore:
                     (self._token_hash(token), row["id"], now, now + SESSION_TTL_SECONDS),
                 )
                 db.execute("DELETE FROM login_failures WHERE bucket=?", (bucket,))
+                if account_bucket is not None and account_bucket != bucket:
+                    db.execute("DELETE FROM login_failures WHERE bucket=?", (account_bucket,))
                 result = (token, _account(row))
             else:
-                for name in ("global", bucket):
+                failure_buckets = ["global", bucket]
+                if account_bucket is not None and account_bucket != bucket:
+                    failure_buckets.append(account_bucket)
+                for name in failure_buckets:
                     db.execute(
                         "INSERT INTO login_failures VALUES (?,?,1) ON CONFLICT(bucket) "
                         "DO UPDATE SET failures=failures+1",
