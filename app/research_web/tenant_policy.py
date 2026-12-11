@@ -66,6 +66,11 @@ def custom_model_providers_restricted() -> bool:
     return enabled() and os.environ.get("RWB_TENANT_PRIMARY") != "1"
 
 
+def local_data_bridge_required() -> bool:
+    """Non-primary tenant backends fetch all DataHub sources via the user's own local bridge."""
+    return custom_model_providers_restricted()
+
+
 def enforce_document_mode(mode: str) -> None:
     """Guard the execution entry point, including independently signed callbacks."""
     if enabled() and mode != "file":

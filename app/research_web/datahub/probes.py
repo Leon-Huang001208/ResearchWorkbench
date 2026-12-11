@@ -143,6 +143,12 @@ async def probe_source(
     ifind_http_client_factory=None,
 ) -> dict:
     """Probe installed integrations without retaining vendor sessions or secrets."""
+    from ..tenant_policy import local_data_bridge_required
+
+    if local_data_bridge_required():
+        from .bridge_client import bridge_probe
+
+        return await bridge_probe(source_id)
     if source_id == "wind":
         preferred = configuration.get("preferred_adapter", "auto")
         desktop = platform.system().lower() in {"darwin", "windows"}

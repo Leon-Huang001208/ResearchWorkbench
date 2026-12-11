@@ -1,0 +1,477 @@
+"""Tests for per-user Local Data Bridge and full non-primary tenant data isolation."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import threading
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.research_web.datahub import DataHub, probes, providers, providers_wind
+from app.research_web.datahub.bridge_client import bridge_execute, bridge_probe, bridge_status
+from app.research_web.datahub.catalog import build_catalog
+from app.research_web.datahub.contracts import BusinessQuery
+from app.research_web.datahub.providers import ProviderError
+from app.research_web.datahub.providers_wind_api import WindAPIQuery, WindClientAPIProvider
+from app.research_web.multiuser.accounts import AccountStore
+from app.research_web.multiuser.data_bridge import DataBridgeError, LocalDataBridgeBroker
+from app.research_web.multiuser.gateway import create_gateway
+from app.research_web.multiuser.runtime import Backend
+from app.research_web.store import StoreError
+from app.research_web.tenant_policy import GATEWAY_HEADER, local_data_bridge_required
+from scripts.rwb_data_bridge import LocalExecutor, run_once
+
+ORIGIN = "https://rwb.tail1234.ts.net"
+HOST = "rwb.tail1234.ts.net"
+
+
+class _FakePool:
+    def __init__(self, keys: dict[str, str]):
+        self._keys = dict(keys)
+
+    async def backend_for(self, user_id: str) -> Backend:
+        return Backend("http://127.0.0.1:19999", self._keys[user_id])
+
+    async def backend_for_readonly(self, user_id: str) -> Backend:
+        return Backend("http://127.0.0.1:19999", self._keys[user_id])
+
+    def verify_tenant_key(self, user_id: str, provided_key: str) -> bool:
+        expected = self._keys.get(user_id)
+        return bool(expected and provided_key == expected)
+
+    async def close(self) -> None:
+        return None
+
+
+def _make_gateway(tmp_path: Path):
+    root = tmp_path / "server"
+    root.mkdir(mode=0o700)
+    accounts = AccountStore(root)
+    admin = accounts.create_user("admin", "AdminPass1234!", role="admin")
+    alice = accounts.create_user("alice", "AlicePass1234!", role="user")
+    bob = accounts.create_user("bob", "BobPass1234!", role="user")
+    keys = {
+        admin.id: "k" * 40,
+        alice.id: "a" * 40,
+        bob.id: "b" * 40,
+    }
+    pool = _FakePool(keys)
+    app = create_gateway(accounts, pool, origin=ORIGIN, mcp_enabled=True)
+    return app, accounts, pool, keys, admin, alice, bob
+
+
+def test_broker_strict_user_isolation_and_roundtrip():
+    async def _run():
+        broker = LocalDataBridgeBroker()
+        # Offline initially.
+        assert (await broker.status("user-a"))["connected"] is False
+        with pytest.raises(DataBridgeError) as offline:
+            await broker.dispatch("user-a", {"capability": "market_bars", "source": "wind"})
+        assert offline.value.code == "local_data_bridge_offline"
+
+        # User A connects and polls in background.
+        poll_task = asyncio.create_task(
+            broker.poll(
+                "user-a",
+                client_id="alice-mac",
+                host_platform="darwin",
+                mode="rwb",
+                sources=["wind", "tinysoft", "akshare"],
+                wait_seconds=5.0,
+            )
+        )
+        await asyncio.sleep(0.05)
+        st = await broker.status("user-a")
+        assert st["connected"] is True
+        assert st["sources"] == ["wind", "tinysoft", "akshare"]
+        # User B is still completely isolated & offline.
+        assert (await broker.status("user-b"))["connected"] is False
+
+        dispatch_task = asyncio.create_task(
+            broker.dispatch(
+                "user-a",
+                {
+                    "capability": "market_bars",
+                    "source": "wind",
+                    "parameters": {"asset": "600519.SH"},
+                },
+                timeout=5.0,
+            )
+        )
+        job = await poll_task
+        assert job is not None
+        assert job["query"]["source"] == "wind"
+
+        # User B cannot submit a result for User A's job.
+        with pytest.raises(DataBridgeError) as cross:
+            await broker.submit_result(
+                "user-b",
+                client_id="bob-win",
+                job_id=job["job_id"],
+                ok=True,
+                result={"rows": [{"close": 1}]},
+            )
+        assert cross.value.status == 404
+
+        # User A submits result.
+        await broker.submit_result(
+            "user-a",
+            client_id="alice-mac",
+            job_id=job["job_id"],
+            ok=True,
+            result={"rows": [{"date": "2026-12-10", "close": 1500.0}], "status": "complete"},
+        )
+        res = await dispatch_task
+        assert res["rows"] == [{"date": "2026-12-10", "close": 1500.0}]
+
+        # Disconnect immediately marks offline.
+        await broker.disconnect("user-a", client_id="alice-mac")
+        assert (await broker.status("user-a"))["connected"] is False
+
+    asyncio.run(_run())
+
+
+def test_gateway_bridge_routes_auth_and_isolation(tmp_path: Path):
+    app, _accounts, _pool, keys, _admin, alice, bob = _make_gateway(tmp_path)
+    with TestClient(app, base_url=ORIGIN) as client:
+        # Mint PATs for Alice and Bob via admin session.
+        login = client.post(
+            "/api/server/login",
+            json={"username": "admin", "password": "AdminPass1234!"},
+            headers={"Origin": ORIGIN},
+        )
+        assert login.status_code == 200
+        alice_pat = client.post(
+            f"/api/server/users/{alice.id}/mcp-tokens",
+            json={"label": "alice-bridge"},
+            headers={"Origin": ORIGIN},
+        ).json()["token"]
+        bob_pat = client.post(
+            f"/api/server/users/{bob.id}/mcp-tokens",
+            json={"label": "bob-bridge"},
+            headers={"Origin": ORIGIN},
+        ).json()["token"]
+
+        # Unauthenticated poll rejected.
+        bad = client.post(
+            "/api/server/data-bridge/poll",
+            json={"client_id": "alice-win", "sources": ["wind"], "wait_seconds": 0},
+        )
+        assert bad.status_code == 401
+
+        # Alice registers her local bridge (wait_seconds=0 -> 204).
+        poll = client.post(
+            "/api/server/data-bridge/poll",
+            json={
+                "client_id": "alice-win",
+                "host_platform": "windows",
+                "mode": "rwb",
+                "sources": ["wind", "tinysoft", "eastmoney_fund"],
+                "wait_seconds": 0,
+            },
+            headers={"Authorization": f"Bearer {alice_pat}"},
+        )
+        assert poll.status_code == 204
+
+        # Alice's status visible via Bearer PAT.
+        st_a = client.get(
+            "/api/server/data-bridge/status",
+            headers={"Authorization": f"Bearer {alice_pat}"},
+        )
+        assert st_a.status_code == 200
+        assert st_a.json()["connected"] is True
+        assert st_a.json()["sources"] == ["wind", "tinysoft", "eastmoney_fund"]
+
+        # Bob's status is isolated and offline.
+        st_b = client.get(
+            "/api/server/data-bridge/status",
+            headers={"Authorization": f"Bearer {bob_pat}"},
+        )
+        assert st_b.status_code == 200
+        assert st_b.json()["connected"] is False
+
+        # Internal tenant callback rejects missing/mismatched gateway key.
+        denied = client.get(
+            "/api/server/internal/data-bridge/status",
+            headers={"X-RWB-Tenant-User": alice.id, GATEWAY_HEADER: keys[bob.id]},
+        )
+        assert denied.status_code == 403
+
+        # Alice's own tenant backend reads Alice's bridge status.
+        ok_internal = client.get(
+            "/api/server/internal/data-bridge/status",
+            headers={"X-RWB-Tenant-User": alice.id, GATEWAY_HEADER: keys[alice.id]},
+        )
+        assert ok_internal.status_code == 200
+        assert ok_internal.json()["connected"] is True
+
+        # End-to-end query dispatch through gateway between internal tenant and Alice's workstation.
+        captured: dict[str, object] = {}
+
+        def _worker():
+            # Wait briefly for internal query to enqueue, then poll and reply.
+            for _ in range(50):
+                resp = client.post(
+                    "/api/server/data-bridge/poll",
+                    json={
+                        "client_id": "alice-win",
+                        "host_platform": "windows",
+                        "mode": "rwb",
+                        "sources": ["wind", "tinysoft"],
+                        "wait_seconds": 1.0,
+                    },
+                    headers={"Authorization": f"Bearer {alice_pat}"},
+                )
+                if resp.status_code == 200:
+                    job = resp.json()
+                    captured["job"] = job
+                    sub = client.post(
+                        "/api/server/data-bridge/result",
+                        json={
+                            "client_id": "alice-win",
+                            "job_id": job["job_id"],
+                            "ok": True,
+                            "result": {
+                                "rows": [{"asset": "600519.SH", "close": 1688.0}],
+                                "status": "complete",
+                                "provider_id": "wind",
+                                "source_url": "wind://local-workstation",
+                            },
+                        },
+                        headers={"Authorization": f"Bearer {alice_pat}"},
+                    )
+                    captured["submit_status"] = sub.status_code
+                    return
+
+        thread = threading.Thread(target=_worker, daemon=True)
+        thread.start()
+        q_resp = client.post(
+            "/api/server/internal/data-bridge/query",
+            json={
+                "query": {
+                    "capability": "market_bars",
+                    "source": "wind",
+                    "parameters": {"asset": "600519.SH"},
+                },
+                "timeout_seconds": 5.0,
+            },
+            headers={"X-RWB-Tenant-User": alice.id, GATEWAY_HEADER: keys[alice.id]},
+        )
+        thread.join(timeout=5.0)
+        assert q_resp.status_code == 200
+        assert captured.get("submit_status") == 200
+        assert q_resp.json()["result"]["rows"] == [{"asset": "600519.SH", "close": 1688.0}]
+
+
+def test_catalog_and_providers_enforce_full_isolation_for_non_primary_tenant(monkeypatch):
+    # Non-primary tenant with offline bridge: ZERO sources callable (even public ones!).
+    offline_catalog = build_catalog(
+        environ={"RWB_TENANT_MODE": "1"},
+        local_bridge_status={"connected": False, "sources": []},
+    )
+    callable_offline = [
+        src["id"] for src in offline_catalog["sources"] if src["readiness"]["callable"]
+    ]
+    assert callable_offline == []
+
+    # Non-primary tenant with online bridge reporting wind + tinysoft + akshare: ONLY those 3 are callable.
+    online_catalog = build_catalog(
+        environ={"RWB_TENANT_MODE": "1"},
+        local_bridge_status={"connected": True, "sources": ["wind", "tinysoft", "akshare"]},
+    )
+    callable_online = sorted(
+        src["id"] for src in online_catalog["sources"] if src["readiness"]["callable"]
+    )
+    assert callable_online == ["akshare", "tinysoft", "wind"]
+
+    # Primary tenant keeps normal host catalog (public sources remain callable without bridge).
+    primary_catalog = build_catalog(
+        environ={"RWB_TENANT_MODE": "1", "RWB_TENANT_PRIMARY": "1"},
+        connection_statuses={},
+    )
+    callable_primary = {
+        src["id"] for src in primary_catalog["sources"] if src["readiness"]["callable"]
+    }
+    assert "eastmoney_fund" in callable_primary
+    assert "cls" in callable_primary
+
+    # Non-primary tenant providers.fetch / probes / wind_api NEVER hit host adapters.
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    monkeypatch.delenv("RWB_TENANT_PRIMARY", raising=False)
+    monkeypatch.delenv("RWB_DATA_BRIDGE_URL", raising=False)
+    assert local_data_bridge_required() is True
+
+    async def _check_blocked():
+        for source, cap, params in (
+            (
+                "wind",
+                "market_bars",
+                {"asset": "600519.SH", "start_date": "2026-12-01", "end_date": "2026-12-05"},
+            ),
+            (
+                "tinysoft",
+                "market_bars",
+                {"asset": "600519.SH", "start_date": "2026-12-01", "end_date": "2026-12-05"},
+            ),
+            ("cls", "search_news", {"query": "ETF"}),
+            ("eastmoney_fund", "fund_data", {"code": "510300"}),
+        ):
+            q = BusinessQuery(capability=cap, source=source, parameters=params)
+            with pytest.raises(ProviderError) as exc:
+                await providers.fetch(q)
+            assert exc.value.args[0] == "local_data_bridge_unconfigured"
+
+        with pytest.raises(ProviderError) as wind_exc:
+            await providers_wind.fetch(
+                BusinessQuery(
+                    capability="market_bars",
+                    source="wind",
+                    parameters={
+                        "asset": "600519.SH",
+                        "start_date": "2026-12-01",
+                        "end_date": "2026-12-05",
+                    },
+                )
+            )
+        assert wind_exc.value.args[0] == "local_data_bridge_unconfigured"
+
+        p1 = await providers.probe("tinysoft")
+        assert p1 == {"health": "unavailable", "failure_code": "local_data_bridge_offline"}
+        p2 = await probes.probe_source("wind", {}, lambda _s: None)
+        assert p2 == {"health": "unavailable", "failure_code": "local_data_bridge_offline"}
+
+    asyncio.run(_check_blocked())
+
+    # WindClientAPIProvider also refuses host SDK in non-primary tenant.
+    api_provider = WindClientAPIProvider()
+    with pytest.raises(ProviderError) as api_exc:
+        api_provider._fetch_sync(
+            WindAPIQuery(
+                kind="calendar",
+                market="CN",
+                start_date="2026-12-01",
+                end_date="2026-12-05",
+                cutoff="2026-12-05T15:00:00+08:00",
+            ),
+            {"wind_calendar": "SSE"},
+        )
+    assert api_exc.value.args[0] == "local_data_bridge_required"
+
+
+def test_bridge_client_decodes_result_and_sets_metadata(tmp_path: Path, monkeypatch):
+    key_file = tmp_path / "gateway.key"
+    key_file.write_text("x" * 40, encoding="ascii")
+    os.chmod(key_file, 0o600)
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    monkeypatch.delenv("RWB_TENANT_PRIMARY", raising=False)
+    monkeypatch.setenv("RWB_TENANT_USER", "user-1")
+    monkeypatch.setenv("RWB_TENANT_GATEWAY_KEY_FILE", str(key_file))
+    monkeypatch.setenv("RWB_DATA_BRIDGE_URL", "http://127.0.0.1:8089")
+    monkeypatch.setenv("RWB_DATA_BRIDGE_HOST", HOST)
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["host"] == HOST
+        assert request.headers[GATEWAY_HEADER] == "x" * 40
+        assert request.headers["X-RWB-Tenant-User"] == "user-1"
+        if request.url.path == "/api/server/internal/data-bridge/status":
+            return httpx.Response(200, json={"connected": True, "sources": ["wind", "cls"]})
+        if request.url.path == "/api/server/internal/data-bridge/query":
+            body = json.loads(request.content)
+            assert body["query"]["source"] == "cls"
+            return httpx.Response(
+                200,
+                json={
+                    "result": {
+                        "rows": [{"title": "Local Headline"}],
+                        "status": "complete",
+                        "provider_id": "cls",
+                        "source_url": "https://www.cls.cn/telegraph",
+                    }
+                },
+            )
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(_handler)
+    real_async_client = httpx.AsyncClient
+
+    def _patched_client(*args, **kwargs):
+        kwargs["transport"] = transport
+        return real_async_client(*args, **kwargs)
+
+    async def _run():
+        with patch(
+            "app.research_web.datahub.bridge_client.httpx.AsyncClient", side_effect=_patched_client
+        ):
+            st = await bridge_status()
+            assert st["connected"] is True
+            assert st["sources"] == ["wind", "cls"]
+
+            pr = await bridge_probe("cls")
+            assert pr == {"health": "healthy", "failure_code": None}
+            pr_miss = await bridge_probe("tinysoft")
+            assert pr_miss == {
+                "health": "unavailable",
+                "failure_code": "local_data_bridge_source_unavailable",
+            }
+
+            res = await bridge_execute(
+                BusinessQuery(capability="search_news", source="cls", parameters={"query": "ETF"})
+            )
+            assert res.status == "complete"
+            assert res.rows == [{"title": "Local Headline"}]
+            assert res.metadata["via_local_data_bridge"] is True
+
+    asyncio.run(_run())
+
+
+def test_client_script_run_once_executes_and_submits():
+    class _FakeHTTP:
+        def __init__(self):
+            self.submitted = None
+
+        def poll(self, *, mode, sources, wait_seconds):
+            return 200, {
+                "job_id": "job_12345678",
+                "query": {"capability": "search_news", "source": "cls", "parameters": {"limit": 1}},
+            }
+
+        def submit_result(self, *, job_id, ok, result=None, error_code=None):
+            self.submitted = (job_id, ok, result, error_code)
+            return 200, {"ok": True}
+
+    class _FakeExec(LocalExecutor):
+        def __init__(self):
+            self.mode = "standalone"
+
+        def detect_sources(self):
+            return ["cls"]
+
+        def execute(self, query_payload):
+            return {"rows": [{"title": "ok"}], "status": "complete", "provider_id": "cls"}
+
+    fake_http = _FakeHTTP()
+    processed = run_once(fake_http, _FakeExec(), wait_seconds=1.0)
+    assert processed is True
+    assert fake_http.submitted == (
+        "job_12345678",
+        True,
+        {"rows": [{"title": "ok"}], "status": "complete", "provider_id": "cls"},
+        None,
+    )
+
+
+def test_asset_directory_blocked_for_non_primary_tenant(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    monkeypatch.delenv("RWB_TENANT_PRIMARY", raising=False)
+    from app.research_web.store import Store
+
+    service = DataHub(Store(tmp_path / "rw"))
+    with pytest.raises(StoreError) as exc:
+        asyncio.run(service._asset_directory())
+    assert exc.value.code == "local_data_bridge_required"

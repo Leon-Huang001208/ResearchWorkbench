@@ -10,7 +10,7 @@ import stat
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -21,6 +21,7 @@ from fastapi.responses import (
     HTMLResponse,
     JSONResponse,
     RedirectResponse,
+    Response,
     StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
@@ -37,6 +38,7 @@ from ..mcp_facade.config import MACHINE_PATHS
 from ..mcp_facade.config import enabled as mcp_feature_enabled
 from ..plugins import PluginError
 from .accounts import SESSION_TTL_SECONDS, AccountError, AccountStore
+from .data_bridge import DataBridgeError, LocalDataBridgeBroker
 from .fingpt import MACHINE as FINGPT_MACHINE
 from .fingpt import FinGPTConfig, FinGPTIdentity
 from .origin import validate_origin
@@ -52,6 +54,16 @@ DOCUMENT_PREFIX = "/api/research/documentation/"
 DOCUMENT_PATHS = frozenset(f"{DOCUMENT_PREFIX}{name}" for name in DOCUMENT_NAMES)
 _FORWARDED_PREFIX = re.compile(r"(?:/[a-z0-9][a-z0-9_-]{0,31}){1,4}\Z", re.ASCII)
 KEY_HEADER = "X-RWB-Tenant-Gateway-Key"
+TENANT_USER_HEADER = "X-RWB-Tenant-User"
+DATA_BRIDGE_MACHINE_PATHS = frozenset(
+    {
+        "/api/server/data-bridge/poll",
+        "/api/server/data-bridge/result",
+        "/api/server/data-bridge/disconnect",
+        "/api/server/internal/data-bridge/status",
+        "/api/server/internal/data-bridge/query",
+    }
+)
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
 AI_PREFIXES = ("/api/research/ai-news", "/api/research/aihot")
 AI_FEED = re.compile(
@@ -195,6 +207,31 @@ class DiscoveryTrackingControl(StrictBody):
 class CreateMCPToken(StrictBody):
     label: str = Field(default="harness", min_length=1, max_length=64)
     ttl_days: int | None = Field(default=90, ge=1, le=365)
+
+
+class DataBridgePollBody(StrictBody):
+    client_id: str = Field(min_length=4, max_length=80)
+    host_platform: str = Field(default="darwin", min_length=3, max_length=16)
+    mode: str = Field(default="standalone", min_length=3, max_length=16)
+    sources: list[str] = Field(default_factory=list, max_length=128)
+    wait_seconds: float = Field(default=25.0, ge=0.0, le=25.0)
+
+
+class DataBridgeResultBody(StrictBody):
+    client_id: str = Field(min_length=4, max_length=80)
+    job_id: str = Field(min_length=8, max_length=80)
+    ok: bool = Field(strict=True)
+    result: dict[str, Any] | None = None
+    error_code: str | None = Field(default=None, max_length=64)
+
+
+class DataBridgeDisconnectBody(StrictBody):
+    client_id: str | None = Field(default=None, min_length=4, max_length=80)
+
+
+class DataBridgeQueryBody(StrictBody):
+    query: dict[str, Any]
+    timeout_seconds: float = Field(default=25.0, ge=1.0, le=60.0)
 
 
 def _weknora_oauth_navigation(request: Request, facade) -> bool:
@@ -344,6 +381,9 @@ def create_gateway(
 
     configure_plugins(app, accounts, pool, client)
     app.include_router(plugin_router)
+    data_bridge = LocalDataBridgeBroker()
+    bridge_tokens = facade.harness.tokens if facade is not None else None
+    app.state.data_bridge = data_bridge
     # One server-owned news store, outside every user's DSH/data/credential namespace.
     # Constructing the default bridge does no I/O and never starts a runtime or DB.
     app.state.ai_news = (ai_news_factory or create_ai_news_service)(
@@ -364,6 +404,10 @@ def create_gateway(
 
     @app.exception_handler(AccountError)
     async def account_error(request, exc):
+        return error(exc.code, exc.status)
+
+    @app.exception_handler(DataBridgeError)
+    async def data_bridge_error(request, exc):
         return error(exc.code, exc.status)
 
     @app.exception_handler(PluginError)
@@ -477,8 +521,14 @@ def create_gateway(
         if request.headers.get("host", "").lower() != authority:
             return error("server_host_denied", 403)
         supplied_origin = request.headers.get("origin")
-        machine = (facade is not None and request.url.path in MACHINE_PATHS) or (
-            fingpt is not None and request.url.path in FINGPT_MACHINE
+        bearer_bridge_status = request.url.path == "/api/server/data-bridge/status" and (
+            request.headers.get("authorization", "").lower().startswith("bearer ")
+        )
+        machine = (
+            (facade is not None and request.url.path in MACHINE_PATHS)
+            or (fingpt is not None and request.url.path in FINGPT_MACHINE)
+            or request.url.path in DATA_BRIDGE_MACHINE_PATHS
+            or bearer_bridge_status
         )
         cross_site = request.headers.get("sec-fetch-site") == "cross-site"
         oauth_navigation = cross_site and _weknora_oauth_navigation(request, facade)
@@ -788,6 +838,85 @@ def create_gateway(
             return error("mcp_disabled", 404)
         await asyncio.to_thread(facade.harness.tokens.revoke_token, user_id, token_id)
         return {"ok": True}
+
+    def _bridge_bearer_user_id(request: Request) -> str:
+        if bridge_tokens is None:
+            raise DataBridgeError("data_bridge_disabled", 404)
+        header = request.headers.get("authorization", "").strip()
+        if not header.lower().startswith("bearer "):
+            raise AccountError("invalid_mcp_token", 401)
+        raw_token = header[7:].strip()
+        record = bridge_tokens.verify_token(
+            raw_token,
+            issuer=origin,
+            resource=f"{origin}/api/server/data-bridge",
+        )
+        return record.user_id
+
+    def _bridge_tenant_user_id(request: Request) -> str:
+        user_id = request.headers.get(TENANT_USER_HEADER, "").strip()
+        provided_key = request.headers.get(KEY_HEADER, "").strip()
+        verify = getattr(pool, "verify_tenant_key", None)
+        if not user_id or not provided_key or not callable(verify):
+            raise DataBridgeError("tenant_backend_auth_denied", 403)
+        if not verify(user_id, provided_key):
+            raise DataBridgeError("tenant_backend_auth_denied", 403)
+        return user_id
+
+    @app.post("/api/server/data-bridge/poll")
+    async def data_bridge_poll(body: DataBridgePollBody, request: Request):
+        user_id = await asyncio.to_thread(_bridge_bearer_user_id, request)
+        job = await data_bridge.poll(
+            user_id,
+            client_id=body.client_id,
+            host_platform=body.host_platform,
+            mode=body.mode,
+            sources=body.sources,
+            wait_seconds=body.wait_seconds,
+        )
+        if job is None:
+            return Response(status_code=204)
+        return job
+
+    @app.post("/api/server/data-bridge/result")
+    async def data_bridge_result(body: DataBridgeResultBody, request: Request):
+        user_id = await asyncio.to_thread(_bridge_bearer_user_id, request)
+        await data_bridge.submit_result(
+            user_id,
+            client_id=body.client_id,
+            job_id=body.job_id,
+            ok=body.ok,
+            result=body.result,
+            error_code=body.error_code,
+        )
+        return {"ok": True}
+
+    @app.post("/api/server/data-bridge/disconnect")
+    async def data_bridge_disconnect(body: DataBridgeDisconnectBody, request: Request):
+        user_id = await asyncio.to_thread(_bridge_bearer_user_id, request)
+        await data_bridge.disconnect(user_id, client_id=body.client_id)
+        return {"ok": True}
+
+    @app.get("/api/server/data-bridge/status")
+    async def data_bridge_status(request: Request):
+        if request.headers.get("authorization", "").lower().startswith("bearer "):
+            user_id = await asyncio.to_thread(_bridge_bearer_user_id, request)
+        elif request.state.user is not None:
+            user_id = request.state.user.id
+        else:
+            return error("login_required", 401)
+        return await data_bridge.status(user_id)
+
+    @app.get("/api/server/internal/data-bridge/status")
+    async def internal_data_bridge_status(request: Request):
+        user_id = _bridge_tenant_user_id(request)
+        return await data_bridge.status(user_id)
+
+    @app.post("/api/server/internal/data-bridge/query")
+    async def internal_data_bridge_query(body: DataBridgeQueryBody, request: Request):
+        user_id = _bridge_tenant_user_id(request)
+        result = await data_bridge.dispatch(user_id, body.query, timeout=body.timeout_seconds)
+        return {"result": result}
 
     @app.get("/api/server/health")
     async def health():

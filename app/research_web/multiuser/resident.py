@@ -14,6 +14,7 @@ import platform
 import sys
 from contextlib import ExitStack
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from research_workbench_entrypoint.resident.controller import gateway_relocation_pending
 from research_workbench_entrypoint.resident.evidence import SHA, UpdateBlocked
@@ -158,6 +159,8 @@ def run(root: Path) -> int:
                     service_only=service_only,
                     alphadesk_qa=alphadesk_qa,
                     primary_storage=primary_storage,
+                    gateway_url=f"http://127.0.0.1:{port}",
+                    gateway_host=urlsplit(effective_config["origin"]).netloc.lower(),
                 ),
                 recover=recover,
                 boot_id=boot,
