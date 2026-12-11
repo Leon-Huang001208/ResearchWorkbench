@@ -30,12 +30,23 @@ BRIDGE_POLL_WAIT_MAX_SECONDS = 25.0
 BRIDGE_QUERY_TIMEOUT_SECONDS = 25.0
 BRIDGE_MAX_PENDING_PER_USER = 4
 BRIDGE_MAX_SOURCES = 128
-BRIDGE_MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
+BRIDGE_MAX_PAYLOAD_BYTES = 24 * 1024 * 1024
 
 _CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9._-]{4,80}\Z", re.ASCII)
 _SOURCE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z", re.ASCII)
 _PLATFORM_ALLOWED = frozenset({"darwin", "windows", "linux"})
 _MODE_ALLOWED = frozenset({"rwb", "standalone"})
+LOCAL_REPORTS_ERROR_STATUS: dict[str, int] = {
+    "local_data_bridge_offline": 409,
+    "reports_dir_not_mounted": 400,
+    "unsupported_extension": 400,
+    "invalid_bridge_query": 400,
+    "path_outside_mount": 403,
+    "file_not_found": 404,
+    "file_too_large": 413,
+    "local_data_bridge_busy": 429,
+    "local_data_bridge_timeout": 504,
+}
 
 
 class DataBridgeError(RuntimeError):
@@ -81,6 +92,24 @@ def _validate_mode(value: str) -> str:
     return normalized
 
 
+def _validate_reports_root_name(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise DataBridgeError("invalid_reports_root_name", 400)
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if (
+        len(cleaned) > 128
+        or any(ord(ch) < 32 for ch in cleaned)
+        or "/" in cleaned
+        or "\\" in cleaned
+    ):
+        raise DataBridgeError("invalid_reports_root_name", 400)
+    return cleaned
+
+
 @dataclass
 class _PendingJob:
     job_id: str
@@ -109,6 +138,8 @@ class _UserBridgeState:
     mode: str = "standalone"
     sources: tuple[str, ...] = ()
     cache_stats: dict[str, int] | None = None
+    reports_mounted: bool = False
+    reports_root_name: str | None = None
     last_seen_monotonic: float = 0.0
     last_seen_epoch: float = 0.0
     connected: bool = False
@@ -126,6 +157,7 @@ class _UserBridgeState:
 
     def public_status(self, now_monotonic: float | None = None) -> dict[str, Any]:
         live = self.is_live(now_monotonic)
+        mounted = bool(self.reports_mounted) if live else False
         return {
             "connected": live,
             "client_id": self.client_id if live else None,
@@ -133,6 +165,8 @@ class _UserBridgeState:
             "mode": self.mode if live else None,
             "sources": list(self.sources) if live else [],
             "cache_stats": dict(self.cache_stats) if live and self.cache_stats else None,
+            "reports_mounted": mounted,
+            "reports_root_name": self.reports_root_name if mounted else None,
             "last_seen_at": self.last_seen_epoch if live else None,
         }
 
@@ -172,6 +206,8 @@ class LocalDataBridgeBroker:
                     "mode": None,
                     "sources": [],
                     "cache_stats": None,
+                    "reports_mounted": False,
+                    "reports_root_name": None,
                     "last_seen_at": None,
                 }
             if state.connected and not state.is_live():
@@ -189,12 +225,18 @@ class LocalDataBridgeBroker:
         sources: list[str] | tuple[str, ...],
         wait_seconds: float = BRIDGE_POLL_WAIT_MAX_SECONDS,
         cache_stats: dict[str, Any] | None = None,
+        reports_mounted: bool = False,
+        reports_root_name: str | None = None,
     ) -> dict[str, Any] | None:
         clean_client = _validate_client_id(client_id)
         clean_platform = _validate_platform(host_platform)
         clean_mode = _validate_mode(mode)
         clean_sources = _validate_sources(sources)
         clean_cache = _sanitize_cache_stats(cache_stats)
+        mounted_flag = bool(reports_mounted)
+        clean_reports_root = (
+            _validate_reports_root_name(reports_root_name) if mounted_flag else None
+        )
         bounded_wait = max(0.0, min(float(wait_seconds), BRIDGE_POLL_WAIT_MAX_SECONDS))
 
         async with self._lock:
@@ -206,6 +248,8 @@ class LocalDataBridgeBroker:
             state.host_platform = clean_platform
             state.mode = clean_mode
             state.sources = clean_sources
+            state.reports_mounted = mounted_flag
+            state.reports_root_name = clean_reports_root
             if clean_cache is not None:
                 state.cache_stats = clean_cache
             state.connected = True
@@ -303,6 +347,8 @@ class LocalDataBridgeBroker:
                 return
             state.connected = False
             state.sources = ()
+            state.reports_mounted = False
+            state.reports_root_name = None
             state.wakeup.set()
             self._fail_all_unlocked(state, "local_data_bridge_offline")
             log.info("local_data_bridge_disconnected")
@@ -350,6 +396,41 @@ class LocalDataBridgeBroker:
                 if state is not None:
                     state.in_flight.pop(job_id, None)
                     state.queue = deque(item for item in state.queue if item.job_id != job_id)
+            raise
+
+    async def call_reports_task(
+        self,
+        user_id: str,
+        task_kind: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        timeout: float = BRIDGE_QUERY_TIMEOUT_SECONDS,
+    ) -> dict[str, Any]:
+        if task_kind not in {"reports.list", "reports.read"}:
+            raise DataBridgeError("invalid_bridge_query", 400)
+        if payload is not None and not isinstance(payload, dict):
+            raise DataBridgeError("invalid_bridge_query", 400)
+        async with self._lock:
+            state = self._users.get(user_id)
+            if state is None or not state.is_live():
+                if state is not None and state.connected:
+                    state.connected = False
+                    self._fail_all_unlocked(state, "local_data_bridge_offline")
+                raise DataBridgeError("local_data_bridge_offline", 409)
+            if not state.reports_mounted:
+                raise DataBridgeError("reports_dir_not_mounted", 400)
+        query: dict[str, Any] = {
+            "capability": task_kind,
+            "task": task_kind,
+            "parameters": dict(payload or {}),
+            **dict(payload or {}),
+        }
+        try:
+            return await self.dispatch(user_id, query, timeout=timeout)
+        except DataBridgeError as exc:
+            mapped_status = LOCAL_REPORTS_ERROR_STATUS.get(exc.code, exc.status)
+            if mapped_status != exc.status:
+                raise DataBridgeError(exc.code, mapped_status) from exc
             raise
 
 

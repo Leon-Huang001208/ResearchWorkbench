@@ -18,6 +18,7 @@ import {
   type Tone,
 } from './components';
 import { ShellIcon } from './icons';
+import { HarnessOnboardingPanel, formatCompactRelative } from './AccountHistoryWorkspace';
 import { SafeMarkdown, sanitizeHref } from './workspace-utils';
 import type {
   CapabilityEditorDraftModel,
@@ -25,6 +26,7 @@ import type {
   DataCatalogCapabilityCard,
   DataCatalogSourceCard,
   MCPServerDialogModel,
+  MCPTokensListResponse,
   SharedTemplateItem,
   SkillsKindFilter,
   SkillsViewFilter,
@@ -3314,11 +3316,78 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
   const [skillCatalogMode, setSkillCatalogMode] = useState<'catalog' | 'team'>('catalog');
   const currentAccount = (
     globalThis as {
-      __RWB_ACCOUNT__?: { username?: string; role?: string; primary?: boolean };
+      __RWB_ACCOUNT__?: {
+        username?: string;
+        role?: string;
+        primary?: boolean;
+        permissions?: { allow_mcp_harness?: boolean };
+      };
     }
   ).__RWB_ACCOUNT__;
   const isAdmin = currentAccount?.role === 'admin';
   const isMultiuserSession = Boolean(currentAccount);
+  const [harnessModalOpen, setHarnessModalOpen] = useState(false);
+  const [harnessStatus, setHarnessStatus] = useState<{
+    loaded: boolean;
+    allowed: boolean;
+    endpointUrl: string;
+    lastConnectedAt: number | null;
+    lastClientHint: string | null;
+  }>(() => ({
+    loaded: false,
+    allowed: currentAccount?.permissions?.allow_mcp_harness ?? true,
+    endpointUrl: '',
+    lastConnectedAt: null,
+    lastClientHint: null,
+  }));
+
+  const loadHarnessStatus = useCallback(async () => {
+    if (!isMultiuserSession || typeof fetch !== 'function') return;
+    try {
+      const res = await fetch(withSkillsBase('/api/server/me/mcp-tokens'), {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const data = (await res.json().catch(() => null)) as MCPTokensListResponse | null;
+      if (!data) return;
+      setHarnessStatus({
+        loaded: true,
+        allowed: typeof data.allowed === 'boolean' ? data.allowed : (currentAccount?.permissions?.allow_mcp_harness ?? true),
+        endpointUrl: typeof data.endpoint_url === 'string' ? data.endpoint_url : '',
+        lastConnectedAt:
+          typeof data.last_connected_at === 'number' && Number.isFinite(data.last_connected_at)
+            ? data.last_connected_at
+            : null,
+        lastClientHint:
+          typeof data.last_client_hint === 'string' && data.last_client_hint.trim()
+            ? data.last_client_hint.trim()
+            : null,
+      });
+    } catch {
+      /* silent fallback */
+    }
+  }, [isMultiuserSession, currentAccount?.permissions?.allow_mcp_harness]);
+
+  useEffect(() => {
+    if (isMultiuserSession) {
+      void loadHarnessStatus();
+    }
+  }, [isMultiuserSession, loadHarnessStatus]);
+
+  useEffect(() => {
+    if (harnessModalOpen && isMultiuserSession) {
+      void loadHarnessStatus();
+    }
+  }, [harnessModalOpen, isMultiuserSession, loadHarnessStatus]);
+
+  const allowHarness = harnessStatus.loaded
+    ? harnessStatus.allowed
+    : (currentAccount?.permissions?.allow_mcp_harness ?? true);
+  const defaultHarnessEndpoint =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin}${readSkillsBasePath()}/mcp/harness`
+      : '/mcp/harness';
 
   const [teamTemplates, setTeamTemplates] = useState<SharedTemplateItem[]>([]);
   const [teamLoading, setTeamLoading] = useState(false);
@@ -5550,6 +5619,28 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                         </div>
 
                         <div className="rwb-skills-hero-actions">
+                          {isMultiuserSession ? (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="rwb-skills-harness-btn"
+                              data-harness-onboarding-trigger=""
+                              data-tooltip={
+                                !allowHarness
+                                  ? '管理员已关闭外部 Harness / MCP 接入'
+                                  : harnessStatus.lastConnectedAt
+                                    ? `Harness MCP 已接入 · 最近 ${formatCompactRelative(harnessStatus.lastConnectedAt)}`
+                                    : '接入外部 Agent（Claude Code / Codex / Cursor）'
+                              }
+                              onClick={() => setHarnessModalOpen(true)}
+                            >
+                              <span
+                                className={`rwb-skills-harness-dot${allowHarness && harnessStatus.lastConnectedAt ? ' is-online' : ''}`}
+                                aria-hidden="true"
+                              />
+                              <span>{allowHarness ? '接入外部 Agent' : 'Harness 已禁用'}</span>
+                            </Button>
+                          ) : null}
                           {isTeamView ? (
                             <>
                               <RefreshButton
@@ -7611,6 +7702,28 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
         <p className="rwb-muted-sm">
           确定撤回团队模板「{revokeTarget?.title ?? ''}」？撤回后成员将无法继续在团队模板库查看。
         </p>
+      </GlassModal>
+
+      <GlassModal
+        title="接入外部 Harness Agent"
+        open={harnessModalOpen}
+        size="md"
+        onClose={() => setHarnessModalOpen(false)}
+        footer={
+          <div className="rwb-action-row">
+            <Button size="sm" variant="ghost" onClick={() => setHarnessModalOpen(false)}>
+              关闭
+            </Button>
+          </div>
+        }
+      >
+        <HarnessOnboardingPanel
+          allowed={allowHarness}
+          endpointUrl={harnessStatus.endpointUrl || defaultHarnessEndpoint}
+          lastConnectedAt={harnessStatus.lastConnectedAt}
+          lastClientHint={harnessStatus.lastClientHint}
+          showTokenLink
+        />
       </GlassModal>
 
       {formOverlay}

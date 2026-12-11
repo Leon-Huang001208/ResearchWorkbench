@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import csv
 import errno
@@ -1349,6 +1350,17 @@ class DevPreviewMiddleware:
         from app.research_web.multiuser.data_bridge import LocalDataBridgeBroker
 
         self._dev_data_bridge = LocalDataBridgeBroker()
+        self._dev_mcp_connectivity: dict[str, dict[str, Any]] = {
+            "dev-admin": {
+                "last_connected_at": round(now_ts - 180.0, 3),
+                "last_client_hint": "ClaudeCode",
+            },
+            "dev-user": {
+                "last_connected_at": None,
+                "last_client_hint": None,
+            },
+        }
+        self._dev_local_reports_tree = self._build_dev_local_reports_fixture(now_ts)
         self._dev_security: dict[str, Any] = {
             "active_bans": [
                 {
@@ -1542,6 +1554,8 @@ class DevPreviewMiddleware:
                 "platform": bridge_raw.get("host_platform"),
                 "sources_count": len(bridge_sources),
                 "sources": bridge_sources,
+                "reports_mounted": bool(bridge_raw.get("reports_mounted")),
+                "reports_root_name": bridge_raw.get("reports_root_name"),
             }
             items.append(item)
         running_count = sum(1 for item in items if item.get("runtime_status") == "running")
@@ -1560,6 +1574,188 @@ class DevPreviewMiddleware:
             },
             "dev_preview": True,
         }
+
+    @staticmethod
+    def _build_dev_sample_pdf_bytes() -> bytes:
+        stream_data = (
+            b"BT /F1 14 Tf 56 720 Td (Research Workbench Sample Local PDF Report) Tj "
+            b"0 -24 Td /F1 10 Tf (Read-only local workstation mount preview fixture.) Tj ET"
+        )
+        objs = [
+            b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+            b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+            (
+                b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n"
+            ),
+            (
+                f"4 0 obj\n<< /Length {len(stream_data)} >>\nstream\n".encode("ascii")
+                + stream_data
+                + b"\nendstream\nendobj\n"
+            ),
+            b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+        ]
+        out = bytearray(b"%PDF-1.4\n")
+        offsets: list[int] = [0]
+        for obj in objs:
+            offsets.append(len(out))
+            out.extend(obj)
+        xref_offset = len(out)
+        out.extend(f"xref\n0 {len(offsets)}\n".encode("ascii"))
+        out.extend(b"0000000000 65535 f \n")
+        for off in offsets[1:]:
+            out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+        out.extend(
+            (
+                f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\n"
+                f"startxref\n{xref_offset}\n%%EOF\n"
+            ).encode("ascii")
+        )
+        return bytes(out)
+
+    @classmethod
+    def _build_dev_local_reports_fixture(cls, now_ts: float) -> dict[str, Any]:
+        strategy_md = (
+            "# 季度策略配置观察（本机示例）\n\n"
+            "## 核心观点\n"
+            "- 盈利修复斜率与流动性环境维持温和改善。\n"
+            "- 重点关注现金流稳健、股息率具备吸引力的核心资产。\n\n"
+            "## 估值与风险\n"
+            "| 维度 | 当前状态 | 备注 |\n"
+            "| --- | --- | --- |\n"
+            "| 权益风险溢价 | 中性偏高 | 具备配置性价比 |\n"
+            "| 信用利差 | 温和收窄 | 关注高频社融变化 |\n"
+        )
+        macro_md = (
+            "# 宏观高频跟踪简报\n\n"
+            "- 工业生产与出口订单保持韧性。\n"
+            "- 建议持续跟踪通胀读数及财政发力节奏。\n"
+        )
+        notes_txt = (
+            "Research Workbench Local Reports Mount Notes\n"
+            "==========================================\n"
+            "All drafts and final files remain on the user workstation.\n"
+        )
+        pdf_bytes = cls._build_dev_sample_pdf_bytes()
+        return {
+            "root_name": "local-reports",
+            "dirs": {
+                "": [
+                    {
+                        "name": "macro",
+                        "rel_path": "macro",
+                        "kind": "dir",
+                        "ext": "",
+                        "size": 0,
+                        "mtime": round(now_ts - 600.0, 3),
+                    },
+                    {
+                        "name": "quarterly-strategy-note.md",
+                        "rel_path": "quarterly-strategy-note.md",
+                        "kind": "file",
+                        "ext": ".md",
+                        "size": len(strategy_md.encode("utf-8")),
+                        "mtime": round(now_ts - 120.0, 3),
+                    },
+                    {
+                        "name": "sector-brief.pdf",
+                        "rel_path": "sector-brief.pdf",
+                        "kind": "file",
+                        "ext": ".pdf",
+                        "size": len(pdf_bytes),
+                        "mtime": round(now_ts - 240.0, 3),
+                    },
+                    {
+                        "name": "notes.txt",
+                        "rel_path": "notes.txt",
+                        "kind": "file",
+                        "ext": ".txt",
+                        "size": len(notes_txt.encode("utf-8")),
+                        "mtime": round(now_ts - 900.0, 3),
+                    },
+                ],
+                "macro": [
+                    {
+                        "name": "macro-outlook.md",
+                        "rel_path": "macro/macro-outlook.md",
+                        "kind": "file",
+                        "ext": ".md",
+                        "size": len(macro_md.encode("utf-8")),
+                        "mtime": round(now_ts - 360.0, 3),
+                    }
+                ],
+            },
+            "files": {
+                "quarterly-strategy-note.md": {
+                    "kind": "markdown",
+                    "name": "quarterly-strategy-note.md",
+                    "rel_path": "quarterly-strategy-note.md",
+                    "ext": ".md",
+                    "size": len(strategy_md.encode("utf-8")),
+                    "content": strategy_md,
+                },
+                "macro/macro-outlook.md": {
+                    "kind": "markdown",
+                    "name": "macro-outlook.md",
+                    "rel_path": "macro/macro-outlook.md",
+                    "ext": ".md",
+                    "size": len(macro_md.encode("utf-8")),
+                    "content": macro_md,
+                },
+                "notes.txt": {
+                    "kind": "markdown",
+                    "name": "notes.txt",
+                    "rel_path": "notes.txt",
+                    "ext": ".txt",
+                    "size": len(notes_txt.encode("utf-8")),
+                    "content": notes_txt,
+                },
+                "sector-brief.pdf": {
+                    "kind": "pdf",
+                    "name": "sector-brief.pdf",
+                    "rel_path": "sector-brief.pdf",
+                    "ext": ".pdf",
+                    "size": len(pdf_bytes),
+                    "mime": "application/pdf",
+                    "content_base64": base64.b64encode(pdf_bytes).decode("ascii"),
+                    "_raw_bytes": pdf_bytes,
+                },
+            },
+        }
+
+    def _dev_request_origin(self, scope: Mapping[str, Any]) -> str:
+        hdrs = {k.lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+        xf_host = hdrs.get("x-forwarded-host", "").strip().lower()
+        xf_proto = hdrs.get("x-forwarded-proto", "").strip().lower()
+        prefix = hdrs.get("x-forwarded-prefix", "").strip().rstrip("/")
+        if prefix and not re.fullmatch(r"(?:/[a-z0-9][a-z0-9_-]{0,31}){1,4}\Z", prefix):
+            prefix = ""
+        if xf_host and re.fullmatch(r"[a-z0-9.-]+(?::[0-9]{1,5})?\Z", xf_host):
+            scheme = xf_proto if xf_proto in {"http", "https"} else "https"
+            return f"{scheme}://{xf_host}{prefix}"
+        if self.private_origin:
+            return f"{self.private_origin}{prefix}"
+        host_hdr = hdrs.get("host", "").strip().lower()
+        if host_hdr and re.fullmatch(r"[a-z0-9.-]+(?::[0-9]{1,5})?\Z", host_hdr):
+            scheme = xf_proto if xf_proto in {"http", "https"} else str(scope.get("scheme", "http"))
+            return f"{scheme}://{host_hdr}{prefix}"
+        return f"http://127.0.0.1:{self.web_port}{prefix}"
+
+    @staticmethod
+    def _validate_dev_report_rel_path(raw_path: str, *, allow_empty: bool) -> str | None:
+        if not isinstance(raw_path, str) or "\x00" in raw_path or "\\" in raw_path:
+            return None
+        cleaned = raw_path.strip()
+        if cleaned.startswith("/"):
+            return None
+        if len(cleaned) >= 2 and cleaned[1] == ":" and cleaned[0].isalpha():
+            return None
+        parts = [part for part in cleaned.split("/") if part and part != "."]
+        if any(part == ".." for part in parts):
+            return None
+        if not allow_empty and not parts:
+            return None
+        return "/".join(parts)
 
     def _build_dev_security_overview(self) -> dict[str, Any]:
         now_ts = time.time()
@@ -2185,6 +2381,8 @@ class DevPreviewMiddleware:
                         sources=list(body.get("sources") or []),
                         wait_seconds=float(body.get("wait_seconds", 25.0)),
                         cache_stats=body.get("cache_stats"),
+                        reports_mounted=bool(body.get("reports_mounted", False)),
+                        reports_root_name=body.get("reports_root_name"),
                     )
                     if job is None:
                         await send(
@@ -2278,12 +2476,18 @@ class DevPreviewMiddleware:
             uid = str(dev_user["id"])
             bucket = self._dev_mcp_tokens.setdefault(uid, [])
             if method == "GET":
+                conn = self._dev_mcp_connectivity.get(
+                    uid, {"last_connected_at": None, "last_client_hint": None}
+                )
                 await self._send_json_error(
                     send,
                     200,
                     {
                         "items": list(bucket),
                         "allowed": bool(dev_user.get("allow_mcp_harness", True)),
+                        "endpoint_url": f"{self._dev_request_origin(working_scope)}/mcp/harness",
+                        "last_connected_at": conn.get("last_connected_at"),
+                        "last_client_hint": conn.get("last_client_hint"),
                         "dev_preview": True,
                     },
                 )
@@ -3192,6 +3396,221 @@ class DevPreviewMiddleware:
             await self._send_json_error(
                 send, 404, {"error": {"code": "not_found", "message": "not_found"}}
             )
+            return
+        if method == "GET" and path == "/api/server/local-reports":
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            if self._is_dev_user_expired(dev_user):
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "account_expired",
+                            "message": "账号已过期，请联系管理员续期。",
+                        },
+                        "dev_preview": True,
+                    },
+                )
+                return
+            qs = parse_qs(
+                working_scope.get("query_string", b"").decode("latin-1"),
+                keep_blank_values=True,
+            )
+            raw_subpath = (qs.get("subpath") or [""])[0]
+            uid = str(dev_user["id"])
+            bridge_state = await self._dev_data_bridge.status(uid)
+            if bridge_state.get("connected") and bridge_state.get("reports_mounted"):
+                from app.research_web.multiuser.data_bridge import (
+                    LOCAL_REPORTS_ERROR_STATUS,
+                    DataBridgeError,
+                )
+
+                try:
+                    listed = await self._dev_data_bridge.call_reports_task(
+                        uid, "reports.list", {"subpath": raw_subpath}
+                    )
+                    await self._send_json_error(send, 200, listed)
+                except DataBridgeError as exc:
+                    await self._send_json_error(
+                        send,
+                        LOCAL_REPORTS_ERROR_STATUS.get(exc.code, exc.status),
+                        {"error": {"code": exc.code, "message": exc.code}},
+                    )
+                return
+            norm_sub = self._validate_dev_report_rel_path(raw_subpath, allow_empty=True)
+            if norm_sub is None:
+                await self._send_json_error(
+                    send,
+                    403,
+                    {"error": {"code": "path_outside_mount", "message": "path_outside_mount"}},
+                )
+                return
+            dirs = self._dev_local_reports_tree["dirs"]
+            if norm_sub not in dirs:
+                await self._send_json_error(
+                    send,
+                    404,
+                    {"error": {"code": "file_not_found", "message": "file_not_found"}},
+                )
+                return
+            await self._send_json_error(
+                send,
+                200,
+                {
+                    "mounted": True,
+                    "root_name": self._dev_local_reports_tree["root_name"],
+                    "subpath": norm_sub,
+                    "entries": [dict(e) for e in dirs[norm_sub]],
+                    "dev_preview": True,
+                },
+            )
+            return
+        if method == "GET" and path == "/api/server/local-reports/file":
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            if self._is_dev_user_expired(dev_user):
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "account_expired",
+                            "message": "账号已过期，请联系管理员续期。",
+                        },
+                        "dev_preview": True,
+                    },
+                )
+                return
+            qs = parse_qs(
+                working_scope.get("query_string", b"").decode("latin-1"),
+                keep_blank_values=True,
+            )
+            raw_path = (qs.get("path") or [""])[0]
+            raw_flag = (qs.get("raw") or ["0"])[0] == "1"
+            uid = str(dev_user["id"])
+            bridge_state = await self._dev_data_bridge.status(uid)
+            if bridge_state.get("connected") and bridge_state.get("reports_mounted"):
+                from app.research_web.multiuser.data_bridge import (
+                    LOCAL_REPORTS_ERROR_STATUS,
+                    DataBridgeError,
+                )
+
+                try:
+                    file_payload = await self._dev_data_bridge.call_reports_task(
+                        uid, "reports.read", {"rel_path": raw_path}
+                    )
+                except DataBridgeError as exc:
+                    await self._send_json_error(
+                        send,
+                        LOCAL_REPORTS_ERROR_STATUS.get(exc.code, exc.status),
+                        {"error": {"code": exc.code, "message": exc.code}},
+                    )
+                    return
+                if raw_flag and file_payload.get("kind") == "pdf":
+                    pdf_bytes = base64.b64decode(str(file_payload.get("content_base64") or ""))
+                    await send(
+                        {
+                            "type": "http.response.start",
+                            "status": 200,
+                            "headers": [
+                                (b"content-type", b"application/pdf"),
+                                (b"content-disposition", b"inline"),
+                                (b"x-content-type-options", b"nosniff"),
+                                (b"x-frame-options", b"SAMEORIGIN"),
+                                (
+                                    b"content-security-policy",
+                                    b"default-src 'self'; object-src 'self'; frame-ancestors 'self'",
+                                ),
+                                (b"cache-control", b"no-store"),
+                                (b"content-length", str(len(pdf_bytes)).encode("ascii")),
+                            ],
+                        }
+                    )
+                    await send(
+                        {"type": "http.response.body", "body": pdf_bytes, "more_body": False}
+                    )
+                    return
+                await self._send_json_error(send, 200, file_payload)
+                return
+            norm_path = self._validate_dev_report_rel_path(raw_path, allow_empty=False)
+            if norm_path is None:
+                await self._send_json_error(
+                    send,
+                    403,
+                    {"error": {"code": "path_outside_mount", "message": "path_outside_mount"}},
+                )
+                return
+            files = self._dev_local_reports_tree["files"]
+            entry = files.get(norm_path)
+            if entry is None:
+                ext = Path(norm_path).suffix.lower()
+                if ext and ext not in {".md", ".markdown", ".pdf", ".txt"}:
+                    await self._send_json_error(
+                        send,
+                        400,
+                        {
+                            "error": {
+                                "code": "unsupported_extension",
+                                "message": "unsupported_extension",
+                            }
+                        },
+                    )
+                    return
+                await self._send_json_error(
+                    send,
+                    404,
+                    {"error": {"code": "file_not_found", "message": "file_not_found"}},
+                )
+                return
+            if raw_flag and entry.get("kind") == "pdf":
+                pdf_bytes = entry["_raw_bytes"]
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": 200,
+                        "headers": [
+                            (b"content-type", b"application/pdf"),
+                            (b"content-disposition", b"inline"),
+                            (b"x-content-type-options", b"nosniff"),
+                            (b"x-frame-options", b"SAMEORIGIN"),
+                            (
+                                b"content-security-policy",
+                                b"default-src 'self'; object-src 'self'; frame-ancestors 'self'",
+                            ),
+                            (b"cache-control", b"no-store"),
+                            (b"content-length", str(len(pdf_bytes)).encode("ascii")),
+                        ],
+                    }
+                )
+                await send({"type": "http.response.body", "body": pdf_bytes, "more_body": False})
+                return
+            if raw_flag and entry.get("kind") == "markdown":
+                md_bytes = str(entry.get("content") or "").encode("utf-8")
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": 200,
+                        "headers": [
+                            (b"content-type", b"text/markdown; charset=utf-8"),
+                            (b"content-disposition", b"inline"),
+                            (b"x-content-type-options", b"nosniff"),
+                            (b"cache-control", b"no-store"),
+                            (b"content-length", str(len(md_bytes)).encode("ascii")),
+                        ],
+                    }
+                )
+                await send({"type": "http.response.body", "body": md_bytes, "more_body": False})
+                return
+            out_entry = {k: v for k, v in entry.items() if not k.startswith("_")}
+            out_entry["dev_preview"] = True
+            await self._send_json_error(send, 200, out_entry)
             return
         if method == "GET" and path == "/api/server/discovery-tracking-status":
             await self._send_json_error(

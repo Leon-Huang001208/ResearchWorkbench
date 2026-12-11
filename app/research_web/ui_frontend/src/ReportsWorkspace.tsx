@@ -16,6 +16,9 @@ import {
 import { ShellIcon } from './icons';
 import { SafeMarkdown, sanitizeHref } from './workspace-utils';
 import type {
+  LocalReportEntry,
+  LocalReportFileResponse,
+  LocalReportsListResponse,
   ReportProjectDetailModel,
   ReportProjectSummary,
   ReportRunDetailModel,
@@ -626,6 +629,538 @@ function SharedReportTemplatesSection({ isAdmin }: { isAdmin: boolean }) {
           确定撤回报告模板「{revokeTarget?.title ?? ''}」？撤回后成员将无法继续在团队模板库查看。
         </p>
       </GlassModal>
+    </div>
+  );
+}
+
+type LocalMountStatus = 'loading' | 'mounted' | 'unmounted' | 'offline' | 'error';
+
+interface LocalReportsErrorState {
+  status: number;
+  code: string;
+  title: string;
+  message: string;
+}
+
+function formatLocalReportBytes(bytes?: number | null): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function resolveLocalExt(entry: LocalReportEntry): string {
+  const raw = (entry.ext || '').trim().toLowerCase();
+  if (raw) return raw.startsWith('.') ? raw : `.${raw}`;
+  const idx = entry.name.lastIndexOf('.');
+  return idx > 0 ? entry.name.slice(idx).toLowerCase() : '';
+}
+
+function resolveLocalExtBadge(entry: LocalReportEntry): string {
+  const ext = resolveLocalExt(entry);
+  if (ext === '.md' || ext === '.markdown') return 'MD';
+  if (ext === '.pdf') return 'PDF';
+  if (ext === '.txt') return 'TXT';
+  return ext ? ext.slice(1).toUpperCase() : 'FILE';
+}
+
+function mapLocalReportsError(
+  status: number,
+  code: string,
+  message?: string,
+): LocalReportsErrorState {
+  if (status === 409 || code === 'local_data_bridge_offline') {
+    return {
+      status: 409,
+      code: 'local_data_bridge_offline',
+      title: '本机桥接离线',
+      message: message || '本机桥接尚未在线，请先在终端启动桥接后再刷新。',
+    };
+  }
+  if (code === 'reports_dir_not_mounted') {
+    return {
+      status: 400,
+      code: 'reports_dir_not_mounted',
+      title: '未挂载本机研报目录',
+      message: message || '请在启动桥接时传入 --reports-dir 参数指定只读研报目录。',
+    };
+  }
+  if (code === 'unsupported_extension') {
+    return {
+      status: 400,
+      code: 'unsupported_extension',
+      title: '不支持的文件格式',
+      message: message || '仅支持预览 .md、.markdown、.pdf 与 .txt 文件。',
+    };
+  }
+  if (status === 403 || code === 'path_outside_mount') {
+    return {
+      status: 403,
+      code: 'path_outside_mount',
+      title: '访问被拒绝 (403)',
+      message: message || '不允许访问挂载目录之外的路径或越界符号链接。',
+    };
+  }
+  if (status === 404 || code === 'file_not_found') {
+    return {
+      status: 404,
+      code: 'file_not_found',
+      title: '文件或目录不存在 (404)',
+      message: message || '目标路径不存在或已被移除，请刷新目录。',
+    };
+  }
+  if (status === 413 || code === 'file_too_large') {
+    return {
+      status: 413,
+      code: 'file_too_large',
+      title: '文件超出预览限制 (413)',
+      message: message || 'Markdown / 文本上限 2 MB，PDF 上限 15 MB。',
+    };
+  }
+  return {
+    status,
+    code: code || 'unknown',
+    title: '读取失败',
+    message: message || '读取本机研报失败，请稍后重试。',
+  };
+}
+
+function LocalReportsSection() {
+  const [mountStatus, setMountStatus] = useState<LocalMountStatus>('loading');
+  const [refreshing, setRefreshing] = useState(false);
+  const [rootName, setRootName] = useState('');
+  const [subpath, setSubpath] = useState('');
+  const [entries, setEntries] = useState<LocalReportEntry[]>([]);
+  const [listError, setListError] = useState<LocalReportsErrorState | null>(null);
+  const [selectedEntry, setSelectedEntry] = useState<LocalReportEntry | null>(null);
+  const [fileLoading, setFileLoading] = useState(false);
+  const [fileData, setFileData] = useState<LocalReportFileResponse | null>(null);
+  const [fileError, setFileError] = useState<LocalReportsErrorState | null>(null);
+  const listReqRef = useRef(0);
+  const fileReqRef = useRef(0);
+
+  const publicOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin}${readReportsBasePath()}`
+      : 'http://127.0.0.1:18088';
+  const startupCommand = `python scripts/rwb_data_bridge.py --url ${publicOrigin} --reports-dir ~/Documents/Reports`;
+
+  const loadDirectory = useCallback(
+    async (nextSubpath: string, { silent = false }: { silent?: boolean } = {}) => {
+      if (typeof fetch !== 'function') {
+        setMountStatus('offline');
+        return;
+      }
+      const reqId = ++listReqRef.current;
+      if (silent) setRefreshing(true);
+      else setMountStatus((prev) => (prev === 'mounted' && entries.length > 0 ? prev : 'loading'));
+      setListError(null);
+
+      try {
+        const qs = nextSubpath ? `?subpath=${encodeURIComponent(nextSubpath)}` : '';
+        const res = await fetch(withReportsBase(`/api/server/local-reports${qs}`), {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        const body = (await res.json().catch(() => null)) as
+          | (LocalReportsListResponse & { error?: { code?: string; message?: string } })
+          | null;
+        if (reqId !== listReqRef.current) return;
+
+        if (!res.ok) {
+          const errCode = body?.error?.code || '';
+          const mapped = mapLocalReportsError(res.status, errCode, body?.error?.message);
+          if (mapped.code === 'local_data_bridge_offline') {
+            setMountStatus('offline');
+            setEntries([]);
+            setListError(null);
+            return;
+          }
+          if (mapped.code === 'reports_dir_not_mounted') {
+            setMountStatus('unmounted');
+            setEntries([]);
+            setListError(null);
+            return;
+          }
+          setMountStatus('error');
+          setListError(mapped);
+          return;
+        }
+
+        if (!body || body.mounted === false) {
+          setMountStatus('unmounted');
+          setRootName(body?.root_name || '');
+          setEntries([]);
+          return;
+        }
+
+        setMountStatus('mounted');
+        setRootName(body.root_name || '本机研报');
+        setSubpath(typeof body.subpath === 'string' ? body.subpath : nextSubpath);
+        setEntries(Array.isArray(body.entries) ? body.entries : []);
+      } catch {
+        if (reqId !== listReqRef.current) return;
+        setMountStatus('error');
+        setListError(mapLocalReportsError(500, 'network_error', '网络请求失败，请检查服务连接。'));
+      } finally {
+        if (reqId === listReqRef.current) {
+          setRefreshing(false);
+        }
+      }
+    },
+    [entries.length],
+  );
+
+  useEffect(() => {
+    void loadDirectory('');
+  }, []);
+
+  const openFile = useCallback(async (entry: LocalReportEntry) => {
+    setSelectedEntry(entry);
+    setFileError(null);
+    setFileData(null);
+    const ext = resolveLocalExt(entry);
+    if (ext === '.pdf') {
+      if (typeof entry.size === 'number' && entry.size > 15 * 1024 * 1024) {
+        setFileError(mapLocalReportsError(413, 'file_too_large'));
+      }
+      setFileLoading(false);
+      return;
+    }
+
+    if (typeof fetch !== 'function') return;
+    const reqId = ++fileReqRef.current;
+    setFileLoading(true);
+    try {
+      const res = await fetch(
+        withReportsBase(`/api/server/local-reports/file?path=${encodeURIComponent(entry.rel_path)}`),
+        {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        },
+      );
+      const body = (await res.json().catch(() => null)) as
+        | (LocalReportFileResponse & { error?: { code?: string; message?: string } })
+        | null;
+      if (reqId !== fileReqRef.current) return;
+
+      if (!res.ok) {
+        const mapped = mapLocalReportsError(
+          res.status,
+          body?.error?.code || '',
+          body?.error?.message,
+        );
+        if (mapped.code === 'local_data_bridge_offline') {
+          setMountStatus('offline');
+        }
+        setFileError(mapped);
+        return;
+      }
+
+      if (body) {
+        setFileData(body);
+      }
+    } catch {
+      if (reqId !== fileReqRef.current) return;
+      setFileError(mapLocalReportsError(500, 'network_error', '读取研报文件失败，请重试。'));
+    } finally {
+      if (reqId === fileReqRef.current) {
+        setFileLoading(false);
+      }
+    }
+  }, []);
+
+  const handleSelectEntry = (entry: LocalReportEntry) => {
+    if (entry.kind === 'dir') {
+      setSelectedEntry(null);
+      setFileData(null);
+      setFileError(null);
+      void loadDirectory(entry.rel_path, { silent: true });
+      return;
+    }
+    void openFile(entry);
+  };
+
+  const segments = useMemo(
+    () => (subpath ? subpath.split('/').filter(Boolean) : []),
+    [subpath],
+  );
+
+  const selectedIsPdf = selectedEntry ? resolveLocalExt(selectedEntry) === '.pdf' : false;
+  const pdfRawUrl = selectedEntry
+    ? sanitizeHref(
+        withReportsBase(
+          `/api/server/local-reports/file?path=${encodeURIComponent(selectedEntry.rel_path)}&raw=1`,
+        ),
+      )
+    : '';
+
+  const statusText =
+    mountStatus === 'mounted'
+      ? `已挂载 ${rootName || '本机研报'} · 只读`
+      : mountStatus === 'unmounted'
+        ? '未挂载目录'
+        : mountStatus === 'offline'
+          ? '本机桥接离线'
+          : mountStatus === 'error'
+            ? '目录读取异常'
+            : '正在检测本机研报目录…';
+
+  return (
+    <div className="rwb-rep-local" data-local-reports-workspace="">
+      <div className="rwb-rep-local-strip" role="status">
+        <div className="rwb-rep-local-status">
+          <span
+            className={`rwb-rep-local-dot${mountStatus === 'mounted' ? ' is-online' : ''}`}
+            aria-hidden="true"
+          />
+          <span className="rwb-rep-local-status-text">{statusText}</span>
+        </div>
+        <RefreshButton
+          size="sm"
+          iconOnly
+          label="刷新目录"
+          loading={refreshing}
+          onClick={() => void loadDirectory(subpath, { silent: entries.length > 0 })}
+        />
+      </div>
+
+      {mountStatus === 'offline' || mountStatus === 'unmounted' ? (
+        <div className="rwb-rep-local-cmd-strip">
+          <code className="rwb-rep-local-cmd" data-tooltip={startupCommand}>
+            {startupCommand}
+          </code>
+          <Button
+            size="sm"
+            variant="secondary"
+            data-local-reports-copy-cmd=""
+            onClick={() => void copyText(startupCommand, '桥接启动命令')}
+          >
+            <ShellIcon name="copy" />
+            <span>复制命令</span>
+          </Button>
+        </div>
+      ) : null}
+
+      {mountStatus === 'loading' && entries.length === 0 ? (
+        <StateView variant="loading" layout="split" title="正在读取本机研报目录…" />
+      ) : mountStatus === 'error' && listError ? (
+        <StateView
+          variant="error"
+          title={listError.title}
+          action={
+            <div className="rwb-action-row">
+              {subpath ? (
+                <Button size="sm" variant="secondary" onClick={() => void loadDirectory('')}>
+                  返回根目录
+                </Button>
+              ) : null}
+              <Button size="sm" variant="secondary" onClick={() => void loadDirectory(subpath)}>
+                重试
+              </Button>
+            </div>
+          }
+        >
+          <p>{listError.message}</p>
+        </StateView>
+      ) : mountStatus === 'offline' || mountStatus === 'unmounted' ? (
+        <StateView
+          variant="empty"
+          title={mountStatus === 'offline' ? '本机桥接未在线' : '未挂载本机研报目录'}
+          action={
+            <RefreshButton
+              size="sm"
+              label="重新检测"
+              loading={refreshing}
+              onClick={() => void loadDirectory(subpath)}
+            />
+          }
+        >
+          <p>
+            {mountStatus === 'offline'
+              ? '运行上方命令连接本机桥接后，即可在网页直接只读预览本机研报。'
+              : '请使用 --reports-dir 指定一个本机研报文件夹后重启桥接。'}
+          </p>
+        </StateView>
+      ) : (
+        <>
+          <nav className="rwb-rep-local-crumb" aria-label="研报目录路径">
+            <button
+              type="button"
+              className="rwb-rep-local-crumb-btn"
+              disabled={!subpath}
+              onClick={() => void loadDirectory('', { silent: true })}
+            >
+              根目录
+            </button>
+            {segments.map((seg, idx) => {
+              const targetPath = segments.slice(0, idx + 1).join('/');
+              const isCurrent = idx === segments.length - 1;
+              return (
+                <span key={targetPath} className="rwb-rep-local-crumb-seg">
+                  <span className="rwb-rep-local-crumb-sep" aria-hidden="true">
+                    /
+                  </span>
+                  <button
+                    type="button"
+                    className="rwb-rep-local-crumb-btn"
+                    aria-current={isCurrent ? 'page' : undefined}
+                    disabled={isCurrent}
+                    onClick={() => void loadDirectory(targetPath, { silent: true })}
+                  >
+                    {seg}
+                  </button>
+                </span>
+              );
+            })}
+          </nav>
+
+          <div className="rwb-rep-local-split">
+            <aside className="rwb-rep-local-list" aria-label="本机研报文件列表">
+              {entries.length === 0 ? (
+                <StateView
+                  variant="empty"
+                  title="当前目录暂无可预览文件"
+                  action={
+                    subpath ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          const parent = segments.slice(0, -1).join('/');
+                          void loadDirectory(parent, { silent: true });
+                        }}
+                      >
+                        返回上级
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <ul className="rwb-rep-local-entries">
+                  {entries.map((entry) => {
+                    const isSelected = selectedEntry?.rel_path === entry.rel_path;
+                    const badgeText = entry.kind === 'file' ? resolveLocalExtBadge(entry) : '';
+                    return (
+                      <li key={entry.rel_path}>
+                        <button
+                          type="button"
+                          className={`rwb-rep-local-entry${isSelected ? ' is-selected' : ''}`}
+                          data-local-report-entry={entry.rel_path}
+                          onClick={() => handleSelectEntry(entry)}
+                        >
+                          <span className="rwb-rep-local-entry-main">
+                            <ShellIcon name={entry.kind === 'dir' ? 'folder' : 'document'} />
+                            <span className="rwb-rep-local-name" data-tooltip={entry.name}>
+                              {entry.name}
+                            </span>
+                          </span>
+                          <span className="rwb-rep-local-entry-meta">
+                            {entry.kind === 'dir' ? (
+                              <ShellIcon name="chevronRight" />
+                            ) : (
+                              <>
+                                <span className="rwb-rep-local-size rwb-mono-num">
+                                  {formatLocalReportBytes(entry.size)}
+                                </span>
+                                <Badge size="sm" tone={badgeText === 'PDF' ? 'info' : 'neutral'}>
+                                  {badgeText}
+                                </Badge>
+                              </>
+                            )}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </aside>
+
+            <div className="rwb-rep-local-preview">
+              {!selectedEntry ? (
+                <StateView variant="empty" title="选择左侧文件开始预览">
+                  <p>支持只读预览 .md、.markdown、.pdf 与 .txt 研报。</p>
+                </StateView>
+              ) : fileError ? (
+                <StateView
+                  variant="error"
+                  title={fileError.title}
+                  action={
+                    <Button size="sm" variant="secondary" onClick={() => void openFile(selectedEntry)}>
+                      重试
+                    </Button>
+                  }
+                >
+                  <p>{fileError.message}</p>
+                </StateView>
+              ) : selectedIsPdf ? (
+                <div className="rwb-rep-local-preview-doc">
+                  <div className="rwb-rep-local-preview-head">
+                    <strong className="rwb-rep-local-preview-name" data-tooltip={selectedEntry.rel_path}>
+                      {selectedEntry.name}
+                    </strong>
+                    <div className="rwb-action-row">
+                      <span className="rwb-muted-sm rwb-mono-num">
+                        {formatLocalReportBytes(selectedEntry.size)}
+                      </span>
+                      {pdfRawUrl ? (
+                        <a
+                          className="rwb-button"
+                          data-size="sm"
+                          data-variant="secondary"
+                          href={pdfRawUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          新窗口打开
+                        </a>
+                      ) : null}
+                    </div>
+                  </div>
+                  {pdfRawUrl ? (
+                    <iframe
+                      className="rwb-rep-local-pdf"
+                      title={selectedEntry.name}
+                      src={pdfRawUrl}
+                    />
+                  ) : (
+                    <StateView variant="error" title="无法构建 PDF 预览地址" />
+                  )}
+                </div>
+              ) : fileLoading ? (
+                <StateView variant="loading" layout="detail" title="正在读取研报内容…" />
+              ) : fileData ? (
+                <div className="rwb-rep-local-preview-doc">
+                  <div className="rwb-rep-local-preview-head">
+                    <strong className="rwb-rep-local-preview-name" data-tooltip={fileData.rel_path}>
+                      {fileData.name}
+                    </strong>
+                    <div className="rwb-action-row">
+                      <span className="rwb-muted-sm rwb-mono-num">
+                        {formatLocalReportBytes(fileData.size)}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => void copyText(fileData.content || '', '研报正文')}
+                      >
+                        <ShellIcon name="copy" />
+                        <span>复制正文</span>
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="rwb-rep-local-markdown">
+                    <SafeMarkdown content={fileData.content || ''} />
+                  </div>
+                </div>
+              ) : (
+                <StateView variant="empty" title="未加载文件内容" />
+              )}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -2849,8 +3384,8 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
     }
   ).__RWB_ACCOUNT__;
   const isAdmin = currentAccount?.role === 'admin';
-  const [topView, setTopView] = useState<'workflows' | 'templates'>(() =>
-    props.allowed ? 'workflows' : 'templates',
+  const [topView, setTopView] = useState<'workflows' | 'local' | 'templates'>(() =>
+    props.allowed ? 'workflows' : 'local',
   );
   const [dispatchOpen, setDispatchOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -2860,7 +3395,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
 
   useEffect(() => {
     if (!props.allowed && topView === 'workflows') {
-      setTopView('templates');
+      setTopView('local');
     }
   }, [props.allowed, topView]);
 
@@ -2870,9 +3405,13 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
       props.allowed
         ? ([
             { value: 'workflows', label: '固定报告' },
+            { value: 'local', label: '本机研报目录' },
             { value: 'templates', label: '团队模板' },
           ] as const)
-        : ([{ value: 'templates', label: '团队模板' }] as const),
+        : ([
+            { value: 'local', label: '本机研报目录' },
+            { value: 'templates', label: '团队模板' },
+          ] as const),
     [props.allowed],
   );
   const topSwitcher = (
@@ -2880,13 +3419,32 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
       <SegmentedControl
         label="报告工作区视图"
         hideLegend
+        gliding
         size="sm"
         value={topView}
         options={topTabOptions}
-        onChange={(next) => setTopView(next === 'workflows' && props.allowed ? 'workflows' : 'templates')}
+        onChange={(next) => {
+          if (next === 'workflows' && props.allowed) setTopView('workflows');
+          else if (next === 'templates') setTopView('templates');
+          else setTopView('local');
+        }}
       />
     </div>
   );
+
+  if (topView === 'local') {
+    return (
+      <section
+        className="report-workspace rwb-reports-workspace"
+        data-rwb-react-reports="true"
+        data-report-workspace=""
+        aria-label="本机研报目录"
+      >
+        {topSwitcher}
+        <LocalReportsSection />
+      </section>
+    );
+  }
 
   if (topView === 'templates') {
     return (

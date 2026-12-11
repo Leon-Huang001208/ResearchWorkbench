@@ -62,10 +62,21 @@ CREATE TABLE IF NOT EXISTS mcp_api_tokens (
     created_at REAL NOT NULL,
     expires_at REAL,
     last_used_at REAL,
-    revoked INTEGER NOT NULL DEFAULT 0
+    revoked INTEGER NOT NULL DEFAULT 0,
+    last_client_hint TEXT,
+    last_harness_at REAL
 );
 CREATE INDEX IF NOT EXISTS mcp_api_tokens_user ON mcp_api_tokens(user_id);
 """
+
+_KNOWN_CLIENT_ALIASES: tuple[tuple[str, str], ...] = (
+    ("claude", "ClaudeCode"),
+    ("codex", "Codex"),
+    ("cursor", "Cursor"),
+    ("windsurf", "Windsurf"),
+    ("cline", "Cline"),
+)
+_CLIENT_HINT_ALLOWED_RE = re.compile(r"[^A-Za-z0-9._ /-]+")
 
 
 @dataclass(frozen=True)
@@ -109,6 +120,48 @@ def _clean_label(value: str) -> str:
     return cleaned
 
 
+def sanitize_client_hint(value: str | None) -> str | None:
+    if not isinstance(value, str):
+        return None
+    stripped = "".join(ch for ch in value if 32 <= ord(ch) != 127).strip()
+    if not stripped:
+        return None
+    low = stripped.lower()
+    for needle, canonical in _KNOWN_CLIENT_ALIASES:
+        if needle in low:
+            return canonical
+    cleaned = _CLIENT_HINT_ALLOWED_RE.sub("", stripped)
+    cleaned = " ".join(cleaned.split()).strip(" ._-/")
+    if not cleaned:
+        return None
+    return cleaned[:32]
+
+
+def _extract_client_hint(request: Request, parsed: Any = None) -> tuple[str | None, bool]:
+    explicit_hdr = sanitize_client_hint(request.headers.get("x-rwb-client"))
+    if explicit_hdr is not None:
+        return explicit_hdr, True
+    messages = (
+        parsed if isinstance(parsed, list) else ([parsed] if isinstance(parsed, dict) else [])
+    )
+    for msg in messages:
+        if not isinstance(msg, dict) or msg.get("method") != "initialize":
+            continue
+        params = msg.get("params")
+        if isinstance(params, dict):
+            client_info = params.get("clientInfo")
+            if isinstance(client_info, dict):
+                info_hint = sanitize_client_hint(client_info.get("name"))
+                if info_hint is not None:
+                    return info_hint, True
+    ua_raw = request.headers.get("user-agent")
+    ua_hint = sanitize_client_hint(ua_raw)
+    if ua_hint is not None:
+        known_names = {canonical for _, canonical in _KNOWN_CLIENT_ALIASES}
+        return ua_hint, ua_hint in known_names
+    return None, False
+
+
 def _row_to_info(row: sqlite3.Row) -> HarnessTokenInfo:
     return HarnessTokenInfo(
         id=row["id"],
@@ -132,6 +185,14 @@ class HarnessTokenStore:
             for stmt in PAT_SCHEMA.split(";"):
                 if stmt.strip():
                     db.execute(stmt)
+            cols = {
+                str(row["name"])
+                for row in db.execute("PRAGMA table_info(mcp_api_tokens)").fetchall()
+            }
+            if "last_client_hint" not in cols:
+                db.execute("ALTER TABLE mcp_api_tokens ADD COLUMN last_client_hint TEXT")
+            if "last_harness_at" not in cols:
+                db.execute("ALTER TABLE mcp_api_tokens ADD COLUMN last_harness_at REAL")
 
     def create_token(
         self,
@@ -252,6 +313,53 @@ class HarnessTokenStore:
                     float(row["expires_at"]) if row["expires_at"] is not None else now + 31536000.0
                 ),
             )
+
+    def record_token_used(
+        self,
+        token_id: str,
+        *,
+        client_hint: str | None = None,
+        explicit_hint: bool = True,
+    ) -> None:
+        now = self.accounts._now()
+        clean_hint = sanitize_client_hint(client_hint)
+        with self.accounts._connection() as db:
+            if clean_hint is not None and explicit_hint:
+                db.execute(
+                    "UPDATE mcp_api_tokens SET last_used_at=?, last_harness_at=?, last_client_hint=? WHERE id=?",
+                    (now, now, clean_hint, token_id),
+                )
+            elif clean_hint is not None:
+                db.execute(
+                    "UPDATE mcp_api_tokens "
+                    "SET last_used_at=?, last_harness_at=?, "
+                    "last_client_hint=COALESCE(NULLIF(last_client_hint, ''), ?) "
+                    "WHERE id=?",
+                    (now, now, clean_hint, token_id),
+                )
+            else:
+                db.execute(
+                    "UPDATE mcp_api_tokens SET last_used_at=?, last_harness_at=? WHERE id=?",
+                    (now, now, token_id),
+                )
+
+    def connectivity_summary(self, user_id: str) -> dict[str, Any]:
+        now = self.accounts._now()
+        with self.accounts._connection() as db:
+            self.accounts._find(db, user_id)
+            row = db.execute(
+                "SELECT last_harness_at, last_client_hint FROM mcp_api_tokens "
+                "WHERE user_id=? AND revoked=0 AND (expires_at IS NULL OR expires_at>?) "
+                "AND last_harness_at IS NOT NULL "
+                "ORDER BY last_harness_at DESC, id DESC LIMIT 1",
+                (user_id, now),
+            ).fetchone()
+        if row is None:
+            return {"last_connected_at": None, "last_client_hint": None}
+        return {
+            "last_connected_at": float(row["last_harness_at"]),
+            "last_client_hint": row["last_client_hint"],
+        }
 
 
 class HarnessDataHubBackend(DataHubBackend):
@@ -666,6 +774,11 @@ class HarnessMCP:
             parsed = json.loads(body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             return JSONResponse(_rpc_error(None, -32700, "parse_error"), status_code=400)
+
+        hint, explicit_hint = _extract_client_hint(request, parsed)
+        self.tokens.record_token_used(
+            record.grant_id, client_hint=hint, explicit_hint=explicit_hint
+        )
 
         if isinstance(parsed, list):
             if not parsed:

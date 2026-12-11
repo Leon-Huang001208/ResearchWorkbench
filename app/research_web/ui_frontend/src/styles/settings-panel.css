@@ -6144,6 +6144,74 @@ svg.rwb-sp-channel-quick-icon {
   color: var(--text);
 }
 
+/* ==========================================================================
+   M5: External Harness Agent One-Click Onboarding (.rwb-harness-*)
+   ========================================================================== */
+
+.rwb-harness-card {
+  padding: var(--space-3-5) var(--space-4);
+}
+
+.rwb-harness-panel {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.rwb-harness-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rwb-harness-conn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-0-5) var(--space-2-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--color-well);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  white-space: nowrap;
+}
+
+.rwb-harness-conn-pill.is-connected {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--text);
+}
+
+.rwb-harness-code {
+  margin: 0;
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+  min-width: 0;
+}
+
+.rwb-harness-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
 @media (max-width: 42rem) {
   .rwb-users-search {
     max-width: none;

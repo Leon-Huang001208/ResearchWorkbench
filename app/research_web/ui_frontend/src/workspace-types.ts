@@ -2772,6 +2772,8 @@ export interface ServerUserDataBridge {
   platform?: string | null;
   sources_count: number;
   sources?: string[];
+  reports_mounted?: boolean;
+  reports_root_name?: string | null;
 }
 
 export interface ServerUserItem {
@@ -2906,5 +2908,42 @@ export interface SharedTemplateItem {
   content: string;
   published_by?: string;
   updated_at?: number | null;
+}
+
+export type HarnessClientKind = 'claude' | 'codex' | 'cursor';
+
+export interface MCPTokensListResponse {
+  items: ServerMCPTokenItem[];
+  allowed?: boolean;
+  endpoint_url?: string;
+  last_connected_at?: number | null;
+  last_client_hint?: string | null;
+}
+
+export interface LocalReportEntry {
+  name: string;
+  rel_path: string;
+  kind: 'dir' | 'file';
+  ext?: string;
+  size?: number;
+  mtime?: number | null;
+}
+
+export interface LocalReportsListResponse {
+  mounted: boolean;
+  root_name?: string | null;
+  subpath?: string;
+  entries: LocalReportEntry[];
+}
+
+export interface LocalReportFileResponse {
+  kind: 'markdown' | 'pdf';
+  name: string;
+  rel_path: string;
+  ext?: string;
+  size?: number;
+  content?: string;
+  mime?: string;
+  content_base64?: string;
 }
 

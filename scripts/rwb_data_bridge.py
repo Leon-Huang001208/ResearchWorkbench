@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import hashlib
 import importlib
 import importlib.util
@@ -41,6 +42,12 @@ REQUEST_TIMEOUT_SECONDS = 35.0
 DEFAULT_ENV_FILE = Path.home() / ".rwb-bridge.env"
 DEFAULT_CACHE_DIR = Path.home() / ".rwb-bridge" / "cache"
 DEFAULT_CACHE_MAX_MB = 2048
+ALLOWED_REPORT_EXTENSIONS = frozenset({".md", ".markdown", ".pdf", ".txt"})
+REPORT_MARKDOWN_MAX_BYTES = 2 * 1024 * 1024
+REPORT_PDF_MAX_BYTES = 15 * 1024 * 1024
+REPORT_MAX_ENTRIES_DEFAULT = 200
+REPORT_MAX_ENTRIES_CAP = 500
+_UNSET = object()
 
 _SHORT_TTL_CAPABILITIES = frozenset(
     {
@@ -271,7 +278,7 @@ def _rwb_available() -> bool:
 
 
 class LocalExecutor:
-    """Executes DataHub BusinessQuery payloads locally on this workstation."""
+    """Executes DataHub BusinessQuery payloads and read-only reports tasks locally."""
 
     def __init__(
         self,
@@ -279,6 +286,7 @@ class LocalExecutor:
         *,
         data_home: Path | None = None,
         cache: LocalQueryCache | None = None,
+        reports_dir: Path | str | None | object = _UNSET,
     ):
         if mode == "auto":
             self.mode = "rwb" if _rwb_available() else "standalone"
@@ -292,6 +300,24 @@ class LocalExecutor:
             )
         )
         self.cache = cache if cache is not None else LocalQueryCache()
+        if reports_dir is _UNSET:
+            raw_reports = os.environ.get("RWB_BRIDGE_REPORTS_DIR", "").strip()
+            self.reports_dir: Path | None = Path(raw_reports).expanduser() if raw_reports else None
+        elif reports_dir is None:
+            self.reports_dir = None
+        else:
+            self.reports_dir = Path(reports_dir).expanduser()
+
+    def reports_mount_info(self) -> tuple[bool, str | None]:
+        if self.reports_dir is None:
+            return False, None
+        try:
+            resolved = self.reports_dir.expanduser().resolve()
+            if resolved.exists() and resolved.is_dir():
+                return True, resolved.name or "reports"
+        except OSError:
+            return False, None
+        return False, None
 
     def detect_sources(self) -> list[str]:
         if self.mode == "rwb":
@@ -354,6 +380,11 @@ class LocalExecutor:
         return sorted(set(sources))
 
     def execute(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        task_kind = str(query_payload.get("task") or query_payload.get("capability") or "")
+        if task_kind == "reports.list":
+            return self.execute_reports_list(query_payload)
+        if task_kind == "reports.read":
+            return self.execute_reports_read(query_payload)
         cached = self.cache.get(query_payload)
         if cached is not None:
             return cached
@@ -364,6 +395,199 @@ class LocalExecutor:
         )
         self.cache.put(query_payload, result)
         return result
+
+    def _require_reports_root(self) -> Path:
+        if self.reports_dir is None:
+            raise RuntimeError("reports_dir_not_mounted")
+        try:
+            reports_root = self.reports_dir.expanduser().resolve()
+        except OSError as exc:
+            raise RuntimeError("file_not_found") from exc
+        if not reports_root.exists() or not reports_root.is_dir():
+            raise RuntimeError("file_not_found")
+        return reports_root
+
+    @staticmethod
+    def _resolve_reports_target(
+        reports_root: Path, raw_rel: Any, *, allow_empty: bool
+    ) -> tuple[Path, list[str]]:
+        if raw_rel is None:
+            raw_rel = ""
+        if not isinstance(raw_rel, str) or "\x00" in raw_rel or "\\" in raw_rel:
+            raise RuntimeError("path_outside_mount")
+        cleaned = raw_rel.strip()
+        if cleaned.startswith("/"):
+            raise RuntimeError("path_outside_mount")
+        if len(cleaned) >= 2 and cleaned[1] == ":" and cleaned[0].isalpha():
+            raise RuntimeError("path_outside_mount")
+        if cleaned and Path(cleaned).is_absolute():
+            raise RuntimeError("path_outside_mount")
+        parts = [part for part in cleaned.split("/") if part and part != "."]
+        if any(part == ".." for part in parts):
+            raise RuntimeError("path_outside_mount")
+        if not allow_empty and not parts:
+            raise RuntimeError("path_outside_mount")
+        current = reports_root
+        for part in parts:
+            current = current / part
+            try:
+                step_resolved = current.resolve()
+            except OSError as exc:
+                raise RuntimeError("path_outside_mount") from exc
+            if not step_resolved.is_relative_to(reports_root):
+                raise RuntimeError("path_outside_mount")
+        try:
+            resolved_target = current.resolve()
+        except OSError as exc:
+            raise RuntimeError("path_outside_mount") from exc
+        if not resolved_target.is_relative_to(reports_root):
+            raise RuntimeError("path_outside_mount")
+        return resolved_target, parts
+
+    def execute_reports_list(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        reports_root = self._require_reports_root()
+        params = (
+            query_payload.get("parameters")
+            if isinstance(query_payload.get("parameters"), dict)
+            else {}
+        )
+        raw_subpath = (
+            query_payload["subpath"] if "subpath" in query_payload else params.get("subpath", "")
+        )
+        raw_max = (
+            query_payload["max_entries"]
+            if "max_entries" in query_payload
+            else params.get("max_entries", REPORT_MAX_ENTRIES_DEFAULT)
+        )
+        try:
+            max_entries = max(1, min(int(raw_max), REPORT_MAX_ENTRIES_CAP))
+        except (TypeError, ValueError):
+            max_entries = REPORT_MAX_ENTRIES_DEFAULT
+        target_dir, parts = self._resolve_reports_target(
+            reports_root, raw_subpath, allow_empty=True
+        )
+        if any(part.startswith(".") for part in parts):
+            raise RuntimeError("file_not_found")
+        if not target_dir.exists() or not target_dir.is_dir():
+            raise RuntimeError("file_not_found")
+
+        entries: list[dict[str, Any]] = []
+        try:
+            children = list(target_dir.iterdir())
+        except OSError as exc:
+            raise RuntimeError("file_not_found") from exc
+
+        for item in children:
+            if item.name.startswith("."):
+                continue
+            try:
+                resolved_item = item.resolve()
+            except OSError:
+                continue
+            if not resolved_item.is_relative_to(reports_root):
+                continue
+            try:
+                st = resolved_item.stat()
+            except OSError:
+                continue
+            if resolved_item.is_dir():
+                entries.append(
+                    {
+                        "name": item.name,
+                        "rel_path": "/".join([*parts, item.name]),
+                        "kind": "dir",
+                        "ext": "",
+                        "size": 0,
+                        "mtime": float(st.st_mtime),
+                    }
+                )
+            elif resolved_item.is_file():
+                ext = item.suffix.lower()
+                if ext not in ALLOWED_REPORT_EXTENSIONS:
+                    continue
+                entries.append(
+                    {
+                        "name": item.name,
+                        "rel_path": "/".join([*parts, item.name]),
+                        "kind": "file",
+                        "ext": ext,
+                        "size": int(st.st_size),
+                        "mtime": float(st.st_mtime),
+                    }
+                )
+
+        entries.sort(
+            key=lambda row: (
+                0 if row["kind"] == "dir" else 1,
+                -float(row["mtime"]),
+                str(row["name"]).lower(),
+            )
+        )
+        return {
+            "mounted": True,
+            "root_name": reports_root.name or "reports",
+            "subpath": "/".join(parts),
+            "entries": entries[:max_entries],
+        }
+
+    def execute_reports_read(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        reports_root = self._require_reports_root()
+        params = (
+            query_payload.get("parameters")
+            if isinstance(query_payload.get("parameters"), dict)
+            else {}
+        )
+        raw_rel = (
+            query_payload["rel_path"] if "rel_path" in query_payload else params.get("rel_path", "")
+        )
+        resolved_file, parts = self._resolve_reports_target(
+            reports_root, raw_rel, allow_empty=False
+        )
+        if resolved_file == reports_root:
+            raise RuntimeError("path_outside_mount")
+        if any(part.startswith(".") for part in parts):
+            raise RuntimeError("file_not_found")
+        if not resolved_file.exists() or not resolved_file.is_file():
+            raise RuntimeError("file_not_found")
+        ext = Path(parts[-1]).suffix.lower()
+        if ext not in ALLOWED_REPORT_EXTENSIONS:
+            raise RuntimeError("unsupported_extension")
+        try:
+            size = int(resolved_file.stat().st_size)
+        except OSError as exc:
+            raise RuntimeError("file_not_found") from exc
+
+        rel_path = "/".join(parts)
+        name = parts[-1]
+        if ext == ".pdf":
+            if size > REPORT_PDF_MAX_BYTES:
+                raise RuntimeError("file_too_large")
+            raw_bytes = resolved_file.read_bytes()
+            if len(raw_bytes) > REPORT_PDF_MAX_BYTES:
+                raise RuntimeError("file_too_large")
+            return {
+                "kind": "pdf",
+                "name": name,
+                "rel_path": rel_path,
+                "ext": ext,
+                "size": len(raw_bytes),
+                "mime": "application/pdf",
+                "content_base64": base64.b64encode(raw_bytes).decode("ascii"),
+            }
+
+        if size > REPORT_MARKDOWN_MAX_BYTES:
+            raise RuntimeError("file_too_large")
+        raw_bytes = resolved_file.read_bytes()
+        if len(raw_bytes) > REPORT_MARKDOWN_MAX_BYTES:
+            raise RuntimeError("file_too_large")
+        return {
+            "kind": "markdown",
+            "name": name,
+            "rel_path": rel_path,
+            "ext": ext,
+            "size": len(raw_bytes),
+            "content": raw_bytes.decode("utf-8", errors="replace"),
+        }
 
     def _execute_rwb(self, query_payload: dict[str, Any]) -> dict[str, Any]:
         from app.research_web.datahub import providers
@@ -671,6 +895,8 @@ class BridgeHTTPClient:
         sources: list[str],
         wait_seconds: float = POLL_WAIT_SECONDS,
         cache_stats: dict[str, Any] | None = None,
+        reports_mounted: bool = False,
+        reports_root_name: str | None = None,
     ) -> tuple[int, dict[str, Any] | None]:
         body: dict[str, Any] = {
             "client_id": self.client_id,
@@ -678,6 +904,8 @@ class BridgeHTTPClient:
             "mode": mode,
             "sources": sources,
             "wait_seconds": wait_seconds,
+            "reports_mounted": bool(reports_mounted),
+            "reports_root_name": reports_root_name if reports_mounted else None,
         }
         if cache_stats is not None:
             body["cache_stats"] = cache_stats
@@ -734,6 +962,12 @@ def run_once(
     }
     if cache is not None and isinstance(client, BridgeHTTPClient):
         poll_kwargs["cache_stats"] = cache.stats()
+    if isinstance(client, BridgeHTTPClient):
+        mount_info_fn = getattr(executor, "reports_mount_info", None)
+        if callable(mount_info_fn):
+            mounted, root_name = mount_info_fn()
+            poll_kwargs["reports_mounted"] = bool(mounted)
+            poll_kwargs["reports_root_name"] = root_name
     status, payload = client.poll(**poll_kwargs)
     if status == 204 or payload is None:
         return False
@@ -778,6 +1012,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="可选自定义本机标识（默认按主机名生成）",
     )
     parser.add_argument(
+        "--reports-dir",
+        default=os.environ.get("RWB_BRIDGE_REPORTS_DIR", ""),
+        help="可选只读挂载的本机研报目录（也可用环境变量 RWB_BRIDGE_REPORTS_DIR）",
+    )
+    parser.add_argument(
         "--check",
         action="store_true",
         help="仅检测本机可用数据源并打印 JSON，不连接服务器",
@@ -802,12 +1041,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     load_local_env_file()
     args = build_parser().parse_args(argv)
-    executor = LocalExecutor(mode=args.mode)
+    validated_reports_dir: Path | None = None
+    raw_reports_arg = (args.reports_dir or "").strip()
+    if raw_reports_arg:
+        candidate_dir = Path(raw_reports_arg).expanduser()
+        if not candidate_dir.exists() or not candidate_dir.is_dir():
+            log.error("--reports-dir 目录不存在或不是有效目录: %s", raw_reports_arg)
+            return 2
+        validated_reports_dir = candidate_dir.resolve()
+    executor = LocalExecutor(mode=args.mode, reports_dir=validated_reports_dir)
     if args.clear_cache:
         removed = executor.cache.clear()
         print(json.dumps({"cleared": removed, "cache_dir": str(executor.cache.cache_dir)}))
         return 0
     sources = executor.detect_sources()
+    reports_mounted, reports_root_name = executor.reports_mount_info()
     if args.check:
         print(
             json.dumps(
@@ -816,6 +1064,8 @@ def main(argv: list[str] | None = None) -> int:
                     "mode": executor.mode,
                     "sources": sources,
                     "cache": executor.cache.stats(),
+                    "reports_mounted": reports_mounted,
+                    "reports_root_name": reports_root_name,
                 },
                 ensure_ascii=False,
                 indent=2,

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import csv
 import io
 import json
@@ -45,7 +47,12 @@ from ..plugins import PluginError
 from ..shared_templates import SharedTemplatesError, SharedTemplatesStore
 from ..tenant_policy import ALLOW_CUSTOM_MODELS_HEADER
 from .accounts import SESSION_TTL_SECONDS, AccountError, AccountStore
-from .data_bridge import DataBridgeError, LocalDataBridgeBroker, build_client_bundle_zip
+from .data_bridge import (
+    LOCAL_REPORTS_ERROR_STATUS,
+    DataBridgeError,
+    LocalDataBridgeBroker,
+    build_client_bundle_zip,
+)
 from .fingpt import MACHINE as FINGPT_MACHINE
 from .fingpt import FinGPTConfig, FinGPTIdentity
 from .origin import validate_origin
@@ -274,6 +281,8 @@ class DataBridgePollBody(StrictBody):
     sources: list[str] = Field(default_factory=list, max_length=128)
     wait_seconds: float = Field(default=25.0, ge=0.0, le=25.0)
     cache_stats: dict[str, Any] | None = None
+    reports_mounted: bool = False
+    reports_root_name: str | None = Field(default=None, max_length=128)
 
 
 class DataBridgeResultBody(StrictBody):
@@ -803,15 +812,22 @@ def create_gateway(
                 "HEAD",
             }:
                 maximum = (
-                    11 * 1024 * 1024
-                    if request.url.path.startswith("/api/server/plugins/")
+                    24 * 1024 * 1024
+                    if (
+                        request.url.path == "/api/server/data-bridge/result"
+                        or request.url.path.startswith("/api/server/data-bridge/jobs/")
+                    )
                     else (
-                        262144
-                        if request.url.path == "/api/server/shared-templates"
+                        11 * 1024 * 1024
+                        if request.url.path.startswith("/api/server/plugins/")
                         else (
-                            65536
-                            if news or request.url.path == "/api/server/users/batch"
-                            else 16384
+                            262144
+                            if request.url.path == "/api/server/shared-templates"
+                            else (
+                                65536
+                                if news or request.url.path == "/api/server/users/batch"
+                                else 16384
+                            )
                         )
                     )
                 )
@@ -1024,6 +1040,18 @@ def create_gateway(
         )
         return {"ok": True, "revoked": revoked, "active_sessions": active_sessions}
 
+    def _request_public_base(request: Request) -> str:
+        prefix = _forwarded_prefix(request)
+        xf_host = request.headers.get("x-forwarded-host", "").strip().lower()
+        xf_proto = request.headers.get("x-forwarded-proto", "").strip().lower()
+        scheme = xf_proto if xf_proto in {"http", "https"} else urlsplit(origin).scheme
+        if xf_host and re.fullmatch(r"[a-z0-9.-]+(?::[0-9]{1,5})?\Z", xf_host):
+            return f"{scheme}://{xf_host}{prefix}"
+        req_host = request.headers.get("host", "").strip().lower()
+        if req_host and re.fullmatch(r"[a-z0-9.-]+(?::[0-9]{1,5})?\Z", req_host):
+            return f"{scheme}://{req_host}{prefix}"
+        return f"{origin}{prefix}"
+
     @app.get("/api/server/me/mcp-tokens")
     async def list_own_mcp_tokens(request: Request):
         if facade is None:
@@ -1032,9 +1060,15 @@ def create_gateway(
             return error("login_required", 401)
         items = await asyncio.to_thread(facade.harness.tokens.list_tokens, request.state.user.id)
         gov = await asyncio.to_thread(accounts.get_user_governance, request.state.user.id)
+        conn = await asyncio.to_thread(
+            facade.harness.tokens.connectivity_summary, request.state.user.id
+        )
         return {
             "items": [item.public() for item in items],
             "allowed": bool(gov.get("allow_mcp_harness", True)),
+            "endpoint_url": f"{_request_public_base(request)}/mcp/harness",
+            "last_connected_at": conn["last_connected_at"],
+            "last_client_hint": conn["last_client_hint"],
         }
 
     @app.post("/api/server/me/mcp-tokens", status_code=201)
@@ -1145,6 +1179,8 @@ def create_gateway(
             sources=body.sources,
             wait_seconds=body.wait_seconds,
             cache_stats=body.cache_stats,
+            reports_mounted=body.reports_mounted,
+            reports_root_name=body.reports_root_name,
         )
         if job is None:
             return Response(status_code=204)
@@ -1193,14 +1229,7 @@ def create_gateway(
             user_id = request.state.user.id
         else:
             return error("login_required", 401)
-        prefix = _forwarded_prefix(request)
-        xf_host = request.headers.get("x-forwarded-host", "").strip().lower()
-        if xf_host and re.fullmatch(r"[a-z0-9.-]+(?::[0-9]{1,5})?\Z", xf_host):
-            xf_proto = request.headers.get("x-forwarded-proto", "").strip().lower()
-            scheme = xf_proto if xf_proto in {"http", "https"} else urlsplit(origin).scheme
-            public_base = f"{scheme}://{xf_host}{prefix}"
-        else:
-            public_base = f"{origin}{prefix}"
+        public_base = _request_public_base(request)
         preset_token: str | None = None
         if not bearer_mode and request.query_params.get("auto_token") != "0" and facade is not None:
             try:
@@ -1244,6 +1273,66 @@ def create_gateway(
         except AccountError:
             pass
         return {"result": result}
+
+    @app.get("/api/server/local-reports")
+    async def list_local_reports(request: Request, subpath: str = "", max_entries: int = 200):
+        user = request.state.user
+        if user is None:
+            return error("login_required", 401)
+        bounded_entries = max(1, min(max_entries, 500))
+        try:
+            return await data_bridge.call_reports_task(
+                user.id,
+                "reports.list",
+                {"subpath": subpath, "max_entries": bounded_entries},
+            )
+        except DataBridgeError as exc:
+            return error(exc.code, LOCAL_REPORTS_ERROR_STATUS.get(exc.code, exc.status))
+
+    @app.get("/api/server/local-reports/file")
+    async def read_local_report_file(request: Request, path: str, raw: int = 0):
+        user = request.state.user
+        if user is None:
+            return error("login_required", 401)
+        try:
+            result = await data_bridge.call_reports_task(
+                user.id,
+                "reports.read",
+                {"rel_path": path},
+            )
+        except DataBridgeError as exc:
+            return error(exc.code, LOCAL_REPORTS_ERROR_STATUS.get(exc.code, exc.status))
+        if raw == 1:
+            if result.get("kind") == "pdf":
+                b64 = result.get("content_base64")
+                if not isinstance(b64, str):
+                    return error("invalid_bridge_result", 502)
+                try:
+                    pdf_bytes = base64.b64decode(b64, validate=True)
+                except (ValueError, binascii.Error):
+                    return error("invalid_bridge_result", 502)
+                return Response(
+                    content=pdf_bytes,
+                    media_type="application/pdf",
+                    headers={
+                        "Content-Disposition": "inline",
+                        "X-Content-Type-Options": "nosniff",
+                        "X-Frame-Options": "SAMEORIGIN",
+                        "Content-Security-Policy": (
+                            "default-src 'self'; object-src 'self'; frame-ancestors 'self'"
+                        ),
+                    },
+                )
+            if result.get("kind") == "markdown":
+                return PlainTextResponse(
+                    content=str(result.get("content") or ""),
+                    media_type="text/markdown; charset=utf-8",
+                    headers={
+                        "Content-Disposition": "inline",
+                        "X-Content-Type-Options": "nosniff",
+                    },
+                )
+        return result
 
     @app.get("/api/server/health")
     async def health():
@@ -1314,6 +1403,8 @@ def create_gateway(
                         "platform": bridge_raw.get("host_platform"),
                         "sources_count": len(bridge_sources),
                         "sources": bridge_sources,
+                        "reports_mounted": bool(bridge_raw.get("reports_mounted")),
+                        "reports_root_name": bridge_raw.get("reports_root_name"),
                     },
                     "storage_bytes": storage_bytes,
                     "quota_bytes": quota_bytes,

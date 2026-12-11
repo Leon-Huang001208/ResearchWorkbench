@@ -4539,3 +4539,24 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-skill-guide-para {
   background: var(--color-well);
   overflow-wrap: anywhere;
 }
+
+.rwb-skills-harness-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  white-space: nowrap;
+}
+
+.rwb-skills-harness-dot {
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  border-radius: var(--radius-pill);
+  background: var(--muted);
+  opacity: 0.5;
+  flex-shrink: 0;
+}
+
+.rwb-skills-harness-dot.is-online {
+  background: var(--accent);
+  opacity: 1;
+}
