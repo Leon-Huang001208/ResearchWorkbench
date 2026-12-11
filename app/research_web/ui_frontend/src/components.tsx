@@ -835,12 +835,16 @@ export function GlassModal({
   const handleKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.key === 'Escape') {
       event.preventDefault();
-      if (open && closeOnEscape) requestModalClose();
+      if (open) {
+        event.stopPropagation();
+        if (closeOnEscape) requestModalClose();
+      }
       return;
     }
     if (event.key !== 'Tab') return;
     const element = dialog.current;
     if (!element) return;
+    if (open) event.stopPropagation();
     const focusables = Array.from(element.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
       node => !node.hasAttribute('disabled') && !node.closest('[hidden], [inert]'),
     );

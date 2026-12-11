@@ -699,7 +699,7 @@ export function createWatchlistColumnsController({
         <header class="rwb-wl-col-head">
           <div>
             <h2 id="rwb-wl-col-title">设置自选股指标</h2>
-            <p class="rwb-wl-col-sub">双击或使用中间箭头增删指标，支持列排序、冻结前 N 列与模板管理</p>
+            <p class="rwb-wl-col-sub">双击或拖拽调整指标列、冻结列与模板</p>
           </div>
           <button type="button" class="rwb-wl-col-close" data-wl-close aria-label="关闭">×</button>
         </header>
@@ -743,7 +743,7 @@ export function createWatchlistColumnsController({
           </div>
           <div class="rwb-wl-foot-right">
             <button type="button" class="button" data-wl-close>取消</button>
-            <button type="button" class="button primary" data-wl-action="apply">确定应用</button>
+            <button type="button" class="button primary" data-wl-action="apply">应用</button>
           </div>
         </footer>
       `;
@@ -993,12 +993,15 @@ export function createWatchlistColumnsController({
     const host = table?.parentNode;
     const toolbar = host?.previousElementSibling;
     if (!toolbar || !toolbar.matches?.('.asset-wl-toolbar')) return;
-    if (toolbar.querySelector?.('.rwb-wl-col-trigger')) return;
+    const existingColBtn = [...(toolbar.querySelectorAll?.('.rwb-wl-col-trigger') || [])].find(
+      (el) => !el.classList?.contains?.('rwb-wl-matrix-trigger') && !el.classList?.contains?.('rwb-wl-batch-trigger'),
+    );
+    if (existingColBtn) return;
     const btn = doc.createElement('button');
     btn.type = 'button';
     btn.className = 'rwb-wl-col-trigger';
     btn.setAttribute('data-tooltip', '自定义显示列、排序、冻结前 N 列与 Wind 模板');
-    btn.textContent = '设置指标';
+    btn.textContent = '指标列';
     btn.addEventListener?.('click', (event) => {
       event.preventDefault?.();
       event.stopPropagation?.();

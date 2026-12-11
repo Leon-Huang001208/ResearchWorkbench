@@ -1,6 +1,6 @@
 {
   "comment": "Grandfathered bare px counts. Migrate toward tokens.css; this budget may only shrink.",
-  "total": 6502,
+  "total": 6169,
   "barePx": {
     "aihot.css": 472,
     "appearance.css": 1957,
@@ -17,7 +17,6 @@
     "intel.css": 122,
     "market-calendar.css": 84,
     "market-dashboard.css": 299,
-    "market.css": 333,
     "model-settings.css": 105,
     "module-navigation.css": 68,
     "progress.css": 99,
@@ -26,7 +25,7 @@
     "scenarios.css": 50,
     "styles.css": 1159
   },
-  "totalColor": 158,
+  "totalColor": 157,
   "bareColor": {
     "aihot.css": 6,
     "appearance.css": 19,
@@ -43,7 +42,6 @@
     "intel.css": 0,
     "market-calendar.css": 0,
     "market-dashboard.css": 1,
-    "market.css": 1,
     "model-settings.css": 2,
     "module-navigation.css": 0,
     "progress.css": 0,

@@ -274,3 +274,123 @@ test('global dock index pills are clickable and marketTagForSymbol labels multi-
   assert.equal(marketTagForSymbol('110011.OF', '', 'fund'), '基金');
   assert.equal(marketTagForSymbol('113050.SH', '', 'bond'), '债券');
 });
+
+test('global dock omits invalid arguments.refresh on news refresh and patches index prices in-place', async () => {
+  const seenNewsArgs = [];
+  let liveTick = 0;
+
+  const makeMockBtn = () => {
+    const val = { textContent: '' };
+    const chg = { textContent: '' };
+    const pct = { textContent: '' };
+    return {
+      className: '',
+      title: '',
+      querySelector(sel) {
+        if (sel === '.rwb-idx-val') return val;
+        if (sel === '.rwb-idx-chg') return chg;
+        if (sel === '.rwb-idx-pct') return pct;
+        return null;
+      },
+      _val: val,
+      _chg: chg,
+      _pct: pct,
+    };
+  };
+
+  const seg1Btns = [makeMockBtn(), makeMockBtn()];
+  const seg2Btns = [makeMockBtn(), makeMockBtn()];
+  const segments = [
+    { querySelectorAll: () => seg1Btns },
+    { querySelectorAll: () => seg2Btns },
+  ];
+
+  let indicesHtmlWrites = 0;
+  const makeNode = (tag, onHtmlWrite = null) => {
+    let html = '';
+    return {
+      tagName: tag.toUpperCase(),
+      id: '',
+      className: '',
+      hidden: false,
+      value: '',
+      textContent: '',
+      title: '',
+      dataset: {},
+      get innerHTML() { return html; },
+      set innerHTML(v) { html = v; onHtmlWrite?.(); },
+      style: { setProperty() {} },
+      classList: { set: new Set(), add(c) { this.set.add(c); }, remove(c) { this.set.delete(c); }, contains(c) { return this.set.has(c); } },
+      setAttribute() {},
+      addEventListener() {},
+      removeEventListener() {},
+      focus() {},
+      blur() {},
+      select() {},
+      remove() {},
+    };
+  };
+
+  const indicesTrack = makeNode('div', () => { indicesHtmlWrites += 1; });
+  indicesTrack.querySelectorAll = (sel) => (sel === '.rwb-dock-segment' ? segments : []);
+  const parts = {
+    '.rwb-gqs-input': makeNode('input'),
+    '.rwb-gqs-popup': makeNode('div'),
+    '[data-gqs-trigger]': makeNode('button'),
+    '[data-dock-track="indices"]': indicesTrack,
+    '[data-dock-track="news"]': makeNode('div'),
+    '[data-dock-clock]': makeNode('time'),
+    '[data-dock-signal]': makeNode('span'),
+    '[data-dock-refresh]': makeNode('button'),
+  };
+  const doc = {
+    visibilityState: 'visible',
+    getElementById: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+    createElement: (tag) => {
+      const n = makeNode(tag);
+      n.querySelector = (sel) => parts[sel] || null;
+      return n;
+    },
+    body: { appendChild() {} },
+  };
+  const win = { addEventListener() {}, removeEventListener() {} };
+
+  const api = {
+    searchAssets: async () => ({ items: [] }),
+    executeDataTool: async (name, body) => {
+      if (name === 'get_financial_news') {
+        seenNewsArgs.push({ arguments: body.arguments, refresh: body.refresh });
+        return { status: 'complete', rows: [] };
+      }
+      const bump = body.refresh ? ++liveTick : 0;
+      if (body.arguments.index_set === 'global-v1') {
+        return {
+          status: 'complete',
+          rows: [{ index_id: 'DJI', name: '道琼斯工业', price: 50700 + bump, change: 10 + bump, change_pct: 0.25 }],
+        };
+      }
+      return {
+        status: 'complete',
+        rows: [{ asset: '000001.SH', name: '上证指数', price: 3650 + bump, change: 15 + bump, change_pct: 0.45 }],
+      };
+    },
+  };
+
+  const dock = mountGlobalQuickSearch({ api, doc, win, refreshMs: 0, enableClock: false });
+  await new Promise((r) => setTimeout(r, 20));
+  const writesAfterInit = indicesHtmlWrites;
+
+  await dock.refresh();
+  // News refresh must keep refresh at top-level body, never inside arguments
+  const liveNewsCall = seenNewsArgs.find((c) => c.refresh === true);
+  assert.ok(liveNewsCall);
+  assert.equal('refresh' in liveNewsCall.arguments, false);
+  // Indices patched in-place without rebuilding innerHTML
+  assert.equal(seg1Btns[0]._val.textContent.startsWith('5070'), true);
+  assert.equal(seg2Btns[1]._val.textContent.startsWith('365'), true);
+  assert.equal(indicesHtmlWrites, writesAfterInit);
+
+  dock.dispose();
+});

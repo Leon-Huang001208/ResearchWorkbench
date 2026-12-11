@@ -67,7 +67,7 @@ test('buildF9ViewModel builds real metrics, miniBars, safe links, and 4 stock-sp
 
   const resHtml = renderF9SubTabMarkup('resonance', sampleSnapshot());
   assert.ok(resHtml.includes('七维共振量化评分'));
-  assert.ok(resHtml.includes('量化评分待接入'));
+  assert.match(resHtml, /综合分 \d+/);
   assert.ok(resHtml.includes('基本面与经营'));
   assert.ok(resHtml.includes('系统性风险'));
 });
@@ -154,7 +154,7 @@ test('createAssetF9Controller keeps pinned bar visible in F5/F9, supports shortc
   assert.equal(doc.body.classList.set.has('rwb-asset-f9-open'), true);
   assert.deepEqual(loadedTopics, ['news', 'announcements', 'holders']);
 
-  // Switching to resonance modal via top pinned bar opens dialog without triggering DataHub topic load
+  // Switching to resonance modal via top pinned bar opens dialog and prefetches missing DataHub topics
   assert.ok(bar.innerHTML.includes('七维共振'));
   bar.listeners.get('click')?.({
     target: { closest: (sel) => (sel === '[data-f9-resonance-open]' ? {} : null) },
@@ -163,8 +163,22 @@ test('createAssetF9Controller keeps pinned bar visible in F5/F9, supports shortc
   assert.ok(resModal);
   assert.equal(resModal.hidden, false);
   assert.ok(resModal.innerHTML.includes('七维共振量化评分'));
-  assert.deepEqual(loadedTopics, ['news', 'announcements', 'holders']);
-  // Esc closes resonance modal first while keeping F9 layer open
+  assert.ok(resModal.innerHTML.includes('rwb-f9-res-overview-card'));
+  assert.ok(resModal.innerHTML.includes('共振结构总览'));
+  assert.ok(resModal.innerHTML.includes('rwb-f9-res-spectrum'));
+  assert.ok(loadedTopics.includes('financials'));
+  assert.ok(loadedTopics.includes('capital'));
+  // Clicking overview jump button closes modal and switches to target F9 tab
+  resModal.listeners.get('click')?.({
+    target: { closest: (sel) => (sel === '[data-f9-res-jump-tab]' ? { getAttribute: () => 'financials' } : null) },
+  });
+  assert.equal(resModal.hidden, true);
+  assert.equal(ctrl.getMode(), 'f9');
+  // Re-open resonance modal and verify Esc closes it first while keeping F9 layer open
+  bar.listeners.get('click')?.({
+    target: { closest: (sel) => (sel === '[data-f9-resonance-open]' ? {} : null) },
+  });
+  assert.equal(resModal.hidden, false);
   winListeners.get('keydown')?.({ key: 'Escape', target: {}, preventDefault() {} });
   assert.equal(resModal.hidden, true);
   assert.equal(ctrl.getMode(), 'f9');
@@ -204,13 +218,13 @@ test('createAssetF9Controller opens layer even when onLoadTopic throws and real 
         const match = String(path).match(/^\/data\/tools\/([^/]+)\/execute$/);
         const toolName = match ? decodeURIComponent(match[1]) : '';
         calledTools.push(toolName);
-        if (toolName === 'get_stock_news') {
+        if (toolName === 'get_financial_news') {
           return { data_success: true, status: 'complete', rows: [{ title: '五粮液新闻', publish_time: '2026-12-07' }] };
         }
-        if (toolName === 'get_company_announcements') {
+        if (toolName === 'search_announcements') {
           return { data_success: true, status: 'complete', rows: [{ title: '五粮液公告', notice_date: '2026-12-07' }] };
         }
-        if (toolName === 'get_stock_equity_holders') {
+        if (toolName === 'get_stock_holders_events') {
           return { data_success: true, status: 'complete', rows: [{ holder_name: '宜宾发展控股集团', share_ratio: 20.4 }] };
         }
         return { data_success: true, status: 'complete', rows: [] };
@@ -229,9 +243,9 @@ test('createAssetF9Controller opens layer even when onLoadTopic throws and real 
     hub.loadTopic('resonance'),
   ]);
 
-  assert.ok(calledTools.includes('get_stock_news'));
-  assert.ok(calledTools.includes('get_company_announcements'));
-  assert.ok(calledTools.includes('get_stock_equity_holders'));
+  assert.ok(calledTools.includes('get_financial_news'));
+  assert.ok(calledTools.includes('search_announcements'));
+  assert.ok(calledTools.includes('get_stock_holders_events'));
   assert.equal(hub.state.data.loadedTopics.news, true);
   assert.equal(hub.state.data.loadedTopics.announcements, true);
   assert.equal(hub.state.data.loadedTopics.holders, true);
@@ -281,7 +295,7 @@ test('DataHub pages EastMoney disclosures and fetches holders sequentially witho
       async request(path, { body }) {
         const match = String(path).match(/^\/data\/tools\/([^/]+)\/execute$/);
         const tool = match ? decodeURIComponent(match[1]) : '';
-        if (tool === 'get_stock_disclosure') {
+        if (tool === 'search_announcements') {
           const page = body.arguments.page;
           pagesRequested.push(page);
           return {
@@ -296,7 +310,7 @@ test('DataHub pages EastMoney disclosures and fetches holders sequentially witho
             })),
           };
         }
-        if (tool === 'get_stock_equity_holders') {
+        if (tool === 'get_stock_holders_events') {
           activeHoldersCalls += 1;
           maxConcurrentHolders = Math.max(maxConcurrentHolders, activeHoldersCalls);
           await new Promise((r) => setTimeout(r, 10));
@@ -440,14 +454,14 @@ test('multi-asset engine detects asset types, loads index K-line & fund NAV tren
             { date: '2026-12-07', unit_nav: 4.0695, cumulative_nav: 1.836, daily_change_pct: -0.29 },
           ] };
         }
-        if (tool === 'get_fund_info') {
+        if (tool === 'get_fund_detail' && body.arguments.dataset === 'profile') {
           return { data_success: true, status: 'snapshot', provider: 'eastmoney_fund', rows: [
             { field: '基金简称', value: '沪深300ETF' },
             { field: '基金类型', value: '指数型-股票' },
             { field: '跟踪标的', value: '沪深300指数' },
           ] };
         }
-        if (tool === 'get_fund_holdings') {
+        if (tool === 'get_fund_detail' && body.arguments.dataset === 'holdings') {
           return { data_success: true, status: 'snapshot', provider: 'eastmoney_fund', rows: [
             { report_period: '2026-09-30', '股票代码': '300308', '股票名称': '中际旭创', '占净值 比例': '3.56%', '持股数 （万股）': '470.63', '持仓市值 （万元）': '180000' },
           ] };
@@ -468,4 +482,312 @@ test('multi-asset engine detects asset types, loads index K-line & fund NAV tren
   const holdingsHtml = renderF9SubTabMarkup('holdings', fundHub.state.data);
   assert.match(holdingsHtml, /300308\.SZ/);
   assert.match(holdingsHtml, /中际旭创/);
+});
+
+test('computeSevenDimensionResonance scores available DataHub dimensions and marks missing dimensions honestly', async () => {
+  const { computeSevenDimensionResonance, renderF9SubTabMarkup } = await import('../../app/research_web/ui/asset-f9-view.mjs');
+  const emptyRes = computeSevenDimensionResonance({});
+  assert.equal(emptyRes.composite, null);
+  assert.equal(emptyRes.scoredCount, 0);
+  assert.ok(emptyRes.dims.every((d) => d.score === null && d.status === '待取得'));
+
+  const klineRows = Array.from({ length: 65 }, (_, i) => ({
+    date: `2026-09-${String((i % 28) + 1).padStart(2, '0')}`,
+    open: 50 + i * 0.25,
+    high: 51 + i * 0.25,
+    low: 49.5 + i * 0.25,
+    close: 50.5 + i * 0.25,
+    volume: 100000 + i * 1500,
+  }));
+  const fullDh = {
+    quote: { close: 66.5, pe_ttm: 18.5, pb: 2.3 },
+    klineRows,
+    financials: [{ TOTALOPERATEREVETZ: 24.5, PARENTNETPROFITTZ: 28.2, ROEJQ: 19.4, XSMLL: 48.0 }],
+    fundFlow: [{ main_net_inflow: 85000000 }, { main_net_inflow: 42000000 }],
+    margin: [{ rzye: 10e8 }, { rzye: 10.4e8 }],
+    announcements: [{ title: '关于股份回购进展公告' }, { title: '2026年半年度分红派息实施公告' }],
+    research: [{ title: '业绩超预期点评' }, { title: '深度跟踪报告' }, { title: '维持买入评级' }, { title: '渠道调研纪要' }],
+  };
+  const res = computeSevenDimensionResonance(fullDh);
+  assert.equal(res.scoredCount, 7);
+  assert.ok(res.composite >= 65 && res.composite <= 98);
+  const html = renderF9SubTabMarkup('resonance', fullDh);
+  assert.match(html, /综合分 \d+/);
+  assert.doesNotMatch(html, /模型算法待接入/);
+});
+
+test('F9 renders F10 operations highlights in overview/materials and sell-side consensus/ratings/surveys in research', async () => {
+  const { buildF9ViewModel, renderF9OverviewMarkup, renderF9SubTabMarkup } = await import('../../app/research_web/ui/asset-f9-view.mjs');
+  const dh = {
+    symbol: '000858.SZ',
+    assetType: 'stock',
+    quote: { name: '五粮液', close: 77.0, yclose: 76.59 },
+    profile: { ORG_NAME: '宜宾五粮液股份有限公司', ORG_PROFILE: '白酒龙头企业' },
+    operations: [
+      { KEY_CLASSIF: '主营业务', KEYWORD: '白酒生产和销售', MAINPOINT_CONTENT: '五粮春与五粮醇梯队清晰', IS_POINT: '0' },
+      { KEY_CLASSIF: '核心竞争力', KEYWORD: '产区优势', MAINPOINT_CONTENT: '宜宾产区生态酿造优势', IS_POINT: '1' },
+    ],
+    consensusExpect: {
+      price: 77.0,
+      target_price: 98.5,
+      target_upside_pct: 27.92,
+      rating_code: 1,
+      calc_date: '2026-12-09',
+      eps_consensus: { '2026': 7.5, '2027': 8.4 },
+      profit_consensus: { '2026': 291.2, '2027': 326.1 },
+    },
+    consensusRating: [{ title: '渠道库存出清点评', org: '中信证券', rating: '买入', target_price: 102.0, published_at: '2026-12-08' }],
+    consensusInvestor: [{ title: '12月机构调研纪要', org: '公司IR', published_at: '2026-12-07' }],
+    consensusInteraction: [{ title: '春节备货进度如何', org: '互动易', published_at: '2026-12-06' }],
+    research: [{ title: '五粮液点评', publisher: '中信证券', document_date: '2026-12-08' }],
+  };
+
+  const model = buildF9ViewModel(dh, '000858.SZ');
+  assert.equal(model.operationsHighlights.length, 2);
+  assert.equal(model.operationsHighlights[0].isPoint, true); // IS_POINT='1' prioritized first
+
+  const overviewHtml = renderF9OverviewMarkup(model);
+  assert.match(overviewHtml, /核心竞争力/);
+  assert.match(overviewHtml, /产区优势/);
+
+  const materialsHtml = renderF9SubTabMarkup('materials', dh);
+  assert.match(materialsHtml, /经营要点与核心竞争力/);
+  assert.match(materialsHtml, /宜宾产区生态酿造优势/);
+
+  const researchHtml = renderF9SubTabMarkup('research', dh);
+  assert.match(researchHtml, /卖方一致预期与盈利预测/);
+  assert.match(researchHtml, /98\.50/);
+  assert.match(researchHtml, /券商评级与目标价/);
+  assert.match(researchHtml, /中信证券/);
+  assert.match(researchHtml, /机构调研纪要/);
+  assert.match(researchHtml, /互动易问答/);
+
+  const quietHtml = renderF9SubTabMarkup('research', { ...dh, consensusExpect: null, consensusRating: [], consensusInvestor: [], consensusInteraction: [], consensusQuietHours: true });
+  assert.match(quietHtml, /夜间静默时段/);
+});
+
+test('createAssetF9Controller avoids full-page innerHTML wipes, preserves scroll, and keeps ECharts alive on live quote ticks', () => {
+  const createRichNode = (tag) => {
+    let htmlValue = '';
+    const classes = new Set();
+    const attrs = new Map();
+    const node = {
+      tagName: tag.toUpperCase(),
+      id: '',
+      hidden: true,
+      scrollTop: 0,
+      style: {},
+      parentNode: null,
+      children: [],
+      listeners: new Map(),
+      innerHtmlWrites: 0,
+      textContent: '',
+      get className() {
+        return [...classes].join(' ');
+      },
+      set className(val) {
+        classes.clear();
+        for (const cls of String(val || '').split(/\s+/).filter(Boolean)) classes.add(cls);
+      },
+      classList: {
+        add(cls) { classes.add(cls); },
+        remove(cls) { classes.delete(cls); },
+        contains(cls) { return classes.has(cls); },
+        toggle(cls, on) {
+          const next = on === undefined ? !classes.has(cls) : Boolean(on);
+          if (next) classes.add(cls);
+          else classes.delete(cls);
+          return next;
+        },
+      },
+      get innerHTML() {
+        return htmlValue;
+      },
+      set innerHTML(val) {
+        htmlValue = String(val || '');
+        node.innerHtmlWrites += 1;
+        // Parse lightweight hooks needed for in-place patching verification
+        if (node.id === 'rwb-asset-pinned-bar') {
+          node._barPrice = { className: 'rwb-f9-price tone-up', textContent: '' };
+          node._barDelta = { className: 'rwb-f9-delta tone-up', textContent: '' };
+          node._barStamp = { className: 'rwb-f9-stamp', textContent: '' };
+        }
+        if (classes.has('rwb-f9-body')) {
+          const kvMatches = [...htmlValue.matchAll(/<div class="rwb-f9-kv-row"><span class="rwb-f9-kv-k">([^<]+)<\/span><strong class="([^"]+)">([^<]+)<\/strong><\/div>/g)];
+          node._kvRows = kvMatches.map((m) => ({
+            _k: { textContent: m[1] },
+            _v: { className: m[2], textContent: m[3] },
+            querySelector(sel) {
+              if (sel === '.rwb-f9-kv-k') return this._k;
+              if (sel === '.rwb-f9-kv-v') return this._v;
+              return null;
+            },
+          }));
+          node._kvGrid = htmlValue.includes('data-f9-kv-grid="1"')
+            ? {
+                innerHTML: '',
+                querySelectorAll(sel) {
+                  return sel === '.rwb-f9-kv-row' ? node._kvRows : [];
+                },
+              }
+            : null;
+          const chartMatch = htmlValue.match(/data-f9-chart="([^"]+)"/);
+          node._chartTarget = chartMatch
+            ? { getAttribute: (attr) => (attr === 'data-f9-chart' ? chartMatch[1] : null) }
+            : null;
+        }
+      },
+      appendChild(child) {
+        child.parentNode = node;
+        node.children.push(child);
+        return child;
+      },
+      querySelector(sel) {
+        if (node.id === 'rwb-asset-pinned-bar') {
+          if (sel === '.rwb-f9-price') return node._barPrice || null;
+          if (sel === '.rwb-f9-delta') return node._barDelta || null;
+          if (sel === '.rwb-f9-stamp') return node._barStamp || null;
+        }
+        if (sel === '[data-f9-kv-grid]') return node._kvGrid || null;
+        if (sel === '[data-f9-chart]') {
+          if (node._chartTarget) return node._chartTarget;
+          for (const ch of node.children) {
+            const found = ch.querySelector?.(sel);
+            if (found) return found;
+          }
+        }
+        return null;
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      getBoundingClientRect: () => ({ height: 38 }),
+      addEventListener(type, fn) { this.listeners.set(type, fn); },
+      removeEventListener(type) { this.listeners.delete(type); },
+      remove() { node.parentNode = null; node.removed = true; },
+    };
+    return node;
+  };
+
+  const nodes = [];
+  const doc = {
+    getElementById: () => null,
+    querySelector: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+    createElement(tag) {
+      const n = createRichNode(tag);
+      nodes.push(n);
+      return n;
+    },
+    body: {
+      classList: {
+        set: new Set(),
+        add(c) { this.set.add(c); },
+        remove(c) { this.set.delete(c); },
+        toggle(c, on) { if (on) this.set.add(c); else this.set.delete(c); },
+      },
+      appendChild(el) { el.parentNode = this; return el; },
+    },
+  };
+
+  let chartInitCount = 0;
+  let chartSetOptionCount = 0;
+  let chartDisposeCount = 0;
+  let themeTextColor = '#111111';
+  const win = {
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle: () => ({
+      getPropertyValue: (prop) => (prop === '--text' ? themeTextColor : '#888888'),
+    }),
+    echarts: {
+      init() {
+        chartInitCount += 1;
+        return {
+          setOption() { chartSetOptionCount += 1; },
+          resize() {},
+          dispose() { chartDisposeCount += 1; },
+        };
+      },
+    },
+  };
+
+  let snap = sampleSnapshot();
+  const ctrl = createAssetF9Controller({
+    getSnapshot: () => snap,
+    getRoute: () => ({ page: 'assets', asset: '600519.SH' }),
+    isAssetDetail: () => true,
+    getMainEl: () => ({ getBoundingClientRect: () => ({ top: 44, left: 68, width: 1200, height: 700 }) }),
+    getWatchlists: () => [{ id: 'wl-1', name: '核心消费', items: [{ asset: '600519.SH' }] }],
+    doc,
+    win,
+  });
+
+  ctrl.open('overview');
+  const bar = nodes.find((n) => n.id === 'rwb-asset-pinned-bar');
+  const layer = nodes.find((n) => n.id === 'rwb-asset-f9-layer');
+  const tabsNav = layer.children.find((n) => n.className.includes('rwb-f9-tabs'));
+  const bodyEl = layer.children.find((n) => n.className.includes('rwb-f9-body'));
+  assert.ok(bar && tabsNav && bodyEl);
+  assert.equal(bar.innerHtmlWrites, 1);
+  assert.equal(tabsNav.innerHtmlWrites, 1);
+  assert.equal(bodyEl.innerHtmlWrites, 1);
+  assert.equal(bodyEl.classList.contains('is-f9-live-update'), false);
+
+  // User scrolls down while viewing F9 overview
+  bodyEl.scrollTop = 260;
+
+  // Simulate 5s live quote tick (price & turnover change, everything else unchanged)
+  snap = {
+    ...snap,
+    quote: { ...snap.quote, 最新价: 1538.4, 成交额: 67.2e8 },
+  };
+  ctrl.sync();
+  assert.equal(bar.innerHtmlWrites, 1, 'pinned bar patches price in place instead of rewriting innerHTML');
+  assert.equal(bar.querySelector('.rwb-f9-price').textContent, '1538.40');
+  assert.equal(tabsNav.innerHtmlWrites, 1, 'tabs nav stays untouched on quote tick');
+  assert.equal(bodyEl.innerHtmlWrites, 1, 'overview body patches key stats in place without rewriting innerHTML');
+  assert.equal(bodyEl.scrollTop, 260, 'scroll position is preserved across live quote ticks');
+  const turnoverRow = bodyEl._kvRows.find((r) => r._k.textContent === '成交额');
+  assert.equal(turnoverRow._v.textContent, '67.20亿');
+
+  // Redundant sync with identical snapshot is a complete no-op
+  ctrl.sync();
+  assert.equal(bar.innerHtmlWrites, 1);
+  assert.equal(bodyEl.innerHtmlWrites, 1);
+
+  // Background news update on same overview tab preserves scrollTop and suppresses entrance animation replay
+  snap = {
+    ...snap,
+    news: [{ id: 'n3', title: '盘中快讯更新', publisher: '财联社', published_at: '2026-12-07' }, ...snap.news],
+  };
+  ctrl.sync();
+  assert.equal(bodyEl.innerHtmlWrites, 2);
+  assert.equal(bodyEl.scrollTop, 260);
+  assert.equal(bodyEl.classList.contains('is-f9-live-update'), true);
+
+  // Switching to financials tab clears live-update flag, resets scrollTop, and mounts ECharts once
+  ctrl.open('financials');
+  assert.equal(bodyEl.classList.contains('is-f9-live-update'), false);
+  assert.equal(bodyEl.scrollTop, 0);
+  assert.equal(chartInitCount, 1);
+  assert.equal(chartDisposeCount, 0);
+
+  // Live quote ticks on financials tab do NOT rewrite DOM or recreate ECharts
+  bodyEl.scrollTop = 180;
+  snap = { ...snap, quote: { ...snap.quote, 最新价: 1541.2, 成交额: 68.5e8 } };
+  ctrl.sync();
+  assert.equal(bodyEl.scrollTop, 180);
+  assert.equal(chartInitCount, 1);
+  assert.equal(chartDisposeCount, 0);
+  assert.equal(chartSetOptionCount, 1);
+
+  // Theme switch updates ECharts option in-place without disposing or rewriting body
+  themeTextColor = '#f4f4f8';
+  ctrl.sync();
+  assert.equal(chartInitCount, 1);
+  assert.equal(chartDisposeCount, 0);
+  assert.equal(chartSetOptionCount, 2);
+
+  ctrl.dispose();
 });

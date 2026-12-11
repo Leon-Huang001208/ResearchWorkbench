@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, GlassCard } from './components';
 import './styles/batch4-research-depth.css';
 
@@ -119,6 +119,34 @@ function createEmptyResonance(): ResonanceState {
   };
 }
 
+const VALID_STANCES = new Set<ResonanceStance>(['bullish', 'neutral', 'bearish', 'unknown']);
+
+function normalizeDimensionEntry(raw: unknown): DimensionEntry {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { stance: 'unknown', note: '' };
+  }
+  const obj = raw as { stance?: unknown; note?: unknown };
+  const stance: ResonanceStance =
+    typeof obj.stance === 'string' && VALID_STANCES.has(obj.stance as ResonanceStance)
+      ? (obj.stance as ResonanceStance)
+      : 'unknown';
+  const note = typeof obj.note === 'string' ? obj.note : '';
+  return { stance, note };
+}
+
+function loadResonanceState(storageKey: string): ResonanceState {
+  const empty = createEmptyResonance();
+  const parsed = readJsonStorage<unknown>(storageKey, null);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return empty;
+  }
+  const record = parsed as Record<string, unknown>;
+  for (const def of RESONANCE_DIMENSIONS) {
+    empty[def.id] = normalizeDimensionEntry(record[def.id]);
+  }
+  return empty;
+}
+
 function readJsonStorage<T>(key: string, fallback: T): T {
   try {
     const raw = globalThis.localStorage?.getItem(key);
@@ -214,33 +242,53 @@ export function StockResonancePanel({
   assetName?: string;
 }) {
   const storageKey = `rwb.stock.resonance:${symbol || 'default'}`;
-  const [entries, setEntries] = useState<ResonanceState>(() => ({
-    ...createEmptyResonance(),
-    ...readJsonStorage<Partial<ResonanceState>>(storageKey, {}),
-  }));
+  const [entries, setEntries] = useState<ResonanceState>(() => loadResonanceState(storageKey));
   const [copied, setCopied] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [undoSnapshot, setUndoSnapshot] = useState<ResonanceState | null>(null);
+  const [justSaved, setJustSaved] = useState(false);
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const markAutoSaved = () => {
+    setJustSaved(true);
+    if (savedTimerRef.current) globalThis.clearTimeout?.(savedTimerRef.current);
+    savedTimerRef.current = globalThis.setTimeout?.(() => {
+      setJustSaved(false);
+    }, 2000) ?? null;
+  };
 
   useEffect(() => {
-    setEntries({
-      ...createEmptyResonance(),
-      ...readJsonStorage<Partial<ResonanceState>>(storageKey, {}),
-    });
+    setEntries(loadResonanceState(storageKey));
     setCopied(false);
+    setConfirmReset(false);
+    setUndoSnapshot(null);
+    setJustSaved(false);
   }, [storageKey]);
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current) globalThis.clearTimeout?.(undoTimerRef.current);
+      if (savedTimerRef.current) globalThis.clearTimeout?.(savedTimerRef.current);
+    };
+  }, []);
 
   const updateDimension = (
     id: ResonanceDimensionId,
     patch: Partial<DimensionEntry>,
   ) => {
+    setConfirmReset(false);
+    setUndoSnapshot(null);
     setEntries((prev) => {
       const next: ResonanceState = {
         ...prev,
-        [id]: { ...prev[id], ...patch },
+        [id]: { ...normalizeDimensionEntry(prev[id]), ...patch },
       };
       writeJsonStorage(storageKey, next);
       return next;
     });
+    markAutoSaved();
   };
 
   const summary = useMemo(() => {
@@ -309,10 +357,32 @@ export function StockResonancePanel({
     }
   };
 
-  const handleReset = () => {
+  const hasModified = RESONANCE_DIMENSIONS.some(
+    (def) => entries[def.id].stance !== 'unknown' || entries[def.id].note.trim() !== '',
+  );
+
+  const confirmAndReset = () => {
+    const previous = entries;
     const fresh = createEmptyResonance();
     setEntries(fresh);
     writeJsonStorage(storageKey, fresh);
+    setConfirmReset(false);
+    setUndoSnapshot(previous);
+    markAutoSaved();
+    if (undoTimerRef.current) globalThis.clearTimeout?.(undoTimerRef.current);
+    undoTimerRef.current = globalThis.setTimeout?.(() => {
+      setUndoSnapshot(null);
+    }, 6000) ?? null;
+  };
+
+  const handleUndoReset = () => {
+    if (!undoSnapshot) return;
+    const restored = undoSnapshot;
+    setUndoSnapshot(null);
+    if (undoTimerRef.current) globalThis.clearTimeout?.(undoTimerRef.current);
+    setEntries(restored);
+    writeJsonStorage(storageKey, restored);
+    markAutoSaved();
   };
 
   return (
@@ -322,6 +392,9 @@ export function StockResonancePanel({
       data-stock-resonance-panel=""
       actions={
         <div className="rwb-resonance-actions">
+          <span className={`rwb-resonance-autosave${justSaved ? ' is-saved' : ''}`} data-resonance-autosave="" role="status">
+            {justSaved ? '已自动保存至本机 · 刚刚' : '已自动保存至本机'}
+          </span>
           <div className="rwb-resonance-tally" aria-label="七维方向分布">
             <span className="is-bullish">多 <strong>{summary.bullish}</strong></span>
             <span className="is-neutral">中 <strong>{summary.neutral}</strong></span>
@@ -329,9 +402,59 @@ export function StockResonancePanel({
             <span className="is-unknown">待 <strong>{summary.unknown}</strong></span>
           </div>
           <Badge tone={summary.tone}>{summary.label}</Badge>
-          <Button type="button" variant="ghost" size="sm" onClick={handleReset}>
-            重置
-          </Button>
+          {confirmReset ? (
+            <span
+              className="rwb-resonance-confirm"
+              role="group"
+              aria-label="确认重置共振研判"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  setConfirmReset(false);
+                }
+              }}
+            >
+              <Button
+                type="button"
+                variant="danger"
+                size="sm"
+                data-resonance-reset-confirm=""
+                onClick={confirmAndReset}
+              >
+                确认重置
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-resonance-reset-cancel=""
+                onClick={() => setConfirmReset(false)}
+              >
+                取消
+              </Button>
+            </span>
+          ) : undoSnapshot ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-resonance-undo=""
+              onClick={handleUndoReset}
+            >
+              已重置 · 撤销
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-resonance-reset=""
+              disabled={!hasModified}
+              onClick={() => setConfirmReset(true)}
+            >
+              重置
+            </Button>
+          )}
           <Button type="button" variant="secondary" size="sm" onClick={handleCopyBrief}>
             {copied ? '已复制' : '复制简报'}
           </Button>

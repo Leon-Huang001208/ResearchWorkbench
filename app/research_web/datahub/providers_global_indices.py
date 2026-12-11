@@ -26,7 +26,7 @@ log = get_logger(__name__)
 CHART_BASE = "https://query1.finance.yahoo.com/v8/finance/chart/"
 MAX_BYTES = 1024 * 1024
 MAX_BARS = 160
-TENCENT_BASE = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
+TENCENT_BASE = "https://web.ifzq.gtimg.cn/appstock/app/kline/kline"
 TENCENT_SYMBOLS = {
     "SSE": "sh000001",
     "CSI300": "sh000300",
@@ -219,7 +219,7 @@ async def fetch_global_indices(client, semaphore):
                 client.stream(
                     "GET",
                     TENCENT_BASE,
-                    params={"param": symbol + ",day,,,100,qfq"},
+                    params={"param": symbol + ",day,,,100"},
                     headers={"User-Agent": "Mozilla/5.0 ResearchWorkbench personal reference"},
                 ) as response,
             ):
@@ -397,7 +397,7 @@ def parse_tencent_chart(payload, index_id, *, now=None):
             row["source"],
             provider="tencent",
             source_symbol=symbol,
-            source_url=TENCENT_BASE + "?param=" + quote(symbol + ",day,,,100,qfq", safe=","),
+            source_url=TENCENT_BASE + "?param=" + quote(symbol + ",day,,,100", safe=","),
             response_sha256=hashlib.sha256(
                 json.dumps(payload, sort_keys=True, allow_nan=False).encode()
             ).hexdigest(),

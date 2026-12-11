@@ -1,0 +1,512 @@
+export interface PageGuideModule {
+  name: string;
+  summary: string;
+}
+
+export interface PageGuideShortcut {
+  keys: string[];
+  label: string;
+}
+
+export interface PageGuideEntry {
+  id: string;
+  module: string;
+  title: string;
+  tagline: string;
+  modules: PageGuideModule[];
+  steps: string[];
+  shortcuts?: PageGuideShortcut[];
+}
+
+const COMMON_SHORTCUTS: PageGuideShortcut[] = [
+  { keys: ['/'], label: '全局快捷搜索（页面 / 标的 / 会话）' },
+  { keys: ['?'], label: '打开或关闭当前页面说明' },
+  { keys: ['Esc'], label: '关闭当前弹窗或浮层' },
+];
+
+export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
+  'market-dashboard': {
+    id: 'market-dashboard',
+    module: '市场',
+    title: '市场全景',
+    tagline: '一屏汇总全球主要指数、A 股市场广度、成交规模与风格风向，快速判断当日风险偏好。',
+    modules: [
+      { name: '全球与 A 股核心指数', summary: '展示沪深、科创、北证及海外核心股指的实时点位、涨跌幅与日内趋势。' },
+      { name: '市场广度与涨跌分布', summary: '统计全市场上涨/下跌家数、涨跌停数量与分档区间，识别赚钱效应。' },
+      { name: '风格与规模风向标', summary: '对比大中小盘、成长/价值及关键宽基相对强弱，定位主线风格。' },
+      { name: '成交额与资金概览', summary: '跟踪两市成交额变化与主力/北向等关键资金流向信号。' },
+    ],
+    steps: [
+      '先扫顶部指数与广度卡片，快速把握当日大盘强弱与量能变化。',
+      '点击任意指数卡片或指标项，可直接下钻至对应板块、排名或标的研究终端。',
+      '盘中可通过右上角刷新按钮静默更新最新快照，不打断当前浏览位置。',
+    ],
+  },
+  'market-ranking': {
+    id: 'market-ranking',
+    module: '市场',
+    title: '综合排名',
+    tagline: '多维异动榜单与九宫格实时排布，第一时间捕捉领涨领跌、5 分钟异动与放量标的。',
+    modules: [
+      { name: '多维异动九宫格', summary: '同屏展示涨幅榜、跌幅榜、5 分钟速涨/速跌、成交额、换手率、量比与振幅榜单。' },
+      { name: '市场与板块范围筛选', summary: '按全部 A 股、主板、创业板、科创板、北交所等口径即时切换榜单范围。' },
+      { name: '个股热力与快速下钻', summary: '点击任意标的直接跳转单标的看盘终端（F5），查看分时、K 线与五档盘口。' },
+    ],
+    steps: [
+      '在顶部工具栏选择关注的市场范围，锁定目标股票池。',
+      '对比「5 分钟异动」与「成交额/换手率」榜单，筛选资金集中攻击的活跃标的。',
+      '点击榜单行即可进入该股 F5 终端做进一步技术面与基本面验证。',
+    ],
+  },
+  'market-sectors': {
+    id: 'market-sectors',
+    module: '市场',
+    title: '板块与情绪',
+    tagline: '聚焦行业/概念轮动、涨停连板梯队与短线情绪温度，梳理当日资金进攻脉络。',
+    modules: [
+      { name: '行业与概念资金轮动', summary: '按涨跌幅、主力净流入与领涨股排序展示强势行业和题材板块。' },
+      { name: '涨停池与连板梯队', summary: '按连板高度分组展示涨停个股、封单强度与炸板/首板结构。' },
+      { name: '情绪与热度指标', summary: '汇总晋级率、炸板率与最高板高度，量化短线接力情绪周期。' },
+    ],
+    steps: [
+      '先看连板梯队与情绪指标判断当日短线风险偏好（主升、分歧或退潮）。',
+      '在行业/概念榜点击强势板块，联动查看核心成分股与领涨龙头。',
+      '结合顶部切换筛选口径，把共振主线加入自选持续跟踪。',
+    ],
+  },
+  'market-macro': {
+    id: 'market-macro',
+    module: '市场',
+    title: '宏观与择时',
+    tagline: '从宏观周期、流动性与跨资产信号出发，构建自上而下的大类资产配置与择时视角。',
+    modules: [
+      { name: '宏观周期与择时框架', summary: '整合利率、通胀、信用与景气度等宏观因子，刻画当前所处经济周期象限。' },
+      { name: '美元流动性与跨资产监测', summary: '跟踪美债收益率、汇率、大宗商品与全球流动性指标联动。' },
+      { name: '指标历史曲线与分位', summary: '提供关键宏观序列的历史走势和当前分位，辅助判断赔率与拐点。' },
+    ],
+    steps: [
+      '先查看顶部周期定位与综合择时结论，建立中长期仓位基准。',
+      '点击具体宏观维度展开历史曲线，对比当前指标在近几年区间中的分位。',
+      '将宏观判断与「财经日历」中的关键数据发布日交叉验证。',
+    ],
+  },
+  'market-calendar': {
+    id: 'market-calendar',
+    module: '市场',
+    title: '财经日历',
+    tagline: '按时间线追踪全球重要宏观数据、央行决议、财报与政策事件，提前防范事件波动。',
+    modules: [
+      { name: '按日事件时间轴', summary: '呈现国内外核心经济数据（CPI、PMI、非农、FOMC 等）的预期值、前值与公布值。' },
+      { name: '重要性与地区筛选', summary: '按国家/地区、事件级别与日期窗口快速聚焦高影响日程。' },
+      { name: '事件影响对照', summary: '区分待公布与已公布事件，突出预期差以便盘中及时响应。' },
+    ],
+    steps: [
+      '使用日期和重要性筛选器，只保留本周高关注度的宏观与央行事件。',
+      '在数据公布前后对照「预期值 vs 实际值」，评估对汇率、债市与权益风格的影响。',
+    ],
+  },
+  'assets-watchlist': {
+    id: 'assets-watchlist',
+    module: '资产',
+    title: '全市场看盘 · 自选',
+    tagline: '高密度实时自选股看盘台，集成分组管理、自定义指标列、同屏矩阵与右侧深度快览。',
+    modules: [
+      { name: '自选分组与最近浏览', summary: '左侧切换不同自选分组或最近浏览记录；点击「管理」可新建、重命名、排序和整理标的。' },
+      { name: '实时行情表 & 指标列', summary: '支持表头排序、冻结首列；点击「指标列」可自由增删换手、估值、资金、60 日涨跌等扩展列。' },
+      { name: '同屏矩阵 & 批量导入', summary: '一键切换 6 宫格小图矩阵横向对比 20 日走势；「+ 批量」支持一次粘贴多只代码或名称导入。' },
+      { name: '右侧深度快览面板', summary: '单击任意行即联动展示分时 / 近 60 日 K 线、关键盘口指标、阶段涨跌及资讯/公告/资金流。' },
+    ],
+    steps: [
+      '在左侧选择目标自选组，或点击上方「股票 / 基金 / 债券 / 商品 / 衍生品」切入全市场预定义板块。',
+      '单击表格行在右侧快速预览分时与资讯；双击行或点右侧「详情 ↗ / F9」进入单标的深度研究终端。',
+      '需要横向扫图时点击工具栏「矩阵」，多股走势一屏对比。',
+    ],
+  },
+  'assets-boards': {
+    id: 'assets-boards',
+    module: '资产',
+    title: '全市场看盘 · 预定义板块',
+    tagline: '按资产大类（股票 / 基金 / 债券 / 商品 / 衍生品）和指数、行业、主题快速浏览成分股与强弱排行。',
+    modules: [
+      { name: '多资产与板块目录', summary: '左侧按常用、指数、行业、主题分类检索全市场预定义板块，并实时显示板块均涨跌幅。' },
+      { name: '成分股行情与列表/矩阵切换', summary: '支持关键字过滤、按任意指标列排序、切换 6 宫格走势矩阵，以及「存为自选」一键沉淀。' },
+      { name: '右侧个股联动快览', summary: '选中任意成分股自动拉取日线/分时走势、核心估值与盘口，并可一键跳转 F5 / F9。' },
+    ],
+    steps: [
+      '在顶部二级标签切换股票、基金、债券、商品或衍生品，再在左侧目录点选目标指数或行业。',
+      '使用工具栏「筛选代码/名称」或点击表头涨跌幅、成交额快速锁定龙头标的。',
+      '点击「列表 / 矩阵」切换走势卡片视角，或点「存为自选」将整个板块成分保存进个人分组。',
+    ],
+  },
+  'assets-search': {
+    id: 'assets-search',
+    module: '资产',
+    title: '全市场标的检索',
+    tagline: '按代码、中文名称或拼音简拼跨品种毫秒检索股票、ETF、指数与基金并直达终端。',
+    modules: [
+      { name: '模糊与简拼搜索', summary: '支持输入 6 位代码、股票简称或拼音首字母（如 gzmt）实时匹配全市场标的。' },
+      { name: '品种识别与快捷操作', summary: '自动标注个股、ETF、指数、基金等类型，支持直接进入看盘或加入自选。' },
+    ],
+    steps: [
+      '直接输入代码、简称或简拼，回车即可打开首条匹配标的的研究终端。',
+      '随时也可按键盘 / 唤起全局快捷搜索直达任意标的。',
+    ],
+  },
+  'assets-detail': {
+    id: 'assets-detail',
+    module: '资产',
+    title: '单标的深度研究终端（F5 / F9）',
+    tagline: '面向单只股票、ETF 或指数的一体化专业终端，融合多周期图表、五档盘口、筹码估算与 F9 基本面资料。',
+    modules: [
+      { name: 'F5 多周期专业图表', summary: '支持分时、多日分时、分钟与日/周/月 K 线、前/后/不复权切换、指数对比叠加及多副图指标。' },
+      { name: '右侧 Wind 风格盘口栏', summary: '同屏展示五档买卖盘口、基础财务估值、主力资金/两融及最新公告快讯，支持单双栏切换。' },
+      { name: 'F9 深度专题资料', summary: '覆盖核心概览、财务报表、估值分位、股东与资金、卖方研报与公司公告等完整基本面视图。' },
+      { name: '筹码分布与共振观察', summary: '在图表右侧叠加筹码峰估算，并可记录多维度研究共振判断与跟踪笔记。' },
+    ],
+    steps: [
+      '顶部栏切换 F5（行情图表）与 F9（深度资料），或点击顶部操作一键加入/移出自选。',
+      '在图表工具栏切换周期、复权口径与指标副图，悬停 K 线查看精准 OHLCV 与区间统计。',
+      '右侧栏可随时切到「资金」与「快讯」页签，或点右上角「问 AI」基于当前标的发起研究对话。',
+    ],
+  },
+  'intel-discovery': {
+    id: 'intel-discovery',
+    module: '情报',
+    title: '实时资讯与机构观点',
+    tagline: '聚合 7×24 实时快讯与知丘投研公众号、路演纪要及卖方晨会研报，快速筛出高价值投研信号。',
+    modules: [
+      { name: '实时快讯流', summary: '按时间倒序汇总财联社等实时电报，支持关键词、来源、期限和「仅看自选关联」过滤。' },
+      { name: '机构观点聚合', summary: '整合投研公众号、路演纪要与卖方研报，按子类型胶囊筛选并自动匹配关联股票与主线。' },
+      { name: '正文与附件阅读抽屉', summary: '点击任意资讯或机构观点在右侧抽屉查看完整正文、纪要发言人及 PDF 附件信息。' },
+    ],
+    steps: [
+      '切换「实时快讯 / 机构观点」页签，配合搜索框或子类型筛选聚焦目标行业与个股。',
+      '点击任意条目打开阅读抽屉，支持键盘 j / k 连续上下翻阅，提升扫读效率。',
+      '遇到高价值线索可直接点相关个股标签下钻行情，或一键转入 AI 深度追问。',
+    ],
+    shortcuts: [
+      { keys: ['j', 'k'], label: '阅读抽屉内切换下一条 / 上一条' },
+      ...COMMON_SHORTCUTS,
+    ],
+  },
+  'intel-hot': {
+    id: 'intel-hot',
+    module: '情报',
+    title: '热点洞察',
+    tagline: '基于持续事件流提炼当前市场核心主线、催化脉络与产业链映射，把握题材演进节奏。',
+    modules: [
+      { name: '主线热度与简报卡片', summary: '按热度与新鲜度汇总当下最活跃的投资主题、催化摘要与影响方向。' },
+      { name: '产业链与关联标的', summary: '呈现每条热点的上下游环节、代表标的及最新市场表现联动。' },
+      { name: '热点时间线详情', summary: '点开单条热点查看完整事件演化路径与多源新闻佐证。' },
+    ],
+    steps: [
+      '先通过顶部状态胶囊筛选主升/新增/高关注主线，锁定今日最核心催化。',
+      '点击热点卡片展开事件时间线和受益标的列表，直接跳转个股核验量价共振。',
+    ],
+  },
+  'intel-search': {
+    id: 'intel-search',
+    module: '情报',
+    title: '研究洞察',
+    tagline: '面向研报、公司公告、业绩纪要与内部研究文档的一站式检索与沉浸式精读台。',
+    modules: [
+      { name: '多源研究文档检索', summary: '支持按股票、行业、机构与关键字跨卖方研报、公告和知识库统一搜索。' },
+      { name: '结构化摘要与元信息', summary: '清晰标注发布机构、研究员、发布日期、页数与评级观点，方便横向比较。' },
+      { name: '侧滑全文精读', summary: '点击条目在右侧抽屉快速预览核心结论与原文附件，无需反复跳转页面。' },
+    ],
+    steps: [
+      '输入公司名称、代码或细分赛道关键词，并按文档类型过滤（研报 / 公告 / 纪要）。',
+      '点开多份卖方报告对比核心盈利预测与逻辑分歧，提炼关键跟踪指标。',
+    ],
+  },
+  'intel-timeline': {
+    id: 'intel-timeline',
+    module: '情报',
+    title: '事件日历',
+    tagline: '把宏观日程、行业大会、财报窗口与历史事件回测串联起来，提前布局确定性催化。',
+    modules: [
+      { name: '未来催化日程表', summary: '按日期分组展示即将到来的政策会议、产业展会、财报披露与宏观发布。' },
+      { name: '事件类别与关注筛选', summary: '按宏观、行业、公司维度筛选并定位与自选持仓相关的关键节点。' },
+      { name: '历史同类事件参考', summary: '辅助回顾过往同类催化前后的板块表现，评估事件驱动赔率。' },
+    ],
+    steps: [
+      '按周浏览未来催化日历，标记可能引发仓位波动的关键时间窗口。',
+      '结合热点洞察与自选股，在事件落地前做好情景预案。',
+    ],
+  },
+  'frameworks': {
+    id: 'frameworks',
+    module: '逻辑',
+    title: '研究框架',
+    tagline: '沉淀可复用的投研分析范式、宏观/行业框架与决策检查清单，让每次研究都有章法可循。',
+    modules: [
+      { name: '标准研究框架库', summary: '内置流动性、周期、景气度及公司基本面分析框架，统一指标口径与推理路径。' },
+      { name: '框架交互推演', summary: '支持在页面内直接对照当前真实数据审视各项假设与触发条件。' },
+    ],
+    steps: [
+      '在左侧或卡片区选择对应研究框架，逐项核对核心指标与前提假设。',
+      '将推演结论沉淀到「研究档案」或带入 FinGPT 对话继续深化。',
+    ],
+  },
+  'dossiers': {
+    id: 'dossiers',
+    module: '逻辑',
+    title: '研究档案',
+    tagline: '长期跟踪核心标的与投资命题的私人证据库，集中保存笔记、论点演变与核验记录。',
+    modules: [
+      { name: '标的与主题档案袋', summary: '按股票或研究主题归档历史判断、调研纪要与核心证据链接。' },
+      { name: '观点演变与复盘记录', summary: '按时间记录逻辑更新与反证条件，避免事后归因偏差。' },
+    ],
+    steps: [
+      '为重点持仓或长期跟踪标的建立档案，持续补充财报验证与风险点。',
+      '定期回看档案中的初始买入逻辑与证伪条件，保持交易纪律。',
+    ],
+  },
+  'simulation-etf': {
+    id: 'simulation-etf',
+    module: '策略',
+    title: 'ETF 模拟与策略回测',
+    tagline: '面向 ETF 组合与量化轮动策略的模拟验证台，透明评估收益、回撤、夏普与调仓明细。',
+    modules: [
+      { name: '策略参数与组合配置', summary: '自定义标的池、调仓频率、权重方案与风控约束，快速构建实验方案。' },
+      { name: '净值曲线与绩效指标', summary: '直观对比策略净值与基准走势，量化年化收益、最大回撤、胜率与波动率。' },
+      { name: '调仓与持仓明细', summary: '逐期查看历史调仓记录与仓位变化，核验策略真实可执行性。' },
+    ],
+    steps: [
+      '选择或配置 ETF 标的池与回测区间，设定调仓规则后启动模拟。',
+      '先看最大回撤与超额收益稳定性，再逐笔复核调仓记录排查过拟合。',
+    ],
+  },
+  'skills': {
+    id: 'skills',
+    module: '能力',
+    title: '能力中心 · 技能',
+    tagline: '统一浏览、创建与导入可复用的投研技能与工作流，赋能 AI 对话按机构级范式稳定产出。',
+    modules: [
+      { name: '技能目录与分组', summary: '按「全部技能 / 我的技能」及研究领域浏览公共底座技能、买方视角与自定义技能。' },
+      { name: '技能详情与指令视图', summary: '点开任意技能查看触发条件、执行规范、依赖工具与完整指令文档。' },
+      { name: '新建与导入技能包', summary: '支持在线编辑新建，或拖入 SKILL.md / .zip 技能包快速沉淀团队分析范式。' },
+    ],
+    steps: [
+      '通过左侧分组或搜索框快速定位所需投研技能（如一页纸摘要、主题选股、买方视角等）。',
+      '点击任意技能卡片查看使用说明与规范，或点击「导入技能 / 新建」沉淀专属研究流程。',
+    ],
+  },
+  'skills-connector': {
+    id: 'skills-connector',
+    module: '能力',
+    title: '能力中心 · 连接器',
+    tagline: '集中管理平台 DataHub 金融数据工具与外部 MCP 连接器，支持在线填参调试与状态核验。',
+    modules: [
+      { name: 'DataHub 只读数据工具', summary: '按行情、财务、宏观、公告、研报等十大域展示全部可用工具、数据源覆盖与入参契约。' },
+      { name: '在线参数调试台', summary: '点开任意数据工具可直接在页内填写参数并试跑，实时查看结构化返回表格与耗时回执。' },
+      { name: '外部 MCP 服务市场', summary: '查看和管理已接入的外部 MCP 连接器及其可用状态、权限边界与工具清单。' },
+    ],
+    steps: [
+      '在左侧列表按领域或关键字筛选目标工具或 MCP 连接器。',
+      '点击工具进入详情后可切到「在线调试」，直接填入股票代码或日期试跑验证真实返回。',
+      '如需配置数据源密钥或查看连通诊断，可一键跳转「系统设置 → 数据源」。',
+    ],
+  },
+  'skills-plugin': {
+    id: 'skills-plugin',
+    module: '能力',
+    title: '能力中心 · 插件与沙箱',
+    tagline: '受控导入与审核固定版本扩展包，透明核查插件权限、代码指纹与沙箱隔离状态。',
+    modules: [
+      { name: '已安装插件清单', summary: '展示每个扩展包的版本、来源指纹、启用状态及所声明的能力边界。' },
+      { name: '权限与沙箱审核', summary: '逐项核对插件请求的网络、文件与工具权限，确保未授权操作被沙箱拦截。' },
+    ],
+    steps: [
+      '浏览已导入扩展包的状态与权限明细，按需开启或停用。',
+      '导入新扩展包前请逐项核对其权限清单与版本指纹。',
+    ],
+  },
+  'fingpt': {
+    id: 'fingpt',
+    module: '对话',
+    title: 'FinGPT 机构投研对话',
+    tagline: '结合真实行情、财报、公告与研报数据工具的 AI 投研协作台，支持多会话与项目归档。',
+    modules: [
+      { name: '项目与会话管理', summary: '左侧按项目归类研究会话，支持置顶常用主题、新建对话与历史回溯。' },
+      { name: '快捷模板与技能调用', summary: '内置一页纸研究、主题选股、真实数据制图与调研问题清单等一键提示词模板。' },
+      { name: '工具调用透明留痕', summary: 'AI 调用行情、财务、资讯等数据源时实时展示来源、时点与缺口说明。' },
+    ],
+    steps: [
+      '直接输入研究问题，或点击预设快捷卡片（如 onepage / selection / chart）快速启动。',
+      '可将具体标的、财报截图或研究链接带入对话，要求模型基于真实数据核验并输出结论。',
+    ],
+    shortcuts: [
+      { keys: ['Enter'], label: '发送消息（Shift + Enter 换行）' },
+      ...COMMON_SHORTCUTS,
+    ],
+  },
+  'reports': {
+    id: 'reports',
+    module: '报告',
+    title: '固定报告工作流',
+    tagline: 'RWB 承担固定报告的控制面与资产台（规范、周期、派单、回传归档与定稿），执行交由外部 Harness Agent 完成。',
+    modules: [
+      {
+        name: '固定报告项目库',
+        summary: '集中管理周期性固定报告的章节大纲（Blocks）、模板底稿、绑定 Skill、DataHub 工具与交付格式契约。',
+      },
+      {
+        name: 'MCP 定时拉取闭环',
+        summary: 'Codex / Claude Code 等外部 Agent 接入 RWB Inbound MCP 后，定时扫描到期任务、认领生产单并回传交付物。',
+      },
+      {
+        name: 'Webhook 与任务包派发',
+        summary: '支持 Webhook 自动推单、Harness 抽屉派发与一键复制结构化任务包（rwb-report-dispatch-v1）。',
+      },
+      {
+        name: '四门核验与正式定稿',
+        summary: '按任务派发、数据取证、产物交付、审阅定稿四道门禁验收，支持页内预览、锁定摘要定稿或带批注重派。',
+      },
+    ],
+    steps: [
+      '点击「新建固定报告」选择模板或自定义大纲与周期，创建即发布 v1 生效。',
+      '点击「MCP 定时接入」复制 Codex 定时任务 Prompt，让外部 Agent 按日程自动拉取并回传产出。',
+      '收到待审阅期次后进入工作台，页内预览交付文件并一键「确认正式定稿」或「退回并重派」。',
+    ],
+    shortcuts: COMMON_SHORTCUTS,
+  },
+  'reports-detail': {
+    id: 'reports-detail',
+    module: '报告',
+    title: '报告生产与审阅工作台',
+    tagline: '围绕单份固定报告管理每期派发、产物预览、四门质量审阅、版本规范与历史归档。',
+    modules: [
+      {
+        name: '本期与审阅',
+        summary: '查看本期四门进度、外部 Agent 自检摘要与取证记录，支持页内预览 HTML/PDF/MD、正式定稿、退回重派与手动补传产物。',
+      },
+      {
+        name: '规范与日程',
+        summary: '配置每日/每周/每月定时（MCP 定时拉取或 Webhook 推单），在线维护章节大纲、固定口径与模板资产并发布不可变版本。',
+      },
+      {
+        name: '历史归档',
+        summary: '按期次回溯历次生产与定稿记录，并完整保留历史迁移归档文件以供跨期对照。',
+      },
+    ],
+    steps: [
+      '点击右上角「派发本期给 Harness」生成锁定版本的生产单，或等待外部 Codex 定时自动认领。',
+      '外部 Agent 回传或手动上传文件后，直接在页内预览核对数据与排版。',
+      '满意点击「确认正式定稿」锁定文件摘要；需修改点击「退回并重派」附批注自动生成下一轮任务单。',
+    ],
+    shortcuts: COMMON_SHORTCUTS,
+  },
+  'settings': {
+    id: 'settings',
+    module: '系统',
+    title: '系统设置',
+    tagline: '集中管理主题外观、图表参数、数据源凭据、AI 模型服务、通知渠道与本机运行健康。',
+    modules: [
+      { name: '通用与外观偏好', summary: '切换浅色/深色主题、毛玻璃质感、界面密度、字号缩放及减动效偏好。' },
+      { name: '数据源与知识库连接', summary: '配置与诊断天软、Wind、知丘、WeKnora 等专业数据源及本地数据仓状态。' },
+      { name: '模型服务与运行监控', summary: '配置页面 AI 模型服务商，查看服务健康、DataHub 缓存与磁盘占用。' },
+      { name: '图表偏好与通知渠道', summary: '自定义 K 线默认副图与指标参数，管理飞书/企微/钉钉/Webhook 推送。' },
+    ],
+    steps: [
+      '在左侧分组按需进入对应配置项；涉及密钥的凭据仅保存在本机安全存储中。',
+      '遇到某项数据缺失时，可先在「数据源」或「运行与用量」查看当前连通状态与诊断信息。',
+    ],
+    shortcuts: [
+      { keys: ['⌘ ,'], label: '打开或关闭系统设置' },
+      ...COMMON_SHORTCUTS,
+    ],
+  },
+};
+
+export function resolvePageGuide(
+  rawHash: string,
+  breadcrumb?: { moduleLabel: string; sectionLabel?: string } | null,
+): PageGuideEntry {
+  const cleaned = String(rawHash || '').trim().replace(/^#\/?/, '');
+  const [rawPath = '', rawQuery = ''] = cleaned.split('?');
+  const path = rawPath.replace(/\/+$/, '').toLowerCase();
+  const params = new URLSearchParams(rawQuery);
+  const view = (params.get('view') || '').toLowerCase();
+  const tab = (params.get('tab') || '').toLowerCase();
+  const asset = (params.get('asset') || '').trim();
+
+  if (!path || path === 'market' || path.startsWith('market/')) {
+    if (view === 'ranking' || path === 'market/ranking') return PAGE_GUIDE_CATALOG['market-ranking'];
+    if (view === 'sectors' || path === 'market/sectors') return PAGE_GUIDE_CATALOG['market-sectors'];
+    if (view === 'macro' || path === 'market/macro') return PAGE_GUIDE_CATALOG['market-macro'];
+    if (view === 'calendar' || path === 'market/calendar') return PAGE_GUIDE_CATALOG['market-calendar'];
+    return PAGE_GUIDE_CATALOG['market-dashboard'];
+  }
+
+  if (path === 'assets' || path.startsWith('assets/')) {
+    if (view === 'dossiers' || path === 'assets/dossiers') return PAGE_GUIDE_CATALOG['dossiers'];
+    if (path === 'assets/search' || view === 'search') return PAGE_GUIDE_CATALOG['assets-search'];
+    if (asset || (path.startsWith('assets/') && path !== 'assets/watchlist')) {
+      return PAGE_GUIDE_CATALOG['assets-detail'];
+    }
+    if (tab && tab !== 'watchlist') return PAGE_GUIDE_CATALOG['assets-boards'];
+    return PAGE_GUIDE_CATALOG['assets-watchlist'];
+  }
+
+  if (path === 'intel' || path.startsWith('intel/') || path.startsWith('aihot')) {
+    if (path.includes('/hot') || path.startsWith('aihot')) return PAGE_GUIDE_CATALOG['intel-hot'];
+    if (path.includes('/search') || path.includes('/research')) return PAGE_GUIDE_CATALOG['intel-search'];
+    if (path.includes('/timeline') || path.includes('/calendar')) return PAGE_GUIDE_CATALOG['intel-timeline'];
+    return PAGE_GUIDE_CATALOG['intel-discovery'];
+  }
+
+  if (path === 'frameworks' || path.startsWith('frameworks/')) {
+    return PAGE_GUIDE_CATALOG['frameworks'];
+  }
+
+  if (path === 'simulation' || path.startsWith('simulation/')) {
+    return PAGE_GUIDE_CATALOG['simulation-etf'];
+  }
+
+  if (path === 'reports' || path.startsWith('reports/')) {
+    return path.startsWith('reports/')
+      ? PAGE_GUIDE_CATALOG['reports-detail']
+      : PAGE_GUIDE_CATALOG['reports'];
+  }
+
+  if (path === 'skills' || path.startsWith('skills/')) {
+    const kind = (params.get('kind') || '').toLowerCase();
+    const sec = String(breadcrumb?.sectionLabel || '');
+    if (kind === 'connector' || kind === 'tool' || kind === 'mcp' || sec.includes('连接器')) {
+      return PAGE_GUIDE_CATALOG['skills-connector'];
+    }
+    if (kind === 'plugin' || sec.includes('插件')) {
+      return PAGE_GUIDE_CATALOG['skills-plugin'];
+    }
+    return PAGE_GUIDE_CATALOG['skills'];
+  }
+
+  if (path === 'settings' || path.startsWith('settings/')) {
+    return PAGE_GUIDE_CATALOG['settings'];
+  }
+
+  if (path === 'fingpt' || path.startsWith('fingpt/') || path === 'chat' || path.startsWith('chat/')) {
+    return PAGE_GUIDE_CATALOG['fingpt'];
+  }
+
+  const fallbackTitle = breadcrumb?.sectionLabel || breadcrumb?.moduleLabel || '当前页面';
+  return {
+    id: 'fallback',
+    module: breadcrumb?.moduleLabel || '工作台',
+    title: fallbackTitle,
+    tagline: 'Research Workbench 模块视图，聚合实时数据、分析工具与研究上下文。',
+    modules: [
+      { name: '主工作区', summary: '展示当前模块的核心数据视图、筛选条件与详情下钻入口。' },
+      { name: '全局快捷导航', summary: '通过左侧导航栏或顶部快捷搜索（/）可随时跨模块跳转与检索标的。' },
+    ],
+    steps: [
+      '使用页面顶部筛选栏与排序控件聚焦目标信息。',
+      '点击任意数据行或卡片可展开详情、切换视图或发起 AI 协同分析。',
+    ],
+  };
+}
+
+export function getPageGuideShortcuts(entry: PageGuideEntry): PageGuideShortcut[] {
+  return entry.shortcuts && entry.shortcuts.length ? entry.shortcuts : COMMON_SHORTCUTS;
+}

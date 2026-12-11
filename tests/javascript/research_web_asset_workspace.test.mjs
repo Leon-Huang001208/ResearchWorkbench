@@ -304,7 +304,7 @@ test('asset news is a lazy read-only query, isolated by code and column', async 
   assert.equal(calls.length, 0);
   await c.activate({ asset: '600519.SH', assetType: 'stock', assetView: 'news' });
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].path, '/api/research/data/tools/get_stock_news/execute');
+  assert.equal(calls[0].path, '/api/research/data/tools/get_financial_news/execute');
   assert.equal(calls[0].options.method, 'POST');
   assert.deepEqual(calls[0].body, { arguments: { asset: '600519.SH', limit: 50 }, scope: 'intel', refresh: false });
   assert.match(renderAssetNews(c.state), /&lt;script&gt;/);

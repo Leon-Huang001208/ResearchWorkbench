@@ -6,7 +6,6 @@ import { pathToFileURL } from 'node:url';
 
 import { parseRoute } from '../../app/research_web/ui/core.mjs';
 import { isNativeFinGPTEntry } from '../../app/research_web/ui/qa-navigation.mjs';
-import { marketDashboardViewModel } from '../../app/research_web/ui/market-dashboard-view.mjs';
 import { primaryRailModel } from '../../app/research_web/ui/shell.mjs';
 import {
   assetWorkspaceModel,
@@ -645,61 +644,20 @@ test('shell-bridge workspace models project FinGPT, Market (6 views), and Assets
   assert.equal(fgFallback.researchDepth, 'quick');
   assert.deepEqual(fgFallback.researchSourceScopes, ['datahub', 'web']);
 
-  const mdView = marketDashboardViewModel({
-    marketDashboard: {
-      snapshot: {
-        updated_at: '2026-12-03T08:00:00Z',
-        indices: [{ code: '000001.SH', name: '上证指数', market: 'CN', price: 3320.5, change_pct: 1.25, points: [3290, 3310, 3320.5] }],
-      },
-      selectedDate: '2026-12-03',
-      timeline: { days: [{ date: '2026-12-03', label: '12-03', count: 2 }] },
-      dayEvents: [{ id: 'ev-1', title: 'LPR 公布', market: 'CN', category: 'policy' }],
-    },
-  });
-  assert.equal(mdView.indices[0].tone, 'up');
-  assert.equal(mdView.timelineDays[0].active, true);
-  assert.equal(mdView.dayEvents[0].id, 'ev-1');
-
   const mw = marketWorkspaceModel({
     route: { page: 'market', marketView: 'quotes' },
-    state: {
-      market: {
-        quotes: { items: [{ symbol: '600519.SH', name: '贵州茅台', price: 1520, change_pct: -0.8, volume: 12000 }] },
-      },
-    },
-    dashboard: mdView,
+    hubState: { loading: false },
   });
-  assert.equal(mw.marketView, 'quotes');
-  assert.equal(mw.tabs.length, 6);
-  assert.equal(mw.quotesRows[0].symbol, '600519.SH');
-  assert.equal(mw.quotesRows[0].toneMap.changePct, 'down');
+  assert.equal(mw.activeView, 'dashboard');
+  assert.equal(mw.legacyQuotesBanner, true);
 
-  // Real shell-bridge calendar.events.days[*].items projection
   const mwCalendar = marketWorkspaceModel({
     route: { page: 'market', marketView: 'calendar' },
-    marketController: {
-      calendar: {
-        state: {
-          mode: 'week',
-          category: 'economic',
-          market: 'CN',
-          events: {
-            days: [
-              {
-                date: '2026-12-03',
-                items: [{ id: 'ev-cal-1', title: '非农就业数据', market: 'US', category: 'economic', impact: 'high' }],
-              },
-            ],
-          },
-        },
-      },
-    },
-    dashboard: mdView,
+    calendarHtml: '<section class="market-calendar-page"><h1>财经日历</h1></section>',
   });
-  assert.equal(mwCalendar.marketView, 'calendar');
-  assert.equal(mwCalendar.calendarRows.length, 1);
-  assert.equal(mwCalendar.calendarRows[0].cells.date, '2026-12-03');
-  assert.equal(mwCalendar.calendarRows[0].cells.title, '非农就业数据');
+  assert.equal(mwCalendar.activeView, 'calendar');
+  assert.equal(mwCalendar.legacyQuotesBanner, false);
+  assert.ok(mwCalendar.calendarHtml.includes('财经日历'));
 
   const aw = assetWorkspaceModel({
     section: 'assets',
@@ -921,7 +879,7 @@ test('FinGPTWorkspace blocks XSS payloads, preserves #prompt stability, respects
   }
 });
 
-test('MarketWorkspace renders all 6 views, handles date/drawer/detail/replay actions, and cleans up ECharts or falls back cleanly', async (t) => {
+test('MarketWorkspace renders all 5 native React views, handles preview drawer actions, and exposes accessible tables', async (t) => {
   if (!fs.existsSync(shellDistEntry)) {
     if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
       assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${shellDistEntry}`);
@@ -937,88 +895,72 @@ test('MarketWorkspace renders all 6 views, handles date/drawer/detail/replay act
     const wb = createWorkbench(container);
     const flush = () => new Promise((r) => setTimeout(r, 25));
 
-    const mdActions = [];
+    const actions = [];
     const base = makeBaseShell('market', '#/market');
 
-    // 1. Dashboard with ECharts, timeline days, and event drawer
+    // 1. Dashboard with global indices, movers, events, and preview drawer
     wb.paint({
       ...base,
       page: '',
       market: {
-        marketView: 'dashboard',
-        title: '三市看板',
-        indices: [
-          { code: '000001.SH', name: '上证指数', market: 'CN', value: '3320', changePct: '+1.1%', tone: 'up', mode: 'intraday', points: [3280, 3300, 3320] },
+        activeView: 'dashboard',
+        globalIndices: [
+          { index_id: 'SSE', symbol: '000001.SH', market: 'CN', name: '上证综指', price: 3320, change: 36, change_pct: 1.1, daily_bars: [{ close: 3280 }, { close: 3300 }, { close: 3320 }] },
         ],
-        timelineDays: [{ date: '2026-12-03', label: '12-03', count: 2, active: true }],
-        dayEvents: [{ id: 'ev-1', date: '2026-12-03', title: 'PMI 数据发布', summary: '超预期' }],
-        selectedEvent: { id: 'ev-1', date: '2026-12-03', title: 'PMI 数据发布', summary: '超预期', market: 'CN', impact: 'high' },
-        replayMode: true,
-        replayDate: '2026-12-01',
-        onMdAction: (action, payload) => mdActions.push({ action, payload }),
+        allQuotes: [
+          { symbol: '600519.SH', name: '贵州茅台', price: 1520, change_pct: 2.1, amount: 5e9, turnover_pct: 0.45 },
+        ],
+        upcomingEvents: [
+          { occurrence_start: '2099-01-01', title: 'PMI 数据发布', markets: ['CN'] },
+        ],
+        previewSymbol: '600519.SH',
+        previewName: '贵州茅台',
+        previewTab: 'kline',
+        previewList: [
+          { symbol: '600519.SH', name: '贵州茅台' },
+          { symbol: '000858.SZ', name: '五粮液' },
+        ],
+        onClosePreview: () => actions.push('close'),
+        onStepPreview: (d) => actions.push(`step:${d}`),
+        onPreviewTab: (tab) => actions.push(`tab:${tab}`),
       },
     });
     await flush();
-    assert.equal(container.querySelector('[data-md-chart="000001.SH"]').getAttribute('data-chart-ready'), 'true');
-    assert.ok(env.chartCalls.init >= 1);
-    env.observers.forEach((o) => o.trigger());
-    assert.ok(env.chartCalls.resize >= 1);
+    assert.equal(container.querySelector('[data-rwb-react-market="true"]')?.getAttribute('data-market-hub'), 'dashboard');
+    assert.ok(container.querySelector('.rwb-mkt-drawer'));
+    container.querySelector('[data-mkt-preview-tab="timeshare"]').click();
+    container.querySelector('.rwb-mkt-close-btn').click();
+    assert.deepEqual(actions, ['tab:timeshare', 'close']);
 
-    container.querySelector('[data-md-action="day"]').click();
-    container.querySelector('.md-drawer [data-md-action="close"]').click();
-    container.querySelector('[data-md-action="exit-replay"]').click();
-    assert.deepEqual(
-      mdActions.map((x) => x.action),
-      ['day', 'close', 'exit-replay'],
-    );
-
-    // 2. Fallback sparkline when window.echarts is unavailable
-    const savedEcharts = globalThis.echarts;
-    delete globalThis.echarts;
-    wb.paint({
-      ...base,
-      page: '',
-      market: {
-        marketView: 'dashboard',
-        title: '三市看板',
-        indices: [
-          { code: '399001.SZ', name: '深证成指', market: 'CN', value: '10500', changePct: '-0.4%', tone: 'down', mode: 'intraday', points: [10540, 10510, 10500] },
-        ],
-      },
-    });
-    await flush();
-    assert.ok(env.chartCalls.dispose >= 1);
-    assert.ok(container.querySelector('.md-sparkline'));
-    globalThis.echarts = savedEcharts;
-
-    // 3. Remaining 5 views
-    for (const view of ['overview', 'quotes', 'sectors', 'calendar', 'workbench']) {
+    // 2. Remaining 4 views
+    for (const view of ['ranking', 'sectors', 'macro', 'calendar']) {
       wb.paint({
         ...base,
         page: '',
         market: {
-          marketView: view,
-          title: `Market ${view}`,
-          overviewMetrics: [{ label: '涨跌家数', value: '3200 / 1800', tone: 'up' }],
-          quotesColumns: [{ key: 'symbol', label: '代码', sortable: true }],
-          quotesRows: [{ id: '600519.SH', symbol: '600519.SH', href: '#/assets?asset=600519.SH', cells: { symbol: '600519.SH' } }],
-          heatmapTiles: [{ id: 'semi', name: '半导体', changePct: '+2.4%', tone: 'up' }],
-          calendarColumns: [{ key: 'title', label: '事件' }],
-          calendarRows: [{ id: 'c1', cells: { title: 'FOMC' } }],
-          dailyStatus: { state: 'ready', steps: [{ name: '收盘同步', status: 'done' }] },
+          activeView: view,
+          allQuotes: [
+            { symbol: '600519.SH', name: '贵州茅台', price: 1520, change_pct: 2.4, amount: 5e9, turnover_pct: 0.45 },
+          ],
+          industryFlows: [
+            { board_id: 'BK001', name: '半导体', change_pct: 2.4, main_net: 1.5e9 },
+          ],
+          limitUpRows: [
+            { symbol: '600519.SH', name: '贵州茅台', industry: '白酒', price: 1520, change_pct: 10.0, limit_up_days: 1 },
+          ],
+          macroMultiAsset: [
+            { entity_key: 'CN_EQ', display_name: 'A股', category: '权益', weight: 0.35, cycle_weight: 0.3, weight_chg_1w: 0.02 },
+          ],
+          calendarHtml: view === 'calendar' ? '<section class="market-calendar-page"><h1>财经日历</h1></section>' : '',
         },
       });
       await flush();
-      assert.equal(container.querySelector('.market-page').getAttribute('data-market-view'), view);
-      if (view === 'quotes' || view === 'calendar') {
-        const scrollWrap = container.querySelector('.market-table-scroll');
-        assert.ok(scrollWrap, `${view} must render .market-table-scroll`);
+      assert.equal(container.querySelector('[data-rwb-react-market="true"]')?.getAttribute('data-market-hub'), view);
+      if (view === 'sectors' || view === 'macro') {
+        const scrollWrap = container.querySelector('.rwb-mkt-table-wrap');
+        assert.ok(scrollWrap, `${view} must render .rwb-mkt-table-wrap`);
         assert.equal(scrollWrap.getAttribute('tabindex'), '0');
         assert.equal(scrollWrap.getAttribute('role'), 'region');
-        assert.equal(
-          scrollWrap.getAttribute('aria-label'),
-          view === 'quotes' ? '实时行情表' : '财经日历列表',
-        );
         const headers = scrollWrap.querySelectorAll('thead th');
         assert.ok(headers.length > 0);
         for (const th of headers) {
@@ -1180,53 +1122,27 @@ test('MarketWorkspace and AssetWorkspace block unsafe hrefs (//, javascript:, da
     const wb = createWorkbench(container);
     const flush = () => new Promise((r) => setTimeout(r, 25));
 
-    // MarketWorkspace: quotesRows + heatmapTiles
+    // MarketWorkspace: MacroEventsCard external links block unsafe schemes and enforce noopener noreferrer
     wb.paint({
-      ...makeBaseShell('market', '#/market?view=quotes'),
+      ...makeBaseShell('market', '#/market'),
       page: '',
       market: {
-        marketView: 'quotes',
-        title: '实时行情',
-        quotesColumns: [{ key: 'symbol', label: '代码' }],
-        quotesRows: [
-          { id: 'r-proto', symbol: 'EVIL1', href: '//evil.example/payload', cells: { symbol: 'EVIL1' } },
-          { id: 'r-js', symbol: 'EVIL2', href: 'javascript:alert(1)', cells: { symbol: 'EVIL2' } },
-          { id: 'r-data', symbol: 'EVIL3', href: 'data:text/html,xss', cells: { symbol: 'EVIL3' } },
-          { id: 'r-vbs', symbol: 'EVIL4', href: 'vbscript:msgbox(1)', cells: { symbol: 'EVIL4' } },
-          { id: 'r-ok', symbol: 'SAFE', href: 'https://example.com/quote/600519', cells: { symbol: 'SAFE' } },
+        activeView: 'dashboard',
+        upcomingEvents: [
+          { occurrence_start: '2099-01-01', title: 'EVIL1', href: '//evil.example/payload', markets: ['CN'] },
+          { occurrence_start: '2099-01-02', title: 'EVIL2', href: 'javascript:alert(1)', markets: ['CN'] },
+          { occurrence_start: '2099-01-03', title: 'EVIL3', href: 'data:text/html,xss', markets: ['CN'] },
+          { occurrence_start: '2099-01-04', title: 'EVIL4', href: 'vbscript:msgbox(1)', markets: ['CN'] },
+          { occurrence_start: '2099-01-05', title: 'SAFE', source_url: 'https://example.com/macro/cpi', markets: ['US'] },
         ],
       },
     });
     await flush();
-    const mktLinks = container.querySelectorAll('.market-row-link');
+    const mktLinks = container.querySelectorAll('.rwb-mkt-ev-link');
     assert.equal(mktLinks.length, 1);
-    assert.equal(mktLinks[0].getAttribute('href'), 'https://example.com/quote/600519');
+    assert.equal(mktLinks[0].getAttribute('href'), 'https://example.com/macro/cpi');
     assert.equal(mktLinks[0].getAttribute('target'), '_blank');
     assert.equal(mktLinks[0].getAttribute('rel'), 'noopener noreferrer');
-
-    wb.paint({
-      ...makeBaseShell('market', '#/market?view=overview'),
-      page: '',
-      market: {
-        marketView: 'overview',
-        title: '市场总览',
-        heatmapTiles: [
-          { id: 't-proto', name: 'BadProto', changePct: '+1%', tone: 'up', href: '//evil.example/payload' },
-          { id: 't-js', name: 'BadJS', changePct: '+2%', tone: 'up', href: 'javascript:alert(1)' },
-          { id: 't-ok', name: 'SafeTile', changePct: '+3%', tone: 'up', href: 'https://example.com/sector' },
-        ],
-      },
-    });
-    await flush();
-    const tiles = container.querySelectorAll('.market-heatmap-tile');
-    assert.equal(tiles.length, 3);
-    assert.equal(tiles[0].getAttribute('href'), '#/market?view=sectors');
-    assert.equal(tiles[0].getAttribute('target'), null);
-    assert.equal(tiles[1].getAttribute('href'), '#/market?view=sectors');
-    assert.equal(tiles[1].getAttribute('rel'), null);
-    assert.equal(tiles[2].getAttribute('href'), 'https://example.com/sector');
-    assert.equal(tiles[2].getAttribute('target'), '_blank');
-    assert.equal(tiles[2].getAttribute('rel'), 'noopener noreferrer');
 
     // FinGPTWorkspace: session-level approvals, step questionnaire, #claw-composer-menu, and [data-slash-search] filtering
     const approvalCalls = [];

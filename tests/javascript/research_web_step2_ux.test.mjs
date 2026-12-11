@@ -234,6 +234,7 @@ function createFakeDom({ theme = 'light', marketColor = 'cn' } = {}) {
     },
   };
   doc.body = createFakeElement('body', doc);
+  const winListeners = new Map();
   const win = {
     innerWidth: 1280,
     innerHeight: 800,
@@ -247,8 +248,16 @@ function createFakeDom({ theme = 'light', marketColor = 'cn' } = {}) {
         '--accent': '#6366f1',
       }[prop] || ''),
     }),
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      winListeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(event) {
+      for (const fn of [...(winListeners.get(event.type) || [])]) fn(event);
+    },
   };
   return { doc, win };
 }
@@ -496,6 +505,26 @@ test('tooltip controller intercepts title, respects exclusions, cancels early po
   assert.equal(bubble.hidden, true);
   assert.equal(btn.getAttribute('title'), '刷新数据');
 
+  // Pointerdown followed by focusin (mouse click) must NOT resurrect a stuck tooltip.
+  doc.dispatchEvent({ type: 'pointerover', target: btn });
+  const [showTask2] = [...timers.values()];
+  timers.clear();
+  showTask2.fn();
+  assert.equal(bubble.hidden, false);
+  doc.dispatchEvent({ type: 'pointerdown', target: btn });
+  assert.equal(bubble.hidden, true);
+  doc.dispatchEvent({ type: 'focusin', target: btn });
+  assert.equal(bubble.hidden, true);
+
+  // Route hashchange dismisses an active tooltip cleanly.
+  doc.dispatchEvent({ type: 'pointerover', target: btn });
+  const [showTask3] = [...timers.values()];
+  timers.clear();
+  showTask3.fn();
+  assert.equal(bubble.hidden, false);
+  win.dispatchEvent({ type: 'hashchange' });
+  assert.equal(bubble.hidden, true);
+
   tooltips.dispose();
 });
 
@@ -523,9 +552,12 @@ test('Step 2 modules are wired in app.mjs, styled in appearance.css, and synced 
     assert.ok(appearanceCss.includes(selector), `appearance.css must define ${selector}`);
   }
 
-  for (const file of ['MarketWorkspace.tsx', 'AssetWorkspace.tsx', 'FinGPTWorkspace.tsx']) {
+  for (const file of ['AssetWorkspace.tsx', 'FinGPTWorkspace.tsx']) {
     const tsx = readFileSync(join(SRC, file), 'utf8');
     assert.ok(tsx.includes('MutationObserver'), `${file} must observe theme changes`);
     assert.ok(tsx.includes('data-market-color'), `${file} must react to data-market-color`);
   }
+  const mktTsx = readFileSync(join(SRC, 'MarketWorkspace.tsx'), 'utf8');
+  assert.ok(mktTsx.includes('tone-'), 'MarketWorkspace.tsx must derive up/down styling from CSS market-color tokens');
+  assert.equal(mktTsx.includes('echarts.init'), false, 'MarketWorkspace.tsx must not retain legacy ECharts code');
 });

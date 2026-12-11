@@ -234,6 +234,42 @@ async def test_eastmoney_limit_up_pool_preserves_price_scale_and_total():
 
 
 @pytest.mark.asyncio
+async def test_eastmoney_limit_up_pool_accepts_previous_trading_day_when_qdate_is_current_day():
+    async def reply(request):
+        assert request.url.params["date"] == "20261210"
+        return httpx.Response(
+            200,
+            json={
+                "rc": 0,
+                "data": {
+                    "qdate": 20261211,
+                    "tc": 1,
+                    "pool": [{"c": "002786", "p": 7740, "lbc": 3}],
+                },
+            },
+        )
+
+    result = await fetch(
+        query("ext_eastmoney", "stock-limit-up-pool", params={"date": "20261210"}),
+        transport=httpx.MockTransport(reply),
+    )
+    assert result.status == "snapshot"
+    assert result.rows == [{"c": "002786", "p": 7740, "lbc": 3}]
+    assert result.provider_total == 1
+
+    rejected = await fetch(
+        query("ext_eastmoney", "stock-limit-up-pool", params={"date": "20261215"}),
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                200, json={"rc": 0, "data": {"qdate": 20261211, "tc": 0, "pool": []}}
+            )
+        ),
+    )
+    assert rejected.status == "failed"
+    assert "stock_source_payload_invalid" in rejected.limitations
+
+
+@pytest.mark.asyncio
 async def test_fixed_stock_report_rejects_report_override_without_network():
     async def reply(_):
         pytest.fail("rejected input must not reach the source")

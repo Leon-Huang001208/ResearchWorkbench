@@ -9,6 +9,7 @@ import {
   StatusBanner,
   type Tone,
 } from './components';
+import { ShellIcon } from './icons';
 import { sanitizeHref } from './workspace-utils';
 import type { AccountHistoryWorkspaceProps, WorkspaceNoticeTone } from './workspace-types';
 import './styles/phase3-ops-overlays.css';
@@ -106,7 +107,7 @@ function HistorySection({ props }: { props: AccountHistoryWorkspaceProps }) {
 
       <div className="rwb-history-controls">
         <label className="search-box rwb-history-search">
-          <span aria-hidden="true">⌕</span>
+          <ShellIcon name="search" />
           <input
             id="history-search"
             type="search"
@@ -116,6 +117,18 @@ function HistorySection({ props }: { props: AccountHistoryWorkspaceProps }) {
             aria-label={`搜索${modeLabel ? ` ${modeLabel}` : ''}研究历史`}
             onChange={(e) => props.onHistoryFilterChange?.(e.currentTarget.value)}
           />
+          {filter ? (
+            <button
+              type="button"
+              className="rwb-search-clear-btn"
+              data-history-filter-clear=""
+              aria-label="清空搜索"
+              title="清空搜索"
+              onClick={() => props.onHistoryFilterChange?.('')}
+            >
+              <span aria-hidden="true">×</span>
+            </button>
+          ) : null}
         </label>
 
         <Select
@@ -142,6 +155,17 @@ function HistorySection({ props }: { props: AccountHistoryWorkspaceProps }) {
                 : view === 'deleted'
                   ? '“已删除”中没有会话'
                   : `还没有${modeLabel ? ` ${modeLabel}` : ''}研究会话`
+            }
+            action={
+              filter ? (
+                <Button
+                  size="sm"
+                  data-history-clear-empty=""
+                  onClick={() => props.onHistoryFilterChange?.('')}
+                >
+                  清空搜索
+                </Button>
+              ) : undefined
             }
           >
             <p>

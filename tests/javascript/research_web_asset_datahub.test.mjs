@@ -4,11 +4,13 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_ASSET_SYMBOL,
   buildIntradayTimeline,
+  cleanSecurityName,
   createAssetDataHubController,
   isCnEquitySymbol,
   normalizeAssetSymbol,
   normalizeKlineRows,
   normalizeMinuteBars,
+  parseSinaFiveLevelOrderBook,
 } from '../../app/research_web/ui/asset-datahub.mjs';
 import { buildTimeshareChartOption, createAssetChartController, renderMarketTerminal } from '../../app/research_web/ui/asset-chart.mjs';
 import { createAssetPageBridge } from '../../app/research_web/ui/asset-page-bridge.mjs';
@@ -101,7 +103,7 @@ test('createAssetDataHubController routes core + all topics via unified DataHub 
           };
         }
       }
-      if (tool === 'get_stock_company_profile') {
+      if (tool === 'get_stock_profile') {
         assert.equal(body.scope, 'market');
         return {
           data_success: true,
@@ -120,7 +122,7 @@ test('createAssetDataHubController routes core + all topics via unified DataHub 
           rows: [{ REPORTDATE: '2026-09-30', TOTAL_OPERATE_INCOME: 123123000000, PARENT_NETPROFIT: 60828000000, WEIGHTAVG_ROE: 26.42 }],
         };
       }
-      if (tool === 'get_stock_margin_trading') {
+      if (tool === 'get_stock_flow_margin' && args.dataset === 'margin_trading') {
         assert.equal(body.scope, 'market');
         return {
           data_success: true,
@@ -129,22 +131,22 @@ test('createAssetDataHubController routes core + all topics via unified DataHub 
           rows: [{ asset: '600519.SH', date: '2026-12-05', financing_balance: 18500000000, financing_buy: 620000000, financing_repay: 590000000, securities_lending_volume: 42000 }],
         };
       }
-      if (tool === 'get_stock_fund_flow') {
+      if (tool === 'get_stock_flow_margin' && args.dataset === 'fund_flow') {
         assert.equal(body.scope, 'market');
         return { data_success: false, status: 'failed', rows: [], limitations: ['akshare_unavailable'] };
       }
-      if (tool === 'get_stock_equity_holders') {
+      if (tool === 'get_stock_holders_events') {
         assert.equal(body.scope, 'market');
         if (args.dataset === 'latest_top10_summary') {
           return { data_success: true, status: 'complete', provider: 'tinysoft', rows: [{ report_period: '2026-09-30', top10_pct: 75.42, top10_quantity: 947400000 }] };
         }
         return { data_success: true, status: 'complete', provider: 'tinysoft', rows: [{ rank: 1, shareholder_name: '中国贵州茅台酒厂(集团)有限责任公司', share_ratio: 54.07, holding_quantity: 679211576, change_ratio: 0, holder_category: '国有法人' }] };
       }
-      if (tool === 'get_stock_news') {
+      if (tool === 'get_financial_news') {
         assert.equal(body.scope, 'intel');
         return { data_success: true, status: 'complete', provider: 'ext_golddata', rows: [{ id: 'n1', title: '茅台渠道调研跟踪', publisher: '财联社', published_at: '2026-12-06 09:30', summary: '批价企稳回升', url: 'https://example.com/news/1' }] };
       }
-      if (tool === 'get_company_announcements') {
+      if (tool === 'search_announcements') {
         assert.equal(body.scope, 'intel');
         return { data_success: true, status: 'complete', provider: 'ext_finance_mcp', rows: [{ id: 'a1', title: '关于2026年中期分红实施公告', publisher: '上交所', document_date: '2026-12-01', url: 'https://example.com/ann/1' }] };
       }
@@ -340,7 +342,7 @@ test('createAssetPageBridge enriches kline bars with vwap and turnover_rate_pct 
     api: {
       request: async (path) => {
         if (path.includes('get_stock_kline')) return { data_success: true, status: 'complete', provider: 'ext_finance_mcp', rows: bars };
-        if (path.includes('get_stock_company_profile')) return { data_success: true, status: 'complete', provider: 'ext_eastmoney', rows: [{ SECUCODE: '600519.SH', SECURITY_NAME_ABBR: '贵州茅台', REG_CAPITAL: 125008.16 }] };
+        if (path.includes('get_stock_profile')) return { data_success: true, status: 'complete', provider: 'ext_eastmoney', rows: [{ SECUCODE: '600519.SH', SECURITY_NAME_ABBR: '贵州茅台', REG_CAPITAL: 125008.16 }] };
         return { data_success: true, status: 'complete', provider: 'tinysoft', rows: [] };
       },
     },
@@ -785,7 +787,7 @@ test('createAssetDataHubController serializes Tinysoft calls, skips background p
         const m = /^\/data\/tools\/([^/]+)\/execute$/.exec(path);
         const tool = m ? decodeURIComponent(m[1]) : '';
         const args = body?.arguments || {};
-        const isTinysoft = tool === 'get_stock_kline' || (tool === 'get_stock_quote' && args.exchange !== 'ALL');
+        const isTinysoft = tool === 'get_stock_kline' || (tool === 'get_stock_quote' && args.exchange !== 'ALL' && args.view !== 'sina_source');
         if (isTinysoft) {
           inflight += 1;
           maxInflight = Math.max(maxInflight, inflight);
@@ -914,4 +916,411 @@ test('CN index supports timeshare, minute K-lines, and preview timeshare via get
   assert.equal(controller.state.previewTimeshareSymbol, '000001.SH');
   assert.ok(calls.some((c) => c.tool === 'get_index_quote' && c.args.begin));
   assert.ok(calls.some((c) => c.tool === 'get_index_kline' && c.args.period === '5m'));
+});
+
+test('cleanSecurityName strips CJK/fullwidth padding spaces while preserving ASCII spaces', () => {
+  assert.equal(cleanSecurityName('五 粮 液'), '五粮液');
+  assert.equal(cleanSecurityName('  万 科Ａ  '), '万科Ａ');
+  assert.equal(cleanSecurityName('ST 康 美'), 'ST康美');
+  assert.equal(cleanSecurityName('金徽酒'), '金徽酒');
+  assert.equal(cleanSecurityName('S&P 500'), 'S&P 500');
+  assert.equal(cleanSecurityName('Apple Inc.'), 'Apple Inc.');
+});
+
+test('parseSinaFiveLevelOrderBook parses 5 bids/asks and computes committee ratio & diff', () => {
+  const sample = 'var hq_str_sz000858="五 粮 液,76.570,76.590,77.360,77.460,76.360,77.340,77.360,21170784,1628676080.000,1200,77.340,8100,77.330,12900,77.320,4600,77.310,7100,77.300,1200,77.360,3200,77.370,5000,77.380,15400,77.390,37400,77.400,2026-12-09,13:28:51,00";';
+  const ob = parseSinaFiveLevelOrderBook(sample);
+  assert.ok(ob);
+  assert.equal(ob.name, '五粮液');
+  assert.equal(ob.time, '13:28:51');
+  assert.equal(ob.bids.length, 5);
+  assert.equal(ob.asks.length, 5);
+  assert.equal(ob.bids[0].price, 77.34);
+  assert.equal(ob.bids[0].lots, 12);
+  assert.equal(ob.asks[4].price, 77.4);
+  assert.equal(ob.asks[4].lots, 374);
+  assert.equal(ob.totalBidLots, 12 + 81 + 129 + 46 + 71);
+  assert.equal(ob.totalAskLots, 12 + 32 + 50 + 154 + 374);
+  assert.equal(ob.committeeDiffLots, 339 - 622);
+  assert.ok(ob.committeeRatioPct < 0);
+});
+
+test('CN ETF supports timeshare and minute K-lines via get_fund_quote / get_fund_kline', async () => {
+  const calls = [];
+  const controller = createAssetDataHubController({
+    retryDelaysMs: [1, 1, 1],
+    api: {
+      request: async (path, { body } = {}) => {
+        const m = /^\/data\/tools\/([^/]+)\/execute$/.exec(path);
+        const tool = m ? decodeURIComponent(m[1]) : '';
+        const args = body?.arguments || {};
+        calls.push({ tool, args });
+        if (tool === 'get_fund_quote' && args.begin) {
+          return {
+            data_success: true,
+            status: 'complete',
+            provider: 'tinysoft',
+            rows: [
+              { '时间': '2026-12-09 09:30:00', close: 4.069, yclose: 4.068, open: 4.069, high: 4.07, low: 4.068, vol: 136300, amount: 554491 },
+            ],
+          };
+        }
+        if (tool === 'get_fund_kline' && args.period === '5m') {
+          return {
+            data_success: true,
+            status: 'complete',
+            provider: 'tinysoft',
+            rows: [
+              { '时间': '2026-12-09 09:35:00', open: 4.069, high: 4.071, low: 4.068, close: 4.07, vol: 2761200, amount: 11232605 },
+            ],
+          };
+        }
+        if (tool === 'get_fund_detail' && args.dataset === 'nav') {
+          return {
+            data_success: true,
+            status: 'complete',
+            provider: 'eastmoney_fund',
+            rows: [{ date: '2026-12-08', unit_nav: 4.068, cumulative_nav: 1.84, daily_change_pct: 0.2 }],
+          };
+        }
+        return { data_success: true, status: 'complete', provider: 'eastmoney_fund', rows: [] };
+      },
+    },
+  });
+  await controller.activate({ asset: '510300.SH', assetType: 'etf' });
+  assert.equal(await controller.switchPeriod('510300.SH', 'timeshare', { assetType: 'etf' }), true);
+  assert.equal(controller.state.data.activePeriod, 'timeshare');
+  assert.ok(controller.state.data.activeTimeshareTimeline?.lastValidIndex >= 0);
+
+  assert.equal(await controller.switchPeriod('510300.SH', '5m', { assetType: 'etf' }), true);
+  assert.equal(controller.state.data.activePeriod, '5m');
+  assert.equal(controller.state.data.activeMinuteRows.length, 1);
+  assert.ok(calls.some((c) => c.tool === 'get_fund_quote' && c.args.windcode === '510300.SH'));
+  assert.ok(calls.some((c) => c.tool === 'get_fund_kline' && c.args.period === '5m'));
+});
+
+test('asset-wind-rail builds Wind dual/single view models and renders basic/capital/news tabs', async () => {
+  const {
+    buildWindRailViewModel,
+    deriveBoardBadges,
+    detectTradingStatus,
+    renderWindRailBodyHtml,
+    resolveLimitPrices,
+  } = await import('../../app/research_web/ui/asset-wind-rail.mjs');
+
+  assert.deepEqual(deriveBoardBadges('688825.SH', null, null, [{ date: '2026-12-09' }]), ['科创板', '两融']);
+  assert.deepEqual(deriveBoardBadges('000858.SZ', null, { board: '主板' }, []), ['主板']);
+
+  const starLimits = resolveLimitPrices('688825.SH', '长鑫科技', 40.0, null);
+  assert.deepEqual(starLimits, { limitUp: 48, limitDown: 32 });
+  const extLimits = resolveLimitPrices('000858.SZ', '五粮液', 76.59, { limit_up_price: 84.25, limit_down_price: 68.93 });
+  assert.deepEqual(extLimits, { limitUp: 84.25, limitDown: 68.93 });
+
+  // 2026-12-09 is Wednesday; 13:48 Beijing time is UTC 05:48
+  const midSessionNow = new Date('2026-12-09T05:48:00Z');
+  assert.equal(detectTradingStatus('13:48:24', '2026-12-09', midSessionNow), '交易中');
+  assert.equal(detectTradingStatus('15:00:00', '2026-12-08', midSessionNow), '已收盘');
+
+  const vm = buildWindRailViewModel({
+    dh: {
+      symbol: '000858.SZ',
+      assetType: 'stock',
+      quote: { '简称': '五粮液', close: 77.3, yclose: 76.59, open: 76.57, high: 77.46, low: 76.36, vol: 22560000, amount: 1736000000, date: '2026-12-09' },
+      orderBook: {
+        yclose: 76.59,
+        time: '13:48:24',
+        committeeRatioPct: -76.28,
+        committeeDiffLots: -836,
+        maxLots: 469,
+        asks: [{ price: 77.31, lots: 469 }, { price: 77.32, lots: 63 }],
+        bids: [{ price: 77.29, lots: 60 }, { price: 77.28, lots: 18 }],
+      },
+      klineRows: [
+        { date: '2025-12-31', open: 102, high: 103, low: 101, close: 102.35, volume: 20000000, amount: 20e8 },
+        { date: '2026-12-03', open: 74, high: 75, low: 73.5, close: 74.5, volume: 18000000, amount: 13.4e8 },
+        { date: '2026-12-04', open: 74.5, high: 76, low: 74, close: 75.5, volume: 19000000, amount: 14.3e8 },
+        { date: '2026-12-05', open: 75.5, high: 76.5, low: 75, close: 76.0, volume: 21000000, amount: 15.9e8 },
+        { date: '2026-12-08', open: 76.0, high: 76.8, low: 75.8, close: 76.59, volume: 20500000, amount: 15.7e8 },
+        { date: '2026-12-09', open: 76.57, high: 77.46, low: 76.36, close: 77.3, volume: 22560000, amount: 17.36e8 },
+      ],
+      financials: [
+        { REPORTDATE: '2026-09-30', TOTAL_OPERATE_INCOME: 328.58e8, PARENT_NETPROFIT: 97.11e8, WEIGHTAVG_ROE: 8.09 },
+        { REPORTDATE: '2026-06-30', TOTAL_OPERATE_INCOME: 284.17e8, PARENT_NETPROFIT: 87.53e8, WEIGHTAVG_ROE: 7.14 },
+        { REPORTDATE: '2025-09-30', TOTAL_OPERATE_INCOME: 300.0e8, PARENT_NETPROFIT: 100.0e8, WEIGHTAVG_ROE: 8.5 },
+      ],
+      profile: {
+        EM2016: '食品饮料-饮料-白酒',
+        REG_CAPITAL: 388160.8,
+        CHAIRMAN: '曾从钦',
+        EMP_NUM: 26397,
+        ORG_PROFILE: '公司主要从事白酒生产和销售，核心产品包括第八代五粮液等系列酒。',
+      },
+      fundFlow: [{ date: '2026-12-09', main_force_inflow: 1.42e8, super_large_inflow: 1.18e8 }],
+      margin: [{ date: '2026-12-09', financing_balance: 68.4e8, financing_buy: 1.2e8, financing_repay: 0.66e8 }],
+      announcements: [{ title: '累计回购公告', date: '2026-12-02', url: 'https://example.com/a' }],
+      news: [{ title: '白酒板块温和放量', published_at: '2026-12-07 14:00:00' }],
+      loadedTopics: { capital: true, news: true, announcements: true },
+    },
+    ext: {
+      turnover_rate_pct: 0.58,
+      volume_ratio: 0.94,
+      pe_dynamic: 23.07,
+      pb: 2.52,
+      total_market_cap: 2987e8,
+      float_market_cap: 2986e8,
+      limit_up_price: 84.25,
+      limit_down_price: 68.93,
+      board: '主板',
+    },
+    now: midSessionNow,
+  });
+
+  assert.equal(vm.tradingStatus, '交易中');
+  assert.equal(vm.financialMatrix.rows.length, 6);
+  const revYoyRow = vm.financialMatrix.rows.find((r) => r.label === '营收同比');
+  const npYoyRow = vm.financialMatrix.rows.find((r) => r.label === '净利同比');
+  const marginRow = vm.financialMatrix.rows.find((r) => r.label === '净利率');
+  assert.equal(revYoyRow.values[0].text, '+9.5%');
+  assert.equal(revYoyRow.values[0].tone, 'up');
+  assert.equal(npYoyRow.values[0].text, '-2.9%');
+  assert.equal(npYoyRow.values[0].tone, 'down');
+  assert.equal(marginRow.values[0].text, '29.6%');
+
+  const dualHtml = renderWindRailBodyHtml(vm, { activeTab: 'basic', isDual: true });
+  assert.ok(dualHtml.includes('rwb-wr-body is-dual'));
+  assert.equal(dualHtml.includes('rwb-wr-tabs'), false);
+  assert.ok(dualHtml.includes('委比') && dualHtml.includes('-76.28%'));
+  assert.ok(dualHtml.includes('PE(动)') && dualHtml.includes('23.07'));
+  assert.ok(dualHtml.includes('29.6%') && dualHtml.includes('食品饮料-饮料-白酒'));
+  assert.ok(dualHtml.includes('rwb-wr-range52'));
+  assert.ok(dualHtml.includes('昨收') && dualHtml.includes('量比'));
+  assert.ok(dualHtml.includes('均线与量能') && dualHtml.includes('MA5偏离'));
+  assert.ok(dualHtml.includes('资金与两融') && dualHtml.includes('rwb-wr-flow-list'));
+  assert.ok(dualHtml.includes('曾从钦') && dualHtml.includes('rwb-wr-prof-desc'));
+  assert.ok(dualHtml.includes('最新公告与快讯') && dualHtml.includes('累计回购公告'));
+
+  const singleHtml = renderWindRailBodyHtml(vm, { activeTab: 'basic', isDual: false });
+  assert.ok(singleHtml.includes('rwb-wr-body is-single'));
+  assert.ok(singleHtml.includes('rwb-wr-tabs'));
+  assert.ok(singleHtml.includes('rwb-wr-ret-strip'));
+  assert.ok(singleHtml.includes('财务摘要 · 2026年三季报'));
+  assert.ok(singleHtml.includes('流通值') && singleHtml.includes('涨停') && singleHtml.includes('跌停'));
+  assert.ok(singleHtml.includes('rwb-wr-range52'));
+  assert.ok(singleHtml.includes('+9.5%') && singleHtml.includes('-2.9%'));
+  assert.ok(singleHtml.includes('rwb-wr-bars-wrap'));
+  assert.equal(singleHtml.includes('rwb-wr-dual-cap'), false);
+  assert.equal(singleHtml.includes('rwb-wr-dual-intel'), false);
+  assert.ok(dualHtml.includes('rwb-wr-bars-wrap'));
+
+  const capitalHtml = renderWindRailBodyHtml(vm, { activeTab: 'capital', isDual: false });
+  assert.ok(capitalHtml.includes('主力净流') && capitalHtml.includes('+1.42亿'));
+  assert.ok(capitalHtml.includes('融资余额') && capitalHtml.includes('68.40亿'));
+
+  const newsHtml = renderWindRailBodyHtml(vm, { activeTab: 'news', isDual: false });
+  assert.ok(newsHtml.includes('累计回购公告') && newsHtml.includes('白酒板块温和放量'));
+
+  // Margin fallback when fundFlow is empty
+  const vmMarginOnly = buildWindRailViewModel({
+    dh: {
+      symbol: '000858.SZ',
+      assetType: 'stock',
+      quote: { close: 77.06, yclose: 76.59 },
+      fundFlow: [],
+      margin: [
+        { date: '2026-12-08', financing_balance: 49.24e8, financing_buy: 1.0e8, financing_repay: 1.2e8 },
+        { date: '2026-12-09', financing_balance: 49.58e8, financing_buy: 1.54308e8, financing_repay: 1.2e8 },
+      ],
+      loadedTopics: { capital: true },
+    },
+  });
+  const marginDualHtml = renderWindRailBodyHtml(vmMarginOnly, { isDual: true });
+  assert.ok(marginDualHtml.includes('融资买入') && marginDualHtml.includes('融资偿还'));
+  assert.ok(marginDualHtml.includes('rwb-wr-flow-list') && marginDualHtml.includes('+3430.8万'));
+  assert.equal(marginDualHtml.includes('暂无近期主力资金记录'), false);
+
+  // Default order book unit is amount (挂单金额)
+  assert.ok(dualHtml.includes('data-rwb-ob-unit-toggle="1"'));
+  // 卖一: 77.31 * 469 * 100 = 3,625,839 -> 363万; 买一: 77.29 * 60 * 100 = 463,740 -> 46.4万
+  assert.ok(dualHtml.includes('363万'));
+  assert.ok(dualHtml.includes('46.4万'));
+
+  const lotsHtml = renderWindRailBodyHtml(vm, { activeTab: 'basic', isDual: true, orderBookUnit: 'lots' });
+  assert.ok(lotsHtml.includes('-836手'));
+  assert.ok(lotsHtml.includes('>469<'));
+});
+
+test('setBenchmarkOverlay queries stock history with yesterday end_date and falls back on empty history', async () => {
+  const calls = [];
+  let mode = 'history_ok';
+  const api = {
+    async request(path, { body } = {}) {
+      const m = String(path).match(/\/data\/tools\/([^/]+)\/execute/);
+      const tool = m ? decodeURIComponent(m[1]) : '';
+      calls.push({ tool, args: body?.arguments || {}, refresh: body?.refresh });
+      if (tool === 'get_stock_kline') {
+        const view = body?.arguments?.view;
+        if (view === 'history' && mode === 'history_ok') {
+          return {
+            data_success: true,
+            status: 'complete',
+            provider: 'tinysoft',
+            rows: [
+              { 时间: '2026-12-05', open: 18.1, high: 18.5, low: 18.0, close: 18.4, volume: 10000 },
+              { 时间: '2026-12-08', open: 18.4, high: 18.9, low: 18.3, close: 18.8, volume: 12000 },
+            ],
+          };
+        }
+        if (view === 'tencent_qfq_recent' && mode === 'fallback_qfq') {
+          return {
+            data_success: true,
+            status: 'complete',
+            provider: 'ext_tencent',
+            rows: [
+              { date: '2026-12-08', open: 1500, high: 1520, low: 1495, close: 1510, volume: 30000 },
+            ],
+          };
+        }
+        return { data_success: true, status: 'complete', provider: 'tinysoft', rows: [] };
+      }
+      return { data_success: false, status: 'failed', rows: [] };
+    },
+  };
+
+  const controller = createAssetDataHubController({ api, onChange: () => {} });
+  const nowLocal = new Date();
+  const todayStr = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
+  const ok1 = await controller.setBenchmarkOverlay('603919.SH', '金徽酒');
+  assert.equal(ok1, true);
+  assert.equal(controller.state.benchmarkSymbol, '603919.SH');
+  assert.equal(controller.state.benchmarkName, '金徽酒');
+  assert.equal(controller.state.benchmarkBars.length, 2);
+  assert.equal(controller.state.benchmarkError, '');
+  const stockCall = calls.find((c) => c.tool === 'get_stock_kline' && c.args.view === 'history');
+  assert.ok(stockCall);
+  assert.equal(stockCall.args.asset, '603919.SH');
+  assert.ok(stockCall.args.end_date < todayStr, `history end_date (${stockCall.args.end_date}) must be before today (${todayStr})`);
+
+  // Fallback to tencent_qfq_recent when history returns empty
+  mode = 'fallback_qfq';
+  const ok2 = await controller.setBenchmarkOverlay('600519.SH', '贵州茅台');
+  assert.equal(ok2, true);
+  assert.equal(controller.state.benchmarkBars.length, 1);
+  assert.ok(calls.some((c) => c.tool === 'get_stock_kline' && c.args.view === 'tencent_qfq_recent'));
+});
+
+test('research topic falls back to gangtise when default search_research_reports fails (e.g. quiet_hours)', async () => {
+  const researchCalls = [];
+  const api = {
+    async request(path, { body } = {}) {
+      const m = String(path).match(/\/data\/tools\/([^/]+)\/execute/);
+      const tool = m ? decodeURIComponent(m[1]) : '';
+      if (tool === 'search_research_reports') {
+        researchCalls.push(body?.arguments || {});
+        if (!body?.arguments?.source) {
+          const err = new Error('请求处理失败');
+          err.code = 'internal_error';
+          throw err;
+        }
+        return {
+          data_success: true,
+          status: 'complete',
+          provider: 'ext_finance_mcp',
+          rows: [{ id: 'gt-1', title: '五粮液渠道动销跟踪点评', publisher: '中信证券', document_date: '2026-12-08' }],
+        };
+      }
+      return { data_success: true, status: 'complete', provider: 'mock', rows: [] };
+    },
+  };
+  const controller = createAssetDataHubController({ api, onChange: () => {} });
+  await controller.activate({ asset: '000858.SZ', assetType: 'stock', assetView: 'research' });
+  assert.ok(researchCalls.some((a) => !a.source));
+  assert.ok(researchCalls.some((a) => a.source === 'gangtise'));
+  assert.equal(controller.state.data.research.length, 1);
+  assert.equal(controller.state.data.research[0].title, '五粮液渠道动销跟踪点评');
+});
+
+test('stock core & research load F10 operations and sell-side consensus views, projecting onto Wind rail', async () => {
+  const { buildWindRailViewModel, renderWindRailBodyHtml } = await import('../../app/research_web/ui/asset-wind-rail.mjs');
+  const api = {
+    async request(path, { body } = {}) {
+      const m = String(path).match(/\/data\/tools\/([^/]+)\/execute/);
+      const tool = m ? decodeURIComponent(m[1]) : '';
+      const args = body?.arguments || {};
+      if (tool === 'get_stock_profile' && args.dataset === 'operations') {
+        return {
+          data_success: true,
+          status: 'complete',
+          provider: 'ext_eastmoney',
+          rows: [
+            { KEY_CLASSIF: '主营业务', KEYWORD: '白酒生产和销售', MAINPOINT_CONTENT: '浓香型白酒典型代表', IS_POINT: '0' },
+            { KEY_CLASSIF: '核心竞争力', KEYWORD: '产区优势', MAINPOINT_CONTENT: '宜宾产区生态酿造壁垒', IS_POINT: '1' },
+          ],
+        };
+      }
+      if (tool === 'get_stock_consensus') {
+        if (args.view === 'expect') {
+          return {
+            data_success: true,
+            status: 'complete',
+            provider: 'zhiqiu_reports',
+            rows: [
+              {
+                stock_code: '000858',
+                price: 77.0,
+                target_price: 98.5,
+                target_upside_pct: 27.92,
+                rating_code: 1,
+                calc_date: '2026-12-09',
+                eps_consensus: { '2026': 7.5, '2027': 8.4 },
+                profit_consensus: { '2026': 291.2, '2027': 326.1 },
+              },
+            ],
+          };
+        }
+        if (args.view === 'rating') {
+          return {
+            data_success: true,
+            status: 'complete',
+            provider: 'zhiqiu_reports',
+            rows: [{ title: '渠道库存出清点评', org: '中信证券', rating: '买入', target_price: 102.0, published_at: '2026-12-08' }],
+          };
+        }
+        if (args.view === 'investor') {
+          return {
+            data_success: true,
+            status: 'complete',
+            provider: 'zhiqiu_transcript',
+            rows: [{ title: '2026年12月机构调研纪要', org: '五粮液投资者关系', published_at: '2026-12-07' }],
+          };
+        }
+        if (args.view === 'interaction') {
+          return {
+            data_success: true,
+            status: 'complete',
+            provider: 'zhiqiu_wechat',
+            rows: [{ title: '请问春节动销备货节奏如何？', org: '深交所互动易', published_at: '2026-12-06' }],
+          };
+        }
+      }
+      if (tool === 'get_stock_quote') {
+        return { data_success: true, status: 'complete', provider: 'tinysoft', rows: [{ close: 77.0, yclose: 76.59 }] };
+      }
+      return { data_success: true, status: 'complete', provider: 'mock', rows: [] };
+    },
+  };
+  const controller = createAssetDataHubController({ api, onChange: () => {} });
+  await controller.activate({ asset: '000858.SZ', assetType: 'stock', assetView: 'research' });
+  const dh = controller.state.data;
+  assert.equal(dh.operations.length, 2);
+  assert.equal(dh.consensusExpect?.target_price, 98.5);
+  assert.equal(dh.consensusRating.length, 1);
+  assert.equal(dh.consensusInvestor.length, 1);
+  assert.equal(dh.consensusInteraction.length, 1);
+
+  const vm = buildWindRailViewModel({ dh });
+  assert.ok(vm.consensus);
+  assert.equal(vm.consensus.targetPrice, '98.50');
+  assert.equal(vm.consensus.ratingLabel, '买入');
+  const html = renderWindRailBodyHtml(vm, { isDual: true });
+  assert.ok(html.includes('一致预期') && html.includes('98.50') && html.includes('26E') && html.includes('291亿'));
 });

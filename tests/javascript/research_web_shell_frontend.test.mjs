@@ -130,12 +130,6 @@ test('R1 workspace source contracts, shell-bridge models, and app.mjs routing ho
   assert.equal(typeof bridge.sidebarModel, 'function');
   assert.equal(typeof bridge.contextPanelModel, 'function');
 
-  const mdView = await import(url.pathToFileURL(path.join(rootDir, 'app/research_web/ui/market-dashboard-view.mjs')).href);
-  assert.equal(typeof mdView.marketDashboardViewModel, 'function');
-  assert.equal(typeof mdView.dashboardTabs, 'function');
-  assert.equal(typeof mdView.workbenchPage, 'function');
-  assert.equal(typeof mdView.dashboardPage, 'function');
-
   const fgModel = bridge.fingptWorkspaceModel({
     page: 'fingpt',
     state: { researchMode: 'agent', sourceScope: ['datahub', 'uploads'] },
@@ -153,38 +147,17 @@ test('R1 workspace source contracts, shell-bridge models, and app.mjs routing ho
 
   const mktCalModel = bridge.marketWorkspaceModel({
     route: { page: 'market', marketView: 'calendar' },
-    marketController: {
-      calendar: {
-        state: {
-          mode: 'week',
-          category: 'ipo',
-          market: 'ab',
-          events: { days: [{ date: '2026-10-12', items: [{ id: 'ev-1', title: '新股申购' }] }] },
-        },
-      },
-    },
+    calendarHtml: '<section class="market-calendar-page"><h1>财经日历</h1></section>',
   });
-  assert.equal(mktCalModel.calendarRows.length, 1);
-  assert.equal(mktCalModel.calendarRows[0].cells.title, '新股申购');
-  assert.deepEqual(
-    mktCalModel.quotesColumns.map((c) => c.key),
-    ['code', 'name', 'price', 'change_pct', 'volume'],
-  );
+  assert.equal(mktCalModel.activeView, 'calendar');
+  assert.equal(mktCalModel.legacyQuotesBanner, false);
+  assert.ok(mktCalModel.calendarHtml.includes('财经日历'));
 
-  const mktWbModel = bridge.marketWorkspaceModel({
-    route: { page: 'market', marketView: 'workbench' },
-    marketController: {
-      bootstrap: {
-        render: () =>
-          '<section class="md-workbench"><section class="md-initial-group"><h3>事件与交易日历</h3><p>读取日程</p><button data-market-daily-action="preview" data-market-daily-group="events">预检</button><button data-market-daily-action="execute" data-market-daily-group="events" disabled>导入</button><p role="status">尚未预检。</p></section><section class="md-initial-group"><h3>六维研究证据</h3><p>补证据</p><button data-market-daily-action="preview" data-market-daily-group="scores">预检</button><button data-market-daily-action="execute" data-market-daily-group="scores">执行一次性导入</button><p role="status">已完成预检</p></section></section>',
-      },
-    },
+  const mktLegacyQuotesModel = bridge.marketWorkspaceModel({
+    route: { page: 'market', marketView: 'quotes' },
   });
-  assert.equal(mktWbModel.dailyStatus.groups.length, 2);
-  assert.equal(mktWbModel.dailyStatus.groups[0].id, 'events');
-  assert.equal(mktWbModel.dailyStatus.groups[0].canExecute, false);
-  assert.equal(mktWbModel.dailyStatus.groups[1].id, 'scores');
-  assert.equal(mktWbModel.dailyStatus.groups[1].canExecute, true);
+  assert.equal(mktLegacyQuotesModel.activeView, 'dashboard');
+  assert.equal(mktLegacyQuotesModel.legacyQuotesBanner, true);
 
   const assetCapModel = bridge.assetWorkspaceModel({
     section: 'assets',
@@ -205,19 +178,24 @@ test('R1 workspace source contracts, shell-bridge models, and app.mjs routing ho
 
   const appSource = read('app/research_web/ui/app.mjs');
   assert.match(appSource, /state\.route\.page === 'fingpt' && state\.route\.clawView !== 'projects'/);
+  const shellLoaderSource = fs.readFileSync(
+    path.join(rootDir, 'app/research_web/ui/shell-loader.mjs'),
+    'utf8',
+  );
+  const shellBootSource = `${appSource}\n${shellLoaderSource}`;
   assert.equal(
-    appSource.includes('旧版降级模式'),
+    shellBootSource.includes('旧版降级模式'),
     false,
     'app.mjs must not render legacy fallback banner in browser sessions',
   );
   assert.equal(
-    appSource.includes("method: 'HEAD'"),
+    shellBootSource.includes("method: 'HEAD'"),
     false,
     'app.mjs shell-dist probe must use GET Range instead of HEAD (FastAPI static route returns 404 for HEAD)',
   );
   assert.ok(
-    appSource.includes("Range: 'bytes=0-0'") && appSource.includes('data-shell-unavailable="1"'),
-    'app.mjs must use Range GET probing and clean browser recovery screen when shell-dist is unavailable',
+    shellBootSource.includes("Range: 'bytes=0-0'") && shellBootSource.includes('data-shell-unavailable="1"'),
+    'app.mjs / shell-loader.mjs must use Range GET probing and clean browser recovery screen when shell-dist is unavailable',
   );
 
   const qDrafts = new Map([

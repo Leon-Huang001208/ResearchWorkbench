@@ -9,6 +9,13 @@ import { executeDataTool } from './datahub-client.mjs';
 import { safeLog } from './core.mjs';
 
 export const DEFAULT_ASSET_SYMBOL = '600519.SH';
+export const BENCHMARK_OVERLAY_PRESETS = Object.freeze([
+  { symbol: '', label: '叠加对比' },
+  { symbol: '000300.SH', label: '沪深300' },
+  { symbol: '000001.SH', label: '上证指数' },
+  { symbol: '399006.SZ', label: '创业板指' },
+  { symbol: '000688.SH', label: '科创50' },
+]);
 
 function randomRequestId(prefix = 'asset') {
   const suffix = globalThis.crypto?.randomUUID?.()?.replace(/-/g, '').slice(0, 12)
@@ -182,6 +189,28 @@ export function normalizeAssetSymbol(raw) {
 
 export function isCnEquitySymbol(symbol) {
   return /^[0-9]{6}\.(SH|SZ|BJ)$/.test(String(symbol || '').trim().toUpperCase());
+}
+
+/**
+ * Strip legacy exchange padding spaces around CJK / fullwidth characters
+ * (e.g. "五 粮 液" -> "五粮液", "万 科Ａ" -> "万科Ａ") while preserving
+ * normal spaces inside English / ASCII names (e.g. "S&P 500", "Apple Inc.").
+ */
+export function cleanSecurityName(raw) {
+  const text = String(raw ?? '').trim().replace(/\s+/g, ' ');
+  if (!text) return '';
+  return text.replace(
+    /(?<=[\u3400-\u9fff\uf900-\ufaff\uff01-\uff5e])\s+|\s+(?=[\u3400-\u9fff\uf900-\ufaff\uff01-\uff5e])/g,
+    '',
+  );
+}
+
+function normalizeQuoteRecord(row) {
+  if (!row || typeof row !== 'object') return row;
+  const next = { ...row };
+  if (typeof next['简称'] === 'string') next['简称'] = cleanSecurityName(next['简称']);
+  if (typeof next.name === 'string') next.name = cleanSecurityName(next.name);
+  return next;
 }
 
 /** Detect canonical asset type from symbol & optional explicit hint. */
@@ -685,6 +714,56 @@ export function isAShareTradingSession(now = new Date()) {
 }
 
 /** Merge a raw single-stock or market-snapshot quote row into a normalized quote object. */
+export function parseSinaFiveLevelOrderBook(rawText = '') {
+  const match = /"([^"]+)"/.exec(String(rawText || ''));
+  if (!match) return null;
+  const f = match[1].split(',');
+  if (f.length < 32) return null;
+  const yclose = toNum(f[2]);
+  const price = toNum(f[3]);
+  const bids = [];
+  const asks = [];
+  let totalBidLots = 0;
+  let totalAskLots = 0;
+  let maxLots = 0;
+  for (let i = 0; i < 5; i += 1) {
+    const bShares = toNum(f[10 + i * 2]) ?? 0;
+    const bPrice = toNum(f[11 + i * 2]);
+    const bLots = Math.round(bShares / 100);
+    if (bPrice !== null && bPrice > 0) {
+      bids.push({ level: i + 1, price: bPrice, shares: bShares, lots: bLots, amount: Number((bPrice * bShares).toFixed(2)) });
+      totalBidLots += bLots;
+      if (bLots > maxLots) maxLots = bLots;
+    }
+    const aShares = toNum(f[20 + i * 2]) ?? 0;
+    const aPrice = toNum(f[21 + i * 2]);
+    const aLots = Math.round(aShares / 100);
+    if (aPrice !== null && aPrice > 0) {
+      asks.push({ level: i + 1, price: aPrice, shares: aShares, lots: aLots, amount: Number((aPrice * aShares).toFixed(2)) });
+      totalAskLots += aLots;
+      if (aLots > maxLots) maxLots = aLots;
+    }
+  }
+  if (!bids.length && !asks.length) return null;
+  const totalLots = totalBidLots + totalAskLots;
+  const committeeDiffLots = totalBidLots - totalAskLots;
+  const committeeRatioPct = totalLots > 0 ? Number(((committeeDiffLots / totalLots) * 100).toFixed(2)) : null;
+  return {
+    name: cleanSecurityName(f[0]),
+    yclose,
+    price,
+    date: String(f[30] || '').trim(),
+    time: String(f[31] || '').trim(),
+    bids,
+    asks,
+    totalBidLots,
+    totalAskLots,
+    committeeDiffLots,
+    committeeRatioPct,
+    maxLots: Math.max(1, maxLots),
+  };
+}
+
 export function normalizeLiveQuotePatch(row, prev = {}, provider = '') {
   if (!row || typeof row !== 'object') return prev || {};
   const close = toNum(row.close ?? row.price ?? row['收盘']) ?? toNum(prev.close ?? prev.price);
@@ -710,11 +789,11 @@ export function normalizeLiveQuotePatch(row, prev = {}, provider = '') {
   const amount = toNum(row.amount ?? row.turnover ?? row['成交额']) ?? toNum(prev.amount);
   const dateStr =
     String(row['时间'] || row.date || row.trade_date || prev['时间'] || prev.date || '').slice(0, 10) || daysAgoYmd(0);
-  const cleanName = String(row.name || row['简称'] || prev.name || prev['简称'] || '').replace(/\s+/g, '');
+  const cleanName = cleanSecurityName(row.name || row['简称'] || prev.name || prev['简称'] || '');
   return {
     ...prev,
     ...row,
-    ...(cleanName ? { name: cleanName } : {}),
+    ...(cleanName ? { name: cleanName, '简称': cleanName } : {}),
     ...(close !== null ? { close, price: close } : {}),
     ...(open !== null ? { open } : {}),
     ...(high !== null ? { high } : {}),
@@ -852,6 +931,7 @@ function createEmptySnapshot(symbol = '', assetType = 'stock') {
     chartMode: resolvedType === 'fund' || resolvedType === 'etf' || resolvedType === 'bond' || resolvedType === 'commodity' ? 'line' : 'kline',
     quote: null,
     quoteMeta: null,
+    orderBook: null,
     klineRows: [],
     klineMeta: null,
     klineAdjustment: resolvedType === 'stock' ? DEFAULT_KLINE_ADJUSTMENT : 'none',
@@ -865,6 +945,14 @@ function createEmptySnapshot(symbol = '', assetType = 'stock') {
     activeTimeshareTimeline: null,
     profile: null,
     profileMeta: null,
+    operations: [],
+    operationsMeta: null,
+    consensusExpect: null,
+    consensusRating: [],
+    consensusInvestor: [],
+    consensusInteraction: [],
+    consensusMeta: null,
+    consensusQuietHours: false,
     fundProfile: [],
     fundHoldings: [],
     fundHoldingsMeta: null,
@@ -880,6 +968,8 @@ function createEmptySnapshot(symbol = '', assetType = 'stock') {
     marginLoadingMore: false,
     fundFlow: [],
     fundFlowMeta: null,
+    billboard: [],
+    billboardMeta: null,
     holdersSummary: null,
     holdersDetails: [],
     holdersMeta: null,
@@ -1002,7 +1092,14 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     previewTimeshareSymbol: '',
     previewTimeshareTimeline: null,
     previewTimeshareLoading: false,
+    benchmarkSymbol: '',
+    benchmarkName: '',
+    benchmarkBars: [],
+    benchmarkLoading: false,
+    benchmarkError: '',
   };
+  const benchmarkKlineCache = new Map();
+  let benchmarkGen = 0;
   let marketSnapshotMap = new Map();
   let marketSnapshotTs = 0;
   let marketSnapshotInflight = null;
@@ -1015,6 +1112,19 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
   const extendedMarginCache = new Map();
   const previewIntelCache = new Map();
   const extendedInflight = new Set();
+  let extendedNotifyTimer = null;
+
+  function notifyExtendedCoalesced() {
+    if (typeof globalThis.setTimeout !== 'function') {
+      onChange();
+      return;
+    }
+    if (extendedNotifyTimer !== null) return;
+    extendedNotifyTimer = globalThis.setTimeout(() => {
+      extendedNotifyTimer = null;
+      onChange();
+    }, 65);
+  }
 
   function getOrCreateCache(symbol, assetType) {
     const key = `${assetType}:${symbol}`;
@@ -1050,15 +1160,20 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
   const marketQueueLow = [];
   let marketLaneActive = false;
 
+  const isCnEtfSymbol = (sym) => /^(?:5[168][0-9]{4}\.SH|159[0-9]{3}\.SZ)$/i.test(String(sym || '').trim());
+
   const isTinysoftMarketCall = (toolName, args) =>
     toolName === 'get_stock_kline'
     || toolName === 'get_index_kline'
-    || (toolName === 'get_stock_quote' && args?.exchange !== 'ALL')
-    || (toolName === 'get_index_quote' && Boolean(args?.begin));
+    || (toolName === 'get_stock_quote' && args?.exchange !== 'ALL' && args?.view !== 'sina_source')
+    || (toolName === 'get_index_quote' && Boolean(args?.begin))
+    || (toolName === 'get_fund_quote' && Boolean(args?.begin))
+    || (toolName === 'get_fund_kline' && Boolean(args?.period));
 
   const supportsIntradayFor = (sym, type) =>
     (type === 'stock' && isCnEquitySymbol(sym))
-    || (type === 'index' && /\.(SH|SZ|BJ)$/i.test(String(sym || '')));
+    || (type === 'index' && /\.(SH|SZ|BJ)$/i.test(String(sym || '')))
+    || (type === 'etf' && isCnEtfSymbol(sym));
 
   const isProviderBusyResult = (res) => {
     if (!res || res.ok) return false;
@@ -1207,7 +1322,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           if (bars.length) {
             const firstBar = res.rows?.[0] || {};
             if (!entry.quote && firstBar['简称']) {
-              entry.profile = { ...(entry.profile || {}), SECURITY_NAME_ABBR: String(firstBar['简称']).trim() };
+              entry.profile = { ...(entry.profile || {}), SECURITY_NAME_ABBR: cleanSecurityName(firstBar['简称']) };
             }
             const meta = {
               provider: res.provider,
@@ -1378,7 +1493,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       })(),
       (async () => {
         try {
-          const res = await callTool('get_fund_detail', { asset: symbol }, { scope: 'market', refresh, signal });
+          const res = await callTool('get_fund_detail', { asset: symbol, dataset: 'profile' }, { scope: 'market', refresh, signal });
           if (!isCurrent()) return;
           if (res.ok && res.rows.length) {
             entry.fundProfile = res.rows;
@@ -1464,6 +1579,10 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           if (res.ok && res.rows.length) {
             const bars = normalizeKlineRows(res.rows, symbol);
             if (bars.length) {
+              const firstName = cleanSecurityName(res.rows?.[0]?.['简称'] || res.rows?.[0]?.name || '');
+              if (firstName && !entry.profile?.SECURITY_NAME_ABBR) {
+                entry.profile = { ...(entry.profile || {}), SECURITY_NAME_ABBR: firstName };
+              }
               const hasOhlcSpread = bars.some((b) => b.high !== b.low || b.open !== b.close);
               entry.chartMode = hasOhlcSpread ? 'kline' : 'line';
               entry.klineRows = bars;
@@ -1553,7 +1672,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           const res = await callTool('get_stock_quote', { assets: [symbol] }, { scope: 'market', refresh, signal });
           if (!isCurrent()) return;
           if (res.ok && res.rows.length) {
-            entry.quote = res.rows[0];
+            entry.quote = normalizeQuoteRecord(res.rows[0]);
             entry.quoteMeta = { provider: res.provider, asOf: res.asOf, status: res.status };
             delete entry.errors.quote;
           } else {
@@ -1657,13 +1776,17 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       (async () => {
         try {
           const res = await callTool(
-            'get_stock_company_profile',
+            'get_stock_profile',
             { asset: symbol, dataset: 'profile' },
             { scope: 'market', refresh, signal },
           );
           if (!isCurrent()) return;
           if (res.ok && res.rows.length) {
-            entry.profile = res.rows[0];
+            const prof = { ...res.rows[0] };
+            if (typeof prof.SECURITY_NAME_ABBR === 'string') {
+              prof.SECURITY_NAME_ABBR = cleanSecurityName(prof.SECURITY_NAME_ABBR);
+            }
+            entry.profile = prof;
             entry.profileMeta = { provider: res.provider, asOf: res.asOf, status: res.status };
             delete entry.errors.profile;
           } else {
@@ -1672,9 +1795,72 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         } catch (err) {
           if (!isCurrent()) return;
           entry.errors.profile = err?.message || '公司资料读取失败';
-          safeLog('asset_datahub_tool_failed', { tool: 'get_stock_company_profile', status: err?.code || 'failed' });
+          safeLog('asset_datahub_tool_failed', { tool: 'get_stock_profile', status: err?.code || 'failed' });
         }
       })(),
+      (async () => {
+        try {
+          const res = await callTool(
+            'get_stock_profile',
+            { asset: symbol, dataset: 'operations' },
+            { scope: 'market', refresh, signal },
+          );
+          if (!isCurrent()) return;
+          if (res.ok && Array.isArray(res.rows)) {
+            const validOps = res.rows.filter(
+              (r) => r && typeof r === 'object' && (r.MAINPOINT_CONTENT || r.KEY_CLASSIF || r.KEYWORD),
+            );
+            if (validOps.length) {
+              entry.operations = validOps;
+              entry.operationsMeta = { provider: res.provider, asOf: res.asOf, status: res.status };
+            }
+          }
+        } catch {
+          /* Non-fatal: F10 operating highlights are supplemental */
+        }
+      })(),
+      ...(symbol.endsWith('.SH') || symbol.endsWith('.SZ') || symbol.endsWith('.BJ')
+        ? [
+            (async () => {
+              try {
+                const res = await callTool(
+                  'get_stock_consensus',
+                  { asset: symbol, view: 'expect' },
+                  { scope: 'intel', refresh, signal },
+                );
+                if (!isCurrent()) return;
+                if (res.ok && Array.isArray(res.rows) && res.rows.length) {
+                  entry.consensusExpect = res.rows[0];
+                  entry.consensusMeta = { provider: res.provider, asOf: res.asOf, status: res.status };
+                  entry.consensusQuietHours = false;
+                }
+              } catch (err) {
+                if (!isCurrent()) return;
+                const code = String(err?.code || err?.message || '').toLowerCase();
+                if (code.includes('quiet') || err?.status === 500 || code === 'internal_error') {
+                  entry.consensusQuietHours = true;
+                }
+              }
+            })(),
+          ]
+        : []),
+      ...(symbol.endsWith('.SH') || symbol.endsWith('.SZ')
+        ? [
+            (async () => {
+              try {
+                const res = await callTool(
+                  'get_stock_quote',
+                  { assets: [symbol], view: 'sina_source' },
+                  { scope: 'market', refresh, signal },
+                );
+                if (!isCurrent()) return;
+                const text = res.ok && res.rows?.length ? res.rows[0]?.text || '' : '';
+                const parsed = parseSinaFiveLevelOrderBook(text);
+                if (parsed) entry.orderBook = parsed;
+              } catch { /* Non-fatal: five-level order book is supplemental */ }
+            })(),
+          ]
+        : []),
       (async () => {
         try {
           const res = await callTool(
@@ -1718,7 +1904,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           fundTasks.push(
             (async () => {
               try {
-                const res = await callTool('get_fund_holdings', { asset: symbol }, { scope: 'market', refresh, signal });
+                const res = await callTool('get_fund_detail', { asset: symbol, dataset: 'holdings' }, { scope: 'market', refresh, signal });
                 if (!isCurrent()) return;
                 if (res.ok && res.rows.length) {
                   entry.fundHoldings = res.rows;
@@ -1730,7 +1916,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               } catch (err) {
                 if (!isCurrent()) return;
                 entry.errors.fundHoldings = err?.message || '基金持仓读取失败';
-                safeLog('asset_datahub_tool_failed', { tool: 'get_fund_holdings', status: err?.code || 'failed' });
+                safeLog('asset_datahub_tool_failed', { tool: 'get_fund_detail', status: err?.code || 'failed' });
               }
             })(),
           );
@@ -1808,8 +1994,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         (async () => {
           const callMarginChunk = async (startDate, endDate) => {
             let res = await callTool(
-              'get_stock_margin_trading',
-              { asset: symbol, start_date: startDate, end_date: endDate },
+              'get_stock_flow_margin',
+              { asset: symbol, dataset: 'margin_trading', start_date: startDate, end_date: endDate },
               { scope: 'market', refresh, signal },
             );
             if (!isCurrent()) return null;
@@ -1817,8 +2003,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               await delayMs(450);
               if (!isCurrent()) return null;
               res = await callTool(
-                'get_stock_margin_trading',
-                { asset: symbol, start_date: startDate, end_date: endDate },
+                'get_stock_flow_margin',
+                { asset: symbol, dataset: 'margin_trading', start_date: startDate, end_date: endDate },
                 { scope: 'market', refresh, signal },
               );
             }
@@ -1849,13 +2035,13 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             if (!isCurrent()) return;
             if (isBusyLimitation(err?.message)) transientBusy = true;
             entry.errors.margin = err?.message || '两融数据读取失败';
-            safeLog('asset_datahub_tool_failed', { tool: 'get_stock_margin_trading', status: err?.code || 'failed' });
+            safeLog('asset_datahub_tool_failed', { tool: 'get_stock_flow_margin', status: err?.code || 'failed' });
           }
 
           try {
             const res = await callTool(
-              'get_stock_fund_flow',
-              { asset: symbol, start_date: start30, end_date: today },
+              'get_stock_flow_margin',
+              { asset: symbol, dataset: 'fund_flow', start_date: start30, end_date: today },
               { scope: 'market', refresh, signal },
             );
             if (!isCurrent()) return;
@@ -1869,7 +2055,29 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           } catch (err) {
             if (!isCurrent()) return;
             entry.errors.fundFlow = err?.message || '资金流读取失败';
-            safeLog('asset_datahub_tool_failed', { tool: 'get_stock_fund_flow', status: err?.code || 'failed' });
+            safeLog('asset_datahub_tool_failed', { tool: 'get_stock_flow_margin', status: err?.code || 'failed' });
+          }
+
+          try {
+            const bb = await callTool(
+              'get_stock_board',
+              { asset: symbol, dataset: 'billboard', page: 1 },
+              { scope: 'market', refresh, signal },
+            );
+            if (!isCurrent()) return;
+            if (bb.ok && bb.rows.length) {
+              entry.billboard = bb.rows;
+              entry.billboardMeta = { provider: bb.provider, asOf: bb.asOf, status: bb.status };
+              delete entry.errors.billboard;
+              syncSnapshot(entry);
+            } else {
+              entry.billboard = [];
+              entry.errors.billboard = bb.limitation || '近期无龙虎榜上榜记录';
+            }
+          } catch (err) {
+            if (!isCurrent()) return;
+            entry.errors.billboard = err?.message || '龙虎榜数据读取失败';
+            safeLog('asset_datahub_tool_failed', { tool: 'get_stock_board', status: err?.code || 'failed' });
           }
         })(),
       );
@@ -1878,7 +2086,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         (async () => {
           const callWithBusyRetry = async (dataset) => {
             let res = await callTool(
-              'get_stock_equity_holders',
+              'get_stock_holders_events',
               { asset: symbol, dataset },
               { scope: 'market', refresh, signal },
             );
@@ -1887,7 +2095,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               await delayMs(450);
               if (!isCurrent()) return null;
               res = await callTool(
-                'get_stock_equity_holders',
+                'get_stock_holders_events',
                 { asset: symbol, dataset },
                 { scope: 'market', refresh, signal },
               );
@@ -1911,7 +2119,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             if (!isCurrent()) return;
             if (isBusyLimitation(err?.message)) transientBusy = true;
             entry.errors.holdersSummary = err?.message || '前十汇总读取失败';
-            safeLog('asset_datahub_tool_failed', { tool: 'get_stock_equity_holders', status: err?.code || 'failed' });
+            safeLog('asset_datahub_tool_failed', { tool: 'get_stock_holders_events', status: err?.code || 'failed' });
           }
 
           try {
@@ -1929,7 +2137,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             if (!isCurrent()) return;
             if (isBusyLimitation(err?.message)) transientBusy = true;
             entry.errors.holdersDetails = err?.message || '十大股东明细读取失败';
-            safeLog('asset_datahub_tool_failed', { tool: 'get_stock_equity_holders', status: err?.code || 'failed' });
+            safeLog('asset_datahub_tool_failed', { tool: 'get_stock_holders_events', status: err?.code || 'failed' });
           }
         })(),
       );
@@ -1938,7 +2146,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         (async () => {
           try {
             const res = await callTool(
-              'get_stock_news',
+              'get_financial_news',
               { asset: symbol, limit: 50 },
               { scope: 'intel', refresh, signal },
             );
@@ -1963,18 +2171,18 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           } catch (err) {
             if (!isCurrent()) return;
             entry.errors.news = err?.message || '个股资讯读取失败';
-            safeLog('asset_datahub_tool_failed', { tool: 'get_stock_news', status: err?.code || 'failed' });
+            safeLog('asset_datahub_tool_failed', { tool: 'get_financial_news', status: err?.code || 'failed' });
           }
         })(),
       );
     } else if (topic === 'announcements') {
       tasks.push(
         (async () => {
-          // Prefer paginated EastMoney disclosures (20/page, no 31-day cap); fallback to get_company_announcements.
+          // Prefer paginated EastMoney disclosures (20/page, no 31-day cap); fallback to gangtise view.
           try {
             const disc = await callTool(
-              'get_stock_disclosure',
-              { asset: symbol, dataset: 'list', page: 1 },
+              'search_announcements',
+              { asset: symbol, view: 'disclosure_list', page: 1 },
               { scope: 'intel', refresh, signal },
             );
             if (!isCurrent()) return;
@@ -1988,12 +2196,12 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               return;
             }
           } catch {
-            // Fall through to get_company_announcements.
+            // Fall through to gangtise view.
           }
           try {
             const res = await callTool(
-              'get_company_announcements',
-              { asset: symbol, start_date: start30, end_date: today, top_k: 50 },
+              'search_announcements',
+              { asset: symbol, view: 'gangtise', start_date: start30, end_date: today, limit: 50 },
               { scope: 'intel', refresh, signal },
             );
             if (!isCurrent()) return;
@@ -2011,19 +2219,33 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             if (!isCurrent()) return;
             entry.announcementsHasMore = false;
             entry.errors.announcements = err?.message || '公司公告读取失败';
-            safeLog('asset_datahub_tool_failed', { tool: 'get_company_announcements', status: err?.code || 'failed' });
+            safeLog('asset_datahub_tool_failed', { tool: 'search_announcements', status: err?.code || 'failed' });
           }
         })(),
       );
     } else if (topic === 'research') {
       tasks.push(
         (async () => {
-          try {
-            const w1 = await callTool(
+          const fetchWindow = async (startDate, endDate) => {
+            try {
+              const res = await callTool(
+                'search_research_reports',
+                { asset: symbol, start_date: startDate, end_date: endDate, limit: 30 },
+                { scope: 'intel', refresh, signal },
+              );
+              if (res.ok && res.rows.length) return res;
+            } catch (err) {
+              if (signal?.aborted) throw err;
+            }
+            if (!isCurrent()) return { ok: false, rows: [] };
+            return callTool(
               'search_research_reports',
-              { asset: symbol, start_date: daysAgoYmd(29), end_date: today, limit: 30 },
+              { asset: symbol, source: 'gangtise', start_date: startDate, end_date: endDate, limit: 30 },
               { scope: 'intel', refresh, signal },
             );
+          };
+          try {
+            const w1 = await fetchWindow(daysAgoYmd(29), today);
             if (!isCurrent()) return;
             if (w1.ok && w1.rows.length) {
               entry.research = mergeUniqueResearch([], w1.rows);
@@ -2034,11 +2256,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             } else {
               entry.researchDaysLoaded = 30;
             }
-            const w2 = await callTool(
-              'search_research_reports',
-              { asset: symbol, start_date: daysAgoYmd(59), end_date: daysAgoYmd(30), limit: 30 },
-              { scope: 'intel', refresh, signal },
-            );
+            const w2 = await fetchWindow(daysAgoYmd(59), daysAgoYmd(30));
             if (!isCurrent()) return;
             entry.researchDaysLoaded = 60;
             if (w2.ok && w2.rows.length) {
@@ -2056,6 +2274,44 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             }
             safeLog('asset_datahub_tool_failed', { tool: 'search_research_reports', status: err?.code || 'failed' });
           }
+        })(),
+        (async () => {
+          const loadConsensusView = async (view, extra = {}) => {
+            try {
+              const res = await callTool(
+                'get_stock_consensus',
+                { asset: symbol, view, ...extra },
+                { scope: 'intel', refresh, signal },
+              );
+              if (!isCurrent()) return null;
+              if (res.ok && Array.isArray(res.rows)) {
+                entry.consensusQuietHours = false;
+                if (res.rows.length) {
+                  entry.consensusMeta = { provider: res.provider, asOf: res.asOf, status: res.status };
+                }
+                return res.rows;
+              }
+              return null;
+            } catch (err) {
+              if (!isCurrent()) return null;
+              const code = String(err?.code || err?.message || '').toLowerCase();
+              if (code.includes('quiet') || err?.status === 500 || code === 'internal_error') {
+                entry.consensusQuietHours = true;
+              }
+              return null;
+            }
+          };
+          const [expRows, ratingRows, investorRows, interRows] = await Promise.all([
+            entry.consensusExpect && !refresh ? Promise.resolve([entry.consensusExpect]) : loadConsensusView('expect'),
+            loadConsensusView('rating', { limit: 12 }),
+            loadConsensusView('investor', { limit: 10 }),
+            loadConsensusView('interaction', { limit: 10 }),
+          ]);
+          if (!isCurrent()) return;
+          if (expRows?.length) entry.consensusExpect = expRows[0];
+          if (ratingRows?.length) entry.consensusRating = ratingRows;
+          if (investorRows?.length) entry.consensusInvestor = investorRows;
+          if (interRows?.length) entry.consensusInteraction = interRows;
         })(),
       );
     }
@@ -2179,7 +2435,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     return {
       symbol: sym,
       code: sym.split('.')[0] || String(hit?.code || ''),
-      name: String(hit?.name || fallbackName || sym).replace(/\s+/g, ''),
+      name: cleanSecurityName(hit?.name || fallbackName || sym),
       price,
       change,
       change_pct: toNum(hit?.change_pct),
@@ -2246,7 +2502,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     const task = (async () => {
       try {
         const res = await callTool(
-          'get_index_basicinfo',
+          'get_index_profile',
           { kind: normalizedKind },
           { scope: 'market', refresh },
         );
@@ -2506,7 +2762,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         const kind = board.kind === 'industry' ? 'industry' : 'concept';
         const boardId = String(board.board_id || id).trim();
         const [membersRes, snap] = await Promise.all([
-          callTool('get_index_basicinfo', { kind, board_id: boardId }, { scope: 'market', refresh }),
+          callTool('get_index_profile', { kind, board_id: boardId }, { scope: 'market', refresh }),
           ensureMarketSnapshot({ refresh }),
         ]);
 
@@ -2685,7 +2941,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           );
           if (ticket !== watchlistGen || controller.signal.aborted) return;
           if (res.ok && res.rows.length) {
-            const row = res.rows[0];
+            const row = normalizeQuoteRecord(res.rows[0]);
             watchlistQuoteCache.set(sym, { row, provider: res.provider, ts: Date.now() });
             state.watchlistQuotes = { ...state.watchlistQuotes, [sym]: { ...row, _provider: res.provider } };
             if (state.previewSymbol === sym && state.previewBars.length) {
@@ -2849,11 +3105,24 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             const points = bars.map((r) => toNum(r?.close)).filter((v) => v !== null).slice(-20);
             if (points.length >= 2) {
               extendedSparklineCache.set(sym, { points, ts: Date.now() });
-              if (!previewKlineCache.has(sym) && bars.length) {
-                previewKlineCache.set(sym, bars.slice(-60));
+              if (bars.length) {
+                const recent =
+                  type === 'stock'
+                    ? appendLivePreviewBar(
+                        bars.slice(-60),
+                        state.watchlistQuotes[sym] || marketSnapshotMap?.get(sym) || null,
+                        sym,
+                      )
+                    : bars.slice(-60);
+                if (!previewKlineCache.has(sym)) {
+                  previewKlineCache.set(sym, recent);
+                }
+                if (state.previewSymbol === sym && (!Array.isArray(state.previewBars) || state.previewBars.length < 2)) {
+                  state.previewBars = recent;
+                }
               }
               mergeExt(sym, { sparkline: points });
-              onChange();
+              notifyExtendedCoalesced();
             }
           } catch {
             safeLog('watchlist_sparkline_failed', { symbol: sym });
@@ -2876,7 +3145,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         const key = `prof:${sym}`;
         if (extendedInflight.has(key)) continue;
         extendedInflight.add(key);
-        void callTool('get_stock_company_profile', { asset: sym, dataset: 'profile' }, { scope: 'market', refresh: false })
+        void callTool('get_stock_profile', { asset: sym, dataset: 'profile' }, { scope: 'market', refresh: false })
           .then((res) => {
             const row = res.ok && Array.isArray(res.rows) ? res.rows[0] : null;
             const industry = String(
@@ -2885,7 +3154,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             if (industry) {
               extendedProfileCache.set(sym, { industry, ts: Date.now() });
               mergeExt(sym, { industry });
-              onChange();
+              notifyExtendedCoalesced();
             }
           })
           .catch(() => {
@@ -2909,8 +3178,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         if (extendedInflight.has(key)) continue;
         extendedInflight.add(key);
         void callTool(
-          'get_stock_margin_trading',
-          { asset: sym, start_date: daysAgoYmd(20), end_date: daysAgoYmd(0) },
+          'get_stock_flow_margin',
+          { asset: sym, dataset: 'margin_trading', start_date: daysAgoYmd(20), end_date: daysAgoYmd(0) },
           { scope: 'market', refresh: false },
         )
           .then((res) => {
@@ -2923,7 +3192,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             };
             extendedMarginCache.set(sym, { data, ts: Date.now() });
             mergeExt(sym, data);
-            onChange();
+            notifyExtendedCoalesced();
           })
           .catch(() => {
             safeLog('watchlist_margin_failed', { symbol: sym });
@@ -2985,7 +3254,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     try {
       let rows = [];
       if (mode === 'news') {
-        const res = await callTool('get_stock_news', { asset: sym, limit: 20 }, { scope: 'intel', refresh });
+        const res = await callTool('get_financial_news', { asset: sym, limit: 20 }, { scope: 'intel', refresh });
         if (res.ok && Array.isArray(res.rows)) {
           const stockName =
             state.watchlistQuotes[sym]?.name ||
@@ -2999,8 +3268,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       } else if (mode === 'announcements') {
         try {
           const disc = await callTool(
-            'get_stock_disclosure',
-            { asset: sym, dataset: 'list', page: 1 },
+            'search_announcements',
+            { asset: sym, view: 'disclosure_list', page: 1 },
             { scope: 'intel', refresh },
           );
           if (disc.ok && Array.isArray(disc.rows) && disc.rows.length) {
@@ -3011,16 +3280,16 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         }
         if (!rows.length) {
           const fallback = await callTool(
-            'get_company_announcements',
-            { asset: sym, start_date: daysAgoYmd(30), end_date: daysAgoYmd(0), limit: 8 },
+            'search_announcements',
+            { asset: sym, view: 'gangtise', start_date: daysAgoYmd(30), end_date: daysAgoYmd(0), limit: 8 },
             { scope: 'intel', refresh },
           );
           if (fallback.ok && Array.isArray(fallback.rows)) rows = fallback.rows;
         }
       } else if (mode === 'fundFlow') {
         const res = await callTool(
-          'get_stock_fund_flow',
-          { asset: sym, start_date: daysAgoYmd(25), end_date: daysAgoYmd(0) },
+          'get_stock_flow_margin',
+          { asset: sym, dataset: 'fund_flow', start_date: daysAgoYmd(25), end_date: daysAgoYmd(0) },
           { scope: 'market', refresh },
         );
         if (res.ok && Array.isArray(res.rows)) rows = res.rows;
@@ -3195,29 +3464,30 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
 
     const today = daysAgoYmd(0);
     const isIndex = type === 'index';
+    const isEtf = type === 'etf';
+    const quoteTool = isIndex ? 'get_index_quote' : isEtf ? 'get_fund_quote' : 'get_stock_quote';
+    const klineTool = isIndex ? 'get_index_kline' : isEtf ? 'get_fund_kline' : 'get_stock_kline';
+    const quoteArgs = isIndex
+      ? { index: sym, begin: `${today} 09:25:00`, end: `${today} 15:00:00` }
+      : isEtf
+        ? { windcode: sym, begin: `${today} 09:25:00`, end: `${today} 15:00:00` }
+        : { assets: [sym], begin: `${today} 09:25:00`, end: `${today} 15:00:00` };
+    const klineArgs1m = isIndex
+      ? { index: sym, start_date: daysAgoYmd(7), end_date: today, period: '1m' }
+      : isEtf
+        ? { windcode: sym, start_date: daysAgoYmd(7), end_date: today, period: '1m' }
+        : { asset: sym, start_date: daysAgoYmd(7), end_date: today, period: '1m' };
     const task = (async () => {
       try {
         let rows = [];
         try {
-          const res = await callTool(
-            isIndex ? 'get_index_quote' : 'get_stock_quote',
-            isIndex
-              ? { index: sym, begin: `${today} 09:25:00`, end: `${today} 15:00:00` }
-              : { assets: [sym], begin: `${today} 09:25:00`, end: `${today} 15:00:00` },
-            { scope: 'market', refresh, priority: 'high' },
-          );
+          const res = await callTool(quoteTool, quoteArgs, { scope: 'market', refresh, priority: 'high' });
           if (res.ok && res.rows.length) rows = normalizeMinuteBars(res.rows, sym);
         } catch {
           rows = [];
         }
         if (!rows.length && ticket === previewTsGen) {
-          const res = await callTool(
-            isIndex ? 'get_index_kline' : 'get_stock_kline',
-            isIndex
-              ? { index: sym, start_date: daysAgoYmd(7), end_date: today, period: '1m' }
-              : { asset: sym, start_date: daysAgoYmd(7), end_date: today, period: '1m' },
-            { scope: 'market', refresh: false, priority: 'high' },
-          );
+          const res = await callTool(klineTool, klineArgs1m, { scope: 'market', refresh: false, priority: 'high' });
           if (res.ok && res.rows.length) rows = normalizeMinuteBars(res.rows, sym);
         }
         const timeline = rows.length ? buildIntradayTimeline(rows, { prevClose: prevCloseRef, multiDay: false, days: 1 }) : null;
@@ -3437,6 +3707,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
 
     if (!supportsIntradayFor(sym, assetType) || !INTRADAY_PERIODS.includes(period)) return false;
     const isIndex = assetType === 'index';
+    const isEtf = assetType === 'etf';
 
     if (period === 'multiday') {
       entry.multidayCount = Math.max(2, Math.min(10, multidayDays || entry.multidayCount || 5));
@@ -3504,13 +3775,17 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       let rows = [];
       let provider = 'tinysoft';
       let lastBusy = false;
+      const quoteTool = isIndex ? 'get_index_quote' : isEtf ? 'get_fund_quote' : 'get_stock_quote';
+      const klineTool = isIndex ? 'get_index_kline' : isEtf ? 'get_fund_kline' : 'get_stock_kline';
       if (period === 'timeshare') {
         try {
           const res = await callTool(
-            isIndex ? 'get_index_quote' : 'get_stock_quote',
+            quoteTool,
             isIndex
               ? { index: sym, begin: `${today} 09:25:00`, end: `${today} 15:00:00` }
-              : { assets: [sym], begin: `${today} 09:25:00`, end: `${today} 15:00:00` },
+              : isEtf
+                ? { windcode: sym, begin: `${today} 09:25:00`, end: `${today} 15:00:00` }
+                : { assets: [sym], begin: `${today} 09:25:00`, end: `${today} 15:00:00` },
             callOpts,
           );
           if (res.skipped) return false;
@@ -3526,10 +3801,12 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         // Fallback on weekends / pre-open / holidays: fetch recent 1m bars and display latest trading day
         if (!rows.length && !background && ticket === generation && !signal?.aborted) {
           const res = await callTool(
-            isIndex ? 'get_index_kline' : 'get_stock_kline',
+            klineTool,
             isIndex
               ? { index: sym, start_date: daysAgoYmd(7), end_date: today, period: '1m' }
-              : { asset: sym, start_date: daysAgoYmd(7), end_date: today, period: '1m' },
+              : isEtf
+                ? { windcode: sym, start_date: daysAgoYmd(7), end_date: today, period: '1m' }
+                : { asset: sym, start_date: daysAgoYmd(7), end_date: today, period: '1m' },
             { scope: 'market', refresh: false, signal, priority: 'high' },
           );
           if (isProviderBusyResult(res)) lastBusy = true;
@@ -3542,10 +3819,12 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       } else if (period === 'multiday') {
         // Fetch ~22 calendar days once (~14+ trading days) so switching 2日..10日 is instant from memory cache.
         const res = await callTool(
-          isIndex ? 'get_index_kline' : 'get_stock_kline',
+          klineTool,
           isIndex
             ? { index: sym, start_date: daysAgoYmd(22), end_date: today, period: '1m' }
-            : { asset: sym, start_date: daysAgoYmd(22), end_date: today, period: '1m' },
+            : isEtf
+              ? { windcode: sym, start_date: daysAgoYmd(22), end_date: today, period: '1m' }
+              : { asset: sym, start_date: daysAgoYmd(22), end_date: today, period: '1m' },
           callOpts,
         );
         if (res.skipped) return false;
@@ -3558,16 +3837,18 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       } else {
         const lookback = MINUTE_LOOKBACK_DAYS[period] || 30;
         const res = await callTool(
-          isIndex ? 'get_index_kline' : 'get_stock_kline',
+          klineTool,
           isIndex
             ? { index: sym, start_date: daysAgoYmd(lookback), end_date: today, period }
-            : {
-                asset: sym,
-                start_date: daysAgoYmd(lookback),
-                end_date: today,
-                period,
-                ...(adj !== 'none' ? { adjustment: adj } : {}),
-              },
+            : isEtf
+              ? { windcode: sym, start_date: daysAgoYmd(lookback), end_date: today, period }
+              : {
+                  asset: sym,
+                  start_date: daysAgoYmd(lookback),
+                  end_date: today,
+                  period,
+                  ...(adj !== 'none' ? { adjustment: adj } : {}),
+                },
           callOpts,
         );
         if (res.skipped) return false;
@@ -3692,8 +3973,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     syncSnapshot(entry);
     try {
       const disc = await callTool(
-        'get_stock_disclosure',
-        { asset: sym, dataset: 'list', page: nextPage },
+        'search_announcements',
+        { asset: sym, view: 'disclosure_list', page: nextPage },
         { scope: 'intel', refresh: false, signal },
       );
       if (ticket !== generation || signal?.aborted) return false;
@@ -3709,7 +3990,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       entry.announcementsHasMore = false;
       return false;
     } catch (err) {
-      safeLog('asset_datahub_tool_failed', { tool: 'get_stock_disclosure', status: err?.code || 'failed' });
+      safeLog('asset_datahub_tool_failed', { tool: 'search_announcements', status: err?.code || 'failed' });
       return false;
     } finally {
       entry.announcementsLoadingMore = false;
@@ -3736,8 +4017,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     syncSnapshot(entry);
     try {
       const res = await callTool(
-        'get_stock_margin_trading',
-        { asset: sym, start_date: nextStart, end_date: nextEnd },
+        'get_stock_flow_margin',
+        { asset: sym, dataset: 'margin_trading', start_date: nextStart, end_date: nextEnd },
         { scope: 'market', refresh: false, signal },
       );
       if (ticket !== generation || signal?.aborted) return false;
@@ -3749,7 +4030,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       }
       return false;
     } catch (err) {
-      safeLog('asset_datahub_tool_failed', { tool: 'get_stock_margin_trading', status: err?.code || 'failed' });
+      safeLog('asset_datahub_tool_failed', { tool: 'get_stock_flow_margin', status: err?.code || 'failed' });
       return false;
     } finally {
       entry.marginLoadingMore = false;
@@ -3775,11 +4056,23 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     entry.researchLoadingMore = true;
     syncSnapshot(entry);
     try {
-      const res = await callTool(
-        'search_research_reports',
-        { asset: sym, start_date: nextStart, end_date: nextEnd, limit: 30 },
-        { scope: 'intel', refresh: false, signal },
-      );
+      let res = { ok: false, rows: [] };
+      try {
+        res = await callTool(
+          'search_research_reports',
+          { asset: sym, start_date: nextStart, end_date: nextEnd, limit: 30 },
+          { scope: 'intel', refresh: false, signal },
+        );
+      } catch (firstErr) {
+        if (signal?.aborted) throw firstErr;
+      }
+      if ((!res.ok || !res.rows.length) && ticket === generation && !signal?.aborted) {
+        res = await callTool(
+          'search_research_reports',
+          { asset: sym, source: 'gangtise', start_date: nextStart, end_date: nextEnd, limit: 30 },
+          { scope: 'intel', refresh: false, signal },
+        );
+      }
       if (ticket !== generation || signal?.aborted) return false;
       entry.researchDaysLoaded = loadedDays + 30;
       if (res.ok && res.rows.length) {
@@ -3824,6 +4117,17 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         stockEntry.quote = normalizeLiveQuotePatch(res.rows[0], stockEntry.quote || {}, res.provider || 'tinysoft');
         stockEntry.quoteMeta = { provider: res.provider, asOf: res.asOf, status: res.status };
         if (state.symbol === sym && state.assetType === 'stock') {
+          if (sym.endsWith('.SH') || sym.endsWith('.SZ')) {
+            callTool('get_stock_quote', { assets: [sym], view: 'sina_source' }, { scope: 'market', refresh: true })
+              .then((obRes) => {
+                const parsed = obRes?.ok && obRes.rows?.length ? parseSinaFiveLevelOrderBook(obRes.rows[0]?.text || '') : null;
+                if (parsed && state.symbol === sym && state.assetType === 'stock') {
+                  stockEntry.orderBook = parsed;
+                  syncSnapshot(stockEntry);
+                }
+              })
+              .catch(() => {});
+          }
           syncSnapshot(stockEntry);
           return merged;
         }
@@ -3898,13 +4202,150 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         changedQuotes = true;
       }
     }
+    if (state.benchmarkSymbol && state.benchmarkBars.length && snap.has(state.benchmarkSymbol)) {
+      const hit = snap.get(state.benchmarkSymbol);
+      const stitched = appendLivePreviewBar(
+        state.benchmarkBars,
+        normalizeLiveQuotePatch({ ...hit, date: todayStr, '时间': todayStr }, state.watchlistQuotes[state.benchmarkSymbol] || {}),
+        state.benchmarkSymbol,
+      );
+      if (stitched !== state.benchmarkBars) {
+        state.benchmarkBars = stitched;
+        const prevCache = benchmarkKlineCache.get(state.benchmarkSymbol);
+        if (prevCache) benchmarkKlineCache.set(state.benchmarkSymbol, { ...prevCache, bars: stitched });
+        changedQuotes = true;
+      }
+    }
     if (changedQuotes || changedExt) onChange();
     return snap;
+  }
+
+  async function setBenchmarkOverlay(rawSymbol = '', customLabel = '') {
+    const sym = normalizeAssetSymbol(rawSymbol);
+    const ticket = ++benchmarkGen;
+    if (!sym) {
+      if (state.benchmarkSymbol || state.benchmarkBars.length || state.benchmarkLoading || state.benchmarkError) {
+        state.benchmarkSymbol = '';
+        state.benchmarkName = '';
+        state.benchmarkBars = [];
+        state.benchmarkLoading = false;
+        state.benchmarkError = '';
+        onChange();
+      }
+      return true;
+    }
+    const preset = BENCHMARK_OVERLAY_PRESETS.find((p) => p.symbol === sym);
+    const cleanCustom = cleanSecurityName(customLabel);
+    const label = cleanCustom || preset?.label || lookupCatalogAsset(sym)?.name || sym;
+    const today = daysAgoYmd(0);
+    const yesterday = daysAgoYmd(1);
+    const defaultStart = daysAgoYmd(HISTORY_CHUNK_DAYS);
+    const activeEarliest = String(state.data?.klineRows?.[0]?.date || '').slice(0, 10);
+    const start = /^\d{4}-\d{2}-\d{2}$/.test(activeEarliest) && activeEarliest < defaultStart
+      ? activeEarliest
+      : defaultStart;
+    const cached = benchmarkKlineCache.get(sym);
+    if (cached?.bars?.length && Date.now() - cached.ts <= 300000 && (!cached.startDate || cached.startDate <= start)) {
+      state.benchmarkSymbol = sym;
+      state.benchmarkName = label;
+      state.benchmarkBars = cached.bars;
+      state.benchmarkLoading = false;
+      state.benchmarkError = '';
+      onChange();
+      return true;
+    }
+    state.benchmarkSymbol = sym;
+    state.benchmarkName = label;
+    state.benchmarkBars = cached?.bars || [];
+    state.benchmarkLoading = true;
+    state.benchmarkError = '';
+    onChange();
+    try {
+      const assetType = detectAssetType(sym);
+      let bars = [];
+      let lastErr = '';
+      const runFetch = async (tool, args, normalizer = normalizeKlineRows, allowRefreshRetry = true) => {
+        try {
+          const res = await callTool(tool, args, { scope: 'market', refresh: false, priority: 'high' });
+          let rows = res.ok ? normalizer(res.rows, sym) : [];
+          if (!rows.length && allowRefreshRetry && ticket === benchmarkGen) {
+            const retryRes = await callTool(tool, args, { scope: 'market', refresh: true, priority: 'high' });
+            rows = retryRes.ok ? normalizer(retryRes.rows, sym) : [];
+            if (!rows.length && retryRes.limitation) lastErr = String(retryRes.limitation);
+          } else if (!rows.length && res.limitation) {
+            lastErr = String(res.limitation);
+          }
+          return rows;
+        } catch (err) {
+          lastErr = err?.message || err?.code || 'failed';
+          return [];
+        }
+      };
+      if (assetType === 'index') {
+        bars = await runFetch('get_index_kline', { index: sym, start_date: start, end_date: today });
+      } else if (isCnEtfSymbol(sym)) {
+        bars = await runFetch('get_fund_kline', { windcode: sym, start_date: start, end_date: today, period: 'day' });
+      } else if (assetType === 'fund') {
+        bars = await runFetch(
+          'get_fund_detail',
+          { code: sym.split('.')[0], dataset: 'nav', start_date: start, end_date: today },
+          normalizeNavRows,
+        );
+      } else if (assetType === 'bond') {
+        bars = await runFetch('get_bond_market_data', { asset: sym, start_date: start, end_date: today });
+      } else {
+        // Stock history view requires end_date <= yesterday (StockKline schema rejects today).
+        bars = await runFetch('get_stock_kline', {
+          asset: sym,
+          view: 'history',
+          start_date: start,
+          end_date: yesterday,
+          frequency: 'daily',
+          adjustment: 'qfq',
+        });
+        if (!bars.length && ticket === benchmarkGen) {
+          bars = await runFetch('get_stock_kline', { asset: sym, view: 'tencent_qfq_recent' }, normalizeKlineRows, false);
+        }
+        if (!bars.length && ticket === benchmarkGen) {
+          bars = await runFetch('get_stock_kline', { asset: sym, view: 'sina_recent' }, normalizeKlineRows, false);
+        }
+      }
+      if (ticket !== benchmarkGen) return false;
+      if (bars.length) {
+        const liveHit = marketSnapshotMap.get(sym) || state.watchlistQuotes[sym];
+        if (liveHit) {
+          bars = appendLivePreviewBar(
+            bars,
+            normalizeLiveQuotePatch({ ...liveHit, date: today, '时间': today }, state.watchlistQuotes[sym] || {}),
+            sym,
+          );
+        }
+        benchmarkKlineCache.set(sym, { bars, ts: Date.now(), startDate: start });
+        state.benchmarkBars = bars;
+        state.benchmarkError = '';
+      } else {
+        state.benchmarkBars = [];
+        state.benchmarkError = lastErr || '暂无可叠加日线数据';
+      }
+      state.benchmarkLoading = false;
+      onChange();
+      return bars.length > 0;
+    } catch (err) {
+      if (ticket === benchmarkGen) {
+        state.benchmarkBars = [];
+        state.benchmarkError = err?.message || '叠加数据加载失败';
+        state.benchmarkLoading = false;
+        onChange();
+      }
+      safeLog('asset_benchmark_overlay_failed', { symbol: sym, status: err?.code || 'failed' });
+      return false;
+    }
   }
 
   return {
     state,
     activate,
+    setBenchmarkOverlay,
     loadTopic: loadTopicByName,
     loadMoreAnnouncements,
     loadMoreMargin,
@@ -3970,6 +4411,12 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       state.previewTimeshareSymbol = '';
       state.previewTimeshareTimeline = null;
       state.previewTimeshareLoading = false;
+      benchmarkKlineCache.clear();
+      state.benchmarkSymbol = '';
+      state.benchmarkName = '';
+      state.benchmarkBars = [];
+      state.benchmarkLoading = false;
+      state.benchmarkError = '';
     },
   };
 }

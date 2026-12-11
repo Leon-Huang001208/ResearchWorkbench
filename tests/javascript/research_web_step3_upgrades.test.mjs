@@ -236,7 +236,7 @@ function createFakeDoc() {
   return doc;
 }
 
-test('full-site international market-color tokens flip --color-up/down and market.css has no hardcoded overrides', () => {
+test('full-site international market-color tokens flip --color-up/down and shared shell styles have no hardcoded overrides', () => {
   const appearanceCss = readFileSync(join(UI, 'appearance.css'), 'utf8');
   const intlBlock = appearanceCss.match(/:root\[data-market-color='intl'\]\s*\{([^}]*)\}/);
   assert.ok(intlBlock, 'appearance.css must define :root[data-market-color="intl"]');
@@ -244,14 +244,11 @@ test('full-site international market-color tokens flip --color-up/down and marke
     assert.ok(intlBlock[1].includes(prop), `intl market-color block must override ${prop}`);
   }
 
-  const marketCss = readFileSync(join(UI, 'market.css'), 'utf8');
-  assert.equal(marketCss.includes('prefers-color-scheme'), false, 'market.css must not override explicit theme with prefers-color-scheme');
-  assert.equal(marketCss.includes('--market-up:'), false, 'market.css must inherit --market-up from :root');
-  assert.equal(marketCss.includes('--market-down:'), false, 'market.css must inherit --market-down from :root');
-  assert.ok(
-    marketCss.includes('.market-state-pill.active { color: var(--color-success'),
-    '.market-state-pill.active must use semantic --color-success rather than --market-down',
-  );
+  const shellCss = readFileSync(join(UI, '../ui_frontend/src/styles/shell.css'), 'utf8');
+  assert.equal(shellCss.includes('--market-up:'), false, 'shell.css must inherit --market-up from :root');
+  assert.equal(shellCss.includes('--market-down:'), false, 'shell.css must inherit --market-down from :root');
+  assert.ok(shellCss.includes('.market-up'), 'shell.css must provide shared .market-up utility');
+  assert.ok(shellCss.includes('.market-down'), 'shell.css must provide shared .market-down utility');
 });
 
 test('confirmDialog infers danger tone, focuses cancel safely, restores focus, and serializes calls', async () => {

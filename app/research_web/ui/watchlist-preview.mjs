@@ -10,6 +10,7 @@
  */
 
 import { escapeHTML as e } from './markdown.mjs';
+import { cleanSecurityName } from './asset-datahub.mjs';
 import { assetHref } from './asset-navigation.mjs';
 
 const BOARD_LABELS = {
@@ -145,7 +146,10 @@ export function buildMiniTimeshareSVG(timeline, { loading = false } = {}) {
   const points = Array.isArray(timeline?.points) ? timeline.points : [];
   const valid = points.filter((p) => p && toFinite(p.close) !== null);
   if (valid.length < 2) {
-    return `<div class="rwb-wlp-ts-empty">${loading ? '正在加载当日分时…' : '暂无当日分时数据'}</div>`;
+    if (loading) {
+      return '<div class="rwb-wlp-ts-empty rwb-inline-skel-chart" role="status" aria-label="正在加载当日分时"><span class="rwb-skel-bar rwb-wlp-ts-skel"></span></div>';
+    }
+    return '<div class="rwb-wlp-ts-empty">暂无当日分时数据</div>';
   }
   const prevClose = toFinite(timeline?.prevClose) ?? toFinite(valid[0].dayPrevClose) ?? toFinite(valid[0].open) ?? valid[0].close;
   const totalSlots = Math.max(241, points.length);
@@ -228,6 +232,7 @@ export function createWatchlistPreviewController({
   getPreviewTimeshare = () => ({ symbol: '', timeline: null, loading: false }),
   getPreviewIntel = () => ({}),
   requestExtended = async () => {},
+  requestPreviewKline = async () => {},
   requestPreviewTimeshare = async () => {},
   requestIntel = async () => {},
   onOpenDetail = (sym, topic) => {
@@ -240,6 +245,8 @@ export function createWatchlistPreviewController({
   let lastRoot = null;
   let lastActiveSymbol = '';
   let lastRequestedExtSym = '';
+  let lastRequestedKlineSym = '';
+  let lastRequestedKlineTs = 0;
   let lastRequestedTsSym = '';
   let lastRequestedIntelKey = '';
   let applying = false;
@@ -266,7 +273,11 @@ export function createWatchlistPreviewController({
   function readActiveName(aside) {
     const head = activePreviewHead(aside);
     const nameEl = head?.querySelector?.('strong');
-    return String(nameEl?.textContent || '').trim();
+    const cleaned = cleanSecurityName(nameEl?.textContent || '');
+    if (nameEl && cleaned && nameEl.textContent !== cleaned) {
+      nameEl.textContent = cleaned;
+    }
+    return cleaned;
   }
 
   function renderIntelBody(sym, intel) {
@@ -275,7 +286,7 @@ export function createWatchlistPreviewController({
     const rows = Array.isArray(intel?.[activeTab]) ? intel[activeTab] : [];
 
     if (loading && !rows.length) {
-      return '<div class="rwb-wlp-empty">正在读取最新数据…</div>';
+      return '<div class="rwb-inline-skel-rows rwb-wlp-skel" role="status" aria-label="正在读取最新数据"><span class="rwb-skel-bar" style="width:94%"></span><span class="rwb-skel-bar" style="width:76%"></span><span class="rwb-skel-bar" style="width:86%"></span></div>';
     }
 
     if (activeTab === 'fundFlow') {
@@ -302,7 +313,10 @@ export function createWatchlistPreviewController({
 
     const items = rows.slice(0, 6);
     if (!items.length) {
-      return `<div class="rwb-wlp-empty">${loaded ? (activeTab === 'news' ? '近期暂无个股资讯' : '近期暂无公司公告') : '正在读取…'}</div>`;
+      if (!loaded) {
+        return `<div class="rwb-inline-skel-rows rwb-wlp-skel" role="status" aria-label="${activeTab === 'news' ? '正在读取个股资讯' : '正在读取公司公告'}"><span class="rwb-skel-bar" style="width:94%"></span><span class="rwb-skel-bar" style="width:78%"></span><span class="rwb-skel-bar" style="width:86%"></span></div>`;
+      }
+      return `<div class="rwb-wlp-empty">${activeTab === 'news' ? '近期暂无个股资讯' : '近期暂无公司公告'}</div>`;
     }
     return `<div class="rwb-wlp-feed">${items
       .map((item) => {
@@ -473,7 +487,7 @@ export function createWatchlistPreviewController({
           if (chartLegend.nextSibling !== chartBox && chartParent.insertBefore) {
             chartParent.insertBefore(chartLegend, chartBox);
           }
-          const supportsTs = /\.(SH|SZ|BJ)$/i.test(sym) && !/^(11|12|13|15|16|50|51|56|58)/.test(sym);
+          const supportsTs = /\.(SH|SZ|BJ)$/i.test(sym) && !/^(11|12|13|16|50)/.test(sym);
           const effectiveMode = supportsTs && chartMode === 'timeshare' ? 'timeshare' : 'kline';
           const barCount = bars.length >= 2 ? Math.min(60, bars.length) : 60;
           const pctBadge = stats.pct60 !== null ? ` · 分位 ${stats.pct60}%` : '';
@@ -510,6 +524,18 @@ export function createWatchlistPreviewController({
           } else {
             chartBox.classList?.remove?.('rwb-ts-replaced');
             tsHost?.remove?.();
+            // Self-heal when React shows skeleton because shared previewSymbol drifted (e.g. after visiting a board tab)
+            // or a previous kline fetch returned empty.
+            const previewMissing =
+              preview?.symbol !== sym || !(Array.isArray(preview?.bars) && preview.bars.length >= 2);
+            if (previewMissing) {
+              const now = Date.now();
+              if (sym !== lastRequestedKlineSym || now - lastRequestedKlineTs >= 6000) {
+                lastRequestedKlineSym = sym;
+                lastRequestedKlineTs = now;
+                void Promise.resolve(requestPreviewKline(sym));
+              }
+            }
             // Unify 60D high/low labels in `.asset-wl-chart-bounds` with high60/low60 so range percentile matches chart extrema.
             const metaSpans = chartBox.querySelector?.('.asset-wl-chart-bounds')?.querySelectorAll?.('span');
             if (metaSpans && metaSpans.length >= 3 && stats.high60 !== null && stats.low60 !== null) {
@@ -526,7 +552,7 @@ export function createWatchlistPreviewController({
         aside.querySelector?.(':scope > .rwb-wlp-ts-host')?.remove?.();
         const boardChart = aside.querySelector?.('.rwb-wlp-board-preview .rwb-wlb-minichart');
         if (boardChart) {
-          const supportsTs = /\.(SH|SZ|BJ)$/i.test(sym) && !/^(11|12|13|15|16|50|51|56|58)/.test(sym);
+          const supportsTs = /\.(SH|SZ|BJ)$/i.test(sym) && !/^(11|12|13|16|50)/.test(sym);
           const effectiveMode = supportsTs && chartMode === 'timeshare' ? 'timeshare' : 'kline';
           const legend = boardChart.querySelector?.('.rwb-wlp-chart-legend');
           if (legend && supportsTs) {

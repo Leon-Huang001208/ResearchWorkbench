@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button } from './components';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Button, GlassModal } from './components';
 import { ShellIcon } from './icons';
+import { getPageGuideShortcuts, resolvePageGuide } from './page-guide-catalog';
 
 interface AppNavHistoryState {
   entries: string[];
@@ -186,12 +187,11 @@ const QUICK_COMMANDS: Array<{
   icon: string;
   keywords: string;
 }> = [
-  { id: 'market-dashboard', label: '综合总览', group: '市场', href: '#/market', icon: 'gauge', keywords: '市场 看板 指数 大盘 综合总览' },
-  { id: 'market-quotes', label: '沪深北行情', group: '市场', href: '#/market?view=quotes', icon: 'globe', keywords: '行情 股票 沪深北 A股' },
-  { id: 'market-indexes', label: '指数看板', group: '市场', href: '#/assets/indexes', icon: 'gauge', keywords: '指数 宽基 全球指数 看板' },
-  { id: 'market-funds', label: '基金与 ETF', group: '市场', href: '#/assets/funds', icon: 'pieChart', keywords: '基金 ETF 公募 看板' },
-  { id: 'market-bonds', label: '债券与商品', group: '市场', href: '#/assets/bonds', icon: 'document', keywords: '债券 转债 商品 期货 看板' },
-  { id: 'market-sectors', label: '板块与资金', group: '市场', href: '#/market?view=sectors', icon: 'network', keywords: '板块 行业 资金 流向' },
+  { id: 'market-dashboard', label: '市场全景', group: '市场', href: '#/market', icon: 'gauge', keywords: '市场 全景 全球指数 广度 规模风向标 大盘' },
+  { id: 'market-ranking', label: '综合排名', group: '市场', href: '#/market?view=ranking', icon: 'candles', keywords: '综合排名 九宫格 涨跌幅 5分钟 换手率 个股热图 成交额' },
+  { id: 'market-sectors', label: '板块与情绪', group: '市场', href: '#/market?view=sectors', icon: 'network', keywords: '板块 行业 概念 涨停池 连板梯队 资金流向 热图' },
+  { id: 'market-macro', label: '宏观与择时', group: '市场', href: '#/market?view=macro', icon: 'globe', keywords: '宏观 择时 宏观六周期 隐含周期 多资产 美元流动性 CDS' },
+  { id: 'market-calendar', label: '财经日历', group: '市场', href: '#/market?view=calendar', icon: 'calendarClock', keywords: '财经日历 宏观日程 FOMC CPI 财报 经济数据' },
   { id: 'assets-stocks', label: '全市场看盘', group: '资产', href: '#/assets', icon: 'candles', keywords: '资产 自选 个股 指数 ETF 基金 债券 K线 趋势线' },
   { id: 'intel-discovery', label: '实时资讯', group: '情报', href: '#/intel/discovery', icon: 'radar', keywords: '情报 实时资讯 今日发现 财联社 新闻 线索' },
   { id: 'intel-hot', label: '热点洞察', group: '情报', href: '#/intel/hot', icon: 'flame', keywords: '情报 热点洞察 主线 产业链 AIHOT 题材' },
@@ -201,6 +201,7 @@ const QUICK_COMMANDS: Array<{
   { id: 'frameworks', label: '研究框架', group: '逻辑', href: '#/frameworks', icon: 'navLogic', keywords: '逻辑 研究框架 思维 复盘' },
   { id: 'frameworks-dossiers', label: '研究档案', group: '逻辑', href: '#/assets?view=dossiers', icon: 'book', keywords: '逻辑 研究档案 跟踪 证据 笔记' },
   { id: 'simulation-etf', label: 'ETF 模拟', group: '策略', href: '#/simulation/etf', icon: 'navStrategy', keywords: '策略 ETF 模拟 回测 组合' },
+  { id: 'reports', label: '固定报告工作流', group: '报告', href: '#/reports', icon: 'navReports', keywords: '报告 工作流 周报 日报 月报 MCP 定时 Harness 审阅 定稿' },
   { id: 'skills', label: '能力中心', group: '能力', href: '#/skills?kind=skill', icon: 'navCapability', keywords: '能力 技能 连接器 插件 MCP' },
   { id: 'settings', label: '系统设置', group: '系统', href: '#/settings/general', icon: 'settings', keywords: '设置 模型 数据源 账号 主题' },
 ];
@@ -227,10 +228,37 @@ export function Topbar({
   );
   const [assetHits, setAssetHits] = useState<AssetSearchHit[]>([]);
   const [assetSearching, setAssetSearching] = useState(false);
+  const [hasLocalQuery, setHasLocalQuery] = useState(() => Boolean(searchQuery));
+  const [currentHash, setCurrentHash] = useState(() =>
+    typeof window !== 'undefined' ? window.location?.hash || '' : '',
+  );
+  const [guideOpen, setGuideOpen] = useState(false);
+
+  const pageGuide = useMemo(
+    () => resolvePageGuide(currentHash, breadcrumb),
+    [currentHash, breadcrumb?.moduleLabel, breadcrumb?.sectionLabel],
+  );
+  const guideShortcuts = useMemo(() => getPageGuideShortcuts(pageGuide), [pageGuide]);
+
+  useEffect(() => {
+    setHasLocalQuery(Boolean(searchQuery));
+  }, [searchQuery]);
+
+  const handleClearGlobalSearch = () => {
+    const input = inputRef.current;
+    if (!input) return;
+    input.value = '';
+    setHasLocalQuery(false);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus({ preventScroll: true });
+  };
 
   useEffect(() => {
     const syncHash = () => {
-      const hist = recordAppNavHash(typeof window !== 'undefined' ? window.location?.hash || '' : '');
+      const raw = typeof window !== 'undefined' ? window.location?.hash || '' : '';
+      setCurrentHash(raw);
+      setGuideOpen(false);
+      const hist = recordAppNavHash(raw);
       setNavState({
         canBack: hist.index > 0,
         canForward: hist.index < hist.entries.length - 1,
@@ -240,6 +268,22 @@ export function Topbar({
     window?.addEventListener?.('hashchange', syncHash);
     return () => window?.removeEventListener?.('hashchange', syncHash);
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key !== '?') return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      if (searchOpen) return;
+      event.preventDefault();
+      setGuideOpen((prev) => !prev);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [searchOpen]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.location) return;
@@ -440,8 +484,35 @@ export function Topbar({
               </>
             ) : null}
           </nav>
+          <button
+            type="button"
+            className={`rwb-topbar-info-btn${guideOpen ? ' is-active' : ''}`}
+            data-page-guide-trigger=""
+            aria-label={`查看「${pageGuide.title}」页面功能说明`}
+            aria-haspopup="dialog"
+            aria-expanded={guideOpen}
+            data-tooltip="页面功能说明 (?)"
+            title="页面功能说明 (?)"
+            onClick={() => setGuideOpen((prev) => !prev)}
+          >
+            <ShellIcon name="info" />
+          </button>
         </>
-      ) : null}
+      ) : (
+        <button
+          type="button"
+          className={`rwb-topbar-info-btn${guideOpen ? ' is-active' : ''}`}
+          data-page-guide-trigger=""
+          aria-label={`查看「${pageGuide.title}」页面功能说明`}
+          aria-haspopup="dialog"
+          aria-expanded={guideOpen}
+          data-tooltip="页面功能说明 (?)"
+          title="页面功能说明 (?)"
+          onClick={() => setGuideOpen((prev) => !prev)}
+        >
+          <ShellIcon name="info" />
+        </button>
+      )}
 
       {cmdkRendered ? (
         <div
@@ -476,7 +547,20 @@ export function Topbar({
               role="combobox"
               aria-expanded={searchExpanded}
               aria-controls="global-search-results"
+              onInput={(e) => setHasLocalQuery(Boolean(e.currentTarget.value))}
             />
+            {hasLocalQuery || Boolean(searchQuery) ? (
+              <button
+                type="button"
+                className="rwb-cmdk-clear-btn"
+                data-clear-global-search=""
+                aria-label="清空搜索"
+                title="清空搜索"
+                onClick={handleClearGlobalSearch}
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            ) : null}
             <button
               type="button"
               className="rwb-cmdk-esc-btn"
@@ -676,7 +760,21 @@ export function Topbar({
             ) : null}
 
             {!hasAnyResults && !searchResults.pending && !searchResults.error ? (
-              <p className="rwb-cmdk-empty">{searchResults.emptyText || '未找到匹配的页面、会话或能力'}</p>
+              <div className="rwb-cmdk-empty">
+                <p className="rwb-cmdk-empty-text">
+                  {searchResults.emptyText || '未找到匹配的页面、会话或能力'}
+                </p>
+                {hasLocalQuery || Boolean(searchQuery) ? (
+                  <button
+                    type="button"
+                    className="rwb-cmdk-reset-btn"
+                    data-reset-global-search=""
+                    onClick={handleClearGlobalSearch}
+                  >
+                    清空关键词
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </div>
 
@@ -723,6 +821,73 @@ export function Topbar({
           </a>
         </div>
       </div>
+      <GlassModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        size="md"
+        className="rwb-page-guide-modal"
+        returnFocusSelector="[data-page-guide-trigger]"
+        title={(
+          <span className="rwb-page-guide-title-wrap">
+            <span className="rwb-page-guide-badge">{pageGuide.module}</span>
+            <span>{pageGuide.title}</span>
+          </span>
+        )}
+        footer={(
+          <div className="rwb-page-guide-footer">
+            <span className="rwb-page-guide-hint">任意页面按 <kbd>?</kbd> 可随时打开说明</span>
+            <Button size="sm" variant="secondary" onClick={() => setGuideOpen(false)}>
+              知道了
+            </Button>
+          </div>
+        )}
+      >
+        <div className="rwb-page-guide-body">
+          <p className="rwb-page-guide-tagline">{pageGuide.tagline}</p>
+
+          <section className="rwb-page-guide-sec" aria-label="功能模块">
+            <h3 className="rwb-page-guide-sec-title">功能模块</h3>
+            <div className="rwb-page-guide-grid">
+              {pageGuide.modules.map((mod) => (
+                <article key={mod.name} className="rwb-page-guide-card">
+                  <h4>{mod.name}</h4>
+                  <p>{mod.summary}</p>
+                </article>
+              ))}
+            </div>
+          </section>
+
+          <section className="rwb-page-guide-sec" aria-label="怎么使用">
+            <h3 className="rwb-page-guide-sec-title">怎么使用</h3>
+            <ol className="rwb-page-guide-steps">
+              {pageGuide.steps.map((step, idx) => (
+                <li key={idx}>
+                  <span className="rwb-page-guide-step-num" aria-hidden="true">{idx + 1}</span>
+                  <span>{step}</span>
+                </li>
+              ))}
+            </ol>
+          </section>
+
+          {guideShortcuts.length > 0 ? (
+            <section className="rwb-page-guide-sec" aria-label="快捷操作">
+              <h3 className="rwb-page-guide-sec-title">快捷操作</h3>
+              <div className="rwb-page-guide-shortcuts">
+                {guideShortcuts.map((sc) => (
+                  <div key={sc.label} className="rwb-page-guide-shortcut-item">
+                    <span className="rwb-page-guide-keys">
+                      {sc.keys.map((k) => (
+                        <kbd key={k}>{k}</kbd>
+                      ))}
+                    </span>
+                    <span>{sc.label}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
+        </div>
+      </GlassModal>
     </header>
   );
 }

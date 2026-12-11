@@ -11,6 +11,7 @@ import { detectAssetType, searchMultiAssetCatalog } from './asset-datahub.mjs';
 const VALID_STOCK_RE = /^\d{6}\.(SH|SZ|BJ)$/;
 const SAFE_HTTP_RE = /^https?:\/\//i;
 const DEFAULT_REFRESH_MS = 60_000;
+const DEFAULT_INDEX_REFRESH_MS = 10_000;
 const RECENT_DISPLAY_LIMIT = 8;
 const MAX_RECENT_STORED = 50;
 
@@ -301,6 +302,7 @@ export function mountGlobalQuickSearch({
   accountId,
   debounceMs = 120,
   refreshMs = DEFAULT_REFRESH_MS,
+  indexRefreshMs,
   enableClock = true,
 } = {}) {
   if (
@@ -384,10 +386,18 @@ export function mountGlobalQuickSearch({
   let reqId = 0;
   let abort = null;
   let feedAbort = null;
+  let indexAbort = null;
   let feedTimer = null;
+  let indexTimer = null;
   let clockTimer = null;
   let feedBusy = false;
+  let indexBusy = false;
+  let lastIndexSig = '';
   let disposed = false;
+
+  const resolvedIndexRefreshMs = indexRefreshMs !== undefined
+    ? indexRefreshMs
+    : (refreshMs > 0 ? Math.min(refreshMs, DEFAULT_INDEX_REFRESH_MS) : 0);
 
   const setSignalState = (state, title) => {
     if (!signalEl) return;
@@ -395,19 +405,56 @@ export function mountGlobalQuickSearch({
     if (title) signalEl.title = title;
   };
 
+  const dockSymbolFor = (key) => (
+    key === 'SSE' ? '000001.SH' : key === 'CSI300' ? '000300.SH' : key === 'CHINEXT' ? '399006.SZ' : key
+  );
+
   const renderIndices = (indices) => {
     if (!indicesTrack || disposed) return;
     if (!indices.length) {
+      lastIndexSig = '';
       indicesTrack.classList.remove('is-scrolling');
       indicesTrack.innerHTML = '<span class="rwb-dock-placeholder">暂未取得全球主要指数，点右侧刷新重试</span>';
       return;
     }
+    const sig = indices.map((item) => dockSymbolFor(item.key)).join(',');
+    if (
+      sig === lastIndexSig
+      && indicesTrack.classList.contains('is-scrolling')
+      && typeof indicesTrack.querySelectorAll === 'function'
+    ) {
+      const segments = indicesTrack.querySelectorAll('.rwb-dock-segment');
+      if (segments.length >= 2) {
+        let patched = true;
+        for (const seg of segments) {
+          const btns = seg.querySelectorAll?.('[data-dock-index-symbol]');
+          if (!btns || btns.length !== indices.length) {
+            patched = false;
+            break;
+          }
+          for (let i = 0; i < indices.length; i += 1) {
+            const item = indices[i];
+            const btn = btns[i];
+            btn.className = `rwb-idx-item is-${item.tone}`;
+            btn.title = `${item.fullName}${item.asOf ? ` · ${item.asOf}` : ''} · 点击进入 K 线看盘`;
+            const valEl = btn.querySelector?.('.rwb-idx-val');
+            const chgEl = btn.querySelector?.('.rwb-idx-chg');
+            const pctEl = btn.querySelector?.('.rwb-idx-pct');
+            if (valEl) valEl.textContent = item.priceText;
+            if (chgEl) chgEl.textContent = item.changeText;
+            if (pctEl) pctEl.textContent = item.pctText;
+          }
+        }
+        if (patched) return;
+      }
+    }
     const segmentHtml = indices
       .map((item) => {
-        const dockSymbol = item.key === 'SSE' ? '000001.SH' : item.key === 'CSI300' ? '000300.SH' : item.key === 'CHINEXT' ? '399006.SZ' : item.key;
+        const dockSymbol = dockSymbolFor(item.key);
         return `<button type="button" class="rwb-idx-item is-${item.tone}" data-dock-index-symbol="${escapeHtml(dockSymbol)}" data-dock-index-name="${escapeHtml(item.fullName)}" title="${escapeHtml(`${item.fullName}${item.asOf ? ` · ${item.asOf}` : ''} · 点击进入 K 线看盘`)}"><span class="rwb-idx-name">${escapeHtml(item.label)}:</span><strong class="rwb-idx-val">${escapeHtml(item.priceText)}</strong><span class="rwb-idx-chg">${escapeHtml(item.changeText)}</span><span class="rwb-idx-pct">${escapeHtml(item.pctText)}</span></button>`;
       })
       .join('');
+    lastIndexSig = sig;
     indicesTrack.style.setProperty('--dock-duration', `${Math.max(28, Math.round(indices.length * 4.5))}s`);
     indicesTrack.classList.add('is-scrolling');
     indicesTrack.innerHTML = `<div class="rwb-dock-segment">${segmentHtml}</div><div class="rwb-dock-segment" aria-hidden="true">${segmentHtml}</div>`;
@@ -434,9 +481,13 @@ export function mountGlobalQuickSearch({
   };
 
   const executeToolRows = async (toolName, args, forceRefresh, signal) => {
-    if (typeof api.executeDataTool !== 'function') return [];
+    if (typeof api.executeDataTool !== 'function') return { rows: [], usedLive: false };
+    const toolArgs = { request_id: makeRequestId('dock'), ...args };
+    if (forceRefresh && toolName === 'get_index_quote') {
+      toolArgs.refresh = true;
+    }
     const payload = {
-      arguments: { request_id: makeRequestId('dock'), ...args, ...(forceRefresh ? { refresh: true } : {}) },
+      arguments: toolArgs,
       refresh: forceRefresh,
     };
     const res = await api.executeDataTool(toolName, payload, { signal });
@@ -446,18 +497,73 @@ export function mountGlobalQuickSearch({
         ? res.data.rows
         : [];
     if (!rows.length && !forceRefresh && (res?.status === 'not_loaded' || res?.status === 'empty' || res?.status === 'stale')) {
+      const liveArgs = { request_id: makeRequestId('dock-live'), ...args };
+      if (toolName === 'get_index_quote') liveArgs.refresh = true;
       const livePayload = {
-        arguments: { request_id: makeRequestId('dock-live'), ...args, refresh: true },
+        arguments: liveArgs,
         refresh: true,
       };
       const liveRes = await api.executeDataTool(toolName, livePayload, { signal });
-      return Array.isArray(liveRes?.rows)
+      const liveRows = Array.isArray(liveRes?.rows)
         ? liveRes.rows
         : Array.isArray(liveRes?.data?.rows)
           ? liveRes.data.rows
           : [];
+      return { rows: liveRows, usedLive: true };
     }
-    return rows;
+    return { rows, usedLive: Boolean(forceRefresh) };
+  };
+
+  const refreshIndices = async (forceRefresh = true) => {
+    if (disposed || typeof api.executeDataTool !== 'function') return false;
+    if (indexBusy) return false;
+    indexBusy = true;
+    indexAbort?.abort();
+    indexAbort = new AbortController();
+    const signal = indexAbort.signal;
+    try {
+      const [globalRes, coreRes] = await Promise.allSettled([
+        executeToolRows('get_index_quote', { index_set: 'global-v1' }, forceRefresh, signal),
+        executeToolRows('get_index_quote', { index_set: 'core-v1' }, forceRefresh, signal),
+      ]);
+      if (disposed || signal.aborted) return false;
+      const globalRows = globalRes.status === 'fulfilled' ? globalRes.value.rows : [];
+      const coreRows = coreRes.status === 'fulfilled' ? coreRes.value.rows : [];
+      const indices = normalizeTickerIndices(globalRows, coreRows);
+      if (indices.length || !indicesTrack?.classList.contains('is-scrolling')) {
+        renderIndices(indices);
+      }
+      if (indices.length) {
+        setSignalState('live', `指数实时已同步 · ${formatShanghaiClock()}`);
+        return true;
+      }
+      return false;
+    } catch (err) {
+      if (!disposed && err?.name !== 'AbortError') {
+        safeLog('global_dock_indices_failed', { status: err?.code || 'request_failed' });
+      }
+      return false;
+    } finally {
+      indexBusy = false;
+    }
+  };
+
+  const refreshNews = async (forceRefresh = true) => {
+    if (disposed || typeof api.executeDataTool !== 'function') return false;
+    try {
+      const { rows } = await executeToolRows('get_financial_news', { limit: 20 }, forceRefresh, feedAbort?.signal);
+      if (disposed) return false;
+      const newsItems = normalizeTickerNews(rows, 20);
+      if (newsItems.length || !newsTrack?.classList.contains('is-scrolling')) {
+        renderNews(newsItems);
+      }
+      return newsItems.length > 0;
+    } catch (err) {
+      if (!disposed && err?.name !== 'AbortError') {
+        safeLog('global_dock_news_failed', { status: err?.code || 'request_failed' });
+      }
+      return false;
+    }
   };
 
   const refreshFeeds = async (forceRefresh = false) => {
@@ -472,6 +578,7 @@ export function mountGlobalQuickSearch({
 
     let idxOk = false;
     let newsOk = false;
+    let idxUsedLive = Boolean(forceRefresh);
     try {
       const [globalRes, coreRes, newsRes] = await Promise.allSettled([
         executeToolRows('get_index_quote', { index_set: 'global-v1' }, forceRefresh, signal),
@@ -480,15 +587,21 @@ export function mountGlobalQuickSearch({
       ]);
       if (disposed || signal.aborted) return;
 
-      const globalRows = globalRes.status === 'fulfilled' ? globalRes.value : [];
-      const coreRows = coreRes.status === 'fulfilled' ? coreRes.value : [];
+      const globalRows = globalRes.status === 'fulfilled' ? globalRes.value.rows : [];
+      const coreRows = coreRes.status === 'fulfilled' ? coreRes.value.rows : [];
+      if (
+        (globalRes.status === 'fulfilled' && globalRes.value.usedLive)
+        && (coreRes.status === 'fulfilled' && coreRes.value.usedLive)
+      ) {
+        idxUsedLive = true;
+      }
       const indices = normalizeTickerIndices(globalRows, coreRows);
       if (indices.length || !indicesTrack?.classList.contains('is-scrolling')) {
         renderIndices(indices);
       }
       idxOk = indices.length > 0;
 
-      const newsRows = newsRes.status === 'fulfilled' ? newsRes.value : [];
+      const newsRows = newsRes.status === 'fulfilled' ? newsRes.value.rows : [];
       const newsItems = normalizeTickerNews(newsRows, 20);
       if (newsItems.length || !newsTrack?.classList.contains('is-scrolling')) {
         renderNews(newsItems);
@@ -509,6 +622,9 @@ export function mountGlobalQuickSearch({
     } finally {
       feedBusy = false;
       refreshBtn?.classList.remove('is-spinning');
+    }
+    if (!disposed && !idxUsedLive && resolvedIndexRefreshMs > 0 && doc.visibilityState !== 'hidden') {
+      void refreshIndices(true);
     }
   };
 
@@ -796,12 +912,26 @@ export function mountGlobalQuickSearch({
     }, 1000);
   }
 
+  const onVisibilityChange = () => {
+    if (!disposed && doc.visibilityState === 'visible' && resolvedIndexRefreshMs > 0) {
+      void refreshIndices(true);
+    }
+  };
+  doc?.addEventListener?.('visibilitychange', onVisibilityChange);
+
   if (typeof api.executeDataTool === 'function') {
     void refreshFeeds(false);
+    if (resolvedIndexRefreshMs > 0) {
+      indexTimer = setInterval(() => {
+        if (!disposed && doc.visibilityState !== 'hidden') {
+          void refreshIndices(true);
+        }
+      }, resolvedIndexRefreshMs);
+    }
     if (refreshMs > 0) {
       feedTimer = setInterval(() => {
         if (!disposed && doc.visibilityState !== 'hidden') {
-          void refreshFeeds(true);
+          void refreshNews(true);
         }
       }, refreshMs);
     }
@@ -817,15 +947,20 @@ export function mountGlobalQuickSearch({
     refresh() {
       return refreshFeeds(true);
     },
+    refreshIndices() {
+      return refreshIndices(true);
+    },
     dispose() {
       disposed = true;
       clearTimeout(timer);
       clearTimeout(closeAnimTimer);
       clearTimeout(blurTimer);
       clearInterval(feedTimer);
+      clearInterval(indexTimer);
       clearInterval(clockTimer);
       abort?.abort();
       feedAbort?.abort();
+      indexAbort?.abort();
       input.removeEventListener('input', onInput);
       input.removeEventListener('keydown', onKeyDown);
       input.removeEventListener('focus', onFocus);
@@ -837,6 +972,7 @@ export function mountGlobalQuickSearch({
       popup.removeEventListener('mousedown', onPopupMouseDown);
       popup.removeEventListener('mouseover', onPopupMouseOver);
       win?.removeEventListener?.('keydown', onGlobalKeyDown);
+      doc?.removeEventListener?.('visibilitychange', onVisibilityChange);
       host.remove();
     },
   };

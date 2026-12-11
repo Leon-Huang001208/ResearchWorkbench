@@ -828,274 +828,20 @@ export function fingptWorkspaceModel({
 
 export function marketWorkspaceModel({
   route = {},
-  state = {},
-  marketController = null,
-  dashboard = {},
-  notices = [],
+  hubState = null,
+  calendarHtml = '',
+  callbacks = {},
 } = {}) {
-  const view = ['dashboard', 'overview', 'quotes', 'sectors', 'calendar', 'workbench'].includes(route?.marketView)
-    ? route.marketView
+  const rawView = String(route?.marketView || hubState?.activeView || 'dashboard').toLowerCase();
+  const activeView = ['dashboard', 'ranking', 'sectors', 'macro', 'calendar'].includes(rawView)
+    ? rawView
     : 'dashboard';
-  const tabs = [
-    { id: 'dashboard', label: '三市看板', href: '#/market?view=dashboard', active: view === 'dashboard' },
-    { id: 'overview', label: '市场总览', href: '#/market?view=overview', active: view === 'overview' },
-    { id: 'quotes', label: '实时行情', href: '#/market?view=quotes', active: view === 'quotes' },
-    { id: 'sectors', label: '板块热图', href: '#/market?view=sectors', active: view === 'sectors' },
-    { id: 'calendar', label: '财经日历', href: '#/market?view=calendar', active: view === 'calendar' },
-    { id: 'workbench', label: '每日工作流', href: '#/market?view=workbench', active: view === 'workbench' },
-  ];
-
-  const mkt = marketController?.legacy?.state || state.market || {};
-  const terminal = state.marketTerminal || {};
-  const calendar = marketController?.calendar?.state || state.marketCalendar || {};
-  const daily = state.marketDaily || {};
-  const sections = mkt.snapshot?.sections || {};
-
-  const overviewPayload = mkt.overview || terminal.overview || sections.quotes?.summary || {};
-  const rawBreadth = overviewPayload.breadth || {};
-  const advancers = rawBreadth.advancers ?? rawBreadth.up;
-  const decliners = rawBreadth.decliners ?? rawBreadth.down;
-  const overviewMetrics = [];
-  if (advancers != null || decliners != null) {
-    overviewMetrics.push({
-      label: '涨跌家数',
-      value: `${advancers ?? 0} / ${decliners ?? 0}`,
-      tone: (advancers ?? 0) >= (decliners ?? 0) ? 'up' : 'down',
-    });
-  }
-  const turnover = overviewPayload.turnover ?? overviewPayload.amount;
-  if (turnover != null) {
-    overviewMetrics.push({ label: '两市成交额', value: safeText(turnover) });
-  }
-  for (const item of asArray(overviewPayload.metrics)) {
-    overviewMetrics.push({
-      label: safeText(item?.label),
-      value: safeText(item?.value),
-      change: safeText(item?.change),
-      tone: item?.tone || 'default',
-    });
-  }
-
-  const quotesList = asArray(mkt.quotes?.items).length
-    ? asArray(mkt.quotes.items)
-    : asArray(mkt.quotes?.rows || mkt.quotes || sections.quotes?.rows);
-  const quotesColumns = [
-    { key: 'code', label: '代码', sortable: true },
-    { key: 'name', label: '名称', sortable: true },
-    { key: 'price', label: '最新价', align: 'right', sortable: true },
-    { key: 'change_pct', label: '涨跌幅', align: 'right', sortable: true },
-    { key: 'volume', label: '成交量', align: 'right', sortable: true },
-  ];
-  const mapRow = (item, idx) => {
-    const assetId = safeText(item?.asset || item?.symbol || item?.code || '');
-    const symbol = assetId || `row-${idx}`;
-    const pct = item?.change_pct ?? item?.changePct ?? item?.pct;
-    return {
-      id: symbol,
-      symbol,
-      href: assetId ? `#/assets/${encodeURIComponent(assetId)}` : undefined,
-      cells: {
-        code: symbol,
-        name: safeText(item?.name || symbol),
-        price: item?.price != null ? safeText(item.price) : '--',
-        change_pct: formatPct(pct),
-        volume: item?.volume != null ? safeText(item.volume) : '--',
-      },
-      toneMap: { change_pct: toneFromNumber(pct), changePct: toneFromNumber(pct) },
-    };
-  };
-
-  const sectorKind = mkt.kind === 'concept' ? 'concept' : mkt.heatmapMode === 'concept' ? 'concept' : 'industry';
-  const sectorPeriod = safeText(mkt.period || mkt.heatmapPeriod || 'today');
-  const rawHeatmap = asArray(mkt.sectors?.items).length
-    ? asArray(mkt.sectors.items)
-    : asArray(sections[sectorKind]?.rows || overviewPayload.sectors || mkt.heatmap);
-  const heatmapTiles = rawHeatmap.map((tile, idx) => ({
-    id: safeText(tile?.board_id || tile?.id || tile?.code || `sector-${idx}`),
-    name: safeText(tile?.name || tile?.sector || '板块'),
-    changePct: formatPct(tile?.change_pct ?? tile?.changePct),
-    valueLabel: safeText(tile?.net_inflow ?? tile?.main_net ?? tile?.amount ?? ''),
-    tone: toneFromNumber(tile?.change_pct ?? tile?.changePct),
-    href: '#/market?view=sectors',
-  }));
-
-  const flowRowsRaw = asArray(sections[`flows:${sectorKind}:${sectorPeriod}`]?.rows);
-  const sectorFlowColumns = asArray(mkt.sectorFlowColumns).length
-    ? asArray(mkt.sectorFlowColumns)
-    : flowRowsRaw.length
-      ? [
-          { key: 'name', label: '板块' },
-          { key: 'changePct', label: '涨跌幅', align: 'right' },
-          { key: 'mainNet', label: '主力净流入', align: 'right' },
-        ]
-      : [];
-  const sectorFlowRows = asArray(mkt.sectorFlowRows).length
-    ? asArray(mkt.sectorFlowRows)
-    : flowRowsRaw.map((r, idx) => ({
-        id: safeText(r?.board_id || `flow-${idx}`),
-        cells: {
-          name: safeText(r?.name || r?.board_id || '板块'),
-          changePct: formatPct(r?.change_pct),
-          mainNet: r?.main_net != null ? safeText(r.main_net) : '--',
-        },
-      }));
-
-  const calendarColumns = [
-    { key: 'date', label: '日期' },
-    { key: 'market', label: '市场' },
-    { key: 'category', label: '分类' },
-    { key: 'title', label: '事件' },
-    { key: 'impact', label: '重要性' },
-  ];
-  const calendarDayItems = asArray(calendar.events?.days).flatMap((d) =>
-    asArray(d?.items).map((ev) => ({ ...(ev && typeof ev === 'object' ? ev : {}), date: ev?.date || d?.date })),
-  );
-  const calendarRawItems = calendarDayItems.length
-    ? calendarDayItems
-    : asArray(calendar.events?.items || calendar.items || calendar.events);
-  const calendarRows = calendarRawItems.map((ev, idx) => ({
-    id: safeText(ev?.id || `cal-${idx}`),
-    cells: {
-      date: safeText(ev?.date || ev?.published_at || ev?.occurrence_start || '--'),
-      market: safeText(ev?.market || '--'),
-      category: safeText(ev?.category || '--'),
-      title: safeText(ev?.title || ev?.name || ev?.event || '事件'),
-      impact: safeText(ev?.impact || ev?.importance || '--'),
-    },
-  }));
-
-  const calendarCategory = safeText(calendar.category || 'economic');
-  const calendarCategoryOptions = [
-    { value: 'economic', label: '经济数据' },
-    { value: 'ipo', label: '新股发行' },
-    { value: 'notify', label: '交易提醒' },
-    { value: 'report', label: '财报发行' },
-    { value: 'inst', label: '机构交易' },
-  ];
-  const calendarMarketOptions = [
-    { value: 'all', label: '全部市场' },
-    { value: 'ab', label: 'A股' },
-    { value: 'hk', label: '港股' },
-    { value: 'us', label: '美股' },
-  ];
-  const calendarSubtypeOptions =
-    calendarCategory === 'ipo'
-      ? [
-          { value: 'ipo_listed', label: '今日上市' },
-          { value: 'ipo_subscribe', label: '今日申购' },
-          { value: 'ipo_lottery', label: '中签公布' },
-        ]
-      : calendarCategory === 'notify'
-        ? [
-            { value: 'notify_attend', label: '股东大会' },
-            { value: 'notify_divide', label: '分红派息' },
-            { value: 'notify_suspend', label: '停复牌' },
-            { value: 'notify_contract', label: '重大经营合同' },
-          ]
-        : [];
-
-  let resolvedDailyStatus = daily.status || null;
-  if (view === 'workbench' && typeof marketController?.bootstrap?.render === 'function') {
-    const html = String(marketController.bootstrap.render() || '');
-    const stripTags = (s) => safeText(String(s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '));
-    const groupMeta = [
-      { id: 'events', title: '事件与交易日历' },
-      { id: 'scores', title: '六维研究证据' },
-    ];
-    const groups = [];
-    const blocks = html.split('<section class="md-initial-group"').slice(1);
-    blocks.forEach((blk, idx) => {
-      const meta = groupMeta[idx] || { id: idx === 0 ? 'events' : 'scores', title: '工作流分组' };
-      const titleMatch = /<h3>(.*?)<\/h3>/s.exec(blk);
-      const detailMatch = /<h3>.*?<\/h3><p>(.*?)<\/p>/s.exec(blk);
-      const statusMatch = /<p role="status">(.*?)<\/p>/s.exec(blk);
-      const previewBtnMatch = /<button[^>]*data-market-daily-action="preview"[^>]*>/i.exec(blk);
-      const executeBtnMatch = /<button[^>]*data-market-daily-action="execute"[^>]*>(.*?)<\/button>/is.exec(blk);
-      const rangeMatch = /<p>(核对范围：.*?)<\/p>/s.exec(blk);
-      const liMatches = [...blk.matchAll(/<li>(.*?)<\/li>/gs)];
-      groups.push({
-        id: blk.includes('data-market-daily-group="scores"') ? 'scores' : meta.id,
-        title: titleMatch ? stripTags(titleMatch[1]) : meta.title,
-        detail: detailMatch ? stripTags(detailMatch[1]) : '',
-        stage: 'live',
-        message: statusMatch ? stripTags(statusMatch[1]) : '',
-        canPreview: Boolean(previewBtnMatch && !/\bdisabled\b/i.test(previewBtnMatch[0])),
-        canExecute: Boolean(executeBtnMatch && !/\bdisabled\b/i.test(executeBtnMatch[0])),
-        executeLabel: executeBtnMatch ? stripTags(executeBtnMatch[1]) : '执行一次性导入',
-        rangeText: rangeMatch ? stripTags(rangeMatch[1]) : undefined,
-        items: liMatches.map((m) => ({ label: stripTags(m[1]), detail: '' })),
-      });
-    });
-    if (groups.length) {
-      resolvedDailyStatus = {
-        state: groups.some((g) => g.canExecute) ? 'ready' : 'idle',
-        summary: '预检先核对来源与缺口；确认后才导入。这里不会启用采集日程或正式评分。',
-        groups,
-      };
-    }
-  }
-
-  const filters = mkt.filters || {};
-  const limit = Number(filters.limit || 50);
-  const offset = Number(filters.offset || 0);
-  const quotesTotalCount = Number(mkt.quotes?.total ?? mkt.quotesTotalCount ?? quotesList.length);
-  const quotesTotalPages = Math.max(1, Number(mkt.quotesTotalPages || Math.ceil(quotesTotalCount / limit)));
-  const quotesPage = Number(mkt.quotesPage || Math.floor(offset / limit) + 1);
-
   return {
-    marketView: view,
-    title: tabs.find((t) => t.id === view)?.label || '市场行情工作台',
-    subtitle: '跨市场指数、行业资金与财经日历协同看板',
-    notices,
-    loading: Boolean(view === 'dashboard' ? dashboard.loading : view === 'calendar' ? calendar.loading : mkt.loading && !mkt.snapshot),
-    error: view === 'dashboard' ? dashboard.error : view === 'calendar' ? (calendar.error ? safeText(calendar.error) : null) : mkt.error ? safeText(mkt.error) : null,
-    updatedAt: dashboard.updatedAt || safeText(mkt.updatedAt || mkt.snapshot?.market_state?.trade_date || ''),
-    replayDate: dashboard.replayDate || null,
-    replayMode: Boolean(dashboard.replayMode),
-    selectedIndexCode: dashboard.selectedIndexCode || null,
-    selectedEventId: dashboard.selectedEventId || null,
-    selectedEvent: dashboard.selectedEvent || null,
-    tabs,
-    indices: dashboard.indices || [],
-    detailIndex: dashboard.detailIndex || null,
-    timelineDays: dashboard.timelineDays || [],
-    dayEvents: dashboard.dayEvents || [],
-    calendarMonthLabel: dashboard.calendarMonthLabel || '',
-    eventsExpanded: Boolean(dashboard.eventsExpanded),
-    dayExpanded: Boolean(dashboard.dayExpanded),
-    overviewMetrics,
-    overviewChart: terminal.chartPanel || null,
-    styleMatrix: asArray(terminal.styleMatrix),
-    gainers: asArray(overviewPayload.gainers).map(mapRow),
-    losers: asArray(overviewPayload.losers).map(mapRow),
-    heatmapMode: sectorKind,
-    heatmapPeriod: sectorPeriod,
-    heatmapTiles,
-    sectorFlowColumns,
-    sectorFlowRows,
-    marketFlowColumns: asArray(mkt.marketFlowColumns),
-    marketFlowHistory: asArray(mkt.marketFlowHistory),
-    quotesQuery: safeText(mkt.draftSearch ?? filters.search ?? mkt.quotesQuery ?? ''),
-    quotesMarket: safeText(filters.exchange || mkt.quotesMarket || 'all'),
-    quotesBoard: safeText(filters.board || mkt.quotesBoard || 'all'),
-    quotesSortKey: safeText(filters.sort || mkt.quotesSortKey || ''),
-    quotesSortDir: (filters.direction || mkt.quotesSortDir) === 'asc' ? 'asc' : 'desc',
-    quotesColumns,
-    quotesRows: quotesList.map(mapRow),
-    quotesPage,
-    quotesTotalPages,
-    quotesTotalCount,
-    calendarMode: calendar.mode === 'month' ? 'month' : 'week',
-    calendarCategory,
-    calendarMarket: safeText(calendar.market || 'all'),
-    calendarSubtype: safeText(calendar.subtype || 'ipo_listed'),
-    calendarCategoryOptions,
-    calendarMarketOptions,
-    calendarSubtypeOptions,
-    calendarColumns,
-    calendarRows,
-    calendarMonthCells: asArray(calendar.monthCells),
-    dailyStatus: resolvedDailyStatus,
+    ...(hubState && typeof hubState === 'object' ? hubState : {}),
+    activeView,
+    legacyQuotesBanner: rawView === 'quotes',
+    calendarHtml: activeView === 'calendar' ? String(calendarHtml || '') : '',
+    ...callbacks,
   };
 }
 
@@ -1305,6 +1051,15 @@ function buildTerminalSnapshot({
           {
             label: '归母净利',
             values: recentThree.map((r) => formatAmountYuan(r?.PARENT_NETPROFIT ?? r?.net_profit)),
+          },
+          {
+            label: '净利率',
+            values: recentThree.map((r) => {
+              const rev = toFiniteNum(r?.TOTAL_OPERATE_INCOME ?? r?.revenue);
+              const np = toFiniteNum(r?.PARENT_NETPROFIT ?? r?.net_profit);
+              if (rev === null || rev === 0 || np === null) return '--';
+              return formatRatioPct((np / rev) * 100);
+            }),
           },
           {
             label: '加权ROE',
@@ -3148,14 +2903,29 @@ export function createPhase3ModelBuilders(ctx) {
       reportWorkspace: { items: catalog.reportWorkflows, detail: getReportWorkflowDetail(), loading: getReportPageLoading(), error: getReportPageError(), busy: getReportWorkflowBusy(), allowed: reportWorkflowsAllowed },
       reportOperations, allowed: reportWorkflowsAllowed, loading: getReportPageLoading(), busy: getReportWorkflowBusy(), error: getReportPageError(), notices: [],
       callbacks: {
-        onRefresh: () => { if (!getReportWorkflowBusy()) void loadReportPage(); },
-        onDirectoryFilterChange: ({ query, status }) => {
-          const params = new URLSearchParams({ q: String(query || '').slice(0, 120), status: String(status || 'all') });
-          ctx.history.pushState(null, '', `#/reports?${params}`);
+        onRefresh: () => { if (!getReportWorkflowBusy()) void loadReportPage(undefined, { refreshList: true }); },
+        onSelectProject: (projectId) => {
+          if (!projectId) return;
+          ctx.history.pushState(null, '', reportHref(projectId, 'production'));
           void showRoute();
         },
-        onTabChange: (tab) => { ctx.history.pushState(null, '', reportHref(state.route.reportProjectId, tab, tab === 'production' ? state.route.reportRunId : '')); void showRoute(); },
-        onSelectRun: (runId) => { ctx.history.pushState(null, '', reportHref(state.route.reportProjectId, state.route.reportTab || 'production', runId)); void showRoute(); },
+        onDirectoryFilterChange: ({ query, status }) => {
+          const params = new URLSearchParams({ q: String(query || '').slice(0, 120), status: String(status || 'all') });
+          const curId = state.route.reportProjectId;
+          const base = curId ? `#/reports/${encodeURIComponent(curId)}` : '#/reports';
+          ctx.history.pushState(null, '', `${base}?${params}`);
+          void showRoute();
+        },
+        onTabChange: (tab) => {
+          const pid = state.route.reportProjectId || getReportWorkflowDetail()?.id || '';
+          ctx.history.pushState(null, '', reportHref(pid, tab, tab === 'production' ? state.route.reportRunId : ''));
+          void showRoute();
+        },
+        onSelectRun: (runId) => {
+          const pid = state.route.reportProjectId || getReportWorkflowDetail()?.id || '';
+          ctx.history.pushState(null, '', reportHref(pid, state.route.reportTab || 'production', runId));
+          void showRoute();
+        },
         onTriggerRun: (projectId, historical) => void reportOperations.handle(historical ? { runHistoricalReportWorkflow: projectId } : { runReportWorkflow: projectId }),
         onCancelRun: (runId) => void reportOperations.handle({ cancelReportRun: runId }),
         onRetryRun: (runId) => void reportOperations.handle({ retryReportRun: runId }),
@@ -3165,12 +2935,27 @@ export function createPhase3ModelBuilders(ctx) {
           else if (action === 'publishWeeklyProduction') void reportOperations.handle({ publishWeeklyProduction: payload?.version });
         },
         onSaveSchedule: (projectId, values) => void reportOperations.saveSchedule(projectId, {
-          kind: values.kind, enabled: Boolean(values.enabled && values.kind !== 'manual'), timezone: 'Asia/Shanghai',
+          kind: values.kind,
+          enabled: Boolean(values.enabled && values.kind !== 'manual'),
+          timezone: values.timezone || 'Asia/Shanghai',
           once_at: values.kind === 'once' ? values.onceAt || null : null,
           weekday: values.kind === 'weekly' ? Number(values.weekday) : null,
-          hour: values.kind === 'weekly' ? Number(values.hour) : null,
-          minute: values.kind === 'weekly' ? Number(values.minute) : null,
+          day_of_month: values.kind === 'monthly' ? Number(values.dayOfMonth || 1) : null,
+          hour: ['daily', 'weekly', 'monthly'].includes(values.kind) ? Number(values.hour) : null,
+          minute: ['daily', 'weekly', 'monthly'].includes(values.kind) ? Number(values.minute) : null,
+          dispatch_mode: values.dispatchMode || 'mcp_pull',
+          webhook_url: values.dispatchMode === 'webhook' ? (values.webhookUrl || '').trim() || null : null,
         }),
+        onQuickCreate: (payload) => reportOperations.quickCreate(payload),
+        onRenameWorkflow: (projectId, name) => reportOperations.renameWorkflow(projectId, name),
+        onReorderWorkflows: (workflowIds) => reportOperations.reorderWorkflows(workflowIds),
+        onDeleteWorkflow: (projectId, name) => reportOperations.deleteWorkflow(projectId, name),
+        onDispatchHarness: (projectId, payload) => reportOperations.dispatchHarness(projectId, payload),
+        onUploadArtifact: (runId, files, opts) => reportOperations.uploadArtifact(runId, files, opts),
+        onReviewRun: (runId, payload) => reportOperations.reviewRun(runId, payload),
+        onSaveSpec: (projectId, manifestPatch, opts) => reportOperations.saveSpec(projectId, manifestPatch, opts),
+        onUploadTemplate: (projectId, file, targetDir) => reportOperations.uploadTemplate(projectId, file, targetDir),
+        onFetchBrief: (projectId, runId) => reportOperations.fetchBrief(projectId, runId),
       },
     });
   }

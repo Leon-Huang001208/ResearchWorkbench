@@ -274,48 +274,9 @@ export interface FinGPTWorkspaceProps {
   onRetry?: () => void;
 }
 
-export type MarketViewKind =
-  | 'dashboard'
-  | 'overview'
-  | 'quotes'
-  | 'sectors'
-  | 'calendar'
-  | 'workbench';
+export type MarketHubView = 'dashboard' | 'ranking' | 'sectors' | 'macro' | 'calendar';
 
-export interface MarketIndexCard {
-  code: string;
-  name: string;
-  market: string;
-  value: string;
-  changePct: string;
-  changeVal?: string;
-  tone: 'up' | 'down' | 'flat';
-  mode: 'intraday' | 'candle';
-  scoreMode?: 'research' | 'formal';
-  meta?: string;
-  points?: number[];
-  labels?: string[];
-  candles?: Array<{
-    date: string;
-    open: number;
-    close: number;
-    low: number;
-    high: number;
-    volume?: number;
-  }>;
-  echartsOption?: Record<string, unknown>;
-}
-
-export interface MarketEventItem {
-  id: string;
-  date: string;
-  title: string;
-  category?: string;
-  market?: string;
-  impact?: string;
-  summary?: string;
-  href?: string;
-}
+export type MarketViewKind = MarketHubView;
 
 export interface MarketTableColumn {
   key: string;
@@ -333,117 +294,69 @@ export interface MarketTableRow {
   symbol?: string;
 }
 
-export interface MarketHeatmapTile {
-  id: string;
-  name: string;
-  changePct: string;
-  valueLabel?: string;
-  tone: 'up' | 'down' | 'flat';
-  weight?: number;
-  href?: string;
-}
-
-export interface MarketTimelineDay {
-  date: string;
-  label: string;
-  count: number;
-  active?: boolean;
-  highlight?: boolean;
-}
-
-export interface MarketChartPanel {
-  id: string;
-  title: string;
-  subtitle?: string;
-  option?: Record<string, unknown>;
-  labels?: string[];
-  series?: Array<{ name: string; values: number[]; tone?: string }>;
-  emptyText?: string;
-}
-
-export interface MarketWorkspaceProps {
-  marketView: MarketViewKind;
-  title: string;
-  subtitle?: string;
-  notices?: WorkspaceNotice[];
+export interface MarketHubProps {
+  activeView: MarketHubView;
+  legacyQuotesBanner?: boolean;
   loading?: boolean;
-  error?: string | null;
-  emptyText?: string;
-  updatedAt?: string;
-  replayDate?: string | null;
-  replayMode?: boolean;
-  selectedIndexCode?: string | null;
-  selectedEventId?: string | null;
-  selectedEvent?: MarketEventItem | null;
-  tabs?: Array<{ id: MarketViewKind; label: string; href: string; active?: boolean }>;
-  indices?: MarketIndexCard[];
-  detailIndex?: MarketIndexCard | null;
-  timelineDays?: MarketTimelineDay[];
-  dayEvents?: MarketEventItem[];
-  calendarMonthLabel?: string;
-  eventsExpanded?: boolean;
-  dayExpanded?: boolean;
-  overviewMetrics?: WorkspaceMetric[];
-  overviewChart?: MarketChartPanel | null;
-  styleMatrix?: Array<{ label: string; value: string; score?: string; tone?: 'up' | 'down' | 'flat' }>;
-  gainers?: MarketTableRow[];
-  losers?: MarketTableRow[];
-  heatmapMode?: 'industry' | 'concept';
-  heatmapPeriod?: string;
-  heatmapTiles?: MarketHeatmapTile[];
-  sectorFlowRows?: MarketTableRow[];
-  sectorFlowColumns?: MarketTableColumn[];
-  marketFlowHistory?: MarketTableRow[];
-  marketFlowColumns?: MarketTableColumn[];
-  quotesQuery?: string;
-  quotesMarket?: string;
-  quotesBoard?: string;
-  quotesSortKey?: string;
-  quotesSortDir?: 'asc' | 'desc';
-  quotesColumns?: MarketTableColumn[];
-  quotesRows?: MarketTableRow[];
-  quotesPage?: number;
-  quotesTotalPages?: number;
-  quotesTotalCount?: number;
-  calendarMode?: 'week' | 'month';
-  calendarCategory?: string;
-  calendarMarket?: string;
-  calendarSubtype?: string;
-  calendarCategoryOptions?: WorkspaceOption[];
-  calendarMarketOptions?: WorkspaceOption[];
-  calendarSubtypeOptions?: WorkspaceOption[];
-  calendarRows?: MarketTableRow[];
-  calendarColumns?: MarketTableColumn[];
-  calendarMonthCells?: Array<{ date: string; day: number; inMonth: boolean; active?: boolean; events: MarketEventItem[] }>;
-  dailyStatus?: {
-    date?: string;
-    state?: string;
-    summary?: string;
-    steps?: Array<{ name: string; status: string; detail?: string }>;
-    links?: WorkspaceLink[];
-    groups?: Array<{
-      id: 'events' | 'scores';
-      title: string;
-      detail: string;
-      stage: string;
-      message: string;
-      canPreview: boolean;
-      canExecute: boolean;
-      executeLabel: string;
-      rangeText?: string;
-      items?: Array<{ label: string; asOf?: string; detail: string; href?: string; attemptText?: string }>;
-    }>;
-  } | null;
+  macroLoading?: boolean;
+  livePollingActive?: boolean;
+  lastUpdatedAt?: string;
+  globalIndices?: Array<Record<string, any>>;
+  allQuotes?: Array<Record<string, any>>;
+  quotesTradeDate?: string;
+  quotesPreviousSession?: boolean;
+  crossAssetByCode?: Record<string, Record<string, any>>;
+  scaleSeriesByCode?: Record<string, Array<Record<string, any>>>;
+  industryFlows?: Array<Record<string, any>>;
+  flowsTradeDate?: string;
+  flowsPreviousSession?: boolean;
+  flowsFallbackPeriod?: string;
+  sectorFlowsByKey?: Record<string, Array<Record<string, any>>>;
+  limitUpRows?: Array<Record<string, any>>;
+  limitUpDate?: string;
+  sectorKind?: 'industry' | 'concept';
+  sectorPeriod?: 'today' | '5d' | '10d';
+  selectedBoardId?: string;
+  selectedBoardName?: string;
+  boardMembersById?: Record<string, Array<Record<string, any>>>;
+  boardMembersLoading?: boolean;
+  upcomingEvents?: Array<Record<string, any>>;
+  macroSixCycle?: Array<Record<string, any>>;
+  macroImpliedCycle?: Array<Record<string, any>>;
+  macroMultiAsset?: Array<Record<string, any>>;
+  macroTiming?: Array<Record<string, any>>;
+  macroUsdLiquidity?: Array<Record<string, any>>;
+  macroForeignSentiment?: Array<Record<string, any>>;
+  macroGoldDaily?: Array<Record<string, any>>;
+  macroGoldKline?: Array<Record<string, any>>;
+  previewSymbol?: string;
+  previewName?: string;
+  previewTab?: 'timeshare' | 'kline';
+  previewLoading?: boolean;
+  previewTsLoading?: boolean;
+  previewBarsBySymbol?: Record<string, Array<Record<string, any>>>;
+  previewTsBySymbol?: Record<string, Record<string, any>>;
+  previewList?: Array<{ symbol: string; name: string }>;
+  watchedSet?: Set<string> | null;
+  calendarHtml?: string;
   onRefresh?: () => void;
-  onMdAction?: (action: string, payload?: Record<string, string>) => void;
-  onQuoteSearch?: (query: string) => void;
-  onQuoteFilter?: (key: string, value: string) => void;
-  onQuoteSort?: (columnKey: string) => void;
-  onQuotePage?: (page: number) => void;
-  onQuoteExport?: () => void;
-  onSectorAction?: (action: string, value?: string) => void;
-  onCalendarAction?: (action: string, value?: string) => void;
-  onDailyAction?: (action: string) => void;
+  onOpenRecap?: () => void;
+  onToggleWatchlist?: (symbol: string, name: string) => void;
+  onOpenPreview?: (symbol: string, name: string, siblings: Array<{ symbol: string; name: string }>) => void;
+  onPreviewTab?: (tab: 'timeshare' | 'kline') => void;
+  onStepPreview?: (delta: number) => void;
+  onClosePreview?: () => void;
+  onSelectSectorKind?: (kind: 'industry' | 'concept') => void;
+  onSelectSectorPeriod?: (period: 'today' | '5d' | '10d') => void;
+  onSelectBoard?: (boardId: string, boardName: string) => void;
+  onCloseBoard?: () => void;
+  onCalendarClick?: (ev: MouseEvent) => void;
+  onCalendarChange?: (ev: Event) => void;
+}
+
+export interface MarketWorkspaceProps extends Partial<MarketHubProps> {
+  hub?: MarketHubProps | null;
+  notices?: WorkspaceNotice[];
 }
 
 export type AssetSectionKind = 'assets' | 'indexes' | 'funds' | 'bonds';
@@ -2114,23 +2027,128 @@ export interface ReportProjectSummary {
   status: string;
   statusLabel: string;
   currentVersion?: number | null;
+  executionMode?: string;
+  instituteGroup?: string;
+  skillIds?: string[];
+  datahubTools?: string[];
   deliveryFormats: string[];
+  blockCount?: number;
+  blockTitles?: string[];
+  stepCount?: number;
+  channels?: string[];
+  chartCount?: number;
+  tableCount?: number;
+  narrativeCount?: number;
+  resourceCount?: number;
+  historicalCount?: number;
+  runCount?: number;
+  recentRuns?: Array<{
+    id: string;
+    status: string;
+    statusLabel: string;
+    periodLabel?: string;
+    finalizationStatus?: string;
+  }>;
+  scheduleKind?: string;
+  scheduleEnabled?: boolean;
+  dispatchMode?: string;
+  nextRunAtLabel?: string;
+  isDue?: boolean;
+  dueReason?: string;
+  pendingRunCount?: number;
   latestRun?: {
     id: string;
+    status?: string;
     statusLabel: string;
+    periodLabel?: string;
+    agentName?: string;
     updatedAtLabel: string;
+    finalizationStatus?: string;
     finalizationLabel: string;
   } | null;
+}
+
+export interface ReportWorkflowStepModel {
+  id: string;
+  order: number;
+  title: string;
+  stage: string;
+  channels: string[];
+  tool?: string;
+  workbook?: string;
+  instruction: string;
+  targets: string[];
+}
+
+export interface ReportRunStepStateModel extends ReportWorkflowStepModel {
+  status: 'pending' | 'running' | 'completed' | 'skipped' | 'failed';
+  note?: string;
+  updatedAtLabel?: string;
+}
+
+export interface ReportContentBlueprintModel {
+  charts: Array<{
+    id: string;
+    title: string;
+    workbook: string;
+    sheet: string;
+    chartType: string;
+    nativePart: string;
+    series: string[];
+  }>;
+  tables: Array<{
+    id: string;
+    title: string;
+    workbook: string;
+    sheet: string;
+    columns: string[];
+    filterSummary: string;
+  }>;
+  narratives: Array<{
+    id: string;
+    title: string;
+    mode: string;
+    targetWords?: number;
+    maxWords?: number;
+    minNewsCount?: number;
+    keywords: string[];
+    workbook: string;
+    sourceRefs: string[];
+  }>;
+  fields: Array<{ id: string; title: string; sourceKind: string }>;
+  retrieval?: {
+    mode: string;
+    topK?: number;
+    rerankEnabled: boolean;
+    rerankProvider: string;
+  };
+  complianceConstraints: string[];
+  forbiddenTerms: string[];
+  templateAssets: string[];
 }
 
 export interface ReportRunDetailModel {
   id: string;
   version: number;
   trigger: string;
+  executionMode?: 'external_harness' | 'local_claw' | string;
   status: string;
   statusLabel: string;
   executionPurpose: 'production' | 'historical_acceptance' | string;
   periodLabel: string;
+  agentName?: string;
+  summary?: string;
+  revisionOf?: string;
+  revisionNotes?: string;
+  reviewNotes?: string;
+  reviewedAtLabel?: string;
+  evidence?: Array<{ source: string; tool: string; asOf: string; note: string }>;
+  stepStates?: ReportRunStepStateModel[];
+  webhookDelivery?: { status: string; statusCode?: number; error?: string };
+  dataStatus?: string;
+  qualityStatus?: string;
+  deliveryStatus?: string;
+  finalizationStatus?: string;
   dataStatusLabel: string;
   qualityStatusLabel: string;
   deliveryStatusLabel: string;
@@ -2151,6 +2169,9 @@ export interface ReportRunDetailModel {
   artifacts: Array<{
     name: string;
     format?: string;
+    size?: number;
+    sizeLabel?: string;
+    source?: string;
     url?: string;
     previewUrl?: string;
     valid: boolean;
@@ -2165,27 +2186,58 @@ export interface ReportRunDetailModel {
 export interface ReportProjectDetailModel {
   id: string;
   name: string;
+  description?: string;
   status: string;
   statusLabel: string;
   currentVersion?: number | null;
+  executionMode?: string;
+  instituteGroup?: string;
+  skillIds?: string[];
+  datahubTools?: string[];
+  instructions?: string;
+  isDue?: boolean;
+  dueReason?: string;
   deliveryFormats: string[];
   ready: boolean;
   isWeeklyExcel: boolean;
   runs: ReportRunDetailModel[];
-  resources: Array<{ roleLabel: string; path: string; excluded?: boolean; sizeLabel: string }>;
+  resources: Array<{
+    roleLabel: string;
+    path: string;
+    excluded?: boolean;
+    downloadUrl?: string;
+    sizeLabel: string;
+  }>;
   providers: Array<{ id: string; name: string; ready: boolean; health: string }>;
-  workbookPolicies: Array<{ workbook: string; providersText: string }>;
-  blocks: Array<{ kind: string; title: string; required: boolean }>;
+  workbookPolicies: Array<{
+    workbook: string;
+    name?: string;
+    providersText: string;
+    requiredCellCount?: number;
+    sheetGroups?: string[];
+    requiredDateCell?: string;
+    maxAgeDays?: number;
+    stabilityChecks?: number;
+    timeoutSeconds?: number;
+  }>;
+  workflowSteps?: ReportWorkflowStepModel[];
+  contentBlueprint?: ReportContentBlueprintModel;
+  blocks: Array<{ id?: string; kind: string; title: string; required: boolean; sourceRefs?: string[] }>;
   versions: Array<{ version: number; current: boolean; published: boolean }>;
   historicalArtifacts: Array<{ name: string; sizeLabel: string }>;
   schedule: {
     kind: 'manual' | 'once' | 'weekly';
     onceAt: string;
     weekday: number;
+    dayOfMonth?: number;
     hour: number;
     minute: number;
     timezone: string;
     enabled: boolean;
+    dispatchMode?: 'mcp_pull' | 'webhook' | 'local_claw';
+    webhookUrl?: string;
+    nextRunAtLabel?: string;
+    lastTriggeredAtLabel?: string;
     canEnable: boolean;
   };
   weeklyProductionSummary?: string;
@@ -2202,9 +2254,11 @@ export interface ReportsWorkspaceProps {
   activeTab: 'production' | 'configuration' | 'history';
   selectedRunId?: string;
   directoryFilters: { query: string; status: string };
+  allItems?: ReportProjectSummary[];
   items: ReportProjectSummary[];
   detail?: ReportProjectDetailModel | null;
   onRefresh?: () => void;
+  onSelectProject?: (projectId: string) => void;
   onDirectoryFilterChange?: (filters: { query: string; status: string }) => void;
   onTabChange?: (tab: 'production' | 'configuration' | 'history') => void;
   onSelectRun?: (runId: string) => void;
@@ -2216,10 +2270,67 @@ export interface ReportsWorkspaceProps {
     kind: 'manual' | 'once' | 'weekly';
     onceAt?: string;
     weekday?: number;
+    dayOfMonth?: number;
     hour?: number;
     minute?: number;
+    timezone?: string;
     enabled?: boolean;
+    dispatchMode?: 'mcp_pull' | 'webhook' | 'local_claw';
+    webhookUrl?: string;
   }) => void;
+  onQuickCreate?: (payload: {
+    workflow_id: string;
+    name: string;
+    description?: string;
+    institute_group?: string;
+    skill_ids?: string[];
+    datahub_tools?: string[];
+    instructions?: string;
+    blocks?: Array<{ id: string; title: string; kind: string; required: boolean; source_refs: string[] }>;
+    steps?: Array<{
+      id: string;
+      title: string;
+      stage?: string;
+      channels?: string[];
+      instruction?: string;
+    }>;
+    delivery_formats?: string[];
+    schedule?: Record<string, unknown> | null;
+    publish?: boolean;
+  }) => Promise<unknown> | void;
+  onRenameWorkflow?: (projectId: string, name: string) => Promise<unknown> | void;
+  onReorderWorkflows?: (workflowIds: string[]) => Promise<unknown> | void;
+  onDeleteWorkflow?: (projectId: string, name?: string) => Promise<unknown> | void;
+  onDispatchHarness?: (
+    projectId: string,
+    payload: {
+      periodLabel?: string;
+      agentName?: string;
+      revisionNotes?: string;
+      webhookUrl?: string;
+      openHarnessBridge?: boolean;
+    },
+  ) => Promise<unknown> | void;
+  onUploadArtifact?: (
+    runId: string,
+    files: FileList | File[],
+    opts?: { markReadyForReview?: boolean },
+  ) => Promise<unknown> | void;
+  onReviewRun?: (
+    runId: string,
+    payload: { decision: 'approve' | 'reject'; notes?: string; redispatch?: boolean },
+  ) => Promise<unknown> | void;
+  onSaveSpec?: (
+    projectId: string,
+    manifestPatch: Record<string, unknown>,
+    opts?: { publish?: boolean; workflow?: { steps: Array<Record<string, unknown>> } },
+  ) => Promise<unknown> | void;
+  onUploadTemplate?: (projectId: string, file: File, targetDir?: string) => Promise<unknown> | void;
+  onFetchBrief?: (projectId: string, runId?: string) => Promise<{
+    clipboard_prompt?: string;
+    codex_cron_prompt?: string;
+    [key: string]: unknown;
+  } | null>;
 }
 
 export interface ResearchBotItemModel {

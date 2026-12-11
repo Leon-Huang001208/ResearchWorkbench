@@ -1321,6 +1321,58 @@
   outline: none;
 }
 
+.rwb-sp-ds-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 1.35rem;
+  block-size: 1.35rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.rwb-sp-ds-search-clear:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.rwb-sp-ds-search-clear[hidden] {
+  display: none;
+}
+
+.rwb-sp-ds-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
+  border: 0;
+  background: transparent;
+}
+
+.rwb-sp-ds-empty-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rwb-sp-ds-empty-desc {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
 .rwb-sp-ds-item + .rwb-sp-ds-item,
 .rwb-sp-ds-item + .rwb-sp-row,
 .rwb-sp-row + .rwb-sp-ds-item,
@@ -1568,6 +1620,13 @@
   background: var(--surface);
   border-top-left-radius: calc(var(--radius-lg) - 1px);
   border-top-right-radius: calc(var(--radius-lg) - 1px);
+}
+
+.rwb-sp-ds-filter-bar.is-inline {
+  padding: 0;
+  border-bottom: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .rwb-sp-ds-filter-pill {
@@ -3500,6 +3559,60 @@ svg.rwb-sp-channel-quick-icon {
   width: 4.5rem;
 }
 
+.rwb-sp-account-pool-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0 var(--space-4) var(--space-3);
+}
+
+.rwb-sp-account-pool-row {
+  display: grid;
+  grid-template-columns: 3.1rem minmax(0, 1fr) minmax(0, 1fr) 1.75rem;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rwb-sp-account-index {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  color: var(--muted);
+}
+
+.rwb-sp-compact-input.is-pool-field,
+#app .rwb-settings-modal [data-hot-workspace] .rwb-sp-compact-input.is-pool-field {
+  width: 100%;
+  min-width: 0;
+}
+
+.rwb-sp-account-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.rwb-sp-account-remove:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--danger);
+}
+
+.rwb-sp-account-remove:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
 .rwb-sp-subactions {
   display: flex;
   align-items: center;
@@ -3544,14 +3657,21 @@ svg.rwb-sp-channel-quick-icon {
 }
 
 .rwb-sp-btn.is-primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--surface);
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--on-action);
 }
 
-.rwb-sp-btn.is-primary:hover {
-  opacity: 0.9;
-  background: var(--accent);
+.rwb-sp-btn.is-primary:hover:not(:disabled) {
+  background: var(--action-hover);
+  border-color: var(--action-hover);
+  color: var(--on-action);
+}
+
+.rwb-sp-btn.is-primary:active:not(:disabled) {
+  background: var(--action-pressed);
+  border-color: var(--action-pressed);
+  color: var(--on-action);
 }
 
 .rwb-sp-btn.is-danger {
@@ -3591,9 +3711,9 @@ svg.rwb-sp-channel-quick-icon {
 
 .rwb-sp-file-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
   padding: var(--space-2) 0;
   font-size: var(--text-xs);
 }
@@ -3602,12 +3722,28 @@ svg.rwb-sp-channel-quick-icon {
   border-top: 1px solid var(--line);
 }
 
+.rwb-sp-file-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
 .rwb-sp-file-name {
   font-family: var(--font-mono);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+}
+
+.rwb-sp-file-error {
+  font-size: var(--text-2xs);
+  color: color-mix(in srgb, var(--danger) 85%, var(--muted));
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .rwb-sp-subevidence {
@@ -4025,15 +4161,23 @@ svg.rwb-sp-channel-quick-icon {
 
 .rwb-settings-modal [data-settings-data-group] .connection-inline-drawer .button.primary,
 .rwb-settings-modal [data-settings-data-group] .rwb-sp-data-collapsible-body .button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--surface);
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--on-action);
 }
 
-.rwb-settings-modal [data-settings-data-group] .connection-inline-drawer .button.primary:hover,
-.rwb-settings-modal [data-settings-data-group] .rwb-sp-data-collapsible-body .button.primary:hover {
-  opacity: 0.92;
-  background: var(--accent);
+.rwb-settings-modal [data-settings-data-group] .connection-inline-drawer .button.primary:hover:not(:disabled),
+.rwb-settings-modal [data-settings-data-group] .rwb-sp-data-collapsible-body .button.primary:hover:not(:disabled) {
+  background: var(--action-hover);
+  border-color: var(--action-hover);
+  color: var(--on-action);
+}
+
+.rwb-settings-modal [data-settings-data-group] .connection-inline-drawer .button.primary:active:not(:disabled),
+.rwb-settings-modal [data-settings-data-group] .rwb-sp-data-collapsible-body .button.primary:active:not(:disabled) {
+  background: var(--action-pressed);
+  border-color: var(--action-pressed);
+  color: var(--on-action);
 }
 
 .rwb-settings-modal [data-settings-data-group] .connection-inline-drawer .button.danger,
@@ -4451,7 +4595,7 @@ svg.rwb-sp-channel-quick-icon {
    Aligned with .rwb-sp-group / .rwb-sp-card / .rwb-sp-row design system
    ========================================================================== */
 
-.rwb-settings-modal [data-account-management-slot] .account-management.settings-card {
+.rwb-settings-modal [data-account-management-slot] .account-management {
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -4461,6 +4605,39 @@ svg.rwb-sp-channel-quick-icon {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  min-width: 0;
+}
+
+.rwb-settings-modal [data-account-management-slot] .rwb-sp-users-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rwb-settings-modal [data-account-management-slot] .rwb-sp-users-toolbar[hidden] {
+  display: none;
+}
+
+.rwb-settings-modal [data-account-management-slot] .rwb-sp-users-toolbar .rwb-sp-ds-search {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.rwb-settings-modal [data-account-management-slot] .rwb-sp-users-empty {
+  padding: var(--space-5) var(--space-4);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.rwb-settings-modal [data-account-management-slot] .rwb-sp-users-empty p {
+  margin: 0;
+  font-size: var(--text-xs);
 }
 
 .rwb-settings-modal [data-account-management-slot] .users-heading {
@@ -4598,13 +4775,21 @@ svg.rwb-sp-channel-quick-icon {
 }
 
 .rwb-settings-modal [data-account-management-slot] .button.primary {
-  border-color: transparent;
-  background: var(--accent);
-  color: var(--accent-ink, var(--surface));
+  border-color: var(--action);
+  background: var(--action);
+  color: var(--on-action);
 }
 
 .rwb-settings-modal [data-account-management-slot] .button.primary:hover:not(:disabled) {
-  filter: brightness(1.06);
+  background: var(--action-hover);
+  border-color: var(--action-hover);
+  color: var(--on-action);
+}
+
+.rwb-settings-modal [data-account-management-slot] .button.primary:active:not(:disabled) {
+  background: var(--action-pressed);
+  border-color: var(--action-pressed);
+  color: var(--on-action);
 }
 
 .rwb-settings-modal [data-account-management-slot] .button.account-danger {
@@ -5159,26 +5344,81 @@ svg.rwb-sp-channel-quick-icon {
 .rwb-sp-plugin-empty-state {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--space-3);
   width: 100%;
   min-width: 0;
 }
 
-.rwb-sp-plugin-empty-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  inline-size: 1.5rem;
-  block-size: 1.5rem;
+.rwb-sp-plugin-empty-state.is-borderless {
+  padding: var(--space-4);
   border: 0;
   background: transparent;
-  color: var(--muted);
-  flex-shrink: 0;
 }
 
-.rwb-sp-plugin-empty-icon .ui-icon {
-  inline-size: 1.125rem;
-  block-size: 1.125rem;
+.rwb-sp-plugin-filter-bar {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.rwb-sp-plugin-filter-bar[hidden] {
+  display: none;
+}
+
+.rwb-sp-plugin-section {
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-3);
+  display: grid;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+
+.rwb-sp-plugin-section h4 {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rwb-sp-plugin-inspect {
+  border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  padding-top: var(--space-2);
+}
+
+.rwb-sp-plugin-inspect > summary {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.rwb-sp-plugin-inspect > summary:hover {
+  color: var(--text);
+}
+
+.rwb-sp-plugin-tool-list {
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.rwb-sp-plugins .rwb-sp-plugin-tool-row.plugin-tool {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  min-width: 0;
+}
+
+.rwb-sp-plugins .rwb-sp-plugin-tool-row.plugin-tool + .rwb-sp-plugin-tool-row.plugin-tool {
+  border-top: 1px solid var(--line);
 }
 
 .rwb-sp-plugin-inventory-card {
@@ -5294,4 +5534,94 @@ svg.rwb-sp-channel-quick-icon {
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 42rem) {
+  .rwb-settings-modal [data-account-management-slot] .account-user-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .rwb-settings-modal [data-account-management-slot] .account-user-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .rwb-sp-plugins .rwb-sp-plugin-row {
+    flex-direction: column;
+    align-items: stretch;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .rwb-sp-plugins .rwb-sp-plugin-row .rwb-sp-row-control,
+  .rwb-sp-plugins .plugin-detail .button-row {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .rwb-sp-plugins .plugin-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rwb-sp-plugins .plugin-versions {
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--line);
+    flex-direction: row;
+    overflow-x: auto;
+  }
+
+  .rwb-sp-plugins .plugin-version {
+    min-width: 9.5rem;
+    flex: 0 0 auto;
+  }
+
+  .rwb-sp-ds-toolbar {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .rwb-sp-ds-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .rwb-sp-ds-right {
+    justify-content: space-between;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .rwb-sp-inline-pair {
+    flex-wrap: wrap;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .rwb-sp-inline-pair > * {
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 1 8rem;
+  }
+
+  .rwb-sp-secret-input,
+  .rwb-sp-compact-input,
+  .rwb-sp-compact-input.is-wide,
+  .rwb-sp-account-pw-input {
+    min-width: 0;
+    max-width: 100%;
+  }
 }

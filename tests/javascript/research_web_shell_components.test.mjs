@@ -1661,95 +1661,48 @@ test('R1 createWorkbench mounts FinGPTWorkspace, MarketWorkspace, AssetWorkspace
     assert.equal(container.querySelector('[data-rwb-react-fingpt="true"]'), null);
     assert.ok(container.querySelector('.page-content').innerHTML.includes('fingpt-native-frame'));
 
-    // 3. MarketWorkspace dashboard + ECharts ResizeObserver + dispose() lifecycle + all 6 views
-    wb.paint({
-      ...baseShell,
-      page: '',
-      market: {
-        marketView: 'dashboard',
-        title: '市场',
-        indices: [
-          {
-            code: '000001.SH',
-            name: '上证指数',
-            market: 'A股',
-            value: '3300.00',
-            changePct: '+1.20%',
-            tone: 'up',
-            mode: 'intraday',
-            points: [3260, 3280, 3300],
-          },
-        ],
-        timelineDays: [{ date: '2026-10-10', label: '10-10', count: 1, active: true }],
-        dayEvents: [{ id: 'ev1', date: '2026-10-10', title: '央行报告', summary: '摘要' }],
-      },
-    });
-    await flush();
-    const chartNode = container.querySelector('[data-md-chart="000001.SH"]');
-    assert.ok(chartNode);
-    assert.equal(chartNode.getAttribute('data-chart-ready'), 'true');
-    assert.ok(env.chartCalls.init >= 1);
-    env.observers.forEach((o) => o.trigger());
-    assert.ok(env.chartCalls.resize >= 1);
-    const selectDateForm = container.querySelector('[data-md-select-date]');
-    assert.ok(selectDateForm);
-    const submitDateBtn = selectDateForm.querySelector('button');
-    assert.ok(submitDateBtn);
-    assert.equal(submitDateBtn.getAttribute('data-md-action'), null);
-
-    for (const view of ['overview', 'quotes', 'sectors', 'calendar', 'workbench']) {
+    // 3. MarketWorkspace native React 5-view hub + preview drawer
+    for (const view of ['dashboard', 'ranking', 'sectors', 'macro', 'calendar']) {
       wb.paint({
         ...baseShell,
         page: '',
         market: {
-          marketView: view,
-          title: `Market ${view}`,
-          heatmapTiles: view === 'overview' ? [{ id: 'ht-1', name: '白酒', changePct: '+2.1%', tone: 'up', href: 'https://example.com/sector' }] : [],
-          quotesColumns: [
-            { key: 'code', label: '代码', sortable: true },
-            { key: 'change_pct', label: '涨跌幅', sortable: true },
+          activeView: view,
+          globalIndices: [
+            { index_id: 'SSE', symbol: '000001.SH', market: 'CN', name: '上证综指', price: 3300, change: 38, change_pct: 1.2, daily_bars: [{ close: 3260 }, { close: 3300 }] },
           ],
-          quotesRows: [{ id: 'r1', cells: { code: '600519.SH', change_pct: '+1.2%' } }],
-          calendarColumns: [{ key: 'title', label: '事件' }],
-          calendarRows: [{ id: 'c1', cells: { title: 'FOMC' } }],
-          dailyStatus: view === 'workbench'
-            ? {
-                state: 'ready',
-                groups: [
-                  { id: 'events', title: '事件与交易日历', detail: 'd1', stage: 'live', message: 'm1', canPreview: true, canExecute: false, executeLabel: '导入' },
-                  { id: 'scores', title: '六维研究证据', detail: 'd2', stage: 'live', message: 'm2', canPreview: true, canExecute: true, executeLabel: '导入' },
-                ],
-              }
-            : null,
+          allQuotes: [
+            { symbol: '600519.SH', name: '贵州茅台', price: 1520, change_pct: 1.2, amount: 4e9, turnover_pct: 0.4 },
+          ],
+          industryFlows: [
+            { board_id: 'BK001', name: '白酒', change_pct: 2.1, main_net: 1.2e9 },
+          ],
+          limitUpRows: [
+            { symbol: '600519.SH', name: '贵州茅台', industry: '白酒', price: 1520, change_pct: 10.0, limit_up_days: 1 },
+          ],
+          upcomingEvents: [
+            { occurrence_start: '2099-01-01', title: '央行报告', markets: ['CN'], source_url: 'https://example.com/event' },
+          ],
+          calendarHtml: view === 'calendar' ? '<section class="market-calendar-page"><h1>财经日历</h1></section>' : '',
         },
       });
       await flush();
-      assert.equal(container.querySelector('.market-page').getAttribute('data-market-view'), view);
-      if (view === 'overview') {
-        const tileLink = container.querySelector('.market-heatmap-tile');
-        assert.ok(tileLink);
-        assert.equal(tileLink.getAttribute('target'), '_blank');
-        assert.equal(tileLink.getAttribute('rel'), 'noopener noreferrer');
+      const hubNode = container.querySelector('[data-rwb-react-market="true"]');
+      assert.ok(hubNode, `MarketWorkspace must mount for ${view}`);
+      assert.equal(hubNode.getAttribute('data-market-hub'), view);
+      if (view === 'dashboard') {
+        const evLink = container.querySelector('.rwb-mkt-ev-link');
+        assert.ok(evLink);
+        assert.equal(evLink.getAttribute('target'), '_blank');
+        assert.equal(evLink.getAttribute('rel'), 'noopener noreferrer');
       }
-      if (view === 'quotes') {
-        assert.equal(container.querySelector('[data-market-search]')?.tagName, 'FORM');
-        assert.equal(container.querySelector('[data-market-search-draft]')?.tagName, 'INPUT');
-        assert.ok(container.querySelector('[data-market-action="refresh"]'));
-        assert.ok(container.querySelector('[data-sort="code"]'));
-        assert.ok(container.querySelector('[data-sort="change_pct"]'));
-      }
-      if (view === 'calendar') {
-        const modeBtn = container.querySelector('[data-financial-calendar-action="mode"]');
-        assert.ok(modeBtn);
-        assert.equal(modeBtn.getAttribute('data-value'), 'week');
-        assert.equal(container.querySelector('[data-financial-calendar-market]')?.tagName, 'SELECT');
-      }
-      if (view === 'workbench') {
-        assert.ok(container.querySelector('[data-market-daily-group="events"]'));
-        assert.ok(container.querySelector('[data-market-daily-group="scores"]'));
+      if (view === 'sectors') {
+        const tableWrap = container.querySelector('.rwb-mkt-table-wrap');
+        assert.ok(tableWrap);
+        assert.equal(tableWrap.getAttribute('tabindex'), '0');
+        assert.equal(tableWrap.getAttribute('role'), 'region');
       }
     }
-    assert.ok(env.chartCalls.dispose >= 1);
 
     // 4. AssetWorkspace: <rwb-watchlist-import> namespace/draft isolation + indexes workbench view
     wb.paint({

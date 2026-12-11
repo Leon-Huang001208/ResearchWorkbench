@@ -5044,9 +5044,13 @@ const WIND_ADAPTER_OPTIONS = [
 ] as const;
 
 const MYSQL_TLS_OPTIONS = [
-  ['required', '强制 TLS（推荐）'],
-  ['preferred', '优先 TLS'],
-  ['disabled', '不启用 TLS'],
+  ['required_no_verify', '强制 TLS（不校验证书）'],
+] as const;
+
+const MYSQL_CHARSET_OPTIONS = [
+  ['gbk', 'gbk（华源金工库推荐）'],
+  ['utf8mb4', 'utf8mb4'],
+  ['utf8', 'utf8'],
 ] as const;
 
 const DATA_AUTH_LABELS: Record<string, string> = {
@@ -5105,6 +5109,8 @@ const PUBLIC_DUPLICATE_OR_META_IDS = new Set([
   'eastmoney_market',
 ]);
 
+const AUTH_SECONDARY_ALIAS_IDS = new Set(['zhiqiu_wechat', 'zhiqiu_transcript']);
+
 const DATA_SOURCE_META: Record<
   string,
   {
@@ -5122,18 +5128,20 @@ const DATA_SOURCE_META: Record<
   tinysoft: { badge: '天', icon: '/static/icons/sources/tinysoft.png', tone: 'teal', summary: '天软量化平台 · A股高频与因子数据（CJ_KEY）' },
   ifind: { badge: 'iF', icon: '/static/icons/sources/ext_ths.png', tone: 'indigo', summary: '同花顺 iFinD 桌面终端 · 行情与基本面数据（本机会话）' },
   mysql: {
-    displayName: '华源金工 · 量化因子库',
-    badge: '华',
+    displayName: '华源金工 · 量化因子库（MySQL）',
+    badge: '华源',
     icon: '/static/icons/sources/huayuan.png',
-    tone: 'slate',
-    summary: '华源金工只读 MySQL 量化因子与数据表直连（账号凭据）',
+    padded: true,
+    tone: 'amber',
+    summary: '华源金工只读量化数仓 · 488 因子与 MFE、Barra CNE6、AI 打分、黄金择时与金工论文图谱（账号凭据）',
   },
   gsdatabase: {
     displayName: '国盛金工 · GSDatabase',
-    badge: '国',
+    badge: '国盛',
     icon: '/static/icons/sources/gsdatabase.png',
+    padded: true,
     tone: 'indigo',
-    summary: '国盛证券金工 OpenAPI · 115 高频 L2 因子族、行业轮动与宏观配置（机构账号）',
+    summary: '国盛证券金工 OpenAPI · 115 高频 L2 因子簇、指增/ETF 轮动持仓权重、风格行业轮动与宏观配置（机构账号）',
   },
   ext_finance_mcp: {
     displayName: '华安基金 · 金融数据 MCP',
@@ -5156,7 +5164,14 @@ const DATA_SOURCE_META: Record<
   tushare: { badge: 'TS', icon: '/static/icons/sources/tushare.png', padded: true, tone: 'blue', summary: 'Tushare Pro · A股日线、财务与基本面接口（Token）' },
   tavily: { badge: 'TV', icon: '/static/icons/sources/tavily.png', tone: 'teal', summary: 'Tavily · 面向 AI 的实时网页与研报检索（API Key）' },
   bing: { badge: 'BG', icon: '/static/icons/sources/bing.svg', padded: true, tone: 'blue', summary: 'Bing Search · 全球财经新闻与网页检索（API Key）' },
-  zhiqiu_reports: { badge: '知', icon: '/static/icons/sources/zhiqiu.png', padded: true, tone: 'indigo', summary: '知丘 · 卖方研报（含原版 PDF）、公众号与业绩会/路演纪要（多账号池轮动）' },
+  zhiqiu_reports: {
+    displayName: '知丘',
+    badge: '知',
+    icon: '/static/icons/sources/zhiqiu.png',
+    padded: true,
+    tone: 'indigo',
+    summary: '知丘 · 卖方研报（含原版 PDF）、公众号与业绩会/路演纪要（多账号池轮动）',
+  },
   zhiqiu_wechat: { badge: '公', icon: '/static/icons/sources/zhiqiu.png', padded: true, tone: 'emerald', summary: '知丘公众号 · 投研公众号文章监控（账号凭据）' },
   zhiqiu_transcript: { badge: '纪', icon: '/static/icons/sources/zhiqiu.png', padded: true, tone: 'violet', summary: '知丘纪要 · 业绩会与路演调研纪要（账号凭据）' },
   // 行情与基金
@@ -5259,14 +5274,47 @@ function dataSourceStatusMeta(source: DataSourceRecord): { label: string; tone: 
   if (evidence.some((item) => item?.status === 'success')) return { label: '已验证', tone: 'live' };
   if (source.bucket === 'checking') return { label: '检测中', tone: 'configured' };
   if (source.bucket === 'system_fault') return { label: '连接异常', tone: 'danger' };
-  if (source.bucket === 'not_delivered') return { label: '计划接入', tone: 'muted' };
+  if (source.bucket === 'not_delivered' || source.integration_completed === false) {
+    return { label: '计划接入', tone: 'muted' };
+  }
   if (!dataSourceNeedsAuth(source)) {
-    return source.integration_completed === false ? { label: '计划接入', tone: 'muted' } : { label: '可用', tone: 'live' };
+    return { label: '可用', tone: 'live' };
   }
   if (source.bucket === 'available') return { label: '已连接', tone: 'live' };
   if (source.configured && source.callable) return { label: '已就绪', tone: 'live' };
   if (source.configured) return { label: '已配置', tone: 'configured' };
   return { label: '未配置', tone: 'muted' };
+}
+
+type ZhiqiuAccountDraft = {
+  id: string;
+  username: string;
+  password: string;
+  secret_configured: boolean;
+};
+
+function parseZhiqiuAccounts(configuration: Record<string, unknown> | null): ZhiqiuAccountDraft[] {
+  const raw = Array.isArray(configuration?.accounts) ? configuration.accounts : [];
+  const rows: ZhiqiuAccountDraft[] = raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => ({
+      id: String(item.id || `account-${idx + 1}`),
+      username: String(item.username || ''),
+      password: '',
+      secret_configured: Boolean(item.secret_configured),
+    }));
+  return rows.length
+    ? rows
+    : [{ id: 'account-1', username: '', password: '', secret_configured: false }];
+}
+
+function nextZhiqiuAccountId(rows: ZhiqiuAccountDraft[]): string {
+  const used = new Set(rows.map((item) => item.id));
+  for (let n = 1; n <= 99; n += 1) {
+    const candidate = `account-${n}`;
+    if (!used.has(candidate)) return candidate;
+  }
+  return `account-${Date.now()}`;
 }
 
 function DataSourceInlineEditor({
@@ -5284,22 +5332,55 @@ function DataSourceInlineEditor({
 }) {
   const cfg = configuration || {};
   const isConfigLoading = configuration === null;
+  const isZhiqiuSource = source.id === 'zhiqiu_reports' || AUTH_SECONDARY_ALIAS_IDS.has(source.id);
+  const isGsDatabaseSource = source.id === 'gsdatabase';
   const [windAdapter, setWindAdapter] = useState(
     configuration ? String(configuration.preferred_adapter || 'auto') : '',
   );
-  const [mysqlTls, setMysqlTls] = useState(String(cfg.tls_mode || 'required'));
+  const [mysqlLabel, setMysqlLabel] = useState(String(cfg.label || '华源金工量化因子库'));
+  const [mysqlHost, setMysqlHost] = useState(String(cfg.host || ''));
+  const [mysqlPort, setMysqlPort] = useState(String(cfg.port || 3306));
+  const [mysqlUser, setMysqlUser] = useState(String(cfg.user || ''));
+  const [mysqlPassword, setMysqlPassword] = useState('');
+  const [mysqlCharset, setMysqlCharset] = useState(String(cfg.charset || 'gbk'));
+  const [mysqlTls, setMysqlTls] = useState(String(cfg.tls_mode || 'required_no_verify'));
   const [secretDraft, setSecretDraft] = useState('');
   const [mysqlDirty, setMysqlDirty] = useState(false);
+  const [zhiqiuAccounts, setZhiqiuAccounts] = useState<ZhiqiuAccountDraft[]>(() =>
+    parseZhiqiuAccounts(configuration),
+  );
+  const [zhiqiuDirty, setZhiqiuDirty] = useState(false);
+  const firstGsAccount = parseZhiqiuAccounts(configuration)[0];
+  const [gsAccountId, setGsAccountId] = useState(firstGsAccount?.id || 'default');
+  const [gsUsername, setGsUsername] = useState(firstGsAccount?.username || '');
+  const [gsPassword, setGsPassword] = useState('');
+  const [gsSecretConfigured, setGsSecretConfigured] = useState(Boolean(firstGsAccount?.secret_configured));
+  const [gsDirty, setGsDirty] = useState(false);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
 
   useEffect(() => {
     if (configuration) {
       setWindAdapter(String(configuration.preferred_adapter || 'auto'));
-      setMysqlTls(String(configuration.tls_mode || 'required'));
+      setMysqlLabel(String(configuration.label || '华源金工量化因子库'));
+      setMysqlHost(String(configuration.host || ''));
+      setMysqlPort(String(configuration.port || 3306));
+      setMysqlUser(String(configuration.user || ''));
+      setMysqlCharset(String(configuration.charset || 'gbk'));
+      setMysqlTls(String(configuration.tls_mode || 'required_no_verify'));
     } else {
       setWindAdapter('');
     }
+    const parsedAccounts = parseZhiqiuAccounts(configuration);
+    setZhiqiuAccounts(parsedAccounts);
+    setZhiqiuDirty(false);
+    const gsFirst = parsedAccounts[0];
+    setGsAccountId(gsFirst?.id || 'default');
+    setGsUsername(gsFirst?.username || '');
+    setGsPassword('');
+    setGsSecretConfigured(Boolean(gsFirst?.secret_configured));
+    setGsDirty(false);
     setSecretDraft('');
+    setMysqlPassword('');
     setMysqlDirty(false);
     setConfirmingRemove(false);
   }, [source.id, configuration]);
@@ -5308,7 +5389,9 @@ function DataSourceInlineEditor({
   const actions = Array.isArray(source.actions) ? source.actions : [];
   const isVerifyAuthSource = Boolean(tokenMeta?.mcpVerify || source.id === 'ext_ths');
   const canTestConnection = isVerifyAuthSource || actions.includes('probe') || dataSourceNeedsAuth(source);
-  const canRemove = Boolean(source.configured && (Boolean(tokenMeta) || source.id === 'mysql'));
+  const canRemove = Boolean(
+    source.configured && (Boolean(tokenMeta) || source.id === 'mysql' || isZhiqiuSource || isGsDatabaseSource),
+  );
   const rawFailureCode = String(source.error_code || source.failure_code || source.readiness?.failure_code || '');
   const failureCode = rawFailureCode === 'auto_probe_consent_required' ? '' : rawFailureCode;
   const authCheck = (cfg.authorization_check || null) as { status?: string; message?: string; tool_count?: number } | null;
@@ -5376,60 +5459,105 @@ function DataSourceInlineEditor({
     if (source.id === 'mysql') {
       return (
         <>
+          <input type="hidden" name="charset" value={mysqlCharset} />
           <input type="hidden" name="tls_mode" value={mysqlTls} />
           <div className="rwb-sp-row">
             <div className="rwb-sp-row-copy">
+              <label className="rwb-sp-row-title" htmlFor="mysql-label">连接名称</label>
+              <span className="rwb-sp-row-desc">如「华源金工量化因子库」，仅用于本机识别。</span>
+            </div>
+            <div className="rwb-sp-row-control">
+              <input
+                id="mysql-label"
+                name="label"
+                className="rwb-sp-secret-input"
+                value={mysqlLabel}
+                placeholder="华源金工量化因子库"
+                onChange={(event) => {
+                  setMysqlLabel(event.target.value);
+                  setMysqlDirty(true);
+                }}
+              />
+            </div>
+          </div>
+          <div className="rwb-sp-row">
+            <div className="rwb-sp-row-copy">
               <label className="rwb-sp-row-title" htmlFor="mysql-host">主机与端口</label>
-              <span className="rwb-sp-row-desc">只读或受控研究用 MySQL 实例地址。</span>
+              <span className="rwb-sp-row-desc">华源金工或自有只读量化 MySQL 实例地址（强制仅允许 SELECT 权限）。</span>
             </div>
             <div className="rwb-sp-row-control rwb-sp-inline-pair">
               <input
                 id="mysql-host"
                 name="host"
                 className="rwb-sp-compact-input"
-                defaultValue={String(cfg.host || '127.0.0.1')}
-                placeholder="127.0.0.1"
-                onChange={() => setMysqlDirty(true)}
+                value={mysqlHost}
+                placeholder="例如 47.100.228.38"
+                onChange={(event) => {
+                  setMysqlHost(event.target.value);
+                  setMysqlDirty(true);
+                }}
               />
               <input
                 name="port"
                 type="number"
                 className="rwb-sp-compact-input is-port"
-                defaultValue={String(cfg.port || 3306)}
+                value={mysqlPort}
                 placeholder="3306"
-                onChange={() => setMysqlDirty(true)}
+                onChange={(event) => {
+                  setMysqlPort(event.target.value);
+                  setMysqlDirty(true);
+                }}
               />
             </div>
           </div>
           <div className="rwb-sp-row">
             <div className="rwb-sp-row-copy">
               <label className="rwb-sp-row-title" htmlFor="mysql-user">用户名与密码</label>
-              <span className="rwb-sp-row-desc">密码仅存本机凭据库，留空保留现有密码。</span>
+              <span className="rwb-sp-row-desc">密码仅存本机系统凭据库，留空保留现有密码。</span>
             </div>
             <div className="rwb-sp-row-control rwb-sp-inline-pair">
               <input
                 id="mysql-user"
                 name="user"
                 className="rwb-sp-compact-input"
-                defaultValue={String(cfg.user || '')}
-                placeholder="用户名"
-                onChange={() => setMysqlDirty(true)}
+                value={mysqlUser}
+                placeholder="只读用户名"
+                onChange={(event) => {
+                  setMysqlUser(event.target.value);
+                  setMysqlDirty(true);
+                }}
               />
               <input
                 name="password"
                 type="password"
                 className="rwb-sp-compact-input"
-                placeholder={secretConfigured ? '已保存' : '密码'}
-                onChange={() => setMysqlDirty(true)}
+                autoComplete="new-password"
+                value={mysqlPassword}
+                placeholder={secretConfigured ? '••••••••（已保存，留空保留）' : '密码'}
+                onChange={(event) => {
+                  setMysqlPassword(event.target.value);
+                  setMysqlDirty(true);
+                }}
               />
             </div>
           </div>
           <div className="rwb-sp-row">
             <div className="rwb-sp-row-copy">
-              <span className="rwb-sp-row-title">TLS 加密</span>
-              <span className="rwb-sp-row-desc">数据库连接传输加密模式。</span>
+              <span className="rwb-sp-row-title">字符集与 TLS</span>
+              <span className="rwb-sp-row-desc">华源金工数仓需选 gbk；传输固定启用 TLS 加密。</span>
             </div>
-            <div className="rwb-sp-row-control">
+            <div className="rwb-sp-row-control rwb-sp-inline-pair">
+              <SettingsSelect
+                id="mysql-charset-select"
+                name="charset_ui"
+                label="字符集"
+                value={mysqlCharset}
+                options={MYSQL_CHARSET_OPTIONS}
+                onChange={(val) => {
+                  setMysqlCharset(val);
+                  setMysqlDirty(true);
+                }}
+              />
               <SettingsSelect
                 id="mysql-tls-select"
                 name="tls_mode_ui"
@@ -5447,11 +5575,191 @@ function DataSourceInlineEditor({
       );
     }
 
+    if (isGsDatabaseSource) {
+      return (
+        <>
+          <input type="hidden" name="accounts.0.id" value={gsAccountId || 'default'} />
+          <div className="rwb-sp-row">
+            <div className="rwb-sp-row-copy">
+              <label className="rwb-sp-row-title" htmlFor="gsdatabase-user">国盛金工机构账号</label>
+              <span className="rwb-sp-row-desc">
+                登录 gsdatabase.net:21985 的机构用户名（若使用长期 API Token，用户名填 token）。
+              </span>
+            </div>
+            <div className="rwb-sp-row-control">
+              <input
+                id="gsdatabase-user"
+                name="accounts.0.username"
+                className="rwb-sp-secret-input"
+                autoComplete="off"
+                value={gsUsername}
+                placeholder="例如 hajj_xxx"
+                onChange={(event) => {
+                  setGsUsername(event.target.value);
+                  setGsDirty(true);
+                }}
+              />
+            </div>
+          </div>
+          <div className="rwb-sp-row">
+            <div className="rwb-sp-row-copy">
+              <label className="rwb-sp-row-title" htmlFor="gsdatabase-pass">登录密码 / API Token</label>
+              <span className="rwb-sp-row-desc">
+                {gsSecretConfigured
+                  ? '已保存在本机系统凭据库，留空保留现有凭据；自动换取并缓存 Bearer Token。'
+                  : '仅写入本机凭据库，不进入聊天或日志。'}
+              </span>
+            </div>
+            <div className="rwb-sp-row-control">
+              <input
+                id="gsdatabase-pass"
+                name="accounts.0.password"
+                type="password"
+                className="rwb-sp-secret-input"
+                autoComplete="new-password"
+                value={gsPassword}
+                placeholder={gsSecretConfigured ? '••••••••（已保存，留空保留）' : '输入密码或 API Token…'}
+                onChange={(event) => {
+                  setGsPassword(event.target.value);
+                  setGsDirty(true);
+                }}
+              />
+            </div>
+          </div>
+        </>
+      );
+    }
+
+    if (isZhiqiuSource) {
+      return (
+        <div className="rwb-sp-account-pool" data-zhiqiu-account-pool="">
+          <div className="rwb-sp-row">
+            <div className="rwb-sp-row-copy">
+              <span className="rwb-sp-row-title">
+                账号池（{zhiqiuAccounts.length} / 20）
+              </span>
+              <span className="rwb-sp-row-desc">
+                支持多账号自动轮动防封与失败冷却切换；密码仅存本机系统凭据库，已保存账号留空即可保留原密码。
+              </span>
+            </div>
+            <div className="rwb-sp-row-control">
+              <button
+                type="button"
+                className="rwb-sp-btn"
+                data-zhiqiu-add-account=""
+                disabled={busy || zhiqiuAccounts.length >= 20}
+                onClick={() => {
+                  setZhiqiuAccounts((prev) => [
+                    ...prev,
+                    {
+                      id: nextZhiqiuAccountId(prev),
+                      username: '',
+                      password: '',
+                      secret_configured: false,
+                    },
+                  ]);
+                  setZhiqiuDirty(true);
+                }}
+              >
+                + 添加账号
+              </button>
+            </div>
+          </div>
+          {isConfigLoading ? (
+            <div className="rwb-sp-row">
+              <span className="rwb-sp-row-desc">正在读取本机已保存的账号池…</span>
+            </div>
+          ) : (
+            <div className="rwb-sp-account-pool-list">
+              {zhiqiuAccounts.map((acct, index) => (
+                <div key={acct.id} className="rwb-sp-account-pool-row" data-zhiqiu-account-row={index}>
+                  <input type="hidden" name={`accounts.${index}.id`} value={acct.id} />
+                  <span className="rwb-sp-account-index" title={acct.secret_configured ? '已保存凭据' : '待保存'}>
+                    <span
+                      className={`rwb-sp-dot ${acct.secret_configured ? 'is-configured' : 'is-muted'}`}
+                      aria-hidden="true"
+                    />
+                    <span>#{index + 1}</span>
+                  </span>
+                  <input
+                    name={`accounts.${index}.username`}
+                    className="rwb-sp-compact-input is-pool-field"
+                    autoComplete="off"
+                    value={acct.username}
+                    placeholder="知丘账号（用户名 / 邮箱）"
+                    aria-label={`知丘账号 ${index + 1}`}
+                    onChange={(event) => {
+                      const val = event.target.value;
+                      setZhiqiuAccounts((prev) =>
+                        prev.map((row, idx) => (idx === index ? { ...row, username: val } : row)),
+                      );
+                      setZhiqiuDirty(true);
+                    }}
+                  />
+                  <input
+                    type="password"
+                    name={`accounts.${index}.password`}
+                    className="rwb-sp-compact-input is-pool-field"
+                    autoComplete="new-password"
+                    value={acct.password}
+                    placeholder={acct.secret_configured ? '••••••••（已保存，留空保留）' : '登录密码'}
+                    aria-label={`知丘密码 ${index + 1}`}
+                    onChange={(event) => {
+                      const val = event.target.value;
+                      setZhiqiuAccounts((prev) =>
+                        prev.map((row, idx) => (idx === index ? { ...row, password: val } : row)),
+                      );
+                      setZhiqiuDirty(true);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="rwb-sp-account-remove"
+                    data-zhiqiu-remove-account={index}
+                    aria-label={`移除账号 ${index + 1}`}
+                    title="移除该账号"
+                    disabled={busy || zhiqiuAccounts.length <= 1}
+                    onClick={() => {
+                      setZhiqiuAccounts((prev) => prev.filter((_, idx) => idx !== index));
+                      setZhiqiuDirty(true);
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
     return null;
   };
 
-  const hasExplicitSaveForm = Boolean(tokenMeta) || source.id === 'mysql';
-  const canSave = tokenMeta ? secretDraft.trim().length > 0 : source.id === 'mysql' ? mysqlDirty : false;
+  const zhiqiuValid =
+    zhiqiuAccounts.length >= 1 &&
+    zhiqiuAccounts.every(
+      (acct) => acct.username.trim().length > 0 && (acct.secret_configured || acct.password.trim().length > 0),
+    );
+  const mysqlValid =
+    mysqlLabel.trim().length > 0 &&
+    mysqlHost.trim().length > 0 &&
+    mysqlUser.trim().length > 0 &&
+    (secretConfigured || mysqlPassword.trim().length > 0);
+  const gsValid =
+    gsUsername.trim().length > 0 && (gsSecretConfigured || gsPassword.trim().length > 0);
+  const hasExplicitSaveForm =
+    Boolean(tokenMeta) || source.id === 'mysql' || isZhiqiuSource || isGsDatabaseSource;
+  const canSave = tokenMeta
+    ? secretDraft.trim().length > 0
+    : source.id === 'mysql'
+      ? mysqlDirty && mysqlValid
+      : isZhiqiuSource
+        ? zhiqiuDirty && zhiqiuValid
+        : isGsDatabaseSource
+          ? gsDirty && gsValid
+          : false;
 
   return (
     <div className="rwb-sp-subpanel" id="connection-detail" data-connection-drawer="">
@@ -5590,8 +5898,13 @@ function DataSourcesSettingsTab({
   const [showPlanned, setShowPlanned] = useState(false);
   const [showPublic, setShowPublic] = useState(false);
   const [publicCategory, setPublicCategory] = useState<'all' | PublicSourceCategory>('all');
+  const dsSearchInputRef = useRef<HTMLInputElement | null>(null);
 
-  const allSources = ((connections?.sources || []) as unknown as DataSourceRecord[]).filter((item) => item.group !== 'local');
+  const rawSources = ((connections?.sources || []) as unknown as DataSourceRecord[]).filter((item) => item.group !== 'local');
+  const hasPrimaryZhiqiu = rawSources.some((item) => item.id === 'zhiqiu_reports');
+  const allSources = hasPrimaryZhiqiu
+    ? rawSources.filter((item) => !AUTH_SECONDARY_ALIAS_IDS.has(item.id))
+    : rawSources;
   const q = query.trim().toLocaleLowerCase();
   const matchesQuery = (source: DataSourceRecord) => {
     if (!q) return true;
@@ -5603,12 +5916,11 @@ function DataSourcesSettingsTab({
     return hay.includes(q);
   };
 
-  const configured = allSources.filter((s) => dataSourceNeedsAuth(s) && s.id !== 'mysql' && s.configured === true && matchesQuery(s));
+  const configured = allSources.filter((s) => dataSourceNeedsAuth(s) && s.configured === true && matchesQuery(s));
   const readyToConfigure = allSources.filter(
     (s) =>
       dataSourceNeedsAuth(s) &&
       !s.configured &&
-      s.id !== 'mysql' &&
       s.integration_completed !== false &&
       s.bucket !== 'not_delivered' &&
       matchesQuery(s),
@@ -5631,13 +5943,23 @@ function DataSourcesSettingsTab({
     }
     return matchesQuery(s);
   });
+  const publicCounts: Record<string, number> = { all: publicSources.length };
+  for (const cat of PUBLIC_SOURCE_CATEGORIES) {
+    if (cat.id !== 'all') {
+      publicCounts[cat.id] = publicSources.filter((s) => dataSourceVisualMeta(s).category === cat.id).length;
+    }
+  }
+  const effectivePublicCategory: 'all' | PublicSourceCategory =
+    publicCategory !== 'all' && (publicCounts[publicCategory] || 0) === 0 ? 'all' : publicCategory;
   const filteredPublicSources =
-    publicCategory === 'all'
+    effectivePublicCategory === 'all'
       ? publicSources
-      : publicSources.filter((s) => dataSourceVisualMeta(s).category === publicCategory);
+      : publicSources.filter((s) => dataSourceVisualMeta(s).category === effectivePublicCategory);
 
-  const renderSourceRow = (source: DataSourceRecord) => {
-    const selected = source.id === selectedConnectionId;
+  const renderSourceRow = (source: DataSourceRecord, options?: { planned?: boolean }) => {
+    const selected =
+      source.id === selectedConnectionId ||
+      (source.id === 'zhiqiu_reports' && Boolean(selectedConnectionId && AUTH_SECONDARY_ALIAS_IDS.has(selectedConnectionId)));
     const expanded = Boolean(selected && connectionDetailOpen);
     const status = dataSourceStatusMeta(source);
     const visual = dataSourceVisualMeta(source);
@@ -5645,7 +5967,7 @@ function DataSourcesSettingsTab({
       <div key={source.id} className={`rwb-sp-ds-item${expanded ? ' is-open' : ''}`}>
         <button
           type="button"
-          className="rwb-sp-row rwb-sp-ds-row"
+          className={`rwb-sp-row rwb-sp-ds-row${options?.planned ? ' is-subtle' : ''}`}
           data-connection-select={source.id}
           aria-pressed={selected}
           aria-expanded={expanded}
@@ -5769,18 +6091,34 @@ function DataSourcesSettingsTab({
   const publicExpanded = showPublic;
   const plannedExpanded = showPlanned;
 
+  const totalMatches = configured.length + readyToConfigure.length + publicSources.length + plannedAuth.length;
+
   return (
     <div className="rwb-settings-stack" data-connection-scope="data" data-selected-connection={selectedConnectionId || ''}>
       <div className="rwb-sp-ds-toolbar">
         <div className="rwb-sp-ds-search">
           <ShellIcon name="search" className="rwb-sp-ds-search-icon" />
           <input
+            ref={dsSearchInputRef}
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="搜索数据源名称、接口或类型…"
             aria-label="搜索数据源"
           />
+          {q !== '' ? (
+            <button
+              type="button"
+              className="rwb-sp-ds-search-clear"
+              aria-label="清空数据源搜索"
+              onClick={() => {
+                setQuery('');
+                dsSearchInputRef.current?.focus();
+              }}
+            >
+              ×
+            </button>
+          ) : null}
         </div>
         <RefreshButton
           size="sm"
@@ -5792,81 +6130,120 @@ function DataSourcesSettingsTab({
         />
       </div>
 
-      <div className="rwb-sp-group">
-        <div className="rwb-sp-group-header">
-          <div className="rwb-sp-title-with-count">
-            <h2 className="rwb-sp-group-title">已配置</h2>
-            <span className="rwb-sp-group-count">{configured.length}</span>
-          </div>
+      {q !== '' && totalMatches === 0 ? (
+        <div className="rwb-sp-ds-empty" data-ds-empty-state="" role="status">
+          <p className="rwb-sp-ds-empty-title">未找到匹配「{q}」的数据源</p>
+          <p className="rwb-sp-ds-empty-desc">可更换关键词或清空搜索条件查看全部数据源。</p>
+          <button
+            type="button"
+            className="rwb-sp-btn"
+            onClick={() => {
+              setQuery('');
+              dsSearchInputRef.current?.focus();
+            }}
+          >
+            清空搜索
+          </button>
         </div>
-        <div className="rwb-sp-card">
-          {configured.length ? (
-            configured.map(renderSourceRow)
-          ) : (
-            <div className="rwb-sp-row">
-              <span className="rwb-sp-row-desc">
-                {q ? '没有匹配的已配置数据源。' : '暂无已配置的凭据数据源，可从下方选择添加。'}
-              </span>
+      ) : (
+        <>
+          {!q || configured.length > 0 ? (
+            <div className="rwb-sp-group">
+              <div className="rwb-sp-group-header">
+                <div className="rwb-sp-title-with-count">
+                  <h2 className="rwb-sp-group-title">已配置</h2>
+                  <span className="rwb-sp-group-count">{configured.length}</span>
+                </div>
+              </div>
+              <div className="rwb-sp-card">
+                {configured.length ? (
+                  configured.map((source) => renderSourceRow(source))
+                ) : (
+                  <div className="rwb-sp-row">
+                    <span className="rwb-sp-row-desc">暂无已配置的凭据数据源，可从下方选择添加。</span>
+                  </div>
+                )}
+              </div>
             </div>
-          )}
-        </div>
-      </div>
+          ) : null}
 
-      {readyToConfigure.length || (q && plannedAuth.length) ? (
-        <div className="rwb-sp-group">
-          <div className="rwb-sp-group-header">
-            <div className="rwb-sp-title-with-count">
-              <h2 className="rwb-sp-group-title">可配置的数据源</h2>
-              <span className="rwb-sp-group-count">
-                {readyToConfigure.length + (q ? plannedAuth.length : 0)}
-              </span>
-            </div>
-          </div>
-          <div className="rwb-sp-card">
-            {readyToConfigure.map(renderSourceRow)}
-            {q && plannedAuth.length ? plannedAuth.map(renderSourceRow) : null}
-          </div>
-        </div>
-      ) : null}
-
-      {publicSources.length ? (
-        <div className="rwb-sp-group">
-          <div className="rwb-sp-group-header">
-            <div className="rwb-sp-title-with-count">
-              <h2 className="rwb-sp-group-title">内置公开来源</h2>
-              <span className="rwb-sp-group-count">{publicSources.length}</span>
-            </div>
-          </div>
-          <div className="rwb-sp-card">
-            <div className="rwb-sp-ds-filter-bar" role="tablist" aria-label="公开数据源分类">
-              {PUBLIC_SOURCE_CATEGORIES.map((cat) => {
-                const count =
-                  cat.id === 'all'
-                    ? publicSources.length
-                    : publicSources.filter((s) => dataSourceVisualMeta(s).category === cat.id).length;
-                if (cat.id !== 'all' && count === 0) return null;
-                const active = publicCategory === cat.id;
-                return (
+          {readyToConfigure.length || plannedAuth.length ? (
+            <div className="rwb-sp-group">
+              <div className="rwb-sp-group-header">
+                <div className="rwb-sp-title-with-count">
+                  <h2 className="rwb-sp-group-title">可配置的数据源</h2>
+                  <span className="rwb-sp-group-count">
+                    {readyToConfigure.length + (plannedExpanded ? plannedAuth.length : 0)}
+                  </span>
+                </div>
+                {plannedAuth.length > 0 ? (
                   <button
-                    key={cat.id}
                     type="button"
-                    role="tab"
-                    aria-selected={active}
-                    className={`rwb-sp-ds-filter-pill${active ? ' is-active' : ''}`}
-                    onClick={() => setPublicCategory(cat.id)}
+                    className="rwb-sp-ds-group-toggle"
+                    data-toggle-planned-sources=""
+                    aria-expanded={plannedExpanded}
+                    onClick={() => setShowPlanned((prev) => !prev)}
                   >
-                    <span>{cat.label}</span>
-                    <span className="rwb-sp-ds-filter-count">{count}</span>
+                    <span>
+                      {plannedExpanded
+                        ? '收起规划中数据源'
+                        : `查看规划中数据源 (${plannedAuth.length})`}
+                    </span>
+                    <ShellIcon
+                      name="chevronDown"
+                      className={`rwb-sp-collapsible-chevron${plannedExpanded ? ' is-rotated' : ''}`}
+                    />
                   </button>
-                );
-              })}
+                ) : null}
+              </div>
+              {readyToConfigure.length || (plannedExpanded && plannedAuth.length) ? (
+                <div className="rwb-sp-card">
+                  {readyToConfigure.map((source) => renderSourceRow(source))}
+                  {plannedExpanded && plannedAuth.length
+                    ? plannedAuth.map((source) => renderSourceRow(source, { planned: true }))
+                    : null}
+                </div>
+              ) : null}
             </div>
-            <div className="rwb-sp-ds-public-grid-scroll">
-              <div className="rwb-sp-ds-public-grid">{filteredPublicSources.map(renderPublicTile)}</div>
+          ) : null}
+
+          {publicSources.length ? (
+            <div className="rwb-sp-group">
+              <div className="rwb-sp-group-header">
+                <div className="rwb-sp-title-with-count">
+                  <h2 className="rwb-sp-group-title">内置公开来源</h2>
+                  <span className="rwb-sp-group-count">{publicSources.length}</span>
+                </div>
+              </div>
+              <div className="rwb-sp-card">
+                <div className="rwb-sp-ds-filter-bar" role="tablist" aria-label="公开数据源分类">
+                  {PUBLIC_SOURCE_CATEGORIES.map((cat) => {
+                    const count = publicCounts[cat.id] || 0;
+                    if (cat.id !== 'all' && count === 0) return null;
+                    const active = effectivePublicCategory === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        className={`rwb-sp-ds-filter-pill${active ? ' is-active' : ''}`}
+                        onClick={() => setPublicCategory(cat.id)}
+                      >
+                        <span>{cat.label}</span>
+                        <span className="rwb-sp-ds-filter-count">{count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="rwb-sp-ds-public-grid-scroll">
+                  <div className="rwb-sp-ds-public-grid">{filteredPublicSources.map(renderPublicTile)}</div>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      ) : null}
+          ) : null}
+        </>
+      )}
     </div>
   );
 }
@@ -5915,6 +6292,8 @@ interface WarehouseStatusData {
   };
 }
 
+type KnowledgeNoticeState = { tone: 'success' | 'danger'; text: string } | null;
+
 function KnowledgeAndStorageTab({
   connections,
   selectedConnectionId,
@@ -5935,15 +6314,16 @@ function KnowledgeAndStorageTab({
   const [knowledge, setKnowledge] = useState<KnowledgeStatusData | null>(null);
   const [knowledgeLoading, setKnowledgeLoading] = useState(true);
   const [knowledgeActionBusy, setKnowledgeActionBusy] = useState(false);
-  const [knowledgeNotice, setKnowledgeNotice] = useState('');
+  const [knowledgeNotice, setKnowledgeNotice] = useState<KnowledgeNoticeState>(null);
   const [loginOpen, setLoginOpen] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
+  const [wkStatusFilter, setWkStatusFilter] = useState<'all' | 'current' | 'error' | 'pending'>('all');
   const [wkEmail, setWkEmail] = useState('');
   const [wkPassword, setWkPassword] = useState('');
 
   const [warehouse, setWarehouse] = useState<WarehouseStatusData | null>(null);
   const [warehouseBusy, setWarehouseBusy] = useState(false);
-  const [warehouseNotice, setWarehouseNotice] = useState('');
+  const [warehouseNotice, setWarehouseNotice] = useState<KnowledgeNoticeState>(null);
   const [whOpen, setWhOpen] = useState(false);
   const [whHost, setWhHost] = useState('127.0.0.1');
   const [whPort, setWhPort] = useState('55432');
@@ -5994,7 +6374,7 @@ function KnowledgeAndStorageTab({
     event.preventDefault();
     if (!wkEmail.trim() || !wkPassword) return;
     setKnowledgeActionBusy(true);
-    setKnowledgeNotice('');
+    setKnowledgeNotice(null);
     try {
       const res = await fetch('/api/research/knowledge/login', {
         method: 'POST',
@@ -6006,18 +6386,20 @@ function KnowledgeAndStorageTab({
       if (res.ok) {
         setKnowledge(await res.json());
         setLoginOpen(false);
-        setKnowledgeNotice('WeKnora 账号已绑定。');
+        setKnowledgeNotice({ tone: 'success', text: 'WeKnora 账号已绑定。' });
       } else {
         const errData = await res.json().catch(() => null);
         const detail = String(errData?.detail || errData?.message || '');
-        setKnowledgeNotice(
-          knowledge?.enabled === false
-            ? '当前临时预览服务未启用 WeKnora 入口，部署到 8088 常驻服务后即可登录绑定。'
-            : detail || `登录绑定失败（HTTP ${res.status}），请核对邮箱与密码。`,
-        );
+        setKnowledgeNotice({
+          tone: 'danger',
+          text:
+            knowledge?.enabled === false
+              ? '当前临时预览服务未启用 WeKnora 入口，部署到 8088 常驻服务后即可登录绑定。'
+              : detail || `登录绑定失败（HTTP ${res.status}），请核对邮箱与密码。`,
+        });
       }
     } catch {
-      setKnowledgeNotice('连接 WeKnora 服务失败。');
+      setKnowledgeNotice({ tone: 'danger', text: '连接 WeKnora 服务失败。' });
     } finally {
       setKnowledgeActionBusy(false);
     }
@@ -6026,11 +6408,11 @@ function KnowledgeAndStorageTab({
   const handleToggleKnowledgeSync = async (nextEnabled: boolean) => {
     const kbId = knowledge?.sync?.knowledge_base_id || '';
     if (!kbId) {
-      setKnowledgeNotice('请先在 WeKnora 绑定目标知识库。');
+      setKnowledgeNotice({ tone: 'danger', text: '请先在 WeKnora 绑定目标知识库。' });
       return;
     }
     setKnowledgeActionBusy(true);
-    setKnowledgeNotice('');
+    setKnowledgeNotice(null);
     try {
       const res = await fetch('/api/research/knowledge/sync/config', {
         method: 'POST',
@@ -6038,7 +6420,17 @@ function KnowledgeAndStorageTab({
         headers: { 'Content-Type': 'application/json', 'X-Research-User-Action': '?1' },
         body: JSON.stringify({ knowledge_base_id: kbId, enabled: nextEnabled }),
       });
-      if (res.ok) setKnowledge(await res.json());
+      if (res.ok) {
+        setKnowledge(await res.json());
+        setKnowledgeNotice({
+          tone: 'success',
+          text: nextEnabled ? '已启用目录自动同步。' : '已暂停目录自动同步。',
+        });
+      } else {
+        setKnowledgeNotice({ tone: 'danger', text: '更新目录同步配置失败，请重试。' });
+      }
+    } catch {
+      setKnowledgeNotice({ tone: 'danger', text: '连接 WeKnora 服务失败。' });
     } finally {
       setKnowledgeActionBusy(false);
     }
@@ -6046,7 +6438,7 @@ function KnowledgeAndStorageTab({
 
   const handleScanKnowledge = async () => {
     setKnowledgeActionBusy(true);
-    setKnowledgeNotice('');
+    setKnowledgeNotice(null);
     try {
       const res = await fetch('/api/research/knowledge/sync/scan', {
         method: 'POST',
@@ -6056,10 +6448,12 @@ function KnowledgeAndStorageTab({
       });
       if (res.ok) {
         setKnowledge(await res.json());
-        setKnowledgeNotice('已完成一次目录扫描。');
+        setKnowledgeNotice({ tone: 'success', text: '已完成一次目录扫描。' });
       } else {
-        setKnowledgeNotice('扫描未完成，请检查 WeKnora 凭据或服务状态。');
+        setKnowledgeNotice({ tone: 'danger', text: '扫描未完成，请检查 WeKnora 凭据或服务状态。' });
       }
+    } catch {
+      setKnowledgeNotice({ tone: 'danger', text: '连接 WeKnora 服务失败。' });
     } finally {
       setKnowledgeActionBusy(false);
     }
@@ -6068,7 +6462,7 @@ function KnowledgeAndStorageTab({
   const handleSaveWarehouse = async (event: FormEvent) => {
     event.preventDefault();
     setWarehouseBusy(true);
-    setWarehouseNotice('');
+    setWarehouseNotice(null);
     try {
       const payload: Record<string, unknown> = {
         operation: 'save',
@@ -6090,12 +6484,12 @@ function KnowledgeAndStorageTab({
       setWhPassword('');
       if (res.ok) {
         setWarehouse(await res.json());
-        setWarehouseNotice('研究数据仓库配置已保存。');
+        setWarehouseNotice({ tone: 'success', text: '研究数据仓库配置已保存。' });
       } else {
-        setWarehouseNotice('保存失败，请检查配置参数。');
+        setWarehouseNotice({ tone: 'danger', text: '保存失败，请检查配置参数。' });
       }
     } catch {
-      setWarehouseNotice('无法连接到研究数据仓库接口。');
+      setWarehouseNotice({ tone: 'danger', text: '无法连接到研究数据仓库接口。' });
     } finally {
       setWarehouseBusy(false);
     }
@@ -6108,6 +6502,32 @@ function KnowledgeAndStorageTab({
 
   const wkSync = knowledge?.sync;
   const wkItems = (wkSync?.items || []).filter((item) => item.state !== 'withdrawn');
+  const wkCurrentItems = wkItems.filter((item) => item.state === 'current');
+  const wkErrorItems = wkItems.filter((item) => item.state === 'error');
+  const wkPendingItems = wkItems.filter((item) => item.state !== 'current' && item.state !== 'error');
+  const filteredWkItems =
+    wkStatusFilter === 'current'
+      ? wkCurrentItems
+      : wkStatusFilter === 'error'
+        ? wkErrorItems
+        : wkStatusFilter === 'pending'
+          ? wkPendingItems
+          : wkItems;
+
+  const renderNoticeBanner = (notice: KnowledgeNoticeState, attrName: string) => {
+    if (!notice) return null;
+    const toneClass = notice.tone === 'success' ? 'is-live' : 'is-danger';
+    return (
+      <div
+        className={`rwb-sp-substatus ${toneClass}`}
+        role={notice.tone === 'danger' ? 'alert' : 'status'}
+        {...{ [attrName]: notice.tone }}
+      >
+        <span className={`rwb-sp-dot ${toneClass}`} aria-hidden="true" />
+        <span>{notice.text}</span>
+      </div>
+    );
+  };
   const wkTone =
     knowledge?.connectivity === 'healthy' || knowledge?.enabled
       ? 'live'
@@ -6170,12 +6590,7 @@ function KnowledgeAndStorageTab({
             </button>
             {loginOpen ? (
               <div className="rwb-sp-subpanel">
-                {knowledgeNotice ? (
-                  <div className="rwb-sp-substatus is-danger">
-                    <span className="rwb-sp-dot is-danger" aria-hidden="true" />
-                    <span>{knowledgeNotice}</span>
-                  </div>
-                ) : null}
+                {renderNoticeBanner(knowledgeNotice, 'data-knowledge-notice-tone')}
                 <form className="rwb-sp-subform" onSubmit={handleKnowledgeLogin} autoComplete="off">
                   <div className="rwb-sp-row">
                     <div className="rwb-sp-row-copy">
@@ -6253,6 +6668,8 @@ function KnowledgeAndStorageTab({
             </div>
           </div>
 
+          {!loginOpen ? renderNoticeBanner(knowledgeNotice, 'data-knowledge-notice-tone') : null}
+
           <div className={`rwb-sp-ds-item${filesOpen ? ' is-open' : ''}`}>
             <button
               type="button"
@@ -6268,7 +6685,6 @@ function KnowledgeAndStorageTab({
                   <span className="rwb-sp-row-title">资料入库状态</span>
                   <span className="rwb-sp-row-desc">
                     可检索 {wkSync?.current_count ?? 0} · 等待处理 {wkSync?.pending_count ?? 0} · 失败 {wkSync?.error_count ?? 0}
-                    {knowledgeNotice ? ` · ${knowledgeNotice}` : ''}
                   </span>
                 </div>
               </div>
@@ -6282,18 +6698,63 @@ function KnowledgeAndStorageTab({
             </button>
             {filesOpen ? (
               <div className="rwb-sp-subpanel">
+                {wkItems.length > 5 ? (
+                  <div className="rwb-sp-ds-filter-bar" role="tablist" aria-label="资料状态筛选">
+                    {(
+                      [
+                        ['all', '全部', wkItems.length],
+                        ['current', '可检索', wkCurrentItems.length],
+                        ['error', '失败', wkErrorItems.length],
+                        ['pending', '待处理', wkPendingItems.length],
+                      ] as const
+                    ).map(([id, label, count]) => {
+                      const active = wkStatusFilter === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          data-wk-status-filter={id}
+                          className={`rwb-sp-ds-filter-pill${active ? ' is-active' : ''}`}
+                          onClick={() => setWkStatusFilter(id)}
+                        >
+                          <span>{label}</span>
+                          <span className="rwb-sp-ds-filter-count">{count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
                 <div className="rwb-sp-file-list">
-                  {wkItems.length ? (
-                    wkItems.map((item) => (
+                  {filteredWkItems.length ? (
+                    filteredWkItems.map((item) => (
                       <div key={item.path} className="rwb-sp-file-row">
-                        <span className="rwb-sp-file-name">{item.path}</span>
-                        <span className={`rwb-sp-status-pill is-${item.state === 'current' ? 'live' : item.state === 'error' ? 'danger' : 'muted'}`}>
-                          {item.state === 'current' ? '可检索' : item.state === 'error' ? '失败' : item.state}
-                        </span>
+                        <div className="rwb-sp-file-main">
+                          <span className="rwb-sp-file-name">{item.path}</span>
+                          <span
+                            className={`rwb-sp-status-pill is-${
+                              item.state === 'current' ? 'live' : item.state === 'error' ? 'danger' : 'muted'
+                            }`}
+                          >
+                            {item.state === 'current'
+                              ? '可检索'
+                              : item.state === 'error'
+                                ? '失败'
+                                : item.state === 'pending'
+                                  ? '待处理'
+                                  : item.state}
+                          </span>
+                        </div>
+                        {item.state === 'error' && item.error ? (
+                          <span className="rwb-sp-file-error">{item.error}</span>
+                        ) : null}
                       </div>
                     ))
                   ) : (
-                    <span className="rwb-sp-row-desc">当前目录暂无活跃资料文件。</span>
+                    <span className="rwb-sp-row-desc">
+                      {wkItems.length ? '当前筛选下暂无文件。' : '当前目录暂无活跃资料文件。'}
+                    </span>
                   )}
                 </div>
               </div>
@@ -6338,12 +6799,7 @@ function KnowledgeAndStorageTab({
             </button>
             {whOpen ? (
               <div className="rwb-sp-subpanel">
-                {warehouseNotice ? (
-                  <div className="rwb-sp-substatus is-live">
-                    <span className="rwb-sp-dot is-live" aria-hidden="true" />
-                    <span>{warehouseNotice}</span>
-                  </div>
-                ) : null}
+                {renderNoticeBanner(warehouseNotice, 'data-warehouse-notice-tone')}
                 <form className="rwb-sp-subform" onSubmit={handleSaveWarehouse} autoComplete="off">
                   <div className="rwb-sp-row">
                     <div className="rwb-sp-row-copy">
