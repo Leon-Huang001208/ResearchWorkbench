@@ -6093,7 +6093,7 @@ a.rwb-wlp-feed-title:hover {
   padding: 0 var(--space-2);
   border: 1px solid var(--control-line);
   border-radius: var(--radius-xs);
-  background: var(--bg);
+  background: var(--canvas);
   color: var(--text);
   font-size: var(--text-xs);
 }
