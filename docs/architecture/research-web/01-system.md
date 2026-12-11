@@ -1,5 +1,7 @@
 # 部署与模块职责
 
+> **2026-12-11 通用 Harness MCP 与租户扩容**：多用户网关挂载 `/mcp/harness`（DataHub + Skills 专用）并将单机活跃租户上限由 4 放宽至 10，未新增常驻进程。
+
 > **2026-12-11 多用户登录与子路径挂载**：私网多用户网关新增可选绑定邮箱登录与严格校验的 `X-Forwarded-Prefix` 子路径挂载能力，进程拓扑与既有根路径入口保持不变。
 
 > **2026-12-08 情报中心四页重构、OpenAPI 参数文档与运行时工具清单同步**：补充 `api_parameter_docs.py` 对新增只读情报聚合端点（`anchor` / `asset` / `kind`）的参数说明，并同步导出 `runtime/datahub-tools-schema.json` 中 `get_stock_kline.adjustment`（`none` / `qfq` / `hfq`）契约；进程拓扑、认证边界、唯一 DSH 与存储架构保持不变。

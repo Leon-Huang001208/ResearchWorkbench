@@ -115,10 +115,14 @@ def test_server_dispatch_serve_keeps_environment_boundary_without_starting(
     assert not (tmp_path / "missing").exists()
 
 
-@pytest.mark.parametrize("value", [0, 5, True, False, "3", None, 2.5])
+@pytest.mark.parametrize("value", [0, 11, True, False, "3", None, 2.5])
 def test_resident_capacity_rejects_invalid_or_unbounded_settings(value):
     with pytest.raises(cli.ServerCommandError, match="server_capacity_invalid"):
         cli._configured_capacity({"max_additional_instances": value})
+
+
+def test_resident_capacity_accepts_up_to_ten_additional_instances():
+    assert cli._configured_capacity({"max_additional_instances": 10}) == 10
 
 
 def test_resident_capacity_preserves_default_and_doctor_reports_explicit_limit(tmp_path, output):

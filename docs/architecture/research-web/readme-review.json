@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "根目录 README.md 已涵盖核心能力、数据源、安装入口与运行架构。本轮仅在多用户账号库新增可选绑定邮箱登录及反向代理 X-Forwarded-Prefix 子路径挂载支持，未改变项目定位或公开启动入口，无需修改 README.md。",
-  "reason": "2026-12-11 复核 README.md 与本轮多用户邮箱登录及子路径挂载改动保持一致。"
+  "summary": "根目录 README.md 已涵盖核心能力、数据源、安装入口与运行架构。本轮新增通用 Harness Agent 入站 MCP 入口（/mcp/harness，仅暴露 DataHub 与 Skills）及租户并发上限扩容至 10，未改变项目定位或公开启动入口，无需修改 README.md。",
+  "reason": "2026-12-11 复核 README.md 与本轮 Harness MCP 及租户容量扩容保持一致。"
 }

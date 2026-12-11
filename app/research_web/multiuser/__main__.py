@@ -62,7 +62,9 @@ def parser() -> argparse.ArgumentParser:
             command.add_argument("--node", type=Path)
             command.add_argument("--service-only", action="store_true", help="使用外部研究宿主")
             command.add_argument("--port", type=int, default=8089)
-            command.add_argument("--max-instances", type=int, choices=(1, 2, 3, 4), default=2)
+            command.add_argument(
+                "--max-instances", type=int, choices=tuple(range(1, 11)), default=2
+            )
         else:
             command.add_argument("--source", type=Path)
             command.add_argument("--service-only", action="store_true", help="检查仅服务模式配置")
@@ -177,7 +179,7 @@ def _source_status(source: Path | None) -> dict:
 def _configured_capacity(config: dict) -> int:
     """Explicit private pair limit; older installations retain one extra pair."""
     value = config.get("max_additional_instances", 1)
-    if type(value) is not int or not 1 <= value <= 4:
+    if type(value) is not int or not 1 <= value <= 10:
         log.warning("server_capacity_invalid")
         raise ServerCommandError("server_capacity_invalid")
     return value

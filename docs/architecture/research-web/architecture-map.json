@@ -6867,6 +6867,62 @@
       "declaredPath": "/{path:path}",
       "prefix": "",
       "condition": "mcp-disabled"
+    },
+    {
+      "method": "POST",
+      "path": "/mcp/harness",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/mcp/harness",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/mcp/harness",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/mcp/harness",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/me/mcp-tokens",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/me/mcp-tokens",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/me/mcp-tokens",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/me/mcp-tokens",
+      "prefix": ""
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/server/me/mcp-tokens/{token_id}",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/me/mcp-tokens/{token_id}",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/users/{user_id}/mcp-tokens",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/users/{user_id}/mcp-tokens",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/users/{user_id}/mcp-tokens",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/users/{user_id}/mcp-tokens",
+      "prefix": ""
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/server/users/{user_id}/mcp-tokens/{token_id}",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/users/{user_id}/mcp-tokens/{token_id}",
+      "prefix": ""
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",

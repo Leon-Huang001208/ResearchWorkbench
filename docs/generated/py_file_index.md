@@ -10917,6 +10917,56 @@ Imports:
 - `datahub.domains`
 
 
+## `app/research_web/mcp_facade/harness.py`
+
+Module docstring:
+> Universal Streamable HTTP MCP endpoint for domestic & international Harness Agents.
+
+Imports:
+- `__future__`
+- `backend`
+- `core.observability`
+- `dataclasses`
+- `datahub.task_contracts`
+- `fastapi`
+- `fastapi.responses`
+- `hashlib`
+- `httpx`
+- `json`
+- `models`
+- `multiuser.accounts`
+- `pydantic`
+- `re`
+- `secrets`
+- `sqlite3`
+- `tools`
+- `typing`
+- `uuid`
+
+Classes:
+- `HarnessTokenInfo`
+  - methods: public
+- `HarnessTokenStore`
+  - Durable per-user Bearer PAT store inside the existing accounts.sqlite3 database.
+  - methods: __init__, create_token, list_tokens, revoke_token, verify_token
+- `HarnessDataHubBackend`
+  - Strict per-user DataHub + Skills backend; never falls back to another account's runtime.
+- `HarnessMCP`
+  - Stateless Streamable HTTP MCP handler exposing DataHub + Skills via Bearer PAT.
+  - methods: __init__, _check_rate_limit, _authenticate, _call_tool, _dispatch_one, handle
+
+Functions:
+- `_hash_pat`
+- `_clean_label`
+- `_row_to_info`
+- `_schema_without_extra`
+- `_static_tool_definitions`
+- `_rpc_result`
+- `_rpc_error`
+- `_negotiate_protocol`
+- `_extract_bearer`
+
+
 ## `app/research_web/mcp_facade/http_policy.py`
 
 Module docstring:
@@ -11097,6 +11147,7 @@ Imports:
 - `backend`
 - `core.observability`
 - `datahub.task_contracts`
+- `harness`
 - `http_policy`
 - `httpx`
 - `mcp.server`
@@ -12330,6 +12381,7 @@ Classes:
 - `ChangePassword`
 - `NewPassword`
 - `DiscoveryTrackingControl`
+- `CreateMCPToken`
 
 Functions:
 - `error`

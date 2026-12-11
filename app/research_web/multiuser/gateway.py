@@ -192,6 +192,11 @@ class DiscoveryTrackingControl(StrictBody):
     target_user_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
+class CreateMCPToken(StrictBody):
+    label: str = Field(default="harness", min_length=1, max_length=64)
+    ttl_days: int | None = Field(default=90, ge=1, le=365)
+
+
 def _weknora_oauth_navigation(request: Request, facade) -> bool:
     """Allow the validated OAuth navigation and its login redirect only."""
     if (
@@ -328,6 +333,15 @@ def create_gateway(
     if facade is not None:
         app.state.mcp_facade = facade
         app.router.routes.extend(facade.routes)
+
+        @app.post("/mcp/harness")
+        async def harness_mcp_post(request: Request):
+            return await facade.harness.handle(request)
+
+        @app.get("/mcp/harness")
+        async def harness_mcp_get(request: Request):
+            return await facade.harness.handle(request)
+
     configure_plugins(app, accounts, pool, client)
     app.include_router(plugin_router)
     # One server-owned news store, outside every user's DSH/data/credential namespace.
@@ -713,6 +727,67 @@ def create_gateway(
             accounts.active_session_count, request.state.user.id
         )
         return {"ok": True, "revoked": revoked, "active_sessions": active_sessions}
+
+    @app.get("/api/server/me/mcp-tokens")
+    async def list_own_mcp_tokens(request: Request):
+        if facade is None:
+            return error("mcp_disabled", 404)
+        if request.state.user is None:
+            return error("login_required", 401)
+        items = await asyncio.to_thread(facade.harness.tokens.list_tokens, request.state.user.id)
+        return {"items": [item.public() for item in items]}
+
+    @app.post("/api/server/me/mcp-tokens", status_code=201)
+    async def create_own_mcp_token(body: CreateMCPToken, request: Request):
+        if facade is None:
+            return error("mcp_disabled", 404)
+        if request.state.user is None:
+            return error("login_required", 401)
+        raw, info = await asyncio.to_thread(
+            facade.harness.tokens.create_token,
+            request.state.user.id,
+            label=body.label,
+            ttl_days=body.ttl_days,
+        )
+        return {"token": raw, "item": info.public()}
+
+    @app.delete("/api/server/me/mcp-tokens/{token_id}")
+    async def revoke_own_mcp_token(token_id: str, request: Request):
+        if facade is None:
+            return error("mcp_disabled", 404)
+        if request.state.user is None:
+            return error("login_required", 401)
+        await asyncio.to_thread(facade.harness.tokens.revoke_token, request.state.user.id, token_id)
+        return {"ok": True}
+
+    @app.get("/api/server/users/{user_id}/mcp-tokens")
+    async def admin_list_mcp_tokens(user_id: str, request: Request):
+        admin(request)
+        if facade is None:
+            return error("mcp_disabled", 404)
+        items = await asyncio.to_thread(facade.harness.tokens.list_tokens, user_id)
+        return {"items": [item.public() for item in items]}
+
+    @app.post("/api/server/users/{user_id}/mcp-tokens", status_code=201)
+    async def admin_create_mcp_token(user_id: str, body: CreateMCPToken, request: Request):
+        admin(request)
+        if facade is None:
+            return error("mcp_disabled", 404)
+        raw, info = await asyncio.to_thread(
+            facade.harness.tokens.create_token,
+            user_id,
+            label=body.label,
+            ttl_days=body.ttl_days,
+        )
+        return {"token": raw, "item": info.public()}
+
+    @app.delete("/api/server/users/{user_id}/mcp-tokens/{token_id}")
+    async def admin_revoke_mcp_token(user_id: str, token_id: str, request: Request):
+        admin(request)
+        if facade is None:
+            return error("mcp_disabled", 404)
+        await asyncio.to_thread(facade.harness.tokens.revoke_token, user_id, token_id)
+        return {"ok": True}
 
     @app.get("/api/server/health")
     async def health():

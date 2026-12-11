@@ -1,5 +1,7 @@
 # 能力包、版本与原生调用
 
+> **2026-12-11 Harness MCP 技能发现复用**：`/mcp/harness` 复用 `list_skills` 与 `get_skill_guide` 公开启用技能读取契约，不改变技能目录与权限边界。
+
 > **2026-12-03 Phase 2 52 工具与 UI 守卫同步**：`capabilities/tools.py` 从 `datahub-tools-schema.json` + `guard.mjs` 投影全部 52 个规范七域工具（`get_fund_price_indicators` 因 `planned` 保持 `selectable=False`），`rwb_query_latest_cls_news` 改为依赖 `get_financial_news`；`models.py::data_preflight` 对 52 工具、`rwb_query_latest_cls_news` 与历史 `datahub_*` 统一执行 `data_contract_missing` 预检；`datahub/catalog.py` 通过 `CAPABILITY_PRIMARY_TOOL` 与 `canonical_tools` 绑定主工具（`database_schema` 为 `""`，`data-catalog.mjs` / `capability-workspace.mjs` / `capability-actions.mjs` 禁用空 `tool_id` 加入草稿）。
 
 八个股市分析 Skill 分别注册，沿现有发布和快照链冻结各自的指令、证据规范及适用参考资料。

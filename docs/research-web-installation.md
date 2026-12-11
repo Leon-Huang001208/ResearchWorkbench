@@ -1,5 +1,7 @@
 # Research Web Native / Docker 安装与运行
 
+> **2026-12-11 租户并发上限与 Harness MCP 说明**：`max_additional_instances` 与 `--max-instances` 上限放宽至 10；启用 `mcp_readonly_enabled` 时自动挂载 `/mcp/harness` 与个人/管理员 MCP Token 管理接口，无需新增依赖。
+
 > **2026-12-11 反向代理子路径挂载说明**：多用户网关支持前置反代透传合法 `X-Forwarded-Prefix`（如 `/rwb`）进行子路径挂载，并自动将 `rwb_session` Cookie 路径限定在 `<prefix>/`；既有安装入口与根路径部署保持不变。
 
 > **Mac mini Tailscale 主机名恢复与双入口 HTTPS（2026-12-06）**：Mac mini 宿主机组网域名恢复为 `mac-mini.tail947973.ts.net`（消除遗留重复后缀节点名），同步更新 `research_workbench_entrypoint/resident/model_provider_upgrade.py` 的 `LOCAL_KNOWLEDGE_ORIGIN`（`https://mac-mini.tail947973.ts.net:9443`）；同时 `scripts/dev_preview.py` 新增可选 `--private-origin` / `RWB_DEV_PREVIEW_PRIVATE_ORIGIN` 以支持开发预览经 Tailscale Serve（如 `https://mac-mini.tail947973.ts.net:18088`）访问。本次未修改公开安装入口（`./setup-web.sh`、`setup-web.cmd`、`scripts/setup_web.py`）、`requirements/web.in`、`requirements/web.lock` 或 `app/research_web/main.py` 私网端口契约。

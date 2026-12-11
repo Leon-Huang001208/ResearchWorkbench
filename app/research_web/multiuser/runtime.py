@@ -254,7 +254,7 @@ class RuntimePool:
     """Never adopt old processes or evict an active user's research for capacity."""
 
     def __init__(self, config: RuntimeConfig, *, recover=None, boot_id: str | None = None):
-        if type(config.max_instances) is not int or not 1 <= config.max_instances <= 4:
+        if type(config.max_instances) is not int or not 1 <= config.max_instances <= 10:
             raise RuntimeErrorSafe("runtime_capacity_invalid", 400)
         required_paths = (config.root, config.project, config.python)
         if config.primary_storage is not None:
