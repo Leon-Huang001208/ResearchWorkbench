@@ -12226,10 +12226,11 @@ Classes:
   - methods: public
 - `AccountStore`
   - One server's private account database; never stores research transcripts.
-  - methods: __init__, _identity, _failed, _prepare_root, _validate_paths, _connection, _rollback, _now, _find, create_user, list_users, get_user, _revoke_oauth, set_enabled, reset_password, change_password, active_session_count, revoke_other_sessions, _bucket, _token_hash, _verify, login, authenticate, logout
+  - methods: __init__, _identity, _failed, _prepare_root, _validate_paths, _connection, _rollback, _now, _find, create_user, set_email, list_users, get_user, _revoke_oauth, set_enabled, reset_password, change_password, active_session_count, revoke_other_sessions, _bucket, _token_hash, _verify, login, authenticate, logout
 
 Functions:
 - `_username`
+- `_email`
 - `_password`
 - `_derive`
 - `_account`
