@@ -12703,6 +12703,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `collections`
+- `collections.abc`
 - `core.observability`
 - `dataclasses`
 - `fastapi`
@@ -12711,7 +12712,6 @@ Imports:
 - `os`
 - `threading`
 - `time`
-- `typing`
 
 Classes:
 - `SecurityConfig`
