@@ -6,6 +6,8 @@ import builtins
 import copy
 import json
 import os
+import shutil
+import stat
 import tempfile
 import time
 from contextlib import suppress
@@ -17,6 +19,7 @@ from pydantic import ValidationError
 from core.observability import get_logger
 
 from .catalog import ReportWorkflowService
+from .external_harness import ExternalHarnessCoordinator
 from .migration import ReportWorkflowMigration
 from .models import ReportWorkflowManifest, WorkflowError
 from .owner import resolve_primary_owner
@@ -35,6 +38,7 @@ class ReportWorkflowManager:
         self.catalog = ReportWorkflowService(service.store.root)
         self.refresh = WorkbookRefreshService()
         self.runtime = ReportWorkflowRuntime(service, self.catalog, self.refresh)
+        self.harness = ExternalHarnessCoordinator(service, self.catalog, self.runtime)
         self.migration = ReportWorkflowMigration(self.catalog)
         self._probes: dict[str, dict] = {}
 
@@ -55,7 +59,41 @@ class ReportWorkflowManager:
     def _public_artifact(item: dict) -> dict:
         return _public_metadata(item)
 
+    @staticmethod
+    def _remove_tree_safe(path: Path, boundary: Path) -> None:
+        if not path.exists() and not path.is_symlink():
+            return
+        if path.is_symlink():
+            raise WorkflowError("Workflow 目录不能是符号链接", "unsafe_workflow_path", 409)
+        resolved = path.resolve(strict=True)
+        boundary_resolved = boundary.resolve(strict=True)
+        if resolved == boundary_resolved or not resolved.is_relative_to(boundary_resolved):
+            raise WorkflowError("Workflow 目录超出安全边界", "unsafe_workflow_path", 409)
+
+        def _chmod_and_retry(func, target, _exc_info):
+            with suppress(OSError):
+                os.chmod(target, stat.S_IRWXU)
+            with suppress(OSError):
+                parent = os.path.dirname(target)
+                if parent:
+                    os.chmod(parent, stat.S_IRWXU)
+            func(target)
+
+        shutil.rmtree(resolved, onerror=_chmod_and_retry)
+
+    def _order_map(self) -> dict[str, int]:
+        raw_order = self.catalog.data.get("workflow_order")
+        if not isinstance(raw_order, list):
+            return {}
+        return {
+            str(wid): idx
+            for idx, wid in enumerate(raw_order)
+            if isinstance(wid, str) and wid in self.catalog.data.get("workflows", {})
+        }
+
     def summary(self, workflow_id: str) -> dict:
+        from datetime import UTC, datetime
+
         row = self._row(workflow_id)
         draft = row["draft_manifest"]
         latest_run = None
@@ -64,16 +102,96 @@ class ReportWorkflowManager:
             latest_run = self.runtime.public_run(
                 copy.deepcopy(self.catalog.data["runs"][latest_run_id])
             )
+        is_due, due_reason, pending = self.harness._schedule_due_info(
+            workflow_id, row, datetime.now(UTC)
+        )
+        schedule = row.get("schedule") or {}
+        current_ver = row.get("current_version")
+        effective_manifest = draft
+        if current_ver is not None:
+            with suppress(WorkflowError):
+                effective_manifest = json.loads(
+                    self.catalog.manifest(workflow_id, int(current_ver)).model_dump_json()
+                )
+        blocks = effective_manifest.get("blocks") or []
+        resources = effective_manifest.get("resources") or []
+        workflow_runs = sorted(
+            (
+                item
+                for item in self.catalog.data.get("runs", {}).values()
+                if item.get("workflow_id") == workflow_id
+            ),
+            key=lambda item: float(item.get("created_at") or 0),
+            reverse=True,
+        )
+        run_count = len(workflow_runs)
+        recent_runs = [
+            {
+                "id": str(r.get("id") or ""),
+                "status": str(r.get("status") or ""),
+                "period_label": str(r.get("period_label") or ""),
+                "finalization_status": str(r.get("finalization_status") or ""),
+                "updated_at": r.get("updated_at"),
+            }
+            for r in workflow_runs[:5]
+        ]
+        blueprint = self.harness.extract_blueprint(workflow_id)
+        step_channels: list[str] = []
+        for step in blueprint["workflow_steps"]:
+            for ch in step.get("channels") or []:
+                if ch and ch not in step_channels:
+                    step_channels.append(ch)
+        cb = blueprint["content_blueprint"]
+        _SKIP_PREVIEW_TITLES = {"开始日期", "结束日期", "year", "month", "date", "日期"}
+        content_titles = [
+            str(b.get("title") or "").strip()
+            for b in blocks
+            if isinstance(b, dict)
+            and str(b.get("title") or "").strip()
+            and str(b.get("title") or "").strip().lower() not in _SKIP_PREVIEW_TITLES
+        ]
+        if not content_titles:
+            content_titles = [
+                str(b.get("title") or "").strip()
+                for b in blocks
+                if isinstance(b, dict) and str(b.get("title") or "").strip()
+            ]
+        order_map = self._order_map()
+        display_name = str(
+            row.get("display_name") or effective_manifest.get("name") or draft["name"]
+        ).strip()
         return {
             "id": workflow_id,
-            "name": draft["name"],
-            "description": draft.get("description", ""),
+            "name": display_name,
+            "sort_order": order_map.get(workflow_id),
+            "description": effective_manifest.get("description", draft.get("description", "")),
             "status": row.get("status", "draft"),
-            "current_version": row.get("current_version"),
+            "current_version": current_ver,
             "version_count": len(row.get("versions", {})),
-            "delivery_formats": draft.get("delivery", {}).get("formats", []),
-            "providers": [item["provider"] for item in draft.get("providers", [])],
-            "next_run_at": row.get("schedule", {}).get("next_run_at"),
+            "execution_mode": effective_manifest.get("execution_mode", "external_harness"),
+            "institute_group": effective_manifest.get("institute_group", ""),
+            "skill_ids": list(effective_manifest.get("skill_ids") or []),
+            "datahub_tools": list(effective_manifest.get("datahub_tools") or []),
+            "delivery_formats": effective_manifest.get("delivery", {}).get("formats", []),
+            "providers": [item["provider"] for item in effective_manifest.get("providers", [])],
+            "block_count": len(blocks),
+            "block_titles": content_titles[:4],
+            "resource_count": len(resources),
+            "historical_count": len(row.get("historical_artifacts") or []),
+            "run_count": run_count,
+            "recent_runs": recent_runs,
+            "step_count": len(blueprint["workflow_steps"]),
+            "channels": step_channels[:6],
+            "chart_count": len(cb.get("charts") or []),
+            "table_count": len(cb.get("tables") or []),
+            "narrative_count": len(cb.get("narratives") or []),
+            "schedule_kind": schedule.get("kind", "manual"),
+            "schedule_enabled": bool(schedule.get("enabled")),
+            "dispatch_mode": schedule.get("dispatch_mode") or "mcp_pull",
+            "next_run_at": schedule.get("next_run_at"),
+            "is_due": is_due,
+            "due_reason": due_reason,
+            "pending_run_count": len(pending),
             "latest_run": latest_run,
             "updated_at": row.get("updated_at"),
         }
@@ -81,10 +199,19 @@ class ReportWorkflowManager:
     def list(self) -> list[dict]:
         with self.catalog._exclusive():
             items = [self.summary(workflow_id) for workflow_id in self.catalog.data["workflows"]]
-        return sorted(items, key=lambda item: (item["name"], item["id"]))
+        return sorted(
+            items,
+            key=lambda item: (
+                0 if isinstance(item.get("sort_order"), int) else 1,
+                item["sort_order"] if isinstance(item.get("sort_order"), int) else 0,
+                item["name"],
+                item["id"],
+            ),
+        )
 
     def detail(self, workflow_id: str) -> dict:
         row = self._row(workflow_id)
+        blueprint = self.harness.extract_blueprint(workflow_id)
         return {
             **self.summary(workflow_id),
             "draft": row["draft_manifest"],
@@ -98,6 +225,9 @@ class ReportWorkflowManager:
             "providers_status": self.provider_status(),
             "runs": self.runtime.runs(workflow_id),
             "weekly_production": self.weekly_production_status(workflow_id),
+            "workflow_steps": blueprint["workflow_steps"],
+            "workbook_policies_detail": blueprint["workbook_policies_detail"],
+            "content_blueprint": blueprint["content_blueprint"],
         }
 
     def require_weekly_owner(self, expected_owner_id: str | None = None) -> dict:
@@ -265,6 +395,7 @@ class ReportWorkflowManager:
                 row["draft_manifest"] = json.loads(
                     value.model_copy(update={"resources": []}).model_dump_json()
                 )
+                row["display_name"] = value.name
             if workflow is not None:
                 if not isinstance(workflow.get("steps", []), list):
                     raise WorkflowError("Workflow 步骤必须是列表", "invalid_workflow", 422)
@@ -274,6 +405,80 @@ class ReportWorkflowManager:
             row["updated_at"] = time.time()
             self.catalog._save()
         return self.detail(workflow_id)
+
+    def rename(self, workflow_id: str, name: str) -> dict:
+        clean_name = str(name or "").strip()
+        if not clean_name or len(clean_name) > 160:
+            raise WorkflowError("报告名称不能为空且不超过 160 字", "invalid_name", 422)
+        with self.catalog._exclusive():
+            row = self._row(workflow_id)
+            row["display_name"] = clean_name
+            draft_manifest = copy.deepcopy(row.get("draft_manifest") or {})
+            if draft_manifest:
+                draft_manifest["name"] = clean_name
+                row["draft_manifest"] = draft_manifest
+                with suppress(WorkflowError):
+                    draft_dir = self.catalog._draft(workflow_id)
+                    self._atomic_yaml(draft_dir / "manifest.yaml", draft_manifest)
+            row["updated_at"] = time.time()
+            self.catalog._save()
+            log.info("report_workflow_renamed", workflow_id=workflow_id, display_name=clean_name)
+        return self.detail(workflow_id)
+
+    def reorder(self, workflow_ids: builtins.list[str]) -> builtins.list[dict]:
+        with self.catalog._exclusive():
+            workflows = self.catalog.data.get("workflows", {})
+            seen: set[str] = set()
+            normalized: builtins.list[str] = []
+            for wid in workflow_ids:
+                key = str(wid or "").strip()
+                if key in workflows and key not in seen:
+                    seen.add(key)
+                    normalized.append(key)
+            existing_order = self.catalog.data.get("workflow_order")
+            if isinstance(existing_order, list):
+                for wid in existing_order:
+                    if wid in workflows and wid not in seen:
+                        seen.add(wid)
+                        normalized.append(wid)
+            for wid in sorted(workflows):
+                if wid not in seen:
+                    seen.add(wid)
+                    normalized.append(wid)
+            self.catalog.data["workflow_order"] = normalized
+            self.catalog._save()
+            log.info("report_workflows_reordered", count=len(normalized))
+        return self.list()
+
+    def delete(self, workflow_id: str) -> dict:
+        with self.catalog._exclusive():
+            self._row(workflow_id)
+            self.runtime.assert_not_active(workflow_id)
+            runs = self.catalog.data.get("runs", {})
+            removed_run_ids = [
+                run_id
+                for run_id, run in list(runs.items())
+                if isinstance(run, dict) and run.get("workflow_id") == workflow_id
+            ]
+            self.catalog.data["workflows"].pop(workflow_id, None)
+            if isinstance(self.catalog.data.get("workflow_order"), list):
+                self.catalog.data["workflow_order"] = [
+                    wid for wid in self.catalog.data["workflow_order"] if wid != workflow_id
+                ]
+            for run_id in removed_run_ids:
+                runs.pop(run_id, None)
+            self.catalog._save()
+            self._remove_tree_safe(self.catalog.root / workflow_id, self.catalog.root)
+            runs_root = self.catalog.root / "runs"
+            for run_id in removed_run_ids:
+                with suppress(WorkflowError, OSError):
+                    self._remove_tree_safe(runs_root / run_id, runs_root)
+            log.info(
+                "report_workflow_deleted",
+                workflow_id=workflow_id,
+                removed_runs=len(removed_run_ids),
+            )
+        return {"deleted": workflow_id, "items": self.list()}
 
     def copy(self, workflow_id: str, new_id: str, name: str, version: int | None = None) -> dict:
         with self.catalog._exclusive():

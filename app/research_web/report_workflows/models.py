@@ -72,7 +72,9 @@ class DeliveryFormat(str, Enum):
 class ScheduleKind(str, Enum):
     MANUAL = "manual"
     ONCE = "once"
+    DAILY = "daily"
     WEEKLY = "weekly"
+    MONTHLY = "monthly"
 
 
 class RefreshStatus(str, Enum):
@@ -190,8 +192,11 @@ class WorkflowSchedule(StrictModel):
     timezone: str = Field(default="Asia/Shanghai", min_length=1, max_length=80)
     once_at: str | None = Field(default=None, max_length=64)
     weekday: int | None = Field(default=None, ge=0, le=6)
+    day_of_month: int | None = Field(default=None, ge=1, le=31)
     hour: int | None = Field(default=None, ge=0, le=23)
     minute: int | None = Field(default=None, ge=0, le=59)
+    dispatch_mode: Literal["mcp_pull", "webhook", "local_claw"] | None = None
+    webhook_url: str | None = Field(default=None, max_length=500)
 
     @model_validator(mode="after")
     def validate_shape(self) -> WorkflowSchedule:
@@ -200,11 +205,27 @@ class WorkflowSchedule(StrictModel):
         if self.kind is ScheduleKind.ONCE and self.enabled and not self.once_at:
             raise ValueError("一次性调度必须声明 once_at")
         if (
+            self.kind is ScheduleKind.DAILY
+            and self.enabled
+            and any(value is None for value in (self.hour, self.minute))
+        ):
+            raise ValueError("每日调度必须声明 hour/minute")
+        if (
             self.kind is ScheduleKind.WEEKLY
             and self.enabled
             and any(value is None for value in (self.weekday, self.hour, self.minute))
         ):
             raise ValueError("每周调度必须声明 weekday/hour/minute")
+        if (
+            self.kind is ScheduleKind.MONTHLY
+            and self.enabled
+            and any(value is None for value in (self.day_of_month, self.hour, self.minute))
+        ):
+            raise ValueError("每月调度必须声明 day_of_month/hour/minute")
+        if self.dispatch_mode == "webhook" and self.enabled:
+            url = (self.webhook_url or "").strip()
+            if not url.startswith(("http://", "https://")):
+                raise ValueError("Webhook 调度必须提供有效的 http(s) 端点地址")
         return self
 
 
@@ -236,6 +257,12 @@ class ReportWorkflowManifest(StrictModel):
     blocks: list[ReportBlock] = Field(default_factory=list, max_length=128)
     minimum_subagents: int = Field(default=0, ge=0, le=8)
     weekly_production: WeeklyProductionPolicy | None = None
+    execution_mode: Literal["external_harness", "local_claw"] = "external_harness"
+    institute_group: str = Field(default="", max_length=80)
+    skill_ids: list[str] = Field(default_factory=list, max_length=16)
+    datahub_tools: list[str] = Field(default_factory=list, max_length=64)
+    instructions: str = Field(default="", max_length=16000)
+    period_rule: str = Field(default="", max_length=120)
     delivery: DeliveryContract
     schedule: WorkflowSchedule = Field(default_factory=WorkflowSchedule)
 

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "根目录 README.md 已涵盖情报中心、研报检索、机构观点与数据源入口。本轮同步情报中心 UI 打磨、研报 PDF 预览/图表与 DocQA 检索及机构观点详情接口，未改变产品定位、安装命令或运行架构，无需修改 README.md。",
-  "reason": "2026-12-11 复核 README.md 与本轮情报中心与研究洞察升级（PR 2）保持一致。"
+  "summary": "根目录 README.md 已涵盖固定报告生产、MCP 接入与研究工作台能力。本轮同步固定报告双栏工作台（行内增删改排、零刷新切换）、外部 Harness 编排接口与入站 MCP 固定报告工具，未改变产品定位、安装命令或运行架构，无需修改 README.md。",
+  "reason": "2026-12-11 复核 README.md 与本轮固定报告工作台与外部 Harness 工作流同步（PR 3）保持一致。"
 }

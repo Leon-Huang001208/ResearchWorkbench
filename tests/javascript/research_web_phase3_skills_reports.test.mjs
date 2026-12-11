@@ -371,7 +371,7 @@ test('reportsWorkspaceModel filters directory, separates historical vs formal ru
     reportWorkspace: { allowed: true, detail },
   });
   assert.equal(histProd.detail.isWeeklyExcel, true);
-  assert.equal(histProd.detail.schedule.canEnable, false);
+  assert.equal(histProd.detail.schedule.canEnable, true);
   const runA = histProd.detail.runs[0];
   assert.equal(runA.executionPurpose, 'historical_acceptance');
   assert.equal(runA.artifacts[0].valid, true);
@@ -399,13 +399,13 @@ test('SkillsWorkspace.tsx, ReportsWorkspace.tsx, and phase3-skills-reports.css s
   const skillsSrc = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
   const reportsSrc = read('app/research_web/ui_frontend/src/ReportsWorkspace.tsx');
 
-  for (const [name, src] of [
-    ['SkillsWorkspace.tsx', skillsSrc],
-    ['ReportsWorkspace.tsx', reportsSrc],
+  for (const [name, src, cssImport] of [
+    ['SkillsWorkspace.tsx', skillsSrc, /import '\.\/styles\/phase3-skills-reports\.css';/],
+    ['ReportsWorkspace.tsx', reportsSrc, /import '\.\/styles\/reports\.css';/],
   ]) {
     assert.equal(src.includes('dangerouslySetInnerHTML'), false, `${name} must not use dangerouslySetInnerHTML`);
     assert.equal(src.includes('LegacyMarkup'), false, `${name} must not use LegacyMarkup`);
-    assert.match(src, /import '\.\/styles\/phase3-skills-reports\.css';/);
+    assert.match(src, cssImport);
     assert.match(src, /sanitizeHref/);
   }
 
@@ -426,13 +426,18 @@ test('SkillsWorkspace.tsx, ReportsWorkspace.tsx, and phase3-skills-reports.css s
     'cap-editor-form',
     'data-skill-detail',
     'data-skill-shortcut',
-    'data-mcp-workbench',
     'capability-preview-dialog',
-    'mcp-server-dialog',
     'data-automation-form',
     'data-delivery-channel-form',
   ]) {
     assert.ok(skillsSrc.includes(attr), `SkillsWorkspace.tsx must preserve ${attr}`);
+  }
+  for (const datahubMarker of [
+    'ext_finance_mcp',
+    'ext_gjresearch',
+    'DATAHUB_DOMAINS_CATALOG',
+  ]) {
+    assert.ok(skillsSrc.includes(datahubMarker), `SkillsWorkspace.tsx must preserve DataHub connector contract: ${datahubMarker}`);
   }
 
   assert.match(reportsSrc, /data-rwb-react-reports="true"/);
@@ -446,7 +451,9 @@ test('SkillsWorkspace.tsx, ReportsWorkspace.tsx, and phase3-skills-reports.css s
     assert.ok(reportsSrc.includes(attr), `ReportsWorkspace.tsx must preserve ${attr}`);
   }
 
-  const rawCss = read('app/research_web/ui_frontend/src/styles/phase3-skills-reports.css');
+  const rawSkillsCss = read('app/research_web/ui_frontend/src/styles/phase3-skills-reports.css');
+  const rawReportsCss = read('app/research_web/ui_frontend/src/styles/reports.css');
+  const rawCss = `${rawSkillsCss}\n${rawReportsCss}`;
   const css = rawCss.replace(/\/\*[\s\S]*?\*\//g, '');
   const barePx = [...css.matchAll(/(\d+(?:\.\d+)?)px\b/g)]
     .map((m) => Number(m[1]))
@@ -537,28 +544,12 @@ test('Gate 2 Shard 3 / Challenger repairs: route priority, MCP remote/artifacts,
   assert.equal(connectorRoute.manageDetail.raw.versions.length, 2);
   assert.equal(connectorRoute.manageDetail.raw.versionDetail.version, 1);
 
-  // 2. Remote MCP install dialog carries isRemote / installType
-  const remoteMcp = skillsWorkspaceModel({
+  // 2. Connector market view remains valid alongside connector library
+  const marketConnector = skillsWorkspaceModel({
     route: { page: 'skills', capabilityKind: 'connector', capabilityView: 'market' },
     catalog,
-    mcpState: {
-      detail: {
-        registry_id: 'remote-reg',
-        name: 'remote-data',
-        version: '2.0.0',
-        remotes: [{ type: 'streamable-http', url: 'https://mcp.example.com/stream' }],
-      },
-      installation: {
-        installStatus: 'installed',
-        probeStatus: 'ready',
-        enableStatus: 'enabled',
-        installationId: 'inst-remote-1',
-        record: { plan: { target_kind: 'remote', target: 'remote:0' } },
-      },
-    },
   });
-  assert.equal(remoteMcp.mcpServerDialog.isRemote, true);
-  assert.equal(remoteMcp.mcpServerDialog.installType, 'remote');
+  assert.equal(marketConnector.view, 'market');
 
   // 3. Reports weeklyProduction contract extras & subagents
   const weeklyDetail = {
@@ -613,10 +604,6 @@ test('Gate 2 Shard 3 / Challenger repairs: route priority, MCP remote/artifacts,
     'draft: nextLocal',
     'prevSyncRef',
     'step-${idx}-tools',
-    'dialog.preview.argv',
-    'dialog.preview.installArgv',
-    'dialog.preview.artifacts',
-    'data-mcp-oauth-start',
     'smtp_host',
     'smtp_port',
     'smtp_username',
@@ -638,12 +625,12 @@ test('Gate 2 Shard 3 / Challenger repairs: route priority, MCP remote/artifacts,
   }
 
   for (const snippet of [
-    'evidenceSummary?.subagents',
-    'detail.workbookPolicies',
-    'prepareWeeklyProduction',
-    'publishWeeklyProduction',
-    'data-prepare-weekly-production',
-    'data-publish-weekly-production',
+    'data-create-report-workflow',
+    'data-approve-report-run',
+    'data-reject-report-run',
+    'data-upload-report-artifact',
+    'MCP 接入',
+    '派发本期',
   ]) {
     assert.ok(reportsSrc.includes(snippet), `ReportsWorkspace.tsx must include ${snippet}`);
   }

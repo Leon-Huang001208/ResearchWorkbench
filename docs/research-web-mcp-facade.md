@@ -195,3 +195,4 @@ issuer/resource、旧授权、批准选材或四项冻结工具。Doctor 只显�
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：入站 MCP 新增 3 个混合发现元工具（`rwb_datahub_browse_domains`、`rwb_datahub_describe_tool`、`rwb_datahub_execute_tool`）与大结果自动落盘摘要；`rwb_datahub_catalog` 在 9 域 63 业务工具超 128 KiB 预算时自动折叠 Schema，沿用既有两级 OAuth scope 与只读冻结快照门禁。**
 > **2026-12-11（通用个人令牌默认永久有效）：`POST /api/server/me/mcp-tokens` 与 `HarnessTokenStore.create_token` 在未传 `ttl_days` 时默认签发永久有效令牌（`expires_at=None`，改密或停用账号仍自动失效），同时用于本机数据源桥接与 `/mcp/harness` 接入。**
+> **2026-12-11（固定报告工作流外部 Harness MCP 接入 PR 3）：`mcp_facade/backend.py` 与 `mcp_facade/tools.py` 同步支持外部 Codex / Harness Agent 巡检到期报告、获取执行简报、认领/回报进度与提交产物，沿用既有认证、scope 与安全边界。**

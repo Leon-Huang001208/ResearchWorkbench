@@ -488,3 +488,232 @@ class DataHubBackend(FrozenBackend):
             result["reference_contents"] = ref_excerpts
         log.info("mcp_skill_guide_read", skill_id=clean_id, include_references=include_references)
         return result
+
+    @staticmethod
+    def _clean_workflow_id(workflow_id: str) -> str:
+        clean = str(workflow_id or "").strip()
+        if (
+            not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", clean)
+            or len(clean) < 2
+            or len(clean) > 80
+        ):
+            raise ReadError("invalid_workflow_id")
+        return clean
+
+    @staticmethod
+    def _clean_run_id(run_id: str) -> str:
+        clean = str(run_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{1,119}", clean):
+            raise ReadError("invalid_run_id")
+        return clean
+
+    async def list_report_workflows(
+        self,
+        record,
+        *,
+        due_only: bool = False,
+        include_drafts: bool = False,
+    ) -> dict:
+        """List fixed report workflows with schedule/due status for external Harness Agents."""
+        if CONFIGURED_DATA_SCOPE not in record.scopes:
+            raise ReadError("access_denied")
+        backend = await self._backend(record.user_id)
+        query = f"due_only={'true' if due_only else 'false'}&include_drafts={'true' if include_drafts else 'false'}"
+        result = await self._request(backend, "GET", f"/api/research/report-workflows/due?{query}")
+        log.info("mcp_report_workflows_listed", due_only=due_only, total=result.get("total", 0))
+        return result
+
+    async def get_report_workflow_brief(
+        self,
+        record,
+        workflow_id: str,
+        *,
+        run_id: str | None = None,
+        period_label: str | None = None,
+        include_templates: bool = True,
+    ) -> dict:
+        """Read full production brief, outline blocks, skills, DataHub tools, and template excerpts."""
+        if CONFIGURED_DATA_SCOPE not in record.scopes:
+            raise ReadError("access_denied")
+        clean_wf = self._clean_workflow_id(workflow_id)
+        params = [f"include_templates={'true' if include_templates else 'false'}"]
+        if run_id:
+            params.append(f"run_id={self._clean_run_id(run_id)}")
+        if period_label:
+            from urllib.parse import quote
+
+            params.append(f"period_label={quote(str(period_label).strip()[:80], safe='')}")
+        backend = await self._backend(record.user_id)
+        result = await self._request(
+            backend,
+            "GET",
+            f"/api/research/report-workflows/{clean_wf}/brief?{'&'.join(params)}",
+        )
+        log.info("mcp_report_workflow_brief_read", workflow_id=clean_wf, run_id=run_id)
+        return result
+
+    async def claim_report_run(
+        self,
+        record,
+        workflow_id: str,
+        *,
+        run_id: str | None = None,
+        period_label: str | None = None,
+        agent_name: str = "codex",
+    ) -> dict:
+        """Claim a pending/due report run (or create & claim one) and return its full production brief."""
+        if CONFIGURED_DATA_SCOPE not in record.scopes:
+            raise ReadError("access_denied")
+        clean_wf = self._clean_workflow_id(workflow_id)
+        body: dict[str, object] = {
+            "agent_name": str(agent_name or "codex").strip()[:80] or "codex",
+            "period_label": str(period_label or "").strip()[:80],
+        }
+        if run_id:
+            body["run_id"] = self._clean_run_id(run_id)
+        backend = await self._backend(record.user_id)
+        result = await self._request(
+            backend,
+            "POST",
+            f"/api/research/report-workflows/{clean_wf}/claim",
+            body=body,
+        )
+        log.info(
+            "mcp_report_run_claimed",
+            workflow_id=clean_wf,
+            run_id=(result.get("run") or {}).get("id"),
+        )
+        return result
+
+    async def update_report_run_status(
+        self,
+        record,
+        run_id: str,
+        *,
+        status: str | None = None,
+        summary: str | None = None,
+        data_status: str | None = None,
+        quality_status: str | None = None,
+        missing: list[str] | None = None,
+        evidence: list[dict] | None = None,
+        step_updates: list[dict] | None = None,
+        failure_code: str | None = None,
+        agent_name: str | None = None,
+    ) -> dict:
+        """Update execution status, per-step progress, summary, data evidence, and review readiness of a claimed run."""
+        if CONFIGURED_DATA_SCOPE not in record.scopes:
+            raise ReadError("access_denied")
+        clean_run = self._clean_run_id(run_id)
+        body: dict[str, object] = {}
+        for key, value in (
+            ("status", status),
+            ("summary", summary),
+            ("data_status", data_status),
+            ("quality_status", quality_status),
+            ("missing", missing),
+            ("evidence", evidence),
+            ("step_updates", step_updates),
+            ("failure_code", failure_code),
+            ("agent_name", agent_name),
+        ):
+            if value is not None:
+                body[key] = value
+        backend = await self._backend(record.user_id)
+        result = await self._request(
+            backend,
+            "PATCH",
+            f"/api/research/report-runs/{clean_run}/status",
+            body=body,
+        )
+        log.info("mcp_report_run_status_updated", run_id=clean_run, status=status)
+        return result
+
+    async def submit_report_run_artifact(
+        self,
+        record,
+        run_id: str,
+        *,
+        filename: str,
+        content: str,
+        encoding: str = "utf-8",
+        format_hint: str | None = None,
+        append: bool = False,
+        mark_ready_for_review: bool = False,
+    ) -> dict:
+        """Upload/append a produced report file (utf-8 or base64) to a claimed report run."""
+        if CONFIGURED_DATA_SCOPE not in record.scopes:
+            raise ReadError("access_denied")
+        clean_run = self._clean_run_id(run_id)
+        body: dict[str, object] = {
+            "filename": str(filename or "").strip(),
+            "content": content,
+            "encoding": encoding,
+            "append": bool(append),
+            "mark_ready_for_review": bool(mark_ready_for_review),
+            "source_label": "mcp_harness",
+        }
+        if format_hint is not None:
+            body["format_hint"] = str(format_hint).strip()[:32]
+        backend = await self._backend(record.user_id)
+        result = await self._request(
+            backend,
+            "POST",
+            f"/api/research/report-runs/{clean_run}/artifacts/ingest",
+            body=body,
+        )
+        log.info(
+            "mcp_report_run_artifact_submitted",
+            run_id=clean_run,
+            artifact_name=body["filename"],
+            append=bool(append),
+        )
+        return result
+
+    async def list_report_runs(
+        self,
+        record,
+        workflow_id: str,
+        *,
+        limit: int = 10,
+    ) -> dict:
+        """List recent runs, review decisions, and delivered artifacts for a fixed report workflow."""
+        if CONFIGURED_DATA_SCOPE not in record.scopes:
+            raise ReadError("access_denied")
+        clean_wf = self._clean_workflow_id(workflow_id)
+        safe_limit = max(1, min(30, int(limit)))
+        backend = await self._backend(record.user_id)
+        payload = await self._request(
+            backend, "GET", f"/api/research/report-workflows/{clean_wf}/runs"
+        )
+        raw_items = payload.get("items") if isinstance(payload, dict) else []
+        runs = []
+        for item in (raw_items if isinstance(raw_items, list) else [])[:safe_limit]:
+            if not isinstance(item, dict):
+                continue
+            runs.append(
+                {
+                    "run_id": item.get("id"),
+                    "version": item.get("version"),
+                    "trigger": item.get("trigger"),
+                    "period_label": item.get("period_label") or "",
+                    "status": item.get("status"),
+                    "delivery_status": item.get("delivery_status"),
+                    "finalization_status": item.get("finalization_status"),
+                    "agent_name": item.get("agent_name") or "",
+                    "summary": str(item.get("summary") or "")[:400],
+                    "review_notes": str(item.get("review_notes") or "")[:400],
+                    "artifacts": [
+                        {
+                            "name": art.get("name"),
+                            "format": art.get("format"),
+                            "size": art.get("size"),
+                            "url": art.get("url"),
+                        }
+                        for art in (item.get("artifacts") or [])
+                        if isinstance(art, dict)
+                    ],
+                    "updated_at": item.get("updated_at"),
+                }
+            )
+        log.info("mcp_report_runs_listed", workflow_id=clean_wf, count=len(runs))
+        return {"workflow_id": clean_wf, "total": len(runs), "runs": runs}

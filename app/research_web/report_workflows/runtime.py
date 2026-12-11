@@ -12,7 +12,7 @@ import shutil
 import threading
 import time
 from contextlib import suppress
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -323,6 +323,12 @@ class ReportWorkflowRuntime:
 
     def public_run(self, row: dict) -> dict:
         row = copy.deepcopy(row)
+        if row.get("execution_mode") == "external_harness":
+            if row.get("finalization_status") == "finalized":
+                harness = getattr(getattr(self.service, "report_workflows", None), "harness", None)
+                if harness is not None and not harness.verify_external_finalization(row):
+                    row.update(finalization_status="invalidated", quality_status="invalid")
+            return _public_metadata({key: value for key, value in row.items() if key != "path"})
         if row.get("finalization_status") == "finalized" or (
             row.get("finalization_status") == "not_eligible_historical"
             and row.get("finalization_binding")
@@ -1218,6 +1224,11 @@ class ReportWorkflowRuntime:
 
     async def cancel(self, run_id: str) -> dict:
         run = self._run(run_id)
+        if run.get("execution_mode") == "external_harness":
+            if run.get("status") not in {"dispatched", "running", "revision_requested"}:
+                raise WorkflowError("报告运行已结束", "run_not_active", 409)
+            updated = self._update_run(run_id, status="cancelled", delivery_status="incomplete")
+            return self.public_run(updated)
         if run["status"] not in ACTIVE:
             raise WorkflowError("报告运行已结束", "run_not_active", 409)
         if run.get("session_id"):
@@ -1552,8 +1563,11 @@ class ReportWorkflowRuntime:
         contract = WorkflowSchedule.model_validate(body)
         workflow = self.catalog._row(workflow_id)
         selected = workflow.get("current_version")
-        formal = selected is not None and weekly_enabled(
-            self.catalog.manifest(workflow_id, selected)
+        external_dispatch = contract.dispatch_mode in {"mcp_pull", "webhook"}
+        formal = (
+            not external_dispatch
+            and selected is not None
+            and weekly_enabled(self.catalog.manifest(workflow_id, selected))
         )
         owner = self._require_weekly_owner() if formal else None
         if (
@@ -1579,7 +1593,7 @@ class ReportWorkflowRuntime:
             raise WorkflowError(
                 "华安周报固定于北京时间每周五15:30启动", "weekly_schedule_invalid", 409
             )
-        if contract.enabled:
+        if contract.enabled and not external_dispatch:
             with self.catalog._exclusive():
                 manual_passed = (
                     self._manual_weekly_passed(workflow_id, selected)
@@ -1611,21 +1625,9 @@ class ReportWorkflowRuntime:
 
     @staticmethod
     def _next_run(schedule: dict, now: datetime) -> str | None:
-        if not schedule["enabled"]:
-            return None
-        if schedule["kind"] == "once":
-            value = datetime.fromisoformat(schedule["once_at"])
-            if value.tzinfo is None:
-                value = value.replace(tzinfo=SHANGHAI)
-            return value.astimezone(UTC).isoformat()
-        local = now.astimezone(SHANGHAI)
-        target = local.replace(
-            hour=schedule["hour"], minute=schedule["minute"], second=0, microsecond=0
-        )
-        target += timedelta(days=(schedule["weekday"] - target.weekday()) % 7)
-        if target <= local:
-            target += timedelta(days=7)
-        return target.astimezone(UTC).isoformat()
+        from .external_harness import compute_next_run
+
+        return compute_next_run(schedule, now)
 
     def _set_schedule_due_for_test(self, workflow_id: str, value: datetime) -> None:
         with self.catalog._exclusive():
@@ -1669,6 +1671,11 @@ class ReportWorkflowRuntime:
         for workflow_id, schedule in scheduled:
             if not schedule.get("enabled"):
                 continue
+            dispatch_mode = schedule.get("dispatch_mode")
+            if dispatch_mode == "mcp_pull":
+                # External Harness Agent polls due workflows via MCP and claims runs;
+                # RWB does not execute locally.
+                continue
             if schedule.get("owner_id"):
                 try:
                     self._require_weekly_owner(schedule["owner_id"])
@@ -1683,6 +1690,27 @@ class ReportWorkflowRuntime:
                     continue
             except (TypeError, ValueError):
                 self._record_schedule_failure(workflow_id, "schedule_invalid", now, disable=True)
+                continue
+            if dispatch_mode == "webhook":
+                harness = getattr(getattr(self.service, "report_workflows", None), "harness", None)
+                if harness is None:
+                    continue
+                try:
+                    await harness.dispatch_with_webhook(
+                        workflow_id,
+                        trigger="schedule",
+                        webhook_url=schedule.get("webhook_url"),
+                        now=now,
+                    )
+                except WorkflowError as exc:
+                    self._record_schedule_failure(workflow_id, exc.code, now)
+                except Exception as exc:  # noqa: BLE001
+                    log.error(
+                        "report_workflow_webhook_schedule_failed",
+                        workflow_id=workflow_id,
+                        error_type=type(exc).__name__,
+                    )
+                    self._record_schedule_failure(workflow_id, "webhook_dispatch_failed", now)
                 continue
             try:
                 await self.start_run(workflow_id, trigger="schedule")

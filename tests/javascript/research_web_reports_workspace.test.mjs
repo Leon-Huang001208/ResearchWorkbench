@@ -18,8 +18,8 @@ test('report routes restore project, tab, run and directory filters', () => {
   assert.equal(parseRoute('#/reports?q=ETF&status=needs_attention').reportQuery, 'ETF');
   assert.equal(parseRoute('#/reports/../../x').reportInvalid, true);
 });
-test('report navigation is hidden from default primary rail until explicitly enabled', () => {
-  assert.doesNotMatch(renderPrimaryRail({ page: 'reports' }), /href="#\/reports"/);
+test('report navigation is shown on primary rail for allowed owners and hidden for restricted users', () => {
+  assert.match(renderPrimaryRail({ page: 'reports' }), /href="#\/reports"/);
   assert.doesNotMatch(renderPrimaryRail({ account: { id: 'user', role: 'user', primary: false } }), /href="#\/reports"/);
 });
 test('run selection never substitutes a different run for a missing ID', () => {

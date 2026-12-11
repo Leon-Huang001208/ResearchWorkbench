@@ -285,6 +285,7 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
     ),
     "app/research_web/report_workflow_routes.py": (
         "tests/research_web/test_report_workflows.py",
+        "tests/research_web/test_report_workflow_external_harness.py",
         "tests/research_web/test_report_workflow_integration.py",
     ),
     "app/research_web/report_rendering.py": (
@@ -355,6 +356,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_gjresearch_phase1.py",
             "test_multiuser_runtime.py",
             "test_public_sources_phase2.py",
+            "test_report_workflow_external_harness.py",
         ),
     ),
     (

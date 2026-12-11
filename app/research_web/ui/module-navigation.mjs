@@ -67,6 +67,9 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     rows = marketTabs; selected = route.marketView || 'dashboard';
   } else if (key === 'simulation') {
     rows = [['etf','ETF 模拟','#/simulation/etf'],['strategies','策略验证','#/simulation/strategies'],['events','事件与日历研究','#/simulation/events'],['scores','六维评分','#/simulation/scores']]; selected = route.simulationView || 'etf';
+  } else if (key === 'reports') {
+    rows = [['all', '固定报告', '#/reports']];
+    selected = 'all';
   } else if (key === 'skills') {
     const kind = route.capabilityKind || 'skill', view = route.capabilityView || 'library';
     rows = [['skill','技能'],['connector','连接器'],['plugin','插件']].map(([id,label])=>[id,label,`#/skills?kind=${id}`]);

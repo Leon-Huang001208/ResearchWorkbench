@@ -13,7 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 def test_four_lanes_cover_the_full_ci_suite_without_overlap() -> None:
     baseline = sharder.load_selectors(REPO_ROOT)
-    assert len(baseline) == len(sharder.FULL_CI_SELECTORS) == 303
+    assert len(baseline) == len(sharder.FULL_CI_SELECTORS) == 304
     assert "tests/research_web/test_shell_assets.py" in baseline
     assert len(set(baseline)) == len(baseline)
     assert not (set(sharder.FULL_CI_SELECTORS) & set(sharder.EXCLUDED_CI_MODULES))

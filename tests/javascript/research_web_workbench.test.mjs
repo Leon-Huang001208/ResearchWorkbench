@@ -60,10 +60,11 @@ test('primary navigation exposes one active entry per business module in the agr
   const { parseRoute } = await import(new URL('core.mjs', root));
   const shell = await import(new URL('shell.mjs', root));
   assert.equal(parseRoute('#/operations').page, 'operations');
-  const labels = ['市场', '资产', '情报', '逻辑', '策略', '能力'];
+  const labels = ['市场', '资产', '情报', '逻辑', '策略', '报告', '能力'];
   const rail = shell.renderPrimaryRail(parseRoute('#/assets'));
   assert.deepEqual([...rail.matchAll(/class="rail-label">([^<]+)<\/span>/g)].map(item => item[1]).slice(0, labels.length), labels);
   for (const [hash, activeHref] of [
+    ['#/reports', '#/reports'],
     ['#/automations', '#/skills'], ['#/skills?kind=workflow&view=plans', '#/skills'],
     ['#/skills?kind=plugin', '#/skills'],
     ['#/assets', '#/assets'], ['#/assets/indexes', '#/assets'], ['#/assets/funds', '#/assets'], ['#/assets/bonds', '#/assets'], ['#/intel/search?kind=research', '#/intel/discovery'],

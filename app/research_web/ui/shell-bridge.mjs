@@ -24,7 +24,8 @@ import { reportHref } from './report-workspace.mjs';
 import { startWorkbenchQuery } from './workbench.mjs';
 import { intelWorkspaceModel } from './intel-bridge.mjs';
 import { simulationWorkspaceModel } from './simulation-bridge.mjs';
-import { skillsWorkspaceModel, reportsWorkspaceModel } from './skills-reports-bridge.mjs';
+import { pickDefaultReportWorkflowId, skillsWorkspaceModel, reportsWorkspaceModel } from './skills-reports-bridge.mjs';
+export { pickDefaultReportWorkflowId };
 import {
   operationsWorkspaceModel,
   progressWorkspaceModel,
