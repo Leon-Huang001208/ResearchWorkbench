@@ -2793,6 +2793,24 @@ export interface ServerUserItem {
   allow_mcp_harness?: boolean;
   allow_custom_models?: boolean;
   expires_at?: number | null;
+  user_group?: string | null;
+}
+
+export interface TeamWatchlistSymbolItem {
+  symbol: string;
+  name?: string;
+  note?: string;
+}
+
+export interface TeamWatchlistPoolItem {
+  id: string;
+  name: string;
+  description?: string;
+  target_groups?: string[];
+  symbols: TeamWatchlistSymbolItem[];
+  created_by?: string;
+  created_at?: number;
+  updated_at?: number;
 }
 
 export interface ServerUserPoolSummary {

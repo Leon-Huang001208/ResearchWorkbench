@@ -45,6 +45,7 @@ from ..mcp_facade.config import MACHINE_PATHS
 from ..mcp_facade.config import enabled as mcp_feature_enabled
 from ..plugins import PluginError
 from ..shared_templates import SharedTemplatesError, SharedTemplatesStore
+from ..shared_watchlists import SharedWatchlistsError, SharedWatchlistsStore
 from ..tenant_policy import ALLOW_CUSTOM_MODELS_HEADER
 from .accounts import SESSION_TTL_SECONDS, AccountError, AccountStore
 from .alerts import ALERT_EVENT_TYPES, AdminAlertNotifier
@@ -248,6 +249,7 @@ class UpdateUserGovernance(StrictBody):
     allow_mcp_harness: bool | None = Field(default=None, strict=True)
     allow_custom_models: bool | None = Field(default=None, strict=True)
     expires_at: float | None = Field(default=None)
+    user_group: str | None = Field(default=None, max_length=32)
 
 
 class UnbanIpBody(StrictBody):
@@ -263,7 +265,22 @@ class SharedTemplateCreate(StrictBody):
     title: str = Field(min_length=1, max_length=120)
     summary: str = Field(default="", max_length=400)
     category: str = Field(default="", max_length=64)
+    target_groups: list[str] = Field(default_factory=list, max_length=20)
     content: str = Field(min_length=1, max_length=131072)
+
+
+class TeamWatchlistCreate(StrictBody):
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=240)
+    target_groups: list[str] = Field(default_factory=list, max_length=20)
+    symbols: list[Any] = Field(default_factory=list, max_length=200)
+
+
+class TeamWatchlistPatch(StrictBody):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=240)
+    target_groups: list[str] | None = Field(default=None, max_length=20)
+    symbols: list[Any] | None = Field(default=None, max_length=200)
 
 
 class DiscoveryTrackingControl(StrictBody):
@@ -427,10 +444,12 @@ def create_gateway(
     shield = security_shield or GatewaySecurityShield()
     quota_tracker = StorageQuotaTracker()
     templates_store = SharedTemplatesStore(accounts.root / "shared")
+    watchlists_store = SharedWatchlistsStore(accounts.root / "shared")
     alert_notifier = AdminAlertNotifier(accounts.root / "shared" / "admin_alerts.json")
     app.state.security_shield = shield
     app.state.quota_tracker = quota_tracker
     app.state.shared_templates = templates_store
+    app.state.shared_watchlists = watchlists_store
     app.state.admin_alerts = alert_notifier
 
     def _fire_admin_alert(event_type: str, dedupe_key: str, title: str, detail: str) -> None:
@@ -634,6 +653,10 @@ def create_gateway(
 
     @app.exception_handler(SharedTemplatesError)
     async def shared_templates_error(request, exc):
+        return error(exc.code, exc.status, message=getattr(exc, "message", None))
+
+    @app.exception_handler(SharedWatchlistsError)
+    async def shared_watchlists_error(request, exc):
         return error(exc.code, exc.status, message=getattr(exc, "message", None))
 
     @app.exception_handler(RequestValidationError)
@@ -1072,6 +1095,7 @@ def create_gateway(
                 **({"mcp_readonly_enabled": True} if facade is not None else {}),
             },
             "email": gov["email"],
+            "user_group": gov.get("user_group"),
             "primary": request.state.user.id == _resolve_primary_user_id(),
             "active_sessions": active_sessions,
             **q_summary,
@@ -1512,6 +1536,7 @@ def create_gateway(
                     "allow_mcp_harness": gov.get("allow_mcp_harness", True),
                     "allow_custom_models": gov.get("allow_custom_models", True),
                     "expires_at": gov.get("expires_at"),
+                    "user_group": gov.get("user_group"),
                 }
             )
 
@@ -1838,6 +1863,8 @@ def create_gateway(
             gov_kwargs["allow_custom_models"] = body.allow_custom_models
         if update_expires_at:
             gov_kwargs["expires_at"] = body.expires_at
+        if "user_group" in body.model_fields_set:
+            gov_kwargs["user_group"] = body.user_group
         gov = await asyncio.to_thread(accounts.update_user_governance, user_id, **gov_kwargs)
         used_bytes = await asyncio.to_thread(_user_storage_bytes, user_id)
         quota_bytes = resolve_user_quota_bytes(gov.get("quota_bytes"))
@@ -1924,7 +1951,7 @@ def create_gateway(
         expiring_soon: list[dict[str, Any]] = []
         try:
             all_users = await asyncio.to_thread(accounts.list_users)
-            gov_map = await asyncio.to_thread(accounts.list_user_governance_map)
+            gov_map = await asyncio.to_thread(accounts.list_governance_map)
             for u in all_users:
                 exp = (gov_map.get(u.id) or {}).get("expires_at")
                 if exp is not None and now_ts < float(exp) <= now_ts + 3 * 86400:
@@ -1965,7 +1992,13 @@ def create_gateway(
             return error("login_required", 401)
         if kind is not None and kind not in {"skill", "report_template"}:
             return error("invalid_request", 422)
-        items = await asyncio.to_thread(templates_store.list_templates, kind)
+        gov = await asyncio.to_thread(accounts.get_user_governance, request.state.user.id)
+        items = await asyncio.to_thread(
+            templates_store.list_templates,
+            kind,
+            user_group=gov.get("user_group"),
+            is_admin=request.state.user.role == "admin",
+        )
         return {"items": items}
 
     @app.post("/api/server/shared-templates", status_code=201)
@@ -1977,10 +2010,55 @@ def create_gateway(
             title=body.title,
             summary=body.summary,
             category=body.category,
+            target_groups=body.target_groups,
             content=body.content,
             published_by=actor.username,
         )
         return {"ok": True, "item": item}
+
+    @app.get("/api/server/team-watchlists")
+    async def list_team_watchlists(request: Request):
+        if request.state.user is None:
+            return error("login_required", 401)
+        gov = await asyncio.to_thread(accounts.get_user_governance, request.state.user.id)
+        items = await asyncio.to_thread(
+            watchlists_store.list_watchlists,
+            user_group=gov.get("user_group"),
+            is_admin=request.state.user.role == "admin",
+        )
+        return {"items": items}
+
+    @app.post("/api/server/team-watchlists", status_code=201)
+    async def create_team_watchlist(body: TeamWatchlistCreate, request: Request):
+        actor = admin(request)
+        item = await asyncio.to_thread(
+            watchlists_store.create_watchlist,
+            name=body.name,
+            description=body.description,
+            symbols=body.symbols,
+            target_groups=body.target_groups,
+            created_by=actor.username,
+        )
+        return {"ok": True, "item": item}
+
+    @app.patch("/api/server/team-watchlists/{pool_id}")
+    async def patch_team_watchlist(pool_id: str, body: TeamWatchlistPatch, request: Request):
+        admin(request)
+        item = await asyncio.to_thread(
+            watchlists_store.update_watchlist,
+            pool_id,
+            name=body.name if "name" in body.model_fields_set else None,
+            description=body.description if "description" in body.model_fields_set else None,
+            symbols=body.symbols if "symbols" in body.model_fields_set else None,
+            target_groups=body.target_groups if "target_groups" in body.model_fields_set else None,
+        )
+        return {"ok": True, "item": item}
+
+    @app.delete("/api/server/team-watchlists/{pool_id}")
+    async def delete_team_watchlist(pool_id: str, request: Request):
+        admin(request)
+        await asyncio.to_thread(watchlists_store.delete_watchlist, pool_id)
+        return {"ok": True, "deleted": True, "id": pool_id}
 
     @app.delete("/api/server/shared-templates/{template_id}")
     async def delete_shared_template(template_id: str, request: Request):

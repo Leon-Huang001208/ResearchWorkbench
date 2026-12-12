@@ -264,6 +264,7 @@ export function UsersManagementTab({
   const [govExpiryPreset, setGovExpiryPreset] = useState<ExpiryPreset>('forever');
   const [govCustomDate, setGovCustomDate] = useState('');
   const [govOriginalExpiresAt, setGovOriginalExpiresAt] = useState<number | null>(null);
+  const [govUserGroup, setGovUserGroup] = useState('');
   const [govBusy, setGovBusy] = useState(false);
   const [govError, setGovError] = useState('');
 
@@ -393,7 +394,8 @@ export function UsersManagementTab({
       if (q) {
         const nameMatch = u.username.toLowerCase().includes(q);
         const emailMatch = (u.email || '').toLowerCase().includes(q);
-        if (!nameMatch && !emailMatch) return false;
+        const groupMatch = (u.user_group || '').toLowerCase().includes(q);
+        if (!nameMatch && !emailMatch && !groupMatch) return false;
       }
       return true;
     });
@@ -559,6 +561,7 @@ export function UsersManagementTab({
     setQuotaMbInput(String(defaultMb));
     setGovAllowMcp(user.allow_mcp_harness !== false);
     setGovAllowCustomModels(user.allow_custom_models !== false);
+    setGovUserGroup(user.user_group || '');
     setGovOriginalExpiresAt(expSec);
     if (expSec !== null) {
       setGovExpiryPreset('custom');
@@ -586,6 +589,7 @@ export function UsersManagementTab({
     const body: Record<string, unknown> = {
       quota_mb: parsedQuota,
       allow_custom_models: govAllowCustomModels,
+      user_group: govUserGroup.trim() || null,
     };
 
     if (!govIsPrimary) {
@@ -941,6 +945,9 @@ export function UsersManagementTab({
                 <Badge size="sm" tone="info">主控</Badge>
               ) : user.role === 'admin' ? (
                 <Badge size="sm" tone="neutral">管理员</Badge>
+              ) : null}
+              {user.user_group ? (
+                <Badge size="sm" tone="neutral">{user.user_group}</Badge>
               ) : null}
             </div>
             <div className="rwb-users-email-line">
@@ -1749,6 +1756,20 @@ export function UsersManagementTab({
                   onChange={(e) => setGovAllowCustomModels(e.currentTarget.checked)}
                 />
               </div>
+
+              <Field label="所属分组" description="可选（如：权益组、固收组、量化组），用于按组分发团队模板与标的池。">
+                {(attrs) => (
+                  <input
+                    {...attrs}
+                    type="text"
+                    maxLength={32}
+                    placeholder="留空表示未分组"
+                    disabled={govBusy}
+                    value={govUserGroup}
+                    onChange={(e) => setGovUserGroup(e.currentTarget.value)}
+                  />
+                )}
+              </Field>
 
               <Field
                 label="账号有效期"

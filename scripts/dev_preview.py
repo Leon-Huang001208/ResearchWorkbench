@@ -1349,11 +1349,13 @@ class DevPreviewMiddleware:
         ]
         from app.research_web.multiuser.alerts import AdminAlertNotifier
         from app.research_web.multiuser.data_bridge import LocalDataBridgeBroker
+        from app.research_web.shared_watchlists import SharedWatchlistsStore
 
         self._dev_data_bridge = LocalDataBridgeBroker()
         self._dev_admin_alerts = AdminAlertNotifier(
             sender=lambda _url, _payload: (True, "dev_preview_ok")
         )
+        self._dev_watchlists_store = SharedWatchlistsStore(self.dev_home / "shared")
         self._dev_mcp_connectivity: dict[str, dict[str, Any]] = {
             "dev-admin": {
                 "last_connected_at": round(now_ts - 180.0, 3),
@@ -3032,6 +3034,7 @@ class DevPreviewMiddleware:
                     "allow_mcp_harness",
                     "allow_custom_models",
                     "expires_at",
+                    "user_group",
                 }
                 if not body or not set(body.keys()).issubset(allowed_keys):
                     await self._send_json_error(
@@ -3080,6 +3083,13 @@ class DevPreviewMiddleware:
                         )
                         return
                     target_user["allow_custom_models"] = body["allow_custom_models"]
+                if "user_group" in body:
+                    raw_g = body["user_group"]
+                    target_user["user_group"] = (
+                        str(raw_g).strip()[:32]
+                        if isinstance(raw_g, str) and raw_g.strip()
+                        else None
+                    )
                 if "expires_at" in body:
                     exp = body["expires_at"]
                     if exp is not None and (
@@ -3335,6 +3345,49 @@ class DevPreviewMiddleware:
                 send, 404, {"error": {"code": "not_found", "message": "not_found"}}
             )
             return
+        if path == "/api/server/team-watchlists" or path.startswith("/api/server/team-watchlists/"):
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            if method == "GET" and path == "/api/server/team-watchlists":
+                items = self._dev_watchlists_store.list_watchlists(
+                    user_group=dev_user.get("user_group"),
+                    is_admin=dev_user.get("role") == "admin",
+                )
+                await self._send_json_error(send, 200, {"items": items, "dev_preview": True})
+                return
+            if dev_user.get("role") != "admin":
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "administrator_required",
+                            "message": "仅管理员可管理团队池",
+                        }
+                    },
+                )
+                return
+            if method == "POST" and path == "/api/server/team-watchlists":
+                body = await self._read_json_body(receive)
+                item = self._dev_watchlists_store.create_watchlist(
+                    name=str(body.get("name") or ""),
+                    description=str(body.get("description") or ""),
+                    symbols=list(body.get("symbols") or []),
+                    target_groups=list(body.get("target_groups") or []),
+                    created_by=str(dev_user.get("username") or "admin"),
+                )
+                await self._send_json_error(
+                    send, 201, {"ok": True, "item": item, "dev_preview": True}
+                )
+                return
+            if method == "DELETE" and path.startswith("/api/server/team-watchlists/"):
+                pool_id = path.removeprefix("/api/server/team-watchlists/").strip()
+                self._dev_watchlists_store.delete_watchlist(pool_id)
+                await self._send_json_error(send, 200, {"ok": True, "deleted": True, "id": pool_id})
+                return
         if path == "/api/server/shared-templates" or path.startswith(
             "/api/server/shared-templates/"
         ):

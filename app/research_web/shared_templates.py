@@ -132,13 +132,27 @@ class SharedTemplatesStore:
             log.error("shared_templates_write_failed", error_type=type(exc).__name__)
             raise SharedTemplatesError("shared_templates_write_failed", 503) from exc
 
-    def list_templates(self, kind: str | None = None) -> list[dict[str, Any]]:
+    def list_templates(
+        self,
+        kind: str | None = None,
+        *,
+        user_group: str | None = None,
+        is_admin: bool = True,
+    ) -> list[dict[str, Any]]:
         if kind is not None and kind not in ALLOWED_TEMPLATE_KINDS:
             raise SharedTemplatesError("invalid_template_kind", 422)
         with self._lock:
             items = self._load_locked()
         if kind is not None:
             items = [item for item in items if item.get("kind") == kind]
+        if not is_admin:
+            clean_group = (user_group or "").strip()
+            items = [
+                item
+                for item in items
+                if not item.get("target_groups")
+                or (clean_group and clean_group in item["target_groups"])
+            ]
         items.sort(
             key=lambda item: (-float(item.get("updated_at") or 0.0), str(item.get("id") or ""))
         )
@@ -152,6 +166,7 @@ class SharedTemplatesStore:
         content: str,
         summary: str = "",
         category: str = "",
+        target_groups: list[str] | None = None,
         published_by: str,
     ) -> dict[str, Any]:
         if kind not in ALLOWED_TEMPLATE_KINDS:
@@ -164,6 +179,14 @@ class SharedTemplatesStore:
             category, field="category", max_len=MAX_CATEGORY_LENGTH, required=False
         )
         clean_publisher = _clean_text(published_by, field="published_by", max_len=64, required=True)
+        clean_groups: list[str] = []
+        if target_groups:
+            seen: set[str] = set()
+            for raw in target_groups[:20]:
+                g = _clean_text(raw, field="group", max_len=32, required=False)
+                if g and g not in seen:
+                    seen.add(g)
+                    clean_groups.append(g)
         if not isinstance(content, str) or not content.strip():
             raise SharedTemplatesError("invalid_request", 422, "content cannot be empty")
         if len(content) > MAX_CONTENT_LENGTH:
@@ -176,6 +199,7 @@ class SharedTemplatesStore:
             "title": clean_title,
             "summary": clean_summary,
             "category": clean_category,
+            "target_groups": clean_groups,
             "content": content,
             "published_by": clean_publisher,
             "updated_at": now,

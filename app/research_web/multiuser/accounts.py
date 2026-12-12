@@ -205,6 +205,7 @@ class AccountStore:
                         "ALTER TABLE accounts ADD COLUMN allow_custom_models INTEGER DEFAULT 1",
                     ),
                     ("expires_at", "ALTER TABLE accounts ADD COLUMN expires_at REAL DEFAULT NULL"),
+                    ("user_group", "ALTER TABLE accounts ADD COLUMN user_group TEXT DEFAULT NULL"),
                 )
                 for column_name, ddl in migrations:
                     if column_name not in columns:
@@ -434,6 +435,7 @@ class AccountStore:
         raw_mcp = row["allow_mcp_harness"] if "allow_mcp_harness" in keys else 1
         raw_models = row["allow_custom_models"] if "allow_custom_models" in keys else 1
         raw_expires = row["expires_at"] if "expires_at" in keys else None
+        raw_group = row["user_group"] if "user_group" in keys else None
         return {
             "email": row["email"],
             "last_active_at": float(raw_last_active) if raw_last_active is not None else None,
@@ -441,6 +443,7 @@ class AccountStore:
             "allow_mcp_harness": bool(1 if raw_mcp is None else raw_mcp),
             "allow_custom_models": bool(1 if raw_models is None else raw_models),
             "expires_at": float(raw_expires) if raw_expires is not None else None,
+            "user_group": str(raw_group).strip() if raw_group else None,
         }
 
     def get_user_governance(self, user_id: str) -> dict[str, Any]:
@@ -460,6 +463,7 @@ class AccountStore:
         allow_mcp_harness: bool | None = None,
         allow_custom_models: bool | None = None,
         expires_at: Any = _UNSET,
+        user_group: Any = _UNSET,
     ) -> dict[str, Any]:
         updates: list[str] = []
         params: list[Any] = []
@@ -494,6 +498,17 @@ class AccountStore:
                     raise AccountError("invalid_expires_at", 422)
                 updates.append("expires_at=?")
                 params.append(float(expires_at))
+        if user_group is not _UNSET:
+            if user_group is None or (isinstance(user_group, str) and not user_group.strip()):
+                updates.append("user_group=NULL")
+            else:
+                if not isinstance(user_group, str):
+                    raise AccountError("invalid_user_group", 422)
+                cleaned_group = user_group.strip()
+                if len(cleaned_group) > 32 or any(ord(ch) < 32 for ch in cleaned_group):
+                    raise AccountError("invalid_user_group", 422)
+                updates.append("user_group=?")
+                params.append(cleaned_group)
 
         with self._connection() as db:
             self._find(db, user_id)
