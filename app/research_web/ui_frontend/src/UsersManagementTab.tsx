@@ -22,7 +22,6 @@ import type {
 } from './workspace-types';
 
 type UserFilterStatus = 'all' | 'running' | 'disabled';
-type ExpiryPreset = 'forever' | '7d' | '30d' | '90d' | 'custom';
 
 const FILTER_OPTIONS = [
   { value: 'all', label: '全部' },
@@ -127,29 +126,6 @@ function formatShortRelativeTime(ts?: number | string | null, emptyText = '从�
   }
 }
 
-function formatMbValue(bytes?: number | null): string {
-  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '0';
-  const mb = bytes / (1024 * 1024);
-  if (mb >= 100) return mb.toFixed(0);
-  if (mb >= 10) return mb.toFixed(1);
-  return mb > 0 ? mb.toFixed(1) : '0';
-}
-
-function isAccountExpired(user: ServerUserItem): boolean {
-  const exp = parseEpochSec(user.expires_at ?? null);
-  return exp !== null && Date.now() / 1000 >= exp;
-}
-
-function formatDateInputValue(sec: number): string {
-  try {
-    const d = new Date(sec * 1000);
-    if (Number.isNaN(d.getTime())) return '';
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  } catch {
-    return '';
-  }
-}
-
 async function copyToClipboard(text: string, label = '已复制到剪贴板'): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
@@ -196,12 +172,8 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
   // Unified compact Member Management Drawer
   const [drawerUserId, setDrawerUserId] = useState<string | null>(null);
   const [drawerEmail, setDrawerEmail] = useState('');
-  const [drawerQuotaMb, setDrawerQuotaMb] = useState('500');
   const [drawerAllowMcp, setDrawerAllowMcp] = useState(true);
   const [drawerAllowCustomModels, setDrawerAllowCustomModels] = useState(true);
-  const [drawerExpiryPreset, setDrawerExpiryPreset] = useState<ExpiryPreset>('forever');
-  const [drawerCustomDate, setDrawerCustomDate] = useState('');
-  const [drawerOriginalExp, setDrawerOriginalExp] = useState<number | null>(null);
   const [drawerSaving, setDrawerSaving] = useState(false);
   const [drawerError, setDrawerError] = useState('');
 
@@ -323,22 +295,8 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
   const openManageDrawer = (user: ServerUserItem) => {
     setDrawerUserId(user.id);
     setDrawerEmail(user.email || '');
-    const quotaMb =
-      typeof user.quota_bytes === 'number' && user.quota_bytes > 0
-        ? Math.max(50, Math.round(user.quota_bytes / (1024 * 1024)))
-        : 500;
-    setDrawerQuotaMb(String(quotaMb));
     setDrawerAllowMcp(user.allow_mcp_harness !== false);
     setDrawerAllowCustomModels(user.allow_custom_models !== false);
-    const expSec = parseEpochSec(user.expires_at ?? null);
-    setDrawerOriginalExp(expSec);
-    if (expSec === null) {
-      setDrawerExpiryPreset('forever');
-      setDrawerCustomDate('');
-    } else {
-      setDrawerExpiryPreset('custom');
-      setDrawerCustomDate(formatDateInputValue(expSec));
-    }
     setDrawerError('');
     setPwExpanded(false);
     setDrawerPassword('');
@@ -445,40 +403,12 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
     event.preventDefault();
     if (!drawerUser || drawerSaving) return;
     setDrawerError('');
-    const parsedQuota = Number(drawerQuotaMb.trim());
-    if (!Number.isInteger(parsedQuota) || parsedQuota < 50 || parsedQuota > 51200) {
-      setDrawerError('空间配额须为 50 – 51200 MB 之间的整数。');
-      return;
-    }
     const isPrimary = Boolean(drawerUser.primary || (primaryUserId && drawerUser.id === primaryUserId));
     const govBody: Record<string, unknown> = {
-      quota_mb: parsedQuota,
       allow_custom_models: drawerAllowCustomModels,
     };
     if (!isPrimary) {
       govBody.allow_mcp_harness = drawerAllowMcp;
-      if (drawerExpiryPreset === 'forever') {
-        govBody.expires_at = null;
-      } else if (drawerExpiryPreset === '7d' || drawerExpiryPreset === '30d' || drawerExpiryPreset === '90d') {
-        const days = drawerExpiryPreset === '7d' ? 7 : drawerExpiryPreset === '30d' ? 30 : 90;
-        govBody.expires_at = Math.floor(Date.now() / 1000) + days * 86400;
-      } else {
-        const trimmedDate = drawerCustomDate.trim();
-        if (!trimmedDate) {
-          setDrawerError('请选择有效的到期日期。');
-          return;
-        }
-        if (drawerOriginalExp !== null && trimmedDate === formatDateInputValue(drawerOriginalExp)) {
-          govBody.expires_at = drawerOriginalExp;
-        } else {
-          const parsedMs = Date.parse(`${trimmedDate}T23:59:59`);
-          if (!Number.isFinite(parsedMs) || parsedMs <= 0) {
-            setDrawerError('到期日期格式无效。');
-            return;
-          }
-          govBody.expires_at = Math.floor(parsedMs / 1000);
-        }
-      }
     }
 
     setDrawerSaving(true);
@@ -743,18 +673,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
         ) : (
           <div className="rwb-sp-card" data-users-card-list="">
             {filteredUsers.map((user) => {
-              const expired = isAccountExpired(user);
               const initial = Array.from(user.username || 'U')[0]?.toLocaleUpperCase() || 'U';
-              const usedBytes = typeof user.storage_bytes === 'number' ? user.storage_bytes : null;
-              const quotaBytes = typeof user.quota_bytes === 'number' ? user.quota_bytes : null;
-              const storageText =
-                usedBytes !== null && quotaBytes !== null
-                  ? `${formatMbValue(usedBytes)} / ${formatMbValue(quotaBytes)} MB`
-                  : null;
-              const highStorage =
-                usedBytes !== null && quotaBytes !== null && quotaBytes > 0
-                  ? usedBytes / quotaBytes >= 0.85
-                  : false;
               const online = user.enabled && user.runtime_status === 'running';
               const statusLabel = !user.enabled
                 ? '已停用'
@@ -767,7 +686,6 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
               const metaParts = [
                 user.email || '未绑定邮箱',
                 formatShortRelativeTime(user.last_active_at),
-                storageText,
               ].filter(Boolean);
 
               return (
@@ -786,12 +704,6 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                         )}
                         {user.must_change_password ? (
                           <Badge size="sm" tone="warning">待改密</Badge>
-                        ) : null}
-                        {expired ? (
-                          <Badge size="sm" tone="danger">已过期</Badge>
-                        ) : null}
-                        {highStorage ? (
-                          <Badge size="sm" tone="warning">配额紧张</Badge>
                         ) : null}
                       </span>
                       <span className="rwb-sp-row-desc">{metaParts.join(' · ')}</span>
@@ -1005,46 +917,6 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                   />
                 </div>
               </div>
-
-              <div className="rwb-sp-row">
-                <span className="rwb-sp-row-title">空间配额 (MB)</span>
-                <div className="rwb-sp-row-control">
-                  <input
-                    className="rwb-input"
-                    type="number"
-                    min={50}
-                    max={51200}
-                    value={drawerQuotaMb}
-                    onChange={(e) => setDrawerQuotaMb(e.currentTarget.value)}
-                  />
-                </div>
-              </div>
-
-              {!drawerIsPrimary ? (
-                <div className="rwb-sp-row">
-                  <span className="rwb-sp-row-title">有效期</span>
-                  <div className="rwb-sp-row-control">
-                    <Select
-                      value={drawerExpiryPreset}
-                      onChange={(e) => setDrawerExpiryPreset(e.currentTarget.value as ExpiryPreset)}
-                    >
-                      <option value="forever">永久</option>
-                      <option value="7d">7 天</option>
-                      <option value="30d">30 天</option>
-                      <option value="90d">90 天</option>
-                      <option value="custom">自定义</option>
-                    </Select>
-                    {drawerExpiryPreset === 'custom' ? (
-                      <input
-                        className="rwb-input"
-                        type="date"
-                        value={drawerCustomDate}
-                        onChange={(e) => setDrawerCustomDate(e.currentTarget.value)}
-                      />
-                    ) : null}
-                  </div>
-                </div>
-              ) : null}
 
               <div className="rwb-sp-row">
                 <span className="rwb-sp-row-title">外部 MCP 接入</span>
