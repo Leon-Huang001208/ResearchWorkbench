@@ -510,9 +510,13 @@ async def test_tenant_requires_gateway_key_and_rejects_native_and_ssrf(tmp_path,
             await tenant_policy.check_request(request(path, headers=headers))
         ).status_code == 403
     bad = json.dumps({"provider": "openai-compatible", "base_url": "http://127.0.0.1"}).encode()
+    restricted_headers = [
+        *headers,
+        (tenant_policy.ALLOW_CUSTOM_MODELS_HEADER.lower().encode(), b"0"),
+    ]
     assert (
         await tenant_policy.check_request(
-            request("/api/research/runtime/model", "PUT", headers, bad)
+            request("/api/research/runtime/model", "PUT", restricted_headers, bad)
         )
     ).status_code == 403
     good = json.dumps(
@@ -520,7 +524,7 @@ async def test_tenant_requires_gateway_key_and_rejects_native_and_ssrf(tmp_path,
     ).encode()
     assert (
         await tenant_policy.check_request(
-            request("/api/research/runtime/model", "PUT", headers, good)
+            request("/api/research/runtime/model", "PUT", restricted_headers, good)
         )
         is None
     )

@@ -1043,6 +1043,7 @@ export function LocalDataBridgeSection({
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [label, setLabel] = useState('');
   const [createdToken, setCreatedToken] = useState<string | null>(null);
+  const [readinessDismissed, setReadinessDismissed] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: Tone; text: string } | null>(null);
   const loadAllAbortRef = useRef<AbortController | null>(null);
   const loadAllReqGenRef = useRef(0);
@@ -1200,6 +1201,9 @@ export function LocalDataBridgeSection({
   const sources = Array.isArray(bridge?.sources) ? bridge.sources : [];
   const platformLabel = formatPlatform(bridge?.host_platform);
   const sourcesSummary = sources.join(' · ');
+  const harnessReady = harnessAllowed === false || Boolean(formatCompactRelative(lastConnectedAt));
+  const showReadinessStrip =
+    mcpEnabled && !readinessDismissed && (!connected || !harnessReady);
 
   return (
     <>
@@ -1207,6 +1211,54 @@ export function LocalDataBridgeSection({
         <StatusBanner tone={feedback.tone} onDismiss={() => setFeedback(null)}>
           {feedback.text}
         </StatusBanner>
+      ) : null}
+
+      {showReadinessStrip ? (
+        <section
+          className="rwb-acct-group"
+          aria-label="新成员就绪清单"
+          data-onboarding-readiness=""
+        >
+          <div className="rwb-acct-group-head">
+            <h2 className="rwb-acct-group-title">新成员就绪清单</h2>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setReadinessDismissed(true)}
+            >
+              先收起
+            </Button>
+          </div>
+          <div className="rwb-acct-card">
+            <div className="rwb-acct-row">
+              <div className="rwb-acct-row-main">
+                <div className="rwb-acct-row-title">
+                  <span className="rwb-acct-dot is-online" aria-hidden="true" />
+                  <span>1. 账号登录就绪</span>
+                  <span className="rwb-acct-meta">·</span>
+                  <span
+                    className={`rwb-acct-dot${connected ? ' is-online' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span>2. {connected ? '本机数据源已连' : '待连接本机数据源'}</span>
+                  {harnessAllowed !== false ? (
+                    <>
+                      <span className="rwb-acct-meta">·</span>
+                      <span
+                        className={`rwb-acct-dot${harnessReady ? ' is-online' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span>3. {harnessReady ? 'Harness 已接入' : '待接入 Harness Agent'}</span>
+                    </>
+                  ) : null}
+                </div>
+                <div className="rwb-acct-meta">
+                  全部绿灯后本清单自动隐藏；请先在下方连接本机数据源并复制外部 Agent 接入命令。
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
       ) : null}
 
       <section className="rwb-acct-group" aria-label="本机数据源" data-account-data-bridge="">

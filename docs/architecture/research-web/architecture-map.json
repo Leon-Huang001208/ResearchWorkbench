@@ -1101,6 +1101,9 @@
         "research_workbench_entrypoint/resident/gateway_fence.py",
         "research_workbench_entrypoint/resident/gateway_upgrade.py",
         "app/research_web/multiuser/",
+        "app/research_web/shared_reports.py",
+        "app/research_web/shared_templates.py",
+        "app/research_web/shared_watchlists.py",
         "app/research_web/tenant_policy.py",
         "research_workbench_entrypoint/server.py",
         "research_workbench_entrypoint/knowledge_configuration.py",
@@ -7125,6 +7128,195 @@
       "path": "/api/server/internal/data-bridge/query",
       "source": "app/research_web/multiuser/gateway.py",
       "declaredPath": "/api/server/internal/data-bridge/query",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/users/{user_id}/mcp-tokens/revoke-all",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/users/{user_id}/mcp-tokens/revoke-all",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/data-bridge/clear-cache",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/clear-cache",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/data-bridge/diagnose",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/diagnose",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/local-reports",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/local-reports",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/local-reports/file",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/local-reports/file",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/users/batch",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/users/batch",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/users/{user_id}/force-logout",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/users/{user_id}/force-logout",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/users/{user_id}/hibernate",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/users/{user_id}/hibernate",
+      "prefix": ""
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/server/users/{user_id}/governance",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/users/{user_id}/governance",
+      "prefix": ""
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/server/users/{user_id}",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/users/{user_id}",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/security/overview",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/security/overview",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/security/unban-ip",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/security/unban-ip",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/security/unlock-account",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/security/unlock-account",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/security/alerts",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/security/alerts",
+      "prefix": ""
+    },
+    {
+      "method": "PUT",
+      "path": "/api/server/security/alerts",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/security/alerts",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/security/alerts/test",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/security/alerts/test",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/shared-templates",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/shared-templates",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/shared-templates",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/shared-templates",
+      "prefix": ""
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/server/shared-templates/{template_id}",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/shared-templates/{template_id}",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/team-watchlists",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/team-watchlists",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/team-watchlists",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/team-watchlists",
+      "prefix": ""
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/server/team-watchlists/{pool_id}",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/team-watchlists/{pool_id}",
+      "prefix": ""
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/server/team-watchlists/{pool_id}",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/team-watchlists/{pool_id}",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/team-reports",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/team-reports",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/team-reports/{report_id}",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/team-reports/{report_id}",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/team-reports",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/team-reports",
+      "prefix": ""
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/server/team-reports/{report_id}",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/team-reports/{report_id}",
       "prefix": ""
     }
   ],

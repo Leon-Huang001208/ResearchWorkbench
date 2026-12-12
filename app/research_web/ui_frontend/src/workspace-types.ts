@@ -2794,6 +2794,7 @@ export interface ServerUserItem {
   allow_custom_models?: boolean;
   expires_at?: number | null;
   user_group?: string | null;
+  must_change_password?: boolean;
 }
 
 export interface TeamWatchlistSymbolItem {

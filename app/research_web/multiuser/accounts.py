@@ -206,6 +206,10 @@ class AccountStore:
                     ),
                     ("expires_at", "ALTER TABLE accounts ADD COLUMN expires_at REAL DEFAULT NULL"),
                     ("user_group", "ALTER TABLE accounts ADD COLUMN user_group TEXT DEFAULT NULL"),
+                    (
+                        "must_change_password",
+                        "ALTER TABLE accounts ADD COLUMN must_change_password INTEGER DEFAULT 0",
+                    ),
                 )
                 for column_name, ddl in migrations:
                     if column_name not in columns:
@@ -346,7 +350,13 @@ class AccountStore:
         return row
 
     def create_user(
-        self, username: str, password: str, role: str = "user", *, email: str | None = None
+        self,
+        username: str,
+        password: str,
+        role: str = "user",
+        *,
+        email: str | None = None,
+        must_change_password: bool = False,
     ) -> Account:
         normalized = _username(username)
         normalized_email = _email(email)
@@ -372,8 +382,8 @@ class AccountStore:
                 db.execute(
                     "INSERT INTO accounts "
                     "(id, username, role, enabled, salt, password_hash, "
-                    "scrypt_n, scrypt_r, scrypt_p, email) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    "scrypt_n, scrypt_r, scrypt_p, email, must_change_password) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         account.id,
                         normalized,
@@ -385,6 +395,7 @@ class AccountStore:
                         SCRYPT_R,
                         SCRYPT_P,
                         normalized_email,
+                        1 if must_change_password else 0,
                     ),
                 )
         except AccountError:
@@ -436,6 +447,7 @@ class AccountStore:
         raw_models = row["allow_custom_models"] if "allow_custom_models" in keys else 1
         raw_expires = row["expires_at"] if "expires_at" in keys else None
         raw_group = row["user_group"] if "user_group" in keys else None
+        raw_must_change = row["must_change_password"] if "must_change_password" in keys else 0
         return {
             "email": row["email"],
             "last_active_at": float(raw_last_active) if raw_last_active is not None else None,
@@ -444,6 +456,7 @@ class AccountStore:
             "allow_custom_models": bool(1 if raw_models is None else raw_models),
             "expires_at": float(raw_expires) if raw_expires is not None else None,
             "user_group": str(raw_group).strip() if raw_group else None,
+            "must_change_password": bool(raw_must_change),
         }
 
     def get_user_governance(self, user_id: str) -> dict[str, Any]:
@@ -464,6 +477,7 @@ class AccountStore:
         allow_custom_models: bool | None = None,
         expires_at: Any = _UNSET,
         user_group: Any = _UNSET,
+        must_change_password: bool | None = None,
     ) -> dict[str, Any]:
         updates: list[str] = []
         params: list[Any] = []
@@ -509,6 +523,11 @@ class AccountStore:
                     raise AccountError("invalid_user_group", 422)
                 updates.append("user_group=?")
                 params.append(cleaned_group)
+        if must_change_password is not None:
+            if type(must_change_password) is not bool:
+                raise AccountError("invalid_governance_flag", 422)
+            updates.append("must_change_password=?")
+            params.append(1 if must_change_password else 0)
 
         with self._connection() as db:
             self._find(db, user_id)
@@ -612,7 +631,9 @@ class AccountStore:
         log.info("multiuser_account_enabled_changed", account_id=user_id, enabled=enabled)
         return account
 
-    def reset_password(self, user_id: str, password: str) -> None:
+    def reset_password(
+        self, user_id: str, password: str, *, must_change_password: bool = False
+    ) -> None:
         encoded = _password(password)
         try:
             salt = secrets.token_bytes(SCRYPT_SALT_BYTES)
@@ -620,8 +641,16 @@ class AccountStore:
             with self._connection() as db:
                 row = self._find(db, user_id)
                 db.execute(
-                    "UPDATE accounts SET salt=?,password_hash=?,scrypt_n=?,scrypt_r=?,scrypt_p=? WHERE id=?",
-                    (salt, derived, SCRYPT_N, SCRYPT_R, SCRYPT_P, user_id),
+                    "UPDATE accounts SET salt=?,password_hash=?,scrypt_n=?,scrypt_r=?,scrypt_p=?,must_change_password=? WHERE id=?",
+                    (
+                        salt,
+                        derived,
+                        SCRYPT_N,
+                        SCRYPT_R,
+                        SCRYPT_P,
+                        1 if must_change_password else 0,
+                        user_id,
+                    ),
                 )
                 db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
                 self._revoke_oauth(db, user_id)
@@ -654,7 +683,7 @@ class AccountStore:
                 if not current_encoded or not self._verify(row, current_encoded):
                     raise AccountError("invalid_credentials", 401)
                 db.execute(
-                    "UPDATE accounts SET salt=?,password_hash=?,scrypt_n=?,scrypt_r=?,scrypt_p=? WHERE id=?",
+                    "UPDATE accounts SET salt=?,password_hash=?,scrypt_n=?,scrypt_r=?,scrypt_p=?,must_change_password=0 WHERE id=?",
                     (salt, derived, SCRYPT_N, SCRYPT_R, SCRYPT_P, user_id),
                 )
                 if keep_hash:

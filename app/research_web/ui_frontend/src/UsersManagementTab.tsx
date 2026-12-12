@@ -228,6 +228,7 @@ export function UsersManagementTab({
   const [createEmail, setCreateEmail] = useState('');
   const [createRole, setCreateRole] = useState<'user' | 'admin'>('user');
   const [createPassword, setCreatePassword] = useState('');
+  const [createMustChange, setCreateMustChange] = useState(true);
   const [createBusy, setCreateBusy] = useState(false);
   const [createError, setCreateError] = useState('');
   const [createdCredential, setCreatedCredential] = useState<{
@@ -240,6 +241,7 @@ export function UsersManagementTab({
   // Batch import modal
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchText, setBatchText] = useState('');
+  const [batchMustChange, setBatchMustChange] = useState(true);
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchError, setBatchError] = useState('');
   const [batchResult, setBatchResult] = useState<ServerBatchCreateResponse | null>(null);
@@ -253,6 +255,7 @@ export function UsersManagementTab({
   // Reset password modal
   const [passwordTarget, setPasswordTarget] = useState<ServerUserItem | null>(null);
   const [passwordInput, setPasswordInput] = useState('');
+  const [passwordMustChange, setPasswordMustChange] = useState(true);
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordError, setPasswordError] = useState('');
 
@@ -441,6 +444,7 @@ export function UsersManagementTab({
           username,
           password: createPassword,
           role: createRole,
+          must_change_password: createMustChange,
           ...(email ? { email } : {}),
         }),
       });
@@ -498,7 +502,10 @@ export function UsersManagementTab({
       const res = await apiFetch('/api/server/users/batch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ csv_text: trimmed }),
+        body: JSON.stringify({
+          csv_text: trimmed,
+          must_change_password: batchMustChange,
+        }),
       });
       const data = (await res.json().catch(() => null)) as ServerBatchCreateResponse | null;
       if (!res.ok || !data) {
@@ -651,6 +658,7 @@ export function UsersManagementTab({
   const openPasswordModal = (user: ServerUserItem) => {
     setPasswordTarget(user);
     setPasswordInput('');
+    setPasswordMustChange(true);
     setPasswordError('');
   };
 
@@ -667,7 +675,10 @@ export function UsersManagementTab({
       const res = await apiFetch(`/api/server/users/${encodeURIComponent(passwordTarget.id)}/password`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: passwordInput }),
+        body: JSON.stringify({
+          password: passwordInput,
+          must_change_password: passwordMustChange,
+        }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
@@ -948,6 +959,11 @@ export function UsersManagementTab({
               ) : null}
               {user.user_group ? (
                 <Badge size="sm" tone="neutral">{user.user_group}</Badge>
+              ) : null}
+              {user.must_change_password ? (
+                <Badge size="sm" tone="warning" data-tooltip="下次登录须修改初始密码">
+                  待改密
+                </Badge>
               ) : null}
             </div>
             <div className="rwb-users-email-line">
@@ -1356,6 +1372,11 @@ export function UsersManagementTab({
                 </div>
               )}
             </Field>
+            <ToggleSwitch
+              checked={createMustChange}
+              onChange={(e) => setCreateMustChange(e.currentTarget.checked)}
+              label="首次登录强制修改密码"
+            />
           </form>
         )}
       </GlassModal>
@@ -1460,6 +1481,11 @@ export function UsersManagementTab({
                 />
               )}
             </Field>
+            <ToggleSwitch
+              checked={batchMustChange}
+              onChange={(e) => setBatchMustChange(e.currentTarget.checked)}
+              label="首次登录强制修改密码"
+            />
           </form>
         )}
       </GlassModal>
@@ -1570,6 +1596,11 @@ export function UsersManagementTab({
               </div>
             )}
           </Field>
+          <ToggleSwitch
+            checked={passwordMustChange}
+            onChange={(e) => setPasswordMustChange(e.currentTarget.checked)}
+            label="下次登录强制修改密码"
+          />
         </form>
       </GlassModal>
 

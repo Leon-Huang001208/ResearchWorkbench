@@ -217,6 +217,7 @@ class NewUser(StrictBody):
     password: str = Field(max_length=1024)
     role: str = "user"
     email: str | None = Field(default=None, max_length=254)
+    must_change_password: bool = False
 
 
 class UserStatus(StrictBody):
@@ -234,6 +235,7 @@ class BatchUserItem(StrictBody):
 class BatchCreateUsers(StrictBody):
     items: list[BatchUserItem] | None = Field(default=None, max_length=100)
     csv_text: str | None = Field(default=None, max_length=65536)
+    must_change_password: bool = False
 
 
 class ChangePassword(StrictBody):
@@ -243,6 +245,7 @@ class ChangePassword(StrictBody):
 
 class NewPassword(StrictBody):
     password: str = Field(max_length=1024)
+    must_change_password: bool = False
 
 
 class UpdateUserGovernance(StrictBody):
@@ -251,6 +254,7 @@ class UpdateUserGovernance(StrictBody):
     allow_custom_models: bool | None = Field(default=None, strict=True)
     expires_at: float | None = Field(default=None)
     user_group: str | None = Field(default=None, max_length=32)
+    must_change_password: bool | None = Field(default=None, strict=True)
 
 
 class UnbanIpBody(StrictBody):
@@ -1115,6 +1119,7 @@ def create_gateway(
             },
             "email": gov["email"],
             "user_group": gov.get("user_group"),
+            "must_change_password": bool(gov.get("must_change_password", False)),
             "primary": request.state.user.id == _resolve_primary_user_id(),
             "active_sessions": active_sessions,
             **q_summary,
@@ -1189,6 +1194,13 @@ def create_gateway(
             return error("mcp_disabled", 404)
         if request.state.user is None:
             return error("login_required", 401)
+        gov = await asyncio.to_thread(accounts.get_user_governance, request.state.user.id)
+        if gov.get("must_change_password"):
+            return error(
+                "password_change_required",
+                403,
+                message="首次登录请先修改初始密码后再继续使用。",
+            )
         raw, info = await asyncio.to_thread(
             facade.harness.tokens.create_token,
             request.state.user.id,
@@ -1556,6 +1568,7 @@ def create_gateway(
                     "allow_custom_models": gov.get("allow_custom_models", True),
                     "expires_at": gov.get("expires_at"),
                     "user_group": gov.get("user_group"),
+                    "must_change_password": bool(gov.get("must_change_password", False)),
                 }
             )
 
@@ -1685,7 +1698,12 @@ def create_gateway(
     async def create_user(body: NewUser, request: Request):
         admin(request)
         user = await asyncio.to_thread(
-            accounts.create_user, body.username, body.password, body.role, email=body.email
+            accounts.create_user,
+            body.username,
+            body.password,
+            body.role,
+            email=body.email,
+            must_change_password=body.must_change_password,
         )
         return {"user": user.public()}
 
@@ -1743,7 +1761,12 @@ def create_gateway(
             temp_pw = upw if upw is not None else secrets.token_urlsafe(12)
             try:
                 acc = await asyncio.to_thread(
-                    accounts.create_user, uname, temp_pw, urole, email=uemail
+                    accounts.create_user,
+                    uname,
+                    temp_pw,
+                    urole,
+                    email=uemail,
+                    must_change_password=body.must_change_password,
                 )
             except AccountError as exc:
                 errors.append({"line": line_no, "username": uname, "error": exc.code})
@@ -1801,7 +1824,12 @@ def create_gateway(
     @app.post("/api/server/users/{user_id}/password")
     async def reset_password(user_id: str, body: NewPassword, request: Request):
         admin(request)
-        await asyncio.to_thread(accounts.reset_password, user_id, body.password)
+        await asyncio.to_thread(
+            accounts.reset_password,
+            user_id,
+            body.password,
+            must_change_password=body.must_change_password,
+        )
         return {"ok": True}
 
     @app.post("/api/server/users/{user_id}/stop")
@@ -1884,6 +1912,8 @@ def create_gateway(
             gov_kwargs["expires_at"] = body.expires_at
         if "user_group" in body.model_fields_set:
             gov_kwargs["user_group"] = body.user_group
+        if "must_change_password" in body.model_fields_set:
+            gov_kwargs["must_change_password"] = body.must_change_password
         gov = await asyncio.to_thread(accounts.update_user_governance, user_id, **gov_kwargs)
         used_bytes = await asyncio.to_thread(_user_storage_bytes, user_id)
         quota_bytes = resolve_user_quota_bytes(gov.get("quota_bytes"))
@@ -2328,6 +2358,12 @@ def create_gateway(
         if not page_matches(request, user):
             return error("account_changed", 401)
         gov = await asyncio.to_thread(accounts.get_user_governance, user.id)
+        if gov.get("must_change_password"):
+            return error(
+                "password_change_required",
+                403,
+                message="首次登录请先修改初始密码后再继续使用。",
+            )
         quota_gated = _is_quota_gated_proxy_request(request.method, request.url.path)
         quota_limit = 0
         user_storage_root: Path | None = None

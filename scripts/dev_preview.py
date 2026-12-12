@@ -2325,6 +2325,8 @@ class DevPreviewMiddleware:
                 {
                     "user": dev_user,
                     "email": dev_user.get("email"),
+                    "user_group": dev_user.get("user_group"),
+                    "must_change_password": bool(dev_user.get("must_change_password", False)),
                     "primary": is_primary,
                     "fingpt_workspace": False,
                     "active_sessions": int(dev_user.get("active_sessions", 1)),
@@ -2581,6 +2583,10 @@ class DevPreviewMiddleware:
                     {"error": {"code": "invalid_password", "message": "新密码至少需要 8 个字符"}},
                 )
                 return
+            dev_user["must_change_password"] = False
+            stored_user = self._dev_users.get(str(dev_user.get("id") or ""))
+            if stored_user is not None:
+                stored_user["must_change_password"] = False
             await self._send_json_error(
                 send, 200, {"ok": True, "revoked_sessions": 0, "dev_preview": True}
             )
@@ -2678,6 +2684,7 @@ class DevPreviewMiddleware:
                     "allow_mcp_harness": True,
                     "allow_custom_models": True,
                     "expires_at": None,
+                    "must_change_password": bool(body.get("must_change_password", False)),
                 }
                 self._dev_users[uid] = new_user
                 self._dev_mcp_tokens[uid] = []
@@ -2818,6 +2825,7 @@ class DevPreviewMiddleware:
                         "allow_mcp_harness": True,
                         "allow_custom_models": True,
                         "expires_at": None,
+                        "must_change_password": bool(body.get("must_change_password", False)),
                     }
                     self._dev_mcp_tokens[uid] = []
                     created_batch.append(
@@ -2969,6 +2977,7 @@ class DevPreviewMiddleware:
                     )
                     return
                 target_user["active_sessions"] = 0
+                target_user["must_change_password"] = bool(body.get("must_change_password", False))
                 await self._send_json_error(send, 200, {"ok": True, "dev_preview": True})
                 return
 
@@ -3037,6 +3046,7 @@ class DevPreviewMiddleware:
                     "allow_custom_models",
                     "expires_at",
                     "user_group",
+                    "must_change_password",
                 }
                 if not body or not set(body.keys()).issubset(allowed_keys):
                     await self._send_json_error(
@@ -3092,6 +3102,8 @@ class DevPreviewMiddleware:
                         if isinstance(raw_g, str) and raw_g.strip()
                         else None
                     )
+                if "must_change_password" in body and isinstance(body["must_change_password"], bool):
+                    target_user["must_change_password"] = body["must_change_password"]
                 if "expires_at" in body:
                     exp = body["expires_at"]
                     if exp is not None and (
@@ -4069,6 +4081,24 @@ class DevPreviewMiddleware:
                 }
             )
             await send({"type": "http.response.body", "body": b"", "more_body": False})
+            return
+
+        if (
+            not logged_out
+            and bool(dev_user.get("must_change_password", False))
+            and path.startswith("/api/research/")
+        ):
+            await self._send_json_error(
+                send,
+                403,
+                {
+                    "error": {
+                        "code": "password_change_required",
+                        "message": "首次登录请先修改初始密码后再继续使用。",
+                    },
+                    "dev_preview": True,
+                },
+            )
             return
 
         if (

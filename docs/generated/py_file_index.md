@@ -11007,7 +11007,7 @@ Classes:
   - methods: public
 - `HarnessTokenStore`
   - Durable per-user Bearer PAT store inside the existing accounts.sqlite3 database.
-  - methods: __init__, create_token, list_tokens, revoke_token, verify_token
+  - methods: __init__, create_token, list_tokens, active_token_counts, revoke_token, revoke_all_tokens, verify_token, record_token_used, connectivity_summary
 - `HarnessDataHubBackend`
   - Strict per-user DataHub + Skills backend; never falls back to another account's runtime.
 - `HarnessMCP`
@@ -11017,6 +11017,8 @@ Classes:
 Functions:
 - `_hash_pat`
 - `_clean_label`
+- `sanitize_client_hint`
+- `_extract_client_hint`
 - `_row_to_info`
 - `_schema_without_extra`
 - `_static_tool_definitions`
@@ -12259,6 +12261,7 @@ Imports:
 - `importlib.util`
 - `json`
 - `logging`
+- `math`
 - `os`
 - `pathlib`
 - `platform`
@@ -12300,6 +12303,8 @@ Functions:
 - `_administration_lock`
   - Serialize first-admin initialization without placing credentials on disk.
 - `_origin`
+- `_resolve_idle_timeout`
+- `_resolve_lru_evict`
 - `_serve`
 - `main`
 
@@ -12324,7 +12329,9 @@ Imports:
 - `secrets`
 - `sqlite3`
 - `stat`
+- `threading`
 - `time`
+- `typing`
 - `urllib.parse`
 - `uuid`
 
@@ -12336,7 +12343,7 @@ Classes:
   - methods: public
 - `AccountStore`
   - One server's private account database; never stores research transcripts.
-  - methods: __init__, _identity, _failed, _prepare_root, _validate_paths, _connection, _rollback, _now, _find, create_user, set_email, list_users, get_user, _revoke_oauth, set_enabled, reset_password, change_password, active_session_count, revoke_other_sessions, _bucket, _token_hash, _verify, login, authenticate, logout
+  - methods: __init__, _identity, _failed, _prepare_root, _validate_paths, _connection, _rollback, _now, _find, create_user, set_email, list_users, get_user, _governance_from_row, get_user_governance, list_governance_map, update_user_governance, touch_last_active, delete_user, _revoke_oauth, set_enabled, reset_password, change_password, active_session_count, active_session_counts, revoke_all_sessions, revoke_other_sessions, clear_login_failures, _bucket, _token_hash, _verify, login, authenticate, logout
 
 Functions:
 - `_username`
@@ -12344,6 +12351,39 @@ Functions:
 - `_password`
 - `_derive`
 - `_account`
+
+
+## `app/research_web/multiuser/alerts.py`
+
+Module docstring:
+> Admin proactive alert notifications (Feishu / WeCom / DingTalk / Webhook).
+
+Imports:
+- `__future__`
+- `collections`
+- `core.observability`
+- `dataclasses`
+- `json`
+- `os`
+- `pathlib`
+- `threading`
+- `time`
+- `typing`
+- `urllib.error`
+- `urllib.parse`
+- `urllib.request`
+
+Classes:
+- `AdminAlertConfig`
+  - methods: public
+- `AdminAlertNotifier`
+  - Thread-safe, cooldown-deduplicated admin alert dispatcher with file persistence.
+  - methods: __init__, _load_locked, _save_locked, _http_post_json, get_public_state, update_config, notify, send_test
+
+Functions:
+- `validate_alert_webhook_url`
+- `mask_webhook_url`
+- `format_provider_payload`
 
 
 ## `app/research_web/multiuser/data_bridge.py`
@@ -12375,13 +12415,18 @@ Classes:
   - methods: is_live, public_status
 - `LocalDataBridgeBroker`
   - In-memory per-user long-poll job dispatcher for local workstation DataHubs.
-  - methods: __init__, _state_unlocked, _fail_all_unlocked, status, poll, _pop_live_job_unlocked, submit_result, disconnect, dispatch
+  - methods: __init__, _state_unlocked, _fail_all_unlocked, status, poll, _pop_live_job_unlocked, submit_result, disconnect, dispatch, call_reports_task
 
 Functions:
 - `_validate_client_id`
 - `_validate_sources`
 - `_validate_platform`
 - `_validate_mode`
+- `_validate_reports_root_name`
+- `_sanitize_cache_stats`
+- `_validate_client_version`
+- `_version_tuple`
+- `_is_update_available`
 - `_safe_repo_bytes`
 - `build_client_bundle_zip`
   - Build a self-contained Windows/macOS local data bridge starter zip.
@@ -12448,9 +12493,13 @@ Imports:
 - `ai_news_routes`
 - `ai_news_service`
 - `aihot_routes`
+- `alerts`
 - `asyncio`
+- `base64`
+- `binascii`
 - `contextlib`
 - `core.observability`
+- `csv`
 - `data_bridge`
 - `datetime`
 - `documentation`
@@ -12460,34 +12509,40 @@ Imports:
 - `fastapi.staticfiles`
 - `fingpt`
 - `httpx`
+- `io`
 - `json`
+- `math`
 - `mcp_facade.config`
 - `origin`
 - `os`
 - `pathlib`
 - `plugin_routes`
 - `plugins`
-- `pydantic`
-- `re`
-- `runtime`
-- `security`
-- `stat`
-- `typing`
-- ... 1 more
+- ... 13 more
 
 Classes:
 - `StrictBody`
 - `Login`
 - `NewUser`
 - `UserStatus`
+- `BatchUserItem`
+- `BatchCreateUsers`
 - `ChangePassword`
 - `NewPassword`
+- `UpdateUserGovernance`
+- `UnbanIpBody`
+- `UnlockAccountBody`
+- `SharedTemplateCreate`
+- `TeamWatchlistCreate`
+- `TeamWatchlistPatch`
+- `TeamReportPublish`
 - `DiscoveryTrackingControl`
 - `CreateMCPToken`
 - `DataBridgePollBody`
 - `DataBridgeResultBody`
 - `DataBridgeDisconnectBody`
 - `DataBridgeQueryBody`
+- `AdminAlertConfigBody`
 
 Functions:
 - `error`
@@ -12584,6 +12639,43 @@ Functions:
   - New verification sessions are allowed; every original object must remain.
 
 
+## `app/research_web/multiuser/quota.py`
+
+Module docstring:
+> Per-user server storage measurement, caching, and quota enforcement helpers.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `os`
+- `pathlib`
+- `threading`
+- `time`
+- `typing`
+
+Classes:
+- `StorageQuotaTracker`
+  - Instance-scoped quota tracker for a gateway/pool pair.
+  - methods: __init__, _get_used_bytes_locked, get_used_bytes, try_reserve, reserve_chunk, release, invalidate
+
+Functions:
+- `default_user_quota_bytes`
+  - Resolve the default per-user quota in bytes dynamically from env.
+- `resolve_user_quota_bytes`
+  - Resolve effective quota bytes, honoring env overrides for untouched defaults.
+- `resolve_primary_user_id`
+- `resolve_user_storage_dir`
+  - Resolve the on-disk storage directory owned by a user.
+- `_scan_directory_bytes`
+- `measure_user_storage_bytes`
+  - Measure regular-file bytes under user_root with an optional short-lived cache.
+- `invalidate`
+  - Invalidate cached storage measurement for one user or all users.
+- `quota_summary`
+- `update_user_governance_fallback`
+  - Update governance fields via AccountStore connection when native method is absent.
+
+
 ## `app/research_web/multiuser/resident.py`
 
 Module docstring:
@@ -12635,7 +12727,7 @@ Classes:
   - methods: data_root, public_config, from_config, discover, _verify_storage_identity, _verified_manager, service_only_storage, verify
 - `AttachedPool`
   - Primary keeps its original directory and key namespace; others use the private pool.
-  - methods: __init__, _verify, start, backend_for, backend_for_readonly, health, stop, verify_tenant_key, close
+  - methods: __init__, _verify, start, backend_for, backend_for_readonly, health, runtime_snapshots, hibernate_user, stop, request_started, request_finished, sweep_idle, verify_tenant_key, close
 
 Functions:
 - `read_json`
@@ -12681,6 +12773,7 @@ Imports:
 - `http.client`
 - `httpx`
 - `json`
+- `math`
 - `os`
 - `pathlib`
 - `process_spec`
@@ -12707,7 +12800,7 @@ Classes:
 - `_Instance`
 - `RuntimePool`
   - Never adopt old processes or evict an active user's research for capacity.
-  - methods: __init__, _assert_pool, _audit, _user, _record, _environment, _has_enabled_discovery, restore_discovery_tracks, backend_for, backend_for_readonly, _start, _spawn, _wait_runtime, _wait_backend, _stop_child, _dispose, request_started, request_finished, _restart_identity, _plugin_control, _replace_dsh, _wait_plugin_guard, restart_runtime, stop, verify_tenant_key, close, _close_owned
+  - methods: __init__, _assert_pool, _audit, _user, _record, _environment, _has_enabled_discovery, restore_discovery_tracks, _ensure_reaper, _reaper_loop, _hibernate_entry_locked, _sweep_idle_locked, sweep_idle, backend_for, backend_for_readonly, _start, _spawn, _wait_runtime, _wait_backend, _stop_child, _dispose, request_started, request_finished, _restart_identity, _plugin_control, _replace_dsh, _wait_plugin_guard, restart_runtime, runtime_snapshots, hibernate_user, stop, verify_tenant_key, close, _close_owned
 
 Functions:
 - `_directory`
@@ -12737,8 +12830,11 @@ Imports:
 - `hashlib`
 - `ipaddress`
 - `os`
+- `re`
+- `secrets`
 - `threading`
 - `time`
+- `typing`
 
 Classes:
 - `SecurityConfig`
@@ -12748,14 +12844,17 @@ Classes:
 - `_AccountFailureState`
 - `GatewaySecurityShield`
   - In-process bounded security shield for the multiuser FastAPI gateway.
-  - methods: __init__, resolve_client_ip, _evict_if_full, _prune_window, _record_window_hit, _consume_bucket, _active_ban, _strike_scanner, check_request_preflight, check_login_allowed, record_login_result, check_bearer_allowed, record_bearer_failure, check_rate_limit
+  - methods: __init__, resolve_client_ip, _evict_if_full, _prune_window, _record_window_hit, _consume_bucket, _wall_now, _emit_event, _active_ban, _strike_scanner, check_request_preflight, check_login_allowed, record_login_result, check_bearer_allowed, record_bearer_failure, check_rate_limit, record_user_call, unban_ip, unlock_account, snapshot
 
 Functions:
 - `_env_int`
 - `_env_bool`
 - `_parse_trusted_proxies`
 - `_valid_ip_text`
+- `_redact_pat_substrings`
 - `_identifier_fingerprint`
+- `_safe_display_label`
+- `_sanitize_event_path`
 
 
 ## `app/research_web/navigation.py`
@@ -16058,6 +16157,111 @@ Functions:
   - Render the safe doctor projection for a terminal.
 
 
+## `app/research_web/shared_reports.py`
+
+Module docstring:
+> Thread-safe atomic store for team shared read-only research reports (R2-D4).
+
+Imports:
+- `__future__`
+- `base64`
+- `binascii`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `json`
+- `os`
+- `pathlib`
+- `re`
+- `stat`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `SharedReportsError`
+  - API-safe error for team shared report operations.
+  - methods: __init__
+- `SharedReportsStore`
+  - Gateway-level read-only team report archive at `<shared_root>/shared_reports/`.
+  - methods: __init__, _ensure_safe_dir, _load_locked, _save_locked, _blob_path, _write_blob_locked, list_reports, get_report, publish_report, delete_report
+
+Functions:
+- `_clean_text`
+- `_clean_symbols`
+- `_clean_groups`
+- `_safe_filename`
+- `_can_view`
+
+
+## `app/research_web/shared_templates.py`
+
+Module docstring:
+> Thread-safe atomic JSON store for team shared read-only templates (skills & reports).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `json`
+- `os`
+- `pathlib`
+- `stat`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `SharedTemplatesError`
+  - API-safe error for team shared templates operations.
+  - methods: __init__
+- `SharedTemplatesStore`
+  - Gateway-level store at `<shared_root>/shared_templates.json`.
+  - methods: __init__, _ensure_safe_root, _validate_target_for_read, _load_locked, _save_locked, list_templates, create_template, delete_template
+
+Functions:
+- `_clean_text`
+
+
+## `app/research_web/shared_watchlists.py`
+
+Module docstring:
+> Thread-safe atomic JSON store for team shared read-only watchlists (R2-D3).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `json`
+- `os`
+- `pathlib`
+- `stat`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `SharedWatchlistsError`
+  - API-safe error for team shared watchlist operations.
+  - methods: __init__
+- `SharedWatchlistsStore`
+  - Gateway-level read-only team watchlist store at `<shared_root>/shared_watchlists.json`.
+  - methods: __init__, _ensure_safe_root, _load_locked, _save_locked, list_watchlists, create_watchlist, update_watchlist, delete_watchlist
+
+Functions:
+- `_clean_text`
+- `_clean_groups`
+- `_clean_symbols`
+
+
 ## `app/research_web/shell_assets.py`
 
 Module docstring:
@@ -17292,7 +17496,7 @@ Functions:
 - `enabled`
   - Only a manager-supplied explicit profile activates this boundary.
 - `custom_model_providers_restricted`
-  - Non-primary tenant backends restrict model connections to official-only.
+  - Each tenant manages their own isolated model providers (official & openai-compatible).
 - `local_data_bridge_required`
   - Non-primary tenant backends fetch all DataHub sources via the user's own local bridge.
 - `enforce_document_mode`
@@ -28478,8 +28682,10 @@ Module docstring:
 Imports:
 - `__future__`
 - `argparse`
+- `base64`
 - `collections.abc`
 - `contextlib`
+- `csv`
 - `dataclasses`
 - `datetime`
 - `errno`
@@ -28487,11 +28693,14 @@ Imports:
 - `gzip`
 - `hashlib`
 - `http.client`
+- `io`
 - `json`
 - `logging`
+- `math`
 - `os`
 - `pathlib`
 - `re`
+- `secrets`
 - `shutil`
 - `signal`
 - `socket`
@@ -28501,8 +28710,7 @@ Imports:
 - `tempfile`
 - `threading`
 - `time`
-- `typing`
-- `urllib.parse`
+- ... 2 more
 
 Classes:
 - `DevPreviewError`
@@ -28511,7 +28719,7 @@ Classes:
 - `DevPaths`
 - `DevPreviewMiddleware`
   - Pure ASGI wrapper distinguishing Dev Preview without buffering SSE/WS/lifespan.
-  - methods: __init__, _parse_host_header, _has_cookie, _send_json_error, _inject_html, _merge_resident_json, _rewrite_runtime_json, _rewrite_runtime_refresh_json, __call__
+  - methods: __init__, _parse_host_header, _get_cookie, _has_cookie, _current_dev_user, _is_dev_user_expired, _dev_permissions, _mint_dev_mcp_token, _bearer_dev_user_id, _read_json_body, _active_dev_tokens_count, _dev_quota_summary, _build_dev_users_payload, _build_dev_sample_pdf_bytes, _build_dev_local_reports_fixture, _dev_request_origin, _validate_dev_report_rel_path, _build_dev_security_overview, _isolated_dev_user_response, _send_json_error, _inject_html, _merge_resident_json, _rewrite_runtime_json, _rewrite_runtime_refresh_json, __call__
 
 Functions:
 - `_configure_cli_logging`
@@ -29380,6 +29588,8 @@ Imports:
 - `__future__`
 - `argparse`
 - `asyncio`
+- `base64`
+- `hashlib`
 - `importlib`
 - `importlib.util`
 - `json`
@@ -29387,10 +29597,12 @@ Imports:
 - `os`
 - `pathlib`
 - `platform`
+- `plistlib`
 - `secrets`
 - `signal`
 - `socket`
 - `ssl`
+- `subprocess`
 - `sys`
 - `time`
 - `typing`
@@ -29399,22 +29611,29 @@ Imports:
 - `urllib.request`
 
 Classes:
+- `LocalQueryCache`
+  - User-local disk cache (~/.rwb-bridge/cache) with per-capability TTL and LRU eviction.
+  - methods: __init__, _key_for, get, put, _evict_if_needed, clear, stats
 - `LocalExecutor`
-  - Executes DataHub BusinessQuery payloads locally on this workstation.
-  - methods: __init__, detect_sources, _detect_rwb_sources, _wind_standalone_ready, _detect_standalone_sources, execute, _execute_rwb, _execute_standalone, _execute_tinysoft_standalone, _execute_windpy_standalone, _execute_eastmoney_fund_standalone, _execute_cls_standalone
+  - Executes DataHub BusinessQuery payloads and read-only reports tasks locally.
+  - methods: __init__, reports_mount_info, detect_sources, _detect_rwb_sources, _wind_standalone_ready, _detect_standalone_sources, diagnose_sources, execute, _require_reports_root, _resolve_reports_target, execute_reports_list, execute_reports_read, _execute_rwb, _execute_standalone, _execute_tinysoft_standalone, _execute_windpy_standalone, _execute_eastmoney_fund_standalone, _execute_cls_standalone
 - `BridgeHTTPClient`
   - Pure-stdlib HTTPS long-poll client authenticated with a user's Bearer PAT.
   - methods: __init__, _post_json, poll, submit_result, disconnect
 
 Functions:
+- `_ttl_for_capability`
 - `load_local_env_file`
-  - Load simple KEY=VALUE lines from user-local env file without overriding set vars.
+  - Load simple KEY=VALUE lines from user-local env and optional bundle preset.
 - `_platform_name`
 - `_default_client_id`
 - `_module_available`
 - `_rwb_available`
 - `run_once`
   - Execute one poll cycle. Returns True if a job was processed.
+- `_install_autostart`
+  - Install OS-native login autostart for macOS LaunchAgent or Windows Startup folder.
+- `_uninstall_autostart`
 - `build_parser`
 - `main`
 

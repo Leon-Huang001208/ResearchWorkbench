@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+> **2026-12-12 多用户治理、告警与团队协同路由（M1–M5 & R2-D1–D5）**：新增批量建号/强退/休眠/治理/删除（`/api/server/users/{batch,{user_id}/force-logout,{user_id}/hibernate,{user_id}/governance,{user_id},mcp-tokens/revoke-all}`）、安全概览与管理员告警（`/api/server/security/{overview,unban-ip,unlock-account,alerts,alerts/test}`）、本机桥接诊断/清缓存与本地只读研报（`/api/server/data-bridge/{diagnose,clear-cache}`、`/api/server/local-reports*`）、团队只读模板/股票池/研报阅览室（`/api/server/{shared-templates*,team-watchlists*,team-reports*}`），以及首登强制改密（`must_change_password`）。均已登记至 `architecture-map.json`。
+
 > **2026-12-11 本机数据源桥接与一键启动包路由**：新增 `POST /api/server/data-bridge/{poll,result,disconnect}`、`GET /api/server/data-bridge/status`、`GET /api/server/data-bridge/client-bundle`（已登录浏览器会话下载含 `rwb_data_bridge.py`、内置 `cjpy` wheel 与 Windows/macOS 双击启动脚本的 `.zip`）及内部租户回调 `GET/POST /api/server/internal/data-bridge/{status,query}`。
 
 > **2026-12-11 Harness MCP 与 Token 管理路由**：新增 `POST/GET /mcp/harness`、`GET/POST/DELETE /api/server/me/mcp-tokens*` 及管理员接口 `/api/server/users/{user_id}/mcp-tokens*`。
