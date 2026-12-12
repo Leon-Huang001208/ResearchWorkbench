@@ -567,3 +567,72 @@ async def test_bridge_offline_returns_explicit_code_in_broker_and_discovery(monk
         await build_feed(failing_reader, None, "medium", "2026-12-11T00:00:00Z", 20)
     assert disc_exc.value.code == "local_data_bridge_offline"
     assert disc_exc.value.status == 503
+
+
+@pytest.mark.asyncio
+async def test_bridge_version_diagnostics_clear_cache_and_autostart_bundle(tmp_path):
+    import io
+    import zipfile
+
+    from app.research_web.multiuser.data_bridge import (
+        BRIDGE_LATEST_VERSION,
+        LocalDataBridgeBroker,
+        build_client_bundle_zip,
+    )
+    from scripts.rwb_data_bridge import LocalExecutor, LocalQueryCache
+
+    broker = LocalDataBridgeBroker()
+    await broker.poll(
+        "user-old",
+        client_id="old-mac-01",
+        client_version="1.0.0",
+        host_platform="darwin",
+        mode="standalone",
+        sources=["cls"],
+        wait_seconds=0.0,
+    )
+    old_status = await broker.status("user-old")
+    assert old_status["connected"] is True
+    assert old_status["client_version"] == "1.0.0"
+    assert old_status["latest_version"] == BRIDGE_LATEST_VERSION
+    assert old_status["update_available"] is True
+
+    await broker.poll(
+        "user-new",
+        client_id="new-mac-01",
+        client_version=BRIDGE_LATEST_VERSION,
+        host_platform="darwin",
+        mode="standalone",
+        sources=["cls"],
+        wait_seconds=0.0,
+    )
+    new_status = await broker.status("user-new")
+    assert new_status["update_available"] is False
+
+    # Verify executor remote control tasks: bridge.diagnose & bridge.clear_cache
+    cache = LocalQueryCache(tmp_path / "cache")
+    cache.put(
+        {"capability": "market_bars", "source": "cls", "parameters": {}},
+        {"status": "complete", "rows": [{"x": 1}]},
+    )
+    executor = LocalExecutor(mode="standalone", cache=cache)
+    diag = executor.execute({"capability": "bridge.diagnose"})
+    assert diag["ok"] is True
+    assert diag["client_version"] == BRIDGE_LATEST_VERSION
+    assert "wind" in diag["diagnostics"] and "tinysoft" in diag["diagnostics"]
+    assert diag["cache_stats"]["entries"] == 1
+
+    cleared = executor.execute({"capability": "bridge.clear_cache"})
+    assert cleared["ok"] is True
+    assert cleared["cleared"] == 1
+    assert cleared["cache_stats"]["entries"] == 0
+
+    # Verify starter zip includes macOS & Windows autostart scripts
+    project_root = Path(__file__).resolve().parents[2]
+    zip_bytes = build_client_bundle_zip("https://example.com/rwb", project_root)
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+        names = set(zf.namelist())
+        assert "rwb-local-data-bridge/enable-autostart-macos.command" in names
+        assert "rwb-local-data-bridge/disable-autostart-macos.command" in names
+        assert "rwb-local-data-bridge/enable-autostart-windows.bat" in names
+        assert "rwb-local-data-bridge/disable-autostart-windows.bat" in names

@@ -2347,6 +2347,31 @@ class DevPreviewMiddleware:
             )
             return
         if method == "POST" and path in {
+            "/api/server/data-bridge/clear-cache",
+            "/api/server/data-bridge/diagnose",
+        }:
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            from app.research_web.multiuser.data_bridge import DataBridgeError
+
+            uid = str(dev_user["id"])
+            task_kind = "bridge.clear_cache" if path.endswith("/clear-cache") else "bridge.diagnose"
+            try:
+                res = await self._dev_data_bridge.dispatch(
+                    uid, {"capability": task_kind, "task": task_kind}, timeout=15.0
+                )
+                await self._send_json_error(
+                    send, 200, {"ok": True, **(res if isinstance(res, dict) else {})}
+                )
+            except DataBridgeError as exc:
+                await self._send_json_error(
+                    send, exc.status, {"error": {"code": exc.code, "message": exc.code}}
+                )
+            return
+        if method == "POST" and path in {
             "/api/server/data-bridge/poll",
             "/api/server/data-bridge/result",
             "/api/server/data-bridge/disconnect",
@@ -2376,6 +2401,7 @@ class DevPreviewMiddleware:
                     job = await self._dev_data_bridge.poll(
                         bearer_uid,
                         client_id=str(body.get("client_id") or ""),
+                        client_version=body.get("client_version"),
                         host_platform=str(body.get("host_platform") or "darwin"),
                         mode=str(body.get("mode") or "standalone"),
                         sources=list(body.get("sources") or []),

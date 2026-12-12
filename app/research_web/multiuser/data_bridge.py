@@ -130,10 +130,42 @@ def _sanitize_cache_stats(value: Any) -> dict[str, int] | None:
     return out or None
 
 
+BRIDGE_LATEST_VERSION = "2.1.0"
+_VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){1,2}\Z", re.ASCII)
+
+
+def _validate_client_version(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not cleaned or not _VERSION_RE.fullmatch(cleaned):
+        return None
+    return cleaned
+
+
+def _version_tuple(value: str | None) -> tuple[int, ...] | None:
+    if not value or not _VERSION_RE.fullmatch(value):
+        return None
+    return tuple(int(part) for part in value.split("."))
+
+
+def _is_update_available(client_version: str | None) -> bool:
+    if not client_version:
+        return True
+    cur = _version_tuple(client_version)
+    latest = _version_tuple(BRIDGE_LATEST_VERSION)
+    if cur is None or latest is None:
+        return False
+    return cur < latest
+
+
 @dataclass
 class _UserBridgeState:
     user_id: str
     client_id: str = ""
+    client_version: str | None = None
     host_platform: str = "darwin"
     mode: str = "standalone"
     sources: tuple[str, ...] = ()
@@ -158,9 +190,13 @@ class _UserBridgeState:
     def public_status(self, now_monotonic: float | None = None) -> dict[str, Any]:
         live = self.is_live(now_monotonic)
         mounted = bool(self.reports_mounted) if live else False
+        version = self.client_version if live else None
         return {
             "connected": live,
             "client_id": self.client_id if live else None,
+            "client_version": version,
+            "latest_version": BRIDGE_LATEST_VERSION,
+            "update_available": _is_update_available(version) if live else False,
             "host_platform": self.host_platform if live else None,
             "mode": self.mode if live else None,
             "sources": list(self.sources) if live else [],
@@ -202,6 +238,9 @@ class LocalDataBridgeBroker:
                 return {
                     "connected": False,
                     "client_id": None,
+                    "client_version": None,
+                    "latest_version": BRIDGE_LATEST_VERSION,
+                    "update_available": False,
                     "host_platform": None,
                     "mode": None,
                     "sources": [],
@@ -227,12 +266,14 @@ class LocalDataBridgeBroker:
         cache_stats: dict[str, Any] | None = None,
         reports_mounted: bool = False,
         reports_root_name: str | None = None,
+        client_version: str | None = None,
     ) -> dict[str, Any] | None:
         clean_client = _validate_client_id(client_id)
         clean_platform = _validate_platform(host_platform)
         clean_mode = _validate_mode(mode)
         clean_sources = _validate_sources(sources)
         clean_cache = _sanitize_cache_stats(cache_stats)
+        clean_version = _validate_client_version(client_version)
         mounted_flag = bool(reports_mounted)
         clean_reports_root = (
             _validate_reports_root_name(reports_root_name) if mounted_flag else None
@@ -245,6 +286,7 @@ class LocalDataBridgeBroker:
                 # A newly started bridge client replaces an orphaned session.
                 self._fail_all_unlocked(state, "local_data_bridge_reconnected")
             state.client_id = clean_client
+            state.client_version = clean_version
             state.host_platform = clean_platform
             state.mode = clean_mode
             state.sources = clean_sources
@@ -645,19 +687,58 @@ def build_client_bundle_zip(
         "fi\n"
     ).encode()
 
+    win_autostart_on = (
+        "@echo off\r\n"
+        "chcp 65001 >nul\r\n"
+        'set "PY_BIN=%USERPROFILE%\\.rwb-bridge\\venv\\Scripts\\python.exe"\r\n'
+        'if not exist "%PY_BIN%" set "PY_BIN=python"\r\n'
+        '"%PY_BIN%" "%~dp0rwb_data_bridge.py" --install-autostart\r\n'
+        "echo [完成] 已开启 Windows 开机自启（无需再手动点击启动）。\r\n"
+        "pause\r\n"
+    ).encode()
+
+    win_autostart_off = (
+        "@echo off\r\n"
+        "chcp 65001 >nul\r\n"
+        'set "PY_BIN=%USERPROFILE%\\.rwb-bridge\\venv\\Scripts\\python.exe"\r\n'
+        'if not exist "%PY_BIN%" set "PY_BIN=python"\r\n'
+        '"%PY_BIN%" "%~dp0rwb_data_bridge.py" --uninstall-autostart\r\n'
+        "echo [完成] 已取消 Windows 开机自启。\r\n"
+        "pause\r\n"
+    ).encode()
+
+    mac_autostart_on = (
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        'cd "$(dirname "$0")"\n'
+        'PY_BIN="$HOME/.rwb-bridge/venv/bin/python"\n'
+        '[ -x "$PY_BIN" ] || PY_BIN="$(command -v python3)"\n'
+        '"$PY_BIN" "$(pwd)/rwb_data_bridge.py" --install-autostart\n'
+        'echo "[完成] 已开启 macOS 开机自启 (LaunchAgent)，重启电脑后自动静默连接。"\n'
+    ).encode()
+
+    mac_autostart_off = (
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        'cd "$(dirname "$0")"\n'
+        'PY_BIN="$HOME/.rwb-bridge/venv/bin/python"\n'
+        '[ -x "$PY_BIN" ] || PY_BIN="$(command -v python3)"\n'
+        '"$PY_BIN" "$(pwd)/rwb_data_bridge.py" --uninstall-autostart\n'
+        'echo "[完成] 已取消 macOS 开机自启。"\n'
+    ).encode()
+
     readme = (
-        "Research Workbench 本机数据源桥接客户端\n"
+        f"Research Workbench 本机数据源桥接客户端 (v{BRIDGE_LATEST_VERSION})\n"
         "========================================\n\n"
         f"预设服务器地址：{clean_url}\n\n"
         "使用步骤：\n"
         "1. 如需使用 Wind，请先在本机打开并登录你自己的 Wind 终端。\n"
         "2. 双击启动（已内置你的专属令牌与服务器地址，免手动粘贴）：\n"
-        "   - Windows：双击 start-windows.bat（停止运行 stop-windows.bat）\n"
-        "   - macOS：右键「打开」start-macos.command，或直接用网页提供的一键终端命令（停止运行 stop-macos.command）\n"
+        "   - Windows：双击 start-windows.bat（停止：stop-windows.bat；开机自启：enable-autostart-windows.bat / disable-autostart-windows.bat）\n"
+        "   - macOS：右键「打开」start-macos.command，或直接用网页提供的一键终端命令（停止：stop-macos.command；开机自启：enable-autostart-macos.command / disable-autostart-macos.command）\n"
         "3. 首次运行会自动安装随包内置的 cjpy（天软）及公开源包 akshare / baostock，随后转入后台常驻运行（关闭终端窗口不会断线）。\n"
-        "4. 行情与财报查询缓存保存在你本机 ~/.rwb-bridge/cache（默认上限 2 GB 自动淘汰），不占用服务器空间。\n"
-        "5. 如需启用天软或 Tushare，在本机 ~/.rwb-bridge.env 中追加 CJ_KEY=... 或 TUSHARE_TOKEN=... 后重新启动即可。\n"
-        "6. 启动成功后，回到网页「设置 -> 数据源」点「刷新」即可看到已连接状态与各源明细。\n"
+        "4. 行情与财报查询缓存保存在你本机 ~/.rwb-bridge/cache（默认上限 2 GB 自动淘汰），可在网页「设置 -> 数据源」一键清空或诊断各源状态。\n"
+        "5. 如需启用天软 / Tushare / 本机研报目录，在本机 ~/.rwb-bridge.env 中追加 CJ_KEY / TUSHARE_TOKEN / RWB_BRIDGE_REPORTS_DIR 后重启即可。\n"
     ).encode()
 
     buf = io.BytesIO()
@@ -665,12 +746,17 @@ def build_client_bundle_zip(
         zf.writestr("rwb-local-data-bridge/rwb_data_bridge.py", script_bytes)
         zf.writestr("rwb-local-data-bridge/start-windows.bat", win_bat)
         zf.writestr("rwb-local-data-bridge/stop-windows.bat", win_stop)
-        info_mac = zipfile.ZipInfo("rwb-local-data-bridge/start-macos.command")
-        info_mac.external_attr = 0o100755 << 16
-        zf.writestr(info_mac, mac_cmd)
-        info_mac_stop = zipfile.ZipInfo("rwb-local-data-bridge/stop-macos.command")
-        info_mac_stop.external_attr = 0o100755 << 16
-        zf.writestr(info_mac_stop, mac_stop)
+        zf.writestr("rwb-local-data-bridge/enable-autostart-windows.bat", win_autostart_on)
+        zf.writestr("rwb-local-data-bridge/disable-autostart-windows.bat", win_autostart_off)
+        for name, content in (
+            ("rwb-local-data-bridge/start-macos.command", mac_cmd),
+            ("rwb-local-data-bridge/stop-macos.command", mac_stop),
+            ("rwb-local-data-bridge/enable-autostart-macos.command", mac_autostart_on),
+            ("rwb-local-data-bridge/disable-autostart-macos.command", mac_autostart_off),
+        ):
+            info_mac = zipfile.ZipInfo(name)
+            info_mac.external_attr = 0o100755 << 16
+            zf.writestr(info_mac, content)
         zf.writestr("rwb-local-data-bridge/README.txt", readme)
         if clean_token is not None:
             preset_bytes = (

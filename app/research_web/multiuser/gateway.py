@@ -277,6 +277,7 @@ class CreateMCPToken(StrictBody):
 
 class DataBridgePollBody(StrictBody):
     client_id: str = Field(min_length=4, max_length=80)
+    client_version: str | None = Field(default=None, max_length=32)
     host_platform: str = Field(default="darwin", min_length=3, max_length=16)
     mode: str = Field(default="standalone", min_length=3, max_length=16)
     sources: list[str] = Field(default_factory=list, max_length=128)
@@ -1191,6 +1192,7 @@ def create_gateway(
         job = await data_bridge.poll(
             user_id,
             client_id=body.client_id,
+            client_version=body.client_version,
             host_platform=body.host_platform,
             mode=body.mode,
             sources=body.sources,
@@ -1236,6 +1238,32 @@ def create_gateway(
             primary_storage = getattr(getattr(pool, "config", None), "primary_storage", None)
             primary_user_id = getattr(primary_storage, "user_id", None)
         return {**status, "required": user_id != primary_user_id}
+
+    @app.post("/api/server/data-bridge/clear-cache")
+    async def data_bridge_clear_cache(request: Request):
+        if request.state.user is None:
+            return error("login_required", 401)
+        result = await data_bridge.dispatch(
+            request.state.user.id,
+            {"capability": "bridge.clear_cache", "task": "bridge.clear_cache"},
+            timeout=15.0,
+        )
+        return {
+            "ok": True,
+            "cleared": int(result.get("cleared", 0)) if isinstance(result, dict) else 0,
+            "cache_stats": result.get("cache_stats") if isinstance(result, dict) else None,
+        }
+
+    @app.post("/api/server/data-bridge/diagnose")
+    async def data_bridge_diagnose(request: Request):
+        if request.state.user is None:
+            return error("login_required", 401)
+        result = await data_bridge.dispatch(
+            request.state.user.id,
+            {"capability": "bridge.diagnose", "task": "bridge.diagnose"},
+            timeout=20.0,
+        )
+        return {"ok": True, **(result if isinstance(result, dict) else {})}
 
     @app.get("/api/server/data-bridge/client-bundle")
     async def data_bridge_client_bundle(request: Request):

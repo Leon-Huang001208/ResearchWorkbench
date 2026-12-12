@@ -329,11 +329,30 @@ interface BridgeCacheStats {
 interface BridgeStatusData {
   connected: boolean;
   client_id?: string | null;
+  client_version?: string | null;
+  latest_version?: string | null;
+  update_available?: boolean;
   host_platform?: string | null;
   mode?: string | null;
   sources: string[];
   cache_stats?: BridgeCacheStats | null;
+  reports_mounted?: boolean;
+  reports_root_name?: string | null;
   last_seen_at?: number | null;
+}
+
+interface BridgeSourceDiagItem {
+  ready: boolean;
+  code: string;
+  detail: string;
+}
+
+interface BridgeDiagnoseData {
+  client_version?: string;
+  sources?: string[];
+  diagnostics?: Record<string, BridgeSourceDiagItem>;
+  cache_stats?: BridgeCacheStats | null;
+  reports?: { mounted?: boolean; root_name?: string | null; detail?: string };
 }
 
 interface MCPTokenItem {
@@ -454,6 +473,9 @@ export function TenantLocalDataSourcesPanel({ mcpEnabled }: { mcpEnabled: boolea
   const [osTab, setOsTab] = useState<'macos' | 'windows'>(() => detectClientOs());
   const [generatingCmd, setGeneratingCmd] = useState(false);
   const [installCmd, setInstallCmd] = useState<string | null>(null);
+  const [clearingCache, setClearingCache] = useState(false);
+  const [diagnosing, setDiagnosing] = useState(false);
+  const [diagnosis, setDiagnosis] = useState<BridgeDiagnoseData | null>(null);
   const [feedback, setFeedback] = useState<{ tone: Tone; text: string } | null>(null);
   const statusAbortRef = useRef<AbortController | null>(null);
   const statusReqGenRef = useRef(0);
@@ -549,6 +571,78 @@ export function TenantLocalDataSourcesPanel({ mcpEnabled }: { mcpEnabled: boolea
     }
   };
 
+  const handleClearLocalCache = async () => {
+    if (!connected || clearingCache) return;
+    setClearingCache(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(withBase('/api/server/data-bridge/clear-cache'), {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        cleared?: number;
+        cache_stats?: BridgeCacheStats | null;
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        setFeedback({ tone: 'danger', text: body.error?.message || '清空本机缓存失败，请确认桥接在线。' });
+        return;
+      }
+      if (body.cache_stats) {
+        setBridge((prev) => (prev ? { ...prev, cache_stats: body.cache_stats } : prev));
+      }
+      const msg = `已清空本机缓存（共清除 ${body.cleared ?? 0} 条）。`;
+      if (!showToast(msg, 'success')) {
+        setFeedback({ tone: 'success', text: msg });
+      }
+    } catch {
+      setFeedback({ tone: 'danger', text: '清空本机缓存失败，请检查网络连接。' });
+    } finally {
+      setClearingCache(false);
+    }
+  };
+
+  const handleDiagnoseSources = async () => {
+    if (!connected || diagnosing) return;
+    setDiagnosing(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(withBase('/api/server/data-bridge/diagnose'), {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      const body = (await res.json().catch(() => ({}))) as BridgeDiagnoseData & {
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        setFeedback({ tone: 'danger', text: body.error?.message || '本机测源失败，请确认桥接在线。' });
+        return;
+      }
+      setDiagnosis(body);
+      if (body.cache_stats || Array.isArray(body.sources)) {
+        setBridge((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...(body.cache_stats ? { cache_stats: body.cache_stats } : {}),
+                ...(Array.isArray(body.sources) ? { sources: body.sources } : {}),
+              }
+            : prev,
+        );
+      }
+      const readyCount = Array.isArray(body.sources) ? body.sources.length : sources.length;
+      const msg = `已完成本机测源：${readyCount} 个数据源就绪。`;
+      if (!showToast(msg, 'success')) {
+        setFeedback({ tone: 'success', text: msg });
+      }
+    } catch {
+      setFeedback({ tone: 'danger', text: '本机测源失败，请检查网络连接。' });
+    } finally {
+      setDiagnosing(false);
+    }
+  };
+
   const extraSources = sources.filter(
     (id) => !LOCAL_BRIDGE_SOURCE_CATALOG.some((item) => item.id === id),
   );
@@ -558,6 +652,27 @@ export function TenantLocalDataSourcesPanel({ mcpEnabled }: { mcpEnabled: boolea
       {feedback ? (
         <StatusBanner tone={feedback.tone} onDismiss={() => setFeedback(null)}>
           {feedback.text}
+        </StatusBanner>
+      ) : null}
+
+      {connected && bridge?.update_available ? (
+        <StatusBanner
+          tone="info"
+          title="发现新版启动包"
+          actions={
+            bundleHref ? (
+              <a
+                className="rwb-acct-accent-btn"
+                href={bundleHref}
+                download="rwb-local-data-bridge.zip"
+              >
+                下载 v{bridge.latest_version}
+              </a>
+            ) : null
+          }
+        >
+          当前本机桥接为 {bridge.client_version ? `v${bridge.client_version}` : '旧版本'}，服务端最新 v
+          {bridge.latest_version}（支持开机自启与远程测源/清缓存）。
         </StatusBanner>
       ) : null}
 
@@ -579,6 +694,7 @@ export function TenantLocalDataSourcesPanel({ mcpEnabled }: { mcpEnabled: boolea
                   <span className="rwb-acct-meta rwb-acct-mono">
                     {platformLabel ? `${platformLabel} · ` : ''}
                     {sources.length} 源就绪
+                    {bridge?.client_version ? ` · v${bridge.client_version}` : ''}
                   </span>
                 ) : null}
               </div>
@@ -587,10 +703,32 @@ export function TenantLocalDataSourcesPanel({ mcpEnabled }: { mcpEnabled: boolea
                   ? cacheStats
                     ? `本机缓存：${cacheStats.entries ?? 0} 条 · ${formatBridgeBytes(cacheStats.bytes)}（命中 ${cacheStats.hits ?? 0} 次，全部存于你的电脑）`
                     : '所有行情与数据均经你本机获取并本地缓存，不与其他账号共享。'
-                  : '下载启动包已自动写入你的专属令牌，解压双击即可后台常驻运行（自动装依赖，支持 Windows / macOS）。'}
+                  : '下载启动包已自动写入专属令牌，解压双击后台常驻，内置 Windows / macOS 开机自启脚本。'}
               </div>
             </div>
             <div className="rwb-acct-row-right">
+              {connected ? (
+                <>
+                  <button
+                    type="button"
+                    className="rwb-sp-btn"
+                    disabled={diagnosing}
+                    onClick={() => void handleDiagnoseSources()}
+                    data-bridge-diagnose=""
+                  >
+                    {diagnosing ? '测源中…' : '一键测源'}
+                  </button>
+                  <button
+                    type="button"
+                    className="rwb-sp-btn"
+                    disabled={clearingCache}
+                    onClick={() => void handleClearLocalCache()}
+                    data-bridge-clear-cache=""
+                  >
+                    {clearingCache ? '清空中…' : '清本机缓存'}
+                  </button>
+                </>
+              ) : null}
               {bundleHref ? (
                 <a
                   className={connected ? 'rwb-sp-btn' : 'rwb-acct-accent-btn'}
@@ -671,7 +809,9 @@ export function TenantLocalDataSourcesPanel({ mcpEnabled }: { mcpEnabled: boolea
         </div>
         <div className="rwb-acct-card">
           {LOCAL_BRIDGE_SOURCE_CATALOG.map((item) => {
-            const ready = connected && sourceSet.has(item.id);
+            const diag = diagnosis?.diagnostics?.[item.id];
+            const ready = diag ? Boolean(diag.ready) : connected && sourceSet.has(item.id);
+            const detailText = diag?.detail || item.hint;
             return (
               <div key={item.id} className="rwb-acct-row">
                 <div className="rwb-acct-row-main">
@@ -679,7 +819,9 @@ export function TenantLocalDataSourcesPanel({ mcpEnabled }: { mcpEnabled: boolea
                     <span>{item.name}</span>
                     <span className="rwb-acct-meta rwb-acct-mono">{item.id}</span>
                   </div>
-                  <div className="rwb-acct-meta">{item.hint}</div>
+                  <div className="rwb-acct-meta" data-tooltip={detailText}>
+                    {detailText}
+                  </div>
                 </div>
                 <div className="rwb-acct-row-right">
                   <span className={`rwb-acct-source-pill${ready ? ' is-ready' : ''}`}>

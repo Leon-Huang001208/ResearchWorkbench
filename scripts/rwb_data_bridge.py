@@ -22,10 +22,12 @@ import json
 import logging
 import os
 import platform
+import plistlib
 import secrets
 import signal
 import socket
 import ssl
+import subprocess
 import sys
 import time
 import urllib.error
@@ -36,6 +38,8 @@ from typing import Any
 
 log = logging.getLogger("rwb.data_bridge")
 
+BRIDGE_CLIENT_VERSION = "2.1.0"
+MACOS_LAUNCHAGENT_LABEL = "com.rwb.local-data-bridge"
 MAX_ROWS = 5000
 POLL_WAIT_SECONDS = 25.0
 REQUEST_TIMEOUT_SECONDS = 35.0
@@ -379,12 +383,112 @@ class LocalExecutor:
             sources.append("tinysoft")
         return sorted(set(sources))
 
+    def diagnose_sources(self) -> dict[str, Any]:
+        """Return per-source local diagnostics plus cache & reports mount status."""
+        sources_ready = set(self.detect_sources())
+        details: dict[str, dict[str, Any]] = {}
+
+        # Wind
+        if "wind" in sources_ready:
+            details["wind"] = {"ready": True, "code": "ready", "detail": "WindPy 已连接"}
+        elif _module_available("WindPy"):
+            details["wind"] = {
+                "ready": False,
+                "code": "wind_not_logged_in",
+                "detail": "已检测到 WindPy，但未连通 Wind 终端；请先打开并登录 Wind 终端",
+            }
+        else:
+            details["wind"] = {
+                "ready": False,
+                "code": "wind_dependency_missing",
+                "detail": "本机 Python 未检测到 WindPy；请在 Wind 终端修复 Python 接口",
+            }
+
+        # TinySoft
+        if "tinysoft" in sources_ready:
+            details["tinysoft"] = {
+                "ready": True,
+                "code": "ready",
+                "detail": "cjpy 与 CJ_KEY 已就绪",
+            }
+        elif _module_available("cjpy"):
+            details["tinysoft"] = {
+                "ready": False,
+                "code": "tinysoft_key_missing",
+                "detail": "已安装 cjpy，请在 ~/.rwb-bridge.env 中配置 CJ_KEY 后重启桥接",
+            }
+        else:
+            details["tinysoft"] = {
+                "ready": False,
+                "code": "tinysoft_dependency_missing",
+                "detail": "未安装 cjpy，请运行启动包自动安装",
+            }
+
+        # AKShare / BaoStock
+        for pkg, label in (("akshare", "AKShare"), ("baostock", "BaoStock")):
+            if pkg in sources_ready or _module_available(pkg):
+                details[pkg] = {"ready": True, "code": "ready", "detail": f"{label} 包已就绪"}
+            else:
+                details[pkg] = {
+                    "ready": False,
+                    "code": f"{pkg}_dependency_missing",
+                    "detail": f"未安装 {pkg}，运行新版启动包可自动安装",
+                }
+
+        # Public direct sources
+        details["eastmoney_fund"] = {"ready": True, "code": "ready", "detail": "本机网络直连"}
+        details["cls"] = {"ready": True, "code": "ready", "detail": "本机网络直连"}
+
+        # Tushare
+        if "tushare" in sources_ready:
+            details["tushare"] = {"ready": True, "code": "ready", "detail": "Tushare Token 已就绪"}
+        elif _module_available("tushare"):
+            details["tushare"] = {
+                "ready": False,
+                "code": "tushare_token_missing",
+                "detail": "已安装 tushare，按需在 ~/.rwb-bridge.env 配置 TUSHARE_TOKEN",
+            }
+        else:
+            details["tushare"] = {
+                "ready": False,
+                "code": "tushare_dependency_missing",
+                "detail": "未安装 tushare（可选）",
+            }
+
+        mounted, root_name = self.reports_mount_info()
+        stats = self.cache.stats()
+        return {
+            "client_version": BRIDGE_CLIENT_VERSION,
+            "platform": _platform_name(),
+            "mode": self.mode,
+            "sources": sorted(sources_ready),
+            "diagnostics": details,
+            "cache": stats,
+            "cache_stats": stats,
+            "reports_mounted": mounted,
+            "reports_root_name": root_name,
+            "reports": {
+                "mounted": mounted,
+                "root_name": root_name,
+                "detail": (
+                    f"已只读挂载本机目录：{root_name}"
+                    if mounted
+                    else "未挂载本机研报目录（可在 ~/.rwb-bridge.env 设置 RWB_BRIDGE_REPORTS_DIR）"
+                ),
+            },
+        }
+
     def execute(self, query_payload: dict[str, Any]) -> dict[str, Any]:
         task_kind = str(query_payload.get("task") or query_payload.get("capability") or "")
         if task_kind == "reports.list":
             return self.execute_reports_list(query_payload)
         if task_kind == "reports.read":
             return self.execute_reports_read(query_payload)
+        if task_kind == "bridge.clear_cache":
+            cleared = self.cache.clear()
+            return {"ok": True, "cleared": cleared, "cache_stats": self.cache.stats()}
+        if task_kind == "bridge.diagnose":
+            return {"ok": True, **self.diagnose_sources()}
         cached = self.cache.get(query_payload)
         if cached is not None:
             return cached
@@ -932,6 +1036,7 @@ class BridgeHTTPClient:
         cache_stats: dict[str, Any] | None = None,
         reports_mounted: bool = False,
         reports_root_name: str | None = None,
+        client_version: str | None = BRIDGE_CLIENT_VERSION,
     ) -> tuple[int, dict[str, Any] | None]:
         body: dict[str, Any] = {
             "client_id": self.client_id,
@@ -942,6 +1047,8 @@ class BridgeHTTPClient:
             "reports_mounted": bool(reports_mounted),
             "reports_root_name": reports_root_name if reports_mounted else None,
         }
+        if client_version:
+            body["client_version"] = client_version
         if cache_stats is not None:
             body["cache_stats"] = cache_stats
         return self._post_json(
@@ -1021,6 +1128,102 @@ def run_once(
     return True
 
 
+def _install_autostart(script_path: Path, *, python_exe: Path | None = None) -> dict[str, Any]:
+    """Install OS-native login autostart for macOS LaunchAgent or Windows Startup folder."""
+    py_bin = (python_exe or Path(sys.executable)).resolve()
+    script_abs = script_path.resolve()
+    plat = _platform_name()
+    state_dir = Path.home() / ".rwb-bridge"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    log_file = state_dir / "bridge.log"
+    if plat == "darwin":
+        agents_dir = Path.home() / "Library" / "LaunchAgents"
+        agents_dir.mkdir(parents=True, exist_ok=True)
+        plist_path = agents_dir / f"{MACOS_LAUNCHAGENT_LABEL}.plist"
+        plist_data = {
+            "Label": MACOS_LAUNCHAGENT_LABEL,
+            "ProgramArguments": [str(py_bin), str(script_abs)],
+            "RunAtLoad": True,
+            "KeepAlive": True,
+            "StandardOutPath": str(log_file),
+            "StandardErrorPath": str(log_file),
+            "WorkingDirectory": str(script_abs.parent),
+        }
+        plist_path.write_bytes(plistlib.dumps(plist_data))
+        subprocess.run(
+            ["launchctl", "unload", str(plist_path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        subprocess.run(
+            ["launchctl", "load", "-w", str(plist_path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        return {"ok": True, "platform": "darwin", "path": str(plist_path)}
+    if plat == "windows":
+        appdata = os.environ.get("APPDATA", "")
+        startup_dir = (
+            Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+            if appdata
+            else Path.home()
+            / "AppData"
+            / "Roaming"
+            / "Microsoft"
+            / "Windows"
+            / "Start Menu"
+            / "Programs"
+            / "Startup"
+        )
+        startup_dir.mkdir(parents=True, exist_ok=True)
+        vbs_path = startup_dir / "rwb-local-data-bridge.vbs"
+        py_bg = py_bin.with_name("pythonw.exe")
+        runner = str(py_bg if py_bg.is_file() else py_bin).replace('"', '""')
+        target = str(script_abs).replace('"', '""')
+        vbs = f'CreateObject("WScript.Shell").Run """{runner}"" ""{target}""", 0, False\r\n'
+        vbs_path.write_text(vbs, encoding="utf-8")
+        return {"ok": True, "platform": "windows", "path": str(vbs_path)}
+    return {"ok": False, "platform": plat, "error": "unsupported_platform"}
+
+
+def _uninstall_autostart() -> dict[str, Any]:
+    plat = _platform_name()
+    if plat == "darwin":
+        plist_path = Path.home() / "Library" / "LaunchAgents" / f"{MACOS_LAUNCHAGENT_LABEL}.plist"
+        if plist_path.exists():
+            subprocess.run(
+                ["launchctl", "unload", str(plist_path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            plist_path.unlink(missing_ok=True)
+            return {"ok": True, "platform": "darwin", "removed": str(plist_path)}
+        return {"ok": True, "platform": "darwin", "removed": None}
+    if plat == "windows":
+        appdata = os.environ.get("APPDATA", "")
+        startup_dir = (
+            Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+            if appdata
+            else Path.home()
+            / "AppData"
+            / "Roaming"
+            / "Microsoft"
+            / "Windows"
+            / "Start Menu"
+            / "Programs"
+            / "Startup"
+        )
+        vbs_path = startup_dir / "rwb-local-data-bridge.vbs"
+        if vbs_path.exists():
+            vbs_path.unlink(missing_ok=True)
+            return {"ok": True, "platform": "windows", "removed": str(vbs_path)}
+        return {"ok": True, "platform": "windows", "removed": None}
+    return {"ok": False, "platform": plat, "error": "unsupported_platform"}
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Research Workbench 本机全数据源桥接客户端（所有数据源均在用户本机执行）"
@@ -1062,6 +1265,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="清空本机查询缓存（~/.rwb-bridge/cache）后退出",
     )
     parser.add_argument(
+        "--install-autostart",
+        action="store_true",
+        help="注册当前系统开机自启（macOS LaunchAgent / Windows 启动项）",
+    )
+    parser.add_argument(
+        "--uninstall-autostart",
+        action="store_true",
+        help="取消当前系统开机自启",
+    )
+    parser.add_argument(
         "--once",
         action="store_true",
         help="只执行一轮轮询（便于调试）",
@@ -1076,6 +1289,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     load_local_env_file()
     args = build_parser().parse_args(argv)
+    if args.install_autostart:
+        res = _install_autostart(Path(__file__))
+        print(json.dumps(res, ensure_ascii=False))
+        return 0 if res.get("ok") else 1
+    if args.uninstall_autostart:
+        res = _uninstall_autostart()
+        print(json.dumps(res, ensure_ascii=False))
+        return 0 if res.get("ok") else 1
     validated_reports_dir: Path | None = None
     raw_reports_arg = (args.reports_dir or "").strip()
     if raw_reports_arg:
@@ -1094,18 +1315,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"cleared": removed, "cache_dir": str(executor.cache.cache_dir)}))
         return 0
     sources = executor.detect_sources()
-    reports_mounted, reports_root_name = executor.reports_mount_info()
     if args.check:
         print(
             json.dumps(
-                {
-                    "platform": _platform_name(),
-                    "mode": executor.mode,
-                    "sources": sources,
-                    "cache": executor.cache.stats(),
-                    "reports_mounted": reports_mounted,
-                    "reports_root_name": reports_root_name,
-                },
+                executor.diagnose_sources(),
                 ensure_ascii=False,
                 indent=2,
             )
