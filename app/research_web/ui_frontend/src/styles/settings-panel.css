@@ -539,10 +539,10 @@
   display: inline-flex;
   align-items: center;
   gap: 0.125rem;
-  padding: 0.125rem;
-  border: 1px solid var(--line);
+  padding: 0;
+  border: 0;
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--canvas) 70%, var(--sidebar));
+  background: transparent;
 }
 
 .rwb-sp-row-control .rwb-segments label {
@@ -2285,26 +2285,31 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
-  padding: 0.32rem var(--space-2-5);
+  height: 2rem;
+  padding: 0 var(--space-2-5);
   border-radius: var(--radius-md);
-  border: 1px solid var(--line);
-  background: var(--surface);
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--text) 4.8%, transparent);
   color: var(--text);
   font-size: var(--text-xs);
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition: background-color 140ms ease, transform 140ms ease;
 }
 
 .rwb-sp-channel-quick-btn:hover {
   background: var(--hover);
-  border-color: var(--control-line);
+  border-color: transparent;
+}
+
+.rwb-sp-channel-quick-btn:active {
+  transform: scale(0.96);
 }
 
 .rwb-sp-channel-quick-btn.is-selected {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
-  color: var(--accent);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
 }
 
 .rwb-sp-channel-quick-icon {
@@ -2418,20 +2423,23 @@ svg.rwb-sp-channel-quick-icon {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: 0 var(--space-4) 0 0;
+  width: calc(100% + var(--space-4));
+  margin-inline: calc(var(--space-2) * -1);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-md);
   transition: background-color 140ms ease;
 }
 
 .rwb-sp-mp-item.is-active > .rwb-sp-mp-head {
-  background: color-mix(in srgb, var(--green) 3.5%, transparent);
+  background: color-mix(in srgb, var(--text) 4.5%, transparent);
 }
 
 .rwb-sp-mp-head:hover {
-  background: color-mix(in srgb, var(--hover) 72%, transparent);
+  background: var(--hover);
 }
 
 .rwb-sp-mp-item.is-open > .rwb-sp-mp-head {
-  background: color-mix(in srgb, var(--hover) 55%, var(--surface));
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 
 .rwb-sp-mp-trigger {
@@ -2439,7 +2447,7 @@ svg.rwb-sp-channel-quick-icon {
   min-width: 0;
   display: flex;
   align-items: center;
-  padding: var(--space-3) 0 var(--space-3) var(--space-4);
+  padding: var(--space-3) 0;
   border: 0;
   background: transparent;
   color: inherit;
@@ -2455,27 +2463,27 @@ svg.rwb-sp-channel-quick-icon {
 
 .rwb-sp-mp-title-line {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   flex-wrap: wrap;
   gap: var(--space-2);
 }
 
 .rwb-sp-mp-model-tag {
   display: inline-flex;
-  align-items: center;
-  padding: 0.1rem 0.45rem;
-  border-radius: var(--radius-sm);
+  align-items: baseline;
+  padding: 0;
+  border-radius: 0;
   border: 0;
-  background: color-mix(in srgb, var(--text) 6%, transparent);
+  background: transparent;
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: var(--text-xs);
   line-height: 1.4;
-  color: color-mix(in srgb, var(--text) 72%, transparent);
+  color: var(--muted);
 }
 
 .rwb-sp-mp-item.is-active .rwb-sp-mp-model-tag {
-  background: color-mix(in srgb, var(--text) 8%, transparent);
-  color: color-mix(in srgb, var(--text) 86%, transparent);
+  background: transparent;
+  color: color-mix(in srgb, var(--text) 74%, transparent);
 }
 
 .rwb-sp-mp-actions {
@@ -5198,13 +5206,13 @@ svg.rwb-sp-channel-quick-icon {
   align-items: center;
   justify-content: center;
   gap: var(--space-1-5);
-  height: 1.875rem;
-  min-height: 1.875rem;
-  padding: 0 0.75rem;
+  height: 2rem;
+  min-height: 2rem;
+  padding: 0 var(--space-2-5);
   margin: 0;
   border-radius: var(--radius-md);
-  border: 1px solid var(--line);
-  background: var(--surface);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--text);
   font-size: var(--text-xs);
   font-weight: 500;
@@ -5212,7 +5220,7 @@ svg.rwb-sp-channel-quick-icon {
   white-space: nowrap;
   cursor: pointer;
   box-sizing: border-box;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition: background-color 140ms ease, color 140ms ease, transform 140ms ease;
 }
 
 #app .app-shell #main .rwb-sp-plugins .rwb-sp-group-header .button:hover:not(:disabled),
@@ -5220,7 +5228,7 @@ svg.rwb-sp-channel-quick-icon {
 .rwb-sp-plugins .rwb-sp-group-header .button:hover:not(:disabled),
 .rwb-sp-plugins .rwb-sp-row .button:hover:not(:disabled) {
   background: var(--hover);
-  border-color: var(--control-line);
+  border-color: transparent;
 }
 
 #app .app-shell #main .rwb-sp-plugins .button.primary,
@@ -5272,17 +5280,17 @@ svg.rwb-sp-channel-quick-icon {
 }
 
 .rwb-sp-plugins .button.danger-outline {
-  color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
+  color: var(--color-danger, var(--danger));
+  border-color: transparent;
 }
 
 .rwb-sp-plugins select {
-  height: 1.875rem;
-  min-height: 1.875rem;
-  padding: 0 0.625rem;
+  height: 2rem;
+  min-height: 2rem;
+  padding: 0 var(--space-2-5);
   border-radius: var(--radius-md);
-  border: 1px solid var(--line);
-  background: var(--surface);
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--text) 4.8%, transparent);
   color: var(--text);
   font-size: var(--text-xs);
   font-weight: 500;
@@ -5296,7 +5304,7 @@ svg.rwb-sp-channel-quick-icon {
   justify-content: space-between;
   gap: var(--space-3);
   margin: 0;
-  padding: var(--space-3-5, 0.875rem) var(--space-4);
+  padding: var(--space-3-5, 0.875rem) 0;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -5313,13 +5321,13 @@ svg.rwb-sp-channel-quick-icon {
   align-items: center;
   justify-content: center;
   gap: 0.375rem;
-  height: 1.875rem;
-  min-height: 1.875rem;
-  padding: 0 0.75rem;
+  height: 2rem;
+  min-height: 2rem;
+  padding: 0 var(--space-2-5);
   margin: 0;
   border-radius: var(--radius-md);
-  border: 1px solid var(--line);
-  background: var(--surface);
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--text) 4.8%, transparent);
   color: var(--text);
   font-size: var(--text-xs);
   font-weight: 500;
@@ -5328,7 +5336,7 @@ svg.rwb-sp-channel-quick-icon {
   box-sizing: border-box;
   cursor: pointer;
   overflow: hidden;
-  transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
+  transition: background-color 140ms ease, transform 140ms ease;
 }
 
 .rwb-sp-file-trigger .ui-icon {
@@ -5352,12 +5360,12 @@ svg.rwb-sp-channel-quick-icon {
 #app .app-shell #main .rwb-sp-plugins form.plugin-import label.rwb-sp-file-trigger:hover,
 .rwb-sp-file-trigger:hover {
   background: var(--hover);
-  border-color: var(--control-line);
+  border-color: transparent;
 }
 
 #app .app-shell #main .rwb-sp-plugins form.plugin-import label.rwb-sp-file-trigger:active,
 .rwb-sp-file-trigger:active {
-  transform: scale(0.98);
+  transform: scale(0.96);
 }
 
 .rwb-sp-file-trigger input[type='file'] {
@@ -5375,26 +5383,21 @@ svg.rwb-sp-channel-quick-icon {
   justify-content: flex-start;
   gap: 0.5625rem;
   border-top: 1px solid var(--line);
-  padding-block: var(--space-2-5, 0.625rem);
-  background: color-mix(in srgb, var(--text) 2.5%, transparent);
-}
-
-.rwb-sp-card > [data-plugin-section='status'] > .rwb-sp-plugin-status-row:last-child,
-.rwb-sp-card > .rwb-sp-plugin-status-row:last-child {
-  border-bottom-left-radius: calc(var(--radius-lg) - 1px);
-  border-bottom-right-radius: calc(var(--radius-lg) - 1px);
+  padding: var(--space-2-5, 0.625rem) 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .rwb-sp-plugin-status-row.is-warning {
-  background: color-mix(in srgb, var(--warning) 5%, transparent);
+  background: transparent;
 }
 
 .rwb-sp-plugin-status-row.is-warning p {
-  color: color-mix(in srgb, var(--warning) 75%, var(--text));
+  color: var(--color-warning, var(--warning));
 }
 
 .rwb-sp-plugin-status-row.is-danger {
-  background: color-mix(in srgb, var(--danger) 6%, transparent);
+  background: transparent;
 }
 
 .rwb-sp-plugin-status-row p {
@@ -5403,7 +5406,7 @@ svg.rwb-sp-channel-quick-icon {
 
 .rwb-sp-plugin-error-text {
   font-size: var(--text-xs);
-  color: color-mix(in srgb, var(--danger) 88%, var(--text));
+  color: var(--color-danger, var(--danger));
 }
 
 .rwb-sp-plugin-empty-state {
@@ -5417,7 +5420,7 @@ svg.rwb-sp-channel-quick-icon {
 }
 
 .rwb-sp-plugin-empty-state.is-borderless {
-  padding: var(--space-4);
+  padding: var(--space-3-5, 0.875rem) 0;
   border: 0;
   background: transparent;
 }
@@ -6140,19 +6143,21 @@ svg.rwb-sp-channel-quick-icon {
 .rwb-security-metrics {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1-5);
+  align-items: baseline;
+  gap: var(--space-3);
   min-width: 0;
 }
 
 .rwb-security-metric-pill {
   display: inline-flex;
-  align-items: center;
-  padding: var(--space-0-5) var(--space-2-5);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface) 75%, var(--sidebar));
+  align-items: baseline;
+  padding: 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
   color: var(--muted);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
   line-height: var(--leading-snug);
   white-space: nowrap;

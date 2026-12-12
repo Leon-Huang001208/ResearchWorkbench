@@ -6635,7 +6635,7 @@ function KnowledgeAndStorageTab({
             >
               <div className="rwb-sp-ds-left">
                 <span className="rwb-sp-ds-avatar has-icon is-padded" aria-hidden="true">
-                  <img src="/static/icons/sources/weknora.png" alt="" className="rwb-sp-ds-avatar-img is-contain" loading="lazy" />
+                  <img src="/static/icons/sources/weknora.png" alt="" className="rwb-sp-ds-avatar-img is-contain" />
                 </span>
                 <div className="rwb-sp-row-copy">
                   <span className="rwb-sp-row-title">WeKnora 账号绑定</span>
@@ -6848,7 +6848,7 @@ function KnowledgeAndStorageTab({
             >
               <div className="rwb-sp-ds-left">
                 <span className="rwb-sp-ds-avatar has-icon is-padded" aria-hidden="true">
-                  <img src="/static/icons/sources/postgresql.svg" alt="" className="rwb-sp-ds-avatar-img is-contain" loading="lazy" />
+                  <img src="/static/icons/sources/postgresql.svg" alt="" className="rwb-sp-ds-avatar-img is-contain" />
                 </span>
                 <div className="rwb-sp-row-copy">
                   <span className="rwb-sp-row-title">研究数据仓库 · PostgreSQL</span>
