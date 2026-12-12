@@ -5540,9 +5540,7 @@ svg.rwb-sp-channel-quick-icon {
    M1: Admin Panoramic Users Console (.rwb-users-*)
    ========================================================================== */
 
-[data-settings-section='users'] .rwb-sp-settings-content {
-  max-width: 64rem;
-}
+/* Unified 46rem centered settings column inherited from .rwb-settings-modal .rwb-sp-settings-content */
 
 .rwb-users-console {
   display: flex;

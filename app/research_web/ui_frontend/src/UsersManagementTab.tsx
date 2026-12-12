@@ -415,7 +415,6 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
   const maxInstances = poolSummary?.max_instances ?? 10;
   const nearSlotLimit = runningCount >= Math.max(1, maxInstances - 1);
 
-  // --- Create User ---
   const openCreateModal = () => {
     setCreateUsername('');
     setCreateEmail('');
@@ -481,7 +480,6 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
     }
   };
 
-  // --- Save Profile + Governance inside Drawer ---
   const handleSaveDrawerProfile = async (event: FormEvent) => {
     event.preventDefault();
     if (!drawerUser || drawerSavingProfile) return;
@@ -560,7 +558,6 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
     }
   };
 
-  // --- Password Reset inside Drawer ---
   const handleDrawerPasswordSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!drawerUser || drawerPasswordBusy) return;
@@ -604,7 +601,6 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
     }
   };
 
-  // --- Token Revoke & Lifecycle Actions inside Drawer ---
   const handleRevokeSingleToken = async (tokenId: string) => {
     if (!drawerUser) return;
     try {
@@ -708,12 +704,12 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
   );
 
   return (
-    <div className="rwb-users-console rwb-acct-panel" data-users-console="">
-      <section className="rwb-acct-group" aria-label="成员管理">
-        <div className="rwb-acct-group-head">
+    <div className="rwb-settings-stack" data-users-console="">
+      <div className="rwb-sp-group">
+        <div className="rwb-sp-group-header">
           <div className="rwb-users-title-group">
-            <h2 className="rwb-acct-group-title">成员管理</h2>
-            <span className="rwb-acct-meta">
+            <h2 className="rwb-sp-group-title">成员列表</h2>
+            <span className="rwb-sp-row-desc">
               共 {users.length} 人 · {runningCount} 运行中
             </span>
             {nearSlotLimit ? (
@@ -722,7 +718,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
               </Badge>
             ) : null}
           </div>
-          <div className="rwb-acct-row-right">
+          <div className="rwb-action-row">
             <RefreshButton
               size="sm"
               iconOnly
@@ -731,14 +727,14 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
               disabled={loading && users.length === 0}
               onClick={() => void loadUsers({ silent: true })}
             />
-            <button
-              type="button"
-              className="rwb-acct-accent-btn"
-              onClick={openCreateModal}
+            <Button
+              size="sm"
+              variant="primary"
               data-users-create-btn=""
+              onClick={openCreateModal}
             >
               新建用户
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -797,14 +793,14 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                   重置筛选
                 </Button>
               ) : (
-                <button type="button" className="rwb-acct-accent-btn" onClick={openCreateModal}>
+                <Button size="sm" variant="primary" onClick={openCreateModal}>
                   新建用户
-                </button>
+                </Button>
               )
             }
           />
         ) : (
-          <div className="rwb-acct-card" data-users-card-list="">
+          <div className="rwb-sp-card" data-users-card-list="">
             {filteredUsers.map((user) => {
               const isPrimary = Boolean(
                 user.primary || (primaryUserId && user.id === primaryUserId),
@@ -837,38 +833,42 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
               ].filter(Boolean);
 
               return (
-                <div key={user.id} className="rwb-acct-row" data-user-row={user.username}>
-                  <span className="rwb-acct-avatar" aria-hidden="true">
-                    {initial}
-                  </span>
-                  <div className="rwb-acct-row-main">
-                    <div className="rwb-acct-row-title">
-                      <span>{user.username}</span>
-                      {isPrimary ? (
-                        <Badge size="sm" tone="info">主控</Badge>
-                      ) : user.role === 'admin' ? (
-                        <Badge size="sm" tone="neutral">管理员</Badge>
-                      ) : null}
-                      {user.user_group ? (
-                        <Badge size="sm" tone="neutral">{user.user_group}</Badge>
-                      ) : null}
-                      {user.must_change_password ? (
-                        <Badge size="sm" tone="warning">待改密</Badge>
-                      ) : null}
-                      {expired ? (
-                        <Badge size="sm" tone="danger">已过期</Badge>
-                      ) : null}
-                      {highStorage ? (
-                        <Badge size="sm" tone="warning">配额紧张</Badge>
-                      ) : null}
+                <div key={user.id} className="rwb-sp-row" data-user-row={user.username}>
+                  <div className="rwb-sp-account-identity">
+                    <span className="rwb-sp-account-avatar" aria-hidden="true">
+                      {initial}
+                    </span>
+                    <div className="rwb-sp-row-copy">
+                      <span className="rwb-sp-row-title rwb-sp-account-name-line">
+                        <span>{user.username}</span>
+                        {isPrimary ? (
+                          <Badge size="sm" tone="info">主控</Badge>
+                        ) : user.role === 'admin' ? (
+                          <Badge size="sm" tone="neutral">管理员</Badge>
+                        ) : null}
+                        {user.user_group ? (
+                          <Badge size="sm" tone="neutral">{user.user_group}</Badge>
+                        ) : null}
+                        {user.must_change_password ? (
+                          <Badge size="sm" tone="warning">待改密</Badge>
+                        ) : null}
+                        {expired ? (
+                          <Badge size="sm" tone="danger">已过期</Badge>
+                        ) : null}
+                        {highStorage ? (
+                          <Badge size="sm" tone="warning">配额紧张</Badge>
+                        ) : null}
+                      </span>
+                      <span className="rwb-sp-row-desc">{metaParts.join(' · ')}</span>
                     </div>
-                    <div className="rwb-acct-meta">{metaParts.join(' · ')}</div>
                   </div>
-                  <div className="rwb-acct-row-right">
-                    <span className={`rwb-acct-source-pill${online ? ' is-ready' : ''}`}>
+                  <div className="rwb-sp-row-control">
+                    <span className="rwb-sp-row-desc rwb-action-row">
                       <span className={`rwb-acct-dot${online ? ' is-online' : ''}`} aria-hidden="true" />
-                      {statusLabel}
-                      {bridgeOnline ? ' · 数据源在线' : ''}
+                      <span>
+                        {statusLabel}
+                        {bridgeOnline ? ' · 数据源' : ''}
+                      </span>
                     </span>
                     <Button
                       size="sm"
@@ -884,7 +884,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
             })}
           </div>
         )}
-      </section>
+      </div>
 
       {/* Create User Modal */}
       <GlassModal
@@ -894,43 +894,44 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
         onClose={closeCreateModal}
         footer={
           createdCredential ? (
-            <button type="button" className="rwb-acct-accent-btn" onClick={closeCreateModal}>
+            <Button size="sm" variant="primary" onClick={closeCreateModal}>
               完成
-            </button>
+            </Button>
           ) : (
             <div className="rwb-action-row">
               <Button variant="ghost" size="sm" onClick={closeCreateModal}>
                 取消
               </Button>
-              <button
+              <Button
                 type="submit"
                 form="rwb-users-create-form"
-                className="rwb-acct-accent-btn"
-                disabled={createBusy}
+                variant="primary"
+                size="sm"
+                pending={createBusy}
               >
-                {createBusy ? '创建中…' : '创建用户'}
-              </button>
+                创建用户
+              </Button>
             </div>
           )
         }
       >
         {createdCredential ? (
-          <div className="rwb-users-modal-stack">
+          <div className="rwb-settings-stack">
             <StatusBanner tone="success">账号已创建，初始密码仅展示这一次，请及时复制交付。</StatusBanner>
-            <div className="rwb-acct-card">
-              <div className="rwb-acct-row">
-                <span className="rwb-acct-meta">用户名</span>
-                <strong className="rwb-acct-mono">{createdCredential.username}</strong>
+            <div className="rwb-sp-card">
+              <div className="rwb-sp-row">
+                <span className="rwb-sp-row-desc">用户名</span>
+                <strong className="rwb-users-mono">{createdCredential.username}</strong>
               </div>
               {createdCredential.email ? (
-                <div className="rwb-acct-row">
-                  <span className="rwb-acct-meta">邮箱</span>
-                  <span className="rwb-acct-mono">{createdCredential.email}</span>
+                <div className="rwb-sp-row">
+                  <span className="rwb-sp-row-desc">邮箱</span>
+                  <span className="rwb-users-mono">{createdCredential.email}</span>
                 </div>
               ) : null}
-              <div className="rwb-acct-row">
-                <span className="rwb-acct-meta">初始密码</span>
-                <code className="rwb-acct-mono">{createdCredential.password}</code>
+              <div className="rwb-sp-row">
+                <span className="rwb-sp-row-desc">初始密码</span>
+                <code className="rwb-users-mono">{createdCredential.password}</code>
               </div>
             </div>
             <Button
@@ -1004,12 +1005,21 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                 </div>
               )}
             </Field>
-            <div className="rwb-users-gov-toggles">
-              <ToggleSwitch
-                checked={createMustChange}
-                onChange={(e) => setCreateMustChange(e.currentTarget.checked)}
-                label="首次登录强制修改密码"
-              />
+            <div className="rwb-sp-card">
+              <div className="rwb-sp-row">
+                <div className="rwb-sp-row-copy">
+                  <span className="rwb-sp-row-title">首次登录强制修改密码</span>
+                  <span className="rwb-sp-row-desc">新成员登录后须先更换初始密码。</span>
+                </div>
+                <div className="rwb-sp-row-control">
+                  <ToggleSwitch
+                    label=""
+                    aria-label="首次登录强制修改密码"
+                    checked={createMustChange}
+                    onChange={(e) => setCreateMustChange(e.currentTarget.checked)}
+                  />
+                </div>
+              </div>
             </div>
           </form>
         )}
@@ -1024,22 +1034,18 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
         onClose={closeManageDrawer}
       >
         {drawerUser ? (
-          <div className="rwb-acct-panel">
+          <div className="rwb-settings-stack">
             {/* Section 1: Basic Profile & Governance */}
-            <form className="rwb-acct-group" onSubmit={handleSaveDrawerProfile}>
-              <div className="rwb-acct-group-head">
-                <h3 className="rwb-acct-group-title">资料、分组与权限</h3>
-                <button
-                  type="submit"
-                  className="rwb-acct-accent-btn"
-                  disabled={drawerSavingProfile}
-                >
-                  {drawerSavingProfile ? '保存中…' : '保存更改'}
-                </button>
+            <form className="rwb-sp-group" onSubmit={handleSaveDrawerProfile}>
+              <div className="rwb-sp-group-header">
+                <h3 className="rwb-sp-group-title">资料、分组与权限</h3>
+                <Button size="sm" variant="primary" type="submit" pending={drawerSavingProfile}>
+                  保存更改
+                </Button>
               </div>
               {drawerProfileErr ? <StatusBanner tone="danger">{drawerProfileErr}</StatusBanner> : null}
-              <div className="rwb-acct-card">
-                <div className="rwb-acct-row">
+              <div className="rwb-sp-card">
+                <div className="rwb-sp-row">
                   <div className="rwb-users-modal-form">
                     <Field label="绑定邮箱">
                       {(attrs) => (
@@ -1115,35 +1121,55 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                         )}
                       </Field>
                     ) : null}
-                    <div className="rwb-users-gov-toggles">
-                      <ToggleSwitch
-                        label="允许外部 Harness / MCP 接入"
-                        checked={drawerAllowMcp}
-                        disabled={drawerIsPrimary}
-                        onChange={(e) => setDrawerAllowMcp(e.currentTarget.checked)}
-                      />
-                      <ToggleSwitch
-                        label="允许自定义模型配置"
-                        checked={drawerAllowCustomModels}
-                        onChange={(e) => setDrawerAllowCustomModels(e.currentTarget.checked)}
-                      />
-                    </div>
+                  </div>
+                </div>
+                <div className="rwb-sp-row">
+                  <div className="rwb-sp-row-copy">
+                    <span className="rwb-sp-row-title">允许外部 Harness / MCP 接入</span>
+                    <span className="rwb-sp-row-desc">
+                      {drawerIsPrimary
+                        ? '主控账号始终保留外部 MCP 接入权限。'
+                        : '关闭后仅保留本机数据源桥接，阻断 /mcp/harness。'}
+                    </span>
+                  </div>
+                  <div className="rwb-sp-row-control">
+                    <ToggleSwitch
+                      label=""
+                      aria-label="允许外部 Harness / MCP 接入"
+                      checked={drawerAllowMcp}
+                      disabled={drawerIsPrimary}
+                      onChange={(e) => setDrawerAllowMcp(e.currentTarget.checked)}
+                    />
+                  </div>
+                </div>
+                <div className="rwb-sp-row">
+                  <div className="rwb-sp-row-copy">
+                    <span className="rwb-sp-row-title">允许自定义模型配置</span>
+                    <span className="rwb-sp-row-desc">允许该成员在隔离空间配置个人模型接口。</span>
+                  </div>
+                  <div className="rwb-sp-row-control">
+                    <ToggleSwitch
+                      label=""
+                      aria-label="允许自定义模型配置"
+                      checked={drawerAllowCustomModels}
+                      onChange={(e) => setDrawerAllowCustomModels(e.currentTarget.checked)}
+                    />
                   </div>
                 </div>
               </div>
             </form>
 
             {/* Section 2: Password Reset */}
-            <form className="rwb-acct-group" onSubmit={handleDrawerPasswordSubmit}>
-              <div className="rwb-acct-group-head">
-                <h3 className="rwb-acct-group-title">重置密码</h3>
+            <form className="rwb-sp-group" onSubmit={handleDrawerPasswordSubmit}>
+              <div className="rwb-sp-group-header">
+                <h3 className="rwb-sp-group-title">重置密码</h3>
                 <Button size="sm" variant="secondary" type="submit" pending={drawerPasswordBusy}>
                   保存新密码
                 </Button>
               </div>
               {drawerPasswordErr ? <StatusBanner tone="danger">{drawerPasswordErr}</StatusBanner> : null}
-              <div className="rwb-acct-card">
-                <div className="rwb-acct-row">
+              <div className="rwb-sp-card">
+                <div className="rwb-sp-row">
                   <div className="rwb-users-modal-form">
                     <Field label="新密码（至少 8 位，保存后撤销旧会话）">
                       {(attrs) => (
@@ -1164,22 +1190,29 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                         </div>
                       )}
                     </Field>
-                    <div className="rwb-users-gov-toggles">
-                      <ToggleSwitch
-                        label="下次登录强制修改密码"
-                        checked={drawerMustChange}
-                        onChange={(e) => setDrawerMustChange(e.currentTarget.checked)}
-                      />
-                    </div>
+                  </div>
+                </div>
+                <div className="rwb-sp-row">
+                  <div className="rwb-sp-row-copy">
+                    <span className="rwb-sp-row-title">下次登录强制修改密码</span>
+                    <span className="rwb-sp-row-desc">重置为临时密码时建议开启。</span>
+                  </div>
+                  <div className="rwb-sp-row-control">
+                    <ToggleSwitch
+                      label=""
+                      aria-label="下次登录强制修改密码"
+                      checked={drawerMustChange}
+                      onChange={(e) => setDrawerMustChange(e.currentTarget.checked)}
+                    />
                   </div>
                 </div>
               </div>
             </form>
 
             {/* Section 3: Personal Tokens */}
-            <section className="rwb-acct-group" aria-label="个人令牌">
-              <div className="rwb-acct-group-head">
-                <h3 className="rwb-acct-group-title">个人令牌（{tokensItems.length}）</h3>
+            <section className="rwb-sp-group" aria-label="个人令牌">
+              <div className="rwb-sp-group-header">
+                <h3 className="rwb-sp-group-title">个人令牌（{tokensItems.length}）</h3>
                 {tokensItems.length > 0 ? (
                   confirmAction === 'revoke-all-tokens' ? (
                     <div className="rwb-action-row">
@@ -1206,39 +1239,41 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                   )
                 ) : null}
               </div>
-              <div className="rwb-acct-card">
+              <div className="rwb-sp-card">
                 {tokensLoading ? (
-                  <div className="rwb-acct-row">
-                    <span className="rwb-acct-meta">正在读取令牌…</span>
+                  <div className="rwb-sp-row">
+                    <span className="rwb-sp-row-desc">正在读取令牌…</span>
                   </div>
                 ) : tokensError ? (
-                  <div className="rwb-acct-row">
-                    <span className="rwb-acct-meta">{tokensError}</span>
+                  <div className="rwb-sp-row">
+                    <span className="rwb-sp-row-desc">{tokensError}</span>
                   </div>
                 ) : tokensItems.length === 0 ? (
-                  <div className="rwb-acct-row">
-                    <span className="rwb-acct-meta">暂无活跃个人令牌。</span>
+                  <div className="rwb-sp-row">
+                    <span className="rwb-sp-row-desc">暂无活跃个人令牌。</span>
                   </div>
                 ) : (
                   tokensItems.map((tok) => (
-                    <div key={tok.id} className="rwb-acct-row">
-                      <div className="rwb-acct-row-main">
-                        <div className="rwb-acct-row-title">
+                    <div key={tok.id} className="rwb-sp-row">
+                      <div className="rwb-sp-row-copy">
+                        <span className="rwb-sp-row-title rwb-sp-account-name-line">
                           <span>{tok.label}</span>
-                          <span className="rwb-acct-meta rwb-acct-mono">{tok.token_prefix}</span>
-                        </div>
-                        <div className="rwb-acct-meta">
+                          <span className="rwb-sp-row-desc rwb-users-mono">{tok.token_prefix}</span>
+                        </span>
+                        <span className="rwb-sp-row-desc">
                           最近使用：{formatShortRelativeTime(tok.last_used_at, '未使用')}
                           {tok.expires_at ? ` · 至 ${formatShortDate(parseEpochSec(tok.expires_at) || 0)}` : ' · 永久'}
-                        </div>
+                        </span>
                       </div>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => void handleRevokeSingleToken(tok.id)}
-                      >
-                        吊销
-                      </Button>
+                      <div className="rwb-sp-row-control">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => void handleRevokeSingleToken(tok.id)}
+                        >
+                          吊销
+                        </Button>
+                      </div>
                     </div>
                   ))
                 )}
@@ -1247,20 +1282,20 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
 
             {/* Section 4: Session & Account Lifecycle */}
             {!drawerIsPrimary && !drawerIsSelf ? (
-              <section className="rwb-acct-group" aria-label="会话与账号状态">
-                <div className="rwb-acct-group-head">
-                  <h3 className="rwb-acct-group-title">会话与账号状态</h3>
+              <section className="rwb-sp-group" aria-label="会话与账号状态">
+                <div className="rwb-sp-group-header">
+                  <h3 className="rwb-sp-group-title">会话与账号状态</h3>
                 </div>
-                <div className="rwb-acct-card">
-                  <div className="rwb-acct-row">
-                    <div className="rwb-acct-row-main">
-                      <div className="rwb-acct-row-title">会话与实例</div>
-                      <div className="rwb-acct-meta">
+                <div className="rwb-sp-card">
+                  <div className="rwb-sp-row">
+                    <div className="rwb-sp-row-copy">
+                      <span className="rwb-sp-row-title">会话与实例</span>
+                      <span className="rwb-sp-row-desc">
                         在线会话 {drawerUser.active_sessions ?? 0} 个 · 实例{' '}
                         {drawerUser.runtime_status === 'running' ? '运行中' : '未运行'}
-                      </div>
+                      </span>
                     </div>
-                    <div className="rwb-acct-row-right">
+                    <div className="rwb-sp-row-control">
                       {drawerUser.enabled && drawerUser.runtime_status === 'running' ? (
                         confirmAction === 'hibernate' ? (
                           <Button
@@ -1301,16 +1336,16 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                       )}
                     </div>
                   </div>
-                  <div className="rwb-acct-row">
-                    <div className="rwb-acct-row-main">
-                      <div className="rwb-acct-row-title">
+                  <div className="rwb-sp-row">
+                    <div className="rwb-sp-row-copy">
+                      <span className="rwb-sp-row-title">
                         {drawerUser.enabled ? '停用或删除账号' : '启用或删除账号'}
-                      </div>
-                      <div className="rwb-acct-meta">
+                      </span>
+                      <span className="rwb-sp-row-desc">
                         停用会撤销登录并保留数据；删除不可撤销。
-                      </div>
+                      </span>
                     </div>
-                    <div className="rwb-acct-row-right">
+                    <div className="rwb-sp-row-control">
                       {confirmAction === 'toggle' ? (
                         <Button
                           size="sm"
