@@ -636,9 +636,14 @@ function applyExtraAppearance(next: {
   else if (next.contrastPct >= 120) root.dataset.contrastLevel = 'high';
   else if (next.contrastPct >= 110) root.dataset.contrastLevel = 'medium';
   else delete root.dataset.contrastLevel;
+  const glassT = (next.glassOpacity - 30) / 70;
   root.style.setProperty('--rwb-glass-opacity', `${next.glassOpacity}%`);
-  const blurPx = next.glassOpacity >= 98 ? 0 : Math.round(24 - ((next.glassOpacity - 30) / 70) * 16);
-  root.style.setProperty('--rwb-glass-blur', `${blurPx}px`);
+  root.style.setProperty('--rwb-glass-panel-opacity', `${Math.round(58 + glassT * 42)}%`);
+  root.style.setProperty('--rwb-glass-rail-opacity', `${Math.round(56 + glassT * 44)}%`);
+  root.style.setProperty('--rwb-glass-card-opacity', `${Math.round(48 + glassT * 52)}%`);
+  root.style.setProperty('--rwb-glass-blur', `${Math.round(24 * (1 - glassT))}px`);
+  root.style.setProperty('--rwb-glass-sat', `${Math.round(210 - glassT * 110)}%`);
+  root.style.setProperty('--rwb-glass-bright', (1.05 - glassT * 0.05).toFixed(3));
   const resolvedUiFont = UI_FONT_MAP[next.uiFont] || UI_FONT_MAP.system;
   root.style.fontFamily = resolvedUiFont;
   if (document.body) document.body.style.fontFamily = resolvedUiFont;
@@ -897,34 +902,36 @@ function AppearanceSettingsTab({
   const updateContrastFromSlider = (pct: number) => {
     setExtra((prev) => ({ ...prev, contrastPct: pct }));
     const nextContrast = pct >= 115 ? 'high' : 'standard';
-    if (nextContrast === appearance.contrast) return;
-    setResetMessage('');
-    api?.appearance?.set?.('contrast', nextContrast);
-    setAppearance(readAppearanceState());
     if (contrastSyncTimerRef.current !== null) {
       window.clearTimeout(contrastSyncTimerRef.current);
     }
     contrastSyncTimerRef.current = window.setTimeout(() => {
       contrastSyncTimerRef.current = null;
+      if (nextContrast !== appearance.contrast) {
+        setResetMessage('');
+        api?.appearance?.set?.('contrast', nextContrast);
+        setAppearance(readAppearanceState());
+      }
       void onUpdateAppearance?.({ contrast: nextContrast });
     }, 250);
   };
 
   const resolveGlassTier = (pct: number): 'liquid' | 'frosted' | 'solid' =>
-    pct >= 98 ? 'solid' : pct <= 58 ? 'liquid' : 'frosted';
+    pct >= 100 ? 'solid' : pct <= 58 ? 'liquid' : 'frosted';
 
   const updateGlassFromSlider = (pct: number) => {
     setExtra((prev) => ({ ...prev, glassOpacity: pct }));
     const nextGlass = resolveGlassTier(pct);
-    if (nextGlass === appearance.glass) return;
-    setResetMessage('');
-    api?.appearance?.set?.('glass', nextGlass);
-    setAppearance(readAppearanceState());
     if (glassSyncTimerRef.current !== null) {
       window.clearTimeout(glassSyncTimerRef.current);
     }
     glassSyncTimerRef.current = window.setTimeout(() => {
       glassSyncTimerRef.current = null;
+      if (nextGlass !== appearance.glass) {
+        setResetMessage('');
+        api?.appearance?.set?.('glass', nextGlass);
+        setAppearance(readAppearanceState());
+      }
       void onUpdateAppearance?.({ glass: nextGlass });
     }, 250);
   };

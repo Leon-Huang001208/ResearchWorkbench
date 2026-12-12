@@ -252,11 +252,16 @@
       const rawGlassStr = storage?.getItem('rwb_glass_opacity');
       const rawGlass = Number(rawGlassStr);
       const glassOpacity = Number.isFinite(rawGlass) && rawGlass >= 30 && rawGlass <= 100 ? rawGlass : 42;
+      const glassT = (glassOpacity - 30) / 70;
       root.style.setProperty('--rwb-glass-opacity', `${glassOpacity}%`);
-      const blurPx = glassOpacity >= 98 ? 0 : Math.round(24 - ((glassOpacity - 30) / 70) * 16);
-      root.style.setProperty('--rwb-glass-blur', `${blurPx}px`);
+      root.style.setProperty('--rwb-glass-panel-opacity', `${Math.round(58 + glassT * 42)}%`);
+      root.style.setProperty('--rwb-glass-rail-opacity', `${Math.round(56 + glassT * 44)}%`);
+      root.style.setProperty('--rwb-glass-card-opacity', `${Math.round(48 + glassT * 52)}%`);
+      root.style.setProperty('--rwb-glass-blur', `${Math.round(24 * (1 - glassT))}px`);
+      root.style.setProperty('--rwb-glass-sat', `${Math.round(210 - glassT * 110)}%`);
+      root.style.setProperty('--rwb-glass-bright', (1.05 - glassT * 0.05).toFixed(3));
       if (rawGlassStr !== null && rawGlassStr !== undefined && Number.isFinite(rawGlass) && rawGlass >= 30 && rawGlass <= 100) {
-        root.dataset.glass = glassOpacity >= 98 ? 'solid' : glassOpacity <= 58 ? 'liquid' : 'frosted';
+        root.dataset.glass = glassOpacity >= 100 ? 'solid' : glassOpacity <= 58 ? 'liquid' : 'frosted';
       }
 
       const uiFontKey = storage?.getItem('rwb_ui_font') || 'system';
