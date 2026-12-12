@@ -756,9 +756,9 @@ test('Capabilities workspace reuses global gliding SegmentedControl/Tabs/Copyabl
   assert.ok(
     pluginPrimaryRules.some((r) => {
       const decls = parseDeclarations(r.body);
-      return decls.get('background')?.includes('var(--action)') && decls.get('color')?.includes('var(--on-action)');
+      return decls.get('background') === 'transparent' && decls.get('color')?.includes('var(--text)');
     }),
-    'settings-panel.css .rwb-sp-plugins .button.primary must consume --action / --on-action',
+    'settings-panel.css .rwb-sp-plugins .button.primary must use borderless transparent high-contrast text',
   );
 
   // Zero-CLS GPU motion & reduced-motion contracts

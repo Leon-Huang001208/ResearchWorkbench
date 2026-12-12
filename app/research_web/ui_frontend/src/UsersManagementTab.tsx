@@ -604,7 +604,8 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
               data-users-create-btn=""
               onClick={openCreateModal}
             >
-              新建用户
+              <ShellIcon name="plus" />
+              <span>新建用户</span>
             </Button>
           </div>
         </div>

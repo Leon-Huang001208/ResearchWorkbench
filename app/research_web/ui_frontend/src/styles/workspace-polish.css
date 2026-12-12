@@ -219,9 +219,9 @@ dialog.rwb-dialog a:hover {
   min-height: var(--space-8);
   padding: 0 var(--space-3);
   border-radius: var(--radius-md);
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--text);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
   font-size: var(--text-xs);
   font-weight: 500;
   line-height: 1.2;
@@ -233,23 +233,24 @@ dialog.rwb-dialog a:hover {
 
 #app .app-shell #main :is(.rwb-btn, .rwb-button, .button):hover:not(:disabled) {
   background: var(--hover);
-  border-color: var(--control-line);
+  border-color: transparent;
+  color: var(--text);
 }
 
 #app .app-shell #main :is(.rwb-btn-primary, .rwb-button[data-variant='primary'], .button.primary) {
-  border: 1px solid var(--action);
-  background: var(--action);
+  border: 1px solid transparent;
+  background: transparent;
   background-clip: border-box;
   border-radius: var(--radius-md);
-  color: var(--on-action);
+  color: var(--text);
   font-weight: 600;
   box-shadow: none;
 }
 
 #app .app-shell #main :is(.rwb-btn-primary, .rwb-button[data-variant='primary'], .button.primary):hover:not(:disabled) {
-  border-color: var(--action-hover);
-  background: var(--action-hover);
-  color: var(--on-action);
+  border-color: transparent;
+  background: var(--hover);
+  color: var(--text);
 }
 
 #app .app-shell #main :is(.rwb-btn-ghost, .rwb-button[data-variant='ghost']) {

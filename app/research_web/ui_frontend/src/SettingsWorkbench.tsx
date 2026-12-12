@@ -3195,7 +3195,8 @@ function ModelSettingsTab({
               disabled={mutationLocked}
               onClick={openAddForm}
             >
-              添加服务商
+              <ShellIcon name="plus" />
+              <span>添加服务商</span>
             </button>
           ) : null}
         </div>
@@ -3793,7 +3794,14 @@ function NotificationChannelsTab({
                 }
               }}
             >
-              {editorOpen && !editingId ? '收起表单' : '新建渠道'}
+              {editorOpen && !editingId ? (
+                '收起表单'
+              ) : (
+                <>
+                  <ShellIcon name="plus" />
+                  <span>新建渠道</span>
+                </>
+              )}
             </button>
           ) : null}
         </div>

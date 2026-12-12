@@ -199,9 +199,10 @@
 ## 模块 6 · 动作触发（Actions）
 
 - **`Button`（`.rwb-button`）**：`variant`: `'primary' | 'secondary' | 'ghost' | 'danger'`、`size`: `'sm' | 'md' | 'lg'`、`pending`、`pressed`。
-  - 默认（`secondary` / `ghost`）**透明无框**，Hover 浮现轻柔微雾 `--hover`，Active 触发 `scale(0.96)` 微按压；
-  - `primary` 使用高对比 `--action` / `--on-action`，每个独立视图或弹窗至多 1 个；
-  - `danger` 常态纯 `--color-danger` 无框文字，Hover 浮现 `12%` 红雾；按钮文案坚持 **2 字核心动词**（`保存` / `删除` / `取消`，严禁冗余「确认」前缀）；
+  - **全系透明无框 + Hover 微雾 + `scale(0.96)`（彻底弃用深色刺眼实心反色块）**：
+    - `primary`：透明底无框 + 高亮 `--text` 加粗（`600`），创建类可配 `14px` `plus` 图标，Hover 显 `--hover` 微雾；
+    - `secondary` / `ghost`：透明底无框 + `--muted`（次级中性字色），Hover 显 `--hover` 微雾并点亮 `--text`；
+    - `danger`：常态纯 `--color-danger` 无框文字，Hover 浮现 `12%` 红雾；按钮文案坚持 **2 字核心动词**（`保存` / `删除` / `取消`，严禁冗余「确认」前缀）；
   - `pending` 自动锁定 `disabled` + `aria-busy="true"`。
 - **`RefreshButton`（`.rwb-refresh-btn`）**：内置 `ShellIcon("refresh")`，Hover 轻旋 `35deg`，`loading` 持续顺时针旋转，与同行控件严格等高（`32px`）。
 - **`CopyableCode` / `.rwb-copy-id-btn`**：常态隐藏复制图标，Hover 卡片或代码行时丝滑浮现 `copy`，点击后切换绿色 `check`（`1400ms` 还原），移动端 `@media (hover: none)` 常驻可见。
@@ -262,7 +263,7 @@
 
 | 常用组件 / 场景 | 尺寸与圆角 | 配色与视觉形态 | 对齐与交互铁律 | 严禁反模式 |
 | --- | --- | --- | --- | --- |
-| **按钮 `Button`** | `32px` 高（`var(--space-8)`），紧凑 `sm` `24–28px`，`--radius-md`（`8px`） | 默认透明无框 + Hover 微雾；`primary` 反色至多 1 个；`danger` 纯红文字 + Hover 红雾 | 同行控件严格等高、右缘 `0px` 齐平；2 字动词 | 禁用厚描边按钮、禁用“确认删除”前缀、禁并列多主按钮 |
+| **按钮 `Button`** | `32px` 高（`var(--space-8)`），紧凑 `sm` `24–28px`，`--radius-md`（`8px`） | **全系透明无框 + Hover 微雾**：`primary` 高亮 `--text`（`600`）；`secondary/ghost` `--muted`；`danger` 纯红字 + Hover `12%` 红雾 | 同行控件严格等高、右缘齐平；2 字动词 | 禁用刺眼实心反色块、禁用厚描边按钮、禁用“确认删除”前缀 |
 | **输入框 / 密钥框** | `32px` 高，`--radius-md`（`8px`） | 方案 A `4.8%` 无框柔槽；密钥眼匹配真实状态（`eyeOff`/`eye`） | `Field` 统一绑定错误与无障碍标签 | 禁双层重边框、禁把闭眼/睁眼状态做反 |
 | **下拉 `Select` / 多选** | `32px` 触发器，浮层 `padding: 3px`、`--radius-menu`（`10px`） | 液态玻璃 + 单层滑行高亮，**零圆点零对勾** | `>10` 项行内过滤；多选计数基线对齐 | 禁原生蓝高亮、禁加圆点或对勾 |
 | **分段 / 页签** | `32px` 高；T2 下划线 `1.5px` `--accent` | `SegmentedControl` & 切换项**静态无框无雾纯明暗**（仅 Hover 显微雾）；T2 底部滑行线 | 工具栏必传 `hideLegend`；支持方向键 | 禁静态雾底块、禁主题色内套框、禁左侧彩色竖条 |
