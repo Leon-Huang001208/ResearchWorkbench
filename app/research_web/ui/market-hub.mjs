@@ -825,6 +825,10 @@ export function createMarketHubController({
   }
 
   async function activate(route = {}, { refresh = false } = {}) {
+    if (route?.marketView === 'calendar') {
+      if (typeof window !== 'undefined' && window.location) window.location.hash = '#/intel/timeline';
+      return;
+    }
     const view = resolveHubView(route?.marketView);
     state.activeView = view;
     syncWatchedSet();

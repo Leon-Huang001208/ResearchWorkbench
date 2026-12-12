@@ -3026,13 +3026,7 @@ async function showRoute() {
   if (ticket !== pageGeneration) return;
   if (state.route.page === 'operations') await loadOperations();
   if (state.route.page === 'research-bots') await researchBots.activate();
-  if (state.route.page === 'market') {
-    if (state.route.marketView === 'calendar') {
-      if (typeof window !== 'undefined' && window.location) window.location.hash = '#/intel/timeline';
-      return;
-    }
-    await marketHub.activate(state.route);
-  }
+  if (state.route.page === 'market') await marketHub.activate(state.route);
   if (state.route.page === 'aihot') await aihotController.activate(state.route);
   if (eventResearch.isActiveRoute()) await eventResearch.activate();
   if (state.route.page === 'intel') {
