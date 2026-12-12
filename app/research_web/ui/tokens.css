@@ -141,13 +141,13 @@
   --glass-ink: oklch(.45 0 0);
   --glass-wash: var(--canvas);
   --glass-backdrop-wash: var(--canvas);
-  --rwb-glass-opacity: 44%;
-  --rwb-glass-blur: 22px;
-  /* Default: Liquid Glass (Apple-grade refraction + dual specular rim) */
-  --glass-panel: color-mix(in oklab, var(--canvas) 74%, transparent);
-  --glass-rail: color-mix(in oklab, var(--sidebar) 72%, transparent);
-  --glass-card: color-mix(in oklab, var(--surface) 64%, transparent);
-  --glass-overlay: color-mix(in oklab, var(--surface) var(--rwb-glass-opacity, 48%), transparent);
+  --rwb-glass-opacity: 12%;
+  --rwb-glass-blur: 16px;
+  /* Default: Liquid Glass (full transparency refraction, borderless) */
+  --glass-panel: color-mix(in oklab, var(--canvas) 44%, transparent);
+  --glass-rail: color-mix(in oklab, var(--sidebar) 42%, transparent);
+  --glass-card: color-mix(in oklab, var(--surface) 36%, transparent);
+  --glass-overlay: color-mix(in oklab, var(--surface) var(--rwb-glass-opacity, 12%), transparent);
   --glass-edge: color-mix(in oklab, white 72%, var(--line));
   --glass-rim:
     inset 0 0 0 1px color-mix(in oklab, black 6%, transparent);
@@ -155,7 +155,7 @@
   --glass-shadow:
     0 16px 36px -10px color-mix(in oklab, black 14%, transparent),
     0 2px 8px color-mix(in oklab, black 6%, transparent);
-  --glass-filter: blur(var(--rwb-glass-blur, 22px)) saturate(205%) brightness(1.03);
+  --glass-filter: blur(var(--rwb-glass-blur, 16px)) saturate(220%) brightness(1.06);
   --glass-ease: cubic-bezier(.22, 1, .36, 1);
   --glass-spring: cubic-bezier(.34, 1.45, .64, 1);
   --glass-motion-fast: 140ms;
@@ -186,11 +186,11 @@
   --glass-ink: oklch(.72 0 0);
   --glass-wash: var(--canvas);
   --glass-backdrop-wash: var(--canvas);
-  --rwb-glass-opacity: 38%;
-  --glass-panel: color-mix(in oklab, var(--canvas) 72%, transparent);
-  --glass-rail: color-mix(in oklab, var(--sidebar) 68%, transparent);
-  --glass-card: color-mix(in oklab, var(--surface) 58%, transparent);
-  --glass-overlay: color-mix(in oklab, var(--surface) var(--rwb-glass-opacity, 38%), transparent);
+  --rwb-glass-opacity: 12%;
+  --glass-panel: color-mix(in oklab, var(--canvas) 44%, transparent);
+  --glass-rail: color-mix(in oklab, var(--sidebar) 42%, transparent);
+  --glass-card: color-mix(in oklab, var(--surface) 36%, transparent);
+  --glass-overlay: color-mix(in oklab, var(--surface) var(--rwb-glass-opacity, 12%), transparent);
   --glass-edge: color-mix(in oklab, white 18%, var(--line));
   --glass-rim:
     inset 0 0 0 1px color-mix(in oklab, white 7%, transparent);
@@ -198,7 +198,7 @@
   --glass-shadow:
     0 18px 42px -10px color-mix(in oklab, black 56%, transparent),
     0 3px 10px color-mix(in oklab, black 30%, transparent);
-  --glass-filter: blur(var(--rwb-glass-blur, 22px)) saturate(210%) brightness(1.06);
+  --glass-filter: blur(var(--rwb-glass-blur, 16px)) saturate(220%) brightness(1.06);
 }
 
 :root[data-market-color='intl'] {
@@ -218,13 +218,13 @@
 :root[data-glass='frosted'],
 :root[data-glass='liquid'],
 :root[data-glass='clear'] {
-  --glass-panel: color-mix(in oklab, var(--canvas) var(--rwb-glass-panel-opacity, 70%), transparent);
-  --glass-rail: color-mix(in oklab, var(--sidebar) var(--rwb-glass-rail-opacity, 68%), transparent);
-  --glass-card: color-mix(in oklab, var(--surface) var(--rwb-glass-card-opacity, 58%), transparent);
-  --glass-overlay: color-mix(in oklab, var(--surface) var(--rwb-glass-opacity, 42%), transparent);
+  --glass-panel: color-mix(in oklab, var(--canvas) var(--rwb-glass-panel-opacity, 44%), transparent);
+  --glass-rail: color-mix(in oklab, var(--sidebar) var(--rwb-glass-rail-opacity, 42%), transparent);
+  --glass-card: color-mix(in oklab, var(--surface) var(--rwb-glass-card-opacity, 36%), transparent);
+  --glass-overlay: color-mix(in oklab, var(--surface) var(--rwb-glass-opacity, 12%), transparent);
   --glass-edge: color-mix(in oklab, var(--line) 85%, transparent);
   --glass-highlight: none;
-  --glass-filter: blur(var(--rwb-glass-blur, 20px)) saturate(var(--rwb-glass-sat, 190%)) brightness(var(--rwb-glass-bright, 1.04));
+  --glass-filter: blur(var(--rwb-glass-blur, 16px)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
 }
 
 :root[data-glass='solid'] {
@@ -251,10 +251,6 @@
   --placeholder: #334155;
   --color-well-border: var(--control-line);
   --color-wash-border: var(--control-line);
-  --glass-panel: color-mix(in oklab, var(--canvas) 95%, transparent);
-  --glass-rail: color-mix(in oklab, var(--sidebar) 96%, transparent);
-  --glass-card: color-mix(in oklab, var(--surface) 96%, transparent);
-  --glass-overlay: color-mix(in oklab, var(--surface) 96%, transparent);
   --glass-edge: var(--control-line);
 }
 
@@ -270,10 +266,6 @@
   --color-wash-border: rgba(255, 255, 255, 0.30);
   --color-selected-wash: color-mix(in srgb, var(--blue) 22%, var(--surface));
   --color-hover-wash: rgba(255, 255, 255, 0.11);
-  --glass-panel: color-mix(in oklab, var(--canvas) 95%, transparent);
-  --glass-rail: color-mix(in oklab, var(--sidebar) 96%, transparent);
-  --glass-card: color-mix(in oklab, var(--surface) 96%, transparent);
-  --glass-overlay: color-mix(in oklab, var(--surface) 96%, transparent);
   --glass-edge: var(--control-line);
 }
 

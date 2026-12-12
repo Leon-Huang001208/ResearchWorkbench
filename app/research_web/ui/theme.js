@@ -235,35 +235,26 @@
       if (activePreset && activePreset !== 'zinc') root.dataset.themePreset = activePreset;
       else delete root.dataset.themePreset;
 
-      const rawContrastV2 = storage?.getItem('rwb_contrast_v2');
-      const rawContrastLegacy = storage?.getItem('rwb_contrast_pct');
-      let contrastPct = 50;
-      if (rawContrastV2 !== null && rawContrastV2 !== undefined && rawContrastV2 !== '' && Number.isFinite(Number(rawContrastV2))) {
-        contrastPct = Math.min(100, Math.max(0, Math.round(Number(rawContrastV2))));
-      } else if (rawContrastLegacy !== null && rawContrastLegacy !== undefined && rawContrastLegacy !== '' && Number.isFinite(Number(rawContrastLegacy))) {
-        const legacyVal = Number(rawContrastLegacy);
-        contrastPct = legacyVal === 100 ? 50 : Math.min(100, Math.max(0, Math.round(((legacyVal - 80) / 50) * 100)));
+      const rawContrastV3 = storage?.getItem('rwb_contrast_v3');
+      let contrastPct = 0;
+      if (rawContrastV3 !== null && rawContrastV3 !== undefined && rawContrastV3 !== '' && Number.isFinite(Number(rawContrastV3))) {
+        contrastPct = Math.min(100, Math.max(0, Math.round(Number(rawContrastV3))));
       }
       const contrastT = contrastPct / 100;
       root.style.setProperty('--rwb-contrast-pct', `${contrastPct}%`);
-      root.style.setProperty('--rwb-line-mix', `${Math.round(5 + contrastT * 21)}%`);
-      root.style.setProperty('--rwb-control-line-mix', `${Math.round(10 + contrastT * 28)}%`);
-      root.style.setProperty('--rwb-muted-mix', `${Math.round(44 + contrastT * 34)}%`);
-      if (contrastPct !== 50) root.dataset.contrastCustom = 'on';
+      root.style.setProperty('--rwb-line-mix', `${Math.round(12 + contrastT * 18)}%`);
+      root.style.setProperty('--rwb-control-line-mix', `${Math.round(20 + contrastT * 24)}%`);
+      root.style.setProperty('--rwb-muted-mix', `${Math.round(56 + contrastT * 26)}%`);
+      if (contrastPct > 0) root.dataset.contrastCustom = 'on';
       else delete root.dataset.contrastCustom;
-      if (contrastPct <= 20) root.dataset.contrastLevel = 'low';
-      else if (contrastPct >= 80) root.dataset.contrastLevel = 'high';
-      else if (contrastPct >= 65) root.dataset.contrastLevel = 'medium';
+      if (contrastPct >= 80) root.dataset.contrastLevel = 'high';
+      else if (contrastPct >= 45) root.dataset.contrastLevel = 'medium';
       else delete root.dataset.contrastLevel;
 
-      const rawTransStr = storage?.getItem('rwb_glass_transparency');
-      const rawLegacyOpacityStr = storage?.getItem('rwb_glass_opacity');
-      let transparency = 60;
+      const rawTransStr = storage?.getItem('rwb_glass_transparency_v2');
+      let transparency = 100;
       if (rawTransStr !== null && rawTransStr !== undefined && rawTransStr !== '' && Number.isFinite(Number(rawTransStr))) {
         transparency = Math.min(100, Math.max(0, Math.round(Number(rawTransStr))));
-      } else if (rawLegacyOpacityStr !== null && rawLegacyOpacityStr !== undefined && rawLegacyOpacityStr !== '' && Number.isFinite(Number(rawLegacyOpacityStr))) {
-        const legacyOp = Math.min(100, Math.max(12, Number(rawLegacyOpacityStr)));
-        transparency = Math.min(100, Math.max(0, Math.round(((100 - legacyOp) / 88) * 100)));
       }
       const t = transparency / 100;
       const glassOpacity = Math.round(100 - t * 88);
@@ -274,9 +265,7 @@
       root.style.setProperty('--rwb-glass-blur', `${Math.round(t * 16)}px`);
       root.style.setProperty('--rwb-glass-sat', `${Math.round(100 + t * 120)}%`);
       root.style.setProperty('--rwb-glass-bright', (1 + t * 0.06).toFixed(3));
-      if (rawTransStr !== null || rawLegacyOpacityStr !== null) {
-        root.dataset.glass = transparency <= 0 ? 'solid' : transparency >= 45 ? 'liquid' : 'frosted';
-      }
+      root.dataset.glass = transparency <= 0 ? 'solid' : transparency >= 45 ? 'liquid' : 'frosted';
 
       const uiFontKey = storage?.getItem('rwb_ui_font') || 'system';
       const resolvedUiFont = EXTRA_UI_FONTS[uiFontKey] || EXTRA_UI_FONTS.system;
