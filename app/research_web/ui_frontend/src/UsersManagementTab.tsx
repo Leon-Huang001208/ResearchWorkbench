@@ -580,9 +580,6 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
         <div className="rwb-sp-group-header">
           <div className="rwb-users-title-group">
             <h2 className="rwb-sp-group-title">成员列表</h2>
-            <span className="rwb-sp-row-desc">
-              共 {users.length} 人 · {runningCount} 运行中
-            </span>
             {nearSlotLimit ? (
               <Badge size="sm" tone="warning">
                 槽位 {runningCount} / {maxInstances}
