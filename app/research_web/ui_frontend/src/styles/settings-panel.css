@@ -2067,7 +2067,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2) var(--space-3);
+  gap: var(--space-1-5) var(--space-2-5);
 }
 
 .rwb-sp-seg-group {
@@ -2253,7 +2253,7 @@
   display: inline-flex;
   flex-direction: row;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-1);
   width: auto;
 }
 
@@ -2275,7 +2275,7 @@
 .rwb-sp-mini-num {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-1);
   font-size: 0.72rem;
   color: var(--muted);
 }
@@ -2283,10 +2283,10 @@
 #app .rwb-settings-modal .rwb-sp-mini-num input[type='number'],
 .rwb-settings-modal .rwb-sp-mini-num input,
 .rwb-sp-mini-num input {
-  inline-size: 3.5rem;
-  block-size: 1.75rem;
-  min-height: 1.75rem;
-  padding: 0 var(--space-1-5);
+  inline-size: 2.625rem;
+  block-size: 1.5rem;
+  min-height: 1.5rem;
+  padding: 0 var(--space-1);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--text) 4.8%, transparent);
@@ -2296,8 +2296,15 @@
   font-variant-numeric: tabular-nums;
   text-align: center;
   box-shadow: none;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
   -moz-appearance: textfield;
   appearance: textfield;
+}
+
+#app .rwb-settings-modal .rwb-sp-mini-num input[type='number']:hover:not(:disabled),
+.rwb-settings-modal .rwb-sp-mini-num input:hover:not(:disabled),
+.rwb-sp-mini-num input:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 6.5%, transparent);
 }
 
 .rwb-sp-mini-num input::-webkit-outer-spin-button,
