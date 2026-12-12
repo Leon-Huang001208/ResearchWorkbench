@@ -156,8 +156,8 @@ function readTopbarBasePath(): string {
     return fromGlobal;
   }
   const meta =
-    typeof document !== 'undefined'
-      ? document.querySelector('meta[name="rwb-base-path"]')?.getAttribute('content') || ''
+    typeof document !== 'undefined' && typeof document.querySelector === 'function'
+      ? document.querySelector('meta[name="rwb-base-path"]')?.getAttribute?.('content') || ''
       : '';
   return /^(\/[a-z0-9][a-z0-9_-]{0,31}){1,4}$/.test(meta) ? meta : '';
 }

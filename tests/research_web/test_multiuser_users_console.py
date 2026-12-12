@@ -130,6 +130,8 @@ def test_account_store_m1_migration_touch_revoke_and_delete(tmp_path: Path):
         "allow_mcp_harness": True,
         "allow_custom_models": True,
         "expires_at": None,
+        "must_change_password": False,
+        "user_group": None,
     }
 
     # Login records initial last_active_at, and touch_last_active throttles within min_interval.

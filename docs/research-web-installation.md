@@ -1438,3 +1438,4 @@ FinGPT 显式切换时的旧聊天封存资源由既有 Store 清理只读目录
 
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：确认 `./setup-web.sh`、`setup-web.cmd` 与 `scripts/setup_web.py` 无需新增第三方安装依赖，`ext_gjresearch` 凭据仅由本机凭据库接收，10 个公开源均免密钥。**
+> **2026-12-13（多用户治理与全站 UI 精修）：确认未新增第三方 Python/Node 依赖，`./setup-web.sh`、`setup-web.cmd`、`scripts/setup_web.py` 与既有锁文件及无凭据降级行为保持兼容。**

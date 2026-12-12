@@ -1067,3 +1067,4 @@ service.send新增显式specialist分支，模型调度仍由DSH执行；Automat
 
 
 > **2026-12-11-r2（前端 DataHub 规范工具对齐）：将 `asset-datahub.mjs`、`asset-news.mjs`、`market.mjs` 中残留的 10 个已收敛旧工具名迁移至 `task_contracts.TASKS` 47 个现役规范工具名，并在 `test_mcp_task_contracts.py` 新增前后端工具名合同校验。**
+> **2026-12-13（统一财经日历书签与自定义事件端点）：新增 `POST /api/research/events/calendar-bookmarks/toggle`、`POST /api/research/events/calendar-custom` 与 `DELETE /api/research/events/calendar-custom/{event_id}`（`event_timeline/routes.py`），并将多源日历抓取适配模块 `calendar_sources.py` 归入 `event-research` 架构分组。**

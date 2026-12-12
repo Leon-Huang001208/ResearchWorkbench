@@ -4589,25 +4589,16 @@ void syncAppearanceFromServer();
 const rawInitialHash = String(location.hash || '').trim();
 if ((!rawInitialHash || rawInitialHash === '#' || rawInitialHash === '#/') && typeof fetch === 'function') {
   try {
-    const landingKey = 'rwb.bridge-landing.v1';
-    const seen = typeof sessionStorage !== 'undefined' && sessionStorage.getItem(landingKey) === '1';
-    if (!seen) {
-      const base = String(globalThis.__RWB_BASE_PATH__ || '');
-      const bridgeRes = await fetch(`${base}/api/server/data-bridge/status`, {
-        credentials: 'same-origin',
-        cache: 'no-store',
-      });
-      if (bridgeRes.ok) {
-        const bridgeInfo = await bridgeRes.json();
-        if (bridgeInfo && bridgeInfo.required === true && bridgeInfo.connected !== true) {
-          try { sessionStorage.setItem(landingKey, '1'); } catch {}
-          location.hash = '#/settings/data';
-        }
+    if (!globalThis.__rwbBridgeLandingSeen && !history?.state?.rwbBridgeLandingSeen) {
+      const r = await fetch(`${globalThis.__RWB_BASE_PATH__ || ''}/api/server/data-bridge/status`, { credentials: 'same-origin', cache: 'no-store' });
+      const info = r.ok ? await r.json() : null;
+      if (info?.required === true && info.connected !== true) {
+        globalThis.__rwbBridgeLandingSeen = true;
+        try { history?.replaceState?.({ ...(history.state || {}), rwbBridgeLandingSeen: true }, ''); } catch {}
+        location.hash = '#/settings/data';
       }
     }
-  } catch {
-    // Non-multiuser or offline check: continue to default home route.
-  }
+  } catch {}
 }
 const researchEntry = ['fingpt', 'qa', 'specialist'].includes(parseRoute(location.hash).page);
 if (researchEntry) await loadCatalog(['runtime']);

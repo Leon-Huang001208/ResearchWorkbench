@@ -3752,6 +3752,8 @@ Module docstring:
 Imports:
 - `__future__`
 - `asyncio`
+- `calendar`
+- `calendar_sources`
 - `copy`
 - `core.observability`
 - `datetime`
@@ -3763,7 +3765,7 @@ Imports:
 
 Classes:
 - `CalendarInsightsService`
-  - Bounded multi-source calendar aggregator with memory cache and disk fallback.
+  - Bounded multi-source calendar aggregator with memory cache, disk fallback & user store.
   - methods: __init__, get_feed
 
 Functions:
@@ -3771,6 +3773,10 @@ Functions:
 - `beijing_today`
 - `parse_week_anchor`
 - `week_bounds`
+- `month_grid_bounds`
+  - Return (grid_start_mon, grid_end_sun, month_first, month_last).
+- `_enrich_unified_fields`
+  - Guarantee every item has unified fields for the revamped Calendar UI.
 - `_normalize_importance`
 - `_extract_time_label`
 - `_normalize_forexfactory_rows`
@@ -3780,6 +3786,61 @@ Functions:
 - `_latest_disk_calendar_rows`
 - `_watchlist_cn_targets`
 - `build_calendar_feed_response`
+
+
+## `app/research_web/calendar_sources.py`
+
+Module docstring:
+> External & local multi-source calendar fetchers and user bookmark/custom store.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `core.observability`
+- `datetime`
+- `discovery.sources`
+- `json`
+- `os`
+- `pathlib`
+- `re`
+- `threading`
+- `time`
+- `typing`
+- `urllib.error`
+- `urllib.parse`
+- `urllib.request`
+- `uuid`
+
+Classes:
+- `CalendarUserStore`
+  - Lightweight atomic JSON store for user calendar bookmarks & custom events.
+  - methods: __init__, _state_path, _load, _save, read_state, toggle_bookmark, add_custom_event, delete_custom_event
+
+Functions:
+- `_infer_region_from_text`
+- `_parse_float`
+- `compute_surprise_direction`
+- `_clean_val`
+- `_fetch_json_sync`
+- `_cache_dir_from_research`
+- `_read_disk_cache`
+- `_read_disk_cache_stale`
+- `_write_disk_cache`
+- `_cached_fetch`
+- `_extract_watchlist_sets`
+  - Return (full_codes e.g. 600519.SH, bare_codes e.g. 600519 / AAPL / 00700).
+- `_is_watchlist_match`
+- `_normalize_baidu_economic`
+- `_normalize_baidu_earnings`
+- `fetch_baidu_calendar`
+- `_em_query`
+- `fetch_eastmoney_calendar`
+- `_classify_cls_event`
+  - Return (sub_category, kind_badge, sector_tag).
+- `_holiday_badge_for`
+- `fetch_cls_calendar`
+- `fetch_public_holidays_cn_us_hk`
+- `curated_major_event_items`
 
 
 ## `app/research_web/capabilities/__init__.py`
@@ -8035,13 +8096,21 @@ Module docstring:
 Imports:
 - `calendar_insights`
 - `fastapi`
+- `pydantic`
 - `store`
+
+Classes:
+- `CalendarBookmarkToggle`
+- `CalendarCustomEventCreate`
 
 Functions:
 - `_service`
 - `_action`
 - `timeline`
 - `calendar_feed`
+- `calendar_bookmark_toggle`
+- `calendar_custom_create`
+- `calendar_custom_delete`
 - `coverage`
 - `catalog`
 - `jobs`

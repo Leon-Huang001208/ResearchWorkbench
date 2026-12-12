@@ -22,20 +22,20 @@ test('M1: settings-panel.css converts all interactive primary CTAs to --action t
   const bareHex = [...css.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0]);
   assert.deepEqual(bareHex, [], `Unexpected bare hex literals: ${bareHex.join(', ')}`);
 
-  // Primary CTA buttons use --action / --on-action / --action-hover / --action-pressed
+  // Primary CTA buttons in settings adopt the borderless mistless standard (transparent rest, --hover hover, --color-wash-strong active)
   for (const selectorPattern of [
-    /\.rwb-sp-btn\.is-primary\s*\{[^}]*background:\s*var\(--action\)[^}]*color:\s*var\(--on-action\)/s,
-    /\.rwb-sp-btn\.is-primary:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--action-hover\)/s,
-    /\.rwb-sp-btn\.is-primary:active:not\(:disabled\)\s*\{[^}]*background:\s*var\(--action-pressed\)/s,
-    /\.connection-inline-drawer \.button\.primary[\s\S]*?background:\s*var\(--action\)[\s\S]*?color:\s*var\(--on-action\)/,
-    /\[data-account-management-slot\] \.button\.primary\s*\{[^}]*background:\s*var\(--action\)[^}]*color:\s*var\(--on-action\)/s,
-    /\[data-account-management-slot\] \.button\.primary:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--action-hover\)/s,
-    /\[data-account-management-slot\] \.button\.primary:active:not\(:disabled\)\s*\{[^}]*background:\s*var\(--action-pressed\)/s,
-    /\.rwb-sp-plugins \.button\.primary\s*\{[^}]*background:\s*var\(--action\)[^}]*color:\s*var\(--on-action\)/s,
-    /\.rwb-sp-plugins \.button\.primary:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--action-hover\)/s,
-    /\.rwb-sp-plugins \.button\.primary:active:not\(:disabled\)\s*\{[^}]*background:\s*var\(--action-pressed\)/s,
+    /\.rwb-sp-btn\.is-primary\s*\{[^}]*background:\s*transparent[^}]*color:\s*var\(--text\)/s,
+    /\.rwb-sp-btn\.is-primary:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--hover\)/s,
+    /\.rwb-sp-btn\.is-primary:active:not\(:disabled\)\s*\{[^}]*background:\s*var\(--color-wash-strong\)/s,
+    /\.connection-inline-drawer \.button\.primary[\s\S]*?background:\s*transparent[\s\S]*?color:\s*var\(--text\)/,
+    /\[data-account-management-slot\] \.button\.primary\s*\{[^}]*background:\s*transparent[^}]*color:\s*var\(--text\)/s,
+    /\[data-account-management-slot\] \.button\.primary:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--hover\)/s,
+    /\[data-account-management-slot\] \.button\.primary:active:not\(:disabled\)\s*\{[^}]*background:\s*var\(--color-wash-strong\)/s,
+    /\.rwb-sp-plugins \.button\.primary\s*\{[^}]*background:\s*transparent[^}]*color:\s*var\(--text\)/s,
+    /\.rwb-sp-plugins \.button\.primary:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--hover\)/s,
+    /\.rwb-sp-plugins \.button\.primary:active:not\(:disabled\)\s*\{[^}]*background:\s*var\(--color-wash-strong\)/s,
   ]) {
-    assert.match(css, selectorPattern, `Missing --action token rule matching ${selectorPattern}`);
+    assert.match(css, selectorPattern, `Missing borderless primary CTA rule matching ${selectorPattern}`);
   }
 
   // Ensure legacy --accent CTA fills are gone

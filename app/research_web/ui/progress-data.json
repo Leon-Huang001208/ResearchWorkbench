@@ -1,7 +1,32 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-10",
+  "asOf": "2026-12-13",
   "features": [
+    {
+      "id": "ui-standards-full-site-and-multiuser-governance",
+      "module": "产品体验",
+      "title": "全站 7 站 UI_STANDARDS 深度精修、多用户安全治理与统一财经日历",
+      "summary": "落实 10 模块 UI_STANDARDS 与 Tahoe 液态玻璃折射，完成设置、市场、资产、情报、逻辑与策略、报告与能力中心全 7 站极简无框视觉对齐，资产导航默认直达全市场看盘并修复字体继承与搜索下拉闪屏；同步交付多用户管理台、安全审计与主动告警推送、空闲休眠与空间配额、团队共享自选与共享报告、强制改密与本机数据源桥接引导，以及整合多源与书签/自定义事件的统一财经日历。",
+      "scope": "UI_STANDARDS.md、app/research_web/multiuser/*、app/research_web/shared_*.py、app/research_web/calendar_*.py、app/research_web/event_timeline/routes.py、app/research_web/mcp_facade/harness.py、app/research_web/ui/*、app/research_web/ui_frontend/src/*、scripts/dev_preview.py、scripts/rwb_data_bridge.py 及对应前后端测试与文档。",
+      "next": "完成本机全量门禁与 GitHub Actions 必需检查后合入 master，并通过 rwb resident deploy 更新验证 macOS 常驻实例。",
+      "owner": "RWB 项目维护者",
+      "source": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-ui.md",
+      "updated": "2026-12-13",
+      "status": "validating",
+      "platforms": [
+        "macos"
+      ],
+      "included": true,
+      "activation": "unknown",
+      "limitations": "已在 macOS 本地完成 shell-dist 重建、令牌预算、文档与架构治理、全量 JS 与改动 Python 回归及实机浏览器深浅色核对；尚待 GitHub Actions 必需 CI、macOS 干净安装及常驻切换验收，Windows/Linux 原生未验证。",
+      "evidence": [
+        {
+          "kind": "reference",
+          "label": "Research Web 前端规范与全站视觉统一说明",
+          "url": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-ui.md"
+        }
+      ]
+    },
     {
       "id": "capabilities-ui-ux-polish",
       "module": "产品体验",

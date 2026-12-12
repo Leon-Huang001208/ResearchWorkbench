@@ -1203,7 +1203,8 @@
         "app/research_web/event_diagnostics.py",
         "app/research_web/ui/event-lab.mjs",
         "app/research_web/ui/event-lab-controls.mjs",
-        "app/research_web/calendar_insights.py"
+        "app/research_web/calendar_insights.py",
+        "app/research_web/calendar_sources.py"
       ],
       "documents": [
         "docs/research-web-event-research.md",
@@ -4373,6 +4374,27 @@
       "path": "/api/research/events/calendar-feed",
       "source": "app/research_web/event_timeline/routes.py",
       "declaredPath": "/calendar-feed",
+      "prefix": "/api/research/events"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/events/calendar-bookmarks/toggle",
+      "source": "app/research_web/event_timeline/routes.py",
+      "declaredPath": "/calendar-bookmarks/toggle",
+      "prefix": "/api/research/events"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/events/calendar-custom",
+      "source": "app/research_web/event_timeline/routes.py",
+      "declaredPath": "/calendar-custom",
+      "prefix": "/api/research/events"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/research/events/calendar-custom/{event_id}",
+      "source": "app/research_web/event_timeline/routes.py",
+      "declaredPath": "/calendar-custom/{event_id}",
       "prefix": "/api/research/events"
     },
     {

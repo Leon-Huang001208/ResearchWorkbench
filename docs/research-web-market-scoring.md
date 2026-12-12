@@ -89,3 +89,5 @@ HTTP服务读取VALIDATED证书时，另以研究服务的同一动态实现摘�
 正式历史资格另要求读取并校验私有 `market-store-frozen-v1` 原件，再通过现有 canonical `WarehouseBridge` 以同一 `purpose=backtest/as_of` 查询重新核验实际存储、owner、授权、单位与冻结摘要。Provider-native snapshot 的既有拒绝门不变；只补字段、修改metadata或复制PIT布尔值不能通过。历史不齐时仍可保留描述性统计和具体缺口。
 
 来源授权或配置变化、原件损坏、单位冲突、迟到获知均拒绝资格。恢复到未知历史根时，`.event-qualification-reconciliation-required` 单调栅栏阻断所有资格回执与当前评分／窗口上下文；没有浏览器解除入口。来源不产出上述明确原生合同、缺真实日历时刻或缺历史证据时保持不可用，不把仅有交易日的标准时刻投影升级成真机／PIT证据。
+
+<!-- sync-note 2026-12-13: 同步核对统一财经日历新增 `calendar_sources.py` 与前端书签/自定义事件交互，六维评分原生资格、冻结快照校验与单调栅栏契约保持不变。 -->

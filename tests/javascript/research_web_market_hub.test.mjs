@@ -14,8 +14,8 @@ import {
   resolveHubView,
 } from '../../app/research_web/ui/market-hub.mjs';
 
-test('resolveHubView maps canonical 5 views and falls back legacy views to dashboard', () => {
-  assert.equal(MARKET_HUB_VIEWS.length, 5);
+test('resolveHubView maps canonical 4 views, preserves legacy calendar redirect hook, and falls back others to dashboard', () => {
+  assert.equal(MARKET_HUB_VIEWS.length, 4);
   assert.equal(resolveHubView('dashboard'), 'dashboard');
   assert.equal(resolveHubView('ranking'), 'ranking');
   assert.equal(resolveHubView('sectors'), 'sectors');

@@ -19,11 +19,11 @@ const toolResult = (rows = [], extra = {}) => ({
 });
 const envelope = (days = [], snapshot_id = 'snapshot-1') => ({ snapshot_id, days, sources: [] });
 
-test('financial calendar is a direct market subpage and leaves existing market links intact', () => {
+test('financial calendar route parses legacy market view while unified calendar lives under intel timeline', () => {
   const route = parseRoute('#/market?view=calendar');
   assert.equal(route.marketView, 'calendar');
   assert.equal(parseRoute('#/market?view=quotes&board_id=BK1234').marketBoardId, 'BK1234');
-  assert.match(renderModuleSidebar({ route }), /view=calendar" aria-current="page">财经日历/);
+  assert.match(renderModuleSidebar({ route }), /#\/market"[^>]*>市场/);
   const html = renderFinancialCalendar({});
   assert.match(html, /<h1[^>]*>财经日历<\/h1>/);
   assert.doesNotMatch(html, /data-market-action="(?:pause|refresh)"/);
