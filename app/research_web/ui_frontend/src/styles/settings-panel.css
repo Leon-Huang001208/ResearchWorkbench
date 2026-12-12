@@ -5048,7 +5048,6 @@ svg.rwb-sp-channel-quick-icon {
   position: relative;
   margin-top: auto;
   padding-top: var(--space-2-5);
-  border-top: 1px solid var(--line);
   display: flex;
   align-items: center;
 }
