@@ -25,6 +25,8 @@ import type {
   ReportRunStepStateModel,
   ReportsWorkspaceProps,
   SharedTemplateItem,
+  TeamReportDetailResponse,
+  TeamReportItem,
   WorkspaceNotice,
 } from './workspace-types';
 
@@ -748,7 +750,7 @@ function mapLocalReportsError(
   };
 }
 
-function LocalReportsSection() {
+function LocalReportsSection({ onPublishedToTeam }: { onPublishedToTeam?: () => void }) {
   const [mountStatus, setMountStatus] = useState<LocalMountStatus>('loading');
   const [refreshing, setRefreshing] = useState(false);
   const [rootName, setRootName] = useState('');
@@ -759,10 +761,75 @@ function LocalReportsSection() {
   const [fileLoading, setFileLoading] = useState(false);
   const [fileData, setFileData] = useState<LocalReportFileResponse | null>(null);
   const [fileError, setFileError] = useState<LocalReportsErrorState | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareTitle, setShareTitle] = useState('');
+  const [shareSymbols, setShareSymbols] = useState('');
+  const [shareSummary, setShareSummary] = useState('');
+  const [shareGroups, setShareGroups] = useState('');
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareError, setShareError] = useState('');
   const listReqRef = useRef(0);
   const listAbortRef = useRef<AbortController | null>(null);
   const fileReqRef = useRef(0);
   const fileAbortRef = useRef<AbortController | null>(null);
+
+  const openShareModal = (entry: LocalReportEntry) => {
+    const stem = entry.name.replace(/\.[^.]+$/, '');
+    setShareTitle(stem || entry.name);
+    setShareSymbols('');
+    setShareSummary('');
+    setShareGroups('');
+    setShareError('');
+    setShareOpen(true);
+  };
+
+  const handleShareSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedEntry || shareBusy) return;
+    const title = shareTitle.trim();
+    if (!title) {
+      setShareError('请输入研报标题。');
+      return;
+    }
+    setShareBusy(true);
+    setShareError('');
+    try {
+      const symbols = shareSymbols
+        .split(/[\s,，;；]+/)
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
+      const targetGroups = shareGroups
+        .split(/[\s,，;；]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await fetch(withReportsBase('/api/server/team-reports'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          summary: shareSummary.trim(),
+          symbols,
+          target_groups: targetGroups,
+          local_rel_path: selectedEntry.rel_path,
+        }),
+      });
+      const body = (await res.json().catch(() => null)) as {
+        error?: { message?: string; code?: string };
+      } | null;
+      if (!res.ok) {
+        setShareError(body?.error?.message || body?.error?.code || '发布到团队失败，请重试。');
+        return;
+      }
+      setShareOpen(false);
+      notifyToast(`已发布「${title}」到团队研报`, { tone: 'success' });
+      onPublishedToTeam?.();
+    } catch (err) {
+      setShareError(err instanceof Error ? err.message : '发布到团队失败，请重试。');
+    } finally {
+      setShareBusy(false);
+    }
+  };
 
   const publicOrigin =
     typeof window !== 'undefined' && window.location?.origin
@@ -1173,6 +1240,14 @@ function LocalReportsSection() {
                           新窗口打开
                         </a>
                       ) : null}
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        data-publish-local-report=""
+                        onClick={() => openShareModal(selectedEntry)}
+                      >
+                        发布到团队
+                      </Button>
                     </div>
                   </div>
                   {pdfRawUrl ? (
@@ -1205,6 +1280,14 @@ function LocalReportsSection() {
                         <ShellIcon name="copy" />
                         <span>复制正文</span>
                       </Button>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        data-publish-local-report=""
+                        onClick={() => openShareModal(selectedEntry)}
+                      >
+                        发布到团队
+                      </Button>
                     </div>
                   </div>
                   <div className="rwb-rep-local-markdown">
@@ -1218,6 +1301,666 @@ function LocalReportsSection() {
           </div>
         </>
       )}
+
+      <GlassModal
+        title="发布到团队研报"
+        open={shareOpen}
+        size="sm"
+        onClose={() => {
+          if (!shareBusy) setShareOpen(false);
+        }}
+        footer={
+          <div className="rwb-action-row">
+            <Button size="sm" variant="ghost" disabled={shareBusy} onClick={() => setShareOpen(false)}>
+              取消
+            </Button>
+            <Button
+              type="submit"
+              form="rwb-local-report-share-form"
+              size="sm"
+              variant="primary"
+              pending={shareBusy}
+            >
+              确认发布
+            </Button>
+          </div>
+        }
+      >
+        <form id="rwb-local-report-share-form" className="rwb-stack-sm" onSubmit={handleShareSubmit}>
+          <p className="rwb-muted-sm">
+            默认仅留本机；确认后仅上传当前文件只读快照至团队研报，作者或管理员随时可撤回。
+          </p>
+          {shareError ? <StatusBanner tone="danger">{shareError}</StatusBanner> : null}
+          <Field label="研报标题" required>
+            {(attrs) => (
+              <input
+                {...attrs}
+                className="rwb-input"
+                type="text"
+                maxLength={140}
+                value={shareTitle}
+                onChange={(e) => setShareTitle(e.currentTarget.value)}
+              />
+            )}
+          </Field>
+          <Field label="关联标的（可选）">
+            {(attrs) => (
+              <input
+                {...attrs}
+                className="rwb-input"
+                type="text"
+                placeholder="例如：600519.SH, 000858.SZ"
+                value={shareSymbols}
+                onChange={(e) => setShareSymbols(e.currentTarget.value)}
+              />
+            )}
+          </Field>
+          <Field label="一句话结论（可选）">
+            {(attrs) => (
+              <input
+                {...attrs}
+                className="rwb-input"
+                type="text"
+                maxLength={300}
+                placeholder="核心观点或适用周期"
+                value={shareSummary}
+                onChange={(e) => setShareSummary(e.currentTarget.value)}
+              />
+            )}
+          </Field>
+          <Field label="可见分组（留空为全员可见）">
+            {(attrs) => (
+              <input
+                {...attrs}
+                className="rwb-input"
+                type="text"
+                placeholder="例如：大科技, 量化组"
+                value={shareGroups}
+                onChange={(e) => setShareGroups(e.currentTarget.value)}
+              />
+            )}
+          </Field>
+        </form>
+      </GlassModal>
+    </div>
+  );
+}
+
+function TeamReportsSection({
+  isAdmin,
+  currentUserId,
+  currentUsername,
+}: {
+  isAdmin: boolean;
+  currentUserId?: string;
+  currentUsername?: string;
+}) {
+  const [items, setItems] = useState<TeamReportItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<TeamReportItem | null>(null);
+  const [detail, setDetail] = useState<TeamReportDetailResponse | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState('');
+  const [composeOpen, setComposeOpen] = useState(false);
+  const [composeTitle, setComposeTitle] = useState('');
+  const [composeSymbols, setComposeSymbols] = useState('');
+  const [composeSummary, setComposeSummary] = useState('');
+  const [composeGroups, setComposeGroups] = useState('');
+  const [composeContent, setComposeContent] = useState('');
+  const [composeBusy, setComposeBusy] = useState(false);
+  const [composeError, setComposeError] = useState('');
+  const [revokeTarget, setRevokeTarget] = useState<TeamReportItem | null>(null);
+  const [revokeBusy, setRevokeBusy] = useState(false);
+  const listAbortRef = useRef<AbortController | null>(null);
+  const listGenRef = useRef(0);
+  const detailAbortRef = useRef<AbortController | null>(null);
+  const detailGenRef = useRef(0);
+
+  const loadReports = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
+    if (typeof fetch !== 'function') {
+      setLoading(false);
+      return;
+    }
+    listAbortRef.current?.abort();
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    listAbortRef.current = controller;
+    const gen = ++listGenRef.current;
+    if (silent) setRefreshing(true);
+    else setLoading(true);
+    setError('');
+    try {
+      const res = await fetch(withReportsBase('/api/server/team-reports'), {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        items?: TeamReportItem[];
+        error?: { message?: string };
+      } | null;
+      if (gen !== listGenRef.current || controller?.signal.aborted) return;
+      if (!res.ok || !data || !Array.isArray(data.items)) {
+        throw new Error(data?.error?.message || '读取团队研报失败，请稍后重试。');
+      }
+      setItems(data.items);
+    } catch (err) {
+      if (
+        gen !== listGenRef.current ||
+        controller?.signal.aborted ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        return;
+      }
+      setError(err instanceof Error ? err.message : '读取团队研报失败，请稍后重试。');
+    } finally {
+      if (gen === listGenRef.current) {
+        listAbortRef.current = null;
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadReports();
+    return () => {
+      listAbortRef.current?.abort();
+      detailAbortRef.current?.abort();
+      listGenRef.current += 1;
+      detailGenRef.current += 1;
+    };
+  }, [loadReports]);
+
+  const openReport = useCallback(async (item: TeamReportItem) => {
+    detailAbortRef.current?.abort();
+    detailAbortRef.current = null;
+    setSelected(item);
+    setDetailError('');
+    setDetail(null);
+    if (item.kind === 'pdf') {
+      detailGenRef.current += 1;
+      setDetailLoading(false);
+      return;
+    }
+    if (typeof fetch !== 'function') return;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    detailAbortRef.current = controller;
+    const gen = ++detailGenRef.current;
+    setDetailLoading(true);
+    try {
+      const res = await fetch(
+        withReportsBase(`/api/server/team-reports/${encodeURIComponent(item.id)}`),
+        {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          ...(controller ? { signal: controller.signal } : {}),
+        },
+      );
+      const data = (await res.json().catch(() => null)) as
+        | (TeamReportDetailResponse & { error?: { message?: string } })
+        | null;
+      if (gen !== detailGenRef.current || controller?.signal.aborted) return;
+      if (!res.ok || !data) {
+        throw new Error(data?.error?.message || '读取研报内容失败。');
+      }
+      setDetail(data);
+    } catch (err) {
+      if (
+        gen !== detailGenRef.current ||
+        controller?.signal.aborted ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        return;
+      }
+      setDetailError(err instanceof Error ? err.message : '读取研报内容失败。');
+    } finally {
+      if (gen === detailGenRef.current) {
+        detailAbortRef.current = null;
+        setDetailLoading(false);
+      }
+    }
+  }, []);
+
+  const filteredItems = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter((item) =>
+      `${item.title} ${item.summary || ''} ${item.author_username || ''} ${(item.symbols || []).join(' ')}`
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [items, query]);
+
+  const canRevoke = (item: TeamReportItem) =>
+    isAdmin ||
+    (Boolean(currentUserId) && item.author_id === currentUserId) ||
+    (Boolean(currentUsername) && item.author_username === currentUsername);
+
+  const handleCompose = async (event: FormEvent) => {
+    event.preventDefault();
+    if (composeBusy) return;
+    const title = composeTitle.trim();
+    const content = composeContent.trim();
+    if (!title || !content) {
+      setComposeError('请填写研报标题与 Markdown 正文。');
+      return;
+    }
+    setComposeBusy(true);
+    setComposeError('');
+    try {
+      const symbols = composeSymbols
+        .split(/[\s,，;；]+/)
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
+      const targetGroups = composeGroups
+        .split(/[\s,，;；]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await fetch(withReportsBase('/api/server/team-reports'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          summary: composeSummary.trim(),
+          symbols,
+          target_groups: targetGroups,
+          kind: 'markdown',
+          filename: `${title}.md`,
+          content,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        item?: TeamReportItem;
+        error?: { message?: string };
+      } | null;
+      if (!res.ok) {
+        setComposeError(data?.error?.message || '投稿失败，请重试。');
+        return;
+      }
+      setComposeOpen(false);
+      setComposeTitle('');
+      setComposeSymbols('');
+      setComposeSummary('');
+      setComposeGroups('');
+      setComposeContent('');
+      notifyToast(`已发布「${title}」到团队研报`, { tone: 'success' });
+      await loadReports({ silent: true });
+      if (data?.item) void openReport(data.item);
+    } catch (err) {
+      setComposeError(err instanceof Error ? err.message : '投稿失败，请重试。');
+    } finally {
+      setComposeBusy(false);
+    }
+  };
+
+  const handleRevoke = async () => {
+    if (!revokeTarget || revokeBusy) return;
+    setRevokeBusy(true);
+    try {
+      const res = await fetch(
+        withReportsBase(`/api/server/team-reports/${encodeURIComponent(revokeTarget.id)}`),
+        {
+          method: 'DELETE',
+          credentials: 'same-origin',
+        },
+      );
+      const data = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+      if (!res.ok) {
+        notifyToast(data?.error?.message || '撤回失败，请重试。', { tone: 'error' });
+        setRevokeTarget(null);
+        return;
+      }
+      if (selected?.id === revokeTarget.id) {
+        setSelected(null);
+        setDetail(null);
+      }
+      notifyToast(`已撤回「${revokeTarget.title}」`, { tone: 'info' });
+      setRevokeTarget(null);
+      await loadReports({ silent: true });
+    } catch (err) {
+      notifyToast(err instanceof Error ? err.message : '撤回失败，请重试。', { tone: 'error' });
+      setRevokeTarget(null);
+    } finally {
+      setRevokeBusy(false);
+    }
+  };
+
+  const pdfInlineUrl =
+    selected && selected.kind === 'pdf'
+      ? sanitizeHref(withReportsBase(`/api/server/team-reports/${encodeURIComponent(selected.id)}?raw=1`))
+      : '';
+  const downloadUrl = selected
+    ? sanitizeHref(
+        withReportsBase(
+          `/api/server/team-reports/${encodeURIComponent(selected.id)}?raw=1&download=1`,
+        ),
+      )
+    : '';
+
+  return (
+    <div className="rwb-rep-local" data-team-reports-workspace="">
+      <div className="rwb-rep-local-strip">
+        <div className="rwb-action-row">
+          <div className={`rwb-search-box rwb-rep-tpl-search${query ? ' has-value' : ''}`}>
+            <ShellIcon name="search" />
+            <input
+              type="search"
+              aria-label="搜索团队研报"
+              placeholder="搜索标题、标的或作者…"
+              value={query}
+              onChange={(e) => setQuery(e.currentTarget.value)}
+            />
+          </div>
+          <span className="rwb-muted-sm">共 {filteredItems.length} 份只读研报</span>
+        </div>
+        <div className="rwb-action-row">
+          <RefreshButton
+            size="sm"
+            iconOnly
+            label="刷新团队研报"
+            loading={refreshing}
+            onClick={() => void loadReports({ silent: items.length > 0 })}
+          />
+          <Button
+            size="sm"
+            variant="primary"
+            data-compose-team-report=""
+            onClick={() => {
+              setComposeError('');
+              setComposeOpen(true);
+            }}
+          >
+            投稿研报
+          </Button>
+        </div>
+      </div>
+
+      {loading && items.length === 0 ? (
+        <StateView variant="loading" layout="split" title="正在读取团队研报…" />
+      ) : error && items.length === 0 ? (
+        <StateView
+          variant="error"
+          title="读取团队研报失败"
+          action={
+            <Button size="sm" variant="secondary" onClick={() => void loadReports()}>
+              重试
+            </Button>
+          }
+        >
+          <p>{error}</p>
+        </StateView>
+      ) : filteredItems.length === 0 ? (
+        <StateView
+          variant="empty"
+          title={query ? '没有匹配的团队研报' : '暂无团队研报'}
+          action={
+            query ? (
+              <Button size="sm" variant="ghost" onClick={() => setQuery('')}>
+                清空搜索
+              </Button>
+            ) : (
+              <Button size="sm" variant="primary" onClick={() => setComposeOpen(true)}>
+                投稿研报
+              </Button>
+            )
+          }
+        >
+          <p>
+            {query
+              ? '试试换一个标题、代码或作者关键词。'
+              : '可在「本机研报目录」选中任意研报点「发布到团队」，或直接投稿 Markdown 研报。'}
+          </p>
+        </StateView>
+      ) : (
+        <div className="rwb-rep-local-split">
+          <aside className="rwb-rep-local-list" aria-label="团队研报列表">
+            <ul className="rwb-rep-local-entries">
+              {filteredItems.map((item) => {
+                const isSelected = selected?.id === item.id;
+                const timeText = formatSharedTemplateTime(item.published_at);
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className={`rwb-rep-local-entry${isSelected ? ' is-selected' : ''}`}
+                      data-team-report-item={item.id}
+                      onClick={() => void openReport(item)}
+                    >
+                      <span className="rwb-rep-local-entry-main">
+                        <ShellIcon name="document" />
+                        <span className="rwb-rep-local-name" data-tooltip={item.title}>
+                          {item.title}
+                        </span>
+                      </span>
+                      <span className="rwb-rep-local-entry-meta">
+                        <span className="rwb-muted-sm">
+                          {[item.author_username, timeText].filter(Boolean).join(' · ')}
+                        </span>
+                        <Badge size="sm" tone={item.kind === 'pdf' ? 'info' : 'neutral'}>
+                          {item.kind === 'pdf' ? 'PDF' : 'MD'}
+                        </Badge>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </aside>
+
+          <div className="rwb-rep-local-preview">
+            {!selected ? (
+              <StateView variant="empty" title="选择左侧研报开始阅读">
+                <p>团队研报均为只读快照；支持按标的筛选、在线阅读与下载原件。</p>
+              </StateView>
+            ) : (
+              <div className="rwb-rep-local-preview-doc">
+                <div className="rwb-rep-local-preview-head">
+                  <div className="rwb-stack-xs">
+                    <strong className="rwb-rep-local-preview-name" data-tooltip={selected.title}>
+                      {selected.title}
+                    </strong>
+                    <div className="rwb-action-row">
+                      <span className="rwb-muted-sm">
+                        {[
+                          selected.author_username ? `作者：${selected.author_username}` : null,
+                          formatSharedTemplateTime(selected.published_at) || null,
+                          formatLocalReportBytes(selected.size),
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                      {(selected.symbols || []).slice(0, 4).map((sym) => (
+                        <Badge key={sym} size="sm" tone="neutral">
+                          {sym}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="rwb-action-row">
+                    {selected.kind === 'markdown' && detail?.content ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => void copyText(detail.content || '', '研报正文')}
+                      >
+                        <ShellIcon name="copy" />
+                        <span>复制</span>
+                      </Button>
+                    ) : null}
+                    {downloadUrl ? (
+                      <a
+                        className="rwb-button"
+                        data-size="sm"
+                        data-variant="secondary"
+                        href={downloadUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        下载原件
+                      </a>
+                    ) : null}
+                    {canRevoke(selected) ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        data-revoke-team-report={selected.id}
+                        onClick={() => setRevokeTarget(selected)}
+                      >
+                        撤回
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+                {selected.summary ? (
+                  <p className="rwb-muted-sm">{selected.summary}</p>
+                ) : null}
+                {selected.kind === 'pdf' ? (
+                  pdfInlineUrl ? (
+                    <iframe className="rwb-rep-local-pdf" title={selected.title} src={pdfInlineUrl} />
+                  ) : (
+                    <StateView variant="error" title="无法构建 PDF 预览地址" />
+                  )
+                ) : detailLoading ? (
+                  <StateView variant="loading" layout="detail" title="正在读取研报内容…" />
+                ) : detailError ? (
+                  <StateView
+                    variant="error"
+                    title="读取失败"
+                    action={
+                      <Button size="sm" variant="secondary" onClick={() => void openReport(selected)}>
+                        重试
+                      </Button>
+                    }
+                  >
+                    <p>{detailError}</p>
+                  </StateView>
+                ) : (
+                  <div className="rwb-rep-local-markdown">
+                    <SafeMarkdown content={detail?.content || ''} />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <GlassModal
+        title="投稿团队研报 (Markdown)"
+        open={composeOpen}
+        size="md"
+        onClose={() => {
+          if (!composeBusy) setComposeOpen(false);
+        }}
+        footer={
+          <div className="rwb-action-row">
+            <Button size="sm" variant="ghost" disabled={composeBusy} onClick={() => setComposeOpen(false)}>
+              取消
+            </Button>
+            <Button
+              type="submit"
+              form="rwb-team-report-compose-form"
+              size="sm"
+              variant="primary"
+              pending={composeBusy}
+            >
+              发布研报
+            </Button>
+          </div>
+        }
+      >
+        <form id="rwb-team-report-compose-form" className="rwb-stack-sm" onSubmit={handleCompose}>
+          {composeError ? <StatusBanner tone="danger">{composeError}</StatusBanner> : null}
+          <Field label="研报标题" required>
+            {(attrs) => (
+              <input
+                {...attrs}
+                className="rwb-input"
+                type="text"
+                maxLength={140}
+                placeholder="例如：贵州茅台 2026Q3 业绩点评"
+                value={composeTitle}
+                onChange={(e) => setComposeTitle(e.currentTarget.value)}
+              />
+            )}
+          </Field>
+          <Field label="关联标的（可选）">
+            {(attrs) => (
+              <input
+                {...attrs}
+                className="rwb-input"
+                type="text"
+                placeholder="600519.SH, 000858.SZ"
+                value={composeSymbols}
+                onChange={(e) => setComposeSymbols(e.currentTarget.value)}
+              />
+            )}
+          </Field>
+          <Field label="一句话结论（可选）">
+            {(attrs) => (
+              <input
+                {...attrs}
+                className="rwb-input"
+                type="text"
+                maxLength={300}
+                value={composeSummary}
+                onChange={(e) => setComposeSummary(e.currentTarget.value)}
+              />
+            )}
+          </Field>
+          <Field label="可见分组（留空为全员可见）">
+            {(attrs) => (
+              <input
+                {...attrs}
+                className="rwb-input"
+                type="text"
+                placeholder="例如：大消费, 策略组"
+                value={composeGroups}
+                onChange={(e) => setComposeGroups(e.currentTarget.value)}
+              />
+            )}
+          </Field>
+          <Field label="研报正文 (Markdown)" required>
+            {(attrs) => (
+              <textarea
+                {...attrs}
+                className="rwb-textarea"
+                rows={8}
+                placeholder="粘贴研报正文（Markdown）…"
+                value={composeContent}
+                onChange={(e) => setComposeContent(e.currentTarget.value)}
+              />
+            )}
+          </Field>
+        </form>
+      </GlassModal>
+
+      <GlassModal
+        title="确认撤回研报"
+        open={Boolean(revokeTarget)}
+        size="sm"
+        onClose={() => {
+          if (!revokeBusy) setRevokeTarget(null);
+        }}
+        footer={
+          <div className="rwb-action-row">
+            <Button size="sm" variant="ghost" disabled={revokeBusy} onClick={() => setRevokeTarget(null)}>
+              取消
+            </Button>
+            <Button size="sm" variant="danger" pending={revokeBusy} onClick={() => void handleRevoke()}>
+              确认撤回
+            </Button>
+          </div>
+        }
+      >
+        <p className="rwb-muted-sm">
+          确定从团队研报中撤回「{revokeTarget?.title ?? ''}」？此操作不会影响您本机原文件。
+        </p>
+      </GlassModal>
     </div>
   );
 }
@@ -3437,11 +4180,11 @@ function HistoryTab({
 export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   const currentAccount = (
     globalThis as {
-      __RWB_ACCOUNT__?: { username?: string; role?: string; primary?: boolean };
+      __RWB_ACCOUNT__?: { id?: string; username?: string; role?: string; primary?: boolean };
     }
   ).__RWB_ACCOUNT__;
   const isAdmin = currentAccount?.role === 'admin';
-  const [topView, setTopView] = useState<'workflows' | 'local' | 'templates'>(() =>
+  const [topView, setTopView] = useState<'workflows' | 'local' | 'team' | 'templates'>(() =>
     props.allowed ? 'workflows' : 'local',
   );
   const [dispatchOpen, setDispatchOpen] = useState(false);
@@ -3463,10 +4206,12 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
         ? ([
             { value: 'workflows', label: '固定报告' },
             { value: 'local', label: '本机研报目录' },
+            { value: 'team', label: '团队研报' },
             { value: 'templates', label: '团队模板' },
           ] as const)
         : ([
             { value: 'local', label: '本机研报目录' },
+            { value: 'team', label: '团队研报' },
             { value: 'templates', label: '团队模板' },
           ] as const),
     [props.allowed],
@@ -3482,6 +4227,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
         options={topTabOptions}
         onChange={(next) => {
           if (next === 'workflows' && props.allowed) setTopView('workflows');
+          else if (next === 'team') setTopView('team');
           else if (next === 'templates') setTopView('templates');
           else setTopView('local');
         }}
@@ -3498,7 +4244,25 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
         aria-label="本机研报目录"
       >
         {topSwitcher}
-        <LocalReportsSection />
+        <LocalReportsSection onPublishedToTeam={() => setTopView('team')} />
+      </section>
+    );
+  }
+
+  if (topView === 'team') {
+    return (
+      <section
+        className="report-workspace rwb-reports-workspace"
+        data-rwb-react-reports="true"
+        data-report-workspace=""
+        aria-label="团队研报"
+      >
+        {topSwitcher}
+        <TeamReportsSection
+          isAdmin={isAdmin}
+          currentUserId={currentAccount?.id}
+          currentUsername={currentAccount?.username}
+        />
       </section>
     );
   }

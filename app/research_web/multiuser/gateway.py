@@ -17,7 +17,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import httpx
 from fastapi import FastAPI, Request
@@ -44,6 +44,7 @@ from ..documentation import DOCUMENT_NAMES
 from ..mcp_facade.config import MACHINE_PATHS
 from ..mcp_facade.config import enabled as mcp_feature_enabled
 from ..plugins import PluginError
+from ..shared_reports import SharedReportsError, SharedReportsStore
 from ..shared_templates import SharedTemplatesError, SharedTemplatesStore
 from ..shared_watchlists import SharedWatchlistsError, SharedWatchlistsStore
 from ..tenant_policy import ALLOW_CUSTOM_MODELS_HEADER
@@ -283,6 +284,18 @@ class TeamWatchlistPatch(StrictBody):
     symbols: list[Any] | None = Field(default=None, max_length=200)
 
 
+class TeamReportPublish(StrictBody):
+    title: str | None = Field(default=None, max_length=140)
+    summary: str = Field(default="", max_length=300)
+    symbols: list[str] = Field(default_factory=list, max_length=12)
+    target_groups: list[str] = Field(default_factory=list, max_length=20)
+    local_rel_path: str | None = Field(default=None, max_length=512)
+    kind: Literal["markdown", "pdf"] | None = None
+    filename: str = Field(default="", max_length=140)
+    content: str | None = None
+    content_base64: str | None = None
+
+
 class DiscoveryTrackingControl(StrictBody):
     action: Literal["refresh_status", "pause", "resume"]
     target_user_id: str | None = Field(default=None, min_length=1, max_length=128)
@@ -445,11 +458,13 @@ def create_gateway(
     quota_tracker = StorageQuotaTracker()
     templates_store = SharedTemplatesStore(accounts.root / "shared")
     watchlists_store = SharedWatchlistsStore(accounts.root / "shared")
+    reports_store = SharedReportsStore(accounts.root / "shared")
     alert_notifier = AdminAlertNotifier(accounts.root / "shared" / "admin_alerts.json")
     app.state.security_shield = shield
     app.state.quota_tracker = quota_tracker
     app.state.shared_templates = templates_store
     app.state.shared_watchlists = watchlists_store
+    app.state.shared_reports = reports_store
     app.state.admin_alerts = alert_notifier
 
     def _fire_admin_alert(event_type: str, dedupe_key: str, title: str, detail: str) -> None:
@@ -657,6 +672,10 @@ def create_gateway(
 
     @app.exception_handler(SharedWatchlistsError)
     async def shared_watchlists_error(request, exc):
+        return error(exc.code, exc.status, message=getattr(exc, "message", None))
+
+    @app.exception_handler(SharedReportsError)
+    async def shared_reports_error(request, exc):
         return error(exc.code, exc.status, message=getattr(exc, "message", None))
 
     @app.exception_handler(RequestValidationError)
@@ -2059,6 +2078,122 @@ def create_gateway(
         admin(request)
         await asyncio.to_thread(watchlists_store.delete_watchlist, pool_id)
         return {"ok": True, "deleted": True, "id": pool_id}
+
+    @app.get("/api/server/team-reports")
+    async def list_team_reports(request: Request, q: str = "", symbol: str = ""):
+        user = request.state.user
+        if user is None:
+            return error("login_required", 401)
+        gov = await asyncio.to_thread(accounts.get_user_governance, user.id)
+        items = await asyncio.to_thread(
+            reports_store.list_reports,
+            user_group=gov.get("user_group"),
+            is_admin=user.role == "admin",
+            query=q,
+            symbol=symbol,
+        )
+        return {"items": items}
+
+    @app.get("/api/server/team-reports/{report_id}")
+    async def get_team_report(report_id: str, request: Request, raw: int = 0, download: int = 0):
+        user = request.state.user
+        if user is None:
+            return error("login_required", 401)
+        gov = await asyncio.to_thread(accounts.get_user_governance, user.id)
+        meta, payload = await asyncio.to_thread(
+            reports_store.get_report,
+            report_id,
+            user_group=gov.get("user_group"),
+            is_admin=user.role == "admin",
+        )
+        filename = str(meta.get("filename") or f"{report_id}{meta.get('ext') or '.md'}")
+        disp_type = "attachment" if download == 1 else "inline"
+        ascii_name = re.sub(r"[^\x20-\x7e]", "_", filename).replace('"', "'")
+        content_disp = f"{disp_type}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}"
+        if raw == 1:
+            if meta.get("kind") == "pdf":
+                return Response(
+                    content=payload,
+                    media_type="application/pdf",
+                    headers={
+                        "Content-Disposition": content_disp,
+                        "X-Content-Type-Options": "nosniff",
+                        "X-Frame-Options": "SAMEORIGIN",
+                        "Content-Security-Policy": (
+                            "default-src 'self'; object-src 'self'; frame-ancestors 'self'"
+                        ),
+                    },
+                )
+            return PlainTextResponse(
+                content=payload.decode("utf-8", errors="replace"),
+                media_type="text/markdown; charset=utf-8",
+                headers={
+                    "Content-Disposition": content_disp,
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+        if meta.get("kind") == "pdf":
+            return dict(meta)
+        return {**meta, "content": payload.decode("utf-8", errors="replace")}
+
+    @app.post("/api/server/team-reports", status_code=201)
+    async def publish_team_report(body: TeamReportPublish, request: Request):
+        user = request.state.user
+        if user is None:
+            return error("login_required", 401)
+        kind = body.kind or "markdown"
+        filename = body.filename
+        content_text = body.content
+        content_b64 = body.content_base64
+        ext: str | None = None
+        if body.local_rel_path:
+            try:
+                local_result = await data_bridge.call_reports_task(
+                    user.id,
+                    "reports.read",
+                    {"rel_path": body.local_rel_path},
+                )
+            except DataBridgeError as exc:
+                return error(exc.code, LOCAL_REPORTS_ERROR_STATUS.get(exc.code, exc.status))
+            kind = str(local_result.get("kind") or "markdown")
+            filename = str(local_result.get("name") or Path(body.local_rel_path).name)
+            ext = Path(filename).suffix.lower() or None
+            if kind == "pdf":
+                content_b64 = str(local_result.get("content_base64") or "")
+                content_text = None
+            else:
+                content_text = str(local_result.get("content") or "")
+                content_b64 = None
+        elif filename:
+            ext = Path(filename).suffix.lower() or None
+        item = await asyncio.to_thread(
+            reports_store.publish_report,
+            title=body.title or "",
+            summary=body.summary,
+            symbols=body.symbols,
+            kind=kind,
+            ext=ext,
+            filename=filename,
+            content_text=content_text,
+            content_base64=content_b64,
+            target_groups=body.target_groups,
+            author_id=user.id,
+            author_username=user.username,
+        )
+        return {"ok": True, "item": item}
+
+    @app.delete("/api/server/team-reports/{report_id}")
+    async def delete_team_report(report_id: str, request: Request):
+        user = request.state.user
+        if user is None:
+            return error("login_required", 401)
+        await asyncio.to_thread(
+            reports_store.delete_report,
+            report_id,
+            actor_id=user.id,
+            is_admin=user.role == "admin",
+        )
+        return {"ok": True, "deleted": True, "id": report_id}
 
     @app.delete("/api/server/shared-templates/{template_id}")
     async def delete_shared_template(template_id: str, request: Request):

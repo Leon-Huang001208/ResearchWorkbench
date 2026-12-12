@@ -1349,6 +1349,7 @@ class DevPreviewMiddleware:
         ]
         from app.research_web.multiuser.alerts import AdminAlertNotifier
         from app.research_web.multiuser.data_bridge import LocalDataBridgeBroker
+        from app.research_web.shared_reports import SharedReportsStore
         from app.research_web.shared_watchlists import SharedWatchlistsStore
 
         self._dev_data_bridge = LocalDataBridgeBroker()
@@ -1356,6 +1357,7 @@ class DevPreviewMiddleware:
             sender=lambda _url, _payload: (True, "dev_preview_ok")
         )
         self._dev_watchlists_store = SharedWatchlistsStore(self.dev_home / "shared")
+        self._dev_reports_store = SharedReportsStore(self.dev_home / "shared")
         self._dev_mcp_connectivity: dict[str, dict[str, Any]] = {
             "dev-admin": {
                 "last_connected_at": round(now_ts - 180.0, 3),
@@ -3387,6 +3389,166 @@ class DevPreviewMiddleware:
                 pool_id = path.removeprefix("/api/server/team-watchlists/").strip()
                 self._dev_watchlists_store.delete_watchlist(pool_id)
                 await self._send_json_error(send, 200, {"ok": True, "deleted": True, "id": pool_id})
+                return
+        if path == "/api/server/team-reports" or path.startswith("/api/server/team-reports/"):
+            from urllib.parse import quote as _quote
+
+            from app.research_web.shared_reports import SharedReportsError
+
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            try:
+                if method == "GET" and path == "/api/server/team-reports":
+                    qs = parse_qs(
+                        working_scope.get("query_string", b"").decode("latin-1"),
+                        keep_blank_values=True,
+                    )
+                    q_val = (qs.get("q") or [""])[0]
+                    sym_val = (qs.get("symbol") or [""])[0]
+                    items = self._dev_reports_store.list_reports(
+                        user_group=dev_user.get("user_group"),
+                        is_admin=dev_user.get("role") == "admin",
+                        query=q_val,
+                        symbol=sym_val,
+                    )
+                    await self._send_json_error(send, 200, {"items": items, "dev_preview": True})
+                    return
+                if method == "GET" and path.startswith("/api/server/team-reports/"):
+                    rep_id = path.removeprefix("/api/server/team-reports/").strip()
+                    qs = parse_qs(
+                        working_scope.get("query_string", b"").decode("latin-1"),
+                        keep_blank_values=True,
+                    )
+                    raw_flag = (qs.get("raw") or ["0"])[0] == "1"
+                    dl_flag = (qs.get("download") or ["0"])[0] == "1"
+                    meta, payload = self._dev_reports_store.get_report(
+                        rep_id,
+                        user_group=dev_user.get("user_group"),
+                        is_admin=dev_user.get("role") == "admin",
+                    )
+                    if raw_flag:
+                        fname = str(meta.get("filename") or f"{rep_id}.md")
+                        disp_type = "attachment" if dl_flag else "inline"
+                        ascii_name = re.sub(r"[^\x20-\x7e]", "_", fname).replace('"', "'")
+                        cd = f"{disp_type}; filename=\"{ascii_name}\"; filename*=UTF-8''{_quote(fname)}"
+                        is_pdf = meta.get("kind") == "pdf"
+                        headers = [
+                            (
+                                b"content-type",
+                                b"application/pdf" if is_pdf else b"text/markdown; charset=utf-8",
+                            ),
+                            (b"content-disposition", cd.encode("ascii")),
+                            (b"x-content-type-options", b"nosniff"),
+                            (b"cache-control", b"no-store"),
+                            (b"content-length", str(len(payload)).encode("ascii")),
+                        ]
+                        if is_pdf:
+                            headers.extend(
+                                [
+                                    (b"x-frame-options", b"SAMEORIGIN"),
+                                    (
+                                        b"content-security-policy",
+                                        b"default-src 'self'; object-src 'self'; frame-ancestors 'self'",
+                                    ),
+                                ]
+                            )
+                        await send({"type": "http.response.start", "status": 200, "headers": headers})
+                        await send(
+                            {"type": "http.response.body", "body": payload, "more_body": False}
+                        )
+                        return
+                    if meta.get("kind") == "pdf":
+                        await self._send_json_error(send, 200, dict(meta))
+                    else:
+                        await self._send_json_error(
+                            send, 200, {**meta, "content": payload.decode("utf-8", errors="replace")}
+                        )
+                    return
+                if method == "POST" and path == "/api/server/team-reports":
+                    body = await self._read_json_body(receive)
+                    rel_path = str(body.get("local_rel_path") or "").strip()
+                    kind = str(body.get("kind") or "markdown")
+                    filename = str(body.get("filename") or "")
+                    content_text = body.get("content")
+                    content_b64 = body.get("content_base64")
+                    content_bytes: bytes | None = None
+                    ext: str | None = None
+                    if rel_path:
+                        uid = str(dev_user["id"])
+                        bridge_state = await self._dev_data_bridge.status(uid)
+                        if bridge_state.get("connected") and bridge_state.get("reports_mounted"):
+                            file_payload = await self._dev_data_bridge.call_reports_task(
+                                uid, "reports.read", {"rel_path": rel_path}
+                            )
+                            kind = str(file_payload.get("kind") or "markdown")
+                            filename = str(file_payload.get("name") or Path(rel_path).name)
+                            ext = Path(filename).suffix.lower() or None
+                            if kind == "pdf":
+                                content_b64 = str(file_payload.get("content_base64") or "")
+                                content_text = None
+                            else:
+                                content_text = str(file_payload.get("content") or "")
+                                content_b64 = None
+                        else:
+                            norm = self._validate_dev_report_rel_path(rel_path, allow_empty=False)
+                            entry = (
+                                self._dev_local_reports_tree["files"].get(norm) if norm else None
+                            )
+                            if entry is None:
+                                await self._send_json_error(
+                                    send,
+                                    404,
+                                    {"error": {"code": "file_not_found", "message": "file_not_found"}},
+                                )
+                                return
+                            kind = str(entry.get("kind") or "markdown")
+                            filename = str(entry.get("name") or Path(rel_path).name)
+                            ext = Path(filename).suffix.lower() or None
+                            if kind == "pdf":
+                                content_bytes = bytes(entry.get("_raw_bytes") or b"")
+                                content_text = None
+                                content_b64 = None
+                            else:
+                                content_text = str(entry.get("content") or "")
+                                content_b64 = None
+                    elif filename:
+                        ext = Path(filename).suffix.lower() or None
+                    item = self._dev_reports_store.publish_report(
+                        title=str(body.get("title") or ""),
+                        summary=str(body.get("summary") or ""),
+                        symbols=list(body.get("symbols") or []),
+                        kind=kind,
+                        ext=ext,
+                        filename=filename,
+                        content_text=content_text if isinstance(content_text, str) else None,
+                        content_base64=content_b64 if isinstance(content_b64, str) else None,
+                        content_bytes=content_bytes,
+                        target_groups=list(body.get("target_groups") or []),
+                        author_id=str(dev_user["id"]),
+                        author_username=str(dev_user.get("username") or "admin"),
+                    )
+                    await self._send_json_error(
+                        send, 201, {"ok": True, "item": item, "dev_preview": True}
+                    )
+                    return
+                if method == "DELETE" and path.startswith("/api/server/team-reports/"):
+                    rep_id = path.removeprefix("/api/server/team-reports/").strip()
+                    self._dev_reports_store.delete_report(
+                        rep_id,
+                        actor_id=str(dev_user["id"]),
+                        is_admin=dev_user.get("role") == "admin",
+                    )
+                    await self._send_json_error(
+                        send, 200, {"ok": True, "deleted": True, "id": rep_id}
+                    )
+                    return
+            except SharedReportsError as exc:
+                await self._send_json_error(
+                    send, exc.status, {"error": {"code": exc.code, "message": exc.message}}
+                )
                 return
         if path == "/api/server/shared-templates" or path.startswith(
             "/api/server/shared-templates/"

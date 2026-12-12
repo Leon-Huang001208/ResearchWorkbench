@@ -2965,3 +2965,22 @@ export interface LocalReportFileResponse {
   content_base64?: string;
 }
 
+export interface TeamReportItem {
+  id: string;
+  title: string;
+  summary?: string;
+  symbols?: string[];
+  kind: 'markdown' | 'pdf';
+  ext?: string;
+  filename?: string;
+  size?: number;
+  author_id?: string;
+  author_username?: string;
+  target_groups?: string[];
+  published_at?: number | null;
+}
+
+export interface TeamReportDetailResponse extends TeamReportItem {
+  content?: string;
+}
+
