@@ -1312,7 +1312,6 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
   const [teamPoolsError, setTeamPoolsError] = useState('');
   const [teamCreating, setTeamCreating] = useState(false);
   const [teamPoolName, setTeamPoolName] = useState('');
-  const [teamPoolGroups, setTeamPoolGroups] = useState('');
   const [teamPoolSymbols, setTeamPoolSymbols] = useState('');
   const [teamPoolBusy, setTeamPoolBusy] = useState(false);
 
@@ -1356,10 +1355,6 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
         .split(/[\s,，;；]+/)
         .map((s) => s.trim())
         .filter(Boolean);
-      const targetGroups = teamPoolGroups
-        .split(/[,，;；]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
       const res = await fetch(`${base}/api/server/team-watchlists`, {
         method: 'POST',
         credentials: 'same-origin',
@@ -1367,7 +1362,6 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
         body: JSON.stringify({
           name: teamPoolName.trim(),
           symbols,
-          target_groups: targetGroups,
         }),
       });
       if (!res.ok) {
@@ -1375,7 +1369,6 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
         return;
       }
       setTeamPoolName('');
-      setTeamPoolGroups('');
       setTeamPoolSymbols('');
       setTeamCreating(false);
       await loadTeamPools();
@@ -2782,7 +2775,7 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
             {teamPoolsError ? <StatusBanner tone="danger">{teamPoolsError}</StatusBanner> : null}
             {(globalThis as { __RWB_USER_ROLE__?: string }).__RWB_USER_ROLE__ === 'admin' ? (
               <div className="rwb-acct-group-head">
-                <span className="rwb-acct-meta">管理员发布的公共覆盖池按分组对成员只读可见。</span>
+                <span className="rwb-acct-meta">管理员发布的公共标的池对全部成员只读可见。</span>
                 <Button
                   size="sm"
                   variant="secondary"
@@ -2803,13 +2796,6 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
                     placeholder="标的池名称（如：核心股票池）"
                     value={teamPoolName}
                     onChange={(e) => setTeamPoolName(e.target.value)}
-                  />
-                  <input
-                    className="rwb-acct-input"
-                    type="text"
-                    placeholder="可见分组（逗号分隔，留空表示全员可见）"
-                    value={teamPoolGroups}
-                    onChange={(e) => setTeamPoolGroups(e.target.value)}
                   />
                   <input
                     className="rwb-acct-input"
@@ -2841,15 +2827,6 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
                         <Badge size="sm" tone="neutral">
                           {pool.symbols.length} 只
                         </Badge>
-                        {pool.target_groups && pool.target_groups.length > 0 ? (
-                          <Badge size="sm" tone="info">
-                            {pool.target_groups.join(' / ')}
-                          </Badge>
-                        ) : (
-                          <Badge size="sm" tone="neutral">
-                            全员
-                          </Badge>
-                        )}
                       </div>
                       <div className="rwb-acct-meta rwb-acct-mono">
                         {pool.symbols.slice(0, 12).map((s) => s.symbol).join(' · ') || '空'}

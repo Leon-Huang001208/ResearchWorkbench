@@ -765,7 +765,6 @@ function LocalReportsSection({ onPublishedToTeam }: { onPublishedToTeam?: () => 
   const [shareTitle, setShareTitle] = useState('');
   const [shareSymbols, setShareSymbols] = useState('');
   const [shareSummary, setShareSummary] = useState('');
-  const [shareGroups, setShareGroups] = useState('');
   const [shareBusy, setShareBusy] = useState(false);
   const [shareError, setShareError] = useState('');
   const listReqRef = useRef(0);
@@ -778,7 +777,6 @@ function LocalReportsSection({ onPublishedToTeam }: { onPublishedToTeam?: () => 
     setShareTitle(stem || entry.name);
     setShareSymbols('');
     setShareSummary('');
-    setShareGroups('');
     setShareError('');
     setShareOpen(true);
   };
@@ -798,10 +796,6 @@ function LocalReportsSection({ onPublishedToTeam }: { onPublishedToTeam?: () => 
         .split(/[\s,，;；]+/)
         .map((s) => s.trim().toUpperCase())
         .filter(Boolean);
-      const targetGroups = shareGroups
-        .split(/[\s,，;；]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
       const res = await fetch(withReportsBase('/api/server/team-reports'), {
         method: 'POST',
         credentials: 'same-origin',
@@ -810,7 +804,6 @@ function LocalReportsSection({ onPublishedToTeam }: { onPublishedToTeam?: () => 
           title,
           summary: shareSummary.trim(),
           symbols,
-          target_groups: targetGroups,
           local_rel_path: selectedEntry.rel_path,
         }),
       });
@@ -1368,18 +1361,6 @@ function LocalReportsSection({ onPublishedToTeam }: { onPublishedToTeam?: () => 
               />
             )}
           </Field>
-          <Field label="可见分组（留空为全员可见）">
-            {(attrs) => (
-              <input
-                {...attrs}
-                className="rwb-input"
-                type="text"
-                placeholder="例如：大科技, 量化组"
-                value={shareGroups}
-                onChange={(e) => setShareGroups(e.currentTarget.value)}
-              />
-            )}
-          </Field>
         </form>
       </GlassModal>
     </div>
@@ -1408,7 +1389,6 @@ function TeamReportsSection({
   const [composeTitle, setComposeTitle] = useState('');
   const [composeSymbols, setComposeSymbols] = useState('');
   const [composeSummary, setComposeSummary] = useState('');
-  const [composeGroups, setComposeGroups] = useState('');
   const [composeContent, setComposeContent] = useState('');
   const [composeBusy, setComposeBusy] = useState(false);
   const [composeError, setComposeError] = useState('');
@@ -1555,10 +1535,6 @@ function TeamReportsSection({
         .split(/[\s,，;；]+/)
         .map((s) => s.trim().toUpperCase())
         .filter(Boolean);
-      const targetGroups = composeGroups
-        .split(/[\s,，;；]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
       const res = await fetch(withReportsBase('/api/server/team-reports'), {
         method: 'POST',
         credentials: 'same-origin',
@@ -1567,7 +1543,6 @@ function TeamReportsSection({
           title,
           summary: composeSummary.trim(),
           symbols,
-          target_groups: targetGroups,
           kind: 'markdown',
           filename: `${title}.md`,
           content,
@@ -1585,7 +1560,6 @@ function TeamReportsSection({
       setComposeTitle('');
       setComposeSymbols('');
       setComposeSummary('');
-      setComposeGroups('');
       setComposeContent('');
       notifyToast(`已发布「${title}」到团队研报`, { tone: 'success' });
       await loadReports({ silent: true });
@@ -1909,18 +1883,6 @@ function TeamReportsSection({
                 maxLength={300}
                 value={composeSummary}
                 onChange={(e) => setComposeSummary(e.currentTarget.value)}
-              />
-            )}
-          </Field>
-          <Field label="可见分组（留空为全员可见）">
-            {(attrs) => (
-              <input
-                {...attrs}
-                className="rwb-input"
-                type="text"
-                placeholder="例如：大消费, 策略组"
-                value={composeGroups}
-                onChange={(e) => setComposeGroups(e.currentTarget.value)}
               />
             )}
           </Field>

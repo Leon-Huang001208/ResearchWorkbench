@@ -206,7 +206,6 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
   // Unified Member Management Drawer
   const [drawerUserId, setDrawerUserId] = useState<string | null>(null);
   const [drawerEmail, setDrawerEmail] = useState('');
-  const [drawerGroup, setDrawerGroup] = useState('');
   const [drawerQuotaMb, setDrawerQuotaMb] = useState('500');
   const [drawerAllowMcp, setDrawerAllowMcp] = useState(true);
   const [drawerAllowCustomModels, setDrawerAllowCustomModels] = useState(true);
@@ -354,7 +353,6 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
   const openManageDrawer = (user: ServerUserItem) => {
     setDrawerUserId(user.id);
     setDrawerEmail(user.email || '');
-    setDrawerGroup(user.user_group || '');
     const quotaMb =
       typeof user.quota_bytes === 'number' && user.quota_bytes > 0
         ? Math.max(50, Math.round(user.quota_bytes / (1024 * 1024)))
@@ -404,8 +402,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
       if (!q) return true;
       return (
         u.username.toLowerCase().includes(q) ||
-        (u.email || '').toLowerCase().includes(q) ||
-        (u.user_group || '').toLowerCase().includes(q)
+        (u.email || '').toLowerCase().includes(q)
       );
     });
   }, [users, searchQuery, statusFilter]);
@@ -493,7 +490,6 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
     const govBody: Record<string, unknown> = {
       quota_mb: parsedQuota,
       allow_custom_models: drawerAllowCustomModels,
-      user_group: drawerGroup.trim() || null,
     };
     if (!isPrimary) {
       govBody.allow_mcp_harness = drawerAllowMcp;
@@ -744,8 +740,8 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
               <ShellIcon name="search" />
               <input
                 type="search"
-                aria-label="搜索用户名、邮箱或分组"
-                placeholder="搜索用户名、邮箱或分组…"
+                aria-label="搜索用户名或邮箱"
+                placeholder="搜索用户名或邮箱…"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.currentTarget.value)}
               />
@@ -841,14 +837,11 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                     <div className="rwb-sp-row-copy">
                       <span className="rwb-sp-row-title rwb-sp-account-name-line">
                         <span>{user.username}</span>
-                        {isPrimary ? (
-                          <Badge size="sm" tone="info">主控</Badge>
-                        ) : user.role === 'admin' ? (
-                          <Badge size="sm" tone="neutral">管理员</Badge>
-                        ) : null}
-                        {user.user_group ? (
-                          <Badge size="sm" tone="neutral">{user.user_group}</Badge>
-                        ) : null}
+                        {user.role === 'admin' ? (
+                          <Badge size="sm" tone="info">管理员</Badge>
+                        ) : (
+                          <Badge size="sm" tone="neutral">用户</Badge>
+                        )}
                         {user.must_change_password ? (
                           <Badge size="sm" tone="warning">待改密</Badge>
                         ) : null}
@@ -1038,7 +1031,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
             {/* Section 1: Basic Profile & Governance */}
             <form className="rwb-sp-group" onSubmit={handleSaveDrawerProfile}>
               <div className="rwb-sp-group-header">
-                <h3 className="rwb-sp-group-title">资料、分组与权限</h3>
+                <h3 className="rwb-sp-group-title">资料与权限</h3>
                 <Button size="sm" variant="primary" type="submit" pending={drawerSavingProfile}>
                   保存更改
                 </Button>
@@ -1056,18 +1049,6 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                           placeholder="留空可清除绑定"
                           value={drawerEmail}
                           onChange={(e) => setDrawerEmail(e.currentTarget.value)}
-                        />
-                      )}
-                    </Field>
-                    <Field label="成员分组" description="决定可见的团队模板、团队股票池与分组研报。">
-                      {(attrs) => (
-                        <input
-                          {...attrs}
-                          type="text"
-                          maxLength={32}
-                          placeholder="例如：大科技、大消费、量化组"
-                          value={drawerGroup}
-                          onChange={(e) => setDrawerGroup(e.currentTarget.value)}
                         />
                       )}
                     </Field>
