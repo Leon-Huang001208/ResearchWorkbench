@@ -4475,6 +4475,7 @@ function ChartPreferencesTab({
     customPresets.find(
       (p) => p.id === (activePresetId && activePresetId !== 'default' ? activePresetId : editingPresetId),
     ) || null;
+  const effectivePresetId = selectedCustomPreset ? selectedCustomPreset.id : 'default';
   const presetDirty = Boolean(selectedCustomPreset && activePresetId !== selectedCustomPreset.id);
 
   const updateSelectedPreset = () => {
@@ -4552,10 +4553,11 @@ function ChartPreferencesTab({
         <div className="rwb-sp-card">
           <div className="rwb-sp-preset-row">
             <div className="rwb-sp-preset-list" role="group" aria-label="图表配置方案">
-              <div className={`rwb-sp-preset-pill${activePresetId === 'default' ? ' is-active' : ''}`}>
+              <div className={`rwb-sp-preset-pill${effectivePresetId === 'default' ? ' is-active' : ''}`}>
                 <button
                   type="button"
                   className="rwb-sp-preset-select"
+                  aria-pressed={effectivePresetId === 'default'}
                   onClick={() => applyPresetConfig(defaultChartSnapshot)}
                 >
                   默认配置
@@ -4564,11 +4566,12 @@ function ChartPreferencesTab({
               {customPresets.map((preset) => (
                 <div
                   key={preset.id}
-                  className={`rwb-sp-preset-pill${activePresetId === preset.id || editingPresetId === preset.id ? ' is-active' : ''}`}
+                  className={`rwb-sp-preset-pill${effectivePresetId === preset.id ? ' is-active' : ''}`}
                 >
                   <button
                     type="button"
                     className="rwb-sp-preset-select"
+                    aria-pressed={effectivePresetId === preset.id}
                     onClick={() => applyPresetConfig(preset.config, preset.id)}
                   >
                     {preset.name}
@@ -4662,7 +4665,7 @@ function ChartPreferencesTab({
           <h2 className="rwb-sp-group-title">技术指标</h2>
           <div className="rwb-sp-ind-legend" aria-hidden="true">
             <span className="rwb-sp-ind-legend-item">
-              <span className="rwb-sp-ind-dot" />
+              <ShellIcon name="check" className="rwb-sp-ind-check" />
               <span>默认展开副图</span>
             </span>
           </div>
@@ -4681,10 +4684,11 @@ function ChartPreferencesTab({
                     type="button"
                     role="tab"
                     aria-selected={active}
+                    aria-label={inPanels ? `${def.name}（默认展开副图）` : def.name}
                     className={`rwb-sp-chip-toggle rwb-sp-ind-chip${isFavorite ? ' is-fav' : ' is-other'}${active ? ' is-checked' : ''}`}
                     onClick={() => setActiveIndicatorId(def.id)}
                   >
-                    {inPanels ? <span className="rwb-sp-ind-dot" aria-label="默认展开" /> : null}
+                    {inPanels ? <ShellIcon name="check" className="rwb-sp-ind-check" /> : null}
                     <span>{def.name}</span>
                   </button>
                 );

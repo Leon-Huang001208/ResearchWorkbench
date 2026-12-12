@@ -47,7 +47,7 @@ test('M1: settings-panel.css converts all interactive primary CTAs to --action t
   // Decorative & indicator fills keep --accent
   assert.match(css, /\.rwb-toggle input:checked \+ \.rwb-toggle-track\s*\{[^}]*background:\s*var\(--accent\)/s);
   assert.match(css, /\.rwb-sp-mode-composer-dot\s*\{[^}]*background:\s*var\(--accent\)/s);
-  assert.match(css, /\.rwb-sp-ind-dot\s*\{[^}]*background:\s*var\(--accent\)/s);
+  assert.match(css, /\.rwb-sp-ind-check\s*\{[^}]*color:\s*var\(--accent\)/s);
   assert.match(css, /\.rwb-sp-ops-range-btn\.is-active::after\s*\{[^}]*background:\s*var\(--accent\)/s);
   assert.match(css, /\.rwb-sp-prog-bar a\.rwb-sp-seg-btn\.is-active::after\s*\{[^}]*background:\s*var\(--accent\)/s);
 

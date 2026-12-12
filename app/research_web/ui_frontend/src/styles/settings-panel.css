@@ -143,8 +143,8 @@
   border-radius: var(--radius-xl, 1rem);
   border: 0;
   background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 47%), transparent);
-  -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 10px)) saturate(var(--rwb-glass-sat, 172%)) brightness(var(--rwb-glass-bright, 1.036));
-  backdrop-filter: blur(var(--rwb-glass-blur, 10px)) saturate(var(--rwb-glass-sat, 172%)) brightness(var(--rwb-glass-bright, 1.036));
+  -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 0.625rem)) saturate(var(--rwb-glass-sat, 172%)) brightness(var(--rwb-glass-bright, 1.036));
+  backdrop-filter: blur(var(--rwb-glass-blur, 0.625rem)) saturate(var(--rwb-glass-sat, 172%)) brightness(var(--rwb-glass-bright, 1.036));
   box-shadow: var(--glass-shadow);
   overflow: hidden;
   animation: rwb-sheet-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -665,8 +665,8 @@
   border: 0;
   border-radius: var(--radius-menu);
   background: color-mix(in srgb, var(--surface) 96%, transparent);
-  -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 16px)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
-  backdrop-filter: blur(var(--rwb-glass-blur, 16px)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
+  -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
+  backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
   box-shadow: var(--glass-shadow);
   transform-origin: top left;
   animation: rwb-dropdown-tight-in var(--duration-fast, 140ms) var(--glass-ease) both;
@@ -1952,13 +1952,12 @@
   gap: 0.4375rem;
 }
 
-/* Zero-dot policy: slim horizontal accent anchor bar instead of glowing dot */
-.rwb-sp-ind-dot {
-  inline-size: 0.5rem;
-  block-size: 2px;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  box-shadow: none;
+/* Zero-dot policy: subtle accent check mark for default-expanded indicator panels */
+.rwb-sp-ind-check {
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
+  color: var(--accent);
+  stroke-width: 2;
   flex-shrink: 0;
 }
 
@@ -5137,8 +5136,8 @@ svg.rwb-sp-channel-quick-icon {
   border-radius: var(--radius-lg);
   border: 0;
   background: color-mix(in srgb, var(--surface) 96%, transparent);
-  -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 16px)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
-  backdrop-filter: blur(var(--rwb-glass-blur, 16px)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
+  -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
+  backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
   box-shadow: var(--glass-shadow);
   padding: var(--space-1-5);
   z-index: 20;
