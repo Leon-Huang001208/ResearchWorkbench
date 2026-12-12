@@ -3774,6 +3774,12 @@ svg.rwb-sp-channel-quick-icon {
   color: var(--text);
 }
 
+.rwb-sp-btn .ui-icon {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  flex-shrink: 0;
+}
+
 .rwb-sp-btn.is-icon {
   inline-size: 2rem;
   block-size: 2rem;
@@ -5940,9 +5946,9 @@ svg.rwb-sp-channel-quick-icon {
   flex-shrink: 0;
 }
 
+.rwb-users-dot,
 .rwb-users-dot.is-online {
-  background: var(--accent);
-  opacity: 1;
+  display: none;
 }
 
 .rwb-users-link-btn {
@@ -5950,23 +5956,21 @@ svg.rwb-sp-channel-quick-icon {
   align-items: center;
   justify-content: flex-end;
   padding: var(--space-0-5) var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
+  border: 0;
+  border-radius: var(--radius-md);
   background: transparent;
-  color: var(--text);
+  color: var(--muted);
   font-size: var(--text-xs);
   cursor: pointer;
   white-space: nowrap;
   transition: background-color var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard);
 }
 
 .rwb-users-link-btn:hover:not(:disabled),
 .rwb-users-link-btn:focus-visible:not(:disabled) {
   background: var(--hover);
-  border-color: var(--accent);
-  color: var(--accent);
+  color: var(--text);
 }
 
 .rwb-users-storage {

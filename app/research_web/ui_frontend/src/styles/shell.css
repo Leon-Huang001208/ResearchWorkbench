@@ -182,6 +182,12 @@
   outline: none;
 }
 
+.rwb-button .ui-icon {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  flex-shrink: 0;
+}
+
 .rwb-button[data-size='sm'] {
   min-height: var(--space-7);
   padding: var(--space-0-5) var(--space-2-5);
@@ -4654,8 +4660,8 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
 .rwb-topbar-info-btn.is-active,
 #app .app-shell .topbar .rwb-topbar-info-btn.is-active {
   opacity: 1;
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
+  background: var(--hover);
 }
 
 .rwb-topbar-info-btn:active,
