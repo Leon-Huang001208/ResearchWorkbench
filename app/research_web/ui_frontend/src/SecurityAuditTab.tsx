@@ -780,23 +780,27 @@ export function SecurityAuditTab({
                   </div>
                   <div className="rwb-sp-row-control">
                     {alertConfig.webhook_configured ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        pending={alertTesting}
+                      <button
+                        type="button"
+                        className="rwb-sp-btn is-icon"
+                        aria-label={alertTesting ? '发送中…' : '发送测试'}
+                        data-tooltip={alertTesting ? '发送中…' : '发送测试'}
+                        disabled={alertTesting}
                         onClick={() => void handleTestAlert()}
                       >
-                        发送测试
-                      </Button>
+                        <ShellIcon name={alertTesting ? 'spinner' : 'send'} />
+                      </button>
                     ) : null}
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      pending={alertSaving}
+                    <button
+                      type="button"
+                      className="rwb-sp-btn is-icon is-primary"
+                      aria-label={alertSaving ? '保存中…' : '保存'}
+                      data-tooltip={alertSaving ? '保存中…' : '保存'}
+                      disabled={alertSaving}
                       onClick={() => void handleSaveAlertConfig()}
                     >
-                      保存
-                    </Button>
+                      <ShellIcon name={alertSaving ? 'spinner' : 'save'} />
+                    </button>
                   </div>
                 </div>
               </div>

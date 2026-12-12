@@ -2820,21 +2820,25 @@ function ModelSettingsTab({
               {editingItem && !editingItem.active ? (
                 <button
                   type="button"
-                  className="rwb-sp-btn"
+                  className="rwb-sp-btn is-icon"
+                  aria-label="设为当前"
+                  data-tooltip="设为当前"
                   disabled={locked || Boolean(editingItem.uncertain)}
                   onClick={() => void handleActivateProfile(editingItem.id)}
                 >
-                  设为当前
+                  <ShellIcon name="check" />
                 </button>
               ) : null}
               {editingItem && editingItem.active ? (
                 <button
                   type="button"
-                  className="rwb-sp-btn"
+                  className="rwb-sp-btn is-icon"
+                  aria-label="测试生成"
+                  data-tooltip="测试生成"
                   disabled={locked}
                   onClick={() => void handleTestGeneration()}
                 >
-                  测试生成
+                  <ShellIcon name="zap" />
                 </button>
               ) : null}
               {editingItem && !keyless && editingItem.credential_configured ? (
@@ -2850,14 +2854,16 @@ function ModelSettingsTab({
                 ) : (
                   <button
                     type="button"
-                    className="rwb-sp-btn"
+                    className="rwb-sp-btn is-icon"
+                    aria-label="清除凭据"
+                    data-tooltip="清除凭据"
                     disabled={mutationLocked}
                     onClick={() => {
                       setConfirmClearId(editingItem.id);
                       setConfirmRemoveId(null);
                     }}
                   >
-                    清除凭据
+                    <ShellIcon name="key" />
                   </button>
                 )
               ) : null}
@@ -2874,14 +2880,16 @@ function ModelSettingsTab({
                 ) : (
                   <button
                     type="button"
-                    className="rwb-sp-btn is-danger"
+                    className="rwb-sp-btn is-icon is-danger"
+                    aria-label="移除"
+                    data-tooltip="移除"
                     disabled={mutationLocked}
                     onClick={() => {
                       setConfirmRemoveId(editingItem.id);
                       setConfirmClearId(null);
                     }}
                   >
-                    移除
+                    <ShellIcon name="trash" />
                   </button>
                 )
               ) : null}
@@ -2889,7 +2897,9 @@ function ModelSettingsTab({
             <div className="rwb-sp-channel-actions">
               <button
                 type="button"
-                className="rwb-sp-btn"
+                className="rwb-sp-btn is-icon"
+                aria-label="取消"
+                data-tooltip="取消"
                 disabled={profileBusy}
                 onClick={() => {
                   setAdding(false);
@@ -2898,15 +2908,17 @@ function ModelSettingsTab({
                   setConfirmClearId(null);
                 }}
               >
-                取消
+                <ShellIcon name="close" />
               </button>
               <button
                 type="button"
-                className="rwb-sp-btn is-primary"
+                className="rwb-sp-btn is-icon is-primary"
+                aria-label={profileBusy ? '保存中…' : '保存连接'}
+                data-tooltip={profileBusy ? '保存中…' : '保存连接'}
                 disabled={mutationLocked}
                 onClick={() => void handleSaveProfile(editingItem?.id || null, false)}
               >
-                {profileBusy ? '保存中…' : '保存连接'}
+                <ShellIcon name={profileBusy ? 'spinner' : 'save'} />
               </button>
             </div>
           </div>
@@ -3885,21 +3897,25 @@ function NotificationChannelsTab({
                             </span>
                             <button
                               type="button"
-                              className="rwb-sp-btn"
+                              className="rwb-sp-btn is-icon"
+                              aria-label={isTesting ? '测试中…' : '测试连接'}
+                              data-tooltip={isTesting ? '测试中…' : '测试连接'}
                               data-channel-test={item.id}
                               disabled={Boolean(testingChannelId) || isDeleting}
                               onClick={() => void handleTestChannel(item)}
                             >
-                              {isTesting ? '测试中…' : '测试'}
+                              <ShellIcon name={isTesting ? 'spinner' : 'zap'} />
                             </button>
                             <button
                               type="button"
-                              className="rwb-sp-btn"
+                              className="rwb-sp-btn is-icon"
+                              aria-label="编辑"
+                              data-tooltip="编辑"
                               data-channel-edit={item.id}
                               disabled={isTesting || isDeleting}
                               onClick={() => startEditChannel(item)}
                             >
-                              编辑
+                              <ShellIcon name="edit" />
                             </button>
                             {isConfirmingDelete ? (
                               <>
@@ -3914,18 +3930,22 @@ function NotificationChannelsTab({
                                 </button>
                                 <button
                                   type="button"
-                                  className="rwb-sp-btn"
+                                  className="rwb-sp-btn is-icon"
+                                  aria-label="取消"
+                                  data-tooltip="取消"
                                   data-channel-delete-cancel={item.id}
                                   disabled={isDeleting}
                                   onClick={() => setConfirmDeleteId(null)}
                                 >
-                                  取消
+                                  <ShellIcon name="close" />
                                 </button>
                               </>
                             ) : (
                               <button
                                 type="button"
-                                className="rwb-sp-btn is-danger"
+                                className="rwb-sp-btn is-icon is-danger"
+                                aria-label="删除"
+                                data-tooltip="删除"
                                 data-channel-delete={item.id}
                                 disabled={Boolean(deletingChannelId) || isTesting}
                                 onClick={() => {
@@ -3933,7 +3953,7 @@ function NotificationChannelsTab({
                                   setConfirmDeleteId(item.id);
                                 }}
                               >
-                                删除
+                                <ShellIcon name="trash" />
                               </button>
                             )}
                           </div>
@@ -4182,11 +4202,23 @@ function NotificationChannelsTab({
 
             <div className="rwb-sp-form-footer">
               <div className="rwb-sp-subactions-left">
-                <button type="submit" className="rwb-sp-btn is-primary" disabled={deliveryChannels.saving}>
-                  {deliveryChannels.saving ? '保存中…' : editingId ? '保存修改' : '创建渠道'}
+                <button
+                  type="submit"
+                  className="rwb-sp-btn is-icon is-primary"
+                  aria-label={deliveryChannels.saving ? '保存中…' : editingId ? '保存修改' : '创建渠道'}
+                  data-tooltip={deliveryChannels.saving ? '保存中…' : editingId ? '保存修改' : '创建渠道'}
+                  disabled={deliveryChannels.saving}
+                >
+                  <ShellIcon name={deliveryChannels.saving ? 'spinner' : 'save'} />
                 </button>
-                <button type="button" className="rwb-sp-btn" onClick={() => resetChannelEditor(true)}>
-                  取消
+                <button
+                  type="button"
+                  className="rwb-sp-btn is-icon"
+                  aria-label="取消"
+                  data-tooltip="取消"
+                  onClick={() => resetChannelEditor(true)}
+                >
+                  <ShellIcon name="close" />
                 </button>
               </div>
             </div>
@@ -5905,19 +5937,27 @@ function DataSourceInlineEditor({
         <div className="rwb-sp-subactions">
           <div className="rwb-sp-subactions-left">
             {hasExplicitSaveForm ? (
-              <button type="submit" className="rwb-sp-btn is-primary" disabled={busy || !canSave}>
-                保存
+              <button
+                type="submit"
+                className="rwb-sp-btn is-icon is-primary"
+                aria-label="保存"
+                data-tooltip="保存"
+                disabled={busy || !canSave}
+              >
+                <ShellIcon name="save" />
               </button>
             ) : null}
             {canTestConnection ? (
               <button
                 type="button"
-                className="rwb-sp-btn"
+                className="rwb-sp-btn is-icon"
+                aria-label={busy ? '测试中…' : '测试连接'}
+                data-tooltip={busy ? '测试中…' : '测试连接'}
                 data-verify-source-auth={isVerifyAuthSource ? source.id : undefined}
                 data-connection-probe={!isVerifyAuthSource ? source.id : undefined}
                 disabled={busy}
               >
-                {busy ? '测试中…' : '测试连接'}
+                <ShellIcon name={busy ? 'spinner' : 'zap'} />
               </button>
             ) : null}
           </div>
@@ -5938,22 +5978,26 @@ function DataSourceInlineEditor({
                 </button>
                 <button
                   type="button"
-                  className="rwb-sp-btn"
+                  className="rwb-sp-btn is-icon"
+                  aria-label="取消"
+                  data-tooltip="取消"
                   disabled={busy}
                   onClick={() => setConfirmingRemove(false)}
                 >
-                  取消
+                  <ShellIcon name="close" />
                 </button>
               </div>
             ) : (
               <button
                 type="button"
-                className="rwb-sp-btn is-danger"
+                className="rwb-sp-btn is-icon is-danger"
+                aria-label="移除"
+                data-tooltip="移除"
                 data-connection-remove-trigger={source.id}
                 disabled={busy}
                 onClick={() => setConfirmingRemove(true)}
               >
-                移除
+                <ShellIcon name="trash" />
               </button>
             )
           ) : null}
@@ -6949,11 +6993,18 @@ function KnowledgeAndStorageTab({
                   </div>
                   <div className="rwb-sp-subactions">
                     <div className="rwb-sp-subactions-left">
-                      <button type="submit" className="rwb-sp-btn is-primary" disabled={warehouseBusy}>
-                        保存配置
+                      <button
+                        type="submit"
+                        className="rwb-sp-btn is-icon is-primary"
+                        aria-label="保存配置"
+                        data-tooltip="保存配置"
+                        disabled={warehouseBusy}
+                      >
+                        <ShellIcon name={warehouseBusy ? 'spinner' : 'save'} />
                       </button>
                       <RefreshButton
                         size="sm"
+                        iconOnly
                         label="刷新状态"
                         loading={Boolean(warehouseBusy)}
                         disabled={warehouseBusy}
@@ -7491,11 +7542,18 @@ function LocalIntegrationsTab({
                     </div>
                     <div className="rwb-sp-subactions">
                       <div className="rwb-sp-subactions-left">
-                        <button type="submit" className="rwb-sp-btn is-primary" disabled={busy}>
-                          保存配置
+                        <button
+                          type="submit"
+                          className="rwb-sp-btn is-icon is-primary"
+                          aria-label="保存配置"
+                          data-tooltip="保存配置"
+                          disabled={busy}
+                        >
+                          <ShellIcon name={busy ? 'spinner' : 'save'} />
                         </button>
                         <RefreshButton
                           size="sm"
+                          iconOnly
                           label="刷新诊断"
                           loading={Boolean(busy)}
                           disabled={busy}

@@ -1668,11 +1668,10 @@
 }
 
 .rwb-sp-ds-nested {
-  border-top: 1px solid var(--line);
-  background: color-mix(in srgb, var(--canvas) 35%, var(--surface));
-  border-bottom-left-radius: calc(var(--radius-lg) - 1px);
-  border-bottom-right-radius: calc(var(--radius-lg) - 1px);
-  overflow: hidden;
+  border-top: 0;
+  background: transparent;
+  border-radius: 0;
+  overflow: visible;
 }
 
 .rwb-sp-ds-nested.is-scrollable {
@@ -1685,11 +1684,10 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1-5);
-  padding: var(--space-2-5) var(--space-3-5, 0.875rem);
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
-  border-top-left-radius: calc(var(--radius-lg) - 1px);
-  border-top-right-radius: calc(var(--radius-lg) - 1px);
+  padding: var(--space-1-5) 0;
+  border-bottom: 0;
+  background: transparent;
+  border-radius: 0;
 }
 
 .rwb-sp-ds-filter-bar.is-inline {
@@ -1780,10 +1778,9 @@
 .rwb-sp-ds-public-grid-scroll {
   max-height: 26rem;
   overflow-y: auto;
-  padding: var(--space-2-5);
-  background: color-mix(in srgb, var(--canvas) 30%, var(--surface));
-  border-bottom-left-radius: calc(var(--radius-lg) - 1px);
-  border-bottom-right-radius: calc(var(--radius-lg) - 1px);
+  padding: var(--space-1-5) 0;
+  background: transparent;
+  border-radius: 0;
 }
 
 .rwb-sp-ds-public-grid {
@@ -1801,15 +1798,15 @@
 .rwb-sp-ds-public-cell {
   min-width: 0;
   border-radius: var(--radius-md);
-  border: 1px solid transparent;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  border: 0;
+  transition: background-color 120ms ease;
 }
 
 .rwb-sp-ds-public-cell.is-open {
   grid-column: 1 / -1;
-  border-color: var(--line);
-  background: var(--surface);
-  overflow: hidden;
+  border: 0;
+  background: transparent;
+  overflow: visible;
 }
 
 .rwb-sp-ds-public-tile {
@@ -1817,19 +1814,18 @@
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
-  padding: var(--space-2) var(--space-2-5);
-  border: 1px solid transparent;
+  padding: var(--space-2) var(--space-2);
+  border: 0;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition: background-color 120ms ease;
 }
 
 .rwb-sp-ds-public-tile:hover {
-  background: var(--surface);
-  border-color: var(--line);
+  background: var(--hover);
 }
 
 .rwb-sp-ds-public-cell.is-open > .rwb-sp-ds-public-tile {
@@ -3777,8 +3773,8 @@ svg.rwb-sp-channel-quick-icon {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-3) 0;
-  border-top: 1px solid var(--line);
+  padding: var(--space-1-5) 0 var(--space-2);
+  border-top: 0;
   background: transparent;
 }
 
