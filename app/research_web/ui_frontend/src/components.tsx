@@ -1109,7 +1109,7 @@ export function RefreshButton({
     spinTimerRef.current = window.setTimeout(() => {
       spinTimerRef.current = null;
       setPulseSpinning(false);
-    }, 600);
+    }, 1050);
     onClick?.(event);
   };
   const isSpinning = isLoading || pulseSpinning;

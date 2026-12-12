@@ -700,7 +700,7 @@ body.rwb-asset-pinned-on .asset-observation-page .asset-rail-meta-actions {
   cursor:pointer;
 }
 .rwb-f9-refresh-btn:not(.rwb-refresh-btn):hover { color:var(--text); background:var(--color-hover-wash); }
-.rwb-f9-refresh-btn.rwb-refresh-btn.is-spinning .rwb-refresh-icon { animation:rwb-refresh-spin 850ms linear infinite; }
+.rwb-f9-refresh-btn.rwb-refresh-btn.is-spinning .rwb-refresh-icon { animation:rwb-refresh-spin 1.05s linear infinite; }
 .rwb-f9-tabs {
   display:flex;
   align-items:center;

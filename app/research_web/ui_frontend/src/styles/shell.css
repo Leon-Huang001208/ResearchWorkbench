@@ -4568,7 +4568,7 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
 .rwb-refresh-btn[data-loading='true'] .rwb-refresh-icon,
 .rwb-refresh-btn[data-spinning='true'] .rwb-refresh-icon,
 .rwb-refresh-btn.is-spinning .rwb-refresh-icon {
-  animation: rwb-refresh-spin 0.6s linear infinite;
+  animation: rwb-refresh-spin 1.05s linear infinite;
 }
 
 .rwb-refresh-btn:disabled:not([data-loading='true']),
