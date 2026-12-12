@@ -113,9 +113,9 @@
   padding: 0;
   background: var(--glass-overlay, var(--surface));
   color: var(--text);
-  border: 1px solid var(--glass-edge, var(--line));
+  border: 0;
   border-radius: var(--radius-xl);
-  box-shadow: var(--glass-shadow, var(--shadow-lg)), var(--glass-highlight, none);
+  box-shadow: var(--glass-shadow, var(--shadow-lg));
   -webkit-backdrop-filter: var(--glass-filter, none);
   backdrop-filter: var(--glass-filter, none);
 }
@@ -135,6 +135,7 @@
   inset-inline-end: 0;
   max-height: 100dvh;
   height: 100dvh;
+  border-inline-start: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
   border-start-end-radius: 0;
   border-end-end-radius: 0;
 }
@@ -146,7 +147,35 @@
   min-width: 0;
 }
 
+.rwb-dialog-surface > header {
+  align-items: center;
+}
+
+.rwb-dialog-close-btn {
+  inline-size: var(--space-8);
+  block-size: var(--space-8);
+  min-height: var(--space-8);
+  padding: 0;
+  flex-shrink: 0;
+}
+
 .rwb-dialog-body { min-width: 0; }
+
+.rwb-dialog .rwb-sp-card:last-child {
+  border-bottom: 0;
+}
+
+.rwb-dialog .rwb-sp-dropdown,
+.rwb-dialog .rwb-sp-dropdown-trigger {
+  width: 100%;
+  min-width: 0;
+  justify-content: space-between;
+}
+
+.rwb-dialog .rwb-sp-dropdown-menu {
+  width: 100%;
+  min-width: 100%;
+}
 
 .rwb-dialog-footer {
   display: flex;

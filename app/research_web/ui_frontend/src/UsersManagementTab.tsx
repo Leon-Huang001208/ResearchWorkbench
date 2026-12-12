@@ -7,9 +7,9 @@ import {
   RefreshButton,
   SecretInput,
   SegmentedControl,
-  Select,
   StateView,
   StatusBanner,
+  TightSelect,
   ToggleSwitch,
   notifyToast,
 } from './components';
@@ -756,7 +756,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                 size="sm"
                 pending={createBusy}
               >
-                创建用户
+                创建
               </Button>
             </div>
           )
@@ -823,14 +823,16 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
             </Field>
             <Field label="角色">
               {(attrs) => (
-                <Select
-                  {...attrs}
+                <TightSelect
+                  id={attrs.id}
+                  label="角色"
                   value={createRole}
-                  onChange={(e) => setCreateRole(e.currentTarget.value === 'admin' ? 'admin' : 'user')}
-                >
-                  <option value="user">用户</option>
-                  <option value="admin">管理员</option>
-                </Select>
+                  options={[
+                    ['user', '用户'],
+                    ['admin', '管理员'],
+                  ]}
+                  onChange={(val) => setCreateRole(val === 'admin' ? 'admin' : 'user')}
+                />
               )}
             </Field>
             <Field label="初始密码" required>
@@ -843,7 +845,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                     onChange={(e) => setCreatePassword(e.currentTarget.value)}
                   />
                   <Button
-                    variant="secondary"
+                    variant="ghost"
                     size="sm"
                     onClick={() => setCreatePassword(generateRandomPassword())}
                   >
@@ -950,7 +952,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                 <div className="rwb-sp-row-control">
                   <Button
                     size="sm"
-                    variant="secondary"
+                    variant="ghost"
                     onClick={() => setPwExpanded((v) => !v)}
                   >
                     {pwExpanded ? '收起' : '设置新密码'}

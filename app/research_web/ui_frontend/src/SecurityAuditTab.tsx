@@ -6,9 +6,9 @@ import {
   RefreshButton,
   SecretInput,
   SegmentedControl,
-  Select,
   StateView,
   StatusBanner,
+  TightSelect,
   ToggleSwitch,
   notifyToast,
   type Tone,
@@ -695,7 +695,7 @@ export function SecurityAuditTab({
                     发送测试
                   </Button>
                 ) : null}
-                <Button size="sm" variant="secondary" onClick={() => setAlertOpen((v) => !v)}>
+                <Button size="sm" variant="ghost" onClick={() => setAlertOpen((v) => !v)}>
                   {alertOpen ? '收起' : '配置'}
                 </Button>
               </div>
@@ -729,25 +729,26 @@ export function SecurityAuditTab({
                     <span className="rwb-sp-row-title">通知通道</span>
                   </div>
                   <div className="rwb-sp-row-control">
-                    <Select
-                      aria-label="通知通道"
+                    <TightSelect
+                      label="通知通道"
                       value={alertConfig.provider}
-                      onChange={(e) =>
+                      options={[
+                        ['feishu', '飞书机器人'],
+                        ['wecom', '企业微信机器人'],
+                        ['dingtalk', '钉钉机器人'],
+                        ['webhook', '通用 Webhook'],
+                      ]}
+                      onChange={(val) =>
                         setAlertConfig((prev) =>
                           prev
                             ? {
                                 ...prev,
-                                provider: e.target.value as AdminAlertConfigState['provider'],
+                                provider: val as AdminAlertConfigState['provider'],
                               }
                             : prev,
                         )
                       }
-                    >
-                      <option value="feishu">飞书机器人</option>
-                      <option value="wecom">企业微信机器人</option>
-                      <option value="dingtalk">钉钉机器人</option>
-                      <option value="webhook">通用 Webhook</option>
-                    </Select>
+                    />
                   </div>
                 </div>
                 <div className="rwb-sp-row">
@@ -839,7 +840,7 @@ export function SecurityAuditTab({
                       pending={alertSaving}
                       onClick={() => void handleSaveAlertConfig()}
                     >
-                      保存配置
+                      保存
                     </Button>
                   </div>
                 </div>
@@ -961,7 +962,7 @@ export function SecurityAuditTab({
               pending={actionBusy}
               onClick={() => void executeReleaseAction()}
             >
-              {pendingAction?.kind === 'unban-ip' ? '确认解封' : '确认解锁'}
+              {pendingAction?.kind === 'unban-ip' ? '解封' : '解锁'}
             </Button>
           </>
         }

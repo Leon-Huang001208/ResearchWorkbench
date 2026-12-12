@@ -2333,6 +2333,11 @@ dialog textarea {
   padding: var(--space-2) var(--space-2-5);
 }
 
+#app .app-shell #main .rwb-secret-input input,
+dialog .rwb-secret-input input {
+  padding-inline-end: var(--space-9);
+}
+
 #app .app-shell #main :is(
   .rwb-input,
   .intel-filters input:where(:not([type='checkbox']):not([type='radio']):not([type='range'])),

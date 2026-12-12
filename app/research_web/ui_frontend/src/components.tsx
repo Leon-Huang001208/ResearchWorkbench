@@ -688,6 +688,142 @@ export function Tabs({
   );
 }
 
+export function TightSelect({
+  id,
+  name,
+  label,
+  value,
+  options,
+  disabled,
+  className,
+  onChange,
+}: {
+  id?: string;
+  name?: string;
+  label: string;
+  value: string;
+  options: ReadonlyArray<readonly [string, string]>;
+  disabled?: boolean;
+  className?: string;
+  onChange: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const activeIndex = Math.max(0, options.findIndex(([optVal]) => optVal === value));
+  const activeOption = options[activeIndex] || options[0];
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const gliderIndex = hoveredIndex !== null ? hoveredIndex : activeIndex;
+
+  useEffect(() => {
+    if (disabled) setOpen(false);
+  }, [disabled]);
+
+  useEffect(() => {
+    if (!open) {
+      setHoveredIndex(null);
+      return;
+    }
+    const onPointerDown = (event: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setOpen(false);
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setHoveredIndex((prev) => ((prev !== null ? prev : activeIndex) + 1) % options.length);
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setHoveredIndex((prev) => ((prev !== null ? prev : activeIndex) - 1 + options.length) % options.length);
+      } else if (event.key === 'Enter' && hoveredIndex !== null && options[hoveredIndex]) {
+        event.preventDefault();
+        onChange(options[hoveredIndex][0]);
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [open, activeIndex, hoveredIndex, options, onChange]);
+
+  return (
+    <div ref={rootRef} className={joinClasses('rwb-sp-dropdown', open && 'is-open', className)}>
+      <select
+        id={id}
+        name={name}
+        className="rwb-sr-only"
+        tabIndex={-1}
+        aria-hidden="true"
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {options.map(([optVal, optLabel]) => (
+          <option key={optVal} value={optVal}>
+            {optLabel}
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        className="rwb-sp-dropdown-trigger"
+        aria-label={label}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => {
+          if (!disabled) setOpen((prev) => !prev);
+        }}
+      >
+        <span className="rwb-sp-dropdown-value">{activeOption?.[1] || value}</span>
+        <ShellIcon name="chevron" className="rwb-sp-dropdown-chevron" />
+      </button>
+      {open ? (
+        <div
+          className="rwb-sp-dropdown-menu"
+          role="listbox"
+          aria-label={label}
+          onMouseLeave={() => setHoveredIndex(null)}
+        >
+          <span
+            className="rwb-sp-dropdown-glider"
+            aria-hidden="true"
+            style={{
+              transform: `translateY(calc(${gliderIndex} * (1.75rem + 2px)))`,
+            }}
+          />
+          {options.map(([optVal, optLabel], idx) => {
+            const selected = optVal === value;
+            return (
+              <button
+                key={optVal}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                className={`rwb-sp-dropdown-option${selected ? ' is-selected' : ''}`}
+                onMouseEnter={() => setHoveredIndex(idx)}
+                onFocus={() => setHoveredIndex(idx)}
+                onClick={() => {
+                  onChange(optVal);
+                  setOpen(false);
+                }}
+              >
+                {optLabel}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function GlassModal({
   title,
   open,
@@ -696,7 +832,7 @@ export function GlassModal({
   drawer,
   size = 'md',
   footer,
-  closeLabel = '关闭',
+  closeLabel = '×',
   closeOnBackdrop = true,
   closeOnEscape = true,
   returnFocusSelector,
@@ -902,9 +1038,9 @@ export function GlassModal({
             className="rwb-dialog-close-btn"
             onClick={requestModalClose}
             aria-label={closeLabel === '×' ? '关闭' : closeLabel}
-            title={closeLabel === '×' ? '关闭 (Esc)' : closeLabel}
+            data-tooltip={closeLabel === '×' || closeLabel === '关闭' ? '关闭 (Esc)' : closeLabel}
           >
-            {closeLabel === '×' ? <ShellIcon name="close" /> : closeLabel}
+            {closeLabel === '×' || closeLabel === '关闭' ? <ShellIcon name="close" /> : closeLabel}
           </Button>
         </header>
         <div className="rwb-dialog-body">{children}</div>
