@@ -222,16 +222,25 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
   'intel-timeline': {
     id: 'intel-timeline',
     module: '情报',
-    title: '事件日历',
-    tagline: '把宏观日程、行业大会、财报窗口与历史事件回测串联起来，提前布局确定性催化。',
+    title: '财经日历',
+    tagline: '统一聚合全球宏观数据、A/港/美财报与新股提醒、产业大会/赛事催化及中/美/港三地节假休市。',
     modules: [
-      { name: '未来催化日程表', summary: '按日期分组展示即将到来的政策会议、产业展会、财报披露与宏观发布。' },
-      { name: '事件类别与关注筛选', summary: '按宏观、行业、公司维度筛选并定位与自选持仓相关的关键节点。' },
-      { name: '历史同类事件参考', summary: '辅助回顾过往同类催化前后的板块表现，评估事件驱动赔率。' },
+      { name: '周 / 月双视图与日期概览', summary: '周视图按日汇总重磅与自选命中数，遇到休市直接角标提示；月视图一屏透视整月催化与休市底纹。' },
+      { name: '五大分类与按需筛选', summary: '「全部」按时间正序聚合当日及未来日程（已过日期自动折起）；切入「宏观 / 公司 / 活动 / 休市」自动展开地区或子类筛选。' },
+      { name: '自选联动、书签收藏与自建日程', summary: '自动高亮自选股相关财报、解禁与公告；任意条目支持一键书签收藏，顶栏「+ 添加事件」支持行内快建自定义提醒。' },
+      { name: '重磅倒计时与原地详情侧栏', summary: '右侧默认展示未来 60 天重磅倒计时，点击任意条目原地切换详情、直达标的 F9、发起 Harness 预演或跳转历史回测；分栏中线箭头可随时收放侧栏。' },
     ],
     steps: [
-      '按周浏览未来催化日历，标记可能引发仓位波动的关键时间窗口。',
-      '结合热点洞察与自选股，在事件落地前做好情景预案。',
+      '默认在「全部」视图按时间正序浏览今日及本周即将落地的催化，右侧对齐列一眼扫出宏观预期差、标的或休市状态。',
+      '点击任意一行在右栏查看详情，或点击书签图标收藏进「自选」视图集中盯盘。',
+      '需要看整月节奏或跨月休市时切换顶栏「月」视图，点任意日期过滤当天日程。',
+    ],
+    shortcuts: [
+      { keys: ['j', 'k'], label: '在日程列表中向下 / 向上切换条目并联动右栏详情' },
+      { keys: ['↑', '↓'], label: '上下方向键切换日程条目' },
+      { keys: ['[', ']'], label: '切换上一周/月、下一周/月' },
+      { keys: ['Esc'], label: '退出单条详情，返回重磅倒计时' },
+      ...COMMON_SHORTCUTS,
     ],
   },
   'frameworks': {
@@ -417,6 +426,26 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
       ...COMMON_SHORTCUTS,
     ],
   },
+  'settings-security': {
+    id: 'settings-security',
+    module: '设置',
+    title: '安全与审计',
+    tagline: '查看活跃 IP 封禁、锁定账号、24h 调用排行与安全审计事件，支持管理员一键解除封禁。',
+    modules: [
+      { name: '活跃封禁与账号锁定', summary: '集中查看当前受限 IP 与锁定账号及剩余时长，支持一键解封或解锁。' },
+      { name: '24h 调用排行', summary: '按用户统计近 24 小时 Harness 与 DataHub 调用次数。' },
+      { name: '安全审计事件', summary: '按登录异常、封禁/拦截与限流分类检索最近安全事件。' },
+    ],
+    steps: [
+      '核对顶部当前封禁、锁定账号、24h 失败登录与拦截扫描计数。',
+      '确认误封 IP 或锁定账号后，点击对应「解封 / 解锁」即可恢复。',
+      '利用分段筛选聚焦登录异常、扫描拦截或高频限流来源。',
+    ],
+    shortcuts: [
+      { keys: ['⌘ ,'], label: '打开或关闭系统设置' },
+      ...COMMON_SHORTCUTS,
+    ],
+  },
 };
 
 export function resolvePageGuide(
@@ -483,6 +512,7 @@ export function resolvePageGuide(
   }
 
   if (path === 'settings' || path.startsWith('settings/')) {
+    if (path === 'settings/security') return PAGE_GUIDE_CATALOG['settings-security'];
     return PAGE_GUIDE_CATALOG['settings'];
   }
 

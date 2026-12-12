@@ -781,25 +781,35 @@ def test_discovery_tracking_control_protects_primary_and_controls_non_primary(se
 
 
 def test_delivery_channel_delete_and_test_require_primary_admin_at_gateway(server):
+    """Per-user isolated delivery-channels are allowed on each user's own backend, while report-workflows remain primary-admin only."""
     browser, _store, pool, (admin, _alice, _bob), forwarded = server
     pool.primary_user_id = admin.id
 
     login(browser, "alice", "a safe alice password")
+    # Isolated per-user delivery channels are forwarded to alice's own backend
     assert (
         browser.delete(
             "/api/research/delivery-channels/ch-1",
             headers={"Origin": "http://localhost"},
         ).status_code
-        == 403
+        == 200
     )
     assert (
         browser.post(
             "/api/research/delivery-channels/ch-1/test",
             headers={"Origin": "http://localhost", "X-Research-User-Action": "?1"},
         ).status_code
+        == 200
+    )
+    assert len(forwarded) == 2
+    # Report workflows remain strictly primary-admin only
+    assert (
+        browser.get(
+            "/api/research/report-workflows",
+            headers={"Origin": "http://localhost"},
+        ).status_code
         == 403
     )
-    assert forwarded == []
 
     login(browser, "admin", "a safe admin password")
     assert (

@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RefreshButton } from './components';
+import { ShellIcon } from './icons';
 import { sanitizeHref } from './workspace-utils';
 import type { MarketHubProps, MarketHubView, MarketWorkspaceProps } from './workspace-types';
 
@@ -819,7 +820,6 @@ const CompactStatus = memo(function CompactStatus({
         </button>
       ) : null}
       <span className={`rwb-mkt-live-badge${livePollingActive ? ' is-live' : ''}`} data-tooltip={liveTitle}>
-        <i className="rwb-mkt-live-dot" aria-hidden="true" />
         <span>{stamp}</span>
       </span>
       <RefreshButton
@@ -1589,6 +1589,21 @@ const MoversCard = memo(function MoversCard({
   );
 });
 
+const MACRO_EVENT_TITLE_MAP: Record<string, string> = {
+  'fomc meeting': '美联储 FOMC 议息会议',
+  'ecb monetary policy meeting': '欧洲央行议息会议',
+  'boj monetary policy meeting': '日本央行议息会议',
+  'non-farm payrolls': '美国非农就业报告',
+  'us cpi': '美国 CPI 通胀数据',
+  'china lpr': '中国 LPR 报价',
+};
+
+function formatMacroEventTitle(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '宏观日程';
+  return MACRO_EVENT_TITLE_MAP[trimmed.toLowerCase()] || trimmed;
+}
+
 const MacroEventsCard = memo(function MacroEventsCard({
   upcomingEvents,
   loading,
@@ -1599,6 +1614,7 @@ const MacroEventsCard = memo(function MacroEventsCard({
   onRefresh: () => void;
 }) {
   const todayStr = beijingTodayYmd();
+  const todayYear = todayStr.slice(0, 4);
   const displayEvents = useMemo(() => {
     const up = upcomingEvents
       .filter((ev) => String(ev?.occurrence_start || '').slice(0, 10) >= todayStr)
@@ -1611,21 +1627,27 @@ const MacroEventsCard = memo(function MacroEventsCard({
     <section className="rwb-mkt-card" data-mkt-slot="dash-events">
       <div className="rwb-mkt-sec-head">
         <h2>宏观日程</h2>
-        <a className="rwb-mkt-sec-link" href="#/market?view=calendar">日历 →</a>
+        <a className="rwb-mkt-sec-link" href="#/intel/timeline">财经日历 →</a>
       </div>
       <div className="rwb-mkt-ev-list">
         {displayEvents.length ? (
           displayEvents.map((ev, i) => {
             const dt = String(ev?.occurrence_start || '').slice(0, 10);
             const endDt = String(ev?.occurrence_end || '').slice(0, 10);
-            const dateLabel = endDt && endDt !== dt ? `${dt.slice(5)} ~ ${endDt.slice(5)}` : dt.slice(5);
+            const crossYear = Boolean(dt && dt.slice(0, 4) !== todayYear);
+            const startLabel = crossYear ? dt : dt.slice(5);
+            const endLabel = endDt && endDt !== dt
+              ? (endDt.slice(0, 4) !== dt.slice(0, 4) ? endDt : endDt.slice(5))
+              : '';
+            const dateLabel = endLabel ? `${startLabel} ~ ${endLabel}` : startLabel;
             const isToday = dt === todayStr;
             const mkts = Array.isArray(ev?.markets) ? ev.markets.join('/') : '';
-            const title = ev?.title || '宏观日程';
+            const rawTitle = String(ev?.title || '').trim() || '宏观日程';
+            const title = formatMacroEventTitle(rawTitle);
             const safeUrl = sanitizeHref(ev?.href || ev?.source_url || '');
             const isExternal = safeUrl && /^https?:\/\//i.test(safeUrl);
             return (
-              <div key={`${dt}-${title}-${i}`} className={`rwb-mkt-ev-row${isToday ? ' is-today' : ''}`}>
+              <div key={`${dt}-${rawTitle}-${i}`} className={`rwb-mkt-ev-row${isToday ? ' is-today' : ''}`}>
                 <span className="rwb-mkt-ev-date">{dateLabel || '—'}</span>
                 {safeUrl ? (
                   <a
@@ -1633,12 +1655,12 @@ const MacroEventsCard = memo(function MacroEventsCard({
                     href={safeUrl}
                     target={isExternal ? '_blank' : undefined}
                     rel={isExternal ? 'noopener noreferrer' : undefined}
-                    data-tooltip={title}
+                    data-tooltip={rawTitle}
                   >
                     {title}
                   </a>
                 ) : (
-                  <span className="rwb-mkt-ev-title" data-tooltip={title}>{title}</span>
+                  <span className="rwb-mkt-ev-title" data-tooltip={rawTitle}>{title}</span>
                 )}
                 <span className="rwb-mkt-ev-mkt">{mkts || 'MACRO'}</span>
               </div>
@@ -3266,12 +3288,18 @@ const MarketPreviewDrawer = memo(function MarketPreviewDrawer({
         <div className="rwb-mkt-drawer-head-right">
           {previewList.length > 1 ? (
             <span className="rwb-mkt-drawer-step">
-              <button type="button" className="rwb-mkt-step-btn" data-tooltip="上一个（↑）" aria-label="上一个标的" onClick={() => onStep(-1)}>↑</button>
+              <button type="button" className="rwb-mkt-step-btn" data-tooltip="上一个（↑）" aria-label="上一个标的" onClick={() => onStep(-1)}>
+                <ShellIcon name="arrowUp" />
+              </button>
               <span>{curIdx >= 0 ? `${curIdx + 1}/${previewList.length}` : ''}</span>
-              <button type="button" className="rwb-mkt-step-btn" data-tooltip="下一个（↓）" aria-label="下一个标的" onClick={() => onStep(1)}>↓</button>
+              <button type="button" className="rwb-mkt-step-btn" data-tooltip="下一个（↓）" aria-label="下一个标的" onClick={() => onStep(1)}>
+                <ShellIcon name="arrowDown" />
+              </button>
             </span>
           ) : null}
-          <button type="button" className="rwb-mkt-close-btn" data-tooltip="关闭（Esc）" aria-label="关闭快速预览" onClick={onClose}>×</button>
+          <button type="button" className="rwb-mkt-close-btn" data-tooltip="关闭（Esc）" aria-label="关闭快速预览" onClick={onClose}>
+            <ShellIcon name="close" />
+          </button>
         </div>
       </header>
       <div className="rwb-mkt-drawer-body">

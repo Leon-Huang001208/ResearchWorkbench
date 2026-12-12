@@ -56,6 +56,7 @@ inferred from this test input.
 - Add dry-run mode when feasible
 - Add or update tests when script behavior changes
 - Node-executed `.js` scripts use ESM imports so they remain runnable under the root package's `"type": "module"` scope
+- `scripts/dev_preview.py` (`:18088`) mirrors gateway `/api/server/*` multiuser governance, security alerts, local data bridge remote diagnose/clear-cache, team watchlists/reports, and `must_change_password` flows against isolated dev state under `~/.research-workbench-dev`.
 
 ---
 

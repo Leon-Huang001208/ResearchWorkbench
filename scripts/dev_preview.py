@@ -4,16 +4,21 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
+import csv
 import errno
 import fcntl
 import gzip
 import hashlib
 import http.client
+import io
 import json
 import logging
+import math
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -28,7 +33,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -1249,6 +1254,167 @@ class DevPreviewMiddleware:
             self._expected_port = None
             self._expected_authority = None
             self._base_private_origin = None
+        now_ts = time.time()
+        self._dev_users: dict[str, dict[str, Any]] = {
+            "dev-admin": {
+                "id": "dev-admin",
+                "username": "admin",
+                "email": "admin@example.com",
+                "role": "admin",
+                "enabled": True,
+                "active": True,
+                "primary": True,
+                "mcp_readonly_enabled": True,
+                "active_sessions": 1,
+                "last_active_at": now_ts,
+                "runtime_status": "running",
+                "data_bridge": {
+                    "online": False,
+                    "connected": False,
+                    "platform": None,
+                    "sources_count": 0,
+                    "sources": [],
+                },
+                "storage_bytes": 24 * 1024 * 1024,
+                "quota_bytes": 524288000,
+                "allow_mcp_harness": True,
+                "allow_custom_models": True,
+                "expires_at": None,
+            },
+            "dev-user": {
+                "id": "dev-user",
+                "username": "test",
+                "email": "test@example.com",
+                "role": "user",
+                "enabled": True,
+                "active": True,
+                "primary": False,
+                "mcp_readonly_enabled": True,
+                "active_sessions": 1,
+                "last_active_at": now_ts - 300.0,
+                "runtime_status": "running",
+                "data_bridge": {
+                    "online": False,
+                    "connected": False,
+                    "platform": None,
+                    "sources_count": 0,
+                    "sources": [],
+                },
+                "storage_bytes": 12 * 1024 * 1024,
+                "quota_bytes": 524288000,
+                "allow_mcp_harness": True,
+                "allow_custom_models": True,
+                "expires_at": None,
+            },
+        }
+        self._dev_mcp_tokens: dict[str, list[dict[str, Any]]] = {
+            "dev-admin": [],
+            "dev-user": [],
+        }
+        self._dev_mcp_raw_tokens: dict[str, str] = {}
+        self._dev_mcp_raw_by_id: dict[str, str] = {}
+        self._dev_user_model_profiles: list[dict[str, Any]] = []
+        self._dev_user_active_profile_id: str | None = None
+        self._dev_shared_templates: list[dict[str, Any]] = [
+            {
+                "id": "dev-tpl-skill-company",
+                "kind": "skill",
+                "title": "上市公司财报深度拆解",
+                "summary": "基于营业收入、毛利率与现金流结构快速形成财报核查要点。",
+                "category": "个股研究",
+                "content": (
+                    "# 上市公司财报深度拆解\n\n"
+                    "1. 核对近三年营收增速、毛利率与净利率变化。\n"
+                    "2. 对比经营性现金流净额与归母净利润匹配度。\n"
+                    "3. 标出应收账款、存货周转及资本开支异动。\n"
+                ),
+                "published_by": "admin",
+                "updated_at": round(now_ts - 3600.0, 3),
+            },
+            {
+                "id": "dev-tpl-report-weekly",
+                "kind": "report_template",
+                "title": "周度行业跟踪简报模板",
+                "summary": "适用于行业高频数据跟踪、核心标的估值对比与风险提示的标准结构。",
+                "category": "行业周报",
+                "content": (
+                    "# 周度行业跟踪简报\n\n"
+                    "## 一、本周核心结论\n- 景气度变化与边际催化\n\n"
+                    "## 二、高频数据跟踪\n- 价格、库存与开工率对比\n\n"
+                    "## 三、估值与风险提示\n- 同业估值分位及下行风险\n"
+                ),
+                "published_by": "admin",
+                "updated_at": round(now_ts - 1800.0, 3),
+            },
+        ]
+        from app.research_web.multiuser.alerts import AdminAlertNotifier
+        from app.research_web.multiuser.data_bridge import LocalDataBridgeBroker
+        from app.research_web.shared_reports import SharedReportsStore
+        from app.research_web.shared_watchlists import SharedWatchlistsStore
+
+        self._dev_data_bridge = LocalDataBridgeBroker()
+        self._dev_admin_alerts = AdminAlertNotifier(
+            sender=lambda _url, _payload: (True, "dev_preview_ok")
+        )
+        self._dev_watchlists_store = SharedWatchlistsStore(self.dev_home / "shared")
+        self._dev_reports_store = SharedReportsStore(self.dev_home / "shared")
+        self._dev_mcp_connectivity: dict[str, dict[str, Any]] = {
+            "dev-admin": {
+                "last_connected_at": round(now_ts - 180.0, 3),
+                "last_client_hint": "ClaudeCode",
+            },
+            "dev-user": {
+                "last_connected_at": None,
+                "last_client_hint": None,
+            },
+        }
+        self._dev_local_reports_tree = self._build_dev_local_reports_fixture(now_ts)
+        self._dev_security: dict[str, Any] = {
+            "active_bans": [
+                {
+                    "ip": "203.0.113.9",
+                    "reason": "bearer_rate_limited",
+                    "expires_at": round(now_ts + 840.0, 3),
+                }
+            ],
+            "locked_accounts": [],
+            "user_call_ranking_24h": [
+                {"username": "admin", "harness_calls": 42, "datahub_calls": 18, "total": 60},
+                {"username": "test", "harness_calls": 15, "datahub_calls": 9, "total": 24},
+            ],
+            "events": [
+                {
+                    "id": "dev-evt-001",
+                    "ts": round(now_ts - 180.0, 3),
+                    "kind": "scanner_blocked",
+                    "ip": "192.0.2.44",
+                    "username": None,
+                    "path": "/.env",
+                    "reason": "scanner_path_blocked",
+                    "detail": "kind=path",
+                },
+                {
+                    "id": "dev-evt-002",
+                    "ts": round(now_ts - 90.0, 3),
+                    "kind": "login_failed",
+                    "ip": "198.51.100.14",
+                    "username": "test",
+                    "path": "/api/server/login",
+                    "reason": "invalid_credentials",
+                    "detail": "failures=2",
+                },
+                {
+                    "id": "dev-evt-003",
+                    "ts": round(now_ts - 30.0, 3),
+                    "kind": "ip_banned",
+                    "ip": "203.0.113.9",
+                    "username": None,
+                    "path": "/mcp/harness",
+                    "reason": "bearer_rate_limited",
+                    "detail": "failures=20,ban_seconds=600",
+                },
+            ],
+        }
 
     @staticmethod
     def _parse_host_header(headers: Iterable[tuple[bytes, bytes]]) -> tuple[str, str] | None:
@@ -1280,15 +1446,544 @@ class DevPreviewMiddleware:
         return raw_host, parsed.hostname.lower()
 
     @staticmethod
-    def _has_cookie(scope: dict[str, Any], name: str, expected: str) -> bool:
+    def _get_cookie(scope: dict[str, Any], name: str) -> str | None:
         for key, value in scope.get("headers", []):
             if key.lower() != b"cookie":
                 continue
             for part in value.decode("latin-1").split(";"):
                 k, sep, v = part.strip().partition("=")
-                if sep and k.strip() == name and v.strip() == expected:
-                    return True
-        return False
+                if sep and k.strip() == name:
+                    return v.strip()
+        return None
+
+    @staticmethod
+    def _has_cookie(scope: dict[str, Any], name: str, expected: str) -> bool:
+        return DevPreviewMiddleware._get_cookie(scope, name) == expected
+
+    def _current_dev_user(self, scope: dict[str, Any]) -> dict[str, Any]:
+        uid = self._get_cookie(scope, "rwb_dev_user")
+        if uid and uid in self._dev_users:
+            return dict(self._dev_users[uid])
+        return dict(self._dev_users["dev-admin"])
+
+    @staticmethod
+    def _is_dev_user_expired(user_dict: Mapping[str, Any]) -> bool:
+        exp = user_dict.get("expires_at")
+        return exp is not None and time.time() >= float(exp)
+
+    @staticmethod
+    def _dev_permissions(user_dict: Mapping[str, Any]) -> dict[str, Any]:
+        return {
+            "allow_mcp_harness": bool(user_dict.get("allow_mcp_harness", True)),
+            "allow_custom_models": bool(user_dict.get("allow_custom_models", True)),
+            "expires_at": user_dict.get("expires_at"),
+        }
+
+    def _mint_dev_mcp_token(self, user_id: str, label: str) -> tuple[str, dict[str, Any]]:
+        import secrets as _secrets
+
+        token_id = f"devtok-{_secrets.token_hex(6)}"
+        raw_token = f"rwb_pat_{_secrets.token_hex(24)}"
+        now_ts = time.time()
+        item = {
+            "id": token_id,
+            "label": label,
+            "token_prefix": raw_token[:16],
+            "prefix": raw_token[:16],
+            "created_at": now_ts,
+            "last_used_at": None,
+            "expires_at": None,
+            "revoked": False,
+        }
+        bucket = self._dev_mcp_tokens.setdefault(user_id, [])
+        bucket.insert(0, item)
+        self._dev_mcp_raw_tokens[raw_token] = user_id
+        self._dev_mcp_raw_by_id[token_id] = raw_token
+        return raw_token, item
+
+    def _bearer_dev_user_id(self, scope: dict[str, Any]) -> str | None:
+        for key, value in scope.get("headers", []):
+            if key.lower() == b"authorization":
+                raw = value.decode("latin-1").strip()
+                if raw.lower().startswith("bearer "):
+                    return self._dev_mcp_raw_tokens.get(raw[7:].strip())
+        return None
+
+    @staticmethod
+    async def _read_json_body(
+        receive: Callable[[], Awaitable[dict[str, Any]]],
+    ) -> dict[str, Any]:
+        chunks: list[bytes] = []
+        while True:
+            msg = await receive()
+            chunks.append(msg.get("body", b""))
+            if not msg.get("more_body", False):
+                break
+        if not chunks:
+            return {}
+        try:
+            parsed = json.loads(b"".join(chunks).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+
+    def _active_dev_tokens_count(self, user_id: str) -> int:
+        now_ts = time.time()
+        return sum(
+            1
+            for tok in self._dev_mcp_tokens.get(user_id, [])
+            if not tok.get("revoked")
+            and (tok.get("expires_at") is None or float(tok["expires_at"]) > now_ts)
+        )
+
+    @staticmethod
+    def _dev_quota_summary(user_dict: Mapping[str, Any]) -> dict[str, Any]:
+        from app.research_web.multiuser.quota import DEFAULT_USER_QUOTA_BYTES, quota_summary
+
+        used = int(user_dict.get("storage_bytes", 0) or 0)
+        quota = int(
+            user_dict.get("quota_bytes", DEFAULT_USER_QUOTA_BYTES) or DEFAULT_USER_QUOTA_BYTES
+        )
+        return quota_summary(used, quota)
+
+    async def _build_dev_users_payload(self) -> dict[str, Any]:
+        items: list[dict[str, Any]] = []
+        for uid, raw_user in self._dev_users.items():
+            bridge_raw = await self._dev_data_bridge.status(uid)
+            bridge_online = bool(bridge_raw.get("connected"))
+            bridge_sources = list(bridge_raw.get("sources") or [])
+            item = dict(raw_user)
+            q_summary = self._dev_quota_summary(item)
+            item["quota_status"] = q_summary["quota_status"]
+            item["mcp_tokens_count"] = self._active_dev_tokens_count(uid)
+            item["data_bridge"] = {
+                "online": bridge_online,
+                "connected": bridge_online,
+                "platform": bridge_raw.get("host_platform"),
+                "sources_count": len(bridge_sources),
+                "sources": bridge_sources,
+                "reports_mounted": bool(bridge_raw.get("reports_mounted")),
+                "reports_root_name": bridge_raw.get("reports_root_name"),
+            }
+            items.append(item)
+        running_count = sum(1 for item in items if item.get("runtime_status") == "running")
+        hibernated_count = sum(1 for item in items if item.get("runtime_status") == "hibernated")
+        bridge_online_count = sum(1 for item in items if item["data_bridge"]["online"])
+        return {
+            "items": items,
+            "primary_user_id": "dev-admin",
+            "pool": {
+                "running_count": running_count,
+                "hibernated_count": hibernated_count,
+                "max_instances": 10,
+                "bridge_online_count": bridge_online_count,
+                "idle_timeout_seconds": 1800.0,
+                "lru_evict": True,
+            },
+            "dev_preview": True,
+        }
+
+    @staticmethod
+    def _build_dev_sample_pdf_bytes() -> bytes:
+        stream_data = (
+            b"BT /F1 14 Tf 56 720 Td (Research Workbench Sample Local PDF Report) Tj "
+            b"0 -24 Td /F1 10 Tf (Read-only local workstation mount preview fixture.) Tj ET"
+        )
+        objs = [
+            b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+            b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+            (
+                b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n"
+            ),
+            (
+                f"4 0 obj\n<< /Length {len(stream_data)} >>\nstream\n".encode("ascii")
+                + stream_data
+                + b"\nendstream\nendobj\n"
+            ),
+            b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+        ]
+        out = bytearray(b"%PDF-1.4\n")
+        offsets: list[int] = [0]
+        for obj in objs:
+            offsets.append(len(out))
+            out.extend(obj)
+        xref_offset = len(out)
+        out.extend(f"xref\n0 {len(offsets)}\n".encode("ascii"))
+        out.extend(b"0000000000 65535 f \n")
+        for off in offsets[1:]:
+            out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+        out.extend(
+            (
+                f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\n"
+                f"startxref\n{xref_offset}\n%%EOF\n"
+            ).encode("ascii")
+        )
+        return bytes(out)
+
+    @classmethod
+    def _build_dev_local_reports_fixture(cls, now_ts: float) -> dict[str, Any]:
+        strategy_md = (
+            "# 季度策略配置观察（本机示例）\n\n"
+            "## 核心观点\n"
+            "- 盈利修复斜率与流动性环境维持温和改善。\n"
+            "- 重点关注现金流稳健、股息率具备吸引力的核心资产。\n\n"
+            "## 估值与风险\n"
+            "| 维度 | 当前状态 | 备注 |\n"
+            "| --- | --- | --- |\n"
+            "| 权益风险溢价 | 中性偏高 | 具备配置性价比 |\n"
+            "| 信用利差 | 温和收窄 | 关注高频社融变化 |\n"
+        )
+        macro_md = (
+            "# 宏观高频跟踪简报\n\n"
+            "- 工业生产与出口订单保持韧性。\n"
+            "- 建议持续跟踪通胀读数及财政发力节奏。\n"
+        )
+        notes_txt = (
+            "Research Workbench Local Reports Mount Notes\n"
+            "==========================================\n"
+            "All drafts and final files remain on the user workstation.\n"
+        )
+        pdf_bytes = cls._build_dev_sample_pdf_bytes()
+        return {
+            "root_name": "local-reports",
+            "dirs": {
+                "": [
+                    {
+                        "name": "macro",
+                        "rel_path": "macro",
+                        "kind": "dir",
+                        "ext": "",
+                        "size": 0,
+                        "mtime": round(now_ts - 600.0, 3),
+                    },
+                    {
+                        "name": "quarterly-strategy-note.md",
+                        "rel_path": "quarterly-strategy-note.md",
+                        "kind": "file",
+                        "ext": ".md",
+                        "size": len(strategy_md.encode("utf-8")),
+                        "mtime": round(now_ts - 120.0, 3),
+                    },
+                    {
+                        "name": "sector-brief.pdf",
+                        "rel_path": "sector-brief.pdf",
+                        "kind": "file",
+                        "ext": ".pdf",
+                        "size": len(pdf_bytes),
+                        "mtime": round(now_ts - 240.0, 3),
+                    },
+                    {
+                        "name": "notes.txt",
+                        "rel_path": "notes.txt",
+                        "kind": "file",
+                        "ext": ".txt",
+                        "size": len(notes_txt.encode("utf-8")),
+                        "mtime": round(now_ts - 900.0, 3),
+                    },
+                ],
+                "macro": [
+                    {
+                        "name": "macro-outlook.md",
+                        "rel_path": "macro/macro-outlook.md",
+                        "kind": "file",
+                        "ext": ".md",
+                        "size": len(macro_md.encode("utf-8")),
+                        "mtime": round(now_ts - 360.0, 3),
+                    }
+                ],
+            },
+            "files": {
+                "quarterly-strategy-note.md": {
+                    "kind": "markdown",
+                    "name": "quarterly-strategy-note.md",
+                    "rel_path": "quarterly-strategy-note.md",
+                    "ext": ".md",
+                    "size": len(strategy_md.encode("utf-8")),
+                    "content": strategy_md,
+                },
+                "macro/macro-outlook.md": {
+                    "kind": "markdown",
+                    "name": "macro-outlook.md",
+                    "rel_path": "macro/macro-outlook.md",
+                    "ext": ".md",
+                    "size": len(macro_md.encode("utf-8")),
+                    "content": macro_md,
+                },
+                "notes.txt": {
+                    "kind": "markdown",
+                    "name": "notes.txt",
+                    "rel_path": "notes.txt",
+                    "ext": ".txt",
+                    "size": len(notes_txt.encode("utf-8")),
+                    "content": notes_txt,
+                },
+                "sector-brief.pdf": {
+                    "kind": "pdf",
+                    "name": "sector-brief.pdf",
+                    "rel_path": "sector-brief.pdf",
+                    "ext": ".pdf",
+                    "size": len(pdf_bytes),
+                    "mime": "application/pdf",
+                    "content_base64": base64.b64encode(pdf_bytes).decode("ascii"),
+                    "_raw_bytes": pdf_bytes,
+                },
+            },
+        }
+
+    def _dev_request_origin(self, scope: Mapping[str, Any]) -> str:
+        hdrs = {k.lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+        xf_host = hdrs.get("x-forwarded-host", "").strip().lower()
+        xf_proto = hdrs.get("x-forwarded-proto", "").strip().lower()
+        prefix = hdrs.get("x-forwarded-prefix", "").strip().rstrip("/")
+        if prefix and not re.fullmatch(r"(?:/[a-z0-9][a-z0-9_-]{0,31}){1,4}\Z", prefix):
+            prefix = ""
+        if xf_host and re.fullmatch(r"[a-z0-9.-]+(?::[0-9]{1,5})?\Z", xf_host):
+            scheme = xf_proto if xf_proto in {"http", "https"} else "https"
+            return f"{scheme}://{xf_host}{prefix}"
+        if self.private_origin:
+            return f"{self.private_origin}{prefix}"
+        host_hdr = hdrs.get("host", "").strip().lower()
+        if host_hdr and re.fullmatch(r"[a-z0-9.-]+(?::[0-9]{1,5})?\Z", host_hdr):
+            scheme = xf_proto if xf_proto in {"http", "https"} else str(scope.get("scheme", "http"))
+            return f"{scheme}://{host_hdr}{prefix}"
+        return f"http://127.0.0.1:{self.web_port}{prefix}"
+
+    @staticmethod
+    def _validate_dev_report_rel_path(raw_path: str, *, allow_empty: bool) -> str | None:
+        if not isinstance(raw_path, str) or "\x00" in raw_path or "\\" in raw_path:
+            return None
+        cleaned = raw_path.strip()
+        if cleaned.startswith("/"):
+            return None
+        if len(cleaned) >= 2 and cleaned[1] == ":" and cleaned[0].isalpha():
+            return None
+        parts = [part for part in cleaned.split("/") if part and part != "."]
+        if any(part == ".." for part in parts):
+            return None
+        if not allow_empty and not parts:
+            return None
+        return "/".join(parts)
+
+    def _build_dev_security_overview(self) -> dict[str, Any]:
+        now_ts = time.time()
+        active_bans: list[dict[str, Any]] = []
+        for entry in self._dev_security.get("active_bans", []):
+            exp = float(entry.get("expires_at") or 0.0)
+            if exp > now_ts:
+                active_bans.append(
+                    {
+                        "ip": str(entry["ip"]),
+                        "reason": str(entry.get("reason") or "security_ip_temporarily_blocked"),
+                        "remaining_seconds": max(1, int(exp - now_ts + 0.999)),
+                        "expires_at": exp,
+                    }
+                )
+        locked_accounts: list[dict[str, Any]] = []
+        for entry in self._dev_security.get("locked_accounts", []):
+            exp = float(entry.get("expires_at") or 0.0)
+            if exp > now_ts:
+                locked_accounts.append(
+                    {
+                        "username": str(entry["username"]),
+                        "failures": int(entry.get("failures", 5)),
+                        "remaining_seconds": max(1, int(exp - now_ts + 0.999)),
+                        "expires_at": exp,
+                    }
+                )
+        cutoff = now_ts - 86400.0
+        raw_events = [dict(evt) for evt in self._dev_security.get("events", [])]
+        recent_failures = sum(
+            1
+            for evt in raw_events
+            if float(evt.get("ts") or 0.0) > cutoff
+            and evt.get("kind") in {"login_failed", "login_locked", "bearer_failed"}
+        )
+        rate_limits = sum(
+            1
+            for evt in raw_events
+            if float(evt.get("ts") or 0.0) > cutoff and evt.get("kind") == "rate_limited"
+        )
+        scanner_blocks = sum(
+            1
+            for evt in raw_events
+            if float(evt.get("ts") or 0.0) > cutoff and evt.get("kind") == "scanner_blocked"
+        )
+        ranking = sorted(
+            [dict(item) for item in self._dev_security.get("user_call_ranking_24h", [])],
+            key=lambda item: (-int(item.get("total", 0)), str(item.get("username", ""))),
+        )[:50]
+        return {
+            "summary": {
+                "active_bans_count": len(active_bans),
+                "locked_accounts_count": len(locked_accounts),
+                "recent_failures_24h": recent_failures,
+                "rate_limits_24h": rate_limits,
+                "scanner_blocks_24h": scanner_blocks,
+            },
+            "active_bans": active_bans,
+            "locked_accounts": locked_accounts,
+            "user_call_ranking_24h": ranking,
+            "events": list(reversed(raw_events))[:100],
+            "dev_preview": True,
+        }
+
+    def _isolated_dev_user_response(
+        self, method: str, path: str
+    ) -> tuple[int, dict[str, Any]] | None:
+        """Simulate a zero-config non-primary tenant in dev preview."""
+        if method == "GET" and path == "/api/research/sessions":
+            return 200, {"items": [], "dev_preview_isolated": True}
+        if method == "GET" and path == "/api/research/delivery-channels":
+            return 200, {"items": [], "dev_preview_isolated": True}
+        if method == "GET" and path == "/api/research/operations/overview":
+            return 200, {
+                "range": "7d",
+                "sessions": 0,
+                "active_sessions": 0,
+                "tokens": {"input": 0, "output": 0, "total": 0},
+                "cost_usd": None,
+                "dev_preview_isolated": True,
+            }
+        if method == "GET" and path == "/api/research/operations/storage":
+            return 200, {
+                "scope": "dev-preview-isolated/test",
+                "categories": [
+                    {
+                        "id": "attachments",
+                        "name": "附件",
+                        "files": 0,
+                        "bytes": 0,
+                        "last_24h_bytes": 0,
+                    },
+                    {
+                        "id": "datasets",
+                        "name": "数据集",
+                        "files": 0,
+                        "bytes": 0,
+                        "last_24h_bytes": 0,
+                    },
+                    {
+                        "id": "artifacts",
+                        "name": "报告与产物",
+                        "files": 0,
+                        "bytes": 0,
+                        "last_24h_bytes": 0,
+                    },
+                    {
+                        "id": "report_projects",
+                        "name": "报告项目、模板与历史产物",
+                        "files": 0,
+                        "bytes": 0,
+                        "last_24h_bytes": 0,
+                    },
+                ],
+                "read_only": True,
+                "dev_preview_isolated": True,
+            }
+        if method == "GET" and path == "/api/research/models":
+            return 200, {"groups": [], "failures": [], "dev_preview_isolated": True}
+        if method == "GET" and path == "/api/research/model-profiles":
+            return 200, {
+                "items": [dict(item) for item in self._dev_user_model_profiles],
+                "active_id": self._dev_user_active_profile_id,
+                "dev_preview_isolated": True,
+            }
+        if method == "GET" and path == "/api/research/runtime":
+            return 200, {
+                "connected": False,
+                "health_check_passed": False,
+                "execution_engine": "dsh",
+                "provider": "",
+                "runtime_provider": "DSH",
+                "model": "",
+                "version": "",
+                "owned_runtime": True,
+                "credential_required": True,
+                "connection": {
+                    "provider": "",
+                    "protocol": "openai-completions",
+                    "model": "",
+                    "base_url": "",
+                    "credential_mode": "api_key",
+                    "revision": "",
+                },
+                "inference_verified": False,
+                "credential_configured": False,
+                "credential_code": "credential_missing",
+                "credential_storage": "tenant_local",
+                "configuration_saved": False,
+                "runtime_applied": False,
+                "configuration_uncertain": False,
+                "model_application_scope": "new_sessions",
+                "last_model_test": None,
+                "last_successful_communication_at": None,
+                "message": "尚未配置个人模型服务",
+                "dev_preview_isolated": True,
+            }
+        if method == "GET" and path == "/api/research/watchlists":
+            return 200, {"items": [], "dev_preview_isolated": True}
+        if method == "GET" and path == "/api/research/plugins":
+            return 200, {
+                "items": [],
+                "pending": [],
+                "deferred_updates": [],
+                "engine": "dsh",
+                "dev_preview_isolated": True,
+            }
+        if method == "GET" and path == "/api/research/data/catalog":
+            return 200, {
+                "summary": {"total_sources": 0, "callable_sources": 0, "configured_sources": 0},
+                "capabilities": [],
+                "sources": [],
+                "bindings": [],
+                "business_domains": [],
+                "runtime_health": {
+                    "local_data_bridge_required": True,
+                    "local_data_bridge_connected": False,
+                },
+                "dev_preview_isolated": True,
+            }
+        if method == "GET" and path == "/api/research/data/warehouse":
+            return 200, {
+                "configured": False,
+                "enabled": False,
+                "profile_id": None,
+                "configuration": {},
+                "password_configured": False,
+                "scope": "personal",
+                "shared_supported": False,
+                "calendar_ready": False,
+                "health": "untested",
+                "failure_code": None,
+                "dev_preview_isolated": True,
+            }
+        if method == "GET" and path == "/api/research/knowledge":
+            return 200, {
+                "enabled": False,
+                "configured": False,
+                "workspace_id": None,
+                "user_id": None,
+                "connectivity": "not_verified",
+                "last_verified_at": None,
+                "management_url": None,
+                "credential_cleanup_pending": False,
+                "sync": {"configured": False, "enabled": False},
+                "dev_preview_isolated": True,
+            }
+        if (method == "GET" and path == "/api/research/discovery/feed") or (
+            method == "POST"
+            and path.startswith("/api/research/data/tools/")
+            and path.endswith("/execute")
+        ):
+            return 503, {
+                "error": {
+                    "code": "local_data_bridge_offline",
+                    "message": "尚未连接本机数据源，请前往「账号」下载并运行本机数据源启动包。",
+                },
+                "dev_preview_isolated": True,
+            }
+        return None
 
     @staticmethod
     async def _send_json_error(
@@ -1507,20 +2202,38 @@ class DevPreviewMiddleware:
         path = str(working_scope.get("path", ""))
 
         if method == "GET" and path == "/server-static/dev-session.mjs":
-            js_content = (
-                b"import { mountLegacyAccountMenu } from './account-menu.mjs';\n"
-                b"import { mountLegacyAccountWorkspace } from './account-workspace.mjs';\n"
-                b"import { safeLog } from '/static/core.mjs';\n"
-                b"const user = { id: 'dev-admin', username: 'admin', role: 'admin', active: true, primary: true };\n"
-                b"globalThis.__RWB_USER_ID__ = user.id;\n"
-                b"globalThis.__RWB_FINGPT_WORKSPACE__ = false;\n"
-                b"globalThis.__RWB_USER_ROLE__ = user.role;\n"
-                b"globalThis.__RWB_ACCOUNT__ = Object.freeze({ username: user.username, role: user.role, primary: true });\n"
-                b"document.documentElement.dataset.rwbPrimary = 'true';\n"
-                b"await import('/static/app.mjs');\n"
-                b"mountLegacyAccountMenu({ root: document.querySelector('#app'), user, logger: safeLog });\n"
-                b"mountLegacyAccountWorkspace({ root: document.querySelector('#app'), user, logger: safeLog });\n"
+            active_user = self._current_dev_user(working_scope)
+            active_quota = self._dev_quota_summary(active_user)
+            active_perms = self._dev_permissions(active_user)
+            is_primary = "true" if active_user.get("primary") else "false"
+            user_json = json.dumps(
+                {**active_user, **active_quota, "permissions": active_perms},
+                ensure_ascii=False,
             )
+            js_content = (
+                "import { mountLegacyAccountMenu } from './account-menu.mjs';\n"
+                "import { mountLegacyAccountWorkspace } from './account-workspace.mjs';\n"
+                "import { safeLog } from '/static/core.mjs';\n"
+                f"const user = {user_json};\n"
+                "globalThis.__RWB_USER_ID__ = user.id;\n"
+                "globalThis.__RWB_FINGPT_WORKSPACE__ = false;\n"
+                "globalThis.__RWB_USER_ROLE__ = user.role;\n"
+                "globalThis.__RWB_ACCOUNT__ = Object.freeze({ "
+                "username: user.username, "
+                "email: user.email, "
+                "role: user.role, "
+                "primary: Boolean(user.primary), "
+                "mcp_readonly_enabled: Boolean(user.mcp_readonly_enabled), "
+                "storage_used_bytes: user.storage_used_bytes, "
+                "storage_quota_bytes: user.storage_quota_bytes, "
+                "quota_status: user.quota_status, "
+                "permissions: Object.freeze({ ...user.permissions }) "
+                "});\n"
+                f"document.documentElement.dataset.rwbPrimary = '{is_primary}';\n"
+                "await import('/static/app.mjs');\n"
+                "mountLegacyAccountMenu({ root: document.querySelector('#app'), user, logger: safeLog });\n"
+                "mountLegacyAccountWorkspace({ root: document.querySelector('#app'), user, logger: safeLog });\n"
+            ).encode()
             await send(
                 {
                     "type": "http.response.start",
@@ -1566,14 +2279,8 @@ class DevPreviewMiddleware:
                     return
 
         logged_out = self._has_cookie(working_scope, "rwb_dev_logged_out", "1")
-        dev_user = {
-            "id": "dev-admin",
-            "username": "admin",
-            "role": "admin",
-            "enabled": True,
-            "active": True,
-            "primary": True,
-        }
+        dev_user = self._current_dev_user(working_scope)
+        is_primary = bool(dev_user.get("primary"))
         if method == "GET" and path == "/" and logged_out:
             await send(
                 {
@@ -1599,17 +2306,255 @@ class DevPreviewMiddleware:
                     },
                 )
                 return
+            if self._is_dev_user_expired(dev_user):
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "account_expired",
+                            "message": "账号已过期，请联系管理员续期。",
+                        },
+                        "dev_preview": True,
+                    },
+                )
+                return
             await self._send_json_error(
                 send,
                 200,
                 {
                     "user": dev_user,
-                    "primary": True,
+                    "email": dev_user.get("email"),
+                    "user_group": dev_user.get("user_group"),
+                    "must_change_password": bool(dev_user.get("must_change_password", False)),
+                    "primary": is_primary,
                     "fingpt_workspace": False,
-                    "active_sessions": 1,
+                    "active_sessions": int(dev_user.get("active_sessions", 1)),
+                    "mcp_readonly_enabled": True,
+                    **self._dev_quota_summary(dev_user),
+                    "permissions": self._dev_permissions(dev_user),
                     "dev_preview": True,
                 },
             )
+            return
+        if method == "GET" and path == "/api/server/data-bridge/status":
+            bearer_uid = self._bearer_dev_user_id(working_scope)
+            if bearer_uid is None and logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            target_uid = bearer_uid or str(dev_user["id"])
+            bridge_state = await self._dev_data_bridge.status(target_uid)
+            await self._send_json_error(
+                send,
+                200,
+                {
+                    **bridge_state,
+                    "required": target_uid != "dev-admin",
+                    "dev_preview": True,
+                },
+            )
+            return
+        if method == "POST" and path in {
+            "/api/server/data-bridge/clear-cache",
+            "/api/server/data-bridge/diagnose",
+        }:
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            from app.research_web.multiuser.data_bridge import DataBridgeError
+
+            uid = str(dev_user["id"])
+            task_kind = "bridge.clear_cache" if path.endswith("/clear-cache") else "bridge.diagnose"
+            try:
+                res = await self._dev_data_bridge.dispatch(
+                    uid, {"capability": task_kind, "task": task_kind}, timeout=15.0
+                )
+                await self._send_json_error(
+                    send, 200, {"ok": True, **(res if isinstance(res, dict) else {})}
+                )
+            except DataBridgeError as exc:
+                await self._send_json_error(
+                    send, exc.status, {"error": {"code": exc.code, "message": exc.code}}
+                )
+            return
+        if method == "POST" and path in {
+            "/api/server/data-bridge/poll",
+            "/api/server/data-bridge/result",
+            "/api/server/data-bridge/disconnect",
+        }:
+            bearer_uid = self._bearer_dev_user_id(working_scope)
+            if bearer_uid is None:
+                await self._send_json_error(
+                    send,
+                    401,
+                    {"error": {"code": "invalid_mcp_token", "message": "invalid_mcp_token"}},
+                )
+                return
+            chunks: list[bytes] = []
+            while True:
+                msg = await receive()
+                chunks.append(msg.get("body", b""))
+                if not msg.get("more_body", False):
+                    break
+            try:
+                body = json.loads(b"".join(chunks).decode("utf-8")) if chunks else {}
+            except (ValueError, UnicodeDecodeError):
+                body = {}
+            from app.research_web.multiuser.data_bridge import DataBridgeError
+
+            try:
+                if path.endswith("/poll"):
+                    job = await self._dev_data_bridge.poll(
+                        bearer_uid,
+                        client_id=str(body.get("client_id") or ""),
+                        client_version=body.get("client_version"),
+                        host_platform=str(body.get("host_platform") or "darwin"),
+                        mode=str(body.get("mode") or "standalone"),
+                        sources=list(body.get("sources") or []),
+                        wait_seconds=float(body.get("wait_seconds", 25.0)),
+                        cache_stats=body.get("cache_stats"),
+                        reports_mounted=bool(body.get("reports_mounted", False)),
+                        reports_root_name=body.get("reports_root_name"),
+                    )
+                    if job is None:
+                        await send(
+                            {
+                                "type": "http.response.start",
+                                "status": 204,
+                                "headers": [(b"cache-control", b"no-store")],
+                            }
+                        )
+                        await send({"type": "http.response.body", "body": b"", "more_body": False})
+                        return
+                    await self._send_json_error(send, 200, job)
+                    return
+                if path.endswith("/result"):
+                    await self._dev_data_bridge.submit_result(
+                        bearer_uid,
+                        client_id=str(body.get("client_id") or ""),
+                        job_id=str(body.get("job_id") or ""),
+                        ok=bool(body.get("ok")),
+                        result=body.get("result"),
+                        error_code=body.get("error_code"),
+                    )
+                    await self._send_json_error(send, 200, {"ok": True})
+                    return
+                await self._dev_data_bridge.disconnect(
+                    bearer_uid, client_id=str(body.get("client_id") or "") or None
+                )
+                await self._send_json_error(send, 200, {"ok": True})
+                return
+            except DataBridgeError as exc:
+                await self._send_json_error(
+                    send, exc.status, {"error": {"code": exc.code, "message": exc.code}}
+                )
+                return
+        if method == "GET" and path == "/api/server/data-bridge/client-bundle":
+            bearer_uid = self._bearer_dev_user_id(working_scope)
+            if bearer_uid is None and logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            from app.research_web.multiuser.data_bridge import build_client_bundle_zip
+
+            query_str = working_scope.get("query_string", b"").decode("latin-1")
+            auto_token = "auto_token=0" not in query_str
+            preset_token: str | None = None
+            if bearer_uid is None and auto_token:
+                preset_token, _ = self._mint_dev_mcp_token(str(dev_user["id"]), "本机数据源启动包")
+            bundle_origin = self.private_origin or f"http://127.0.0.1:{self.web_port}"
+            bundle = build_client_bundle_zip(
+                bundle_origin,
+                REPO_ROOT,
+                preset_token=preset_token,
+            )
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 200,
+                    "headers": [
+                        (b"content-type", b"application/zip"),
+                        (
+                            b"content-disposition",
+                            b'attachment; filename="rwb-local-data-bridge.zip"',
+                        ),
+                        (b"cache-control", b"no-store"),
+                        (b"content-length", str(len(bundle)).encode("ascii")),
+                    ],
+                }
+            )
+            await send({"type": "http.response.body", "body": bundle, "more_body": False})
+            return
+        if path == "/api/server/me/mcp-tokens" and method in {"GET", "POST"}:
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            if self._is_dev_user_expired(dev_user):
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "account_expired",
+                            "message": "账号已过期，请联系管理员续期。",
+                        },
+                        "dev_preview": True,
+                    },
+                )
+                return
+            uid = str(dev_user["id"])
+            bucket = self._dev_mcp_tokens.setdefault(uid, [])
+            if method == "GET":
+                conn = self._dev_mcp_connectivity.get(
+                    uid, {"last_connected_at": None, "last_client_hint": None}
+                )
+                await self._send_json_error(
+                    send,
+                    200,
+                    {
+                        "items": list(bucket),
+                        "allowed": bool(dev_user.get("allow_mcp_harness", True)),
+                        "endpoint_url": f"{self._dev_request_origin(working_scope)}/mcp/harness",
+                        "last_connected_at": conn.get("last_connected_at"),
+                        "last_client_hint": conn.get("last_client_hint"),
+                        "dev_preview": True,
+                    },
+                )
+                return
+            chunks = []
+            while True:
+                msg = await receive()
+                chunks.append(msg.get("body", b""))
+                if not msg.get("more_body", False):
+                    break
+            try:
+                body = json.loads(b"".join(chunks).decode("utf-8")) if chunks else {}
+            except (ValueError, UnicodeDecodeError):
+                body = {}
+            label = str(body.get("label") or "").strip()[:64] or "dev-preview-device"
+            raw_token, item = self._mint_dev_mcp_token(uid, label)
+            await self._send_json_error(
+                send, 201, {"token": raw_token, "item": item, "dev_preview": True}
+            )
+            return
+        if method == "DELETE" and path.startswith("/api/server/me/mcp-tokens/"):
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            token_id = path.removeprefix("/api/server/me/mcp-tokens/").strip()
+            uid = str(dev_user["id"])
+            bucket = self._dev_mcp_tokens.setdefault(uid, [])
+            self._dev_mcp_tokens[uid] = [t for t in bucket if t.get("id") != token_id]
+            await self._send_json_error(send, 200, {"ok": True, "dev_preview": True})
             return
         if method == "POST" and path == "/api/server/me/password":
             chunks: list[bytes] = []
@@ -1638,6 +2583,10 @@ class DevPreviewMiddleware:
                     {"error": {"code": "invalid_password", "message": "新密码至少需要 8 个字符"}},
                 )
                 return
+            dev_user["must_change_password"] = False
+            stored_user = self._dev_users.get(str(dev_user.get("id") or ""))
+            if stored_user is not None:
+                stored_user["must_change_password"] = False
             await self._send_json_error(
                 send, 200, {"ok": True, "revoked_sessions": 0, "dev_preview": True}
             )
@@ -1647,16 +2596,1333 @@ class DevPreviewMiddleware:
                 send, 200, {"ok": True, "revoked": 0, "active_sessions": 1, "dev_preview": True}
             )
             return
-        if method == "GET" and path == "/api/server/users":
+        if path == "/api/server/users" or path.startswith("/api/server/users/"):
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            if dev_user.get("role") != "admin":
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "administrator_required",
+                            "message": "administrator_required",
+                        }
+                    },
+                )
+                return
+            if method == "GET" and path == "/api/server/users":
+                await self._send_json_error(send, 200, await self._build_dev_users_payload())
+                return
+            if method == "POST" and path == "/api/server/users":
+                body = await self._read_json_body(receive)
+                username = str(body.get("username") or "").strip().lower()
+                password = str(body.get("password") or "")
+                role = str(body.get("role") or "user").strip() or "user"
+                raw_email = body.get("email")
+                email = (
+                    str(raw_email).strip().lower()
+                    if isinstance(raw_email, str) and raw_email.strip()
+                    else None
+                )
+                if not re.fullmatch(r"[a-z][a-z0-9_.-]{2,63}", username):
+                    await self._send_json_error(
+                        send,
+                        400,
+                        {"error": {"code": "invalid_username", "message": "invalid_username"}},
+                    )
+                    return
+                if len(password) < 8:
+                    await self._send_json_error(
+                        send,
+                        400,
+                        {"error": {"code": "invalid_password", "message": "invalid_password"}},
+                    )
+                    return
+                if role not in {"admin", "user"}:
+                    await self._send_json_error(
+                        send, 400, {"error": {"code": "invalid_role", "message": "invalid_role"}}
+                    )
+                    return
+                if any(u.get("username") == username for u in self._dev_users.values()):
+                    await self._send_json_error(
+                        send,
+                        409,
+                        {"error": {"code": "username_exists", "message": "username_exists"}},
+                    )
+                    return
+                if email and any(u.get("email") == email for u in self._dev_users.values()):
+                    await self._send_json_error(
+                        send, 409, {"error": {"code": "email_exists", "message": "email_exists"}}
+                    )
+                    return
+                uid = f"dev-{secrets.token_hex(6)}"
+                new_user = {
+                    "id": uid,
+                    "username": username,
+                    "email": email,
+                    "role": role,
+                    "enabled": True,
+                    "active": True,
+                    "primary": False,
+                    "mcp_readonly_enabled": True,
+                    "active_sessions": 0,
+                    "last_active_at": None,
+                    "runtime_status": "stopped",
+                    "data_bridge": {
+                        "online": False,
+                        "connected": False,
+                        "platform": None,
+                        "sources_count": 0,
+                        "sources": [],
+                    },
+                    "storage_bytes": 0,
+                    "quota_bytes": 524288000,
+                    "allow_mcp_harness": True,
+                    "allow_custom_models": True,
+                    "expires_at": None,
+                    "must_change_password": bool(body.get("must_change_password", False)),
+                }
+                self._dev_users[uid] = new_user
+                self._dev_mcp_tokens[uid] = []
+                await self._send_json_error(
+                    send, 201, {"user": dict(new_user), "dev_preview": True}
+                )
+                return
+            if method == "POST" and path == "/api/server/users/batch":
+                body = await self._read_json_body(receive)
+                items_in = body.get("items")
+                csv_text = body.get("csv_text")
+                rows_to_create: list[tuple[int, str, str | None, str, str | None]] = []
+                if isinstance(items_in, list) and csv_text is None:
+                    if len(items_in) > 100:
+                        await self._send_json_error(
+                            send,
+                            400,
+                            {
+                                "error": {
+                                    "code": "batch_limit_exceeded",
+                                    "message": "batch_limit_exceeded",
+                                }
+                            },
+                        )
+                        return
+                    for idx, item in enumerate(items_in, start=1):
+                        if not isinstance(item, dict):
+                            rows_to_create.append((idx, "", None, "user", "__INVALID__"))
+                            continue
+                        uname = str(item.get("username") or "").strip().lower()
+                        raw_em = item.get("email")
+                        uemail = (
+                            str(raw_em).strip().lower()
+                            if isinstance(raw_em, str) and raw_em.strip()
+                            else None
+                        )
+                        urole = str(item.get("role") or "user").strip() or "user"
+                        upw = str(item.get("password")) if item.get("password") else None
+                        rows_to_create.append((idx, uname, uemail, urole, upw))
+                elif isinstance(csv_text, str) and items_in is None:
+                    raw_lines = [
+                        (idx, line.strip())
+                        for idx, line in enumerate(csv_text.splitlines(), start=1)
+                        if line.strip() and not line.strip().startswith("#")
+                    ]
+                    if raw_lines:
+                        first_cols = next(csv.reader([raw_lines[0][1]]))
+                        if first_cols and first_cols[0].strip().lower() == "username":
+                            raw_lines = raw_lines[1:]
+                    if len(raw_lines) > 100:
+                        await self._send_json_error(
+                            send,
+                            400,
+                            {
+                                "error": {
+                                    "code": "batch_limit_exceeded",
+                                    "message": "batch_limit_exceeded",
+                                }
+                            },
+                        )
+                        return
+                    for idx, line in raw_lines:
+                        cols = next(csv.reader(io.StringIO(line)))
+                        if not cols or len(cols) > 4:
+                            rows_to_create.append((idx, "", None, "user", "__INVALID__"))
+                            continue
+                        uname = cols[0].strip().lower()
+                        uemail = (
+                            cols[1].strip().lower() if len(cols) >= 2 and cols[1].strip() else None
+                        )
+                        urole = cols[2].strip() if len(cols) >= 3 and cols[2].strip() else "user"
+                        upw = cols[3].strip() if len(cols) >= 4 and cols[3].strip() else None
+                        rows_to_create.append((idx, uname, uemail, urole, upw))
+                else:
+                    await self._send_json_error(
+                        send,
+                        400,
+                        {"error": {"code": "invalid_request", "message": "invalid_request"}},
+                    )
+                    return
+
+                created_batch: list[dict[str, Any]] = []
+                errors_batch: list[dict[str, Any]] = []
+                for line_no, uname, uemail, urole, upw in rows_to_create:
+                    if upw == "__INVALID__":
+                        errors_batch.append(
+                            {"line": line_no, "username": uname, "error": "invalid_csv_columns"}
+                        )
+                        continue
+                    if not re.fullmatch(r"[a-z][a-z0-9_.-]{2,63}", uname):
+                        errors_batch.append(
+                            {"line": line_no, "username": uname, "error": "invalid_username"}
+                        )
+                        continue
+                    if urole not in {"admin", "user"}:
+                        errors_batch.append(
+                            {"line": line_no, "username": uname, "error": "invalid_role"}
+                        )
+                        continue
+                    if any(u.get("username") == uname for u in self._dev_users.values()):
+                        errors_batch.append(
+                            {"line": line_no, "username": uname, "error": "username_exists"}
+                        )
+                        continue
+                    if uemail and any(u.get("email") == uemail for u in self._dev_users.values()):
+                        errors_batch.append(
+                            {"line": line_no, "username": uname, "error": "email_exists"}
+                        )
+                        continue
+                    temp_pw = upw if upw is not None else secrets.token_urlsafe(12)
+                    if len(temp_pw) < 8:
+                        errors_batch.append(
+                            {"line": line_no, "username": uname, "error": "invalid_password"}
+                        )
+                        continue
+                    uid = f"dev-{secrets.token_hex(6)}"
+                    self._dev_users[uid] = {
+                        "id": uid,
+                        "username": uname,
+                        "email": uemail,
+                        "role": urole,
+                        "enabled": True,
+                        "active": True,
+                        "primary": False,
+                        "mcp_readonly_enabled": True,
+                        "active_sessions": 0,
+                        "last_active_at": None,
+                        "runtime_status": "stopped",
+                        "data_bridge": {
+                            "online": False,
+                            "connected": False,
+                            "platform": None,
+                            "sources_count": 0,
+                            "sources": [],
+                        },
+                        "storage_bytes": 0,
+                        "quota_bytes": 524288000,
+                        "allow_mcp_harness": True,
+                        "allow_custom_models": True,
+                        "expires_at": None,
+                        "must_change_password": bool(body.get("must_change_password", False)),
+                    }
+                    self._dev_mcp_tokens[uid] = []
+                    created_batch.append(
+                        {
+                            "id": uid,
+                            "username": uname,
+                            "email": uemail,
+                            "role": urole,
+                            "temporary_password": temp_pw,
+                        }
+                    )
+                await self._send_json_error(
+                    send,
+                    200,
+                    {"created": created_batch, "errors": errors_batch, "dev_preview": True},
+                )
+                return
+
+            rest = path.removeprefix("/api/server/users/")
+            parts = [p for p in rest.split("/") if p]
+            if not parts:
+                await self._send_json_error(
+                    send, 404, {"error": {"code": "not_found", "message": "not_found"}}
+                )
+                return
+            target_uid = parts[0]
+            target_user = self._dev_users.get(target_uid)
+            if target_user is None:
+                await self._send_json_error(
+                    send,
+                    404,
+                    {"error": {"code": "account_not_found", "message": "account_not_found"}},
+                )
+                return
+
+            if len(parts) == 1 and method == "PATCH":
+                body = await self._read_json_body(receive)
+                if "enabled" not in body and "email" not in body:
+                    await self._send_json_error(
+                        send,
+                        400,
+                        {"error": {"code": "invalid_request", "message": "invalid_request"}},
+                    )
+                    return
+                if "enabled" in body:
+                    if not isinstance(body["enabled"], bool):
+                        await self._send_json_error(
+                            send,
+                            400,
+                            {"error": {"code": "invalid_enabled", "message": "invalid_enabled"}},
+                        )
+                        return
+                    if not body["enabled"] and target_uid == "dev-admin":
+                        await self._send_json_error(
+                            send,
+                            409,
+                            {
+                                "error": {
+                                    "code": "primary_account_protected",
+                                    "message": "primary_account_protected",
+                                }
+                            },
+                        )
+                        return
+                    target_user["enabled"] = body["enabled"]
+                    target_user["active"] = body["enabled"]
+                    if not body["enabled"]:
+                        target_user["runtime_status"] = "stopped"
+                        target_user["active_sessions"] = 0
+                if "email" in body:
+                    raw_email = body["email"]
+                    new_email = (
+                        str(raw_email).strip().lower()
+                        if isinstance(raw_email, str) and raw_email.strip()
+                        else None
+                    )
+                    if new_email and any(
+                        uid != target_uid and u.get("email") == new_email
+                        for uid, u in self._dev_users.items()
+                    ):
+                        await self._send_json_error(
+                            send,
+                            409,
+                            {"error": {"code": "email_exists", "message": "email_exists"}},
+                        )
+                        return
+                    target_user["email"] = new_email
+                await self._send_json_error(
+                    send, 200, {"user": dict(target_user), "dev_preview": True}
+                )
+                return
+
+            if len(parts) == 1 and method == "DELETE":
+                if target_uid == dev_user["id"]:
+                    await self._send_json_error(
+                        send,
+                        409,
+                        {"error": {"code": "cannot_delete_self", "message": "cannot_delete_self"}},
+                    )
+                    return
+                if target_uid == "dev-admin":
+                    await self._send_json_error(
+                        send,
+                        409,
+                        {
+                            "error": {
+                                "code": "cannot_delete_primary",
+                                "message": "cannot_delete_primary",
+                            }
+                        },
+                    )
+                    return
+                self._dev_users.pop(target_uid, None)
+                self._dev_mcp_tokens.pop(target_uid, None)
+                await self._send_json_error(
+                    send, 200, {"deleted": True, "id": target_uid, "dev_preview": True}
+                )
+                return
+
+            if len(parts) == 2 and parts[1] == "force-logout" and method == "POST":
+                if target_uid == dev_user["id"]:
+                    await self._send_json_error(
+                        send,
+                        409,
+                        {
+                            "error": {
+                                "code": "cannot_force_logout_self",
+                                "message": "cannot_force_logout_self",
+                            }
+                        },
+                    )
+                    return
+                revoked_sessions = int(target_user.get("active_sessions", 0))
+                target_user["active_sessions"] = 0
+                await self._send_json_error(
+                    send,
+                    200,
+                    {"ok": True, "revoked_sessions": revoked_sessions, "dev_preview": True},
+                )
+                return
+
+            if len(parts) == 2 and parts[1] == "password" and method == "POST":
+                body = await self._read_json_body(receive)
+                if len(str(body.get("password") or "")) < 8:
+                    await self._send_json_error(
+                        send,
+                        400,
+                        {"error": {"code": "invalid_password", "message": "invalid_password"}},
+                    )
+                    return
+                target_user["active_sessions"] = 0
+                target_user["must_change_password"] = bool(body.get("must_change_password", False))
+                await self._send_json_error(send, 200, {"ok": True, "dev_preview": True})
+                return
+
+            if len(parts) == 2 and parts[1] == "stop" and method == "POST":
+                if target_uid == "dev-admin":
+                    await self._send_json_error(
+                        send,
+                        409,
+                        {
+                            "error": {
+                                "code": "primary_account_protected",
+                                "message": "primary_account_protected",
+                            }
+                        },
+                    )
+                    return
+                target_user["runtime_status"] = "stopped"
+                await self._send_json_error(send, 200, {"ok": True, "dev_preview": True})
+                return
+
+            if len(parts) == 2 and parts[1] == "hibernate" and method == "POST":
+                if target_uid == "dev-admin":
+                    await self._send_json_error(
+                        send,
+                        409,
+                        {
+                            "error": {
+                                "code": "primary_account_protected",
+                                "message": "primary_account_protected",
+                            }
+                        },
+                    )
+                    return
+                if int(target_user.get("active_requests", 0) or 0) > 0:
+                    await self._send_json_error(
+                        send,
+                        409,
+                        {"error": {"code": "runtime_busy", "message": "runtime_busy"}},
+                    )
+                    return
+                target_user["runtime_status"] = "hibernated"
+                await self._send_json_error(
+                    send,
+                    200,
+                    {
+                        "ok": True,
+                        "user_id": target_uid,
+                        "runtime_status": "hibernated",
+                        "already_stopped": False,
+                        "snapshot": {
+                            "runtime_status": "hibernated",
+                            "active_requests": 0,
+                            "last_used_at": target_user.get("last_active_at"),
+                            "idle_seconds": 0.0,
+                        },
+                        "dev_preview": True,
+                    },
+                )
+                return
+
+            if len(parts) == 2 and parts[1] == "governance" and method == "PATCH":
+                body = await self._read_json_body(receive)
+                allowed_keys = {
+                    "quota_mb",
+                    "allow_mcp_harness",
+                    "allow_custom_models",
+                    "expires_at",
+                    "user_group",
+                    "must_change_password",
+                }
+                if not body or not set(body.keys()).issubset(allowed_keys):
+                    await self._send_json_error(
+                        send,
+                        400,
+                        {"error": {"code": "invalid_request", "message": "invalid_request"}},
+                    )
+                    return
+                if "quota_mb" in body:
+                    q_mb = body["quota_mb"]
+                    if type(q_mb) is not int or not 50 <= q_mb <= 51200:
+                        await self._send_json_error(
+                            send,
+                            422,
+                            {"error": {"code": "invalid_request", "message": "invalid_request"}},
+                        )
+                        return
+                    target_user["quota_bytes"] = q_mb * 1024 * 1024
+                if "allow_mcp_harness" in body:
+                    if type(body["allow_mcp_harness"]) is not bool:
+                        await self._send_json_error(
+                            send,
+                            422,
+                            {"error": {"code": "invalid_request", "message": "invalid_request"}},
+                        )
+                        return
+                    if target_uid == "dev-admin" and not body["allow_mcp_harness"]:
+                        await self._send_json_error(
+                            send,
+                            400,
+                            {
+                                "error": {
+                                    "code": "primary_account_protected",
+                                    "message": "primary_account_protected",
+                                }
+                            },
+                        )
+                        return
+                    target_user["allow_mcp_harness"] = body["allow_mcp_harness"]
+                if "allow_custom_models" in body:
+                    if type(body["allow_custom_models"]) is not bool:
+                        await self._send_json_error(
+                            send,
+                            422,
+                            {"error": {"code": "invalid_request", "message": "invalid_request"}},
+                        )
+                        return
+                    target_user["allow_custom_models"] = body["allow_custom_models"]
+                if "user_group" in body:
+                    raw_g = body["user_group"]
+                    target_user["user_group"] = (
+                        str(raw_g).strip()[:32]
+                        if isinstance(raw_g, str) and raw_g.strip()
+                        else None
+                    )
+                if "must_change_password" in body and isinstance(body["must_change_password"], bool):
+                    target_user["must_change_password"] = body["must_change_password"]
+                if "expires_at" in body:
+                    exp = body["expires_at"]
+                    if exp is not None and (
+                        type(exp) is bool
+                        or not isinstance(exp, (int, float))
+                        or not math.isfinite(float(exp))
+                        or exp <= 0
+                    ):
+                        await self._send_json_error(
+                            send,
+                            422,
+                            {"error": {"code": "invalid_request", "message": "invalid_request"}},
+                        )
+                        return
+                    if target_uid == "dev-admin" and exp is not None:
+                        await self._send_json_error(
+                            send,
+                            400,
+                            {
+                                "error": {
+                                    "code": "primary_account_protected",
+                                    "message": "primary_account_protected",
+                                }
+                            },
+                        )
+                        return
+                    target_user["expires_at"] = float(exp) if exp is not None else None
+                q_summary = self._dev_quota_summary(target_user)
+                await self._send_json_error(
+                    send,
+                    200,
+                    {
+                        "ok": True,
+                        "user_id": target_uid,
+                        "quota_bytes": target_user["quota_bytes"],
+                        "quota_mb": round(target_user["quota_bytes"] / (1024 * 1024)),
+                        **q_summary,
+                        "allow_mcp_harness": target_user.get("allow_mcp_harness", True),
+                        "allow_custom_models": target_user.get("allow_custom_models", True),
+                        "expires_at": target_user.get("expires_at"),
+                        "dev_preview": True,
+                    },
+                )
+                return
+
+            if len(parts) == 2 and parts[1] == "mcp-tokens" and method == "GET":
+                await self._send_json_error(
+                    send,
+                    200,
+                    {"items": list(self._dev_mcp_tokens.get(target_uid, [])), "dev_preview": True},
+                )
+                return
+
+            if len(parts) == 2 and parts[1] == "mcp-tokens" and method == "POST":
+                body = await self._read_json_body(receive)
+                label = str(body.get("label") or "").strip()[:64] or "dev-preview-device"
+                raw_token, item = self._mint_dev_mcp_token(target_uid, label)
+                await self._send_json_error(
+                    send, 201, {"token": raw_token, "item": item, "dev_preview": True}
+                )
+                return
+
+            if (
+                len(parts) == 3
+                and parts[1] == "mcp-tokens"
+                and parts[2] == "revoke-all"
+                and method == "POST"
+            ):
+                bucket = self._dev_mcp_tokens.get(target_uid, [])
+                revoked_count = 0
+                for tok in bucket:
+                    if not tok.get("revoked"):
+                        tok["revoked"] = True
+                        revoked_count += 1
+                    raw_tok = self._dev_mcp_raw_by_id.pop(str(tok.get("id") or ""), None)
+                    if raw_tok:
+                        self._dev_mcp_raw_tokens.pop(raw_tok, None)
+                await self._send_json_error(
+                    send, 200, {"ok": True, "revoked": revoked_count, "dev_preview": True}
+                )
+                return
+
+            if len(parts) == 3 and parts[1] == "mcp-tokens" and method == "DELETE":
+                tok_id = parts[2]
+                bucket = self._dev_mcp_tokens.get(target_uid, [])
+                for tok in bucket:
+                    if tok.get("id") == tok_id:
+                        tok["revoked"] = True
+                raw_tok = self._dev_mcp_raw_by_id.pop(tok_id, None)
+                if raw_tok:
+                    self._dev_mcp_raw_tokens.pop(raw_tok, None)
+                await self._send_json_error(send, 200, {"ok": True, "dev_preview": True})
+                return
+
+            await self._send_json_error(
+                send, 404, {"error": {"code": "not_found", "message": "not_found"}}
+            )
+            return
+        if path == "/api/server/security/overview" or path.startswith("/api/server/security/"):
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            if dev_user.get("role") != "admin":
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "administrator_required",
+                            "message": "administrator_required",
+                        }
+                    },
+                )
+                return
+            if method == "GET" and path == "/api/server/security/overview":
+                await self._send_json_error(send, 200, self._build_dev_security_overview())
+                return
+            if method == "GET" and path == "/api/server/security/alerts":
+                state = self._dev_admin_alerts.get_public_state()
+                await self._send_json_error(
+                    send, 200, {**state, "expiring_soon": [], "dev_preview": True}
+                )
+                return
+            if method == "PUT" and path == "/api/server/security/alerts":
+                body = await self._read_json_body(receive)
+                try:
+                    updated = self._dev_admin_alerts.update_config(
+                        enabled=body.get("enabled"),
+                        provider=body.get("provider"),
+                        webhook_url=body.get("webhook_url"),
+                        clear_webhook=bool(body.get("clear_webhook", False)),
+                        cooldown_seconds=body.get("cooldown_seconds"),
+                        events=body.get("events"),
+                    )
+                except ValueError as exc:
+                    await self._send_json_error(
+                        send, 422, {"error": {"code": str(exc), "message": str(exc)}}
+                    )
+                    return
+                await self._send_json_error(
+                    send, 200, {"ok": True, "config": updated, "dev_preview": True}
+                )
+                return
+            if method == "POST" and path == "/api/server/security/alerts/test":
+                res = self._dev_admin_alerts.send_test()
+                if not res.get("sent"):
+                    code = str(res.get("reason") or "alert_delivery_failed")
+                    await self._send_json_error(
+                        send,
+                        400 if code == "webhook_not_configured" else 502,
+                        {"error": {"code": code, "message": code}},
+                    )
+                    return
+                await self._send_json_error(send, 200, {"ok": True, **res, "dev_preview": True})
+                return
+            if method == "POST" and path == "/api/server/security/unban-ip":
+                body = await self._read_json_body(receive)
+                raw_ip = body.get("ip")
+                if not isinstance(raw_ip, str) or not raw_ip.strip() or set(body.keys()) != {"ip"}:
+                    await self._send_json_error(
+                        send,
+                        422,
+                        {"error": {"code": "invalid_request", "message": "invalid_request"}},
+                    )
+                    return
+                target_ip = raw_ip.strip()
+                before = len(self._dev_security["active_bans"])
+                self._dev_security["active_bans"] = [
+                    item
+                    for item in self._dev_security["active_bans"]
+                    if item.get("ip") != target_ip
+                ]
+                unbanned = len(self._dev_security["active_bans"]) < before
+                if unbanned:
+                    self._dev_security["events"].append(
+                        {
+                            "id": f"dev-evt-{secrets.token_hex(4)}",
+                            "ts": round(time.time(), 3),
+                            "kind": "ip_unbanned",
+                            "ip": target_ip,
+                            "username": None,
+                            "path": "/api/server/security/unban-ip",
+                            "reason": "admin_unban",
+                            "detail": None,
+                        }
+                    )
+                overview = self._build_dev_security_overview()
+                await self._send_json_error(
+                    send,
+                    200,
+                    {
+                        "ok": True,
+                        "unbanned": unbanned,
+                        "ip": target_ip,
+                        "summary": overview["summary"],
+                        "dev_preview": True,
+                    },
+                )
+                return
+            if method == "POST" and path == "/api/server/security/unlock-account":
+                body = await self._read_json_body(receive)
+                raw_user = body.get("username")
+                if (
+                    not isinstance(raw_user, str)
+                    or not raw_user.strip()
+                    or set(body.keys()) != {"username"}
+                ):
+                    await self._send_json_error(
+                        send,
+                        422,
+                        {"error": {"code": "invalid_request", "message": "invalid_request"}},
+                    )
+                    return
+                target_username = raw_user.strip().lower()
+                before = len(self._dev_security["locked_accounts"])
+                self._dev_security["locked_accounts"] = [
+                    item
+                    for item in self._dev_security["locked_accounts"]
+                    if str(item.get("username", "")).lower() != target_username
+                ]
+                unlocked = len(self._dev_security["locked_accounts"]) < before
+                if unlocked:
+                    self._dev_security["events"].append(
+                        {
+                            "id": f"dev-evt-{secrets.token_hex(4)}",
+                            "ts": round(time.time(), 3),
+                            "kind": "account_unlocked",
+                            "ip": "admin",
+                            "username": target_username,
+                            "path": "/api/server/security/unlock-account",
+                            "reason": "admin_unlock",
+                            "detail": None,
+                        }
+                    )
+                overview = self._build_dev_security_overview()
+                await self._send_json_error(
+                    send,
+                    200,
+                    {
+                        "ok": True,
+                        "unlocked": unlocked,
+                        "shield_unlocked": unlocked,
+                        "db_cleared": 0,
+                        "username": target_username,
+                        "summary": overview["summary"],
+                        "dev_preview": True,
+                    },
+                )
+                return
+            await self._send_json_error(
+                send, 404, {"error": {"code": "not_found", "message": "not_found"}}
+            )
+            return
+        if path == "/api/server/team-watchlists" or path.startswith("/api/server/team-watchlists/"):
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            if method == "GET" and path == "/api/server/team-watchlists":
+                items = self._dev_watchlists_store.list_watchlists(
+                    user_group=dev_user.get("user_group"),
+                    is_admin=dev_user.get("role") == "admin",
+                )
+                await self._send_json_error(send, 200, {"items": items, "dev_preview": True})
+                return
+            if dev_user.get("role") != "admin":
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "administrator_required",
+                            "message": "仅管理员可管理团队池",
+                        }
+                    },
+                )
+                return
+            if method == "POST" and path == "/api/server/team-watchlists":
+                body = await self._read_json_body(receive)
+                item = self._dev_watchlists_store.create_watchlist(
+                    name=str(body.get("name") or ""),
+                    description=str(body.get("description") or ""),
+                    symbols=list(body.get("symbols") or []),
+                    target_groups=list(body.get("target_groups") or []),
+                    created_by=str(dev_user.get("username") or "admin"),
+                )
+                await self._send_json_error(
+                    send, 201, {"ok": True, "item": item, "dev_preview": True}
+                )
+                return
+            if method == "DELETE" and path.startswith("/api/server/team-watchlists/"):
+                pool_id = path.removeprefix("/api/server/team-watchlists/").strip()
+                self._dev_watchlists_store.delete_watchlist(pool_id)
+                await self._send_json_error(send, 200, {"ok": True, "deleted": True, "id": pool_id})
+                return
+        if path == "/api/server/team-reports" or path.startswith("/api/server/team-reports/"):
+            from urllib.parse import quote as _quote
+
+            from app.research_web.shared_reports import SharedReportsError
+
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            try:
+                if method == "GET" and path == "/api/server/team-reports":
+                    qs = parse_qs(
+                        working_scope.get("query_string", b"").decode("latin-1"),
+                        keep_blank_values=True,
+                    )
+                    q_val = (qs.get("q") or [""])[0]
+                    sym_val = (qs.get("symbol") or [""])[0]
+                    items = self._dev_reports_store.list_reports(
+                        user_group=dev_user.get("user_group"),
+                        is_admin=dev_user.get("role") == "admin",
+                        query=q_val,
+                        symbol=sym_val,
+                    )
+                    await self._send_json_error(send, 200, {"items": items, "dev_preview": True})
+                    return
+                if method == "GET" and path.startswith("/api/server/team-reports/"):
+                    rep_id = path.removeprefix("/api/server/team-reports/").strip()
+                    qs = parse_qs(
+                        working_scope.get("query_string", b"").decode("latin-1"),
+                        keep_blank_values=True,
+                    )
+                    raw_flag = (qs.get("raw") or ["0"])[0] == "1"
+                    dl_flag = (qs.get("download") or ["0"])[0] == "1"
+                    meta, payload = self._dev_reports_store.get_report(
+                        rep_id,
+                        user_group=dev_user.get("user_group"),
+                        is_admin=dev_user.get("role") == "admin",
+                    )
+                    if raw_flag:
+                        fname = str(meta.get("filename") or f"{rep_id}.md")
+                        disp_type = "attachment" if dl_flag else "inline"
+                        ascii_name = re.sub(r"[^\x20-\x7e]", "_", fname).replace('"', "'")
+                        cd = f"{disp_type}; filename=\"{ascii_name}\"; filename*=UTF-8''{_quote(fname)}"
+                        is_pdf = meta.get("kind") == "pdf"
+                        headers = [
+                            (
+                                b"content-type",
+                                b"application/pdf" if is_pdf else b"text/markdown; charset=utf-8",
+                            ),
+                            (b"content-disposition", cd.encode("ascii")),
+                            (b"x-content-type-options", b"nosniff"),
+                            (b"cache-control", b"no-store"),
+                            (b"content-length", str(len(payload)).encode("ascii")),
+                        ]
+                        if is_pdf:
+                            headers.extend(
+                                [
+                                    (b"x-frame-options", b"SAMEORIGIN"),
+                                    (
+                                        b"content-security-policy",
+                                        b"default-src 'self'; object-src 'self'; frame-ancestors 'self'",
+                                    ),
+                                ]
+                            )
+                        await send({"type": "http.response.start", "status": 200, "headers": headers})
+                        await send(
+                            {"type": "http.response.body", "body": payload, "more_body": False}
+                        )
+                        return
+                    if meta.get("kind") == "pdf":
+                        await self._send_json_error(send, 200, dict(meta))
+                    else:
+                        await self._send_json_error(
+                            send, 200, {**meta, "content": payload.decode("utf-8", errors="replace")}
+                        )
+                    return
+                if method == "POST" and path == "/api/server/team-reports":
+                    body = await self._read_json_body(receive)
+                    rel_path = str(body.get("local_rel_path") or "").strip()
+                    kind = str(body.get("kind") or "markdown")
+                    filename = str(body.get("filename") or "")
+                    content_text = body.get("content")
+                    content_b64 = body.get("content_base64")
+                    content_bytes: bytes | None = None
+                    ext: str | None = None
+                    if rel_path:
+                        uid = str(dev_user["id"])
+                        bridge_state = await self._dev_data_bridge.status(uid)
+                        if bridge_state.get("connected") and bridge_state.get("reports_mounted"):
+                            file_payload = await self._dev_data_bridge.call_reports_task(
+                                uid, "reports.read", {"rel_path": rel_path}
+                            )
+                            kind = str(file_payload.get("kind") or "markdown")
+                            filename = str(file_payload.get("name") or Path(rel_path).name)
+                            ext = Path(filename).suffix.lower() or None
+                            if kind == "pdf":
+                                content_b64 = str(file_payload.get("content_base64") or "")
+                                content_text = None
+                            else:
+                                content_text = str(file_payload.get("content") or "")
+                                content_b64 = None
+                        else:
+                            norm = self._validate_dev_report_rel_path(rel_path, allow_empty=False)
+                            entry = (
+                                self._dev_local_reports_tree["files"].get(norm) if norm else None
+                            )
+                            if entry is None:
+                                await self._send_json_error(
+                                    send,
+                                    404,
+                                    {"error": {"code": "file_not_found", "message": "file_not_found"}},
+                                )
+                                return
+                            kind = str(entry.get("kind") or "markdown")
+                            filename = str(entry.get("name") or Path(rel_path).name)
+                            ext = Path(filename).suffix.lower() or None
+                            if kind == "pdf":
+                                content_bytes = bytes(entry.get("_raw_bytes") or b"")
+                                content_text = None
+                                content_b64 = None
+                            else:
+                                content_text = str(entry.get("content") or "")
+                                content_b64 = None
+                    elif filename:
+                        ext = Path(filename).suffix.lower() or None
+                    item = self._dev_reports_store.publish_report(
+                        title=str(body.get("title") or ""),
+                        summary=str(body.get("summary") or ""),
+                        symbols=list(body.get("symbols") or []),
+                        kind=kind,
+                        ext=ext,
+                        filename=filename,
+                        content_text=content_text if isinstance(content_text, str) else None,
+                        content_base64=content_b64 if isinstance(content_b64, str) else None,
+                        content_bytes=content_bytes,
+                        target_groups=list(body.get("target_groups") or []),
+                        author_id=str(dev_user["id"]),
+                        author_username=str(dev_user.get("username") or "admin"),
+                    )
+                    await self._send_json_error(
+                        send, 201, {"ok": True, "item": item, "dev_preview": True}
+                    )
+                    return
+                if method == "DELETE" and path.startswith("/api/server/team-reports/"):
+                    rep_id = path.removeprefix("/api/server/team-reports/").strip()
+                    self._dev_reports_store.delete_report(
+                        rep_id,
+                        actor_id=str(dev_user["id"]),
+                        is_admin=dev_user.get("role") == "admin",
+                    )
+                    await self._send_json_error(
+                        send, 200, {"ok": True, "deleted": True, "id": rep_id}
+                    )
+                    return
+            except SharedReportsError as exc:
+                await self._send_json_error(
+                    send, exc.status, {"error": {"code": exc.code, "message": exc.message}}
+                )
+                return
+        if path == "/api/server/shared-templates" or path.startswith(
+            "/api/server/shared-templates/"
+        ):
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            if self._is_dev_user_expired(dev_user):
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "account_expired",
+                            "message": "账号已过期，请联系管理员续期。",
+                        },
+                        "dev_preview": True,
+                    },
+                )
+                return
+            if method == "GET" and path == "/api/server/shared-templates":
+                qs = parse_qs(
+                    working_scope.get("query_string", b"").decode("latin-1"),
+                    keep_blank_values=True,
+                )
+                kind_vals = qs.get("kind")
+                kind_filter = kind_vals[0] if kind_vals else None
+                if kind_filter is not None and kind_filter not in {"skill", "report_template"}:
+                    await self._send_json_error(
+                        send,
+                        422,
+                        {"error": {"code": "invalid_request", "message": "invalid_request"}},
+                    )
+                    return
+                items = [
+                    dict(item)
+                    for item in self._dev_shared_templates
+                    if kind_filter is None or item.get("kind") == kind_filter
+                ]
+                await self._send_json_error(send, 200, {"items": items, "dev_preview": True})
+                return
+            if dev_user.get("role") != "admin":
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "administrator_required",
+                            "message": "administrator_required",
+                        }
+                    },
+                )
+                return
+            if method == "POST" and path == "/api/server/shared-templates":
+                body = await self._read_json_body(receive)
+                allowed_keys = {"kind", "title", "summary", "category", "content"}
+                if not body or not set(body.keys()).issubset(allowed_keys):
+                    await self._send_json_error(
+                        send,
+                        422,
+                        {"error": {"code": "invalid_request", "message": "invalid_request"}},
+                    )
+                    return
+                kind = body.get("kind")
+                title = body.get("title")
+                content = body.get("content")
+                summary = body.get("summary", "")
+                category = body.get("category", "")
+                if (
+                    kind not in {"skill", "report_template"}
+                    or not isinstance(title, str)
+                    or not title.strip()
+                    or len(title.strip()) > 120
+                    or not isinstance(content, str)
+                    or not content.strip()
+                    or len(content) > 131072
+                    or (
+                        summary is not None
+                        and (not isinstance(summary, str) or len(summary.strip()) > 400)
+                    )
+                    or (
+                        category is not None
+                        and (not isinstance(category, str) or len(category.strip()) > 64)
+                    )
+                ):
+                    await self._send_json_error(
+                        send,
+                        422,
+                        {"error": {"code": "invalid_request", "message": "invalid_request"}},
+                    )
+                    return
+                item = {
+                    "id": f"dev-tpl-{secrets.token_hex(4)}",
+                    "kind": kind,
+                    "title": title.strip(),
+                    "summary": summary.strip() if isinstance(summary, str) else "",
+                    "category": category.strip() if isinstance(category, str) else "",
+                    "content": content,
+                    "published_by": str(dev_user.get("username") or "admin"),
+                    "updated_at": round(time.time(), 3),
+                }
+                self._dev_shared_templates.insert(0, item)
+                await self._send_json_error(
+                    send, 201, {"ok": True, "item": dict(item), "dev_preview": True}
+                )
+                return
+            if method == "DELETE" and path.startswith("/api/server/shared-templates/"):
+                tpl_id = path.removeprefix("/api/server/shared-templates/").strip()
+                before = len(self._dev_shared_templates)
+                self._dev_shared_templates = [
+                    item for item in self._dev_shared_templates if item.get("id") != tpl_id
+                ]
+                if len(self._dev_shared_templates) == before:
+                    await self._send_json_error(
+                        send,
+                        404,
+                        {"error": {"code": "template_not_found", "message": "template_not_found"}},
+                    )
+                    return
+                await self._send_json_error(
+                    send,
+                    200,
+                    {"ok": True, "deleted": True, "id": tpl_id, "dev_preview": True},
+                )
+                return
+            await self._send_json_error(
+                send, 404, {"error": {"code": "not_found", "message": "not_found"}}
+            )
+            return
+        if method == "GET" and path == "/api/server/local-reports":
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            if self._is_dev_user_expired(dev_user):
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "account_expired",
+                            "message": "账号已过期，请联系管理员续期。",
+                        },
+                        "dev_preview": True,
+                    },
+                )
+                return
+            qs = parse_qs(
+                working_scope.get("query_string", b"").decode("latin-1"),
+                keep_blank_values=True,
+            )
+            raw_subpath = (qs.get("subpath") or [""])[0]
+            uid = str(dev_user["id"])
+            bridge_state = await self._dev_data_bridge.status(uid)
+            if bridge_state.get("connected") and bridge_state.get("reports_mounted"):
+                from app.research_web.multiuser.data_bridge import (
+                    LOCAL_REPORTS_ERROR_STATUS,
+                    DataBridgeError,
+                )
+
+                try:
+                    listed = await self._dev_data_bridge.call_reports_task(
+                        uid, "reports.list", {"subpath": raw_subpath}
+                    )
+                    await self._send_json_error(send, 200, listed)
+                except DataBridgeError as exc:
+                    await self._send_json_error(
+                        send,
+                        LOCAL_REPORTS_ERROR_STATUS.get(exc.code, exc.status),
+                        {"error": {"code": exc.code, "message": exc.code}},
+                    )
+                return
+            norm_sub = self._validate_dev_report_rel_path(raw_subpath, allow_empty=True)
+            if norm_sub is None:
+                await self._send_json_error(
+                    send,
+                    403,
+                    {"error": {"code": "path_outside_mount", "message": "path_outside_mount"}},
+                )
+                return
+            dirs = self._dev_local_reports_tree["dirs"]
+            if norm_sub not in dirs:
+                await self._send_json_error(
+                    send,
+                    404,
+                    {"error": {"code": "file_not_found", "message": "file_not_found"}},
+                )
+                return
             await self._send_json_error(
                 send,
                 200,
                 {
-                    "items": [dev_user],
-                    "primary_user_id": "dev-admin",
+                    "mounted": True,
+                    "root_name": self._dev_local_reports_tree["root_name"],
+                    "subpath": norm_sub,
+                    "entries": [dict(e) for e in dirs[norm_sub]],
                     "dev_preview": True,
                 },
             )
+            return
+        if method == "GET" and path == "/api/server/local-reports/file":
+            if logged_out:
+                await self._send_json_error(
+                    send, 401, {"error": {"code": "login_required", "message": "login_required"}}
+                )
+                return
+            if self._is_dev_user_expired(dev_user):
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "account_expired",
+                            "message": "账号已过期，请联系管理员续期。",
+                        },
+                        "dev_preview": True,
+                    },
+                )
+                return
+            qs = parse_qs(
+                working_scope.get("query_string", b"").decode("latin-1"),
+                keep_blank_values=True,
+            )
+            raw_path = (qs.get("path") or [""])[0]
+            raw_flag = (qs.get("raw") or ["0"])[0] == "1"
+            uid = str(dev_user["id"])
+            bridge_state = await self._dev_data_bridge.status(uid)
+            if bridge_state.get("connected") and bridge_state.get("reports_mounted"):
+                from app.research_web.multiuser.data_bridge import (
+                    LOCAL_REPORTS_ERROR_STATUS,
+                    DataBridgeError,
+                )
+
+                try:
+                    file_payload = await self._dev_data_bridge.call_reports_task(
+                        uid, "reports.read", {"rel_path": raw_path}
+                    )
+                except DataBridgeError as exc:
+                    await self._send_json_error(
+                        send,
+                        LOCAL_REPORTS_ERROR_STATUS.get(exc.code, exc.status),
+                        {"error": {"code": exc.code, "message": exc.code}},
+                    )
+                    return
+                if raw_flag and file_payload.get("kind") == "pdf":
+                    pdf_bytes = base64.b64decode(str(file_payload.get("content_base64") or ""))
+                    await send(
+                        {
+                            "type": "http.response.start",
+                            "status": 200,
+                            "headers": [
+                                (b"content-type", b"application/pdf"),
+                                (b"content-disposition", b"inline"),
+                                (b"x-content-type-options", b"nosniff"),
+                                (b"x-frame-options", b"SAMEORIGIN"),
+                                (
+                                    b"content-security-policy",
+                                    b"default-src 'self'; object-src 'self'; frame-ancestors 'self'",
+                                ),
+                                (b"cache-control", b"no-store"),
+                                (b"content-length", str(len(pdf_bytes)).encode("ascii")),
+                            ],
+                        }
+                    )
+                    await send(
+                        {"type": "http.response.body", "body": pdf_bytes, "more_body": False}
+                    )
+                    return
+                if raw_flag and file_payload.get("kind") == "markdown":
+                    md_bytes = str(file_payload.get("content") or "").encode("utf-8")
+                    await send(
+                        {
+                            "type": "http.response.start",
+                            "status": 200,
+                            "headers": [
+                                (b"content-type", b"text/markdown; charset=utf-8"),
+                                (b"content-disposition", b"inline"),
+                                (b"x-content-type-options", b"nosniff"),
+                                (b"cache-control", b"no-store"),
+                                (b"content-length", str(len(md_bytes)).encode("ascii")),
+                            ],
+                        }
+                    )
+                    await send({"type": "http.response.body", "body": md_bytes, "more_body": False})
+                    return
+                await self._send_json_error(send, 200, file_payload)
+                return
+            norm_path = self._validate_dev_report_rel_path(raw_path, allow_empty=False)
+            if norm_path is None:
+                await self._send_json_error(
+                    send,
+                    403,
+                    {"error": {"code": "path_outside_mount", "message": "path_outside_mount"}},
+                )
+                return
+            files = self._dev_local_reports_tree["files"]
+            entry = files.get(norm_path)
+            if entry is None:
+                ext = Path(norm_path).suffix.lower()
+                if ext and ext not in {".md", ".markdown", ".pdf", ".txt"}:
+                    await self._send_json_error(
+                        send,
+                        400,
+                        {
+                            "error": {
+                                "code": "unsupported_extension",
+                                "message": "unsupported_extension",
+                            }
+                        },
+                    )
+                    return
+                await self._send_json_error(
+                    send,
+                    404,
+                    {"error": {"code": "file_not_found", "message": "file_not_found"}},
+                )
+                return
+            if raw_flag and entry.get("kind") == "pdf":
+                pdf_bytes = entry["_raw_bytes"]
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": 200,
+                        "headers": [
+                            (b"content-type", b"application/pdf"),
+                            (b"content-disposition", b"inline"),
+                            (b"x-content-type-options", b"nosniff"),
+                            (b"x-frame-options", b"SAMEORIGIN"),
+                            (
+                                b"content-security-policy",
+                                b"default-src 'self'; object-src 'self'; frame-ancestors 'self'",
+                            ),
+                            (b"cache-control", b"no-store"),
+                            (b"content-length", str(len(pdf_bytes)).encode("ascii")),
+                        ],
+                    }
+                )
+                await send({"type": "http.response.body", "body": pdf_bytes, "more_body": False})
+                return
+            if raw_flag and entry.get("kind") == "markdown":
+                md_bytes = str(entry.get("content") or "").encode("utf-8")
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": 200,
+                        "headers": [
+                            (b"content-type", b"text/markdown; charset=utf-8"),
+                            (b"content-disposition", b"inline"),
+                            (b"x-content-type-options", b"nosniff"),
+                            (b"cache-control", b"no-store"),
+                            (b"content-length", str(len(md_bytes)).encode("ascii")),
+                        ],
+                    }
+                )
+                await send({"type": "http.response.body", "body": md_bytes, "more_body": False})
+                return
+            out_entry = {k: v for k, v in entry.items() if not k.startswith("_")}
+            out_entry["dev_preview"] = True
+            await self._send_json_error(send, 200, out_entry)
             return
         if method == "GET" and path == "/api/server/discovery-tracking-status":
             await self._send_json_error(
@@ -1691,19 +3957,53 @@ class DevPreviewMiddleware:
                     {"error": {"code": "invalid_credentials", "message": "请输入账号和密码"}},
                 )
                 return
+            low = username.lower()
+            matched_user = None
+            for candidate in self._dev_users.values():
+                if low in {
+                    str(candidate.get("username", "")).lower(),
+                    str(candidate.get("email", "")).lower(),
+                }:
+                    matched_user = dict(candidate)
+                    break
+            if matched_user is None:
+                matched_user = {**self._dev_users["dev-user"], "username": username}
+            if not matched_user.get("enabled", True):
+                await self._send_json_error(
+                    send,
+                    401,
+                    {"error": {"code": "invalid_credentials", "message": "invalid_credentials"}},
+                )
+                return
+            if self._is_dev_user_expired(matched_user):
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "account_expired",
+                            "message": "账号已过期，请联系管理员续期。",
+                        },
+                        "dev_preview": True,
+                    },
+                )
+                return
             raw_return = str(body.get("return_to") or "").strip()
             safe_return = (
                 raw_return
                 if raw_return.startswith("/") and not raw_return.startswith("//")
                 else "/"
             )
-            log.info("dev_preview_login", extra={"username": username})
+            log.info(
+                "dev_preview_login",
+                extra={"username": matched_user["username"], "user_id": matched_user["id"]},
+            )
             await self._send_json_error(
                 send,
                 200,
                 {
                     "ok": True,
-                    "user": {**dev_user, "username": username},
+                    "user": matched_user,
                     "return_to": safe_return,
                     "dev_preview": True,
                 },
@@ -1711,7 +4011,13 @@ class DevPreviewMiddleware:
                     (
                         b"set-cookie",
                         b"rwb_dev_logged_out=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict",
-                    )
+                    ),
+                    (
+                        b"set-cookie",
+                        f"rwb_dev_user={matched_user['id']}; Path=/; HttpOnly; SameSite=Strict".encode(
+                            "ascii"
+                        ),
+                    ),
                 ],
             )
             return
@@ -1750,7 +4056,7 @@ class DevPreviewMiddleware:
                 auth_html = auth_html_path.read_text(encoding="utf-8")
                 auth_html = auth_html.replace(
                     "请使用管理员为你创建的账号。会话和文件保存在服务器的个人空间。",
-                    f"开发预览模式（:{self.web_port}）：输入任意账号与密码（如 admin / preview）即可重新进入工作台。",
+                    f"开发预览模式（:{self.web_port}）：管理员用 admin，普通测试用户用 test（或 test@example.com），任意密码即可登录切换角色。",
                     1,
                 )
                 auth_bytes = auth_html.encode("utf-8")
@@ -1776,6 +4082,148 @@ class DevPreviewMiddleware:
             )
             await send({"type": "http.response.body", "body": b"", "more_body": False})
             return
+
+        if (
+            not logged_out
+            and bool(dev_user.get("must_change_password", False))
+            and path.startswith("/api/research/")
+        ):
+            await self._send_json_error(
+                send,
+                403,
+                {
+                    "error": {
+                        "code": "password_change_required",
+                        "message": "首次登录请先修改初始密码后再继续使用。",
+                    },
+                    "dev_preview": True,
+                },
+            )
+            return
+
+        if (
+            not logged_out
+            and self._is_dev_user_expired(dev_user)
+            and path.startswith("/api/research/")
+        ):
+            await self._send_json_error(
+                send,
+                403,
+                {
+                    "error": {
+                        "code": "account_expired",
+                        "message": "账号已过期，请联系管理员续期。",
+                    },
+                    "dev_preview": True,
+                },
+            )
+            return
+
+        if (
+            not logged_out
+            and not bool(dev_user.get("allow_custom_models", True))
+            and (
+                (path == "/api/research/runtime/model" and method == "PUT")
+                or (
+                    path.startswith("/api/research/model-profiles")
+                    and method in {"POST", "PUT"}
+                    and not path.endswith("/activate")
+                )
+            )
+        ):
+            from app.research_web.store import StoreError
+            from app.research_web.tenant_policy import enforce_model_configuration
+
+            body = await self._read_json_body(receive)
+            try:
+                enforce_model_configuration(body)
+            except StoreError:
+                await self._send_json_error(
+                    send,
+                    403,
+                    {
+                        "error": {
+                            "code": "server_capability_disabled",
+                            "message": "服务器模式不允许此操作",
+                        },
+                        "dev_preview": True,
+                    },
+                )
+                return
+            await self._send_json_error(
+                send, 200, {"configured": True, "dev_preview_isolated": True}
+            )
+            return
+
+        if not logged_out and not is_primary and path.startswith("/api/research/"):
+            if path == "/api/research/model-profiles" and method == "POST":
+                chunks = []
+                while True:
+                    msg = await receive()
+                    chunks.append(msg.get("body", b""))
+                    if not msg.get("more_body", False):
+                        break
+                try:
+                    body = json.loads(b"".join(chunks).decode("utf-8")) if chunks else {}
+                except (ValueError, UnicodeDecodeError):
+                    body = {}
+                import secrets as _secrets
+
+                pid = f"devmp-{_secrets.token_hex(4)}"
+                item = {
+                    "id": pid,
+                    "name": str(body.get("name") or body.get("model") or "自定义模型").strip()[:64],
+                    "provider": str(body.get("provider") or "openai-compatible"),
+                    "model": str(body.get("model") or ""),
+                    "base_url": str(body.get("base_url") or ""),
+                    "credential_mode": str(body.get("credential_mode") or "api_key"),
+                    "credential_required": str(body.get("credential_mode") or "api_key") != "none",
+                    "credential_configured": bool(body.get("api_key"))
+                    or str(body.get("credential_mode") or "") == "none",
+                    "active": len(self._dev_user_model_profiles) == 0,
+                }
+                self._dev_user_model_profiles.append(item)
+                if item["active"]:
+                    self._dev_user_active_profile_id = pid
+                await self._send_json_error(
+                    send, 200, {"configured": True, "id": pid, "dev_preview_isolated": True}
+                )
+                return
+            if (
+                path.startswith("/api/research/model-profiles/")
+                and path.endswith("/activate")
+                and method == "POST"
+            ):
+                pid = (
+                    path.removeprefix("/api/research/model-profiles/")
+                    .removesuffix("/activate")
+                    .strip("/")
+                )
+                self._dev_user_active_profile_id = pid
+                for prof in self._dev_user_model_profiles:
+                    prof["active"] = prof.get("id") == pid
+                await self._send_json_error(
+                    send, 200, {"configured": True, "id": pid, "dev_preview_isolated": True}
+                )
+                return
+            if path.startswith("/api/research/model-profiles/") and method == "DELETE":
+                pid = path.removeprefix("/api/research/model-profiles/").strip()
+                self._dev_user_model_profiles = [
+                    p for p in self._dev_user_model_profiles if p.get("id") != pid
+                ]
+                if self._dev_user_active_profile_id == pid:
+                    self._dev_user_active_profile_id = (
+                        self._dev_user_model_profiles[0]["id"]
+                        if self._dev_user_model_profiles
+                        else None
+                    )
+                await self._send_json_error(send, 200, {"ok": True, "dev_preview_isolated": True})
+                return
+            isolated_response = self._isolated_dev_user_response(method, path)
+            if isolated_response is not None:
+                status_code, payload = isolated_response
+                await self._send_json_error(send, status_code, payload)
+                return
 
         if (method, path) not in STAGE2_BUFFERED_ROUTES:
             await self.app(working_scope, receive, send)

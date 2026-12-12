@@ -10,11 +10,7 @@ const providers = Object.freeze([
 const isRestrictedProvider = (id) => {
   if (id !== 'openai-compatible') return false;
   const dataset = globalThis.document?.documentElement?.dataset;
-  return Boolean(
-    dataset?.rwbModelPolicy === 'official-only' ||
-    dataset?.rwbPrimary === 'false' ||
-    (Boolean(globalThis.__RWB_ACCOUNT__) && dataset?.rwbPrimary !== 'true')
-  );
+  return dataset?.rwbModelPolicy === 'official-only';
 };
 export const matchingModelProviders = (query = '', category = 'all') => providers.filter(item => (category === 'all' || item.category === category) && item.search.includes(query.trim().toLowerCase()));
 const logo = item => `<span class="mp-logo">${item.provider === 'deepseek-official' ? '<img src="/static/assets/providers/deepseek.svg" alt="DeepSeek">' : icon(item.credential_mode === 'none' ? 'terminal' : 'share')}</span>`;

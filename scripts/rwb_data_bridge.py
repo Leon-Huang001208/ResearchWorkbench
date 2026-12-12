@@ -14,16 +14,20 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import hashlib
 import importlib
 import importlib.util
 import json
 import logging
 import os
 import platform
+import plistlib
 import secrets
 import signal
 import socket
 import ssl
+import subprocess
 import sys
 import time
 import urllib.error
@@ -34,32 +38,218 @@ from typing import Any
 
 log = logging.getLogger("rwb.data_bridge")
 
+BRIDGE_CLIENT_VERSION = "2.1.0"
+MACOS_LAUNCHAGENT_LABEL = "com.rwb.local-data-bridge"
 MAX_ROWS = 5000
 POLL_WAIT_SECONDS = 25.0
 REQUEST_TIMEOUT_SECONDS = 35.0
 DEFAULT_ENV_FILE = Path.home() / ".rwb-bridge.env"
+DEFAULT_CACHE_DIR = Path.home() / ".rwb-bridge" / "cache"
+DEFAULT_CACHE_MAX_MB = 2048
+ALLOWED_REPORT_EXTENSIONS = frozenset({".md", ".markdown", ".pdf", ".txt"})
+REPORT_MARKDOWN_MAX_BYTES = 2 * 1024 * 1024
+REPORT_PDF_MAX_BYTES = 15 * 1024 * 1024
+REPORT_MAX_ENTRIES_DEFAULT = 200
+REPORT_MAX_ENTRIES_CAP = 500
+_UNSET = object()
+
+_SHORT_TTL_CAPABILITIES = frozenset(
+    {
+        "realtime_quote",
+        "intraday_bars",
+        "market_snapshot",
+        "fund_flow",
+        "billboard",
+        "market_quote",
+    }
+)
+_MEDIUM_TTL_CAPABILITIES = frozenset(
+    {
+        "financial_news",
+        "announcements",
+        "macro_calendar",
+        "event_calendar",
+        "news",
+    }
+)
+
+
+def _ttl_for_capability(capability: str) -> float:
+    low = capability.strip().lower()
+    if low in _SHORT_TTL_CAPABILITIES or "realtime" in low or "quote" in low or "intraday" in low:
+        return 15.0
+    if low in _MEDIUM_TTL_CAPABILITIES or "news" in low or "announce" in low:
+        return 180.0
+    return 1800.0
+
+
+class LocalQueryCache:
+    """User-local disk cache (~/.rwb-bridge/cache) with per-capability TTL and LRU eviction."""
+
+    def __init__(
+        self,
+        cache_dir: Path | None = None,
+        *,
+        max_bytes: int | None = None,
+    ) -> None:
+        raw_dir = os.environ.get("RWB_BRIDGE_CACHE_DIR", "").strip()
+        self.cache_dir = cache_dir or (Path(raw_dir).expanduser() if raw_dir else DEFAULT_CACHE_DIR)
+        if max_bytes is None:
+            try:
+                mb = max(32, int(os.environ.get("RWB_BRIDGE_CACHE_MAX_MB", DEFAULT_CACHE_MAX_MB)))
+            except ValueError:
+                mb = DEFAULT_CACHE_MAX_MB
+            self.max_bytes = mb * 1024 * 1024
+        else:
+            self.max_bytes = max(1024 * 1024, int(max_bytes))
+        self.hits = 0
+        self.misses = 0
+
+    @staticmethod
+    def _key_for(query_payload: dict[str, Any]) -> str:
+        normalized = {
+            "capability": query_payload.get("capability"),
+            "source": query_payload.get("source"),
+            "parameters": query_payload.get("parameters") or {},
+        }
+        raw = json.dumps(normalized, sort_keys=True, ensure_ascii=False, default=str).encode(
+            "utf-8"
+        )
+        return hashlib.sha256(raw).hexdigest()
+
+    def get(self, query_payload: dict[str, Any]) -> dict[str, Any] | None:
+        if query_payload.get("bypass_cache"):
+            self.misses += 1
+            return None
+        path = self.cache_dir / f"{self._key_for(query_payload)}.json"
+        if not path.is_file() or path.is_symlink():
+            self.misses += 1
+            return None
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            expires_at = float(record.get("expires_at", 0.0))
+            if time.time() > expires_at:
+                path.unlink(missing_ok=True)
+                self.misses += 1
+                return None
+            result = record.get("result")
+            if not isinstance(result, dict):
+                self.misses += 1
+                return None
+            os.utime(path, None)
+            self.hits += 1
+            out = dict(result)
+            meta = dict(out.get("metadata") or {})
+            meta["local_cache_hit"] = True
+            out["metadata"] = meta
+            return out
+        except (OSError, ValueError, TypeError):
+            self.misses += 1
+            return None
+
+    def put(self, query_payload: dict[str, Any], result: dict[str, Any]) -> None:
+        if query_payload.get("bypass_cache"):
+            return
+        if not isinstance(result, dict) or result.get("status") not in {"complete", "partial"}:
+            return
+        capability = str(query_payload.get("capability") or "")
+        ttl = _ttl_for_capability(capability)
+        try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "cached_at": time.time(),
+                "expires_at": time.time() + ttl,
+                "capability": capability,
+                "result": result,
+            }
+            encoded = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+            if len(encoded) > min(self.max_bytes // 4, 8 * 1024 * 1024):
+                return
+            target = self.cache_dir / f"{self._key_for(query_payload)}.json"
+            tmp = self.cache_dir / f".tmp-{secrets.token_hex(6)}.json"
+            tmp.write_bytes(encoded)
+            os.replace(tmp, target)
+            self._evict_if_needed()
+        except OSError as exc:
+            log.debug("local_cache_write_skipped: %s", type(exc).__name__)
+
+    def _evict_if_needed(self) -> None:
+        try:
+            entries: list[tuple[float, int, Path]] = []
+            total = 0
+            for item in self.cache_dir.glob("*.json"):
+                if item.is_symlink() or not item.is_file():
+                    continue
+                st = item.stat()
+                total += st.st_size
+                entries.append((st.st_mtime, st.st_size, item))
+            if total <= self.max_bytes:
+                return
+            entries.sort(key=lambda row: row[0])
+            target_bytes = int(self.max_bytes * 0.85)
+            for _mtime, size, path in entries:
+                if total <= target_bytes:
+                    break
+                path.unlink(missing_ok=True)
+                total -= size
+        except OSError:
+            return
+
+    def clear(self) -> int:
+        removed = 0
+        if not self.cache_dir.is_dir():
+            return 0
+        for item in self.cache_dir.glob("*.json"):
+            try:
+                if not item.is_symlink() and item.is_file():
+                    item.unlink(missing_ok=True)
+                    removed += 1
+            except OSError:
+                continue
+        return removed
+
+    def stats(self) -> dict[str, int]:
+        entries = 0
+        total_bytes = 0
+        if self.cache_dir.is_dir():
+            for item in self.cache_dir.glob("*.json"):
+                try:
+                    if not item.is_symlink() and item.is_file():
+                        entries += 1
+                        total_bytes += item.stat().st_size
+                except OSError:
+                    continue
+        return {
+            "entries": entries,
+            "bytes": total_bytes,
+            "hits": self.hits,
+            "misses": self.misses,
+            "max_bytes": self.max_bytes,
+        }
 
 
 def load_local_env_file(path: Path = DEFAULT_ENV_FILE) -> None:
-    """Load simple KEY=VALUE lines from user-local env file without overriding set vars."""
-    try:
-        if not path.exists() or path.is_symlink() or not path.is_file():
-            return
-        if path.stat().st_size > 65536:
-            return
-        for raw_line in path.read_text(encoding="utf-8").splitlines():
-            line = raw_line.strip()
-            if not line or line.startswith("#") or "=" not in line:
+    """Load simple KEY=VALUE lines from user-local env and optional bundle preset."""
+    candidates = [path, Path(__file__).resolve().parent / ".rwb-bridge.preset.env"]
+    for candidate in candidates:
+        try:
+            if not candidate.exists() or candidate.is_symlink() or not candidate.is_file():
                 continue
-            key, val = line.split("=", 1)
-            key = key.strip()
-            val = val.strip()
-            if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
-                val = val[1:-1]
-            if key and key.isidentifier() and key not in os.environ and val:
-                os.environ[key] = val
-    except OSError as exc:
-        log.debug("local_env_file_skipped: %s", type(exc).__name__)
+            if candidate.stat().st_size > 65536:
+                continue
+            for raw_line in candidate.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, val = line.split("=", 1)
+                key = key.strip()
+                val = val.strip()
+                if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
+                    val = val[1:-1]
+                if key and key.isidentifier() and key not in os.environ and val:
+                    os.environ[key] = val
+        except OSError as exc:
+            log.debug("local_env_file_skipped: %s", type(exc).__name__)
 
 
 def _platform_name() -> str:
@@ -92,9 +282,16 @@ def _rwb_available() -> bool:
 
 
 class LocalExecutor:
-    """Executes DataHub BusinessQuery payloads locally on this workstation."""
+    """Executes DataHub BusinessQuery payloads and read-only reports tasks locally."""
 
-    def __init__(self, mode: str = "auto", *, data_home: Path | None = None):
+    def __init__(
+        self,
+        mode: str = "auto",
+        *,
+        data_home: Path | None = None,
+        cache: LocalQueryCache | None = None,
+        reports_dir: Path | str | None | object = _UNSET,
+    ):
         if mode == "auto":
             self.mode = "rwb" if _rwb_available() else "standalone"
         elif mode in {"rwb", "standalone"}:
@@ -106,6 +303,25 @@ class LocalExecutor:
                 "RESEARCH_DATA_HOME", str(Path.home() / ".research-workbench/research-web")
             )
         )
+        self.cache = cache if cache is not None else LocalQueryCache()
+        if reports_dir is _UNSET:
+            raw_reports = os.environ.get("RWB_BRIDGE_REPORTS_DIR", "").strip()
+            self.reports_dir: Path | None = Path(raw_reports).expanduser() if raw_reports else None
+        elif reports_dir is None:
+            self.reports_dir = None
+        else:
+            self.reports_dir = Path(reports_dir).expanduser()
+
+    def reports_mount_info(self) -> tuple[bool, str | None]:
+        if self.reports_dir is None:
+            return False, None
+        try:
+            resolved = self.reports_dir.expanduser().resolve()
+            if resolved.exists() and resolved.is_dir():
+                return True, resolved.name or "reports"
+        except (OSError, RuntimeError):
+            return False, None
+        return False, None
 
     def detect_sources(self) -> list[str]:
         if self.mode == "rwb":
@@ -167,10 +383,350 @@ class LocalExecutor:
             sources.append("tinysoft")
         return sorted(set(sources))
 
+    def diagnose_sources(self) -> dict[str, Any]:
+        """Return per-source local diagnostics plus cache & reports mount status."""
+        sources_ready = set(self.detect_sources())
+        details: dict[str, dict[str, Any]] = {}
+
+        # Wind
+        if "wind" in sources_ready:
+            details["wind"] = {"ready": True, "code": "ready", "detail": "WindPy 已连接"}
+        elif _module_available("WindPy"):
+            details["wind"] = {
+                "ready": False,
+                "code": "wind_not_logged_in",
+                "detail": "已检测到 WindPy，但未连通 Wind 终端；请先打开并登录 Wind 终端",
+            }
+        else:
+            details["wind"] = {
+                "ready": False,
+                "code": "wind_dependency_missing",
+                "detail": "本机 Python 未检测到 WindPy；请在 Wind 终端修复 Python 接口",
+            }
+
+        # TinySoft
+        if "tinysoft" in sources_ready:
+            details["tinysoft"] = {
+                "ready": True,
+                "code": "ready",
+                "detail": "cjpy 与 CJ_KEY 已就绪",
+            }
+        elif _module_available("cjpy"):
+            details["tinysoft"] = {
+                "ready": False,
+                "code": "tinysoft_key_missing",
+                "detail": "已安装 cjpy，请在 ~/.rwb-bridge.env 中配置 CJ_KEY 后重启桥接",
+            }
+        else:
+            details["tinysoft"] = {
+                "ready": False,
+                "code": "tinysoft_dependency_missing",
+                "detail": "未安装 cjpy，请运行启动包自动安装",
+            }
+
+        # AKShare / BaoStock
+        for pkg, label in (("akshare", "AKShare"), ("baostock", "BaoStock")):
+            if pkg in sources_ready or _module_available(pkg):
+                details[pkg] = {"ready": True, "code": "ready", "detail": f"{label} 包已就绪"}
+            else:
+                details[pkg] = {
+                    "ready": False,
+                    "code": f"{pkg}_dependency_missing",
+                    "detail": f"未安装 {pkg}，运行新版启动包可自动安装",
+                }
+
+        # Public direct sources
+        details["eastmoney_fund"] = {"ready": True, "code": "ready", "detail": "本机网络直连"}
+        details["cls"] = {"ready": True, "code": "ready", "detail": "本机网络直连"}
+
+        # Tushare
+        if "tushare" in sources_ready:
+            details["tushare"] = {"ready": True, "code": "ready", "detail": "Tushare Token 已就绪"}
+        elif _module_available("tushare"):
+            details["tushare"] = {
+                "ready": False,
+                "code": "tushare_token_missing",
+                "detail": "已安装 tushare，按需在 ~/.rwb-bridge.env 配置 TUSHARE_TOKEN",
+            }
+        else:
+            details["tushare"] = {
+                "ready": False,
+                "code": "tushare_dependency_missing",
+                "detail": "未安装 tushare（可选）",
+            }
+
+        mounted, root_name = self.reports_mount_info()
+        stats = self.cache.stats()
+        return {
+            "client_version": BRIDGE_CLIENT_VERSION,
+            "platform": _platform_name(),
+            "mode": self.mode,
+            "sources": sorted(sources_ready),
+            "diagnostics": details,
+            "cache": stats,
+            "cache_stats": stats,
+            "reports_mounted": mounted,
+            "reports_root_name": root_name,
+            "reports": {
+                "mounted": mounted,
+                "root_name": root_name,
+                "detail": (
+                    f"已只读挂载本机目录：{root_name}"
+                    if mounted
+                    else "未挂载本机研报目录（可在 ~/.rwb-bridge.env 设置 RWB_BRIDGE_REPORTS_DIR）"
+                ),
+            },
+        }
+
     def execute(self, query_payload: dict[str, Any]) -> dict[str, Any]:
-        if self.mode == "rwb":
-            return self._execute_rwb(query_payload)
-        return self._execute_standalone(query_payload)
+        task_kind = str(query_payload.get("task") or query_payload.get("capability") or "")
+        if task_kind == "reports.list":
+            return self.execute_reports_list(query_payload)
+        if task_kind == "reports.read":
+            return self.execute_reports_read(query_payload)
+        if task_kind == "bridge.clear_cache":
+            cleared = self.cache.clear()
+            return {"ok": True, "cleared": cleared, "cache_stats": self.cache.stats()}
+        if task_kind == "bridge.diagnose":
+            return {"ok": True, **self.diagnose_sources()}
+        cached = self.cache.get(query_payload)
+        if cached is not None:
+            return cached
+        result = (
+            self._execute_rwb(query_payload)
+            if self.mode == "rwb"
+            else self._execute_standalone(query_payload)
+        )
+        self.cache.put(query_payload, result)
+        return result
+
+    def _require_reports_root(self) -> Path:
+        if self.reports_dir is None:
+            raise RuntimeError("reports_dir_not_mounted")
+        try:
+            reports_root = self.reports_dir.expanduser().resolve()
+        except (OSError, RuntimeError) as exc:
+            raise RuntimeError("file_not_found") from exc
+        try:
+            if not reports_root.exists() or not reports_root.is_dir():
+                raise RuntimeError("file_not_found")
+        except OSError as exc:
+            raise RuntimeError("file_not_found") from exc
+        return reports_root
+
+    @staticmethod
+    def _resolve_reports_target(
+        reports_root: Path, raw_rel: Any, *, allow_empty: bool
+    ) -> tuple[Path, list[str]]:
+        if raw_rel is None:
+            raw_rel = ""
+        if not isinstance(raw_rel, str) or "\x00" in raw_rel or "\\" in raw_rel:
+            raise RuntimeError("path_outside_mount")
+        cleaned = raw_rel.strip()
+        if cleaned.startswith("/"):
+            raise RuntimeError("path_outside_mount")
+        if len(cleaned) >= 2 and cleaned[1] == ":" and cleaned[0].isalpha():
+            raise RuntimeError("path_outside_mount")
+        if cleaned and Path(cleaned).is_absolute():
+            raise RuntimeError("path_outside_mount")
+        parts = [part for part in cleaned.split("/") if part and part != "."]
+        if any(part == ".." for part in parts):
+            raise RuntimeError("path_outside_mount")
+        if not allow_empty and not parts:
+            raise RuntimeError("path_outside_mount")
+        has_hidden_unresolved = any(part.startswith(".") for part in parts)
+        current = reports_root
+        for part in parts:
+            current = current / part
+            try:
+                step_resolved = current.resolve()
+                step_rel_parts = step_resolved.relative_to(reports_root).parts
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise RuntimeError("path_outside_mount") from exc
+            if not has_hidden_unresolved and any(seg.startswith(".") for seg in step_rel_parts):
+                raise RuntimeError("path_outside_mount")
+        try:
+            resolved_target = current.resolve()
+            resolved_rel_parts = resolved_target.relative_to(reports_root).parts
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise RuntimeError("path_outside_mount") from exc
+        if not has_hidden_unresolved and any(seg.startswith(".") for seg in resolved_rel_parts):
+            raise RuntimeError("path_outside_mount")
+        return resolved_target, parts
+
+    def execute_reports_list(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        reports_root = self._require_reports_root()
+        params = (
+            query_payload.get("parameters")
+            if isinstance(query_payload.get("parameters"), dict)
+            else {}
+        )
+        raw_subpath = (
+            query_payload["subpath"] if "subpath" in query_payload else params.get("subpath", "")
+        )
+        raw_max = (
+            query_payload["max_entries"]
+            if "max_entries" in query_payload
+            else params.get("max_entries", REPORT_MAX_ENTRIES_DEFAULT)
+        )
+        try:
+            max_entries = max(1, min(int(raw_max), REPORT_MAX_ENTRIES_CAP))
+        except (TypeError, ValueError):
+            max_entries = REPORT_MAX_ENTRIES_DEFAULT
+        target_dir, parts = self._resolve_reports_target(
+            reports_root, raw_subpath, allow_empty=True
+        )
+        if any(part.startswith(".") for part in parts):
+            raise RuntimeError("file_not_found")
+        try:
+            if not target_dir.exists() or not target_dir.is_dir():
+                raise RuntimeError("file_not_found")
+        except OSError as exc:
+            raise RuntimeError("file_not_found") from exc
+
+        entries: list[dict[str, Any]] = []
+        try:
+            children = list(target_dir.iterdir())
+        except OSError as exc:
+            raise RuntimeError("file_not_found") from exc
+
+        for item in children:
+            if item.name.startswith("."):
+                continue
+            try:
+                resolved_item = item.resolve()
+                resolved_rel_parts = resolved_item.relative_to(reports_root).parts
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if any(seg.startswith(".") for seg in resolved_rel_parts):
+                continue
+            try:
+                st = resolved_item.stat()
+            except OSError:
+                continue
+            if resolved_item.is_dir():
+                entries.append(
+                    {
+                        "name": item.name,
+                        "rel_path": "/".join([*parts, item.name]),
+                        "kind": "dir",
+                        "ext": "",
+                        "size": 0,
+                        "mtime": float(st.st_mtime),
+                    }
+                )
+            elif resolved_item.is_file():
+                ext = item.suffix.lower()
+                resolved_ext = resolved_item.suffix.lower()
+                if (
+                    ext not in ALLOWED_REPORT_EXTENSIONS
+                    or resolved_ext not in ALLOWED_REPORT_EXTENSIONS
+                    or (ext == ".pdf") != (resolved_ext == ".pdf")
+                ):
+                    continue
+                entries.append(
+                    {
+                        "name": item.name,
+                        "rel_path": "/".join([*parts, item.name]),
+                        "kind": "file",
+                        "ext": ext,
+                        "size": int(st.st_size),
+                        "mtime": float(st.st_mtime),
+                    }
+                )
+
+        entries.sort(
+            key=lambda row: (
+                0 if row["kind"] == "dir" else 1,
+                -float(row["mtime"]),
+                str(row["name"]).lower(),
+            )
+        )
+        return {
+            "mounted": True,
+            "root_name": reports_root.name or "reports",
+            "subpath": "/".join(parts),
+            "entries": entries[:max_entries],
+        }
+
+    def execute_reports_read(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        reports_root = self._require_reports_root()
+        params = (
+            query_payload.get("parameters")
+            if isinstance(query_payload.get("parameters"), dict)
+            else {}
+        )
+        raw_rel = (
+            query_payload["rel_path"] if "rel_path" in query_payload else params.get("rel_path", "")
+        )
+        resolved_file, parts = self._resolve_reports_target(
+            reports_root, raw_rel, allow_empty=False
+        )
+        if resolved_file == reports_root:
+            raise RuntimeError("path_outside_mount")
+        if any(part.startswith(".") for part in parts):
+            raise RuntimeError("file_not_found")
+        try:
+            resolved_rel_parts = resolved_file.relative_to(reports_root).parts
+        except ValueError as exc:
+            raise RuntimeError("path_outside_mount") from exc
+        if any(seg.startswith(".") for seg in resolved_rel_parts):
+            raise RuntimeError("path_outside_mount")
+        try:
+            if not resolved_file.exists() or not resolved_file.is_file():
+                raise RuntimeError("file_not_found")
+        except OSError as exc:
+            raise RuntimeError("file_not_found") from exc
+        ext = Path(parts[-1]).suffix.lower()
+        resolved_ext = resolved_file.suffix.lower()
+        if (
+            ext not in ALLOWED_REPORT_EXTENSIONS
+            or resolved_ext not in ALLOWED_REPORT_EXTENSIONS
+            or (ext == ".pdf") != (resolved_ext == ".pdf")
+        ):
+            raise RuntimeError("unsupported_extension")
+        try:
+            size = int(resolved_file.stat().st_size)
+        except OSError as exc:
+            raise RuntimeError("file_not_found") from exc
+
+        rel_path = "/".join(parts)
+        name = parts[-1]
+        if ext == ".pdf":
+            if size > REPORT_PDF_MAX_BYTES:
+                raise RuntimeError("file_too_large")
+            try:
+                raw_bytes = resolved_file.read_bytes()
+            except OSError as exc:
+                raise RuntimeError("file_not_found") from exc
+            if len(raw_bytes) > REPORT_PDF_MAX_BYTES:
+                raise RuntimeError("file_too_large")
+            return {
+                "kind": "pdf",
+                "name": name,
+                "rel_path": rel_path,
+                "ext": ext,
+                "size": len(raw_bytes),
+                "mime": "application/pdf",
+                "content_base64": base64.b64encode(raw_bytes).decode("ascii"),
+            }
+
+        if size > REPORT_MARKDOWN_MAX_BYTES:
+            raise RuntimeError("file_too_large")
+        try:
+            raw_bytes = resolved_file.read_bytes()
+        except OSError as exc:
+            raise RuntimeError("file_not_found") from exc
+        if len(raw_bytes) > REPORT_MARKDOWN_MAX_BYTES:
+            raise RuntimeError("file_too_large")
+        return {
+            "kind": "markdown",
+            "name": name,
+            "rel_path": rel_path,
+            "ext": ext,
+            "size": len(raw_bytes),
+            "content": raw_bytes.decode("utf-8", errors="replace"),
+        }
 
     def _execute_rwb(self, query_payload: dict[str, Any]) -> dict[str, Any]:
         from app.research_web.datahub import providers
@@ -477,16 +1033,27 @@ class BridgeHTTPClient:
         mode: str,
         sources: list[str],
         wait_seconds: float = POLL_WAIT_SECONDS,
+        cache_stats: dict[str, Any] | None = None,
+        reports_mounted: bool = False,
+        reports_root_name: str | None = None,
+        client_version: str | None = BRIDGE_CLIENT_VERSION,
     ) -> tuple[int, dict[str, Any] | None]:
+        body: dict[str, Any] = {
+            "client_id": self.client_id,
+            "host_platform": _platform_name(),
+            "mode": mode,
+            "sources": sources,
+            "wait_seconds": wait_seconds,
+            "reports_mounted": bool(reports_mounted),
+            "reports_root_name": reports_root_name if reports_mounted else None,
+        }
+        if client_version:
+            body["client_version"] = client_version
+        if cache_stats is not None:
+            body["cache_stats"] = cache_stats
         return self._post_json(
             "/api/server/data-bridge/poll",
-            {
-                "client_id": self.client_id,
-                "host_platform": _platform_name(),
-                "mode": mode,
-                "sources": sources,
-                "wait_seconds": wait_seconds,
-            },
+            body,
             timeout=wait_seconds + 15.0,
         )
 
@@ -529,7 +1096,21 @@ def run_once(
 ) -> bool:
     """Execute one poll cycle. Returns True if a job was processed."""
     sources = executor.detect_sources()
-    status, payload = client.poll(mode=executor.mode, sources=sources, wait_seconds=wait_seconds)
+    cache = getattr(executor, "cache", None)
+    poll_kwargs: dict[str, Any] = {
+        "mode": executor.mode,
+        "sources": sources,
+        "wait_seconds": wait_seconds,
+    }
+    if cache is not None and isinstance(client, BridgeHTTPClient):
+        poll_kwargs["cache_stats"] = cache.stats()
+    if isinstance(client, BridgeHTTPClient):
+        mount_info_fn = getattr(executor, "reports_mount_info", None)
+        if callable(mount_info_fn):
+            mounted, root_name = mount_info_fn()
+            poll_kwargs["reports_mounted"] = bool(mounted)
+            poll_kwargs["reports_root_name"] = root_name
+    status, payload = client.poll(**poll_kwargs)
     if status == 204 or payload is None:
         return False
     if status != 200:
@@ -545,6 +1126,102 @@ def run_once(
         log.warning("bridge_job_failed job_id=%s code=%s", job_id, code)
         client.submit_result(job_id=job_id, ok=False, error_code=code)
     return True
+
+
+def _install_autostart(script_path: Path, *, python_exe: Path | None = None) -> dict[str, Any]:
+    """Install OS-native login autostart for macOS LaunchAgent or Windows Startup folder."""
+    py_bin = (python_exe or Path(sys.executable)).resolve()
+    script_abs = script_path.resolve()
+    plat = _platform_name()
+    state_dir = Path.home() / ".rwb-bridge"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    log_file = state_dir / "bridge.log"
+    if plat == "darwin":
+        agents_dir = Path.home() / "Library" / "LaunchAgents"
+        agents_dir.mkdir(parents=True, exist_ok=True)
+        plist_path = agents_dir / f"{MACOS_LAUNCHAGENT_LABEL}.plist"
+        plist_data = {
+            "Label": MACOS_LAUNCHAGENT_LABEL,
+            "ProgramArguments": [str(py_bin), str(script_abs)],
+            "RunAtLoad": True,
+            "KeepAlive": True,
+            "StandardOutPath": str(log_file),
+            "StandardErrorPath": str(log_file),
+            "WorkingDirectory": str(script_abs.parent),
+        }
+        plist_path.write_bytes(plistlib.dumps(plist_data))
+        subprocess.run(
+            ["launchctl", "unload", str(plist_path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        subprocess.run(
+            ["launchctl", "load", "-w", str(plist_path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        return {"ok": True, "platform": "darwin", "path": str(plist_path)}
+    if plat == "windows":
+        appdata = os.environ.get("APPDATA", "")
+        startup_dir = (
+            Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+            if appdata
+            else Path.home()
+            / "AppData"
+            / "Roaming"
+            / "Microsoft"
+            / "Windows"
+            / "Start Menu"
+            / "Programs"
+            / "Startup"
+        )
+        startup_dir.mkdir(parents=True, exist_ok=True)
+        vbs_path = startup_dir / "rwb-local-data-bridge.vbs"
+        py_bg = py_bin.with_name("pythonw.exe")
+        runner = str(py_bg if py_bg.is_file() else py_bin).replace('"', '""')
+        target = str(script_abs).replace('"', '""')
+        vbs = f'CreateObject("WScript.Shell").Run """{runner}"" ""{target}""", 0, False\r\n'
+        vbs_path.write_text(vbs, encoding="utf-8")
+        return {"ok": True, "platform": "windows", "path": str(vbs_path)}
+    return {"ok": False, "platform": plat, "error": "unsupported_platform"}
+
+
+def _uninstall_autostart() -> dict[str, Any]:
+    plat = _platform_name()
+    if plat == "darwin":
+        plist_path = Path.home() / "Library" / "LaunchAgents" / f"{MACOS_LAUNCHAGENT_LABEL}.plist"
+        if plist_path.exists():
+            subprocess.run(
+                ["launchctl", "unload", str(plist_path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            plist_path.unlink(missing_ok=True)
+            return {"ok": True, "platform": "darwin", "removed": str(plist_path)}
+        return {"ok": True, "platform": "darwin", "removed": None}
+    if plat == "windows":
+        appdata = os.environ.get("APPDATA", "")
+        startup_dir = (
+            Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+            if appdata
+            else Path.home()
+            / "AppData"
+            / "Roaming"
+            / "Microsoft"
+            / "Windows"
+            / "Start Menu"
+            / "Programs"
+            / "Startup"
+        )
+        vbs_path = startup_dir / "rwb-local-data-bridge.vbs"
+        if vbs_path.exists():
+            vbs_path.unlink(missing_ok=True)
+            return {"ok": True, "platform": "windows", "removed": str(vbs_path)}
+        return {"ok": True, "platform": "windows", "removed": None}
+    return {"ok": False, "platform": plat, "error": "unsupported_platform"}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -573,9 +1250,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="可选自定义本机标识（默认按主机名生成）",
     )
     parser.add_argument(
+        "--reports-dir",
+        default=os.environ.get("RWB_BRIDGE_REPORTS_DIR", ""),
+        help="可选只读挂载的本机研报目录（也可用环境变量 RWB_BRIDGE_REPORTS_DIR）",
+    )
+    parser.add_argument(
         "--check",
         action="store_true",
         help="仅检测本机可用数据源并打印 JSON，不连接服务器",
+    )
+    parser.add_argument(
+        "--clear-cache",
+        action="store_true",
+        help="清空本机查询缓存（~/.rwb-bridge/cache）后退出",
+    )
+    parser.add_argument(
+        "--install-autostart",
+        action="store_true",
+        help="注册当前系统开机自启（macOS LaunchAgent / Windows 启动项）",
+    )
+    parser.add_argument(
+        "--uninstall-autostart",
+        action="store_true",
+        help="取消当前系统开机自启",
     )
     parser.add_argument(
         "--once",
@@ -592,16 +1289,36 @@ def main(argv: list[str] | None = None) -> int:
     )
     load_local_env_file()
     args = build_parser().parse_args(argv)
-    executor = LocalExecutor(mode=args.mode)
+    if args.install_autostart:
+        res = _install_autostart(Path(__file__))
+        print(json.dumps(res, ensure_ascii=False))
+        return 0 if res.get("ok") else 1
+    if args.uninstall_autostart:
+        res = _uninstall_autostart()
+        print(json.dumps(res, ensure_ascii=False))
+        return 0 if res.get("ok") else 1
+    validated_reports_dir: Path | None = None
+    raw_reports_arg = (args.reports_dir or "").strip()
+    if raw_reports_arg:
+        try:
+            candidate_dir = Path(raw_reports_arg).expanduser()
+            if not candidate_dir.exists() or not candidate_dir.is_dir():
+                log.error("--reports-dir 目录不存在或不是有效目录: %s", raw_reports_arg)
+                return 2
+            validated_reports_dir = candidate_dir.resolve()
+        except (OSError, RuntimeError):
+            log.error("--reports-dir 目录无效或存在符号链接循环: %s", raw_reports_arg)
+            return 2
+    executor = LocalExecutor(mode=args.mode, reports_dir=validated_reports_dir)
+    if args.clear_cache:
+        removed = executor.cache.clear()
+        print(json.dumps({"cleared": removed, "cache_dir": str(executor.cache.cache_dir)}))
+        return 0
     sources = executor.detect_sources()
     if args.check:
         print(
             json.dumps(
-                {
-                    "platform": _platform_name(),
-                    "mode": executor.mode,
-                    "sources": sources,
-                },
+                executor.diagnose_sources(),
                 ensure_ascii=False,
                 indent=2,
             )

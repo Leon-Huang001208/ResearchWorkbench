@@ -240,8 +240,9 @@
 .rwb-mkt-temp-badge {
   display: inline-flex;
   align-items: center;
-  padding: 0.0625rem 0.4375rem;
-  border-radius: var(--radius-xs);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   font-size: 0.6875rem;
   font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
@@ -249,17 +250,17 @@
 
 .rwb-mkt-temp-badge.tone-up {
   color: var(--color-up);
-  background: color-mix(in srgb, var(--color-up) 12%, transparent);
+  background: transparent;
 }
 
 .rwb-mkt-temp-badge.tone-down {
   color: var(--color-down);
-  background: color-mix(in srgb, var(--color-down) 12%, transparent);
+  background: transparent;
 }
 
 .rwb-mkt-temp-badge.tone-flat {
   color: var(--muted);
-  background: color-mix(in srgb, var(--text) 6%, transparent);
+  background: transparent;
 }
 
 /* 3-Region Side-by-Side Spliced Global Index Matrix */
@@ -395,27 +396,28 @@
 }
 
 .rwb-mkt-idx-pill {
-  padding: 0.0625rem 0.3125rem;
-  border-radius: var(--radius-xs);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   font-size: 0.6875rem;
   font-weight: var(--weight-semibold);
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
 }
 
 .rwb-mkt-idx-pill.tone-up {
   color: var(--color-up);
-  background: color-mix(in srgb, var(--color-up) 13%, transparent);
+  background: transparent;
 }
 
 .rwb-mkt-idx-pill.tone-down {
   color: var(--color-down);
-  background: color-mix(in srgb, var(--color-down) 13%, transparent);
+  background: transparent;
 }
 
 .rwb-mkt-idx-pill.tone-flat {
   color: var(--muted);
-  background: color-mix(in srgb, var(--text) 6%, transparent);
+  background: transparent;
 }
 
 .rwb-mkt-sub-lbl {
@@ -480,6 +482,7 @@
 .rwb-mkt-kpi-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4);
   border: 0;
   border-top: 1px solid color-mix(in srgb, var(--line) 32%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--line) 32%, transparent);
@@ -491,12 +494,12 @@
   display: flex;
   flex-direction: column;
   gap: 0.1875rem;
-  padding: 0.5rem 0.75rem 0.5rem 0;
-  border-right: 1px solid color-mix(in srgb, var(--line) 30%, transparent);
+  padding: 0.5rem 0;
+  border-right: 0;
 }
 
 .rwb-mkt-kpi-cell:not(:first-child) {
-  padding-left: 0.75rem;
+  padding-left: 0;
 }
 
 .rwb-mkt-kpi-cell:last-child {
@@ -507,7 +510,7 @@
 .rwb-mkt-kpi-row {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0;
+  gap: var(--space-4);
   border-top: 1px solid color-mix(in srgb, var(--line) 32%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--line) 32%, transparent);
 }
@@ -520,15 +523,15 @@
   display: flex;
   flex-direction: column;
   gap: 0.1875rem;
-  padding: 0.5rem 0.75rem 0.5rem 0;
+  padding: 0.5rem 0;
   border: 0;
-  border-right: 1px solid color-mix(in srgb, var(--line) 30%, transparent);
+  border-right: 0;
   border-radius: 0;
   background: transparent;
 }
 
 .rwb-mkt-kpi:not(:first-child) {
-  padding-left: 0.75rem;
+  padding-left: 0;
 }
 
 .rwb-mkt-kpi:last-child {
@@ -890,9 +893,9 @@
 
 .rwb-mkt-ev-row {
   display: grid;
-  grid-template-columns: 5.5rem minmax(0, 1fr) auto;
+  grid-template-columns: 8.75rem minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.625rem;
   padding: 0.4375rem 0.25rem;
   border: 0;
   border-bottom: 1px solid color-mix(in srgb, var(--line) 24%, transparent);
@@ -909,9 +912,11 @@
 }
 
 .rwb-mkt-ev-date {
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
   font-size: 0.6875rem;
   color: var(--muted);
+  white-space: nowrap;
 }
 
 .rwb-mkt-ev-title {
@@ -932,48 +937,52 @@
 }
 
 .rwb-mkt-ev-mkt {
-  font-size: 0.625rem;
-  padding: 0.0625rem 0.3125rem;
-  border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--text) 6%, transparent);
+  font-size: 0.6875rem;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--muted);
   font-family: var(--font-mono);
 }
 
-/* Sectors & Limit-Up Controls (Tactile Pills & Precision Recessed Segmented Capsule) */
+/* Sectors & Limit-Up Controls (Borderless Flat Text Chips & Pure Light/Dark Segmented Controls) */
 .rwb-mkt-chips {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.3125rem;
+  gap: var(--space-1);
 }
 
 .rwb-mkt-chip {
   border: 0;
-  background: color-mix(in srgb, var(--text) 4.5%, transparent);
+  background: transparent;
   color: var(--muted);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   font-size: 0.6875rem;
   font-weight: var(--weight-medium);
-  padding: 0.1875rem 0.625rem;
+  padding: 0.1875rem 0.4375rem;
   cursor: pointer;
-  transition: color var(--glass-motion-fast) var(--glass-ease), background-color var(--glass-motion-fast) var(--glass-ease), box-shadow var(--glass-motion-fast) var(--glass-ease), transform var(--glass-motion-fast) var(--glass-ease);
+  transition: color var(--glass-motion-fast) var(--glass-ease), background-color var(--glass-motion-fast) var(--glass-ease), transform var(--glass-motion-fast) var(--glass-ease);
 }
 
 .rwb-mkt-chip:hover {
   color: var(--text);
-  background: color-mix(in srgb, var(--text) 8%, transparent);
+  background: var(--hover);
 }
 
 .rwb-mkt-chip:active {
-  transform: scale(0.97);
+  transform: scale(0.96);
 }
 
 .rwb-mkt-chip.is-active {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent);
+  color: var(--text);
+  background: transparent;
+  box-shadow: none;
   font-weight: var(--weight-semibold);
+}
+
+.rwb-mkt-chip.is-active:hover {
+  background: var(--hover);
 }
 
 .rwb-mkt-search-wrap {
@@ -987,40 +996,40 @@
   min-width: 11.5rem;
   height: 1.75rem;
   padding: 0 1.625rem 0 0.625rem;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 0;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 65%, transparent);
-  background: color-mix(in srgb, var(--text) 3.5%, transparent);
+  box-shadow: none;
+  background: color-mix(in srgb, var(--text) 4.8%, transparent);
   color: var(--text);
   font-size: 0.75rem;
   transition: box-shadow var(--glass-motion-fast) var(--glass-ease), background-color var(--glass-motion-fast) var(--glass-ease);
 }
 
 .rwb-mkt-search:hover {
-  background: color-mix(in srgb, var(--text) 5%, transparent);
+  background: color-mix(in srgb, var(--text) 6.5%, transparent);
 }
 
 .rwb-mkt-search:focus {
   outline: none;
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 0.1875rem color-mix(in srgb, var(--accent) 16%, transparent);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 45%, transparent);
 }
 
 .rwb-mkt-controls {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.625rem;
+  gap: 0.75rem;
 }
 
 .rwb-mkt-seg {
   display: inline-flex;
   align-items: center;
-  gap: 0.0625rem;
-  padding: 0.125rem;
+  gap: var(--space-0-5);
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--text) 5.5%, transparent);
+  border-radius: 0;
+  background: transparent;
 }
 
 .rwb-mkt-seg-btn {
@@ -1029,35 +1038,40 @@
   color: var(--muted);
   font-size: 0.6875rem;
   font-weight: var(--weight-medium);
-  padding: 0.1875rem 0.5625rem;
-  border-radius: calc(var(--radius-sm) - 0.125rem);
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   line-height: 1.25;
-  transition: color var(--glass-motion-fast) var(--glass-ease), background-color var(--glass-motion-fast) var(--glass-ease), box-shadow var(--glass-motion-fast) var(--glass-ease), transform var(--glass-motion-fast) var(--glass-ease);
+  transition: color var(--glass-motion-fast) var(--glass-ease), background-color var(--glass-motion-fast) var(--glass-ease), transform var(--glass-motion-fast) var(--glass-ease);
 }
 
 .rwb-mkt-seg-btn:hover {
+  background: var(--hover);
   color: var(--text);
 }
 
 .rwb-mkt-seg-btn:active {
-  transform: scale(0.97);
+  transform: scale(0.96);
 }
 
 .rwb-mkt-seg-btn.is-active {
-  background: var(--surface);
+  background: transparent;
   color: var(--text);
   font-weight: var(--weight-semibold);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 10%, transparent), 0 0 0 1px color-mix(in srgb, var(--line) 42%, transparent);
+  box-shadow: none;
+}
+
+.rwb-mkt-seg-btn.is-active:hover {
+  background: var(--hover);
 }
 
 :root[data-theme="dark"] .rwb-mkt-seg {
-  background: color-mix(in srgb, var(--text) 7%, transparent);
+  background: transparent;
 }
 
 :root[data-theme="dark"] .rwb-mkt-seg-btn.is-active {
-  background: color-mix(in srgb, var(--surface) 92%, var(--text) 8%);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--canvas) 45%, transparent), inset 0 1px 0 color-mix(in srgb, var(--text) 10%, transparent);
+  background: transparent;
+  box-shadow: none;
 }
 
 .rwb-mkt-table-wrap {
@@ -1184,59 +1198,60 @@
 .rwb-mkt-gold-factors {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.375rem;
+  gap: 0.375rem 0.875rem;
 }
 
 .rwb-mkt-gold-chip {
   display: inline-flex;
   align-items: center;
   gap: 0.3125rem;
-  padding: 0.1875rem 0.5rem;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--text) 4%, transparent);
+  padding: 0.125rem 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   font-size: 0.6875rem;
   color: var(--muted);
-  transition: background-color var(--glass-motion-fast) var(--glass-ease), transform var(--glass-motion-fast) var(--glass-ease);
 }
 
 .rwb-mkt-gold-chip b {
-  font-size: 0.625rem;
+  font-size: 0.6875rem;
   font-weight: var(--weight-semibold);
 }
 
 .rwb-mkt-gold-chip.is-bull {
   color: var(--color-up);
-  background: color-mix(in srgb, var(--color-up) 11%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-up) 28%, transparent);
+  background: transparent;
+  box-shadow: none;
 }
 
 .rwb-mkt-gold-chip.is-bear {
   color: var(--color-down);
-  background: color-mix(in srgb, var(--color-down) 11%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-down) 28%, transparent);
+  background: transparent;
+  box-shadow: none;
 }
 
 .rwb-mkt-ind-badge {
   display: inline-flex;
-  padding: 0.0625rem 0.375rem;
-  border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--text) 6%, transparent);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--muted);
   font-size: 0.6875rem;
 }
 
 .rwb-mkt-streak {
   display: inline-flex;
-  padding: 0.0625rem 0.375rem;
-  border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--color-up) 14%, transparent);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--color-up);
   font-size: 0.6875rem;
   font-weight: var(--weight-semibold);
 }
 
 .rwb-mkt-streak.is-hot {
-  background: color-mix(in srgb, var(--color-up) 26%, transparent);
+  background: transparent;
+  font-weight: var(--weight-bold);
 }
 
 .rwb-mkt-streak-sub {
@@ -1248,20 +1263,20 @@
 /* Macro & Allocation Timing View (Borderless Spliced Panes) */
 .rwb-mkt-stage-hero {
   display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.5rem 0;
+  align-items: baseline;
+  gap: 0.625rem;
+  padding: 0.375rem 0;
   border: 0;
   border-radius: 0;
   background: transparent;
 }
 
 .rwb-mkt-stage-badge {
-  padding: 0.375rem 0.625rem;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--accent);
-  font-size: 0.875rem;
+  font-size: 1rem;
   font-weight: var(--weight-bold);
   font-family: var(--font-mono);
 }
@@ -1281,18 +1296,18 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.3125rem;
+  gap: 0.5rem;
   font-size: 0.75rem;
   color: var(--muted);
 }
 
 .rwb-mkt-rec-tag {
-  padding: 0.0625rem 0.4375rem;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--color-up) 14%, transparent);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--color-up);
   font-weight: var(--weight-semibold);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
 }
 
 .rwb-mkt-prob-list {
@@ -1313,19 +1328,21 @@
 .rwb-mkt-prob-lbl em,
 .rwb-mkt-prob-lbl i {
   font-style: normal;
-  font-size: 0.5625rem;
-  padding: 0.0625rem 0.25rem;
-  border-radius: var(--radius-xs);
-  margin-inline-start: 0.25rem;
+  font-size: 0.625rem;
+  font-weight: var(--weight-semibold);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  margin-inline-start: 0.375rem;
 }
 
 .rwb-mkt-prob-lbl em {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  background: transparent;
   color: var(--accent);
 }
 
 .rwb-mkt-prob-lbl i {
-  background: color-mix(in srgb, var(--color-up) 16%, transparent);
+  background: transparent;
   color: var(--color-up);
 }
 
@@ -1362,7 +1379,7 @@
 .rwb-mkt-timing-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0;
+  gap: var(--space-6);
   border-top: 1px solid color-mix(in srgb, var(--line) 32%, transparent);
 }
 
@@ -1370,15 +1387,15 @@
   display: flex;
   flex-direction: column;
   gap: 0.4375rem;
-  padding: 0.75rem 1rem 0.75rem 0;
+  padding: 0.75rem 0;
   border: 0;
-  border-right: 1px solid color-mix(in srgb, var(--line) 36%, transparent);
+  border-right: 0;
   border-radius: 0;
   background: transparent;
 }
 
 .rwb-mkt-timing-card:not(:first-child) {
-  padding-left: 1rem;
+  padding-left: 0;
 }
 
 .rwb-mkt-timing-card:last-child {
@@ -1451,11 +1468,11 @@
 }
 
 .rwb-mkt-risk-badge {
-  padding: 0.0625rem 0.375rem;
-  border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--color-down) 16%, transparent);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--color-down);
-  font-size: 0.625rem;
+  font-size: 0.6875rem;
   font-weight: var(--weight-semibold);
 }
 
@@ -1480,20 +1497,20 @@
   align-items: center;
   justify-content: center;
   border: 0;
-  background: color-mix(in srgb, var(--accent) 11%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
-  color: var(--accent);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
   border-radius: var(--radius-sm);
   font-size: 0.6875rem;
   font-weight: var(--weight-semibold);
-  padding: 0.1875rem 0.625rem;
+  padding: 0.25rem 0.5625rem;
   cursor: pointer;
-  transition: background-color var(--glass-motion-fast) var(--glass-ease), box-shadow var(--glass-motion-fast) var(--glass-ease), transform var(--glass-motion-fast) var(--glass-ease);
+  transition: background-color var(--glass-motion-fast) var(--glass-ease), color var(--glass-motion-fast) var(--glass-ease), transform var(--glass-motion-fast) var(--glass-ease);
 }
 
 .rwb-mkt-empty-btn:hover {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 44%, transparent);
+  background: var(--hover);
+  box-shadow: none;
 }
 
 .rwb-mkt-empty-btn:active {
@@ -1604,7 +1621,7 @@
 .rwb-toggle.rwb-mkt-toggle .rwb-toggle-control {
   position: relative;
   display: inline-flex;
-  inline-size: 1.875rem;
+  inline-size: 2rem;
   block-size: 1.125rem;
   flex-shrink: 0;
 }
@@ -1621,7 +1638,7 @@
 .rwb-toggle.rwb-mkt-toggle .rwb-toggle-track {
   position: relative;
   display: block;
-  inline-size: 1.875rem;
+  inline-size: 2rem;
   block-size: 1.125rem;
   box-sizing: border-box;
   border-radius: var(--radius-pill);
@@ -1642,15 +1659,15 @@
   inline-size: 0.75rem;
   block-size: 0.75rem;
   border-radius: var(--radius-pill);
-  background: oklch(0.99 0 0);
+  background: var(--muted);
   transform: translate(0, -50%);
-  box-shadow: 0 1px 2px oklch(0 0 0 / 0.22);
-  transition: transform var(--glass-motion-fast) var(--glass-spring);
+  box-shadow: none;
+  transition: transform var(--glass-motion-fast) var(--glass-spring), background-color var(--glass-motion-fast) var(--glass-ease);
 }
 
 .rwb-toggle.rwb-mkt-toggle input:checked + .rwb-toggle-track .rwb-toggle-thumb {
-  background: oklch(0.99 0 0);
-  transform: translate(0.75rem, -50%);
+  background: var(--on-accent);
+  transform: translate(0.875rem, -50%);
 }
 
 .rwb-toggle.rwb-mkt-toggle .rwb-toggle-copy {
@@ -1858,8 +1875,8 @@
 }
 
 .rwb-mkt-scale-dot {
-  width: 0.5rem;
-  height: 0.5rem;
+  width: 0.625rem;
+  height: 2px;
   border-radius: var(--radius-pill);
   display: inline-block;
   flex-shrink: 0;
@@ -2414,24 +2431,36 @@
   align-items: center;
   justify-content: center;
   border: 0;
-  background: color-mix(in srgb, var(--text) 4.5%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 45%, transparent);
+  background: transparent;
+  box-shadow: none;
   color: var(--muted);
   border-radius: var(--radius-sm);
   font-size: 0.6875rem;
   font-weight: var(--weight-medium);
-  padding: 0.1875rem 0.5625rem;
+  padding: 0.25rem 0.5rem;
   cursor: pointer;
-  transition: color var(--glass-motion-fast) var(--glass-ease), background-color var(--glass-motion-fast) var(--glass-ease), box-shadow var(--glass-motion-fast) var(--glass-ease), transform var(--glass-motion-fast) var(--glass-ease);
+  transition: color var(--glass-motion-fast) var(--glass-ease), background-color var(--glass-motion-fast) var(--glass-ease), transform var(--glass-motion-fast) var(--glass-ease);
 }
 
 .rwb-mkt-close-btn:hover {
   color: var(--text);
-  background: color-mix(in srgb, var(--text) 8%, transparent);
+  background: var(--hover);
 }
 
 .rwb-mkt-close-btn:active {
   transform: scale(0.96);
+}
+
+.rwb-mkt-drawer .rwb-mkt-close-btn {
+  width: 1.625rem;
+  height: 1.625rem;
+  padding: 0;
+}
+
+.rwb-mkt-drawer .rwb-mkt-close-btn .ui-icon,
+.rwb-mkt-step-btn .ui-icon {
+  width: 0.875rem;
+  height: 0.875rem;
 }
 
 .rwb-mkt-board-btn {
@@ -2469,63 +2498,57 @@
 
 .rwb-mkt-flag-btn {
   border: 0;
-  background: color-mix(in srgb, var(--text) 4.5%, transparent);
+  background: transparent;
   color: var(--muted);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   font-size: 0.6875rem;
   font-weight: var(--weight-medium);
-  padding: 0.1875rem 0.625rem;
+  padding: 0.1875rem 0.4375rem;
   cursor: pointer;
-  transition: color var(--glass-motion-fast) var(--glass-ease), background-color var(--glass-motion-fast) var(--glass-ease), box-shadow var(--glass-motion-fast) var(--glass-ease), transform var(--glass-motion-fast) var(--glass-ease);
+  transition: color var(--glass-motion-fast) var(--glass-ease), background-color var(--glass-motion-fast) var(--glass-ease), transform var(--glass-motion-fast) var(--glass-ease);
 }
 
 .rwb-mkt-flag-btn:hover {
   color: var(--text);
-  background: color-mix(in srgb, var(--text) 8%, transparent);
+  background: var(--hover);
 }
 
 .rwb-mkt-flag-btn:active {
-  transform: scale(0.97);
+  transform: scale(0.96);
 }
 
 .rwb-mkt-flag-btn.is-active {
   color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 36%, transparent);
+  background: transparent;
+  box-shadow: none;
   font-weight: var(--weight-semibold);
 }
 
-/* Live Breathing Badge & AI Recap CTA */
+.rwb-mkt-flag-btn.is-active:hover {
+  background: var(--hover);
+}
+
+/* Status Text & AI Recap Action (BG-3 Frameless & Zero-Dot) */
 .rwb-mkt-live-badge {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
-  padding: 0.125rem 0.4375rem;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--text) 4%, transparent);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   font-size: 0.6875rem;
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
 
 .rwb-mkt-live-dot {
-  width: 0.375rem;
-  height: 0.375rem;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--muted) 55%, transparent);
-  display: inline-block;
-  flex-shrink: 0;
+  display: none;
 }
 
 .rwb-mkt-live-badge.is-live {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
-}
-
-.rwb-mkt-live-badge.is-live .rwb-mkt-live-dot {
-  background: var(--accent);
-  animation: rwbStatePulse 1.8s ease-in-out infinite;
+  color: var(--color-success, var(--green));
+  background: transparent;
 }
 
 .rwb-mkt-recap-btn {
@@ -2533,24 +2556,24 @@
   align-items: center;
   gap: 0.3125rem;
   border: 0;
-  background: color-mix(in srgb, var(--accent) 11%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
-  color: var(--accent);
-  border-radius: var(--radius-sm);
-  font-size: 0.6875rem;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  border-radius: var(--radius-md);
+  font-size: 0.75rem;
   font-weight: var(--weight-semibold);
-  padding: 0.25rem 0.625rem;
+  padding: 0.25rem 0.5625rem;
   cursor: pointer;
-  transition: background-color var(--glass-motion-fast) var(--glass-ease), box-shadow var(--glass-motion-fast) var(--glass-ease), transform var(--glass-motion-fast) var(--glass-ease);
+  transition: background-color var(--glass-motion-fast) var(--glass-ease), color var(--glass-motion-fast) var(--glass-ease), transform var(--glass-motion-fast) var(--glass-ease);
 }
 
 .rwb-mkt-recap-btn:hover {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 44%, transparent);
+  background: var(--hover);
+  box-shadow: none;
 }
 
 .rwb-mkt-recap-btn:active {
-  transform: scale(0.97);
+  transform: scale(0.96);
 }
 
 /* Watchlist Star (Progressive disclosure: quiet until row hover unless already starred) */
@@ -2816,7 +2839,7 @@
   position: fixed;
   top: 3.125rem;
   right: 0;
-  bottom: 2.125rem;
+  bottom: var(--rwb-dock-height, 3.375rem);
   width: min(24rem, 92vw);
   z-index: 35;
   display: flex;
@@ -2931,15 +2954,16 @@
 .rwb-mkt-drawer-head-right {
   display: inline-flex;
   align-items: center;
-  gap: 0.375rem;
+  gap: var(--space-0-5);
 }
 
 .rwb-mkt-drawer-step {
   display: inline-flex;
   align-items: center;
-  gap: 0.1875rem;
+  gap: var(--space-0-5);
   font-size: 0.6875rem;
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
 
@@ -2948,24 +2972,23 @@
   align-items: center;
   justify-content: center;
   border: 0;
-  background: color-mix(in srgb, var(--text) 5%, transparent);
-  color: var(--text);
-  width: 1.375rem;
-  height: 1.375rem;
-  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  width: 1.625rem;
+  height: 1.625rem;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  font-size: 0.6875rem;
   line-height: 1;
   transition: color var(--glass-motion-fast) var(--glass-ease), background-color var(--glass-motion-fast) var(--glass-ease), transform var(--glass-motion-fast) var(--glass-ease);
 }
 
 .rwb-mkt-step-btn:hover {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text);
+  background: var(--hover);
 }
 
 .rwb-mkt-step-btn:active {
-  transform: scale(0.92);
+  transform: scale(0.96);
 }
 
 .rwb-mkt-drawer-ts {
@@ -3020,10 +3043,11 @@
 }
 
 .rwb-mkt-drawer-foot {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.5rem;
-  padding: 0.75rem 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-2);
+  padding: 0.625rem 1rem;
   border-top: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
 }
 
@@ -3031,39 +3055,43 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0.4375rem 0.75rem;
-  border-radius: var(--radius-sm);
+  min-height: 2rem;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
   border: 0;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent);
+  box-shadow: none;
   background: transparent;
   text-decoration: none;
-  color: var(--text);
+  color: var(--muted);
   font-size: 0.75rem;
-  font-weight: var(--weight-semibold);
-  transition: background-color var(--glass-motion-fast) var(--glass-ease), filter var(--glass-motion-fast) var(--glass-ease), transform var(--glass-motion-fast) var(--glass-ease);
+  font-weight: var(--weight-medium);
+  transition: background-color var(--glass-motion-fast) var(--glass-ease), color var(--glass-motion-fast) var(--glass-ease), transform var(--glass-motion-fast) var(--glass-ease);
 }
 
 .rwb-mkt-drawer-cta:hover {
-  background: color-mix(in srgb, var(--text) 5%, transparent);
+  background: var(--hover);
+  color: var(--text);
 }
 
 .rwb-mkt-drawer-cta:active {
-  transform: scale(0.98);
+  transform: scale(0.96);
 }
 
 .rwb-mkt-drawer-cta.is-primary {
   box-shadow: none;
-  background: var(--accent);
-  color: var(--surface);
+  background: transparent;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
 }
 
 .rwb-mkt-drawer-cta.is-primary:hover {
-  background: var(--accent);
-  filter: brightness(1.08);
+  background: var(--hover);
+  color: var(--text);
+  filter: none;
 }
 
 :root[data-theme="dark"] .rwb-mkt-drawer-cta.is-primary {
-  color: var(--canvas);
+  color: var(--text);
 }
 
 /* Financial Calendar Borderless Spliced Harmonization (Unified with Market Hub) */

@@ -30,12 +30,23 @@ BRIDGE_POLL_WAIT_MAX_SECONDS = 25.0
 BRIDGE_QUERY_TIMEOUT_SECONDS = 25.0
 BRIDGE_MAX_PENDING_PER_USER = 4
 BRIDGE_MAX_SOURCES = 128
-BRIDGE_MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
+BRIDGE_MAX_PAYLOAD_BYTES = 24 * 1024 * 1024
 
 _CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9._-]{4,80}\Z", re.ASCII)
 _SOURCE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z", re.ASCII)
 _PLATFORM_ALLOWED = frozenset({"darwin", "windows", "linux"})
 _MODE_ALLOWED = frozenset({"rwb", "standalone"})
+LOCAL_REPORTS_ERROR_STATUS: dict[str, int] = {
+    "local_data_bridge_offline": 409,
+    "reports_dir_not_mounted": 400,
+    "unsupported_extension": 400,
+    "invalid_bridge_query": 400,
+    "path_outside_mount": 403,
+    "file_not_found": 404,
+    "file_too_large": 413,
+    "local_data_bridge_busy": 429,
+    "local_data_bridge_timeout": 504,
+}
 
 
 class DataBridgeError(RuntimeError):
@@ -81,6 +92,24 @@ def _validate_mode(value: str) -> str:
     return normalized
 
 
+def _validate_reports_root_name(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise DataBridgeError("invalid_reports_root_name", 400)
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if (
+        len(cleaned) > 128
+        or any(ord(ch) < 32 for ch in cleaned)
+        or "/" in cleaned
+        or "\\" in cleaned
+    ):
+        raise DataBridgeError("invalid_reports_root_name", 400)
+    return cleaned
+
+
 @dataclass
 class _PendingJob:
     job_id: str
@@ -89,13 +118,60 @@ class _PendingJob:
     created_at: float = field(default_factory=time.monotonic)
 
 
+def _sanitize_cache_stats(value: Any) -> dict[str, int] | None:
+    if not isinstance(value, dict):
+        return None
+    out: dict[str, int] = {}
+    for key in ("entries", "bytes", "hits", "misses", "max_bytes"):
+        raw = value.get(key)
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            continue
+        out[key] = max(0, int(raw))
+    return out or None
+
+
+BRIDGE_LATEST_VERSION = "2.1.0"
+_VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){1,2}\Z", re.ASCII)
+
+
+def _validate_client_version(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not cleaned or not _VERSION_RE.fullmatch(cleaned):
+        return None
+    return cleaned
+
+
+def _version_tuple(value: str | None) -> tuple[int, ...] | None:
+    if not value or not _VERSION_RE.fullmatch(value):
+        return None
+    return tuple(int(part) for part in value.split("."))
+
+
+def _is_update_available(client_version: str | None) -> bool:
+    if not client_version:
+        return True
+    cur = _version_tuple(client_version)
+    latest = _version_tuple(BRIDGE_LATEST_VERSION)
+    if cur is None or latest is None:
+        return False
+    return cur < latest
+
+
 @dataclass
 class _UserBridgeState:
     user_id: str
     client_id: str = ""
+    client_version: str | None = None
     host_platform: str = "darwin"
     mode: str = "standalone"
     sources: tuple[str, ...] = ()
+    cache_stats: dict[str, int] | None = None
+    reports_mounted: bool = False
+    reports_root_name: str | None = None
     last_seen_monotonic: float = 0.0
     last_seen_epoch: float = 0.0
     connected: bool = False
@@ -113,12 +189,20 @@ class _UserBridgeState:
 
     def public_status(self, now_monotonic: float | None = None) -> dict[str, Any]:
         live = self.is_live(now_monotonic)
+        mounted = bool(self.reports_mounted) if live else False
+        version = self.client_version if live else None
         return {
             "connected": live,
             "client_id": self.client_id if live else None,
+            "client_version": version,
+            "latest_version": BRIDGE_LATEST_VERSION,
+            "update_available": _is_update_available(version) if live else False,
             "host_platform": self.host_platform if live else None,
             "mode": self.mode if live else None,
             "sources": list(self.sources) if live else [],
+            "cache_stats": dict(self.cache_stats) if live and self.cache_stats else None,
+            "reports_mounted": mounted,
+            "reports_root_name": self.reports_root_name if mounted else None,
             "last_seen_at": self.last_seen_epoch if live else None,
         }
 
@@ -154,9 +238,15 @@ class LocalDataBridgeBroker:
                 return {
                     "connected": False,
                     "client_id": None,
+                    "client_version": None,
+                    "latest_version": BRIDGE_LATEST_VERSION,
+                    "update_available": False,
                     "host_platform": None,
                     "mode": None,
                     "sources": [],
+                    "cache_stats": None,
+                    "reports_mounted": False,
+                    "reports_root_name": None,
                     "last_seen_at": None,
                 }
             if state.connected and not state.is_live():
@@ -173,11 +263,21 @@ class LocalDataBridgeBroker:
         mode: str,
         sources: list[str] | tuple[str, ...],
         wait_seconds: float = BRIDGE_POLL_WAIT_MAX_SECONDS,
+        cache_stats: dict[str, Any] | None = None,
+        reports_mounted: bool = False,
+        reports_root_name: str | None = None,
+        client_version: str | None = None,
     ) -> dict[str, Any] | None:
         clean_client = _validate_client_id(client_id)
         clean_platform = _validate_platform(host_platform)
         clean_mode = _validate_mode(mode)
         clean_sources = _validate_sources(sources)
+        clean_cache = _sanitize_cache_stats(cache_stats)
+        clean_version = _validate_client_version(client_version)
+        mounted_flag = bool(reports_mounted)
+        clean_reports_root = (
+            _validate_reports_root_name(reports_root_name) if mounted_flag else None
+        )
         bounded_wait = max(0.0, min(float(wait_seconds), BRIDGE_POLL_WAIT_MAX_SECONDS))
 
         async with self._lock:
@@ -186,9 +286,14 @@ class LocalDataBridgeBroker:
                 # A newly started bridge client replaces an orphaned session.
                 self._fail_all_unlocked(state, "local_data_bridge_reconnected")
             state.client_id = clean_client
+            state.client_version = clean_version
             state.host_platform = clean_platform
             state.mode = clean_mode
             state.sources = clean_sources
+            state.reports_mounted = mounted_flag
+            state.reports_root_name = clean_reports_root
+            if clean_cache is not None:
+                state.cache_stats = clean_cache
             state.connected = True
             state.last_seen_monotonic = time.monotonic()
             state.last_seen_epoch = time.time()
@@ -284,6 +389,8 @@ class LocalDataBridgeBroker:
                 return
             state.connected = False
             state.sources = ()
+            state.reports_mounted = False
+            state.reports_root_name = None
             state.wakeup.set()
             self._fail_all_unlocked(state, "local_data_bridge_offline")
             log.info("local_data_bridge_disconnected")
@@ -333,6 +440,41 @@ class LocalDataBridgeBroker:
                     state.queue = deque(item for item in state.queue if item.job_id != job_id)
             raise
 
+    async def call_reports_task(
+        self,
+        user_id: str,
+        task_kind: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        timeout: float = BRIDGE_QUERY_TIMEOUT_SECONDS,
+    ) -> dict[str, Any]:
+        if task_kind not in {"reports.list", "reports.read"}:
+            raise DataBridgeError("invalid_bridge_query", 400)
+        if payload is not None and not isinstance(payload, dict):
+            raise DataBridgeError("invalid_bridge_query", 400)
+        async with self._lock:
+            state = self._users.get(user_id)
+            if state is None or not state.is_live():
+                if state is not None and state.connected:
+                    state.connected = False
+                    self._fail_all_unlocked(state, "local_data_bridge_offline")
+                raise DataBridgeError("local_data_bridge_offline", 409)
+            if not state.reports_mounted:
+                raise DataBridgeError("reports_dir_not_mounted", 400)
+        query: dict[str, Any] = {
+            "capability": task_kind,
+            "task": task_kind,
+            "parameters": dict(payload or {}),
+            **dict(payload or {}),
+        }
+        try:
+            return await self.dispatch(user_id, query, timeout=timeout)
+        except DataBridgeError as exc:
+            mapped_status = LOCAL_REPORTS_ERROR_STATUS.get(exc.code, exc.status)
+            if mapped_status != exc.status:
+                raise DataBridgeError(exc.code, mapped_status) from exc
+            raise
+
 
 _BUNDLE_CJPY_REL = Path("vendor/cjpy/0.5.2/cjpy-0.5.2-py3-none-any.whl")
 _BUNDLE_SCRIPT_REL = Path("scripts/rwb_data_bridge.py")
@@ -352,17 +494,30 @@ def _safe_repo_bytes(root: Path, rel: Path, *, max_bytes: int = 2 * 1024 * 1024)
     return resolved.read_bytes()
 
 
-def build_client_bundle_zip(base_url: str, project_root: Path) -> bytes:
+def build_client_bundle_zip(
+    base_url: str,
+    project_root: Path,
+    *,
+    preset_token: str | None = None,
+) -> bytes:
     """Build a self-contained Windows/macOS local data bridge starter zip."""
     clean_url = base_url.strip().rstrip("/")
     if not re.fullmatch(
         r"https?://[A-Za-z0-9._:-]+(?:/[a-z0-9][a-z0-9_-]{0,31}){0,4}\Z", clean_url
     ):
         raise DataBridgeError("invalid_bridge_base_url", 400)
+    clean_token = (
+        preset_token.strip()
+        if isinstance(preset_token, str)
+        and re.fullmatch(r"rwb_pat_[A-Za-z0-9_-]{12,128}\Z", preset_token.strip())
+        else None
+    )
     script_bytes = _safe_repo_bytes(project_root, _BUNDLE_SCRIPT_REL)
     if script_bytes is None:
         raise DataBridgeError("bridge_bundle_unavailable", 503)
     cjpy_bytes = _safe_repo_bytes(project_root, _BUNDLE_CJPY_REL)
+
+    pip_mirror = "https://pypi.tuna.tsinghua.edu.cn/simple"
 
     win_bat = (
         "@echo off\r\n"
@@ -370,8 +525,13 @@ def build_client_bundle_zip(base_url: str, project_root: Path) -> bytes:
         "setlocal enabledelayedexpansion\r\n"
         'cd /d "%~dp0"\r\n'
         f'set "RWB_DEFAULT_URL={clean_url}"\r\n'
+        'set "STATE_DIR=%USERPROFILE%\\.rwb-bridge"\r\n'
         'set "ENV_FILE=%USERPROFILE%\\.rwb-bridge.env"\r\n'
-        'set "VENV_DIR=%~dp0.rwb-bridge-venv"\r\n'
+        'set "PRESET_ENV=%~dp0.rwb-bridge.preset.env"\r\n'
+        'set "PID_FILE=%STATE_DIR%\\bridge.pid"\r\n'
+        'set "LOG_FILE=%STATE_DIR%\\bridge.log"\r\n'
+        'set "VENV_DIR=%STATE_DIR%\\venv"\r\n'
+        'if not exist "%STATE_DIR%" mkdir "%STATE_DIR%"\r\n'
         "echo ======================================================\r\n"
         "echo   Research Workbench 本机数据源桥接客户端 (Windows)\r\n"
         "echo ======================================================\r\n"
@@ -381,41 +541,73 @@ def build_client_bundle_zip(base_url: str, project_root: Path) -> bytes:
         "  exit /b 1\r\n"
         ")\r\n"
         'if not exist "%ENV_FILE%" (\r\n'
-        "  echo.\r\n"
-        "  echo [首次配置] 凭据仅保存在你本机 %ENV_FILE%，不会上传服务器。\r\n"
-        '  set /p INPUT_TOKEN="1. 粘贴你在网页账号页生成的个人令牌 (rwb_pat_...): "\r\n'
-        '  set /p INPUT_CJ="2. 如使用天软，粘贴你的 CJ_KEY (不用请直接回车): "\r\n'
-        '  set /p INPUT_TS="3. 如使用 Tushare，粘贴你的 TUSHARE_TOKEN (不用请直接回车): "\r\n'
-        "  (\r\n"
-        "    echo RWB_BRIDGE_URL=%RWB_DEFAULT_URL%\r\n"
-        "    echo RWB_BRIDGE_TOKEN=!INPUT_TOKEN!\r\n"
-        '    if not "!INPUT_CJ!"=="" echo CJ_KEY=!INPUT_CJ!\r\n'
-        '    if not "!INPUT_TS!"=="" echo TUSHARE_TOKEN=!INPUT_TS!\r\n'
-        '  ) > "%ENV_FILE%"\r\n'
+        '  if exist "%PRESET_ENV%" (\r\n'
+        '    copy /y "%PRESET_ENV%" "%ENV_FILE%" >nul\r\n'
+        "    echo [配置] 已自动写入本机专属连接配置: %ENV_FILE%\r\n"
+        "  ) else (\r\n"
+        "    echo.\r\n"
+        "    echo [首次配置] 凭据仅保存在你本机 %ENV_FILE%，不会上传服务器。\r\n"
+        '    set /p INPUT_TOKEN="1. 粘贴你在网页账号页生成的个人令牌 (rwb_pat_...): "\r\n'
+        "    (\r\n"
+        "      echo RWB_BRIDGE_URL=%RWB_DEFAULT_URL%\r\n"
+        "      echo RWB_BRIDGE_TOKEN=!INPUT_TOKEN!\r\n"
+        '    ) > "%ENV_FILE%"\r\n'
+        "  )\r\n"
         ")\r\n"
         'if not exist "%VENV_DIR%\\Scripts\\python.exe" (\r\n'
         "  echo [初始化] 创建独立虚拟环境 (保留本机 WindPy)...\r\n"
         '  python -m venv --system-site-packages "%VENV_DIR%"\r\n'
+        "  echo [初始化] 自动安装依赖 (requests / cjpy / akshare / baostock)...\r\n"
         '  if exist "%~dp0wheels\\cjpy-0.5.2-py3-none-any.whl" (\r\n'
-        '    "%VENV_DIR%\\Scripts\\python.exe" -m pip install --quiet requests "%~dp0wheels\\cjpy-0.5.2-py3-none-any.whl"\r\n'
+        f'    "%VENV_DIR%\\Scripts\\python.exe" -m pip install -q -i {pip_mirror} requests "%~dp0wheels\\cjpy-0.5.2-py3-none-any.whl" || "%VENV_DIR%\\Scripts\\python.exe" -m pip install -q requests "%~dp0wheels\\cjpy-0.5.2-py3-none-any.whl"\r\n'
+        "  ) else (\r\n"
+        f'    "%VENV_DIR%\\Scripts\\python.exe" -m pip install -q -i {pip_mirror} requests || "%VENV_DIR%\\Scripts\\python.exe" -m pip install -q requests\r\n'
         "  )\r\n"
-        '  set /p INSTALL_PUB="是否顺手安装公开源包 akshare + baostock? [Y/n]: "\r\n'
-        '  if /i not "!INSTALL_PUB!"=="n" (\r\n'
-        '    "%VENV_DIR%\\Scripts\\python.exe" -m pip install --quiet akshare baostock\r\n'
-        "  )\r\n"
+        f'  "%VENV_DIR%\\Scripts\\python.exe" -m pip install -q -i {pip_mirror} akshare baostock || "%VENV_DIR%\\Scripts\\python.exe" -m pip install -q akshare baostock\r\n'
         ")\r\n"
-        "echo [启动] 正在连接 %RWB_DEFAULT_URL% ...\r\n"
-        '"%VENV_DIR%\\Scripts\\python.exe" "%~dp0rwb_data_bridge.py" --url "%RWB_DEFAULT_URL%"\r\n'
+        'if exist "%PID_FILE%" (\r\n'
+        '  for /f "usebackq delims=" %%P in ("%PID_FILE%") do taskkill /PID %%P /F >nul 2>&1\r\n'
+        ")\r\n"
+        'set "PY_BG=%VENV_DIR%\\Scripts\\pythonw.exe"\r\n'
+        'if not exist "%PY_BG%" set "PY_BG=%VENV_DIR%\\Scripts\\python.exe"\r\n'
+        "echo [启动] 正在后台启动本机数据源并连接 %RWB_DEFAULT_URL% ...\r\n"
+        "powershell -NoProfile -Command \"$p = Start-Process -FilePath '%PY_BG%' -ArgumentList '\"%~dp0rwb_data_bridge.py\" --url \"%RWB_DEFAULT_URL%\"', '' -WindowStyle Hidden -RedirectStandardOutput '%LOG_FILE%' -RedirectStandardError '%STATE_DIR%\\bridge.err.log' -PassThru; Set-Content -Encoding ASCII '%PID_FILE%' $p.Id\"\r\n"
+        "timeout /t 2 /nobreak >nul\r\n"
+        "echo [完成] 本机数据源已在后台常驻运行！(关闭此窗口不会断线)\r\n"
+        "echo        缓存目录: %STATE_DIR%\\cache\r\n"
+        "echo        日志文件: %LOG_FILE%\r\n"
+        "echo        如需停止: 双击同目录 stop-windows.bat\r\n"
+        "echo        如需配置天软/Tushare: 编辑 %ENV_FILE% 添加 CJ_KEY 或 TUSHARE_TOKEN 后重新运行。\r\n"
+        "echo.\r\n"
+        "pause\r\n"
+    ).encode()
+
+    win_stop = (
+        "@echo off\r\n"
+        "chcp 65001 >nul\r\n"
+        'set "PID_FILE=%USERPROFILE%\\.rwb-bridge\\bridge.pid"\r\n'
+        'if exist "%PID_FILE%" (\r\n'
+        '  for /f "usebackq delims=" %%P in ("%PID_FILE%") do taskkill /PID %%P /F >nul 2>&1\r\n'
+        '  del /f /q "%PID_FILE%" >nul 2>&1\r\n'
+        "  echo [已停止] Research Workbench 本机数据源已停止。\r\n"
+        ") else (\r\n"
+        "  echo [提示] 未检测到运行中的本机数据源。\r\n"
+        ")\r\n"
         "pause\r\n"
     ).encode()
 
     mac_cmd = (
         "#!/bin/bash\n"
-        "set -e\n"
+        "set -euo pipefail\n"
         'cd "$(dirname "$0")"\n'
         f'RWB_DEFAULT_URL="{clean_url}"\n'
+        'STATE_DIR="$HOME/.rwb-bridge"\n'
         'ENV_FILE="$HOME/.rwb-bridge.env"\n'
-        'VENV_DIR="$(pwd)/.rwb-bridge-venv"\n'
+        'PRESET_ENV="$(pwd)/.rwb-bridge.preset.env"\n'
+        'PID_FILE="$STATE_DIR/bridge.pid"\n'
+        'LOG_FILE="$STATE_DIR/bridge.log"\n'
+        'VENV_DIR="$STATE_DIR/venv"\n'
+        'mkdir -p "$STATE_DIR"\n'
         'echo "======================================================"\n'
         'echo "  Research Workbench 本机数据源桥接客户端 (macOS)"\n'
         'echo "======================================================"\n'
@@ -425,58 +617,154 @@ def build_client_bundle_zip(base_url: str, project_root: Path) -> bytes:
         "  exit 1\n"
         "fi\n"
         'if [ ! -f "$ENV_FILE" ]; then\n'
-        '  echo ""\n'
-        '  echo "[首次配置] 凭据仅保存在你本机 $ENV_FILE (权限 600)，不会上传服务器。"\n'
-        '  read -r -p "1. 粘贴你在网页账号页生成的个人令牌 (rwb_pat_...): " INPUT_TOKEN\n'
-        '  read -r -p "2. 如使用天软，粘贴你的 CJ_KEY (不用请直接回车): " INPUT_CJ\n'
-        '  read -r -p "3. 如使用 Tushare，粘贴你的 TUSHARE_TOKEN (不用请直接回车): " INPUT_TS\n'
-        "  umask 077\n"
-        "  {\n"
-        '    printf "RWB_BRIDGE_URL=%s\\n" "$RWB_DEFAULT_URL"\n'
-        '    printf "RWB_BRIDGE_TOKEN=%s\\n" "$INPUT_TOKEN"\n'
-        '    [ -n "$INPUT_CJ" ] && printf "CJ_KEY=%s\\n" "$INPUT_CJ"\n'
-        '    [ -n "$INPUT_TS" ] && printf "TUSHARE_TOKEN=%s\\n" "$INPUT_TS"\n'
-        '  } > "$ENV_FILE"\n'
-        '  chmod 600 "$ENV_FILE"\n'
+        '  if [ -f "$PRESET_ENV" ]; then\n'
+        "    umask 077\n"
+        '    cp "$PRESET_ENV" "$ENV_FILE"\n'
+        '    chmod 600 "$ENV_FILE"\n'
+        '    echo "[配置] 已自动写入本机专属连接配置: $ENV_FILE"\n'
+        "  else\n"
+        '    echo ""\n'
+        '    echo "[首次配置] 凭据仅保存在你本机 $ENV_FILE (权限 600)，不会上传服务器。"\n'
+        '    read -r -p "1. 粘贴你在网页账号页生成的个人令牌 (rwb_pat_...): " INPUT_TOKEN\n'
+        "    umask 077\n"
+        "    {\n"
+        '      printf "RWB_BRIDGE_URL=%s\\n" "$RWB_DEFAULT_URL"\n'
+        '      printf "RWB_BRIDGE_TOKEN=%s\\n" "$INPUT_TOKEN"\n'
+        '    } > "$ENV_FILE"\n'
+        '    chmod 600 "$ENV_FILE"\n'
+        "  fi\n"
         "fi\n"
         'if [ ! -x "$VENV_DIR/bin/python" ]; then\n'
         '  echo "[初始化] 创建独立虚拟环境 (保留本机 WindPy)..."\n'
         '  "$PY_BIN" -m venv --system-site-packages "$VENV_DIR"\n'
+        '  echo "[初始化] 自动安装依赖 (requests / cjpy / akshare / baostock)..."\n'
         '  if [ -f "./wheels/cjpy-0.5.2-py3-none-any.whl" ]; then\n'
-        '    "$VENV_DIR/bin/python" -m pip install --quiet requests ./wheels/cjpy-0.5.2-py3-none-any.whl\n'
+        f'    "$VENV_DIR/bin/python" -m pip install -q -i {pip_mirror} requests ./wheels/cjpy-0.5.2-py3-none-any.whl || "$VENV_DIR/bin/python" -m pip install -q requests ./wheels/cjpy-0.5.2-py3-none-any.whl\n'
+        "  else\n"
+        f'    "$VENV_DIR/bin/python" -m pip install -q -i {pip_mirror} requests || "$VENV_DIR/bin/python" -m pip install -q requests\n'
         "  fi\n"
-        '  read -r -p "是否顺手安装公开源包 akshare + baostock? [Y/n]: " INSTALL_PUB\n'
-        '  if [ "$INSTALL_PUB" != "n" ] && [ "$INSTALL_PUB" != "N" ]; then\n'
-        '    "$VENV_DIR/bin/python" -m pip install --quiet akshare baostock\n'
+        f'  "$VENV_DIR/bin/python" -m pip install -q -i {pip_mirror} akshare baostock || "$VENV_DIR/bin/python" -m pip install -q akshare baostock || true\n'
+        "fi\n"
+        'if [ -f "$PID_FILE" ]; then\n'
+        '  OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"\n'
+        '  if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then\n'
+        '    kill "$OLD_PID" 2>/dev/null || true\n'
+        "    sleep 1\n"
         "  fi\n"
         "fi\n"
-        'echo "[启动] 正在连接 $RWB_DEFAULT_URL ..."\n'
-        'exec "$VENV_DIR/bin/python" ./rwb_data_bridge.py --url "$RWB_DEFAULT_URL"\n'
+        'echo "[启动] 正在后台启动本机数据源并连接 $RWB_DEFAULT_URL ..."\n'
+        'nohup "$VENV_DIR/bin/python" "$(pwd)/rwb_data_bridge.py" --url "$RWB_DEFAULT_URL" >> "$LOG_FILE" 2>&1 < /dev/null &\n'
+        'NEW_PID="$!"\n'
+        'echo "$NEW_PID" > "$PID_FILE"\n'
+        "sleep 2\n"
+        'if kill -0 "$NEW_PID" 2>/dev/null; then\n'
+        '  echo "[完成] 本机数据源已在后台常驻运行 (PID $NEW_PID)，关闭终端窗口不会断线。"\n'
+        '  echo "       缓存目录: $STATE_DIR/cache"\n'
+        '  echo "       日志文件: $LOG_FILE"\n'
+        '  echo "       如需停止: 运行 ./stop-macos.command"\n'
+        '  echo "       如需配置天软/Tushare: 编辑 $ENV_FILE 添加 CJ_KEY 或 TUSHARE_TOKEN 后重新运行。"\n'
+        "else\n"
+        '  echo "[失败] 启动未成功，请查看日志: $LOG_FILE"\n'
+        '  tail -n 20 "$LOG_FILE" || true\n'
+        "  exit 1\n"
+        "fi\n"
+    ).encode()
+
+    mac_stop = (
+        "#!/bin/bash\n"
+        'PID_FILE="$HOME/.rwb-bridge/bridge.pid"\n'
+        'if [ -f "$PID_FILE" ]; then\n'
+        '  OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"\n'
+        '  if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then\n'
+        '    kill "$OLD_PID" 2>/dev/null || true\n'
+        '    echo "[已停止] Research Workbench 本机数据源 (PID $OLD_PID) 已停止。"\n'
+        "  else\n"
+        '    echo "[提示] 进程已不在运行。"\n'
+        "  fi\n"
+        '  rm -f "$PID_FILE"\n'
+        "else\n"
+        '  echo "[提示] 未检测到运行中的本机数据源。"\n'
+        "fi\n"
+    ).encode()
+
+    win_autostart_on = (
+        "@echo off\r\n"
+        "chcp 65001 >nul\r\n"
+        'set "PY_BIN=%USERPROFILE%\\.rwb-bridge\\venv\\Scripts\\python.exe"\r\n'
+        'if not exist "%PY_BIN%" set "PY_BIN=python"\r\n'
+        '"%PY_BIN%" "%~dp0rwb_data_bridge.py" --install-autostart\r\n'
+        "echo [完成] 已开启 Windows 开机自启（无需再手动点击启动）。\r\n"
+        "pause\r\n"
+    ).encode()
+
+    win_autostart_off = (
+        "@echo off\r\n"
+        "chcp 65001 >nul\r\n"
+        'set "PY_BIN=%USERPROFILE%\\.rwb-bridge\\venv\\Scripts\\python.exe"\r\n'
+        'if not exist "%PY_BIN%" set "PY_BIN=python"\r\n'
+        '"%PY_BIN%" "%~dp0rwb_data_bridge.py" --uninstall-autostart\r\n'
+        "echo [完成] 已取消 Windows 开机自启。\r\n"
+        "pause\r\n"
+    ).encode()
+
+    mac_autostart_on = (
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        'cd "$(dirname "$0")"\n'
+        'PY_BIN="$HOME/.rwb-bridge/venv/bin/python"\n'
+        '[ -x "$PY_BIN" ] || PY_BIN="$(command -v python3)"\n'
+        '"$PY_BIN" "$(pwd)/rwb_data_bridge.py" --install-autostart\n'
+        'echo "[完成] 已开启 macOS 开机自启 (LaunchAgent)，重启电脑后自动静默连接。"\n'
+    ).encode()
+
+    mac_autostart_off = (
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        'cd "$(dirname "$0")"\n'
+        'PY_BIN="$HOME/.rwb-bridge/venv/bin/python"\n'
+        '[ -x "$PY_BIN" ] || PY_BIN="$(command -v python3)"\n'
+        '"$PY_BIN" "$(pwd)/rwb_data_bridge.py" --uninstall-autostart\n'
+        'echo "[完成] 已取消 macOS 开机自启。"\n'
     ).encode()
 
     readme = (
-        "Research Workbench 本机数据源桥接客户端\n"
+        f"Research Workbench 本机数据源桥接客户端 (v{BRIDGE_LATEST_VERSION})\n"
         "========================================\n\n"
         f"预设服务器地址：{clean_url}\n\n"
         "使用步骤：\n"
-        "1. 在网页「账号资料」页点击「生成新令牌」并复制 rwb_pat_... 令牌。\n"
-        "2. 如需使用 Wind，请先在本机打开并登录你自己的 Wind 终端。\n"
-        "3. 双击启动：\n"
-        "   - Windows：双击 start-windows.bat\n"
-        "   - macOS：首次可右键「打开」start-macos.command（或在终端运行 bash start-macos.command）\n"
-        "4. 首次运行会引导粘贴令牌及可选的个人 CJ_KEY / TUSHARE_TOKEN（仅保存在你本机 ~/.rwb-bridge.env），\n"
-        "   并自动安装随包内置的 cjpy（天软）及可选公开源包。\n"
-        "5. 启动成功后，回到网页「账号资料」页刷新即可看到绿灯「已连接」及本机可用数据源。\n"
+        "1. 如需使用 Wind，请先在本机打开并登录你自己的 Wind 终端。\n"
+        "2. 双击启动（已内置你的专属令牌与服务器地址，免手动粘贴）：\n"
+        "   - Windows：双击 start-windows.bat（停止：stop-windows.bat；开机自启：enable-autostart-windows.bat / disable-autostart-windows.bat）\n"
+        "   - macOS：右键「打开」start-macos.command，或直接用网页提供的一键终端命令（停止：stop-macos.command；开机自启：enable-autostart-macos.command / disable-autostart-macos.command）\n"
+        "3. 首次运行会自动安装随包内置的 cjpy（天软）及公开源包 akshare / baostock，随后转入后台常驻运行（关闭终端窗口不会断线）。\n"
+        "4. 行情与财报查询缓存保存在你本机 ~/.rwb-bridge/cache（默认上限 2 GB 自动淘汰），可在网页「设置 -> 数据源」一键清空或诊断各源状态。\n"
+        "5. 如需启用天软 / Tushare / 本机研报目录，在本机 ~/.rwb-bridge.env 中追加 CJ_KEY / TUSHARE_TOKEN / RWB_BRIDGE_REPORTS_DIR 后重启即可。\n"
     ).encode()
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("rwb-local-data-bridge/rwb_data_bridge.py", script_bytes)
         zf.writestr("rwb-local-data-bridge/start-windows.bat", win_bat)
-        info_mac = zipfile.ZipInfo("rwb-local-data-bridge/start-macos.command")
-        info_mac.external_attr = 0o100755 << 16
-        zf.writestr(info_mac, mac_cmd)
+        zf.writestr("rwb-local-data-bridge/stop-windows.bat", win_stop)
+        zf.writestr("rwb-local-data-bridge/enable-autostart-windows.bat", win_autostart_on)
+        zf.writestr("rwb-local-data-bridge/disable-autostart-windows.bat", win_autostart_off)
+        for name, content in (
+            ("rwb-local-data-bridge/start-macos.command", mac_cmd),
+            ("rwb-local-data-bridge/stop-macos.command", mac_stop),
+            ("rwb-local-data-bridge/enable-autostart-macos.command", mac_autostart_on),
+            ("rwb-local-data-bridge/disable-autostart-macos.command", mac_autostart_off),
+        ):
+            info_mac = zipfile.ZipInfo(name)
+            info_mac.external_attr = 0o100755 << 16
+            zf.writestr(info_mac, content)
         zf.writestr("rwb-local-data-bridge/README.txt", readme)
+        if clean_token is not None:
+            preset_bytes = (
+                f"RWB_BRIDGE_URL={clean_url}\nRWB_BRIDGE_TOKEN={clean_token}\n"
+            ).encode()
+            info_env = zipfile.ZipInfo("rwb-local-data-bridge/.rwb-bridge.preset.env")
+            info_env.external_attr = 0o100600 << 16
+            zf.writestr(info_env, preset_bytes)
         if cjpy_bytes is not None:
             zf.writestr("rwb-local-data-bridge/wheels/cjpy-0.5.2-py3-none-any.whl", cjpy_bytes)
     return buf.getvalue()

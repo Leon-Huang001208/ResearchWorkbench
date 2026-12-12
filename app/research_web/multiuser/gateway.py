@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import csv
+import io
 import json
+import math
 import os
 import re
+import secrets
 import stat
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import httpx
 from fastapi import FastAPI, Request
@@ -38,19 +44,39 @@ from ..documentation import DOCUMENT_NAMES
 from ..mcp_facade.config import MACHINE_PATHS
 from ..mcp_facade.config import enabled as mcp_feature_enabled
 from ..plugins import PluginError
+from ..shared_reports import SharedReportsError, SharedReportsStore
+from ..shared_templates import SharedTemplatesError, SharedTemplatesStore
+from ..shared_watchlists import SharedWatchlistsError, SharedWatchlistsStore
+from ..tenant_policy import ALLOW_CUSTOM_MODELS_HEADER
 from .accounts import SESSION_TTL_SECONDS, AccountError, AccountStore
-from .data_bridge import DataBridgeError, LocalDataBridgeBroker, build_client_bundle_zip
+from .alerts import ALERT_EVENT_TYPES, AdminAlertNotifier
+from .data_bridge import (
+    LOCAL_REPORTS_ERROR_STATUS,
+    DataBridgeError,
+    LocalDataBridgeBroker,
+    build_client_bundle_zip,
+)
 from .fingpt import MACHINE as FINGPT_MACHINE
 from .fingpt import FinGPTConfig, FinGPTIdentity
 from .origin import validate_origin
 from .plugin_routes import configure as configure_plugins
 from .plugin_routes import router as plugin_router
+from .quota import (
+    QUOTA_EXCEEDED_MESSAGE,
+    QUOTA_MAX_MB,
+    QUOTA_MIN_MB,
+    StorageQuotaTracker,
+    quota_summary,
+    resolve_user_quota_bytes,
+    resolve_user_storage_dir,
+)
 from .runtime import RuntimeErrorSafe
 from .security import (
     EXTRA_SECURITY_HEADERS,
     ROBOTS_TXT_BODY,
     GatewaySecurityShield,
     ShieldDecision,
+    _valid_ip_text,
 )
 
 log = get_logger(__name__)
@@ -99,8 +125,8 @@ RESPONSE_HEADERS = {
 }
 
 
-def error(code: str, status: int) -> JSONResponse:
-    return JSONResponse({"error": {"code": code, "message": code}}, status_code=status)
+def error(code: str, status: int, *, message: str | None = None) -> JSONResponse:
+    return JSONResponse({"error": {"code": code, "message": message or code}}, status_code=status)
 
 
 def ai_path(path: str) -> bool:
@@ -191,10 +217,25 @@ class NewUser(StrictBody):
     password: str = Field(max_length=1024)
     role: str = "user"
     email: str | None = Field(default=None, max_length=254)
+    must_change_password: bool = False
 
 
 class UserStatus(StrictBody):
-    enabled: bool = Field(strict=True)
+    enabled: bool | None = Field(default=None, strict=True)
+    email: str | None = Field(default=None, max_length=254)
+
+
+class BatchUserItem(StrictBody):
+    username: str = Field(max_length=64)
+    email: str | None = Field(default=None, max_length=254)
+    role: str = "user"
+    password: str | None = Field(default=None, max_length=1024)
+
+
+class BatchCreateUsers(StrictBody):
+    items: list[BatchUserItem] | None = Field(default=None, max_length=100)
+    csv_text: str | None = Field(default=None, max_length=65536)
+    must_change_password: bool = False
 
 
 class ChangePassword(StrictBody):
@@ -204,6 +245,59 @@ class ChangePassword(StrictBody):
 
 class NewPassword(StrictBody):
     password: str = Field(max_length=1024)
+    must_change_password: bool = False
+
+
+class UpdateUserGovernance(StrictBody):
+    quota_mb: int | None = Field(default=None, ge=QUOTA_MIN_MB, le=QUOTA_MAX_MB, strict=True)
+    allow_mcp_harness: bool | None = Field(default=None, strict=True)
+    allow_custom_models: bool | None = Field(default=None, strict=True)
+    expires_at: float | None = Field(default=None)
+    user_group: str | None = Field(default=None, max_length=32)
+    must_change_password: bool | None = Field(default=None, strict=True)
+
+
+class UnbanIpBody(StrictBody):
+    ip: str = Field(min_length=1, max_length=64)
+
+
+class UnlockAccountBody(StrictBody):
+    username: str = Field(min_length=1, max_length=254)
+
+
+class SharedTemplateCreate(StrictBody):
+    kind: Literal["skill", "report_template"]
+    title: str = Field(min_length=1, max_length=120)
+    summary: str = Field(default="", max_length=400)
+    category: str = Field(default="", max_length=64)
+    target_groups: list[str] = Field(default_factory=list, max_length=20)
+    content: str = Field(min_length=1, max_length=131072)
+
+
+class TeamWatchlistCreate(StrictBody):
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=240)
+    target_groups: list[str] = Field(default_factory=list, max_length=20)
+    symbols: list[Any] = Field(default_factory=list, max_length=200)
+
+
+class TeamWatchlistPatch(StrictBody):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=240)
+    target_groups: list[str] | None = Field(default=None, max_length=20)
+    symbols: list[Any] | None = Field(default=None, max_length=200)
+
+
+class TeamReportPublish(StrictBody):
+    title: str | None = Field(default=None, max_length=140)
+    summary: str = Field(default="", max_length=300)
+    symbols: list[str] = Field(default_factory=list, max_length=12)
+    target_groups: list[str] = Field(default_factory=list, max_length=20)
+    local_rel_path: str | None = Field(default=None, max_length=512)
+    kind: Literal["markdown", "pdf"] | None = None
+    filename: str = Field(default="", max_length=140)
+    content: str | None = None
+    content_base64: str | None = None
 
 
 class DiscoveryTrackingControl(StrictBody):
@@ -218,10 +312,14 @@ class CreateMCPToken(StrictBody):
 
 class DataBridgePollBody(StrictBody):
     client_id: str = Field(min_length=4, max_length=80)
+    client_version: str | None = Field(default=None, max_length=32)
     host_platform: str = Field(default="darwin", min_length=3, max_length=16)
     mode: str = Field(default="standalone", min_length=3, max_length=16)
     sources: list[str] = Field(default_factory=list, max_length=128)
     wait_seconds: float = Field(default=25.0, ge=0.0, le=25.0)
+    cache_stats: dict[str, Any] | None = None
+    reports_mounted: bool = False
+    reports_root_name: str | None = Field(default=None, max_length=128)
 
 
 class DataBridgeResultBody(StrictBody):
@@ -239,6 +337,15 @@ class DataBridgeDisconnectBody(StrictBody):
 class DataBridgeQueryBody(StrictBody):
     query: dict[str, Any]
     timeout_seconds: float = Field(default=25.0, ge=1.0, le=60.0)
+
+
+class AdminAlertConfigBody(StrictBody):
+    enabled: bool | None = None
+    provider: str | None = Field(default=None, max_length=32)
+    webhook_url: str | None = Field(default=None, max_length=1024)
+    clear_webhook: bool = False
+    cooldown_seconds: int | None = Field(default=None, ge=30, le=86400)
+    events: dict[str, bool] | None = None
 
 
 def _weknora_oauth_navigation(request: Request, facade) -> bool:
@@ -352,7 +459,35 @@ def create_gateway(
 
     app = FastAPI(title="Research Workbench Private Server", lifespan=lifespan)
     shield = security_shield or GatewaySecurityShield()
+    quota_tracker = StorageQuotaTracker()
+    templates_store = SharedTemplatesStore(accounts.root / "shared")
+    watchlists_store = SharedWatchlistsStore(accounts.root / "shared")
+    reports_store = SharedReportsStore(accounts.root / "shared")
+    alert_notifier = AdminAlertNotifier(accounts.root / "shared" / "admin_alerts.json")
     app.state.security_shield = shield
+    app.state.quota_tracker = quota_tracker
+    app.state.shared_templates = templates_store
+    app.state.shared_watchlists = watchlists_store
+    app.state.shared_reports = reports_store
+    app.state.admin_alerts = alert_notifier
+
+    def _fire_admin_alert(event_type: str, dedupe_key: str, title: str, detail: str) -> None:
+        if event_type not in ALERT_EVENT_TYPES:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(
+                asyncio.to_thread(
+                    alert_notifier.notify,
+                    event_type,
+                    dedupe_key=dedupe_key,
+                    title=title,
+                    detail=detail,
+                )
+            )
+        except RuntimeError:
+            alert_notifier.notify(event_type, dedupe_key=dedupe_key, title=title, detail=detail)
+
     app.state.accounts = accounts
     app.state.pool = pool
 
@@ -362,7 +497,26 @@ def create_gateway(
         return response
 
     def _shield_response(decision: ShieldDecision) -> JSONResponse:
-        resp = error(decision.error_code or "rate_limited", decision.status_code)
+        code = decision.error_code or "rate_limited"
+        if code in {
+            "security_ip_temporarily_blocked",
+            "login_temporarily_locked",
+            "bearer_bruteforce",
+        }:
+            _fire_admin_alert(
+                "ip_ban",
+                dedupe_key=f"shield:{code}",
+                title=f"安全拦截告警：{code}",
+                detail=f"网关安全盾触发自动封禁/锁定（{code}），请前往「设置 → 安全与审计」查看明细。",
+            )
+        elif code in {"rate_limited", "bearer_rate_limited"}:
+            _fire_admin_alert(
+                "high_frequency",
+                dedupe_key=f"rate:{code}",
+                title="高频异常请求限流",
+                detail=f"网关触发限流保护（{code}），可前往「设置 → 安全与审计」核对调用排行。",
+            )
+        resp = error(code, decision.status_code)
         if decision.retry_after is not None:
             resp.headers["Retry-After"] = str(decision.retry_after)
         return _apply_extra_headers(resp)
@@ -370,6 +524,7 @@ def create_gateway(
     @app.get("/robots.txt")
     async def robots_txt():
         return _apply_extra_headers(PlainTextResponse(ROBOTS_TXT_BODY))
+
     if fingpt is not None:
 
         @app.get("/.well-known/openid-configuration")
@@ -396,6 +551,15 @@ def create_gateway(
         app.state.mcp_facade = facade
         app.router.routes.extend(facade.routes)
 
+        async def _check_harness_user_policy(user_id: str) -> JSONResponse | None:
+            gov = await asyncio.to_thread(accounts.get_user_governance, user_id)
+            expires_at = gov.get("expires_at")
+            if expires_at is not None and accounts._now() >= float(expires_at):
+                return error("account_expired", 403, message="账号已过期，请联系管理员续期。")
+            if not gov.get("allow_mcp_harness", True):
+                return error("mcp_harness_disabled", 403)
+            return None
+
         @app.post("/mcp/harness")
         async def harness_mcp_post(request: Request):
             client_ip = getattr(request.state, "client_ip", shield.resolve_client_ip(request))
@@ -404,6 +568,7 @@ def create_gateway(
                 return _shield_response(bearer_gate)
             auth_header = request.headers.get("authorization", "").strip()
             user_id: str | None = None
+            username: str | None = None
             if auth_header.lower().startswith("bearer "):
                 raw_pat = auth_header[7:].strip()
                 try:
@@ -414,12 +579,25 @@ def create_gateway(
                         resource=f"{origin}/mcp/harness",
                     )
                     user_id = rec.user_id
+                    await asyncio.to_thread(accounts.touch_last_active, user_id)
+                    try:
+                        harness_user = await asyncio.to_thread(accounts.get_user, user_id)
+                        username = harness_user.username
+                    except AccountError:
+                        username = None
                 except AccountError:
-                    shield.record_bearer_failure(client_ip)
-            rate_gate = shield.check_rate_limit(request, client_ip, user_id)
+                    shield.record_bearer_failure(client_ip, path="/mcp/harness")
+            rate_gate = shield.check_rate_limit(request, client_ip, user_id, username=username)
             if not rate_gate.allowed:
                 return _shield_response(rate_gate)
-            return await facade.harness.handle(request)
+            if user_id is not None:
+                denied = await _check_harness_user_policy(user_id)
+                if denied is not None:
+                    return denied
+            response = await facade.harness.handle(request)
+            if username is not None and response.status_code < 400:
+                shield.record_user_call(username, "harness")
+            return response
 
         @app.get("/mcp/harness")
         async def harness_mcp_get(request: Request):
@@ -427,6 +605,34 @@ def create_gateway(
             bearer_gate = shield.check_bearer_allowed(client_ip)
             if not bearer_gate.allowed:
                 return _shield_response(bearer_gate)
+            auth_header = request.headers.get("authorization", "").strip()
+            user_id: str | None = None
+            username: str | None = None
+            if auth_header.lower().startswith("bearer "):
+                raw_pat = auth_header[7:].strip()
+                try:
+                    rec = await asyncio.to_thread(
+                        facade.harness.tokens.verify_token,
+                        raw_pat,
+                        issuer=origin,
+                        resource=f"{origin}/mcp/harness",
+                    )
+                    user_id = rec.user_id
+                    await asyncio.to_thread(accounts.touch_last_active, user_id)
+                    try:
+                        harness_user = await asyncio.to_thread(accounts.get_user, user_id)
+                        username = harness_user.username
+                    except AccountError:
+                        username = None
+                except AccountError:
+                    shield.record_bearer_failure(client_ip, path="/mcp/harness")
+            rate_gate = shield.check_rate_limit(request, client_ip, user_id, username=username)
+            if not rate_gate.allowed:
+                return _shield_response(rate_gate)
+            if user_id is not None:
+                denied = await _check_harness_user_policy(user_id)
+                if denied is not None:
+                    return denied
             return await facade.harness.handle(request)
 
     configure_plugins(app, accounts, pool, client)
@@ -454,7 +660,7 @@ def create_gateway(
 
     @app.exception_handler(AccountError)
     async def account_error(request, exc):
-        return error(exc.code, exc.status)
+        return error(exc.code, exc.status, message=getattr(exc, "message", None))
 
     @app.exception_handler(DataBridgeError)
     async def data_bridge_error(request, exc):
@@ -463,6 +669,18 @@ def create_gateway(
     @app.exception_handler(PluginError)
     async def plugin_error(request, exc):
         return error(exc.code, exc.status)
+
+    @app.exception_handler(SharedTemplatesError)
+    async def shared_templates_error(request, exc):
+        return error(exc.code, exc.status, message=getattr(exc, "message", None))
+
+    @app.exception_handler(SharedWatchlistsError)
+    async def shared_watchlists_error(request, exc):
+        return error(exc.code, exc.status, message=getattr(exc, "message", None))
+
+    @app.exception_handler(SharedReportsError)
+    async def shared_reports_error(request, exc):
+        return error(exc.code, exc.status, message=getattr(exc, "message", None))
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, exc):
@@ -573,14 +791,15 @@ def create_gateway(
         client_ip = shield.resolve_client_ip(request)
         request.state.client_ip = client_ip
         supplied_origin = request.headers.get("origin")
-        bearer_bridge_status = request.url.path == "/api/server/data-bridge/status" and (
-            request.headers.get("authorization", "").lower().startswith("bearer ")
-        )
+        bearer_bridge_read = request.url.path in {
+            "/api/server/data-bridge/status",
+            "/api/server/data-bridge/client-bundle",
+        } and request.headers.get("authorization", "").lower().startswith("bearer ")
         machine = (
             (facade is not None and request.url.path in MACHINE_PATHS)
             or (fingpt is not None and request.url.path in FINGPT_MACHINE)
             or request.url.path in DATA_BRIDGE_MACHINE_PATHS
-            or bearer_bridge_status
+            or bearer_bridge_read
         )
         preflight = shield.check_request_preflight(request, client_ip, is_machine=machine)
         if not preflight.allowed:
@@ -638,15 +857,24 @@ def create_gateway(
                 # Resource server and token routes authenticate independently.
                 request.state.user = None
                 return _apply_extra_headers(await call_next(request))
-            user = (
-                None
-                if oauth_navigation
-                else await asyncio.to_thread(accounts.authenticate, _session_token(request))
-            )
+            try:
+                user = (
+                    None
+                    if oauth_navigation
+                    else await asyncio.to_thread(accounts.authenticate, _session_token(request))
+                )
+            except AccountError as exc:
+                if public and exc.code == "account_expired":
+                    user = None
+                else:
+                    raise
             request.state.user = user
             if request.url.path != "/api/server/login":
                 rate_gate = shield.check_rate_limit(
-                    request, client_ip, user.id if user is not None else None
+                    request,
+                    client_ip,
+                    user.id if user is not None else None,
+                    username=user.username if user is not None else None,
                 )
                 if not rate_gate.allowed:
                     return _shield_response(rate_gate)
@@ -656,6 +884,8 @@ def create_gateway(
                         _with_prefix(_forwarded_prefix(request), "/auth"), status_code=303
                     )
                 return error("login_required", 401)
+            if user is not None and request.url.path != "/api/server/logout":
+                await asyncio.to_thread(accounts.touch_last_active, user.id)
             news = ai_path(request.url.path)
             news_admin = request.url.path in {
                 "/api/research/ai-news/status",
@@ -691,9 +921,24 @@ def create_gateway(
                 "HEAD",
             }:
                 maximum = (
-                    11 * 1024 * 1024
-                    if request.url.path.startswith("/api/server/plugins/")
-                    else 65536 if news else 16384
+                    24 * 1024 * 1024
+                    if (
+                        request.url.path == "/api/server/data-bridge/result"
+                        or request.url.path.startswith("/api/server/data-bridge/jobs/")
+                    )
+                    else (
+                        11 * 1024 * 1024
+                        if request.url.path.startswith("/api/server/plugins/")
+                        else (
+                            262144
+                            if request.url.path == "/api/server/shared-templates"
+                            else (
+                                65536
+                                if news or request.url.path == "/api/server/users/batch"
+                                else 16384
+                            )
+                        )
+                    )
                 )
                 if length > maximum:
                     return error("request_too_large", 413)
@@ -730,7 +975,7 @@ def create_gateway(
                 if news_admin and fresh.role != "admin":
                     return error("administrator_required", 403)
         except AccountError as exc:
-            response = error(exc.code, exc.status)
+            response = error(exc.code, exc.status, message=getattr(exc, "message", None))
         response.headers.update(
             {
                 "Cache-Control": "no-store",
@@ -807,19 +1052,82 @@ def create_gateway(
         )
         return response
 
+    def _resolve_primary_user_id() -> str | None:
+        primary_id = getattr(pool, "primary_user_id", None)
+        if primary_id is None:
+            primary_storage = getattr(getattr(pool, "config", None), "primary_storage", None)
+            primary_id = getattr(primary_storage, "user_id", None)
+        return primary_id
+
+    def _resolve_max_instances() -> int:
+        cfg = getattr(pool, "config", None) or getattr(
+            getattr(pool, "private_pool", None), "config", None
+        )
+        val = getattr(cfg, "max_instances", None)
+        if isinstance(val, int) and val > 0:
+            return val
+        return 10
+
+    def _user_storage_bytes(user_id: str) -> int:
+        return quota_tracker.get_used_bytes(user_id, pool)
+
+    def _quota_exceeded_response(used_bytes: int, quota_bytes: int) -> JSONResponse:
+        _fire_admin_alert(
+            "quota_or_expiry",
+            dedupe_key=f"quota:{used_bytes // (10 * 1024 * 1024)}",
+            title="用户服务端空间配额超限 (507)",
+            detail=f"当前已用 {used_bytes / (1024 * 1024):.1f} MiB / 配额 {quota_bytes / (1024 * 1024):.1f} MiB，写入请求已被拦截。",
+        )
+        return JSONResponse(
+            {
+                "error": "storage_quota_exceeded",
+                "message": QUOTA_EXCEEDED_MESSAGE,
+                "used_bytes": int(used_bytes),
+                "quota_bytes": int(quota_bytes),
+            },
+            status_code=507,
+        )
+
+    @staticmethod
+    def _is_quota_gated_proxy_request(method: str, req_path: str) -> bool:
+        if method not in {"POST", "PUT", "PATCH"}:
+            return False
+        if req_path.startswith(("/api/research/data/tools/", "/api/research/probes/")):
+            return False
+        if req_path in {
+            "/api/research/sessions/search",
+            "/api/research/runtime/refresh",
+            "/api/research/runtime/model/test",
+        }:
+            return False
+        return not (req_path.startswith("/api/research/sessions/") and req_path.endswith("/cancel"))
+
     @app.get("/api/server/me")
     async def me(request: Request):
         active_sessions = await asyncio.to_thread(
             accounts.active_session_count, request.state.user.id
         )
+        gov = await asyncio.to_thread(accounts.get_user_governance, request.state.user.id)
+        used_bytes = await asyncio.to_thread(_user_storage_bytes, request.state.user.id)
+        quota_bytes = resolve_user_quota_bytes(gov.get("quota_bytes"))
+        q_summary = quota_summary(used_bytes, quota_bytes)
         return {
             "fingpt_workspace": fingpt is not None,
             "user": {
                 **request.state.user.public(),
                 **({"mcp_readonly_enabled": True} if facade is not None else {}),
             },
-            "primary": request.state.user.id == getattr(pool, "primary_user_id", None),
+            "email": gov["email"],
+            "user_group": gov.get("user_group"),
+            "must_change_password": bool(gov.get("must_change_password", False)),
+            "primary": request.state.user.id == _resolve_primary_user_id(),
             "active_sessions": active_sessions,
+            **q_summary,
+            "permissions": {
+                "allow_mcp_harness": bool(gov.get("allow_mcp_harness", True)),
+                "allow_custom_models": bool(gov.get("allow_custom_models", True)),
+                "expires_at": gov.get("expires_at"),
+            },
         }
 
     @app.post("/api/server/me/password")
@@ -849,6 +1157,18 @@ def create_gateway(
         )
         return {"ok": True, "revoked": revoked, "active_sessions": active_sessions}
 
+    def _request_public_base(request: Request) -> str:
+        prefix = _forwarded_prefix(request)
+        xf_host = request.headers.get("x-forwarded-host", "").strip().lower()
+        xf_proto = request.headers.get("x-forwarded-proto", "").strip().lower()
+        scheme = xf_proto if xf_proto in {"http", "https"} else urlsplit(origin).scheme
+        if xf_host and re.fullmatch(r"[a-z0-9.-]+(?::[0-9]{1,5})?\Z", xf_host):
+            return f"{scheme}://{xf_host}{prefix}"
+        req_host = request.headers.get("host", "").strip().lower()
+        if req_host and re.fullmatch(r"[a-z0-9.-]+(?::[0-9]{1,5})?\Z", req_host):
+            return f"{scheme}://{req_host}{prefix}"
+        return f"{origin}{prefix}"
+
     @app.get("/api/server/me/mcp-tokens")
     async def list_own_mcp_tokens(request: Request):
         if facade is None:
@@ -856,7 +1176,17 @@ def create_gateway(
         if request.state.user is None:
             return error("login_required", 401)
         items = await asyncio.to_thread(facade.harness.tokens.list_tokens, request.state.user.id)
-        return {"items": [item.public() for item in items]}
+        gov = await asyncio.to_thread(accounts.get_user_governance, request.state.user.id)
+        conn = await asyncio.to_thread(
+            facade.harness.tokens.connectivity_summary, request.state.user.id
+        )
+        return {
+            "items": [item.public() for item in items],
+            "allowed": bool(gov.get("allow_mcp_harness", True)),
+            "endpoint_url": f"{_request_public_base(request)}/mcp/harness",
+            "last_connected_at": conn["last_connected_at"],
+            "last_client_hint": conn["last_client_hint"],
+        }
 
     @app.post("/api/server/me/mcp-tokens", status_code=201)
     async def create_own_mcp_token(body: CreateMCPToken, request: Request):
@@ -864,6 +1194,13 @@ def create_gateway(
             return error("mcp_disabled", 404)
         if request.state.user is None:
             return error("login_required", 401)
+        gov = await asyncio.to_thread(accounts.get_user_governance, request.state.user.id)
+        if gov.get("must_change_password"):
+            return error(
+                "password_change_required",
+                403,
+                message="首次登录请先修改初始密码后再继续使用。",
+            )
         raw, info = await asyncio.to_thread(
             facade.harness.tokens.create_token,
             request.state.user.id,
@@ -902,6 +1239,14 @@ def create_gateway(
         )
         return {"token": raw, "item": info.public()}
 
+    @app.post("/api/server/users/{user_id}/mcp-tokens/revoke-all")
+    async def admin_revoke_all_mcp_tokens(user_id: str, request: Request):
+        admin(request)
+        if facade is None:
+            return error("mcp_disabled", 404)
+        revoked = await asyncio.to_thread(facade.harness.tokens.revoke_all_tokens, user_id)
+        return {"ok": True, "revoked": revoked}
+
     @app.delete("/api/server/users/{user_id}/mcp-tokens/{token_id}")
     async def admin_revoke_mcp_token(user_id: str, token_id: str, request: Request):
         admin(request)
@@ -919,7 +1264,7 @@ def create_gateway(
             raise AccountError(bearer_gate.error_code or "bearer_rate_limited", 429)
         header = request.headers.get("authorization", "").strip()
         if not header.lower().startswith("bearer "):
-            shield.record_bearer_failure(client_ip)
+            shield.record_bearer_failure(client_ip, path=request.url.path)
             raise AccountError("invalid_mcp_token", 401)
         raw_token = header[7:].strip()
         try:
@@ -929,11 +1274,16 @@ def create_gateway(
                 resource=f"{origin}/api/server/data-bridge",
             )
         except AccountError:
-            shield.record_bearer_failure(client_ip)
+            shield.record_bearer_failure(client_ip, path=request.url.path)
             raise
         rate_gate = shield.check_rate_limit(request, client_ip, record.user_id)
         if not rate_gate.allowed:
             raise AccountError(rate_gate.error_code or "rate_limited", 429)
+        gov = accounts.get_user_governance(record.user_id)
+        expires_at = gov.get("expires_at")
+        if expires_at is not None and accounts._now() >= float(expires_at):
+            raise AccountError("account_expired", 403, "账号已过期，请联系管理员续期。")
+        accounts.touch_last_active(record.user_id)
         return record.user_id
 
     def _bridge_tenant_user_id(request: Request) -> str:
@@ -952,10 +1302,14 @@ def create_gateway(
         job = await data_bridge.poll(
             user_id,
             client_id=body.client_id,
+            client_version=body.client_version,
             host_platform=body.host_platform,
             mode=body.mode,
             sources=body.sources,
             wait_seconds=body.wait_seconds,
+            cache_stats=body.cache_stats,
+            reports_mounted=body.reports_mounted,
+            reports_root_name=body.reports_root_name,
         )
         if job is None:
             return Response(status_code=204)
@@ -988,22 +1342,68 @@ def create_gateway(
             user_id = request.state.user.id
         else:
             return error("login_required", 401)
-        return await data_bridge.status(user_id)
+        status = await data_bridge.status(user_id)
+        primary_user_id = getattr(pool, "primary_user_id", None)
+        if primary_user_id is None:
+            primary_storage = getattr(getattr(pool, "config", None), "primary_storage", None)
+            primary_user_id = getattr(primary_storage, "user_id", None)
+        return {**status, "required": user_id != primary_user_id}
+
+    @app.post("/api/server/data-bridge/clear-cache")
+    async def data_bridge_clear_cache(request: Request):
+        if request.state.user is None:
+            return error("login_required", 401)
+        result = await data_bridge.dispatch(
+            request.state.user.id,
+            {"capability": "bridge.clear_cache", "task": "bridge.clear_cache"},
+            timeout=15.0,
+        )
+        return {
+            "ok": True,
+            "cleared": int(result.get("cleared", 0)) if isinstance(result, dict) else 0,
+            "cache_stats": result.get("cache_stats") if isinstance(result, dict) else None,
+        }
+
+    @app.post("/api/server/data-bridge/diagnose")
+    async def data_bridge_diagnose(request: Request):
+        if request.state.user is None:
+            return error("login_required", 401)
+        result = await data_bridge.dispatch(
+            request.state.user.id,
+            {"capability": "bridge.diagnose", "task": "bridge.diagnose"},
+            timeout=20.0,
+        )
+        return {"ok": True, **(result if isinstance(result, dict) else {})}
 
     @app.get("/api/server/data-bridge/client-bundle")
     async def data_bridge_client_bundle(request: Request):
-        if request.state.user is None:
-            return error("login_required", 401)
-        prefix = _forwarded_prefix(request)
-        xf_host = request.headers.get("x-forwarded-host", "").strip().lower()
-        if xf_host and re.fullmatch(r"[a-z0-9.-]+(?::[0-9]{1,5})?\Z", xf_host):
-            xf_proto = request.headers.get("x-forwarded-proto", "").strip().lower()
-            scheme = xf_proto if xf_proto in {"http", "https"} else urlsplit(origin).scheme
-            public_base = f"{scheme}://{xf_host}{prefix}"
+        bearer_mode = request.headers.get("authorization", "").lower().startswith("bearer ")
+        if bearer_mode:
+            user_id = await asyncio.to_thread(_bridge_bearer_user_id, request)
+        elif request.state.user is not None:
+            user_id = request.state.user.id
         else:
-            public_base = f"{origin}{prefix}"
+            return error("login_required", 401)
+        public_base = _request_public_base(request)
+        preset_token: str | None = None
+        if not bearer_mode and request.query_params.get("auto_token") != "0" and facade is not None:
+            try:
+                raw_pat, _info = await asyncio.to_thread(
+                    facade.harness.tokens.create_token,
+                    user_id,
+                    label="本机数据源启动包",
+                    ttl_days=None,
+                )
+                preset_token = raw_pat
+            except AccountError:
+                log.warning("data_bridge_bundle_auto_token_skipped", user_id=user_id)
         project_root = Path(__file__).resolve().parents[3]
-        bundle = await asyncio.to_thread(build_client_bundle_zip, public_base, project_root)
+        bundle = await asyncio.to_thread(
+            build_client_bundle_zip,
+            public_base,
+            project_root,
+            preset_token=preset_token,
+        )
         return Response(
             content=bundle,
             media_type="application/zip",
@@ -1022,7 +1422,72 @@ def create_gateway(
     async def internal_data_bridge_query(body: DataBridgeQueryBody, request: Request):
         user_id = _bridge_tenant_user_id(request)
         result = await data_bridge.dispatch(user_id, body.query, timeout=body.timeout_seconds)
+        try:
+            bridge_user = await asyncio.to_thread(accounts.get_user, user_id)
+            shield.record_user_call(bridge_user.username, "datahub")
+        except AccountError:
+            pass
         return {"result": result}
+
+    @app.get("/api/server/local-reports")
+    async def list_local_reports(request: Request, subpath: str = "", max_entries: int = 200):
+        user = request.state.user
+        if user is None:
+            return error("login_required", 401)
+        bounded_entries = max(1, min(max_entries, 500))
+        try:
+            return await data_bridge.call_reports_task(
+                user.id,
+                "reports.list",
+                {"subpath": subpath, "max_entries": bounded_entries},
+            )
+        except DataBridgeError as exc:
+            return error(exc.code, LOCAL_REPORTS_ERROR_STATUS.get(exc.code, exc.status))
+
+    @app.get("/api/server/local-reports/file")
+    async def read_local_report_file(request: Request, path: str, raw: int = 0):
+        user = request.state.user
+        if user is None:
+            return error("login_required", 401)
+        try:
+            result = await data_bridge.call_reports_task(
+                user.id,
+                "reports.read",
+                {"rel_path": path},
+            )
+        except DataBridgeError as exc:
+            return error(exc.code, LOCAL_REPORTS_ERROR_STATUS.get(exc.code, exc.status))
+        if raw == 1:
+            if result.get("kind") == "pdf":
+                b64 = result.get("content_base64")
+                if not isinstance(b64, str):
+                    return error("invalid_bridge_result", 502)
+                try:
+                    pdf_bytes = base64.b64decode(b64, validate=True)
+                except (ValueError, binascii.Error):
+                    return error("invalid_bridge_result", 502)
+                return Response(
+                    content=pdf_bytes,
+                    media_type="application/pdf",
+                    headers={
+                        "Content-Disposition": "inline",
+                        "X-Content-Type-Options": "nosniff",
+                        "X-Frame-Options": "SAMEORIGIN",
+                        "Content-Security-Policy": (
+                            "default-src 'self'; object-src 'self'; frame-ancestors 'self'"
+                        ),
+                    },
+                )
+            if result.get("kind") == "markdown":
+                return PlainTextResponse(
+                    content=str(result.get("content") or ""),
+                    media_type="text/markdown; charset=utf-8",
+                    headers={
+                        "Content-Disposition": "inline",
+                        "X-Content-Type-Options": "nosniff",
+                    },
+                )
+        return result
 
     @app.get("/api/server/health")
     async def health():
@@ -1054,9 +1519,81 @@ def create_gateway(
     @app.get("/api/server/users")
     async def users(request: Request):
         admin(request)
+        user_list = await asyncio.to_thread(accounts.list_users)
+        gov_map = await asyncio.to_thread(accounts.list_governance_map)
+        session_counts = await asyncio.to_thread(accounts.active_session_counts)
+        token_counts = (
+            await asyncio.to_thread(facade.harness.tokens.active_token_counts)
+            if facade is not None
+            else {}
+        )
+        snap_getter = getattr(pool, "runtime_snapshots", None)
+        snapshots = snap_getter() if callable(snap_getter) else {}
+        primary_user_id = _resolve_primary_user_id()
+        max_instances = _resolve_max_instances()
+
+        enriched_items = []
+        for u in user_list:
+            gov = gov_map.get(u.id, {})
+            snap = snapshots.get(u.id, {})
+            runtime_status = snap.get("runtime_status", "stopped")
+            bridge_raw = await data_bridge.status(u.id)
+            bridge_online = bool(bridge_raw.get("connected"))
+            bridge_sources = list(bridge_raw.get("sources") or [])
+            storage_bytes = await asyncio.to_thread(_user_storage_bytes, u.id)
+            quota_bytes = resolve_user_quota_bytes(gov.get("quota_bytes"))
+            q_summary = quota_summary(storage_bytes, quota_bytes)
+            enriched_items.append(
+                {
+                    **u.public(),
+                    "email": gov.get("email"),
+                    "primary": u.id == primary_user_id,
+                    "active_sessions": session_counts.get(u.id, 0),
+                    "mcp_tokens_count": token_counts.get(u.id, 0),
+                    "last_active_at": gov.get("last_active_at"),
+                    "runtime_status": runtime_status,
+                    "data_bridge": {
+                        "online": bridge_online,
+                        "connected": bridge_online,
+                        "platform": bridge_raw.get("host_platform"),
+                        "sources_count": len(bridge_sources),
+                        "sources": bridge_sources,
+                        "reports_mounted": bool(bridge_raw.get("reports_mounted")),
+                        "reports_root_name": bridge_raw.get("reports_root_name"),
+                    },
+                    "storage_bytes": storage_bytes,
+                    "quota_bytes": quota_bytes,
+                    "quota_status": q_summary["quota_status"],
+                    "allow_mcp_harness": gov.get("allow_mcp_harness", True),
+                    "allow_custom_models": gov.get("allow_custom_models", True),
+                    "expires_at": gov.get("expires_at"),
+                    "user_group": gov.get("user_group"),
+                    "must_change_password": bool(gov.get("must_change_password", False)),
+                }
+            )
+
+        running_count = sum(1 for item in enriched_items if item["runtime_status"] == "running")
+        hibernated_count = sum(
+            1 for item in enriched_items if item["runtime_status"] == "hibernated"
+        )
+        bridge_online_count = sum(1 for item in enriched_items if item["data_bridge"]["online"])
+        cfg = getattr(pool, "config", None) or getattr(
+            getattr(pool, "private_pool", None), "config", None
+        )
+        pool_payload: dict[str, Any] = {
+            "running_count": running_count,
+            "hibernated_count": hibernated_count,
+            "max_instances": max_instances,
+            "bridge_online_count": bridge_online_count,
+        }
+        if hasattr(cfg, "idle_timeout_seconds"):
+            pool_payload["idle_timeout_seconds"] = getattr(cfg, "idle_timeout_seconds", None)
+        if hasattr(cfg, "evict_lru_on_capacity"):
+            pool_payload["lru_evict"] = bool(getattr(cfg, "evict_lru_on_capacity", False))
         return {
-            "items": [u.public() for u in await asyncio.to_thread(accounts.list_users)],
-            "primary_user_id": getattr(pool, "primary_user_id", None),
+            "items": enriched_items,
+            "primary_user_id": primary_user_id,
+            "pool": pool_payload,
         }
 
     @app.get("/api/server/discovery-tracking-status")
@@ -1161,24 +1698,138 @@ def create_gateway(
     async def create_user(body: NewUser, request: Request):
         admin(request)
         user = await asyncio.to_thread(
-            accounts.create_user, body.username, body.password, body.role, email=body.email
+            accounts.create_user,
+            body.username,
+            body.password,
+            body.role,
+            email=body.email,
+            must_change_password=body.must_change_password,
         )
         return {"user": user.public()}
+
+    @app.post("/api/server/users/batch")
+    async def batch_create_users(body: BatchCreateUsers, request: Request):
+        admin(request)
+        has_items = body.items is not None
+        has_csv = body.csv_text is not None
+        if has_items == has_csv:
+            return error("invalid_request", 400)
+        rows_to_create: list[tuple[int, str, str | None, str, str | None]] = []
+        if has_items:
+            assert body.items is not None
+            if len(body.items) > 100:
+                return error("batch_limit_exceeded", 400)
+            for idx, item in enumerate(body.items, start=1):
+                clean_email = item.email.strip() if isinstance(item.email, str) else None
+                if clean_email == "":
+                    clean_email = None
+                clean_role = (item.role or "user").strip() or "user"
+                clean_pw = item.password if item.password else None
+                rows_to_create.append(
+                    (idx, item.username.strip(), clean_email, clean_role, clean_pw)
+                )
+        else:
+            assert body.csv_text is not None
+            raw_lines = [
+                (idx, line.strip())
+                for idx, line in enumerate(body.csv_text.splitlines(), start=1)
+                if line.strip() and not line.strip().startswith("#")
+            ]
+            if raw_lines:
+                first_cols = next(csv.reader([raw_lines[0][1]]))
+                if first_cols and first_cols[0].strip().lower() == "username":
+                    raw_lines = raw_lines[1:]
+            if len(raw_lines) > 100:
+                return error("batch_limit_exceeded", 400)
+            for idx, line in raw_lines:
+                cols = next(csv.reader(io.StringIO(line)))
+                if not cols or len(cols) > 4:
+                    rows_to_create.append((idx, "", None, "user", "__INVALID_CSV_COLS__"))
+                    continue
+                uname = cols[0].strip()
+                uemail = cols[1].strip() if len(cols) >= 2 and cols[1].strip() else None
+                urole = cols[2].strip() if len(cols) >= 3 and cols[2].strip() else "user"
+                upw = cols[3].strip() if len(cols) >= 4 and cols[3].strip() else None
+                rows_to_create.append((idx, uname, uemail, urole, upw))
+
+        created: list[dict[str, Any]] = []
+        errors: list[dict[str, Any]] = []
+        for line_no, uname, uemail, urole, upw in rows_to_create:
+            if upw == "__INVALID_CSV_COLS__":
+                errors.append({"line": line_no, "username": uname, "error": "invalid_csv_columns"})
+                continue
+            temp_pw = upw if upw is not None else secrets.token_urlsafe(12)
+            try:
+                acc = await asyncio.to_thread(
+                    accounts.create_user,
+                    uname,
+                    temp_pw,
+                    urole,
+                    email=uemail,
+                    must_change_password=body.must_change_password,
+                )
+            except AccountError as exc:
+                errors.append({"line": line_no, "username": uname, "error": exc.code})
+                continue
+            created.append(
+                {
+                    "id": acc.id,
+                    "username": acc.username,
+                    "email": acc.email,
+                    "role": acc.role,
+                    "temporary_password": temp_pw,
+                }
+            )
+        log.info(
+            "multiuser_batch_users_processed",
+            created_count=len(created),
+            error_count=len(errors),
+        )
+        return {"created": created, "errors": errors}
 
     @app.patch("/api/server/users/{user_id}")
     async def set_enabled(user_id: str, body: UserStatus, request: Request):
         admin(request)
-        if not body.enabled and user_id == getattr(pool, "primary_user_id", None):
-            raise AccountError("primary_account_protected", 409)
-        user = await asyncio.to_thread(accounts.set_enabled, user_id, body.enabled)
-        if not user.enabled:
-            await pool.stop(user.id)
+        has_enabled = "enabled" in body.model_fields_set
+        has_email = "email" in body.model_fields_set
+        if not has_enabled and not has_email:
+            return error("invalid_request", 400)
+        if has_enabled:
+            if body.enabled is None:
+                raise AccountError("invalid_enabled")
+            if not body.enabled and user_id == _resolve_primary_user_id():
+                raise AccountError("primary_account_protected", 409)
+        user = None
+        if has_email:
+            email_val = body.email.strip() if isinstance(body.email, str) else None
+            if email_val == "":
+                email_val = None
+            user = await asyncio.to_thread(accounts.set_email, user_id, email_val)
+        if has_enabled:
+            assert body.enabled is not None
+            user = await asyncio.to_thread(accounts.set_enabled, user_id, body.enabled)
+            if not user.enabled:
+                await pool.stop(user.id)
+        assert user is not None
         return {"user": user.public()}
+
+    @app.post("/api/server/users/{user_id}/force-logout")
+    async def force_logout(user_id: str, request: Request):
+        actor = admin(request)
+        if user_id == actor.id:
+            raise AccountError("cannot_force_logout_self", 409)
+        revoked = await asyncio.to_thread(accounts.revoke_all_sessions, user_id)
+        return {"ok": True, "revoked_sessions": revoked}
 
     @app.post("/api/server/users/{user_id}/password")
     async def reset_password(user_id: str, body: NewPassword, request: Request):
         admin(request)
-        await asyncio.to_thread(accounts.reset_password, user_id, body.password)
+        await asyncio.to_thread(
+            accounts.reset_password,
+            user_id,
+            body.password,
+            must_change_password=body.must_change_password,
+        )
         return {"ok": True}
 
     @app.post("/api/server/users/{user_id}/stop")
@@ -1187,6 +1838,398 @@ def create_gateway(
         user = await asyncio.to_thread(accounts.get_user, user_id)
         await pool.stop(user.id)
         return {"ok": True}
+
+    @app.post("/api/server/users/{user_id}/hibernate")
+    async def hibernate_user_route(user_id: str, request: Request):
+        admin(request)
+        user = await asyncio.to_thread(accounts.get_user, user_id)
+        hibernate = getattr(pool, "hibernate_user", None)
+        if callable(hibernate):
+            try:
+                result = await hibernate(user.id)
+            except RuntimeErrorSafe as exc:
+                return error(exc.code, exc.status)
+        else:
+            await pool.stop(user.id)
+            result = {"ok": True, "user_id": user.id, "runtime_status": "hibernated"}
+        snap_getter = getattr(pool, "runtime_snapshots", None)
+        snapshots = snap_getter() if callable(snap_getter) else {}
+        snap = snapshots.get(
+            user.id,
+            {
+                "runtime_status": result.get("runtime_status", "hibernated"),
+                "active_requests": 0,
+                "last_used_at": None,
+                "idle_seconds": None,
+            },
+        )
+        return {**result, "snapshot": snap}
+
+    @app.patch("/api/server/users/{user_id}/governance")
+    async def update_user_governance_route(
+        user_id: str, body: UpdateUserGovernance, request: Request
+    ):
+        admin(request)
+        if not body.model_fields_set:
+            return error("invalid_request", 400)
+        if "quota_mb" in body.model_fields_set and body.quota_mb is None:
+            return error("invalid_request", 422)
+        if "allow_mcp_harness" in body.model_fields_set and body.allow_mcp_harness is None:
+            return error("invalid_request", 422)
+        if "allow_custom_models" in body.model_fields_set and body.allow_custom_models is None:
+            return error("invalid_request", 422)
+        update_expires_at = "expires_at" in body.model_fields_set
+        if (
+            update_expires_at
+            and body.expires_at is not None
+            and (
+                type(body.expires_at) is bool
+                or not math.isfinite(body.expires_at)
+                or body.expires_at <= 0
+            )
+        ):
+            return error("invalid_request", 422)
+        primary_user_id = _resolve_primary_user_id()
+        if (
+            primary_user_id is not None
+            and user_id == primary_user_id
+            and (
+                body.allow_mcp_harness is False
+                or (update_expires_at and body.expires_at is not None)
+            )
+        ):
+            return error("primary_account_protected", 400)
+
+        gov_kwargs: dict[str, Any] = {}
+        if "quota_mb" in body.model_fields_set:
+            assert body.quota_mb is not None
+            gov_kwargs["quota_bytes"] = int(body.quota_mb) * 1024 * 1024
+        if "allow_mcp_harness" in body.model_fields_set:
+            gov_kwargs["allow_mcp_harness"] = body.allow_mcp_harness
+        if "allow_custom_models" in body.model_fields_set:
+            gov_kwargs["allow_custom_models"] = body.allow_custom_models
+        if update_expires_at:
+            gov_kwargs["expires_at"] = body.expires_at
+        if "user_group" in body.model_fields_set:
+            gov_kwargs["user_group"] = body.user_group
+        if "must_change_password" in body.model_fields_set:
+            gov_kwargs["must_change_password"] = body.must_change_password
+        gov = await asyncio.to_thread(accounts.update_user_governance, user_id, **gov_kwargs)
+        used_bytes = await asyncio.to_thread(_user_storage_bytes, user_id)
+        quota_bytes = resolve_user_quota_bytes(gov.get("quota_bytes"))
+        q_summary = quota_summary(used_bytes, quota_bytes)
+        log.info("multiuser_user_governance_updated", target_user_id=user_id)
+        return {
+            "ok": True,
+            "user_id": user_id,
+            **gov,
+            "quota_bytes": quota_bytes,
+            "quota_mb": round(quota_bytes / (1024 * 1024)),
+            **q_summary,
+        }
+
+    @app.delete("/api/server/users/{user_id}")
+    async def delete_user(user_id: str, request: Request):
+        actor = admin(request)
+        primary_user_id = _resolve_primary_user_id()
+        if user_id == actor.id:
+            raise AccountError("cannot_delete_self", 409)
+        if primary_user_id is not None and user_id == primary_user_id:
+            raise AccountError("cannot_delete_primary", 409)
+        target = await asyncio.to_thread(accounts.get_user, user_id)
+        if target.role == "admin" and target.enabled:
+            all_users = await asyncio.to_thread(accounts.list_users)
+            if sum(1 for u in all_users if u.role == "admin" and u.enabled) <= 1:
+                raise AccountError("last_active_admin", 409)
+        await pool.stop(user_id)
+        await data_bridge.disconnect(user_id)
+        quota_tracker.invalidate(user_id)
+        if facade is not None:
+            await asyncio.to_thread(facade.harness.tokens.revoke_all_tokens, user_id)
+        await asyncio.to_thread(
+            accounts.delete_user, user_id, actor.id, primary_user_id=primary_user_id
+        )
+        return {"deleted": True, "id": user_id}
+
+    @app.get("/api/server/security/overview")
+    async def security_overview(request: Request, limit: int = 100):
+        admin(request)
+        bounded = max(1, min(limit, 500))
+        return shield.snapshot(limit=bounded)
+
+    @app.post("/api/server/security/unban-ip")
+    async def security_unban_ip(body: UnbanIpBody, request: Request):
+        admin(request)
+        raw_ip = body.ip.strip()
+        if not raw_ip or any(ch.isspace() or ord(ch) < 32 for ch in raw_ip):
+            return error("invalid_request", 422)
+        target_ip = _valid_ip_text(raw_ip) or raw_ip
+        unbanned = shield.unban_ip(target_ip)
+        snap = shield.snapshot(limit=1)
+        return {
+            "ok": True,
+            "unbanned": unbanned,
+            "ip": target_ip,
+            "summary": snap["summary"],
+        }
+
+    @app.post("/api/server/security/unlock-account")
+    async def security_unlock_account(body: UnlockAccountBody, request: Request):
+        admin(request)
+        username = body.username.strip()
+        if not username or any(ord(ch) < 32 for ch in username):
+            return error("invalid_request", 422)
+        shield_unlocked = shield.unlock_account(username)
+        clear_fn = getattr(accounts, "clear_login_failures", None)
+        db_cleared = await asyncio.to_thread(clear_fn, username) if callable(clear_fn) else 0
+        snap = shield.snapshot(limit=1)
+        return {
+            "ok": True,
+            "unlocked": bool(shield_unlocked or db_cleared > 0),
+            "shield_unlocked": bool(shield_unlocked),
+            "db_cleared": int(db_cleared),
+            "username": username.lower(),
+            "summary": snap["summary"],
+        }
+
+    @app.get("/api/server/security/alerts")
+    async def security_alerts_get(request: Request):
+        admin(request)
+        state = alert_notifier.get_public_state()
+        now_ts = accounts._now()
+        expiring_soon: list[dict[str, Any]] = []
+        try:
+            all_users = await asyncio.to_thread(accounts.list_users)
+            gov_map = await asyncio.to_thread(accounts.list_governance_map)
+            for u in all_users:
+                exp = (gov_map.get(u.id) or {}).get("expires_at")
+                if exp is not None and now_ts < float(exp) <= now_ts + 3 * 86400:
+                    expiring_soon.append({"username": u.username, "expires_at": float(exp)})
+        except Exception:  # noqa: BLE001
+            expiring_soon = []
+        return {**state, "expiring_soon": expiring_soon}
+
+    @app.put("/api/server/security/alerts")
+    async def security_alerts_put(body: AdminAlertConfigBody, request: Request):
+        admin(request)
+        try:
+            updated = await asyncio.to_thread(
+                alert_notifier.update_config,
+                enabled=body.enabled,
+                provider=body.provider,
+                webhook_url=body.webhook_url,
+                clear_webhook=body.clear_webhook,
+                cooldown_seconds=body.cooldown_seconds,
+                events=body.events,
+            )
+        except ValueError as exc:
+            return error(str(exc), 422)
+        return {"ok": True, "config": updated}
+
+    @app.post("/api/server/security/alerts/test")
+    async def security_alerts_test(request: Request):
+        admin(request)
+        res = await asyncio.to_thread(alert_notifier.send_test)
+        if not res.get("sent"):
+            code = str(res.get("reason") or res.get("status") or "alert_delivery_failed")
+            return error(code, 400 if code == "webhook_not_configured" else 502)
+        return {"ok": True, **res}
+
+    @app.get("/api/server/shared-templates")
+    async def list_shared_templates(request: Request, kind: str | None = None):
+        if request.state.user is None:
+            return error("login_required", 401)
+        if kind is not None and kind not in {"skill", "report_template"}:
+            return error("invalid_request", 422)
+        gov = await asyncio.to_thread(accounts.get_user_governance, request.state.user.id)
+        items = await asyncio.to_thread(
+            templates_store.list_templates,
+            kind,
+            user_group=gov.get("user_group"),
+            is_admin=request.state.user.role == "admin",
+        )
+        return {"items": items}
+
+    @app.post("/api/server/shared-templates", status_code=201)
+    async def create_shared_template(body: SharedTemplateCreate, request: Request):
+        actor = admin(request)
+        item = await asyncio.to_thread(
+            templates_store.create_template,
+            kind=body.kind,
+            title=body.title,
+            summary=body.summary,
+            category=body.category,
+            target_groups=body.target_groups,
+            content=body.content,
+            published_by=actor.username,
+        )
+        return {"ok": True, "item": item}
+
+    @app.get("/api/server/team-watchlists")
+    async def list_team_watchlists(request: Request):
+        if request.state.user is None:
+            return error("login_required", 401)
+        gov = await asyncio.to_thread(accounts.get_user_governance, request.state.user.id)
+        items = await asyncio.to_thread(
+            watchlists_store.list_watchlists,
+            user_group=gov.get("user_group"),
+            is_admin=request.state.user.role == "admin",
+        )
+        return {"items": items}
+
+    @app.post("/api/server/team-watchlists", status_code=201)
+    async def create_team_watchlist(body: TeamWatchlistCreate, request: Request):
+        actor = admin(request)
+        item = await asyncio.to_thread(
+            watchlists_store.create_watchlist,
+            name=body.name,
+            description=body.description,
+            symbols=body.symbols,
+            target_groups=body.target_groups,
+            created_by=actor.username,
+        )
+        return {"ok": True, "item": item}
+
+    @app.patch("/api/server/team-watchlists/{pool_id}")
+    async def patch_team_watchlist(pool_id: str, body: TeamWatchlistPatch, request: Request):
+        admin(request)
+        item = await asyncio.to_thread(
+            watchlists_store.update_watchlist,
+            pool_id,
+            name=body.name if "name" in body.model_fields_set else None,
+            description=body.description if "description" in body.model_fields_set else None,
+            symbols=body.symbols if "symbols" in body.model_fields_set else None,
+            target_groups=body.target_groups if "target_groups" in body.model_fields_set else None,
+        )
+        return {"ok": True, "item": item}
+
+    @app.delete("/api/server/team-watchlists/{pool_id}")
+    async def delete_team_watchlist(pool_id: str, request: Request):
+        admin(request)
+        await asyncio.to_thread(watchlists_store.delete_watchlist, pool_id)
+        return {"ok": True, "deleted": True, "id": pool_id}
+
+    @app.get("/api/server/team-reports")
+    async def list_team_reports(request: Request, q: str = "", symbol: str = ""):
+        user = request.state.user
+        if user is None:
+            return error("login_required", 401)
+        gov = await asyncio.to_thread(accounts.get_user_governance, user.id)
+        items = await asyncio.to_thread(
+            reports_store.list_reports,
+            user_group=gov.get("user_group"),
+            is_admin=user.role == "admin",
+            query=q,
+            symbol=symbol,
+        )
+        return {"items": items}
+
+    @app.get("/api/server/team-reports/{report_id}")
+    async def get_team_report(report_id: str, request: Request, raw: int = 0, download: int = 0):
+        user = request.state.user
+        if user is None:
+            return error("login_required", 401)
+        gov = await asyncio.to_thread(accounts.get_user_governance, user.id)
+        meta, payload = await asyncio.to_thread(
+            reports_store.get_report,
+            report_id,
+            user_group=gov.get("user_group"),
+            is_admin=user.role == "admin",
+        )
+        filename = str(meta.get("filename") or f"{report_id}{meta.get('ext') or '.md'}")
+        disp_type = "attachment" if download == 1 else "inline"
+        ascii_name = re.sub(r"[^\x20-\x7e]", "_", filename).replace('"', "'")
+        content_disp = f"{disp_type}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}"
+        if raw == 1:
+            if meta.get("kind") == "pdf":
+                return Response(
+                    content=payload,
+                    media_type="application/pdf",
+                    headers={
+                        "Content-Disposition": content_disp,
+                        "X-Content-Type-Options": "nosniff",
+                        "X-Frame-Options": "SAMEORIGIN",
+                        "Content-Security-Policy": (
+                            "default-src 'self'; object-src 'self'; frame-ancestors 'self'"
+                        ),
+                    },
+                )
+            return PlainTextResponse(
+                content=payload.decode("utf-8", errors="replace"),
+                media_type="text/markdown; charset=utf-8",
+                headers={
+                    "Content-Disposition": content_disp,
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+        if meta.get("kind") == "pdf":
+            return dict(meta)
+        return {**meta, "content": payload.decode("utf-8", errors="replace")}
+
+    @app.post("/api/server/team-reports", status_code=201)
+    async def publish_team_report(body: TeamReportPublish, request: Request):
+        user = request.state.user
+        if user is None:
+            return error("login_required", 401)
+        kind = body.kind or "markdown"
+        filename = body.filename
+        content_text = body.content
+        content_b64 = body.content_base64
+        ext: str | None = None
+        if body.local_rel_path:
+            try:
+                local_result = await data_bridge.call_reports_task(
+                    user.id,
+                    "reports.read",
+                    {"rel_path": body.local_rel_path},
+                )
+            except DataBridgeError as exc:
+                return error(exc.code, LOCAL_REPORTS_ERROR_STATUS.get(exc.code, exc.status))
+            kind = str(local_result.get("kind") or "markdown")
+            filename = str(local_result.get("name") or Path(body.local_rel_path).name)
+            ext = Path(filename).suffix.lower() or None
+            if kind == "pdf":
+                content_b64 = str(local_result.get("content_base64") or "")
+                content_text = None
+            else:
+                content_text = str(local_result.get("content") or "")
+                content_b64 = None
+        elif filename:
+            ext = Path(filename).suffix.lower() or None
+        item = await asyncio.to_thread(
+            reports_store.publish_report,
+            title=body.title or "",
+            summary=body.summary,
+            symbols=body.symbols,
+            kind=kind,
+            ext=ext,
+            filename=filename,
+            content_text=content_text,
+            content_base64=content_b64,
+            target_groups=body.target_groups,
+            author_id=user.id,
+            author_username=user.username,
+        )
+        return {"ok": True, "item": item}
+
+    @app.delete("/api/server/team-reports/{report_id}")
+    async def delete_team_report(report_id: str, request: Request):
+        user = request.state.user
+        if user is None:
+            return error("login_required", 401)
+        await asyncio.to_thread(
+            reports_store.delete_report,
+            report_id,
+            actor_id=user.id,
+            is_admin=user.role == "admin",
+        )
+        return {"ok": True, "deleted": True, "id": report_id}
+
+    @app.delete("/api/server/shared-templates/{template_id}")
+    async def delete_shared_template(template_id: str, request: Request):
+        admin(request)
+        await asyncio.to_thread(templates_store.delete_template, template_id)
+        return {"ok": True, "deleted": True, "id": template_id}
 
     @app.get("/auth")
     async def auth_page(request: Request):
@@ -1304,7 +2347,6 @@ def create_gateway(
                 "/api/research/report-projects",
                 "/api/research/automations",
                 "/api/research/automation-runs",
-                "/api/research/delivery-channels",
             )
         )
         if report_admin and (
@@ -1315,134 +2357,235 @@ def create_gateway(
         token = _session_token(request)
         if not page_matches(request, user):
             return error("account_changed", 401)
-        try:
-            backend = await pool.backend_for(user.id)
-        except RuntimeErrorSafe as exc:
-            log.warning(
-                "multiuser_backend_unavailable", error_type=type(exc).__name__, code=exc.code
+        gov = await asyncio.to_thread(accounts.get_user_governance, user.id)
+        if gov.get("must_change_password"):
+            return error(
+                "password_change_required",
+                403,
+                message="首次登录请先修改初始密码后再继续使用。",
             )
-            return error(getattr(exc, "code", "runtime_unavailable"), getattr(exc, "status", 503))
-        # Never forward browser cookies, Authorization, proxy headers or a chosen tenant key.
-        headers = {k: v for k, v in request.headers.items() if k.lower() in REQUEST_HEADERS}
-        if backend.key:
-            headers[KEY_HEADER] = backend.key
-        headers["Origin"] = backend.url
-        parts = []
-        size = 0
-        async for chunk in request.stream():
-            size += len(chunk)
-            if size > MAX_REQUEST_BYTES:
-                return error("request_too_large", 413)
-            parts.append(chunk)
-        current = await asyncio.to_thread(accounts.authenticate, token)
-        if current is None or current.id != user.id:
-            return error("login_required", 401)
-        if report_admin and (
-            current.role != "admin" or current.id != getattr(pool, "primary_user_id", None)
-        ):
-            return error("primary_administrator_required", 403)
-        query = httpx.QueryParams(request.url.query).remove("rwb_user")
-        target = httpx.URL(backend.url + "/" + path).copy_with(query=str(query).encode())
-        outbound = client.build_request(
-            request.method, target, headers=headers, content=b"".join(parts)
-        )
-        # httpx's shared cookie jar may have learned a backend Set-Cookie.
-        # Backend authentication is exclusively the per-instance header.
-        outbound.headers.pop("cookie", None)
-        ticket = None
-        if request.method not in {"GET", "HEAD"} and hasattr(pool, "request_started"):
-            try:
-                ticket = await pool.request_started(user.id, backend)
-            except RuntimeErrorSafe as exc:
-                return error(exc.code, exc.status)
+        quota_gated = _is_quota_gated_proxy_request(request.method, request.url.path)
+        quota_limit = 0
+        user_storage_root: Path | None = None
+        reserved_bytes = 0
+        raw_cl = request.headers.get("content-length")
+        cl_val = 0
+        if quota_gated:
+            quota_limit = resolve_user_quota_bytes(gov.get("quota_bytes"))
+            user_storage_root = resolve_user_storage_dir(pool, user.id)
+            if raw_cl is not None:
+                try:
+                    cl_val = int(raw_cl)
+                except ValueError:
+                    return error("invalid_request", 400)
+                if cl_val < 0:
+                    return error("invalid_request", 400)
+            ok, quota_used = await asyncio.to_thread(
+                quota_tracker.try_reserve,
+                user.id,
+                user_storage_root,
+                cl_val,
+                quota_limit,
+            )
+            if not ok:
+                return _quota_exceeded_response(quota_used, quota_limit)
+            reserved_bytes = cl_val
+
+        transfer_to_stream = False
         try:
-            response = await client.send(outbound, stream=True, follow_redirects=False)
-        except httpx.HTTPError as exc:
-            if ticket is not None:
-                await pool.request_finished(user.id, ticket)
-            log.warning("multiuser_proxy_failed", error_type=type(exc).__name__)
-            return error("runtime_unavailable", 503)
-        if 300 <= response.status_code < 400:
-            await response.aclose()
-            if ticket is not None:
-                await pool.request_finished(user.id, ticket)
-            return error("runtime_redirect_denied", 502)
+            try:
+                backend = await pool.backend_for(user.id)
+            except RuntimeErrorSafe as exc:
+                log.warning(
+                    "multiuser_backend_unavailable", error_type=type(exc).__name__, code=exc.code
+                )
+                _fire_admin_alert(
+                    "capacity_or_runtime",
+                    dedupe_key=f"runtime:{exc.code}",
+                    title=f"租户实例异常：{exc.code}",
+                    detail=f"用户 {user.username} 启动/分配租户实例失败（{exc.code}），请检查槽位与运行状态。",
+                )
+                return error(
+                    getattr(exc, "code", "runtime_unavailable"), getattr(exc, "status", 503)
+                )
+            # Never forward browser cookies, Authorization, proxy headers or a chosen tenant key.
+            headers = {k: v for k, v in request.headers.items() if k.lower() in REQUEST_HEADERS}
+            if backend.key:
+                headers[KEY_HEADER] = backend.key
+            headers[ALLOW_CUSTOM_MODELS_HEADER] = (
+                "1" if gov.get("allow_custom_models", True) else "0"
+            )
+            headers["Origin"] = backend.url
+            parts = []
+            size = 0
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_REQUEST_BYTES:
+                    return error("request_too_large", 413)
+                if quota_gated:
+                    if raw_cl is None:
+                        ok_chunk, chunk_used = await asyncio.to_thread(
+                            quota_tracker.reserve_chunk,
+                            user.id,
+                            user_storage_root,
+                            len(chunk),
+                            quota_limit,
+                        )
+                        if not ok_chunk:
+                            return _quota_exceeded_response(chunk_used, quota_limit)
+                        reserved_bytes += len(chunk)
+                    elif size > reserved_bytes:
+                        extra = size - reserved_bytes
+                        ok_extra, extra_used = await asyncio.to_thread(
+                            quota_tracker.reserve_chunk,
+                            user.id,
+                            user_storage_root,
+                            extra,
+                            quota_limit,
+                        )
+                        if not ok_extra:
+                            return _quota_exceeded_response(extra_used, quota_limit)
+                        reserved_bytes += extra
+                parts.append(chunk)
+            current = await asyncio.to_thread(accounts.authenticate, token)
+            if current is None or current.id != user.id:
+                return error("login_required", 401)
+            if report_admin and (
+                current.role != "admin" or current.id != getattr(pool, "primary_user_id", None)
+            ):
+                return error("primary_administrator_required", 403)
+            query = httpx.QueryParams(request.url.query).remove("rwb_user")
+            target = httpx.URL(backend.url + "/" + path).copy_with(query=str(query).encode())
+            outbound = client.build_request(
+                request.method, target, headers=headers, content=b"".join(parts)
+            )
+            # httpx's shared cookie jar may have learned a backend Set-Cookie.
+            # Backend authentication is exclusively the per-instance header.
+            outbound.headers.pop("cookie", None)
+            ticket = None
+            if request.method not in {"GET", "HEAD"} and hasattr(pool, "request_started"):
+                try:
+                    ticket = await pool.request_started(user.id, backend)
+                except RuntimeErrorSafe as exc:
+                    return error(exc.code, exc.status)
+            try:
+                response = await client.send(outbound, stream=True, follow_redirects=False)
+            except httpx.HTTPError as exc:
+                if ticket is not None:
+                    await pool.request_finished(user.id, ticket)
+                log.warning("multiuser_proxy_failed", error_type=type(exc).__name__)
+                return error("runtime_unavailable", 503)
+            if 300 <= response.status_code < 400:
+                await response.aclose()
+                if ticket is not None:
+                    await pool.request_finished(user.id, ticket)
+                return error("runtime_redirect_denied", 502)
 
-        if request.url.path in DOCUMENT_PATHS:
-            # Sandboxed documents need a path-scoped cookie: a Strict session is not
-            # sent when the opaque sandbox navigates to the next reviewed document.
-            # The same revocable token is reused, so logout and account disablement
-            # revoke both cookies; the document cookie never unlocks another route.
-            token = _session_token(request)
-            stream = response
+            if (
+                response.status_code < 400
+                and request.method == "POST"
+                and request.url.path.startswith("/api/research/data/tools/")
+                and user.id == _resolve_primary_user_id()
+            ):
+                shield.record_user_call(user.username, "datahub")
 
-            async def document_content():
+            if request.url.path in DOCUMENT_PATHS:
+                # Sandboxed documents need a path-scoped cookie: a Strict session is not
+                # sent when the opaque sandbox navigates to the next reviewed document.
+                # The same revocable token is reused, so logout and account disablement
+                # revoke both cookies; the document cookie never unlocks another route.
+                token = _session_token(request)
+                stream = response
+
+                async def document_content():
+                    try:
+                        iterator = (
+                            stream.aiter_bytes()
+                            if stream.is_stream_consumed
+                            else stream.aiter_raw()
+                        )
+                        async for chunk in iterator:
+                            yield chunk
+                    except httpx.HTTPError as exc:
+                        log.warning("multiuser_stream_failed", error_type=type(exc).__name__)
+                    finally:
+                        await stream.aclose()
+
+                rendered = StreamingResponse(
+                    document_content(),
+                    status_code=response.status_code,
+                    headers={
+                        k: v for k, v in response.headers.items() if k.lower() in RESPONSE_HEADERS
+                    },
+                )
+                rendered.set_cookie(
+                    DOCUMENT_COOKIE,
+                    token,
+                    max_age=SESSION_TTL_SECONDS,
+                    httponly=True,
+                    secure=secure,
+                    samesite="lax",
+                    path=_with_prefix(_forwarded_prefix(request), DOCUMENT_PREFIX),
+                )
+                return rendered
+
+            stream_reserved_bytes = reserved_bytes
+
+            async def content():
+                pending = None
                 try:
                     iterator = (
-                        stream.aiter_bytes() if stream.is_stream_consumed else stream.aiter_raw()
-                    )
-                    async for chunk in iterator:
+                        response.aiter_bytes()
+                        if response.is_stream_consumed
+                        else response.aiter_raw()
+                    ).__aiter__()
+                    while True:
+                        try:
+                            if await asyncio.to_thread(accounts.authenticate, token) is None:
+                                break
+                        except AccountError:
+                            break
+                        if pending is None:
+                            pending = asyncio.create_task(anext(iterator))
+                        done, _ = await asyncio.wait({pending}, timeout=1)
+                        if not done:
+                            continue
+                        try:
+                            chunk = pending.result()
+                        except StopAsyncIteration:
+                            break
+                        pending = None
+                        try:
+                            if await asyncio.to_thread(accounts.authenticate, token) is None:
+                                break
+                        except AccountError:
+                            break
                         yield chunk
                 except httpx.HTTPError as exc:
                     log.warning("multiuser_stream_failed", error_type=type(exc).__name__)
                 finally:
-                    await stream.aclose()
+                    if pending is not None:
+                        pending.cancel()
+                        await asyncio.gather(pending, return_exceptions=True)
+                    await response.aclose()
+                    if quota_gated:
+                        quota_tracker.release(user.id, stream_reserved_bytes)
+                    if request.method not in {"GET", "HEAD"}:
+                        quota_tracker.invalidate(user.id)
+                    if ticket is not None:
+                        await pool.request_finished(user.id, ticket)
 
-            rendered = StreamingResponse(
-                document_content(),
+            transfer_to_stream = True
+            return StreamingResponse(
+                content(),
                 status_code=response.status_code,
                 headers={
                     k: v for k, v in response.headers.items() if k.lower() in RESPONSE_HEADERS
                 },
             )
-            rendered.set_cookie(
-                DOCUMENT_COOKIE,
-                token,
-                max_age=SESSION_TTL_SECONDS,
-                httponly=True,
-                secure=secure,
-                samesite="lax",
-                path=_with_prefix(_forwarded_prefix(request), DOCUMENT_PREFIX),
-            )
-            return rendered
-
-        async def content():
-            pending = None
-            try:
-                iterator = (
-                    response.aiter_bytes() if response.is_stream_consumed else response.aiter_raw()
-                ).__aiter__()
-                while True:
-                    if await asyncio.to_thread(accounts.authenticate, token) is None:
-                        break
-                    if pending is None:
-                        pending = asyncio.create_task(anext(iterator))
-                    done, _ = await asyncio.wait({pending}, timeout=1)
-                    if not done:
-                        continue
-                    try:
-                        chunk = pending.result()
-                    except StopAsyncIteration:
-                        break
-                    pending = None
-                    if await asyncio.to_thread(accounts.authenticate, token) is None:
-                        break
-                    yield chunk
-            except httpx.HTTPError as exc:
-                log.warning("multiuser_stream_failed", error_type=type(exc).__name__)
-            finally:
-                if pending is not None:
-                    pending.cancel()
-                    await asyncio.gather(pending, return_exceptions=True)
-                await response.aclose()
-                if ticket is not None:
-                    await pool.request_finished(user.id, ticket)
-
-        return StreamingResponse(
-            content(),
-            status_code=response.status_code,
-            headers={k: v for k, v in response.headers.items() if k.lower() in RESPONSE_HEADERS},
-        )
+        finally:
+            if not transfer_to_stream and reserved_bytes > 0:
+                quota_tracker.release(user.id, reserved_bytes)
 
     methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]
     if facade is None:

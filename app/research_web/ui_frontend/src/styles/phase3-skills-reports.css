@@ -1399,25 +1399,44 @@
 }
 
 .rwb-skills-rail-top.is-three-col {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--space-0-5);
+}
+
+.rwb-skills-rail-top.is-three-col .rwb-skills-rail-item {
+  width: auto;
+  flex: 0 0 auto;
+  padding: 0 var(--space-0-5);
+  gap: var(--space-0-5);
+  font-size: var(--text-xs);
+}
+
+.rwb-skills-rail-top .rwb-skills-rail-icon {
+  display: none;
 }
 
 .rwb-skills-rail-top .rwb-skills-rail-item {
   height: 2rem;
-  padding: 0 var(--space-1-5);
+  padding: 0 var(--space-1);
   border-radius: 0;
   justify-content: center;
-  gap: var(--space-1-5);
-  font-size: var(--text-sm);
+  gap: var(--space-1);
+  font-size: var(--text-xs);
   font-weight: var(--weight-medium);
   color: var(--muted);
   text-align: center;
 }
 
-.rwb-skills-rail-top.is-three-col .rwb-skills-rail-item {
-  padding: 0 var(--space-1);
+.rwb-skills-rail-top .rwb-skills-rail-item-main {
+  justify-content: center;
   gap: var(--space-1);
+}
+
+.rwb-skills-rail-top.is-three-col .rwb-skills-rail-item {
+  padding: 0 var(--space-0-5);
+  gap: var(--space-0-5);
   font-size: var(--text-xs);
 }
 
@@ -1511,25 +1530,11 @@
 }
 
 .rwb-skills-rail-item::before {
-  content: '';
-  position: absolute;
-  left: 0.125rem;
-  top: 50%;
-  inline-size: 0.125rem;
-  block-size: 0.875rem;
-  border-radius: 99rem;
-  background: var(--accent);
-  opacity: 0;
-  transform: translateY(-50%) scaleY(0.4);
-  transition:
-    opacity var(--glass-motion-fast, 140ms) var(--glass-ease, var(--ease-standard)),
-    transform var(--glass-motion, 200ms) var(--glass-ease, var(--ease-standard));
-  pointer-events: none;
+  display: none;
 }
 
 .rwb-skills-rail-item.is-active::before {
-  opacity: 1;
-  transform: translateY(-50%) scaleY(1);
+  display: none;
 }
 
 .rwb-skills-rail-item-main {
@@ -1573,8 +1578,8 @@
 
 .rwb-skills-rail-item.is-active {
   opacity: 1;
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
-  color: var(--accent);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text);
   font-weight: var(--weight-semibold);
 }
 
@@ -2304,76 +2309,30 @@
   gap: 0.5625rem;
   min-height: 0;
   padding: 0.875rem 1rem 0.9375rem;
-  border-radius: 0.6875rem;
-  border: 1px solid color-mix(in srgb, var(--text) 7.5%, transparent);
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 60%), transparent) 0%,
-    color-mix(in srgb, var(--surface) 44%, transparent) 100%
-  );
-  -webkit-backdrop-filter: var(--glass-filter, blur(1.375rem) saturate(1.7));
-  backdrop-filter: var(--glass-filter, blur(1.375rem) saturate(1.7));
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--text) 8.5%, transparent),
-    0 0.25rem 1rem -0.375rem color-mix(in srgb, var(--canvas) 48%, transparent);
+  border-radius: var(--radius-lg);
+  border: 0;
+  background: color-mix(in srgb, var(--text) 3.5%, transparent);
+  box-shadow: none;
   cursor: pointer;
   transition:
-    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 150ms ease,
-    background-color 150ms ease,
-    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    background-color var(--glass-motion-fast, 140ms) var(--glass-ease),
+    transform var(--glass-motion-fast, 140ms) var(--glass-ease);
 }
 
-#app .app-shell #main .rwb-skill-card::before {
-  content: '';
-  position: absolute;
-  inset: 0 14% auto 14%;
-  height: 1px;
-  pointer-events: none;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in srgb, var(--text) 24%, transparent) 50%,
-    transparent 100%
-  );
-  opacity: 0;
-  transition: opacity 180ms ease;
-}
-
+#app .app-shell #main .rwb-skill-card::before,
 #app .app-shell #main .rwb-skill-card::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(
-    18rem circle at 0% 0%,
-    color-mix(in srgb, var(--text) 4.5%, transparent),
-    transparent 62%
-  );
-  opacity: 0;
-  transition: opacity 200ms ease;
+  display: none;
 }
 
 #app .app-shell #main .rwb-skill-card:hover {
-  transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--text) 16%, transparent);
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--text) 3.5%, color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 74%), transparent)) 0%,
-    color-mix(in srgb, var(--surface) 58%, transparent) 100%
-  );
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--text) 12%, transparent),
-    0 0.75rem 1.75rem -0.625rem color-mix(in srgb, var(--canvas) 68%, transparent);
-}
-
-#app .app-shell #main .rwb-skill-card:hover::before,
-#app .app-shell #main .rwb-skill-card:hover::after {
-  opacity: 1;
+  transform: none;
+  border-color: transparent;
+  background: var(--hover);
+  box-shadow: none;
 }
 
 #app .app-shell #main .rwb-skill-card:active {
-  transform: translateY(0);
+  transform: scale(0.985);
 }
 
 .rwb-skill-card-head {
@@ -3837,21 +3796,42 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-tool-doc-param-constraint {
 }
 
 :root[data-theme='light'] #app .app-shell #main .rwb-skill-card {
-  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 78%), transparent);
-  border-color: color-mix(in srgb, var(--text) 5.5%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--surface) 92%, transparent),
-    0 0.25rem 0.875rem -0.25rem color-mix(in srgb, var(--text) 6%, transparent),
-    0 1px 2px color-mix(in srgb, var(--text) 3.5%, transparent);
+  border: 0;
+  background: color-mix(in srgb, var(--text) 3.2%, transparent);
+  box-shadow: none;
 }
 
 :root[data-theme='light'] #app .app-shell #main .rwb-skill-card:hover {
-  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 88%), transparent);
-  border-color: color-mix(in srgb, var(--text) 13%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--surface) 96%, transparent),
-    0 0.625rem 1.75rem -0.5rem color-mix(in srgb, var(--text) 10%, transparent),
-    0 0.125rem 0.375rem color-mix(in srgb, var(--text) 4.5%, transparent);
+  border: 0;
+  background: var(--hover);
+  box-shadow: none;
+}
+
+/* Station 7 · Capabilities Zero-Dot & Frameless CTA Polish */
+#app .app-shell #main :is(
+  .rwb-cap-status-dot,
+  .rwb-skill-card-meta-dot,
+  .rwb-skills-harness-dot
+) {
+  display: none;
+}
+
+#app .app-shell #main :is(button, a).rwb-skills-btn-primary:not([data-solid-action='true']) {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  box-shadow: none;
+}
+
+#app .app-shell #main :is(button, a).rwb-skills-btn-primary:not([data-solid-action='true']):hover:not(:disabled) {
+  border: 0;
+  background: var(--hover);
+  color: var(--text);
+}
+
+#app .app-shell #main :is(button, a).rwb-skills-btn-primary:not([data-solid-action='true']):active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 :root[data-theme='light'] .rwb-skills-rail {
@@ -4508,4 +4488,55 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-skill-guide-para {
   text-align: right;
   font-variant-numeric: tabular-nums;
   font-family: var(--font-mono);
+}
+
+.rwb-team-tpl-card {
+  cursor: default;
+  justify-content: space-between;
+}
+
+.rwb-team-tpl-foot {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.rwb-team-tpl-revoke-btn {
+  color: var(--muted);
+}
+
+.rwb-team-tpl-revoke-btn:hover:not(:disabled),
+.rwb-team-tpl-revoke-btn:focus-visible:not(:disabled) {
+  color: var(--color-danger);
+  background: var(--color-danger-bg);
+}
+
+.rwb-team-tpl-markdown {
+  max-width: 48rem;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  overflow-wrap: anywhere;
+}
+
+.rwb-skills-harness-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  white-space: nowrap;
+}
+
+.rwb-skills-harness-dot {
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  border-radius: var(--radius-pill);
+  background: var(--muted);
+  opacity: 0.5;
+  flex-shrink: 0;
+}
+
+.rwb-skills-harness-dot.is-online {
+  background: var(--accent);
+  opacity: 1;
 }

@@ -16,41 +16,25 @@ const user = { ...identityData.user, primary: identityData.primary === true };
 globalThis.__RWB_USER_ID__ = user.id;
 globalThis.__RWB_FINGPT_WORKSPACE__ = identityData.fingpt_workspace === true;
 globalThis.__RWB_USER_ROLE__ = user.role;
-globalThis.__RWB_ACCOUNT__ = Object.freeze({ username: user.username, role: user.role, primary: user.primary === true, ...(user.mcp_readonly_enabled === true ? { mcp_readonly_enabled: true } : {}) });
+globalThis.__RWB_ACCOUNT__ = Object.freeze({
+  username: user.username,
+  role: user.role,
+  primary: user.primary === true,
+  ...(user.mcp_readonly_enabled === true ? { mcp_readonly_enabled: true } : {}),
+  ...(identityData.email !== undefined ? { email: identityData.email } : {}),
+  ...(typeof identityData.storage_used_bytes === 'number' ? { storage_used_bytes: identityData.storage_used_bytes } : {}),
+  ...(typeof identityData.storage_quota_bytes === 'number' ? { storage_quota_bytes: identityData.storage_quota_bytes } : {}),
+  ...(typeof identityData.quota_status === 'string' ? { quota_status: identityData.quota_status } : {}),
+  ...(identityData.permissions && typeof identityData.permissions === 'object' ? { permissions: Object.freeze({ ...identityData.permissions }) } : {}),
+});
 document.documentElement.dataset.rwbPrimary = String(user.primary);
-if (user.primary) {
-  delete document.documentElement.dataset.rwbModelPolicy;
-} else {
-  document.documentElement.dataset.rwbModelPolicy = 'official-only';
-}
+delete document.documentElement.dataset.rwbModelPolicy;
 const profileStyle = document.createElement('link');
 profileStyle.rel = 'stylesheet'; profileStyle.href = withBase('/server-static/profile.css'); document.head.append(profileStyle);
 const accountStyle = document.createElement('link');
 accountStyle.rel = 'stylesheet'; accountStyle.href = withBase('/server-static/account-menu.css'); document.head.append(accountStyle);
 const workspaceStyle = document.createElement('link');
 workspaceStyle.rel = 'stylesheet'; workspaceStyle.href = withBase('/server-static/account-workspace.css'); document.head.append(workspaceStyle);
-if (!user.primary) {
-  const restrictedProviderSelector = '#settings-form [name="provider"] option[value="openai-compatible"], [data-mp-provider="openai-compatible"]';
-  const restrictModelOptions = () => {
-    const nodes = typeof document.querySelectorAll === 'function'
-      ? document.querySelectorAll(restrictedProviderSelector)
-      : [document.querySelector?.(restrictedProviderSelector)].filter(Boolean);
-    for (const node of nodes) {
-      if (!node.disabled) node.disabled = true;
-      if (typeof node.setAttribute === 'function' && node.getAttribute?.('aria-hidden') !== 'true') {
-        node.setAttribute('aria-hidden', 'true');
-      }
-      if ('tabIndex' in node && node.tabIndex !== -1) node.tabIndex = -1;
-    }
-  };
-  restrictModelOptions();
-  new MutationObserver(restrictModelOptions).observe(document.body, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ['disabled'],
-  });
-}
 window.fetch = async (...args) => {
   const target = new URL(args[0] instanceof Request ? args[0].url : String(args[0]), location.href);
   const rewritten = target.origin === location.origin && needsBasePrefix(target.pathname);

@@ -59,7 +59,7 @@ test('theme.js appearance controller covers all 6 dimensions, reset(), and onCha
   assert.equal(events[0].name, 'fontScale');
 
   const resetSnapshot = appearance.reset();
-  assert.equal(resetSnapshot.glass, 'frosted');
+  assert.equal(resetSnapshot.glass, 'liquid');
   assert.equal(resetSnapshot.motion, 'system');
   assert.equal(resetSnapshot.density, 'comfortable');
   assert.equal(resetSnapshot.contrast, 'standard');

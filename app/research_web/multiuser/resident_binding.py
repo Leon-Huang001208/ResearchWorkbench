@@ -336,6 +336,8 @@ class AttachedPool:
         if primary.role != "admin" or not primary.enabled:
             raise RuntimeErrorSafe("legacy_owner_account_invalid")
         self.primary_user_id = primary.id
+        if getattr(private_pool, "primary_user_id", None) is None:
+            private_pool.primary_user_id = primary.id
         self.service_only = getattr(getattr(private_pool, "config", None), "service_only", False)
         if self.service_only:
             storage = private_pool.config.primary_storage
@@ -402,10 +404,52 @@ class AttachedPool:
             **({"execution_mode": "external"} if self.service_only else {}),
         }
 
+    def runtime_snapshots(self) -> dict[str, dict]:
+        getter = getattr(self.private_pool, "runtime_snapshots", None)
+        snaps = dict(getter()) if callable(getter) else {}
+        if not self.service_only and self.primary_user_id not in snaps:
+            snaps[self.primary_user_id] = {
+                "runtime_status": "running" if self._verified_at else "stopped",
+                "active_requests": 0,
+                "last_used_at": None,
+                "idle_seconds": None,
+            }
+        return snaps
+
+    async def hibernate_user(self, user_id: str) -> dict:
+        if user_id == self.primary_user_id:
+            raise AccountError("primary_account_protected", 409)
+        hibernate = getattr(self.private_pool, "hibernate_user", None)
+        if not callable(hibernate):
+            await self.private_pool.stop(user_id)
+            return {"ok": True, "user_id": user_id, "runtime_status": "hibernated"}
+        return await hibernate(user_id)
+
     async def stop(self, user_id: str) -> None:
         if user_id == self.primary_user_id:
             raise AccountError("primary_account_protected", 409)
         await self.private_pool.stop(user_id)
+
+    async def request_started(self, user_id: str, backend: Backend) -> str | None:
+        if user_id == self.primary_user_id and not self.service_only:
+            return None
+        starter = getattr(self.private_pool, "request_started", None)
+        if callable(starter):
+            return await starter(user_id, backend)
+        return None
+
+    async def request_finished(self, user_id: str, ticket: str | None) -> None:
+        if ticket is None or (user_id == self.primary_user_id and not self.service_only):
+            return
+        finisher = getattr(self.private_pool, "request_finished", None)
+        if callable(finisher):
+            await finisher(user_id, ticket)
+
+    async def sweep_idle(self) -> list[str]:
+        sweeper = getattr(self.private_pool, "sweep_idle", None)
+        if callable(sweeper):
+            return await sweeper()
+        return []
 
     def verify_tenant_key(self, user_id: str, provided_key: str) -> bool:
         verify = getattr(self.private_pool, "verify_tenant_key", None)

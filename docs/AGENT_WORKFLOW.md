@@ -929,3 +929,4 @@ DataHub 七域目录重构沿用原 MCP/DataHub 精确 lane：新 `scripts/mcp_d
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：同步更新 `documentation_ci_scope.py` 与测试合同覆盖 9 域 63 工具，CI 分层与平台归属门禁保持不变。**
 > **2026-12-07（连接器/技能库/MCP/自选股升级）：将新增 `test_mcp_skills_and_telemetry.py` 与 `test_watchlist_delete.py` 登记至 `scripts/select_ci_pytest_shard.py`（290 → 292）及 `scripts/ci_scope.py`，沿既有分层 CI 门禁执行，不新增 workflow 或平台派发。**
+> **2026-12-13（多用户治理/安全审计与全站 UI 精修）：将新增的 9 份多用户与共享能力测试登记至 `scripts/select_ci_pytest_shard.py`（304 → 313）并在 `scripts/ci_scope.py` 补齐 `discovery/` 与 `mcp_facade/` 的直接导入映射，沿既有 4 路分片 CI 与平台归属门禁执行，不新增 workflow 或平台派发。**

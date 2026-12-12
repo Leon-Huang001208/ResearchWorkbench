@@ -49,15 +49,17 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
       { id: 'ranking', label: '综合排名', href: '#/market?view=ranking', icon: 'candles' },
       { id: 'sectors', label: '板块与情绪', href: '#/market?view=sectors', icon: 'network' },
       { id: 'macro', label: '宏观与择时', href: '#/market?view=macro', icon: 'globe' },
-      { id: 'calendar', label: '财经日历', href: '#/market?view=calendar', icon: 'calendarClock' },
     ],
   },
   {
     page: 'assets',
     title: '资产',
-    href: '#/assets',
+    href: '#/assets/search',
     icon: 'navAssets',
-    items: [{ id: 'assets', label: '全市场看盘', href: '#/assets', icon: 'candles' }],
+    items: [
+      { id: 'search', label: '全市场看盘', href: '#/assets/search', icon: 'search' },
+      { id: 'assets', label: '自选终端', href: '#/assets', icon: 'candles' },
+    ],
   },
   {
     page: 'intel',
@@ -68,7 +70,7 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
       { id: 'discovery', label: '实时资讯', href: '#/intel/discovery', icon: 'radar' },
       { id: 'hot', label: '热点洞察', href: '#/intel/hot', icon: 'flame' },
       { id: 'search', label: '研究洞察', href: '#/intel/search', icon: 'search' },
-      { id: 'timeline', label: '事件日历', href: '#/intel/timeline', icon: 'calendarClock' },
+      { id: 'timeline', label: '财经日历', href: '#/intel/timeline', icon: 'calendarClock' },
     ],
   },
   {
@@ -146,8 +148,11 @@ function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: s
   if (item.href === '#/market') {
     return h === '#/market' || h === '#/market/' || h === '#/market?view=dashboard' || h === '';
   }
+  if (item.href === '#/assets/search') {
+    return h === '#/assets/search' || h.startsWith('#/assets/search?');
+  }
   if (item.href === '#/assets') {
-    return h === '#/assets' || h === '#/assets/';
+    return h === '#/assets' || h === '#/assets/' || h.startsWith('#/assets?tab=');
   }
   if (item.href === '#/reports') {
     return h === '#/reports' || h === '#/reports/' || h.startsWith('#/reports/') || h.startsWith('#/reports?');

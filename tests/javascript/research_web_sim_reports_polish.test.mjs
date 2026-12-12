@@ -753,8 +753,8 @@ test('phase3-simulation.css, phase3-skills-reports.css, and reports.css satisfy 
     assert.deepEqual(bareHex, [], `${name} must have 0 bare hex literals, got ${bareHex.join(', ')}`);
   }
 
-  // phase3-simulation.css M3 rules
-  assert.match(simCss, /\.framework-symbol\s*\{[^}]*border:\s*1px solid var\(--line\);[^}]*background:\s*var\(--color-wash\)/s);
+  // phase3-simulation.css M3 rules (.framework-symbol uses borderless soft well per UI_STANDARDS)
+  assert.match(simCss, /\.framework-symbol\s*\{[^}]*border:\s*0;[^}]*background:\s*color-mix\(in srgb, var\(--text\) 6%, transparent\)/s);
   assert.equal(/\.framework-symbol\s*\{[^}]*border:\s*1px solid var\(--text\)/.test(simCss), false);
   assert.ok(simCss.includes('.rwb-thesis-sandbox .rwb-indicator-list'));
   assert.ok(simCss.includes('.rwb-thesis-sandbox .rwb-indicator-row'));

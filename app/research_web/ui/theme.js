@@ -3,7 +3,7 @@
   const STORAGE_KEY = 'research-web.appearance.v1';
   const normalize = value => ['light', 'dark', 'system'].includes(value) ? value : 'system';
   const APPEARANCE_OPTIONS = Object.freeze({
-    glass: ['frosted', 'solid', 'clear'],
+    glass: ['liquid', 'frosted', 'solid', 'clear'],
     motion: ['system', 'reduced'],
     density: ['comfortable', 'compact'],
     contrast: ['standard', 'high'],
@@ -208,15 +208,21 @@
     }
   });
   const EXTRA_UI_FONTS = {
-    system: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif",
-    serif: "Georgia, 'Songti SC', 'STSong', 'Noto Serif CJK SC', serif",
+    system: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif",
     hiragino: "'Hiragino Sans GB', 'Helvetica Neue', 'PingFang SC', sans-serif",
+    serif: "Georgia, 'Songti SC', 'STSong', 'Noto Serif CJK SC', serif",
     heiti: "'Helvetica Neue', 'Heiti SC', 'STHeiti', sans-serif",
   };
+  const EXTRA_NUM_FONTS = {
+    sans: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif",
+    din: "'DIN Alternate', 'Helvetica Neue', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif",
+    'sf-mono': "'SF Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    menlo: 'Menlo, ui-monospace, monospace',
+  };
   const EXTRA_MONO_FONTS = {
-    'sf-mono': "'SF Mono', ui-monospace, SFMono-Regular, monospace",
-    menlo: 'Menlo, monospace',
-    monaco: 'Monaco, monospace',
+    'sf-mono': "'SF Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    menlo: 'Menlo, ui-monospace, monospace',
+    monaco: 'Monaco, ui-monospace, monospace',
     courier: "'Courier New', Courier, monospace",
   };
   function syncExtraAppearance() {
@@ -229,26 +235,46 @@
       if (activePreset && activePreset !== 'zinc') root.dataset.themePreset = activePreset;
       else delete root.dataset.themePreset;
 
-      const rawContrast = Number(storage?.getItem('rwb_contrast_pct'));
-      const contrastPct = Number.isFinite(rawContrast) && rawContrast >= 80 && rawContrast <= 130 ? rawContrast : 100;
+      const rawContrastV3 = storage?.getItem('rwb_contrast_v3');
+      let contrastPct = 0;
+      if (rawContrastV3 !== null && rawContrastV3 !== undefined && rawContrastV3 !== '' && Number.isFinite(Number(rawContrastV3))) {
+        contrastPct = Math.min(100, Math.max(0, Math.round(Number(rawContrastV3))));
+      }
+      const contrastT = contrastPct / 100;
       root.style.setProperty('--rwb-contrast-pct', `${contrastPct}%`);
-      if (contrastPct <= 90) root.dataset.contrastLevel = 'low';
-      else if (contrastPct >= 120) root.dataset.contrastLevel = 'high';
-      else if (contrastPct >= 110) root.dataset.contrastLevel = 'medium';
+      root.style.setProperty('--rwb-line-mix', `${Math.round(12 + contrastT * 18)}%`);
+      root.style.setProperty('--rwb-control-line-mix', `${Math.round(20 + contrastT * 24)}%`);
+      root.style.setProperty('--rwb-muted-mix', `${Math.round(56 + contrastT * 26)}%`);
+      if (contrastPct > 0) root.dataset.contrastCustom = 'on';
+      else delete root.dataset.contrastCustom;
+      if (contrastPct >= 80) root.dataset.contrastLevel = 'high';
+      else if (contrastPct >= 45) root.dataset.contrastLevel = 'medium';
       else delete root.dataset.contrastLevel;
 
-      const rawGlassStr = storage?.getItem('rwb_glass_opacity');
-      const rawGlass = Number(rawGlassStr);
-      const glassOpacity = Number.isFinite(rawGlass) && rawGlass >= 50 && rawGlass <= 100 ? rawGlass : 60;
-      root.style.setProperty('--rwb-glass-opacity', `${glassOpacity}%`);
-      if (rawGlassStr !== null && rawGlassStr !== undefined && Number.isFinite(rawGlass) && rawGlass >= 50 && rawGlass <= 100) {
-        root.dataset.glass = glassOpacity >= 100 ? 'solid' : glassOpacity <= 65 ? 'clear' : 'frosted';
+      const rawTransStr = storage?.getItem('rwb_glass_transparency_v2');
+      let transparency = 100;
+      if (rawTransStr !== null && rawTransStr !== undefined && rawTransStr !== '' && Number.isFinite(Number(rawTransStr))) {
+        transparency = Math.min(100, Math.max(0, Math.round(Number(rawTransStr))));
       }
+      const t = transparency / 100;
+      const glassOpacity = Math.round(100 - t * 88);
+      root.style.setProperty('--rwb-glass-opacity', `${glassOpacity}%`);
+      root.style.setProperty('--rwb-glass-panel-opacity', `${Math.round(100 - t * 56)}%`);
+      root.style.setProperty('--rwb-glass-rail-opacity', `${Math.round(100 - t * 58)}%`);
+      root.style.setProperty('--rwb-glass-card-opacity', `${Math.round(100 - t * 64)}%`);
+      root.style.setProperty('--rwb-glass-blur', `${Math.round(t * 16)}px`);
+      root.style.setProperty('--rwb-glass-sat', `${Math.round(100 + t * 120)}%`);
+      root.style.setProperty('--rwb-glass-bright', (1 + t * 0.06).toFixed(3));
+      root.dataset.glass = transparency <= 0 ? 'solid' : transparency >= 45 ? 'liquid' : 'frosted';
 
       const uiFontKey = storage?.getItem('rwb_ui_font') || 'system';
       const resolvedUiFont = EXTRA_UI_FONTS[uiFontKey] || EXTRA_UI_FONTS.system;
+      root.style.setProperty('--font-sans', resolvedUiFont);
       root.style.fontFamily = resolvedUiFont;
       if (document.body) document.body.style.fontFamily = resolvedUiFont;
+
+      const numFontKey = storage?.getItem('rwb_num_font') || 'sans';
+      root.style.setProperty('--font-num', EXTRA_NUM_FONTS[numFontKey] || EXTRA_NUM_FONTS.sans);
 
       const monoFontKey = storage?.getItem('rwb_mono_font') || 'sf-mono';
       root.style.setProperty('--font-mono', EXTRA_MONO_FONTS[monoFontKey] || EXTRA_MONO_FONTS['sf-mono']);

@@ -322,6 +322,12 @@ PREFIX_OVERRIDES: tuple[tuple[str, str, str, str], ...] = (
     ),
     ("query", "end", "/api/research/operations/", "自定义统计结束日期（YYYY-MM-DD，UTC，含当日）"),
     ("query", "market", "/api/research/events", "按事件关联市场筛选：CN、US、HK"),
+    (
+        "query",
+        "view",
+        "/api/research/events/calendar-feed",
+        "财经日历视图粒度：week（周视图）或 month（月视图）",
+    ),
     ("path", "probe_id", "/api/research/local-integrations/", "本机集成探测 ID"),
     ("path", "slug", "/api/research/frameworks/", "研究框架目录中的 slug"),
     ("path", "slug", "/api/research/aihot/topics/", "AI 资讯主题 slug"),

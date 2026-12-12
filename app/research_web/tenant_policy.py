@@ -17,6 +17,7 @@ from .store import StoreError
 
 log = get_logger(__name__)
 GATEWAY_HEADER = "X-RWB-Tenant-Gateway-Key"
+ALLOW_CUSTOM_MODELS_HEADER = "X-RWB-Allow-Custom-Models"
 _CALLBACKS = frozenset(
     {
         "/api/research/internal/data/business-query",
@@ -44,11 +45,8 @@ _BLOCKED = (
     "/api/research/mcp",
     "/api/research/automations",
     "/api/research/automation-runs",
-    "/api/research/delivery-channels",
     "/api/research/data/connections",
-    "/api/research/data/warehouse",
     "/api/research/hot",
-    "/api/research/operations",
     "/api/research/resident",
     "/api/research/report-projects",
     "/api/research/report-runs",
@@ -62,13 +60,13 @@ def enabled() -> bool:
 
 
 def custom_model_providers_restricted() -> bool:
-    """Non-primary tenant backends restrict model connections to official-only."""
-    return enabled() and os.environ.get("RWB_TENANT_PRIMARY") != "1"
+    """Each tenant manages their own isolated model providers (official & openai-compatible)."""
+    return False
 
 
 def local_data_bridge_required() -> bool:
     """Non-primary tenant backends fetch all DataHub sources via the user's own local bridge."""
-    return custom_model_providers_restricted()
+    return enabled() and os.environ.get("RWB_TENANT_PRIMARY") != "1"
 
 
 def enforce_document_mode(mode: str) -> None:
@@ -196,7 +194,11 @@ async def check_request(request) -> JSONResponse | None:
         return _denied()
     if path.startswith("/api/research/capabilities") and request.method not in {"GET", "HEAD"}:
         return _denied()
-    if custom_model_providers_restricted() and (
+    custom_models_restricted = (
+        custom_model_providers_restricted()
+        or request.headers.get(ALLOW_CUSTOM_MODELS_HEADER) == "0"
+    )
+    if custom_models_restricted and (
         (path == "/api/research/runtime/model" and request.method == "PUT")
         or (
             path.startswith("/api/research/model-profiles")

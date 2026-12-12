@@ -337,7 +337,27 @@ def test_runtime_refresh_diagnostics_and_tenant_blocking(tmp_path, monkeypatch):
         assert blocked.json()["error"]["code"] == "server_capability_disabled"
 
         # Non-primary tenant blocks openai-compatible model profile writes with 403
+        # when the gateway restricts custom models via X-RWB-Allow-Custom-Models: 0.
         compat_blocked = tenant_client.post(
+            "/api/research/model-profiles",
+            headers={
+                "X-RWB-Tenant-Gateway-Key": "k" * 32,
+                "X-Research-User-Action": "?1",
+                "X-RWB-Allow-Custom-Models": "0",
+            },
+            json={
+                "name": "Custom",
+                "provider": "openai-compatible",
+                "model": "gpt-6.2-sol",
+                "base_url": "https://api.openai.com/v1",
+                "credential_mode": "api_key",
+            },
+        )
+        assert compat_blocked.status_code == 403
+        assert compat_blocked.json()["error"]["code"] == "server_capability_disabled"
+
+        # Without the restriction header, each tenant manages its own isolated model profiles.
+        compat_allowed = tenant_client.post(
             "/api/research/model-profiles",
             headers={
                 "X-RWB-Tenant-Gateway-Key": "k" * 32,
@@ -351,8 +371,7 @@ def test_runtime_refresh_diagnostics_and_tenant_blocking(tmp_path, monkeypatch):
                 "credential_mode": "api_key",
             },
         )
-        assert compat_blocked.status_code == 403
-        assert compat_blocked.json()["error"]["code"] == "server_capability_disabled"
+        assert compat_allowed.status_code == 200
 
     # Primary multiuser admin backend (RWB_TENANT_PRIMARY=1) is exempted from official-only model policy
     monkeypatch.setenv("RWB_TENANT_PRIMARY", "1")

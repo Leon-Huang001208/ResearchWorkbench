@@ -1012,3 +1012,4 @@ OpenBB 首类 SDK 来源复用既有 DataHub 子进程边界：`providers_openbb
 > **2026-12-03（GJ-Research Phase 1–4）：在 `app/research_web/` 新增 `finboard`、`llm_wiki`、`model_updater`、`research_skills`、`framework_evolution` 与 `quant_audit` 六个子模块并登记于 `architecture-map.json`。**
 > **2026-12-07（连接器/技能库/MCP/自选股升级）：登记 `test_mcp_skills_and_telemetry.py` 与 `test_watchlist_delete.py` 至 `scripts/select_ci_pytest_shard.py` 与 `scripts/ci_scope.py`，同步补齐 `app/research_web/api_parameter_docs.py` 的 `path:asset` 参数文档。**
 <!-- sync-note 2026-12-10: DataHub 业务工具体系收敛为 10 域 47 规范工具（移除全部 qa_only/planned 占位），接入华源金工 MySQL、国盛金工 GSDatabase 与知丘 31 数据集多账号池，同步更新运行时 schema、Skills、文档中心 `reference-datahub-tools` 及客户端工具名引用，架构拓扑保持不变。 -->
+<!-- sync-note 2026-12-13: 将新增 9 份多用户/共享测试登记至 `scripts/select_ci_pytest_shard.py`（304 → 313）并补齐 `scripts/ci_scope.py` 映射；同步定义 `tokens.css` 的 `--font-sans` 令牌与 `calendar_sources.py` 架构归属。 -->

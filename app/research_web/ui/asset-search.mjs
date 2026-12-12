@@ -220,6 +220,9 @@ export function mountAssetSearch(slot, { asset = '', onSelect, api, account, sto
   const resolvedPlaceholder = placeholder || slot?.dataset?.placeholder || (multiAsset ? '搜索代码 / 简称 / 简拼' : '代码 / 名称 / 简拼');
   slot.innerHTML = renderAssetSearch({}, { placeholder: resolvedPlaceholder });
   const input = slot.querySelector('input'); const results = slot.querySelector('[data-asset-search-results]');
+  let lastListKey = '';
+  const buildListKey = (st) =>
+    st.open ? `${st.status}|${st.query}|${st.error}|${st.items.map((i) => i.asset).join(',')}` : '';
   const controller = createAssetSearchController({
     api,
     account,
@@ -231,8 +234,21 @@ export function mountAssetSearch(slot, { asset = '', onSelect, api, account, sto
       return onSelect?.(item);
     },
     onChange(state) {
-      results.innerHTML = resultHTML(state);
+      const nextKey = buildListKey(state);
       const expanded = hasPopupContent(state);
+      const existingOpts =
+        nextKey && nextKey === lastListKey && typeof results.querySelectorAll === 'function'
+          ? results.querySelectorAll('[data-asset-search-result]')
+          : null;
+      if (existingOpts && existingOpts.length === state.items.length && existingOpts.length > 0) {
+        for (const opt of existingOpts) {
+          const idx = Number(opt.dataset?.assetSearchResult);
+          opt.setAttribute('aria-selected', String(idx === state.selected));
+        }
+      } else {
+        results.innerHTML = resultHTML(state);
+        lastListKey = nextKey;
+      }
       input.setAttribute('aria-expanded', String(expanded));
       if (state.selected >= 0 && expanded) input.setAttribute('aria-activedescendant', optionId(state.selected));
       else input.removeAttribute('aria-activedescendant');
@@ -265,10 +281,14 @@ export function mountAssetSearch(slot, { asset = '', onSelect, api, account, sto
   const onOutside = event => { if (!slot.contains(event.target)) controller.close(); };
   const onFocus = () => {
     if (normalizeAssetSearch(input.value)) {
+      const wasOpen = controller.state.open;
       controller.state.open = true;
-      results.innerHTML = resultHTML(controller.state);
+      if (!wasOpen) {
+        results.innerHTML = resultHTML(controller.state);
+        lastListKey = buildListKey(controller.state);
+      }
       input.setAttribute('aria-expanded', String(hasPopupContent(controller.state)));
-    } else if (multiAsset) {
+    } else if (multiAsset && !controller.state.open) {
       controller.openRecent();
     }
   };

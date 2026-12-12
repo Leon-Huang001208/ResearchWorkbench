@@ -238,8 +238,8 @@ test('flow period and kind controls request the selected supplier scope', async 
   const event = {target:{dataset:{marketPeriod:''},value:'5d'}};
   assert.equal(h.controller.handleChange(event),true);
   await new Promise(resolve=>setImmediate(resolve));
-  const refresh=h.calls.find(call=>call.path==='/data/tools/get_index_technicals/execute' && call.options.body?.refresh === true);
-  assert.deepEqual(refresh.options.body.arguments,{kind:'industry',period:'5d'});
+  const refresh=h.calls.find(call=>call.path==='/data/tools/get_index_profile/execute' && call.options.body?.arguments?.dataset === 'flows' && call.options.body?.refresh === true);
+  assert.deepEqual(refresh.options.body.arguments,{dataset:'flows',kind:'industry',period:'5d'});
   h.controller.dispose();
 });
 
@@ -384,7 +384,7 @@ async function deferredBoardRace(firstFinished) {
   h.controller.api.request = async (path, options = {}) => {
     if (path === '/market') return snapshot;
     if (path === '/market/portfolios') return { items: [] };
-    if (path === '/data/tools/get_index_basicinfo/execute' && options.body?.arguments?.board_id) {
+    if (path === '/data/tools/get_index_profile/execute' && options.body?.arguments?.board_id) {
       const bid = options.body.arguments.board_id;
       signals.set(bid, options.signal);
       return new Promise(resolve => pending.set(bid, resolve));
@@ -428,7 +428,7 @@ test('replacing an in-progress board selection aborts its own reader without can
   h.controller.api.request=async(path,options={})=>{
     if(path==='/market')return snapshot;
     if(path==='/market/portfolios')return {items:[]};
-    if(path==='/data/tools/get_index_basicinfo/execute'&&options.body?.arguments?.board_id){
+    if(path==='/data/tools/get_index_profile/execute'&&options.body?.arguments?.board_id){
       const bid=options.body.arguments.board_id;
       signals.set(bid,options.signal);
       return new Promise(resolve=>pending.set(bid,resolve));

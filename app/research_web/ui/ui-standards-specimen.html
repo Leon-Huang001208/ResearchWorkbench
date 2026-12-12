@@ -1,0 +1,1569 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-glass="liquid" data-market-color="cn" data-tabular-nums="on">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Research Workbench · UI Standards Live Specimen</title>
+  <link rel="stylesheet" href="./tokens.css" />
+  <link rel="stylesheet" href="./appearance.css" />
+  <link rel="stylesheet" href="./shell-dist/shell.css" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--canvas);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Sticky Liquid Glass Control Header */
+    .sp-topbar {
+      position: sticky;
+      top: 0;
+      z-index: var(--z-sticky, 100);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.65rem 1rem;
+      padding: 0.65rem 1.25rem;
+      background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 42%), transparent);
+      -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 22px)) saturate(210%);
+      backdrop-filter: blur(var(--rwb-glass-blur, 22px)) saturate(210%);
+      border-bottom: 1px solid var(--line);
+    }
+    :root[data-glass='solid'] .sp-topbar {
+      background: var(--surface);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+    .sp-brand {
+      display: flex;
+      align-items: baseline;
+      gap: 0.55rem;
+    }
+    .sp-brand h1 {
+      margin: 0;
+      font-size: 0.9375rem;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      color: var(--text);
+    }
+    .sp-brand span {
+      font-size: 0.75rem;
+      color: var(--muted);
+      font-family: var(--font-mono);
+    }
+    .sp-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem 0.75rem;
+    }
+    .sp-ctrl-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+    }
+    .sp-ctrl-sep {
+      width: 1px;
+      height: 1rem;
+      background: var(--line);
+    }
+    .sp-pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      height: 1.75rem;
+      padding: 0 0.55rem;
+      border: 0;
+      border-radius: var(--radius-sm, 6px);
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 0.75rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color var(--duration-fast, 140ms) var(--glass-ease), color var(--duration-fast, 140ms) var(--glass-ease), transform var(--duration-fast, 140ms) var(--glass-ease);
+    }
+    .sp-pill-btn:hover { background: var(--hover); color: var(--text); }
+    .sp-pill-btn:active { transform: scale(0.96); }
+    .sp-pill-btn[aria-pressed='true'] {
+      background: transparent;
+      color: var(--text);
+      font-weight: 600;
+    }
+    .sp-pill-btn[aria-pressed='true']:hover { background: var(--hover); }
+    .sp-swatch {
+      width: 0.625rem;
+      height: 0.625rem;
+      border-radius: 999px;
+      display: inline-block;
+      border: 1px solid color-mix(in srgb, var(--text) 22%, transparent);
+    }
+    .sp-mini-slider {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+    .sp-mini-slider input[type='range'] {
+      width: 5.5rem;
+    }
+    .sp-mini-slider .sp-val {
+      min-width: 2.3rem;
+      text-align: right;
+      font-family: var(--font-num);
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+    }
+    .sp-reset-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 1.25rem;
+      height: 1.25rem;
+      padding: 0;
+      border: 0;
+      border-radius: var(--radius-xs, 4px);
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      opacity: 0.75;
+    }
+    .sp-reset-btn:hover { background: var(--hover); color: var(--text); opacity: 1; }
+
+    /* SL-3 Slider Standard */
+    .sl3-range {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 4px;
+      border-radius: 999px;
+      background: linear-gradient(
+        to right,
+        var(--accent) 0%,
+        var(--accent) var(--pct, 50%),
+        color-mix(in srgb, var(--text) 16%, transparent) var(--pct, 50%),
+        color-mix(in srgb, var(--text) 16%, transparent) 100%
+      );
+      outline: none;
+      cursor: pointer;
+    }
+    .sl3-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 999px;
+      background: var(--canvas);
+      border: 2px solid var(--accent);
+      box-shadow: 0 1px 4px color-mix(in srgb, #000 28%, transparent);
+      transition: transform var(--duration-fast, 140ms) var(--glass-spring);
+    }
+    .sl3-range:hover::-webkit-slider-thumb { transform: scale(1.12); }
+
+    /* Shell Layout */
+    .sp-shell {
+      display: grid;
+      grid-template-columns: 13.5rem minmax(0, 1fr);
+      max-width: 82rem;
+      margin: 0 auto;
+      padding: 1.5rem 1.25rem 5rem;
+      gap: 2rem;
+    }
+    @media (max-width: 65.625rem) {
+      .sp-shell { grid-template-columns: minmax(0, 1fr); }
+      .sp-toc { display: none; }
+    }
+    .sp-toc {
+      position: sticky;
+      top: 4.5rem;
+      align-self: start;
+      display: flex;
+      flex-direction: column;
+      gap: 0.15rem;
+      padding-right: 0.75rem;
+    }
+    .sp-toc-group {
+      margin: 0.85rem 0 0.3rem;
+      font-size: 0.6875rem;
+      font-weight: 500;
+      color: var(--muted);
+      letter-spacing: 0.03em;
+    }
+    .sp-toc-group:first-child { margin-top: 0; }
+    .sp-toc a {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.35rem 0.55rem;
+      border-radius: var(--radius-sm, 6px);
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 0.8125rem;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+    .sp-toc a:hover, .sp-toc a.is-active {
+      background: var(--hover);
+      color: var(--text);
+    }
+
+    /* Main Content Sections */
+    .sp-main {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3rem;
+    }
+    .sp-section {
+      scroll-margin-top: 5rem;
+      padding-bottom: 2.25rem;
+      border-bottom: 1px solid var(--line);
+    }
+    .sp-section:last-child { border-bottom: 0; }
+    .sp-sec-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-bottom: 1.25rem;
+    }
+    .sp-sec-head h2 {
+      margin: 0;
+      font-size: 1.125rem;
+      font-weight: 500;
+      color: var(--text);
+      letter-spacing: -0.015em;
+    }
+    .sp-sec-head .sp-sec-sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .sp-sublabel {
+      margin: 1.25rem 0 0.55rem;
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--muted);
+    }
+    .sp-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem 1.25rem;
+    }
+    .sp-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1.25rem;
+    }
+    .sp-grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1rem;
+    }
+    @media (max-width: 48rem) {
+      .sp-grid-2, .sp-grid-3 { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    /* Module 1: Swatches */
+    .sp-token-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+      gap: 0.65rem;
+    }
+    .sp-token-chip {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+      padding: 0.55rem;
+      border-radius: var(--radius-md, 8px);
+      background: color-mix(in srgb, var(--text) 3.5%, transparent);
+    }
+    .sp-token-bar {
+      height: 2rem;
+      border-radius: var(--radius-sm, 6px);
+      border: 1px solid var(--line);
+    }
+    .sp-token-name {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: var(--text);
+    }
+    .sp-token-desc {
+      font-size: 0.68rem;
+      color: var(--muted);
+    }
+    .sp-chart-strip {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 0.5rem;
+    }
+    .sp-chart-swatch {
+      height: 2.25rem;
+      border-radius: var(--radius-sm, 6px);
+      display: flex;
+      align-items: flex-end;
+      padding: 0.25rem 0.4rem;
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      color: #fff;
+      text-shadow: 0 1px 2px rgba(0,0,0,0.45);
+    }
+
+    /* Module 2: Typography & Wind Market Table */
+    .sp-type-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0.55rem 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .sp-type-meta {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .sp-num {
+      font-family: var(--font-num);
+      font-variant-numeric: tabular-nums;
+      font-weight: 400;
+    }
+    .sp-up { color: var(--color-up); }
+    .sp-down { color: var(--color-down); }
+    .sp-baseline-demo {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1.5rem;
+      padding: 0.65rem 0;
+    }
+    .sp-baseline-item {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 0.35rem;
+      font-size: 0.875rem;
+    }
+    .sp-baseline-item strong { font-weight: 500; color: var(--text); }
+    .sp-baseline-item span { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: 0.78rem; color: var(--muted); }
+
+    /* Module 3: Liquid Glass Backdrop Arena */
+    .sp-glass-arena {
+      position: relative;
+      padding: 1.75rem;
+      border-radius: var(--radius-xl, 16px);
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 18% 22%, color-mix(in srgb, var(--accent) 45%, transparent) 0%, transparent 48%),
+        radial-gradient(circle at 82% 76%, color-mix(in srgb, var(--chart-s2, #0ea5e9) 38%, transparent) 0%, transparent 50%),
+        repeating-linear-gradient(125deg, color-mix(in srgb, var(--text) 6%, transparent) 0 1px, transparent 1px 24px),
+        var(--canvas);
+      border: 1px solid var(--line);
+    }
+    .sp-glass-pane {
+      padding: 1rem 1.15rem;
+      border-radius: var(--radius-lg, 12px);
+      color: var(--text);
+    }
+    .sp-glass-pane--liquid {
+      background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 42%), transparent);
+      -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 22px)) saturate(210%);
+      backdrop-filter: blur(var(--rwb-glass-blur, 22px)) saturate(210%);
+      box-shadow: var(--glass-rim), var(--glass-shadow);
+    }
+    .sp-glass-pane--frosted {
+      background: color-mix(in srgb, var(--surface) 74%, transparent);
+      -webkit-backdrop-filter: blur(16px) saturate(140%);
+      backdrop-filter: blur(16px) saturate(140%);
+      border: 1px solid var(--glass-edge, var(--line));
+      box-shadow: var(--shadow-md);
+    }
+    .sp-glass-pane--solid {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      box-shadow: var(--shadow-sm);
+    }
+    .sp-radius-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      align-items: center;
+    }
+    .sp-radius-box {
+      width: 5.5rem;
+      height: 3.25rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: color-mix(in srgb, var(--text) 4.8%, transparent);
+      border: 1px solid var(--line);
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      color: var(--text);
+    }
+
+    /* Module 5: 122 Icons Grid */
+    .sp-icon-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(6.2rem, 1fr));
+      gap: 0.35rem;
+      margin-top: 0.75rem;
+    }
+    .sp-icon-cell {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.4rem;
+      padding: 0.7rem 0.35rem;
+      border: 0;
+      border-radius: var(--radius-md, 8px);
+      background: transparent;
+      color: var(--text);
+      cursor: pointer;
+      transition: background-color 140ms ease, color 140ms ease, transform 140ms ease;
+    }
+    .sp-icon-cell:hover { background: var(--hover); color: var(--accent); }
+    .sp-icon-cell:active { transform: scale(0.95); }
+    .sp-icon-cell svg { width: 1.25rem; height: 1.25rem; }
+    .sp-icon-cell span {
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      color: var(--muted);
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .sp-icon-cell:hover span { color: var(--text); }
+
+    /* Module 6-10 Live Components */
+    .sp-soft-input {
+      height: 2rem;
+      padding: 0 0.65rem;
+      border: 1px solid transparent;
+      border-radius: var(--radius-md, 8px);
+      background: color-mix(in srgb, var(--text) 4.8%, transparent);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.8125rem;
+      outline: none;
+      transition: background-color 140ms ease, box-shadow 140ms ease;
+    }
+    .sp-soft-input:focus {
+      background: color-mix(in srgb, var(--text) 7%, transparent);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 50%, transparent);
+    }
+
+    /* B-1 SearchBox GPU clip-path */
+    .sp-b1-search {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+    }
+    .sp-b1-search input {
+      width: 12.5rem;
+      clip-path: inset(0 0 0 100% round 8px);
+      opacity: 0;
+      pointer-events: none;
+      transition: clip-path 200ms var(--glass-ease), opacity 160ms var(--glass-ease);
+    }
+    .sp-b1-search.is-open input {
+      clip-path: inset(0 0 0 0 round 8px);
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    /* Tight B Select Dropdown */
+    .sp-select-wrap { position: relative; display: inline-block; }
+    .sp-select-menu {
+      position: absolute;
+      top: 0;
+      left: 0;
+      min-width: 11rem;
+      padding: 3px;
+      border-radius: var(--radius-menu, 10px);
+      background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 42%), transparent);
+      -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 22px)) saturate(210%);
+      backdrop-filter: blur(var(--rwb-glass-blur, 22px)) saturate(210%);
+      box-shadow: var(--glass-rim), var(--glass-shadow);
+      z-index: 40;
+      display: none;
+    }
+    :root[data-glass='solid'] .sp-select-menu {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+    .sp-select-menu.is-open { display: block; }
+    .sp-select-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      padding: 0.42rem 0.6rem;
+      border: 0;
+      border-radius: var(--radius-sm, 6px);
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 0.8125rem;
+      text-align: left;
+      cursor: pointer;
+    }
+    .sp-select-item:hover { background: var(--hover); color: var(--text); }
+    .sp-select-item[aria-selected='true'] { color: var(--text); font-weight: 500; background: color-mix(in srgb, var(--text) 8%, transparent); }
+
+    /* Geometric-core Checkbox & Radio */
+    .sp-check-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      font-size: 0.8125rem;
+      color: var(--text);
+      cursor: pointer;
+      user-select: none;
+    }
+    .sp-geo-check, .sp-geo-radio {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 1rem;
+      height: 1rem;
+      border: 0;
+      background: color-mix(in srgb, var(--text) 10%, transparent);
+      display: inline-grid;
+      place-items: center;
+      cursor: pointer;
+      margin: 0;
+    }
+    .sp-geo-check { border-radius: 4px; }
+    .sp-geo-radio { border-radius: 999px; }
+    .sp-geo-check::after, .sp-geo-radio::after {
+      content: '';
+      width: 7px;
+      height: 7px;
+      background: var(--accent);
+      transform: scale(0);
+      transition: transform 140ms var(--glass-spring);
+    }
+    .sp-geo-check::after { border-radius: 2px; }
+    .sp-geo-radio::after { border-radius: 999px; }
+    .sp-geo-check:checked::after, .sp-geo-radio:checked::after { transform: scale(1); }
+
+    /* SW-1 ToggleSwitch */
+    .sp-sw1 {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      width: 2rem;
+      height: 1.125rem;
+      padding: 2px;
+      border: 0;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--text) 18%, transparent);
+      cursor: pointer;
+      transition: background-color 160ms var(--glass-ease);
+    }
+    .sp-sw1[aria-checked='true'] { background: var(--accent); }
+    .sp-sw1-thumb {
+      width: 0.875rem;
+      height: 0.875rem;
+      border-radius: 999px;
+      background: var(--surface);
+      transition: transform 180ms var(--glass-spring), background-color 160ms ease;
+    }
+    .sp-sw1[aria-checked='true'] .sp-sw1-thumb {
+      transform: translateX(0.875rem);
+      background: var(--on-accent);
+    }
+
+    /* T2 Horizontal Tabs & V1 Vertical Tabs */
+    .sp-tabs-t2 {
+      position: relative;
+      display: inline-flex;
+      gap: 1.25rem;
+      border-bottom: 1px solid var(--line);
+    }
+    .sp-tabs-t2 button {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 0.35rem;
+      padding: 0.5rem 0;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 0.8125rem;
+      cursor: pointer;
+    }
+    .sp-tabs-t2 button[aria-selected='true'] { color: var(--text); font-weight: 500; }
+    .sp-tabs-t2 .sp-tab-count { font-family: var(--font-num); font-size: 0.72rem; color: var(--muted); }
+    .sp-tabs-t2-line {
+      position: absolute;
+      bottom: -1px;
+      left: 0;
+      height: 1.5px;
+      background: var(--accent);
+      transition: transform 200ms var(--glass-ease);
+      transform-origin: left center;
+    }
+
+    /* S-B Primary Rail & Icon Dock Flyout */
+    .sp-rail-demo {
+      position: relative;
+      display: inline-flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      padding: 0.45rem;
+      border-radius: var(--radius-lg, 12px);
+      background: var(--sidebar);
+      border: 1px solid var(--line);
+    }
+    .sp-rail-item {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 2.25rem;
+      height: 2.25rem;
+      border: 0;
+      border-radius: var(--radius-md, 8px);
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .sp-rail-item:hover { background: var(--hover); color: var(--text); }
+    .sp-rail-item[aria-current='page'] {
+      background: color-mix(in srgb, var(--text) 7%, transparent);
+      color: var(--accent);
+    }
+    .sp-rail-item svg { width: 1.125rem; height: 1.125rem; }
+    .sp-dock-flyout {
+      position: absolute;
+      left: calc(100% + 0.5rem);
+      top: 0.35rem;
+      min-width: 10.5rem;
+      padding: 3px;
+      border-radius: var(--radius-menu, 10px);
+      background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 42%), transparent);
+      -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 22px)) saturate(210%);
+      backdrop-filter: blur(var(--rwb-glass-blur, 22px)) saturate(210%);
+      box-shadow: var(--glass-rim), var(--glass-shadow);
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(-4px);
+      transition: opacity 140ms var(--glass-ease), transform 140ms var(--glass-ease);
+      z-index: 30;
+    }
+    .sp-rail-demo:hover .sp-dock-flyout,
+    .sp-rail-demo:focus-within .sp-dock-flyout {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(0);
+    }
+
+    /* Module 9: BG-3 Badges & SB-3 StatusBanner */
+    .sp-bg3 {
+      font-size: 0.75rem;
+      font-weight: 500;
+      background: transparent;
+      border: 0;
+      padding: 0;
+    }
+    .sp-bg3--neutral { color: var(--muted); }
+    .sp-bg3--success { color: var(--color-success); }
+    .sp-bg3--warning { color: var(--color-warning); }
+    .sp-bg3--danger { color: var(--color-danger); }
+
+    .sp-sb3 {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.65rem 0;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      font-size: 0.8125rem;
+    }
+    .sp-sb3 + .sp-sb3 { border-top: 0; }
+    .sp-sb3-left { display: flex; align-items: center; gap: 0.55rem; min-width: 0; }
+    .sp-sb3-left svg { width: 0.9375rem; height: 0.9375rem; flex: 0 0 auto; }
+
+    /* Module 10: Borderless KPI Strip & Hover-reveal Table */
+    .sp-kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 1.5rem;
+      padding: 0.85rem 0;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+    }
+    @media (max-width: 48rem) { .sp-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .sp-kpi-label { font-size: 0.75rem; color: var(--muted); margin-bottom: 0.25rem; }
+    .sp-kpi-val { font-size: 1.375rem; font-weight: 500; font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+
+    .sp-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.8125rem;
+    }
+    .sp-table th {
+      padding: 0.55rem 0.65rem;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--muted);
+      background: var(--canvas);
+    }
+    .sp-table td {
+      padding: 0.55rem 0.65rem;
+      border-bottom: 1px solid var(--line);
+      color: var(--text);
+    }
+    .sp-table tbody tr:hover td { background: var(--hover); }
+    .sp-table th.is-num, .sp-table td.is-num { text-align: right; font-family: var(--font-num); font-variant-numeric: tabular-nums; font-weight: 400; }
+    .sp-row-actions {
+      display: inline-flex;
+      gap: 0.2rem;
+      opacity: 0;
+      transition: opacity 140ms ease;
+    }
+    .sp-table tbody tr:hover .sp-row-actions,
+    .sp-table tbody tr:focus-within .sp-row-actions { opacity: 1; }
+    @media (hover: none) { .sp-row-actions { opacity: 1; } }
+
+    /* H-1a Split Panel Demo */
+    .sp-split-demo {
+      display: grid;
+      grid-template-columns: 12rem 1px minmax(0, 1fr);
+      min-height: 7.5rem;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      transition: grid-template-columns 200ms var(--glass-ease);
+    }
+    .sp-split-demo.is-collapsed { grid-template-columns: 0rem 1px minmax(0, 1fr); }
+    .sp-split-side { overflow: hidden; padding: 0.85rem 0.75rem 0.85rem 0; font-size: 0.8rem; color: var(--muted); }
+    .sp-split-demo.is-collapsed .sp-split-side { padding: 0; }
+    .sp-split-divider { position: relative; background: var(--line); display: flex; align-items: center; justify-content: center; }
+    .sp-split-main { padding: 0.85rem 0 0.85rem 1.25rem; font-size: 0.8125rem; }
+
+    /* Specimen Bottom-Centered Liquid Glass Toast */
+    .sp-toast-host {
+      position: fixed;
+      left: 50%;
+      bottom: 1.5rem;
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.5rem;
+      z-index: 950;
+      pointer-events: none;
+    }
+    .sp-toast-item {
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.55rem 0.9rem;
+      border-radius: var(--radius-md, 8px);
+      background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 42%), transparent);
+      -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 22px)) saturate(210%);
+      backdrop-filter: blur(var(--rwb-glass-blur, 22px)) saturate(210%);
+      box-shadow: var(--glass-rim), var(--glass-shadow);
+      color: var(--text);
+      font-size: 0.8125rem;
+    }
+    :root[data-glass='solid'] .sp-toast-item {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+    .sp-toast-item svg { width: 0.9375rem; height: 0.9375rem; flex: 0 0 auto; }
+
+    /* Compact GlassModal Demo */
+    dialog.sp-modal {
+      width: min(26rem, calc(100vw - 2rem));
+      padding: 1.25rem;
+      border: 0;
+      border-radius: var(--radius-xl, 16px);
+      background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 42%), transparent);
+      -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 22px)) saturate(210%);
+      backdrop-filter: blur(var(--rwb-glass-blur, 22px)) saturate(210%);
+      box-shadow: var(--glass-rim), var(--glass-shadow);
+      color: var(--text);
+    }
+    dialog.sp-modal::backdrop {
+      background: color-mix(in srgb, #000 38%, transparent);
+    }
+    :root[data-glass='solid'] dialog.sp-modal {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  </style>
+</head>
+<body>
+  <header class="sp-topbar">
+    <div class="sp-brand">
+      <h1 data-i18n="title">Research Workbench · UI 规范活体标本</h1>
+      <span>10 Modules · 122 Icons</span>
+    </div>
+    <div class="sp-controls">
+      <div class="sp-ctrl-group" role="group" aria-label="Theme">
+        <button class="sp-pill-btn" id="btn-theme" type="button" data-i18n="toggleTheme">切浅色</button>
+      </div>
+      <span class="sp-ctrl-sep"></span>
+      <div class="sp-ctrl-group" id="preset-group" role="group" aria-label="Presets">
+        <button class="sp-pill-btn" data-preset="zinc" aria-pressed="true"><i class="sp-swatch" style="background:#a1a1aa"></i>Zinc</button>
+        <button class="sp-pill-btn" data-preset="iris" aria-pressed="false"><i class="sp-swatch" style="background:#8b5cf6"></i>Iris</button>
+        <button class="sp-pill-btn" data-preset="ocean" aria-pressed="false"><i class="sp-swatch" style="background:#0ea5e9"></i>Ocean</button>
+        <button class="sp-pill-btn" data-preset="grove" aria-pressed="false"><i class="sp-swatch" style="background:#10b981"></i>Grove</button>
+        <button class="sp-pill-btn" data-preset="rose" aria-pressed="false"><i class="sp-swatch" style="background:#f43f5e"></i>Rose</button>
+        <button class="sp-pill-btn" data-preset="ember" aria-pressed="false"><i class="sp-swatch" style="background:#f97316"></i>Ember</button>
+      </div>
+      <span class="sp-ctrl-sep"></span>
+      <div class="sp-ctrl-group" id="glass-group" role="group" aria-label="Glass">
+        <button class="sp-pill-btn" data-glass-btn="liquid" aria-pressed="true" data-i18n="glassLiquid">液态</button>
+        <button class="sp-pill-btn" data-glass-btn="frosted" aria-pressed="false" data-i18n="glassFrosted">磨砂</button>
+        <button class="sp-pill-btn" data-glass-btn="solid" aria-pressed="false" data-i18n="glassSolid">实色</button>
+      </div>
+      <span class="sp-ctrl-sep"></span>
+      <label class="sp-mini-slider">
+        <span data-i18n="contrastLabel">对比度</span>
+        <input id="sl-contrast" class="sl3-range" type="range" min="80" max="130" step="1" value="100" />
+        <span class="sp-val" id="val-contrast">100%</span>
+        <button class="sp-reset-btn" id="rst-contrast" type="button" title="Reset">↺</button>
+      </label>
+      <label class="sp-mini-slider">
+        <span data-i18n="glassOpLabel">透光</span>
+        <input id="sl-glass" class="sl3-range" type="range" min="30" max="100" step="1" value="42" />
+        <span class="sp-val" id="val-glass">42%</span>
+        <button class="sp-reset-btn" id="rst-glass" type="button" title="Reset">↺</button>
+      </label>
+      <span class="sp-ctrl-sep"></span>
+      <div class="sp-ctrl-group" role="group" aria-label="Market Color & Language">
+        <button class="sp-pill-btn" id="btn-market" type="button">CN 红涨绿跌</button>
+        <button class="sp-pill-btn" id="btn-lang" type="button">EN</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="sp-shell">
+    <nav class="sp-toc" aria-label="Modules">
+      <div class="sp-toc-group" data-i18n="part1">第一部分 · 设计底座</div>
+      <a href="#m1" data-i18n="navM1">01 色彩与主题</a>
+      <a href="#m2" data-i18n="navM2">02 排版与数字</a>
+      <a href="#m3" data-i18n="navM3">03 材质与形状</a>
+      <a href="#m4" data-i18n="navM4">04 动效与滑块</a>
+      <a href="#m5" data-i18n="navM5">05 可用图标集 (122)</a>
+      <div class="sp-toc-group" data-i18n="part2">第二部分 · 标准组件库</div>
+      <a href="#m6" data-i18n="navM6">06 动作触发</a>
+      <a href="#m7" data-i18n="navM7">07 输入与表单</a>
+      <a href="#m8" data-i18n="navM8">08 导航与切换</a>
+      <a href="#m9" data-i18n="navM9">09 状态与反馈</a>
+      <a href="#m10" data-i18n="navM10">10 布局数据与浮层</a>
+    </nav>
+
+    <main class="sp-main">
+      <!-- MODULE 1 -->
+      <section class="sp-section" id="m1">
+        <div class="sp-sec-head">
+          <h2 data-i18n="m1Title">模块 1 · 色彩与主题系统</h2>
+          <span class="sp-sec-sub" data-i18n="m1Sub">90% 纯明暗 + 10% 主题色点睛 · 色系严格隔离</span>
+        </div>
+        <div class="sp-token-grid">
+          <div class="sp-token-chip"><div class="sp-token-bar" style="background:var(--canvas)"></div><div class="sp-token-name">--canvas</div><div class="sp-token-desc">L0 画布</div></div>
+          <div class="sp-token-chip"><div class="sp-token-bar" style="background:var(--surface)"></div><div class="sp-token-name">--surface</div><div class="sp-token-desc">L2 浮层表面</div></div>
+          <div class="sp-token-chip"><div class="sp-token-bar" style="background:var(--sidebar)"></div><div class="sp-token-name">--sidebar</div><div class="sp-token-desc">侧栏层</div></div>
+          <div class="sp-token-chip"><div class="sp-token-bar" style="background:var(--accent)"></div><div class="sp-token-name">--accent</div><div class="sp-token-desc">10% 交互点睛</div></div>
+          <div class="sp-token-chip"><div class="sp-token-bar" style="background:var(--color-up)"></div><div class="sp-token-name">--color-up</div><div class="sp-token-desc">行情上涨</div></div>
+          <div class="sp-token-chip"><div class="sp-token-bar" style="background:var(--color-down)"></div><div class="sp-token-name">--color-down</div><div class="sp-token-desc">行情下跌</div></div>
+          <div class="sp-token-chip"><div class="sp-token-bar" style="background:var(--color-success)"></div><div class="sp-token-name">--color-success</div><div class="sp-token-desc">语义成功</div></div>
+          <div class="sp-token-chip"><div class="sp-token-bar" style="background:var(--color-warning)"></div><div class="sp-token-name">--color-warning</div><div class="sp-token-desc">语义告警</div></div>
+          <div class="sp-token-chip"><div class="sp-token-bar" style="background:var(--color-danger)"></div><div class="sp-token-name">--color-danger</div><div class="sp-token-desc">语义危险</div></div>
+        </div>
+        <div class="sp-sublabel" data-i18n="m1ChartLabel">6 色图表序列（自动避让当前预设主色）</div>
+        <div class="sp-chart-strip">
+          <div class="sp-chart-swatch" style="background:var(--chart-s1)">s1</div>
+          <div class="sp-chart-swatch" style="background:var(--chart-s2)">s2</div>
+          <div class="sp-chart-swatch" style="background:var(--chart-s3)">s3</div>
+          <div class="sp-chart-swatch" style="background:var(--chart-s4)">s4</div>
+          <div class="sp-chart-swatch" style="background:var(--chart-s5)">s5</div>
+          <div class="sp-chart-swatch" style="background:var(--chart-s6)">s6</div>
+        </div>
+      </section>
+
+      <!-- MODULE 2 -->
+      <section class="sp-section" id="m2">
+        <div class="sp-sec-head">
+          <h2 data-i18n="m2Title">模块 2 · 排版、数字与双语规范</h2>
+          <div class="sp-ctrl-group" id="numfont-group">
+            <button class="sp-pill-btn" data-numfont="sans" aria-pressed="true">F-1 无衬线</button>
+            <button class="sp-pill-btn" data-numfont="din" aria-pressed="false">DIN</button>
+            <button class="sp-pill-btn" data-numfont="sf-mono" aria-pressed="false">SF Mono</button>
+            <button class="sp-pill-btn" data-numfont="menlo" aria-pressed="false">Menlo</button>
+            <button class="sp-pill-btn" id="btn-tick" type="button" data-i18n="tickBtn">跳动测试</button>
+          </div>
+        </div>
+        <div class="sp-type-row"><span class="sp-num sp-up" style="font-size:1.375rem;font-weight:500" id="tick-kpi">+18.42%</span><span class="sp-type-meta">KPI · 22px / 500 · --font-num</span></div>
+        <div class="sp-type-row"><span style="font-size:1.25rem;font-weight:500" data-i18n="typeH1">市场行情与宏观日历</span><span class="sp-type-meta">H1 · 20px / 500 · text-wrap: balance</span></div>
+        <div class="sp-type-row"><span style="font-size:0.9375rem;font-weight:500" data-i18n="typeH2">氟化工周度价差跟踪</span><span class="sp-type-meta">H2 · 15px / 500</span></div>
+        <div class="sp-type-row"><span style="font-size:0.8125rem" data-i18n="typeBody">前复权口径与主行情源同步，盘中每 30 秒静默增量刷新。</span><span class="sp-type-meta">Body · 13px / 400</span></div>
+        <div class="sp-baseline-demo">
+          <span class="sp-baseline-item"><strong data-i18n="baseRegion">地区</strong><span>2</span></span>
+          <span class="sp-baseline-item"><strong data-i18n="basePending">待审</strong><span>12</span></span>
+          <span class="sp-baseline-item"><strong>600160.SH</strong><span class="sp-num" id="tick-price">24.68</span><span class="sp-num sp-up" id="tick-pct">+3.42%</span></span>
+          <span class="sp-baseline-item"><strong data-i18n="baseEmpty">缺失占位</strong><span class="sp-num">--</span></span>
+        </div>
+      </section>
+
+      <!-- MODULE 3 -->
+      <section class="sp-section" id="m3">
+        <div class="sp-sec-head">
+          <h2 data-i18n="m3Title">模块 3 · 材质、形状与空间体系</h2>
+          <span class="sp-sec-sub" data-i18n="m3Sub">默认 Liquid 液态玻璃 · 6 档同心圆角 · 4px 间距阶梯</span>
+        </div>
+        <div class="sp-glass-arena">
+          <div class="sp-grid-3">
+            <div class="sp-glass-pane sp-glass-pane--liquid">
+              <div style="font-weight:500;font-size:0.875rem;margin-bottom:0.35rem">Liquid（默认）</div>
+              <div style="font-size:0.75rem;color:var(--muted)" data-i18n="glassLiquidDesc">42% 透光 + 22px 折射 + 双层镜面光边 --glass-rim</div>
+            </div>
+            <div class="sp-glass-pane sp-glass-pane--frosted">
+              <div style="font-weight:500;font-size:0.875rem;margin-bottom:0.35rem">Frosted</div>
+              <div style="font-size:0.75rem;color:var(--muted)" data-i18n="glassFrostedDesc">74% 柔雾磨砂 + 常规发丝边</div>
+            </div>
+            <div class="sp-glass-pane sp-glass-pane--solid">
+              <div style="font-weight:500;font-size:0.875rem;margin-bottom:0.35rem">Solid</div>
+              <div style="font-size:0.75rem;color:var(--muted)" data-i18n="glassSolidDesc">零滤镜实色降级，纯明暗零开销</div>
+            </div>
+          </div>
+        </div>
+        <div class="sp-sublabel" data-i18n="m3Radius">同心圆角阶梯</div>
+        <div class="sp-radius-strip">
+          <div class="sp-radius-box" style="border-radius:var(--radius-xs)">xs · 4px</div>
+          <div class="sp-radius-box" style="border-radius:var(--radius-sm)">sm · 6px</div>
+          <div class="sp-radius-box" style="border-radius:var(--radius-md)">md · 8px</div>
+          <div class="sp-radius-box" style="border-radius:var(--radius-menu)">menu · 10px</div>
+          <div class="sp-radius-box" style="border-radius:var(--radius-lg)">lg · 12px</div>
+          <div class="sp-radius-box" style="border-radius:var(--radius-xl)">xl · 16px</div>
+          <div class="sp-radius-box" style="border-radius:var(--radius-pill)">pill</div>
+        </div>
+      </section>
+
+      <!-- MODULE 4 -->
+      <section class="sp-section" id="m4">
+        <div class="sp-sec-head">
+          <h2 data-i18n="m4Title">模块 4 · 动效、焦点、对比度与响应式</h2>
+          <button class="sp-pill-btn" id="btn-motion" type="button" aria-pressed="false" data-i18n="reducedMotion">减弱动效：关</button>
+        </div>
+        <div class="sp-grid-2">
+          <div>
+            <div class="sp-sublabel" style="margin-top:0" data-i18n="m4Sliders">SL-3 连续精细滑块（支持双击或 ↺ 复位）</div>
+            <div style="display:flex;flex-direction:column;gap:0.85rem">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:1rem">
+                <span style="font-size:0.8125rem" data-i18n="contrastLabel">对比度</span>
+                <div style="display:flex;align-items:center;gap:0.5rem">
+                  <input id="sl-contrast-2" class="sl3-range" style="width:11rem" type="range" min="80" max="130" step="1" value="100" />
+                  <span class="sp-num" style="min-width:2.6rem;text-align:right;font-size:0.8rem" id="val-contrast-2">100%</span>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:1rem">
+                <span style="font-size:0.8125rem" data-i18n="glassOpFull">液态玻璃不透明度</span>
+                <div style="display:flex;align-items:center;gap:0.5rem">
+                  <input id="sl-glass-2" class="sl3-range" style="width:11rem" type="range" min="30" max="100" step="1" value="42" />
+                  <span class="sp-num" style="min-width:2.6rem;text-align:right;font-size:0.8rem" id="val-glass-2">42%</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div>
+            <div class="sp-sublabel" style="margin-top:0" data-i18n="m4Focus">键盘焦点环 & 文本选区（Tab 键或拖选测试）</div>
+            <p style="margin:0 0 0.65rem;font-size:0.8125rem;color:var(--muted)" data-i18n="m4SelectionHint">拖选这段文字即可核验 20% 主题色柔雾选区，Zinc 纯黑白模式下零刺眼蓝光。</p>
+            <div class="sp-row">
+              <button class="rwb-button" data-variant="secondary" type="button" data-i18n="focusTest1">Tab 焦点测试 A</button>
+              <button class="rwb-button" data-variant="primary" type="button" data-i18n="focusTest2">Tab 焦点测试 B</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- MODULE 5 -->
+      <section class="sp-section" id="m5">
+        <div class="sp-sec-head">
+          <h2 data-i18n="m5Title">模块 5 · 可用图标集（122 枚标准图标）</h2>
+          <input id="icon-filter" class="sp-soft-input" style="width:13rem" type="search" placeholder="筛选图标名… (如 save / activity)" />
+        </div>
+        <div class="sp-icon-grid" id="icon-grid"></div>
+      </section>
+
+      <!-- MODULE 6 -->
+      <section class="sp-section" id="m6">
+        <div class="sp-sec-head">
+          <h2 data-i18n="m6Title">模块 6 · 动作触发（Actions）</h2>
+          <span class="sp-sec-sub" data-i18n="m6Sub">透明无框 + Hover 微雾 + scale(0.96) · 2 字核心动词</span>
+        </div>
+        <div class="sp-row">
+          <button class="rwb-button" data-variant="primary" type="button" data-i18n="btnSave">保存</button>
+          <button class="rwb-button" data-variant="secondary" type="button" data-i18n="btnExport">导出</button>
+          <button class="rwb-button" data-variant="ghost" type="button" data-i18n="btnCancel">取消</button>
+          <button class="rwb-button" data-variant="danger" type="button" data-i18n="btnDelete">删除</button>
+          <button class="rwb-button" data-variant="secondary" type="button" disabled data-i18n="btnDisabled">禁用</button>
+          <button class="rwb-button rwb-refresh-btn" id="btn-refresh-demo" data-variant="secondary" type="button">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
+            <span data-i18n="btnRefresh">刷新</span>
+          </button>
+          <span class="rwb-copy-row" style="display:inline-flex;align-items:center;gap:0.35rem;padding:0.25rem 0.5rem;border-radius:6px;background:color-mix(in srgb, var(--text) 4%, transparent);font-family:var(--font-mono);font-size:0.75rem">
+            rwb_tok_84f2a9
+            <button class="rwb-copy-id-btn" id="btn-copy-demo" type="button" title="Copy">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            </button>
+          </span>
+        </div>
+      </section>
+
+      <!-- MODULE 7 -->
+      <section class="sp-section" id="m7">
+        <div class="sp-sec-head">
+          <h2 data-i18n="m7Title">模块 7 · 输入与表单（Inputs & Forms）</h2>
+          <span class="sp-sec-sub" data-i18n="m7Sub">B-1 无镜搜索 · 方案 A 柔槽 · 状态匹配眼 · Tight B 下拉 · 几何内核勾选</span>
+        </div>
+        <div class="sp-row" style="align-items:flex-start">
+          <div class="sp-b1-search" id="b1-search">
+            <input class="sp-soft-input" type="search" placeholder="输入标的或关键词…" />
+            <button class="rwb-button" data-variant="ghost" id="btn-b1-toggle" type="button" data-i18n="searchToggle">搜索</button>
+          </div>
+          <input class="sp-soft-input" style="width:12rem" placeholder="方案 A 无框柔槽输入" />
+          <div class="rwb-secret-input" style="width:13rem;display:inline-flex;align-items:center;position:relative">
+            <input id="secret-demo" class="sp-soft-input" style="width:100%;padding-right:2rem" type="password" value="sk-rwb-secret-9042" />
+            <button id="btn-secret-eye" type="button" aria-label="Toggle visibility" style="position:absolute;right:0.25rem;width:1.6rem;height:1.6rem;border:0;border-radius:6px;background:transparent;color:var(--muted);cursor:pointer;display:grid;place-items:center"></button>
+          </div>
+          <div class="sp-select-wrap">
+            <button class="sp-soft-input" id="btn-select-demo" type="button" style="display:inline-flex;align-items:center;gap:0.5rem;cursor:pointer">
+              <span id="select-demo-label">默认 · 液态玻璃</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;opacity:0.65"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>
+            </button>
+            <div class="sp-select-menu" id="select-demo-menu" role="listbox">
+              <button class="sp-select-item" role="option" aria-selected="true" data-val="默认 · 液态玻璃">默认 · 液态玻璃</button>
+              <button class="sp-select-item" role="option" aria-selected="false" data-val="轻磨砂玻璃">轻磨砂玻璃</button>
+              <button class="sp-select-item" role="option" aria-selected="false" data-val="纯粹实色">纯粹实色</button>
+            </div>
+          </div>
+        </div>
+        <div class="sp-row" style="margin-top:1rem">
+          <label class="sp-check-label"><input class="sp-geo-check" type="checkbox" checked /> <span data-i18n="chk1">静默增量刷新</span></label>
+          <label class="sp-check-label"><input class="sp-geo-check" type="checkbox" /> <span data-i18n="chk2">仅看核实信源</span></label>
+          <label class="sp-check-label"><input class="sp-geo-radio" type="radio" name="r-demo" checked /> <span data-i18n="rad1">前复权</span></label>
+          <label class="sp-check-label"><input class="sp-geo-radio" type="radio" name="r-demo" /> <span data-i18n="rad2">不复权</span></label>
+        </div>
+      </section>
+
+      <!-- MODULE 8 -->
+      <section class="sp-section" id="m8">
+        <div class="sp-sec-head">
+          <h2 data-i18n="m8Title">模块 8 · 导航与切换（Navigation & Toggles）</h2>
+          <span class="sp-sec-sub" data-i18n="m8Sub">纯明暗分段 · T2 滑行下划线 · S-B 主轨点睛 · SW-1 32×18 开关</span>
+        </div>
+        <div class="sp-row" style="align-items:center;gap:2rem">
+          <div class="sp-ctrl-group" id="seg-demo" role="radiogroup">
+            <button class="sp-pill-btn" aria-pressed="true" data-seg="1" data-i18n="segAll">全部</button>
+            <button class="sp-pill-btn" aria-pressed="false" data-seg="2" data-i18n="segHold">持仓</button>
+            <button class="sp-pill-btn" aria-pressed="false" data-seg="3" data-i18n="segWatch">自选</button>
+          </div>
+          <div class="sp-tabs-t2" id="tabs-t2" role="tablist">
+            <button role="tab" aria-selected="true" data-i18n="tabOverview">行情概览</button>
+            <button role="tab" aria-selected="false"><span data-i18n="tabNews">核心快讯</span><span class="sp-tab-count">12</span></button>
+            <button role="tab" aria-selected="false"><span data-i18n="tabReports">机构研报</span><span class="sp-tab-count">4</span></button>
+            <div class="sp-tabs-t2-line" id="tabs-t2-line"></div>
+          </div>
+          <div style="display:inline-flex;align-items:center;gap:0.65rem">
+            <span style="font-size:0.8125rem" data-i18n="swLabel">SW-1 开关</span>
+            <button class="sp-sw1" id="sw1-demo" role="switch" aria-checked="true" aria-label="Toggle"><span class="sp-sw1-thumb"></span></button>
+          </div>
+        </div>
+        <div class="sp-sublabel" data-i18n="m8Rail">S-B 主侧栏（仅激活图标亮 --accent）& Icon Dock 悬停弹出</div>
+        <div class="sp-rail-demo">
+          <button class="sp-rail-item" aria-current="page" title="Market"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="13.5" width="3.5" height="6.5" rx="1.1" fill="currentColor" fill-opacity="0.14"/><rect x="10.25" y="10.5" width="3.5" height="9.5" rx="1.1" fill="currentColor" fill-opacity="0.18"/><rect x="16.5" y="7" width="3.5" height="13" rx="1.1" fill="currentColor" fill-opacity="0.24"/><path d="M4.5 9.5 10 6l3.5 1.8L19.5 3.8"/><path d="M16.5 3.8h3v3"/></svg></button>
+          <button class="sp-rail-item" title="Assets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M6.25 4v3.25m0 8.25v4.5M12 3.5v4m0 8.5v4.5M17.75 5v3m0 7.5v4.5"/><rect x="4.5" y="7.25" width="3.5" height="8.25" rx="1" fill="currentColor" fill-opacity="0.14"/><rect x="10.25" y="7.5" width="3.5" height="8.5" rx="1" fill="currentColor" fill-opacity="0.26"/><rect x="16" y="8" width="3.5" height="7.5" rx="1" fill="currentColor" fill-opacity="0.14"/></svg></button>
+          <button class="sp-rail-item" title="Intel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.25" fill="currentColor" fill-opacity="0.22"/><path d="M8.1 8.1a5.5 5.5 0 0 0 0 7.8M15.9 8.1a5.5 5.5 0 0 1 0 7.8"/></svg></button>
+          <div class="sp-dock-flyout">
+            <button class="sp-select-item" aria-selected="true" data-i18n="dockItem1">市场看板</button>
+            <button class="sp-select-item" data-i18n="dockItem2">宏观日历</button>
+            <button class="sp-select-item" data-i18n="dockItem3">板块热力</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- MODULE 9 -->
+      <section class="sp-section" id="m9">
+        <div class="sp-sec-head">
+          <h2 data-i18n="m9Title">模块 9 · 状态与反馈（全站零圆点）</h2>
+          <span class="sp-sec-sub" data-i18n="m9Sub">BG-3 纯字无框 · SB-3 发丝通栏 · 底部居中 Toast · 极细旋转环</span>
+        </div>
+        <div class="sp-row" style="margin-bottom:1rem">
+          <span>Wind 金融终端 <span class="sp-bg3 sp-bg3--neutral" data-i18n="badgeAdmin">管理员</span></span>
+          <span class="sp-bg3 sp-bg3--success" data-i18n="badgeReady">已就绪</span>
+          <span class="sp-bg3 sp-bg3--warning" data-i18n="badgePending">待配置</span>
+          <span class="sp-bg3 sp-bg3--danger" data-i18n="badgeError">连接异常</span>
+          <span style="display:inline-flex;align-items:center;gap:0.4rem;color:var(--muted);font-size:0.78rem">
+            <svg class="rwb-state-spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><circle cx="12" cy="12" r="9" stroke-opacity="0.2"/><path d="M21 12a9 9 0 0 0-9-9"/></svg>
+            <span data-i18n="loadingLabel">同步行情快照…</span>
+          </span>
+        </div>
+        <div class="sp-sb3">
+          <div class="sp-sb3-left">
+            <svg style="color:var(--muted)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5"/><circle cx="12" cy="8" r="0.8" fill="currentColor" stroke="none"/></svg>
+            <span data-i18n="sbInfo">SB-3 提示通栏：info 图标保持中性灰，与任意主题色严格隔离。</span>
+          </div>
+          <button class="rwb-button" data-variant="ghost" data-size="sm" type="button" data-i18n="sbAction">去配置</button>
+        </div>
+        <div class="sp-sb3">
+          <div class="sp-sb3-left">
+            <svg style="color:var(--color-warning)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4M12 17h.01"/></svg>
+            <span data-i18n="sbWarn">天软凭据尚未配置，当前仅展示已核实公开行情源。</span>
+          </div>
+        </div>
+        <div class="sp-row" style="margin-top:1rem">
+          <button class="rwb-button" data-variant="secondary" type="button" data-toast="info" data-i18n="toastInfo">触发 Info Toast</button>
+          <button class="rwb-button" data-variant="secondary" type="button" data-toast="success" data-i18n="toastSuccess">触发 Success Toast</button>
+          <button class="rwb-button" data-variant="secondary" type="button" data-toast="warning" data-i18n="toastWarn">触发 Warning Toast</button>
+          <button class="rwb-button" data-variant="danger" type="button" data-toast="error" data-i18n="toastError">触发 Error Toast（常驻 ×）</button>
+        </div>
+      </section>
+
+      <!-- MODULE 10 -->
+      <section class="sp-section" id="m10">
+        <div class="sp-sec-head">
+          <h2 data-i18n="m10Title">模块 10 · 布局、数据与浮层</h2>
+          <button class="rwb-button" data-variant="secondary" id="btn-open-modal" type="button" data-i18n="openModal">打开液态弹窗</button>
+        </div>
+        <div class="sp-kpi-strip">
+          <div><div class="sp-kpi-label" data-i18n="kpi1">沪深 300</div><div class="sp-kpi-val sp-up">+1.42%</div></div>
+          <div><div class="sp-kpi-label" data-i18n="kpi2">组合回撤</div><div class="sp-kpi-val sp-down">-0.84%</div></div>
+          <div><div class="sp-kpi-label" data-i18n="kpi3">核实信源</div><div class="sp-kpi-val">14</div></div>
+          <div><div class="sp-kpi-label" data-i18n="kpi4">未覆盖指标</div><div class="sp-kpi-val" style="color:var(--muted)">--</div></div>
+        </div>
+        <div class="sp-sublabel" data-i18n="m10Table">无框数据表（数值表头排序箭头置左 + 悬停显形行操作）</div>
+        <table class="sp-table">
+          <thead>
+            <tr>
+              <th data-i18n="colCode">代码</th>
+              <th data-i18n="colName">标的</th>
+              <th class="is-num"><span style="opacity:0.6;margin-right:0.25rem">↓</span><span data-i18n="colPrice">现价</span></th>
+              <th class="is-num" data-i18n="colPct">涨跌幅</th>
+              <th class="is-num" data-i18n="colAct">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="sp-num">600519.SH</td>
+              <td>贵州茅台</td>
+              <td class="is-num">1,528.40</td>
+              <td class="is-num sp-up">+1.84%</td>
+              <td class="is-num"><span class="sp-row-actions"><button class="rwb-button" data-size="sm" data-variant="ghost" type="button" data-i18n="actEdit">编辑</button><button class="rwb-button" data-size="sm" data-variant="danger" type="button" data-i18n="btnDelete">删除</button></span></td>
+            </tr>
+            <tr>
+              <td class="sp-num">600160.SH</td>
+              <td>巨化股份</td>
+              <td class="is-num">24.68</td>
+              <td class="is-num sp-down">-0.92%</td>
+              <td class="is-num"><span class="sp-row-actions"><button class="rwb-button" data-size="sm" data-variant="ghost" type="button" data-i18n="actEdit">编辑</button><button class="rwb-button" data-size="sm" data-variant="danger" type="button" data-i18n="btnDelete">删除</button></span></td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="sp-sublabel" data-i18n="m10Handle">H-1a 无接缝光刃边缘折叠柄（悬停折弯为 &lt; / &gt;，点击收起侧栏）</div>
+        <div class="sp-split-demo" id="split-demo">
+          <div class="sp-split-side" data-i18n="splitSide">次级目录栏 · 点击右侧细光刃可收起/展开。</div>
+          <div class="sp-split-divider">
+            <button class="rwb-edge-handle" id="edge-handle-demo" type="button" aria-expanded="true" aria-label="Toggle sidebar">
+              <span class="rwb-edge-handle-core">
+                <span class="rwb-edge-handle-seg rwb-edge-handle-seg--top"></span>
+                <span class="rwb-edge-handle-seg rwb-edge-handle-seg--bottom"></span>
+              </span>
+            </button>
+          </div>
+          <div class="sp-split-main" data-i18n="splitMain">主研究画布区 · 零冗余按钮，悬停分栏线即现微光折叠手柄。</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog class="sp-modal" id="specimen-modal">
+    <h3 style="margin:0 0 0.5rem;font-size:1rem;font-weight:500" data-i18n="modalTitle">紧凑液态弹窗</h3>
+    <p style="margin:0 0 1.25rem;font-size:0.8125rem;color:var(--muted)" data-i18n="modalBody">基于原生 &lt;dialog&gt; Top Layer，液态玻璃折射 + 双层高光边，底部操作区保持无分割横线轻盈收尾。</p>
+    <div style="display:flex;justify-content:flex-end;gap:0.5rem">
+      <button class="rwb-button" data-variant="ghost" id="btn-close-modal" type="button" data-i18n="btnCancel">取消</button>
+      <button class="rwb-button" data-variant="primary" id="btn-ok-modal" type="button" data-i18n="btnSave">保存</button>
+    </div>
+  </dialog>
+
+  <div class="sp-toast-host" id="toast-host" aria-live="polite"></div>
+
+  <script>
+    const ICONS = [{"name":"navMarket","svg":"<rect x=\"4\" y=\"13.5\" width=\"3.5\" height=\"6.5\" rx=\"1.1\" fill=\"currentColor\" fill-opacity=\"0.14\" /> <rect x=\"10.25\" y=\"10.5\" width=\"3.5\" height=\"9.5\" rx=\"1.1\" fill=\"currentColor\" fill-opacity=\"0.18\" /> <rect x=\"16.5\" y=\"7\" width=\"3.5\" height=\"13\" rx=\"1.1\" fill=\"currentColor\" fill-opacity=\"0.24\" /> <path d=\"M4.5 9.5 10 6l3.5 1.8L19.5 3.8\" /> <path d=\"M16.5 3.8h3v3\" />"},{"name":"navAssets","svg":"<path d=\"M6.25 4v3.25m0 8.25v4.5M12 3.5v4m0 8.5v4.5M17.75 5v3m0 7.5v4.5\" /> <rect x=\"4.5\" y=\"7.25\" width=\"3.5\" height=\"8.25\" rx=\"1\" fill=\"currentColor\" fill-opacity=\"0.14\" /> <rect x=\"10.25\" y=\"7.5\" width=\"3.5\" height=\"8.5\" rx=\"1\" fill=\"currentColor\" fill-opacity=\"0.26\" /> <rect x=\"16\" y=\"8\" width=\"3.5\" height=\"7.5\" rx=\"1\" fill=\"currentColor\" fill-opacity=\"0.14\" />"},{"name":"navIntel","svg":"<circle cx=\"12\" cy=\"12\" r=\"2.25\" fill=\"currentColor\" fill-opacity=\"0.22\" /> <path d=\"M8.1 8.1a5.5 5.5 0 0 0 0 7.8M15.9 8.1a5.5 5.5 0 0 1 0 7.8\" /> <path d=\"M5.3 5.3a9.5 9.5 0 0 0 0 13.4M18.7 5.3a9.5 9.5 0 0 1 0 13.4\" stroke-opacity=\"0.65\" />"},{"name":"navLogic","svg":"<circle cx=\"12\" cy=\"5.5\" r=\"2.75\" fill=\"currentColor\" fill-opacity=\"0.16\" /> <circle cx=\"6\" cy=\"18\" r=\"2.5\" fill=\"currentColor\" fill-opacity=\"0.14\" /> <circle cx=\"18\" cy=\"18\" r=\"2.5\" fill=\"currentColor\" fill-opacity=\"0.14\" /> <path d=\"M10.8 8 7.2 15.6M13.2 8l3.6 7.6M8.5 18h7\" />"},{"name":"navStrategy","svg":"<circle cx=\"12\" cy=\"12\" r=\"8.75\" fill=\"currentColor\" fill-opacity=\"0.09\" /> <polygon points=\"15.6 8.4 13.7 13.7 8.4 15.6 10.3 10.3 15.6 8.4\" fill=\"currentColor\" fill-opacity=\"0.22\" /> <circle cx=\"12\" cy=\"12\" r=\"1\" fill=\"currentColor\" stroke=\"none\" />"},{"name":"navReports","svg":"<path d=\"M14 3.5H7.25A2.25 2.25 0 0 0 5 5.75v12.5a2.25 2.25 0 0 0 2.25 2.25h9.5A2.25 2.25 0 0 0 19 18.25V8.5L14 3.5Z\" fill=\"currentColor\" fill-opacity=\"0.11\" /> <path d=\"M14 3.5V8.5h5\" /> <path d=\"M8.5 12.25h7M8.5 15.75h4.75\" />"},{"name":"navCapability","svg":"<rect x=\"3.5\" y=\"3.5\" width=\"7\" height=\"7\" rx=\"2\" fill=\"currentColor\" fill-opacity=\"0.13\" /> <rect x=\"3.5\" y=\"13.5\" width=\"7\" height=\"7\" rx=\"2\" fill=\"currentColor\" fill-opacity=\"0.13\" /> <rect x=\"13.5\" y=\"13.5\" width=\"7\" height=\"7\" rx=\"2\" fill=\"currentColor\" fill-opacity=\"0.13\" /> <rect x=\"14.5\" y=\"4.5\" width=\"5.5\" height=\"5.5\" rx=\"1.4\" transform=\"rotate(45 17.25 7.25)\" fill=\"currentColor\" fill-opacity=\"0.22\" />"},{"name":"pieChart","svg":"<path d=\"M12 3.5A8.5 8.5 0 1 0 20.5 12H12V3.5Z\" fill=\"currentColor\" fill-opacity=\"0.12\" /> <path d=\"M14.5 3.8A8.5 8.5 0 0 1 20.2 9.5H14.5V3.8Z\" fill=\"currentColor\" fill-opacity=\"0.24\" />"},{"name":"globe","svg":"<circle cx=\"12\" cy=\"12\" r=\"8.5\" fill=\"currentColor\" fill-opacity=\"0.1\" /> <ellipse cx=\"12\" cy=\"12\" rx=\"3.75\" ry=\"8.5\" /> <path d=\"M3.8 12h16.4\" />"},{"name":"candles","svg":"<path d=\"M6.5 4v3m0 8v5M12 3.5v4.5m0 8.5V20M17.5 5v2.5m0 7.5v5\" /> <rect x=\"4.75\" y=\"7\" width=\"3.5\" height=\"8\" rx=\"1\" fill=\"currentColor\" fill-opacity=\"0.12\" /> <rect x=\"10.25\" y=\"8\" width=\"3.5\" height=\"8.5\" rx=\"1\" fill=\"currentColor\" fill-opacity=\"0.24\" /> <rect x=\"15.75\" y=\"7.5\" width=\"3.5\" height=\"7.5\" rx=\"1\" fill=\"currentColor\" fill-opacity=\"0.12\" />"},{"name":"robot","svg":"<path d=\"M12 4.25v2.25\" /> <circle cx=\"12\" cy=\"3.5\" r=\"0.9\" fill=\"currentColor\" stroke=\"none\" /> <rect x=\"4\" y=\"6.75\" width=\"16\" height=\"12.5\" rx=\"4.5\" fill=\"currentColor\" fill-opacity=\"0.12\" /> <rect x=\"7.25\" y=\"10.25\" width=\"9.5\" height=\"5.25\" rx=\"2.5\" fill=\"currentColor\" fill-opacity=\"0.18\" stroke=\"none\" /> <circle cx=\"9.75\" cy=\"12.85\" r=\"1.05\" fill=\"currentColor\" stroke=\"none\" /> <circle cx=\"14.25\" cy=\"12.85\" r=\"1.05\" fill=\"currentColor\" stroke=\"none\" /> <path d=\"M2.25 11.75v2.5M21.75 11.75v2.5\" stroke-opacity=\"0.55\" />"},{"name":"radar","svg":"<circle cx=\"12\" cy=\"12\" r=\"2\" fill=\"currentColor\" fill-opacity=\"0.25\" /> <path d=\"M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7\" /> <path d=\"M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8\" stroke-opacity=\"0.6\" />"},{"name":"newspaper","svg":"<rect x=\"4\" y=\"4.5\" width=\"16\" height=\"15\" rx=\"2.5\" fill=\"currentColor\" fill-opacity=\"0.1\" /> <path d=\"M8 9h8M8 12.75h5M8 16h8\" />"},{"name":"network","svg":"<circle cx=\"12\" cy=\"5.5\" r=\"2.5\" fill=\"currentColor\" fill-opacity=\"0.16\" /> <circle cx=\"6\" cy=\"17.5\" r=\"2.25\" fill=\"currentColor\" fill-opacity=\"0.14\" /> <circle cx=\"18\" cy=\"17.5\" r=\"2.25\" fill=\"currentColor\" fill-opacity=\"0.14\" /> <path d=\"M10.9 7.8 7.1 15.4M13.1 7.8l3.8 7.6M8.25 17.5h7.5\" />"},{"name":"flask","svg":"<path d=\"M9.5 3.5h5M10.25 3.5v5.1L5.2 17.4a2.2 2.2 0 0 0 1.9 3.3h9.8a2.2 2.2 0 0 0 1.9-3.3l-5.05-8.8V3.5\" /> <path d=\"M7.2 14.75h9.6\" />"},{"name":"calendarClock","svg":"<path d=\"M8 3v3M15 3v3M3.5 9.5h15M10.5 19.5H6a2.5 2.5 0 0 1-2.5-2.5V7.5A2.5 2.5 0 0 1 6 5h10a2.5 2.5 0 0 1 2.5 2.5v3\" /> <circle cx=\"16.75\" cy=\"16.75\" r=\"4.25\" fill=\"currentColor\" fill-opacity=\"0.14\" /> <path d=\"M16.75 14.75v2l1.4 0.9\" />"},{"name":"gauge","svg":"<path d=\"M5.2 17.5a8.5 8.5 0 1 1 13.6 0\" /> <path d=\"m12 13.5 4.2-4.2\" /> <circle cx=\"12\" cy=\"13.5\" r=\"1.75\" fill=\"currentColor\" fill-opacity=\"0.22\" />"},{"name":"logout","svg":"<path d=\"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4\" /> <polyline points=\"16 17 21 12 16 7\" /> <line x1=\"21\" y1=\"12\" x2=\"9\" y2=\"12\" />"},{"name":"milestones","svg":"<path d=\"M6 3v18M10 5h9M10 12h6M10 19h9\" /> <circle cx=\"6\" cy=\"5\" r=\"1.5\" fill=\"currentColor\" stroke=\"none\" /> <circle cx=\"6\" cy=\"12\" r=\"1.5\" fill=\"currentColor\" stroke=\"none\" /> <circle cx=\"6\" cy=\"19\" r=\"1.5\" fill=\"currentColor\" stroke=\"none\" />"},{"name":"completedCircle","svg":"<circle cx=\"12\" cy=\"12\" r=\"8\" />"},{"name":"spinner","svg":"<circle cx=\"12\" cy=\"12\" r=\"8\" opacity=\".25\" /> <path d=\"M12 4a8 8 0 0 1 8 8\" />"},{"name":"pin","svg":"<path d=\"m8 3 8 0-1 6 4 4v2H5v-2l4-4-1-6ZM12 15v7\" />"},{"name":"arrowUp","svg":"<path d=\"M12 20V4m-6 6 6-6 6 6\" />"},{"name":"arrowDown","svg":"<path d=\"M12 4v16m-6-6 6 6 6-6\" />"},{"name":"archive","svg":"<rect x=\"3\" y=\"3\" width=\"18\" height=\"5\" rx=\"1\" /> <path d=\"M5 8v13h14V8M9 12h6\" />"},{"name":"question","svg":"<circle cx=\"12\" cy=\"12\" r=\"9\" /> <path d=\"M9.5 9a2.5 2.5 0 0 1 5 0c0 1.8-2.5 2-2.5 4M12 16h.01\" />"},{"name":"listChecks","svg":"<path d=\"m3 6 1.5 1.5L7 4M10 6h11M3 12h4M10 12h11M3 18h4M10 18h11\" />"},{"name":"chevronLeft","svg":"<path d=\"m14 6-6 6 6 6\" />"},{"name":"chevronRight","svg":"<path d=\"m10 6 6 6-6 6\" />"},{"name":"chevronDown","svg":"<path d=\"m6 9 6 6 6-6\" />"},{"name":"arrowRight","svg":"<path d=\"M5 12h14m-6-6 6 6-6 6\" />"},{"name":"pencil","svg":"<path d=\"m16 3 5 5M4 20l4-1L21 6l-4-4L4 15v5Z\" />"},{"name":"stop","svg":"<rect x=\"7\" y=\"7\" width=\"10\" height=\"10\" rx=\"1.5\" fill=\"currentColor\" stroke=\"none\" />"},{"name":"check","svg":"<path d=\"m5 12 4 4L19 6\" />"},{"name":"refresh","svg":"<path d=\"M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8\" /> <path d=\"M21 3v5h-5\" />"},{"name":"shareUp","svg":"<path d=\"M12 16V3m-5 5 5-5 5 5M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7\" />"},{"name":"download","svg":"<path d=\"M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3\" />"},{"name":"book","svg":"<path d=\"M12 6.5v14M12 6.5c-2.6-2-6.2-2.2-8.5-1.4v13.2c2.3-.8 5.9-.6 8.5 1.7 2.6-2.3 6.2-2.5 8.5-1.7V5.1c-2.3-.8-5.9-.6-8.5 1.4Z\" fill=\"currentColor\" fill-opacity=\"0.1\" />"},{"name":"terminal","svg":"<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"3\" /> <path d=\"m7 9 3 3-3 3m6 0h4\" />"},{"name":"compose","svg":"<path d=\"M13 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 3l5 5M9 15l4-1 9-9-3-3-9 9-1 4Z\" />"},{"name":"search","svg":"<circle cx=\"10.5\" cy=\"10.5\" r=\"6.5\" /> <path d=\"m16 16 5 5\" />"},{"name":"chat","svg":"<path d=\"M20 14a3 3 0 0 1-3 3H9l-5 4V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v8Z\" /> <path d=\"M8 8h8M8 12h5\" />"},{"name":"layers","svg":"<path d=\"m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5\" />"},{"name":"grid","svg":"<rect x=\"3.5\" y=\"3.5\" width=\"7\" height=\"7\" rx=\"2\" fill=\"currentColor\" fill-opacity=\"0.12\" /> <rect x=\"3.5\" y=\"13.5\" width=\"7\" height=\"7\" rx=\"2\" fill=\"currentColor\" fill-opacity=\"0.12\" /> <rect x=\"13.5\" y=\"13.5\" width=\"7\" height=\"7\" rx=\"2\" fill=\"currentColor\" fill-opacity=\"0.12\" /> <rect x=\"14.5\" y=\"4.5\" width=\"5.5\" height=\"5.5\" rx=\"1.4\" transform=\"rotate(45 17.25 7.25)\" fill=\"currentColor\" fill-opacity=\"0.22\" />"},{"name":"history","svg":"<path d=\"M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2\" />"},{"name":"settings","svg":"<path d=\"M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.74v-.51a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z\" /> <circle cx=\"12\" cy=\"12\" r=\"3\" fill=\"currentColor\" fill-opacity=\"0.16\" />"},{"name":"info","svg":"<circle cx=\"12\" cy=\"12\" r=\"9.25\" fill=\"currentColor\" fill-opacity=\"0.08\" /> <path d=\"M12 11.25v4.5\" /> <circle cx=\"12\" cy=\"8.25\" r=\"0.85\" fill=\"currentColor\" stroke=\"none\" />"},{"name":"sidebar","svg":"<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2.5\" /> <path d=\"M3 6.5A2.5 2.5 0 0 1 5.5 4H9v16H5.5A2.5 2.5 0 0 1 3 17.5v-11Z\" fill=\"currentColor\" fill-opacity=\"0.16\" stroke=\"none\" /> <path d=\"M9 4v16\" />"},{"name":"panel","svg":"<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\" /> <path d=\"M15 4v16\" />"},{"name":"close","svg":"<path d=\"m6 6 12 12M6 18 18 6\" />"},{"name":"plus","svg":"<path d=\"M12 5v14M5 12h14\" />"},{"name":"arrow","svg":"<path d=\"M12 19V5m-6 6 6-6 6 6\" />"},{"name":"chevron","svg":"<path d=\"m7 10 5 5 5-5\" />"},{"name":"document","svg":"<path d=\"M14 3.5H7A2.5 2.5 0 0 0 4.5 6v12A2.5 2.5 0 0 0 7 20.5h10a2.5 2.5 0 0 0 2.5-2.5V9l-5.5-5.5Z\" fill=\"currentColor\" fill-opacity=\"0.1\" /> <path d=\"M14 3.5V9h5.5M8.5 13h7M8.5 16.5h4.5\" />"},{"name":"company","svg":"<path d=\"M4 21V8h9v13M13 4h7v17M2 21h20M7 11h3M7 15h3M16 8h1M16 12h1M16 16h1\" />"},{"name":"industry","svg":"<path d=\"M3 20V9l6 4V9l6 4V4h5v16H3ZM7 17h1M12 17h1M17 17h1\" />"},{"name":"chart","svg":"<path d=\"M4 3v17h17M8 16v-5M13 16V7M18 16v-8\" />"},{"name":"sliders","svg":"<path d=\"M3 6h7m4 0h7M3 12h12m4 0h2M3 18h3m4 0h11M10 3v6M15 9v6M6 15v6\" />"},{"name":"slidersHorizontal","svg":"<line x1=\"4\" y1=\"8.5\" x2=\"9.5\" y2=\"8.5\" /> <line x1=\"14.5\" y1=\"8.5\" x2=\"20\" y2=\"8.5\" /> <circle cx=\"12\" cy=\"8.5\" r=\"2.25\" fill=\"currentColor\" fill-opacity=\"0.18\" /> <line x1=\"4\" y1=\"15.5\" x2=\"7.5\" y2=\"15.5\" /> <line x1=\"12.5\" y1=\"15.5\" x2=\"20\" y2=\"15.5\" /> <circle cx=\"10\" cy=\"15.5\" r=\"2.25\" fill=\"currentColor\" fill-opacity=\"0.18\" />"},{"name":"palette","svg":"<path d=\"M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8Z\" /> <circle cx=\"13.5\" cy=\"6.5\" r=\".75\" fill=\"currentColor\" stroke=\"none\" /> <circle cx=\"17.5\" cy=\"10.5\" r=\".75\" fill=\"currentColor\" stroke=\"none\" /> <circle cx=\"8.5\" cy=\"7.5\" r=\".75\" fill=\"currentColor\" stroke=\"none\" /> <circle cx=\"6.5\" cy=\"12.5\" r=\".75\" fill=\"currentColor\" stroke=\"none\" />"},{"name":"user","svg":"<circle cx=\"12\" cy=\"8\" r=\"4\" /> <path d=\"M4 20a8 8 0 0 1 16 0\" />"},{"name":"shield","svg":"<path d=\"M12 3 4.5 6.2v5.4c0 4.6 3.2 8.7 7.5 9.9 4.3-1.2 7.5-5.3 7.5-9.9V6.2L12 3Z\" fill=\"currentColor\" fill-opacity=\"0.1\" /> <path d=\"m9.5 12.2 1.8 1.8 3.4-3.6\" />"},{"name":"send","svg":"<path d=\"M22 2 11 13\" /> <path d=\"m22 2-7 20-4-9-9-4 20-7Z\" />"},{"name":"plug","svg":"<path d=\"M12 21v-4.5M9 8V3.5M15 8V3.5\" /> <path d=\"M6.5 8h11v4a5.5 5.5 0 0 1-11 0V8Z\" fill=\"currentColor\" fill-opacity=\"0.14\" />"},{"name":"spark","svg":"<path d=\"M12 2.5C12.7 8 16 11.3 21.5 12c-5.5.7-8.8 4-9.5 9.5-.7-5.5-4-8.8-9.5-9.5 5.5-.7 8.8-4 9.5-9.5Z\" />"},{"name":"cpu","svg":"<rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"2.5\" /> <rect x=\"9\" y=\"9\" width=\"6\" height=\"6\" rx=\"1\" /> <path d=\"M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 15h3M1 9h3M1 15h3\" />"},{"name":"flame","svg":"<path d=\"M12.2 3.2c.4 3.1-1.8 4.8-3.2 6.4A5.7 5.7 0 0 0 7 14a5 5 0 0 0 10 0c0-2.5-1.3-4.6-2.5-6.1-.4 1.3-1.2 2.1-2.1 2.4.6-2.1.5-4.6-.2-7.1Z\" fill=\"currentColor\" fill-opacity=\"0.16\" />"},{"name":"sun","svg":"<circle cx=\"12\" cy=\"12\" r=\"4\" /> <path d=\"M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41\" />"},{"name":"moon","svg":"<path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\" />"},{"name":"undo","svg":"<path d=\"M9 14 4 9l5-5\" /> <path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11\" />"},{"name":"folder","svg":"<path d=\"M3 6h7l2 3h9v11H3V6Z\" />"},{"name":"activity","svg":"<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"3\" fill=\"currentColor\" fill-opacity=\"0.08\" /> <path d=\"M6.5 12.5h2.4l1.6-4.2 2.8 7.2 1.7-3H17.5\" />"},{"name":"database","svg":"<ellipse cx=\"12\" cy=\"5\" rx=\"8\" ry=\"3\" /> <path d=\"M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7\" />"},{"name":"more","svg":"<circle cx=\"5\" cy=\"12\" r=\"1\" fill=\"currentColor\" stroke=\"none\" /> <circle cx=\"12\" cy=\"12\" r=\"1\" fill=\"currentColor\" stroke=\"none\" /> <circle cx=\"19\" cy=\"12\" r=\"1\" fill=\"currentColor\" stroke=\"none\" />"},{"name":"rename","svg":"<path d=\"M4 20h4l11-11-4-4L4 16v4ZM13 7l4 4\" />"},{"name":"trash","svg":"<path d=\"M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 11v6M14 11v6\" />"},{"name":"restore","svg":"<path d=\"M4 11a8 8 0 1 1 2 6M4 5v6h6\" />"},{"name":"copy","svg":"<rect x=\"9\" y=\"9\" width=\"12\" height=\"12\" rx=\"2\" /> <path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\" />"},{"name":"share","svg":"<path d=\"M10 14a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71\" /> <path d=\"M14 10a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71\" />"},{"name":"thumbUp","svg":"<path d=\"M7 10v12M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z\" />"},{"name":"thumbDown","svg":"<path d=\"M17 14V2M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z\" />"},{"name":"bookmark","svg":"<path d=\"M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z\" />"},{"name":"bookmarkFilled","svg":"<path d=\"M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z\" fill=\"currentColor\" />"},{"name":"save","svg":"<path d=\"M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z\" /> <path d=\"M8 3v5h7V3\" /> <line x1=\"8\" y1=\"15\" x2=\"16\" y2=\"15\" />"},{"name":"edit","svg":"<path d=\"M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7\" /> <path d=\"M18.375 2.625a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4Z\" />"},{"name":"checkCircle","svg":"<circle cx=\"12\" cy=\"12\" r=\"9\" /> <path d=\"m8.5 12.2 2.4 2.4 4.8-5.1\" />"},{"name":"warning","svg":"<path d=\"M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z\" /> <path d=\"M12 9v4\" /> <path d=\"M12 17h.01\" />"},{"name":"errorCircle","svg":"<circle cx=\"12\" cy=\"12\" r=\"9\" /> <path d=\"m15 9-6 6\" /> <path d=\"m9 9 6 6\" />"},{"name":"eye","svg":"<path d=\"M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z\" /> <circle cx=\"12\" cy=\"12\" r=\"3\" />"},{"name":"eyeOff","svg":"<path d=\"M9.88 9.88a3 3 0 1 0 4.24 4.24\" /> <path d=\"M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68\" /> <path d=\"M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61\" /> <line x1=\"2\" y1=\"2\" x2=\"22\" y2=\"22\" />"},{"name":"minus","svg":"<path d=\"M5 12h14\" />"},{"name":"redo","svg":"<path d=\"m15 14 5-5-5-5\" /> <path d=\"M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13\" />"},{"name":"chevronUp","svg":"<path d=\"m18 15-6-6-6 6\" />"},{"name":"chevronsUpDown","svg":"<path d=\"m7 15 5 5 5-5\" /> <path d=\"m7 9 5-5 5 5\" />"},{"name":"arrowLeft","svg":"<path d=\"M19 12H5m6 6-6-6 6-6\" />"},{"name":"upload","svg":"<path d=\"M12 15V3m-5 5 5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3\" />"},{"name":"externalLink","svg":"<path d=\"M15 3h6v6\" /> <path d=\"M10 14 21 3\" /> <path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\" />"},{"name":"filter","svg":"<polygon points=\"22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3\" />"},{"name":"arrowUpDown","svg":"<path d=\"M8 4v16m0-16-3.5 3.5M8 4l3.5 3.5M16 20V4m0 16-3.5-3.5M16 20l3.5-3.5\" />"},{"name":"maximize","svg":"<path d=\"M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7\" />"},{"name":"minimize","svg":"<path d=\"M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7\" />"},{"name":"play","svg":"<polygon points=\"6 4 20 12 6 20 6 4\" />"},{"name":"pause","svg":"<rect x=\"6\" y=\"4\" width=\"4\" height=\"16\" rx=\"1\" /> <rect x=\"14\" y=\"4\" width=\"4\" height=\"16\" rx=\"1\" />"},{"name":"star","svg":"<polygon points=\"12 2.5 14.9 8.6 21.5 9.5 16.7 14.1 17.9 20.7 12 17.5 6.1 20.7 7.3 14.1 2.5 9.5 9.1 8.6 12 2.5\" />"},{"name":"lock","svg":"<rect x=\"4\" y=\"11\" width=\"16\" height=\"10\" rx=\"2\" /> <path d=\"M8 11V7a4 4 0 0 1 8 0v4\" />"},{"name":"unlock","svg":"<rect x=\"4\" y=\"11\" width=\"16\" height=\"10\" rx=\"2\" /> <path d=\"M8 11V7a4 4 0 0 1 7.6-1.7\" />"},{"name":"key","svg":"<circle cx=\"7.5\" cy=\"15.5\" r=\"4.5\" /> <path d=\"m11 12 9.5-9.5M17 6l2.5 2.5M14.5 8.5 17 11\" />"},{"name":"bell","svg":"<path d=\"M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9\" /> <path d=\"M10.3 21a1.94 1.94 0 0 0 3.4 0\" />"},{"name":"clock","svg":"<circle cx=\"12\" cy=\"12\" r=\"9\" /> <path d=\"M12 7v5l3 2\" />"},{"name":"calendar","svg":"<rect x=\"3\" y=\"4\" width=\"18\" height=\"18\" rx=\"2\" /> <path d=\"M16 2v4M8 2v4M3 10h18\" />"},{"name":"trendingUp","svg":"<polyline points=\"22 7 13.5 15.5 8.5 10.5 2 17\" /> <polyline points=\"16 7 22 7 22 13\" />"},{"name":"trendingDown","svg":"<polyline points=\"22 17 13.5 8.5 8.5 13.5 2 7\" /> <polyline points=\"16 17 22 17 22 11\" />"},{"name":"briefcase","svg":"<rect x=\"3\" y=\"7\" width=\"18\" height=\"13\" rx=\"2\" /> <path d=\"M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\" />"},{"name":"table","svg":"<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\" /> <path d=\"M3 10h18M9 4v16\" />"},{"name":"code","svg":"<polyline points=\"16 18 22 12 16 6\" /> <polyline points=\"8 6 2 12 8 18\" />"},{"name":"signal","svg":"<circle cx=\"12\" cy=\"12\" r=\"2.2\" fill=\"currentColor\" stroke=\"none\" /> <circle cx=\"12\" cy=\"12\" r=\"5.5\" opacity=\"0.65\" /> <circle cx=\"12\" cy=\"12\" r=\"9\" opacity=\"0.32\" />"},{"name":"voiceWave","svg":"<path d=\"M4 13v-2M8 17V7M12 20V4M16 16V8M20 14v-4\" />"},{"name":"mic","svg":"<rect x=\"9\" y=\"2.5\" width=\"6\" height=\"11\" rx=\"3\" /> <path d=\"M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4M8.5 21h7\" />"},{"name":"micOff","svg":"<path d=\"M9 5.5a3 3 0 0 1 6 0v5\" /> <path d=\"M15 10.5a3 3 0 0 1-.4 1.5M5.5 10.5a6.5 6.5 0 0 0 10.4 5.2M12 17v4M8.5 21h7M2.5 2.5l19 19\" />"},{"name":"paperclip","svg":"<path d=\"m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48\" />"},{"name":"image","svg":"<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2.5\" /> <circle cx=\"8.5\" cy=\"9\" r=\"1.5\" /> <path d=\"m21 15.5-5-5L6 20\" />"},{"name":"zap","svg":"<path d=\"M13 2.5 4.5 13.5h6.5L10 21.5l9.5-11h-6.5L13 2.5Z\" />"}];
+    const I18N = {
+      zh: {
+        title: 'Research Workbench · UI 规范活体标本',
+        toggleThemeDark: '切浅色', toggleThemeLight: '切深色',
+        glassLiquid: '液态', glassFrosted: '磨砂', glassSolid: '实色',
+        contrastLabel: '对比度', glassOpLabel: '透光', glassOpFull: '液态玻璃不透明度',
+        part1: '第一部分 · 设计底座', part2: '第二部分 · 标准组件库',
+        navM1: '01 色彩与主题', navM2: '02 排版与数字', navM3: '03 材质与形状', navM4: '04 动效与滑块', navM5: '05 可用图标集 (122)',
+        navM6: '06 动作触发', navM7: '07 输入与表单', navM8: '08 导航与切换', navM9: '09 状态与反馈', navM10: '10 布局数据与浮层',
+        m1Title: '模块 1 · 色彩与主题系统', m1Sub: '90% 纯明暗 + 10% 主题色点睛 · 色系严格隔离', m1ChartLabel: '6 色图表序列（自动避让当前预设主色）',
+        m2Title: '模块 2 · 排版、数字与双语规范', tickBtn: '跳动测试', typeH1: '市场行情与宏观日历', typeH2: '氟化工周度价差跟踪',
+        typeBody: '前复权口径与主行情源同步，盘中每 30 秒静默增量刷新。', baseRegion: '地区', basePending: '待审', baseEmpty: '缺失占位',
+        m3Title: '模块 3 · 材质、形状与空间体系', m3Sub: '默认 Liquid 液态玻璃 · 6 档同心圆角 · 4px 间距阶梯',
+        glassLiquidDesc: '42% 透光 + 22px 折射 + 双层镜面光边 --glass-rim', glassFrostedDesc: '74% 柔雾磨砂 + 常规发丝边', glassSolidDesc: '零滤镜实色降级，纯明暗零开销', m3Radius: '同心圆角阶梯',
+        m4Title: '模块 4 · 动效、焦点、对比度与响应式', reducedMotionOff: '减弱动效：关', reducedMotionOn: '减弱动效：开',
+        m4Sliders: 'SL-3 连续精细滑块（支持双击或 ↺ 复位）', m4Focus: '键盘焦点环 & 文本选区（Tab 键或拖选测试）',
+        m4SelectionHint: '拖选这段文字即可核验 20% 主题色柔雾选区，Zinc 纯黑白模式下零刺眼蓝光。', focusTest1: 'Tab 焦点测试 A', focusTest2: 'Tab 焦点测试 B',
+        m5Title: '模块 5 · 可用图标集（122 枚标准图标）',
+        m6Title: '模块 6 · 动作触发（Actions）', m6Sub: '透明无框 + Hover 微雾 + scale(0.96) · 2 字核心动词',
+        btnSave: '保存', btnExport: '导出', btnCancel: '取消', btnDelete: '删除', btnDisabled: '禁用', btnRefresh: '刷新',
+        m7Title: '模块 7 · 输入与表单（Inputs & Forms）', m7Sub: 'B-1 无镜搜索 · 方案 A 柔槽 · 状态匹配眼 · Tight B 下拉 · 几何内核勾选',
+        searchToggle: '搜索', chk1: '静默增量刷新', chk2: '仅看核实信源', rad1: '前复权', rad2: '不复权',
+        m8Title: '模块 8 · 导航与切换（Navigation & Toggles）', m8Sub: '纯明暗分段 · T2 滑行下划线 · S-B 主轨点睛 · SW-1 32×18 开关',
+        segAll: '全部', segHold: '持仓', segWatch: '自选', tabOverview: '行情概览', tabNews: '核心快讯', tabReports: '机构研报', swLabel: 'SW-1 开关',
+        m8Rail: 'S-B 主侧栏（仅激活图标亮 --accent）& Icon Dock 悬停弹出', dockItem1: '市场看板', dockItem2: '宏观日历', dockItem3: '板块热力',
+        m9Title: '模块 9 · 状态与反馈（全站零圆点）', m9Sub: 'BG-3 纯字无框 · SB-3 发丝通栏 · 底部居中 Toast · 极细旋转环',
+        badgeAdmin: '管理员', badgeReady: '已就绪', badgePending: '待配置', badgeError: '连接异常', loadingLabel: '同步行情快照…',
+        sbInfo: 'SB-3 提示通栏：info 图标保持中性灰，与任意主题色严格隔离。', sbAction: '去配置',
+        sbWarn: '天软凭据尚未配置，当前仅展示已核实公开行情源。',
+        toastInfo: '触发 Info Toast', toastSuccess: '触发 Success Toast', toastWarn: '触发 Warning Toast', toastError: '触发 Error Toast（常驻 ×）',
+        m10Title: '模块 10 · 布局、数据与浮层', openModal: '打开液态弹窗',
+        kpi1: '沪深 300', kpi2: '组合回撤', kpi3: '核实信源', kpi4: '未覆盖指标',
+        m10Table: '无框数据表（数值表头排序箭头置左 + 悬停显形行操作）', colCode: '代码', colName: '标的', colPrice: '现价', colPct: '涨跌幅', colAct: '操作', actEdit: '编辑',
+        m10Handle: 'H-1a 无接缝光刃边缘折叠柄（悬停折弯为 < / >，点击收起侧栏）',
+        splitSide: '次级目录栏 · 点击右侧细光刃可收起/展开。', splitMain: '主研究画布区 · 零冗余按钮，悬停分栏线即现微光折叠手柄。',
+        modalTitle: '紧凑液态弹窗', modalBody: '基于原生 <dialog> Top Layer，液态玻璃折射 + 双层高光边，底部操作区保持无分割横线轻盈收尾。',
+        copiedToast: '已复制图标名：'
+      },
+      en: {
+        title: 'Research Workbench · Live UI Specimen',
+        toggleThemeDark: 'Light', toggleThemeLight: 'Dark',
+        glassLiquid: 'Liquid', glassFrosted: 'Frosted', glassSolid: 'Solid',
+        contrastLabel: 'Contrast', glassOpLabel: 'Glass', glassOpFull: 'Liquid Glass Opacity',
+        part1: 'Part 1 · Design Foundations', part2: 'Part 2 · Standard Components',
+        navM1: '01 Color & Themes', navM2: '02 Typography & Numerics', navM3: '03 Surface & Shape', navM4: '04 Motion & Sliders', navM5: '05 Iconography (122)',
+        navM6: '06 Actions', navM7: '07 Inputs & Forms', navM8: '08 Navigation & Toggles', navM9: '09 Feedback & Status', navM10: '10 Layout & Overlays',
+        m1Title: 'Module 1 · Color & Theme System', m1Sub: '90% Pure Luminance + 10% Accent · Strict Color Isolation', m1ChartLabel: '6-Series Chart Palette (Hue De-collided per Preset)',
+        m2Title: 'Module 2 · Typography, Numerics & Bilingual', tickBtn: 'Tick Test', typeH1: 'Market Quotes & Macro Calendar', typeH2: 'Fluorochemical Weekly Spread Tracker',
+        typeBody: 'Forward-adjusted prices sync silently every 30 seconds without clearing existing views.', baseRegion: 'Regions', basePending: 'Pending', baseEmpty: 'Empty Placeholder',
+        m3Title: 'Module 3 · Surface, Shape & Spacing', m3Sub: 'Default Liquid Glass · 6 Concentric Radii · 4px Grid',
+        glassLiquidDesc: '42% opacity + 22px blur + dual specular rim (--glass-rim)', glassFrostedDesc: '74% frosted veil + hairline edge', glassSolidDesc: 'Zero-filter solid fallback for low-power mode', m3Radius: 'Concentric Radius Scale',
+        m4Title: 'Module 4 · Motion, Focus, Contrast & Responsive', reducedMotionOff: 'Reduced Motion: Off', reducedMotionOn: 'Reduced Motion: On',
+        m4Sliders: 'SL-3 Continuous 1% Sliders (Double-click or ↺ to reset)', m4Focus: 'Focus-Visible Ring & Selection (Tab or select text)',
+        m4SelectionHint: 'Select this text to verify the 20% accent selection wash — zero stray blue in Zinc monochrome.', focusTest1: 'Tab Focus A', focusTest2: 'Tab Focus B',
+        m5Title: 'Module 5 · Standard Icon Library (122 Icons)',
+        m6Title: 'Module 6 · Actions', m6Sub: 'Borderless + Hover Wash + scale(0.96) · Concise Verbs',
+        btnSave: 'Save', btnExport: 'Export', btnCancel: 'Cancel', btnDelete: 'Delete', btnDisabled: 'Disabled', btnRefresh: 'Refresh',
+        m7Title: 'Module 7 · Inputs & Forms', m7Sub: 'B-1 Lensless Search · Soft Well · State-Matched Eye · Tight B Select · Geometric Core',
+        searchToggle: 'Search', chk1: 'Silent incremental refresh', chk2: 'Verified sources only', rad1: 'Forward-adj', rad2: 'Unadjusted',
+        m8Title: 'Module 8 · Navigation & Toggles', m8Sub: 'Pure Luminance Segmented · T2 Gliding Underline · S-B Rail · SW-1 32×18',
+        segAll: 'All', segHold: 'Holdings', segWatch: 'Watchlist', tabOverview: 'Overview', tabNews: 'Newsflash', tabReports: 'Reports', swLabel: 'SW-1 Switch',
+        m8Rail: 'S-B Primary Rail (Active Icon Accent Only) & Hover Icon Dock', dockItem1: 'Market Board', dockItem2: 'Macro Calendar', dockItem3: 'Sector Heatmap',
+        m9Title: 'Module 9 · Feedback & Status (Zero Dots)', m9Sub: 'BG-3 Pure Text · SB-3 Hairline Strip · Bottom-Centered Toast · Thin Spinner',
+        badgeAdmin: 'Admin', badgeReady: 'Ready', badgePending: 'Setup Needed', badgeError: 'Error', loadingLabel: 'Syncing snapshot…',
+        sbInfo: 'SB-3 Info Strip: neutral gray icon stays strictly isolated from every theme preset.', sbAction: 'Configure',
+        sbWarn: 'TinySoft credentials not configured; showing verified public feeds only.',
+        toastInfo: 'Info Toast', toastSuccess: 'Success Toast', toastWarn: 'Warning Toast', toastError: 'Error Toast (Pinned ×)',
+        m10Title: 'Module 10 · Layout, Data & Overlays', openModal: 'Open Liquid Modal',
+        kpi1: 'CSI 300', kpi2: 'Drawdown', kpi3: 'Verified Feeds', kpi4: 'Uncovered',
+        m10Table: 'Borderless DataTable (Left Sort Arrow on Numeric Headers + Hover Row Actions)', colCode: 'Ticker', colName: 'Security', colPrice: 'Last', colPct: 'Change', colAct: 'Actions', actEdit: 'Edit',
+        m10Handle: 'H-1a Seamless Light-Blade Edge Handle (Hover bends < / >, click collapses)',
+        splitSide: 'Secondary drawer · click the thin light-blade handle to collapse/expand.', splitMain: 'Main research canvas · zero clutter, subtle blade bends smoothly on hover.',
+        modalTitle: 'Compact Liquid Modal', modalBody: 'Native <dialog> Top Layer with Liquid Glass refraction, dual specular rim, and borderless compact footer.',
+        copiedToast: 'Copied icon: '
+      }
+    };
+
+    let lang = 'zh';
+    const root = document.documentElement;
+
+    function updateSliderFill(el) {
+      const min = Number(el.min), max = Number(el.max), val = Number(el.value);
+      const pct = ((val - min) / (max - min)) * 100;
+      el.style.setProperty('--pct', pct + '%');
+    }
+
+    function applyContrast(val) {
+      const clamped = Math.max(80, Math.min(130, Math.round(Number(val) || 100)));
+      const factor = clamped / 100;
+      if (clamped === 100) {
+        delete root.dataset.contrastCustom;
+        root.style.removeProperty('--rwb-line-mix');
+        root.style.removeProperty('--rwb-control-line-mix');
+        root.style.removeProperty('--rwb-muted-mix');
+      } else {
+        root.dataset.contrastCustom = 'on';
+        root.style.setProperty('--rwb-line-mix', Math.round(Math.max(4, Math.min(34, 11 * factor))) + '%');
+        root.style.setProperty('--rwb-control-line-mix', Math.round(Math.max(8, Math.min(46, 18 * factor))) + '%');
+        root.style.setProperty('--rwb-muted-mix', Math.round(Math.max(38, Math.min(82, 58 * factor))) + '%');
+      }
+      ['sl-contrast', 'sl-contrast-2'].forEach((id) => {
+        const el = document.getElementById(id);
+        el.value = String(clamped);
+        updateSliderFill(el);
+      });
+      document.getElementById('val-contrast').textContent = clamped + '%';
+      document.getElementById('val-contrast-2').textContent = clamped + '%';
+    }
+
+    function applyGlassOpacity(val) {
+      const clamped = Math.max(30, Math.min(100, Math.round(Number(val) || 42)));
+      root.style.setProperty('--rwb-glass-opacity', clamped + '%');
+      root.style.setProperty('--rwb-glass-blur', Math.max(8, Math.round(24 - (clamped - 30) * 0.16)) + 'px');
+      ['sl-glass', 'sl-glass-2'].forEach((id) => {
+        const el = document.getElementById(id);
+        el.value = String(clamped);
+        updateSliderFill(el);
+      });
+      document.getElementById('val-glass').textContent = clamped + '%';
+      document.getElementById('val-glass-2').textContent = clamped + '%';
+    }
+
+    function applyLang() {
+      const dict = I18N[lang];
+      root.lang = lang === 'zh' ? 'zh-CN' : 'en';
+      document.querySelectorAll('[data-i18n]').forEach((el) => {
+        const key = el.getAttribute('data-i18n');
+        if (dict[key]) el.textContent = dict[key];
+      });
+      document.getElementById('btn-theme').textContent = root.dataset.theme === 'dark' ? dict.toggleThemeDark : dict.toggleThemeLight;
+      document.getElementById('btn-motion').textContent = root.dataset.motion === 'reduced' ? dict.reducedMotionOn : dict.reducedMotionOff;
+      document.getElementById('btn-lang').textContent = lang === 'zh' ? 'EN' : '中文';
+      const isCn = root.dataset.marketColor !== 'intl';
+      document.getElementById('btn-market').textContent = lang === 'zh' ? (isCn ? 'CN 红涨绿跌' : 'Intl 绿涨红跌') : (isCn ? 'CN Red-Up' : 'Intl Green-Up');
+      syncT2Underline();
+    }
+
+    /* Controls wiring */
+    document.getElementById('btn-theme').addEventListener('click', () => {
+      root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      applyLang();
+    });
+    document.getElementById('preset-group').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-preset]');
+      if (!btn) return;
+      const preset = btn.dataset.preset;
+      if (preset === 'zinc') delete root.dataset.themePreset;
+      else root.dataset.themePreset = preset;
+      document.querySelectorAll('#preset-group [data-preset]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+    });
+    document.getElementById('glass-group').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-glass-btn]');
+      if (!btn) return;
+      root.dataset.glass = btn.dataset.glassBtn;
+      document.querySelectorAll('#glass-group [data-glass-btn]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+    });
+    ['sl-contrast', 'sl-contrast-2'].forEach((id) => {
+      const el = document.getElementById(id);
+      el.addEventListener('input', () => applyContrast(el.value));
+      el.addEventListener('dblclick', () => applyContrast(100));
+    });
+    document.getElementById('rst-contrast').addEventListener('click', () => applyContrast(100));
+    ['sl-glass', 'sl-glass-2'].forEach((id) => {
+      const el = document.getElementById(id);
+      el.addEventListener('input', () => applyGlassOpacity(el.value));
+      el.addEventListener('dblclick', () => applyGlassOpacity(42));
+    });
+    document.getElementById('rst-glass').addEventListener('click', () => applyGlassOpacity(42));
+    document.getElementById('btn-market').addEventListener('click', () => {
+      root.dataset.marketColor = root.dataset.marketColor === 'intl' ? 'cn' : 'intl';
+      applyLang();
+    });
+    document.getElementById('btn-lang').addEventListener('click', () => {
+      lang = lang === 'zh' ? 'en' : 'zh';
+      applyLang();
+    });
+    document.getElementById('btn-motion').addEventListener('click', () => {
+      if (root.dataset.motion === 'reduced') delete root.dataset.motion;
+      else root.dataset.motion = 'reduced';
+      document.getElementById('btn-motion').setAttribute('aria-pressed', String(root.dataset.motion === 'reduced'));
+      applyLang();
+    });
+
+    /* Numeric font switcher */
+    const NUM_FONTS = {
+      sans: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif",
+      din: "'DIN Alternate', 'SF Pro Text', sans-serif",
+      'sf-mono': "'SF Mono', ui-monospace, Menlo, monospace",
+      menlo: "Menlo, ui-monospace, monospace"
+    };
+    document.getElementById('numfont-group').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-numfont]');
+      if (!btn) return;
+      root.style.setProperty('--font-num', NUM_FONTS[btn.dataset.numfont]);
+      document.querySelectorAll('#numfont-group [data-numfont]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+    });
+    let tickTimer = null;
+    document.getElementById('btn-tick').addEventListener('click', () => {
+      if (tickTimer) { clearInterval(tickTimer); tickTimer = null; return; }
+      let count = 0;
+      tickTimer = setInterval(() => {
+        const delta = (Math.random() - 0.45) * 4;
+        const p = (24.68 + delta).toFixed(2);
+        const pct = (3.42 + delta).toFixed(2);
+        const pctEl = document.getElementById('tick-pct');
+        document.getElementById('tick-price').textContent = p;
+        pctEl.textContent = (Number(pct) >= 0 ? '+' : '') + pct + '%';
+        pctEl.className = 'sp-num ' + (Number(pct) >= 0 ? 'sp-up' : 'sp-down');
+        document.getElementById('tick-kpi').textContent = (18.42 + delta).toFixed(2) + '%';
+        if (++count >= 12) { clearInterval(tickTimer); tickTimer = null; }
+      }, 220);
+    });
+
+    /* Icons Grid */
+    const iconGrid = document.getElementById('icon-grid');
+    function renderIcons(q = '') {
+      const term = q.trim().toLowerCase();
+      const list = term ? ICONS.filter((i) => i.name.toLowerCase().includes(term)) : ICONS;
+      iconGrid.innerHTML = list.map((i) =>
+        '<button class="sp-icon-cell" type="button" data-icon-name="' + i.name + '" title="' + i.name + '">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">' + i.svg + '</svg>' +
+        '<span>' + i.name + '</span></button>'
+      ).join('');
+    }
+    renderIcons();
+    document.getElementById('icon-filter').addEventListener('input', (e) => renderIcons(e.target.value));
+    iconGrid.addEventListener('click', (e) => {
+      const cell = e.target.closest('[data-icon-name]');
+      if (!cell) return;
+      const name = cell.dataset.iconName;
+      navigator.clipboard?.writeText(name).catch(() => {});
+      showToast(I18N[lang].copiedToast + name, 'success');
+    });
+
+    /* Interactive Components */
+    document.getElementById('btn-refresh-demo').addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      btn.setAttribute('data-loading', 'true');
+      setTimeout(() => btn.removeAttribute('data-loading'), 900);
+    });
+    document.getElementById('btn-copy-demo').addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      btn.innerHTML = '<svg style="width:14px;height:14px;color:var(--color-success)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>';
+      showToast(lang === 'zh' ? '已复制令牌' : 'Token copied', 'success');
+      setTimeout(() => {
+        btn.innerHTML = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+      }, 1400);
+    });
+
+    /* B-1 Search */
+    document.getElementById('btn-b1-toggle').addEventListener('click', () => {
+      const box = document.getElementById('b1-search');
+      box.classList.toggle('is-open');
+      if (box.classList.contains('is-open')) box.querySelector('input').focus();
+    });
+
+    /* State-Matched SecretInput Eye */
+    const EYE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px"><path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.8"/></svg>';
+    const EYE_OFF_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.2 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3.8 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><path d="M2 2l20 20"/></svg>';
+    const secretInput = document.getElementById('secret-demo');
+    const secretEye = document.getElementById('btn-secret-eye');
+    function syncEye() { secretEye.innerHTML = secretInput.type === 'text' ? EYE_SVG : EYE_OFF_SVG; }
+    syncEye();
+    secretEye.addEventListener('click', () => {
+      secretInput.type = secretInput.type === 'password' ? 'text' : 'password';
+      syncEye();
+    });
+
+    /* Tight B Select */
+    const selBtn = document.getElementById('btn-select-demo');
+    const selMenu = document.getElementById('select-demo-menu');
+    selBtn.addEventListener('click', (e) => { e.stopPropagation(); selMenu.classList.toggle('is-open'); });
+    selMenu.addEventListener('click', (e) => {
+      const opt = e.target.closest('.sp-select-item');
+      if (!opt) return;
+      document.getElementById('select-demo-label').textContent = opt.dataset.val;
+      selMenu.querySelectorAll('.sp-select-item').forEach((o) => o.setAttribute('aria-selected', String(o === opt)));
+      selMenu.classList.remove('is-open');
+    });
+    document.addEventListener('click', () => selMenu.classList.remove('is-open'));
+
+    /* SegmentedControl & T2 Tabs & SW-1 */
+    document.getElementById('seg-demo').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-seg]');
+      if (!btn) return;
+      document.querySelectorAll('#seg-demo [data-seg]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+    });
+    function syncT2Underline() {
+      const active = document.querySelector('#tabs-t2 [aria-selected="true"]');
+      const line = document.getElementById('tabs-t2-line');
+      if (!active || !line) return;
+      line.style.width = active.offsetWidth + 'px';
+      line.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+    }
+    document.getElementById('tabs-t2').addEventListener('click', (e) => {
+      const tab = e.target.closest('[role="tab"]');
+      if (!tab) return;
+      document.querySelectorAll('#tabs-t2 [role="tab"]').forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
+      syncT2Underline();
+    });
+    document.getElementById('sw1-demo').addEventListener('click', (e) => {
+      const cur = e.currentTarget.getAttribute('aria-checked') === 'true';
+      e.currentTarget.setAttribute('aria-checked', String(!cur));
+    });
+
+    /* Bottom-Centered Liquid Glass Toast */
+    const TOAST_ICONS = {
+      info: '<svg style="color:var(--muted)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r="0.8" fill="currentColor" stroke="none"/></svg>',
+      success: '<svg style="color:var(--color-success)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>',
+      warning: '<svg style="color:var(--color-warning)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4M12 17h.01"/></svg>',
+      error: '<svg style="color:var(--color-danger)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/></svg>'
+    };
+    function showToast(msg, tone = 'info') {
+      const host = document.getElementById('toast-host');
+      const item = document.createElement('div');
+      item.className = 'sp-toast-item';
+      item.innerHTML = TOAST_ICONS[tone] + '<span>' + msg + '</span>' + (tone === 'error' ? '<button type="button" style="border:0;background:transparent;color:var(--muted);cursor:pointer;padding:0 0.2rem">×</button>' : '');
+      host.appendChild(item);
+      if (tone === 'error') {
+        item.querySelector('button').addEventListener('click', () => item.remove());
+      } else {
+        setTimeout(() => item.remove(), 2600);
+      }
+    }
+    document.querySelectorAll('[data-toast]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tone = btn.dataset.toast;
+        const msgs = {
+          info: lang === 'zh' ? '正在同步行情快照…' : 'Syncing market snapshot…',
+          success: lang === 'zh' ? '设置已保存生效' : 'Settings saved',
+          warning: lang === 'zh' ? '部分源尚未配置凭据' : 'Some feeds require credentials',
+          error: lang === 'zh' ? '上游接口连接超时（点击 × 关闭）' : 'Upstream timeout (click × to dismiss)'
+        };
+        showToast(msgs[tone], tone);
+      });
+    });
+
+    /* H-1a Edge Handle & Compact GlassModal */
+    const edgeBtn = document.getElementById('edge-handle-demo');
+    edgeBtn.addEventListener('click', () => {
+      const split = document.getElementById('split-demo');
+      const collapsed = split.classList.toggle('is-collapsed');
+      edgeBtn.setAttribute('aria-expanded', String(!collapsed));
+    });
+    const modal = document.getElementById('specimen-modal');
+    document.getElementById('btn-open-modal').addEventListener('click', () => modal.showModal());
+    document.getElementById('btn-close-modal').addEventListener('click', () => modal.close());
+    document.getElementById('btn-ok-modal').addEventListener('click', () => { modal.close(); showToast(lang === 'zh' ? '已保存变更' : 'Changes saved', 'success'); });
+
+    /* Init */
+    applyContrast(100);
+    applyGlassOpacity(42);
+    applyLang();
+  </script>
+</body>
+</html>

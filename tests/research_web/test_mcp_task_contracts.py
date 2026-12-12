@@ -1303,3 +1303,35 @@ class DatahubContractOwnershipAndFixesTests(unittest.TestCase):
         for dom in directory["domains"]:
             for entry in dom["tools"]:
                 self.assertEqual(entry["availability"], tool_availability(entry["name"]))
+
+    def test_frontend_datahub_tool_calls_match_canonical_tasks(self):
+        import re
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[2]
+        canonical = set(TASKS.keys())
+        patterns = (
+            re.compile(r"""callTool\(\s*['"]([a-z][a-z0-9_]+)['"]"""),
+            re.compile(r"""executeDataTool\([^,]+,\s*['"]([a-z][a-z0-9_]+)['"]"""),
+            re.compile(r"""tool:\s*['"]([a-z][a-z0-9_]+)['"]"""),
+            re.compile(r"""/data/tools/([a-z][a-z0-9_]+)/execute"""),
+        )
+        missing: list[str] = []
+        for folder in (
+            root / "app/research_web/ui",
+            root / "app/research_web/ui_frontend/src",
+        ):
+            for path in sorted(folder.rglob("*")):
+                if (
+                    not path.is_file()
+                    or path.suffix not in {".mjs", ".js", ".ts", ".tsx"}
+                    or "shell-dist" in path.parts
+                ):
+                    continue
+                text = path.read_text(encoding="utf-8", errors="replace")
+                for pattern in patterns:
+                    for match in pattern.finditer(text):
+                        tool_name = match.group(1)
+                        if tool_name not in canonical:
+                            missing.append(f"{path.relative_to(root)}:{tool_name}")
+        self.assertEqual(sorted(set(missing)), [])

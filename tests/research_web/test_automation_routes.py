@@ -687,14 +687,19 @@ def test_delivery_channel_routes_blocked_in_tenant_mode(tmp_path, monkeypatch):
     monkeypatch.setenv("RWB_TENANT_GATEWAY_KEY_FILE", str(key_file))
     service = ResearchService(NativeFixture(), Store(tmp_path))
     with TestClient(create_app(service)) as web:
+        # Missing gateway key is still rejected fail-closed.
+        assert web.delete("/api/research/delivery-channels/ch-1").status_code == 403
         headers = {"X-RWB-Tenant-Gateway-Key": "k" * 32, "X-Research-User-Action": "?1"}
+        # Authenticated tenant owns isolated delivery channels (missing channel -> 404, not 403),
+        # while host automations remain blocked in tenant mode.
         assert (
-            web.delete("/api/research/delivery-channels/ch-1", headers=headers).status_code == 403
+            web.delete("/api/research/delivery-channels/ch-1", headers=headers).status_code == 404
         )
         assert (
             web.post("/api/research/delivery-channels/ch-1/test", headers=headers).status_code
-            == 403
+            == 404
         )
+        assert web.get("/api/research/automations", headers=headers).status_code == 403
 
 
 def test_delivery_channel_test_does_not_leak_url_or_query_token_in_httpx_info_logs(

@@ -409,12 +409,14 @@ export function mountGlobalQuickSearch({
     key === 'SSE' ? '000001.SH' : key === 'CSI300' ? '000300.SH' : key === 'CHINEXT' ? '399006.SZ' : key
   );
 
-  const renderIndices = (indices) => {
+  const renderIndices = (indices, { bridgeOffline = false } = {}) => {
     if (!indicesTrack || disposed) return;
     if (!indices.length) {
       lastIndexSig = '';
       indicesTrack.classList.remove('is-scrolling');
-      indicesTrack.innerHTML = '<span class="rwb-dock-placeholder">暂未取得全球主要指数，点右侧刷新重试</span>';
+      indicesTrack.innerHTML = bridgeOffline
+        ? '<a class="rwb-dock-placeholder" href="#/settings/data">未连接本机数据源 · 前往「设置 → 数据源」一键连接</a>'
+        : '<span class="rwb-dock-placeholder">暂未取得全球主要指数，点右侧刷新重试</span>';
       return;
     }
     const sig = indices.map((item) => dockSymbolFor(item.key)).join(',');
@@ -460,11 +462,13 @@ export function mountGlobalQuickSearch({
     indicesTrack.innerHTML = `<div class="rwb-dock-segment">${segmentHtml}</div><div class="rwb-dock-segment" aria-hidden="true">${segmentHtml}</div>`;
   };
 
-  const renderNews = (newsItems) => {
+  const renderNews = (newsItems, { bridgeOffline = false } = {}) => {
     if (!newsTrack || disposed) return;
     if (!newsItems.length) {
       newsTrack.classList.remove('is-scrolling');
-      newsTrack.innerHTML = '<span class="rwb-dock-placeholder">暂无热点快讯</span>';
+      newsTrack.innerHTML = bridgeOffline
+        ? '<span class="rwb-dock-placeholder">连接本机数据源后自动同步热点快讯</span>'
+        : '<span class="rwb-dock-placeholder">暂无热点快讯</span>';
       return;
     }
     const renderItem = (item) => {
@@ -587,6 +591,13 @@ export function mountGlobalQuickSearch({
       ]);
       if (disposed || signal.aborted) return;
 
+      const isBridgeOfflineErr = (result) =>
+        result.status === 'rejected' &&
+        (result.reason?.code === 'local_data_bridge_offline' ||
+          result.reason?.code === 'local_data_bridge_required');
+      const bridgeOffline =
+        isBridgeOfflineErr(globalRes) || isBridgeOfflineErr(coreRes) || isBridgeOfflineErr(newsRes);
+
       const globalRows = globalRes.status === 'fulfilled' ? globalRes.value.rows : [];
       const coreRows = coreRes.status === 'fulfilled' ? coreRes.value.rows : [];
       if (
@@ -597,20 +608,22 @@ export function mountGlobalQuickSearch({
       }
       const indices = normalizeTickerIndices(globalRows, coreRows);
       if (indices.length || !indicesTrack?.classList.contains('is-scrolling')) {
-        renderIndices(indices);
+        renderIndices(indices, { bridgeOffline });
       }
       idxOk = indices.length > 0;
 
       const newsRows = newsRes.status === 'fulfilled' ? newsRes.value.rows : [];
       const newsItems = normalizeTickerNews(newsRows, 20);
       if (newsItems.length || !newsTrack?.classList.contains('is-scrolling')) {
-        renderNews(newsItems);
+        renderNews(newsItems, { bridgeOffline });
       }
       newsOk = newsItems.length > 0;
 
       const stamp = formatShanghaiClock();
       if (idxOk || newsOk) {
         setSignalState('live', `已同步 · ${stamp}`);
+      } else if (bridgeOffline) {
+        setSignalState('degraded', '未连接本机数据源 · 前往「账号与设备」下载启动包');
       } else {
         setSignalState('degraded', `同步未返回数据 · ${stamp}`);
       }

@@ -13,6 +13,7 @@ import importlib.metadata
 import importlib.util
 import json
 import logging
+import math
 import os
 import platform
 import re
@@ -64,6 +65,18 @@ def parser() -> argparse.ArgumentParser:
             command.add_argument("--port", type=int, default=8089)
             command.add_argument(
                 "--max-instances", type=int, choices=tuple(range(1, 11)), default=2
+            )
+            command.add_argument(
+                "--idle-timeout",
+                type=float,
+                default=None,
+                help="空闲自动休眠秒数（默认 1800，0 表示禁用）",
+            )
+            command.add_argument(
+                "--lru-evict",
+                action=argparse.BooleanOptionalAction,
+                default=None,
+                help="满槽位时淘汰最久空闲租户",
             )
         else:
             command.add_argument("--source", type=Path)
@@ -529,6 +542,38 @@ def _origin(origin: str) -> str:
         raise ServerCommandError("server_origin_invalid") from exc
 
 
+def _resolve_idle_timeout(explicit: float | None) -> float | None:
+    if explicit is not None:
+        val = float(explicit)
+        if not math.isfinite(val) or val < 0:
+            raise ServerCommandError("server_configuration_invalid")
+        return None if val == 0 else val
+    raw = os.environ.get("RWB_IDLE_TIMEOUT_SECONDS")
+    if raw is None or not raw.strip():
+        return 1800.0
+    try:
+        val = float(raw.strip())
+    except ValueError as exc:
+        raise ServerCommandError("server_configuration_invalid") from exc
+    if not math.isfinite(val) or val < 0:
+        raise ServerCommandError("server_configuration_invalid")
+    return None if val == 0 else val
+
+
+def _resolve_lru_evict(explicit: bool | None) -> bool:
+    if explicit is not None:
+        return bool(explicit)
+    raw = os.environ.get("RWB_LRU_EVICT")
+    if raw is None or not raw.strip():
+        return True
+    normalized = raw.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ServerCommandError("server_configuration_invalid")
+
+
 def _serve(arguments: argparse.Namespace, root: Path) -> int:
     if platform.system() != "Darwin":
         raise ServerCommandError("server_platform_unsupported")
@@ -555,6 +600,8 @@ def _serve(arguments: argparse.Namespace, root: Path) -> int:
             raise ServerCommandError(str(exc)) from exc
     if not 1 <= arguments.port <= 65535:
         raise ServerCommandError("server_port_invalid")
+    idle_timeout_seconds = _resolve_idle_timeout(arguments.idle_timeout)
+    evict_lru_on_capacity = _resolve_lru_evict(arguments.lru_evict)
     if not arguments.service_only:
         if (
             arguments.node is None
@@ -583,6 +630,8 @@ def _serve(arguments: argparse.Namespace, root: Path) -> int:
             service_only=arguments.service_only,
             gateway_url=f"http://127.0.0.1:{arguments.port}",
             gateway_host=urlsplit(origin).netloc.lower(),
+            idle_timeout_seconds=idle_timeout_seconds,
+            evict_lru_on_capacity=evict_lru_on_capacity,
         )
         pool = RuntimePool(config)
         try:

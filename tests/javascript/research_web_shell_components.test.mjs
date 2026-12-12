@@ -560,6 +560,12 @@ test('all 13 shell primitives are exported and shell.css obeys strict token rule
       assert.ok(definedVars.has(match[1]), `Unresolved CSS variable without fallback in shell.css: ${match[1]}`);
     }
   }
+
+  // Option A (Linear/macOS borderless raised keycap glider) SegmentedControl standard
+  assert.match(componentsSrc, /export function SegmentedControl\([\s\S]*?gliding\s*=\s*true/);
+  assert.match(shellCss, /\.rwb-segments\s*>\s*div\s*\{[\s\S]*?border-radius:\s*var\(--radius-md\);/);
+  assert.match(shellCss, /\.rwb-glider-pill\s*\{[\s\S]*?border-radius:\s*var\(--radius-sm\);[\s\S]*?border:\s*0;/);
+  assert.match(shellCss, /\.rwb-segments input:checked \+ span\s*\{[\s\S]*?color:\s*var\(--text\);[\s\S]*?border:\s*0;/);
 });
 
 test('all 13 shell primitives mount in React 19 with full ARIA, className merging, and keyboard behavior', async (t) => {

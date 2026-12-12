@@ -799,3 +799,4 @@ A 股 MCP 工具拆分新增的八个参考页登记在 `documentation_paths()`�
 > **2026-12-11（市场全景/资产 F9/全局外观与盘前兜底同步 PR 1）：`scripts/select_ci_pytest_shard.py` 登记新增 `test_datahub_preopen_fallback.py`（`FULL_CI_SELECTORS` 301 → 302），复用既有 4 路分片拓扑，不新增 job、runner、依赖或超时。**
 > **2026-12-11（情报中心与深度研报检索升级 PR 2）：`scripts/select_ci_pytest_shard.py` 登记新增 `test_opinions.py`（`FULL_CI_SELECTORS` 302 → 303），复用既有 4 路分片拓扑，不新增 job、runner、依赖或超时。**
 > **2026-12-11（固定报告工作台与外部 Harness 编排 PR 3）：`scripts/select_ci_pytest_shard.py` 登记新增 `test_report_workflow_external_harness.py`（`FULL_CI_SELECTORS` 303 → 304），`scripts/ci_scope.py` 补充精确映射，复用既有 4 路分片拓扑，不新增 job、runner、依赖或超时。**
+> **2026-12-13（多用户治理/安全审计/统一日历与全站 UI 精修）：`scripts/select_ci_pytest_shard.py` 登记新增 9 份测试模块（`FULL_CI_SELECTORS` 304 → 313），`scripts/ci_scope.py` 补充 `discovery/` 与 `mcp_facade/` 直接导入映射，复用既有 4 路分片拓扑，不新增 job、runner、依赖或超时。**

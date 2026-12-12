@@ -510,9 +510,13 @@ async def test_tenant_requires_gateway_key_and_rejects_native_and_ssrf(tmp_path,
             await tenant_policy.check_request(request(path, headers=headers))
         ).status_code == 403
     bad = json.dumps({"provider": "openai-compatible", "base_url": "http://127.0.0.1"}).encode()
+    restricted_headers = [
+        *headers,
+        (tenant_policy.ALLOW_CUSTOM_MODELS_HEADER.lower().encode(), b"0"),
+    ]
     assert (
         await tenant_policy.check_request(
-            request("/api/research/runtime/model", "PUT", headers, bad)
+            request("/api/research/runtime/model", "PUT", restricted_headers, bad)
         )
     ).status_code == 403
     good = json.dumps(
@@ -520,7 +524,7 @@ async def test_tenant_requires_gateway_key_and_rejects_native_and_ssrf(tmp_path,
     ).encode()
     assert (
         await tenant_policy.check_request(
-            request("/api/research/runtime/model", "PUT", headers, good)
+            request("/api/research/runtime/model", "PUT", restricted_headers, good)
         )
         is None
     )
@@ -848,3 +852,38 @@ async def test_service_only_cold_web_and_frozen_mcp_read(tmp_path, attached):
             if guard is not None:
                 os.close(guard)
     assert not (state / "owner.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_non_primary_tenant_uses_private_credential_home_outside_data_root(
+    tmp_path, fake_processes, monkeypatch
+):
+    from app.research_web.credential_backend import (
+        PrivateFileCredentialBackend,
+        default_credential_backend,
+    )
+
+    pool = runtime.RuntimePool(config(tmp_path))
+    alice, bob = str(uuid4()), str(uuid4())
+    try:
+        await pool.backend_for(alice)
+        await pool.backend_for(bob)
+        envs = {
+            item.kwargs["env"]["RWB_TENANT_USER"]: item.kwargs["env"]
+            for item in fake_processes
+            if "RWB_TENANT_USER" in item.kwargs.get("env", {})
+        }
+        alice_cred = Path(envs[alice]["RESEARCH_CREDENTIAL_HOME"])
+        bob_cred = Path(envs[bob]["RESEARCH_CREDENTIAL_HOME"])
+        assert alice_cred == tmp_path / "server/users" / alice / "credentials"
+        assert bob_cred == tmp_path / "server/users" / bob / "credentials"
+        assert alice_cred != bob_cred
+        assert not str(alice_cred).startswith(envs[alice]["RESEARCH_DATA_HOME"])
+        assert (alice_cred.stat().st_mode & 0o777) == 0o700
+        monkeypatch.setenv("RESEARCH_CREDENTIAL_HOME", str(alice_cred))
+        backend = default_credential_backend()
+        assert isinstance(backend, PrivateFileCredentialBackend)
+        backend.set_password("rwb-test", "tenant-key", "secret-val")
+        assert backend.get_password("rwb-test", "tenant-key") == "secret-val"
+    finally:
+        await pool.close()

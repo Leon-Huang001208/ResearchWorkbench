@@ -15,7 +15,6 @@ export const MARKET_HUB_VIEWS = Object.freeze([
   { id: 'ranking', label: '综合排名', href: '#/market?view=ranking' },
   { id: 'sectors', label: '板块与情绪', href: '#/market?view=sectors' },
   { id: 'macro', label: '宏观与择时', href: '#/market?view=macro' },
-  { id: 'calendar', label: '财经日历', href: '#/market?view=calendar' },
 ]);
 
 export const SCALE_BAROMETER_INDICES = Object.freeze([
@@ -826,6 +825,10 @@ export function createMarketHubController({
   }
 
   async function activate(route = {}, { refresh = false } = {}) {
+    if (route?.marketView === 'calendar') {
+      if (typeof window !== 'undefined' && window.location) window.location.hash = '#/intel/timeline';
+      return;
+    }
     const view = resolveHubView(route?.marketView);
     state.activeView = view;
     syncWatchedSet();

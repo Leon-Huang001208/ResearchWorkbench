@@ -5,16 +5,16 @@
   --line: #e6e6eb; --control-line: #d4d4dc; --hover: #ededf1; --selected: #ffffff;
   --blue: #2563eb; --blue-soft: #eff6ff; --navy: #111114; --gold: #52525b;
   --action: #111114; --on-action: #ffffff; --action-hover: #27272a; --action-pressed: #09090b;
-  --disabled: #f4f4f5; --disabled-text: #a1a1aa; --focus: #3b82f6;
-  --danger: #b42318; --danger-bg: #fef3f2; --danger-line: #fecdca;
-  --green: #067647; --success-bg: #ecfdf3; --success-line: #abefc6;
-  --warning: #934f06; --warning-bg: #fffaeb; --warning-line: #fedf89;
+  --disabled: #f4f4f5; --disabled-text: #a1a1aa; --focus: #111114;
+  --danger: #dc2626; --danger-bg: #fef3f2; --danger-line: #fecdca;
+  --green: #0f9d68; --success-bg: #ecfdf3; --success-line: #abefc6;
+  --warning: #b7791f; --warning-bg: #fffaeb; --warning-line: #fedf89;
   --shadow: 0 var(--space-1) var(--space-4) #09090b0f; --backdrop: #09090b40;
   --preview-light-bg: #f7f7f8; --preview-light-rail: #efeff1; --preview-light-bar: #d4d4d8; --preview-light-card: #ffffff;
   --preview-dark-bg: #111113; --preview-dark-rail: #161619; --preview-dark-bar: #3f3f46; --preview-dark-card: #1c1c20;
-  /* Aliases referenced by ported modules and chart fallbacks. */
-  --accent: var(--blue); --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  /* Zinc default: pure monochrome high-contrast accent (isolated from semantic hues). */
+  --accent: #111114; --on-accent: #ffffff; --font-mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   font-size: var(--text-lg);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -26,38 +26,45 @@
   --line: #232329; --control-line: #34343d; --hover: #1b1b21; --selected: #23232b;
   --blue: #60a5fa; --blue-soft: #1e293b; --navy: #1b1b21; --gold: #e4e4e7;
   --action: #f4f4f5; --on-action: #09090b; --action-hover: #ffffff; --action-pressed: #d4d4d8;
-  --disabled: #1f1f23; --disabled-text: #71717a; --focus: #60a5fa;
-  --danger: #fda29b; --danger-bg: #361c1e; --danger-line: #6b2d30;
-  --green: #6ce9a6; --success-bg: #132e22; --success-line: #22543d;
-  --warning: #fec84b; --warning-bg: #332512; --warning-line: #61451d;
+  --accent: #f4f4f5; --on-accent: #09090b;
+  --disabled: #1f1f23; --disabled-text: #71717a; --focus: #f4f4f5;
+  --danger: #f87171; --danger-bg: #361c1e; --danger-line: #6b2d30;
+  --green: #34d399; --success-bg: #132e22; --success-line: #22543d;
+  --warning: #f5b942; --warning-bg: #332512; --warning-line: #61451d;
   --shadow: 0 var(--space-1-5) var(--space-6) #00000040; --backdrop: #00000080;
 }
-/* T3-Code-inspired theme presets */
-:root[data-theme-preset='rose'] { --canvas: #fffbfd; --surface: #ffffff; --sidebar: #f8eff5; --line: #eedce8; --hover: #f3e4ee; --blue: #db2777; --focus: #ec4899; --accent: #db2777; --action: #9d174d; --action-hover: #be185d; }
-:root[data-theme='dark'][data-theme-preset='rose'] { --canvas: #161016; --surface: #201620; --sidebar: #1b121b; --line: #392439; --hover: #2c1d2c; --blue: #f43f8e; --focus: #f43f8e; --accent: #f43f8e; --action: #fce7f3; --on-action: #161016; --action-hover: #fdf2f8; --action-pressed: #fbcfe8; }
-:root[data-theme-preset='grove'] { --canvas: #fcfdfb; --surface: #ffffff; --sidebar: #f3f7f4; --line: #dce7df; --hover: #e7f0ea; --blue: #15803d; --focus: #16a34a; --accent: #15803d; --action: #14532d; --action-hover: #166534; }
-:root[data-theme='dark'][data-theme-preset='grove'] { --canvas: #0d1410; --surface: #131d17; --sidebar: #101813; --line: #23342a; --hover: #1b2a21; --blue: #4ade80; --focus: #4ade80; --accent: #4ade80; --action: #dcfce7; --on-action: #0d1410; --action-hover: #f0fdf4; --action-pressed: #bbf7d0; }
-:root[data-theme-preset='ocean'] { --canvas: #fafcff; --surface: #ffffff; --sidebar: #f1f6fc; --line: #dbe6f3; --hover: #e4eef9; --blue: #0284c7; --focus: #0284c7; --accent: #0284c7; --action: #0c4a6e; --action-hover: #075985; }
-:root[data-theme='dark'][data-theme-preset='ocean'] { --canvas: #0c131d; --surface: #121c2a; --sidebar: #0f1724; --line: #233349; --hover: #1a283c; --blue: #38bdf8; --focus: #38bdf8; --accent: #38bdf8; --action: #e0f2fe; --on-action: #0c131d; --action-hover: #f0f9ff; --action-pressed: #bae6fd; }
-:root[data-theme-preset='ember'] { --canvas: #fdfcfa; --surface: #ffffff; --sidebar: #f8f4ee; --line: #ebe2d6; --hover: #f0e7db; --blue: #c2410c; --focus: #ea580c; --accent: #c2410c; --action: #7c2d12; --action-hover: #9a3412; }
-:root[data-theme='dark'][data-theme-preset='ember'] { --canvas: #15110e; --surface: #1e1814; --sidebar: #191410; --line: #362a22; --hover: #29201a; --blue: #fb923c; --focus: #fb923c; --accent: #fb923c; --action: #ffedd5; --on-action: #15110e; --action-hover: #fff7ed; --action-pressed: #fed7aa; }
-:root[data-theme-preset='iris'] { --canvas: #fcfbff; --surface: #ffffff; --sidebar: #f5f3fa; --line: #e5e0f2; --hover: #ece8f7; --blue: #6d28d9; --focus: #7c3aed; --accent: #6d28d9; --action: #4c1d95; --action-hover: #5b21b6; }
-:root[data-theme='dark'][data-theme-preset='iris'] { --canvas: #12101a; --surface: #1a1726; --sidebar: #161320; --line: #2f2a42; --hover: #241f35; --blue: #a78bfa; --focus: #a78bfa; --accent: #a78bfa; --action: #ede9fe; --on-action: #12101a; --action-hover: #f5f3ff; --action-pressed: #ddd6fe; }
+/* T3-Code-inspired theme presets (with chart series de-collision + --on-accent) */
+:root[data-theme-preset='rose'] { --canvas: #fffbfd; --surface: #ffffff; --sidebar: #f8eff5; --line: #eedce8; --hover: #f3e4ee; --blue: #db2777; --focus: #ec4899; --accent: #db2777; --on-accent: #ffffff; --action: #9d174d; --action-hover: #be185d; --chart-s6: #64748b; }
+:root[data-theme='dark'][data-theme-preset='rose'] { --canvas: #161016; --surface: #201620; --sidebar: #1b121b; --line: #392439; --hover: #2c1d2c; --blue: #f43f8e; --focus: #f43f8e; --accent: #f43f8e; --on-accent: #ffffff; --action: #fce7f3; --on-action: #161016; --action-hover: #fdf2f8; --action-pressed: #fbcfe8; --chart-s6: #94a3b8; }
+:root[data-theme-preset='grove'] { --canvas: #fcfdfb; --surface: #ffffff; --sidebar: #f3f7f4; --line: #dce7df; --hover: #e7f0ea; --blue: #15803d; --focus: #16a34a; --accent: #15803d; --on-accent: #ffffff; --action: #14532d; --action-hover: #166534; --chart-s4: #64748b; }
+:root[data-theme='dark'][data-theme-preset='grove'] { --canvas: #0d1410; --surface: #131d17; --sidebar: #101813; --line: #23342a; --hover: #1b2a21; --blue: #4ade80; --focus: #4ade80; --accent: #4ade80; --on-accent: #0d1410; --action: #dcfce7; --on-action: #0d1410; --action-hover: #f0fdf4; --action-pressed: #bbf7d0; --chart-s4: #94a3b8; }
+:root[data-theme-preset='ocean'] { --canvas: #fafcff; --surface: #ffffff; --sidebar: #f1f6fc; --line: #dbe6f3; --hover: #e4eef9; --blue: #0284c7; --focus: #0284c7; --accent: #0284c7; --on-accent: #ffffff; --action: #0c4a6e; --action-hover: #075985; --chart-s2: #64748b; }
+:root[data-theme='dark'][data-theme-preset='ocean'] { --canvas: #0c131d; --surface: #121c2a; --sidebar: #0f1724; --line: #233349; --hover: #1a283c; --blue: #38bdf8; --focus: #38bdf8; --accent: #38bdf8; --on-accent: #0c131d; --action: #e0f2fe; --on-action: #0c131d; --action-hover: #f0f9ff; --action-pressed: #bae6fd; --chart-s2: #94a3b8; }
+:root[data-theme-preset='ember'] { --canvas: #fdfcfa; --surface: #ffffff; --sidebar: #f8f4ee; --line: #ebe2d6; --hover: #f0e7db; --blue: #c2410c; --focus: #ea580c; --accent: #c2410c; --on-accent: #ffffff; --action: #7c2d12; --action-hover: #9a3412; --chart-s3: #64748b; }
+:root[data-theme='dark'][data-theme-preset='ember'] { --canvas: #15110e; --surface: #1e1814; --sidebar: #191410; --line: #362a22; --hover: #29201a; --blue: #fb923c; --focus: #fb923c; --accent: #fb923c; --on-accent: #15110e; --action: #ffedd5; --on-action: #15110e; --action-hover: #fff7ed; --action-pressed: #fed7aa; --chart-s3: #94a3b8; }
+:root[data-theme-preset='iris'] { --canvas: #fcfbff; --surface: #ffffff; --sidebar: #f5f3fa; --line: #e5e0f2; --hover: #ece8f7; --blue: #6d28d9; --focus: #7c3aed; --accent: #6d28d9; --on-accent: #ffffff; --action: #4c1d95; --action-hover: #5b21b6; --chart-s5: #64748b; }
+:root[data-theme='dark'][data-theme-preset='iris'] { --canvas: #12101a; --surface: #1a1726; --sidebar: #161320; --line: #2f2a42; --hover: #241f35; --blue: #a78bfa; --focus: #a78bfa; --accent: #a78bfa; --on-accent: #12101a; --action: #ede9fe; --on-action: #12101a; --action-hover: #f5f3ff; --action-pressed: #ddd6fe; --chart-s5: #94a3b8; }
 
-:root[data-tabular-nums='on'] body { font-variant-numeric: tabular-nums; }
+:root:not([data-tabular-nums='off']) body { font-variant-numeric: tabular-nums; }
 :root[data-contrast-level='low'] { --line: color-mix(in srgb, var(--text) 6%, var(--surface)); --control-line: color-mix(in srgb, var(--text) 10%, var(--surface)); }
 :root[data-contrast-level='medium'] { --line: color-mix(in srgb, var(--text) 16%, var(--surface)); --control-line: color-mix(in srgb, var(--text) 24%, var(--surface)); }
 :root[data-contrast-level='high'] { --line: color-mix(in srgb, var(--text) 26%, var(--surface)); --control-line: color-mix(in srgb, var(--text) 38%, var(--surface)); --muted: color-mix(in srgb, var(--text) 74%, var(--surface)); }
+:root[data-contrast-custom='on'] {
+  --line: color-mix(in srgb, var(--text) var(--rwb-line-mix, 12%), var(--surface));
+  --control-line: color-mix(in srgb, var(--text) var(--rwb-control-line-mix, 20%), var(--surface));
+  --muted: color-mix(in srgb, var(--text) var(--rwb-muted-mix, 56%), var(--surface));
+}
 body { background: var(--canvas); color: var(--text); }
-::selection { background: var(--selected); color: var(--text); }
+::selection { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--text); }
 ::placeholder { color: var(--placeholder); opacity: 1; }
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 42%, transparent); }
 button, a, select { -webkit-tap-highlight-color: transparent; }
-button, a { transition: background 150ms, color 150ms, border-color 150ms; }
+button, a { transition: background var(--glass-motion-fast), color var(--glass-motion-fast), border-color var(--glass-motion-fast), transform var(--glass-motion-fast); }
 input, select, textarea { background-color: var(--surface); color: var(--text); border-color: var(--control-line); }
 button:disabled, select:disabled, textarea:disabled { opacity: 1; color: var(--disabled-text); }
 .button:disabled, .button.primary:disabled { background: var(--disabled); border-color: var(--line); color: var(--disabled-text); }
-h1 { font-size: var(--text-2xl); font-weight: 600; letter-spacing: 0; }
+h1 { font-size: var(--text-2xl); font-weight: var(--weight-medium); letter-spacing: -0.02em; text-wrap: balance; }
+h2, h3 { text-wrap: balance; }
 p { text-wrap: pretty; }
 .app-shell, .app-shell.wide-page { grid-template-columns: 256px minmax(0, 1fr); grid-template-rows: 64px minmax(0, 1fr); grid-template-areas: 'navigation top' 'navigation main'; min-height: 0; }
 .app-shell.context-open { grid-template-columns: 256px minmax(0, 1fr) 330px; grid-template-areas: 'navigation top top' 'navigation main context'; }
@@ -141,12 +148,12 @@ p { text-wrap: pretty; }
 .composer-caption { color: var(--muted); font-size: 11px; margin-top: 12px; line-height: 1.7; }
 .format-picker { font-size: 12px; }
 .format-options { row-gap: 12px; }
-.button { background: transparent; border-color: var(--control-line); color: var(--text); }
-.button:hover:not(:disabled) { background: var(--hover); border-color: var(--control-line); }
+.button { background: transparent; border-color: transparent; color: var(--muted); }
+.button:hover:not(:disabled) { background: var(--hover); border-color: transparent; color: var(--text); }
 .button:active:not(:disabled) { background: var(--selected); }
-.button.primary { background: var(--action); color: var(--on-action); border-color: var(--action); }
-.button.primary:hover:not(:disabled) { background: var(--action-hover); border-color: var(--action-hover); }
-.button.primary:active:not(:disabled) { background: var(--action-pressed); border-color: var(--action-pressed); }
+.button.primary { background: transparent; color: var(--text); border-color: transparent; font-weight: 600; }
+.button.primary:hover:not(:disabled) { background: var(--hover); border-color: transparent; color: var(--text); }
+.button.primary:active:not(:disabled) { background: var(--color-wash-strong); border-color: transparent; }
 .button.danger-outline { color: var(--danger); border-color: var(--danger-line); }
 .button.danger-outline:hover:not(:disabled) { background: var(--danger-bg); }
 .button.danger-outline:disabled { color: var(--disabled-text); border-color: var(--line); }
@@ -2087,9 +2094,9 @@ a.framework-card:hover, a.framework-card:focus-visible { border-color: var(--con
     gap: var(--space-2);
     min-height: var(--space-8);
     padding: 0 var(--space-2-5);
-    border: 1px solid var(--line);
+    border: 1px solid transparent;
     border-radius: var(--radius-md);
-    background-color: var(--surface);
+    background-color: color-mix(in srgb, var(--text) 4.8%, transparent);
     background-image: none;
     color: var(--text);
     font-size: var(--text-xs);
@@ -2110,7 +2117,7 @@ a.framework-card:hover, a.framework-card:focus-visible { border-color: var(--con
   dialog select:where(:not([multiple]):not([size]):not(.rwb-sr-only)):hover:not(:disabled),
   dialog select:where(:not([multiple]):not([size]):not(.rwb-sr-only)):open {
     background-color: var(--hover);
-    border-color: var(--control-line);
+    border-color: transparent;
   }
 
   #app .app-shell select:where(:not([multiple]):not([size]):not(.rwb-sr-only)):focus-visible,
@@ -2159,16 +2166,16 @@ a.framework-card:hover, a.framework-card:focus-visible { border-color: var(--con
   #app .app-shell .rwb-settings-modal select:where(:not([multiple]):not([size]):not(.rwb-sr-only))::picker(select),
   dialog select:where(:not([multiple]):not([size]):not(.rwb-sr-only))::picker(select) {
     appearance: base-select;
-    margin-block-start: var(--space-1);
+    margin-block-start: 0;
     min-inline-size: anchor-size(width);
-    padding: var(--space-1);
-    border: 1px solid var(--control-line);
-    border-radius: var(--radius-md);
-    background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 85%), transparent);
-    -webkit-backdrop-filter: blur(1rem) saturate(1.15);
-    backdrop-filter: blur(1rem) saturate(1.15);
+    padding: 3px;
+    border: 0;
+    border-radius: var(--radius-menu);
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+    -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
+    backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
     color: var(--text);
-    box-shadow: var(--shadow);
+    box-shadow: var(--glass-shadow);
   }
 
   :root[data-glass='solid'] #app .app-shell select:where(:not([multiple]):not([size]):not(.rwb-sr-only))::picker(select),
@@ -2176,6 +2183,8 @@ a.framework-card:hover, a.framework-card:focus-visible { border-color: var(--con
   :root[data-glass='solid'] #app .app-shell .rwb-settings-modal select:where(:not([multiple]):not([size]):not(.rwb-sr-only))::picker(select),
   :root[data-glass='solid'] dialog select:where(:not([multiple]):not([size]):not(.rwb-sr-only))::picker(select) {
     background: var(--surface);
+    border: 0;
+    box-shadow: var(--shadow-md);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -2240,7 +2249,7 @@ a.framework-card:hover, a.framework-card:focus-visible { border-color: var(--con
    Unified Interactive Standards (Active States, Form Inputs, Checkboxes, Dialogs)
    ========================================================================== */
 
-/* 1. Active / Pressed states: clear accent tint + border in both light and dark modes */
+/* 1. Active / Pressed states: 90% pure luminance (zero resting boxes or colored text) */
 #app .app-shell #main :is(
   .rwb-button[aria-pressed='true'],
   .md-chart-points button[aria-pressed='true'],
@@ -2254,22 +2263,46 @@ a.framework-card:hover, a.framework-card:focus-visible { border-color: var(--con
 ),
 #app .app-shell .rwb-settings-modal .local-category-nav button[aria-pressed='true'],
 #app .app-shell .model-profile-workspace .mp-catalog nav button[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--accent) 15%, var(--surface));
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--control-line));
-  color: var(--accent);
-  font-weight: 600;
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+  font-weight: var(--weight-medium);
 }
 
-#app .app-shell :is(.rwb-segments input:checked + span, .rwb-tabs [role='tab'][aria-selected='true']),
-#app .app-shell #main :is(.rwb-segments input:checked + span, .rwb-tabs [role='tab'][aria-selected='true']) {
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--control-line));
-  color: var(--accent);
-  font-weight: 600;
-  box-shadow: var(--shadow-sm);
+#app .app-shell .rwb-segments input:checked + span,
+#app .app-shell #main .rwb-segments input:checked + span {
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font-weight: var(--weight-medium);
+  box-shadow: none;
 }
 
-/* 2. Form & filter inputs aligned with the unified dropdown geometry (2rem, --radius-md, --line) */
+:root[data-theme='dark'] #app .app-shell .rwb-segments input:checked + span,
+:root[data-theme='dark'] #app .app-shell #main .rwb-segments input:checked + span {
+  background: transparent;
+  box-shadow: none;
+}
+
+:root[data-theme='dark'] #app .app-shell .rwb-segments[data-glider-ready='true'] input:checked + span,
+:root[data-theme='dark'] #app .app-shell #main .rwb-segments[data-glider-ready='true'] input:checked + span,
+#app .app-shell .rwb-segments[data-glider-ready='true'] input:checked + span,
+#app .app-shell #main .rwb-segments[data-glider-ready='true'] input:checked + span {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+#app .app-shell .rwb-tabs [role='tab'][aria-selected='true'],
+#app .app-shell #main .rwb-tabs [role='tab'][aria-selected='true'] {
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font-weight: var(--weight-medium);
+  box-shadow: none;
+}
+
+/* 2. Form & filter inputs: Option A borderless soft well (2rem, --radius-md, subtle focus hairline) */
 #app .app-shell #main :is(
   .rwb-input,
   .intel-filters input:where(:not([type='checkbox']):not([type='radio']):not([type='range'])),
@@ -2284,20 +2317,25 @@ dialog :is(
 ) {
   min-height: var(--space-8);
   padding: 0 var(--space-2-5);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background-color: var(--surface);
+  background-color: color-mix(in srgb, var(--text) 4.8%, transparent);
   color: var(--text);
   font-size: var(--text-xs);
   line-height: 1.35;
   box-shadow: none;
   color-scheme: inherit;
-  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+  transition: background-color var(--glass-motion-fast) var(--glass-ease), border-color var(--glass-motion-fast) var(--glass-ease), box-shadow var(--glass-motion-fast) var(--glass-ease);
 }
 
 dialog textarea {
   min-height: var(--space-12);
   padding: var(--space-2) var(--space-2-5);
+}
+
+#app .app-shell #main .rwb-secret-input input,
+dialog .rwb-secret-input input {
+  padding-inline-end: var(--space-9);
 }
 
 #app .app-shell #main :is(
@@ -2312,7 +2350,8 @@ dialog :is(
   input:where(:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='hidden'])),
   textarea
 ):hover:not(:disabled) {
-  border-color: var(--control-line);
+  background-color: color-mix(in srgb, var(--text) 6.5%, transparent);
+  border-color: transparent;
 }
 
 #app .app-shell #main :is(
@@ -2328,55 +2367,53 @@ dialog :is(
   textarea
 ):focus-visible {
   outline: none;
-  border-color: var(--focus);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 22%, transparent);
+  border-color: color-mix(in srgb, var(--focus) 55%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 36%, transparent);
 }
 
-/* 3. Unified theme-aware checkboxes, radios, and range sliders */
+/* 3. Unified theme-aware checkboxes (borderless soft cell + 7px --accent geometric core, zero checkmarks) */
 #app .app-shell input[type='checkbox']:where(:not([role='switch']):not(.rwb-sr-only):not(.sr-only)),
 dialog input[type='checkbox']:where(:not([role='switch']):not(.rwb-sr-only):not(.sr-only)) {
   appearance: none;
   -webkit-appearance: none;
   display: inline-grid;
   place-content: center;
-  inline-size: 1rem;
-  block-size: 1rem;
-  min-width: 1rem;
-  min-height: 1rem;
+  inline-size: 0.9375rem;
+  block-size: 0.9375rem;
+  min-width: 0.9375rem;
+  min-height: 0.9375rem;
   padding: 0;
   margin: 0;
   flex-shrink: 0;
-  border: 1px solid var(--control-line);
+  border: 0;
   border-radius: var(--radius-xs);
-  background-color: var(--surface);
+  background-color: color-mix(in srgb, var(--text) 9%, transparent);
   vertical-align: middle;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+  transition: background-color var(--glass-motion-fast) var(--glass-ease), box-shadow var(--glass-motion-fast) var(--glass-ease);
 }
 
 #app .app-shell input[type='checkbox']:where(:not([role='switch']):not(.rwb-sr-only):not(.sr-only))::before,
 dialog input[type='checkbox']:where(:not([role='switch']):not(.rwb-sr-only):not(.sr-only))::before {
   content: '';
-  inline-size: 0.7rem;
-  block-size: 0.7rem;
-  background-color: var(--on-action);
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  border-radius: 2px;
+  background-color: var(--accent);
   transform: scale(0);
-  transition: transform 120ms ease;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform var(--glass-motion-fast) var(--glass-spring);
 }
 
 #app .app-shell input[type='checkbox']:where(:not([role='switch']):not(.rwb-sr-only):not(.sr-only)):hover:not(:disabled),
 dialog input[type='checkbox']:where(:not([role='switch']):not(.rwb-sr-only):not(.sr-only)):hover:not(:disabled) {
-  border-color: var(--accent);
+  background-color: color-mix(in srgb, var(--text) 14%, transparent);
 }
 
 #app .app-shell input[type='checkbox']:where(:not([role='switch']):not(.rwb-sr-only):not(.sr-only)):checked,
 #app .app-shell input[type='checkbox']:where(:not([role='switch']):not(.rwb-sr-only):not(.sr-only)):indeterminate,
 dialog input[type='checkbox']:where(:not([role='switch']):not(.rwb-sr-only):not(.sr-only)):checked,
 dialog input[type='checkbox']:where(:not([role='switch']):not(.rwb-sr-only):not(.sr-only)):indeterminate {
-  background-color: var(--accent);
-  border-color: var(--accent);
+  background-color: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 #app .app-shell input[type='checkbox']:where(:not([role='switch']):not(.rwb-sr-only):not(.sr-only)):checked::before,
@@ -2387,8 +2424,62 @@ dialog input[type='checkbox']:where(:not([role='switch']):not(.rwb-sr-only):not(
 #app .app-shell input[type='checkbox']:where(:not([role='switch']):not(.rwb-sr-only):not(.sr-only)):indeterminate::before,
 dialog input[type='checkbox']:where(:not([role='switch']):not(.rwb-sr-only):not(.sr-only)):indeterminate::before {
   transform: scale(1);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E") center / contain no-repeat;
+  block-size: 2px;
+  border-radius: var(--radius-pill);
+}
+
+/* Unified borderless geometric-core radio inputs */
+#app .app-shell input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)),
+dialog input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)) {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-grid;
+  place-content: center;
+  inline-size: 0.9375rem;
+  block-size: 0.9375rem;
+  min-width: 0.9375rem;
+  min-height: 0.9375rem;
+  padding: 0;
+  margin: 0;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: color-mix(in srgb, var(--text) 9%, transparent);
+  vertical-align: middle;
+  cursor: pointer;
+  transition: background-color var(--glass-motion-fast) var(--glass-ease);
+}
+
+#app .app-shell input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only))::before,
+dialog input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only))::before {
+  content: '';
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent);
+  transform: scale(0);
+  transition: transform var(--glass-motion-fast) var(--glass-spring);
+}
+
+#app .app-shell input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)):hover:not(:disabled),
+dialog input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)):hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--text) 14%, transparent);
+}
+
+#app .app-shell input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)):checked,
+dialog input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)):checked {
+  background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+#app .app-shell input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)):checked::before,
+dialog input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)):checked::before {
+  transform: scale(1);
+}
+
+#app .app-shell input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)):focus-visible,
+dialog input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 #app .app-shell input[type='checkbox']:where(:not([role='switch']):not(.rwb-sr-only):not(.sr-only)):focus-visible,
@@ -2450,9 +2541,9 @@ dialog :is(.rwb-btn, .rwb-button, .button):where(:not(.kline-btn):not(.icon-butt
   gap: var(--space-1-5);
   min-height: var(--space-8);
   padding: 0 var(--space-3);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: transparent;
   color: var(--text);
   font-size: var(--text-xs);
   font-weight: 500;
@@ -2461,7 +2552,7 @@ dialog :is(.rwb-btn, .rwb-button, .button):where(:not(.kline-btn):not(.icon-butt
   text-decoration: none;
   box-sizing: border-box;
   cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease, transform 140ms ease;
 }
 
 #app .app-shell #main :is(
@@ -2472,7 +2563,17 @@ dialog :is(.rwb-btn, .rwb-button, .button):where(:not(.kline-btn):not(.icon-butt
 ):where(:not(.kline-btn):not(.icon-button):not(.text-button):not(.rwb-sp-dropdown-trigger)):hover:not(:disabled),
 dialog :is(.rwb-btn, .rwb-button, .button):where(:not(.kline-btn):not(.icon-button):not(.text-button)):hover:not(:disabled) {
   background: var(--hover);
-  border-color: var(--control-line);
+  border-color: transparent;
+}
+
+#app .app-shell #main :is(
+  .rwb-btn,
+  .rwb-button,
+  .button,
+  .aihot-reading-actions button
+):where(:not(.kline-btn):not(.icon-button):not(.text-button):not(.rwb-sp-dropdown-trigger)):active:not(:disabled),
+dialog :is(.rwb-btn, .rwb-button, .button):where(:not(.kline-btn):not(.icon-button):not(.text-button)):active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 #app .app-shell #main :is(
@@ -2481,9 +2582,9 @@ dialog :is(.rwb-btn, .rwb-button, .button):where(:not(.kline-btn):not(.icon-butt
   .button.primary
 ),
 dialog :is(.rwb-btn-primary, .rwb-button[data-variant='primary'], .button.primary) {
-  border: 1px solid var(--action);
-  background: var(--action);
-  color: var(--on-action);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
   font-weight: 600;
 }
 
@@ -2493,9 +2594,9 @@ dialog :is(.rwb-btn-primary, .rwb-button[data-variant='primary'], .button.primar
   .button.primary
 ):hover:not(:disabled),
 dialog :is(.rwb-btn-primary, .rwb-button[data-variant='primary'], .button.primary):hover:not(:disabled) {
-  border-color: var(--action-hover);
-  background: var(--action-hover);
-  color: var(--on-action);
+  border-color: transparent;
+  background: var(--hover);
+  color: var(--text);
 }
 
 #app .app-shell #main :is(
@@ -2504,9 +2605,9 @@ dialog :is(.rwb-btn-primary, .rwb-button[data-variant='primary'], .button.primar
   .button.primary
 ):active:not(:disabled),
 dialog :is(.rwb-btn-primary, .rwb-button[data-variant='primary'], .button.primary):active:not(:disabled) {
-  border-color: var(--action-pressed);
-  background: var(--action-pressed);
-  color: var(--on-action);
+  border-color: transparent;
+  background: var(--color-wash-strong);
+  color: var(--text);
 }
 
 #app .app-shell #main :is(
@@ -2538,8 +2639,8 @@ dialog :is(.rwb-btn-ghost, .rwb-button[data-variant='ghost'], .button.ghost):hov
 ),
 dialog :is(.rwb-button[data-variant='danger'], .button.danger, .button.danger-outline) {
   color: var(--danger);
-  background: var(--danger-bg);
-  border-color: var(--danger-line);
+  background: transparent;
+  border-color: transparent;
 }
 
 #app .app-shell #main :is(
@@ -2548,8 +2649,8 @@ dialog :is(.rwb-button[data-variant='danger'], .button.danger, .button.danger-ou
   .button.danger-outline
 ):hover:not(:disabled),
 dialog :is(.rwb-button[data-variant='danger'], .button.danger, .button.danger-outline):hover:not(:disabled) {
-  border-color: var(--danger);
-  background: var(--danger-bg);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
   color: var(--danger);
 }
 
@@ -2567,11 +2668,11 @@ dialog :is(.rwb-button[data-size='sm'], .rwb-btn-sm, .button.small) {
 
 #app .app-shell #main :is(.rwb-btn, .rwb-button, .button):disabled,
 dialog :is(.rwb-btn, .rwb-button, .button):disabled {
-  opacity: 0.48;
+  opacity: 0.42;
   cursor: not-allowed;
-  background: var(--disabled);
+  background: transparent;
   color: var(--disabled-text);
-  border-color: var(--line);
+  border-color: transparent;
 }
 
 /* 6. Unified 2-Tier Tabs Standard:
@@ -2663,10 +2764,10 @@ dialog :is(.rwb-btn, .rwb-button, .button):disabled {
   .rwb-data-toolbar,
   .market-tabs
 ) :is(a, button):is(.active, .is-active, [aria-current='page'], [aria-pressed='true'], [aria-selected='true']) {
-  background: color-mix(in srgb, var(--accent) 15%, var(--surface));
-  border-color: color-mix(in srgb, var(--accent) 44%, var(--control-line));
-  color: var(--accent);
-  font-weight: 600;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  border-color: transparent;
+  color: var(--text);
+  font-weight: 500;
   box-shadow: none;
 }
 
@@ -2681,16 +2782,16 @@ dialog :is(.rwb-btn, .rwb-button, .button):disabled {
 
 #app .app-shell #main :is(.chip-tabs, .d-detail-tabs, .capability-tabs) :is(button, a):is([aria-selected='true'], [aria-pressed='true'], .is-active, .active) {
   background: transparent;
-  color: var(--accent);
-  border-block-end: 2px solid var(--accent);
-  font-weight: 600;
+  color: var(--text);
+  border-block-end: 1.5px solid var(--accent);
+  font-weight: 500;
 }
 
 /* 7. Unified Collapsible Disclosures (<details> / <summary>) */
 #app .app-shell #main details:where(
-  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details)
+  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)
 ),
-dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details)) {
+dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)) {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 74%), transparent);
@@ -2698,16 +2799,16 @@ dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-p
 }
 
 :root[data-glass='solid'] #app .app-shell #main details:where(
-  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details)
+  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)
 ),
-:root[data-glass='solid'] dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details)) {
+:root[data-glass='solid'] dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)) {
   background: var(--surface);
 }
 
 #app .app-shell #main details:where(
-  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details)
+  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)
 ) > summary,
-dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details)) > summary {
+dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)) > summary {
   list-style: none;
   display: flex;
   align-items: center;
@@ -2723,16 +2824,16 @@ dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-p
 }
 
 #app .app-shell #main details:where(
-  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details)
+  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)
 ) > summary::-webkit-details-marker,
-dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details)) > summary::-webkit-details-marker {
+dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)) > summary::-webkit-details-marker {
   display: none;
 }
 
 #app .app-shell #main details:where(
-  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details)
+  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)
 ) > summary::after,
-dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details)) > summary::after {
+dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)) > summary::after {
   content: '';
   display: inline-block;
   inline-size: 0.85rem;
@@ -2746,31 +2847,31 @@ dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-p
 }
 
 #app .app-shell #main details:where(
-  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details)
+  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)
 ) > summary:hover,
-dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details)) > summary:hover {
+dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)) > summary:hover {
   background: var(--hover);
 }
 
 #app .app-shell #main details[open]:where(
-  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details)
+  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)
 ) > summary,
-dialog details[open]:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details)) > summary {
+dialog details[open]:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)) > summary {
   border-block-end: 1px solid var(--line);
 }
 
 #app .app-shell #main details[open]:where(
-  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details)
+  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)
 ) > summary::after,
-dialog details[open]:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details)) > summary::after {
+dialog details[open]:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)) > summary::after {
   transform: rotate(180deg);
   background-color: var(--text);
 }
 
 #app .app-shell #main details[open]:where(
-  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details)
+  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)
 ) > :not(summary),
-dialog details[open]:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details)) > :not(summary) {
+dialog details[open]:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)) > :not(summary) {
   margin-inline: var(--space-3);
 }
 
@@ -2870,58 +2971,60 @@ dialog::-webkit-scrollbar-thumb:hover {
   backdrop-filter: none;
 }
 
-/* 10. Unified Compact Pill Badges & Chips (.badge, .rwb-badge, .d-chip) */
+/* 10. Unified Compact Pill Badges & Chips (.badge, .rwb-badge, .d-chip) — BG-3 borderless mistless semantic text */
 #app .app-shell #main :is(.badge, .rwb-badge, .d-chip):where(:not(.skill-card .card-state .badge)) {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: var(--space-0-5) var(--space-2);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line);
-  background: var(--hover);
+  padding: 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
   color: var(--muted);
   font-size: var(--text-xs);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   line-height: 1.25;
   white-space: nowrap;
 }
 
 #app .app-shell #main .badge.info,
 #app .app-shell #main .rwb-badge[data-tone='info'] {
-  color: var(--color-info);
-  background: var(--color-info-bg);
-  border-color: color-mix(in srgb, var(--color-info) 30%, var(--line));
+  color: color-mix(in srgb, var(--text) 74%, var(--canvas));
+  background: transparent;
+  border-color: transparent;
 }
 
 #app .app-shell #main :is(.badge.success, .badge.ok),
 #app .app-shell #main .rwb-badge[data-tone='success'] {
   color: var(--color-success);
-  background: var(--color-success-bg);
-  border-color: var(--color-success-line);
+  background: transparent;
+  border-color: transparent;
 }
 
 #app .app-shell #main :is(.badge.warning, .badge.warn),
 #app .app-shell #main .rwb-badge[data-tone='warning'] {
   color: var(--color-warning);
-  background: var(--color-warning-bg);
-  border-color: var(--color-warning-line);
+  background: transparent;
+  border-color: transparent;
 }
 
 #app .app-shell #main :is(.badge.danger, .badge.error),
 #app .app-shell #main .rwb-badge[data-tone='danger'] {
   color: var(--color-danger);
-  background: var(--color-danger-bg);
-  border-color: var(--color-danger-line);
+  background: transparent;
+  border-color: transparent;
 }
 
-/* 11. Unified Notices & Status Banners (.notice aligned with .rwb-status) */
+/* 11. Unified Notices & Status Banners (.notice aligned with .rwb-status) — SB-3 hairline strip */
 #app .app-shell #main .notice,
 #app .app-shell .rwb-settings-modal .notice,
 dialog .notice {
-  padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--surface);
+  padding: var(--space-2-5) var(--space-0-5);
+  border: 0;
+  border-block-start: 1px solid var(--line);
+  border-block-end: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
   color: var(--text);
   font-size: var(--text-xs);
   line-height: 1.5;
@@ -2930,35 +3033,35 @@ dialog .notice {
 #app .app-shell #main .notice:is(.error, .danger, [role='alert']),
 #app .app-shell .rwb-settings-modal .notice:is(.error, .danger, [role='alert']),
 dialog .notice:is(.error, .danger, [role='alert']) {
-  background: var(--danger-bg);
-  border-color: var(--danger-line);
+  background: transparent;
+  border-color: var(--line);
   color: var(--danger);
 }
 
 #app .app-shell #main .notice.warning,
 #app .app-shell .rwb-settings-modal .notice.warning,
 dialog .notice.warning {
-  background: var(--warning-bg);
-  border-color: var(--warning-line);
+  background: transparent;
+  border-color: var(--line);
   color: var(--warning);
 }
 
 #app .app-shell #main .notice.success,
 #app .app-shell .rwb-settings-modal .notice.success,
 dialog .notice.success {
-  background: var(--success-bg);
-  border-color: var(--success-line);
+  background: transparent;
+  border-color: var(--line);
   color: var(--green);
 }
 
 #app .app-shell #main .notice:is(.info, [role='status']:not(.error):not(.danger):not(.warning):not(.success)),
 #app .app-shell .rwb-settings-modal .notice:is(.info, [role='status']:not(.error):not(.danger):not(.warning):not(.success)) {
-  background: var(--blue-soft);
-  border-color: color-mix(in srgb, var(--blue) 28%, var(--line));
+  background: transparent;
+  border-color: var(--line);
   color: var(--text);
 }
 
-/* 12. Unified Data Tables across all workspaces */
+/* 12. Unified Data Tables across all workspaces — borderless flat canvas */
 #app .app-shell #main :is(
   .table-scroll,
   .financial-calendar-table-scroll,
@@ -2966,9 +3069,9 @@ dialog .notice.success {
   .rwb-f9-table-wrap,
   .ai-news-table
 ) {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 72%), transparent);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   overflow-x: auto;
 }
 
@@ -3098,7 +3201,8 @@ dialog .notice.success {
 
 .rwb-toast-region {
   position: fixed;
-  inset: auto var(--space-4) var(--space-4) auto;
+  inset: auto 50% var(--space-5) auto;
+  transform: translateX(50%);
   margin: 0;
   padding: 0;
   border: 0;
@@ -3107,9 +3211,9 @@ dialog .notice.success {
   overflow: visible;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: center;
   gap: var(--space-2);
-  max-width: min(24rem, calc(100vw - 2rem));
+  max-width: min(26rem, calc(100vw - 2rem));
   pointer-events: none;
   z-index: var(--z-toast);
 }
@@ -3128,19 +3232,19 @@ dialog .notice.success {
   align-items: center;
   gap: var(--space-2);
   max-width: 100%;
-  padding: var(--space-2) var(--space-2-5) var(--space-2) var(--space-3);
-  border: 1px solid var(--control-line);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 88%), transparent);
-  backdrop-filter: blur(1rem) saturate(1.25);
-  -webkit-backdrop-filter: blur(1rem) saturate(1.25);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--glass-edge, var(--control-line));
+  border-radius: var(--radius-menu, var(--radius-md));
+  background: var(--glass-overlay, var(--surface));
+  backdrop-filter: var(--glass-filter, blur(1rem) saturate(1.6));
+  -webkit-backdrop-filter: var(--glass-filter, blur(1rem) saturate(1.6));
   color: var(--text);
   font-size: var(--text-xs);
   line-height: var(--leading-snug);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--glass-shadow, var(--shadow-lg)), var(--glass-highlight, none);
   opacity: 0;
   transform: translateY(0.375rem);
-  transition: opacity var(--duration-base) var(--ease-standard), transform var(--duration-base) var(--ease-standard);
+  transition: opacity var(--glass-motion, var(--duration-base)) var(--glass-ease, var(--ease-standard)), transform var(--glass-motion, var(--duration-base)) var(--glass-ease, var(--ease-standard));
 }
 
 .rwb-toast.is-visible {
@@ -3150,17 +3254,25 @@ dialog .notice.success {
 
 .rwb-toast-dot {
   flex: none;
-  width: 0.45rem;
-  height: 0.45rem;
-  border-radius: var(--radius-pill);
-  background: var(--color-info);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--text) 74%, var(--canvas));
 }
 
-.rwb-toast[data-tone='success'] .rwb-toast-dot { background: var(--color-success); }
-.rwb-toast[data-tone='warning'] .rwb-toast-dot { background: var(--color-warning); }
-.rwb-toast[data-tone='error'] .rwb-toast-dot { background: var(--color-danger); }
-.rwb-toast[data-tone='error'] { border-color: var(--color-danger-line); }
-.rwb-toast[data-tone='warning'] { border-color: var(--color-warning-line); }
+.rwb-toast[data-tone='success'] .rwb-toast-dot { background: transparent; color: var(--color-success); }
+.rwb-toast[data-tone='warning'] .rwb-toast-dot { background: transparent; color: var(--color-warning); }
+.rwb-toast[data-tone='error'] .rwb-toast-dot { background: transparent; color: var(--color-danger); }
+.rwb-toast[data-tone='error'] { border-color: color-mix(in srgb, var(--color-danger) 42%, var(--glass-edge, var(--line))); }
+.rwb-toast[data-tone='warning'] { border-color: color-mix(in srgb, var(--color-warning) 42%, var(--glass-edge, var(--line))); }
+
+.rwb-toast:not([data-tone='error']) .rwb-toast-close {
+  display: none;
+}
 
 .rwb-toast-message {
   min-width: 0;
@@ -3554,14 +3666,14 @@ dialog.rwb-confirm-dialog[data-tone='danger'] {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
-  min-height: 1.9375rem;
+  min-height: 2rem;
   padding: 0 var(--space-2-5);
-  border: 1px solid color-mix(in srgb, var(--text) 9%, var(--line));
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 64%), transparent);
-  -webkit-backdrop-filter: var(--glass-filter, blur(1rem) saturate(1.4));
-  backdrop-filter: var(--glass-filter, blur(1rem) saturate(1.4));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--surface) 48%, transparent);
+  background: color-mix(in srgb, var(--text) 4.8%, transparent);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
   color: var(--muted);
   transition:
     width 200ms var(--glass-ease, cubic-bezier(0.22, 1, 0.36, 1)),
@@ -3868,9 +3980,9 @@ dialog.rwb-confirm-dialog[data-tone='danger'] {
 .rwb-table-copy-btn.is-docked {
   position: static;
   margin-inline-start: auto;
-  border-color: var(--line);
-  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 72%), transparent);
-  opacity: 0.82;
+  border: 0;
+  background: transparent;
+  opacity: 0.88;
   pointer-events: auto;
 }
 
@@ -3957,19 +4069,18 @@ dialog.rwb-confirm-dialog[data-tone='danger'] {
   margin-inline-start: auto;
   min-height: 1.5rem;
   padding: 0 var(--space-2);
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 72%), transparent);
+  background: transparent;
   color: var(--muted);
   font-family: inherit;
   font-size: var(--text-2xs);
   font-weight: var(--weight-medium);
   cursor: pointer;
-  transition: border-color var(--duration-fast) ease, background-color var(--duration-fast) ease, color var(--duration-fast) ease;
+  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease, transform var(--duration-fast) ease;
 }
 
 .rwb-wl-col-trigger:hover {
-  border-color: var(--control-line);
   background: var(--hover);
   color: var(--text);
 }
@@ -4743,12 +4854,12 @@ dialog.rwb-wl-col-dialog .rwb-wl-col-foot .button:not(.primary):hover {
   align-items: center;
   max-width: 100%;
   margin-inline-start: 0;
-  padding: 1px var(--space-1-5);
-  border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--text) 6%, transparent);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--muted);
-  font-size: var(--text-3xs);
-  font-weight: var(--weight-medium);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-normal);
   line-height: 1.4;
   white-space: nowrap;
   overflow: hidden;
@@ -4759,23 +4870,22 @@ dialog.rwb-wl-col-dialog .rwb-wl-col-foot .button:not(.primary):hover {
 .rwb-wlp-head-f9 {
   margin-inline-start: auto;
   flex-shrink: 0;
-  padding: 1px var(--space-1-5);
-  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
-  border-radius: var(--radius-xs);
+  padding: 0.125rem var(--space-1-5);
+  border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: var(--text-3xs);
+  font-size: var(--text-2xs);
   font-weight: var(--weight-semibold);
   line-height: 1.4;
   cursor: pointer;
-  transition: color var(--duration-fast) ease, border-color var(--duration-fast) ease, background-color var(--duration-fast) ease;
+  transition: color var(--duration-fast) ease, background-color var(--duration-fast) ease;
 }
 
 .rwb-wlp-head-f9:hover {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text);
+  background: var(--hover);
 }
 
 .asset-wl-preview-kv .rwb-kv-deduped {
@@ -4816,10 +4926,10 @@ dialog.rwb-wl-col-dialog .rwb-wl-col-foot .button:not(.primary):hover {
 .rwb-wlp-perf-item {
   display: grid;
   gap: 1px;
-  padding: var(--space-1) var(--space-1-5);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--text) 3.5%, transparent);
-  text-align: center;
+  padding: var(--space-1) 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
 }
 
 .rwb-wlp-perf-item span {
@@ -4873,11 +4983,13 @@ dialog.rwb-wl-col-dialog .rwb-wl-col-foot .button:not(.primary):hover {
 
 .rwb-wlp-tabs button:hover {
   color: var(--text);
+  background: var(--hover);
 }
 
 .rwb-wlp-tabs button[aria-selected='true'] {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
+  background: transparent;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
 }
 
 .rwb-wlp-more {
@@ -5011,11 +5123,6 @@ a.rwb-wlp-feed-title:hover {
   display: none !important;
 }
 
-#app .app-shell #main .asset-subnav-links a.asset-subnav-tab[href='#/assets/search'],
-#app .app-shell #main a.asset-topic-tab[href='#/assets/search'] {
-  display: none;
-}
-
 #app .app-shell #main .asset-subnav-bar .asset-subnav-search {
   min-height: 1.875rem;
   height: 1.875rem;
@@ -5023,12 +5130,12 @@ a.rwb-wlp-feed-title:hover {
 
 #app .app-shell #main .asset-search-popup {
   padding: var(--space-1-5);
-  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 92%), transparent);
+  border: 0;
+  border-radius: var(--radius-menu);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
   -webkit-backdrop-filter: blur(1.125rem) saturate(1.4);
   backdrop-filter: blur(1.125rem) saturate(1.4);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--glass-shadow, var(--shadow-lg));
 }
 
 :root[data-glass='solid'] #app .app-shell #main .asset-search-popup {
@@ -5051,8 +5158,8 @@ a.rwb-wlp-feed-title:hover {
   display: flex;
   justify-content: flex-end;
   margin-top: var(--space-1);
-  padding-top: var(--space-1);
-  border-top: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
+  padding-top: var(--space-0-5);
+  border-top: 0;
 }
 
 .asset-search-recent-clear {
@@ -5073,31 +5180,32 @@ a.rwb-wlp-feed-title:hover {
 
 #app .app-shell #main .asset-search-popup [role='option'] {
   display: grid;
-  grid-template-columns: 2.5rem 5.5rem minmax(0, 1fr);
+  grid-template-columns: 2.25rem 5.5rem minmax(0, 1fr);
   align-items: center;
   gap: var(--space-1-5);
   min-height: 2rem;
   padding: var(--space-1) var(--space-2);
   border: 0;
   border-radius: var(--radius-sm);
+  font-family: inherit;
 }
 
 #app .app-shell #main .asset-search-popup .asset-search-tag {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  padding: 0 var(--space-1);
-  border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
-  color: var(--accent);
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-medium);
+  justify-content: flex-start;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
   line-height: 1.45;
   white-space: nowrap;
 }
 
 #app .app-shell #main .asset-search-popup .asset-search-code {
-  font-family: var(--font-mono);
+  font-family: var(--font-num, var(--font-sans));
   font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
   color: var(--muted);
@@ -5105,7 +5213,7 @@ a.rwb-wlp-feed-title:hover {
 }
 
 #app .app-shell #main .asset-search-popup .asset-search-name {
-  font-size: var(--text-xs);
+  font-size: var(--text-md);
   font-weight: var(--weight-medium);
   color: var(--text);
   white-space: nowrap;
@@ -5115,7 +5223,7 @@ a.rwb-wlp-feed-title:hover {
 
 #app .app-shell #main .asset-search-popup [role='option']:hover,
 #app .app-shell #main .asset-search-popup [role='option'][aria-selected='true'] {
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  background: var(--hover);
   border-color: transparent;
 }
 
@@ -5171,9 +5279,9 @@ a.rwb-wlp-feed-title:hover {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.125rem;
-  padding: 0.125rem;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--text) 4.5%, transparent);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   flex-shrink: 0;
 }
 
@@ -5181,7 +5289,7 @@ a.rwb-wlp-feed-title:hover {
   height: 1.625rem;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font-family: inherit;
@@ -5193,11 +5301,12 @@ a.rwb-wlp-feed-title:hover {
 
 .rwb-wlb-dir-tabs button:hover {
   color: var(--text);
+  background: var(--hover);
 }
 
 .rwb-wlb-dir-tabs button[aria-selected='true'] {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
+  background: transparent;
+  color: var(--text);
   font-weight: var(--weight-semibold);
 }
 
@@ -5530,13 +5639,14 @@ a.rwb-wlp-feed-title:hover {
 }
 
 #app .app-shell #main button.rwb-wlb-act.is-primary {
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
-  color: var(--accent);
+  background: transparent;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
 }
 
 #app .app-shell #main button.rwb-wlb-act.is-primary:hover {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--accent);
+  background: var(--hover);
+  color: var(--text);
 }
 
 #app .app-shell #main .asset-wl-table-wrap.market-table-scroll.rwb-wlb-table-wrap {
@@ -5965,9 +6075,9 @@ a.rwb-wlp-feed-title:hover {
 }
 
 #app .app-shell #main .asset-market-terminal select.kline-multiday-select.is-active {
-  background-color: color-mix(in srgb, var(--accent) 15%, var(--surface));
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--control-line));
-  color: var(--accent);
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--text);
   font-weight: var(--weight-semibold);
 }
 
@@ -6028,8 +6138,8 @@ a.rwb-wlp-feed-title:hover {
   height: var(--space-7);
   min-height: var(--space-7);
   padding: 0 var(--space-2);
-  border: 1px solid var(--control-line);
-  border-radius: var(--radius-xs);
+  border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font-family: inherit;
@@ -6039,7 +6149,7 @@ a.rwb-wlp-feed-title:hover {
   cursor: pointer;
   white-space: nowrap;
   user-select: none;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 #app .app-shell #main .asset-market-terminal .kline-compare-trigger::after {
@@ -6061,13 +6171,12 @@ a.rwb-wlp-feed-title:hover {
 
 #app .app-shell #main .asset-market-terminal .kline-compare-trigger:hover {
   color: var(--text);
-  border-color: color-mix(in srgb, var(--color-warning) 48%, var(--control-line));
+  background: var(--hover);
 }
 
 #app .app-shell #main .asset-market-terminal .kline-compare-trigger.is-active {
-  border-color: color-mix(in srgb, var(--color-warning) 52%, transparent);
-  background: color-mix(in srgb, var(--color-warning) 14%, transparent);
-  color: var(--color-warning);
+  background: transparent;
+  color: var(--text);
   font-weight: var(--weight-semibold);
 }
 
@@ -6259,8 +6368,8 @@ a.rwb-wlp-feed-title:hover {
   height: var(--space-7);
   min-height: var(--space-7);
   padding: 0 var(--space-2);
-  border: 1px solid var(--control-line);
-  border-radius: var(--radius-xs);
+  border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font-family: inherit;
@@ -6270,7 +6379,7 @@ a.rwb-wlp-feed-title:hover {
   cursor: pointer;
   white-space: nowrap;
   user-select: none;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 #app .app-shell #main .asset-market-terminal .kline-annotate-trigger::after {
@@ -6292,13 +6401,12 @@ a.rwb-wlp-feed-title:hover {
 
 #app .app-shell #main .asset-market-terminal .kline-annotate-trigger:hover {
   color: var(--text);
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--control-line));
+  background: var(--hover);
 }
 
 #app .app-shell #main .asset-market-terminal .kline-annotate-trigger.is-active {
-  border-color: color-mix(in srgb, var(--accent) 48%, var(--control-line));
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
-  color: var(--accent);
+  background: transparent;
+  color: var(--text);
   font-weight: var(--weight-semibold);
 }
 
@@ -6438,15 +6546,15 @@ a.rwb-wlp-feed-title:hover {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 1px;
-  border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--text) 5%, transparent);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .rwb-wlp-chart-switch button {
   padding: 1px var(--space-1-5);
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font-family: inherit;
@@ -6458,11 +6566,12 @@ a.rwb-wlp-feed-title:hover {
 
 .rwb-wlp-chart-switch button:hover {
   color: var(--text);
+  background: var(--hover);
 }
 
 .rwb-wlp-chart-switch button[aria-selected='true'] {
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
-  color: var(--accent);
+  background: transparent;
+  color: var(--text);
   font-weight: var(--weight-semibold);
 }
 

@@ -85,6 +85,7 @@ export function createAccountWorkspace({root,user,document=globalThis.document,w
   function sync(){
     if(!active()){if(panel)deactivate();return;}
     const slot=root.querySelector('[data-account-management-slot]');if(!slot)return;
+    if(slot.hasAttribute?.('data-rwb-react-users'))return;
     if(!panel){panel=document.createElement('div');panel.innerHTML=managementHTML();message('正在读取用户列表…');if(busy)reloadPending=true;else initialLoad();}
     if(!slot.contains(panel))slot.replaceChildren(panel);
     setBusy();

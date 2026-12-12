@@ -1431,12 +1431,91 @@ function formatSharePct(part: number, total: number): string {
   return raw >= 10 ? `${Math.round(raw)}%` : `${raw.toFixed(1)}%`;
 }
 
+interface AccountQuotaSnapshot {
+  usedBytes: number;
+  quotaBytes: number;
+  status: 'normal' | 'warning' | 'exceeded';
+}
+
+function readAccountQuotaFromGlobal(accountOverride?: unknown): AccountQuotaSnapshot | null {
+  const source = (accountOverride ??
+    (globalThis as { __RWB_ACCOUNT__?: unknown }).__RWB_ACCOUNT__) as
+    | {
+        storage_used_bytes?: unknown;
+        storage_quota_bytes?: unknown;
+        quota_status?: unknown;
+      }
+    | null
+    | undefined;
+  if (!source || typeof source !== 'object') return null;
+  const used = source.storage_used_bytes;
+  const quota = source.storage_quota_bytes;
+  if (typeof used !== 'number' || !Number.isFinite(used) || used < 0) return null;
+  if (typeof quota !== 'number' || !Number.isFinite(quota) || quota <= 0) return null;
+  const rawStatus = source.quota_status;
+  const ratio = used / quota;
+  const status: 'normal' | 'warning' | 'exceeded' =
+    rawStatus === 'exceeded' || ratio >= 1
+      ? 'exceeded'
+      : rawStatus === 'warning' || ratio >= 0.8
+        ? 'warning'
+        : 'normal';
+  return { usedBytes: used, quotaBytes: quota, status };
+}
+
+function formatQuotaMb(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0';
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 100) return mb.toFixed(0);
+  return mb.toFixed(1);
+}
+
+function withBaseOpsPath(path: string): string {
+  const rawBase = (globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__ || '';
+  const base = /^(\/[a-z0-9][a-z0-9_-]{0,31}){1,4}$/.test(rawBase) ? rawBase : '';
+  if (!base || !path.startsWith('/') || path.startsWith('//')) return path;
+  if (path === base || path.startsWith(`${base}/`)) return path;
+  return `${base}${path}`;
+}
+
 function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
   const ops = props.operations;
   const range = ops?.range || '7d';
   const data = ops?.data || null;
   const [errorsExpanded, setErrorsExpanded] = useState(false);
   const [showEmptyDirs, setShowEmptyDirs] = useState(false);
+  const accountProp = (props as { account?: unknown }).account;
+  const [personalQuota, setPersonalQuota] = useState<AccountQuotaSnapshot | null>(() =>
+    readAccountQuotaFromGlobal(accountProp),
+  );
+
+  useEffect(() => {
+    const syncSnapshot = readAccountQuotaFromGlobal(accountProp);
+    if (syncSnapshot) {
+      setPersonalQuota(syncSnapshot);
+    }
+    const hasMultiuserContext = Boolean(
+      (globalThis as { __RWB_ACCOUNT__?: unknown }).__RWB_ACCOUNT__,
+    );
+    if (!hasMultiuserContext || typeof fetch !== 'function') return;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    fetch(withBaseOpsPath('/api/server/me'), {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      ...(controller ? { signal: controller.signal } : {}),
+    })
+      .then((res) => (res.ok ? res.json().catch(() => null) : null))
+      .then((payload) => {
+        const next = readAccountQuotaFromGlobal(payload);
+        if (next) setPersonalQuota(next);
+      })
+      .catch(() => {
+        // Silent fallback to synchronous __RWB_ACCOUNT__ snapshot
+      });
+    return () => {
+      controller?.abort();
+    };
+  }, [accountProp, data]);
 
   const sortedStorage = [...(data?.storage || [])].sort(
     (a, b) => parseStorageBytes(b.sizeLabel) - parseStorageBytes(a.sizeLabel),
@@ -1661,6 +1740,54 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
                 </button>
               ) : null}
             </div>
+
+            {personalQuota ? (
+              <>
+                {personalQuota.status === 'warning' ? (
+                  <StatusBanner tone="warning">
+                    个人空间配额接近上限（已用 {formatQuotaMb(personalQuota.usedBytes)} MB / 上限{' '}
+                    {formatQuotaMb(personalQuota.quotaBytes)} MB），建议及时清理历史文件。
+                  </StatusBanner>
+                ) : personalQuota.status === 'exceeded' ? (
+                  <StatusBanner tone="danger">
+                    个人空间配额已满（已用 {formatQuotaMb(personalQuota.usedBytes)} MB / 上限{' '}
+                    {formatQuotaMb(personalQuota.quotaBytes)} MB），新文件写入将受限，请清理历史文件或联系管理员扩容。
+                  </StatusBanner>
+                ) : null}
+                <div className="rwb-ops-quota-row" data-ops-personal-quota="">
+                  <div className="rwb-ops-quota-head">
+                    <span className="rwb-ops-quota-label">个人空间配额</span>
+                    <span className="rwb-ops-quota-value">
+                      已用 {formatQuotaMb(personalQuota.usedBytes)} MB / 上限{' '}
+                      {formatQuotaMb(personalQuota.quotaBytes)} MB
+                    </span>
+                  </div>
+                  <div className="rwb-ops-quota-track" aria-hidden="true">
+                    <div
+                      className="rwb-ops-quota-fill"
+                      data-tone={
+                        personalQuota.status === 'exceeded'
+                          ? 'danger'
+                          : personalQuota.status === 'warning'
+                            ? 'warning'
+                            : 'normal'
+                      }
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.max(
+                            0,
+                            Math.round(
+                              (personalQuota.usedBytes / personalQuota.quotaBytes) * 100,
+                            ),
+                          ),
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              </>
+            ) : null}
 
             {totalStorageBytes > 0 && nonEmptyStorage.length > 0 ? (
               <div className="rwb-sp-ops-dist-bar" aria-hidden="true">

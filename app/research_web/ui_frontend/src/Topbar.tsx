@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Button, GlassModal } from './components';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Button, Field, GlassModal, SecretInput, StatusBanner, notifyToast } from './components';
 import { ShellIcon } from './icons';
 import { getPageGuideShortcuts, resolvePageGuide } from './page-guide-catalog';
 
@@ -150,6 +150,168 @@ function saveRecentVisit(entry: RecentVisitEntry): RecentVisitEntry[] {
   return next;
 }
 
+function readTopbarBasePath(): string {
+  const fromGlobal = (globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__;
+  if (typeof fromGlobal === 'string' && /^(\/[a-z0-9][a-z0-9_-]{0,31}){1,4}$/.test(fromGlobal)) {
+    return fromGlobal;
+  }
+  const meta =
+    typeof document !== 'undefined' && typeof document.querySelector === 'function'
+      ? document.querySelector('meta[name="rwb-base-path"]')?.getAttribute?.('content') || ''
+      : '';
+  return /^(\/[a-z0-9][a-z0-9_-]{0,31}){1,4}$/.test(meta) ? meta : '';
+}
+
+function MustChangePasswordGuard() {
+  const [required, setRequired] = useState(false);
+  const [curPw, setCurPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [confirmPw, setConfirmPw] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [errorText, setErrorText] = useState('');
+
+  useEffect(() => {
+    if (typeof fetch !== 'function') return;
+    let cancelled = false;
+    const base = readTopbarBasePath();
+    void fetch(`${base}/api/server/me`, { credentials: 'same-origin', cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { must_change_password?: boolean } | null) => {
+        if (!cancelled && data?.must_change_password === true) {
+          setRequired(true);
+        }
+      })
+      .catch(() => {
+        /* ignore in standalone mode */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (!required) return null;
+
+  const base = readTopbarBasePath();
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setErrorText('');
+    if (!curPw) {
+      setErrorText('请输入当前初始密码。');
+      return;
+    }
+    if (newPw.length < 8) {
+      setErrorText('新密码至少需要 8 个字符。');
+      return;
+    }
+    if (newPw !== confirmPw) {
+      setErrorText('两次输入的新密码不一致。');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch(`${base}/api/server/me/password`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ current_password: curPw, new_password: newPw }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        error?: { message?: string; code?: string };
+      } | null;
+      if (!res.ok) {
+        setErrorText(data?.error?.message || data?.error?.code || '修改密码失败，请检查当前密码。');
+        return;
+      }
+      setRequired(false);
+      setCurPw('');
+      setNewPw('');
+      setConfirmPw('');
+      notifyToast('密码已更新，可以开始使用工作台', { tone: 'success' });
+      globalThis.location?.reload?.();
+    } catch {
+      setErrorText('网络异常，请重试。');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await fetch(`${base}/api/server/logout`, { method: 'POST', credentials: 'same-origin' });
+    } finally {
+      globalThis.location?.assign?.(`${base}/auth`);
+    }
+  };
+
+  return (
+    <GlassModal
+      open
+      title="首次登录请修改初始密码"
+      size="sm"
+      closeOnBackdrop={false}
+      closeOnEscape={false}
+      onClose={() => {
+        /* mandatory until changed */
+      }}
+      footer={
+        <div className="rwb-action-row">
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void handleLogout()}>
+            退出登录
+          </Button>
+          <Button
+            type="submit"
+            form="rwb-must-change-pw-form"
+            size="sm"
+            variant="primary"
+            pending={busy}
+          >
+            保存新密码
+          </Button>
+        </div>
+      }
+    >
+      <form id="rwb-must-change-pw-form" className="rwb-stack-sm" onSubmit={handleSubmit}>
+        <p className="rwb-muted-sm">
+          管理员已要求此账号先更新初始密码，完成后将立即解锁全部工作台功能。
+        </p>
+        {errorText ? <StatusBanner tone="danger">{errorText}</StatusBanner> : null}
+        <Field label="当前密码" required>
+          {(attrs) => (
+            <SecretInput
+              {...attrs}
+              autoComplete="current-password"
+              value={curPw}
+              onChange={(e) => setCurPw(e.currentTarget.value)}
+            />
+          )}
+        </Field>
+        <Field label="新密码（至少 8 位）" required>
+          {(attrs) => (
+            <SecretInput
+              {...attrs}
+              autoComplete="new-password"
+              value={newPw}
+              onChange={(e) => setNewPw(e.currentTarget.value)}
+            />
+          )}
+        </Field>
+        <Field label="确认新密码" required>
+          {(attrs) => (
+            <SecretInput
+              {...attrs}
+              autoComplete="new-password"
+              value={confirmPw}
+              onChange={(e) => setConfirmPw(e.currentTarget.value)}
+            />
+          )}
+        </Field>
+      </form>
+    </GlassModal>
+  );
+}
+
 function buildAssetOverviewHref(asset: string, assetType = 'stock'): string {
   const params = new URLSearchParams({
     view: 'overview',
@@ -191,12 +353,11 @@ const QUICK_COMMANDS: Array<{
   { id: 'market-ranking', label: '综合排名', group: '市场', href: '#/market?view=ranking', icon: 'candles', keywords: '综合排名 九宫格 涨跌幅 5分钟 换手率 个股热图 成交额' },
   { id: 'market-sectors', label: '板块与情绪', group: '市场', href: '#/market?view=sectors', icon: 'network', keywords: '板块 行业 概念 涨停池 连板梯队 资金流向 热图' },
   { id: 'market-macro', label: '宏观与择时', group: '市场', href: '#/market?view=macro', icon: 'globe', keywords: '宏观 择时 宏观六周期 隐含周期 多资产 美元流动性 CDS' },
-  { id: 'market-calendar', label: '财经日历', group: '市场', href: '#/market?view=calendar', icon: 'calendarClock', keywords: '财经日历 宏观日程 FOMC CPI 财报 经济数据' },
   { id: 'assets-stocks', label: '全市场看盘', group: '资产', href: '#/assets', icon: 'candles', keywords: '资产 自选 个股 指数 ETF 基金 债券 K线 趋势线' },
   { id: 'intel-discovery', label: '实时资讯', group: '情报', href: '#/intel/discovery', icon: 'radar', keywords: '情报 实时资讯 今日发现 财联社 新闻 线索' },
   { id: 'intel-hot', label: '热点洞察', group: '情报', href: '#/intel/hot', icon: 'flame', keywords: '情报 热点洞察 主线 产业链 AIHOT 题材' },
   { id: 'intel-search', label: '研究洞察', group: '情报', href: '#/intel/search', icon: 'search', keywords: '情报 研究洞察 研报 公告 业绩纪要 知识库' },
-  { id: 'intel-timeline', label: '事件日历', group: '情报', href: '#/intel/timeline', icon: 'calendarClock', keywords: '情报 事件日历 财经日历 FOMC 宏观 回测' },
+  { id: 'intel-timeline', label: '财经日历', group: '情报', href: '#/intel/timeline', icon: 'calendarClock', keywords: '情报 财经日历 事件日历 宏观 FOMC CPI 财报 新股 解禁 分红 大会 赛事 休市 节假日' },
   { id: 'intel-aihot', label: 'AI 资讯', group: '情报', href: '#/aihot/daily', icon: 'newspaper', keywords: 'AI 资讯 日报 热点 归档' },
   { id: 'frameworks', label: '研究框架', group: '逻辑', href: '#/frameworks', icon: 'navLogic', keywords: '逻辑 研究框架 思维 复盘' },
   { id: 'frameworks-dossiers', label: '研究档案', group: '逻辑', href: '#/assets?view=dossiers', icon: 'book', keywords: '逻辑 研究档案 跟踪 证据 笔记' },
@@ -805,7 +966,6 @@ export function Topbar({
             className={`runtime-status ${runtimeStatus.tone}`}
             title={runtimeStatus.title}
           >
-            <span className="tiny-dot" aria-hidden="true" />
             {runtimeStatus.label}
           </a>
         ) : null}
@@ -888,6 +1048,7 @@ export function Topbar({
           ) : null}
         </div>
       </GlassModal>
+      <MustChangePasswordGuard />
     </header>
   );
 }

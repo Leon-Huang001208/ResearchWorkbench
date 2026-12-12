@@ -14,9 +14,16 @@ import {
   ToggleSwitch,
 } from './components';
 import { hasShellIcon, ShellIcon } from './icons';
+import { LocalDataBridgeSection, TenantLocalDataSourcesPanel } from './AccountHistoryWorkspace';
 import { OperationsWorkspace } from './OperationsWorkspace';
 import { ProgressWorkspace } from './ProgressWorkspace';
-import type { OperationsWorkspaceProps, ProgressWorkspaceProps } from './workspace-types';
+import { UsersManagementTab } from './UsersManagementTab';
+import { SecurityAuditTab } from './SecurityAuditTab';
+import type {
+  AccountGovernancePermissions,
+  OperationsWorkspaceProps,
+  ProgressWorkspaceProps,
+} from './workspace-types';
 import './styles/settings-panel.css';
 
 export type SettingsSectionId =
@@ -25,6 +32,7 @@ export type SettingsSectionId =
   | 'chart'
   | 'account'
   | 'users'
+  | 'security'
   | 'model'
   | 'data'
   | 'knowledge'
@@ -180,7 +188,17 @@ export interface RuntimeDiagnosticData {
 export interface SettingsWorkbenchProps {
   section: SettingsSectionId;
   sections: SettingsSectionMeta[];
-  account: { username?: string; role?: string; primary?: boolean; mcp_readonly_enabled?: boolean } | null;
+  account: {
+    username?: string;
+    role?: string;
+    primary?: boolean;
+    mcp_readonly_enabled?: boolean;
+    email?: string | null;
+    storage_used_bytes?: number;
+    storage_quota_bytes?: number;
+    quota_status?: 'normal' | 'warning' | 'exceeded' | string;
+    permissions?: AccountGovernancePermissions;
+  } | null;
   busy: boolean;
   appearanceFields: AppearanceChoice[];
   appearanceSync?: AppearanceSyncState;
@@ -521,29 +539,30 @@ function ThemeOrbSvg({
 
 const UI_FONT_OPTIONS = [
   ['system', '系统默认'],
-  ['serif', '衬线研报（宋体）'],
   ['hiragino', '冬青黑体'],
-  ['heiti', '经典黑体'],
+  ['serif', '衬线研报（宋体）'],
 ] as const;
 
 const MONO_FONT_OPTIONS = [
+  ['sans', '系统无衬线（推荐）'],
+  ['din', '金融窄体（DIN）'],
   ['sf-mono', 'SF Mono'],
   ['menlo', 'Menlo'],
-  ['monaco', 'Monaco'],
-  ['courier', 'Courier New'],
 ] as const;
 
 const UI_FONT_MAP: Record<string, string> = {
-  system: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+  system: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif",
   serif: "Georgia, 'Songti SC', 'STSong', 'Noto Serif CJK SC', serif",
   hiragino: "'Hiragino Sans GB', 'Helvetica Neue', 'PingFang SC', sans-serif",
   heiti: "'Helvetica Neue', 'Heiti SC', 'STHeiti', sans-serif",
 };
 
 const MONO_FONT_MAP: Record<string, string> = {
-  'sf-mono': "'SF Mono', ui-monospace, SFMono-Regular, monospace",
-  menlo: "Menlo, monospace",
-  monaco: "Monaco, monospace",
+  sans: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif",
+  din: "'DIN Alternate', 'Helvetica Neue', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif",
+  'sf-mono': "'SF Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+  menlo: "Menlo, ui-monospace, monospace",
+  monaco: "Monaco, ui-monospace, monospace",
   courier: "'Courier New', Courier, monospace",
 };
 
@@ -557,19 +576,27 @@ function readExtraAppearance() {
     const legacyPreset = localStorage.getItem('rwb_theme_preset') || 'zinc';
     const lightPreset = localStorage.getItem('rwb_theme_preset_light') || legacyPreset;
     const darkPreset = localStorage.getItem('rwb_theme_preset_dark') || legacyPreset;
-    const contrastPct = Number(localStorage.getItem('rwb_contrast_pct')) || 100;
-    const glassOpacity = Number(localStorage.getItem('rwb_glass_opacity')) || 60;
+    const rawContrastV3 = localStorage.getItem('rwb_contrast_v3');
+    let contrastPct = 0;
+    if (rawContrastV3 !== null && rawContrastV3 !== '' && Number.isFinite(Number(rawContrastV3))) {
+      contrastPct = Math.min(100, Math.max(0, Math.round(Number(rawContrastV3))));
+    }
+    const rawTransStr = localStorage.getItem('rwb_glass_transparency_v2');
+    let glassTransparency = 100;
+    if (rawTransStr !== null && rawTransStr !== '' && Number.isFinite(Number(rawTransStr))) {
+      glassTransparency = Math.min(100, Math.max(0, Math.round(Number(rawTransStr))));
+    }
     const rawUiFont = localStorage.getItem('rwb_ui_font') || 'system';
-    const rawMonoFont = localStorage.getItem('rwb_mono_font') || 'sf-mono';
+    const rawNumFont = localStorage.getItem('rwb_num_font') || localStorage.getItem('rwb_mono_font') || 'sans';
     const marketColor = localStorage.getItem('rwb_market_color') === 'intl' ? 'intl' : 'cn';
     const tabularNums = localStorage.getItem('rwb_tabular_nums') !== 'off';
     return {
       lightPreset,
       darkPreset,
-      contrastPct: Math.min(130, Math.max(80, contrastPct)),
-      glassOpacity: Math.min(100, Math.max(50, glassOpacity)),
+      contrastPct: Math.min(100, Math.max(0, contrastPct)),
+      glassTransparency,
       uiFont: UI_FONT_MAP[rawUiFont] ? rawUiFont : 'system',
-      monoFont: MONO_FONT_MAP[rawMonoFont] ? rawMonoFont : 'sf-mono',
+      monoFont: MONO_FONT_MAP[rawNumFont] ? rawNumFont : 'sans',
       marketColor,
       tabularNums,
     };
@@ -577,10 +604,10 @@ function readExtraAppearance() {
     return {
       lightPreset: 'zinc',
       darkPreset: 'zinc',
-      contrastPct: 100,
-      glassOpacity: 60,
+      contrastPct: 0,
+      glassTransparency: 100,
       uiFont: 'system',
-      monoFont: 'sf-mono',
+      monoFont: 'sans',
       marketColor: 'cn' as const,
       tabularNums: true,
     };
@@ -591,7 +618,7 @@ function applyExtraAppearance(next: {
   lightPreset: string;
   darkPreset: string;
   contrastPct: number;
-  glassOpacity: number;
+  glassTransparency: number;
   uiFont: string;
   monoFont: string;
   marketColor: string;
@@ -605,25 +632,42 @@ function applyExtraAppearance(next: {
   delete root.dataset.accent;
   root.dataset.marketColor = next.marketColor === 'intl' ? 'intl' : 'cn';
   root.dataset.tabularNums = next.tabularNums ? 'on' : 'off';
-  root.style.setProperty('--rwb-contrast-pct', `${next.contrastPct}%`);
-  root.style.setProperty('--rwb-glass-opacity', `${next.glassOpacity}%`);
-  if (next.contrastPct <= 90) root.dataset.contrastLevel = 'low';
-  else if (next.contrastPct >= 120) root.dataset.contrastLevel = 'high';
-  else if (next.contrastPct >= 110) root.dataset.contrastLevel = 'medium';
+  const contrastPct = Math.min(100, Math.max(0, Math.round(next.contrastPct)));
+  const contrastT = contrastPct / 100;
+  root.style.setProperty('--rwb-contrast-pct', `${contrastPct}%`);
+  root.style.setProperty('--rwb-line-mix', `${Math.round(12 + contrastT * 18)}%`);
+  root.style.setProperty('--rwb-control-line-mix', `${Math.round(20 + contrastT * 24)}%`);
+  root.style.setProperty('--rwb-muted-mix', `${Math.round(56 + contrastT * 26)}%`);
+  if (contrastPct > 0) root.dataset.contrastCustom = 'on';
+  else delete root.dataset.contrastCustom;
+  if (contrastPct >= 80) root.dataset.contrastLevel = 'high';
+  else if (contrastPct >= 45) root.dataset.contrastLevel = 'medium';
   else delete root.dataset.contrastLevel;
+  const transparency = Math.min(100, Math.max(0, Math.round(next.glassTransparency)));
+  const t = transparency / 100;
+  const glassOpacity = Math.round(100 - t * 88);
+  root.style.setProperty('--rwb-glass-opacity', `${glassOpacity}%`);
+  root.style.setProperty('--rwb-glass-panel-opacity', `${Math.round(100 - t * 56)}%`);
+  root.style.setProperty('--rwb-glass-rail-opacity', `${Math.round(100 - t * 58)}%`);
+  root.style.setProperty('--rwb-glass-card-opacity', `${Math.round(100 - t * 64)}%`);
+  root.style.setProperty('--rwb-glass-blur', `${Math.round(t * 16)}px`);
+  root.style.setProperty('--rwb-glass-sat', `${Math.round(100 + t * 120)}%`);
+  root.style.setProperty('--rwb-glass-bright', (1 + t * 0.06).toFixed(3));
+  root.dataset.glass = transparency <= 0 ? 'solid' : transparency >= 45 ? 'liquid' : 'frosted';
   const resolvedUiFont = UI_FONT_MAP[next.uiFont] || UI_FONT_MAP.system;
   root.style.fontFamily = resolvedUiFont;
   if (document.body) document.body.style.fontFamily = resolvedUiFont;
-  const resolvedMonoFont = MONO_FONT_MAP[next.monoFont] || MONO_FONT_MAP['sf-mono'];
-  root.style.setProperty('--font-mono', resolvedMonoFont);
+  const resolvedNumFont = MONO_FONT_MAP[next.monoFont] || MONO_FONT_MAP.sans;
+  root.style.setProperty('--font-num', resolvedNumFont);
   try {
     localStorage.setItem('rwb_theme_preset_light', next.lightPreset);
     localStorage.setItem('rwb_theme_preset_dark', next.darkPreset);
     localStorage.removeItem('rwb_accent_color');
-    localStorage.setItem('rwb_contrast_pct', String(next.contrastPct));
-    localStorage.setItem('rwb_glass_opacity', String(next.glassOpacity));
+    localStorage.setItem('rwb_contrast_v3', String(contrastPct));
+    localStorage.setItem('rwb_glass_transparency_v2', String(transparency));
+    localStorage.setItem('rwb_glass_opacity', String(glassOpacity));
     localStorage.setItem('rwb_ui_font', next.uiFont);
-    localStorage.setItem('rwb_mono_font', next.monoFont);
+    localStorage.setItem('rwb_num_font', next.monoFont);
     localStorage.setItem('rwb_market_color', next.marketColor === 'intl' ? 'intl' : 'cn');
     localStorage.setItem('rwb_tabular_nums', next.tabularNums ? 'on' : 'off');
   } catch {
@@ -637,6 +681,7 @@ function SettingsSelect({
   label,
   value,
   options,
+  disabled,
   onChange,
 }: {
   id: string;
@@ -644,14 +689,25 @@ function SettingsSelect({
   label: string;
   value: string;
   options: ReadonlyArray<readonly [string, string]>;
+  disabled?: boolean;
   onChange: (value: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const activeOption = options.find(([optVal]) => optVal === value) || options[0];
+  const activeIndex = Math.max(0, options.findIndex(([optVal]) => optVal === value));
+  const activeOption = options[activeIndex] || options[0];
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const gliderIndex = hoveredIndex !== null ? hoveredIndex : activeIndex;
 
   useEffect(() => {
-    if (!open) return;
+    if (disabled) setOpen(false);
+  }, [disabled]);
+
+  useEffect(() => {
+    if (!open) {
+      setHoveredIndex(null);
+      return;
+    }
     const onPointerDown = (event: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
         setOpen(false);
@@ -661,6 +717,16 @@ function SettingsSelect({
       if (event.key === 'Escape') {
         event.stopPropagation();
         setOpen(false);
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setHoveredIndex((prev) => ((prev !== null ? prev : activeIndex) + 1) % options.length);
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setHoveredIndex((prev) => ((prev !== null ? prev : activeIndex) - 1 + options.length) % options.length);
+      } else if (event.key === 'Enter' && hoveredIndex !== null && options[hoveredIndex]) {
+        event.preventDefault();
+        onChange(options[hoveredIndex][0]);
+        setOpen(false);
       }
     };
     document.addEventListener('mousedown', onPointerDown);
@@ -669,7 +735,7 @@ function SettingsSelect({
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [open]);
+  }, [open, activeIndex, hoveredIndex, options, onChange]);
 
   return (
     <div ref={rootRef} className={`rwb-sp-dropdown${open ? ' is-open' : ''}`}>
@@ -680,6 +746,7 @@ function SettingsSelect({
         aria-hidden="true"
         data-appearance-option={name}
         value={value}
+        disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
       >
         {options.map(([optVal, optLabel]) => (
@@ -694,14 +761,29 @@ function SettingsSelect({
         aria-label={label}
         aria-haspopup="listbox"
         aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}
+        disabled={disabled}
+        onClick={() => {
+          if (!disabled) setOpen((prev) => !prev);
+        }}
       >
         <span className="rwb-sp-dropdown-value">{activeOption?.[1] || value}</span>
         <ShellIcon name="chevron" className="rwb-sp-dropdown-chevron" />
       </button>
       {open ? (
-        <div className="rwb-sp-dropdown-menu" role="listbox" aria-label={label}>
-          {options.map(([optVal, optLabel]) => {
+        <div
+          className="rwb-sp-dropdown-menu"
+          role="listbox"
+          aria-label={label}
+          onMouseLeave={() => setHoveredIndex(null)}
+        >
+          <span
+            className="rwb-sp-dropdown-glider"
+            aria-hidden="true"
+            style={{
+              transform: `translateY(calc(${gliderIndex} * (1.75rem + 2px)))`,
+            }}
+          />
+          {options.map(([optVal, optLabel], idx) => {
             const selected = optVal === value;
             return (
               <button
@@ -710,6 +792,8 @@ function SettingsSelect({
                 role="option"
                 aria-selected={selected}
                 className={`rwb-sp-dropdown-option${selected ? ' is-selected' : ''}`}
+                onMouseEnter={() => setHoveredIndex(idx)}
+                onFocus={() => setHoveredIndex(idx)}
                 onClick={() => {
                   onChange(optVal);
                   setOpen(false);
@@ -812,10 +896,10 @@ function AppearanceSettingsTab({
     const defaultExtra = {
       lightPreset: 'zinc',
       darkPreset: 'zinc',
-      contrastPct: 100,
-      glassOpacity: 60,
+      contrastPct: 0,
+      glassTransparency: 100,
       uiFont: 'system',
-      monoFont: 'sf-mono',
+      monoFont: 'sans',
       marketColor: 'cn',
       tabularNums: true,
     };
@@ -828,35 +912,37 @@ function AppearanceSettingsTab({
 
   const updateContrastFromSlider = (pct: number) => {
     setExtra((prev) => ({ ...prev, contrastPct: pct }));
-    const nextContrast = pct >= 115 ? 'high' : 'standard';
-    if (nextContrast === appearance.contrast) return;
-    setResetMessage('');
-    api?.appearance?.set?.('contrast', nextContrast);
-    setAppearance(readAppearanceState());
+    const nextContrast = pct >= 75 ? 'high' : 'standard';
     if (contrastSyncTimerRef.current !== null) {
       window.clearTimeout(contrastSyncTimerRef.current);
     }
     contrastSyncTimerRef.current = window.setTimeout(() => {
       contrastSyncTimerRef.current = null;
+      if (nextContrast !== appearance.contrast) {
+        setResetMessage('');
+        api?.appearance?.set?.('contrast', nextContrast);
+        setAppearance(readAppearanceState());
+      }
       void onUpdateAppearance?.({ contrast: nextContrast });
     }, 250);
   };
 
-  const resolveGlassTier = (pct: number): 'clear' | 'frosted' | 'solid' =>
-    pct >= 100 ? 'solid' : pct <= 65 ? 'clear' : 'frosted';
+  const resolveGlassTier = (transparencyPct: number): 'liquid' | 'frosted' | 'solid' =>
+    transparencyPct <= 0 ? 'solid' : transparencyPct >= 45 ? 'liquid' : 'frosted';
 
-  const updateGlassFromSlider = (pct: number) => {
-    setExtra((prev) => ({ ...prev, glassOpacity: pct }));
-    const nextGlass = resolveGlassTier(pct);
-    if (nextGlass === appearance.glass) return;
-    setResetMessage('');
-    api?.appearance?.set?.('glass', nextGlass);
-    setAppearance(readAppearanceState());
+  const updateGlassFromSlider = (transparencyPct: number) => {
+    setExtra((prev) => ({ ...prev, glassTransparency: transparencyPct }));
+    const nextGlass = resolveGlassTier(transparencyPct);
     if (glassSyncTimerRef.current !== null) {
       window.clearTimeout(glassSyncTimerRef.current);
     }
     glassSyncTimerRef.current = window.setTimeout(() => {
       glassSyncTimerRef.current = null;
+      if (nextGlass !== appearance.glass) {
+        setResetMessage('');
+        api?.appearance?.set?.('glass', nextGlass);
+        setAppearance(readAppearanceState());
+      }
       void onUpdateAppearance?.({ glass: nextGlass });
     }, 250);
   };
@@ -881,10 +967,10 @@ function AppearanceSettingsTab({
     appearance.contrast !== 'standard' ||
     extra.lightPreset !== 'zinc' ||
     extra.darkPreset !== 'zinc' ||
-    extra.contrastPct !== 100 ||
-    extra.glassOpacity !== 60 ||
+    extra.contrastPct !== 0 ||
+    extra.glassTransparency !== 100 ||
     extra.uiFont !== 'system' ||
-    extra.monoFont !== 'sf-mono' ||
+    extra.monoFont !== 'sans' ||
     extra.marketColor !== 'cn' ||
     !extra.tabularNums;
 
@@ -1066,9 +1152,9 @@ function AppearanceSettingsTab({
                   对比度
                 </label>
                 <FieldResetButton
-                  visible={extra.contrastPct !== 100}
+                  visible={extra.contrastPct !== 0}
                   label="对比度"
-                  onClick={() => updateContrastFromSlider(100)}
+                  onClick={() => updateContrastFromSlider(0)}
                 />
               </div>
             </div>
@@ -1077,12 +1163,13 @@ function AppearanceSettingsTab({
               <input
                 id="appearance-contrast-slider"
                 type="range"
-                min={80}
-                max={130}
-                step={5}
+                min={0}
+                max={100}
+                step={1}
                 className="rwb-sp-slider"
-                style={{ '--slider-pct': `${((extra.contrastPct - 80) / 50) * 100}%` } as Record<string, string>}
+                style={{ '--slider-pct': `${extra.contrastPct}%` } as Record<string, string>}
                 value={extra.contrastPct}
+                onDoubleClick={() => updateContrastFromSlider(0)}
                 onChange={(event) => {
                   updateContrastFromSlider(Number(event.target.value));
                 }}
@@ -1094,26 +1181,27 @@ function AppearanceSettingsTab({
             <div className="rwb-sp-row-copy">
               <div className="rwb-sp-title-with-reset">
                 <label className="rwb-sp-row-title" htmlFor="appearance-glass-opacity-slider">
-                  毛玻璃不透明度
+                  透明度
                 </label>
                 <FieldResetButton
-                  visible={extra.glassOpacity !== 60}
-                  label="毛玻璃不透明度"
-                  onClick={() => updateGlassFromSlider(60)}
+                  visible={extra.glassTransparency !== 100}
+                  label="透明度"
+                  onClick={() => updateGlassFromSlider(100)}
                 />
               </div>
             </div>
             <div className="rwb-sp-row-control rwb-sp-slider-control">
-              <span className="rwb-sp-slider-pill">{extra.glassOpacity}%</span>
+              <span className="rwb-sp-slider-pill">{extra.glassTransparency}%</span>
               <input
                 id="appearance-glass-opacity-slider"
                 type="range"
-                min={50}
+                min={0}
                 max={100}
-                step={5}
+                step={1}
                 className="rwb-sp-slider"
-                style={{ '--slider-pct': `${((extra.glassOpacity - 50) / 50) * 100}%` } as Record<string, string>}
-                value={extra.glassOpacity}
+                style={{ '--slider-pct': `${extra.glassTransparency}%` } as Record<string, string>}
+                value={extra.glassTransparency}
+                onDoubleClick={() => updateGlassFromSlider(100)}
                 onChange={(event) => {
                   updateGlassFromSlider(Number(event.target.value));
                 }}
@@ -1270,20 +1358,20 @@ function AppearanceSettingsTab({
             <div className="rwb-sp-row-top">
               <div className="rwb-sp-row-copy">
                 <div className="rwb-sp-title-with-reset">
-                  <span className="rwb-sp-row-title">等宽字体</span>
+                  <span className="rwb-sp-row-title">数字与行情字体</span>
                   <FieldResetButton
-                    visible={extra.monoFont !== 'sf-mono'}
-                    label="等宽字体"
-                    onClick={() => setExtra((prev) => ({ ...prev, monoFont: 'sf-mono' }))}
+                    visible={extra.monoFont !== 'sans'}
+                    label="数字与行情字体"
+                    onClick={() => setExtra((prev) => ({ ...prev, monoFont: 'sans' }))}
                   />
                 </div>
-                <span className="rwb-sp-row-desc">行情报价、财务数字、指标代码与终端日志（默认等宽对齐）。</span>
+                <span className="rwb-sp-row-desc">行情报价、代码、财务数字与 KPI（默认无衬线等宽对齐，代码块独立使用 SF Mono）。</span>
               </div>
               <div className="rwb-sp-row-control">
                 <SettingsSelect
                   id="appearance-monoFont"
                   name="monoFont"
-                  label="等宽字体"
+                  label="数字与行情字体"
                   value={extra.monoFont}
                   options={MONO_FONT_OPTIONS}
                   onChange={(value) => setExtra((prev) => ({ ...prev, monoFont: value }))}
@@ -1292,7 +1380,7 @@ function AppearanceSettingsTab({
             </div>
             <div
               className="rwb-sp-font-preview is-mono"
-              style={{ fontFamily: MONO_FONT_MAP[extra.monoFont] || MONO_FONT_MAP['sf-mono'] }}
+              style={{ fontFamily: MONO_FONT_MAP[extra.monoFont] || MONO_FONT_MAP.sans }}
             >
               <span>
                 600519.SH  1,528.40  <strong className="positive">+1.84%</strong>  PE(TTM) 21.6x
@@ -1580,19 +1668,12 @@ function GeneralSettingsTab({
   );
 }
 
-function formatAccountBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
-
 function AccountSettingsTab({
   account,
 }: {
   account: NonNullable<SettingsWorkbenchProps['account']>;
 }) {
+  const basePath = (globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__ || '';
   const [signingOut, setSigningOut] = useState(false);
   const [actionError, setActionError] = useState('');
   const [actionNotice, setActionNotice] = useState('');
@@ -1602,18 +1683,13 @@ function AccountSettingsTab({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [pwBusy, setPwBusy] = useState(false);
   const [revokeBusy, setRevokeBusy] = useState(false);
+  const [mcpEnabled, setMcpEnabled] = useState(account.mcp_readonly_enabled === true);
   const [stats, setStats] = useState<{
     loading: boolean;
     activeSessions: number | null;
-    researchSessions: number | null;
-    artifactFiles: number | null;
-    totalBytes: number | null;
   }>({
     loading: true,
     activeSessions: null,
-    researchSessions: null,
-    artifactFiles: null,
-    totalBytes: null,
   });
 
   const initial = Array.from(String(account.username || 'A'))[0]?.toLocaleUpperCase() || 'A';
@@ -1622,63 +1698,44 @@ function AccountSettingsTab({
   useEffect(() => {
     let alive = true;
     const loadStats = async () => {
-      const [meRes, sessRes, storageRes] = await Promise.allSettled([
-        fetch('/api/server/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)),
-        fetch('/api/research/sessions', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)),
-        fetch('/api/research/operations/storage', { credentials: 'same-origin' }).then((r) =>
-          r.ok ? r.json() : null,
-        ),
-      ]);
-      if (!alive) return;
-      const meData = meRes.status === 'fulfilled' ? meRes.value : null;
-      const sessData = sessRes.status === 'fulfilled' ? sessRes.value : null;
-      const storageData = storageRes.status === 'fulfilled' ? storageRes.value : null;
-      const sessionList = Array.isArray(sessData?.items)
-        ? sessData.items
-        : Array.isArray(sessData?.sessions)
-          ? sessData.sessions
-          : Array.isArray(sessData)
-            ? sessData
-            : null;
-      const categories = Array.isArray(storageData?.categories) ? storageData.categories : [];
-      const artifactCat = categories.find(
-        (c: { id?: string }) => c?.id === 'artifacts' || c?.id === 'report_projects',
-      );
-      const totalBytes = categories.reduce(
-        (acc: number, c: { bytes?: number }) => acc + (Number(c?.bytes) || 0),
-        0,
-      );
-      setStats({
-        loading: false,
-        activeSessions:
-          typeof meData?.active_sessions === 'number' ? meData.active_sessions : 1,
-        researchSessions: sessionList ? sessionList.length : 0,
-        artifactFiles:
-          typeof artifactCat?.files === 'number'
-            ? categories
-                .filter((c: { id?: string }) => c?.id === 'artifacts' || c?.id === 'report_projects')
-                .reduce((acc: number, c: { files?: number }) => acc + (Number(c?.files) || 0), 0)
-            : 0,
-        totalBytes,
-      });
+      try {
+        const res = await fetch(`${basePath}/api/server/me`, { credentials: 'same-origin' });
+        const meData = res.ok ? await res.json() : null;
+        if (!alive) return;
+        if (typeof meData?.mcp_readonly_enabled === 'boolean') {
+          setMcpEnabled(meData.mcp_readonly_enabled);
+        }
+        setStats({
+          loading: false,
+          activeSessions:
+            typeof meData?.active_sessions === 'number' ? meData.active_sessions : 1,
+        });
+      } catch {
+        if (!alive) return;
+        setStats({ loading: false, activeSessions: 1 });
+      }
     };
     void loadStats();
     return () => {
       alive = false;
     };
-  }, []);
+  }, [basePath]);
 
   const handleLogout = async () => {
     if (signingOut) return;
     setSigningOut(true);
     setActionError('');
     try {
-      const res = await fetch('/api/server/logout', {
+      const res = await fetch(`${basePath}/api/server/logout`, {
         method: 'POST',
         credentials: 'same-origin',
       });
       if (!res.ok && res.status !== 401) throw new Error('退出登录失败，请重试。');
-      const basePath = (globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__ || '';
+      try {
+        sessionStorage.removeItem('rwb.bridge-landing.v1');
+      } catch {
+        // Ignore storage restrictions.
+      }
       globalThis.location?.assign?.(`${basePath}/auth`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '退出登录失败，请重试。');
@@ -1705,7 +1762,7 @@ function AccountSettingsTab({
     }
     setPwBusy(true);
     try {
-      const res = await fetch('/api/server/me/password', {
+      const res = await fetch(`${basePath}/api/server/me/password`, {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -1747,7 +1804,7 @@ function AccountSettingsTab({
     setActionError('');
     setActionNotice('');
     try {
-      const res = await fetch('/api/server/me/sessions/revoke-others', {
+      const res = await fetch(`${basePath}/api/server/me/sessions/revoke-others`, {
         method: 'POST',
         credentials: 'same-origin',
       });
@@ -1930,7 +1987,7 @@ function AccountSettingsTab({
               <span className="rwb-sp-row-desc">
                 {stats.loading
                   ? '正在读取在线设备数…'
-                  : `当前在线 ${stats.activeSessions ?? 1} 台设备 · 退出登录不会停止正在运行的研究。`}
+                  : `当前在线 ${stats.activeSessions ?? 1} 台设备 · 支持随时撤销其他设备的登录会话。`}
               </span>
             </div>
             <div className="rwb-sp-row-control">
@@ -1942,24 +1999,6 @@ function AccountSettingsTab({
               >
                 {revokeBusy ? '处理中…' : '撤销其他设备'}
               </button>
-            </div>
-          </div>
-
-          <div className="rwb-sp-row" data-settings-authorized-apps="">
-            <div className="rwb-sp-row-copy">
-              <span className="rwb-sp-row-title">对外只读 MCP 授权</span>
-              <span className="rwb-sp-row-desc">
-                管理已授予当前账号只读 MCP 或 DataHub 访问权限的外部客户端。
-              </span>
-            </div>
-            <div className="rwb-sp-row-control">
-              {account.mcp_readonly_enabled === true ? (
-                <a className="rwb-sp-btn" href="/mcp/applications">
-                  管理已授权应用 ↗
-                </a>
-              ) : (
-                <span className="rwb-sp-status-pill is-muted">未开启入站 MCP</span>
-              )}
             </div>
           </div>
 
@@ -1981,46 +2020,13 @@ function AccountSettingsTab({
         </div>
       </div>
 
-      <div className="rwb-sp-group">
-        <div className="rwb-sp-group-header">
-          <h2 className="rwb-sp-group-title">个人空间</h2>
-        </div>
-        <div className="rwb-sp-card">
-          <div className="rwb-sp-account-stats-grid">
-            <div className="rwb-sp-account-stat">
-              <span className="rwb-sp-account-stat-label">研究会话</span>
-              <strong className="rwb-sp-account-stat-value">
-                {stats.loading ? '—' : `${stats.researchSessions ?? 0} 个`}
-              </strong>
-            </div>
-            <div className="rwb-sp-account-stat">
-              <span className="rwb-sp-account-stat-label">报告与产物</span>
-              <strong className="rwb-sp-account-stat-value">
-                {stats.loading ? '—' : `${stats.artifactFiles ?? 0} 份`}
-              </strong>
-            </div>
-            <div className="rwb-sp-account-stat">
-              <span className="rwb-sp-account-stat-label">空间占用</span>
-              <strong className="rwb-sp-account-stat-value">
-                {stats.loading ? '—' : formatAccountBytes(stats.totalBytes ?? 0)}
-              </strong>
-            </div>
-          </div>
-          <div className="rwb-sp-row">
-            <div className="rwb-sp-row-copy">
-              <span className="rwb-sp-row-title">研究历史与归档</span>
-              <span className="rwb-sp-row-desc">
-                会话、附件和报告保存在服务器的个人空间中，可随时回溯历史记录。
-              </span>
-            </div>
-            <div className="rwb-sp-row-control">
-              <a className="rwb-sp-btn" href="#/history">
-                打开研究历史
-              </a>
-            </div>
-          </div>
-        </div>
-      </div>
+      <LocalDataBridgeSection
+        mcpEnabled={mcpEnabled}
+        allowMcpHarness={account.permissions?.allow_mcp_harness}
+        refreshTick={0}
+        showRefreshButton
+        compactBridgeLink={!account.primary}
+      />
     </div>
   );
 }
@@ -2055,11 +2061,7 @@ type ModelProfileDraft = {
 
 function isRestrictedCustomModelProvider(): boolean {
   const dataset = globalThis.document?.documentElement?.dataset;
-  return Boolean(
-    dataset?.rwbModelPolicy === 'official-only' ||
-      dataset?.rwbPrimary === 'false' ||
-      (Boolean((globalThis as Record<string, unknown>).__RWB_ACCOUNT__) && dataset?.rwbPrimary !== 'true'),
-  );
+  return dataset?.rwbModelPolicy === 'official-only';
 }
 
 type QuickAddPreset = {
@@ -2193,6 +2195,7 @@ function prefetchModelProfiles() {
 }
 
 function ModelSettingsTab({
+  account,
   runtime,
   runtimeLabel,
   runtimeError,
@@ -2207,6 +2210,7 @@ function ModelSettingsTab({
   onSubpageChange,
   busy,
 }: {
+  account?: SettingsWorkbenchProps['account'];
   runtime: RuntimeDiagnosticData | null;
   runtimeLabel: string;
   runtimeError?: string;
@@ -2278,9 +2282,51 @@ function ModelSettingsTab({
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [confirmClearId, setConfirmClearId] = useState<string | null>(null);
 
+  const globalAccount = (
+    globalThis as {
+      __RWB_ACCOUNT__?: { permissions?: AccountGovernancePermissions };
+    }
+  ).__RWB_ACCOUNT__;
+  const syncAllowCustomModels =
+    account?.permissions?.allow_custom_models ??
+    globalAccount?.permissions?.allow_custom_models ??
+    true;
+  const [allowCustomModels, setAllowCustomModels] = useState<boolean>(syncAllowCustomModels);
+
+  useEffect(() => {
+    setAllowCustomModels(syncAllowCustomModels);
+  }, [syncAllowCustomModels]);
+
+  useEffect(() => {
+    if (!(account || globalAccount) || typeof fetch !== 'function') return;
+    let active = true;
+    const basePath = (globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__ || '';
+    void fetch(`${basePath}/api/server/me`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data || typeof data !== 'object') return;
+        const nextAllowed = (data as { permissions?: { allow_custom_models?: unknown } }).permissions
+          ?.allow_custom_models;
+        if (typeof nextAllowed === 'boolean') {
+          setAllowCustomModels(nextAllowed);
+        }
+      })
+      .catch(() => {
+        /* ignore offline or standalone mode */
+      });
+    return () => {
+      active = false;
+    };
+  }, [account, globalAccount]);
+
   const customRestricted = isRestrictedCustomModelProvider();
+  const customModelsPolicyBlocked = allowCustomModels === false;
   const ownedRuntime = runtime ? runtime.owned_runtime !== false : true;
   const locked = busy || profileBusy || !ownedRuntime;
+  const mutationLocked = locked || customModelsPolicyBlocked;
 
   const defaultOfficialModels = [
     { id: 'deepseek-flash', name: 'DeepSeek-V41-Flash' },
@@ -2404,7 +2450,7 @@ function ModelSettingsTab({
   };
 
   const handleSaveProfile = async (id: string | null, clearKey = false) => {
-    if (locked) return;
+    if (mutationLocked) return;
     const trimmedName = draft.name.trim();
     const trimmedModel = draft.model.trim();
     if (!trimmedName) {
@@ -2456,6 +2502,14 @@ function ModelSettingsTab({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (res.status === 403) {
+          setAllowCustomModels(false);
+          throw new Error(
+            data?.error?.message ||
+              data?.detail ||
+              '当前账号由管理员禁用自定义模型修改，仅可使用默认模型。',
+          );
+        }
         throw new Error(data?.error?.message || data?.detail || data?.message || '保存模型连接失败');
       }
       setDraft((prev) => ({ ...prev, api_key: '' }));
@@ -2487,7 +2541,16 @@ function ModelSettingsTab({
         body: '{}',
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error?.message || data?.detail || data?.message || '切换当前服务商失败');
+      if (!res.ok) {
+        if (res.status === 403) {
+          throw new Error(
+            data?.error?.message ||
+              data?.detail ||
+              '当前账号由管理员禁用自定义模型修改，仅可使用默认模型。',
+          );
+        }
+        throw new Error(data?.error?.message || data?.detail || data?.message || '切换当前服务商失败');
+      }
       await loadProfiles();
       onRefreshRuntime?.();
     } catch (err) {
@@ -2498,7 +2561,7 @@ function ModelSettingsTab({
   };
 
   const handleRemoveProfile = async (id: string) => {
-    if (locked) return;
+    if (mutationLocked) return;
     setProfileBusy(true);
     setProfileError('');
     setProfileNotice('');
@@ -2509,7 +2572,17 @@ function ModelSettingsTab({
         headers: { 'X-Research-User-Action': '?1' },
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error?.message || data?.detail || data?.message || '移除连接失败');
+      if (!res.ok) {
+        if (res.status === 403) {
+          setAllowCustomModels(false);
+          throw new Error(
+            data?.error?.message ||
+              data?.detail ||
+              '当前账号由管理员禁用自定义模型修改，仅可使用默认模型。',
+          );
+        }
+        throw new Error(data?.error?.message || data?.detail || data?.message || '移除连接失败');
+      }
       setOpenProfileId(null);
       setConfirmRemoveId(null);
       await loadProfiles();
@@ -2572,7 +2645,7 @@ function ModelSettingsTab({
                   key={preset.id}
                   type="button"
                   className={`rwb-sp-channel-quick-btn${addPresetId === preset.id ? ' is-selected' : ''}`}
-                  disabled={locked}
+                  disabled={mutationLocked}
                   onClick={() => applyQuickPreset(preset)}
                 >
                   {preset.iconSrc ? (
@@ -2598,7 +2671,7 @@ function ModelSettingsTab({
               aria-label="连接名称"
               maxLength={80}
               value={draft.name}
-              disabled={locked}
+              disabled={mutationLocked}
               placeholder="例如 DeepSeek 官方"
               onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
             />
@@ -2615,6 +2688,7 @@ function ModelSettingsTab({
                 name="model_official_id"
                 label="默认模型"
                 value={draft.model}
+                disabled={mutationLocked}
                 options={officialChoices.map((m) => [
                   m.id,
                   m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id,
@@ -2634,7 +2708,7 @@ function ModelSettingsTab({
                   className="rwb-sp-compact-input is-wide"
                   aria-label="服务地址"
                   value={draft.base_url}
-                  disabled={locked}
+                  disabled={mutationLocked}
                   placeholder="https://api.example.com/v1"
                   onChange={(e) => setDraft((prev) => ({ ...prev, base_url: e.target.value }))}
                 />
@@ -2657,6 +2731,7 @@ function ModelSettingsTab({
                           name="model_compat_preset"
                           label="默认模型"
                           value={isCustomModel ? '__custom__' : draft.model}
+                          disabled={mutationLocked}
                           options={[...presets, ['__custom__', '自定义模型 ID…'] as const]}
                           onChange={(next) => {
                             if (next === '__custom__') {
@@ -2682,7 +2757,7 @@ function ModelSettingsTab({
                           className="rwb-sp-compact-input is-wide"
                           aria-label="模型 ID"
                           value={draft.model}
-                          disabled={locked}
+                          disabled={mutationLocked}
                           placeholder="例如 gpt-6.2-sol"
                           onChange={(e) => setDraft((prev) => ({ ...prev, model: e.target.value }))}
                         />
@@ -2702,6 +2777,7 @@ function ModelSettingsTab({
                   name="model_auth_mode"
                   label="认证方式"
                   value={draft.credential_mode}
+                  disabled={mutationLocked}
                   options={[
                     ['api_key', 'API Key'],
                     ['none', '本机服务，无需 Key'],
@@ -2732,7 +2808,7 @@ function ModelSettingsTab({
                 autoComplete="new-password"
                 spellCheck={false}
                 value={draft.api_key}
-                disabled={locked}
+                disabled={mutationLocked}
                 placeholder={editingItem ? '留空保留已有凭据' : '填写 API Key（可稍后配置）'}
                 onChange={(e) => setDraft((prev) => ({ ...prev, api_key: e.target.value }))}
               />
@@ -2740,80 +2816,90 @@ function ModelSettingsTab({
           ) : null}
 
           <div className="rwb-sp-form-footer">
-            <div className="rwb-sp-channel-actions">
-              {editingItem && !editingItem.active ? (
-                <button
-                  type="button"
-                  className="rwb-sp-btn"
-                  disabled={locked || Boolean(editingItem.uncertain)}
-                  onClick={() => void handleActivateProfile(editingItem.id)}
-                >
-                  设为当前
-                </button>
-              ) : null}
-              {editingItem && editingItem.active ? (
-                <button
-                  type="button"
-                  className="rwb-sp-btn"
-                  disabled={locked}
-                  onClick={() => void handleTestGeneration()}
-                >
-                  测试生成
-                </button>
-              ) : null}
-              {editingItem && !keyless && editingItem.credential_configured ? (
-                confirmClearId === editingItem.id ? (
+            {editingItem ? (
+              <div className="rwb-sp-channel-actions rwb-sp-subactions-danger">
+                {confirmRemoveId === editingItem.id ? (
                   <button
                     type="button"
                     className="rwb-sp-btn is-danger"
-                    disabled={locked}
-                    onClick={() => void handleSaveProfile(editingItem.id, true)}
-                  >
-                    确认清除凭据
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="rwb-sp-btn"
-                    disabled={locked}
-                    onClick={() => {
-                      setConfirmClearId(editingItem.id);
-                      setConfirmRemoveId(null);
-                    }}
-                  >
-                    清除凭据
-                  </button>
-                )
-              ) : null}
-              {editingItem ? (
-                confirmRemoveId === editingItem.id ? (
-                  <button
-                    type="button"
-                    className="rwb-sp-btn is-danger"
-                    disabled={locked}
+                    disabled={mutationLocked}
                     onClick={() => void handleRemoveProfile(editingItem.id)}
                   >
-                    确认移除
+                    移除
                   </button>
                 ) : (
                   <button
                     type="button"
-                    className="rwb-sp-btn is-danger"
-                    disabled={locked}
+                    className="rwb-sp-btn is-icon is-danger"
+                    aria-label="移除"
+                    data-tooltip="移除"
+                    disabled={mutationLocked}
                     onClick={() => {
                       setConfirmRemoveId(editingItem.id);
                       setConfirmClearId(null);
                     }}
                   >
-                    移除
+                    <ShellIcon name="trash" />
                   </button>
-                )
-              ) : null}
-            </div>
+                )}
+                {!keyless && editingItem.credential_configured ? (
+                  confirmClearId === editingItem.id ? (
+                    <button
+                      type="button"
+                      className="rwb-sp-btn is-danger"
+                      disabled={mutationLocked}
+                      onClick={() => void handleSaveProfile(editingItem.id, true)}
+                    >
+                      清除
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="rwb-sp-btn is-icon"
+                      aria-label="清除凭据"
+                      data-tooltip="清除凭据"
+                      disabled={mutationLocked}
+                      onClick={() => {
+                        setConfirmClearId(editingItem.id);
+                        setConfirmRemoveId(null);
+                      }}
+                    >
+                      <ShellIcon name="key" />
+                    </button>
+                  )
+                ) : null}
+              </div>
+            ) : null}
             <div className="rwb-sp-channel-actions">
+              {editingItem && !editingItem.active ? (
+                <button
+                  type="button"
+                  className="rwb-sp-btn is-icon"
+                  aria-label="设为当前"
+                  data-tooltip="设为当前"
+                  disabled={locked || Boolean(editingItem.uncertain)}
+                  onClick={() => void handleActivateProfile(editingItem.id)}
+                >
+                  <ShellIcon name="check" />
+                </button>
+              ) : null}
+              {editingItem && editingItem.active ? (
+                <button
+                  type="button"
+                  className="rwb-sp-btn is-icon"
+                  aria-label="测试生成"
+                  data-tooltip="测试生成"
+                  disabled={locked}
+                  onClick={() => void handleTestGeneration()}
+                >
+                  <ShellIcon name="share" />
+                </button>
+              ) : null}
               <button
                 type="button"
-                className="rwb-sp-btn"
+                className="rwb-sp-btn is-icon"
+                aria-label="取消"
+                data-tooltip="取消"
                 disabled={profileBusy}
                 onClick={() => {
                   setAdding(false);
@@ -2822,15 +2908,17 @@ function ModelSettingsTab({
                   setConfirmClearId(null);
                 }}
               >
-                取消
+                <ShellIcon name="close" />
               </button>
               <button
                 type="button"
-                className="rwb-sp-btn is-primary"
-                disabled={locked}
+                className="rwb-sp-btn is-icon is-primary"
+                aria-label={profileBusy ? '保存中…' : '保存连接'}
+                data-tooltip={profileBusy ? '保存中…' : '保存连接'}
+                disabled={mutationLocked}
                 onClick={() => void handleSaveProfile(editingItem?.id || null, false)}
               >
-                {profileBusy ? '保存中…' : '保存连接'}
+                <ShellIcon name={profileBusy ? 'spinner' : 'save'} />
               </button>
             </div>
           </div>
@@ -2902,7 +2990,7 @@ function ModelSettingsTab({
                     key={preset.id}
                     type="button"
                     className={`rwb-sp-channel-quick-btn${addPresetId === preset.id ? ' is-selected' : ''}`}
-                    disabled={locked}
+                    disabled={mutationLocked}
                     onClick={() => applyQuickPreset(preset)}
                   >
                     {preset.iconSrc ? (
@@ -2933,7 +3021,7 @@ function ModelSettingsTab({
                   aria-label="连接名称"
                   maxLength={80}
                   value={draft.name}
-                  disabled={locked}
+                  disabled={mutationLocked}
                   placeholder="例如 DeepSeek 官方"
                   onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
                 />
@@ -2947,6 +3035,7 @@ function ModelSettingsTab({
                     name="model_official_id"
                     label="默认模型"
                     value={draft.model}
+                    disabled={mutationLocked}
                     options={officialChoices.map((m) => [
                       m.id,
                       m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id,
@@ -2962,6 +3051,7 @@ function ModelSettingsTab({
                     name="model_auth_mode"
                     label="认证方式"
                     value={draft.credential_mode}
+                    disabled={mutationLocked}
                     options={[
                       ['api_key', 'API Key'],
                       ['none', '本机服务，无需 Key'],
@@ -2988,7 +3078,7 @@ function ModelSettingsTab({
                       className="rwb-sp-subpage-input"
                       aria-label="服务地址"
                       value={draft.base_url}
-                      disabled={locked}
+                      disabled={mutationLocked}
                       placeholder="https://api.example.com/v1"
                       onChange={(e) => setDraft((prev) => ({ ...prev, base_url: e.target.value }))}
                     />
@@ -3003,6 +3093,7 @@ function ModelSettingsTab({
                         name="model_compat_preset"
                         label="默认模型"
                         value={isCustomModel ? '__custom__' : draft.model}
+                        disabled={mutationLocked}
                         options={[...compatPresets, ['__custom__', '自定义模型 ID…'] as const]}
                         onChange={(next) => {
                           if (next === '__custom__') {
@@ -3029,7 +3120,7 @@ function ModelSettingsTab({
                         className="rwb-sp-subpage-input"
                         aria-label="模型 ID"
                         value={draft.model}
-                        disabled={locked}
+                        disabled={mutationLocked}
                         placeholder="例如 gpt-6.2-sol"
                         onChange={(e) => setDraft((prev) => ({ ...prev, model: e.target.value }))}
                       />
@@ -3051,7 +3142,7 @@ function ModelSettingsTab({
                     autoComplete="new-password"
                     spellCheck={false}
                     value={draft.api_key}
-                    disabled={locked}
+                    disabled={mutationLocked}
                     placeholder="填写 API Key（可稍后配置）"
                     onChange={(e) => setDraft((prev) => ({ ...prev, api_key: e.target.value }))}
                   />
@@ -3075,7 +3166,7 @@ function ModelSettingsTab({
             <button
               type="button"
               className="rwb-sp-btn is-primary"
-              disabled={locked}
+              disabled={mutationLocked}
               onClick={() => void handleSaveProfile(null, false)}
             >
               {profileBusy ? '保存中…' : '保存连接'}
@@ -3092,6 +3183,11 @@ function ModelSettingsTab({
       data-model-profiles-root="true"
       data-model-profiles-native="true"
     >
+      {customModelsPolicyBlocked ? (
+        <StatusBanner tone="warning">
+          当前账号由管理员禁用自定义模型修改，仅可使用默认模型。
+        </StatusBanner>
+      ) : null}
       {runtimeError ? (
         <StatusBanner
           tone="danger"
@@ -3126,10 +3222,11 @@ function ModelSettingsTab({
             <button
               type="button"
               className="rwb-sp-btn is-primary"
-              disabled={locked}
+              disabled={mutationLocked}
               onClick={openAddForm}
             >
-              添加服务商
+              <ShellIcon name="plus" />
+              <span>添加服务商</span>
             </button>
           ) : null}
         </div>
@@ -3168,7 +3265,12 @@ function ModelSettingsTab({
                     仅页面内轻量 AI 辅助（逻辑框架核验、热点研判）需要；深度研究与报告由外部 Harness 执行。
                   </span>
                 </div>
-                <button type="button" className="rwb-sp-btn is-primary" disabled={locked} onClick={openAddForm}>
+                <button
+                  type="button"
+                  className="rwb-sp-btn is-primary"
+                  disabled={mutationLocked}
+                  onClick={openAddForm}
+                >
                   添加服务商
                 </button>
               </div>
@@ -3722,7 +3824,14 @@ function NotificationChannelsTab({
                 }
               }}
             >
-              {editorOpen && !editingId ? '收起表单' : '新建渠道'}
+              {editorOpen && !editingId ? (
+                '收起表单'
+              ) : (
+                <>
+                  <ShellIcon name="plus" />
+                  <span>新建渠道</span>
+                </>
+              )}
             </button>
           ) : null}
         </div>
@@ -3788,21 +3897,25 @@ function NotificationChannelsTab({
                             </span>
                             <button
                               type="button"
-                              className="rwb-sp-btn"
+                              className="rwb-sp-btn is-icon"
+                              aria-label={isTesting ? '测试中…' : '测试连接'}
+                              data-tooltip={isTesting ? '测试中…' : '测试连接'}
                               data-channel-test={item.id}
                               disabled={Boolean(testingChannelId) || isDeleting}
                               onClick={() => void handleTestChannel(item)}
                             >
-                              {isTesting ? '测试中…' : '测试'}
+                              <ShellIcon name={isTesting ? 'spinner' : 'share'} />
                             </button>
                             <button
                               type="button"
-                              className="rwb-sp-btn"
+                              className="rwb-sp-btn is-icon"
+                              aria-label="编辑"
+                              data-tooltip="编辑"
                               data-channel-edit={item.id}
                               disabled={isTesting || isDeleting}
                               onClick={() => startEditChannel(item)}
                             >
-                              编辑
+                              <ShellIcon name="edit" />
                             </button>
                             {isConfirmingDelete ? (
                               <>
@@ -3813,22 +3926,26 @@ function NotificationChannelsTab({
                                   disabled={isTesting || isDeleting}
                                   onClick={() => void handleConfirmDeleteChannel(item)}
                                 >
-                                  确认删除
+                                  删除
                                 </button>
                                 <button
                                   type="button"
-                                  className="rwb-sp-btn"
+                                  className="rwb-sp-btn is-icon"
+                                  aria-label="取消"
+                                  data-tooltip="取消"
                                   data-channel-delete-cancel={item.id}
                                   disabled={isDeleting}
                                   onClick={() => setConfirmDeleteId(null)}
                                 >
-                                  取消
+                                  <ShellIcon name="close" />
                                 </button>
                               </>
                             ) : (
                               <button
                                 type="button"
-                                className="rwb-sp-btn is-danger"
+                                className="rwb-sp-btn is-icon is-danger"
+                                aria-label="删除"
+                                data-tooltip="删除"
                                 data-channel-delete={item.id}
                                 disabled={Boolean(deletingChannelId) || isTesting}
                                 onClick={() => {
@@ -3836,7 +3953,7 @@ function NotificationChannelsTab({
                                   setConfirmDeleteId(item.id);
                                 }}
                               >
-                                删除
+                                <ShellIcon name="trash" />
                               </button>
                             )}
                           </div>
@@ -4085,11 +4202,23 @@ function NotificationChannelsTab({
 
             <div className="rwb-sp-form-footer">
               <div className="rwb-sp-subactions-left">
-                <button type="submit" className="rwb-sp-btn is-primary" disabled={deliveryChannels.saving}>
-                  {deliveryChannels.saving ? '保存中…' : editingId ? '保存修改' : '创建渠道'}
+                <button
+                  type="button"
+                  className="rwb-sp-btn is-icon"
+                  aria-label="取消"
+                  data-tooltip="取消"
+                  onClick={() => resetChannelEditor(true)}
+                >
+                  <ShellIcon name="close" />
                 </button>
-                <button type="button" className="rwb-sp-btn" onClick={() => resetChannelEditor(true)}>
-                  取消
+                <button
+                  type="submit"
+                  className="rwb-sp-btn is-icon is-primary"
+                  aria-label={deliveryChannels.saving ? '保存中…' : editingId ? '保存修改' : '创建渠道'}
+                  data-tooltip={deliveryChannels.saving ? '保存中…' : editingId ? '保存修改' : '创建渠道'}
+                  disabled={deliveryChannels.saving}
+                >
+                  <ShellIcon name={deliveryChannels.saving ? 'spinner' : 'save'} />
                 </button>
               </div>
             </div>
@@ -4346,6 +4475,7 @@ function ChartPreferencesTab({
     customPresets.find(
       (p) => p.id === (activePresetId && activePresetId !== 'default' ? activePresetId : editingPresetId),
     ) || null;
+  const effectivePresetId = selectedCustomPreset ? selectedCustomPreset.id : 'default';
   const presetDirty = Boolean(selectedCustomPreset && activePresetId !== selectedCustomPreset.id);
 
   const updateSelectedPreset = () => {
@@ -4423,10 +4553,11 @@ function ChartPreferencesTab({
         <div className="rwb-sp-card">
           <div className="rwb-sp-preset-row">
             <div className="rwb-sp-preset-list" role="group" aria-label="图表配置方案">
-              <div className={`rwb-sp-preset-pill${activePresetId === 'default' ? ' is-active' : ''}`}>
+              <div className={`rwb-sp-preset-pill${effectivePresetId === 'default' ? ' is-active' : ''}`}>
                 <button
                   type="button"
                   className="rwb-sp-preset-select"
+                  aria-pressed={effectivePresetId === 'default'}
                   onClick={() => applyPresetConfig(defaultChartSnapshot)}
                 >
                   默认配置
@@ -4435,11 +4566,12 @@ function ChartPreferencesTab({
               {customPresets.map((preset) => (
                 <div
                   key={preset.id}
-                  className={`rwb-sp-preset-pill${activePresetId === preset.id || editingPresetId === preset.id ? ' is-active' : ''}`}
+                  className={`rwb-sp-preset-pill${effectivePresetId === preset.id ? ' is-active' : ''}`}
                 >
                   <button
                     type="button"
                     className="rwb-sp-preset-select"
+                    aria-pressed={effectivePresetId === preset.id}
                     onClick={() => applyPresetConfig(preset.config, preset.id)}
                   >
                     {preset.name}
@@ -4479,21 +4611,25 @@ function ChartPreferencesTab({
                 />
                 <button
                   type="button"
-                  className="rwb-sp-btn is-primary"
+                  className="rwb-sp-btn is-primary is-icon"
+                  aria-label="保存"
+                  data-tooltip="保存"
                   disabled={!presetNameDraft.trim()}
                   onClick={saveCurrentAsPreset}
                 >
-                  保存
+                  <ShellIcon name="save" />
                 </button>
                 <button
                   type="button"
-                  className="rwb-sp-btn"
+                  className="rwb-sp-btn is-icon"
+                  aria-label="取消"
+                  data-tooltip="取消"
                   onClick={() => {
                     setAddingPreset(false);
                     setPresetNameDraft('');
                   }}
                 >
-                  取消
+                  <ShellIcon name="close" />
                 </button>
               </div>
             ) : (
@@ -4504,16 +4640,18 @@ function ChartPreferencesTab({
                     className="rwb-sp-btn is-primary"
                     onClick={updateSelectedPreset}
                   >
-                    更新「{selectedCustomPreset.name}」
+                    <ShellIcon name="save" />
+                    <span>更新「{selectedCustomPreset.name}」</span>
                   </button>
                 ) : null}
                 {customPresets.length < 8 ? (
                   <button
                     type="button"
-                    className="rwb-sp-btn"
+                    className="rwb-sp-btn is-primary"
                     onClick={() => setAddingPreset(true)}
                   >
-                    + 存为新方案
+                    <ShellIcon name="plus" />
+                    <span>存为新方案</span>
                   </button>
                 ) : null}
               </div>
@@ -4527,7 +4665,7 @@ function ChartPreferencesTab({
           <h2 className="rwb-sp-group-title">技术指标</h2>
           <div className="rwb-sp-ind-legend" aria-hidden="true">
             <span className="rwb-sp-ind-legend-item">
-              <span className="rwb-sp-ind-dot" />
+              <ShellIcon name="check" className="rwb-sp-ind-check" />
               <span>默认展开副图</span>
             </span>
           </div>
@@ -4546,10 +4684,11 @@ function ChartPreferencesTab({
                     type="button"
                     role="tab"
                     aria-selected={active}
+                    aria-label={inPanels ? `${def.name}（默认展开副图）` : def.name}
                     className={`rwb-sp-chip-toggle rwb-sp-ind-chip${isFavorite ? ' is-fav' : ' is-other'}${active ? ' is-checked' : ''}`}
                     onClick={() => setActiveIndicatorId(def.id)}
                   >
-                    {inPanels ? <span className="rwb-sp-ind-dot" aria-label="默认展开" /> : null}
+                    {inPanels ? <ShellIcon name="check" className="rwb-sp-ind-check" /> : null}
                     <span>{def.name}</span>
                   </button>
                 );
@@ -5317,6 +5456,47 @@ function nextZhiqiuAccountId(rows: ZhiqiuAccountDraft[]): string {
   return `account-${Date.now()}`;
 }
 
+const EVIDENCE_CAPABILITY_LABELS: Record<string, string> = {
+  market_bars: '行情 K 线',
+  market_snapshot: '实时行情',
+  market_intraday: '分时行情',
+  index_data: '指数行情',
+  financials: '财务数据',
+  fund_data: '基金数据',
+  search_news: '财经资讯',
+  search_assets: '标的检索',
+  trading_calendar: '交易日历',
+  market_activity: '资金与两融',
+  company_profile: '公司概况',
+  risk_metrics: '风险指标',
+  bond_data: '债券数据',
+  factor_macro: '宏观与因子',
+  external_data: '外部数据',
+  table_query: '数据表查询',
+  search_announcements: '公司公告',
+  search_research: '卖方研报',
+  search_web: '网页检索',
+  database_schema: '库表结构',
+  derivatives_data: '衍生品行情',
+  industry_alt_data: '产业链与另类数据',
+  quant_factor_data: '量化因子',
+};
+
+const EVIDENCE_STATUS_META: Record<string, { label: string; tone: string }> = {
+  success: { label: '成功', tone: 'is-success' },
+  partial: { label: '部分返回', tone: 'is-warning' },
+  empty: { label: '空返回', tone: 'is-warning' },
+  failed: { label: '失败', tone: 'is-danger' },
+};
+
+function formatEvidenceTime(iso?: string): string {
+  if (!iso) return '';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`;
+}
+
 function DataSourceInlineEditor({
   source,
   configuration,
@@ -5800,60 +5980,76 @@ function DataSourceInlineEditor({
         {renderFormRows()}
 
         <div className="rwb-sp-subactions">
-          <div className="rwb-sp-subactions-left">
-            {hasExplicitSaveForm ? (
-              <button type="submit" className="rwb-sp-btn is-primary" disabled={busy || !canSave}>
-                保存
-              </button>
-            ) : null}
-            {canTestConnection ? (
+          {canRemove && confirmingRemove ? (
+            <div className="rwb-sp-remove-confirm">
+              <span className="rwb-sp-row-desc">移除本机凭据？（历史快照保留）</span>
               <button
                 type="button"
-                className="rwb-sp-btn"
-                data-verify-source-auth={isVerifyAuthSource ? source.id : undefined}
-                data-connection-probe={!isVerifyAuthSource ? source.id : undefined}
+                className="rwb-sp-btn is-danger-solid"
                 disabled={busy}
-              >
-                {busy ? '测试中…' : '测试连接'}
-              </button>
-            ) : null}
-          </div>
-          {canRemove ? (
-            confirmingRemove ? (
-              <div className="rwb-sp-remove-confirm">
-                <span className="rwb-sp-row-desc">移除本机凭据？（历史快照保留）</span>
-                <button
-                  type="button"
-                  className="rwb-sp-btn is-danger-solid"
-                  disabled={busy}
-                  onClick={() => {
-                    setConfirmingRemove(false);
-                    onRemoveConnection?.(source.id);
-                  }}
-                >
-                  确认移除
-                </button>
-                <button
-                  type="button"
-                  className="rwb-sp-btn"
-                  disabled={busy}
-                  onClick={() => setConfirmingRemove(false)}
-                >
-                  取消
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="rwb-sp-btn is-danger"
-                data-connection-remove-trigger={source.id}
-                disabled={busy}
-                onClick={() => setConfirmingRemove(true)}
+                onClick={() => {
+                  setConfirmingRemove(false);
+                  onRemoveConnection?.(source.id);
+                }}
               >
                 移除
               </button>
-            )
-          ) : null}
+              <button
+                type="button"
+                className="rwb-sp-btn is-icon"
+                aria-label="取消"
+                data-tooltip="取消"
+                disabled={busy}
+                onClick={() => setConfirmingRemove(false)}
+              >
+                <ShellIcon name="close" />
+              </button>
+            </div>
+          ) : (
+            <>
+              {canRemove ? (
+                <div className="rwb-sp-subactions-danger">
+                  <button
+                    type="button"
+                    className="rwb-sp-btn is-icon is-danger"
+                    aria-label="移除"
+                    data-tooltip="移除"
+                    data-connection-remove-trigger={source.id}
+                    disabled={busy}
+                    onClick={() => setConfirmingRemove(true)}
+                  >
+                    <ShellIcon name="trash" />
+                  </button>
+                </div>
+              ) : null}
+              <div className="rwb-sp-subactions-left">
+                {canTestConnection ? (
+                  <button
+                    type="button"
+                    className="rwb-sp-btn is-icon"
+                    aria-label={busy ? '测试中…' : '测试连接'}
+                    data-tooltip={busy ? '测试中…' : '测试连接'}
+                    data-verify-source-auth={isVerifyAuthSource ? source.id : undefined}
+                    data-connection-probe={!isVerifyAuthSource ? source.id : undefined}
+                    disabled={busy}
+                  >
+                    <ShellIcon name={busy ? 'spinner' : 'share'} />
+                  </button>
+                ) : null}
+                {hasExplicitSaveForm ? (
+                  <button
+                    type="submit"
+                    className="rwb-sp-btn is-icon is-primary"
+                    aria-label="保存"
+                    data-tooltip="保存"
+                    disabled={busy || !canSave}
+                  >
+                    <ShellIcon name="save" />
+                  </button>
+                ) : null}
+              </div>
+            </>
+          )}
         </div>
       </form>
 
@@ -5861,14 +6057,34 @@ function DataSourceInlineEditor({
         <details className="rwb-sp-subevidence">
           <summary>
             <span>最近取数记录（{evidence.length}）</span>
+            <ShellIcon name="chevronDown" className="rwb-sp-subevidence-chevron" />
           </summary>
           <div className="rwb-sp-subevidence-body" data-execution-evidence="">
             <ul>
-              {evidence.map((item, idx) => (
-                <li key={`${item.capability || idx}`}>
-                  <strong>{item.capability}</strong> · {item.status} {item.completed_at ? `· ${item.completed_at}` : ''}
-                </li>
-              ))}
+              {evidence.map((item, idx) => {
+                const capKey = String(item.capability || '');
+                const capLabel = EVIDENCE_CAPABILITY_LABELS[capKey] || capKey || '数据接口';
+                const statusMeta = EVIDENCE_STATUS_META[String(item.status || '')] || {
+                  label: item.status || '未知',
+                  tone: '',
+                };
+                const timeText = formatEvidenceTime(item.completed_at);
+                return (
+                  <li key={`${capKey || idx}`} className="rwb-sp-subevidence-item">
+                    <span className="rwb-sp-subevidence-main">
+                      <span className="rwb-sp-subevidence-cap">{capLabel}</span>
+                      <span className={`rwb-sp-subevidence-status ${statusMeta.tone}`}>
+                        {statusMeta.label}
+                      </span>
+                    </span>
+                    {timeText ? (
+                      <time className="rwb-sp-subevidence-time" dateTime={item.completed_at}>
+                        {timeText}
+                      </time>
+                    ) : null}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         </details>
@@ -6564,7 +6780,7 @@ function KnowledgeAndStorageTab({
             >
               <div className="rwb-sp-ds-left">
                 <span className="rwb-sp-ds-avatar has-icon is-padded" aria-hidden="true">
-                  <img src="/static/icons/sources/weknora.png" alt="" className="rwb-sp-ds-avatar-img is-contain" loading="lazy" />
+                  <img src="/static/icons/sources/weknora.png" alt="" className="rwb-sp-ds-avatar-img is-contain" />
                 </span>
                 <div className="rwb-sp-row-copy">
                   <span className="rwb-sp-row-title">WeKnora 账号绑定</span>
@@ -6617,6 +6833,14 @@ function KnowledgeAndStorageTab({
                   </div>
                   <div className="rwb-sp-subactions">
                     <div className="rwb-sp-subactions-left">
+                      <RefreshButton
+                        size="sm"
+                        iconOnly
+                        label="刷新状态"
+                        loading={Boolean(knowledgeActionBusy)}
+                        disabled={knowledgeActionBusy}
+                        onClick={() => void fetchKnowledge()}
+                      />
                       <button
                         type="submit"
                         className="rwb-sp-btn is-primary"
@@ -6624,13 +6848,6 @@ function KnowledgeAndStorageTab({
                       >
                         {knowledgeActionBusy ? '绑定中…' : '登录并绑定'}
                       </button>
-                      <RefreshButton
-                        size="sm"
-                        label="刷新状态"
-                        loading={Boolean(knowledgeActionBusy)}
-                        disabled={knowledgeActionBusy}
-                        onClick={() => void fetchKnowledge()}
-                      />
                     </div>
                   </div>
                 </form>
@@ -6777,7 +6994,7 @@ function KnowledgeAndStorageTab({
             >
               <div className="rwb-sp-ds-left">
                 <span className="rwb-sp-ds-avatar has-icon is-padded" aria-hidden="true">
-                  <img src="/static/icons/sources/postgresql.svg" alt="" className="rwb-sp-ds-avatar-img is-contain" loading="lazy" />
+                  <img src="/static/icons/sources/postgresql.svg" alt="" className="rwb-sp-ds-avatar-img is-contain" />
                 </span>
                 <div className="rwb-sp-row-copy">
                   <span className="rwb-sp-row-title">研究数据仓库 · PostgreSQL</span>
@@ -6846,16 +7063,23 @@ function KnowledgeAndStorageTab({
                   </div>
                   <div className="rwb-sp-subactions">
                     <div className="rwb-sp-subactions-left">
-                      <button type="submit" className="rwb-sp-btn is-primary" disabled={warehouseBusy}>
-                        保存配置
-                      </button>
                       <RefreshButton
                         size="sm"
+                        iconOnly
                         label="刷新状态"
                         loading={Boolean(warehouseBusy)}
                         disabled={warehouseBusy}
                         onClick={() => void fetchWarehouse()}
                       />
+                      <button
+                        type="submit"
+                        className="rwb-sp-btn is-icon is-primary"
+                        aria-label="保存配置"
+                        data-tooltip="保存配置"
+                        disabled={warehouseBusy}
+                      >
+                        <ShellIcon name={warehouseBusy ? 'spinner' : 'save'} />
+                      </button>
                     </div>
                   </div>
                 </form>
@@ -7387,26 +7611,33 @@ function LocalIntegrationsTab({
                       </div>
                     </div>
                     <div className="rwb-sp-subactions">
-                      <div className="rwb-sp-subactions-left">
-                        <button type="submit" className="rwb-sp-btn is-primary" disabled={busy}>
-                          保存配置
-                        </button>
-                        <RefreshButton
-                          size="sm"
-                          label="刷新诊断"
-                          loading={Boolean(busy)}
-                          disabled={busy}
-                          data-tabbit-refresh=""
-                        />
-                      </div>
                       <a
-                        className="rwb-sp-row-desc"
+                        className="rwb-sp-row-desc rwb-sp-subactions-meta"
                         href="https://github.com/Tabbit-Browser/dsh-tabbit#readme"
                         target="_blank"
                         rel="noopener noreferrer"
                       >
                         安装说明 ↗
                       </a>
+                      <div className="rwb-sp-subactions-left">
+                        <RefreshButton
+                          size="sm"
+                          iconOnly
+                          label="刷新诊断"
+                          loading={Boolean(busy)}
+                          disabled={busy}
+                          data-tabbit-refresh=""
+                        />
+                        <button
+                          type="submit"
+                          className="rwb-sp-btn is-icon is-primary"
+                          aria-label="保存配置"
+                          data-tooltip="保存配置"
+                          disabled={busy}
+                        >
+                          <ShellIcon name={busy ? 'spinner' : 'save'} />
+                        </button>
+                      </div>
                     </div>
                   </form>
                 )}
@@ -8046,9 +8277,17 @@ export function SettingsWorkbench({
     setRailSigningOut(true);
     setRailLogoutError('');
     try {
-      const res = await fetch('/api/server/logout', { method: 'POST', credentials: 'same-origin' });
-      if (!res.ok && res.status !== 401) throw new Error('退出登录失败，请重试。');
       const basePath = (globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__ || '';
+      const res = await fetch(`${basePath}/api/server/logout`, {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      if (!res.ok && res.status !== 401) throw new Error('退出登录失败，请重试。');
+      try {
+        sessionStorage.removeItem('rwb.bridge-landing.v1');
+      } catch {
+        // Ignore storage restrictions.
+      }
       globalThis.location?.assign?.(`${basePath}/auth`);
     } catch (err) {
       setRailLogoutError(err instanceof Error ? err.message : '退出登录失败，请重试。');
@@ -8142,6 +8381,8 @@ export function SettingsWorkbench({
     general: '默认首页 应用内通知 删除前确认 工作台 偏好 授权 home notice',
     appearance: '主题 浅色 深色 暗黑 跟随系统 预设 玫瑰 鸢尾 森林 海洋 暖橙 磨砂 玻璃 透明度 对比度 字体 等宽数字 涨跌配色 红涨绿跌 theme dark light font contrast',
     chart: 'k线 图表 副图 技术指标 macd kdj rsi boll ma ema wr cci atr obv 筹码分布 方案 预设 candle indicator chip',
+    users: '用户 账号 成员 权限 令牌 邮箱 批量 导入 强退 删除 租户 users',
+    security: '安全 审计 封禁 ip 解封 锁定 登录 失败 限流 扫描 调用 排行 audit security',
     data: '数据源 wind 万得 天软 tinysoft 同花顺 ifind 华安 国金 道乐 tikhub 中金 公开来源 akshare 东财 新浪 腾讯 宏观 央行 行情 基金 商品 api key',
     knowledge: '知识库 weknora 研报 同步目录 入库 数据仓 postgresql pg mysql 数据库 warehouse',
     channels: '通知 渠道 飞书 企微 企业微信 钉钉 邮件 email webhook 推送 feishu wecom dingtalk',
@@ -8174,7 +8415,7 @@ export function SettingsWorkbench({
     {
       id: 'docs',
       label: '项目文档',
-      href: '/api/research/documentation/index.html',
+      href: `${((globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__ || '')}/api/research/documentation/index.html`,
       group: '项目',
       icon: 'document',
       active: false,
@@ -8374,7 +8615,7 @@ export function SettingsWorkbench({
 
           <div className="rwb-sp-settings-scroll" ref={scrollContainerRef}>
             <div className="rwb-sp-settings-content">
-              {activeMeta?.description && !['appearance', 'general', 'account', 'users', 'data', 'knowledge', 'channels', 'chart', 'local', 'hot', 'model', 'operations', 'plugins', 'progress', 'legacy'].includes(activeId) ? (
+              {activeMeta?.description && !['appearance', 'general', 'account', 'users', 'security', 'data', 'knowledge', 'channels', 'chart', 'local', 'hot', 'model', 'operations', 'plugins', 'progress', 'legacy'].includes(activeId) ? (
                 <p className="rwb-sp-section-intro">{activeMeta.description}</p>
               ) : null}
 
@@ -8407,11 +8648,22 @@ export function SettingsWorkbench({
               ) : null}
 
               {activeId === 'users' ? (
-                <div data-account-management-slot="" className="rwb-island-host" />
+                <div
+                  data-account-management-slot=""
+                  data-rwb-react-users="true"
+                  className="rwb-island-host"
+                >
+                  <UsersManagementTab currentAccount={account} />
+                </div>
+              ) : null}
+
+              {activeId === 'security' ? (
+                <SecurityAuditTab currentAccount={account} />
               ) : null}
 
               {activeId === 'model' ? (
                 <ModelSettingsTab
+                  account={account}
                   runtime={runtime}
                   runtimeLabel={runtimeLabel}
                   runtimeError={runtimeError}
@@ -8430,7 +8682,11 @@ export function SettingsWorkbench({
 
               {activeId === 'data' ? (
                 <div className="rwb-settings-stack" data-settings-data-group="">
-                  {connections?.sources ? (
+                  {account && !account.primary ? (
+                    <TenantLocalDataSourcesPanel
+                      mcpEnabled={account.mcp_readonly_enabled !== false}
+                    />
+                  ) : connections?.sources ? (
                     <DataSourcesSettingsTab
                       connections={connections}
                       selectedConnectionId={selectedConnectionId}

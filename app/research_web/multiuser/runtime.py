@@ -7,6 +7,7 @@ import fcntl
 import hmac
 import http.client
 import json
+import math
 import os
 import re
 import secrets
@@ -65,6 +66,9 @@ class RuntimeConfig:
     primary_storage: PrimaryStorage | None = None
     gateway_url: str | None = None
     gateway_host: str | None = None
+    idle_timeout_seconds: float | None = None
+    evict_lru_on_capacity: bool = False
+    primary_user_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -83,6 +87,8 @@ class _Instance:
     backend: Backend
     children: list
     generation: str = field(default_factory=lambda: uuid4().hex)
+    last_activity_mono: float = field(default_factory=time.monotonic)
+    last_activity_wall: float = field(default_factory=time.time)
 
 
 def _directory(path: Path, *, create=True) -> None:
@@ -259,6 +265,15 @@ class RuntimePool:
     def __init__(self, config: RuntimeConfig, *, recover=None, boot_id: str | None = None):
         if type(config.max_instances) is not int or not 1 <= config.max_instances <= 10:
             raise RuntimeErrorSafe("runtime_capacity_invalid", 400)
+        if config.idle_timeout_seconds is not None and (
+            type(config.idle_timeout_seconds) is bool
+            or not isinstance(config.idle_timeout_seconds, (int, float))
+            or not math.isfinite(config.idle_timeout_seconds)
+            or config.idle_timeout_seconds <= 0
+        ):
+            raise RuntimeErrorSafe("runtime_configuration_invalid", 400)
+        if type(config.evict_lru_on_capacity) is not bool:
+            raise RuntimeErrorSafe("runtime_configuration_invalid", 400)
         required_paths = (config.root, config.project, config.python)
         if config.primary_storage is not None:
             if not config.service_only:
@@ -270,12 +285,18 @@ class RuntimePool:
             raise RuntimeErrorSafe("runtime_configuration_invalid", 400)
         self.config, self.instance = config, uuid4().hex
         self.boot_id = boot_id
+        self.primary_user_id: str | None = config.primary_user_id or (
+            config.primary_storage.user_id if config.primary_storage is not None else None
+        )
         self._lock = asyncio.Lock()
         self._instances: dict[str, _Instance] = {}
+        self._hibernated_users: set[str] = set()
         self._plugin_frozen: set[str] = set()
         self._request_tickets: dict[str, set[str]] = {}
         self._restart_results: dict[tuple[str, str, str], dict] = {}
         self.discovery_restoration: dict[str, dict] = {}
+        self._reaper_task: asyncio.Task | None = None
+        self._reaper_interval: float = 60.0
         self._closed = False
         self._closing = False
         self._lock_fd = None
@@ -392,7 +413,13 @@ class RuntimePool:
         os.replace(temporary, owner)
 
     def _environment(
-        self, root: Path, state: Path, web_port: int, runtime_port: int | None
+        self,
+        root: Path,
+        state: Path,
+        web_port: int,
+        runtime_port: int | None,
+        *,
+        credentials_root: Path | None = None,
     ) -> dict[str, str]:
         return {
             "PATH": os.pathsep.join(
@@ -414,6 +441,11 @@ class RuntimePool:
             "PYTHONDONTWRITEBYTECODE": "1",
             "LOG_DIR": str(root / "logs"),
             "RESEARCH_DATA_HOME": str(root),
+            **(
+                {"RESEARCH_CREDENTIAL_HOME": str(credentials_root)}
+                if credentials_root is not None
+                else {}
+            ),
             "RESEARCH_RUN_MODE": "web-prod",
             "RESEARCH_PROJECT_ROOT": str(self.config.project),
             "OBJECT_STORAGE_PATH": str(root / "objects"),
@@ -539,6 +571,74 @@ class RuntimePool:
             ]
         }
 
+    def _ensure_reaper(self) -> None:
+        if (
+            self.config.idle_timeout_seconds is None
+            or self._closed
+            or self._closing
+            or (self._reaper_task is not None and not self._reaper_task.done())
+        ):
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._reaper_task = loop.create_task(self._reaper_loop())
+
+    async def _reaper_loop(self) -> None:
+        while not self._closed and not self._closing:
+            await asyncio.sleep(self._reaper_interval)
+            if self._closed or self._closing:
+                break
+            try:
+                await self.sweep_idle()
+            except asyncio.CancelledError:
+                raise
+            except (RuntimeErrorSafe, OSError, ValueError) as exc:
+                log.warning(
+                    "multiuser_runtime_reaper_failed",
+                    code=getattr(exc, "code", type(exc).__name__),
+                )
+
+    async def _hibernate_entry_locked(self, user: str, entry: _Instance, *, event: str) -> None:
+        cleanup = asyncio.create_task(self._dispose(entry))
+        try:
+            await asyncio.shield(cleanup)
+        except asyncio.CancelledError:
+            await cleanup
+            self._instances.pop(user, None)
+            raise
+        except (OSError, ValueError) as exc:
+            raise RuntimeErrorSafe("runtime_stop_unverified") from exc
+        self._instances.pop(user, None)
+        self._hibernated_users.add(user)
+        log.info(event, user_id=user)
+
+    async def _sweep_idle_locked(self) -> list[str]:
+        timeout = self.config.idle_timeout_seconds
+        if self._closed or self._closing or timeout is None:
+            return []
+        self._assert_pool()
+        now_mono = time.monotonic()
+        victims = [
+            (user, entry)
+            for user, entry in list(self._instances.items())
+            if user not in self._plugin_frozen
+            and not self._request_tickets.get(user)
+            and (now_mono - entry.last_activity_mono) >= timeout
+        ]
+        hibernated: list[str] = []
+        for user, entry in victims:
+            await self._hibernate_entry_locked(
+                user, entry, event="multiuser_runtime_idle_hibernated"
+            )
+            hibernated.append(user)
+        return hibernated
+
+    async def sweep_idle(self) -> list[str]:
+        async with self._lock:
+            return await self._sweep_idle_locked()
+
     async def backend_for(self, user_id: str) -> Backend:
         user = self._user(user_id)
         async with self._lock:
@@ -550,14 +650,44 @@ class RuntimePool:
             if existing := self._instances.get(user):
                 if any(child.poll() is not None for child in existing.children):
                     raise RuntimeErrorSafe("runtime_process_exited")
+                existing.last_activity_mono = time.monotonic()
+                existing.last_activity_wall = time.time()
+                self._hibernated_users.discard(user)
                 if user in self.discovery_restoration:
                     self.discovery_restoration[user] = {"status": "restored"}
+                self._ensure_reaper()
                 return existing.backend
             if len(self._instances) >= self.config.max_instances:
-                raise RuntimeErrorSafe("runtime_capacity_exceeded")
+                if not self.config.evict_lru_on_capacity:
+                    raise RuntimeErrorSafe("runtime_capacity_exceeded")
+                await self._sweep_idle_locked()
+                if len(self._instances) >= self.config.max_instances:
+                    primary_id = self.primary_user_id or (
+                        self.config.primary_storage.user_id
+                        if self.config.primary_storage is not None
+                        else None
+                    )
+                    candidates = [
+                        inst
+                        for uid, inst in self._instances.items()
+                        if uid not in self._plugin_frozen
+                        and not self._request_tickets.get(uid)
+                        and all(child.poll() is None for child in inst.children)
+                    ]
+                    if not candidates:
+                        raise RuntimeErrorSafe("runtime_capacity_exceeded", 503)
+                    victim = min(
+                        candidates,
+                        key=lambda inst: (inst.user == primary_id, inst.last_activity_mono),
+                    )
+                    await self._hibernate_entry_locked(
+                        victim.user, victim, event="multiuser_runtime_lru_evicted"
+                    )
             backend = await self._start(user)
+            self._hibernated_users.discard(user)
             if user in self.discovery_restoration:
                 self.discovery_restoration[user] = {"status": "restored"}
+            self._ensure_reaper()
             return backend
 
     async def backend_for_readonly(self, user_id: str) -> Backend:
@@ -608,6 +738,8 @@ class RuntimePool:
             except (OSError, ValueError, TypeError) as exc:
                 log.warning("multiuser_readonly_runtime_unverified")
                 raise RuntimeErrorSafe("runtime_instance_unverified") from exc
+            entry.last_activity_mono = time.monotonic()
+            entry.last_activity_wall = time.time()
             return entry.backend
 
     async def _start(self, user: str) -> Backend:
@@ -627,9 +759,12 @@ class RuntimePool:
                 primary.assert_held()
                 root = primary.data_root
                 _directory(root, create=False)
+                credentials_root: Path | None = None
             else:
                 primary = None
                 _directory(root)
+                credentials_root = user_root / "credentials"
+                _directory(credentials_root)
             _directory(state)
             if (state / "owner.json").exists() or (state / "owner.json").is_symlink():
                 raise RuntimeErrorSafe("runtime_stale_owner")
@@ -661,7 +796,9 @@ class RuntimePool:
             record_owned = True
             self._instances[user] = entry
             _create_private(state / "gateway.key", entry.backend.key.encode("ascii"))
-            environment = self._environment(root, state, web_port, runtime_port)
+            environment = self._environment(
+                root, state, web_port, runtime_port, credentials_root=credentials_root
+            )
             environment.pop("RWB_TENANT_PRIMARY", None)
             environment.update(
                 RWB_TENANT_GENERATION=entry.generation,
@@ -714,6 +851,9 @@ class RuntimePool:
             self._record(entry)
             await self._wait_backend(entry, deadline)
             self._instances[user] = entry
+            entry.last_activity_mono = time.monotonic()
+            entry.last_activity_wall = time.time()
+            self._hibernated_users.discard(user)
             self._audit(user, "runtime_ready")
             return entry.backend
         except BaseException as exc:
@@ -861,12 +1001,17 @@ class RuntimePool:
                 raise RuntimeErrorSafe("runtime_generation_changed", 409)
             ticket = uuid4().hex
             self._request_tickets.setdefault(user, set()).add(ticket)
+            entry.last_activity_mono = time.monotonic()
+            entry.last_activity_wall = time.time()
             return ticket
 
     async def request_finished(self, user_id: str, ticket: str) -> None:
         user = self._user(user_id)
         async with self._lock:
             self._request_tickets.setdefault(user, set()).discard(ticket)
+            if entry := self._instances.get(user):
+                entry.last_activity_mono = time.monotonic()
+                entry.last_activity_wall = time.time()
 
     def _restart_identity(self, entry):
         self._assert_pool()
@@ -952,7 +1097,11 @@ class RuntimePool:
             web_port=web_port,
             runtime_port=runtime_port,
         )
-        environment = self._environment(root, entry.state, web_port, runtime_port)
+        credentials_root = self.config.root / "users" / entry.user / "credentials"
+        _directory(credentials_root)
+        environment = self._environment(
+            root, entry.state, web_port, runtime_port, credentials_root=credentials_root
+        )
         environment.update(
             RWB_TENANT_GENERATION=entry.generation,
             RWB_TENANT_MANAGER_INSTANCE=self.instance,
@@ -1102,11 +1251,61 @@ class RuntimePool:
             if not completed:
                 self._audit(user, "plugin_runtime_restart_deferred")
 
+    def runtime_snapshots(self) -> dict[str, dict]:
+        now_mono = time.monotonic()
+        snapshots: dict[str, dict] = {}
+        for user, entry in list(self._instances.items()):
+            alive = all(child.poll() is None for child in entry.children)
+            active_requests = len(self._request_tickets.get(user, ()))
+            idle_seconds = max(0.0, now_mono - entry.last_activity_mono)
+            snapshots[user] = {
+                "runtime_status": "running" if alive else "stopped",
+                "active_requests": active_requests,
+                "last_used_at": entry.last_activity_wall,
+                "idle_seconds": round(idle_seconds, 2),
+            }
+        for user in list(self._hibernated_users):
+            if user not in snapshots:
+                snapshots[user] = {
+                    "runtime_status": "hibernated",
+                    "active_requests": 0,
+                    "last_used_at": None,
+                    "idle_seconds": None,
+                }
+        return snapshots
+
+    async def hibernate_user(self, user_id: str) -> dict:
+        user = self._user(user_id)
+        async with self._lock:
+            if user in self._plugin_frozen:
+                raise RuntimeErrorSafe("runtime_restart_deferred", 409)
+            entry = self._instances.get(user)
+            if entry is None:
+                status = "hibernated" if user in self._hibernated_users else "stopped"
+                return {
+                    "ok": True,
+                    "user_id": user,
+                    "runtime_status": status,
+                    "already_stopped": True,
+                }
+            if self._request_tickets.get(user):
+                raise RuntimeErrorSafe("runtime_busy", 409)
+            await self._hibernate_entry_locked(
+                user, entry, event="multiuser_runtime_hibernated"
+            )
+            return {
+                "ok": True,
+                "user_id": user,
+                "runtime_status": "hibernated",
+                "already_stopped": False,
+            }
+
     async def stop(self, user_id: str) -> None:
         user = self._user(user_id)
         async with self._lock:
             if user in self._plugin_frozen:
                 raise RuntimeErrorSafe("runtime_restart_deferred", 409)
+            self._hibernated_users.discard(user)
             if entry := self._instances.get(user):
                 cleanup = asyncio.create_task(self._dispose(entry))
                 try:
@@ -1128,6 +1327,10 @@ class RuntimePool:
         return hmac.compare_digest(provided_key, entry.backend.key)
 
     async def close(self) -> None:
+        reaper = self._reaper_task
+        self._reaper_task = None
+        if reaper is not None and not reaper.done():
+            reaper.cancel()
         async with self._lock:
             if self._plugin_frozen:
                 raise RuntimeErrorSafe("runtime_restart_in_progress", 409)
@@ -1140,6 +1343,8 @@ class RuntimePool:
             except asyncio.CancelledError:
                 await cleanup
                 raise
+        if reaper is not None:
+            await asyncio.gather(reaper, return_exceptions=True)
 
     async def _close_owned(self) -> None:
         failures = []

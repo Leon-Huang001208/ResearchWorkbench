@@ -1,16 +1,23 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Badge,
   Button,
   RefreshButton,
+  SegmentedControl,
   Select,
   StateView,
   StatusBanner,
+  notifyToast,
   type Tone,
 } from './components';
 import { ShellIcon } from './icons';
 import { sanitizeHref } from './workspace-utils';
-import type { AccountHistoryWorkspaceProps, WorkspaceNoticeTone } from './workspace-types';
+import type {
+  AccountHistoryWorkspaceProps,
+  HarnessClientKind,
+  MCPTokensListResponse,
+  WorkspaceNoticeTone,
+} from './workspace-types';
 import './styles/phase3-ops-overlays.css';
 
 function noticeTone(tone: WorkspaceNoticeTone): Tone {
@@ -311,34 +318,78 @@ function withBase(path: string): string {
   return `${base}${path}`;
 }
 
+interface BridgeCacheStats {
+  entries?: number;
+  bytes?: number;
+  hits?: number;
+  misses?: number;
+  max_bytes?: number;
+}
+
 interface BridgeStatusData {
   connected: boolean;
   client_id?: string | null;
+  client_version?: string | null;
+  latest_version?: string | null;
+  update_available?: boolean;
   host_platform?: string | null;
   mode?: string | null;
   sources: string[];
+  cache_stats?: BridgeCacheStats | null;
+  reports_mounted?: boolean;
+  reports_root_name?: string | null;
   last_seen_at?: number | null;
+}
+
+interface BridgeSourceDiagItem {
+  ready: boolean;
+  code: string;
+  detail: string;
+}
+
+interface BridgeDiagnoseData {
+  client_version?: string;
+  sources?: string[];
+  diagnostics?: Record<string, BridgeSourceDiagItem>;
+  cache_stats?: BridgeCacheStats | null;
+  reports?: { mounted?: boolean; root_name?: string | null; detail?: string };
 }
 
 interface MCPTokenItem {
   id: string;
   label: string;
   token_prefix: string;
-  created_at: number;
-  expires_at?: number | null;
-  last_used_at?: number | null;
+  created_at: number | string;
+  expires_at?: number | string | null;
+  last_used_at?: number | string | null;
   revoked: boolean;
 }
 
-function formatRelativeTime(ts?: number | null): string {
-  if (!ts) return '未使用';
-  const diffSec = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+function parseTimestampSec(ts?: number | string | null): number | null {
+  if (ts === null || ts === undefined || ts === '') return null;
+  if (typeof ts === 'number') {
+    if (!Number.isFinite(ts) || ts <= 0) return null;
+    return ts > 1e12 ? ts / 1000 : ts;
+  }
+  const numeric = Number(ts);
+  if (Number.isFinite(numeric) && numeric > 0) {
+    return numeric > 1e12 ? numeric / 1000 : numeric;
+  }
+  const parsed = Date.parse(String(ts));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed / 1000 : null;
+}
+
+function formatRelativeTime(ts?: number | string | null): string {
+  const sec = parseTimestampSec(ts);
+  if (sec === null) return '未使用';
+  const diffSec = Math.max(0, Math.floor(Date.now() / 1000 - sec));
   if (diffSec < 60) return '刚刚';
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
   if (diffSec < 86400 * 30) return `${Math.floor(diffSec / 86400)} 天前`;
   try {
-    const d = new Date(ts * 1000);
+    const d = new Date(sec * 1000);
+    if (Number.isNaN(d.getTime())) return '—';
     const m = String(d.getMonth() + 1).padStart(2, '0');
     const day = String(d.getDate()).padStart(2, '0');
     return `${m}-${day}`;
@@ -347,14 +398,52 @@ function formatRelativeTime(ts?: number | null): string {
   }
 }
 
-function formatFullTime(ts?: number | null): string {
-  if (!ts) return '尚未使用';
+function formatFullTime(ts?: number | string | null): string {
+  const sec = parseTimestampSec(ts);
+  if (sec === null) return '尚未使用';
   try {
-    return new Date(ts * 1000).toLocaleString();
+    const d = new Date(sec * 1000);
+    return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString();
   } catch {
     return '—';
   }
 }
+
+function formatBridgeBytes(bytes?: number | null): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function detectClientOs(): 'macos' | 'windows' {
+  if (typeof navigator === 'undefined') return 'macos';
+  const ua = `${navigator.platform || ''} ${navigator.userAgent || ''}`.toLowerCase();
+  return ua.includes('win') ? 'windows' : 'macos';
+}
+
+function buildOneLineInstallCommand(os: 'macos' | 'windows', publicOrigin: string, token: string): string {
+  const bundleUrl = `${publicOrigin}/api/server/data-bridge/client-bundle?auto_token=0`;
+  if (os === 'windows') {
+    return `$d="$env:USERPROFILE\\.rwb-bridge"; New-Item -ItemType Directory -Force "$d" | Out-Null; Invoke-WebRequest -Headers @{Authorization="Bearer ${token}"} "${bundleUrl}" -OutFile "$d\\bridge.zip"; Expand-Archive -Force "$d\\bridge.zip" "$d\\client"; Set-Content -Encoding ASCII "$env:USERPROFILE\\.rwb-bridge.env" "RWB_BRIDGE_URL=${publicOrigin}\`r\`nRWB_BRIDGE_TOKEN=${token}"; & "$d\\client\\rwb-local-data-bridge\\start-windows.bat"`;
+  }
+  return `curl -fsSL -H "Authorization: Bearer ${token}" "${bundleUrl}" -o /tmp/rwb-bridge.zip && rm -rf "$HOME/.rwb-bridge/client" && mkdir -p "$HOME/.rwb-bridge" && unzip -qo /tmp/rwb-bridge.zip -d "$HOME/.rwb-bridge/client" && printf "RWB_BRIDGE_URL=%s\\nRWB_BRIDGE_TOKEN=%s\\n" "${publicOrigin}" "${token}" > "$HOME/.rwb-bridge.env" && chmod 600 "$HOME/.rwb-bridge.env" && bash "$HOME/.rwb-bridge/client/rwb-local-data-bridge/start-macos.command"`;
+}
+
+const LOCAL_BRIDGE_SOURCE_CATALOG: ReadonlyArray<{
+  id: string;
+  name: string;
+  hint: string;
+}> = [
+  { id: 'wind', name: 'Wind 万得', hint: '在本机打开并登录个人 Wind 终端（Windows / macOS）后自动识别' },
+  { id: 'tinysoft', name: 'TinySoft 天软', hint: '启动包已内置 cjpy，在本机 ~/.rwb-bridge.env 添加 CJ_KEY 后重启即可' },
+  { id: 'akshare', name: 'AKShare 公开行情', hint: '启动包首次运行自动通过国内镜像安装' },
+  { id: 'baostock', name: 'BaoStock 历史数据', hint: '启动包首次运行自动通过国内镜像安装' },
+  { id: 'eastmoney_fund', name: '东方财富基金', hint: '无需额外依赖，通过你本机网络直连' },
+  { id: 'cls', name: '财联社快讯', hint: '无需额外依赖，通过你本机网络直连' },
+  { id: 'tushare', name: 'Tushare Pro', hint: '按需在 ~/.rwb-bridge.env 添加 TUSHARE_TOKEN 后启用' },
+];
 
 function formatPlatform(platform?: string | null): string {
   if (!platform) return '';
@@ -378,51 +467,660 @@ function showToast(message: string, tone: 'info' | 'success' | 'warning' | 'erro
   return false;
 }
 
-function LocalDataBridgeSection({
+export function TenantLocalDataSourcesPanel({ mcpEnabled }: { mcpEnabled: boolean }) {
+  const [bridge, setBridge] = useState<BridgeStatusData | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [osTab, setOsTab] = useState<'macos' | 'windows'>(() => detectClientOs());
+  const [generatingCmd, setGeneratingCmd] = useState(false);
+  const [installCmd, setInstallCmd] = useState<string | null>(null);
+  const [clearingCache, setClearingCache] = useState(false);
+  const [diagnosing, setDiagnosing] = useState(false);
+  const [diagnosis, setDiagnosis] = useState<BridgeDiagnoseData | null>(null);
+  const [feedback, setFeedback] = useState<{ tone: Tone; text: string } | null>(null);
+  const statusAbortRef = useRef<AbortController | null>(null);
+  const statusReqGenRef = useRef(0);
+
+  const loadStatus = useCallback(async () => {
+    if (typeof fetch !== 'function') return;
+    statusAbortRef.current?.abort();
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    statusAbortRef.current = controller;
+    const reqGen = ++statusReqGenRef.current;
+    setLoading(true);
+    try {
+      const res = await fetch(withBase('/api/server/data-bridge/status'), {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      if (reqGen !== statusReqGenRef.current || controller?.signal.aborted) return;
+      if (res.ok) {
+        const data = (await res.json()) as BridgeStatusData;
+        if (reqGen !== statusReqGenRef.current || controller?.signal.aborted) return;
+        setBridge(data);
+      }
+    } catch (err) {
+      if (
+        reqGen !== statusReqGenRef.current ||
+        controller?.signal.aborted ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        return;
+      }
+      setFeedback({ tone: 'danger', text: '读取本机数据源状态失败，请稍后重试。' });
+    } finally {
+      if (reqGen === statusReqGenRef.current) {
+        statusAbortRef.current = null;
+        setLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStatus();
+    return () => {
+      statusAbortRef.current?.abort();
+      statusAbortRef.current = null;
+      statusReqGenRef.current += 1;
+    };
+  }, [loadStatus]);
+
+  const publicOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin}${readBasePath()}`
+      : '';
+  const bundleHref = sanitizeHref(withBase('/api/server/data-bridge/client-bundle'));
+  const connected = Boolean(bridge?.connected);
+  const sources = Array.isArray(bridge?.sources) ? bridge.sources : [];
+  const sourceSet = new Set(sources);
+  const platformLabel = formatPlatform(bridge?.host_platform);
+  const cacheStats = bridge?.cache_stats || null;
+
+  const handleGenerateAndCopyCmd = async () => {
+    if (!mcpEnabled || generatingCmd || !publicOrigin) return;
+    setGeneratingCmd(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(withBase('/api/server/me/mcp-tokens'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          label: osTab === 'windows' ? 'Windows 本机数据源' : 'macOS 本机数据源',
+        }),
+      });
+      const body = (await res.json()) as { token?: string; error?: { message?: string } };
+      if (!res.ok || !body.token) {
+        setFeedback({ tone: 'danger', text: body.error?.message || '生成一键安装命令失败，请重试。' });
+        return;
+      }
+      const cmd = buildOneLineInstallCommand(osTab, publicOrigin, body.token);
+      setInstallCmd(cmd);
+      try {
+        await navigator.clipboard.writeText(cmd);
+        if (!showToast('一键安装命令已复制，请粘贴到终端回车执行。', 'success')) {
+          setFeedback({ tone: 'success', text: '一键安装命令已复制，请粘贴到终端回车执行。' });
+        }
+      } catch {
+        setFeedback({ tone: 'info', text: '已生成一键安装命令，请点击下方命令框手动复制。' });
+      }
+    } catch {
+      setFeedback({ tone: 'danger', text: '生成一键安装命令失败，请检查网络。' });
+    } finally {
+      setGeneratingCmd(false);
+    }
+  };
+
+  const handleClearLocalCache = async () => {
+    if (!connected || clearingCache) return;
+    setClearingCache(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(withBase('/api/server/data-bridge/clear-cache'), {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        cleared?: number;
+        cache_stats?: BridgeCacheStats | null;
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        setFeedback({ tone: 'danger', text: body.error?.message || '清空本机缓存失败，请确认桥接在线。' });
+        return;
+      }
+      if (body.cache_stats) {
+        setBridge((prev) => (prev ? { ...prev, cache_stats: body.cache_stats } : prev));
+      }
+      const msg = `已清空本机缓存（共清除 ${body.cleared ?? 0} 条）。`;
+      if (!showToast(msg, 'success')) {
+        setFeedback({ tone: 'success', text: msg });
+      }
+    } catch {
+      setFeedback({ tone: 'danger', text: '清空本机缓存失败，请检查网络连接。' });
+    } finally {
+      setClearingCache(false);
+    }
+  };
+
+  const handleDiagnoseSources = async () => {
+    if (!connected || diagnosing) return;
+    setDiagnosing(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(withBase('/api/server/data-bridge/diagnose'), {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      const body = (await res.json().catch(() => ({}))) as BridgeDiagnoseData & {
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        setFeedback({ tone: 'danger', text: body.error?.message || '本机测源失败，请确认桥接在线。' });
+        return;
+      }
+      setDiagnosis(body);
+      if (body.cache_stats || Array.isArray(body.sources)) {
+        setBridge((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...(body.cache_stats ? { cache_stats: body.cache_stats } : {}),
+                ...(Array.isArray(body.sources) ? { sources: body.sources } : {}),
+              }
+            : prev,
+        );
+      }
+      const readyCount = Array.isArray(body.sources) ? body.sources.length : sources.length;
+      const msg = `已完成本机测源：${readyCount} 个数据源就绪。`;
+      if (!showToast(msg, 'success')) {
+        setFeedback({ tone: 'success', text: msg });
+      }
+    } catch {
+      setFeedback({ tone: 'danger', text: '本机测源失败，请检查网络连接。' });
+    } finally {
+      setDiagnosing(false);
+    }
+  };
+
+  const extraSources = sources.filter(
+    (id) => !LOCAL_BRIDGE_SOURCE_CATALOG.some((item) => item.id === id),
+  );
+
+  return (
+    <div className="rwb-settings-stack" data-tenant-local-data-sources="true">
+      {feedback ? (
+        <StatusBanner tone={feedback.tone} onDismiss={() => setFeedback(null)}>
+          {feedback.text}
+        </StatusBanner>
+      ) : null}
+
+      {connected && bridge?.update_available ? (
+        <StatusBanner
+          tone="info"
+          title="发现新版启动包"
+          actions={
+            bundleHref ? (
+              <a
+                className="rwb-acct-accent-btn"
+                href={bundleHref}
+                download="rwb-local-data-bridge.zip"
+              >
+                下载 v{bridge.latest_version}
+              </a>
+            ) : null
+          }
+        >
+          当前本机桥接为 {bridge.client_version ? `v${bridge.client_version}` : '旧版本'}，服务端最新 v
+          {bridge.latest_version}（支持开机自启与远程测源/清缓存）。
+        </StatusBanner>
+      ) : null}
+
+      <section className="rwb-acct-group" aria-label="本机数据源连接" data-account-data-bridge="">
+        <div className="rwb-acct-group-head">
+          <h2 className="rwb-acct-group-title">本机数据源连接</h2>
+          <RefreshButton loading={loading} onClick={() => void loadStatus()} />
+        </div>
+        <div className="rwb-acct-card">
+          <div className="rwb-acct-row">
+            <div className="rwb-acct-row-main">
+              <div className="rwb-acct-row-title">
+                <span
+                  className={`rwb-acct-dot${connected ? ' is-online' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{connected ? '已连接' : '未连接'}</span>
+                {connected ? (
+                  <span className="rwb-acct-meta rwb-acct-mono">
+                    {platformLabel ? `${platformLabel} · ` : ''}
+                    {sources.length} 源就绪
+                    {bridge?.client_version ? ` · v${bridge.client_version}` : ''}
+                  </span>
+                ) : null}
+              </div>
+              <div className="rwb-acct-meta">
+                {connected
+                  ? cacheStats
+                    ? `本机缓存：${cacheStats.entries ?? 0} 条 · ${formatBridgeBytes(cacheStats.bytes)}（命中 ${cacheStats.hits ?? 0} 次，全部存于你的电脑）`
+                    : '所有行情与数据均经你本机获取并本地缓存，不与其他账号共享。'
+                  : '下载启动包已自动写入专属令牌，解压双击后台常驻，内置 Windows / macOS 开机自启脚本。'}
+              </div>
+            </div>
+            <div className="rwb-acct-row-right">
+              {connected ? (
+                <>
+                  <button
+                    type="button"
+                    className="rwb-sp-btn"
+                    disabled={diagnosing}
+                    onClick={() => void handleDiagnoseSources()}
+                    data-bridge-diagnose=""
+                  >
+                    {diagnosing ? '测源中…' : '一键测源'}
+                  </button>
+                  <button
+                    type="button"
+                    className="rwb-sp-btn"
+                    disabled={clearingCache}
+                    onClick={() => void handleClearLocalCache()}
+                    data-bridge-clear-cache=""
+                  >
+                    {clearingCache ? '清空中…' : '清本机缓存'}
+                  </button>
+                </>
+              ) : null}
+              {bundleHref ? (
+                <a
+                  className={connected ? 'rwb-sp-btn' : 'rwb-acct-accent-btn'}
+                  href={bundleHref}
+                  download="rwb-local-data-bridge.zip"
+                  data-bridge-download=""
+                >
+                  下载启动包
+                </a>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="rwb-acct-row">
+            <div className="rwb-acct-row-main">
+              <div className="rwb-acct-row-title">
+                <span>一键终端安装启动</span>
+                <div className="rwb-acct-os-tabs" role="tablist" aria-label="选择系统">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={osTab === 'macos'}
+                    className={`rwb-acct-os-tab${osTab === 'macos' ? ' is-active' : ''}`}
+                    onClick={() => {
+                      setOsTab('macos');
+                      setInstallCmd(null);
+                    }}
+                  >
+                    macOS
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={osTab === 'windows'}
+                    className={`rwb-acct-os-tab${osTab === 'windows' ? ' is-active' : ''}`}
+                    onClick={() => {
+                      setOsTab('windows');
+                      setInstallCmd(null);
+                    }}
+                  >
+                    Windows
+                  </button>
+                </div>
+              </div>
+              <div className="rwb-acct-meta">
+                {osTab === 'macos'
+                  ? '打开 macOS「终端」粘贴回车即可，自动绕开系统未知开发者拦截并后台常驻。'
+                  : '打开 Windows PowerShell 粘贴回车即可，自动创建虚拟环境并后台常驻。'}
+              </div>
+            </div>
+            <div className="rwb-acct-row-right">
+              <button
+                type="button"
+                className="rwb-acct-accent-btn"
+                disabled={!mcpEnabled || generatingCmd}
+                onClick={() => void handleGenerateAndCopyCmd()}
+                data-bridge-copy-cmd=""
+              >
+                {generatingCmd ? '生成中…' : `复制 ${osTab === 'macos' ? 'macOS' : 'Windows'} 一键命令`}
+              </button>
+            </div>
+          </div>
+
+          {installCmd ? (
+            <div className="rwb-acct-create">
+              <code className="rwb-acct-cmd-box">{installCmd}</code>
+              <div className="rwb-acct-meta">
+                已为你签发一条永久个人令牌并嵌入上述命令（可在「设置 → 账号 → 个人令牌」随时吊销）。
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </section>
+
+      <section className="rwb-acct-group" aria-label="本机数据源清单">
+        <div className="rwb-acct-group-head">
+          <h2 className="rwb-acct-group-title">本机数据源清单（每账号完全隔离）</h2>
+        </div>
+        <div className="rwb-acct-card">
+          {LOCAL_BRIDGE_SOURCE_CATALOG.map((item) => {
+            const diag = diagnosis?.diagnostics?.[item.id];
+            const ready = diag ? Boolean(diag.ready) : connected && sourceSet.has(item.id);
+            const detailText = diag?.detail || item.hint;
+            return (
+              <div key={item.id} className="rwb-acct-row">
+                <div className="rwb-acct-row-main">
+                  <div className="rwb-acct-row-title">
+                    <span>{item.name}</span>
+                    <span className="rwb-acct-meta rwb-acct-mono">{item.id}</span>
+                  </div>
+                  <div className="rwb-acct-meta" data-tooltip={detailText}>
+                    {detailText}
+                  </div>
+                </div>
+                <div className="rwb-acct-row-right">
+                  <span className={`rwb-acct-source-pill${ready ? ' is-ready' : ''}`}>
+                    <span className={`rwb-acct-dot${ready ? ' is-online' : ''}`} aria-hidden="true" />
+                    {ready ? '已就绪' : connected ? '未检测到' : '待连接'}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+          {extraSources.map((sourceId) => (
+            <div key={sourceId} className="rwb-acct-row">
+              <div className="rwb-acct-row-main">
+                <div className="rwb-acct-row-title">
+                  <span className="rwb-acct-mono">{sourceId}</span>
+                </div>
+                <div className="rwb-acct-meta">由本机桥接上报的自定义数据源</div>
+              </div>
+              <div className="rwb-acct-row-right">
+                <span className="rwb-acct-source-pill is-ready">
+                  <span className="rwb-acct-dot is-online" aria-hidden="true" />
+                  已就绪
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+export function formatCompactRelative(ts?: number | string | null): string {
+  const sec = parseTimestampSec(ts);
+  if (sec === null) return '';
+  const diffSec = Math.max(0, Math.floor(Date.now() / 1000 - sec));
+  if (diffSec < 60) return '刚刚';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m 前`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h 前`;
+  return `${Math.floor(diffSec / 86400)}d 前`;
+}
+
+export function buildHarnessSnippet(
+  client: HarnessClientKind,
+  endpointUrl: string,
+  token: string,
+): string {
+  const resolvedUrl = endpointUrl || '/mcp/harness';
+  const resolvedToken = token || '<YOUR_RWB_MCP_TOKEN>';
+  if (client === 'codex') {
+    return `codex mcp add rwb --url ${resolvedUrl} --bearer-token ${resolvedToken}`;
+  }
+  if (client === 'cursor') {
+    return JSON.stringify(
+      {
+        mcpServers: {
+          rwb: {
+            url: resolvedUrl,
+            headers: {
+              Authorization: `Bearer ${resolvedToken}`,
+            },
+          },
+        },
+      },
+      null,
+      2,
+    );
+  }
+  return `claude mcp add --transport http rwb ${resolvedUrl} --header "Authorization: Bearer ${resolvedToken}"`;
+}
+
+const HARNESS_CLIENT_OPTIONS: ReadonlyArray<{ value: HarnessClientKind; label: string }> = [
+  { value: 'claude', label: 'Claude Code' },
+  { value: 'codex', label: 'Codex' },
+  { value: 'cursor', label: 'Cursor' },
+];
+
+export function HarnessOnboardingPanel({
+  allowed = true,
+  endpointUrl,
+  lastConnectedAt,
+  lastClientHint,
+  tokenInMemory,
+  onCreateTokenClick,
+  showTokenLink = false,
+}: {
+  allowed?: boolean;
+  endpointUrl: string;
+  lastConnectedAt?: number | null;
+  lastClientHint?: string | null;
+  tokenInMemory?: string | null;
+  onCreateTokenClick?: () => void;
+  showTokenLink?: boolean;
+}) {
+  const [client, setClient] = useState<HarnessClientKind>('claude');
+  const [copied, setCopied] = useState(false);
+
+  if (allowed === false) {
+    return (
+      <StatusBanner tone="warning">
+        管理员已关闭外部 Harness / MCP 接入（仅本机数据源 PAT 仍可用）
+      </StatusBanner>
+    );
+  }
+
+  const relTime = formatCompactRelative(lastConnectedAt);
+  const connected = Boolean(relTime);
+  const connLabel = connected
+    ? `已接入 · 最近 ${relTime}${lastClientHint ? ` · ${lastClientHint}` : ''}`
+    : '未检测到调用';
+  const snippet = buildHarnessSnippet(client, endpointUrl, tokenInMemory || '<YOUR_RWB_MCP_TOKEN>');
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(snippet);
+      setCopied(true);
+      globalThis.setTimeout(() => setCopied(false), 1600);
+      notifyToast('接入命令已复制', { tone: 'success', duration: 2200, dedupeKey: 'harness-copy' });
+    } catch {
+      notifyToast('剪贴板不可用，请手动复制', { tone: 'warning' });
+    }
+  };
+
+  return (
+    <div className="rwb-harness-panel" data-harness-onboarding-panel="">
+      <div className="rwb-harness-top">
+        <SegmentedControl
+          label="选择外部 Agent"
+          hideLegend
+          gliding
+          size="sm"
+          value={client}
+          options={HARNESS_CLIENT_OPTIONS}
+          onChange={(next) => setClient(next as HarnessClientKind)}
+        />
+        <span
+          className={`rwb-harness-conn-pill${connected ? ' is-connected' : ''}`}
+          data-harness-connection={connected ? 'connected' : 'idle'}
+          role="status"
+        >
+          <span className={`rwb-acct-dot${connected ? ' is-online' : ''}`} aria-hidden="true" />
+          <span>{connLabel}</span>
+        </span>
+      </div>
+
+      <pre className="rwb-harness-code">
+        <code>{snippet}</code>
+      </pre>
+
+      <div className="rwb-harness-actions">
+        <span className="rwb-acct-meta">
+          {tokenInMemory
+            ? '已自动填入当前新建令牌（仅本次展示，不会保存本地）'
+            : client === 'cursor'
+              ? '写入 .cursor/mcp.json 并替换 <YOUR_RWB_MCP_TOKEN>'
+              : '运行前将 <YOUR_RWB_MCP_TOKEN> 替换为个人令牌'}
+        </span>
+        <div className="rwb-acct-row-right">
+          {!tokenInMemory && onCreateTokenClick ? (
+            <Button size="sm" variant="secondary" onClick={onCreateTokenClick}>
+              生成令牌
+            </Button>
+          ) : null}
+          {!tokenInMemory && showTokenLink ? (
+            <a
+              className="rwb-button"
+              data-size="sm"
+              data-variant="secondary"
+              href={sanitizeHref('#/settings/account')}
+            >
+              前往生成令牌
+            </a>
+          ) : null}
+          <Button
+            size="sm"
+            variant="primary"
+            data-harness-copy-cmd=""
+            onClick={() => void handleCopy()}
+          >
+            <ShellIcon name={copied ? 'check' : 'copy'} />
+            <span>{copied ? '已复制' : '复制命令'}</span>
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function LocalDataBridgeSection({
   mcpEnabled,
+  allowMcpHarness,
   refreshTick,
   onBusyChange,
+  showRefreshButton = false,
+  compactBridgeLink = false,
 }: {
   mcpEnabled: boolean;
+  allowMcpHarness?: boolean;
   refreshTick: number;
   onBusyChange?: (busy: boolean) => void;
+  showRefreshButton?: boolean;
+  compactBridgeLink?: boolean;
 }) {
+  const globalAllowMcp = (
+    globalThis as {
+      __RWB_ACCOUNT__?: { permissions?: { allow_mcp_harness?: boolean } };
+    }
+  ).__RWB_ACCOUNT__?.permissions?.allow_mcp_harness;
+  const initialAllowMcp = allowMcpHarness ?? globalAllowMcp ?? true;
+  const [harnessAllowed, setHarnessAllowed] = useState<boolean>(initialAllowMcp);
   const [bridge, setBridge] = useState<BridgeStatusData | null>(null);
   const [tokens, setTokens] = useState<MCPTokenItem[]>([]);
+  const [endpointUrl, setEndpointUrl] = useState('');
+  const [lastConnectedAt, setLastConnectedAt] = useState<number | null>(null);
+  const [lastClientHint, setLastClientHint] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
   const [creatingOpen, setCreatingOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [label, setLabel] = useState('');
   const [createdToken, setCreatedToken] = useState<string | null>(null);
+  const [readinessDismissed, setReadinessDismissed] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: Tone; text: string } | null>(null);
+  const loadAllAbortRef = useRef<AbortController | null>(null);
+  const loadAllReqGenRef = useRef(0);
+
+  useEffect(() => {
+    setHarnessAllowed(initialAllowMcp);
+  }, [initialAllowMcp]);
 
   const loadAll = useCallback(async () => {
     if (typeof fetch !== 'function') return;
+    loadAllAbortRef.current?.abort();
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    loadAllAbortRef.current = controller;
+    const reqGen = ++loadAllReqGenRef.current;
+    setLoading(true);
     onBusyChange?.(true);
     try {
+      const fetchInit: RequestInit = {
+        credentials: 'same-origin',
+        ...(controller ? { signal: controller.signal } : {}),
+      };
       const [statusRes, tokensRes] = await Promise.all([
-        fetch(withBase('/api/server/data-bridge/status'), { credentials: 'same-origin' }),
+        fetch(withBase('/api/server/data-bridge/status'), fetchInit),
         mcpEnabled
-          ? fetch(withBase('/api/server/me/mcp-tokens'), { credentials: 'same-origin' })
+          ? fetch(withBase('/api/server/me/mcp-tokens'), fetchInit)
           : Promise.resolve(null),
       ]);
+      if (reqGen !== loadAllReqGenRef.current || controller?.signal.aborted) return;
       if (statusRes.ok) {
         const data = (await statusRes.json()) as BridgeStatusData;
+        if (reqGen !== loadAllReqGenRef.current || controller?.signal.aborted) return;
         setBridge(data);
       }
       if (tokensRes && tokensRes.ok) {
-        const data = (await tokensRes.json()) as { items?: MCPTokenItem[] };
+        const data = (await tokensRes.json()) as MCPTokensListResponse;
+        if (reqGen !== loadAllReqGenRef.current || controller?.signal.aborted) return;
         setTokens(Array.isArray(data.items) ? data.items.filter((item) => !item.revoked) : []);
+        if (typeof data.allowed === 'boolean') {
+          setHarnessAllowed(data.allowed);
+        }
+        setEndpointUrl(typeof data.endpoint_url === 'string' ? data.endpoint_url : '');
+        setLastConnectedAt(
+          typeof data.last_connected_at === 'number' && Number.isFinite(data.last_connected_at)
+            ? data.last_connected_at
+            : null,
+        );
+        setLastClientHint(
+          typeof data.last_client_hint === 'string' && data.last_client_hint.trim()
+            ? data.last_client_hint.trim()
+            : null,
+        );
       }
-    } catch {
+    } catch (err) {
+      if (
+        reqGen !== loadAllReqGenRef.current ||
+        controller?.signal.aborted ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        return;
+      }
       setFeedback({ tone: 'danger', text: '读取桥接状态或令牌失败，请稍后重试。' });
     } finally {
-      onBusyChange?.(false);
+      if (reqGen === loadAllReqGenRef.current) {
+        loadAllAbortRef.current = null;
+        setLoading(false);
+        onBusyChange?.(false);
+      }
     }
   }, [mcpEnabled, onBusyChange]);
 
   useEffect(() => {
     void loadAll();
+    return () => {
+      loadAllAbortRef.current?.abort();
+      loadAllAbortRef.current = null;
+      loadAllReqGenRef.current += 1;
+    };
   }, [loadAll, refreshTick]);
 
   const copyText = async (text: string, okMsg: string) => {
@@ -503,6 +1201,9 @@ function LocalDataBridgeSection({
   const sources = Array.isArray(bridge?.sources) ? bridge.sources : [];
   const platformLabel = formatPlatform(bridge?.host_platform);
   const sourcesSummary = sources.join(' · ');
+  const harnessReady = harnessAllowed === false || Boolean(formatCompactRelative(lastConnectedAt));
+  const showReadinessStrip =
+    mcpEnabled && !readinessDismissed && (!connected || !harnessReady);
 
   return (
     <>
@@ -512,9 +1213,60 @@ function LocalDataBridgeSection({
         </StatusBanner>
       ) : null}
 
+      {showReadinessStrip ? (
+        <section
+          className="rwb-acct-group"
+          aria-label="新成员就绪清单"
+          data-onboarding-readiness=""
+        >
+          <div className="rwb-acct-group-head">
+            <h2 className="rwb-acct-group-title">新成员就绪清单</h2>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setReadinessDismissed(true)}
+            >
+              先收起
+            </Button>
+          </div>
+          <div className="rwb-acct-card">
+            <div className="rwb-acct-row">
+              <div className="rwb-acct-row-main">
+                <div className="rwb-acct-row-title">
+                  <span className="rwb-acct-dot is-online" aria-hidden="true" />
+                  <span>1. 账号登录就绪</span>
+                  <span className="rwb-acct-meta">·</span>
+                  <span
+                    className={`rwb-acct-dot${connected ? ' is-online' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span>2. {connected ? '本机数据源已连' : '待连接本机数据源'}</span>
+                  {harnessAllowed !== false ? (
+                    <>
+                      <span className="rwb-acct-meta">·</span>
+                      <span
+                        className={`rwb-acct-dot${harnessReady ? ' is-online' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span>3. {harnessReady ? 'Harness 已接入' : '待接入 Harness Agent'}</span>
+                    </>
+                  ) : null}
+                </div>
+                <div className="rwb-acct-meta">
+                  全部绿灯后本清单自动隐藏；请先在下方连接本机数据源并复制外部 Agent 接入命令。
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
       <section className="rwb-acct-group" aria-label="本机数据源" data-account-data-bridge="">
         <div className="rwb-acct-group-head">
           <h2 className="rwb-acct-group-title">本机数据源</h2>
+          {showRefreshButton ? (
+            <RefreshButton loading={loading} onClick={() => void loadAll()} />
+          ) : null}
         </div>
         <div className="rwb-acct-card">
           <div className="rwb-acct-row">
@@ -546,11 +1298,13 @@ function LocalDataBridgeSection({
               )}
             </div>
             <div className="rwb-acct-row-right">
-              {bundleHref ? (
+              {compactBridgeLink ? (
+                <a className={connected ? 'rwb-sp-btn' : 'rwb-acct-accent-btn'} href="#/settings/data">
+                  {connected ? '管理数据源' : '前往配置'}
+                </a>
+              ) : bundleHref ? (
                 <a
-                  className="rwb-button"
-                  data-variant={connected ? 'secondary' : 'primary'}
-                  data-size="sm"
+                  className={connected ? 'rwb-sp-btn' : 'rwb-acct-accent-btn'}
                   href={bundleHref}
                   download="rwb-local-data-bridge.zip"
                   data-bridge-download=""
@@ -572,6 +1326,11 @@ function LocalDataBridgeSection({
             </Button>
           ) : null}
         </div>
+        {harnessAllowed === false ? (
+          <StatusBanner tone="warning">
+            管理员已关闭外部 Harness / MCP 接入（仅本机数据源 PAT 仍可用）
+          </StatusBanner>
+        ) : null}
         <div className="rwb-acct-card">
           {mcpEnabled && (creatingOpen || createdToken) ? (
             <div className="rwb-acct-create">
@@ -675,6 +1434,24 @@ function LocalDataBridgeSection({
           )}
         </div>
       </section>
+
+      {mcpEnabled && harnessAllowed !== false ? (
+        <section className="rwb-acct-group" aria-label="外部 Agent 一键接入" data-harness-onboarding="">
+          <div className="rwb-acct-group-head">
+            <h2 className="rwb-acct-group-title">外部 Agent 一键接入</h2>
+          </div>
+          <div className="rwb-acct-card rwb-harness-card">
+            <HarnessOnboardingPanel
+              allowed={harnessAllowed}
+              endpointUrl={endpointUrl || mcpUrl}
+              lastConnectedAt={lastConnectedAt}
+              lastClientHint={lastClientHint}
+              tokenInMemory={createdToken}
+              onCreateTokenClick={() => setCreatingOpen(true)}
+            />
+          </div>
+        </section>
+      ) : null}
     </>
   );
 }
@@ -753,6 +1530,7 @@ function AccountSection({ props }: { props: AccountHistoryWorkspaceProps }) {
 
           <LocalDataBridgeSection
             mcpEnabled={user.mcp_readonly_enabled === true}
+            allowMcpHarness={user.permissions?.allow_mcp_harness}
             refreshTick={refreshTick}
             onBusyChange={setBridgeBusy}
           />

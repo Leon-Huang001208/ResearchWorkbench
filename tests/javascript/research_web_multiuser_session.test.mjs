@@ -53,71 +53,36 @@ for (const { name, role, primary, expected } of [
     assert.equal(context.__RWB_ACCOUNT__.primary, expected === 'true');
     assert.equal(documentElement.dataset.rwbPrimary, expected);
     assert.equal(primaryAtProfileLoad, expected);
-    assert.equal(documentElement.dataset.rwbModelPolicy, expected === 'true' ? undefined : 'official-only');
+    assert.equal(documentElement.dataset.rwbModelPolicy, undefined);
   });
 }
 
-test('server session restricts both modern and legacy openai-compatible selectors and re-enforces on disabled reset', async () => {
+test('server session opens per-user model settings without forcing openai-compatible disabled', async () => {
   const source = fs.readFileSync(new URL('../../app/research_web/ui/server/session.mjs', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/await import\([^)]+\);/, '');
-  const attrs = new Map();
-  let disabledSetterCalls = 0;
-  let modernDisabled = false;
-  const modernDenied = {
-    tabIndex: 0,
-    dataset: { mpProvider: 'openai-compatible' },
-    get disabled() { return modernDisabled; },
-    set disabled(val) { disabledSetterCalls += 1; modernDisabled = Boolean(val); },
-    getAttribute: k => attrs.get(k) ?? null,
-    setAttribute: (k, v) => attrs.set(k, String(v)),
-  };
-  const modernAllowed = { disabled: false, tabIndex: 0, dataset: { mpProvider: 'deepseek-official' } };
-  const legacyDenied = { disabled: false };
-  let observerCallback = null;
-  let observedOptions = null;
-  const selectorMap = {
-    '#settings-form [name="provider"] option[value="openai-compatible"], [data-mp-provider="openai-compatible"]': [legacyDenied, modernDenied],
-  };
+  const modernOption = { disabled: false, tabIndex: 0, dataset: { mpProvider: 'openai-compatible' } };
+  const legacyOption = { disabled: false };
   const context = {
     window: {
       fetch: async () => ({ ok: true, json: async () => ({ user: { id: 'u1', username: 'bob', role: 'user' }, primary: false }) }),
       EventSource: class {},
     },
     document: {
-      documentElement: { dataset: {} },
+      documentElement: { dataset: { rwbModelPolicy: 'official-only' } },
       createElement: () => ({}),
       body: {},
       head: { append() {} },
       querySelector: () => null,
-      querySelectorAll: selector => selectorMap[selector] || [],
+      querySelectorAll: () => [legacyOption, modernOption],
     },
     Request, URL, mountLegacyAccountMenu, mountLegacyAccountWorkspace, safeLog() {},
-    MutationObserver: class {
-      constructor(cb) { observerCallback = cb; }
-      observe(_target, options) { observedOptions = options; }
-    },
+    MutationObserver: class { observe() {} },
     location: {},
   };
   await runInNewContext(`(async () => {${source}\n})()`, context);
-  assert.equal(legacyDenied.disabled, true);
-  assert.equal(modernDenied.disabled, true);
-  assert.equal(attrs.get('aria-hidden'), 'true');
-  assert.equal(modernDenied.tabIndex, -1);
-  assert.equal(modernAllowed.disabled, false);
-  assert.equal(observedOptions.childList, true);
-  assert.equal(observedOptions.subtree, true);
-  assert.equal(observedOptions.attributes, true);
-  assert.deepEqual(Array.from(observedOptions.attributeFilter), ['disabled']);
-
-  // Loop guard: calling observer again while disabled is true does not mutate disabled
-  const callsAfterBoot = disabledSetterCalls;
-  observerCallback();
-  assert.equal(disabledSetterCalls, callsAfterBoot);
-
-  // Simulate model-settings.mjs sync() clearing disabled while picker is open
-  modernDisabled = false;
-  observerCallback();
-  assert.equal(modernDenied.disabled, true);
-  assert.equal(disabledSetterCalls, callsAfterBoot + 1);
+  assert.equal(context.document.documentElement.dataset.rwbModelPolicy, undefined);
+  assert.equal(legacyOption.disabled, false);
+  assert.equal(modernOption.disabled, false);
+  assert.equal(modernOption.tabIndex, 0);
 });
 
 test('server session prefixes fetch, EventSource, stylesheets, and 401 redirects when mounted under a subpath', async () => {

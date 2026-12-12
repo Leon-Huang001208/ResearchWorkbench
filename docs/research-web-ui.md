@@ -1085,3 +1085,5 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 - 资产与自选新增 `asset-wind-rail.mjs`、`watchlist-tools.mjs` 与 F9/图表布局增强；全局壳层抽离 `shell-loader.mjs`（支持 `__RWB_BASE_PATH__` 子路径挂载）与 `page-guide-catalog.ts` 页面指引。
 - **2026-12-11（情报中心升级 PR 2）**：`IntelWorkspace.tsx` 与 `phase3-intel.css` 同步支持机构观点详情阅读、研报 PDF 预览/图表与 DocQA 交互，按 `UI_STANDARDS.md` 取消摘要块左侧彩边并保持零布局抖动。
 - **2026-12-11（固定报告双栏工作台 PR 3）**：独立拆分 `styles/reports.css`，重构 `ReportsWorkspace.tsx` 双栏体验（统一无放大镜搜索框、行内新建/改名、拖拽排序、二次确认删除、顶栏固定 `报告 / 固定报告`、页内缓存零刷新切换），抽离 `createReportPageController` 至 `report-operations.mjs` 以保持 `app.mjs <= 256 KiB`。
+
+<!-- sync-note 2026-12-11-r2: 非主租户首次无深链登录且本机数据源未连接时，`app.mjs` 每会话自动落地 `#/account` 完成启动包与令牌配置；`discovery.mjs`、`IntelWorkspace.tsx` 与 `global-quick-search.mjs` 对 `local_data_bridge_offline` 提供温和引导与 `#/account` 直达入口。 -->

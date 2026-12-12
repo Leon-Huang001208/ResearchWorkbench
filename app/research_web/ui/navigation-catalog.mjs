@@ -16,6 +16,7 @@ export const settingsSections = Object.freeze([
   { id: 'appearance', label: '外观', group: '', icon: 'palette', eyebrow: 'APPEARANCE', description: '自定义主题模式、玻璃质感、界面密度、字体缩放与动效偏好。' },
   { id: 'chart', label: '图表偏好', group: '', icon: 'candles', eyebrow: 'CHART PREFERENCES', description: '管理资产 K 线默认副图、指标计算参数与筹码分布估算参数。' },
   { id: 'users', label: '用户管理', group: '', icon: 'user', eyebrow: 'USER MANAGEMENT', description: '邀请用户，并管理账号和研究实例。', adminOnly: true },
+  { id: 'security', label: '安全与审计', group: '', icon: 'shield', eyebrow: 'SECURITY & AUDIT', description: '查看封禁、异常登录与审计事件。', adminOnly: true },
   { id: 'data', label: '数据源', group: '连接与数据', icon: 'database', eyebrow: 'DATA CONNECTIONS', description: '管理专业数据源、API 数据源与公开来源。', refreshable: true },
   { id: 'knowledge', label: '知识库与数据仓', group: '连接与数据', icon: 'book', eyebrow: 'KNOWLEDGE & STORAGE', description: '管理 WeKnora 研报知识库、本地研究数据仓库与外部 MySQL 连接。' },
   { id: 'channels', label: '通知渠道', group: '连接与数据', icon: 'send', eyebrow: 'NOTIFICATION CHANNELS', description: '管理飞书、企业微信、钉钉、邮件与签名 Webhook 外发通知渠道。', refreshable: true },
@@ -29,7 +30,7 @@ export const settingsSections = Object.freeze([
 ]);
 
 export const intelTabs = [
-  ['timeline', '事件日历'],
+  ['timeline', '财经日历'],
 ];
 
 export const assetTabs = [
@@ -47,5 +48,4 @@ export const marketTabs = [
   ['ranking', '综合排名', '#/market?view=ranking'],
   ['sectors', '板块与情绪', '#/market?view=sectors'],
   ['macro', '宏观与择时', '#/market?view=macro'],
-  ['calendar', '财经日历', '#/market?view=calendar'],
 ];

@@ -72,3 +72,4 @@ Fed／BLS当前页面不承诺1990年以来完整历史或当时预期值。日�
 2026-11-04有界真实验证共发起三个初始来源请求，最多两个并发，无重试或切源。Fed返回HTTP200、166350字节，SHA256为005f9fd0196ab93581a53a3c73b11a216b981efa259f5ac06b03c6072ed4a1e3。实际HTML揭示旧全文日期提取混入纪要日期，已改为原生行提取；同一已保存原件离线核验得到57个来源候选（2021–2027，2025包含notation vote），而非原105个混合日期。真实来源节选及其出处／全文hash进入离线回归，不在测试中重新联网。BLS与UCDP初始请求为非200拒绝，未取得有效原件；官方UCDP文档另明确token与第一页索引合同，代码据此标明受限状态。原失败证据保留在本任务私有logs/event-live-proof，来源可达、解析、历史PIT与业务验收分别记录。
 
 <!-- sync-note 2026-12-08: 新增只读多源财经日历聚合模块 `calendar_insights.py` 与 `GET /api/research/events/calendar-feed` 端点（整合全球宏观日历、央行官方日程、自选公告与本地时间线），与既有 EventLab 冻结研究台并存且不改变事件冻结与研究持久化契约。 -->
+<!-- sync-note 2026-12-13: 新增多源日历抓取模块 `calendar_sources.py`，`GET /api/research/events/calendar-feed` 支持周/月视图切换，并新增 `POST /api/research/events/calendar-bookmarks/toggle`、`POST /api/research/events/calendar-custom` 与 `DELETE /api/research/events/calendar-custom/{event_id}` 账户级日历交互端点，既有冻结事件时间线契约保持不变。 -->

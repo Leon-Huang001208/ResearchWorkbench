@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+> **2026-12-12 多用户治理、告警与团队协同路由（M1–M5 & R2-D1–D5）**：新增批量建号/强退/休眠/治理/删除（`/api/server/users/{batch,{user_id}/force-logout,{user_id}/hibernate,{user_id}/governance,{user_id},mcp-tokens/revoke-all}`）、安全概览与管理员告警（`/api/server/security/{overview,unban-ip,unlock-account,alerts,alerts/test}`）、本机桥接诊断/清缓存与本地只读研报（`/api/server/data-bridge/{diagnose,clear-cache}`、`/api/server/local-reports*`）、团队只读模板/股票池/研报阅览室（`/api/server/{shared-templates*,team-watchlists*,team-reports*}`），以及首登强制改密（`must_change_password`）。均已登记至 `architecture-map.json`。
+
 > **2026-12-11 本机数据源桥接与一键启动包路由**：新增 `POST /api/server/data-bridge/{poll,result,disconnect}`、`GET /api/server/data-bridge/status`、`GET /api/server/data-bridge/client-bundle`（已登录浏览器会话下载含 `rwb_data_bridge.py`、内置 `cjpy` wheel 与 Windows/macOS 双击启动脚本的 `.zip`）及内部租户回调 `GET/POST /api/server/internal/data-bridge/{status,query}`。
 
 > **2026-12-11 Harness MCP 与 Token 管理路由**：新增 `POST/GET /mcp/harness`、`GET/POST/DELETE /api/server/me/mcp-tokens*` 及管理员接口 `/api/server/users/{user_id}/mcp-tokens*`。
@@ -1062,3 +1064,7 @@ service.send新增显式specialist分支，模型调度仍由DSH执行；Automat
 > **2026-12-11（多租户网关纵深安全防护）：新增公开 `GET /robots.txt`（返回 `User-agent: * / Disallow: /`），并在 `multiuser/security.py` + `gateway.py` 集成受信任代理真实 IP 解析、登录/PAT 防爆破与渐进锁定、扫描器与爬虫拦截、分级令牌桶限流、内部高频取数审计及 `X-Frame-Options` / `X-Robots-Tag` / `Permissions-Policy` 安全响应头。**
 > **2026-12-11（情报中心与深度研报检索升级 PR 2）：新增 `GET /api/research/discovery/opinions/detail`、`GET /api/research/discovery/research-docs/pdf/preview`、`POST /api/research/discovery/research-docs/docqa`、`GET /api/research/discovery/research-charts`、`GET /api/research/discovery/research-charts/image` 与 `GET /api/research/discovery/research-charts/excel`（`discovery/routes.py`），并已登记至 `architecture-map.json`。**
 > **2026-12-11（固定报告工作台与外部 Harness 编排 PR 3）：新增 `GET /api/research/report-workflows/due`、`POST /quick-create`、`PUT /order`、`PATCH /{workflow_id}/rename`、`DELETE /{workflow_id}`、`GET /{workflow_id}/brief`、`POST /{workflow_id}/{dispatch,claim}` 及 `/api/research/report-runs/{run_id}/{brief,status,artifacts,artifacts/ingest,artifacts/{filename},artifacts/{filename}/preview,review}` 共 15 条端点（`report_workflow_routes.py`），并已全部登记至 `architecture-map.json` 与 `api-reference.json`（492 操作）。**
+
+
+> **2026-12-11-r2（前端 DataHub 规范工具对齐）：将 `asset-datahub.mjs`、`asset-news.mjs`、`market.mjs` 中残留的 10 个已收敛旧工具名迁移至 `task_contracts.TASKS` 47 个现役规范工具名，并在 `test_mcp_task_contracts.py` 新增前后端工具名合同校验。**
+> **2026-12-13（统一财经日历书签与自定义事件端点）：新增 `POST /api/research/events/calendar-bookmarks/toggle`、`POST /api/research/events/calendar-custom` 与 `DELETE /api/research/events/calendar-custom/{event_id}`（`event_timeline/routes.py`），并将多源日历抓取适配模块 `calendar_sources.py` 归入 `event-research` 架构分组。**

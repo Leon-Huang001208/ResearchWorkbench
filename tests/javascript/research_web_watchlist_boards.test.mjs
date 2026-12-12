@@ -468,5 +468,5 @@ test('app wiring, datahub APIs, table enhancer exclusion, and preview hook are a
   assert.match(tblSrc, /rwb-wlb-table/);
   assert.match(cssSrc, /rwb-wlb-sidebar-view/);
   assert.match(cssSrc, /asset-subnav-links\.is-boards-active/);
-  assert.match(cssSrc, /a\.asset-subnav-tab\[href='#\/assets\/search'\]/);
+  assert.doesNotMatch(cssSrc, /a\.asset-subnav-tab\[href='#\/assets\/search'\]/);
 });

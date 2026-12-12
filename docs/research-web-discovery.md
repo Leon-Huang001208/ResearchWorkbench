@@ -91,3 +91,6 @@ AlphaDesk 隔离费用验收会拒绝尚未核价的在线跟踪刷新；真实�
 <!-- sync-note 2026-12-09: 修复 `app/research_web/discovery/reading.py` 中 DataHub `StoreError` 捕获时的 `.message` 属性访问与三参 `RuntimeFailure` 构造错误，确保 Golddata 触发 `data_query_deadline` 超时时优雅降级并保留财联社 7×24 实时资讯返回（HTTP 200），不再导致整页 500。 -->
 <!-- sync-note 2026-12-10: 新增 `app/research_web/discovery/opinions.py` 与 `GET /api/research/discovery/opinions` 端点支持「快讯电报 | 机构观点」双模式（基于知丘公众号与早报缓存，夜间静默窗口优雅降级返回 `status=quiet_hours`）；实时资讯流通过内存零成本匹配回挂 `matched_themes` 双向打通热点洞察 27 条主线。 -->
 <!-- sync-note 2026-12-11: `discovery/routes.py`、`discovery/opinions.py` 与 `research_insights.py` 补全机构观点详情（`/opinions/detail`）、研报 PDF 预览（`/research-docs/pdf/preview`）、DocQA（`/research-docs/docqa`）及研报图表检索/图片/Excel 接口（`/research-charts*`），并新增 `tests/research_web/test_opinions.py`。 -->
+
+
+<!-- sync-note 2026-12-11: `discovery/reading.py` 在全部情报通道不可用且当前非主租户本机数据桥接离线时返回 `local_data_bridge_offline`（503），供前端展示未连接本机数据源引导。 -->
