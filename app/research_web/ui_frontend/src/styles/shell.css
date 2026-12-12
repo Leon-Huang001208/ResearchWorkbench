@@ -456,7 +456,7 @@
   bottom: 0;
   border-radius: var(--radius-sm);
   border: 0;
-  background: transparent;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
   box-shadow: none;
   pointer-events: none;
   z-index: 0;
@@ -467,14 +467,14 @@
 }
 
 :root[data-theme='dark'] .rwb-glider-pill {
-  background: transparent;
+  background: color-mix(in srgb, var(--text) 11%, transparent);
   box-shadow: none;
 }
 
 .rwb-tabs:not([data-orientation='vertical']) .rwb-glider-pill {
   top: auto;
   bottom: 0;
-  height: 2px;
+  height: 1.5px;
   border-radius: var(--radius-pill);
   border: 0;
   background: var(--accent);
