@@ -2816,6 +2816,60 @@ function ModelSettingsTab({
           ) : null}
 
           <div className="rwb-sp-form-footer">
+            {editingItem ? (
+              <div className="rwb-sp-channel-actions rwb-sp-subactions-danger">
+                {confirmRemoveId === editingItem.id ? (
+                  <button
+                    type="button"
+                    className="rwb-sp-btn is-danger"
+                    disabled={mutationLocked}
+                    onClick={() => void handleRemoveProfile(editingItem.id)}
+                  >
+                    移除
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="rwb-sp-btn is-icon is-danger"
+                    aria-label="移除"
+                    data-tooltip="移除"
+                    disabled={mutationLocked}
+                    onClick={() => {
+                      setConfirmRemoveId(editingItem.id);
+                      setConfirmClearId(null);
+                    }}
+                  >
+                    <ShellIcon name="trash" />
+                  </button>
+                )}
+                {!keyless && editingItem.credential_configured ? (
+                  confirmClearId === editingItem.id ? (
+                    <button
+                      type="button"
+                      className="rwb-sp-btn is-danger"
+                      disabled={mutationLocked}
+                      onClick={() => void handleSaveProfile(editingItem.id, true)}
+                    >
+                      清除
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="rwb-sp-btn is-icon"
+                      aria-label="清除凭据"
+                      data-tooltip="清除凭据"
+                      disabled={mutationLocked}
+                      onClick={() => {
+                        setConfirmClearId(editingItem.id);
+                        setConfirmRemoveId(null);
+                      }}
+                    >
+                      <ShellIcon name="key" />
+                    </button>
+                  )
+                ) : null}
+              </div>
+            ) : null}
             <div className="rwb-sp-channel-actions">
               {editingItem && !editingItem.active ? (
                 <button
@@ -2838,63 +2892,9 @@ function ModelSettingsTab({
                   disabled={locked}
                   onClick={() => void handleTestGeneration()}
                 >
-                  <ShellIcon name="zap" />
+                  <ShellIcon name="share" />
                 </button>
               ) : null}
-              {editingItem && !keyless && editingItem.credential_configured ? (
-                confirmClearId === editingItem.id ? (
-                  <button
-                    type="button"
-                    className="rwb-sp-btn is-danger"
-                    disabled={mutationLocked}
-                    onClick={() => void handleSaveProfile(editingItem.id, true)}
-                  >
-                    确认清除凭据
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="rwb-sp-btn is-icon"
-                    aria-label="清除凭据"
-                    data-tooltip="清除凭据"
-                    disabled={mutationLocked}
-                    onClick={() => {
-                      setConfirmClearId(editingItem.id);
-                      setConfirmRemoveId(null);
-                    }}
-                  >
-                    <ShellIcon name="key" />
-                  </button>
-                )
-              ) : null}
-              {editingItem ? (
-                confirmRemoveId === editingItem.id ? (
-                  <button
-                    type="button"
-                    className="rwb-sp-btn is-danger"
-                    disabled={mutationLocked}
-                    onClick={() => void handleRemoveProfile(editingItem.id)}
-                  >
-                    确认移除
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="rwb-sp-btn is-icon is-danger"
-                    aria-label="移除"
-                    data-tooltip="移除"
-                    disabled={mutationLocked}
-                    onClick={() => {
-                      setConfirmRemoveId(editingItem.id);
-                      setConfirmClearId(null);
-                    }}
-                  >
-                    <ShellIcon name="trash" />
-                  </button>
-                )
-              ) : null}
-            </div>
-            <div className="rwb-sp-channel-actions">
               <button
                 type="button"
                 className="rwb-sp-btn is-icon"
@@ -3904,7 +3904,7 @@ function NotificationChannelsTab({
                               disabled={Boolean(testingChannelId) || isDeleting}
                               onClick={() => void handleTestChannel(item)}
                             >
-                              <ShellIcon name={isTesting ? 'spinner' : 'zap'} />
+                              <ShellIcon name={isTesting ? 'spinner' : 'share'} />
                             </button>
                             <button
                               type="button"
@@ -3926,7 +3926,7 @@ function NotificationChannelsTab({
                                   disabled={isTesting || isDeleting}
                                   onClick={() => void handleConfirmDeleteChannel(item)}
                                 >
-                                  确认删除
+                                  删除
                                 </button>
                                 <button
                                   type="button"
@@ -4203,15 +4203,6 @@ function NotificationChannelsTab({
             <div className="rwb-sp-form-footer">
               <div className="rwb-sp-subactions-left">
                 <button
-                  type="submit"
-                  className="rwb-sp-btn is-icon is-primary"
-                  aria-label={deliveryChannels.saving ? '保存中…' : editingId ? '保存修改' : '创建渠道'}
-                  data-tooltip={deliveryChannels.saving ? '保存中…' : editingId ? '保存修改' : '创建渠道'}
-                  disabled={deliveryChannels.saving}
-                >
-                  <ShellIcon name={deliveryChannels.saving ? 'spinner' : 'save'} />
-                </button>
-                <button
                   type="button"
                   className="rwb-sp-btn is-icon"
                   aria-label="取消"
@@ -4219,6 +4210,15 @@ function NotificationChannelsTab({
                   onClick={() => resetChannelEditor(true)}
                 >
                   <ShellIcon name="close" />
+                </button>
+                <button
+                  type="submit"
+                  className="rwb-sp-btn is-icon is-primary"
+                  aria-label={deliveryChannels.saving ? '保存中…' : editingId ? '保存修改' : '创建渠道'}
+                  data-tooltip={deliveryChannels.saving ? '保存中…' : editingId ? '保存修改' : '创建渠道'}
+                  disabled={deliveryChannels.saving}
+                >
+                  <ShellIcon name={deliveryChannels.saving ? 'spinner' : 'save'} />
                 </button>
               </div>
             </div>
@@ -5935,72 +5935,76 @@ function DataSourceInlineEditor({
         {renderFormRows()}
 
         <div className="rwb-sp-subactions">
-          <div className="rwb-sp-subactions-left">
-            {hasExplicitSaveForm ? (
+          {canRemove && confirmingRemove ? (
+            <div className="rwb-sp-remove-confirm">
+              <span className="rwb-sp-row-desc">移除本机凭据？（历史快照保留）</span>
               <button
-                type="submit"
-                className="rwb-sp-btn is-icon is-primary"
-                aria-label="保存"
-                data-tooltip="保存"
-                disabled={busy || !canSave}
+                type="button"
+                className="rwb-sp-btn is-danger-solid"
+                disabled={busy}
+                onClick={() => {
+                  setConfirmingRemove(false);
+                  onRemoveConnection?.(source.id);
+                }}
               >
-                <ShellIcon name="save" />
+                移除
               </button>
-            ) : null}
-            {canTestConnection ? (
               <button
                 type="button"
                 className="rwb-sp-btn is-icon"
-                aria-label={busy ? '测试中…' : '测试连接'}
-                data-tooltip={busy ? '测试中…' : '测试连接'}
-                data-verify-source-auth={isVerifyAuthSource ? source.id : undefined}
-                data-connection-probe={!isVerifyAuthSource ? source.id : undefined}
+                aria-label="取消"
+                data-tooltip="取消"
                 disabled={busy}
+                onClick={() => setConfirmingRemove(false)}
               >
-                <ShellIcon name={busy ? 'spinner' : 'zap'} />
+                <ShellIcon name="close" />
               </button>
-            ) : null}
-          </div>
-          {canRemove ? (
-            confirmingRemove ? (
-              <div className="rwb-sp-remove-confirm">
-                <span className="rwb-sp-row-desc">移除本机凭据？（历史快照保留）</span>
-                <button
-                  type="button"
-                  className="rwb-sp-btn is-danger-solid"
-                  disabled={busy}
-                  onClick={() => {
-                    setConfirmingRemove(false);
-                    onRemoveConnection?.(source.id);
-                  }}
-                >
-                  确认移除
-                </button>
-                <button
-                  type="button"
-                  className="rwb-sp-btn is-icon"
-                  aria-label="取消"
-                  data-tooltip="取消"
-                  disabled={busy}
-                  onClick={() => setConfirmingRemove(false)}
-                >
-                  <ShellIcon name="close" />
-                </button>
+            </div>
+          ) : (
+            <>
+              {canRemove ? (
+                <div className="rwb-sp-subactions-danger">
+                  <button
+                    type="button"
+                    className="rwb-sp-btn is-icon is-danger"
+                    aria-label="移除"
+                    data-tooltip="移除"
+                    data-connection-remove-trigger={source.id}
+                    disabled={busy}
+                    onClick={() => setConfirmingRemove(true)}
+                  >
+                    <ShellIcon name="trash" />
+                  </button>
+                </div>
+              ) : null}
+              <div className="rwb-sp-subactions-left">
+                {canTestConnection ? (
+                  <button
+                    type="button"
+                    className="rwb-sp-btn is-icon"
+                    aria-label={busy ? '测试中…' : '测试连接'}
+                    data-tooltip={busy ? '测试中…' : '测试连接'}
+                    data-verify-source-auth={isVerifyAuthSource ? source.id : undefined}
+                    data-connection-probe={!isVerifyAuthSource ? source.id : undefined}
+                    disabled={busy}
+                  >
+                    <ShellIcon name={busy ? 'spinner' : 'share'} />
+                  </button>
+                ) : null}
+                {hasExplicitSaveForm ? (
+                  <button
+                    type="submit"
+                    className="rwb-sp-btn is-icon is-primary"
+                    aria-label="保存"
+                    data-tooltip="保存"
+                    disabled={busy || !canSave}
+                  >
+                    <ShellIcon name="save" />
+                  </button>
+                ) : null}
               </div>
-            ) : (
-              <button
-                type="button"
-                className="rwb-sp-btn is-icon is-danger"
-                aria-label="移除"
-                data-tooltip="移除"
-                data-connection-remove-trigger={source.id}
-                disabled={busy}
-                onClick={() => setConfirmingRemove(true)}
-              >
-                <ShellIcon name="trash" />
-              </button>
-            )
-          ) : null}
+            </>
+          )}
         </div>
       </form>
 
@@ -6764,6 +6768,14 @@ function KnowledgeAndStorageTab({
                   </div>
                   <div className="rwb-sp-subactions">
                     <div className="rwb-sp-subactions-left">
+                      <RefreshButton
+                        size="sm"
+                        iconOnly
+                        label="刷新状态"
+                        loading={Boolean(knowledgeActionBusy)}
+                        disabled={knowledgeActionBusy}
+                        onClick={() => void fetchKnowledge()}
+                      />
                       <button
                         type="submit"
                         className="rwb-sp-btn is-primary"
@@ -6771,13 +6783,6 @@ function KnowledgeAndStorageTab({
                       >
                         {knowledgeActionBusy ? '绑定中…' : '登录并绑定'}
                       </button>
-                      <RefreshButton
-                        size="sm"
-                        label="刷新状态"
-                        loading={Boolean(knowledgeActionBusy)}
-                        disabled={knowledgeActionBusy}
-                        onClick={() => void fetchKnowledge()}
-                      />
                     </div>
                   </div>
                 </form>
@@ -6993,6 +6998,14 @@ function KnowledgeAndStorageTab({
                   </div>
                   <div className="rwb-sp-subactions">
                     <div className="rwb-sp-subactions-left">
+                      <RefreshButton
+                        size="sm"
+                        iconOnly
+                        label="刷新状态"
+                        loading={Boolean(warehouseBusy)}
+                        disabled={warehouseBusy}
+                        onClick={() => void fetchWarehouse()}
+                      />
                       <button
                         type="submit"
                         className="rwb-sp-btn is-icon is-primary"
@@ -7002,14 +7015,6 @@ function KnowledgeAndStorageTab({
                       >
                         <ShellIcon name={warehouseBusy ? 'spinner' : 'save'} />
                       </button>
-                      <RefreshButton
-                        size="sm"
-                        iconOnly
-                        label="刷新状态"
-                        loading={Boolean(warehouseBusy)}
-                        disabled={warehouseBusy}
-                        onClick={() => void fetchWarehouse()}
-                      />
                     </div>
                   </div>
                 </form>
@@ -7541,7 +7546,23 @@ function LocalIntegrationsTab({
                       </div>
                     </div>
                     <div className="rwb-sp-subactions">
+                      <a
+                        className="rwb-sp-row-desc rwb-sp-subactions-meta"
+                        href="https://github.com/Tabbit-Browser/dsh-tabbit#readme"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        安装说明 ↗
+                      </a>
                       <div className="rwb-sp-subactions-left">
+                        <RefreshButton
+                          size="sm"
+                          iconOnly
+                          label="刷新诊断"
+                          loading={Boolean(busy)}
+                          disabled={busy}
+                          data-tabbit-refresh=""
+                        />
                         <button
                           type="submit"
                           className="rwb-sp-btn is-icon is-primary"
@@ -7551,23 +7572,7 @@ function LocalIntegrationsTab({
                         >
                           <ShellIcon name={busy ? 'spinner' : 'save'} />
                         </button>
-                        <RefreshButton
-                          size="sm"
-                          iconOnly
-                          label="刷新诊断"
-                          loading={Boolean(busy)}
-                          disabled={busy}
-                          data-tabbit-refresh=""
-                        />
                       </div>
-                      <a
-                        className="rwb-sp-row-desc"
-                        href="https://github.com/Tabbit-Browser/dsh-tabbit#readme"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        安装说明 ↗
-                      </a>
                     </div>
                   </form>
                 )}

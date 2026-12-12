@@ -185,7 +185,7 @@
 | --- | --- | --- |
 | **主导航与模块（15）** | `navMarket`, `navAssets`, `navIntel`, `navLogic`, `navStrategy`, `navReports`, `navCapability`, `grid`, `layers`, `sidebar`, `panel`, `settings`, `home` 替代见 `grid`, `briefcase`, `book`, `folder` | 主侧栏图标统一 `18×18px`（S-B 仅激活态亮 `--accent`）。 |
 | **方向与导航箭头（12）** | `arrowLeft`, `arrowRight`, `arrowUp`, `arrowDown`, `arrow`, `chevronLeft`, `chevronRight`, `chevronUp`, `chevronDown`, `chevron`, `chevronsUpDown`, `arrowUpDown` | 四向严格对称补全；表格排序与下拉指示首选 `chevronUp`/`chevronDown`/`chevronsUpDown`。 |
-| **核心操作与编辑（23）** | `plus`, `minus`, `close`, `check`, `save`, `edit`, `pencil`, `rename`, `compose`, `trash`, `restore`, `copy`, `share`, `shareUp`, `download`, `upload`, `externalLink`, `refresh`, `undo`, `redo`, `filter`, `search`, `more` | **`save` 采用 S-6 极简软盘（无底部内方框）**；**`edit` 采用 E2 `SquarePen`**；`copy` 悬停显形后转绿色 `check`。 |
+| **核心操作与编辑（23）** | `plus`, `minus`, `close`, `check`, `save`, `edit`, `pencil`, `rename`, `compose`, `trash`, `restore`, `copy`, `share`, `shareUp`, `download`, `upload`, `externalLink`, `refresh`, `undo`, `redo`, `filter`, `search`, `more` | **`save` 采用 S-6 极简软盘（无底部内方框）**；**`edit` 采用 E2 `SquarePen`**；**`share`（双链环）兼任「测试连接 / 测试生成」图标**；`copy` 悬停显形后转绿色 `check`。 |
 | **状态、反馈与安全（15）** | `checkCircle`, `completedCircle`, `info`, `warning`, `errorCircle`, `question`, `spinner`, `eye`, `eyeOff`, `shield`, `lock`, `unlock`, `key`, `bell`, `logout` | **`checkCircle` 专职「完成/已就绪」**；`eye`/`eyeOff` 严格对应可见/隐藏真实状态；`spinner` 为 16px 极细圆环。 |
 | **行情、投研与数据（19）** | `candles`, `chart`, `pieChart`, `trendingUp`, `trendingDown`, `radar`, `globe`, `newspaper`, `document`, `company`, `industry`, `database`, `table`, `network`, `flask`, `milestones`, `listChecks`, `calendar`, `calendarClock` | 覆盖行情K线、研报、公告、日历、产业链、财务与回测全场景。 |
 | **系统、AI 与运行监控（15）** | `activity`, `spark`, `zap`, `cpu`, `terminal`, `code`, `robot`, `chat`, `send`, `plug`, `gauge`, `flame`, `sliders`, `slidersHorizontal`, `palette` | **`activity` 采用 P-1（macOS 活动监视器方框脉冲）**；**`spark` 采用 K-1（单颗极简四角星）**；`zap` 表极速/触发。 |
@@ -205,7 +205,7 @@
     - `primary`：透明底无框 + 高亮 `--text` 加粗（`600`），创建类可配 `14px` `plus` 图标，Hover 显 `--hover` 微雾；
     - `secondary` / `ghost`：透明底无框 + `--muted`（次级中性字色），Hover 显 `--hover` 微雾并点亮 `--text`；
     - `danger`：常态纯 `--color-danger` 无框文字，Hover 浮现 `12%` 红雾；按钮文案坚持 **2 字核心动词**（`保存` / `删除` / `取消`，严禁冗余「确认」前缀）；
-    - **图标化边界**：列表行内与单行紧凑编辑（如行内新建/重命名后的保存与取消）优先使用 `28–32px` 纯图标按钮（`save` / `close` / `edit` / `trash`，必挂 `aria-label` + `data-tooltip`）；弹窗底栏与表单提交保留 2 字清晰动词防误点。
+    - **图标化边界与右对齐约定**：列表行内与设置展开操作栏优先使用 `26–28px` 紧凑纯图标按钮（`save` / `share` / `close` / `edit` / `trash`，`gap: 2px`，必挂 `aria-label` + `data-tooltip`），并统一右对齐（破坏性按钮置内侧、主动作 `save` 贴右缘，左侧仅留辅助说明或外链）；弹窗底栏与表单提交保留 2 字清晰动词防误点。
   - `pending` 自动锁定 `disabled` + `aria-busy="true"`。
 - **`RefreshButton`（`.rwb-refresh-btn`）**：内置 `ShellIcon("refresh")`，Hover 轻旋 `35deg`，`loading` 持续顺时针旋转，与同行控件严格等高（`32px`）。
 - **`CopyableCode` / `.rwb-copy-id-btn`**：常态隐藏复制图标，Hover 卡片或代码行时丝滑浮现 `copy`，点击后切换绿色 `check`（`1400ms` 还原），移动端 `@media (hover: none)` 常驻可见。

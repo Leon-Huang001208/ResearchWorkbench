@@ -779,28 +779,30 @@ export function SecurityAuditTab({
                     <span className="rwb-sp-row-desc">保存后立即生效，同类事件默认 5 分钟冷却去重。</span>
                   </div>
                   <div className="rwb-sp-row-control">
-                    {alertConfig.webhook_configured ? (
+                    <div className="rwb-sp-subactions-left">
+                      {alertConfig.webhook_configured ? (
+                        <button
+                          type="button"
+                          className="rwb-sp-btn is-icon"
+                          aria-label={alertTesting ? '发送中…' : '发送测试'}
+                          data-tooltip={alertTesting ? '发送中…' : '发送测试'}
+                          disabled={alertTesting}
+                          onClick={() => void handleTestAlert()}
+                        >
+                          <ShellIcon name={alertTesting ? 'spinner' : 'send'} />
+                        </button>
+                      ) : null}
                       <button
                         type="button"
-                        className="rwb-sp-btn is-icon"
-                        aria-label={alertTesting ? '发送中…' : '发送测试'}
-                        data-tooltip={alertTesting ? '发送中…' : '发送测试'}
-                        disabled={alertTesting}
-                        onClick={() => void handleTestAlert()}
+                        className="rwb-sp-btn is-icon is-primary"
+                        aria-label={alertSaving ? '保存中…' : '保存'}
+                        data-tooltip={alertSaving ? '保存中…' : '保存'}
+                        disabled={alertSaving}
+                        onClick={() => void handleSaveAlertConfig()}
                       >
-                        <ShellIcon name={alertTesting ? 'spinner' : 'send'} />
+                        <ShellIcon name={alertSaving ? 'spinner' : 'save'} />
                       </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="rwb-sp-btn is-icon is-primary"
-                      aria-label={alertSaving ? '保存中…' : '保存'}
-                      data-tooltip={alertSaving ? '保存中…' : '保存'}
-                      disabled={alertSaving}
-                      onClick={() => void handleSaveAlertConfig()}
-                    >
-                      <ShellIcon name={alertSaving ? 'spinner' : 'save'} />
-                    </button>
+                    </div>
                   </div>
                 </div>
               </div>
