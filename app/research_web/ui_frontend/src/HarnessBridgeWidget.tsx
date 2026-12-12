@@ -109,10 +109,25 @@ interface FabPosition {
   y: number;
 }
 
+const DOCK_CLEARANCE_FALLBACK_PX = 66;
+
+function resolveBottomMargin(): number {
+  if (typeof document === 'undefined' || typeof document.getElementById !== 'function') {
+    return DOCK_CLEARANCE_FALLBACK_PX;
+  }
+  const dock = document.getElementById('rwb-global-quick-search');
+  if (dock && typeof dock.getBoundingClientRect === 'function') {
+    const h = Math.ceil(dock.getBoundingClientRect().height || 54);
+    return Math.max(VIEWPORT_MARGIN, h + 12);
+  }
+  return DOCK_CLEARANCE_FALLBACK_PX;
+}
+
 function clampFabPosition(pos: FabPosition): FabPosition {
   if (typeof window === 'undefined') return pos;
+  const bottomMargin = resolveBottomMargin();
   const maxX = Math.max(VIEWPORT_MARGIN, window.innerWidth - FAB_SIZE - VIEWPORT_MARGIN);
-  const maxY = Math.max(VIEWPORT_MARGIN, window.innerHeight - FAB_SIZE - VIEWPORT_MARGIN);
+  const maxY = Math.max(VIEWPORT_MARGIN, window.innerHeight - FAB_SIZE - bottomMargin);
   return {
     x: Math.round(Math.min(Math.max(VIEWPORT_MARGIN, pos.x), maxX)),
     y: Math.round(Math.min(Math.max(VIEWPORT_MARGIN, pos.y), maxY)),
@@ -121,9 +136,10 @@ function clampFabPosition(pos: FabPosition): FabPosition {
 
 function defaultFabPosition(): FabPosition {
   if (typeof window === 'undefined') return { x: 1200, y: 720 };
+  const bottomMargin = resolveBottomMargin();
   return clampFabPosition({
     x: window.innerWidth - FAB_SIZE - 18,
-    y: window.innerHeight - FAB_SIZE - 18,
+    y: window.innerHeight - FAB_SIZE - bottomMargin,
   });
 }
 
