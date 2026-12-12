@@ -14,9 +14,7 @@ import {
   notifyToast,
 } from './components';
 import { ShellIcon } from './icons';
-import { DataTable, type DataTableColumn, type DataTableRow } from './workspace-utils';
 import type {
-  ServerBatchCreateResponse,
   ServerMCPTokenItem,
   ServerUserItem,
   ServerUserPoolSummary,
@@ -25,11 +23,6 @@ import type {
 
 type UserFilterStatus = 'all' | 'running' | 'disabled';
 type ExpiryPreset = 'forever' | '7d' | '30d' | '90d' | 'custom';
-
-interface ConfirmPendingAction {
-  kind: 'force-logout' | 'toggle' | 'delete' | 'hibernate';
-  user: ServerUserItem;
-}
 
 const FILTER_OPTIONS = [
   { value: 'all', label: '全部' },
@@ -117,7 +110,7 @@ function parseEpochSec(ts?: number | string | null): number | null {
   return Number.isFinite(parsed) && parsed > 0 ? parsed / 1000 : null;
 }
 
-function formatShortRelativeTime(ts?: number | string | null, emptyText = '从未'): string {
+function formatShortRelativeTime(ts?: number | string | null, emptyText = '从未活跃'): string {
   const sec = parseEpochSec(ts);
   if (sec === null) return emptyText;
   const diffSec = Math.max(0, Math.floor(Date.now() / 1000 - sec));
@@ -132,26 +125,6 @@ function formatShortRelativeTime(ts?: number | string | null, emptyText = '从�
   } catch {
     return '—';
   }
-}
-
-function formatFullTimestamp(ts?: number | string | null): string | undefined {
-  const sec = parseEpochSec(ts);
-  if (sec === null) return undefined;
-  try {
-    const d = new Date(sec * 1000);
-    return Number.isNaN(d.getTime()) ? undefined : d.toLocaleString();
-  } catch {
-    return undefined;
-  }
-}
-
-function formatPlatformLabel(platform?: string | null): string {
-  if (!platform) return '本机';
-  const low = platform.toLowerCase();
-  if (low === 'darwin' || low === 'macos') return 'macOS';
-  if (low === 'windows' || low === 'win32') return 'Windows';
-  if (low === 'linux') return 'Linux';
-  return platform;
 }
 
 function formatMbValue(bytes?: number | null): string {
@@ -187,40 +160,33 @@ function formatDateInputValue(sec: number): string {
   }
 }
 
-async function copyToClipboard(text: string, successMessage: string): Promise<boolean> {
-  if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-    notifyToast('当前浏览器不支持自动复制，请手动复制。', { tone: 'warning' });
-    return false;
-  }
+async function copyToClipboard(text: string, label = '已复制到剪贴板'): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
-    notifyToast(successMessage, { tone: 'success', duration: 2200, dedupeKey: 'rwb-users-copy' });
-    return true;
+    notifyToast(label, { tone: 'success' });
   } catch {
-    notifyToast('自动复制失败，请手动复制。', { tone: 'warning' });
-    return false;
+    notifyToast('剪贴板不可用，请手动复制。', { tone: 'warning' });
   }
 }
 
-export function UsersManagementTab({
-  currentAccount,
-}: {
-  currentAccount?: { username?: string; role?: string; primary?: boolean } | null;
-}) {
-  const currentUserId =
-    (globalThis as { __RWB_USER_ID__?: string }).__RWB_USER_ID__ || '';
+export interface UsersManagementTabProps {
+  currentAccount?: {
+    id?: string;
+    username?: string;
+    role?: string;
+    primary?: boolean;
+  } | null;
+}
 
+export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) {
   const [users, setUsers] = useState<ServerUserItem[]>([]);
   const [primaryUserId, setPrimaryUserId] = useState<string | null>(null);
   const [poolSummary, setPoolSummary] = useState<ServerUserPoolSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
-  const [actionError, setActionError] = useState('');
-
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<UserFilterStatus>('all');
-  const [rowBusyId, setRowBusyId] = useState<string | null>(null);
 
   // Create user modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -235,53 +201,36 @@ export function UsersManagementTab({
     username: string;
     password: string;
     email?: string | null;
-    role: string;
   } | null>(null);
 
-  // Batch import modal
-  const [batchOpen, setBatchOpen] = useState(false);
-  const [batchText, setBatchText] = useState('');
-  const [batchMustChange, setBatchMustChange] = useState(true);
-  const [batchBusy, setBatchBusy] = useState(false);
-  const [batchError, setBatchError] = useState('');
-  const [batchResult, setBatchResult] = useState<ServerBatchCreateResponse | null>(null);
+  // Unified Member Management Drawer
+  const [drawerUserId, setDrawerUserId] = useState<string | null>(null);
+  const [drawerEmail, setDrawerEmail] = useState('');
+  const [drawerGroup, setDrawerGroup] = useState('');
+  const [drawerQuotaMb, setDrawerQuotaMb] = useState('500');
+  const [drawerAllowMcp, setDrawerAllowMcp] = useState(true);
+  const [drawerAllowCustomModels, setDrawerAllowCustomModels] = useState(true);
+  const [drawerExpiryPreset, setDrawerExpiryPreset] = useState<ExpiryPreset>('forever');
+  const [drawerCustomDate, setDrawerCustomDate] = useState('');
+  const [drawerOriginalExp, setDrawerOriginalExp] = useState<number | null>(null);
+  const [drawerSavingProfile, setDrawerSavingProfile] = useState(false);
+  const [drawerProfileErr, setDrawerProfileErr] = useState('');
 
-  // Edit email modal
-  const [emailTarget, setEmailTarget] = useState<ServerUserItem | null>(null);
-  const [emailInput, setEmailInput] = useState('');
-  const [emailBusy, setEmailBusy] = useState(false);
-  const [emailError, setEmailError] = useState('');
+  // Password reset inside drawer
+  const [drawerPassword, setDrawerPassword] = useState('');
+  const [drawerMustChange, setDrawerMustChange] = useState(true);
+  const [drawerPasswordBusy, setDrawerPasswordBusy] = useState(false);
+  const [drawerPasswordErr, setDrawerPasswordErr] = useState('');
 
-  // Reset password modal
-  const [passwordTarget, setPasswordTarget] = useState<ServerUserItem | null>(null);
-  const [passwordInput, setPasswordInput] = useState('');
-  const [passwordMustChange, setPasswordMustChange] = useState(true);
-  const [passwordBusy, setPasswordBusy] = useState(false);
-  const [passwordError, setPasswordError] = useState('');
-
-  // Quota & Governance modal (M2 + M4)
-  const [govTarget, setGovTarget] = useState<ServerUserItem | null>(null);
-  const [quotaMbInput, setQuotaMbInput] = useState('500');
-  const [govAllowMcp, setGovAllowMcp] = useState(true);
-  const [govAllowCustomModels, setGovAllowCustomModels] = useState(true);
-  const [govExpiryPreset, setGovExpiryPreset] = useState<ExpiryPreset>('forever');
-  const [govCustomDate, setGovCustomDate] = useState('');
-  const [govOriginalExpiresAt, setGovOriginalExpiresAt] = useState<number | null>(null);
-  const [govUserGroup, setGovUserGroup] = useState('');
-  const [govBusy, setGovBusy] = useState(false);
-  const [govError, setGovError] = useState('');
-
-  // MCP Tokens modal
-  const [tokensTarget, setTokensTarget] = useState<ServerUserItem | null>(null);
+  // MCP tokens inside drawer
   const [tokensLoading, setTokensLoading] = useState(false);
-  const [tokensError, setTokensError] = useState('');
   const [tokensItems, setTokensItems] = useState<ServerMCPTokenItem[]>([]);
+  const [tokensError, setTokensError] = useState('');
   const [tokensRevokingAll, setTokensRevokingAll] = useState(false);
-  const [tokensConfirmRevokeAll, setTokensConfirmRevokeAll] = useState(false);
-
-  // Confirm destructive action modal
-  const [confirmPending, setConfirmPending] = useState<ConfirmPendingAction | null>(null);
-  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<
+    null | 'revoke-all-tokens' | 'force-logout' | 'hibernate' | 'toggle' | 'delete'
+  >(null);
+  const [actionBusy, setActionBusy] = useState(false);
 
   const usersAbortRef = useRef<AbortController | null>(null);
   const usersReqGenRef = useRef(0);
@@ -302,14 +251,18 @@ export function UsersManagementTab({
 
   const loadUsers = useCallback(
     async ({ silent = false }: { silent?: boolean } = {}) => {
-      if (typeof fetch !== 'function') return;
+      if (typeof fetch !== 'function') {
+        setLoading(false);
+        return;
+      }
       usersAbortRef.current?.abort();
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
       usersAbortRef.current = controller;
       const reqGen = ++usersReqGenRef.current;
+
       if (silent) setRefreshing(true);
-      else setLoading((prev) => (users.length === 0 ? true : prev));
-      setActionError('');
+      else setLoading(true);
+      setError('');
       try {
         const res = await apiFetch('/api/server/users', {
           cache: 'no-store',
@@ -318,12 +271,11 @@ export function UsersManagementTab({
         const data = (await res.json().catch(() => null)) as ServerUsersResponse | null;
         if (reqGen !== usersReqGenRef.current || controller?.signal.aborted) return;
         if (!res.ok || !data || !Array.isArray(data.items)) {
-          throw new Error(resolveErrorMessage(data, '读取用户列表失败，请重试。'));
+          throw new Error(resolveErrorMessage(data, '无法加载用户列表，请稍后重试。'));
         }
         setUsers(data.items);
         setPrimaryUserId(data.primary_user_id ?? null);
         setPoolSummary(data.pool ?? null);
-        setError('');
       } catch (err) {
         if (
           reqGen !== usersReqGenRef.current ||
@@ -332,9 +284,7 @@ export function UsersManagementTab({
         ) {
           return;
         }
-        const msg = err instanceof Error ? err.message : '读取用户列表失败，请重试。';
-        if (users.length === 0) setError(msg);
-        else setActionError(msg);
+        setError(err instanceof Error ? err.message : '无法加载用户列表，请稍后重试。');
       } finally {
         if (reqGen === usersReqGenRef.current) {
           usersAbortRef.current = null;
@@ -343,82 +293,145 @@ export function UsersManagementTab({
         }
       }
     },
-    [apiFetch, users.length],
+    [apiFetch],
   );
 
   useEffect(() => {
     void loadUsers();
     return () => {
       usersAbortRef.current?.abort();
-      usersAbortRef.current = null;
-      usersReqGenRef.current += 1;
       tokensAbortRef.current?.abort();
-      tokensAbortRef.current = null;
+      usersReqGenRef.current += 1;
       tokensReqGenRef.current += 1;
     };
-    // Initial mount load only; subsequent reloads triggered explicitly
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loadUsers]);
 
-  const summary = useMemo(() => {
-    const runningCount =
-      poolSummary?.running_count ??
-      users.filter((u) => u.enabled && u.runtime_status === 'running').length;
-    const maxInstances = poolSummary?.max_instances ?? 10;
-    const bridgeOnlineCount =
-      poolSummary?.bridge_online_count ??
-      users.filter((u) => u.data_bridge?.online).length;
-    const idleTimeoutSec = (poolSummary as { idle_timeout_seconds?: number | null } | null)
-      ?.idle_timeout_seconds;
-    const idleTimeoutLabel =
-      typeof idleTimeoutSec === 'number' && Number.isFinite(idleTimeoutSec) && idleTimeoutSec > 0
-        ? idleTimeoutSec >= 60
-          ? `${Math.round(idleTimeoutSec / 60)}m`
-          : `${Math.round(idleTimeoutSec)}s`
-        : null;
-    return {
-      runningCount,
-      maxInstances,
-      bridgeOnlineCount,
-      totalCount: users.length,
-      idleTimeoutLabel,
-    };
-  }, [poolSummary, users]);
+  const loadUserTokens = useCallback(
+    async (userId: string) => {
+      tokensAbortRef.current?.abort();
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      tokensAbortRef.current = controller;
+      const reqGen = ++tokensReqGenRef.current;
+      setTokensLoading(true);
+      setTokensError('');
+      try {
+        const res = await apiFetch(`/api/server/users/${encodeURIComponent(userId)}/mcp-tokens`, {
+          cache: 'no-store',
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        const data = (await res.json().catch(() => null)) as { items?: ServerMCPTokenItem[] } | null;
+        if (reqGen !== tokensReqGenRef.current || controller?.signal.aborted) return;
+        if (!res.ok) {
+          setTokensItems([]);
+          setTokensError(resolveErrorMessage(data, '读取令牌失败。'));
+          return;
+        }
+        setTokensItems(Array.isArray(data?.items) ? data.items : []);
+      } catch (err) {
+        if (
+          reqGen !== tokensReqGenRef.current ||
+          controller?.signal.aborted ||
+          (err instanceof Error && err.name === 'AbortError')
+        ) {
+          return;
+        }
+        setTokensError('读取令牌失败。');
+      } finally {
+        if (reqGen === tokensReqGenRef.current) {
+          tokensAbortRef.current = null;
+          setTokensLoading(false);
+        }
+      }
+    },
+    [apiFetch],
+  );
+
+  const drawerUser = useMemo(
+    () => (drawerUserId ? users.find((u) => u.id === drawerUserId) || null : null),
+    [drawerUserId, users],
+  );
+
+  const openManageDrawer = (user: ServerUserItem) => {
+    setDrawerUserId(user.id);
+    setDrawerEmail(user.email || '');
+    setDrawerGroup(user.user_group || '');
+    const quotaMb =
+      typeof user.quota_bytes === 'number' && user.quota_bytes > 0
+        ? Math.max(50, Math.round(user.quota_bytes / (1024 * 1024)))
+        : 500;
+    setDrawerQuotaMb(String(quotaMb));
+    setDrawerAllowMcp(user.allow_mcp_harness !== false);
+    setDrawerAllowCustomModels(user.allow_custom_models !== false);
+    const expSec = parseEpochSec(user.expires_at ?? null);
+    setDrawerOriginalExp(expSec);
+    if (expSec === null) {
+      setDrawerExpiryPreset('forever');
+      setDrawerCustomDate('');
+    } else {
+      setDrawerExpiryPreset('custom');
+      setDrawerCustomDate(formatDateInputValue(expSec));
+    }
+    setDrawerProfileErr('');
+    setDrawerPassword('');
+    setDrawerMustChange(true);
+    setDrawerPasswordErr('');
+    setConfirmAction(null);
+    setTokensItems([]);
+    void loadUserTokens(user.id);
+  };
+
+  const closeManageDrawer = () => {
+    tokensAbortRef.current?.abort();
+    tokensReqGenRef.current += 1;
+    setDrawerUserId(null);
+    setConfirmAction(null);
+  };
+
+  const currentUserId = useMemo(() => {
+    if (currentAccount?.id) return currentAccount.id;
+    if (currentAccount?.username) {
+      const match = users.find((u) => u.username === currentAccount.username);
+      if (match) return match.id;
+    }
+    return null;
+  }, [currentAccount, users]);
 
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return users.filter((u) => {
-      if (statusFilter === 'running' && (!u.enabled || u.runtime_status !== 'running')) {
-        return false;
-      }
-      if (statusFilter === 'disabled' && u.enabled) {
-        return false;
-      }
-      if (q) {
-        const nameMatch = u.username.toLowerCase().includes(q);
-        const emailMatch = (u.email || '').toLowerCase().includes(q);
-        const groupMatch = (u.user_group || '').toLowerCase().includes(q);
-        if (!nameMatch && !emailMatch && !groupMatch) return false;
-      }
-      return true;
+      if (statusFilter === 'running' && (!u.enabled || u.runtime_status !== 'running')) return false;
+      if (statusFilter === 'disabled' && u.enabled) return false;
+      if (!q) return true;
+      return (
+        u.username.toLowerCase().includes(q) ||
+        (u.email || '').toLowerCase().includes(q) ||
+        (u.user_group || '').toLowerCase().includes(q)
+      );
     });
   }, [users, searchQuery, statusFilter]);
 
+  const runningCount =
+    poolSummary?.running_count ?? users.filter((u) => u.enabled && u.runtime_status === 'running').length;
+  const maxInstances = poolSummary?.max_instances ?? 10;
+  const nearSlotLimit = runningCount >= Math.max(1, maxInstances - 1);
+
+  // --- Create User ---
   const openCreateModal = () => {
     setCreateUsername('');
     setCreateEmail('');
     setCreateRole('user');
     setCreatePassword('');
+    setCreateMustChange(true);
     setCreateError('');
     setCreatedCredential(null);
     setCreateOpen(true);
   };
 
   const closeCreateModal = () => {
+    setCreateOpen(false);
     setCreatePassword('');
     setCreatedCredential(null);
     setCreateError('');
-    setCreateOpen(false);
   };
 
   const handleCreateSubmit = async (event: FormEvent) => {
@@ -457,7 +470,6 @@ export function UsersManagementTab({
         username,
         password: createPassword,
         email: email || null,
-        role: createRole,
       });
       setCreatePassword('');
       notifyToast(`已创建用户 ${username}`, { tone: 'success' });
@@ -469,789 +481,410 @@ export function UsersManagementTab({
     }
   };
 
-  const openBatchModal = () => {
-    setBatchText('');
-    setBatchError('');
-    setBatchResult(null);
-    setBatchOpen(true);
-  };
-
-  const closeBatchModal = () => {
-    setBatchText('');
-    setBatchResult(null);
-    setBatchError('');
-    setBatchOpen(false);
-  };
-
-  const handleBatchSubmit = async (event: FormEvent) => {
+  // --- Save Profile + Governance inside Drawer ---
+  const handleSaveDrawerProfile = async (event: FormEvent) => {
     event.preventDefault();
-    if (batchBusy) return;
-    setBatchError('');
-    const trimmed = batchText.trim();
-    if (!trimmed) {
-      setBatchError('请输入至少一行账号记录。');
-      return;
-    }
-    const lineCount = trimmed.split(/\r?\n/).filter((l) => l.trim()).length;
-    if (lineCount > 100) {
-      setBatchError('单次最多导入 100 行，请分批提交。');
-      return;
-    }
-    setBatchBusy(true);
-    try {
-      const res = await apiFetch('/api/server/users/batch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          csv_text: trimmed,
-          must_change_password: batchMustChange,
-        }),
-      });
-      const data = (await res.json().catch(() => null)) as ServerBatchCreateResponse | null;
-      if (!res.ok || !data) {
-        setBatchError(resolveErrorMessage(data, '批量导入失败，请检查格式。'));
-        return;
-      }
-      setBatchResult(data);
-      const createdCount = Array.isArray(data.created) ? data.created.length : 0;
-      if (createdCount > 0) {
-        notifyToast(`已批量创建 ${createdCount} 个账号`, { tone: 'success' });
-        await loadUsers({ silent: true });
-      }
-    } catch (err) {
-      setBatchError(err instanceof Error ? err.message : '批量导入失败，请重试。');
-    } finally {
-      setBatchBusy(false);
-    }
-  };
-
-  const openEmailModal = (user: ServerUserItem) => {
-    setEmailTarget(user);
-    setEmailInput(user.email || '');
-    setEmailError('');
-  };
-
-  const handleEmailSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!emailTarget || emailBusy) return;
-    setEmailError('');
-    setEmailBusy(true);
-    try {
-      const nextEmail = emailInput.trim() || null;
-      const res = await apiFetch(`/api/server/users/${encodeURIComponent(emailTarget.id)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: nextEmail }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        setEmailError(resolveErrorMessage(data, '更新邮箱失败，请检查格式。'));
-        return;
-      }
-      notifyToast(`已更新 ${emailTarget.username} 的邮箱`, { tone: 'success' });
-      setEmailTarget(null);
-      await loadUsers({ silent: true });
-    } catch (err) {
-      setEmailError(err instanceof Error ? err.message : '更新邮箱失败，请重试。');
-    } finally {
-      setEmailBusy(false);
-    }
-  };
-
-  const openGovernanceModal = (user: ServerUserItem) => {
-    const defaultMb =
-      typeof user.quota_bytes === 'number' && Number.isFinite(user.quota_bytes) && user.quota_bytes > 0
-        ? Math.max(50, Math.round(user.quota_bytes / (1024 * 1024)))
-        : 500;
-    const expSec = parseEpochSec(user.expires_at ?? null);
-    setGovTarget(user);
-    setQuotaMbInput(String(defaultMb));
-    setGovAllowMcp(user.allow_mcp_harness !== false);
-    setGovAllowCustomModels(user.allow_custom_models !== false);
-    setGovUserGroup(user.user_group || '');
-    setGovOriginalExpiresAt(expSec);
-    if (expSec !== null) {
-      setGovExpiryPreset('custom');
-      setGovCustomDate(formatDateInputValue(expSec));
-    } else {
-      setGovExpiryPreset('forever');
-      setGovCustomDate('');
-    }
-    setGovError('');
-  };
-
-  const handleGovernanceSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!govTarget || govBusy) return;
-    setGovError('');
-    const parsedQuota = Number(quotaMbInput.trim());
+    if (!drawerUser || drawerSavingProfile) return;
+    setDrawerProfileErr('');
+    const parsedQuota = Number(drawerQuotaMb.trim());
     if (!Number.isInteger(parsedQuota) || parsedQuota < 50 || parsedQuota > 51200) {
-      setGovError('请输入 50 至 51200 之间的整数配额（MB）。');
+      setDrawerProfileErr('空间配额须为 50 – 51200 MB 之间的整数。');
       return;
     }
-
-    const govIsPrimary = Boolean(
-      govTarget.primary || (primaryUserId && govTarget.id === primaryUserId),
-    );
-    const body: Record<string, unknown> = {
+    const isPrimary = Boolean(drawerUser.primary || (primaryUserId && drawerUser.id === primaryUserId));
+    const govBody: Record<string, unknown> = {
       quota_mb: parsedQuota,
-      allow_custom_models: govAllowCustomModels,
-      user_group: govUserGroup.trim() || null,
+      allow_custom_models: drawerAllowCustomModels,
+      user_group: drawerGroup.trim() || null,
     };
-
-    if (!govIsPrimary) {
-      body.allow_mcp_harness = govAllowMcp;
-      if (govExpiryPreset === 'forever') {
-        body.expires_at = null;
-      } else if (govExpiryPreset === '7d' || govExpiryPreset === '30d' || govExpiryPreset === '90d') {
-        const days = govExpiryPreset === '7d' ? 7 : govExpiryPreset === '30d' ? 30 : 90;
-        body.expires_at = Math.floor(Date.now() / 1000) + days * 86400;
+    if (!isPrimary) {
+      govBody.allow_mcp_harness = drawerAllowMcp;
+      if (drawerExpiryPreset === 'forever') {
+        govBody.expires_at = null;
+      } else if (drawerExpiryPreset === '7d' || drawerExpiryPreset === '30d' || drawerExpiryPreset === '90d') {
+        const days = drawerExpiryPreset === '7d' ? 7 : drawerExpiryPreset === '30d' ? 30 : 90;
+        govBody.expires_at = Math.floor(Date.now() / 1000) + days * 86400;
       } else {
-        const trimmedDate = govCustomDate.trim();
+        const trimmedDate = drawerCustomDate.trim();
         if (!trimmedDate) {
-          setGovError('请选择有效的账号到期日期。');
+          setDrawerProfileErr('请选择有效的到期日期。');
           return;
         }
-        if (
-          govOriginalExpiresAt !== null &&
-          trimmedDate === formatDateInputValue(govOriginalExpiresAt)
-        ) {
-          body.expires_at = govOriginalExpiresAt;
+        if (drawerOriginalExp !== null && trimmedDate === formatDateInputValue(drawerOriginalExp)) {
+          govBody.expires_at = drawerOriginalExp;
         } else {
           const parsedMs = Date.parse(`${trimmedDate}T23:59:59`);
           if (!Number.isFinite(parsedMs) || parsedMs <= 0) {
-            setGovError('日期格式无效，请重新选择。');
+            setDrawerProfileErr('到期日期格式无效。');
             return;
           }
-          body.expires_at = Math.floor(parsedMs / 1000);
+          govBody.expires_at = Math.floor(parsedMs / 1000);
         }
       }
     }
 
-    setGovBusy(true);
+    setDrawerSavingProfile(true);
     try {
-      const res = await apiFetch(
-        `/api/server/users/${encodeURIComponent(govTarget.id)}/governance`,
+      const nextEmail = drawerEmail.trim() || null;
+      if ((drawerUser.email || null) !== nextEmail) {
+        const resEmail = await apiFetch(`/api/server/users/${encodeURIComponent(drawerUser.id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: nextEmail }),
+        });
+        const emailData = await resEmail.json().catch(() => null);
+        if (!resEmail.ok) {
+          setDrawerProfileErr(resolveErrorMessage(emailData, '更新邮箱失败。'));
+          return;
+        }
+      }
+      const resGov = await apiFetch(
+        `/api/server/users/${encodeURIComponent(drawerUser.id)}/governance`,
         {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
+          body: JSON.stringify(govBody),
+        },
+      );
+      const govData = await resGov.json().catch(() => null);
+      if (!resGov.ok) {
+        setDrawerProfileErr(resolveErrorMessage(govData, '保存权限与配额失败。'));
+        return;
+      }
+      notifyToast(`已保存 ${drawerUser.username} 的配置`, { tone: 'success' });
+      await loadUsers({ silent: true });
+    } catch (err) {
+      setDrawerProfileErr(err instanceof Error ? err.message : '保存失败，请重试。');
+    } finally {
+      setDrawerSavingProfile(false);
+    }
+  };
+
+  // --- Password Reset inside Drawer ---
+  const handleDrawerPasswordSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!drawerUser || drawerPasswordBusy) return;
+    setDrawerPasswordErr('');
+    if (drawerPassword.length < 8) {
+      setDrawerPasswordErr('新密码至少需要 8 个字符。');
+      return;
+    }
+    setDrawerPasswordBusy(true);
+    try {
+      const res = await apiFetch(
+        `/api/server/users/${encodeURIComponent(drawerUser.id)}/password`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            password: drawerPassword,
+            must_change_password: drawerMustChange,
+          }),
         },
       );
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        setGovError(resolveErrorMessage(data, '保存配额与权限失败，请重试。'));
-        return;
-      }
-      notifyToast(`已更新 ${govTarget.username} 的配额与权限`, {
-        tone: 'success',
-      });
-      setGovTarget(null);
-      await loadUsers({ silent: true });
-    } catch (err) {
-      setGovError(err instanceof Error ? err.message : '保存配额与权限失败，请重试。');
-    } finally {
-      setGovBusy(false);
-    }
-  };
-
-  const openPasswordModal = (user: ServerUserItem) => {
-    setPasswordTarget(user);
-    setPasswordInput('');
-    setPasswordMustChange(true);
-    setPasswordError('');
-  };
-
-  const handlePasswordSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!passwordTarget || passwordBusy) return;
-    setPasswordError('');
-    if (passwordInput.length < 8) {
-      setPasswordError('新密码至少需要 8 个字符。');
-      return;
-    }
-    setPasswordBusy(true);
-    try {
-      const res = await apiFetch(`/api/server/users/${encodeURIComponent(passwordTarget.id)}/password`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          password: passwordInput,
-          must_change_password: passwordMustChange,
-        }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        setPasswordError(resolveErrorMessage(data, '重置密码失败，请重试。'));
+        setDrawerPasswordErr(resolveErrorMessage(data, '重置密码失败。'));
         return;
       }
       const isSelf =
-        passwordTarget.id === currentUserId ||
-        (currentAccount?.username && passwordTarget.username === currentAccount.username);
-      setPasswordInput('');
-      setPasswordTarget(null);
+        drawerUser.id === currentUserId ||
+        (currentAccount?.username && drawerUser.username === currentAccount.username);
+      setDrawerPassword('');
       if (isSelf) {
         globalThis.location?.assign?.(withBase('/auth'));
         return;
       }
-      notifyToast(`已重置 ${passwordTarget.username} 的密码并撤销旧会话`, { tone: 'success' });
+      notifyToast(`已重置 ${drawerUser.username} 的密码并撤销旧会话`, { tone: 'success' });
       await loadUsers({ silent: true });
     } catch (err) {
-      setPasswordError(err instanceof Error ? err.message : '重置密码失败，请重试。');
+      setDrawerPasswordErr(err instanceof Error ? err.message : '重置密码失败。');
     } finally {
-      setPasswordBusy(false);
+      setDrawerPasswordBusy(false);
     }
   };
 
-  const loadUserTokens = useCallback(
-    async (user: ServerUserItem) => {
-      tokensAbortRef.current?.abort();
-      const controller = typeof AbortController === 'function' ? new AbortController() : null;
-      tokensAbortRef.current = controller;
-      const reqGen = ++tokensReqGenRef.current;
-      setTokensLoading(true);
-      setTokensError('');
-      try {
-        const res = await apiFetch(
-          `/api/server/users/${encodeURIComponent(user.id)}/mcp-tokens`,
-          {
-            cache: 'no-store',
-            ...(controller ? { signal: controller.signal } : {}),
-          },
-        );
-        const data = (await res.json().catch(() => null)) as { items?: ServerMCPTokenItem[] } | null;
-        if (reqGen !== tokensReqGenRef.current || controller?.signal.aborted) return;
-        if (!res.ok || !data) {
-          throw new Error(resolveErrorMessage(data, '读取令牌列表失败，请重试。'));
-        }
-        setTokensItems(Array.isArray(data.items) ? data.items.filter((t) => !t.revoked) : []);
-      } catch (err) {
-        if (
-          reqGen !== tokensReqGenRef.current ||
-          controller?.signal.aborted ||
-          (err instanceof Error && err.name === 'AbortError')
-        ) {
-          return;
-        }
-        setTokensError(err instanceof Error ? err.message : '读取令牌列表失败，请重试。');
-        setTokensItems([]);
-      } finally {
-        if (reqGen === tokensReqGenRef.current) {
-          tokensAbortRef.current = null;
-          setTokensLoading(false);
-        }
-      }
-    },
-    [apiFetch],
-  );
-
-  const closeTokensModal = useCallback(() => {
-    tokensAbortRef.current?.abort();
-    tokensAbortRef.current = null;
-    tokensReqGenRef.current += 1;
-    setTokensLoading(false);
-    setTokensTarget(null);
-    setTokensItems([]);
-    setTokensError('');
-    setTokensConfirmRevokeAll(false);
-  }, []);
-
-  const openTokensModal = (user: ServerUserItem) => {
-    setTokensTarget(user);
-    setTokensItems([]);
-    setTokensError('');
-    setTokensConfirmRevokeAll(false);
-    void loadUserTokens(user);
-  };
-
-  const handleRevokeAllTokens = async () => {
-    if (!tokensTarget || tokensRevokingAll) return;
-    setTokensRevokingAll(true);
-    setTokensError('');
+  // --- Token Revoke & Lifecycle Actions inside Drawer ---
+  const handleRevokeSingleToken = async (tokenId: string) => {
+    if (!drawerUser) return;
     try {
       const res = await apiFetch(
-        `/api/server/users/${encodeURIComponent(tokensTarget.id)}/mcp-tokens/revoke-all`,
-        { method: 'POST' },
+        `/api/server/users/${encodeURIComponent(drawerUser.id)}/mcp-tokens/${encodeURIComponent(tokenId)}`,
+        { method: 'DELETE' },
       );
-      const data = (await res.json().catch(() => null)) as { revoked?: number } | null;
       if (!res.ok) {
-        setTokensError(resolveErrorMessage(data, '吊销令牌失败，请重试。'));
+        notifyToast('吊销令牌失败', { tone: 'error' });
         return;
       }
-      setTokensConfirmRevokeAll(false);
-      notifyToast(`已吊销 ${tokensTarget.username} 的全部令牌（${data?.revoked ?? 0} 条）`, {
-        tone: 'info',
-      });
-      await Promise.all([loadUserTokens(tokensTarget), loadUsers({ silent: true })]);
-    } catch (err) {
-      setTokensError(err instanceof Error ? err.message : '吊销令牌失败，请重试。');
-    } finally {
-      setTokensRevokingAll(false);
+      notifyToast('已吊销令牌', { tone: 'success' });
+      await Promise.all([loadUserTokens(drawerUser.id), loadUsers({ silent: true })]);
+    } catch {
+      notifyToast('吊销令牌失败', { tone: 'error' });
     }
   };
 
-  const handleToggleUser = async (user: ServerUserItem) => {
-    setRowBusyId(user.id);
-    setActionError('');
+  const handleConfirmDrawerAction = async () => {
+    if (!drawerUser || !confirmAction || actionBusy) return;
+    setActionBusy(true);
     try {
-      const res = await apiFetch(`/api/server/users/${encodeURIComponent(user.id)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled: !user.enabled }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        setActionError(resolveErrorMessage(data, '更新账号状态失败，请重试。'));
-        return;
-      }
-      notifyToast(user.enabled ? `已禁用 ${user.username}` : `已启用 ${user.username}`, {
-        tone: user.enabled ? 'info' : 'success',
-      });
-      await loadUsers({ silent: true });
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : '更新账号状态失败，请重试。');
-    } finally {
-      setRowBusyId(null);
-    }
-  };
-
-  const executeConfirmedAction = async () => {
-    if (!confirmPending || confirmBusy) return;
-    const { kind, user } = confirmPending;
-    setConfirmBusy(true);
-    setActionError('');
-    try {
-      if (kind === 'toggle') {
-        await handleToggleUser(user);
-        setConfirmPending(null);
-        return;
-      }
-      if (kind === 'force-logout') {
+      if (confirmAction === 'revoke-all-tokens') {
+        setTokensRevokingAll(true);
         const res = await apiFetch(
-          `/api/server/users/${encodeURIComponent(user.id)}/force-logout`,
+          `/api/server/users/${encodeURIComponent(drawerUser.id)}/mcp-tokens/revoke-all`,
           { method: 'POST' },
         );
-        const data = (await res.json().catch(() => null)) as { revoked_sessions?: number } | null;
         if (!res.ok) {
-          setActionError(resolveErrorMessage(data, '强制下线失败，请重试。'));
-          setConfirmPending(null);
+          notifyToast('批量吊销令牌失败', { tone: 'error' });
           return;
         }
-        notifyToast(
-          `已强制 ${user.username} 下线（撤销 ${data?.revoked_sessions ?? 0} 个会话）`,
-          { tone: 'info' },
-        );
-        setConfirmPending(null);
-        await loadUsers({ silent: true });
-        return;
-      }
-      if (kind === 'hibernate') {
+        notifyToast(`已吊销 ${drawerUser.username} 的全部令牌`, { tone: 'success' });
+        await Promise.all([loadUserTokens(drawerUser.id), loadUsers({ silent: true })]);
+      } else if (confirmAction === 'force-logout') {
         const res = await apiFetch(
-          `/api/server/users/${encodeURIComponent(user.id)}/hibernate`,
+          `/api/server/users/${encodeURIComponent(drawerUser.id)}/force-logout`,
+          { method: 'POST' },
+        );
+        if (!res.ok) {
+          notifyToast('强退失败', { tone: 'error' });
+          return;
+        }
+        notifyToast(`已强制退出 ${drawerUser.username} 的会话`, { tone: 'success' });
+        await loadUsers({ silent: true });
+      } else if (confirmAction === 'hibernate') {
+        const res = await apiFetch(
+          `/api/server/users/${encodeURIComponent(drawerUser.id)}/hibernate`,
           { method: 'POST' },
         );
         const data = await res.json().catch(() => null);
         if (!res.ok) {
-          const msg = resolveErrorMessage(data, '休眠实例失败，请重试。');
-          setActionError(msg);
-          notifyToast(msg, { tone: 'error' });
-          setConfirmPending(null);
+          notifyToast(resolveErrorMessage(data, '休眠实例失败'), { tone: 'error' });
           return;
         }
-        notifyToast(`已休眠 ${user.username} 的运行实例`, { tone: 'info' });
-        setConfirmPending(null);
+        notifyToast(`已休眠 ${drawerUser.username} 的实例`, { tone: 'success' });
         await loadUsers({ silent: true });
-        return;
-      }
-      if (kind === 'delete') {
-        const res = await apiFetch(`/api/server/users/${encodeURIComponent(user.id)}`, {
+      } else if (confirmAction === 'toggle') {
+        const nextEnabled = !drawerUser.enabled;
+        const res = await apiFetch(`/api/server/users/${encodeURIComponent(drawerUser.id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: nextEnabled }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          notifyToast(resolveErrorMessage(data, '更新账号状态失败'), { tone: 'error' });
+          return;
+        }
+        notifyToast(nextEnabled ? `已启用 ${drawerUser.username}` : `已禁用 ${drawerUser.username}`, {
+          tone: 'success',
+        });
+        await loadUsers({ silent: true });
+      } else if (confirmAction === 'delete') {
+        const res = await apiFetch(`/api/server/users/${encodeURIComponent(drawerUser.id)}`, {
           method: 'DELETE',
         });
         const data = await res.json().catch(() => null);
         if (!res.ok) {
-          setActionError(resolveErrorMessage(data, '删除账号失败，请重试。'));
-          setConfirmPending(null);
+          notifyToast(resolveErrorMessage(data, '删除账号失败'), { tone: 'error' });
           return;
         }
-        notifyToast(`已删除用户 ${user.username}`, { tone: 'info' });
-        setConfirmPending(null);
+        notifyToast(`已删除账号 ${drawerUser.username}`, { tone: 'success' });
+        closeManageDrawer();
         await loadUsers({ silent: true });
       }
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : '操作失败，请重试。');
-      setConfirmPending(null);
     } finally {
-      setConfirmBusy(false);
+      setActionBusy(false);
+      setTokensRevokingAll(false);
+      setConfirmAction(null);
     }
   };
 
-  const columns: DataTableColumn[] = [
-    { key: 'user', label: '用户 / 邮箱' },
-    { key: 'status', label: '状态' },
-    { key: 'bridge', label: '本机数据源' },
-    { key: 'last_active', label: '最近活跃', sortable: true },
-    { key: 'sessions_mcp', label: '会话 / MCP', align: 'right' },
-    { key: 'storage', label: '空间', align: 'right' },
-    { key: 'actions', label: '操作', align: 'right' },
-  ];
-
-  const rows: DataTableRow[] = filteredUsers.map((user) => {
-    const isPrimary = Boolean(user.primary || (primaryUserId && user.id === primaryUserId));
-    const isSelf =
-      (Boolean(currentUserId) && user.id === currentUserId) ||
-      (Boolean(currentAccount?.username) && user.username === currentAccount?.username);
-    const expired = isAccountExpired(user);
-    const busyRow = rowBusyId === user.id;
-
-    let statusBadge: React.ReactNode;
-    if (!user.enabled) {
-      statusBadge = <Badge size="sm" tone="neutral">已禁用</Badge>;
-    } else if (expired) {
-      statusBadge = <Badge size="sm" tone="danger">已过期</Badge>;
-    } else if (user.runtime_status === 'running') {
-      statusBadge = <Badge size="sm" tone="info">运行中</Badge>;
-    } else if (user.runtime_status === 'hibernated') {
-      statusBadge = <Badge size="sm" tone="neutral">已休眠</Badge>;
-    } else {
-      statusBadge = <Badge size="sm" tone="neutral">已停止</Badge>;
-    }
-
-    const bridgeOnline = Boolean(user.data_bridge?.online);
-    const bridgeSources = Array.isArray(user.data_bridge?.sources)
-      ? user.data_bridge.sources
-      : [];
-    const bridgeTooltip = bridgeOnline
-      ? bridgeSources.length > 0
-        ? `已连数据源：${bridgeSources.join(', ')}`
-        : '本机数据源已连接'
-      : '未连接本机数据源';
-
-    const usedBytes = typeof user.storage_bytes === 'number' ? user.storage_bytes : null;
-    const quotaBytes = typeof user.quota_bytes === 'number' && user.quota_bytes > 0 ? user.quota_bytes : null;
-    const ratio = usedBytes !== null && quotaBytes !== null ? Math.min(1, usedBytes / quotaBytes) : 0;
-    const rawRatio = usedBytes !== null && quotaBytes !== null ? usedBytes / quotaBytes : 0;
-    const storageTone = rawRatio >= 1 ? 'danger' : rawRatio >= 0.8 ? 'warning' : 'normal';
-
-    const activeSessions = user.active_sessions ?? 0;
-    const mcpTokensCount = user.mcp_tokens_count ?? 0;
-    const lastActiveFull = formatFullTimestamp(user.last_active_at);
-    const expSec = parseEpochSec(user.expires_at ?? null);
-    const mcpDisabled = user.allow_mcp_harness === false;
-    const customModelsDisabled = user.allow_custom_models === false;
-    const hasPolicyCue = mcpDisabled || customModelsDisabled || expSec !== null;
-
-    return {
-      id: user.id,
-      sortValues: {
-        last_active: parseEpochSec(user.last_active_at) ?? 0,
-      },
-      cells: {
-        user: (
-          <div className="rwb-users-identity">
-            <div className="rwb-users-name-line">
-              <strong className="rwb-users-username" data-tooltip={user.username}>
-                {user.username}
-              </strong>
-              {isPrimary ? (
-                <Badge size="sm" tone="info">主控</Badge>
-              ) : user.role === 'admin' ? (
-                <Badge size="sm" tone="neutral">管理员</Badge>
-              ) : null}
-              {user.user_group ? (
-                <Badge size="sm" tone="neutral">{user.user_group}</Badge>
-              ) : null}
-              {user.must_change_password ? (
-                <Badge size="sm" tone="warning" data-tooltip="下次登录须修改初始密码">
-                  待改密
-                </Badge>
-              ) : null}
-            </div>
-            <div className="rwb-users-email-line">
-              <span
-                className="rwb-users-email"
-                data-tooltip={user.email || undefined}
-              >
-                {user.email || '—'}
-              </span>
-              <button
-                type="button"
-                className="rwb-users-inline-edit"
-                data-tooltip="编辑邮箱"
-                aria-label={`编辑 ${user.username} 的邮箱`}
-                disabled={busyRow}
-                onClick={() => openEmailModal(user)}
-              >
-                <ShellIcon name="pencil" />
-              </button>
-            </div>
-            {hasPolicyCue ? (
-              <div className="rwb-users-policy-cues">
-                {mcpDisabled ? (
-                  <Badge size="sm" tone="warning" data-tooltip="已关闭外部 Harness / MCP 接入">
-                    MCP 关
-                  </Badge>
-                ) : null}
-                {customModelsDisabled ? (
-                  <Badge size="sm" tone="warning" data-tooltip="已禁用自定义模型修改">
-                    禁自定模型
-                  </Badge>
-                ) : null}
-                {expSec !== null ? (
-                  <Badge
-                    size="sm"
-                    tone={expired ? 'danger' : 'neutral'}
-                    data-tooltip={`账号有效期至 ${formatFullTimestamp(expSec) || formatShortDate(expSec)}`}
-                  >
-                    {expired ? '已过期' : `至 ${formatShortDate(expSec)}`}
-                  </Badge>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        ),
-        status: statusBadge,
-        bridge: (
-          <span className="rwb-users-bridge" data-tooltip={bridgeTooltip}>
-            <span
-              className={`rwb-users-dot${bridgeOnline ? ' is-online' : ''}`}
-              aria-hidden="true"
-            />
-            <span>
-              {bridgeOnline
-                ? `已连 ${formatPlatformLabel(user.data_bridge?.platform)} · ${user.data_bridge?.sources_count ?? bridgeSources.length} 源`
-                : '离线'}
-            </span>
-          </span>
-        ),
-        last_active: (
-          <span className="rwb-users-mono rwb-users-muted" data-tooltip={lastActiveFull}>
-            {formatShortRelativeTime(user.last_active_at)}
-          </span>
-        ),
-        sessions_mcp: (
-          <button
-            type="button"
-            className="rwb-users-link-btn rwb-users-mono"
-            data-tooltip="查看并管理 MCP 令牌"
-            aria-label={`管理 ${user.username} 的 MCP 令牌`}
-            disabled={busyRow}
-            onClick={() => openTokensModal(user)}
-          >
-            {activeSessions} · {mcpTokensCount}
-          </button>
-        ),
-        storage:
-          usedBytes !== null && quotaBytes !== null ? (
-            <div className="rwb-users-storage" data-tooltip={`已用 ${formatMbValue(usedBytes)} MB / 配额 ${formatMbValue(quotaBytes)} MB`}>
-              <span className="rwb-users-mono">
-                {formatMbValue(usedBytes)} / {formatMbValue(quotaBytes)} MB
-              </span>
-              <span className="rwb-users-quota-track" aria-hidden="true">
-                <span
-                  className="rwb-users-quota-fill"
-                  data-tone={storageTone}
-                  style={{ width: `${Math.round(ratio * 100)}%` }}
-                />
-              </span>
-            </div>
-          ) : (
-            <span className="rwb-users-muted">—</span>
-          ),
-        actions: (
-          <div className="rwb-users-row-actions">
-            {user.enabled && user.runtime_status === 'running' ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={busyRow || isPrimary || isSelf}
-                data-tooltip={
-                  isPrimary
-                    ? '主控账号不可休眠'
-                    : isSelf
-                      ? '不能休眠当前账号'
-                      : '休眠实例以释放内存'
-                }
-                onClick={() => setConfirmPending({ kind: 'hibernate', user })}
-              >
-                休眠
-              </Button>
-            ) : null}
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busyRow}
-              data-tooltip="配置空间配额、MCP/模型权限与有效期"
-              onClick={() => openGovernanceModal(user)}
-            >
-              配额与权限
-            </Button>
-            {activeSessions > 0 && !isSelf ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={busyRow}
-                data-tooltip="清除全部设备登录会话"
-                onClick={() => setConfirmPending({ kind: 'force-logout', user })}
-              >
-                强退
-              </Button>
-            ) : null}
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busyRow}
-              onClick={() => openPasswordModal(user)}
-            >
-              重置密码
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busyRow || isPrimary || isSelf}
-              data-tooltip={isPrimary ? '主控账号不可禁用' : isSelf ? '不能禁用当前账号' : undefined}
-              onClick={() => {
-                if (user.enabled) {
-                  setConfirmPending({ kind: 'toggle', user });
-                } else {
-                  void handleToggleUser(user);
-                }
-              }}
-            >
-              {user.enabled ? '禁用' : '启用'}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="rwb-users-danger-btn"
-              disabled={busyRow || isPrimary || isSelf}
-              data-tooltip={isPrimary ? '主控账号不可删除' : isSelf ? '不能删除当前账号' : undefined}
-              onClick={() => setConfirmPending({ kind: 'delete', user })}
-            >
-              删除
-            </Button>
-          </div>
-        ),
-      },
-    };
-  });
-
-  const hasActiveFilter = Boolean(searchQuery.trim()) || statusFilter !== 'all';
+  const drawerIsPrimary = Boolean(
+    drawerUser && (drawerUser.primary || (primaryUserId && drawerUser.id === primaryUserId)),
+  );
+  const drawerIsSelf = Boolean(
+    drawerUser &&
+      (drawerUser.id === currentUserId ||
+        (currentAccount?.username && drawerUser.username === currentAccount.username)),
+  );
 
   return (
-    <div className="rwb-users-console" data-users-console="">
-      <header className="rwb-users-header">
-        <div className="rwb-users-title-group">
-          <h2 className="rwb-users-title">用户管理</h2>
-          <span className="rwb-users-summary-pill rwb-users-mono">
-            活跃租户 {summary.runningCount} / {summary.maxInstances} · 本机数据源在线 {summary.bridgeOnlineCount} · 共 {summary.totalCount} 人
-            {summary.idleTimeoutLabel ? ` · 空闲休眠 ${summary.idleTimeoutLabel}` : ''}
-          </span>
-        </div>
-        <div className="rwb-users-header-actions">
-          <RefreshButton
-            size="sm"
-            loading={refreshing}
-            disabled={loading && users.length === 0}
-            onClick={() => void loadUsers({ silent: true })}
-          />
-          <Button variant="secondary" size="sm" onClick={openBatchModal}>
-            批量导入
-          </Button>
-          <Button variant="primary" size="sm" onClick={openCreateModal}>
-            新建用户
-          </Button>
-        </div>
-      </header>
-
-      <div className="rwb-users-toolbar">
-        <label className="rwb-users-search">
-          <ShellIcon name="search" />
-          <input
-            type="search"
-            value={searchQuery}
-            placeholder="搜索用户名或邮箱…"
-            aria-label="搜索用户名或邮箱"
-            onChange={(e) => setSearchQuery(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape' && searchQuery) {
-                e.preventDefault();
-                e.stopPropagation();
-                setSearchQuery('');
-              }
-            }}
-          />
-          {searchQuery ? (
+    <div className="rwb-users-console rwb-acct-panel" data-users-console="">
+      <section className="rwb-acct-group" aria-label="成员管理">
+        <div className="rwb-acct-group-head">
+          <div className="rwb-users-title-group">
+            <h2 className="rwb-acct-group-title">成员管理</h2>
+            <span className="rwb-acct-meta">
+              共 {users.length} 人 · {runningCount} 运行中
+            </span>
+            {nearSlotLimit ? (
+              <Badge size="sm" tone="warning">
+                槽位 {runningCount} / {maxInstances}
+              </Badge>
+            ) : null}
+          </div>
+          <div className="rwb-acct-row-right">
+            <RefreshButton
+              size="sm"
+              iconOnly
+              label="刷新成员列表"
+              loading={refreshing}
+              disabled={loading && users.length === 0}
+              onClick={() => void loadUsers({ silent: true })}
+            />
             <button
               type="button"
-              className="rwb-users-search-clear"
-              aria-label="清空搜索"
-              data-tooltip="清空搜索"
-              onClick={() => setSearchQuery('')}
+              className="rwb-acct-accent-btn"
+              onClick={openCreateModal}
+              data-users-create-btn=""
             >
-              ×
+              新建用户
             </button>
-          ) : null}
-        </label>
-        <SegmentedControl
-          label="状态筛选"
-          hideLegend
-          size="sm"
-          value={statusFilter}
-          options={FILTER_OPTIONS}
-          onChange={(val) => setStatusFilter(val as UserFilterStatus)}
-        />
-      </div>
+          </div>
+        </div>
 
-      {actionError ? (
-        <StatusBanner tone="danger" onDismiss={() => setActionError('')}>
-          {actionError}
-        </StatusBanner>
-      ) : null}
+        {users.length > 0 || searchQuery || statusFilter !== 'all' ? (
+          <div className="rwb-users-toolbar">
+            <div className={`rwb-search-box rwb-users-search${searchQuery ? ' has-value' : ''}`}>
+              <ShellIcon name="search" />
+              <input
+                type="search"
+                aria-label="搜索用户名、邮箱或分组"
+                placeholder="搜索用户名、邮箱或分组…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.currentTarget.value)}
+              />
+            </div>
+            <SegmentedControl
+              label="状态筛选"
+              hideLegend
+              gliding
+              size="sm"
+              value={statusFilter}
+              options={FILTER_OPTIONS}
+              onChange={(val) => setStatusFilter(val as UserFilterStatus)}
+            />
+          </div>
+        ) : null}
 
-      {loading && users.length === 0 ? (
-        <StateView variant="loading" layout="table" title="正在加载用户列表…" />
-      ) : error && users.length === 0 ? (
-        <StateView
-          variant="error"
-          title="加载用户列表失败"
-          action={
-            <Button variant="secondary" size="sm" onClick={() => void loadUsers()}>
-              重试
-            </Button>
-          }
-        >
-          <p>{error}</p>
-        </StateView>
-      ) : filteredUsers.length === 0 ? (
-        <StateView
-          variant="empty"
-          title={hasActiveFilter ? '没有匹配当前筛选条件的用户' : '暂无用户'}
-          action={
-            hasActiveFilter ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setSearchQuery('');
-                  setStatusFilter('all');
-                }}
-              >
-                清空筛选
+        {loading && users.length === 0 ? (
+          <StateView variant="loading" layout="feed" title="正在加载成员列表…" />
+        ) : error && users.length === 0 ? (
+          <StateView
+            variant="error"
+            title="加载成员列表失败"
+            action={
+              <Button size="sm" variant="secondary" onClick={() => void loadUsers()}>
+                重试
               </Button>
-            ) : undefined
-          }
-        >
-          <p>{hasActiveFilter ? '调整搜索关键词或状态筛选后重试。' : '点击右上角「新建用户」创建团队成员账号。'}</p>
-        </StateView>
-      ) : (
-        <DataTable
-          columns={columns}
-          rows={rows}
-          ariaLabel="团队用户管理列表"
-          dense
-          className="rwb-users-table-wrap"
-        />
-      )}
+            }
+          >
+            <p>{error}</p>
+          </StateView>
+        ) : filteredUsers.length === 0 ? (
+          <StateView
+            variant="empty"
+            title={searchQuery || statusFilter !== 'all' ? '没有匹配的成员' : '暂无成员账号'}
+            action={
+              searchQuery || statusFilter !== 'all' ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setStatusFilter('all');
+                  }}
+                >
+                  重置筛选
+                </Button>
+              ) : (
+                <button type="button" className="rwb-acct-accent-btn" onClick={openCreateModal}>
+                  新建用户
+                </button>
+              )
+            }
+          />
+        ) : (
+          <div className="rwb-acct-card" data-users-card-list="">
+            {filteredUsers.map((user) => {
+              const isPrimary = Boolean(
+                user.primary || (primaryUserId && user.id === primaryUserId),
+              );
+              const expired = isAccountExpired(user);
+              const initial = Array.from(user.username || 'U')[0]?.toLocaleUpperCase() || 'U';
+              const usedBytes = typeof user.storage_bytes === 'number' ? user.storage_bytes : null;
+              const quotaBytes = typeof user.quota_bytes === 'number' ? user.quota_bytes : null;
+              const storageText =
+                usedBytes !== null && quotaBytes !== null
+                  ? `${formatMbValue(usedBytes)} / ${formatMbValue(quotaBytes)} MB`
+                  : null;
+              const highStorage =
+                usedBytes !== null && quotaBytes !== null && quotaBytes > 0
+                  ? usedBytes / quotaBytes >= 0.85
+                  : false;
+              const online = user.enabled && user.runtime_status === 'running';
+              const statusLabel = !user.enabled
+                ? '已停用'
+                : user.runtime_status === 'running'
+                  ? '运行中'
+                  : user.runtime_status === 'hibernated'
+                    ? '休眠'
+                    : '未启动';
+              const bridgeOnline = Boolean(user.data_bridge?.online);
+              const metaParts = [
+                user.email || '未绑定邮箱',
+                formatShortRelativeTime(user.last_active_at),
+                storageText,
+              ].filter(Boolean);
+
+              return (
+                <div key={user.id} className="rwb-acct-row" data-user-row={user.username}>
+                  <span className="rwb-acct-avatar" aria-hidden="true">
+                    {initial}
+                  </span>
+                  <div className="rwb-acct-row-main">
+                    <div className="rwb-acct-row-title">
+                      <span>{user.username}</span>
+                      {isPrimary ? (
+                        <Badge size="sm" tone="info">主控</Badge>
+                      ) : user.role === 'admin' ? (
+                        <Badge size="sm" tone="neutral">管理员</Badge>
+                      ) : null}
+                      {user.user_group ? (
+                        <Badge size="sm" tone="neutral">{user.user_group}</Badge>
+                      ) : null}
+                      {user.must_change_password ? (
+                        <Badge size="sm" tone="warning">待改密</Badge>
+                      ) : null}
+                      {expired ? (
+                        <Badge size="sm" tone="danger">已过期</Badge>
+                      ) : null}
+                      {highStorage ? (
+                        <Badge size="sm" tone="warning">配额紧张</Badge>
+                      ) : null}
+                    </div>
+                    <div className="rwb-acct-meta">{metaParts.join(' · ')}</div>
+                  </div>
+                  <div className="rwb-acct-row-right">
+                    <span className={`rwb-acct-source-pill${online ? ' is-ready' : ''}`}>
+                      <span className={`rwb-acct-dot${online ? ' is-online' : ''}`} aria-hidden="true" />
+                      {statusLabel}
+                      {bridgeOnline ? ' · 数据源在线' : ''}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      data-manage-user={user.username}
+                      onClick={() => openManageDrawer(user)}
+                    >
+                      管理
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       {/* Create User Modal */}
       <GlassModal
@@ -1261,44 +894,43 @@ export function UsersManagementTab({
         onClose={closeCreateModal}
         footer={
           createdCredential ? (
-            <Button variant="primary" size="sm" onClick={closeCreateModal}>
+            <button type="button" className="rwb-acct-accent-btn" onClick={closeCreateModal}>
               完成
-            </Button>
+            </button>
           ) : (
-            <>
+            <div className="rwb-action-row">
               <Button variant="ghost" size="sm" onClick={closeCreateModal}>
                 取消
               </Button>
-              <Button
+              <button
                 type="submit"
                 form="rwb-users-create-form"
-                variant="primary"
-                size="sm"
-                pending={createBusy}
+                className="rwb-acct-accent-btn"
+                disabled={createBusy}
               >
-                创建用户
-              </Button>
-            </>
+                {createBusy ? '创建中…' : '创建用户'}
+              </button>
+            </div>
           )
         }
       >
         {createdCredential ? (
           <div className="rwb-users-modal-stack">
             <StatusBanner tone="success">账号已创建，初始密码仅展示这一次，请及时复制交付。</StatusBanner>
-            <div className="rwb-users-cred-box">
-              <div className="rwb-users-cred-row">
-                <span className="rwb-users-muted">用户名</span>
-                <strong className="rwb-users-mono">{createdCredential.username}</strong>
+            <div className="rwb-acct-card">
+              <div className="rwb-acct-row">
+                <span className="rwb-acct-meta">用户名</span>
+                <strong className="rwb-acct-mono">{createdCredential.username}</strong>
               </div>
               {createdCredential.email ? (
-                <div className="rwb-users-cred-row">
-                  <span className="rwb-users-muted">邮箱</span>
-                  <span className="rwb-users-mono">{createdCredential.email}</span>
+                <div className="rwb-acct-row">
+                  <span className="rwb-acct-meta">邮箱</span>
+                  <span className="rwb-acct-mono">{createdCredential.email}</span>
                 </div>
               ) : null}
-              <div className="rwb-users-cred-row">
-                <span className="rwb-users-muted">初始密码</span>
-                <code className="rwb-users-mono">{createdCredential.password}</code>
+              <div className="rwb-acct-row">
+                <span className="rwb-acct-meta">初始密码</span>
+                <code className="rwb-acct-mono">{createdCredential.password}</code>
               </div>
             </div>
             <Button
@@ -1383,527 +1015,345 @@ export function UsersManagementTab({
         )}
       </GlassModal>
 
-      {/* Batch Import Modal */}
+      {/* Unified Member Management Drawer */}
       <GlassModal
-        title="批量导入用户"
-        open={batchOpen}
+        title={drawerUser ? `管理 · ${drawerUser.username}` : '成员管理'}
+        open={Boolean(drawerUser)}
+        drawer
         size="md"
-        onClose={closeBatchModal}
-        footer={
-          batchResult ? (
-            <Button variant="primary" size="sm" onClick={closeBatchModal}>
-              完成
-            </Button>
-          ) : (
-            <>
-              <Button variant="ghost" size="sm" onClick={closeBatchModal}>
-                取消
-              </Button>
-              <Button
-                type="submit"
-                form="rwb-users-batch-form"
-                variant="primary"
-                size="sm"
-                pending={batchBusy}
-              >
-                开始导入
-              </Button>
-            </>
-          )
-        }
+        onClose={closeManageDrawer}
       >
-        {batchResult ? (
-          <div className="rwb-users-modal-stack">
-            <div className="rwb-users-batch-head">
-              <span className="rwb-users-muted">
-                成功 {batchResult.created.length} 条 · 失败 {batchResult.errors.length} 条
-              </span>
-              {batchResult.created.length > 0 ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    const lines = batchResult.created.map(
-                      (item) =>
-                        `${item.username}\t${item.temporary_password || ''}\t${item.email || ''}\t${item.role}`,
-                    );
-                    void copyToClipboard(lines.join('\n'), '已复制全部初始凭据');
-                  }}
-                >
-                  复制全部
-                </Button>
-              ) : null}
-            </div>
-            {batchResult.created.length > 0 ? (
-              <DataTable
-                dense
-                ariaLabel="批量导入结果"
-                columns={[
-                  { key: 'username', label: '用户名' },
-                  { key: 'email', label: '邮箱' },
-                  { key: 'role', label: '角色' },
-                  { key: 'password', label: '一次性密码' },
-                ]}
-                rows={batchResult.created.map((item) => ({
-                  id: item.id || item.username,
-                  cells: {
-                    username: <strong className="rwb-users-mono">{item.username}</strong>,
-                    email: <span className="rwb-users-muted">{item.email || '—'}</span>,
-                    role: item.role === 'admin' ? '管理员' : '普通用户',
-                    password: <code className="rwb-users-mono">{item.temporary_password || '—'}</code>,
-                  },
-                }))}
-              />
-            ) : null}
-            {batchResult.errors.length > 0 ? (
-              <StatusBanner tone="warning">
-                {batchResult.errors
-                  .map((item) => `第 ${item.line ?? '?'} 行${item.username ? ` (${item.username})` : ''}: ${item.error}`)
-                  .join('；')}
-              </StatusBanner>
-            ) : null}
-          </div>
-        ) : (
-          <form id="rwb-users-batch-form" className="rwb-users-modal-form" onSubmit={handleBatchSubmit}>
-            {batchError ? <StatusBanner tone="danger">{batchError}</StatusBanner> : null}
-            <Field
-              label="导入清单（每行一条，最多 100 行）"
-              description="格式：username,email,role[,password]（留空密码将自动生成随机密码）"
-              required
-            >
-              {(attrs) => (
-                <textarea
-                  {...attrs}
-                  rows={6}
-                  spellCheck={false}
-                  className="rwb-users-textarea"
-                  placeholder={'alice,alice@example.com,user\nbob,bob@example.com,admin'}
-                  value={batchText}
-                  onChange={(e) => setBatchText(e.currentTarget.value)}
-                />
-              )}
-            </Field>
-            <div className="rwb-users-gov-toggles">
-              <ToggleSwitch
-                checked={batchMustChange}
-                onChange={(e) => setBatchMustChange(e.currentTarget.checked)}
-                label="首次登录强制修改密码"
-              />
-            </div>
-          </form>
-        )}
-      </GlassModal>
-
-      {/* Edit Email Modal */}
-      <GlassModal
-        title={emailTarget ? `编辑邮箱 · ${emailTarget.username}` : '编辑邮箱'}
-        open={Boolean(emailTarget)}
-        size="sm"
-        onClose={() => {
-          setEmailTarget(null);
-          setEmailError('');
-        }}
-        footer={
-          <>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setEmailTarget(null);
-                setEmailError('');
-              }}
-            >
-              取消
-            </Button>
-            <Button
-              type="submit"
-              form="rwb-users-email-form"
-              variant="primary"
-              size="sm"
-              pending={emailBusy}
-            >
-              保存
-            </Button>
-          </>
-        }
-      >
-        <form id="rwb-users-email-form" className="rwb-users-modal-form" onSubmit={handleEmailSubmit}>
-          {emailError ? <StatusBanner tone="danger">{emailError}</StatusBanner> : null}
-          <Field label="绑定邮箱" description="留空保存可清除绑定邮箱。">
-            {(attrs) => (
-              <input
-                {...attrs}
-                type="email"
-                autoComplete="off"
-                placeholder="name@example.com"
-                value={emailInput}
-                onChange={(e) => setEmailInput(e.currentTarget.value)}
-              />
-            )}
-          </Field>
-        </form>
-      </GlassModal>
-
-      {/* Reset Password Modal */}
-      <GlassModal
-        title={passwordTarget ? `重置密码 · ${passwordTarget.username}` : '重置密码'}
-        open={Boolean(passwordTarget)}
-        size="sm"
-        onClose={() => {
-          setPasswordTarget(null);
-          setPasswordInput('');
-          setPasswordError('');
-        }}
-        footer={
-          <>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setPasswordTarget(null);
-                setPasswordInput('');
-                setPasswordError('');
-              }}
-            >
-              取消
-            </Button>
-            <Button
-              type="submit"
-              form="rwb-users-pw-form"
-              variant="primary"
-              size="sm"
-              pending={passwordBusy}
-            >
-              保存密码
-            </Button>
-          </>
-        }
-      >
-        <form id="rwb-users-pw-form" className="rwb-users-modal-form" onSubmit={handlePasswordSubmit}>
-          {passwordError ? <StatusBanner tone="danger">{passwordError}</StatusBanner> : null}
-          <Field label="新密码" description="保存后将立即撤销该用户全部现有会话。" required>
-            {(attrs) => (
-              <div className="rwb-users-pw-field">
-                <SecretInput
-                  {...attrs}
-                  placeholder="至少 8 个字符"
-                  value={passwordInput}
-                  onChange={(e) => setPasswordInput(e.currentTarget.value)}
-                />
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setPasswordInput(generateRandomPassword())}
-                >
-                  随机生成
-                </Button>
-              </div>
-            )}
-          </Field>
-          <div className="rwb-users-gov-toggles">
-            <ToggleSwitch
-              checked={passwordMustChange}
-              onChange={(e) => setPasswordMustChange(e.currentTarget.checked)}
-              label="下次登录强制修改密码"
-            />
-          </div>
-        </form>
-      </GlassModal>
-
-      {/* MCP Tokens Modal */}
-      <GlassModal
-        title={tokensTarget ? `MCP 令牌 · ${tokensTarget.username}` : 'MCP 令牌'}
-        open={Boolean(tokensTarget)}
-        size="md"
-        onClose={closeTokensModal}
-        footer={
-          <>
-            {tokensItems.length > 0 ? (
-              tokensConfirmRevokeAll ? (
-                <div className="rwb-users-confirm-inline">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={tokensRevokingAll}
-                    onClick={() => setTokensConfirmRevokeAll(false)}
-                  >
-                    取消
-                  </Button>
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    pending={tokensRevokingAll}
-                    onClick={() => void handleRevokeAllTokens()}
-                  >
-                    确认吊销 ({tokensItems.length})
-                  </Button>
-                </div>
-              ) : (
-                <Button
-                  variant="danger"
-                  size="sm"
-                  onClick={() => setTokensConfirmRevokeAll(true)}
-                >
-                  一键吊销全部令牌
-                </Button>
-              )
-            ) : null}
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={closeTokensModal}
-            >
-              关闭
-            </Button>
-          </>
-        }
-      >
-        <div className="rwb-users-modal-stack">
-          {tokensError ? <StatusBanner tone="danger">{tokensError}</StatusBanner> : null}
-          {tokensLoading ? (
-            <StateView variant="loading" layout="table" title="正在读取令牌…" />
-          ) : tokensItems.length === 0 ? (
-            <StateView variant="empty" title="暂无有效 MCP 令牌">
-              <p>该用户当前没有活跃的个人访问令牌。</p>
-            </StateView>
-          ) : (
-            <DataTable
-              dense
-              ariaLabel="用户 MCP 令牌列表"
-              columns={[
-                { key: 'label', label: '名称' },
-                { key: 'prefix', label: '前缀' },
-                { key: 'created', label: '创建' },
-                { key: 'last_used', label: '最近使用' },
-              ]}
-              rows={tokensItems.map((tok) => ({
-                id: tok.id,
-                cells: {
-                  label: <span>{tok.label || '未命名'}</span>,
-                  prefix: <code className="rwb-users-mono">{tok.token_prefix}…</code>,
-                  created: (
-                    <span className="rwb-users-mono rwb-users-muted" data-tooltip={formatFullTimestamp(tok.created_at)}>
-                      {formatShortRelativeTime(tok.created_at, '—')}
-                    </span>
-                  ),
-                  last_used: (
-                    <span className="rwb-users-mono rwb-users-muted" data-tooltip={formatFullTimestamp(tok.last_used_at)}>
-                      {formatShortRelativeTime(tok.last_used_at, '未使用')}
-                    </span>
-                  ),
-                },
-              }))}
-            />
-          )}
-        </div>
-      </GlassModal>
-
-      {/* Governance & Quota Modal */}
-      {(() => {
-        const govIsPrimary = Boolean(
-          govTarget && (govTarget.primary || (primaryUserId && govTarget.id === primaryUserId)),
-        );
-        return (
-          <GlassModal
-            title={govTarget ? `配额与权限 · ${govTarget.username}` : '配额与权限'}
-            open={Boolean(govTarget)}
-            size="sm"
-            onClose={() => {
-              if (!govBusy) {
-                setGovTarget(null);
-                setGovError('');
-              }
-            }}
-            footer={
-              <>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={govBusy}
-                  onClick={() => {
-                    setGovTarget(null);
-                    setGovError('');
-                  }}
-                >
-                  取消
-                </Button>
-                <Button
+        {drawerUser ? (
+          <div className="rwb-acct-panel">
+            {/* Section 1: Basic Profile & Governance */}
+            <form className="rwb-acct-group" onSubmit={handleSaveDrawerProfile}>
+              <div className="rwb-acct-group-head">
+                <h3 className="rwb-acct-group-title">资料、分组与权限</h3>
+                <button
                   type="submit"
-                  form="rwb-users-gov-form"
-                  variant="primary"
-                  size="sm"
-                  pending={govBusy}
+                  className="rwb-acct-accent-btn"
+                  disabled={drawerSavingProfile}
                 >
-                  保存配置
-                </Button>
-              </>
-            }
-          >
-            <form id="rwb-users-gov-form" className="rwb-users-modal-form" onSubmit={handleGovernanceSubmit}>
-              {govError ? <StatusBanner tone="danger">{govError}</StatusBanner> : null}
-              <Field label="空间配额 (MB)" description="范围 50 – 51200 MB（50 GB），默认 500 MB。" required>
-                {(attrs) => (
-                  <input
-                    {...attrs}
-                    type="number"
-                    min={50}
-                    max={51200}
-                    step={1}
-                    disabled={govBusy}
-                    value={quotaMbInput}
-                    onChange={(e) => setQuotaMbInput(e.currentTarget.value)}
-                  />
-                )}
-              </Field>
-              <div className="rwb-users-quota-presets" role="group" aria-label="快捷配额预设">
-                {[500, 1024, 2048].map((presetMb) => {
-                  const active = Number(quotaMbInput) === presetMb;
-                  return (
-                    <Button
-                      key={presetMb}
-                      size="sm"
-                      variant={active ? 'secondary' : 'ghost'}
-                      pressed={active}
-                      disabled={govBusy}
-                      onClick={() => setQuotaMbInput(String(presetMb))}
-                    >
-                      {presetMb} MB
-                    </Button>
-                  );
-                })}
+                  {drawerSavingProfile ? '保存中…' : '保存更改'}
+                </button>
               </div>
-
-              <div className="rwb-users-gov-toggles">
-                <ToggleSwitch
-                  label="允许外部 Harness / MCP 接入"
-                  description={
-                    govIsPrimary
-                      ? '主控账号始终保留外部 MCP 接入权限。'
-                      : '关闭后禁止调用 /mcp/harness，本机数据源 PAT 仍可用。'
-                  }
-                  checked={govIsPrimary ? true : govAllowMcp}
-                  disabled={govBusy || govIsPrimary}
-                  onChange={(e) => setGovAllowMcp(e.currentTarget.checked)}
-                />
-                <ToggleSwitch
-                  label="允许自定义模型服务"
-                  description="关闭后仅可使用默认模型，禁止新增或修改模型服务商。"
-                  checked={govAllowCustomModels}
-                  disabled={govBusy}
-                  onChange={(e) => setGovAllowCustomModels(e.currentTarget.checked)}
-                />
-              </div>
-
-              <Field label="所属分组" description="可选（如：权益组、固收组、量化组），用于按组分发团队模板与标的池。">
-                {(attrs) => (
-                  <input
-                    {...attrs}
-                    type="text"
-                    maxLength={32}
-                    placeholder="留空表示未分组"
-                    disabled={govBusy}
-                    value={govUserGroup}
-                    onChange={(e) => setGovUserGroup(e.currentTarget.value)}
-                  />
-                )}
-              </Field>
-
-              <Field
-                label="账号有效期"
-                description={govIsPrimary ? '主控账号永久有效。' : undefined}
-              >
-                {(attrs) => (
-                  <div className="rwb-users-expiry-row">
-                    <Select
-                      {...attrs}
-                      value={govIsPrimary ? 'forever' : govExpiryPreset}
-                      disabled={govBusy || govIsPrimary}
-                      onChange={(e) => {
-                        const next = e.currentTarget.value as ExpiryPreset;
-                        setGovExpiryPreset(next);
-                        if (next === 'custom' && !govCustomDate) {
-                          setGovCustomDate(
-                            formatDateInputValue(Math.floor(Date.now() / 1000) + 30 * 86400),
-                          );
-                        }
-                      }}
-                    >
-                      <option value="forever">永久有效</option>
-                      <option value="7d">7 天</option>
-                      <option value="30d">30 天</option>
-                      <option value="90d">90 天</option>
-                      <option value="custom">自定义日期</option>
-                    </Select>
-                    {!govIsPrimary && govExpiryPreset === 'custom' ? (
-                      <input
-                        type="date"
-                        className="rwb-users-date-input"
-                        aria-label="自定义到期日期"
-                        value={govCustomDate}
-                        disabled={govBusy}
-                        onChange={(e) => setGovCustomDate(e.currentTarget.value)}
-                      />
+              {drawerProfileErr ? <StatusBanner tone="danger">{drawerProfileErr}</StatusBanner> : null}
+              <div className="rwb-acct-card">
+                <div className="rwb-acct-row">
+                  <div className="rwb-users-modal-form">
+                    <Field label="绑定邮箱">
+                      {(attrs) => (
+                        <input
+                          {...attrs}
+                          type="email"
+                          autoComplete="off"
+                          placeholder="留空可清除绑定"
+                          value={drawerEmail}
+                          onChange={(e) => setDrawerEmail(e.currentTarget.value)}
+                        />
+                      )}
+                    </Field>
+                    <Field label="成员分组" description="决定可见的团队模板、团队股票池与分组研报。">
+                      {(attrs) => (
+                        <input
+                          {...attrs}
+                          type="text"
+                          maxLength={32}
+                          placeholder="例如：大科技、大消费、量化组"
+                          value={drawerGroup}
+                          onChange={(e) => setDrawerGroup(e.currentTarget.value)}
+                        />
+                      )}
+                    </Field>
+                    <Field label="空间配额 (MB)" description="50 – 51200 MB，默认 500 MB。">
+                      {(attrs) => (
+                        <div className="rwb-action-row">
+                          <input
+                            {...attrs}
+                            type="number"
+                            min={50}
+                            max={51200}
+                            value={drawerQuotaMb}
+                            onChange={(e) => setDrawerQuotaMb(e.currentTarget.value)}
+                          />
+                          {[500, 1024, 2048].map((mb) => (
+                            <Button
+                              key={mb}
+                              size="sm"
+                              variant={Number(drawerQuotaMb) === mb ? 'secondary' : 'ghost'}
+                              onClick={() => setDrawerQuotaMb(String(mb))}
+                            >
+                              {mb}M
+                            </Button>
+                          ))}
+                        </div>
+                      )}
+                    </Field>
+                    {!drawerIsPrimary ? (
+                      <Field label="账号有效期">
+                        {(attrs) => (
+                          <div className="rwb-action-row">
+                            <Select
+                              {...attrs}
+                              value={drawerExpiryPreset}
+                              onChange={(e) => setDrawerExpiryPreset(e.currentTarget.value as ExpiryPreset)}
+                            >
+                              <option value="forever">永久有效</option>
+                              <option value="7d">7 天</option>
+                              <option value="30d">30 天</option>
+                              <option value="90d">90 天</option>
+                              <option value="custom">自定义日期</option>
+                            </Select>
+                            {drawerExpiryPreset === 'custom' ? (
+                              <input
+                                type="date"
+                                value={drawerCustomDate}
+                                onChange={(e) => setDrawerCustomDate(e.currentTarget.value)}
+                              />
+                            ) : null}
+                          </div>
+                        )}
+                      </Field>
                     ) : null}
+                    <div className="rwb-users-gov-toggles">
+                      <ToggleSwitch
+                        label="允许外部 Harness / MCP 接入"
+                        checked={drawerAllowMcp}
+                        disabled={drawerIsPrimary}
+                        onChange={(e) => setDrawerAllowMcp(e.currentTarget.checked)}
+                      />
+                      <ToggleSwitch
+                        label="允许自定义模型配置"
+                        checked={drawerAllowCustomModels}
+                        onChange={(e) => setDrawerAllowCustomModels(e.currentTarget.checked)}
+                      />
+                    </div>
                   </div>
-                )}
-              </Field>
+                </div>
+              </div>
             </form>
-          </GlassModal>
-        );
-      })()}
 
-      {/* Confirm Destructive Action Modal */}
-      <GlassModal
-        title={
-          confirmPending?.kind === 'delete'
-            ? '确认删除用户'
-            : confirmPending?.kind === 'force-logout'
-              ? '确认强制下线'
-              : confirmPending?.kind === 'hibernate'
-                ? '确认休眠实例'
-                : '确认禁用账号'
-        }
-        open={Boolean(confirmPending)}
-        size="sm"
-        onClose={() => {
-          if (!confirmBusy) setConfirmPending(null);
-        }}
-        footer={
-          <>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={confirmBusy}
-              onClick={() => setConfirmPending(null)}
-            >
-              取消
-            </Button>
-            <Button
-              variant={confirmPending?.kind === 'hibernate' ? 'primary' : 'danger'}
-              size="sm"
-              pending={confirmBusy}
-              onClick={() => void executeConfirmedAction()}
-            >
-              {confirmPending?.kind === 'delete'
-                ? '确认删除'
-                : confirmPending?.kind === 'force-logout'
-                  ? '确认强退'
-                  : confirmPending?.kind === 'hibernate'
-                    ? '确认休眠'
-                    : '确认禁用'}
-            </Button>
-          </>
-        }
-      >
-        <p className="rwb-users-confirm-copy">
-          {confirmPending?.kind === 'delete'
-            ? `确定永久删除用户「${confirmPending.user.username}」？其全部会话与 MCP 令牌将被立即撤销。`
-            : confirmPending?.kind === 'force-logout'
-              ? `确定强制「${confirmPending.user.username}」下线？将撤销其全部 ${confirmPending.user.active_sessions ?? 0} 个登录会话。`
-              : confirmPending?.kind === 'hibernate'
-                ? `确定休眠「${confirmPending.user.username}」的运行实例？内存将被释放，用户下次访问时自动拉起。`
-                : `确定禁用「${confirmPending?.user.username ?? ''}」？禁用后将撤销其登录并停止运行实例。`}
-        </p>
+            {/* Section 2: Password Reset */}
+            <form className="rwb-acct-group" onSubmit={handleDrawerPasswordSubmit}>
+              <div className="rwb-acct-group-head">
+                <h3 className="rwb-acct-group-title">重置密码</h3>
+                <Button size="sm" variant="secondary" type="submit" pending={drawerPasswordBusy}>
+                  保存新密码
+                </Button>
+              </div>
+              {drawerPasswordErr ? <StatusBanner tone="danger">{drawerPasswordErr}</StatusBanner> : null}
+              <div className="rwb-acct-card">
+                <div className="rwb-acct-row">
+                  <div className="rwb-users-modal-form">
+                    <Field label="新密码（至少 8 位，保存后撤销旧会话）">
+                      {(attrs) => (
+                        <div className="rwb-users-pw-field">
+                          <SecretInput
+                            {...attrs}
+                            placeholder="输入或随机生成新密码"
+                            value={drawerPassword}
+                            onChange={(e) => setDrawerPassword(e.currentTarget.value)}
+                          />
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => setDrawerPassword(generateRandomPassword())}
+                          >
+                            随机生成
+                          </Button>
+                        </div>
+                      )}
+                    </Field>
+                    <div className="rwb-users-gov-toggles">
+                      <ToggleSwitch
+                        label="下次登录强制修改密码"
+                        checked={drawerMustChange}
+                        onChange={(e) => setDrawerMustChange(e.currentTarget.checked)}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </form>
+
+            {/* Section 3: Personal Tokens */}
+            <section className="rwb-acct-group" aria-label="个人令牌">
+              <div className="rwb-acct-group-head">
+                <h3 className="rwb-acct-group-title">个人令牌（{tokensItems.length}）</h3>
+                {tokensItems.length > 0 ? (
+                  confirmAction === 'revoke-all-tokens' ? (
+                    <div className="rwb-action-row">
+                      <Button size="sm" variant="ghost" onClick={() => setConfirmAction(null)}>
+                        取消
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        pending={tokensRevokingAll}
+                        onClick={() => void handleConfirmDrawerAction()}
+                      >
+                        确认全部吊销
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setConfirmAction('revoke-all-tokens')}
+                    >
+                      全部吊销
+                    </Button>
+                  )
+                ) : null}
+              </div>
+              <div className="rwb-acct-card">
+                {tokensLoading ? (
+                  <div className="rwb-acct-row">
+                    <span className="rwb-acct-meta">正在读取令牌…</span>
+                  </div>
+                ) : tokensError ? (
+                  <div className="rwb-acct-row">
+                    <span className="rwb-acct-meta">{tokensError}</span>
+                  </div>
+                ) : tokensItems.length === 0 ? (
+                  <div className="rwb-acct-row">
+                    <span className="rwb-acct-meta">暂无活跃个人令牌。</span>
+                  </div>
+                ) : (
+                  tokensItems.map((tok) => (
+                    <div key={tok.id} className="rwb-acct-row">
+                      <div className="rwb-acct-row-main">
+                        <div className="rwb-acct-row-title">
+                          <span>{tok.label}</span>
+                          <span className="rwb-acct-meta rwb-acct-mono">{tok.token_prefix}</span>
+                        </div>
+                        <div className="rwb-acct-meta">
+                          最近使用：{formatShortRelativeTime(tok.last_used_at, '未使用')}
+                          {tok.expires_at ? ` · 至 ${formatShortDate(parseEpochSec(tok.expires_at) || 0)}` : ' · 永久'}
+                        </div>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => void handleRevokeSingleToken(tok.id)}
+                      >
+                        吊销
+                      </Button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+
+            {/* Section 4: Session & Account Lifecycle */}
+            {!drawerIsPrimary && !drawerIsSelf ? (
+              <section className="rwb-acct-group" aria-label="会话与账号状态">
+                <div className="rwb-acct-group-head">
+                  <h3 className="rwb-acct-group-title">会话与账号状态</h3>
+                </div>
+                <div className="rwb-acct-card">
+                  <div className="rwb-acct-row">
+                    <div className="rwb-acct-row-main">
+                      <div className="rwb-acct-row-title">会话与实例</div>
+                      <div className="rwb-acct-meta">
+                        在线会话 {drawerUser.active_sessions ?? 0} 个 · 实例{' '}
+                        {drawerUser.runtime_status === 'running' ? '运行中' : '未运行'}
+                      </div>
+                    </div>
+                    <div className="rwb-acct-row-right">
+                      {drawerUser.enabled && drawerUser.runtime_status === 'running' ? (
+                        confirmAction === 'hibernate' ? (
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            pending={actionBusy}
+                            onClick={() => void handleConfirmDrawerAction()}
+                          >
+                            确认休眠
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => setConfirmAction('hibernate')}
+                          >
+                            休眠实例
+                          </Button>
+                        )
+                      ) : null}
+                      {confirmAction === 'force-logout' ? (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          pending={actionBusy}
+                          onClick={() => void handleConfirmDrawerAction()}
+                        >
+                          确认强退
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setConfirmAction('force-logout')}
+                        >
+                          强制下线
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="rwb-acct-row">
+                    <div className="rwb-acct-row-main">
+                      <div className="rwb-acct-row-title">
+                        {drawerUser.enabled ? '停用或删除账号' : '启用或删除账号'}
+                      </div>
+                      <div className="rwb-acct-meta">
+                        停用会撤销登录并保留数据；删除不可撤销。
+                      </div>
+                    </div>
+                    <div className="rwb-acct-row-right">
+                      {confirmAction === 'toggle' ? (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          pending={actionBusy}
+                          onClick={() => void handleConfirmDrawerAction()}
+                        >
+                          确认{drawerUser.enabled ? '禁用' : '启用'}
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setConfirmAction('toggle')}
+                        >
+                          {drawerUser.enabled ? '禁用账号' : '启用账号'}
+                        </Button>
+                      )}
+                      {confirmAction === 'delete' ? (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          pending={actionBusy}
+                          onClick={() => void handleConfirmDrawerAction()}
+                        >
+                          确认删除
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onClick={() => setConfirmAction('delete')}
+                        >
+                          删除
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            ) : null}
+          </div>
+        ) : null}
       </GlassModal>
     </div>
   );
