@@ -696,6 +696,7 @@ export function TightSelect({
   options,
   disabled,
   className,
+  selectDataAttr,
   onChange,
 }: {
   id?: string;
@@ -705,6 +706,7 @@ export function TightSelect({
   options: ReadonlyArray<readonly [string, string]>;
   disabled?: boolean;
   className?: string;
+  selectDataAttr?: Record<string, string>;
   onChange: (value: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -762,6 +764,7 @@ export function TightSelect({
         aria-hidden="true"
         value={value}
         disabled={disabled}
+        {...selectDataAttr}
         onChange={(event) => onChange(event.target.value)}
       >
         {options.map(([optVal, optLabel]) => (

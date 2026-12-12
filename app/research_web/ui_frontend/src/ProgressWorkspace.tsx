@@ -3,6 +3,7 @@ import {
   Button,
   StateView,
   StatusBanner,
+  TightSelect,
   type Tone,
 } from './components';
 import { ShellIcon } from './icons';
@@ -112,48 +113,41 @@ export function ProgressWorkspace(props: ProgressWorkspaceProps) {
             data-progress-filters=""
             onSubmit={(e) => e.preventDefault()}
           >
-            <select
-              className="rwb-sp-prog-select"
-              aria-label={changes ? '筛选类型' : '筛选状态'}
+            <TightSelect
+              className="rwb-sp-prog-dropdown"
               name={changes ? 'kind' : 'status'}
-              data-progress-filter={changes ? 'kind' : 'status'}
+              label={changes ? '筛选类型' : '筛选状态'}
+              selectDataAttr={{ 'data-progress-filter': changes ? 'kind' : 'status' }}
               value={activeFilterValue || 'all'}
-              onChange={(e) => {
-                const val = e.currentTarget.value;
+              options={[
+                ['all', changes ? '全部类型' : '全部状态'] as const,
+                ...filterOptions,
+              ]}
+              onChange={(val) => {
                 props.onFilterChange?.(
                   changes ? { kind: val, item: '', month: '' } : { status: val, item: '', month: '' },
                 );
               }}
-            >
-              <option value="all">{changes ? '全部类型' : '全部状态'}</option>
-              {filterOptions.map(([val, label]) => (
-                <option key={val} value={val}>
-                  {label}
-                </option>
-              ))}
-            </select>
+            />
 
-            <select
-              className="rwb-sp-prog-select"
-              aria-label="筛选模块"
+            <TightSelect
+              className="rwb-sp-prog-dropdown"
               name="module"
-              data-progress-filter="module"
+              label="筛选模块"
+              selectDataAttr={{ 'data-progress-filter': 'module' }}
               value={props.filters.module || ''}
-              onChange={(e) => {
+              options={[
+                ['', '全部模块'] as const,
+                ...props.modules.map((mod) => [mod, mod] as const),
+              ]}
+              onChange={(val) => {
                 props.onFilterChange?.({
-                  module: e.currentTarget.value,
+                  module: val,
                   item: '',
                   month: '',
                 });
               }}
-            >
-              <option value="">全部模块</option>
-              {props.modules.map((mod) => (
-                <option key={mod} value={mod}>
-                  {mod}
-                </option>
-              ))}
-            </select>
+            />
           </form>
         </div>
         {props.months.length > 1 ? (

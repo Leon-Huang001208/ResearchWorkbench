@@ -2117,7 +2117,7 @@ a.framework-card:hover, a.framework-card:focus-visible { border-color: var(--con
   dialog select:where(:not([multiple]):not([size]):not(.rwb-sr-only)):hover:not(:disabled),
   dialog select:where(:not([multiple]):not([size]):not(.rwb-sr-only)):open {
     background-color: var(--hover);
-    border-color: var(--control-line);
+    border-color: transparent;
   }
 
   #app .app-shell select:where(:not([multiple]):not([size]):not(.rwb-sr-only)):focus-visible,
@@ -2171,11 +2171,11 @@ a.framework-card:hover, a.framework-card:focus-visible { border-color: var(--con
     padding: 3px;
     border: 0;
     border-radius: var(--radius-menu);
-    background: color-mix(in srgb, var(--surface) max(var(--rwb-glass-opacity, 42%), 76%), transparent);
-    -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 1.375rem)) saturate(1.85);
-    backdrop-filter: blur(var(--rwb-glass-blur, 1.375rem)) saturate(1.85);
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+    -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
+    backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
     color: var(--text);
-    box-shadow: var(--glass-rim), var(--glass-shadow);
+    box-shadow: var(--glass-shadow);
   }
 
   :root[data-glass='solid'] #app .app-shell select:where(:not([multiple]):not([size]):not(.rwb-sr-only))::picker(select),
@@ -2183,7 +2183,7 @@ a.framework-card:hover, a.framework-card:focus-visible { border-color: var(--con
   :root[data-glass='solid'] #app .app-shell .rwb-settings-modal select:where(:not([multiple]):not([size]):not(.rwb-sr-only))::picker(select),
   :root[data-glass='solid'] dialog select:where(:not([multiple]):not([size]):not(.rwb-sr-only))::picker(select) {
     background: var(--surface);
-    border: 1px solid var(--line);
+    border: 0;
     box-shadow: var(--shadow-md);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
