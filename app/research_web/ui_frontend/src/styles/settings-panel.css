@@ -5542,6 +5542,31 @@ svg.rwb-sp-channel-quick-icon {
 
 /* Unified 46rem centered settings column inherited from .rwb-settings-modal .rwb-sp-settings-content */
 
+[data-users-console] .rwb-sp-group-header {
+  padding: 0;
+}
+
+[data-users-console] .rwb-sp-group-header .rwb-button,
+[data-users-console] .rwb-sp-group-header .rwb-refresh-btn {
+  height: var(--space-8);
+  min-height: var(--space-8);
+  border-radius: var(--radius-md);
+}
+
+[data-users-console] .rwb-sp-group-header .rwb-refresh-btn {
+  width: var(--space-8);
+  border-color: var(--line);
+}
+
+[data-users-console] .rwb-sp-card .rwb-button[data-variant='secondary'] {
+  min-height: var(--space-8);
+  padding: 0 var(--space-3);
+  border-color: var(--line);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
 .rwb-users-console {
   display: flex;
   flex-direction: column;
@@ -5613,7 +5638,7 @@ svg.rwb-sp-channel-quick-icon {
   min-width: 0;
   height: var(--space-8);
   padding: 0 var(--space-2-5);
-  border: 1px solid var(--control-line);
+  border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--muted);

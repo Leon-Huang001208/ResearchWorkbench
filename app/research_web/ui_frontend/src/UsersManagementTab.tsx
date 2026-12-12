@@ -621,15 +621,17 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                 onChange={(e) => setSearchQuery(e.currentTarget.value)}
               />
             </div>
-            <SegmentedControl
-              label="状态筛选"
-              hideLegend
-              gliding
-              size="sm"
-              value={statusFilter}
-              options={FILTER_OPTIONS}
-              onChange={(val) => setStatusFilter(val as UserFilterStatus)}
-            />
+            <div className="rwb-sp-row-control">
+              <SegmentedControl
+                label="状态筛选"
+                hideLegend
+                gliding
+                size="sm"
+                value={statusFilter}
+                options={FILTER_OPTIONS}
+                onChange={(val) => setStatusFilter(val as UserFilterStatus)}
+              />
+            </div>
           </div>
         ) : null}
 
