@@ -35,7 +35,7 @@
 | **下拉选择** | `Select` | `.rwb-select` | 原生 `<select>` 属性 + `invalid?: boolean` | 单选 `<select>` 自动继承 `appearance.css` 的 `@supports (appearance: base-select)` 统一下拉样式。 |
 | **密钥输入** | `SecretInput` | `.rwb-secret-input` | 原生 `<input>` 属性 + `invalid`、`showLabel`、`hideLabel` | 默认 `autoComplete="off"`、`spellCheck={false}`，内置显隐切换按钮。 |
 | **开关** | `ToggleSwitch` | `.rwb-toggle` | `label`、`description`、`checked` / `defaultChecked`、`disabled` | `role="switch"` + `aria-checked`，兼容 `Enter` / `Space` 切换，滑块内置物理微动效。 |
-| **分段控制器** | `SegmentedControl` | `.rwb-segments` | `label`、`options`（支持单选项 `disabled`）、`value`、`onChange`<br>`size`: `'sm' \| 'md'`（默认 `'md'`） | 语义 `<fieldset>` + `role="radiogroup"`，完整支持方向键与 `Home` / `End`。 |
+| **分段控制器** | `SegmentedControl` | `.rwb-segments` | `label`、`options`（支持单选项 `disabled`）、`value`、`onChange`<br>`size`: `'sm' \| 'md'`（默认 `'md'`）、`hideLegend?: boolean`、`gliding?: boolean`（默认 `true`） | 语义 `<fieldset>` + `role="radiogroup"`，完整支持方向键与 `Home` / `End`；全站统一 Linear / macOS 极简键帽滑块（无内边框浮起键帽，工具栏必传 `hideLegend`）。 |
 | **页签** | `Tabs` | `.rwb-tabs` | `label`、`items`（`value`/`label`/`panel`/`disabled`）、`value`、`onChange`<br>`orientation`: `'horizontal' \| 'vertical'` | 完整 WAI-ARIA `tablist`/`tab`/`tabpanel` 与键盘 roving tabindex。 |
 | **状态视图 / 骨架屏** | `StateView` | `.rwb-state` / `.rwb-skel-*` | `variant`: `'empty' \| 'loading' \| 'error'`（默认 `'empty'`）<br>`layout`: `'feed' \| 'cards' \| 'table' \| 'split' \| 'detail'`（默认 `'feed'`）<br>`title`、`icon`、`action`、`busy` | `variant="loading"` 内置 `StateLoadingSkeleton` 5 种标准布局骨架屏；局部内联加载可复用 `shell.css` 的 `.rwb-skel-bar`、`.rwb-inline-skel-rows`、`.rwb-inline-skel-chart`。 |
 
@@ -72,7 +72,7 @@
 | --- | --- | --- | --- | --- |
 | **按钮 `Button`** | 常规/页头/工具栏/设置行统一 `min-height: var(--space-8)`（32px）；紧凑表内行操作可用 `size="sm"`（`var(--space-7)` 28px），**同一水平行内所有控件必须严格等高**；圆角统一 `--radius-md`（8px）。 | `primary` 用 `--action` / `--on-action`（每视图/每弹窗至多 1 个）；`secondary` 用 `--surface` + `1px solid var(--line)`；`ghost` 透明底；`danger` 用 `--color-danger` 系；列表行内破坏性操作（吊销/删除）常态低噪中性文字、仅 Hover/Focus 显危险色。 | 顶栏右侧动作区与下方卡片/列表右边缘 **0px 齐平**；弹窗/抽屉 `footer` 固定「取消（`ghost`）+ 唯一主动作（`primary`）」。 | 严禁业务自造平行主按钮样式（如自定义实心/药丸按钮）；严禁同视图并列多个 `primary` 按钮。 |
 | **刷新按钮 `RefreshButton`** | 与同行按钮严格等高（`var(--space-8)` 32px，`iconOnly` 为 `32×32` 正方形）；圆角统一 `--radius-md`（8px）。 | `1px solid var(--line)`、`--surface` 底色、`--muted` / `--text` 图标；悬停微旋、加载旋转。 | 固定放在分组或页面顶栏右侧、主按钮左侧（无主按钮则居最右）；设置页与紧凑栏优先 `iconOnly` 去文字噪音。 | 严禁把刷新按钮单独放到卡片底部一行；严禁与同行按钮高度或圆角不一致。 |
-| **分段控制器 `SegmentedControl`** | 容器与按钮等高（`32px`）；圆角 `--radius-md`（8px）。**在设置弹窗内必须包裹在 `.rwb-sp-row-control` 中**，渲染柔和矩形分段条。 | 外框 `1px solid var(--line)`，底色微弱下沉；设置弹窗内选中项为柔和中性浮起态，主工作区顶栏为低噪高亮态。 | 与同行搜索框/按钮顶底对齐，右边界 0px 对齐下方卡片或列表边缘。 | 严禁在设置弹窗内裸放 `SegmentedControl` 出现双层蓝边大胶囊；严禁同栏混用自定义筛选按钮。 |
+| **分段控制器 `SegmentedControl`** | **Linear / macOS 极简键帽滑块（全站唯一标准）**：外槽 `padding: 2px`（`0.125rem`），`size="sm"`（工具栏/设置行标准）外高严格 **`32px`**（内项 `26px` / `1.625rem`）、`size="md"` 外高 `36px`（内项 `30px` / `1.875rem`）；外圆角 `--radius-md`（`8px`）、内滑块同心圆角 `--radius-sm`（`6px`）。 | 外槽 `1px solid color-mix(in srgb, var(--control-line, var(--line)) 78%, transparent)` + 轻度下沉槽底 `color-mix(in srgb, var(--text) 5%, var(--canvas))`；**激活滑块/选中项严禁描边（`border: 0`）**，仅以无边框实体浮起键帽承载（浅色 `--surface`、深色 `color-mix(in srgb, var(--text) 12%, var(--surface))`）+ 顶部微高光与轻量投影；选中文字高对比 `--text` + `--weight-semibold`，未选 `--muted`。 | 默认开启水平滑动键帽（`gliding = true`，仅过渡 `transform` / `opacity`，禁对 `width` 做 transition）；工具栏、搜索栏与设置行内**必传 `hideLegend`** 保持 `32px` 单行齐平且保留无障碍 `<legend>`；与同行搜索框/按钮顶底对齐，右边界 0px 齐平。 | **严禁给选中项加主题色/紫色内边框（双层套框）**；严禁在工具栏外露 `<legend>` 破坏单行基线；严禁各模块私自覆盖 `.rwb-segments` 配色或尺寸；严禁同栏混用自定义筛选按钮。 |
 | **页签 `Tabs`** | 单行高度 `var(--space-8)`（32px），水平排列，支持键盘方向键与 `Home`/`End`。 | 未选中 `--muted`，选中 `--text` + 柔和指示态，整体克制低噪。 | 用于主工作区内部二级视图切换（如个人/团队视图），与顶栏右侧动作区保持同一基线。 | 严禁手写无 ARIA 的 `<div>` 页签或为每个页签加独立粗边框方块。 |
 | **搜索框 `.rwb-search-box`** | 高度 `var(--space-8)`（32px）；圆角 `--radius-md`（8px）；水平内边距 `var(--space-2-5)`。 | 常态 `1px solid var(--line)`、`--surface` 底色；聚焦 `var(--focus)`；自动继承 `search-enhance.mjs` 清空按钮与 `Esc` 行为。 | 与右侧 `SegmentedControl` / 动作按钮单行两端对齐（左搜索、右筛选），不得折行，左右边界 0px 对齐下方内容区。 | 严禁自写异色深边框或与同行筛选条错开高度。 |
 | **输入框 / 密钥框 / 下拉框** | 单行输入框、`SecretInput`、`Select` 统一高度 `var(--space-8)`（32px）；圆角 `--radius-md`（8px）；多行 `textarea` 同圆角与边框。 | `1px solid var(--line)`、`--surface`、聚焦 `var(--focus)`；密码、令牌、API Key 必须使用 `SecretInput`。 | 表单字段用 `Field` 统一标签与报错绑定；设置卡片/抽屉优先「左标题、右紧凑控件」单行排布或 `var(--space-3)` 紧凑纵向排布。 | 严禁混用无边框与双层边框输入槽；严禁为单个输入框堆砌多行教学说明或冗余快捷预设按钮。 |
@@ -155,9 +155,9 @@
   `--space-0` (`0`) · `--space-px` (`1px`) · `--space-0-5` (`2px`) · `--space-1` (`4px`) · `--space-1-5` (`6px`) · `--space-2` (`8px`) · `--space-2-5` (`10px`) · `--space-3` (`12px`) · `--space-3-5` (`14px`) · `--space-4` (`16px`) · `--space-5` (`20px`) · `--space-6` (`24px`) · `--space-7` (`28px`) · `--space-8` (`32px`) · `--space-9` (`40px`) · `--space-10` (`48px`) · `--space-12` (`64px`)。
 - **圆角阶梯**：
   - `--radius-xs`: `4px`（微小代码标签、内嵌角标）
-  - `--radius-sm`: `6px`（Tooltip、紧凑子标签、骨架条）
-  - `--radius-md`: `8px`（标准按钮、输入框、下拉框、Toast、StatusBanner）
-  - `--radius-lg`: `12px`（紧凑卡片、GlassSurface、确认弹窗、SegmentedControl/Tabs 容器）
+  - `--radius-sm`: `6px`（Tooltip、SegmentedControl 内滑块、紧凑子标签、骨架条）
+  - `--radius-md`: `8px`（标准按钮、输入框、下拉框、SegmentedControl 外槽、Toast、StatusBanner）
+  - `--radius-lg`: `12px`（紧凑卡片、GlassSurface、确认弹窗、Tabs 容器）
   - `--radius-xl`: `16px`（标准 GlassCard、GlassModal 弹窗）
   - `--radius-pill`: `999px`（Badge、ToggleSwitch、状态圆点、筛选胶囊）
 - **阴影阶梯**：

@@ -557,7 +557,8 @@ test('IntelWorkspace.tsx preserves all Domain 1 contracts, drawer inert manageme
   assert.match(tsx, /import '\.\/styles\/phase3-intel\.css';/);
   assert.match(tsx, /sanitizeHref/);
   assert.match(tsx, /SafeMarkdown/);
-  assert.match(tsx, /EventLabSection/);
+  assert.match(tsx, /data-calendar-workspace="true"/);
+  assert.match(tsx, /data-event-timeline="true"/);
 
   for (const marker of [
     'intel-page',

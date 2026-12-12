@@ -343,7 +343,7 @@ function useGlidingIndicator(
     if (!container || !activeEl) return;
     const width = activeEl.offsetWidth;
     const x = activeEl.offsetLeft;
-    if (width <= 0) return;
+    if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(x)) return;
     setIndicator(prev =>
       prev.ready && Math.abs(prev.x - x) < 0.5 && Math.abs(prev.width - width) < 0.5
         ? prev
@@ -359,7 +359,7 @@ function useGlidingIndicator(
       if (!container || !activeEl) return;
       const width = activeEl.offsetWidth;
       const x = activeEl.offsetLeft;
-      if (width <= 0) return;
+      if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(x)) return;
       setIndicator(prev =>
         prev.ready && Math.abs(prev.x - x) < 0.5 && Math.abs(prev.width - width) < 0.5
           ? prev
@@ -432,7 +432,7 @@ export function SegmentedControl({
   disabled,
   size = 'md',
   hideLegend,
-  gliding,
+  gliding = true,
   className,
 }: {
   label: string;

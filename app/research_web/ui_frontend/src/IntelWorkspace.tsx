@@ -10854,6 +10854,7 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
           {activeTab === 'quant' ? (
             <SegmentedControl
               label="论文排序"
+              hideLegend
               size="sm"
               className="rwb-res-date-seg"
               options={RESEARCH_QUANT_SORT_OPTIONS}
@@ -10864,6 +10865,7 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
             <>
               <SegmentedControl
                 label="时间范围"
+                hideLegend
                 size="sm"
                 className="rwb-res-date-seg"
                 options={RESEARCH_DATE_RANGE_OPTIONS}
@@ -14566,6 +14568,7 @@ function CalendarWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
         <div className="rwb-cal2-head-left">
           <SegmentedControl
             label="周期视图"
+            hideLegend
             size="sm"
             value={viewMode}
             options={[

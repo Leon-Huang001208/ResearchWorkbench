@@ -631,11 +631,11 @@ test('Gate 2 regressions: edge-to-edge sticky head max-width, narrow Watchlist s
     }
   }
 
-  // 3. IntelWorkspace Page 4 Calendar includes .rwb-wl-subnav-scroll, and phase3-intel.css @media (max-width: 48rem) wraps/shrinks subnav.
+  // 3. IntelWorkspace Page 4 Unified Calendar uses single-row .rwb-cal2-header + .rwb-cal2-tabs-list, and phase3-intel.css @media (max-width: 48rem) wraps/shrinks subnav.
   assert.match(
     intelSrc,
-    /data-calendar-workspace="true"[\s\S]*?className="rwb-wl-subnav"[\s\S]*?className="rwb-wl-subnav-links rwb-wl-subnav-scroll"/,
-    'IntelWorkspace.tsx Page 4 Calendar must include rwb-wl-subnav-scroll on .rwb-wl-subnav-links',
+    /data-calendar-workspace="true"[\s\S]*?className="rwb-cal2-header"[\s\S]*?className="rwb-cal2-tabs-list"/,
+    'IntelWorkspace.tsx Page 4 Unified Calendar must render .rwb-cal2-header and .rwb-cal2-tabs-list',
   );
   const media48 = /@media\s*\(max-width:\s*48rem\)/;
   for (const { sel, prop, val } of [

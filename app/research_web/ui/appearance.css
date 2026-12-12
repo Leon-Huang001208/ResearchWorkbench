@@ -2260,8 +2260,36 @@ a.framework-card:hover, a.framework-card:focus-visible { border-color: var(--con
   font-weight: 600;
 }
 
-#app .app-shell :is(.rwb-segments input:checked + span, .rwb-tabs [role='tab'][aria-selected='true']),
-#app .app-shell #main :is(.rwb-segments input:checked + span, .rwb-tabs [role='tab'][aria-selected='true']) {
+#app .app-shell .rwb-segments input:checked + span,
+#app .app-shell #main .rwb-segments input:checked + span {
+  background: var(--surface);
+  border: 0;
+  color: var(--text);
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--surface) 92%, transparent),
+    0 1px 2px color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+:root[data-theme='dark'] #app .app-shell .rwb-segments input:checked + span,
+:root[data-theme='dark'] #app .app-shell #main .rwb-segments input:checked + span {
+  background: color-mix(in srgb, var(--text) 12%, var(--surface));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text) 9%, transparent),
+    0 1px 2px color-mix(in srgb, var(--canvas) 65%, transparent);
+}
+
+:root[data-theme='dark'] #app .app-shell .rwb-segments[data-glider-ready='true'] input:checked + span,
+:root[data-theme='dark'] #app .app-shell #main .rwb-segments[data-glider-ready='true'] input:checked + span,
+#app .app-shell .rwb-segments[data-glider-ready='true'] input:checked + span,
+#app .app-shell #main .rwb-segments[data-glider-ready='true'] input:checked + span {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+#app .app-shell .rwb-tabs [role='tab'][aria-selected='true'],
+#app .app-shell #main .rwb-tabs [role='tab'][aria-selected='true'] {
   background: color-mix(in srgb, var(--accent) 14%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--control-line));
   color: var(--accent);
