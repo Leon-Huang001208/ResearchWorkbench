@@ -10775,3 +10775,18 @@
   background: transparent;
   color: var(--muted);
 }
+
+/* Station 5 · Dossiers flat borderless workspace */
+#app .app-shell #main [data-rwb-react-intel="true"] :is(.dossier-list, .dossier-editor, .dossier-preview) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .dossier-list {
+  border-inline-end: 1px solid var(--line);
+  padding-inline-start: 0;
+}

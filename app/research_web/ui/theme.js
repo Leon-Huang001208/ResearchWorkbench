@@ -269,6 +269,7 @@
 
       const uiFontKey = storage?.getItem('rwb_ui_font') || 'system';
       const resolvedUiFont = EXTRA_UI_FONTS[uiFontKey] || EXTRA_UI_FONTS.system;
+      root.style.setProperty('--font-sans', resolvedUiFont);
       root.style.fontFamily = resolvedUiFont;
       if (document.body) document.body.style.fontFamily = resolvedUiFont;
 

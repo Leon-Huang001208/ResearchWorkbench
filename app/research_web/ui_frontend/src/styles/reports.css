@@ -1319,17 +1319,17 @@
 .rwb-rep-seg {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-0-5);
-  padding: var(--space-0-5);
-  border-radius: var(--radius-md);
-  background: var(--color-well);
+  gap: var(--space-1);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .rwb-rep-seg-btn {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
-  padding: var(--space-1) var(--space-2-5);
+  padding: var(--space-1) var(--space-2);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1344,11 +1344,12 @@
 }
 
 .rwb-rep-seg-btn:hover {
+  background: var(--hover);
   color: var(--text);
 }
 
 .rwb-rep-seg-btn.is-active {
-  background: var(--surface);
+  background: transparent;
   color: var(--text);
   font-weight: var(--weight-semibold);
 }
@@ -1411,13 +1412,14 @@
 .rwb-rep-ch-chip {
   display: inline-flex;
   align-items: center;
-  padding: 0 var(--space-1-5);
-  min-height: 1.25rem;
-  border-radius: var(--radius-sm);
-  background: var(--color-well);
+  padding: 0;
+  min-height: auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--muted);
   font-size: var(--text-2xs);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-normal);
   white-space: nowrap;
 }
 
@@ -1432,7 +1434,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-2);
 }
 
 .rwb-rep-target-token {
@@ -1442,11 +1444,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 0 var(--space-1-5);
-  min-height: 1.25rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  color: var(--text);
+  padding: 0;
+  min-height: auto;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
 }
@@ -1771,10 +1774,54 @@
 
 .rwb-report-summary-box {
   padding: var(--space-3);
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius-md);
-  background: var(--color-well);
+  background: color-mix(in srgb, var(--text) 3.5%, transparent);
   margin-bottom: var(--space-3);
+}
+
+/* Station 6 · Reports Zero-Dot & Frameless Polish */
+.rwb-reports-workspace .rwb-rep-dot,
+.rwb-reports-workspace .rwb-rep-local-dot {
+  display: none;
+}
+
+.rwb-reports-workspace .rwb-rep-rail-add {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+}
+
+.rwb-reports-workspace .rwb-rep-rail-add:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.rwb-reports-workspace .rwb-rep-rail-tag {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.rwb-reports-workspace .rwb-report-status-pill {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+}
+
+.rwb-reports-workspace .rwb-report-status-pill:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.rwb-reports-workspace .rwb-report-status-pill.is-active {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
 }
 
 .rwb-report-summary-box p {

@@ -1453,7 +1453,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--muted);
 }
@@ -1497,7 +1497,8 @@
   border: 0;
   background: transparent;
   color: var(--text);
-  font-size: var(--text-xs);
+  font-family: inherit;
+  font-size: var(--text-md);
   cursor: pointer;
   box-shadow: none;
   transition:
@@ -1520,9 +1521,9 @@
 }
 
 .asset-recent-code {
-  font-family: var(--font-mono);
+  font-family: var(--font-num, var(--font-sans));
   font-variant-numeric: tabular-nums;
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 
@@ -3175,38 +3176,38 @@ body.rwb-asset-pinned-on #app .app-shell #main .asset-observation-page .rwb-stic
   display: inline-flex;
   flex-wrap: wrap;
   gap: 0.25rem;
-  padding: 0.1875rem;
+  padding: 0;
   margin-bottom: 0.75rem;
-  border-radius: 0.5rem;
-  border: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
-  background: color-mix(in srgb, var(--canvas) 36%, transparent);
+  border-radius: 0;
+  border: 0;
+  background: transparent;
 }
 
 .rwb-thesis-preset-btn {
-  height: 1.625rem;
-  padding: 0 0.6875rem;
-  border: 1px solid transparent;
+  height: 1.75rem;
+  padding: 0 0.625rem;
+  border: 0;
   background: transparent;
   color: var(--muted);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-sm);
   font-size: var(--text-xs);
   font-weight: 500;
   cursor: pointer;
   transition: background-color var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard);
 }
 
 .rwb-thesis-preset-btn:hover {
   color: var(--text);
+  background: var(--hover);
 }
 
 .rwb-thesis-preset-btn.is-active {
-  border-color: color-mix(in srgb, var(--text) 14%, transparent);
-  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  border-color: transparent;
+  background: transparent;
   color: var(--text);
   font-weight: 600;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: none;
 }
 
 .rwb-thesis-layout {
@@ -3224,23 +3225,21 @@ body.rwb-asset-pinned-on #app .app-shell #main .asset-observation-page .rwb-stic
   display: grid;
   gap: 0.3125rem;
   padding: 0.625rem 0.75rem;
-  border-radius: 0.5625rem;
-  border: 1px solid color-mix(in srgb, var(--line) 48%, transparent);
-  border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
-  background: color-mix(in srgb, var(--text) 2.5%, transparent);
+  border-radius: var(--radius-md);
+  border: 0;
+  background: color-mix(in srgb, var(--text) 3.5%, transparent);
 }
 
 .rwb-thesis-core-box.is-kill-switch {
-  border-left-color: color-mix(in srgb, var(--color-danger) 75%, transparent);
-  background: color-mix(in srgb, var(--color-danger) 3.5%, transparent);
+  background: color-mix(in srgb, var(--color-danger) 5%, transparent);
 }
 
 .rwb-thesis-label {
   display: block;
   font-size: var(--text-2xs);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--muted);
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
 }
 
 .rwb-thesis-textarea {
@@ -3250,9 +3249,9 @@ body.rwb-asset-pinned-on #app .app-shell #main .asset-observation-page .rwb-stic
   font-size: var(--text-xs);
   line-height: 1.5;
   padding: 0.4375rem 0.5625rem;
-  border-radius: 0.375rem;
-  border: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
-  background: color-mix(in srgb, var(--canvas) 28%, transparent);
+  border-radius: var(--radius-md);
+  border: 0;
+  background: color-mix(in srgb, var(--text) 4.8%, transparent);
 }
 
 /* Live 3-Branch Probability Distribution Bar */
@@ -3293,22 +3292,21 @@ body.rwb-asset-pinned-on #app .app-shell #main .asset-observation-page .rwb-stic
   display: grid;
   gap: 0.4375rem;
   padding: 0.625rem 0.75rem;
-  border: 1px solid color-mix(in srgb, var(--text) 7%, transparent);
-  border-top: 2px solid color-mix(in srgb, var(--line) 70%, transparent);
-  border-radius: 0.5625rem;
-  background: color-mix(in srgb, var(--text) 2.5%, transparent);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--text) 3.5%, transparent);
 }
 
-.rwb-scenario-card[data-scenario-branch='bull'] {
-  border-top-color: var(--color-success);
+.rwb-scenario-card[data-scenario-branch='bull'] .rwb-scenario-head strong {
+  color: var(--color-success);
 }
 
-.rwb-scenario-card[data-scenario-branch='base'] {
-  border-top-color: color-mix(in srgb, var(--text) 38%, transparent);
+.rwb-scenario-card[data-scenario-branch='base'] .rwb-scenario-head strong {
+  color: var(--text);
 }
 
-.rwb-scenario-card[data-scenario-branch='bear'] {
-  border-top-color: var(--color-danger);
+.rwb-scenario-card[data-scenario-branch='bear'] .rwb-scenario-head strong {
+  color: var(--color-danger);
 }
 
 .rwb-scenario-head {
@@ -3333,11 +3331,11 @@ body.rwb-asset-pinned-on #app .app-shell #main .asset-observation-page .rwb-stic
 }
 
 .rwb-scenario-prob input {
-  width: 3.5rem;
+  width: 3.75rem;
   height: 1.5rem;
   padding: 0 0.375rem;
   text-align: right;
-  font-family: var(--font-mono);
+  font-family: var(--font-num, var(--font-sans));
   font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
 }
@@ -3364,9 +3362,9 @@ body.rwb-asset-pinned-on #app .app-shell #main .asset-observation-page .rwb-stic
 .rwb-indicator-list {
   display: grid;
   gap: 0.3125rem;
-  padding: 0.5625rem 0.6875rem;
-  border-radius: 0.5625rem;
-  border: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
+  padding: 0.5rem 0;
+  border-radius: 0;
+  border: 0;
   background: color-mix(in srgb, var(--text) 2%, transparent);
 }
 
