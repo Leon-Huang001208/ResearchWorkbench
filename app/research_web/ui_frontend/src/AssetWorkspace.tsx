@@ -2198,15 +2198,6 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
                 <button
                   type="button"
                   className="asset-wl-side-add is-muted"
-                  title="查看团队共享只读标的池"
-                  data-team-watchlists-open=""
-                  onClick={() => setTeamPoolsOpen(true)}
-                >
-                  团队池
-                </button>
-                <button
-                  type="button"
-                  className="asset-wl-side-add is-muted"
                   title="打开板块管理"
                   onClick={() => setManagerOpen(true)}
                 >
@@ -2404,6 +2395,16 @@ export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
               >
                 <span>最近浏览</span>
                 <span className="asset-wl-group-count">{recentAssets.length}</span>
+              </button>
+              <button
+                type="button"
+                className="asset-wl-group-btn asset-wl-group-recent"
+                data-team-watchlists-open=""
+                title="查看团队共享只读标的池"
+                onClick={() => setTeamPoolsOpen(true)}
+              >
+                <span>团队共享池</span>
+                <span className="asset-wl-group-count">{teamPools.length || '只读'}</span>
               </button>
             </nav>
           </aside>

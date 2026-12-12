@@ -772,7 +772,7 @@ export function SecurityAuditTab({
                   <div className="rwb-sp-row-copy">
                     <span className="rwb-sp-row-title">触发事件</span>
                   </div>
-                  <div className="rwb-sp-row-control">
+                  <div className="rwb-sp-row-control rwb-users-gov-toggles">
                     <ToggleSwitch
                       label="IP 封禁/暴破"
                       checked={alertConfig.events.ip_ban}

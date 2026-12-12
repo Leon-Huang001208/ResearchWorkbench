@@ -1372,11 +1372,13 @@ export function UsersManagementTab({
                 </div>
               )}
             </Field>
-            <ToggleSwitch
-              checked={createMustChange}
-              onChange={(e) => setCreateMustChange(e.currentTarget.checked)}
-              label="首次登录强制修改密码"
-            />
+            <div className="rwb-users-gov-toggles">
+              <ToggleSwitch
+                checked={createMustChange}
+                onChange={(e) => setCreateMustChange(e.currentTarget.checked)}
+                label="首次登录强制修改密码"
+              />
+            </div>
           </form>
         )}
       </GlassModal>
@@ -1481,11 +1483,13 @@ export function UsersManagementTab({
                 />
               )}
             </Field>
-            <ToggleSwitch
-              checked={batchMustChange}
-              onChange={(e) => setBatchMustChange(e.currentTarget.checked)}
-              label="首次登录强制修改密码"
-            />
+            <div className="rwb-users-gov-toggles">
+              <ToggleSwitch
+                checked={batchMustChange}
+                onChange={(e) => setBatchMustChange(e.currentTarget.checked)}
+                label="首次登录强制修改密码"
+              />
+            </div>
           </form>
         )}
       </GlassModal>
@@ -1596,11 +1600,13 @@ export function UsersManagementTab({
               </div>
             )}
           </Field>
-          <ToggleSwitch
-            checked={passwordMustChange}
-            onChange={(e) => setPasswordMustChange(e.currentTarget.checked)}
-            label="下次登录强制修改密码"
-          />
+          <div className="rwb-users-gov-toggles">
+            <ToggleSwitch
+              checked={passwordMustChange}
+              onChange={(e) => setPasswordMustChange(e.currentTarget.checked)}
+              label="下次登录强制修改密码"
+            />
+          </div>
         </form>
       </GlassModal>
 
