@@ -150,9 +150,7 @@
   --glass-overlay: color-mix(in oklab, var(--surface) var(--rwb-glass-opacity, 48%), transparent);
   --glass-edge: color-mix(in oklab, white 72%, var(--line));
   --glass-rim:
-    inset 0 1.5px 0 color-mix(in oklab, white 94%, transparent),
-    inset 0 -1px 0 color-mix(in oklab, black 6%, transparent),
-    inset 1px 0 0 color-mix(in oklab, white 64%, transparent);
+    inset 0 0 0 1px color-mix(in oklab, black 6%, transparent);
   --glass-highlight: var(--glass-rim);
   --glass-shadow:
     0 16px 36px -10px color-mix(in oklab, black 14%, transparent),
@@ -195,9 +193,7 @@
   --glass-overlay: color-mix(in oklab, var(--surface) var(--rwb-glass-opacity, 38%), transparent);
   --glass-edge: color-mix(in oklab, white 18%, var(--line));
   --glass-rim:
-    inset 0 1px 0.5px color-mix(in oklab, white 32%, transparent),
-    inset 0 -1px 0.5px color-mix(in oklab, white 9%, transparent),
-    inset 1px 0 0 color-mix(in oklab, white 14%, transparent);
+    inset 0 0 0 1px color-mix(in oklab, white 7%, transparent);
   --glass-highlight: var(--glass-rim);
   --glass-shadow:
     0 18px 42px -10px color-mix(in oklab, black 56%, transparent),
