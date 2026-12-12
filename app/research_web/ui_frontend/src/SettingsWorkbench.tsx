@@ -578,7 +578,7 @@ function readExtraAppearance() {
     const darkPreset = localStorage.getItem('rwb_theme_preset_dark') || legacyPreset;
     const contrastPct = Number(localStorage.getItem('rwb_contrast_pct')) || 100;
     const rawGlass = Number(localStorage.getItem('rwb_glass_opacity'));
-    const glassOpacity = Number.isFinite(rawGlass) && rawGlass >= 30 && rawGlass <= 100 ? rawGlass : 42;
+    const glassOpacity = Number.isFinite(rawGlass) && rawGlass >= 22 && rawGlass <= 100 ? rawGlass : 42;
     const rawUiFont = localStorage.getItem('rwb_ui_font') || 'system';
     const rawNumFont = localStorage.getItem('rwb_num_font') || localStorage.getItem('rwb_mono_font') || 'sans';
     const marketColor = localStorage.getItem('rwb_market_color') === 'intl' ? 'intl' : 'cn';
@@ -587,7 +587,7 @@ function readExtraAppearance() {
       lightPreset,
       darkPreset,
       contrastPct: Math.min(130, Math.max(80, contrastPct)),
-      glassOpacity: Math.min(100, Math.max(30, glassOpacity)),
+      glassOpacity: Math.min(100, Math.max(22, glassOpacity)),
       uiFont: UI_FONT_MAP[rawUiFont] ? rawUiFont : 'system',
       monoFont: MONO_FONT_MAP[rawNumFont] ? rawNumFont : 'sans',
       marketColor,
@@ -636,14 +636,17 @@ function applyExtraAppearance(next: {
   else if (next.contrastPct >= 120) root.dataset.contrastLevel = 'high';
   else if (next.contrastPct >= 110) root.dataset.contrastLevel = 'medium';
   else delete root.dataset.contrastLevel;
-  const glassT = (next.glassOpacity - 30) / 70;
+  const transparency = 100 - next.glassOpacity;
+  const t = Math.min(1, Math.max(0, transparency / 78));
   root.style.setProperty('--rwb-glass-opacity', `${next.glassOpacity}%`);
-  root.style.setProperty('--rwb-glass-panel-opacity', `${Math.round(58 + glassT * 42)}%`);
-  root.style.setProperty('--rwb-glass-rail-opacity', `${Math.round(56 + glassT * 44)}%`);
-  root.style.setProperty('--rwb-glass-card-opacity', `${Math.round(48 + glassT * 52)}%`);
-  root.style.setProperty('--rwb-glass-blur', `${Math.round(24 * (1 - glassT))}px`);
-  root.style.setProperty('--rwb-glass-sat', `${Math.round(210 - glassT * 110)}%`);
-  root.style.setProperty('--rwb-glass-bright', (1.05 - glassT * 0.05).toFixed(3));
+  root.style.setProperty('--rwb-glass-panel-opacity', `${Math.round(100 - t * 50)}%`);
+  root.style.setProperty('--rwb-glass-rail-opacity', `${Math.round(100 - t * 52)}%`);
+  root.style.setProperty('--rwb-glass-card-opacity', `${Math.round(100 - t * 58)}%`);
+  root.style.setProperty('--rwb-glass-blur', `${Math.round(t * 15)}px`);
+  root.style.setProperty('--rwb-glass-sat', `${Math.round(100 + t * 120)}%`);
+  root.style.setProperty('--rwb-glass-bright', (1 + t * 0.07).toFixed(3));
+  root.style.setProperty('--rwb-glass-specular', (t * 0.24).toFixed(3));
+  root.dataset.glass = next.glassOpacity >= 100 ? 'solid' : next.glassOpacity <= 58 ? 'liquid' : 'frosted';
   const resolvedUiFont = UI_FONT_MAP[next.uiFont] || UI_FONT_MAP.system;
   root.style.fontFamily = resolvedUiFont;
   if (document.body) document.body.style.fontFamily = resolvedUiFont;
@@ -1170,29 +1173,29 @@ function AppearanceSettingsTab({
             <div className="rwb-sp-row-copy">
               <div className="rwb-sp-title-with-reset">
                 <label className="rwb-sp-row-title" htmlFor="appearance-glass-opacity-slider">
-                  毛玻璃不透明度
+                  透明度
                 </label>
                 <FieldResetButton
                   visible={extra.glassOpacity !== 42}
-                  label="毛玻璃不透明度"
+                  label="透明度"
                   onClick={() => updateGlassFromSlider(42)}
                 />
               </div>
             </div>
             <div className="rwb-sp-row-control rwb-sp-slider-control">
-              <span className="rwb-sp-slider-pill">{extra.glassOpacity}%</span>
+              <span className="rwb-sp-slider-pill">{100 - extra.glassOpacity}%</span>
               <input
                 id="appearance-glass-opacity-slider"
                 type="range"
-                min={30}
-                max={100}
+                min={0}
+                max={78}
                 step={1}
                 className="rwb-sp-slider"
-                style={{ '--slider-pct': `${((extra.glassOpacity - 30) / 70) * 100}%` } as Record<string, string>}
-                value={extra.glassOpacity}
+                style={{ '--slider-pct': `${((100 - extra.glassOpacity) / 78) * 100}%` } as Record<string, string>}
+                value={100 - extra.glassOpacity}
                 onDoubleClick={() => updateGlassFromSlider(42)}
                 onChange={(event) => {
-                  updateGlassFromSlider(Number(event.target.value));
+                  updateGlassFromSlider(100 - Number(event.target.value));
                 }}
               />
             </div>

@@ -108,6 +108,7 @@
 }
 
 .rwb-dialog, .glass-modal {
+  position: relative;
   width: min(32rem, calc(100% - var(--space-6)));
   max-height: calc(100dvh - var(--space-6));
   padding: 0;
@@ -115,18 +116,41 @@
   color: var(--text);
   border: 0;
   border-radius: var(--radius-xl);
-  box-shadow: var(--glass-shadow, var(--shadow-lg));
+  box-shadow:
+    var(--glass-shadow, var(--shadow-lg)),
+    inset 0 1px 1px rgb(255 255 255 / calc(var(--rwb-glass-specular, 0.18) * 0.5));
   -webkit-backdrop-filter: var(--glass-filter, none);
   backdrop-filter: var(--glass-filter, none);
+}
+
+.rwb-dialog::before, .glass-modal::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    135deg,
+    rgb(255 255 255 / var(--rwb-glass-specular, 0.18)) 0%,
+    rgb(255 255 255 / calc(var(--rwb-glass-specular, 0.18) * 0.14)) 38%,
+    rgb(255 255 255 / calc(var(--rwb-glass-specular, 0.18) * 0.08)) 64%,
+    rgb(255 255 255 / calc(var(--rwb-glass-specular, 0.18) * 0.65)) 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
 }
 
 .rwb-dialog[data-size='sm'] { width: min(24rem, calc(100% - var(--space-6))); }
 .rwb-dialog[data-size='lg'] { width: min(44rem, calc(100% - var(--space-6))); }
 
 .rwb-dialog::backdrop {
-  background: var(--color-overlay);
-  -webkit-backdrop-filter: var(--glass-filter, none);
-  backdrop-filter: var(--glass-filter, none);
+  background: color-mix(in srgb, var(--canvas) 22%, transparent);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .rwb-dialog[data-drawer] {

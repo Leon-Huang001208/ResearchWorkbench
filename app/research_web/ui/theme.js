@@ -251,16 +251,18 @@
 
       const rawGlassStr = storage?.getItem('rwb_glass_opacity');
       const rawGlass = Number(rawGlassStr);
-      const glassOpacity = Number.isFinite(rawGlass) && rawGlass >= 30 && rawGlass <= 100 ? rawGlass : 42;
-      const glassT = (glassOpacity - 30) / 70;
+      const glassOpacity = Number.isFinite(rawGlass) && rawGlass >= 22 && rawGlass <= 100 ? rawGlass : 42;
+      const transparency = 100 - glassOpacity;
+      const t = Math.min(1, Math.max(0, transparency / 78));
       root.style.setProperty('--rwb-glass-opacity', `${glassOpacity}%`);
-      root.style.setProperty('--rwb-glass-panel-opacity', `${Math.round(58 + glassT * 42)}%`);
-      root.style.setProperty('--rwb-glass-rail-opacity', `${Math.round(56 + glassT * 44)}%`);
-      root.style.setProperty('--rwb-glass-card-opacity', `${Math.round(48 + glassT * 52)}%`);
-      root.style.setProperty('--rwb-glass-blur', `${Math.round(24 * (1 - glassT))}px`);
-      root.style.setProperty('--rwb-glass-sat', `${Math.round(210 - glassT * 110)}%`);
-      root.style.setProperty('--rwb-glass-bright', (1.05 - glassT * 0.05).toFixed(3));
-      if (rawGlassStr !== null && rawGlassStr !== undefined && Number.isFinite(rawGlass) && rawGlass >= 30 && rawGlass <= 100) {
+      root.style.setProperty('--rwb-glass-panel-opacity', `${Math.round(100 - t * 50)}%`);
+      root.style.setProperty('--rwb-glass-rail-opacity', `${Math.round(100 - t * 52)}%`);
+      root.style.setProperty('--rwb-glass-card-opacity', `${Math.round(100 - t * 58)}%`);
+      root.style.setProperty('--rwb-glass-blur', `${Math.round(t * 15)}px`);
+      root.style.setProperty('--rwb-glass-sat', `${Math.round(100 + t * 120)}%`);
+      root.style.setProperty('--rwb-glass-bright', (1 + t * 0.07).toFixed(3));
+      root.style.setProperty('--rwb-glass-specular', (t * 0.24).toFixed(3));
+      if (rawGlassStr !== null && rawGlassStr !== undefined && Number.isFinite(rawGlass) && rawGlass >= 22 && rawGlass <= 100) {
         root.dataset.glass = glassOpacity >= 100 ? 'solid' : glassOpacity <= 58 ? 'liquid' : 'frosted';
       }
 
