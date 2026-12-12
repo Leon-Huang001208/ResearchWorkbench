@@ -10442,3 +10442,336 @@
   animation: none !important;
   transition: none !important;
 }
+
+/* ==========================================================================
+   Station 4 · Intelligence Hub UI_STANDARDS Alignment (Zero-Dot / Frameless / BG-3)
+   ========================================================================== */
+
+/* 1. Zero-dot iron rule across Discovery, Hot Insights, and Calendar */
+#app .app-shell #main [data-rwb-react-intel="true"] :is(
+  .intel-live-dot,
+  .rwb-hot-stage-dot,
+  .rwb-cal-high-dot,
+  .rwb-cal-wl-dot
+) {
+  display: none;
+}
+
+/* 2. Frameless, fogless Segmented Controls, Subnav Tabs & Quick Filter Chips */
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-intel-mode-switch {
+  padding: 0;
+  gap: var(--space-1);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-intel-mode-btn {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+  box-shadow: none;
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-intel-mode-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-intel-mode-btn.is-active {
+  background: transparent;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  box-shadow: none;
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-intel-mode-btn.is-active:hover {
+  background: var(--hover);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-wl-subnav-tab {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-wl-subnav-tab:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-wl-subnav-tab.is-active {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-wl-subnav-cnt {
+  padding: 0;
+  margin-inline-start: var(--space-0-5);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-num, var(--font-mono));
+  font-variant-numeric: tabular-nums;
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-hot-stage-tab {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  padding: var(--space-1) var(--space-2);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-hot-stage-tab:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-hot-stage-tab.is-active {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] :is(.rwb-hot-ref-tabs, .rwb-hot-ref-subtabs) {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  gap: var(--space-2);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] :is(.rwb-hot-ref-tabs button, .rwb-hot-ref-subtabs button) {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] :is(.rwb-hot-ref-tabs button:hover, .rwb-hot-ref-subtabs button:hover) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] :is(.rwb-hot-ref-tabs button.active, .rwb-hot-ref-subtabs button.active, .rwb-hot-ref-tabs button.is-active, .rwb-hot-ref-subtabs button.is-active) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-res-quick-chip {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  padding: var(--space-0-5) var(--space-1-5);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-res-quick-chip:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-res-quick-chip.active {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+/* 3. Frameless action buttons & Calendar controls */
+#app .app-shell #main [data-rwb-react-intel="true"] :is(
+  .rwb-hot-morning-btn,
+  .rwb-hot-radar-toggle,
+  .rwb-hot-flash-btn,
+  .rwb-res-cta-btn,
+  .rwb-res-step-btn,
+  .rwb-cal2-divider-btn
+) {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] :is(
+  .rwb-hot-morning-btn,
+  .rwb-hot-radar-toggle,
+  .rwb-hot-flash-btn,
+  .rwb-res-cta-btn,
+  .rwb-res-step-btn,
+  .rwb-cal2-divider-btn
+):hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-hot-morning-btn {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-cal2-date-nav {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-cal2-nav-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* 4. BG-3 Pure-Text Badges, Source/Sector/Stage Tags & Flat Rank Numbers */
+#app .app-shell #main [data-rwb-react-intel="true"] :is(
+  .rwb-news-source-tag,
+  .rwb-news-sector-tag,
+  .rwb-news-priority-tag,
+  .rwb-news-watch-tag,
+  .rwb-opinion-tag,
+  .rwb-hot-stage-pill,
+  .rwb-hot-flash-pill,
+  .rwb-hot-tracked-pill,
+  .rwb-hot-watch-exact-pill,
+  .rwb-hot-side-badge,
+  .rwb-hot-crowd-tag,
+  .rwb-res-type-badge,
+  .rwb-res-deep-badge,
+  .rwb-res-pdf-tag
+) {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-news-source-tag.is-cls {
+  color: var(--color-info);
+  font-weight: var(--weight-medium);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-news-sector-tag {
+  color: var(--muted);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-news-priority-tag {
+  color: var(--color-warning);
+  font-weight: var(--weight-semibold);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-news-rank-num {
+  width: 1.125rem;
+  min-width: 1.125rem;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-num, var(--font-mono));
+  font-variant-numeric: tabular-nums;
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-news-rank-num.is-top3 {
+  background: transparent;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] :is(
+  .rwb-hot-stock-chip,
+  .rwb-news-stock-chip,
+  .rwb-news-theme-chip
+) {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  padding: var(--space-0-5) var(--space-1-5);
+  margin-inline-start: calc(-1 * var(--space-1-5));
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] :is(
+  .rwb-hot-stock-chip,
+  .rwb-news-stock-chip,
+  .rwb-news-theme-chip
+):hover {
+  background: var(--hover);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-res-deep-badge {
+  color: var(--color-warning);
+  font-weight: var(--weight-semibold);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-res-type-badge {
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-res-type-badge.is-announcements {
+  color: var(--color-info);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-res-type-badge.is-research {
+  color: var(--color-success);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-hot-stage-pill:is(.is-emerald, .is-blue, .is-amber, .is-slate) {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-hot-side-tabs {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  gap: var(--space-2);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-hot-side-tab {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-hot-side-tab:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-hot-side-tab.is-active {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-hot-side-item :is(button, a, span)[class*="theme"] {
+  border: 0;
+  background: transparent;
+  padding: var(--space-0-5) var(--space-1);
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-wl-subnav .rwb-wl-subnav-tab .rwb-wl-subnav-cnt {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+}
