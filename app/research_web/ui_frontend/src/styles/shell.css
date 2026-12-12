@@ -4534,12 +4534,12 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
 #app .app-shell #main .rwb-refresh-btn:hover:not(:disabled),
 .rwb-sp-dialog .rwb-refresh-btn:hover:not(:disabled) {
   color: var(--text);
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
-  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: transparent;
+  background: var(--hover);
+  box-shadow: none;
 }
 
-.rwb-refresh-btn:hover:not(:disabled):not([data-loading='true']) .rwb-refresh-icon {
+.rwb-refresh-btn:hover:not(:disabled):not([data-loading='true']):not([data-spinning='true']):not(.is-spinning) .rwb-refresh-icon {
   transform: rotate(35deg);
 }
 
@@ -4552,21 +4552,23 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
 .rwb-refresh-btn:focus-visible,
 #app .app-shell #main .rwb-refresh-btn:focus-visible,
 .rwb-sp-dialog .rwb-refresh-btn:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
   outline-offset: 2px;
 }
 
 .rwb-refresh-btn[data-loading='true'],
 #app .app-shell #main .rwb-refresh-btn[data-loading='true'],
 .rwb-sp-dialog .rwb-refresh-btn[data-loading='true'] {
-  color: var(--accent);
+  color: var(--text);
   border-color: transparent;
   background: transparent;
   cursor: wait;
 }
 
-.rwb-refresh-btn[data-loading='true'] .rwb-refresh-icon {
-  animation: rwb-refresh-spin 0.85s linear infinite;
+.rwb-refresh-btn[data-loading='true'] .rwb-refresh-icon,
+.rwb-refresh-btn[data-spinning='true'] .rwb-refresh-icon,
+.rwb-refresh-btn.is-spinning .rwb-refresh-icon {
+  animation: rwb-refresh-spin 0.6s linear infinite;
 }
 
 .rwb-refresh-btn:disabled:not([data-loading='true']),
@@ -4590,9 +4592,22 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
   .rwb-refresh-btn .rwb-refresh-icon {
     transition: none;
   }
-  .rwb-refresh-btn[data-loading='true'] .rwb-refresh-icon {
+  .rwb-refresh-btn[data-loading='true'] .rwb-refresh-icon,
+  .rwb-refresh-btn[data-spinning='true'] .rwb-refresh-icon,
+  .rwb-refresh-btn.is-spinning .rwb-refresh-icon {
     animation: none;
   }
+}
+
+:root[data-motion='reduced'] .rwb-refresh-btn,
+:root[data-motion='reduced'] .rwb-refresh-btn .rwb-refresh-icon {
+  transition: none !important;
+}
+
+:root[data-motion='reduced'] .rwb-refresh-btn[data-loading='true'] .rwb-refresh-icon,
+:root[data-motion='reduced'] .rwb-refresh-btn[data-spinning='true'] .rwb-refresh-icon,
+:root[data-motion='reduced'] .rwb-refresh-btn.is-spinning .rwb-refresh-icon {
+  animation: none !important;
 }
 
 /* ============================================================================

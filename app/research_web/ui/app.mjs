@@ -268,7 +268,7 @@ let workbenchLoadGeneration = 0;
 const workbenchDrafts = new Map();
 let etfState = { readiness: {}, runs: [], result: null };
 let operationsRange = '7d';
-let operationsData = { usage: null, tools: null, datahub: null, services: null, storage: null };
+let operationsData = { usage: null, tools: null, datahub: null, services: null, storage: null, loading: false };
 let reportWorkflowDetail = null; let reportWorkflowBusy = false;
 let reportPageLoading = false; let reportPageError = ''; let reportReadGeneration = 0;
 let automationFormOpen = false; let automationBusy = false;
@@ -2583,48 +2583,34 @@ const operationsRangeCache = new Map();
 let operationsLoadedAt = 0;
 
 async function loadOperations({ force = false, rangeOnly = false } = {}) {
-  if (force) {
-    operationsRangeCache.clear();
-  }
+  if (force) operationsRangeCache.clear();
+  const c = !force ? operationsRangeCache.get(operationsRange) : null;
   if (rangeOnly && !force) {
-    const cached = operationsRangeCache.get(operationsRange);
-    if (cached) {
-      operationsData.datahub = cached;
-      render();
-      return;
-    }
-    render();
+    if (c) { operationsData.datahub = c; render(); return; }
+    operationsData.loading = true; render();
     try {
       const dh = await api.operationsDatahub(operationsRange);
       operationsRangeCache.set(operationsRange, dh || null);
       operationsData.datahub = dh || null;
       delete catalog.errors['operations-datahub'];
-    } catch (error) {
-      catalog.errors['operations-datahub'] = error.message;
-    }
-    render();
-    return;
+    } catch (e) { catalog.errors['operations-datahub'] = e.message; }
+    finally { operationsData.loading = false; }
+    render(); return;
   }
-  if (!force && operationsData.services && Date.now() - operationsLoadedAt < 60000) {
-    const cached = operationsRangeCache.get(operationsRange);
-    if (cached) {
-      operationsData.datahub = cached;
-      render();
-      return;
-    }
+  if (!force && operationsData.services && Date.now() - operationsLoadedAt < 60000 && c) {
+    operationsData.datahub = c; render(); return;
   }
+  operationsData.loading = true; render();
+  const keys = ['usage', 'tools', 'datahub', 'services', 'storage'];
   try {
-    const summary = await api.operationsSummary(operationsRange);
-    for (const name of ['usage', 'tools', 'datahub', 'services', 'storage']) {
-      operationsData[name] = summary[name] || null;
-      delete catalog.errors[`operations-${name}`];
-    }
-    if (summary.datahub) operationsRangeCache.set(operationsRange, summary.datahub);
+    const s = await api.operationsSummary(operationsRange);
+    for (const k of keys) { operationsData[k] = s[k] || null; delete catalog.errors[`operations-${k}`]; }
+    if (s.datahub) operationsRangeCache.set(operationsRange, s.datahub);
     operationsLoadedAt = Date.now();
-  } catch (error) {
-    for (const name of ['usage', 'tools', 'datahub', 'services', 'storage']) operationsData[name] = null;
-    catalog.errors['operations-summary'] = error.message;
-  }
+  } catch (e) {
+    for (const k of keys) operationsData[k] = null;
+    catalog.errors['operations-summary'] = e.message;
+  } finally { operationsData.loading = false; }
   render();
 }
 

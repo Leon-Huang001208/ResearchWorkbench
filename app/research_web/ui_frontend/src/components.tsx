@@ -1082,6 +1082,7 @@ export function RefreshButton({
   className,
   title,
   'aria-label': ariaLabel,
+  onClick,
   ...props
 }: Omit<ComponentPropsWithoutRef<'button'>, 'children'> & {
   label?: string;
@@ -1091,6 +1092,27 @@ export function RefreshButton({
   size?: 'sm' | 'md';
 }) {
   const isLoading = Boolean(loading);
+  const [pulseSpinning, setPulseSpinning] = useState(false);
+  const spinTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (spinTimerRef.current !== null) {
+        window.clearTimeout(spinTimerRef.current);
+      }
+    };
+  }, []);
+  const handleClick: ComponentPropsWithoutRef<'button'>['onClick'] = (event) => {
+    setPulseSpinning(true);
+    if (spinTimerRef.current !== null) {
+      window.clearTimeout(spinTimerRef.current);
+    }
+    spinTimerRef.current = window.setTimeout(() => {
+      spinTimerRef.current = null;
+      setPulseSpinning(false);
+    }, 600);
+    onClick?.(event);
+  };
+  const isSpinning = isLoading || pulseSpinning;
   const text = isLoading ? loadingLabel : label;
   const resolvedAriaLabel = ariaLabel ?? (iconOnly ? text : undefined);
   const resolvedTitle = title ?? (iconOnly ? text : undefined);
@@ -1102,10 +1124,12 @@ export function RefreshButton({
       data-size={size}
       data-icon-only={iconOnly ? 'true' : undefined}
       data-loading={isLoading ? 'true' : undefined}
+      data-spinning={isSpinning ? 'true' : undefined}
       aria-busy={isLoading || undefined}
       aria-label={resolvedAriaLabel}
       title={resolvedTitle}
       disabled={disabled ?? isLoading}
+      onClick={handleClick}
     >
       <span className="rwb-refresh-icon" aria-hidden="true">
         <ShellIcon name="refresh" />

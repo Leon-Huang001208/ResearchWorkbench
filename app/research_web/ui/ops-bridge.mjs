@@ -527,7 +527,11 @@ export function operationsWorkspaceModel({
   return {
     section: resolvedSection,
     notices: asArray(notices),
-    loading: Boolean(loading || (resolvedSection === 'research-bots' && researchBotsState.loading)),
+    loading: Boolean(
+      loading ||
+        (resolvedSection === 'research-bots' && researchBotsState.loading) ||
+        (resolvedSection === 'operations' && operationsData.loading),
+    ),
     busy: Boolean(
       busy ||
         (resolvedSection === 'research-bots' && researchBotsState.busy) ||
