@@ -409,9 +409,11 @@
 }
 
 .rwb-sp-card {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg, 0.75rem);
-  background: var(--surface);
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
   overflow: visible;
   min-width: 0;
 }
@@ -422,7 +424,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-3-5, 0.875rem) var(--space-4);
+  padding: var(--space-3-5, 0.875rem) 0;
   min-width: 0;
 }
 
@@ -1475,39 +1477,23 @@
 }
 
 .rwb-sp-ds-row {
-  width: 100%;
+  width: calc(100% + var(--space-4));
+  margin-inline: calc(var(--space-2) * -1);
+  padding-inline: var(--space-2);
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius-md);
   background: transparent;
   text-align: left;
   cursor: pointer;
   transition: background-color 120ms ease;
 }
 
-/* Clip row hover/active background cleanly inside parent card corners */
-.rwb-sp-card > .rwb-sp-ds-item:first-child > .rwb-sp-ds-row,
-.rwb-sp-card > .rwb-sp-ds-row:first-child {
-  border-top-left-radius: calc(var(--radius-lg) - 1px);
-  border-top-right-radius: calc(var(--radius-lg) - 1px);
-}
-
-.rwb-sp-card > .rwb-sp-ds-item:last-child:not(.is-open) > .rwb-sp-ds-row,
-.rwb-sp-card > .rwb-sp-ds-row:last-child {
-  border-bottom-left-radius: calc(var(--radius-lg) - 1px);
-  border-bottom-right-radius: calc(var(--radius-lg) - 1px);
-}
-
-.rwb-sp-card > .rwb-sp-ds-item:last-child.is-open > .rwb-sp-subpanel {
-  border-bottom-left-radius: calc(var(--radius-lg) - 1px);
-  border-bottom-right-radius: calc(var(--radius-lg) - 1px);
-}
-
 .rwb-sp-ds-row:hover {
-  background: color-mix(in srgb, var(--hover) 72%, transparent);
+  background: var(--hover);
 }
 
 .rwb-sp-ds-item.is-open > .rwb-sp-ds-row {
-  background: color-mix(in srgb, var(--hover) 55%, var(--surface));
+  background: color-mix(in srgb, var(--text) 5%, transparent);
 }
 
 .rwb-sp-ds-row.is-subtle .rwb-sp-row-title {

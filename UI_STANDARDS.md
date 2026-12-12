@@ -252,7 +252,9 @@
 - **`Cmd+K` Spotlight（`app/research_web/ui/global-quick-search.mjs`）**：居中液态玻璃命令面板，选项滑行高亮，键盘上下巡航。
 - **`Icon Dock` 悬停弹出**：主侧栏收起态悬停图标后延迟 `120ms` 弹出液态玻璃二级菜单，支持平滑移入不闪烁与滑行高亮。
 - **辅助侧栏边缘折叠柄（H-1a 无接缝光刃 `.rwb-edge-handle`）**：贴合分栏线居中悬浮 `2×22px` 垂直极细光刃（父层统一透明避免中间叠加亮点），Hover 提亮并以 `--glass-spring` 弹性折弯为 `<` 或 `>` 指示展开/收起方向。
-- **设置页单栏流（`app/research_web/ui_frontend/src/SettingsWorkbench.tsx`）**：全设置子页统一居中单栏 **`max-width: 46rem`**（`.rwb-settings-stack` → `.rwb-sp-group` → `.rwb-sp-card` → `.rwb-sp-row`），严禁任何子页私自放宽导致偏左失衡。
+- **设置页单栏流（`app/research_web/ui_frontend/src/SettingsWorkbench.tsx`）**：全设置子页统一居中单栏 **`max-width: 46rem`**（`.rwb-settings-stack` → `.rwb-sp-group` → `.rwb-sp-card` → `.rwb-sp-row`），严禁任何子页私自放宽导致偏左失衡；
+  - **设置页同样遵循通透无外框铁律**：`.rwb-sp-card` **严禁加四周圆角卡片边框与独立实底**，仅使用上下与行间 `1px solid var(--line)` 水平发丝线分隔，左右 `0px` 与分组标题齐平；
+  - **视觉预览选卡（配色模式、主题预设）**：常态无边框（`4.2%` 柔槽），仅选中态（`.is-active`）点亮统一的 `1.5px solid var(--accent)` 主题色选中框。
 
 ---
 
@@ -266,7 +268,7 @@
 | **分段 / 页签** | `32px` 高；T2 下划线 `1.5px` `--accent` | `SegmentedControl` & V1 纯明暗零套框；T2 底部滑行线 | 工具栏必传 `hideLegend`；支持方向键 | 禁主题色内套框、禁左侧彩色竖条 |
 | **开关 / 滑块** | SW-1 `32×18px`；SL-3 `4px` 轨 + `14px` 空心环 | 轨/环消费 `--accent`，滑块 `--on-accent` | 设置行左文右控；滑块支持双击/`↺` 复位 | 禁把开关放左侧灰框内、禁分档粗糙跳变 |
 | **标签 / 横幅 / Toast** | BG-3 纯字无框；SB-3 上下 `1px` 发丝；Toast 底部居中 | **全站零圆点**；语义色与 `--accent` 严格隔离 | 非错误 Toast 自动消失无 `×`；错误持久带 `×` | 禁实心圆点、禁给 `info` 上 `--accent` |
-| **画布 / 表格 / 抽屉** | 主列表无外框；表头 `sticky`；设置页 `46rem` | 数值列 `--font-num` 右对齐 + 净锐 `400`；H-1a 光刃折叠 | 行操作悬停显形（触控常驻）；数值表头排序箭头置左 | 禁 KPI 加竖线、禁层层套卡片、禁左侧彩边 |
+| **画布 / 设置 / 表格 / 抽屉** | 主列表与设置分组均无外框；表头 `sticky`；设置页 `46rem` | 数值列 `--font-num` 右对齐 + 净锐 `400`；设置页 `.rwb-sp-card` 仅留行间 `1px` 发丝线；预览选卡仅选中态亮 `1.5px` `--accent` | 行操作悬停显形（触控常驻）；数值表头排序箭头置左；设置行左右 `0px` 齐平 | 禁 KPI 加竖线、禁层层套卡片外框、禁设置页加圆角大边框、禁左侧彩边 |
 
 ---
 
