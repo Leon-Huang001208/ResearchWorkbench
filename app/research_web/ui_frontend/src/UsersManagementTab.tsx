@@ -712,13 +712,10 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                     </div>
                   </div>
                   <div className="rwb-sp-row-control">
-                    <span className="rwb-sp-row-desc rwb-action-row">
-                      <span className={`rwb-acct-dot${online ? ' is-online' : ''}`} aria-hidden="true" />
-                      <span>
-                        {statusLabel}
-                        {bridgeOnline ? ' · 数据源' : ''}
-                      </span>
-                    </span>
+                    <Badge size="sm" tone={online ? 'success' : 'neutral'}>
+                      {statusLabel}
+                      {bridgeOnline ? ' · 数据源' : ''}
+                    </Badge>
                     <Button
                       size="sm"
                       variant="secondary"

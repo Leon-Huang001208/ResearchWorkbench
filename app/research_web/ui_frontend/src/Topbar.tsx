@@ -966,7 +966,6 @@ export function Topbar({
             className={`runtime-status ${runtimeStatus.tone}`}
             title={runtimeStatus.title}
           >
-            <span className="tiny-dot" aria-hidden="true" />
             {runtimeStatus.label}
           </a>
         ) : null}

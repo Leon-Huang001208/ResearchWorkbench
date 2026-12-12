@@ -3607,14 +3607,14 @@ dialog.rwb-confirm-dialog[data-tone='danger'] {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
-  min-height: 1.9375rem;
+  min-height: 2rem;
   padding: 0 var(--space-2-5);
-  border: 1px solid color-mix(in srgb, var(--text) 9%, var(--line));
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 64%), transparent);
-  -webkit-backdrop-filter: var(--glass-filter, blur(1rem) saturate(1.4));
-  backdrop-filter: var(--glass-filter, blur(1rem) saturate(1.4));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--surface) 48%, transparent);
+  background: color-mix(in srgb, var(--text) 4.8%, transparent);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
   color: var(--muted);
   transition:
     width 200ms var(--glass-ease, cubic-bezier(0.22, 1, 0.36, 1)),

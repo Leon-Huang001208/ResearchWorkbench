@@ -3272,39 +3272,31 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
 }
 
 .rwb-dock-module-btn::before {
-  content: '';
-  position: absolute;
-  left: -0.625rem;
-  top: 50%;
-  inline-size: 0.1875rem;
-  block-size: 0;
-  border-radius: 0 1rem 1rem 0;
-  background: var(--text);
-  opacity: 0;
-  transform: translateY(-50%);
-  transition: block-size 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease;
+  display: none;
 }
 
 .rwb-dock-module-btn.is-active::before {
-  block-size: 1.125rem;
-  opacity: 0.88;
+  display: none;
 }
 
 .rwb-dock-module-btn.is-active {
-  background: color-mix(in srgb, var(--text) 9%, transparent);
-  border-color: color-mix(in srgb, var(--text) 8%, transparent);
-  color: var(--text);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  border-color: transparent;
+  color: var(--accent);
 }
 
 .rwb-dock-module-btn:hover,
 .rwb-dock-module-btn.is-hovered {
-  background: color-mix(in srgb, var(--text) 10%, transparent);
-  border-color: color-mix(in srgb, var(--text) 10%, transparent);
+  background: var(--hover);
+  border-color: transparent;
   color: var(--text);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--text) 12%, transparent),
-    0 0.25rem 0.75rem color-mix(in srgb, var(--canvas) 36%, transparent);
+  box-shadow: none;
   z-index: 2;
+}
+
+.rwb-dock-module-btn.is-active:hover,
+.rwb-dock-module-btn.is-active.is-hovered {
+  color: var(--accent);
 }
 
 .rwb-dock-module-glyph {
@@ -3411,15 +3403,13 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
 }
 
 .rwb-dock-flyout-surface {
-  padding: 0.3125rem;
-  border-radius: 0.625rem;
-  border: 1px solid color-mix(in srgb, var(--text) 15%, var(--line));
-  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 58%), transparent);
-  -webkit-backdrop-filter: var(--glass-filter, blur(1.5rem) saturate(1.75));
-  backdrop-filter: var(--glass-filter, blur(1.5rem) saturate(1.75));
-  box-shadow:
-    0 0.875rem 2.25rem color-mix(in srgb, var(--canvas) 68%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--text) 13%, transparent);
+  padding: 3px;
+  border-radius: var(--radius-menu);
+  border: 0;
+  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 42%), transparent);
+  -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 1.375rem)) saturate(2.1);
+  backdrop-filter: blur(var(--rwb-glass-blur, 1.375rem)) saturate(2.1);
+  box-shadow: var(--glass-rim), var(--glass-shadow);
   animation: rwb-dock-flyout-in 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
@@ -3545,12 +3535,7 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
 }
 
 .rwb-dock-flyout-dot {
-  inline-size: 0.375rem;
-  block-size: 0.375rem;
-  border-radius: 99rem;
-  background: var(--text);
-  opacity: 0.82;
-  flex-shrink: 0;
+  display: none;
 }
 
 /* Minimal tooltip pill for Brand / Search / Settings */
@@ -3562,14 +3547,12 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
   align-items: center;
   gap: 0.45rem;
   padding: 0.3125rem 0.625rem;
-  border-radius: 0.5rem;
-  border: 1px solid color-mix(in srgb, var(--text) 14%, var(--line));
-  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 70%), transparent);
-  -webkit-backdrop-filter: var(--glass-filter, blur(1rem) saturate(1.5));
-  backdrop-filter: var(--glass-filter, blur(1rem) saturate(1.5));
-  box-shadow:
-    0 0.5rem 1.25rem color-mix(in srgb, var(--canvas) 64%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--text) 10%, transparent);
+  border-radius: var(--radius-sm);
+  border: 0;
+  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 42%), transparent);
+  -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 1.375rem)) saturate(2.1);
+  backdrop-filter: blur(var(--rwb-glass-blur, 1.375rem)) saturate(2.1);
+  box-shadow: var(--glass-rim), var(--glass-shadow);
   color: var(--text);
   font-size: 0.75rem;
   font-weight: 500;
@@ -3830,14 +3813,12 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
   max-width: calc(100vw - 2rem);
   margin: 0;
   padding: 0;
-  border-radius: 0.6875rem;
-  border: 1px solid color-mix(in srgb, var(--text) 15%, var(--line));
-  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 60%), transparent);
-  -webkit-backdrop-filter: var(--glass-filter, blur(1.5rem) saturate(1.75));
-  backdrop-filter: var(--glass-filter, blur(1.5rem) saturate(1.75));
-  box-shadow:
-    0 1.5rem 3.5rem color-mix(in srgb, var(--canvas) 74%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--text) 13%, transparent);
+  border-radius: var(--radius-xl);
+  border: 0;
+  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 42%), transparent);
+  -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 1.375rem)) saturate(2.1);
+  backdrop-filter: blur(var(--rwb-glass-blur, 1.375rem)) saturate(2.1);
+  box-shadow: var(--glass-rim), var(--glass-shadow);
   z-index: 290;
   overflow: hidden;
   animation: rwb-cmdk-pop 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -4448,6 +4429,8 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
 :root[data-glass='solid'] .rwb-agent-role-menu,
 :root[data-glass='solid'] #app .app-shell .topbar .search-popover.rwb-cmdk-dialog {
   background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-lg);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
@@ -4474,7 +4457,7 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
   }
 }
 
-/* Unified elevated refresh button across all workspaces & settings */
+/* Unified borderless refresh button across all workspaces & settings */
 .rwb-refresh-btn,
 #app .app-shell #main .rwb-refresh-btn,
 .rwb-sp-dialog .rwb-refresh-btn {
@@ -4483,23 +4466,21 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
   justify-content: center;
   flex-shrink: 0;
   gap: 0.375rem;
-  block-size: 1.75rem;
+  block-size: 2rem;
   padding-inline: 0.625rem;
-  border: 1px solid color-mix(in srgb, var(--line) 92%, transparent);
+  border: 1px solid transparent;
   border-radius: var(--radius-md, 0.5rem);
-  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  background: transparent;
   color: var(--muted);
   font-size: var(--text-xs, 0.75rem);
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  box-shadow: none;
   transition:
     color var(--motion-fast, 140ms) ease,
     background-color var(--motion-fast, 140ms) ease,
-    border-color var(--motion-fast, 140ms) ease,
-    box-shadow var(--motion-fast, 140ms) ease,
     transform var(--motion-fast, 140ms) ease;
 }
 

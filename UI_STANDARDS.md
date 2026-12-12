@@ -1,6 +1,6 @@
 # Research Workbench 前端 UI 工程规范（UI_STANDARDS.md）
 
-> **适用范围**：Research Workbench Web 端全部工作区（Market / Assets / Intel / FinGPT / Simulation / Skills & Capabilities / Reports / Operations / Settings / Account）及壳层组件的开发、迭代与重构。  
+> **适用范围**：Research Workbench Web 端全部现役工作区（Market / Assets / Intel / Frameworks & Dossiers / Simulation / Reports / Skills & Connectors / Settings / Account）及壳层组件的开发、迭代与重构。  
 > **执行铁律（改 UI 前必读）**：新增或修改任何前端 TSX / CSS 前，**必须先通读本文档与「常用组件视觉与排版硬标准」**，严格消费全局 Token、标准组件与 122 枚标准图标；修改后必须通过 `node scripts/check_ui_tokens.mjs`、`python scripts/dev_preview.py build-ui` 与真机视觉核对。  
 > **活体标本页（实时交互对照）**：`app/research_web/ui/ui-standards-specimen.html`（开发预览地址 `/static/ui-standards-specimen.html`），直接加载仓库真实 CSS，提供全部 10 大模块 + 122 枚图标的实时明暗、6 套主题色、3 档材质、连续对比度/透明度滑块、CN/Intl 涨跌色与中英双语切换验证。  
 > **权威性说明**：本文档完全基于仓库真实源码与用户封板设计体系编写。`docs/design/DESIGN.md` 与 `docs/frontend/FRONTEND_WORKFLOW.md` 中提及的 Next.js / TailwindCSS / shadcn/ui / Framer Motion 属早期草稿，**非当前技术栈**；所有开发与重构一律以本文档及源码为准。
