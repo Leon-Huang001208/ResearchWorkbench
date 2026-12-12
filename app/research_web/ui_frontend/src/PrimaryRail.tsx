@@ -54,9 +54,12 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
   {
     page: 'assets',
     title: '资产',
-    href: '#/assets',
+    href: '#/assets/search',
     icon: 'navAssets',
-    items: [{ id: 'assets', label: '全市场看盘', href: '#/assets', icon: 'candles' }],
+    items: [
+      { id: 'search', label: '全市场看盘', href: '#/assets/search', icon: 'search' },
+      { id: 'assets', label: '自选终端', href: '#/assets', icon: 'candles' },
+    ],
   },
   {
     page: 'intel',
@@ -145,8 +148,11 @@ function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: s
   if (item.href === '#/market') {
     return h === '#/market' || h === '#/market/' || h === '#/market?view=dashboard' || h === '';
   }
+  if (item.href === '#/assets/search') {
+    return h === '#/assets/search' || h.startsWith('#/assets/search?');
+  }
   if (item.href === '#/assets') {
-    return h === '#/assets' || h === '#/assets/';
+    return h === '#/assets' || h === '#/assets/' || h.startsWith('#/assets?tab=');
   }
   if (item.href === '#/reports') {
     return h === '#/reports' || h === '#/reports/' || h.startsWith('#/reports/') || h.startsWith('#/reports?');

@@ -3980,9 +3980,9 @@ dialog.rwb-confirm-dialog[data-tone='danger'] {
 .rwb-table-copy-btn.is-docked {
   position: static;
   margin-inline-start: auto;
-  border-color: var(--line);
-  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 72%), transparent);
-  opacity: 0.82;
+  border: 0;
+  background: transparent;
+  opacity: 0.88;
   pointer-events: auto;
 }
 
@@ -4069,19 +4069,18 @@ dialog.rwb-confirm-dialog[data-tone='danger'] {
   margin-inline-start: auto;
   min-height: 1.5rem;
   padding: 0 var(--space-2);
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 72%), transparent);
+  background: transparent;
   color: var(--muted);
   font-family: inherit;
   font-size: var(--text-2xs);
   font-weight: var(--weight-medium);
   cursor: pointer;
-  transition: border-color var(--duration-fast) ease, background-color var(--duration-fast) ease, color var(--duration-fast) ease;
+  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease, transform var(--duration-fast) ease;
 }
 
 .rwb-wl-col-trigger:hover {
-  border-color: var(--control-line);
   background: var(--hover);
   color: var(--text);
 }
@@ -4855,12 +4854,12 @@ dialog.rwb-wl-col-dialog .rwb-wl-col-foot .button:not(.primary):hover {
   align-items: center;
   max-width: 100%;
   margin-inline-start: 0;
-  padding: 1px var(--space-1-5);
-  border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--text) 6%, transparent);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--muted);
-  font-size: var(--text-3xs);
-  font-weight: var(--weight-medium);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-normal);
   line-height: 1.4;
   white-space: nowrap;
   overflow: hidden;
@@ -4871,23 +4870,22 @@ dialog.rwb-wl-col-dialog .rwb-wl-col-foot .button:not(.primary):hover {
 .rwb-wlp-head-f9 {
   margin-inline-start: auto;
   flex-shrink: 0;
-  padding: 1px var(--space-1-5);
-  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
-  border-radius: var(--radius-xs);
+  padding: 0.125rem var(--space-1-5);
+  border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: var(--text-3xs);
+  font-size: var(--text-2xs);
   font-weight: var(--weight-semibold);
   line-height: 1.4;
   cursor: pointer;
-  transition: color var(--duration-fast) ease, border-color var(--duration-fast) ease, background-color var(--duration-fast) ease;
+  transition: color var(--duration-fast) ease, background-color var(--duration-fast) ease;
 }
 
 .rwb-wlp-head-f9:hover {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text);
+  background: var(--hover);
 }
 
 .asset-wl-preview-kv .rwb-kv-deduped {
@@ -4928,10 +4926,10 @@ dialog.rwb-wl-col-dialog .rwb-wl-col-foot .button:not(.primary):hover {
 .rwb-wlp-perf-item {
   display: grid;
   gap: 1px;
-  padding: var(--space-1) var(--space-1-5);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--text) 3.5%, transparent);
-  text-align: center;
+  padding: var(--space-1) 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
 }
 
 .rwb-wlp-perf-item span {
@@ -4985,11 +4983,13 @@ dialog.rwb-wl-col-dialog .rwb-wl-col-foot .button:not(.primary):hover {
 
 .rwb-wlp-tabs button:hover {
   color: var(--text);
+  background: var(--hover);
 }
 
 .rwb-wlp-tabs button[aria-selected='true'] {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
+  background: transparent;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
 }
 
 .rwb-wlp-more {
@@ -5121,11 +5121,6 @@ a.rwb-wlp-feed-title:hover {
 #app .app-shell #main .asset-wl-terminal [hidden],
 #app .app-shell #main .asset-wl-terminal [data-rwb-board-hidden='1'] {
   display: none !important;
-}
-
-#app .app-shell #main .asset-subnav-links a.asset-subnav-tab[href='#/assets/search'],
-#app .app-shell #main a.asset-topic-tab[href='#/assets/search'] {
-  display: none;
 }
 
 #app .app-shell #main .asset-subnav-bar .asset-subnav-search {
@@ -5283,9 +5278,9 @@ a.rwb-wlp-feed-title:hover {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.125rem;
-  padding: 0.125rem;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--text) 4.5%, transparent);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   flex-shrink: 0;
 }
 
@@ -5293,7 +5288,7 @@ a.rwb-wlp-feed-title:hover {
   height: 1.625rem;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font-family: inherit;
@@ -5305,11 +5300,12 @@ a.rwb-wlp-feed-title:hover {
 
 .rwb-wlb-dir-tabs button:hover {
   color: var(--text);
+  background: var(--hover);
 }
 
 .rwb-wlb-dir-tabs button[aria-selected='true'] {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
+  background: transparent;
+  color: var(--text);
   font-weight: var(--weight-semibold);
 }
 
@@ -5642,13 +5638,14 @@ a.rwb-wlp-feed-title:hover {
 }
 
 #app .app-shell #main button.rwb-wlb-act.is-primary {
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
-  color: var(--accent);
+  background: transparent;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
 }
 
 #app .app-shell #main button.rwb-wlb-act.is-primary:hover {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--accent);
+  background: var(--hover);
+  color: var(--text);
 }
 
 #app .app-shell #main .asset-wl-table-wrap.market-table-scroll.rwb-wlb-table-wrap {
@@ -6077,9 +6074,9 @@ a.rwb-wlp-feed-title:hover {
 }
 
 #app .app-shell #main .asset-market-terminal select.kline-multiday-select.is-active {
-  background-color: color-mix(in srgb, var(--accent) 15%, var(--surface));
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--control-line));
-  color: var(--accent);
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--text);
   font-weight: var(--weight-semibold);
 }
 
@@ -6140,8 +6137,8 @@ a.rwb-wlp-feed-title:hover {
   height: var(--space-7);
   min-height: var(--space-7);
   padding: 0 var(--space-2);
-  border: 1px solid var(--control-line);
-  border-radius: var(--radius-xs);
+  border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font-family: inherit;
@@ -6151,7 +6148,7 @@ a.rwb-wlp-feed-title:hover {
   cursor: pointer;
   white-space: nowrap;
   user-select: none;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 #app .app-shell #main .asset-market-terminal .kline-compare-trigger::after {
@@ -6173,13 +6170,12 @@ a.rwb-wlp-feed-title:hover {
 
 #app .app-shell #main .asset-market-terminal .kline-compare-trigger:hover {
   color: var(--text);
-  border-color: color-mix(in srgb, var(--color-warning) 48%, var(--control-line));
+  background: var(--hover);
 }
 
 #app .app-shell #main .asset-market-terminal .kline-compare-trigger.is-active {
-  border-color: color-mix(in srgb, var(--color-warning) 52%, transparent);
-  background: color-mix(in srgb, var(--color-warning) 14%, transparent);
-  color: var(--color-warning);
+  background: transparent;
+  color: var(--text);
   font-weight: var(--weight-semibold);
 }
 
@@ -6371,8 +6367,8 @@ a.rwb-wlp-feed-title:hover {
   height: var(--space-7);
   min-height: var(--space-7);
   padding: 0 var(--space-2);
-  border: 1px solid var(--control-line);
-  border-radius: var(--radius-xs);
+  border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font-family: inherit;
@@ -6382,7 +6378,7 @@ a.rwb-wlp-feed-title:hover {
   cursor: pointer;
   white-space: nowrap;
   user-select: none;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 #app .app-shell #main .asset-market-terminal .kline-annotate-trigger::after {
@@ -6404,13 +6400,12 @@ a.rwb-wlp-feed-title:hover {
 
 #app .app-shell #main .asset-market-terminal .kline-annotate-trigger:hover {
   color: var(--text);
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--control-line));
+  background: var(--hover);
 }
 
 #app .app-shell #main .asset-market-terminal .kline-annotate-trigger.is-active {
-  border-color: color-mix(in srgb, var(--accent) 48%, var(--control-line));
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
-  color: var(--accent);
+  background: transparent;
+  color: var(--text);
   font-weight: var(--weight-semibold);
 }
 
@@ -6550,15 +6545,15 @@ a.rwb-wlp-feed-title:hover {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 1px;
-  border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--text) 5%, transparent);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .rwb-wlp-chart-switch button {
   padding: 1px var(--space-1-5);
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font-family: inherit;
@@ -6570,11 +6565,12 @@ a.rwb-wlp-feed-title:hover {
 
 .rwb-wlp-chart-switch button:hover {
   color: var(--text);
+  background: var(--hover);
 }
 
 .rwb-wlp-chart-switch button[aria-selected='true'] {
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
-  color: var(--accent);
+  background: transparent;
+  color: var(--text);
   font-weight: var(--weight-semibold);
 }
 
