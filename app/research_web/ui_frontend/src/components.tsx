@@ -200,8 +200,8 @@ export function Field({
 export function SecretInput({
   disabled,
   invalid,
-  showLabel = '显示密钥',
-  hideLabel = '隐藏密钥',
+  showLabel = '显示',
+  hideLabel = '隐藏',
   autoComplete = 'off',
   spellCheck = false,
   className,
@@ -227,12 +227,14 @@ export function SecretInput({
       <Button
         variant="ghost"
         size="sm"
+        className="rwb-secret-eye-btn"
         disabled={disabled}
         pressed={visible}
         aria-label={label}
+        data-tooltip={label}
         onClick={() => setVisible(current => !current)}
       >
-        {label}
+        <ShellIcon name={visible ? 'eye' : 'eyeOff'} className="ui-icon" />
       </Button>
     </div>
   );
@@ -912,6 +914,14 @@ export function GlassModal({
   );
 }
 
+const STATUS_TONE_ICON: Record<Tone, string> = {
+  neutral: 'info',
+  info: 'info',
+  success: 'checkCircle',
+  warning: 'warning',
+  danger: 'errorCircle',
+};
+
 export function StatusBanner({
   tone = 'info',
   title,
@@ -937,6 +947,9 @@ export function StatusBanner({
       role={tone === 'danger' ? 'alert' : 'status'}
       aria-live={tone === 'danger' ? 'assertive' : 'polite'}
     >
+      <span className="rwb-status-icon" aria-hidden="true">
+        <ShellIcon name={STATUS_TONE_ICON[tone] || 'info'} className="ui-icon" />
+      </span>
       <div className="rwb-status-body">
         {title ? <strong className="rwb-status-title">{title}</strong> : null}
         <div className="rwb-status-content">{children}</div>
@@ -945,8 +958,15 @@ export function StatusBanner({
         <div className="rwb-status-actions">
           {actions}
           {onDismiss ? (
-            <Button variant="ghost" size="sm" aria-label={dismissLabel} onClick={onDismiss}>
-              {dismissLabel}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="rwb-status-dismiss"
+              aria-label={dismissLabel}
+              data-tooltip={dismissLabel}
+              onClick={onDismiss}
+            >
+              <ShellIcon name="close" className="ui-icon" />
             </Button>
           ) : null}
         </div>
@@ -1130,7 +1150,9 @@ export function StateView({
       {variant === 'loading' ? (
         <>
           <div className="rwb-state-loading-head">
-            <span className="rwb-state-pulse" aria-hidden="true" />
+            <span className="rwb-state-pulse" aria-hidden="true">
+              <ShellIcon name="spinner" className="rwb-state-spinner" />
+            </span>
             <p className="rwb-state-loading-title">
               <strong>{title}</strong>
             </p>

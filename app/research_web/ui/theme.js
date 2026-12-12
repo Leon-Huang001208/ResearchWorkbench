@@ -3,7 +3,7 @@
   const STORAGE_KEY = 'research-web.appearance.v1';
   const normalize = value => ['light', 'dark', 'system'].includes(value) ? value : 'system';
   const APPEARANCE_OPTIONS = Object.freeze({
-    glass: ['frosted', 'solid', 'clear'],
+    glass: ['liquid', 'frosted', 'solid', 'clear'],
     motion: ['system', 'reduced'],
     density: ['comfortable', 'compact'],
     contrast: ['standard', 'high'],
@@ -208,15 +208,21 @@
     }
   });
   const EXTRA_UI_FONTS = {
-    system: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif",
-    serif: "Georgia, 'Songti SC', 'STSong', 'Noto Serif CJK SC', serif",
+    system: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif",
     hiragino: "'Hiragino Sans GB', 'Helvetica Neue', 'PingFang SC', sans-serif",
+    serif: "Georgia, 'Songti SC', 'STSong', 'Noto Serif CJK SC', serif",
     heiti: "'Helvetica Neue', 'Heiti SC', 'STHeiti', sans-serif",
   };
+  const EXTRA_NUM_FONTS = {
+    sans: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif",
+    din: "'DIN Alternate', 'Helvetica Neue', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif",
+    'sf-mono': "'SF Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    menlo: 'Menlo, ui-monospace, monospace',
+  };
   const EXTRA_MONO_FONTS = {
-    'sf-mono': "'SF Mono', ui-monospace, SFMono-Regular, monospace",
-    menlo: 'Menlo, monospace',
-    monaco: 'Monaco, monospace',
+    'sf-mono': "'SF Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    menlo: 'Menlo, ui-monospace, monospace',
+    monaco: 'Monaco, ui-monospace, monospace',
     courier: "'Courier New', Courier, monospace",
   };
   function syncExtraAppearance() {
@@ -231,7 +237,13 @@
 
       const rawContrast = Number(storage?.getItem('rwb_contrast_pct'));
       const contrastPct = Number.isFinite(rawContrast) && rawContrast >= 80 && rawContrast <= 130 ? rawContrast : 100;
+      const contrastT = (contrastPct - 80) / 50;
       root.style.setProperty('--rwb-contrast-pct', `${contrastPct}%`);
+      root.style.setProperty('--rwb-line-mix', `${Math.round(5 + contrastT * 21)}%`);
+      root.style.setProperty('--rwb-control-line-mix', `${Math.round(10 + contrastT * 28)}%`);
+      root.style.setProperty('--rwb-muted-mix', `${Math.round(42 + contrastT * 36)}%`);
+      if (contrastPct !== 100) root.dataset.contrastCustom = 'on';
+      else delete root.dataset.contrastCustom;
       if (contrastPct <= 90) root.dataset.contrastLevel = 'low';
       else if (contrastPct >= 120) root.dataset.contrastLevel = 'high';
       else if (contrastPct >= 110) root.dataset.contrastLevel = 'medium';
@@ -239,16 +251,21 @@
 
       const rawGlassStr = storage?.getItem('rwb_glass_opacity');
       const rawGlass = Number(rawGlassStr);
-      const glassOpacity = Number.isFinite(rawGlass) && rawGlass >= 50 && rawGlass <= 100 ? rawGlass : 60;
+      const glassOpacity = Number.isFinite(rawGlass) && rawGlass >= 30 && rawGlass <= 100 ? rawGlass : 42;
       root.style.setProperty('--rwb-glass-opacity', `${glassOpacity}%`);
-      if (rawGlassStr !== null && rawGlassStr !== undefined && Number.isFinite(rawGlass) && rawGlass >= 50 && rawGlass <= 100) {
-        root.dataset.glass = glassOpacity >= 100 ? 'solid' : glassOpacity <= 65 ? 'clear' : 'frosted';
+      const blurPx = glassOpacity >= 98 ? 0 : Math.round(24 - ((glassOpacity - 30) / 70) * 16);
+      root.style.setProperty('--rwb-glass-blur', `${blurPx}px`);
+      if (rawGlassStr !== null && rawGlassStr !== undefined && Number.isFinite(rawGlass) && rawGlass >= 30 && rawGlass <= 100) {
+        root.dataset.glass = glassOpacity >= 98 ? 'solid' : glassOpacity <= 58 ? 'liquid' : 'frosted';
       }
 
       const uiFontKey = storage?.getItem('rwb_ui_font') || 'system';
       const resolvedUiFont = EXTRA_UI_FONTS[uiFontKey] || EXTRA_UI_FONTS.system;
       root.style.fontFamily = resolvedUiFont;
       if (document.body) document.body.style.fontFamily = resolvedUiFont;
+
+      const numFontKey = storage?.getItem('rwb_num_font') || 'sans';
+      root.style.setProperty('--font-num', EXTRA_NUM_FONTS[numFontKey] || EXTRA_NUM_FONTS.sans);
 
       const monoFontKey = storage?.getItem('rwb_mono_font') || 'sf-mono';
       root.style.setProperty('--font-mono', EXTRA_MONO_FONTS[monoFontKey] || EXTRA_MONO_FONTS['sf-mono']);

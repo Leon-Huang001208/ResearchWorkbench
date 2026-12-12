@@ -539,29 +539,30 @@ function ThemeOrbSvg({
 
 const UI_FONT_OPTIONS = [
   ['system', '系统默认'],
-  ['serif', '衬线研报（宋体）'],
   ['hiragino', '冬青黑体'],
-  ['heiti', '经典黑体'],
+  ['serif', '衬线研报（宋体）'],
 ] as const;
 
 const MONO_FONT_OPTIONS = [
+  ['sans', '系统无衬线（推荐）'],
+  ['din', '金融窄体（DIN）'],
   ['sf-mono', 'SF Mono'],
   ['menlo', 'Menlo'],
-  ['monaco', 'Monaco'],
-  ['courier', 'Courier New'],
 ] as const;
 
 const UI_FONT_MAP: Record<string, string> = {
-  system: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+  system: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif",
   serif: "Georgia, 'Songti SC', 'STSong', 'Noto Serif CJK SC', serif",
   hiragino: "'Hiragino Sans GB', 'Helvetica Neue', 'PingFang SC', sans-serif",
   heiti: "'Helvetica Neue', 'Heiti SC', 'STHeiti', sans-serif",
 };
 
 const MONO_FONT_MAP: Record<string, string> = {
-  'sf-mono': "'SF Mono', ui-monospace, SFMono-Regular, monospace",
-  menlo: "Menlo, monospace",
-  monaco: "Monaco, monospace",
+  sans: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif",
+  din: "'DIN Alternate', 'Helvetica Neue', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif",
+  'sf-mono': "'SF Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+  menlo: "Menlo, ui-monospace, monospace",
+  monaco: "Monaco, ui-monospace, monospace",
   courier: "'Courier New', Courier, monospace",
 };
 
@@ -576,18 +577,19 @@ function readExtraAppearance() {
     const lightPreset = localStorage.getItem('rwb_theme_preset_light') || legacyPreset;
     const darkPreset = localStorage.getItem('rwb_theme_preset_dark') || legacyPreset;
     const contrastPct = Number(localStorage.getItem('rwb_contrast_pct')) || 100;
-    const glassOpacity = Number(localStorage.getItem('rwb_glass_opacity')) || 60;
+    const rawGlass = Number(localStorage.getItem('rwb_glass_opacity'));
+    const glassOpacity = Number.isFinite(rawGlass) && rawGlass >= 30 && rawGlass <= 100 ? rawGlass : 42;
     const rawUiFont = localStorage.getItem('rwb_ui_font') || 'system';
-    const rawMonoFont = localStorage.getItem('rwb_mono_font') || 'sf-mono';
+    const rawNumFont = localStorage.getItem('rwb_num_font') || localStorage.getItem('rwb_mono_font') || 'sans';
     const marketColor = localStorage.getItem('rwb_market_color') === 'intl' ? 'intl' : 'cn';
     const tabularNums = localStorage.getItem('rwb_tabular_nums') !== 'off';
     return {
       lightPreset,
       darkPreset,
       contrastPct: Math.min(130, Math.max(80, contrastPct)),
-      glassOpacity: Math.min(100, Math.max(50, glassOpacity)),
+      glassOpacity: Math.min(100, Math.max(30, glassOpacity)),
       uiFont: UI_FONT_MAP[rawUiFont] ? rawUiFont : 'system',
-      monoFont: MONO_FONT_MAP[rawMonoFont] ? rawMonoFont : 'sf-mono',
+      monoFont: MONO_FONT_MAP[rawNumFont] ? rawNumFont : 'sans',
       marketColor,
       tabularNums,
     };
@@ -596,9 +598,9 @@ function readExtraAppearance() {
       lightPreset: 'zinc',
       darkPreset: 'zinc',
       contrastPct: 100,
-      glassOpacity: 60,
+      glassOpacity: 42,
       uiFont: 'system',
-      monoFont: 'sf-mono',
+      monoFont: 'sans',
       marketColor: 'cn' as const,
       tabularNums: true,
     };
@@ -623,17 +625,25 @@ function applyExtraAppearance(next: {
   delete root.dataset.accent;
   root.dataset.marketColor = next.marketColor === 'intl' ? 'intl' : 'cn';
   root.dataset.tabularNums = next.tabularNums ? 'on' : 'off';
+  const contrastT = (next.contrastPct - 80) / 50;
   root.style.setProperty('--rwb-contrast-pct', `${next.contrastPct}%`);
-  root.style.setProperty('--rwb-glass-opacity', `${next.glassOpacity}%`);
+  root.style.setProperty('--rwb-line-mix', `${Math.round(5 + contrastT * 21)}%`);
+  root.style.setProperty('--rwb-control-line-mix', `${Math.round(10 + contrastT * 28)}%`);
+  root.style.setProperty('--rwb-muted-mix', `${Math.round(42 + contrastT * 36)}%`);
+  if (next.contrastPct !== 100) root.dataset.contrastCustom = 'on';
+  else delete root.dataset.contrastCustom;
   if (next.contrastPct <= 90) root.dataset.contrastLevel = 'low';
   else if (next.contrastPct >= 120) root.dataset.contrastLevel = 'high';
   else if (next.contrastPct >= 110) root.dataset.contrastLevel = 'medium';
   else delete root.dataset.contrastLevel;
+  root.style.setProperty('--rwb-glass-opacity', `${next.glassOpacity}%`);
+  const blurPx = next.glassOpacity >= 98 ? 0 : Math.round(24 - ((next.glassOpacity - 30) / 70) * 16);
+  root.style.setProperty('--rwb-glass-blur', `${blurPx}px`);
   const resolvedUiFont = UI_FONT_MAP[next.uiFont] || UI_FONT_MAP.system;
   root.style.fontFamily = resolvedUiFont;
   if (document.body) document.body.style.fontFamily = resolvedUiFont;
-  const resolvedMonoFont = MONO_FONT_MAP[next.monoFont] || MONO_FONT_MAP['sf-mono'];
-  root.style.setProperty('--font-mono', resolvedMonoFont);
+  const resolvedNumFont = MONO_FONT_MAP[next.monoFont] || MONO_FONT_MAP.sans;
+  root.style.setProperty('--font-num', resolvedNumFont);
   try {
     localStorage.setItem('rwb_theme_preset_light', next.lightPreset);
     localStorage.setItem('rwb_theme_preset_dark', next.darkPreset);
@@ -641,7 +651,7 @@ function applyExtraAppearance(next: {
     localStorage.setItem('rwb_contrast_pct', String(next.contrastPct));
     localStorage.setItem('rwb_glass_opacity', String(next.glassOpacity));
     localStorage.setItem('rwb_ui_font', next.uiFont);
-    localStorage.setItem('rwb_mono_font', next.monoFont);
+    localStorage.setItem('rwb_num_font', next.monoFont);
     localStorage.setItem('rwb_market_color', next.marketColor === 'intl' ? 'intl' : 'cn');
     localStorage.setItem('rwb_tabular_nums', next.tabularNums ? 'on' : 'off');
   } catch {
@@ -841,9 +851,9 @@ function AppearanceSettingsTab({
       lightPreset: 'zinc',
       darkPreset: 'zinc',
       contrastPct: 100,
-      glassOpacity: 60,
+      glassOpacity: 42,
       uiFont: 'system',
-      monoFont: 'sf-mono',
+      monoFont: 'sans',
       marketColor: 'cn',
       tabularNums: true,
     };
@@ -870,8 +880,8 @@ function AppearanceSettingsTab({
     }, 250);
   };
 
-  const resolveGlassTier = (pct: number): 'clear' | 'frosted' | 'solid' =>
-    pct >= 100 ? 'solid' : pct <= 65 ? 'clear' : 'frosted';
+  const resolveGlassTier = (pct: number): 'liquid' | 'frosted' | 'solid' =>
+    pct >= 98 ? 'solid' : pct <= 58 ? 'liquid' : 'frosted';
 
   const updateGlassFromSlider = (pct: number) => {
     setExtra((prev) => ({ ...prev, glassOpacity: pct }));
@@ -1107,10 +1117,11 @@ function AppearanceSettingsTab({
                 type="range"
                 min={80}
                 max={130}
-                step={5}
+                step={1}
                 className="rwb-sp-slider"
                 style={{ '--slider-pct': `${((extra.contrastPct - 80) / 50) * 100}%` } as Record<string, string>}
                 value={extra.contrastPct}
+                onDoubleClick={() => updateContrastFromSlider(100)}
                 onChange={(event) => {
                   updateContrastFromSlider(Number(event.target.value));
                 }}
@@ -1125,9 +1136,9 @@ function AppearanceSettingsTab({
                   毛玻璃不透明度
                 </label>
                 <FieldResetButton
-                  visible={extra.glassOpacity !== 60}
+                  visible={extra.glassOpacity !== 42}
                   label="毛玻璃不透明度"
-                  onClick={() => updateGlassFromSlider(60)}
+                  onClick={() => updateGlassFromSlider(42)}
                 />
               </div>
             </div>
@@ -1136,12 +1147,13 @@ function AppearanceSettingsTab({
               <input
                 id="appearance-glass-opacity-slider"
                 type="range"
-                min={50}
+                min={30}
                 max={100}
-                step={5}
+                step={1}
                 className="rwb-sp-slider"
-                style={{ '--slider-pct': `${((extra.glassOpacity - 50) / 50) * 100}%` } as Record<string, string>}
+                style={{ '--slider-pct': `${((extra.glassOpacity - 30) / 70) * 100}%` } as Record<string, string>}
                 value={extra.glassOpacity}
+                onDoubleClick={() => updateGlassFromSlider(42)}
                 onChange={(event) => {
                   updateGlassFromSlider(Number(event.target.value));
                 }}
@@ -1298,20 +1310,20 @@ function AppearanceSettingsTab({
             <div className="rwb-sp-row-top">
               <div className="rwb-sp-row-copy">
                 <div className="rwb-sp-title-with-reset">
-                  <span className="rwb-sp-row-title">等宽字体</span>
+                  <span className="rwb-sp-row-title">数字与行情字体</span>
                   <FieldResetButton
-                    visible={extra.monoFont !== 'sf-mono'}
-                    label="等宽字体"
-                    onClick={() => setExtra((prev) => ({ ...prev, monoFont: 'sf-mono' }))}
+                    visible={extra.monoFont !== 'sans'}
+                    label="数字与行情字体"
+                    onClick={() => setExtra((prev) => ({ ...prev, monoFont: 'sans' }))}
                   />
                 </div>
-                <span className="rwb-sp-row-desc">行情报价、财务数字、指标代码与终端日志（默认等宽对齐）。</span>
+                <span className="rwb-sp-row-desc">行情报价、代码、财务数字与 KPI（默认无衬线等宽对齐，代码块独立使用 SF Mono）。</span>
               </div>
               <div className="rwb-sp-row-control">
                 <SettingsSelect
                   id="appearance-monoFont"
                   name="monoFont"
-                  label="等宽字体"
+                  label="数字与行情字体"
                   value={extra.monoFont}
                   options={MONO_FONT_OPTIONS}
                   onChange={(value) => setExtra((prev) => ({ ...prev, monoFont: value }))}
@@ -1320,7 +1332,7 @@ function AppearanceSettingsTab({
             </div>
             <div
               className="rwb-sp-font-preview is-mono"
-              style={{ fontFamily: MONO_FONT_MAP[extra.monoFont] || MONO_FONT_MAP['sf-mono'] }}
+              style={{ fontFamily: MONO_FONT_MAP[extra.monoFont] || MONO_FONT_MAP.sans }}
             >
               <span>
                 600519.SH  1,528.40  <strong className="positive">+1.84%</strong>  PE(TTM) 21.6x

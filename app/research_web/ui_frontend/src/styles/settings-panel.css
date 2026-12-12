@@ -1092,20 +1092,20 @@
 .rwb-sp-slider-pill {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 3.5rem;
-  min-width: 3.5rem;
+  justify-content: flex-end;
+  width: 2.75rem;
+  min-width: 2.75rem;
   flex-shrink: 0;
-  height: 1.65rem;
+  height: 1.5rem;
   padding: 0;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  background: var(--sidebar);
-  color: var(--text);
-  font-family: var(--font-mono);
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-num, inherit);
   font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
-  font-weight: 500;
+  font-weight: var(--weight-normal);
   white-space: nowrap;
 }
 
@@ -1113,7 +1113,7 @@
 .rwb-sp-slider {
   -webkit-appearance: none;
   appearance: none;
-  width: 9.5rem;
+  width: 10.5rem;
   height: 0.25rem;
   min-height: 0;
   padding: 0;
@@ -1124,38 +1124,55 @@
     90deg,
     var(--accent) 0%,
     var(--accent) var(--slider-pct, 50%),
-    var(--control-line) var(--slider-pct, 50%),
-    var(--control-line) 100%
+    color-mix(in srgb, var(--text) 16%, transparent) var(--slider-pct, 50%),
+    color-mix(in srgb, var(--text) 16%, transparent) 100%
   );
   outline: none;
   cursor: pointer;
 }
 
+/* SL-3: T3 Code style hollow canvas-center accent ring thumb */
 .rwb-sp-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  inline-size: 0.9rem;
-  block-size: 0.9rem;
-  border-radius: 50%;
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  border-radius: var(--radius-pill);
   border: 2px solid var(--accent);
-  background: var(--surface);
-  box-shadow: 0 1px 2px oklch(0 0 0 / 0.2);
+  background: var(--canvas);
+  box-shadow: var(--shadow-sm);
   cursor: pointer;
-  transition: transform 120ms ease;
+  transition:
+    transform var(--glass-motion-fast, 140ms) var(--glass-spring, ease),
+    box-shadow var(--glass-motion-fast, 140ms) var(--glass-ease, ease);
 }
 
 .rwb-sp-slider::-webkit-slider-thumb:hover {
   transform: scale(1.12);
+  box-shadow: 0 0 0 0.25rem color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.rwb-sp-slider:active::-webkit-slider-thumb {
+  transform: scale(1.05);
+  box-shadow: 0 0 0 0.375rem color-mix(in srgb, var(--accent) 24%, transparent);
 }
 
 .rwb-sp-slider::-moz-range-thumb {
-  inline-size: 0.9rem;
-  block-size: 0.9rem;
-  border-radius: 50%;
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  border-radius: var(--radius-pill);
   border: 2px solid var(--accent);
-  background: var(--surface);
-  box-shadow: 0 1px 2px oklch(0 0 0 / 0.2);
+  background: var(--canvas);
+  box-shadow: var(--shadow-sm);
   cursor: pointer;
+  transition:
+    transform var(--glass-motion-fast, 140ms) var(--glass-spring, ease),
+    box-shadow var(--glass-motion-fast, 140ms) var(--glass-ease, ease);
+}
+
+.rwb-sp-slider::-moz-range-thumb:hover {
+  transform: scale(1.12);
+  box-shadow: 0 0 0 0.25rem color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 /* Settings panel typography live preview blocks */
