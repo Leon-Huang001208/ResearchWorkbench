@@ -576,9 +576,24 @@ function readExtraAppearance() {
     const legacyPreset = localStorage.getItem('rwb_theme_preset') || 'zinc';
     const lightPreset = localStorage.getItem('rwb_theme_preset_light') || legacyPreset;
     const darkPreset = localStorage.getItem('rwb_theme_preset_dark') || legacyPreset;
-    const contrastPct = Number(localStorage.getItem('rwb_contrast_pct')) || 100;
-    const rawGlass = Number(localStorage.getItem('rwb_glass_opacity'));
-    const glassOpacity = Number.isFinite(rawGlass) && rawGlass >= 22 && rawGlass <= 100 ? rawGlass : 42;
+    const rawContrastV2 = localStorage.getItem('rwb_contrast_v2');
+    const rawContrastLegacy = localStorage.getItem('rwb_contrast_pct');
+    let contrastPct = 50;
+    if (rawContrastV2 !== null && rawContrastV2 !== '' && Number.isFinite(Number(rawContrastV2))) {
+      contrastPct = Math.min(100, Math.max(0, Math.round(Number(rawContrastV2))));
+    } else if (rawContrastLegacy !== null && rawContrastLegacy !== '' && Number.isFinite(Number(rawContrastLegacy))) {
+      const legacyVal = Number(rawContrastLegacy);
+      contrastPct = legacyVal === 100 ? 50 : Math.min(100, Math.max(0, Math.round(((legacyVal - 80) / 50) * 100)));
+    }
+    const rawTransStr = localStorage.getItem('rwb_glass_transparency');
+    const rawLegacyOpacityStr = localStorage.getItem('rwb_glass_opacity');
+    let glassTransparency = 60;
+    if (rawTransStr !== null && rawTransStr !== '' && Number.isFinite(Number(rawTransStr))) {
+      glassTransparency = Math.min(100, Math.max(0, Math.round(Number(rawTransStr))));
+    } else if (rawLegacyOpacityStr !== null && rawLegacyOpacityStr !== '' && Number.isFinite(Number(rawLegacyOpacityStr))) {
+      const legacyOp = Math.min(100, Math.max(12, Number(rawLegacyOpacityStr)));
+      glassTransparency = Math.min(100, Math.max(0, Math.round(((100 - legacyOp) / 88) * 100)));
+    }
     const rawUiFont = localStorage.getItem('rwb_ui_font') || 'system';
     const rawNumFont = localStorage.getItem('rwb_num_font') || localStorage.getItem('rwb_mono_font') || 'sans';
     const marketColor = localStorage.getItem('rwb_market_color') === 'intl' ? 'intl' : 'cn';
@@ -586,8 +601,8 @@ function readExtraAppearance() {
     return {
       lightPreset,
       darkPreset,
-      contrastPct: Math.min(130, Math.max(80, contrastPct)),
-      glassOpacity: Math.min(100, Math.max(22, glassOpacity)),
+      contrastPct: Math.min(100, Math.max(0, contrastPct)),
+      glassTransparency,
       uiFont: UI_FONT_MAP[rawUiFont] ? rawUiFont : 'system',
       monoFont: MONO_FONT_MAP[rawNumFont] ? rawNumFont : 'sans',
       marketColor,
@@ -597,8 +612,8 @@ function readExtraAppearance() {
     return {
       lightPreset: 'zinc',
       darkPreset: 'zinc',
-      contrastPct: 100,
-      glassOpacity: 42,
+      contrastPct: 50,
+      glassTransparency: 60,
       uiFont: 'system',
       monoFont: 'sans',
       marketColor: 'cn' as const,
@@ -611,7 +626,7 @@ function applyExtraAppearance(next: {
   lightPreset: string;
   darkPreset: string;
   contrastPct: number;
-  glassOpacity: number;
+  glassTransparency: number;
   uiFont: string;
   monoFont: string;
   marketColor: string;
@@ -625,28 +640,29 @@ function applyExtraAppearance(next: {
   delete root.dataset.accent;
   root.dataset.marketColor = next.marketColor === 'intl' ? 'intl' : 'cn';
   root.dataset.tabularNums = next.tabularNums ? 'on' : 'off';
-  const contrastT = (next.contrastPct - 80) / 50;
-  root.style.setProperty('--rwb-contrast-pct', `${next.contrastPct}%`);
+  const contrastPct = Math.min(100, Math.max(0, Math.round(next.contrastPct)));
+  const contrastT = contrastPct / 100;
+  root.style.setProperty('--rwb-contrast-pct', `${contrastPct}%`);
   root.style.setProperty('--rwb-line-mix', `${Math.round(5 + contrastT * 21)}%`);
   root.style.setProperty('--rwb-control-line-mix', `${Math.round(10 + contrastT * 28)}%`);
-  root.style.setProperty('--rwb-muted-mix', `${Math.round(42 + contrastT * 36)}%`);
-  if (next.contrastPct !== 100) root.dataset.contrastCustom = 'on';
+  root.style.setProperty('--rwb-muted-mix', `${Math.round(44 + contrastT * 34)}%`);
+  if (contrastPct !== 50) root.dataset.contrastCustom = 'on';
   else delete root.dataset.contrastCustom;
-  if (next.contrastPct <= 90) root.dataset.contrastLevel = 'low';
-  else if (next.contrastPct >= 120) root.dataset.contrastLevel = 'high';
-  else if (next.contrastPct >= 110) root.dataset.contrastLevel = 'medium';
+  if (contrastPct <= 20) root.dataset.contrastLevel = 'low';
+  else if (contrastPct >= 80) root.dataset.contrastLevel = 'high';
+  else if (contrastPct >= 65) root.dataset.contrastLevel = 'medium';
   else delete root.dataset.contrastLevel;
-  const transparency = 100 - next.glassOpacity;
-  const t = Math.min(1, Math.max(0, transparency / 78));
-  root.style.setProperty('--rwb-glass-opacity', `${next.glassOpacity}%`);
-  root.style.setProperty('--rwb-glass-panel-opacity', `${Math.round(100 - t * 50)}%`);
-  root.style.setProperty('--rwb-glass-rail-opacity', `${Math.round(100 - t * 52)}%`);
-  root.style.setProperty('--rwb-glass-card-opacity', `${Math.round(100 - t * 58)}%`);
-  root.style.setProperty('--rwb-glass-blur', `${Math.round(t * 15)}px`);
+  const transparency = Math.min(100, Math.max(0, Math.round(next.glassTransparency)));
+  const t = transparency / 100;
+  const glassOpacity = Math.round(100 - t * 88);
+  root.style.setProperty('--rwb-glass-opacity', `${glassOpacity}%`);
+  root.style.setProperty('--rwb-glass-panel-opacity', `${Math.round(100 - t * 56)}%`);
+  root.style.setProperty('--rwb-glass-rail-opacity', `${Math.round(100 - t * 58)}%`);
+  root.style.setProperty('--rwb-glass-card-opacity', `${Math.round(100 - t * 64)}%`);
+  root.style.setProperty('--rwb-glass-blur', `${Math.round(t * 16)}px`);
   root.style.setProperty('--rwb-glass-sat', `${Math.round(100 + t * 120)}%`);
-  root.style.setProperty('--rwb-glass-bright', (1 + t * 0.07).toFixed(3));
-  root.style.setProperty('--rwb-glass-specular', (t * 0.24).toFixed(3));
-  root.dataset.glass = next.glassOpacity >= 100 ? 'solid' : next.glassOpacity <= 58 ? 'liquid' : 'frosted';
+  root.style.setProperty('--rwb-glass-bright', (1 + t * 0.06).toFixed(3));
+  root.dataset.glass = transparency <= 0 ? 'solid' : transparency >= 45 ? 'liquid' : 'frosted';
   const resolvedUiFont = UI_FONT_MAP[next.uiFont] || UI_FONT_MAP.system;
   root.style.fontFamily = resolvedUiFont;
   if (document.body) document.body.style.fontFamily = resolvedUiFont;
@@ -656,8 +672,10 @@ function applyExtraAppearance(next: {
     localStorage.setItem('rwb_theme_preset_light', next.lightPreset);
     localStorage.setItem('rwb_theme_preset_dark', next.darkPreset);
     localStorage.removeItem('rwb_accent_color');
-    localStorage.setItem('rwb_contrast_pct', String(next.contrastPct));
-    localStorage.setItem('rwb_glass_opacity', String(next.glassOpacity));
+    localStorage.setItem('rwb_contrast_v2', String(contrastPct));
+    localStorage.setItem('rwb_contrast_pct', String(Math.round(80 + contrastT * 50)));
+    localStorage.setItem('rwb_glass_transparency', String(transparency));
+    localStorage.setItem('rwb_glass_opacity', String(glassOpacity));
     localStorage.setItem('rwb_ui_font', next.uiFont);
     localStorage.setItem('rwb_num_font', next.monoFont);
     localStorage.setItem('rwb_market_color', next.marketColor === 'intl' ? 'intl' : 'cn');
@@ -888,8 +906,8 @@ function AppearanceSettingsTab({
     const defaultExtra = {
       lightPreset: 'zinc',
       darkPreset: 'zinc',
-      contrastPct: 100,
-      glassOpacity: 42,
+      contrastPct: 50,
+      glassTransparency: 60,
       uiFont: 'system',
       monoFont: 'sans',
       marketColor: 'cn',
@@ -904,7 +922,7 @@ function AppearanceSettingsTab({
 
   const updateContrastFromSlider = (pct: number) => {
     setExtra((prev) => ({ ...prev, contrastPct: pct }));
-    const nextContrast = pct >= 115 ? 'high' : 'standard';
+    const nextContrast = pct >= 75 ? 'high' : 'standard';
     if (contrastSyncTimerRef.current !== null) {
       window.clearTimeout(contrastSyncTimerRef.current);
     }
@@ -919,12 +937,12 @@ function AppearanceSettingsTab({
     }, 250);
   };
 
-  const resolveGlassTier = (pct: number): 'liquid' | 'frosted' | 'solid' =>
-    pct >= 100 ? 'solid' : pct <= 58 ? 'liquid' : 'frosted';
+  const resolveGlassTier = (transparencyPct: number): 'liquid' | 'frosted' | 'solid' =>
+    transparencyPct <= 0 ? 'solid' : transparencyPct >= 45 ? 'liquid' : 'frosted';
 
-  const updateGlassFromSlider = (pct: number) => {
-    setExtra((prev) => ({ ...prev, glassOpacity: pct }));
-    const nextGlass = resolveGlassTier(pct);
+  const updateGlassFromSlider = (transparencyPct: number) => {
+    setExtra((prev) => ({ ...prev, glassTransparency: transparencyPct }));
+    const nextGlass = resolveGlassTier(transparencyPct);
     if (glassSyncTimerRef.current !== null) {
       window.clearTimeout(glassSyncTimerRef.current);
     }
@@ -959,10 +977,10 @@ function AppearanceSettingsTab({
     appearance.contrast !== 'standard' ||
     extra.lightPreset !== 'zinc' ||
     extra.darkPreset !== 'zinc' ||
-    extra.contrastPct !== 100 ||
-    extra.glassOpacity !== 60 ||
+    extra.contrastPct !== 50 ||
+    extra.glassTransparency !== 60 ||
     extra.uiFont !== 'system' ||
-    extra.monoFont !== 'sf-mono' ||
+    extra.monoFont !== 'sans' ||
     extra.marketColor !== 'cn' ||
     !extra.tabularNums;
 
@@ -1144,9 +1162,9 @@ function AppearanceSettingsTab({
                   对比度
                 </label>
                 <FieldResetButton
-                  visible={extra.contrastPct !== 100}
+                  visible={extra.contrastPct !== 50}
                   label="对比度"
-                  onClick={() => updateContrastFromSlider(100)}
+                  onClick={() => updateContrastFromSlider(50)}
                 />
               </div>
             </div>
@@ -1155,13 +1173,13 @@ function AppearanceSettingsTab({
               <input
                 id="appearance-contrast-slider"
                 type="range"
-                min={80}
-                max={130}
+                min={0}
+                max={100}
                 step={1}
                 className="rwb-sp-slider"
-                style={{ '--slider-pct': `${((extra.contrastPct - 80) / 50) * 100}%` } as Record<string, string>}
+                style={{ '--slider-pct': `${extra.contrastPct}%` } as Record<string, string>}
                 value={extra.contrastPct}
-                onDoubleClick={() => updateContrastFromSlider(100)}
+                onDoubleClick={() => updateContrastFromSlider(50)}
                 onChange={(event) => {
                   updateContrastFromSlider(Number(event.target.value));
                 }}
@@ -1176,26 +1194,26 @@ function AppearanceSettingsTab({
                   透明度
                 </label>
                 <FieldResetButton
-                  visible={extra.glassOpacity !== 42}
+                  visible={extra.glassTransparency !== 60}
                   label="透明度"
-                  onClick={() => updateGlassFromSlider(42)}
+                  onClick={() => updateGlassFromSlider(60)}
                 />
               </div>
             </div>
             <div className="rwb-sp-row-control rwb-sp-slider-control">
-              <span className="rwb-sp-slider-pill">{100 - extra.glassOpacity}%</span>
+              <span className="rwb-sp-slider-pill">{extra.glassTransparency}%</span>
               <input
                 id="appearance-glass-opacity-slider"
                 type="range"
                 min={0}
-                max={78}
+                max={100}
                 step={1}
                 className="rwb-sp-slider"
-                style={{ '--slider-pct': `${((100 - extra.glassOpacity) / 78) * 100}%` } as Record<string, string>}
-                value={100 - extra.glassOpacity}
-                onDoubleClick={() => updateGlassFromSlider(42)}
+                style={{ '--slider-pct': `${extra.glassTransparency}%` } as Record<string, string>}
+                value={extra.glassTransparency}
+                onDoubleClick={() => updateGlassFromSlider(60)}
                 onChange={(event) => {
-                  updateGlassFromSlider(100 - Number(event.target.value));
+                  updateGlassFromSlider(Number(event.target.value));
                 }}
               />
             </div>

@@ -165,8 +165,8 @@
 
 - **键盘焦点（`:focus-visible`）**：全站统一 `2px solid color-mix(in srgb, var(--focus) 55%, transparent)` 柔和光环 + `outline-offset: 2px`（Zinc 下零蓝光）；`<dialog>` 内置 Focus Trap 与关闭后焦点恢复；严禁写 `outline: none` 不留替代焦点态。
 - **T3 Code 风格连续 1% 精细调节（`app/research_web/ui/theme.js` + `SettingsWorkbench.tsx`）**：
-  - **界面对比度**：`80% – 130%` 连续 1% 步进（默认 `100%`），通过 `--rwb-line-mix`、`--rwb-control-line-mix`、`--rwb-muted-mix` 与 `data-contrast-custom="on"` 实时线性调节边框、分割线与次级文字对比度（保留 `data-contrast="high"` 兼容高对比开关）；
-  - **透明度**：`0% – 78%` 连续 1% 步进（默认 `58%`，`0%` 为完全实色，数值越高越通透），单调平滑驱动 `--rwb-glass-opacity`、`--rwb-glass-blur`（`0–15px`）、`--rwb-glass-sat`（`100%–220%`）、`--rwb-glass-bright` 与对角镜面高光折射 `--rwb-glass-specular`（遮罩零预模糊，保证底层色彩真实折射）。
+  - **对比度**：`0% – 100%` 连续 1% 步进（默认 `50%`），通过 `--rwb-line-mix`、`--rwb-control-line-mix`、`--rwb-muted-mix` 与 `data-contrast-custom="on"` 实时线性调节分割线与次级文字对比度（保留 `data-contrast="high"` 兼容高对比开关）；
+  - **透明度**：`0% – 100%` 连续 1% 步进（默认 `60%`，`0%` 为完全实色，`100%` 为极透液态玻璃），单调平滑驱动 `--rwb-glass-opacity`（`100%–12%`）、`--rwb-glass-blur`（`0–16px`）、`--rwb-glass-sat`（`100%–220%`）与 `--rwb-glass-bright`（遮罩零预模糊、浮层零外边框）。
   - 滑块采用 **SL-3 规范**（4px 柔轨 + `--accent` 已滑段 + 14px 空心 `--canvas` 圆芯配 2px `--accent` 描边 + 无框等宽百分比读数 + 双击或点击 `↺` 一键复位）。
 - **4 档标准响应式断点与触控降级**：
   - **宽屏桌面** `@media (min-width: 87.5rem)`（`>= 1400px`）：网格最多 4 列，长文与详情区限制行宽 `<= 48rem` / `66ch`；
