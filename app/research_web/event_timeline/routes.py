@@ -1,10 +1,25 @@
 """Explicit authenticated event actions; generic trusted records remain server-only."""
 
 from fastapi import APIRouter, Query, Request
+from pydantic import BaseModel, Field
 
 from ..calendar_insights import CalendarInsightsService
 from ..store import StoreError
 from . import initial_batch, models, sources
+
+
+class CalendarBookmarkToggle(BaseModel):
+    item_id: str = Field(..., min_length=1, max_length=180)
+    title: str = Field("", max_length=200)
+    date: str = Field("", max_length=20)
+
+
+class CalendarCustomEventCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    date: str = Field(..., min_length=10, max_length=16)
+    category: str = Field("events", max_length=20)
+    stock_code: str = Field("", max_length=24)
+    notes: str = Field("", max_length=400)
 
 router = APIRouter(prefix="/api/research/events", tags=["events"])
 _calendar_insights = CalendarInsightsService()
@@ -50,10 +65,45 @@ async def timeline(
 async def calendar_feed(
     request: Request,
     anchor: str | None = Query(None, max_length=20),
+    view: str = Query("week", pattern="^(week|month)$"),
     refresh: bool = False,
 ):
     return await _calendar_insights.get_feed(
-        request.app.state.research, anchor_date=anchor, refresh=refresh
+        request.app.state.research, anchor_date=anchor, view=view, refresh=refresh
+    )
+
+
+@router.post("/calendar-bookmarks/toggle")
+async def calendar_bookmark_toggle(body: CalendarBookmarkToggle, request: Request):
+    try:
+        return _calendar_insights.user_store.toggle_bookmark(
+            request.app.state.research,
+            item_id=body.item_id,
+            snapshot={"title": body.title, "date": body.date},
+        )
+    except ValueError as exc:
+        raise StoreError(str(exc), "calendar_bookmark_invalid", 400) from exc
+
+
+@router.post("/calendar-custom")
+async def calendar_custom_create(body: CalendarCustomEventCreate, request: Request):
+    try:
+        return _calendar_insights.user_store.add_custom_event(
+            request.app.state.research,
+            title=body.title,
+            date_iso=body.date,
+            category=body.category,
+            stock_code=body.stock_code,
+            notes=body.notes,
+        )
+    except ValueError as exc:
+        raise StoreError(str(exc), "calendar_custom_invalid", 400) from exc
+
+
+@router.delete("/calendar-custom/{event_id}")
+async def calendar_custom_delete(event_id: str, request: Request):
+    return _calendar_insights.user_store.delete_custom_event(
+        request.app.state.research, event_id=event_id
     )
 
 

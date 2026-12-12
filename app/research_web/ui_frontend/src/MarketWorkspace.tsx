@@ -1611,7 +1611,7 @@ const MacroEventsCard = memo(function MacroEventsCard({
     <section className="rwb-mkt-card" data-mkt-slot="dash-events">
       <div className="rwb-mkt-sec-head">
         <h2>宏观日程</h2>
-        <a className="rwb-mkt-sec-link" href="#/market?view=calendar">日历 →</a>
+        <a className="rwb-mkt-sec-link" href="#/intel/timeline">财经日历 →</a>
       </div>
       <div className="rwb-mkt-ev-list">
         {displayEvents.length ? (

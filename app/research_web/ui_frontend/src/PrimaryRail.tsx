@@ -49,7 +49,6 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
       { id: 'ranking', label: '综合排名', href: '#/market?view=ranking', icon: 'candles' },
       { id: 'sectors', label: '板块与情绪', href: '#/market?view=sectors', icon: 'network' },
       { id: 'macro', label: '宏观与择时', href: '#/market?view=macro', icon: 'globe' },
-      { id: 'calendar', label: '财经日历', href: '#/market?view=calendar', icon: 'calendarClock' },
     ],
   },
   {
@@ -68,7 +67,7 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
       { id: 'discovery', label: '实时资讯', href: '#/intel/discovery', icon: 'radar' },
       { id: 'hot', label: '热点洞察', href: '#/intel/hot', icon: 'flame' },
       { id: 'search', label: '研究洞察', href: '#/intel/search', icon: 'search' },
-      { id: 'timeline', label: '事件日历', href: '#/intel/timeline', icon: 'calendarClock' },
+      { id: 'timeline', label: '财经日历', href: '#/intel/timeline', icon: 'calendarClock' },
     ],
   },
   {

@@ -30,7 +30,7 @@ export const settingsSections = Object.freeze([
 ]);
 
 export const intelTabs = [
-  ['timeline', '事件日历'],
+  ['timeline', '财经日历'],
 ];
 
 export const assetTabs = [
@@ -48,5 +48,4 @@ export const marketTabs = [
   ['ranking', '综合排名', '#/market?view=ranking'],
   ['sectors', '板块与情绪', '#/market?view=sectors'],
   ['macro', '宏观与择时', '#/market?view=macro'],
-  ['calendar', '财经日历', '#/market?view=calendar'],
 ];

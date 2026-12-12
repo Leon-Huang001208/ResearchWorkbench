@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import calendar as py_calendar
 import copy
 import json
 import re
@@ -12,6 +13,17 @@ from typing import Any
 
 from core.observability import get_logger
 
+from .calendar_sources import (
+    CalendarUserStore,
+    _cache_dir_from_research,
+    _extract_watchlist_sets,
+    compute_surprise_direction,
+    curated_major_event_items,
+    fetch_baidu_calendar,
+    fetch_cls_calendar,
+    fetch_eastmoney_calendar,
+    fetch_public_holidays_cn_us_hk,
+)
 from .discovery.sources import safe_url, string
 
 log = get_logger(__name__)
@@ -236,6 +248,94 @@ def parse_week_anchor(raw: str | None, *, fallback: date | None = None) -> date:
 def week_bounds(anchor: date) -> tuple[date, date]:
     monday = anchor - timedelta(days=anchor.weekday())
     return monday, monday + timedelta(days=6)
+
+
+def month_grid_bounds(anchor: date) -> tuple[date, date, date, date]:
+    """Return (grid_start_mon, grid_end_sun, month_first, month_last)."""
+    month_first = anchor.replace(day=1)
+    last_dom = py_calendar.monthrange(anchor.year, anchor.month)[1]
+    month_last = anchor.replace(day=last_dom)
+    grid_start = month_first - timedelta(days=month_first.weekday())
+    grid_end = month_last + timedelta(days=6 - month_last.weekday())
+    return grid_start, grid_end, month_first, month_last
+
+
+def _enrich_unified_fields(
+    item: dict[str, Any],
+    *,
+    bookmarked_ids: set[str],
+    now_bj: datetime,
+) -> dict[str, Any]:
+    """Guarantee every item has unified fields for the revamped Calendar UI."""
+    cat = str(item.get("category") or "macro")
+    if cat == "exchange":
+        cat = "holidays"
+        item["category"] = "holidays"
+    if not item.get("sub_category"):
+        item["sub_category"] = (
+            "节假休市"
+            if cat == "holidays"
+            else "财报" if cat == "company" else "产业大会" if cat == "events" else "宏观数据"
+        )
+    if not item.get("kind_badge"):
+        item["kind_badge"] = (
+            "休市"
+            if cat == "holidays"
+            else "公司" if cat == "company" else "活动" if cat == "events" else "宏观"
+        )
+    if cat == "macro":
+        if not item.get("surprise_direction"):
+            item["surprise_direction"] = compute_surprise_direction(
+                item.get("actual"), item.get("forecast"), item.get("previous")
+            )
+        if not item.get("metric_primary"):
+            item["metric_primary"] = item.get("actual") or "待公布"
+        if not item.get("metric_secondary"):
+            if item.get("forecast"):
+                item["metric_secondary"] = f"预期 {item['forecast']}"
+            elif item.get("previous"):
+                item["metric_secondary"] = f"前值 {item['previous']}"
+            else:
+                item["metric_secondary"] = ""
+    else:
+        item.setdefault("surprise_direction", "flat")
+        if not item.get("metric_primary"):
+            item["metric_primary"] = (
+                item.get("stock_code")
+                or item.get("sector_tag")
+                or item.get("holiday_badge")
+                or item.get("kind_badge")
+                or ""
+            )
+        item.setdefault("metric_secondary", "")
+
+    # Imminent countdown label for today's unreleased timed items (e.g. "2h 后" / "45m 后")
+    item["imminent_label"] = ""
+    if (
+        cat == "macro"
+        and item.get("date") == now_bj.date().isoformat()
+        and not item.get("actual")
+        and isinstance(item.get("time_label"), str)
+        and len(item["time_label"]) == 5
+        and ":" in item["time_label"]
+    ):
+        try:
+            hh, mm = int(item["time_label"][:2]), int(item["time_label"][3:5])
+            target_dt = now_bj.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            diff_min = int((target_dt - now_bj).total_seconds() // 60)
+            if 0 < diff_min <= 720:
+                if diff_min >= 60:
+                    item["imminent_label"] = f"{diff_min // 60}h 后"
+                else:
+                    item["imminent_label"] = f"{diff_min}m 后"
+        except ValueError:
+            pass
+
+    item["bookmarked"] = str(item.get("id") or "") in bookmarked_ids or bool(item.get("bookmarked"))
+    item.setdefault("is_custom", False)
+    item.setdefault("holiday_badge", "")
+    item.setdefault("sector_tag", "")
+    return item
 
 
 def _normalize_importance(raw: Any, title: str = "") -> str:
@@ -575,22 +675,45 @@ def build_calendar_feed_response(
     anchor: date,
     today: date,
     sources_status: list[dict[str, Any]],
+    view: str = "week",
+    bookmarked_ids: set[str] | None = None,
     retrieved_at: str | None = None,
 ) -> dict[str, Any]:
+    view_mode = "month" if str(view).lower() == "month" else "week"
     monday, sunday = week_bounds(anchor)
-    start_iso = monday.isoformat()
-    end_iso = sunday.isoformat()
+    grid_start, grid_end, month_first, month_last = month_grid_bounds(anchor)
+    range_start = grid_start if view_mode == "month" else monday
+    range_end = grid_end if view_mode == "month" else sunday
+    start_iso = range_start.isoformat()
+    end_iso = range_end.isoformat()
     today_iso = today.isoformat()
     horizon_iso = (today + timedelta(days=60)).isoformat()
+    now_bj = datetime.now(UTC) + BEIJING_OFFSET
+    bm_set = bookmarked_ids or set()
 
-    # Deduplicate by (date, normalized title)
+    # Enrich & deduplicate by (date, category, normalized title) — prefer richer items (actual/forecast/baidu)
+    def _quality(it: dict[str, Any]) -> int:
+        score = 0
+        if it.get("is_custom"):
+            score += 100
+        if it.get("actual"):
+            score += 4
+        if it.get("forecast"):
+            score += 2
+        if it.get("previous"):
+            score += 1
+        if any("\u4e00" <= ch <= "\u9fff" for ch in str(it.get("title") or "")):
+            score += 2
+        return score
+
+    enriched = [_enrich_unified_fields(dict(it), bookmarked_ids=bm_set, now_bj=now_bj) for it in all_items]
+    enriched.sort(key=_quality, reverse=True)
+
     deduped: list[dict[str, Any]] = []
-    seen_keys: set[tuple[str, str]] = set()
-    for item in all_items:
-        key = (
-            item.get("date", ""),
-            "".join(ch for ch in str(item.get("title", "")).casefold() if ch.isalnum())[:50],
-        )
+    seen_keys: set[tuple[str, str, str]] = set()
+    for item in enriched:
+        norm_title = "".join(ch for ch in str(item.get("title", "")).casefold() if ch.isalnum())[:42]
+        key = (item.get("date", ""), item.get("category", ""), norm_title)
         if key in seen_keys:
             continue
         seen_keys.add(key)
@@ -600,60 +723,110 @@ def build_calendar_feed_response(
     deduped.sort(
         key=lambda x: (
             x.get("date") or "",
-            x.get("time_label") or "99:99",
+            "00:00" if x.get("time_label") in {"全天", "开盘", "早盘"} else (x.get("time_label") or "99:99"),
             imp_rank.get(x.get("importance") or "medium", 1),
             x.get("title") or "",
         )
     )
 
-    week_items = [x for x in deduped if start_iso <= (x.get("date") or "") <= end_iso]
+    # In range items (plus upcoming holidays when user switches to 'holidays' tab)
+    range_items = [x for x in deduped if start_iso <= (x.get("date") or "") <= end_iso]
+    # Also attach upcoming 90-day holidays so the "休市" tab is never empty in non-holiday weeks
+    hol_horizon_iso = (today + timedelta(days=90)).isoformat()
+    upcoming_holidays = [
+        x
+        for x in deduped
+        if x.get("category") == "holidays"
+        and today_iso <= (x.get("date") or "") <= hol_horizon_iso
+    ]
+
     by_day: dict[str, list[dict[str, Any]]] = {}
-    for x in week_items:
+    for x in range_items:
         by_day.setdefault(x["date"], []).append(x)
 
+    total_span_days = (range_end - range_start).days + 1
     days: list[dict[str, Any]] = []
-    for offset in range(7):
-        d = monday + timedelta(days=offset)
+    for offset in range(total_span_days):
+        d = range_start + timedelta(days=offset)
         d_iso = d.isoformat()
         day_rows = by_day.get(d_iso, [])
+        hol_badges = [r.get("holiday_badge") for r in day_rows if r.get("holiday_badge")]
+        uniq_hol = list(dict.fromkeys(b for b in hol_badges if b))
+        holiday_badge = "/".join(uniq_hol[:2])
+        # Build top 2 short highlights for Month Grid cells
+        highlights: list[dict[str, str]] = []
+        if holiday_badge:
+            highlights.append({"label": holiday_badge, "tone": "holiday"})
+        for r in day_rows:
+            if len(highlights) >= 2:
+                break
+            if r.get("category") == "holidays":
+                continue
+            if r.get("importance") == "high" or r.get("is_watchlist") or r.get("is_custom"):
+                short = string(r.get("title"), 12)
+                tone = "watchlist" if r.get("is_watchlist") else ("high" if r.get("importance") == "high" else "event")
+                highlights.append({"label": short, "tone": tone})
         days.append(
             {
                 "date": d_iso,
+                "day_num": d.day,
                 "label": f"{d.month:02d}/{d.day:02d}",
                 "weekday": _WEEKDAY_ZH[d.weekday()],
+                "in_month": month_first <= d <= month_last,
                 "is_today": d_iso == today_iso,
                 "total": len(day_rows),
                 "high_count": sum(1 for r in day_rows if r.get("importance") == "high"),
-                "watchlist_count": sum(1 for r in day_rows if r.get("is_watchlist")),
+                "watchlist_count": sum(1 for r in day_rows if r.get("is_watchlist") or r.get("bookmarked")),
+                "holiday_badge": holiday_badge,
+                "highlights": highlights,
             }
         )
 
+    # Upcoming 60-day high-impact countdown (prioritize FOMC/CPI/Holidays/Major Conferences/Custom)
     upcoming_highlights: list[dict[str, Any]] = []
+    seen_cd: set[tuple[str, str]] = set()
     for item in deduped:
         d_iso = item.get("date") or ""
-        if today_iso <= d_iso <= horizon_iso and (
-            item.get("importance") == "high" or item.get("is_watchlist")
-        ):
-            try:
-                delta = (date.fromisoformat(d_iso) - today).days
-            except ValueError:
-                delta = 0
-            upcoming_highlights.append({**item, "days_until": delta})
-        if len(upcoming_highlights) >= 8:
+        if not (today_iso <= d_iso <= horizon_iso):
+            continue
+        is_cd_worthy = (
+            item.get("importance") == "high"
+            or item.get("category") == "holidays"
+            or item.get("is_watchlist")
+            or item.get("is_custom")
+        )
+        if not is_cd_worthy:
+            continue
+        cd_key = (d_iso, item.get("category") or "")
+        if item.get("category") == "macro" and cd_key in seen_cd:
+            # Keep at most 1 top macro highlight per day in countdown
+            continue
+        seen_cd.add(cd_key)
+        try:
+            delta = (date.fromisoformat(d_iso) - today).days
+        except ValueError:
+            delta = 0
+        upcoming_highlights.append({**item, "days_until": delta})
+        if len(upcoming_highlights) >= 6:
             break
 
     return {
+        "view": view_mode,
         "anchor_date": anchor.isoformat(),
         "today": today_iso,
-        "week_start": start_iso,
-        "week_end": end_iso,
+        "week_start": monday.isoformat(),
+        "week_end": sunday.isoformat(),
+        "range_start": start_iso,
+        "range_end": end_iso,
+        "month_label": f"{anchor.year} 年 {anchor.month} 月",
         "days": days,
-        "items": week_items,
+        "items": range_items,
+        "upcoming_holidays": upcoming_holidays,
         "upcoming_highlights": upcoming_highlights,
         "summary": {
-            "week_total": len(week_items),
-            "week_high": sum(1 for x in week_items if x.get("importance") == "high"),
-            "week_watchlist": sum(1 for x in week_items if x.get("is_watchlist")),
+            "week_total": len(range_items),
+            "week_high": sum(1 for x in range_items if x.get("importance") == "high"),
+            "week_watchlist": sum(1 for x in range_items if x.get("is_watchlist") or x.get("bookmarked")),
             "total_loaded": len(deduped),
         },
         "sources_status": sources_status,
@@ -662,39 +835,53 @@ def build_calendar_feed_response(
 
 
 class CalendarInsightsService:
-    """Bounded multi-source calendar aggregator with memory cache and disk fallback."""
+    """Bounded multi-source calendar aggregator with memory cache, disk fallback & user store."""
 
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
-        self._raw_cache: tuple[float, list[dict[str, Any]], list[dict[str, Any]]] | None = None
+        self._raw_cache: dict[str, tuple[float, list[dict[str, Any]], list[dict[str, Any]]]] = {}
+        self.user_store = CalendarUserStore()
 
     async def get_feed(
         self,
         research: Any,
         *,
         anchor_date: str | None = None,
+        view: str = "week",
         refresh: bool = False,
     ) -> dict[str, Any]:
         today = beijing_today()
         anchor = parse_week_anchor(anchor_date, fallback=today)
+        view_mode = "month" if str(view).lower() == "month" else "week"
+        monday, sunday = week_bounds(anchor)
+        grid_start, grid_end, _, _ = month_grid_bounds(anchor)
+        fetch_start = (grid_start if view_mode == "month" else monday)
+        fetch_end = (grid_end if view_mode == "month" else sunday)
+        cache_key = f"{view_mode}:{fetch_start.isoformat()}:{fetch_end.isoformat()}"
+        bm_ids, custom_items = self.user_store.read_state(research)
 
         async with self._lock:
+            cached_entry = self._raw_cache.get(cache_key)
             if (
-                self._raw_cache is not None
+                cached_entry is not None
                 and not refresh
-                and time.monotonic() - self._raw_cache[0] < CACHE_SECONDS
+                and time.monotonic() - cached_entry[0] < CACHE_SECONDS
             ):
-                cached_items, cached_sources = self._raw_cache[1], self._raw_cache[2]
+                cached_items, cached_sources = cached_entry[1], cached_entry[2]
                 return build_calendar_feed_response(
-                    all_items=copy.deepcopy(cached_items),
+                    all_items=[*copy.deepcopy(cached_items), *copy.deepcopy(custom_items)],
                     anchor=anchor,
                     today=today,
+                    view=view_mode,
+                    bookmarked_ids=bm_ids,
                     sources_status=copy.deepcopy(cached_sources),
                 )
 
         datahub = getattr(research, "datahub", None)
         store = getattr(research, "store", None)
         event_tl = getattr(research, "event_timeline", None)
+        cache_dir = _cache_dir_from_research(research)
+        full_wl, bare_wl = _extract_watchlist_sets(store)
 
         async def _fetch_forexfactory() -> tuple[list[dict[str, Any]], dict[str, Any]]:
             if datahub is None or not hasattr(datahub, "query_system"):
@@ -712,7 +899,7 @@ class CalendarInsightsService:
                     "calendar",
                     "get_economic_calendar",
                     {"scope": "forexfactory", "start_date": ff_start, "end_date": ff_end},
-                    refresh=True,
+                    refresh=refresh,
                 )
                 rows: list[dict[str, Any]] = []
                 ds_id = res.get("dataset_id")
@@ -731,7 +918,7 @@ class CalendarInsightsService:
                         "calendar",
                         "get_economic_calendar",
                         {"scope": "trading_economics"},
-                        refresh=True,
+                        refresh=refresh,
                     )
                     te_rows: list[dict[str, Any]] = []
                     te_ds = te_res.get("dataset_id")
@@ -768,7 +955,7 @@ class CalendarInsightsService:
                         "calendar",
                         "get_economic_calendar",
                         {"scope": "official_schedule", "source_id": src_id},
-                        refresh=True,
+                        refresh=refresh,
                     )
                     rows: list[dict[str, Any]] = []
                     ds_id = res.get("dataset_id")
@@ -825,14 +1012,19 @@ class CalendarInsightsService:
                 }
             targets = _watchlist_cn_targets(store)
             if not targets:
-                targets = [("600519.SH", "贵州茅台")]
+                return [], {
+                    "id": "watchlist_disclosures",
+                    "label": "自选公司大事",
+                    "status": "empty",
+                    "count": 0,
+                }
 
             async def _one_stock(code: str, name: str) -> list[dict[str, Any]]:
                 res = await datahub.query_system(
                     "discovery",
                     "search_announcements",
                     {"asset": code, "view": "disclosure_list", "page": 1},
-                    refresh=True,
+                    refresh=refresh,
                 )
                 if not res.get("data_success"):
                     return []
@@ -861,11 +1053,40 @@ class CalendarInsightsService:
                 "count": len(collected),
             }
 
-        (ff_items, ff_st), (off_items, off_st), (wl_items, wl_st) = await asyncio.gather(
+        holiday_years = {today.year, anchor.year, (today + timedelta(days=90)).year}
+        results = await asyncio.gather(
+            fetch_baidu_calendar(
+                cache_dir,
+                start_iso=fetch_start.isoformat(),
+                end_iso=fetch_end.isoformat(),
+                full_wl=full_wl,
+                bare_wl=bare_wl,
+                refresh=refresh,
+            ),
+            fetch_eastmoney_calendar(
+                cache_dir,
+                start_iso=fetch_start.isoformat(),
+                end_iso=fetch_end.isoformat(),
+                full_wl=full_wl,
+                bare_wl=bare_wl,
+                refresh=refresh,
+            ),
+            fetch_cls_calendar(cache_dir, anchor=anchor, refresh=refresh),
+            fetch_public_holidays_cn_us_hk(cache_dir, years=holiday_years, refresh=refresh),
             _fetch_forexfactory(),
             _fetch_official(),
             _fetch_watchlist_events(),
+            return_exceptions=True,
         )
+
+        fetched_items: list[dict[str, Any]] = []
+        sources_status: list[dict[str, Any]] = []
+        for res in results:
+            if isinstance(res, tuple) and len(res) == 2:
+                fetched_items.extend(res[0])
+                sources_status.append(res[1])
+            elif isinstance(res, Exception):
+                log.warning("calendar_insights_source_exception", error_type=type(res).__name__)
 
         tl_items: list[dict[str, Any]] = []
         if event_tl is not None and hasattr(event_tl, "timeline"):
@@ -877,22 +1098,36 @@ class CalendarInsightsService:
             except Exception as exc:  # noqa: BLE001
                 log.warning("calendar_insights_timeline_failed", error_type=type(exc).__name__)
 
-        tl_st = {
-            "id": "event_timeline",
-            "label": "本地事件库",
-            "status": "ready" if tl_items else "empty",
-            "count": len(tl_items),
-        }
+        sources_status.append(
+            {
+                "id": "event_timeline",
+                "label": "本地事件库",
+                "status": "ready" if tl_items else "empty",
+                "count": len(tl_items),
+            }
+        )
 
-        all_items = [*ff_items, *off_items, *wl_items, *tl_items]
-        sources_status = [ff_st, off_st, wl_st, tl_st]
+        curated = curated_major_event_items()
+        base_items = [*fetched_items, *tl_items, *curated]
         async with self._lock:
-            self._raw_cache = (time.monotonic(), all_items, sources_status)
+            self._raw_cache[cache_key] = (time.monotonic(), base_items, sources_status)
+            # Bound cache entries to 12 windows
+            if len(self._raw_cache) > 12:
+                oldest_key = min(self._raw_cache, key=lambda k: self._raw_cache[k][0])
+                self._raw_cache.pop(oldest_key, None)
 
-        log.info("calendar_insights_loaded", total=len(all_items), anchor=anchor.isoformat())
+        all_items = [*base_items, *custom_items]
+        log.info(
+            "calendar_insights_loaded",
+            total=len(all_items),
+            anchor=anchor.isoformat(),
+            view=view_mode,
+        )
         return build_calendar_feed_response(
             all_items=copy.deepcopy(all_items),
             anchor=anchor,
             today=today,
+            view=view_mode,
+            bookmarked_ids=bm_ids,
             sources_status=copy.deepcopy(sources_status),
         )
