@@ -2094,9 +2094,9 @@ a.framework-card:hover, a.framework-card:focus-visible { border-color: var(--con
     gap: var(--space-2);
     min-height: var(--space-8);
     padding: 0 var(--space-2-5);
-    border: 1px solid var(--line);
+    border: 1px solid transparent;
     border-radius: var(--radius-md);
-    background-color: var(--surface);
+    background-color: color-mix(in srgb, var(--text) 4.8%, transparent);
     background-image: none;
     color: var(--text);
     font-size: var(--text-xs);
@@ -2166,16 +2166,16 @@ a.framework-card:hover, a.framework-card:focus-visible { border-color: var(--con
   #app .app-shell .rwb-settings-modal select:where(:not([multiple]):not([size]):not(.rwb-sr-only))::picker(select),
   dialog select:where(:not([multiple]):not([size]):not(.rwb-sr-only))::picker(select) {
     appearance: base-select;
-    margin-block-start: var(--space-1);
+    margin-block-start: 0;
     min-inline-size: anchor-size(width);
-    padding: var(--space-1);
-    border: 1px solid var(--control-line);
-    border-radius: var(--radius-md);
-    background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 85%), transparent);
-    -webkit-backdrop-filter: blur(1rem) saturate(1.15);
-    backdrop-filter: blur(1rem) saturate(1.15);
+    padding: 3px;
+    border: 0;
+    border-radius: var(--radius-menu);
+    background: color-mix(in srgb, var(--surface) max(var(--rwb-glass-opacity, 42%), 76%), transparent);
+    -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 1.375rem)) saturate(1.85);
+    backdrop-filter: blur(var(--rwb-glass-blur, 1.375rem)) saturate(1.85);
     color: var(--text);
-    box-shadow: var(--shadow);
+    box-shadow: var(--glass-rim), var(--glass-shadow);
   }
 
   :root[data-glass='solid'] #app .app-shell select:where(:not([multiple]):not([size]):not(.rwb-sr-only))::picker(select),
@@ -2183,6 +2183,8 @@ a.framework-card:hover, a.framework-card:focus-visible { border-color: var(--con
   :root[data-glass='solid'] #app .app-shell .rwb-settings-modal select:where(:not([multiple]):not([size]):not(.rwb-sr-only))::picker(select),
   :root[data-glass='solid'] dialog select:where(:not([multiple]):not([size]):not(.rwb-sr-only))::picker(select) {
     background: var(--surface);
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow-md);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -2420,7 +2422,59 @@ dialog input[type='checkbox']:where(:not([role='switch']):not(.rwb-sr-only):not(
   block-size: 2px;
   border-radius: var(--radius-pill);
 }
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E") center / contain no-repeat;
+
+/* Unified borderless geometric-core radio inputs */
+#app .app-shell input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)),
+dialog input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)) {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-grid;
+  place-content: center;
+  inline-size: 0.9375rem;
+  block-size: 0.9375rem;
+  min-width: 0.9375rem;
+  min-height: 0.9375rem;
+  padding: 0;
+  margin: 0;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: color-mix(in srgb, var(--text) 9%, transparent);
+  vertical-align: middle;
+  cursor: pointer;
+  transition: background-color var(--glass-motion-fast) var(--glass-ease);
+}
+
+#app .app-shell input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only))::before,
+dialog input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only))::before {
+  content: '';
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent);
+  transform: scale(0);
+  transition: transform var(--glass-motion-fast) var(--glass-spring);
+}
+
+#app .app-shell input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)):hover:not(:disabled),
+dialog input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)):hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--text) 14%, transparent);
+}
+
+#app .app-shell input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)):checked,
+dialog input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)):checked {
+  background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+#app .app-shell input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)):checked::before,
+dialog input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)):checked::before {
+  transform: scale(1);
+}
+
+#app .app-shell input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)):focus-visible,
+dialog input[type='radio']:where(:not(.rwb-sr-only):not(.sr-only)):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 #app .app-shell input[type='checkbox']:where(:not([role='switch']):not(.rwb-sr-only):not(.sr-only)):focus-visible,

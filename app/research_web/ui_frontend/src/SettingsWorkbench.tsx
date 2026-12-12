@@ -678,14 +678,20 @@ function SettingsSelect({
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const activeOption = options.find(([optVal]) => optVal === value) || options[0];
+  const activeIndex = Math.max(0, options.findIndex(([optVal]) => optVal === value));
+  const activeOption = options[activeIndex] || options[0];
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const gliderIndex = hoveredIndex !== null ? hoveredIndex : activeIndex;
 
   useEffect(() => {
     if (disabled) setOpen(false);
   }, [disabled]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setHoveredIndex(null);
+      return;
+    }
     const onPointerDown = (event: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
         setOpen(false);
@@ -695,6 +701,16 @@ function SettingsSelect({
       if (event.key === 'Escape') {
         event.stopPropagation();
         setOpen(false);
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setHoveredIndex((prev) => ((prev !== null ? prev : activeIndex) + 1) % options.length);
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setHoveredIndex((prev) => ((prev !== null ? prev : activeIndex) - 1 + options.length) % options.length);
+      } else if (event.key === 'Enter' && hoveredIndex !== null && options[hoveredIndex]) {
+        event.preventDefault();
+        onChange(options[hoveredIndex][0]);
+        setOpen(false);
       }
     };
     document.addEventListener('mousedown', onPointerDown);
@@ -703,7 +719,7 @@ function SettingsSelect({
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [open]);
+  }, [open, activeIndex, hoveredIndex, options, onChange]);
 
   return (
     <div ref={rootRef} className={`rwb-sp-dropdown${open ? ' is-open' : ''}`}>
@@ -738,8 +754,20 @@ function SettingsSelect({
         <ShellIcon name="chevron" className="rwb-sp-dropdown-chevron" />
       </button>
       {open ? (
-        <div className="rwb-sp-dropdown-menu" role="listbox" aria-label={label}>
-          {options.map(([optVal, optLabel]) => {
+        <div
+          className="rwb-sp-dropdown-menu"
+          role="listbox"
+          aria-label={label}
+          onMouseLeave={() => setHoveredIndex(null)}
+        >
+          <span
+            className="rwb-sp-dropdown-glider"
+            aria-hidden="true"
+            style={{
+              transform: `translateY(calc(${gliderIndex} * (1.75rem + 2px)))`,
+            }}
+          />
+          {options.map(([optVal, optLabel], idx) => {
             const selected = optVal === value;
             return (
               <button
@@ -748,6 +776,8 @@ function SettingsSelect({
                 role="option"
                 aria-selected={selected}
                 className={`rwb-sp-dropdown-option${selected ? ' is-selected' : ''}`}
+                onMouseEnter={() => setHoveredIndex(idx)}
+                onFocus={() => setHoveredIndex(idx)}
                 onClick={() => {
                   onChange(optVal);
                   setOpen(false);
