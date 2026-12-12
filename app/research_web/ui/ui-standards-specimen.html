@@ -92,9 +92,11 @@
     .sp-pill-btn:hover { background: var(--hover); color: var(--text); }
     .sp-pill-btn:active { transform: scale(0.96); }
     .sp-pill-btn[aria-pressed='true'] {
-      background: color-mix(in srgb, var(--text) 10%, transparent);
+      background: transparent;
       color: var(--text);
+      font-weight: 600;
     }
+    .sp-pill-btn[aria-pressed='true']:hover { background: var(--hover); }
     .sp-swatch {
       width: 0.625rem;
       height: 0.625rem;
