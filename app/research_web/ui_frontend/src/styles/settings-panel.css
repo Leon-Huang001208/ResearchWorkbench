@@ -3954,23 +3954,43 @@ svg.rwb-sp-channel-quick-icon {
 }
 
 .rwb-sp-subevidence {
-  border-top: 1px solid var(--line);
-  padding: var(--space-2-5) var(--space-4);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: var(--space-1) 0 var(--space-2);
 }
 
 .rwb-sp-subevidence > summary {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
+  padding: var(--space-1) 0;
   cursor: pointer;
   list-style: none;
   font-size: var(--text-xs);
   color: var(--muted);
+  user-select: none;
+  transition: color 120ms ease;
+}
+
+.rwb-sp-subevidence > summary:hover {
+  color: var(--text);
 }
 
 .rwb-sp-subevidence > summary::-webkit-details-marker {
   display: none;
+}
+
+.rwb-sp-subevidence-chevron {
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
+  color: var(--muted);
+  transition: transform 140ms ease, color 140ms ease;
+}
+
+.rwb-sp-subevidence[open] > summary .rwb-sp-subevidence-chevron {
+  transform: rotate(180deg);
+  color: var(--text);
 }
 
 .rwb-sp-subevidence-pills {
@@ -3993,14 +4013,60 @@ svg.rwb-sp-channel-quick-icon {
 }
 
 .rwb-sp-subevidence-body {
-  padding-top: var(--space-2);
+  padding-top: var(--space-1-5);
 }
 
 .rwb-sp-subevidence-body ul {
+  display: grid;
+  gap: var(--space-1);
   margin: 0;
-  padding-left: var(--space-4);
+  padding: 0;
+  list-style: none;
   font-size: var(--text-xs);
   color: var(--muted);
+}
+
+.rwb-sp-subevidence-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-0-5) 0;
+}
+
+.rwb-sp-subevidence-main {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rwb-sp-subevidence-cap {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.rwb-sp-subevidence-status {
+  color: var(--muted);
+}
+
+.rwb-sp-subevidence-status.is-success {
+  color: var(--color-success, var(--green));
+}
+
+.rwb-sp-subevidence-status.is-warning {
+  color: var(--color-warning, var(--warning));
+}
+
+.rwb-sp-subevidence-status.is-danger {
+  color: var(--color-danger, var(--danger));
+}
+
+.rwb-sp-subevidence-time {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 /* Data sources Settings redesign (grouped rows + inline accordion) */

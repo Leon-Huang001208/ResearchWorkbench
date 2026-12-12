@@ -5456,6 +5456,47 @@ function nextZhiqiuAccountId(rows: ZhiqiuAccountDraft[]): string {
   return `account-${Date.now()}`;
 }
 
+const EVIDENCE_CAPABILITY_LABELS: Record<string, string> = {
+  market_bars: '行情 K 线',
+  market_snapshot: '实时行情',
+  market_intraday: '分时行情',
+  index_data: '指数行情',
+  financials: '财务数据',
+  fund_data: '基金数据',
+  search_news: '财经资讯',
+  search_assets: '标的检索',
+  trading_calendar: '交易日历',
+  market_activity: '资金与两融',
+  company_profile: '公司概况',
+  risk_metrics: '风险指标',
+  bond_data: '债券数据',
+  factor_macro: '宏观与因子',
+  external_data: '外部数据',
+  table_query: '数据表查询',
+  search_announcements: '公司公告',
+  search_research: '卖方研报',
+  search_web: '网页检索',
+  database_schema: '库表结构',
+  derivatives_data: '衍生品行情',
+  industry_alt_data: '产业链与另类数据',
+  quant_factor_data: '量化因子',
+};
+
+const EVIDENCE_STATUS_META: Record<string, { label: string; tone: string }> = {
+  success: { label: '成功', tone: 'is-success' },
+  partial: { label: '部分返回', tone: 'is-warning' },
+  empty: { label: '空返回', tone: 'is-warning' },
+  failed: { label: '失败', tone: 'is-danger' },
+};
+
+function formatEvidenceTime(iso?: string): string {
+  if (!iso) return '';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`;
+}
+
 function DataSourceInlineEditor({
   source,
   configuration,
@@ -6016,14 +6057,34 @@ function DataSourceInlineEditor({
         <details className="rwb-sp-subevidence">
           <summary>
             <span>最近取数记录（{evidence.length}）</span>
+            <ShellIcon name="chevronDown" className="rwb-sp-subevidence-chevron" />
           </summary>
           <div className="rwb-sp-subevidence-body" data-execution-evidence="">
             <ul>
-              {evidence.map((item, idx) => (
-                <li key={`${item.capability || idx}`}>
-                  <strong>{item.capability}</strong> · {item.status} {item.completed_at ? `· ${item.completed_at}` : ''}
-                </li>
-              ))}
+              {evidence.map((item, idx) => {
+                const capKey = String(item.capability || '');
+                const capLabel = EVIDENCE_CAPABILITY_LABELS[capKey] || capKey || '数据接口';
+                const statusMeta = EVIDENCE_STATUS_META[String(item.status || '')] || {
+                  label: item.status || '未知',
+                  tone: '',
+                };
+                const timeText = formatEvidenceTime(item.completed_at);
+                return (
+                  <li key={`${capKey || idx}`} className="rwb-sp-subevidence-item">
+                    <span className="rwb-sp-subevidence-main">
+                      <span className="rwb-sp-subevidence-cap">{capLabel}</span>
+                      <span className={`rwb-sp-subevidence-status ${statusMeta.tone}`}>
+                        {statusMeta.label}
+                      </span>
+                    </span>
+                    {timeText ? (
+                      <time className="rwb-sp-subevidence-time" dateTime={item.completed_at}>
+                        {timeText}
+                      </time>
+                    ) : null}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         </details>

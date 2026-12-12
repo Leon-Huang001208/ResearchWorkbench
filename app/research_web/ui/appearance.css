@@ -2789,9 +2789,9 @@ dialog :is(.rwb-btn, .rwb-button, .button):disabled {
 
 /* 7. Unified Collapsible Disclosures (<details> / <summary>) */
 #app .app-shell #main details:where(
-  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details)
+  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)
 ),
-dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details)) {
+dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)) {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 74%), transparent);
@@ -2799,16 +2799,16 @@ dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-p
 }
 
 :root[data-glass='solid'] #app .app-shell #main details:where(
-  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details)
+  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)
 ),
-:root[data-glass='solid'] dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details)) {
+:root[data-glass='solid'] dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)) {
   background: var(--surface);
 }
 
 #app .app-shell #main details:where(
-  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details)
+  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)
 ) > summary,
-dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details)) > summary {
+dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)) > summary {
   list-style: none;
   display: flex;
   align-items: center;
@@ -2824,16 +2824,16 @@ dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-p
 }
 
 #app .app-shell #main details:where(
-  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details)
+  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)
 ) > summary::-webkit-details-marker,
-dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details)) > summary::-webkit-details-marker {
+dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)) > summary::-webkit-details-marker {
   display: none;
 }
 
 #app .app-shell #main details:where(
-  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details)
+  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)
 ) > summary::after,
-dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details)) > summary::after {
+dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)) > summary::after {
   content: '';
   display: inline-block;
   inline-size: 0.85rem;
@@ -2847,31 +2847,31 @@ dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-p
 }
 
 #app .app-shell #main details:where(
-  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details)
+  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)
 ) > summary:hover,
-dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details)) > summary:hover {
+dialog details:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)) > summary:hover {
   background: var(--hover);
 }
 
 #app .app-shell #main details[open]:where(
-  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details)
+  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)
 ) > summary,
-dialog details[open]:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details)) > summary {
+dialog details[open]:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)) > summary {
   border-block-end: 1px solid var(--line);
 }
 
 #app .app-shell #main details[open]:where(
-  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details)
+  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)
 ) > summary::after,
-dialog details[open]:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details)) > summary::after {
+dialog details[open]:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)) > summary::after {
   transform: rotate(180deg);
   background-color: var(--text);
 }
 
 #app .app-shell #main details[open]:where(
-  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details)
+  :not(.asset-chart-popover):not(.aihot-faces):not(.aihot-hot-method):not(.nav-mode-menu):not(.format-picker):not(.capability-picker):not(.asset-list-drawer):not(.asset-identity-switch):not(.asset-research-menu):not(.rwb-sp-data-collapsible):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)
 ) > :not(summary),
-dialog details[open]:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details)) > :not(summary) {
+dialog details[open]:where(:not(.asset-chart-popover):not(.rwb-wl-group):not(.rwb-sp-prog-details):not(.rwb-sp-subevidence)) > :not(summary) {
   margin-inline: var(--space-3);
 }
 
