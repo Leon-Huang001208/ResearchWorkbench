@@ -140,16 +140,6 @@ function isAccountExpired(user: ServerUserItem): boolean {
   return exp !== null && Date.now() / 1000 >= exp;
 }
 
-function formatShortDate(sec: number): string {
-  try {
-    const d = new Date(sec * 1000);
-    if (Number.isNaN(d.getTime())) return '—';
-    return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  } catch {
-    return '—';
-  }
-}
-
 function formatDateInputValue(sec: number): string {
   try {
     const d = new Date(sec * 1000);
@@ -203,7 +193,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
     email?: string | null;
   } | null>(null);
 
-  // Unified Member Management Drawer
+  // Unified compact Member Management Drawer
   const [drawerUserId, setDrawerUserId] = useState<string | null>(null);
   const [drawerEmail, setDrawerEmail] = useState('');
   const [drawerQuotaMb, setDrawerQuotaMb] = useState('500');
@@ -212,20 +202,17 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
   const [drawerExpiryPreset, setDrawerExpiryPreset] = useState<ExpiryPreset>('forever');
   const [drawerCustomDate, setDrawerCustomDate] = useState('');
   const [drawerOriginalExp, setDrawerOriginalExp] = useState<number | null>(null);
-  const [drawerSavingProfile, setDrawerSavingProfile] = useState(false);
-  const [drawerProfileErr, setDrawerProfileErr] = useState('');
+  const [drawerSaving, setDrawerSaving] = useState(false);
+  const [drawerError, setDrawerError] = useState('');
 
-  // Password reset inside drawer
+  // Collapsible password reset inside drawer
+  const [pwExpanded, setPwExpanded] = useState(false);
   const [drawerPassword, setDrawerPassword] = useState('');
   const [drawerMustChange, setDrawerMustChange] = useState(true);
   const [drawerPasswordBusy, setDrawerPasswordBusy] = useState(false);
-  const [drawerPasswordErr, setDrawerPasswordErr] = useState('');
 
-  // MCP tokens inside drawer
-  const [tokensLoading, setTokensLoading] = useState(false);
+  // Tokens inside drawer (only shown when > 0)
   const [tokensItems, setTokensItems] = useState<ServerMCPTokenItem[]>([]);
-  const [tokensError, setTokensError] = useState('');
-  const [tokensRevokingAll, setTokensRevokingAll] = useState(false);
   const [confirmAction, setConfirmAction] = useState<
     null | 'revoke-all-tokens' | 'force-logout' | 'hibernate' | 'toggle' | 'delete'
   >(null);
@@ -311,8 +298,6 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
       tokensAbortRef.current = controller;
       const reqGen = ++tokensReqGenRef.current;
-      setTokensLoading(true);
-      setTokensError('');
       try {
         const res = await apiFetch(`/api/server/users/${encodeURIComponent(userId)}/mcp-tokens`, {
           cache: 'no-store',
@@ -320,26 +305,11 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
         });
         const data = (await res.json().catch(() => null)) as { items?: ServerMCPTokenItem[] } | null;
         if (reqGen !== tokensReqGenRef.current || controller?.signal.aborted) return;
-        if (!res.ok) {
-          setTokensItems([]);
-          setTokensError(resolveErrorMessage(data, '读取令牌失败。'));
-          return;
-        }
-        setTokensItems(Array.isArray(data?.items) ? data.items : []);
-      } catch (err) {
-        if (
-          reqGen !== tokensReqGenRef.current ||
-          controller?.signal.aborted ||
-          (err instanceof Error && err.name === 'AbortError')
-        ) {
-          return;
-        }
-        setTokensError('读取令牌失败。');
+        setTokensItems(res.ok && Array.isArray(data?.items) ? data.items : []);
+      } catch {
+        if (reqGen === tokensReqGenRef.current) setTokensItems([]);
       } finally {
-        if (reqGen === tokensReqGenRef.current) {
-          tokensAbortRef.current = null;
-          setTokensLoading(false);
-        }
+        if (reqGen === tokensReqGenRef.current) tokensAbortRef.current = null;
       }
     },
     [apiFetch],
@@ -369,10 +339,10 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
       setDrawerExpiryPreset('custom');
       setDrawerCustomDate(formatDateInputValue(expSec));
     }
-    setDrawerProfileErr('');
+    setDrawerError('');
+    setPwExpanded(false);
     setDrawerPassword('');
     setDrawerMustChange(true);
-    setDrawerPasswordErr('');
     setConfirmAction(null);
     setTokensItems([]);
     void loadUserTokens(user.id);
@@ -383,6 +353,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
     tokensReqGenRef.current += 1;
     setDrawerUserId(null);
     setConfirmAction(null);
+    setPwExpanded(false);
   };
 
   const currentUserId = useMemo(() => {
@@ -400,10 +371,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
       if (statusFilter === 'running' && (!u.enabled || u.runtime_status !== 'running')) return false;
       if (statusFilter === 'disabled' && u.enabled) return false;
       if (!q) return true;
-      return (
-        u.username.toLowerCase().includes(q) ||
-        (u.email || '').toLowerCase().includes(q)
-      );
+      return u.username.toLowerCase().includes(q) || (u.email || '').toLowerCase().includes(q);
     });
   }, [users, searchQuery, statusFilter]);
 
@@ -462,11 +430,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
         setCreateError(resolveErrorMessage(data, '创建用户失败，请检查输入。'));
         return;
       }
-      setCreatedCredential({
-        username,
-        password: createPassword,
-        email: email || null,
-      });
+      setCreatedCredential({ username, password: createPassword, email: email || null });
       setCreatePassword('');
       notifyToast(`已创建用户 ${username}`, { tone: 'success' });
       await loadUsers({ silent: true });
@@ -477,13 +441,13 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
     }
   };
 
-  const handleSaveDrawerProfile = async (event: FormEvent) => {
+  const handleSaveDrawer = async (event: FormEvent) => {
     event.preventDefault();
-    if (!drawerUser || drawerSavingProfile) return;
-    setDrawerProfileErr('');
+    if (!drawerUser || drawerSaving) return;
+    setDrawerError('');
     const parsedQuota = Number(drawerQuotaMb.trim());
     if (!Number.isInteger(parsedQuota) || parsedQuota < 50 || parsedQuota > 51200) {
-      setDrawerProfileErr('空间配额须为 50 – 51200 MB 之间的整数。');
+      setDrawerError('空间配额须为 50 – 51200 MB 之间的整数。');
       return;
     }
     const isPrimary = Boolean(drawerUser.primary || (primaryUserId && drawerUser.id === primaryUserId));
@@ -501,7 +465,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
       } else {
         const trimmedDate = drawerCustomDate.trim();
         if (!trimmedDate) {
-          setDrawerProfileErr('请选择有效的到期日期。');
+          setDrawerError('请选择有效的到期日期。');
           return;
         }
         if (drawerOriginalExp !== null && trimmedDate === formatDateInputValue(drawerOriginalExp)) {
@@ -509,7 +473,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
         } else {
           const parsedMs = Date.parse(`${trimmedDate}T23:59:59`);
           if (!Number.isFinite(parsedMs) || parsedMs <= 0) {
-            setDrawerProfileErr('到期日期格式无效。');
+            setDrawerError('到期日期格式无效。');
             return;
           }
           govBody.expires_at = Math.floor(parsedMs / 1000);
@@ -517,7 +481,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
       }
     }
 
-    setDrawerSavingProfile(true);
+    setDrawerSaving(true);
     try {
       const nextEmail = drawerEmail.trim() || null;
       if ((drawerUser.email || null) !== nextEmail) {
@@ -528,7 +492,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
         });
         const emailData = await resEmail.json().catch(() => null);
         if (!resEmail.ok) {
-          setDrawerProfileErr(resolveErrorMessage(emailData, '更新邮箱失败。'));
+          setDrawerError(resolveErrorMessage(emailData, '更新邮箱失败。'));
           return;
         }
       }
@@ -542,24 +506,24 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
       );
       const govData = await resGov.json().catch(() => null);
       if (!resGov.ok) {
-        setDrawerProfileErr(resolveErrorMessage(govData, '保存权限与配额失败。'));
+        setDrawerError(resolveErrorMessage(govData, '保存配置失败。'));
         return;
       }
-      notifyToast(`已保存 ${drawerUser.username} 的配置`, { tone: 'success' });
+      notifyToast(`已保存 ${drawerUser.username}`, { tone: 'success' });
       await loadUsers({ silent: true });
+      closeManageDrawer();
     } catch (err) {
-      setDrawerProfileErr(err instanceof Error ? err.message : '保存失败，请重试。');
+      setDrawerError(err instanceof Error ? err.message : '保存失败，请重试。');
     } finally {
-      setDrawerSavingProfile(false);
+      setDrawerSaving(false);
     }
   };
 
-  const handleDrawerPasswordSubmit = async (event: FormEvent) => {
-    event.preventDefault();
+  const handleResetPassword = async () => {
     if (!drawerUser || drawerPasswordBusy) return;
-    setDrawerPasswordErr('');
+    setDrawerError('');
     if (drawerPassword.length < 8) {
-      setDrawerPasswordErr('新密码至少需要 8 个字符。');
+      setDrawerError('新密码至少需要 8 个字符。');
       return;
     }
     setDrawerPasswordBusy(true);
@@ -577,41 +541,24 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
       );
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        setDrawerPasswordErr(resolveErrorMessage(data, '重置密码失败。'));
+        setDrawerError(resolveErrorMessage(data, '重置密码失败。'));
         return;
       }
       const isSelf =
         drawerUser.id === currentUserId ||
         (currentAccount?.username && drawerUser.username === currentAccount.username);
       setDrawerPassword('');
+      setPwExpanded(false);
       if (isSelf) {
         globalThis.location?.assign?.(withBase('/auth'));
         return;
       }
-      notifyToast(`已重置 ${drawerUser.username} 的密码并撤销旧会话`, { tone: 'success' });
+      notifyToast(`已重置 ${drawerUser.username} 密码`, { tone: 'success' });
       await loadUsers({ silent: true });
     } catch (err) {
-      setDrawerPasswordErr(err instanceof Error ? err.message : '重置密码失败。');
+      setDrawerError(err instanceof Error ? err.message : '重置密码失败。');
     } finally {
       setDrawerPasswordBusy(false);
-    }
-  };
-
-  const handleRevokeSingleToken = async (tokenId: string) => {
-    if (!drawerUser) return;
-    try {
-      const res = await apiFetch(
-        `/api/server/users/${encodeURIComponent(drawerUser.id)}/mcp-tokens/${encodeURIComponent(tokenId)}`,
-        { method: 'DELETE' },
-      );
-      if (!res.ok) {
-        notifyToast('吊销令牌失败', { tone: 'error' });
-        return;
-      }
-      notifyToast('已吊销令牌', { tone: 'success' });
-      await Promise.all([loadUserTokens(drawerUser.id), loadUsers({ silent: true })]);
-    } catch {
-      notifyToast('吊销令牌失败', { tone: 'error' });
     }
   };
 
@@ -620,16 +567,15 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
     setActionBusy(true);
     try {
       if (confirmAction === 'revoke-all-tokens') {
-        setTokensRevokingAll(true);
         const res = await apiFetch(
           `/api/server/users/${encodeURIComponent(drawerUser.id)}/mcp-tokens/revoke-all`,
           { method: 'POST' },
         );
         if (!res.ok) {
-          notifyToast('批量吊销令牌失败', { tone: 'error' });
+          notifyToast('吊销令牌失败', { tone: 'error' });
           return;
         }
-        notifyToast(`已吊销 ${drawerUser.username} 的全部令牌`, { tone: 'success' });
+        notifyToast(`已吊销全部令牌`, { tone: 'success' });
         await Promise.all([loadUserTokens(drawerUser.id), loadUsers({ silent: true })]);
       } else if (confirmAction === 'force-logout') {
         const res = await apiFetch(
@@ -640,7 +586,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
           notifyToast('强退失败', { tone: 'error' });
           return;
         }
-        notifyToast(`已强制退出 ${drawerUser.username} 的会话`, { tone: 'success' });
+        notifyToast(`已强退 ${drawerUser.username}`, { tone: 'success' });
         await loadUsers({ silent: true });
       } else if (confirmAction === 'hibernate') {
         const res = await apiFetch(
@@ -649,10 +595,10 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
         );
         const data = await res.json().catch(() => null);
         if (!res.ok) {
-          notifyToast(resolveErrorMessage(data, '休眠实例失败'), { tone: 'error' });
+          notifyToast(resolveErrorMessage(data, '休眠失败'), { tone: 'error' });
           return;
         }
-        notifyToast(`已休眠 ${drawerUser.username} 的实例`, { tone: 'success' });
+        notifyToast(`已休眠 ${drawerUser.username}`, { tone: 'success' });
         await loadUsers({ silent: true });
       } else if (confirmAction === 'toggle') {
         const nextEnabled = !drawerUser.enabled;
@@ -663,7 +609,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
         });
         const data = await res.json().catch(() => null);
         if (!res.ok) {
-          notifyToast(resolveErrorMessage(data, '更新账号状态失败'), { tone: 'error' });
+          notifyToast(resolveErrorMessage(data, '更新状态失败'), { tone: 'error' });
           return;
         }
         notifyToast(nextEnabled ? `已启用 ${drawerUser.username}` : `已禁用 ${drawerUser.username}`, {
@@ -676,16 +622,15 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
         });
         const data = await res.json().catch(() => null);
         if (!res.ok) {
-          notifyToast(resolveErrorMessage(data, '删除账号失败'), { tone: 'error' });
+          notifyToast(resolveErrorMessage(data, '删除失败'), { tone: 'error' });
           return;
         }
-        notifyToast(`已删除账号 ${drawerUser.username}`, { tone: 'success' });
+        notifyToast(`已删除 ${drawerUser.username}`, { tone: 'success' });
         closeManageDrawer();
         await loadUsers({ silent: true });
       }
     } finally {
       setActionBusy(false);
-      setTokensRevokingAll(false);
       setConfirmAction(null);
     }
   };
@@ -798,9 +743,6 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
         ) : (
           <div className="rwb-sp-card" data-users-card-list="">
             {filteredUsers.map((user) => {
-              const isPrimary = Boolean(
-                user.primary || (primaryUserId && user.id === primaryUserId),
-              );
               const expired = isAccountExpired(user);
               const initial = Array.from(user.username || 'U')[0]?.toLocaleUpperCase() || 'U';
               const usedBytes = typeof user.storage_bytes === 'number' ? user.storage_bytes : null;
@@ -910,7 +852,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
       >
         {createdCredential ? (
           <div className="rwb-settings-stack">
-            <StatusBanner tone="success">账号已创建，初始密码仅展示这一次，请及时复制交付。</StatusBanner>
+            <StatusBanner tone="success">初始密码仅展示这一次，请及时复制交付。</StatusBanner>
             <div className="rwb-sp-card">
               <div className="rwb-sp-row">
                 <span className="rwb-sp-row-desc">用户名</span>
@@ -955,13 +897,13 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                 />
               )}
             </Field>
-            <Field label="绑定邮箱">
+            <Field label="邮箱">
               {(attrs) => (
                 <input
                   {...attrs}
                   type="email"
                   autoComplete="off"
-                  placeholder="可选，例如：alice@example.com"
+                  placeholder="可选"
                   value={createEmail}
                   onChange={(e) => setCreateEmail(e.currentTarget.value)}
                 />
@@ -974,7 +916,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                   value={createRole}
                   onChange={(e) => setCreateRole(e.currentTarget.value === 'admin' ? 'admin' : 'user')}
                 >
-                  <option value="user">普通用户</option>
+                  <option value="user">用户</option>
                   <option value="admin">管理员</option>
                 </Select>
               )}
@@ -984,7 +926,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                 <div className="rwb-users-pw-field">
                   <SecretInput
                     {...attrs}
-                    placeholder="至少 8 个字符"
+                    placeholder="至少 8 位"
                     value={createPassword}
                     onChange={(e) => setCreatePassword(e.currentTarget.value)}
                   />
@@ -993,21 +935,18 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                     size="sm"
                     onClick={() => setCreatePassword(generateRandomPassword())}
                   >
-                    随机生成
+                    随机
                   </Button>
                 </div>
               )}
             </Field>
             <div className="rwb-sp-card">
               <div className="rwb-sp-row">
-                <div className="rwb-sp-row-copy">
-                  <span className="rwb-sp-row-title">首次登录强制修改密码</span>
-                  <span className="rwb-sp-row-desc">新成员登录后须先更换初始密码。</span>
-                </div>
+                <span className="rwb-sp-row-title">首次登录强制改密</span>
                 <div className="rwb-sp-row-control">
                   <ToggleSwitch
                     label=""
-                    aria-label="首次登录强制修改密码"
+                    aria-label="首次登录强制改密"
                     checked={createMustChange}
                     onChange={(e) => setCreateMustChange(e.currentTarget.checked)}
                   />
@@ -1018,343 +957,257 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
         )}
       </GlassModal>
 
-      {/* Unified Member Management Drawer */}
+      {/* Ultra-compact Single-Screen Member Management Drawer */}
       <GlassModal
         title={drawerUser ? `管理 · ${drawerUser.username}` : '成员管理'}
         open={Boolean(drawerUser)}
         drawer
         size="md"
         onClose={closeManageDrawer}
+        footer={
+          drawerUser ? (
+            <div className="rwb-action-row">
+              <Button variant="ghost" size="sm" onClick={closeManageDrawer}>
+                取消
+              </Button>
+              <Button
+                type="submit"
+                form="rwb-user-drawer-form"
+                variant="primary"
+                size="sm"
+                pending={drawerSaving}
+              >
+                保存
+              </Button>
+            </div>
+          ) : null
+        }
       >
         {drawerUser ? (
-          <div className="rwb-settings-stack">
-            {/* Section 1: Basic Profile & Governance */}
-            <form className="rwb-sp-group" onSubmit={handleSaveDrawerProfile}>
-              <div className="rwb-sp-group-header">
-                <h3 className="rwb-sp-group-title">资料与权限</h3>
-                <Button size="sm" variant="primary" type="submit" pending={drawerSavingProfile}>
-                  保存更改
-                </Button>
+          <form
+            id="rwb-user-drawer-form"
+            className="rwb-settings-stack"
+            onSubmit={handleSaveDrawer}
+          >
+            {drawerError ? <StatusBanner tone="danger">{drawerError}</StatusBanner> : null}
+
+            <div className="rwb-sp-card">
+              <div className="rwb-sp-row">
+                <span className="rwb-sp-row-title">邮箱</span>
+                <div className="rwb-sp-row-control">
+                  <input
+                    className="rwb-input"
+                    type="email"
+                    autoComplete="off"
+                    placeholder="未绑定"
+                    value={drawerEmail}
+                    onChange={(e) => setDrawerEmail(e.currentTarget.value)}
+                  />
+                </div>
               </div>
-              {drawerProfileErr ? <StatusBanner tone="danger">{drawerProfileErr}</StatusBanner> : null}
-              <div className="rwb-sp-card">
+
+              <div className="rwb-sp-row">
+                <span className="rwb-sp-row-title">空间配额 (MB)</span>
+                <div className="rwb-sp-row-control">
+                  <input
+                    className="rwb-input"
+                    type="number"
+                    min={50}
+                    max={51200}
+                    value={drawerQuotaMb}
+                    onChange={(e) => setDrawerQuotaMb(e.currentTarget.value)}
+                  />
+                </div>
+              </div>
+
+              {!drawerIsPrimary ? (
                 <div className="rwb-sp-row">
-                  <div className="rwb-users-modal-form">
-                    <Field label="绑定邮箱">
-                      {(attrs) => (
-                        <input
-                          {...attrs}
-                          type="email"
-                          autoComplete="off"
-                          placeholder="留空可清除绑定"
-                          value={drawerEmail}
-                          onChange={(e) => setDrawerEmail(e.currentTarget.value)}
-                        />
-                      )}
-                    </Field>
-                    <Field label="空间配额 (MB)" description="50 – 51200 MB，默认 500 MB。">
-                      {(attrs) => (
-                        <div className="rwb-action-row">
-                          <input
-                            {...attrs}
-                            type="number"
-                            min={50}
-                            max={51200}
-                            value={drawerQuotaMb}
-                            onChange={(e) => setDrawerQuotaMb(e.currentTarget.value)}
-                          />
-                          {[500, 1024, 2048].map((mb) => (
-                            <Button
-                              key={mb}
-                              size="sm"
-                              variant={Number(drawerQuotaMb) === mb ? 'secondary' : 'ghost'}
-                              onClick={() => setDrawerQuotaMb(String(mb))}
-                            >
-                              {mb}M
-                            </Button>
-                          ))}
-                        </div>
-                      )}
-                    </Field>
-                    {!drawerIsPrimary ? (
-                      <Field label="账号有效期">
-                        {(attrs) => (
-                          <div className="rwb-action-row">
-                            <Select
-                              {...attrs}
-                              value={drawerExpiryPreset}
-                              onChange={(e) => setDrawerExpiryPreset(e.currentTarget.value as ExpiryPreset)}
-                            >
-                              <option value="forever">永久有效</option>
-                              <option value="7d">7 天</option>
-                              <option value="30d">30 天</option>
-                              <option value="90d">90 天</option>
-                              <option value="custom">自定义日期</option>
-                            </Select>
-                            {drawerExpiryPreset === 'custom' ? (
-                              <input
-                                type="date"
-                                value={drawerCustomDate}
-                                onChange={(e) => setDrawerCustomDate(e.currentTarget.value)}
-                              />
-                            ) : null}
-                          </div>
-                        )}
-                      </Field>
+                  <span className="rwb-sp-row-title">有效期</span>
+                  <div className="rwb-sp-row-control">
+                    <Select
+                      value={drawerExpiryPreset}
+                      onChange={(e) => setDrawerExpiryPreset(e.currentTarget.value as ExpiryPreset)}
+                    >
+                      <option value="forever">永久</option>
+                      <option value="7d">7 天</option>
+                      <option value="30d">30 天</option>
+                      <option value="90d">90 天</option>
+                      <option value="custom">自定义</option>
+                    </Select>
+                    {drawerExpiryPreset === 'custom' ? (
+                      <input
+                        className="rwb-input"
+                        type="date"
+                        value={drawerCustomDate}
+                        onChange={(e) => setDrawerCustomDate(e.currentTarget.value)}
+                      />
                     ) : null}
                   </div>
                 </div>
-                <div className="rwb-sp-row">
-                  <div className="rwb-sp-row-copy">
-                    <span className="rwb-sp-row-title">允许外部 Harness / MCP 接入</span>
-                    <span className="rwb-sp-row-desc">
-                      {drawerIsPrimary
-                        ? '主控账号始终保留外部 MCP 接入权限。'
-                        : '关闭后仅保留本机数据源桥接，阻断 /mcp/harness。'}
-                    </span>
-                  </div>
-                  <div className="rwb-sp-row-control">
-                    <ToggleSwitch
-                      label=""
-                      aria-label="允许外部 Harness / MCP 接入"
-                      checked={drawerAllowMcp}
-                      disabled={drawerIsPrimary}
-                      onChange={(e) => setDrawerAllowMcp(e.currentTarget.checked)}
-                    />
-                  </div>
-                </div>
-                <div className="rwb-sp-row">
-                  <div className="rwb-sp-row-copy">
-                    <span className="rwb-sp-row-title">允许自定义模型配置</span>
-                    <span className="rwb-sp-row-desc">允许该成员在隔离空间配置个人模型接口。</span>
-                  </div>
-                  <div className="rwb-sp-row-control">
-                    <ToggleSwitch
-                      label=""
-                      aria-label="允许自定义模型配置"
-                      checked={drawerAllowCustomModels}
-                      onChange={(e) => setDrawerAllowCustomModels(e.currentTarget.checked)}
-                    />
-                  </div>
-                </div>
-              </div>
-            </form>
+              ) : null}
 
-            {/* Section 2: Password Reset */}
-            <form className="rwb-sp-group" onSubmit={handleDrawerPasswordSubmit}>
-              <div className="rwb-sp-group-header">
-                <h3 className="rwb-sp-group-title">重置密码</h3>
-                <Button size="sm" variant="secondary" type="submit" pending={drawerPasswordBusy}>
-                  保存新密码
-                </Button>
-              </div>
-              {drawerPasswordErr ? <StatusBanner tone="danger">{drawerPasswordErr}</StatusBanner> : null}
-              <div className="rwb-sp-card">
-                <div className="rwb-sp-row">
-                  <div className="rwb-users-modal-form">
-                    <Field label="新密码（至少 8 位，保存后撤销旧会话）">
-                      {(attrs) => (
-                        <div className="rwb-users-pw-field">
-                          <SecretInput
-                            {...attrs}
-                            placeholder="输入或随机生成新密码"
-                            value={drawerPassword}
-                            onChange={(e) => setDrawerPassword(e.currentTarget.value)}
-                          />
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => setDrawerPassword(generateRandomPassword())}
-                          >
-                            随机生成
-                          </Button>
-                        </div>
-                      )}
-                    </Field>
-                  </div>
-                </div>
-                <div className="rwb-sp-row">
-                  <div className="rwb-sp-row-copy">
-                    <span className="rwb-sp-row-title">下次登录强制修改密码</span>
-                    <span className="rwb-sp-row-desc">重置为临时密码时建议开启。</span>
-                  </div>
-                  <div className="rwb-sp-row-control">
-                    <ToggleSwitch
-                      label=""
-                      aria-label="下次登录强制修改密码"
-                      checked={drawerMustChange}
-                      onChange={(e) => setDrawerMustChange(e.currentTarget.checked)}
-                    />
-                  </div>
+              <div className="rwb-sp-row">
+                <span className="rwb-sp-row-title">外部 MCP 接入</span>
+                <div className="rwb-sp-row-control">
+                  <ToggleSwitch
+                    label=""
+                    aria-label="外部 MCP 接入"
+                    checked={drawerAllowMcp}
+                    disabled={drawerIsPrimary}
+                    onChange={(e) => setDrawerAllowMcp(e.currentTarget.checked)}
+                  />
                 </div>
               </div>
-            </form>
 
-            {/* Section 3: Personal Tokens */}
-            <section className="rwb-sp-group" aria-label="个人令牌">
-              <div className="rwb-sp-group-header">
-                <h3 className="rwb-sp-group-title">个人令牌（{tokensItems.length}）</h3>
-                {tokensItems.length > 0 ? (
-                  confirmAction === 'revoke-all-tokens' ? (
-                    <div className="rwb-action-row">
-                      <Button size="sm" variant="ghost" onClick={() => setConfirmAction(null)}>
-                        取消
+              <div className="rwb-sp-row">
+                <span className="rwb-sp-row-title">自定义模型</span>
+                <div className="rwb-sp-row-control">
+                  <ToggleSwitch
+                    label=""
+                    aria-label="自定义模型"
+                    checked={drawerAllowCustomModels}
+                    onChange={(e) => setDrawerAllowCustomModels(e.currentTarget.checked)}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="rwb-sp-card">
+              <div className="rwb-sp-row">
+                <span className="rwb-sp-row-title">重置密码</span>
+                <div className="rwb-sp-row-control">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setPwExpanded((v) => !v)}
+                  >
+                    {pwExpanded ? '收起' : '设置新密码'}
+                  </Button>
+                </div>
+              </div>
+              {pwExpanded ? (
+                <>
+                  <div className="rwb-sp-row">
+                    <div className="rwb-users-pw-field">
+                      <SecretInput
+                        placeholder="新密码（至少 8 位）"
+                        value={drawerPassword}
+                        onChange={(e) => setDrawerPassword(e.currentTarget.value)}
+                      />
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setDrawerPassword(generateRandomPassword())}
+                      >
+                        随机
                       </Button>
                       <Button
                         size="sm"
-                        variant="danger"
-                        pending={tokensRevokingAll}
-                        onClick={() => void handleConfirmDrawerAction()}
+                        variant="primary"
+                        pending={drawerPasswordBusy}
+                        onClick={() => void handleResetPassword()}
                       >
-                        确认全部吊销
+                        确定
                       </Button>
                     </div>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setConfirmAction('revoke-all-tokens')}
-                    >
-                      全部吊销
-                    </Button>
-                  )
-                ) : null}
-              </div>
-              <div className="rwb-sp-card">
-                {tokensLoading ? (
-                  <div className="rwb-sp-row">
-                    <span className="rwb-sp-row-desc">正在读取令牌…</span>
                   </div>
-                ) : tokensError ? (
                   <div className="rwb-sp-row">
-                    <span className="rwb-sp-row-desc">{tokensError}</span>
+                    <span className="rwb-sp-row-desc">下次登录强制改密</span>
+                    <div className="rwb-sp-row-control">
+                      <ToggleSwitch
+                        label=""
+                        aria-label="下次登录强制改密"
+                        checked={drawerMustChange}
+                        onChange={(e) => setDrawerMustChange(e.currentTarget.checked)}
+                      />
+                    </div>
                   </div>
-                ) : tokensItems.length === 0 ? (
-                  <div className="rwb-sp-row">
-                    <span className="rwb-sp-row-desc">暂无活跃个人令牌。</span>
+                </>
+              ) : null}
+
+              {tokensItems.length > 0 ? (
+                <div className="rwb-sp-row">
+                  <span className="rwb-sp-row-title">个人令牌（{tokensItems.length}）</span>
+                  <div className="rwb-sp-row-control">
+                    {confirmAction === 'revoke-all-tokens' ? (
+                      <>
+                        <Button size="sm" variant="ghost" onClick={() => setConfirmAction(null)}>
+                          取消
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          pending={actionBusy}
+                          onClick={() => void handleConfirmDrawerAction()}
+                        >
+                          确认吊销
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setConfirmAction('revoke-all-tokens')}
+                      >
+                        全部吊销
+                      </Button>
+                    )}
                   </div>
-                ) : (
-                  tokensItems.map((tok) => (
-                    <div key={tok.id} className="rwb-sp-row">
-                      <div className="rwb-sp-row-copy">
-                        <span className="rwb-sp-row-title rwb-sp-account-name-line">
-                          <span>{tok.label}</span>
-                          <span className="rwb-sp-row-desc rwb-users-mono">{tok.token_prefix}</span>
-                        </span>
-                        <span className="rwb-sp-row-desc">
-                          最近使用：{formatShortRelativeTime(tok.last_used_at, '未使用')}
-                          {tok.expires_at ? ` · 至 ${formatShortDate(parseEpochSec(tok.expires_at) || 0)}` : ' · 永久'}
-                        </span>
-                      </div>
-                      <div className="rwb-sp-row-control">
+                </div>
+              ) : null}
+
+              {!drawerIsPrimary && !drawerIsSelf ? (
+                <div className="rwb-sp-row">
+                  <span className="rwb-sp-row-title">账号操作</span>
+                  <div className="rwb-sp-row-control">
+                    {confirmAction && confirmAction !== 'revoke-all-tokens' ? (
+                      <>
+                        <Button size="sm" variant="ghost" onClick={() => setConfirmAction(null)}>
+                          取消
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          pending={actionBusy}
+                          onClick={() => void handleConfirmDrawerAction()}
+                        >
+                          确认
+                          {confirmAction === 'delete'
+                            ? '删除'
+                            : confirmAction === 'toggle'
+                              ? drawerUser.enabled
+                                ? '禁用'
+                                : '启用'
+                              : confirmAction === 'hibernate'
+                                ? '休眠'
+                                : '强退'}
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        {drawerUser.enabled && drawerUser.runtime_status === 'running' ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setConfirmAction('hibernate')}
+                          >
+                            休眠
+                          </Button>
+                        ) : null}
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => void handleRevokeSingleToken(tok.id)}
-                        >
-                          吊销
-                        </Button>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </section>
-
-            {/* Section 4: Session & Account Lifecycle */}
-            {!drawerIsPrimary && !drawerIsSelf ? (
-              <section className="rwb-sp-group" aria-label="会话与账号状态">
-                <div className="rwb-sp-group-header">
-                  <h3 className="rwb-sp-group-title">会话与账号状态</h3>
-                </div>
-                <div className="rwb-sp-card">
-                  <div className="rwb-sp-row">
-                    <div className="rwb-sp-row-copy">
-                      <span className="rwb-sp-row-title">会话与实例</span>
-                      <span className="rwb-sp-row-desc">
-                        在线会话 {drawerUser.active_sessions ?? 0} 个 · 实例{' '}
-                        {drawerUser.runtime_status === 'running' ? '运行中' : '未运行'}
-                      </span>
-                    </div>
-                    <div className="rwb-sp-row-control">
-                      {drawerUser.enabled && drawerUser.runtime_status === 'running' ? (
-                        confirmAction === 'hibernate' ? (
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            pending={actionBusy}
-                            onClick={() => void handleConfirmDrawerAction()}
-                          >
-                            确认休眠
-                          </Button>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => setConfirmAction('hibernate')}
-                          >
-                            休眠实例
-                          </Button>
-                        )
-                      ) : null}
-                      {confirmAction === 'force-logout' ? (
-                        <Button
-                          size="sm"
-                          variant="danger"
-                          pending={actionBusy}
-                          onClick={() => void handleConfirmDrawerAction()}
-                        >
-                          确认强退
-                        </Button>
-                      ) : (
-                        <Button
-                          size="sm"
-                          variant="secondary"
                           onClick={() => setConfirmAction('force-logout')}
                         >
-                          强制下线
+                          强退
                         </Button>
-                      )}
-                    </div>
-                  </div>
-                  <div className="rwb-sp-row">
-                    <div className="rwb-sp-row-copy">
-                      <span className="rwb-sp-row-title">
-                        {drawerUser.enabled ? '停用或删除账号' : '启用或删除账号'}
-                      </span>
-                      <span className="rwb-sp-row-desc">
-                        停用会撤销登录并保留数据；删除不可撤销。
-                      </span>
-                    </div>
-                    <div className="rwb-sp-row-control">
-                      {confirmAction === 'toggle' ? (
                         <Button
                           size="sm"
-                          variant="danger"
-                          pending={actionBusy}
-                          onClick={() => void handleConfirmDrawerAction()}
-                        >
-                          确认{drawerUser.enabled ? '禁用' : '启用'}
-                        </Button>
-                      ) : (
-                        <Button
-                          size="sm"
-                          variant="secondary"
+                          variant="ghost"
                           onClick={() => setConfirmAction('toggle')}
                         >
-                          {drawerUser.enabled ? '禁用账号' : '启用账号'}
+                          {drawerUser.enabled ? '禁用' : '启用'}
                         </Button>
-                      )}
-                      {confirmAction === 'delete' ? (
-                        <Button
-                          size="sm"
-                          variant="danger"
-                          pending={actionBusy}
-                          onClick={() => void handleConfirmDrawerAction()}
-                        >
-                          确认删除
-                        </Button>
-                      ) : (
                         <Button
                           size="sm"
                           variant="danger"
@@ -1362,13 +1215,13 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                         >
                           删除
                         </Button>
-                      )}
-                    </div>
+                      </>
+                    )}
                   </div>
                 </div>
-              </section>
-            ) : null}
-          </div>
+              ) : null}
+            </div>
+          </form>
         ) : null}
       </GlassModal>
     </div>
