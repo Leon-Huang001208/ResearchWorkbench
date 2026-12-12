@@ -837,9 +837,9 @@
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-2);
-  border: 2px solid var(--line);
+  border: 1.5px solid transparent;
   border-radius: var(--radius-lg, 0.75rem);
-  background: var(--sidebar);
+  background: color-mix(in srgb, var(--text) 4.2%, transparent);
   cursor: pointer;
   transition: border-color 140ms ease, background-color 140ms ease;
 }
@@ -851,11 +851,12 @@
 }
 
 .rwb-sp-mode-card:hover {
-  border-color: var(--control-line);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
 }
 
 .rwb-sp-mode-card.is-active {
   border-color: var(--accent);
+  background: color-mix(in srgb, var(--surface) 62%, transparent);
 }
 
 .rwb-sp-mode-preview {
@@ -1015,9 +1016,9 @@
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-4) var(--space-3-5, 0.875rem) var(--space-3);
-  border: 1px solid var(--line);
+  border: 1.5px solid transparent;
   border-radius: var(--radius-lg, 0.75rem);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--text) 4.2%, transparent);
   color: var(--text);
   cursor: pointer;
   text-align: left;
@@ -1025,13 +1026,12 @@
 }
 
 .rwb-sp-theme-card:hover {
-  border-color: var(--control-line);
-  background: var(--hover);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
 }
 
 .rwb-sp-theme-card.is-active {
-  border-color: var(--control-line);
-  background: var(--surface);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--surface) 62%, transparent);
 }
 
 .rwb-sp-orb-pair {
