@@ -1,6 +1,7 @@
 # Research Workbench 前端 UI 工程规范（UI_STANDARDS.md）
 
 > **适用范围**：Research Workbench Web 端全部工作区（Market / Assets / Intel / FinGPT / Simulation / Skills & Capabilities / Reports / Operations / Settings / Account）及壳层组件的开发与重构。  
+> **执行铁律（改 UI 前必读）**：任何新增或修改前端 TSX / CSS 前，**必须先通读第 1.4 节「常用组件视觉与排版硬标准」**，严格使用统一组件尺寸、圆角、边框、对齐与设置页骨架；修改后必须通过 `check_ui_tokens.mjs`、`dev_preview.py build-ui` 与实际页面截屏核对。  
 > **权威性说明**：本文档完全基于仓库当前真实代码提炼。`docs/design/DESIGN.md` 与 `docs/frontend/FRONTEND_WORKFLOW.md` 中提及的 Next.js / TailwindCSS / shadcn/ui / Framer Motion 属于早期概念草稿，**非当前技术栈**；所有后续重构一律以本文档及源码现状为准。
 
 ---
@@ -62,6 +63,30 @@
 | **图表主题同步** | `app/research_web/ui/chart-theme-sync.mjs` | — | `MutationObserver` 监听 `data-theme` / `data-theme-preset` / `data-market-color` 变化后，原地同步已挂载 ECharts / Chart.js 实例的坐标轴、网格、Tooltip 与 K 线涨跌色，无需重载数据。 |
 
 > **历史原生 CSS 类名说明**：`styles.css` / `appearance.css` 中保留的 `.button` / `.badge` / `.notice` 仅用于兼容未迁移的原生 `.mjs` 视图；**React 业务模块必须使用 `components.tsx` 组件**，不得退回拼接裸 HTML 类名。
+
+### 1.4 常用组件视觉与排版硬标准（改 UI 前必查）
+
+为避免同页或跨页出现“圆角不齐、高度参差、左右错位、开关反向、蓝黑混搭、控件堆砌”等问题，所有常用组件一律执行以下硬标准：
+
+| 常用组件 / 场景 | 尺寸与圆角 | 边框与配色 | 布局与对齐铁律 | 禁止反模式 |
+| --- | --- | --- | --- | --- |
+| **按钮 `Button`** | 常规/页头/工具栏/设置行统一 `min-height: var(--space-8)`（32px）；紧凑表内行操作可用 `size="sm"`（`var(--space-7)` 28px），**同一水平行内所有控件必须严格等高**；圆角统一 `--radius-md`（8px）。 | `primary` 用 `--action` / `--on-action`（每视图/每弹窗至多 1 个）；`secondary` 用 `--surface` + `1px solid var(--line)`；`ghost` 透明底；`danger` 用 `--color-danger` 系；列表行内破坏性操作（吊销/删除）常态低噪中性文字、仅 Hover/Focus 显危险色。 | 顶栏右侧动作区与下方卡片/列表右边缘 **0px 齐平**；弹窗/抽屉 `footer` 固定「取消（`ghost`）+ 唯一主动作（`primary`）」。 | 严禁业务自造平行主按钮样式（如自定义实心/药丸按钮）；严禁同视图并列多个 `primary` 按钮。 |
+| **刷新按钮 `RefreshButton`** | 与同行按钮严格等高（`var(--space-8)` 32px，`iconOnly` 为 `32×32` 正方形）；圆角统一 `--radius-md`（8px）。 | `1px solid var(--line)`、`--surface` 底色、`--muted` / `--text` 图标；悬停微旋、加载旋转。 | 固定放在分组或页面顶栏右侧、主按钮左侧（无主按钮则居最右）；设置页与紧凑栏优先 `iconOnly` 去文字噪音。 | 严禁把刷新按钮单独放到卡片底部一行；严禁与同行按钮高度或圆角不一致。 |
+| **分段控制器 `SegmentedControl`** | 容器与按钮等高（`32px`）；圆角 `--radius-md`（8px）。**在设置弹窗内必须包裹在 `.rwb-sp-row-control` 中**，渲染柔和矩形分段条。 | 外框 `1px solid var(--line)`，底色微弱下沉；设置弹窗内选中项为柔和中性浮起态，主工作区顶栏为低噪高亮态。 | 与同行搜索框/按钮顶底对齐，右边界 0px 对齐下方卡片或列表边缘。 | 严禁在设置弹窗内裸放 `SegmentedControl` 出现双层蓝边大胶囊；严禁同栏混用自定义筛选按钮。 |
+| **页签 `Tabs`** | 单行高度 `var(--space-8)`（32px），水平排列，支持键盘方向键与 `Home`/`End`。 | 未选中 `--muted`，选中 `--text` + 柔和指示态，整体克制低噪。 | 用于主工作区内部二级视图切换（如个人/团队视图），与顶栏右侧动作区保持同一基线。 | 严禁手写无 ARIA 的 `<div>` 页签或为每个页签加独立粗边框方块。 |
+| **搜索框 `.rwb-search-box`** | 高度 `var(--space-8)`（32px）；圆角 `--radius-md`（8px）；水平内边距 `var(--space-2-5)`。 | 常态 `1px solid var(--line)`、`--surface` 底色；聚焦 `var(--focus)`；自动继承 `search-enhance.mjs` 清空按钮与 `Esc` 行为。 | 与右侧 `SegmentedControl` / 动作按钮单行两端对齐（左搜索、右筛选），不得折行，左右边界 0px 对齐下方内容区。 | 严禁自写异色深边框或与同行筛选条错开高度。 |
+| **输入框 / 密钥框 / 下拉框** | 单行输入框、`SecretInput`、`Select` 统一高度 `var(--space-8)`（32px）；圆角 `--radius-md`（8px）；多行 `textarea` 同圆角与边框。 | `1px solid var(--line)`、`--surface`、聚焦 `var(--focus)`；密码、令牌、API Key 必须使用 `SecretInput`。 | 表单字段用 `Field` 统一标签与报错绑定；设置卡片/抽屉优先「左标题、右紧凑控件」单行排布或 `var(--space-3)` 紧凑纵向排布。 | 严禁混用无边框与双层边框输入槽；严禁为单个输入框堆砌多行教学说明或冗余快捷预设按钮。 |
+| **开关 `ToggleSwitch`** | 标准 `role="switch"` 胶囊滑块，开启态跟随全站外观主题色 `--accent`。 | 滑轨、滑块与焦点环全量消费全局 Token。 | **设置页、配置卡片、抽屉内一律采用 `.rwb-sp-row` 范式：左侧 `.rwb-sp-row-copy`（精炼标题 + 确有必要时的短说明），右侧 `.rwb-sp-row-control` 内放 `<ToggleSwitch label="" aria-label="..." />`**。 | 严禁把开关放左侧再套灰底框（与设置页反向）；严禁给直白开关硬加废话副标题。 |
+| **标签 `Badge` 与状态圆点** | `Badge` 统一 `size="sm"`、圆角 `--radius-pill`；状态圆点为 `6px` 实心圆点 + 紧凑文字（如 `● 运行中` / `● 已连接`）。 | `Badge`：`管理员`/重点用 `info`，`用户`/常规用 `neutral`，待处理用 `warning`，异常用 `danger`；**在线/运行中/已连接圆点全站统一跟随主题色 `--accent`**，离线/停用用中性 `--muted`。 | 每行至多 1–2 个徽章；常态正常项不额外挂大号彩色边框胶囊。 | 严禁使用独立写死绿色圆点破坏主题色统一；严禁用厚边框彩色大胶囊包裹普通在线状态。 |
+| **设置页全局骨架** | 全设置子页统一居中单栏 **`max-width: 46rem`**（继承 `.rwb-settings-modal .rwb-sp-settings-content`）。 | 卡片统一 `.rwb-sp-card`（`1px solid var(--line)`、`--radius-lg`、`--surface`），行间 `1px solid var(--line)` 发丝线分隔；成员头像统一 `.rwb-sp-account-avatar`。 | 统一层级：`.rwb-settings-stack` → `.rwb-sp-group` → `.rwb-sp-group-header`（左右 `padding: 0` 与卡片齐平）+ `.rwb-sp-card` → `.rwb-sp-row`。 | **严禁任何设置子页私自覆盖 `max-width`（如放宽到 `64rem`）导致偏左失衡**；严禁在设置弹窗塞重型 6–7 列宽表与一排平铺行内按钮。 |
+| **主工作区页头与通透画布** | 紧凑单行页头，左侧主标题 `h1`，右侧操作控件统一 `32px` 等高、`8px` 圆角。 | 主列表、表格、分栏直接铺在 `--canvas` / `--surface` 上，用 `1px solid var(--line)` 分割线表达结构。 | 可收起次级侧栏使用贴合分割线的边缘折叠柄（`»`/`«`），不额外占页头按钮位；宽屏正文/详情区约束行宽（`<= 48rem`）。 | 严禁给普通列表、表格层层套外框卡片；严禁使用左侧彩色粗竖条（`border-left` / `::before` 彩边）；严禁堆砌英文装饰 eyebrow 或废话副标题。 |
+| **数据表 `DataTable` 与列表** | 紧凑行高，表头 `sticky`，外层宽表必包 `.market-table-scroll` 防止撑破主视口。 | 细线分割 `1px solid var(--line)`，悬停微底纹 `--hover`，涨跌色只消费 `--color-up` / `--color-down`。 | 数值列右对齐 + `--font-mono` + `tabular-nums`，正数显式 `+`，缺失统一渲染 `—`；设置页内列表优先 `.rwb-sp-card` + `.rwb-sp-row` + 单一 `管理` 抽屉。 | 严禁数值列左对齐、用 `0.00%` 冒充缺失、或在窄容器里硬塞超宽无滚动表格。 |
+| **弹窗与右侧抽屉 `GlassModal`** | 标准三档：`sm`（`24rem`）/ `md`（`32rem`）/ `lg`（`44rem`）；单屏优先，避免长滚动。 | 原生 `<dialog>` 毛玻璃容器，底栏 `1px solid var(--line)` 分隔，165ms 退场过渡。 | 核心信息浓缩至 1 张主卡；低频动作（如重置密码）默认收起为单行触发；空子列表（如 0 条记录）默认隐藏；**强制不可关闭弹窗（`closeOnBackdrop={false}` 且 `closeOnEscape={false}`）不得显示误导性关闭按钮**。 | 严禁手写 `position: fixed` 遮罩；严禁弹窗套弹窗；严禁同一抽屉内出现两套并列「保存」按钮。 |
+| **状态反馈与兜底** | `Toast` 轻量反馈、`StatusBanner` 行内持久告警、`StateView` 骨架/空/错误态、`confirmDialog` 危险确认。 | 仅警告/错误使用语义色 `--color-warning` / `--color-danger`；骨架统一光影扫光 `.rwb-skel-*`。 | 首次无数据用骨架屏，**已有数据刷新严禁清空闪白**；破坏性操作必须走 `confirmDialog` 或抽屉原地二次确认。 | 严禁使用原生 `alert()`/`confirm()`；严禁纯文字“加载中…”替代骨架屏；严禁吞错伪装成“暂无数据”。 |
+
+**极简与克制铁律（每次改 UI 必验清单）**：
+1. **先做减法**：不做用户未要求的分组、配额、有效期、批量导入、冗余统计卡片或教学副标题；能一屏放下的绝不拉长滚动。
+2. **改前必读、改后必检**：改任何 UI 前先核对本表；改完后在预览环境实际截屏核对：**① 同行等高（32px） ② 同圆角（8px） ③ 右缘 0px 齐平 ④ 主题色 `--accent` 统一 ⑤ 开关左文右控 ⑥ 设置页居中 `46rem` ⑦ 无冗余废话与未要求字段**。
 
 ---
 
@@ -246,7 +271,9 @@
    - 每个独立视图或卡片至多 **1 个** `variant="primary"` 主行动按钮；其余并列操作使用 `secondary` 或 `ghost`。
    - 同一工具栏内的筛选器统一使用 `SegmentedControl` 或同一套胶囊样式，禁止混用三套不同高度/圆角/边框风格的按钮。
    - 低频操作（高级配置、导出设置、调试诊断、批量管理）收纳进次级菜单、折叠面板或右侧抽屉，不挤占首屏数据密度。
-5. **容器克制与禁用左侧彩边（强制审美红线）**：
+5. **容器克制、默认无卡片边框与禁用左侧彩边（强制审美红线）**：
+   - **默认无卡片边框（通透扁平画布）**：工作台主列表、数据表格、周/月历概览带与页内分栏侧区默认直接铺在画布上，仅通过 `1px` 细分割线（`--line`）、轻度悬停/选中底纹（`--hover` / `--color-selected-wash`）与排版留白表达层级，**严禁**为普通列表行、数据表或分栏区域层层套圆角外框卡片；仅浮层、弹窗、抽屉、工具提示或确需独立凸显的摘要/KPI 模块按需使用容器表面。
+   - **辅助侧栏边缘折叠柄**：可收起/展开的页内次级侧栏使用贴合分栏竖线的边缘折叠柄（矢量箭头 `»` / `«`），不额外占用顶部工具栏按钮位；窄屏断点自动流式堆叠。
    - **严禁**在卡片、摘要框（callout / summary box）、逻辑框或列表行（含悬停/选中态）使用左侧彩色粗竖条或装饰彩边（如 `border-left` / `border-inline-start` 2px–4px 彩色边，或 `::before` 左侧彩色强调竖条）。
    - 摘要框、重点区块与选中态统一通过柔和底色层次（`--color-well`、`--color-selected-wash`）、四周一致的 `1px` 细边框（`--line` 或低饱和度语义细边）、完整统一圆角（`--radius-md` / `--radius-lg`）以及排版权重表达层级。
 
@@ -400,6 +427,44 @@ const pctText = typeof row.pct === 'number' ? `${row.pct > 0 ? '+' : ''}${row.pc
 </GlassModal>
 
 // ❌ DON'T: 手写 position: fixed 遮罩、给 width/height/margin 加 transition、或用 dangerouslySetInnerHTML
+```
+
+### 6. 设置页标准骨架（居中 46rem、右控开关、8px 分段条）
+
+```tsx
+// ✅ DO: 设置页统一 .rwb-settings-stack → .rwb-sp-group → .rwb-sp-card → .rwb-sp-row
+// SegmentedControl 必须包在 .rwb-sp-row-control 中；ToggleSwitch 保持左文右控
+<div className="rwb-settings-stack">
+  <section className="rwb-sp-group">
+    <div className="rwb-sp-group-header">
+      <div className="rwb-sp-group-title">模块标题</div>
+      <div className="rwb-sp-row-control">
+        <RefreshButton iconOnly loading={loading} onClick={onRefresh} />
+        <Button variant="primary" onClick={onCreate}>新建</Button>
+      </div>
+    </div>
+    <div className="rwb-sp-card">
+      <div className="rwb-sp-row">
+        <div className="rwb-sp-row-copy">
+          <div className="rwb-sp-row-title">状态筛选</div>
+        </div>
+        <div className="rwb-sp-row-control">
+          <SegmentedControl label="状态" size="sm" value={filter} options={OPTIONS} onChange={setFilter} />
+        </div>
+      </div>
+      <div className="rwb-sp-row">
+        <div className="rwb-sp-row-copy">
+          <div className="rwb-sp-row-title">启用自动同步</div>
+        </div>
+        <div className="rwb-sp-row-control">
+          <ToggleSwitch label="" aria-label="启用自动同步" checked={enabled} onChange={setEnabled} />
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+// ❌ DON'T: 覆盖 max-width: 64rem、在设置页裸放 SegmentedControl、或把 ToggleSwitch 放在左侧灰框内
 ```
 
 ---

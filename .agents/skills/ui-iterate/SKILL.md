@@ -9,7 +9,7 @@ description: Use when refining an existing Research Web UI component's visual or
 
 ## 先建立边界
 
-1. 阅读根目录 `AGENTS.md`、`docs/research-web-ui.md`、`docs/frontend/FRONTEND_WORKFLOW.md` 与 `docs/frontend/COMPONENT_RULES.md`。
+1. **必先阅读**根目录 `UI_STANDARDS.md`（尤其是第 1.4 节「常用组件视觉与排版硬标准」）、`AGENTS.md` 与 `docs/research-web-ui.md`。
 2. 找到现有组件、调用点、selector 与状态样式的来源；先复用已有约定，不能凭猜测新增平行实现。
 3. 列出并冻结外部可见的输入与 DOM 表面：属性、参数、`data-*`、事件、ARIA、selector 和外部样式契约。除非获得明确授权，不得破坏这些契约。
 
