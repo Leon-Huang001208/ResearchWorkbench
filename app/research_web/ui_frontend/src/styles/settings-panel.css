@@ -5754,7 +5754,7 @@ svg.rwb-sp-channel-quick-icon {
 [data-users-console] .rwb-sp-card .rwb-button[data-variant='secondary'] {
   min-height: var(--space-8);
   padding: 0 var(--space-3);
-  border-color: var(--line);
+  border-color: transparent;
   border-radius: var(--radius-md);
   font-size: var(--text-xs);
   font-weight: 500;
@@ -5881,9 +5881,9 @@ svg.rwb-sp-channel-quick-icon {
 }
 
 .rwb-users-table-wrap {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .rwb-users-mono {
@@ -6226,17 +6226,85 @@ svg.rwb-sp-channel-quick-icon {
 }
 
 /* ==========================================================================
-   M3: Admin Security & Audit Console (.rwb-security-*)
+   M3: Admin Security & Audit Console (.rwb-security-*) & Borderless Settings Tables
    ========================================================================== */
 
-[data-settings-section='security'] .rwb-sp-settings-content {
-  max-width: 64rem;
+#app .app-shell #main .rwb-settings-modal .market-table-scroll,
+.rwb-settings-modal .market-table-scroll {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  overflow-x: auto;
+}
+
+#app .app-shell #main .rwb-settings-modal .market-table,
+.rwb-settings-modal .market-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+#app .app-shell #main .rwb-settings-modal .market-table thead th,
+.rwb-settings-modal .market-table thead th {
+  position: static;
+  padding: var(--space-1-5) var(--space-2);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 48%, transparent);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-align: left;
+  white-space: nowrap;
+}
+
+#app .app-shell #main .rwb-settings-modal .market-table thead th.is-num,
+.rwb-settings-modal .market-table thead th.is-num {
+  text-align: right;
+}
+
+#app .app-shell #main .rwb-settings-modal .market-table thead th:first-child,
+#app .app-shell #main .rwb-settings-modal .market-table tbody td:first-child,
+.rwb-settings-modal .market-table thead th:first-child,
+.rwb-settings-modal .market-table tbody td:first-child {
+  padding-inline-start: 0;
+}
+
+#app .app-shell #main .rwb-settings-modal .market-table thead th:last-child,
+#app .app-shell #main .rwb-settings-modal .market-table tbody td:last-child,
+.rwb-settings-modal .market-table thead th:last-child,
+.rwb-settings-modal .market-table tbody td:last-child {
+  padding-inline-end: 0;
+}
+
+#app .app-shell #main .rwb-settings-modal .market-table tbody td,
+.rwb-settings-modal .market-table tbody td {
+  padding: var(--space-2) var(--space-2);
+  border-bottom: 0;
+  font-size: var(--text-xs);
+  color: var(--text);
+  text-align: left;
+  vertical-align: middle;
+}
+
+#app .app-shell #main .rwb-settings-modal .market-table tbody td.is-num,
+.rwb-settings-modal .market-table tbody td.is-num {
+  text-align: right;
+}
+
+#app .app-shell #main .rwb-settings-modal .market-table tbody tr:hover td,
+.rwb-settings-modal .market-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--text) 3.5%, transparent);
 }
 
 .rwb-security-console {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-7, 1.75rem);
   min-width: 0;
 }
 
@@ -6249,33 +6317,18 @@ svg.rwb-sp-channel-quick-icon {
   min-width: 0;
 }
 
-.rwb-security-title-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2-5);
-  min-width: 0;
-}
-
-.rwb-security-title {
-  margin: 0;
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
-  color: var(--text);
-  line-height: var(--leading-snug);
-}
-
 .rwb-security-metrics {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-3);
+  gap: var(--space-4);
   min-width: 0;
 }
 
 .rwb-security-metric-pill {
   display: inline-flex;
   align-items: baseline;
+  gap: var(--space-1);
   padding: 0;
   border-radius: 0;
   border: 0;
@@ -6288,6 +6341,11 @@ svg.rwb-sp-channel-quick-icon {
   white-space: nowrap;
 }
 
+.rwb-security-metric-pill strong {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
 .rwb-security-header-actions {
   display: inline-flex;
   align-items: center;
@@ -6295,28 +6353,21 @@ svg.rwb-sp-channel-quick-icon {
   flex-shrink: 0;
 }
 
-.rwb-security-section {
-  display: flex;
-  flex-direction: column;
+.rwb-security-section-title-row {
+  display: inline-flex;
+  align-items: baseline;
   gap: var(--space-2);
-  min-width: 0;
 }
 
-.rwb-security-section-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-width: 0;
+.rwb-security-preview-note {
+  font-size: var(--text-2xs);
+  color: color-mix(in srgb, var(--muted) 75%, transparent);
 }
 
-.rwb-security-section-title {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
-  color: var(--text);
-  line-height: var(--leading-snug);
+.rwb-security-chip-check {
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
+  color: var(--accent);
 }
 
 .rwb-security-table-wrap {
@@ -6326,8 +6377,19 @@ svg.rwb-sp-channel-quick-icon {
 }
 
 .rwb-security-mono {
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
+}
+
+.rwb-security-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+}
+
+.rwb-security-code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
 
 .rwb-security-muted {

@@ -13,6 +13,7 @@ import {
   notifyToast,
   type Tone,
 } from './components';
+import { ShellIcon } from './icons';
 import { DataTable, type DataTableColumn, type DataTableRow } from './workspace-utils';
 import type {
   SecurityAuditEventItem,
@@ -78,6 +79,16 @@ const EVENT_KIND_META: Record<string, { label: string; tone: Tone }> = {
   rate_limited: { label: '请求限流', tone: 'warning' },
 };
 
+const ALERT_EVENT_OPTIONS: ReadonlyArray<{
+  key: keyof AdminAlertConfigState['events'];
+  label: string;
+}> = [
+  { key: 'ip_ban', label: 'IP 封禁与暴破' },
+  { key: 'high_frequency', label: '异常高频调用' },
+  { key: 'capacity_or_runtime', label: '服务运行异常' },
+  { key: 'quota_or_expiry', label: '配额与账号临期' },
+];
+
 const REASON_LABELS: Record<string, string> = {
   bearer_bruteforce: '令牌暴力尝试',
   bearer_rate_limited: '令牌认证限流',
@@ -85,7 +96,10 @@ const REASON_LABELS: Record<string, string> = {
   login_temporarily_locked: '连续登录失败锁定',
   login_rate_limited: '登录频率过高',
   scanner_path: '扫描敏感路径',
+  scanner_path_blocked: '扫描敏感路径',
   scanner_ua: '扫描器特征拦截',
+  scanner_ua_blocked: '扫描器特征拦截',
+  scanner_blocked: '扫描路径拦截',
   crawler_blocked: '爬虫拦截',
   invalid_credentials: '凭据错误',
   invalid_token: '无效令牌',
@@ -234,8 +248,9 @@ export function SecurityAuditTab({
     void loadAlertConfig();
   }, [loadAlertConfig]);
 
-  const handleSaveAlertConfig = async () => {
-    if (!alertConfig || alertSaving) return;
+  const handleSaveAlertConfig = async (override?: Partial<AdminAlertConfigState>) => {
+    const nextConfig = alertConfig ? { ...alertConfig, ...override } : null;
+    if (!nextConfig || alertSaving) return;
     setAlertSaving(true);
     setActionError('');
     try {
@@ -244,11 +259,11 @@ export function SecurityAuditTab({
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          enabled: alertConfig.enabled,
-          provider: alertConfig.provider,
+          enabled: nextConfig.enabled,
+          provider: nextConfig.provider,
           ...(alertWebhookDraft.trim() ? { webhook_url: alertWebhookDraft.trim() } : {}),
-          cooldown_seconds: alertConfig.cooldown_seconds,
-          events: alertConfig.events,
+          cooldown_seconds: nextConfig.cooldown_seconds,
+          events: nextConfig.events,
         }),
       });
       const body = (await res.json().catch(() => ({}))) as {
@@ -261,7 +276,10 @@ export function SecurityAuditTab({
       }
       if (body.config) setAlertConfig(body.config);
       setAlertWebhookDraft('');
-      notifyToast('管理员告警推送配置已保存', { tone: 'success' });
+      notifyToast(
+        override && override.enabled === false ? '已关闭安全告警推送' : '安全告警推送配置已保存',
+        { tone: 'success' },
+      );
     } catch {
       setActionError('保存告警配置失败，请检查网络。');
     } finally {
@@ -427,8 +445,11 @@ export function SecurityAuditTab({
 
   const activeBans = overview?.active_bans ?? [];
   const lockedAccounts = overview?.locked_accounts ?? [];
-  const userRanking = overview?.user_call_ranking_24h ?? [];
   const allEvents = overview?.events ?? [];
+  const isDevPreviewData = useMemo(
+    () => allEvents.some((ev) => String(ev.id || '').startsWith('dev-evt-')),
+    [allEvents],
+  );
 
   const lockRows: DataTableRow[] = useMemo(() => {
     const banRows: DataTableRow[] = activeBans.map((item) => ({
@@ -508,30 +529,6 @@ export function SecurityAuditTab({
     return [...banRows, ...accountRows];
   }, [activeBans, lockedAccounts]);
 
-  const rankingRows: DataTableRow[] = useMemo(
-    () =>
-      userRanking.map((item) => ({
-        id: `rank:${item.username}`,
-        sortValues: {
-          username: item.username,
-          harness_calls: item.harness_calls,
-          datahub_calls: item.datahub_calls,
-          total: item.total,
-        },
-        cells: {
-          username: (
-            <span className="rwb-security-mono rwb-security-ellipsis" data-tooltip={item.username}>
-              {item.username}
-            </span>
-          ),
-          harness_calls: <span className="rwb-security-mono">{formatNumber(item.harness_calls)}</span>,
-          datahub_calls: <span className="rwb-security-mono">{formatNumber(item.datahub_calls)}</span>,
-          total: <strong className="rwb-security-mono">{formatNumber(item.total)}</strong>,
-        },
-      })),
-    [userRanking],
-  );
-
   const filteredEvents = useMemo(() => {
     if (eventFilter === 'all') return allEvents;
     return allEvents.filter((ev) => {
@@ -555,7 +552,7 @@ export function SecurityAuditTab({
           cells: {
             time: (
               <span
-                className="rwb-security-mono rwb-security-muted"
+                className="rwb-security-num rwb-security-muted"
                 data-tooltip={formatFullTimestamp(ev.ts)}
               >
                 {formatEventTime(ev.ts)}
@@ -567,12 +564,12 @@ export function SecurityAuditTab({
               </Badge>
             ),
             source: (
-              <span className="rwb-security-mono rwb-security-ellipsis" data-tooltip={sourceText}>
+              <span className="rwb-security-num rwb-security-ellipsis" data-tooltip={sourceText}>
                 {sourceText}
               </span>
             ),
             path: (
-              <span className="rwb-security-mono rwb-security-ellipsis rwb-security-muted" data-tooltip={ev.path || undefined}>
+              <span className="rwb-security-code rwb-security-ellipsis rwb-security-muted" data-tooltip={ev.path || undefined}>
                 {pathText}
               </span>
             ),
@@ -607,13 +604,6 @@ export function SecurityAuditTab({
     { key: 'action', label: '操作', align: 'right' },
   ];
 
-  const rankingColumns: DataTableColumn[] = [
-    { key: 'username', label: '用户' },
-    { key: 'harness_calls', label: 'Harness 调用', align: 'right', sortable: true },
-    { key: 'datahub_calls', label: 'DataHub 调用', align: 'right', sortable: true },
-    { key: 'total', label: '合计', align: 'right', sortable: true },
-  ];
-
   const eventColumns: DataTableColumn[] = [
     { key: 'time', label: '时间' },
     { key: 'kind', label: '事件' },
@@ -622,25 +612,26 @@ export function SecurityAuditTab({
     { key: 'reason', label: '原因' },
   ];
 
+  const alertConfigExpanded = Boolean(
+    alertConfig && alertConfig.enabled && (alertOpen || !alertConfig.webhook_configured),
+  );
+
   return (
     <div className="rwb-security-console" data-security-console="">
       <header className="rwb-security-header">
-        <div className="rwb-security-title-group">
-          <h2 className="rwb-security-title">安全与审计</h2>
-          <div className="rwb-security-metrics" aria-label="安全概览计数">
-            <span className="rwb-security-metric-pill rwb-security-mono">
-              当前封禁 {formatNumber(summary.active_bans_count)}
-            </span>
-            <span className="rwb-security-metric-pill rwb-security-mono">
-              锁定账号 {formatNumber(summary.locked_accounts_count)}
-            </span>
-            <span className="rwb-security-metric-pill rwb-security-mono">
-              24h 失败登录 {formatNumber(summary.recent_failures_24h)}
-            </span>
-            <span className="rwb-security-metric-pill rwb-security-mono">
-              拦截扫描 {formatNumber(summary.scanner_blocks_24h)}
-            </span>
-          </div>
+        <div className="rwb-security-metrics" aria-label="安全概览计数">
+          <span className="rwb-security-metric-pill">
+            当前封禁 <strong>{formatNumber(summary.active_bans_count)}</strong>
+          </span>
+          <span className="rwb-security-metric-pill">
+            锁定账号 <strong>{formatNumber(summary.locked_accounts_count)}</strong>
+          </span>
+          <span className="rwb-security-metric-pill">
+            24h 失败登录 <strong>{formatNumber(summary.recent_failures_24h)}</strong>
+          </span>
+          <span className="rwb-security-metric-pill">
+            拦截扫描 <strong>{formatNumber(summary.scanner_blocks_24h)}</strong>
+          </span>
         </div>
         <div className="rwb-security-header-actions">
           <RefreshButton
@@ -666,64 +657,47 @@ export function SecurityAuditTab({
       ) : null}
 
       {alertConfig ? (
-        <section className="rwb-security-section" aria-label="管理员主动告警推送" data-admin-alerts="">
+        <section className="rwb-sp-group" aria-label="安全告警推送" data-admin-alerts="">
+          <div className="rwb-sp-group-header">
+            <h3 className="rwb-sp-group-title">安全告警推送</h3>
+          </div>
           <div className="rwb-sp-card">
             <div className="rwb-sp-row">
               <div className="rwb-sp-row-copy">
-                <span className="rwb-sp-row-title">
-                  管理员告警推送{' '}
-                  <Badge tone={alertConfig.enabled && alertConfig.webhook_configured ? 'info' : 'neutral'} size="sm">
-                    {alertConfig.enabled && alertConfig.webhook_configured
-                      ? `已开启 · ${ALERT_PROVIDER_LABELS[alertConfig.provider]}`
-                      : alertConfig.webhook_configured
-                        ? '已暂停'
-                        : '未配置'}
-                  </Badge>
-                </span>
+                <span className="rwb-sp-row-title">启用告警推送</span>
                 <span className="rwb-sp-row-desc">
-                  IP 封禁/暴破、高频异常调用、租户槽位满载、空间配额超限或账号临期时推送通知（冷却去重防刷屏）。
+                  {alertConfig.enabled && alertConfig.webhook_configured
+                    ? `已接入 ${ALERT_PROVIDER_LABELS[alertConfig.provider]}（${alertConfig.webhook_hint}），同类事件 5 分钟冷却去重。`
+                    : '出现 IP 封禁、异常高频或服务异常时推送通知（同类事件 5 分钟冷却去重）。'}
                 </span>
               </div>
               <div className="rwb-sp-row-control">
-                {alertConfig.webhook_configured ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    pending={alertTesting}
-                    onClick={() => void handleTestAlert()}
-                  >
-                    发送测试
+                {alertConfig.enabled && alertConfig.webhook_configured ? (
+                  <Button size="sm" variant="ghost" onClick={() => setAlertOpen((v) => !v)}>
+                    {alertConfigExpanded ? '收起' : '配置'}
                   </Button>
                 ) : null}
-                <Button size="sm" variant="ghost" onClick={() => setAlertOpen((v) => !v)}>
-                  {alertOpen ? '收起' : '配置'}
-                </Button>
+                <ToggleSwitch
+                  label=""
+                  aria-label="启用告警推送"
+                  checked={alertConfig.enabled}
+                  disabled={alertSaving}
+                  onChange={(e) => {
+                    const nextEnabled = e.target.checked;
+                    setAlertConfig((prev) => (prev ? { ...prev, enabled: nextEnabled } : prev));
+                    if (nextEnabled) {
+                      setAlertOpen(true);
+                    } else {
+                      setAlertOpen(false);
+                      void handleSaveAlertConfig({ enabled: false });
+                    }
+                  }}
+                />
               </div>
             </div>
 
-            {alertOpen ? (
+            {alertConfigExpanded ? (
               <div className="rwb-sp-subpanel">
-                <div className="rwb-sp-row">
-                  <div className="rwb-sp-row-copy">
-                    <span className="rwb-sp-row-title">启用告警推送</span>
-                    <span className="rwb-sp-row-desc">
-                      {alertConfig.webhook_configured
-                        ? `当前通道：${alertConfig.webhook_hint}`
-                        : '填写 Webhook 地址并保存后生效。'}
-                    </span>
-                  </div>
-                  <div className="rwb-sp-row-control">
-                    <ToggleSwitch
-                      label="启用告警推送"
-                      checked={alertConfig.enabled}
-                      onChange={(e) =>
-                        setAlertConfig((prev) =>
-                          prev ? { ...prev, enabled: e.target.checked } : prev,
-                        )
-                      }
-                    />
-                  </div>
-                </div>
                 <div className="rwb-sp-row">
                   <div className="rwb-sp-row-copy">
                     <span className="rwb-sp-row-title">通知通道</span>
@@ -769,71 +743,52 @@ export function SecurityAuditTab({
                     />
                   </div>
                 </div>
-                <div className="rwb-sp-row">
+                <div className="rwb-sp-chip-row">
                   <div className="rwb-sp-row-copy">
                     <span className="rwb-sp-row-title">触发事件</span>
                   </div>
-                  <div className="rwb-sp-row-control rwb-users-gov-toggles">
-                    <ToggleSwitch
-                      label="IP 封禁/暴破"
-                      checked={alertConfig.events.ip_ban}
-                      onChange={(e) =>
-                        setAlertConfig((prev) =>
-                          prev
-                            ? { ...prev, events: { ...prev.events, ip_ban: e.target.checked } }
-                            : prev,
-                        )
-                      }
-                    />
-                    <ToggleSwitch
-                      label="异常高频"
-                      checked={alertConfig.events.high_frequency}
-                      onChange={(e) =>
-                        setAlertConfig((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                events: { ...prev.events, high_frequency: e.target.checked },
-                              }
-                            : prev,
-                        )
-                      }
-                    />
-                    <ToggleSwitch
-                      label="槽位/启动异常"
-                      checked={alertConfig.events.capacity_or_runtime}
-                      onChange={(e) =>
-                        setAlertConfig((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                events: { ...prev.events, capacity_or_runtime: e.target.checked },
-                              }
-                            : prev,
-                        )
-                      }
-                    />
-                    <ToggleSwitch
-                      label="配额/临期"
-                      checked={alertConfig.events.quota_or_expiry}
-                      onChange={(e) =>
-                        setAlertConfig((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                events: { ...prev.events, quota_or_expiry: e.target.checked },
-                              }
-                            : prev,
-                        )
-                      }
-                    />
+                  <div className="rwb-sp-chip-grid" role="group" aria-label="触发事件">
+                    {ALERT_EVENT_OPTIONS.map((opt) => {
+                      const active = alertConfig.events[opt.key];
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          className={`rwb-sp-chip-toggle${active ? ' is-active' : ''}`}
+                          aria-pressed={active}
+                          onClick={() =>
+                            setAlertConfig((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    events: { ...prev.events, [opt.key]: !prev.events[opt.key] },
+                                  }
+                                : prev,
+                            )
+                          }
+                        >
+                          {active ? <ShellIcon name="check" className="rwb-security-chip-check" /> : null}
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
                 <div className="rwb-sp-row">
                   <div className="rwb-sp-row-copy">
-                    <span className="rwb-sp-row-desc">同类事件默认 5 分钟冷却去重。</span>
+                    <span className="rwb-sp-row-desc">保存后立即生效，同类事件默认 5 分钟冷却去重。</span>
                   </div>
                   <div className="rwb-sp-row-control">
+                    {alertConfig.webhook_configured ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        pending={alertTesting}
+                        onClick={() => void handleTestAlert()}
+                      >
+                        发送测试
+                      </Button>
+                    ) : null}
                     <Button
                       size="sm"
                       variant="primary"
@@ -866,45 +821,31 @@ export function SecurityAuditTab({
         </StateView>
       ) : (
         <>
-          <section className="rwb-security-section" aria-label="活跃封禁与账号锁定">
-            {lockRows.length > 0 ? (
-              <>
-                <div className="rwb-security-section-head">
-                  <h3 className="rwb-security-section-title">当前封禁与账号锁定</h3>
-                </div>
-                <DataTable
-                  dense
-                  columns={lockColumns}
-                  rows={lockRows}
-                  ariaLabel="当前封禁与账号锁定"
-                  className="rwb-security-table-wrap"
-                />
-              </>
-            ) : (
-              <StatusBanner tone="info">当前无活跃封禁或账号锁定</StatusBanner>
-            )}
-          </section>
-
-          <section className="rwb-security-section" aria-label="近 24h 调用排行">
-            <div className="rwb-security-section-head">
-              <h3 className="rwb-security-section-title">近 24h 调用排行</h3>
+          <section className="rwb-sp-group" aria-label="活跃封禁与账号锁定">
+            <div className="rwb-sp-group-header">
+              <h3 className="rwb-sp-group-title">封禁与账号锁定</h3>
             </div>
-            {rankingRows.length > 0 ? (
+            {lockRows.length > 0 ? (
               <DataTable
                 dense
-                columns={rankingColumns}
-                rows={rankingRows}
-                ariaLabel="近 24h 用户调用排行"
+                columns={lockColumns}
+                rows={lockRows}
+                ariaLabel="当前封禁与账号锁定"
                 className="rwb-security-table-wrap"
               />
             ) : (
-              <p className="rwb-security-empty-note">近 24h 暂无 Harness 或 DataHub 调用记录。</p>
+              <p className="rwb-security-empty-note">当前无活跃封禁或账号锁定。</p>
             )}
           </section>
 
-          <section className="rwb-security-section" aria-label="安全审计事件">
-            <div className="rwb-security-section-head">
-              <h3 className="rwb-security-section-title">审计事件</h3>
+          <section className="rwb-sp-group" aria-label="安全审计事件">
+            <div className="rwb-sp-group-header">
+              <div className="rwb-security-section-title-row">
+                <h3 className="rwb-sp-group-title">审计事件</h3>
+                {isDevPreviewData ? (
+                  <span className="rwb-security-preview-note">预览示例</span>
+                ) : null}
+              </div>
               <SegmentedControl
                 label="审计事件分类"
                 hideLegend

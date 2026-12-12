@@ -433,6 +433,8 @@ export function DataTable({
     }
   };
 
+  const hasSortableColumn = visibleColumns.some((col) => Boolean(col.sortable));
+
   return (
     <div
       className={className ? `market-table-scroll ${className}` : 'market-table-scroll'}
@@ -440,7 +442,10 @@ export function DataTable({
       role="region"
       aria-label={ariaLabel || caption || '数据表格'}
     >
-      <table className={dense ? 'market-table rwb-data-table' : 'market-table'}>
+      <table
+        className={dense ? 'market-table rwb-data-table' : 'market-table'}
+        data-no-sort={!hasSortableColumn ? 'true' : undefined}
+      >
         {caption ? <caption>{caption}</caption> : null}
         <thead>
           <tr>
