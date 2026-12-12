@@ -1347,9 +1347,13 @@ class DevPreviewMiddleware:
                 "updated_at": round(now_ts - 1800.0, 3),
             },
         ]
+        from app.research_web.multiuser.alerts import AdminAlertNotifier
         from app.research_web.multiuser.data_bridge import LocalDataBridgeBroker
 
         self._dev_data_bridge = LocalDataBridgeBroker()
+        self._dev_admin_alerts = AdminAlertNotifier(
+            sender=lambda _url, _payload: (True, "dev_preview_ok")
+        )
         self._dev_mcp_connectivity: dict[str, dict[str, Any]] = {
             "dev-admin": {
                 "last_connected_at": round(now_ts - 180.0, 3),
@@ -3194,6 +3198,44 @@ class DevPreviewMiddleware:
                 return
             if method == "GET" and path == "/api/server/security/overview":
                 await self._send_json_error(send, 200, self._build_dev_security_overview())
+                return
+            if method == "GET" and path == "/api/server/security/alerts":
+                state = self._dev_admin_alerts.get_public_state()
+                await self._send_json_error(
+                    send, 200, {**state, "expiring_soon": [], "dev_preview": True}
+                )
+                return
+            if method == "PUT" and path == "/api/server/security/alerts":
+                body = await self._read_json_body(receive)
+                try:
+                    updated = self._dev_admin_alerts.update_config(
+                        enabled=body.get("enabled"),
+                        provider=body.get("provider"),
+                        webhook_url=body.get("webhook_url"),
+                        clear_webhook=bool(body.get("clear_webhook", False)),
+                        cooldown_seconds=body.get("cooldown_seconds"),
+                        events=body.get("events"),
+                    )
+                except ValueError as exc:
+                    await self._send_json_error(
+                        send, 422, {"error": {"code": str(exc), "message": str(exc)}}
+                    )
+                    return
+                await self._send_json_error(
+                    send, 200, {"ok": True, "config": updated, "dev_preview": True}
+                )
+                return
+            if method == "POST" and path == "/api/server/security/alerts/test":
+                res = self._dev_admin_alerts.send_test()
+                if not res.get("sent"):
+                    code = str(res.get("reason") or "alert_delivery_failed")
+                    await self._send_json_error(
+                        send,
+                        400 if code == "webhook_not_configured" else 502,
+                        {"error": {"code": code, "message": code}},
+                    )
+                    return
+                await self._send_json_error(send, 200, {"ok": True, **res, "dev_preview": True})
                 return
             if method == "POST" and path == "/api/server/security/unban-ip":
                 body = await self._read_json_body(receive)

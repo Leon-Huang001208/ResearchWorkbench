@@ -4,9 +4,12 @@ import {
   Button,
   GlassModal,
   RefreshButton,
+  SecretInput,
   SegmentedControl,
+  Select,
   StateView,
   StatusBanner,
+  ToggleSwitch,
   notifyToast,
   type Tone,
 } from './components';
@@ -22,6 +25,27 @@ interface PendingReleaseAction {
   kind: 'unban-ip' | 'unlock-account';
   target: string;
 }
+
+interface AdminAlertConfigState {
+  enabled: boolean;
+  provider: 'feishu' | 'wecom' | 'dingtalk' | 'webhook';
+  webhook_configured: boolean;
+  webhook_hint: string;
+  cooldown_seconds: number;
+  events: {
+    ip_ban: boolean;
+    high_frequency: boolean;
+    capacity_or_runtime: boolean;
+    quota_or_expiry: boolean;
+  };
+}
+
+const ALERT_PROVIDER_LABELS: Record<AdminAlertConfigState['provider'], string> = {
+  feishu: '飞书机器人',
+  wecom: '企业微信机器人',
+  dingtalk: '钉钉机器人',
+  webhook: '通用 Webhook',
+};
 
 const EVENT_FILTER_OPTIONS = [
   { value: 'all', label: '全部' },
@@ -178,6 +202,100 @@ export function SecurityAuditTab({
   const [error, setError] = useState('');
   const [forbidden, setForbidden] = useState(false);
   const [actionError, setActionError] = useState('');
+  const [alertOpen, setAlertOpen] = useState(false);
+  const [alertConfig, setAlertConfig] = useState<AdminAlertConfigState | null>(null);
+  const [alertWebhookDraft, setAlertWebhookDraft] = useState('');
+  const [alertSaving, setAlertSaving] = useState(false);
+  const [alertTesting, setAlertTesting] = useState(false);
+  const [expiringSoon, setExpiringSoon] = useState<Array<{ username: string; expires_at: number }>>(
+    [],
+  );
+
+  const loadAlertConfig = useCallback(async () => {
+    if (!isAdmin || typeof fetch !== 'function') return;
+    try {
+      const res = await fetch(withBase('/api/server/security/alerts'), {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const body = (await res.json()) as {
+        config?: AdminAlertConfigState;
+        expiring_soon?: Array<{ username: string; expires_at: number }>;
+      };
+      if (body.config) setAlertConfig(body.config);
+      if (Array.isArray(body.expiring_soon)) setExpiringSoon(body.expiring_soon);
+    } catch {
+      /* optional panel */
+    }
+  }, [isAdmin]);
+
+  useEffect(() => {
+    void loadAlertConfig();
+  }, [loadAlertConfig]);
+
+  const handleSaveAlertConfig = async () => {
+    if (!alertConfig || alertSaving) return;
+    setAlertSaving(true);
+    setActionError('');
+    try {
+      const res = await fetch(withBase('/api/server/security/alerts'), {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enabled: alertConfig.enabled,
+          provider: alertConfig.provider,
+          ...(alertWebhookDraft.trim() ? { webhook_url: alertWebhookDraft.trim() } : {}),
+          cooldown_seconds: alertConfig.cooldown_seconds,
+          events: alertConfig.events,
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        config?: AdminAlertConfigState;
+        error?: { code?: string; message?: string };
+      };
+      if (!res.ok) {
+        setActionError(body.error?.message || '保存告警配置失败，请检查 Webhook 地址格式。');
+        return;
+      }
+      if (body.config) setAlertConfig(body.config);
+      setAlertWebhookDraft('');
+      notifyToast('管理员告警推送配置已保存', { tone: 'success' });
+    } catch {
+      setActionError('保存告警配置失败，请检查网络。');
+    } finally {
+      setAlertSaving(false);
+    }
+  };
+
+  const handleTestAlert = async () => {
+    if (alertTesting) return;
+    setAlertTesting(true);
+    setActionError('');
+    try {
+      const res = await fetch(withBase('/api/server/security/alerts/test'), {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: { code?: string; message?: string };
+      };
+      if (!res.ok) {
+        setActionError(
+          body.error?.code === 'webhook_not_configured'
+            ? '请先填写并保存 Webhook 地址再测试。'
+            : body.error?.message || '测试告警发送失败，请检查目标通道可达性。',
+        );
+        return;
+      }
+      notifyToast('测试告警已发送，请在对应群聊查看。', { tone: 'success' });
+    } catch {
+      setActionError('测试告警发送失败，请检查网络。');
+    } finally {
+      setAlertTesting(false);
+    }
+  };
   const [eventFilter, setEventFilter] = useState<EventFilterCategory>('all');
   const [pendingAction, setPendingAction] = useState<PendingReleaseAction | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
@@ -538,6 +656,197 @@ export function SecurityAuditTab({
         <StatusBanner tone="danger" onDismiss={() => setActionError('')}>
           {actionError}
         </StatusBanner>
+      ) : null}
+
+      {expiringSoon.length > 0 ? (
+        <StatusBanner tone="warning">
+          近 3 天内有 {expiringSoon.length} 个账号即将到期：
+          {expiringSoon.map((u) => u.username).join('、')}。
+        </StatusBanner>
+      ) : null}
+
+      {alertConfig ? (
+        <section className="rwb-security-section" aria-label="管理员主动告警推送" data-admin-alerts="">
+          <div className="rwb-sp-card">
+            <div className="rwb-sp-row">
+              <div className="rwb-sp-row-copy">
+                <span className="rwb-sp-row-title">
+                  管理员告警推送{' '}
+                  <Badge tone={alertConfig.enabled && alertConfig.webhook_configured ? 'info' : 'neutral'} size="sm">
+                    {alertConfig.enabled && alertConfig.webhook_configured
+                      ? `已开启 · ${ALERT_PROVIDER_LABELS[alertConfig.provider]}`
+                      : alertConfig.webhook_configured
+                        ? '已暂停'
+                        : '未配置'}
+                  </Badge>
+                </span>
+                <span className="rwb-sp-row-desc">
+                  IP 封禁/暴破、高频异常调用、租户槽位满载、空间配额超限或账号临期时推送通知（冷却去重防刷屏）。
+                </span>
+              </div>
+              <div className="rwb-sp-row-control">
+                {alertConfig.webhook_configured ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    pending={alertTesting}
+                    onClick={() => void handleTestAlert()}
+                  >
+                    发送测试
+                  </Button>
+                ) : null}
+                <Button size="sm" variant="secondary" onClick={() => setAlertOpen((v) => !v)}>
+                  {alertOpen ? '收起' : '配置'}
+                </Button>
+              </div>
+            </div>
+
+            {alertOpen ? (
+              <div className="rwb-sp-subpanel">
+                <div className="rwb-sp-row">
+                  <div className="rwb-sp-row-copy">
+                    <span className="rwb-sp-row-title">启用告警推送</span>
+                    <span className="rwb-sp-row-desc">
+                      {alertConfig.webhook_configured
+                        ? `当前通道：${alertConfig.webhook_hint}`
+                        : '填写 Webhook 地址并保存后生效。'}
+                    </span>
+                  </div>
+                  <div className="rwb-sp-row-control">
+                    <ToggleSwitch
+                      label="启用告警推送"
+                      checked={alertConfig.enabled}
+                      onChange={(e) =>
+                        setAlertConfig((prev) =>
+                          prev ? { ...prev, enabled: e.target.checked } : prev,
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="rwb-sp-row">
+                  <div className="rwb-sp-row-copy">
+                    <span className="rwb-sp-row-title">通知通道</span>
+                  </div>
+                  <div className="rwb-sp-row-control">
+                    <Select
+                      aria-label="通知通道"
+                      value={alertConfig.provider}
+                      onChange={(e) =>
+                        setAlertConfig((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                provider: e.target.value as AdminAlertConfigState['provider'],
+                              }
+                            : prev,
+                        )
+                      }
+                    >
+                      <option value="feishu">飞书机器人</option>
+                      <option value="wecom">企业微信机器人</option>
+                      <option value="dingtalk">钉钉机器人</option>
+                      <option value="webhook">通用 Webhook</option>
+                    </Select>
+                  </div>
+                </div>
+                <div className="rwb-sp-row">
+                  <div className="rwb-sp-row-copy">
+                    <span className="rwb-sp-row-title">Webhook 地址</span>
+                    <span className="rwb-sp-row-desc">仅存在服务器受限配置文件，不回显完整密钥。</span>
+                  </div>
+                  <div className="rwb-sp-row-control">
+                    <SecretInput
+                      aria-label="Webhook 地址"
+                      value={alertWebhookDraft}
+                      onChange={(e) => setAlertWebhookDraft(e.target.value)}
+                      placeholder={
+                        alertConfig.webhook_configured
+                          ? '保留已配置地址可留空'
+                          : 'https://open.feishu.cn/open-apis/bot/v2/hook/...'
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="rwb-sp-row">
+                  <div className="rwb-sp-row-copy">
+                    <span className="rwb-sp-row-title">触发事件</span>
+                  </div>
+                  <div className="rwb-sp-row-control">
+                    <ToggleSwitch
+                      label="IP 封禁/暴破"
+                      checked={alertConfig.events.ip_ban}
+                      onChange={(e) =>
+                        setAlertConfig((prev) =>
+                          prev
+                            ? { ...prev, events: { ...prev.events, ip_ban: e.target.checked } }
+                            : prev,
+                        )
+                      }
+                    />
+                    <ToggleSwitch
+                      label="异常高频"
+                      checked={alertConfig.events.high_frequency}
+                      onChange={(e) =>
+                        setAlertConfig((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                events: { ...prev.events, high_frequency: e.target.checked },
+                              }
+                            : prev,
+                        )
+                      }
+                    />
+                    <ToggleSwitch
+                      label="槽位/启动异常"
+                      checked={alertConfig.events.capacity_or_runtime}
+                      onChange={(e) =>
+                        setAlertConfig((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                events: { ...prev.events, capacity_or_runtime: e.target.checked },
+                              }
+                            : prev,
+                        )
+                      }
+                    />
+                    <ToggleSwitch
+                      label="配额/临期"
+                      checked={alertConfig.events.quota_or_expiry}
+                      onChange={(e) =>
+                        setAlertConfig((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                events: { ...prev.events, quota_or_expiry: e.target.checked },
+                              }
+                            : prev,
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="rwb-sp-row">
+                  <div className="rwb-sp-row-copy">
+                    <span className="rwb-sp-row-desc">同类事件默认 5 分钟冷却去重。</span>
+                  </div>
+                  <div className="rwb-sp-row-control">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      pending={alertSaving}
+                      onClick={() => void handleSaveAlertConfig()}
+                    >
+                      保存配置
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </section>
       ) : null}
 
       {loading && !overview ? (

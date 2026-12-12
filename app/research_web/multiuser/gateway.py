@@ -47,6 +47,7 @@ from ..plugins import PluginError
 from ..shared_templates import SharedTemplatesError, SharedTemplatesStore
 from ..tenant_policy import ALLOW_CUSTOM_MODELS_HEADER
 from .accounts import SESSION_TTL_SECONDS, AccountError, AccountStore
+from .alerts import ALERT_EVENT_TYPES, AdminAlertNotifier
 from .data_bridge import (
     LOCAL_REPORTS_ERROR_STATUS,
     DataBridgeError,
@@ -304,6 +305,15 @@ class DataBridgeQueryBody(StrictBody):
     timeout_seconds: float = Field(default=25.0, ge=1.0, le=60.0)
 
 
+class AdminAlertConfigBody(StrictBody):
+    enabled: bool | None = None
+    provider: str | None = Field(default=None, max_length=32)
+    webhook_url: str | None = Field(default=None, max_length=1024)
+    clear_webhook: bool = False
+    cooldown_seconds: int | None = Field(default=None, ge=30, le=86400)
+    events: dict[str, bool] | None = None
+
+
 def _weknora_oauth_navigation(request: Request, facade) -> bool:
     """Allow the validated OAuth navigation and its login redirect only."""
     if (
@@ -417,9 +427,29 @@ def create_gateway(
     shield = security_shield or GatewaySecurityShield()
     quota_tracker = StorageQuotaTracker()
     templates_store = SharedTemplatesStore(accounts.root / "shared")
+    alert_notifier = AdminAlertNotifier(accounts.root / "shared" / "admin_alerts.json")
     app.state.security_shield = shield
     app.state.quota_tracker = quota_tracker
     app.state.shared_templates = templates_store
+    app.state.admin_alerts = alert_notifier
+
+    def _fire_admin_alert(event_type: str, dedupe_key: str, title: str, detail: str) -> None:
+        if event_type not in ALERT_EVENT_TYPES:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(
+                asyncio.to_thread(
+                    alert_notifier.notify,
+                    event_type,
+                    dedupe_key=dedupe_key,
+                    title=title,
+                    detail=detail,
+                )
+            )
+        except RuntimeError:
+            alert_notifier.notify(event_type, dedupe_key=dedupe_key, title=title, detail=detail)
+
     app.state.accounts = accounts
     app.state.pool = pool
 
@@ -429,7 +459,26 @@ def create_gateway(
         return response
 
     def _shield_response(decision: ShieldDecision) -> JSONResponse:
-        resp = error(decision.error_code or "rate_limited", decision.status_code)
+        code = decision.error_code or "rate_limited"
+        if code in {
+            "security_ip_temporarily_blocked",
+            "login_temporarily_locked",
+            "bearer_bruteforce",
+        }:
+            _fire_admin_alert(
+                "ip_ban",
+                dedupe_key=f"shield:{code}",
+                title=f"安全拦截告警：{code}",
+                detail=f"网关安全盾触发自动封禁/锁定（{code}），请前往「设置 → 安全与审计」查看明细。",
+            )
+        elif code in {"rate_limited", "bearer_rate_limited"}:
+            _fire_admin_alert(
+                "high_frequency",
+                dedupe_key=f"rate:{code}",
+                title="高频异常请求限流",
+                detail=f"网关触发限流保护（{code}），可前往「设置 → 安全与审计」核对调用排行。",
+            )
+        resp = error(code, decision.status_code)
         if decision.retry_after is not None:
             resp.headers["Retry-After"] = str(decision.retry_after)
         return _apply_extra_headers(resp)
@@ -977,6 +1026,12 @@ def create_gateway(
         return quota_tracker.get_used_bytes(user_id, pool)
 
     def _quota_exceeded_response(used_bytes: int, quota_bytes: int) -> JSONResponse:
+        _fire_admin_alert(
+            "quota_or_expiry",
+            dedupe_key=f"quota:{used_bytes // (10 * 1024 * 1024)}",
+            title="用户服务端空间配额超限 (507)",
+            detail=f"当前已用 {used_bytes / (1024 * 1024):.1f} MiB / 配额 {quota_bytes / (1024 * 1024):.1f} MiB，写入请求已被拦截。",
+        )
         return JSONResponse(
             {
                 "error": "storage_quota_exceeded",
@@ -1861,6 +1916,49 @@ def create_gateway(
             "summary": snap["summary"],
         }
 
+    @app.get("/api/server/security/alerts")
+    async def security_alerts_get(request: Request):
+        admin(request)
+        state = alert_notifier.get_public_state()
+        now_ts = accounts._now()
+        expiring_soon: list[dict[str, Any]] = []
+        try:
+            all_users = await asyncio.to_thread(accounts.list_users)
+            gov_map = await asyncio.to_thread(accounts.list_user_governance_map)
+            for u in all_users:
+                exp = (gov_map.get(u.id) or {}).get("expires_at")
+                if exp is not None and now_ts < float(exp) <= now_ts + 3 * 86400:
+                    expiring_soon.append({"username": u.username, "expires_at": float(exp)})
+        except Exception:  # noqa: BLE001
+            expiring_soon = []
+        return {**state, "expiring_soon": expiring_soon}
+
+    @app.put("/api/server/security/alerts")
+    async def security_alerts_put(body: AdminAlertConfigBody, request: Request):
+        admin(request)
+        try:
+            updated = await asyncio.to_thread(
+                alert_notifier.update_config,
+                enabled=body.enabled,
+                provider=body.provider,
+                webhook_url=body.webhook_url,
+                clear_webhook=body.clear_webhook,
+                cooldown_seconds=body.cooldown_seconds,
+                events=body.events,
+            )
+        except ValueError as exc:
+            return error(str(exc), 422)
+        return {"ok": True, "config": updated}
+
+    @app.post("/api/server/security/alerts/test")
+    async def security_alerts_test(request: Request):
+        admin(request)
+        res = await asyncio.to_thread(alert_notifier.send_test)
+        if not res.get("sent"):
+            code = str(res.get("reason") or res.get("status") or "alert_delivery_failed")
+            return error(code, 400 if code == "webhook_not_configured" else 502)
+        return {"ok": True, **res}
+
     @app.get("/api/server/shared-templates")
     async def list_shared_templates(request: Request, kind: str | None = None):
         if request.state.user is None:
@@ -2051,6 +2149,12 @@ def create_gateway(
             except RuntimeErrorSafe as exc:
                 log.warning(
                     "multiuser_backend_unavailable", error_type=type(exc).__name__, code=exc.code
+                )
+                _fire_admin_alert(
+                    "capacity_or_runtime",
+                    dedupe_key=f"runtime:{exc.code}",
+                    title=f"租户实例异常：{exc.code}",
+                    detail=f"用户 {user.username} 启动/分配租户实例失败（{exc.code}），请检查槽位与运行状态。",
                 )
                 return error(
                     getattr(exc, "code", "runtime_unavailable"), getattr(exc, "status", 503)
