@@ -203,6 +203,7 @@
     - `primary`：透明底无框 + 高亮 `--text` 加粗（`600`），创建类可配 `14px` `plus` 图标，Hover 显 `--hover` 微雾；
     - `secondary` / `ghost`：透明底无框 + `--muted`（次级中性字色），Hover 显 `--hover` 微雾并点亮 `--text`；
     - `danger`：常态纯 `--color-danger` 无框文字，Hover 浮现 `12%` 红雾；按钮文案坚持 **2 字核心动词**（`保存` / `删除` / `取消`，严禁冗余「确认」前缀）；
+    - **图标化边界**：列表行内与单行紧凑编辑（如行内新建/重命名后的保存与取消）优先使用 `28–32px` 纯图标按钮（`save` / `close` / `edit` / `trash`，必挂 `aria-label` + `data-tooltip`）；弹窗底栏与表单提交保留 2 字清晰动词防误点。
   - `pending` 自动锁定 `disabled` + `aria-busy="true"`。
 - **`RefreshButton`（`.rwb-refresh-btn`）**：内置 `ShellIcon("refresh")`，Hover 轻旋 `35deg`，`loading` 持续顺时针旋转，与同行控件严格等高（`32px`）。
 - **`CopyableCode` / `.rwb-copy-id-btn`**：常态隐藏复制图标，Hover 卡片或代码行时丝滑浮现 `copy`，点击后切换绿色 `check`（`1400ms` 还原），移动端 `@media (hover: none)` 常驻可见。

@@ -4558,21 +4558,25 @@ function ChartPreferencesTab({
                 />
                 <button
                   type="button"
-                  className="rwb-sp-btn is-primary"
+                  className="rwb-sp-btn is-primary is-icon"
+                  aria-label="保存"
+                  data-tooltip="保存"
                   disabled={!presetNameDraft.trim()}
                   onClick={saveCurrentAsPreset}
                 >
-                  保存
+                  <ShellIcon name="save" />
                 </button>
                 <button
                   type="button"
-                  className="rwb-sp-btn"
+                  className="rwb-sp-btn is-icon"
+                  aria-label="取消"
+                  data-tooltip="取消"
                   onClick={() => {
                     setAddingPreset(false);
                     setPresetNameDraft('');
                   }}
                 >
-                  取消
+                  <ShellIcon name="close" />
                 </button>
               </div>
             ) : (
@@ -4583,16 +4587,18 @@ function ChartPreferencesTab({
                     className="rwb-sp-btn is-primary"
                     onClick={updateSelectedPreset}
                   >
-                    更新「{selectedCustomPreset.name}」
+                    <ShellIcon name="save" />
+                    <span>更新「{selectedCustomPreset.name}」</span>
                   </button>
                 ) : null}
                 {customPresets.length < 8 ? (
                   <button
                     type="button"
-                    className="rwb-sp-btn"
+                    className="rwb-sp-btn is-primary"
                     onClick={() => setAddingPreset(true)}
                   >
-                    + 存为新方案
+                    <ShellIcon name="plus" />
+                    <span>存为新方案</span>
                   </button>
                 ) : null}
               </div>
