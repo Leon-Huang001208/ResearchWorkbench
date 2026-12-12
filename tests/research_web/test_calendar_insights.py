@@ -141,7 +141,18 @@ def test_build_calendar_feed_response_counts_dedups_and_upcoming():
 
 
 @pytest.mark.asyncio
-async def test_calendar_insights_service_aggregates_and_caches():
+async def test_calendar_insights_service_aggregates_and_caches(monkeypatch):
+    from app.research_web import calendar_insights as ci_mod
+
+    async def _empty_source(*args, **kwargs):
+        return [], {"id": "stub", "label": "stub", "status": "empty", "count": 0}
+
+    monkeypatch.setattr(ci_mod, "fetch_baidu_calendar", _empty_source)
+    monkeypatch.setattr(ci_mod, "fetch_eastmoney_calendar", _empty_source)
+    monkeypatch.setattr(ci_mod, "fetch_cls_calendar", _empty_source)
+    monkeypatch.setattr(ci_mod, "fetch_public_holidays_cn_us_hk", _empty_source)
+    monkeypatch.setattr(ci_mod, "curated_major_event_items", list)
+
     call_count = 0
 
     class FakeDataHub:
@@ -226,12 +237,15 @@ async def test_calendar_insights_service_aggregates_and_caches():
     assert res["summary"]["week_total"] == 4
     assert res["summary"]["week_watchlist"] == 1
     assert any(x["time_label"] == "21:30" and x["forecast"] == "0.3%" for x in res["items"])
-    assert any(x["category"] == "exchange" for x in res["items"])
+    assert any(x["category"] == "holidays" for x in res["items"])
 
-    # Switching week anchor reuses cached raw items without hitting DataHub again
+    # Re-querying within the same week window reuses cached raw items without hitting DataHub again
     before = call_count
-    next_week = await svc.get_feed(research, anchor_date="2026-12-14")
+    same_week = await svc.get_feed(research, anchor_date="2026-12-10")
     assert call_count == before
+    assert same_week["week_start"] == "2026-12-07"
+    # Switching to a different week fetches the new window cleanly
+    next_week = await svc.get_feed(research, anchor_date="2026-12-14")
     assert next_week["week_start"] == "2026-12-14"
 
 

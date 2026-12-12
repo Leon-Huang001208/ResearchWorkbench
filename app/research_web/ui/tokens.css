@@ -51,6 +51,7 @@
   --radius-pill: 999px;
 
   /* Typography stacks: clean sans-serif tabular numerals by default (F-1), monospace dedicated to code */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --font-num: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
 
   /* Chart 6-color series palette (S1 follows --accent, S2..S6 calibrated for light/dark clarity) */
