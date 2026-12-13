@@ -323,6 +323,7 @@ FULL_CI_SELECTORS: tuple[str, ...] = (
     "tests/research_web/test_v2_m3_pit_backfill_and_veto.py",
     "tests/research_web/test_v2_track_d_skills_mcp_and_ops.py",
     "tests/research_web/test_v3_commercial_and_bond_lake.py",
+    "tests/research_web/test_v3_feishu_ws_and_p0_queue.py",
     "tests/research_web/test_v3_pit_cockpit_ui.py",
     "tests/research_web/test_warehouse_diagnostics.py",
     "tests/research_web/test_watchlist_delete.py",

@@ -29627,6 +29627,97 @@ Functions:
   - 运行示例
 
 
+## `scripts/feishu_personal_bot.py`
+
+Module docstring:
+> V3-D.1: Feishu Official WebSocket (pbbp2) Personal Bidirectional Research Bot.
+
+Imports:
+- `__future__`
+- `app.research_web.llm_wiki.graph_schema`
+- `app.research_web.llm_wiki.graph_vault`
+- `app.research_web.mcp_facade.pit_research_bridge`
+- `app.research_web.research_skills.intake_pipeline`
+- `argparse`
+- `asyncio`
+- `collections`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `hashlib`
+- `hmac`
+- `httpx`
+- `json`
+- `os`
+- `pathlib`
+- `re`
+- `research_engine`
+- `research_engine.backtest.trade_journal`
+- `research_engine.ingest.lake_store`
+- `sqlite3`
+- `stat`
+- `sys`
+- `tempfile`
+- `time`
+- `typing`
+- `urllib.parse`
+- `websockets`
+
+Classes:
+- `Pbbp2Header`
+  - methods: encode, decode
+- `Pbbp2Frame`
+  - methods: header_map, get_header, encode, decode
+- `FeishuBotConfig`
+  - methods: __repr__, redacted_summary
+- `BoundedIdCache`
+  - Bounded FIFO deduplication set for Feishu event_id / message_id.
+  - methods: __init__, seen_or_add
+- `ParsedCommand`
+- `_ScopedLakeEnv`
+  - Temporarily align `RWB_RESEARCH_LAKE_ROOT` for pure-stdlib `pit_*` helpers when overridden.
+  - methods: __init__, __enter__, __exit__
+- `BotContext`
+  - methods: db_path, hot_folder
+- `FeishuOpenApiClient`
+  - Minimal async Feishu HTTP client (token cache + reply + file download).
+  - methods: __init__, fetch_ws_endpoint, get_tenant_access_token, reply_text, download_message_file
+- `FeishuPersonalWsBot`
+  - Async Feishu WebSocket client processing owner-only `im.message.receive_v1` events.
+  - methods: __init__, _assemble_payload, process_event_payload, handle_ws_frame, _ping_loop, run_forever
+
+Functions:
+- `_encode_varint`
+- `_decode_varint`
+- `_encode_len_field`
+- `_encode_varint_field`
+- `_skip_field`
+- `_to_int32`
+- `build_ping_frame`
+- `build_ack_frame`
+- `resolve_feishu_config_path`
+- `load_feishu_config`
+  - Load Feishu bot config safely without exposing secret values in exceptions or logs.
+- `extract_sender_open_id`
+- `is_authorized_owner`
+  - Fail-closed constant-time verification that sender open_id equals bound_open_id.
+- `_resolve_symbol_from_token`
+- `parse_bot_command`
+- `_fetch_pit_insights`
+  - Query local RWB 8088 `/api/research/assets/pit-insights` with pure-stdlib fallback.
+- `format_stock_diagnosis_reply`
+- `format_allocation_reply`
+- `_update_stop_loss_direct`
+  - Update `stop_loss_price` on the latest open `buy` position under `lake_write_lock`.
+- `_atomic_drop_hotfolder_file`
+- `handle_owner_message`
+  - Execute one already-owner-verified command and return structured result + reply text.
+- `_extract_message_text`
+  - Return (msg_type, text, file_key_or_name).
+- `run_self_check`
+- `main`
+
+
 ## `scripts/fix_event_dates.py`
 
 Module docstring:
