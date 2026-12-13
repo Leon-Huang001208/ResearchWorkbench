@@ -557,6 +557,7 @@ def test_native_auto_skill_resources_are_snapshotted_before_plain_send(api):
         "commodity-supply-demand-curve",
         "financials-nim-asset-quality",
     }
+    from app.research_web.capabilities.institute import EMPIRICAL_INSTITUTE_SLUGS
     from app.research_web.capabilities.seeds import PROMOTED_DATAHUB_SKILLS
 
     assert len(investors) == 33
@@ -567,6 +568,7 @@ def test_native_auto_skill_resources_are_snapshotted_before_plain_send(api):
         | market_analysis
         | set(PROMOTED_DATAHUB_SKILLS)
         | industry_agent_skills
+        | set(EMPIRICAL_INSTITUTE_SLUGS)
     )
     for cid in market_analysis:
         assert (root / "resources/capabilities" / cid / "1/SKILL.md").is_file()
