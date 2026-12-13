@@ -10,9 +10,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from core.observability import get_logger
+from .graph_schema import get_wiki_logger
 
-log = get_logger(__name__)
+log = get_wiki_logger(__name__)
 
 SourceTier = Literal["official_filing", "datahub_snapshot", "broker_report", "meeting_note", "news"]
 Disposition = Literal["parsed", "merged", "rejected"]
@@ -268,3 +268,34 @@ def audit_vault(root: Path) -> VaultAuditReport:
         dangling_wikilinks=dangling,
         orphan_wiki_pages=orphans,
     )
+
+
+# V2 anti-avalanche research-wiki re-exports (backward-compatible extension)
+from .graph_schema import (  # noqa: F401
+    DAG_ROLLUP_LEVEL,
+    SW1_INDUSTRIES,
+    WIKI_DOMAINS,
+    AtomicIntelCard,
+    ChangeRoute,
+    GraphAuditReport,
+    RollupSummary,
+    SearchHit,
+    ThesisUpdateResult,
+    compute_atom_id,
+    format_wikilink,
+)
+from .graph_vault import (  # noqa: F401
+    apply_one_hop_update,
+    audit_research_wiki,
+    create_wiki_node,
+    init_research_wiki,
+    reclassify_wiki_node,
+    run_weekly_dag_rollup,
+    submit_intake_atom,
+)
+from .wiki_index import (  # noqa: F401
+    DEFAULT_INDEX_FILENAME,
+    query_node_edges,
+    rebuild_wiki_index,
+    search_wiki_index,
+)
