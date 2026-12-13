@@ -195,17 +195,30 @@ def _mcp_call(
     def _post(
         client: httpx.Client, method: str, params: dict[str, Any], req_id: int
     ) -> dict[str, Any]:
-        r = client.post(
-            url,
-            json={"jsonrpc": "2.0", "id": req_id, "method": method, "params": params},
-            headers=headers,
-            timeout=timeout,
-        )
-        r.raise_for_status()
-        sid = r.headers.get("mcp-session-id")
-        if sid:
-            headers["Mcp-Session-Id"] = sid
-        return _parse_mcp_response(r)
+        last_exc: Exception | None = None
+        for attempt in range(4):
+            r = client.post(
+                url,
+                json={"jsonrpc": "2.0", "id": req_id, "method": method, "params": params},
+                headers=headers,
+                timeout=timeout,
+            )
+            if r.status_code == 429 and attempt < 3:
+                wait_s = min(float(r.headers.get("Retry-After") or (2.0 * (attempt + 1))), 15.0)
+                time.sleep(wait_s)
+                continue
+            try:
+                r.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                last_exc = exc
+                raise
+            sid = r.headers.get("mcp-session-id")
+            if sid:
+                headers["Mcp-Session-Id"] = sid
+            return _parse_mcp_response(r)
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError("MCP request rate-limited (429)")
 
     def _extract_tool_payload(body: dict[str, Any]) -> dict[str, Any]:
         if "error" in body:
@@ -804,6 +817,7 @@ def sync_all_commercial_domains_managed(
     symbols: Sequence[str] = (),
     start_date: str = "2020-01-01",
     end_date: str | None = None,
+    domains: Sequence[str] | None = None,
     harness_url: str | None = None,
     pat_token: str | None = None,
     db_path: Path = DB_PATH,
@@ -887,11 +901,23 @@ def sync_all_commercial_domains_managed(
     url = readiness["harness_url"]
     token = (pat_token or os.environ["RWB_HARNESS_PAT"]).strip()
     caller = mcp_call_fn or _mcp_call
+    active_domains = (
+        {d.strip() for d in domains if d.strip()}
+        if domains
+        else {
+            "consensus_pit",
+            "cne6_risk_daily",
+            "rotation_signals_daily",
+            "bond_daily_raw",
+            "flow_margin_pit",
+            "industry_alt_series_pit",
+        }
+    )
     written_by_table: dict[str, int] = {}
     errors: list[dict[str, str]] = []
 
     # 1. Consensus
-    if symbols:
+    if symbols and "consensus_pit" in active_domains:
         cons_res = sync_consensus_via_rwb_harness(
             list(symbols),
             harness_url=url,
@@ -907,66 +933,71 @@ def sync_all_commercial_domains_managed(
 
     # 2. Barra CNE6 risk factor returns
     cne6_rows: list[tuple[Any, ...]] = []
-    try:
-        res_cne6 = caller(
-            url,
-            token,
-            "rwb_datahub_execute_tool",
-            {
-                "tool_name": "get_risk_model",
-                "arguments": {
-                    "request_id": f"m3-cne6-{uuid.uuid4().hex[:8]}",
-                    "view": "return",
+    if "cne6_risk_daily" in active_domains:
+        try:
+            res_cne6 = caller(
+                url,
+                token,
+                "rwb_datahub_execute_tool",
+                {
+                    "tool_name": "get_risk_model",
+                    "arguments": {
+                        "request_id": f"m3-cne6-{uuid.uuid4().hex[:8]}",
+                        "view": "return",
+                    },
                 },
-            },
-        )
-        cne6_rows = _normalize_cne6_rows(
-            res_cne6.get("rows") or res_cne6.get("items") or [], today=ref_today
-        )
-    except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-        errors.append({"domain": "cne6_risk_daily", "error": f"{type(exc).__name__}:{exc}"})
+            )
+            cne6_rows = _normalize_cne6_rows(
+                res_cne6.get("rows") or res_cne6.get("items") or [], today=ref_today
+            )
+        except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+            errors.append({"domain": "cne6_risk_daily", "error": f"{type(exc).__name__}:{exc}"})
 
     # 3. Guosheng style & industry rotation (odds x trend x crowding)
     rot_rows: list[tuple[Any, ...]] = []
-    try:
-        res_rot = caller(
-            url,
-            token,
-            "rwb_datahub_execute_tool",
-            {
-                "tool_name": "get_quant_portfolios_signals",
-                "arguments": {
-                    "request_id": f"m3-rot-{uuid.uuid4().hex[:8]}",
-                    "view": "style_latest",
+    if "rotation_signals_daily" in active_domains:
+        try:
+            res_rot = caller(
+                url,
+                token,
+                "rwb_datahub_execute_tool",
+                {
+                    "tool_name": "get_quant_portfolios_signals",
+                    "arguments": {
+                        "request_id": f"m3-rot-{uuid.uuid4().hex[:8]}",
+                        "view": "style_latest",
+                    },
                 },
-            },
-        )
-        rot_rows = _normalize_rotation_rows(
-            res_rot.get("rows") or res_rot.get("items") or [], today=ref_today
-        )
-    except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-        errors.append({"domain": "rotation_signals_daily", "error": f"{type(exc).__name__}:{exc}"})
+            )
+            rot_rows = _normalize_rotation_rows(
+                res_rot.get("rows") or res_rot.get("items") or [], today=ref_today
+            )
+        except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+            errors.append(
+                {"domain": "rotation_signals_daily", "error": f"{type(exc).__name__}:{exc}"}
+            )
 
     # 4. Convertible bonds
     bond_rows: list[tuple[Any, ...]] = []
-    try:
-        res_bond = caller(
-            url,
-            token,
-            "rwb_datahub_execute_tool",
-            {
-                "tool_name": "get_bond_market_data",
-                "arguments": {
-                    "request_id": f"m3-bond-{uuid.uuid4().hex[:8]}",
-                    "asset": "113050.SH",
+    if "bond_daily_raw" in active_domains:
+        try:
+            res_bond = caller(
+                url,
+                token,
+                "rwb_datahub_execute_tool",
+                {
+                    "tool_name": "get_bond_market_data",
+                    "arguments": {
+                        "request_id": f"m3-bond-{uuid.uuid4().hex[:8]}",
+                        "asset": "113050.SH",
+                    },
                 },
-            },
-        )
-        bond_rows = _normalize_bond_rows(
-            res_bond.get("rows") or res_bond.get("items") or [], today=ref_today
-        )
-    except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-        errors.append({"domain": "bond_daily_raw", "error": f"{type(exc).__name__}:{exc}"})
+            )
+            bond_rows = _normalize_bond_rows(
+                res_bond.get("rows") or res_bond.get("items") or [], today=ref_today
+            )
+        except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+            errors.append({"domain": "bond_daily_raw", "error": f"{type(exc).__name__}:{exc}"})
 
     # 5. Stock margin & capital flow events (auto-chunked to <=90d windows per DataHub contract)
     from datetime import timedelta
@@ -981,36 +1012,44 @@ def sync_all_commercial_domains_managed(
         flow_windows.append((cur_d.isoformat(), nxt_d.isoformat()))
         cur_d = nxt_d + timedelta(days=1)
 
-    for sym in symbols:
-        for w_start, w_end in flow_windows:
-            try:
-                res_flow = caller(
-                    url,
-                    token,
-                    "rwb_datahub_execute_tool",
-                    {
-                        "tool_name": "get_stock_flow_margin",
-                        "arguments": {
-                            "request_id": f"m3-margin-{sym.replace('.', '_')}-{uuid.uuid4().hex[:8]}",
-                            "asset": sym,
-                            "dataset": "margin_trading",
-                            "start_date": w_start,
-                            "end_date": w_end,
+    if "flow_margin_pit" in active_domains:
+        for sym in symbols:
+            for w_start, w_end in flow_windows:
+                try:
+                    res_flow = caller(
+                        url,
+                        token,
+                        "rwb_datahub_execute_tool",
+                        {
+                            "tool_name": "get_stock_flow_margin",
+                            "arguments": {
+                                "request_id": f"m3-margin-{sym.replace('.', '_')}-{uuid.uuid4().hex[:8]}",
+                                "asset": sym,
+                                "dataset": "margin_trading",
+                                "start_date": w_start,
+                                "end_date": w_end,
+                            },
                         },
-                    },
-                )
-                flow_rows_raw.extend(
-                    _normalize_flow_margin_rows(
-                        res_flow.get("rows") or res_flow.get("items") or [], today=ref_today
                     )
-                )
-            except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-                errors.append(
-                    {
-                        "domain": "flow_margin_pit",
-                        "error": f"{sym}[{w_start}..{w_end}]:{type(exc).__name__}",
-                    }
-                )
+                    flow_rows_raw.extend(
+                        _normalize_flow_margin_rows(
+                            res_flow.get("rows") or res_flow.get("items") or [], today=ref_today
+                        )
+                    )
+                except (
+                    httpx.HTTPError,
+                    OSError,
+                    RuntimeError,
+                    ValueError,
+                    KeyError,
+                    TypeError,
+                ) as exc:
+                    errors.append(
+                        {
+                            "domain": "flow_margin_pit",
+                            "error": f"{sym}[{w_start}..{w_end}]:{type(exc).__name__}",
+                        }
+                    )
     flow_dedup: dict[tuple[Any, Any, Any, Any], tuple[Any, ...]] = {}
     for row in flow_rows_raw:
         flow_dedup[(row[0], row[1], row[4], row[5])] = row
@@ -1018,21 +1057,24 @@ def sync_all_commercial_domains_managed(
 
     # 6. Commercial high-frequency industry spot / EDB series
     alt_rows: list[tuple[Any, ...]] = []
-    try:
-        res_alt = caller(
-            url,
-            token,
-            "rwb_datahub_execute_tool",
-            {
-                "tool_name": "get_industry_chain_metrics",
-                "arguments": {"start_date": start_date, "end_date": cutoff},
-            },
-        )
-        alt_rows = _normalize_industry_alt_rows(
-            res_alt.get("rows") or res_alt.get("items") or [], today=ref_today
-        )
-    except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-        errors.append({"domain": "industry_alt_series_pit", "error": f"{type(exc).__name__}:{exc}"})
+    if "industry_alt_series_pit" in active_domains:
+        try:
+            res_alt = caller(
+                url,
+                token,
+                "rwb_datahub_execute_tool",
+                {
+                    "tool_name": "get_industry_chain_metrics",
+                    "arguments": {"start_date": start_date, "end_date": cutoff},
+                },
+            )
+            alt_rows = _normalize_industry_alt_rows(
+                res_alt.get("rows") or res_alt.get("items") or [], today=ref_today
+            )
+        except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+            errors.append(
+                {"domain": "industry_alt_series_pit", "error": f"{type(exc).__name__}:{exc}"}
+            )
 
     with lake_write_lock(lake_root), connect_research(db_path=db_path) as conn:
         if cne6_rows:
@@ -1183,14 +1225,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--symbols", type=str, default="")
+    parser.add_argument("--domains", type=str, default="")
     parser.add_argument("--start-date", type=str, default="2020-01-01")
     parser.add_argument("--end-date", type=str, default=None)
     parser.add_argument("--receipt", type=Path, default=None)
     args = parser.parse_args(argv)
 
     syms = [s.strip() for s in args.symbols.split(",") if s.strip()]
+    doms = [d.strip() for d in args.domains.split(",") if d.strip()] or None
     res = sync_all_commercial_domains_managed(
         symbols=syms,
+        domains=doms,
         start_date=args.start_date,
         end_date=args.end_date,
     )
