@@ -30,6 +30,7 @@ FULL_UNIT_TESTS: tuple[str, ...] = (
     "tests/unit/test_research_web_test_env.py",
     "tests/unit/test_ci_pytest_evidence_staging.py",
     "tests/unit/test_pdf_batch_intake.py",
+    "tests/unit/test_track_c_p2_chart_specs_and_xhs_audit.py",
 )
 
 FIXTURE_COMMIT_MODULES: frozenset[str] = frozenset(
@@ -337,6 +338,12 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_research_wiki_v2.py",
     ),
     "scripts/verify_mcp_harness_pit_e2e.py": ("tests/research_web/test_mcp_harness_pit_tools.py",),
+    "research_engine/knowledge/chart_spec_extractor.py": (
+        "tests/research_web/test_track_c_p2_skills_frameworks_models.py",
+    ),
+    "research_engine/knowledge/xhs_auditor.py": (
+        "tests/research_web/test_track_c_p2_skills_frameworks_models.py",
+    ),
 }
 
 DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -500,13 +507,53 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_trial_retirement.py",
         ),
     ),
-    ("app/research_web/frameworks/", ("test_frameworks.py", "test_fixture_credentials.py")),
+    (
+        "app/research_web/frameworks/",
+        (
+            "test_frameworks.py",
+            "test_fixture_credentials.py",
+            "test_track_c_p2_skills_frameworks_models.py",
+        ),
+    ),
+    (
+        "app/research_web/finboard/",
+        (
+            "test_phase3_productivity_loops.py",
+            "test_track_c_p2_skills_frameworks_models.py",
+        ),
+    ),
+    (
+        "app/research_web/model_updater/",
+        (
+            "test_phase3_productivity_loops.py",
+            "test_track_c_p2_skills_frameworks_models.py",
+        ),
+    ),
+    (
+        "app/research_web/framework_evolution/",
+        (
+            "test_phase4_skills_frameworks_audit.py",
+            "test_track_c_p2_skills_frameworks_models.py",
+        ),
+    ),
+    (
+        "app/research_web/quant_audit/",
+        (
+            "test_phase4_skills_frameworks_audit.py",
+            "test_track_c_p2_skills_frameworks_models.py",
+        ),
+    ),
+    (
+        "templates/excel_models/",
+        ("test_track_c_p2_skills_frameworks_models.py",),
+    ),
     (
         "app/research_web/llm_wiki/",
         (
             "test_research_wiki_v2.py",
             "test_phase3_productivity_loops.py",
             "test_phase4_skills_frameworks_audit.py",
+            "test_track_c_p2_skills_frameworks_models.py",
         ),
     ),
     (
@@ -514,6 +561,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_research_wiki_v2.py",
             "test_phase4_skills_frameworks_audit.py",
+            "test_track_c_p2_skills_frameworks_models.py",
         ),
     ),
     ("app/research_web/integrations/", ("test_integration_coordinator.py",)),
@@ -744,6 +792,11 @@ def classify_scope(
                 selected_unit.add("tests/unit/test_fingpt_legacy_cutover.py")
             if name == "research_engine/knowledge/pdf_batch_intake.py":
                 selected_unit.add("tests/unit/test_pdf_batch_intake.py")
+            if name in {
+                "research_engine/knowledge/chart_spec_extractor.py",
+                "research_engine/knowledge/xhs_auditor.py",
+            }:
+                selected_unit.add("tests/unit/test_track_c_p2_chart_specs_and_xhs_audit.py")
             continue
         if TEST_PATH.fullmatch(name) and name in full_set:
             selected_web.add(name)
@@ -756,6 +809,7 @@ def classify_scope(
             selected_web.update(domain_matches)
             if name.startswith(("app/research_web/llm_wiki/", "app/research_web/research_skills/")):
                 selected_unit.add("tests/unit/test_pdf_batch_intake.py")
+                selected_unit.add("tests/unit/test_track_c_p2_chart_specs_and_xhs_audit.py")
             if name.startswith("app/research_web/"):
                 run_js = True
             if name.startswith("app/research_web/discovery/"):

@@ -6,6 +6,7 @@ from .registry import (
     distill_framework_from_wiki,
     evolve_framework,
     route_frameworks,
+    route_frameworks_with_wiki,
 )
 
 __all__ = [
@@ -14,4 +15,5 @@ __all__ = [
     "distill_framework_from_wiki",
     "evolve_framework",
     "route_frameworks",
+    "route_frameworks_with_wiki",
 ]

@@ -100,3 +100,114 @@ class LocalDatasetProvider:
             raise ValueError(f"unsupported_local_dataset_format:{suffix}")
         log.info("finboard_local_dataset_loaded", path=path.name, rows=len(rows))
         return SnapshotPayload(source="local_file", dataset=path.stem, rows=rows)
+
+
+class UnifiedLakeProvider:
+    """Read PIT-safe series directly from Option-A unified local SQLite lake."""
+
+    def __init__(
+        self,
+        *,
+        db_path: Path | str | None = None,
+        wiki_root: Path | str | None = None,
+        datahub_executor: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+    ) -> None:
+        from ..research_skills.unified_store_adapter import UnifiedStoreAdapter
+
+        self._adapter = UnifiedStoreAdapter(
+            db_path=db_path,
+            wiki_root=wiki_root,
+            datahub_executor=datahub_executor,
+        )
+
+    @property
+    def adapter(self) -> Any:
+        return self._adapter
+
+    def load_stock_bars(
+        self,
+        symbol: str,
+        *,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        adjust: str = "qfq",
+        as_of: str | None = None,
+        limit: int = 260,
+    ) -> SnapshotPayload:
+        rows = self._adapter.read_adjusted_bars(
+            symbol,
+            start_date=start_date,
+            end_date=end_date,
+            adjust=adjust,
+            as_of=as_of,
+            limit=limit,
+        )[:MAX_LOCAL_ROWS]
+        latest_date = str(rows[-1]["trade_date"]) if rows else as_of
+        log.info("finboard_unified_lake_bars_loaded", symbol=symbol, rows=len(rows))
+        return SnapshotPayload(
+            source="option_a_unified_lake",
+            dataset=f"bars_daily_raw:{symbol}:{adjust}",
+            rows=rows,
+            as_of=latest_date,
+            metadata={"symbol": symbol, "adjust": adjust, "pit_verified": True},
+        )
+
+    def load_macro_series(
+        self,
+        series_id: str,
+        *,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        as_of: str | None = None,
+        limit: int = 500,
+    ) -> SnapshotPayload:
+        rows = self._adapter.read_macro_series(
+            series_id,
+            start_date=start_date,
+            end_date=end_date,
+            as_of=as_of,
+            limit=limit,
+        )[:MAX_LOCAL_ROWS]
+        latest_date = str(rows[-1]["date"]) if rows else as_of
+        log.info("finboard_unified_lake_macro_loaded", series_id=series_id, rows=len(rows))
+        return SnapshotPayload(
+            source="option_a_unified_lake",
+            dataset=f"macro_series_pit:{series_id}",
+            rows=rows,
+            as_of=latest_date,
+            metadata={"series_id": series_id, "pit_verified": True},
+        )
+
+    def load_market_regime(
+        self,
+        *,
+        as_of: str | None = None,
+        limit: int = 120,
+    ) -> SnapshotPayload:
+        rows = self._adapter.read_market_regime(as_of=as_of, limit=limit)[:MAX_LOCAL_ROWS]
+        latest_date = str(rows[-1]["trade_date"]) if rows else as_of
+        log.info("finboard_unified_lake_regime_loaded", rows=len(rows))
+        return SnapshotPayload(
+            source="option_a_unified_lake",
+            dataset="market_regime_daily",
+            rows=rows,
+            as_of=latest_date,
+            metadata={"pit_verified": True},
+        )
+
+    def load_lhb(
+        self,
+        symbol: str | None = None,
+        *,
+        as_of: str | None = None,
+        limit: int = 200,
+    ) -> SnapshotPayload:
+        rows = self._adapter.read_lhb_rows(symbol=symbol, as_of=as_of, limit=limit)[:MAX_LOCAL_ROWS]
+        latest_date = str(rows[0]["trade_date"]) if rows else as_of
+        return SnapshotPayload(
+            source="option_a_unified_lake",
+            dataset=f"flow_margin_pit:{symbol or 'ALL'}",
+            rows=rows,
+            as_of=latest_date,
+            metadata={"symbol": symbol or "ALL", "pit_verified": True},
+        )

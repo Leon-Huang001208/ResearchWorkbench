@@ -7,6 +7,8 @@ from .gate import (
     StrategyAuditReport,
     StrategySpec,
     audit_strategy_spec,
+    audit_strategy_with_unified_lake,
+    verify_pit_source_against_unified_lake,
 )
 
 __all__ = [
@@ -16,4 +18,6 @@ __all__ = [
     "StrategyAuditReport",
     "StrategySpec",
     "audit_strategy_spec",
+    "audit_strategy_with_unified_lake",
+    "verify_pit_source_against_unified_lake",
 ]

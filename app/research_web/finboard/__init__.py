@@ -9,7 +9,12 @@ from .engine import (
     audit_dashboard,
     build_dashboard_html,
 )
-from .providers import LocalDatasetProvider, RwbDataHubProvider, SnapshotPayload
+from .providers import (
+    LocalDatasetProvider,
+    RwbDataHubProvider,
+    SnapshotPayload,
+    UnifiedLakeProvider,
+)
 
 __all__ = [
     "DASHBOARD_TEMPLATES",
@@ -20,6 +25,7 @@ __all__ = [
     "LocalDatasetProvider",
     "RwbDataHubProvider",
     "SnapshotPayload",
+    "UnifiedLakeProvider",
     "audit_dashboard",
     "build_dashboard_html",
 ]

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "根目录 README.md 已涵盖 Research Web 工作台、能力中心研究所分组、资产观察与 MCP 接入。本轮 V2 Track B（M2）在既有 capabilities/、asset_routes.py、mcp_facade/pit_research_bridge.py、StockResonancePanel.tsx 与 asset-f9-view.mjs 边界内将 17 项 empirical-institute 实证 Skill 接入能力中心 UI、落地 Specialist 多 Agent 路由矩阵并打通 F9 七维共振 PIT 自动灌数，未改变产品定位、公开安装入口、依赖锁或运行拓扑，无需修改 README.md。",
-  "reason": "2026-12-13 复核 README.md 与 V2 Track B（M2）能力中心 17 项实证 Skill 接线、Specialist 路由及 F9 七维共振联动交付保持一致。"
+  "summary": "根目录 README.md 已涵盖 Research Web 工作台、知识库/研报摄入、逻辑模块、能力中心与研究所技能体系。本轮 V2 Track C-P2 在既有 research_skills/finboard/frameworks/framework_evolution/model_updater/quant_audit 与 research_engine/knowledge 边界内完成 Option-A 统一仓改接、国金 PPTX 四大报告透明重写、多入口摄入管道、研报图表四要素与活图表引擎、4 套标准 Excel 模板及小红书 157 博主 PIT 打假红黑榜，未改变产品定位、公开安装入口、依赖锁、HTTP 路由或运行拓扑，无需修改 README.md。",
+  "reason": "2026-12-13 复核 README.md 与 V2 Track C-P2（V2-3.2b～V2-3.8）交付保持一致。"
 }

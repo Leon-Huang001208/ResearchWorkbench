@@ -158,3 +158,59 @@ class OosReleaseGate:
         )
         log.info("quant_oos_released_once", strategy_id=spec.strategy_id)
         return receipt
+
+
+def verify_pit_source_against_unified_lake(
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    """Inspect Option-A unified lake PIT health to ground quant_audit R9 verification."""
+    from ..research_skills.unified_store_adapter import UnifiedStoreAdapter
+
+    adapter = UnifiedStoreAdapter(db_path=db_path)
+    health = adapter.inspect_lake_pit_health()
+    log.info(
+        "quant_audit_unified_lake_checked",
+        available=health.available,
+        pit_verified=health.pit_verified,
+        quarantine_rows=health.quarantine_rows,
+    )
+    return {
+        "available": health.available,
+        "db_path": health.db_path,
+        "catalog_tables": health.catalog_tables,
+        "quarantine_rows": health.quarantine_rows,
+        "bars_rows": health.bars_rows,
+        "pit_verified": health.pit_verified,
+        "issues": health.issues,
+    }
+
+
+def audit_strategy_with_unified_lake(
+    spec: StrategySpec,
+    *,
+    db_path: Path | None = None,
+) -> StrategyAuditReport:
+    """Evaluate R1-R10 while binding R9_PIT_DATA_VERIFIED directly to Option-A unified lake health."""
+    lake_check = verify_pit_source_against_unified_lake(db_path=db_path)
+    effective_pit = bool(spec.pit_verified and lake_check["pit_verified"])
+    bound_spec = StrategySpec(
+        strategy_id=spec.strategy_id,
+        is_start=spec.is_start,
+        is_end=spec.is_end,
+        oos_start=spec.oos_start,
+        oos_end=spec.oos_end,
+        author_context_id=spec.author_context_id,
+        auditor_context_id=spec.auditor_context_id,
+        uses_lookahead_features=spec.uses_lookahead_features,
+        includes_delisted_universe=spec.includes_delisted_universe,
+        commission_bps=spec.commission_bps,
+        slippage_bps=spec.slippage_bps,
+        filters_limit_and_suspension=spec.filters_limit_and_suspension,
+        annual_turnover=spec.annual_turnover,
+        max_allowed_turnover=spec.max_allowed_turnover,
+        benchmark=spec.benchmark,
+        parameter_trials=spec.parameter_trials,
+        max_parameter_trials=spec.max_parameter_trials,
+        pit_verified=effective_pit,
+    )
+    return audit_strategy_spec(bound_spec)

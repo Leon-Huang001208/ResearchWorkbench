@@ -95,3 +95,52 @@ def evaluate_with_investment_masters(
         master_scores=master_scores,
         missing_metrics=missing,
     )
+
+
+def evaluate_masters_from_unified_store(
+    adapter: Any,
+    symbol: str,
+    *,
+    as_of: str | None = None,
+) -> dict[str, Any]:
+    """Score an equity across 4 schools / 10 masters directly from Option-A PIT financials & wiki."""
+    profile = adapter.read_asset_profile(symbol)
+    fin = adapter.read_pit_financials(symbol, as_of=as_of)
+    metric_inputs: dict[str, float | None] = {
+        "roe": fin.get("roe"),
+        "pe_ttm": fin.get("pe_ttm"),
+        "pb": fin.get("pb"),
+        "rev_growth": fin.get("rev_growth"),
+        "debt_to_equity": fin.get("debt_to_equity"),
+        "fcf_margin": fin.get("fcf_margin"),
+    }
+    evaluation = evaluate_with_investment_masters(profile.get("symbol") or symbol, metric_inputs)
+    query_terms = " ".join(
+        part
+        for part in (symbol, str(profile.get("name") or ""), str(profile.get("sector_sw1") or ""))
+        if part
+    )
+    wiki_hits = (
+        adapter.query_wiki_context(query_terms, sw1=profile.get("sector_sw1") or None, limit=3)
+        if query_terms and hasattr(adapter, "query_wiki_context")
+        else []
+    )
+    return {
+        "symbol": profile.get("symbol") or symbol,
+        "name": profile.get("name") or "",
+        "sector_sw1": profile.get("sector_sw1") or "",
+        "as_of": as_of or fin.get("latest_trade_date") or "",
+        "latest_financial_available_at": fin.get("latest_available_at"),
+        "metrics_used": metric_inputs,
+        "evaluation": evaluation,
+        "source": "option_a_unified_lake:financial_records_pit+bars_daily_raw",
+        "wiki_context": [
+            {
+                "node_id": h.node_id,
+                "title": h.title,
+                "active_era": h.active_era,
+                "excerpt": h.active_thesis_excerpt[:240],
+            }
+            for h in wiki_hits
+        ],
+    }

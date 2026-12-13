@@ -1,5 +1,7 @@
 # Research Web 能力包与版本
 
+> **2026-12-13 Track C Phase C2 四大高频报告 Skill 与投研底稿模块**：在 `app/research_web/research_skills/` 下透明重写国金 PPTX S09–S12 四大报告引擎（`etf-index-valuation-report`、`fund-six-module-analysis`、`stock-review`、`earnings-comment`）与多入口热文件夹/Bot 摄入管道（`intake_pipeline.py`），并将既有 9 个骨架模块全面改接 Option-A 统一仓与 `research-wiki`；本轮保持 Track B 独占的 `capabilities/institute.py` 零改动，通过 `report_skills.CAPABILITY_REGISTRATION_MANIFEST` 导出标准挂接清单供合流后统一注册。
+
 > **2026-12-07 技能工作区研究所分组视图与插件宿主隔离**：`SkillsWorkspace.tsx` 消费后端 `institute_group`（总量研究 / 产业研究 / 底座与视角）呈现通高左侧部门目录与右侧 3 列卡片画廊，点击卡片打开居中详情弹窗查看约束、输入输出与操作；为技能/连接器/插件面板增加独立 React 分支 `key` 并加固 `plugins-workspace.mjs` 宿主属性校验，防止切页串屏；底层能力注册、版本校验与权限边界保持不变。
 
 > **2026-12-04 Batch 4 原子研究 Skill 补齐**：新增 `stock-resonance-analysis`（归属 `common`，按基本面/景气度/资金筹码/政策催化/情绪题材/量化技术/系统性风险七维拆解个股投资逻辑与共振结构）与 `multifactor-rotation-framework`（归属 `quant`，整合风格轮动、行业景气拥挤度四象限、多因子轮动与 ETF 配置罗盘维度），并同步登记至 `seeds.py` 与 `institute.py`。
