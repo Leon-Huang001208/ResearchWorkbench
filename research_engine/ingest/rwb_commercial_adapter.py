@@ -167,37 +167,139 @@ def _iso_date(val: Any) -> str | None:
         return None
 
 
+def _parse_mcp_response(resp: httpx.Response) -> dict[str, Any]:
+    """Decode JSON or StreamableHTTP SSE (`data: ...`) MCP JSON-RPC response."""
+    text = resp.text.strip()
+    if text.startswith(("event:", "data:")) or "\ndata:" in text:
+        for line in text.splitlines():
+            if line.startswith("data:"):
+                return json.loads(line[5:].strip())
+    return resp.json()
+
+
 def _mcp_call(
     url: str,
     token: str,
     tool_name: str,
     arguments: dict[str, Any] | None = None,
-    timeout: float = 25.0,
+    timeout: float = 30.0,
+    poll_timeout_s: float = 45.0,
 ) -> dict[str, Any]:
-    """Invoke a single read-only tool on the RWB Harness MCP endpoint via Bearer PAT."""
-    payload = {
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {"name": tool_name, "arguments": arguments or {}},
+    """Invoke a read-only tool on RWB Harness MCP via Bearer PAT, polling async DataHub jobs."""
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
     }
-    resp = httpx.post(
-        url,
-        json=payload,
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-        timeout=timeout,
-        trust_env=False,
-    )
-    resp.raise_for_status()
-    body = resp.json()
-    if "error" in body:
-        raise RuntimeError(f"MCP error: {body['error']}")
-    res = body.get("result") or {}
-    if res.get("isError"):
-        raise RuntimeError(f"MCP tool error: {res.get('content')}")
-    if res.get("structuredContent") is not None:
-        return res["structuredContent"]
-    return json.loads(res["content"][0]["text"])
+
+    def _post(
+        client: httpx.Client, method: str, params: dict[str, Any], req_id: int
+    ) -> dict[str, Any]:
+        r = client.post(
+            url,
+            json={"jsonrpc": "2.0", "id": req_id, "method": method, "params": params},
+            headers=headers,
+            timeout=timeout,
+        )
+        r.raise_for_status()
+        sid = r.headers.get("mcp-session-id")
+        if sid:
+            headers["Mcp-Session-Id"] = sid
+        return _parse_mcp_response(r)
+
+    def _extract_tool_payload(body: dict[str, Any]) -> dict[str, Any]:
+        if "error" in body:
+            raise RuntimeError(f"MCP error: {body['error']}")
+        res = body.get("result") or {}
+        if res.get("isError"):
+            raise RuntimeError(f"MCP tool error: {res.get('content')}")
+        if res.get("structuredContent") is not None:
+            return res["structuredContent"]
+        return json.loads(res["content"][0]["text"])
+
+    with httpx.Client(trust_env=False) as client:
+        # Direct call first (fast path for stateless/mock servers); fallback to initialize if session required
+        try:
+            body = _post(
+                client,
+                "tools/call",
+                {"name": tool_name, "arguments": arguments or {}},
+                1,
+            )
+            data = _extract_tool_payload(body)
+        except (httpx.HTTPStatusError, RuntimeError):
+            _post(
+                client,
+                "initialize",
+                {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "rwb-commercial-adapter", "version": "1.0"},
+                },
+                1,
+            )
+            body = _post(
+                client,
+                "tools/call",
+                {"name": tool_name, "arguments": arguments or {}},
+                2,
+            )
+            data = _extract_tool_payload(body)
+
+        # Async DataHub job envelope: poll `rwb_datahub_status` until completion and collect paginated items
+        if (
+            isinstance(data, dict)
+            and data.get("id")
+            and data.get("status") in ("running", "queued", "pending")
+            and tool_name != "rwb_datahub_status"
+        ):
+            qid = str(data["id"])
+            deadline = time.monotonic() + poll_timeout_s
+            req_id = 3
+            while time.monotonic() < deadline:
+                time.sleep(0.6)
+                status_body = _post(
+                    client,
+                    "tools/call",
+                    {
+                        "name": "rwb_datahub_status",
+                        "arguments": {"query_id": qid, "offset": 0, "limit": 500},
+                    },
+                    req_id,
+                )
+                req_id += 1
+                polled = _extract_tool_payload(status_body)
+                st = str(polled.get("status") or "")
+                if st in ("completed", "failed", "cancelled"):
+                    if st != "completed" or polled.get("data_success") is False:
+                        code = polled.get("failure_code") or st
+                        raise RuntimeError(f"DataHub async job {qid} failed: {code}")
+                    res_block = polled.get("result") or {}
+                    items = list(res_block.get("items") or polled.get("rows") or [])
+                    total = int(res_block.get("total") or len(items))
+                    offset = len(items)
+                    while offset < total and offset < 5000:
+                        page_body = _post(
+                            client,
+                            "tools/call",
+                            {
+                                "name": "rwb_datahub_status",
+                                "arguments": {"query_id": qid, "offset": offset, "limit": 500},
+                            },
+                            req_id,
+                        )
+                        req_id += 1
+                        page_polled = _extract_tool_payload(page_body)
+                        page_items = list((page_polled.get("result") or {}).get("items") or [])
+                        if not page_items:
+                            break
+                        items.extend(page_items)
+                        offset += len(page_items)
+                    polled["rows"] = items
+                    return polled
+            raise RuntimeError(f"DataHub async job {qid} timed out after {poll_timeout_s}s")
+
+        return data
 
 
 def probe_rwb_commercial_readiness(
@@ -464,6 +566,25 @@ def _normalize_flow_margin_rows(
             continue
         seen.add(pk)
         pit_basis = validate_pit_basis(str(it.get("pit_basis") or "official_release"))
+        buy_amt = _f(
+            it.get("buy_amt") if it.get("buy_amt") is not None else it.get("financing_buy")
+        )
+        sell_amt = _f(
+            it.get("sell_amt") if it.get("sell_amt") is not None else it.get("financing_repay")
+        )
+        net_buy = _f(it.get("net_buy"))
+        if net_buy is None and buy_amt is not None and sell_amt is not None:
+            net_buy = round(buy_amt - sell_amt, 4)
+        margin_bal = _f(
+            it.get("margin_balance")
+            if it.get("margin_balance") is not None
+            else it.get("financing_balance")
+        )
+        short_bal = _f(
+            it.get("short_balance")
+            if it.get("short_balance") is not None
+            else it.get("securities_lending_volume")
+        )
         out.append(
             (
                 sym,
@@ -472,11 +593,11 @@ def _normalize_flow_margin_rows(
                 pit_basis,
                 rtype,
                 reason,
-                _f(it.get("net_buy")),
-                _f(it.get("buy_amt")),
-                _f(it.get("sell_amt")),
-                _f(it.get("margin_balance")),
-                _f(it.get("short_balance")),
+                net_buy,
+                buy_amt,
+                sell_amt,
+                margin_bal,
+                short_bal,
                 str(it.get("interpretation") or "") or None,
                 json.dumps(it, ensure_ascii=False),
                 source,
@@ -557,7 +678,14 @@ def sync_consensus_via_rwb_harness(
                 url,
                 token,
                 "rwb_datahub_execute_tool",
-                {"tool_name": "get_stock_consensus", "arguments": {"asset": sym, "limit": 50}},
+                {
+                    "tool_name": "get_stock_consensus",
+                    "arguments": {
+                        "request_id": f"m3-cons-{sym.replace('.', '_')}-{uuid.uuid4().hex[:8]}",
+                        "view": "expect",
+                        "asset": sym,
+                    },
+                },
             )
             items = res.get("rows") or res.get("items") or []
             rows_to_insert.extend(
@@ -787,9 +915,8 @@ def sync_all_commercial_domains_managed(
             {
                 "tool_name": "get_risk_model",
                 "arguments": {
-                    "start_date": start_date,
-                    "end_date": cutoff,
-                    "dataset": "factor_return",
+                    "request_id": f"m3-cne6-{uuid.uuid4().hex[:8]}",
+                    "view": "return",
                 },
             },
         )
@@ -809,9 +936,8 @@ def sync_all_commercial_domains_managed(
             {
                 "tool_name": "get_quant_portfolios_signals",
                 "arguments": {
-                    "dataset": "style_industry_rotation",
-                    "start_date": start_date,
-                    "end_date": cutoff,
+                    "request_id": f"m3-rot-{uuid.uuid4().hex[:8]}",
+                    "view": "style_latest",
                 },
             },
         )
@@ -831,9 +957,8 @@ def sync_all_commercial_domains_managed(
             {
                 "tool_name": "get_bond_market_data",
                 "arguments": {
-                    "bond_type": "convertible",
-                    "start_date": start_date,
-                    "end_date": cutoff,
+                    "request_id": f"m3-bond-{uuid.uuid4().hex[:8]}",
+                    "asset": "113050.SH",
                 },
             },
         )
@@ -843,26 +968,53 @@ def sync_all_commercial_domains_managed(
     except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
         errors.append({"domain": "bond_daily_raw", "error": f"{type(exc).__name__}:{exc}"})
 
-    # 5. Stock margin & capital flow events
-    flow_rows: list[tuple[Any, ...]] = []
+    # 5. Stock margin & capital flow events (auto-chunked to <=90d windows per DataHub contract)
+    from datetime import timedelta
+
+    flow_rows_raw: list[tuple[Any, ...]] = []
+    win_start_d = date.fromisoformat(start_date)
+    win_end_d = date.fromisoformat(cutoff)
+    flow_windows: list[tuple[str, str]] = []
+    cur_d = win_start_d
+    while cur_d <= win_end_d:
+        nxt_d = min(cur_d + timedelta(days=89), win_end_d)
+        flow_windows.append((cur_d.isoformat(), nxt_d.isoformat()))
+        cur_d = nxt_d + timedelta(days=1)
+
     for sym in symbols:
-        try:
-            res_flow = caller(
-                url,
-                token,
-                "rwb_datahub_execute_tool",
-                {
-                    "tool_name": "get_stock_flow_margin",
-                    "arguments": {"asset": sym, "start_date": start_date, "end_date": cutoff},
-                },
-            )
-            flow_rows.extend(
-                _normalize_flow_margin_rows(
-                    res_flow.get("rows") or res_flow.get("items") or [], today=ref_today
+        for w_start, w_end in flow_windows:
+            try:
+                res_flow = caller(
+                    url,
+                    token,
+                    "rwb_datahub_execute_tool",
+                    {
+                        "tool_name": "get_stock_flow_margin",
+                        "arguments": {
+                            "request_id": f"m3-margin-{sym.replace('.', '_')}-{uuid.uuid4().hex[:8]}",
+                            "asset": sym,
+                            "dataset": "margin_trading",
+                            "start_date": w_start,
+                            "end_date": w_end,
+                        },
+                    },
                 )
-            )
-        except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-            errors.append({"domain": "flow_margin_pit", "error": f"{sym}:{type(exc).__name__}"})
+                flow_rows_raw.extend(
+                    _normalize_flow_margin_rows(
+                        res_flow.get("rows") or res_flow.get("items") or [], today=ref_today
+                    )
+                )
+            except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+                errors.append(
+                    {
+                        "domain": "flow_margin_pit",
+                        "error": f"{sym}[{w_start}..{w_end}]:{type(exc).__name__}",
+                    }
+                )
+    flow_dedup: dict[tuple[Any, Any, Any, Any], tuple[Any, ...]] = {}
+    for row in flow_rows_raw:
+        flow_dedup[(row[0], row[1], row[4], row[5])] = row
+    flow_rows: list[tuple[Any, ...]] = list(flow_dedup.values())
 
     # 6. Commercial high-frequency industry spot / EDB series
     alt_rows: list[tuple[Any, ...]] = []
