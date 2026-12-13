@@ -157,7 +157,11 @@ def _f(val: Any) -> float | None:
 def _iso_date(val: Any) -> str | None:
     if not val:
         return None
-    text = str(val).strip()[:10]
+    raw = str(val).strip()
+    if len(raw) >= 8 and raw[:8].isdigit() and (len(raw) == 8 or not raw[8].isdigit()):
+        text = f"{raw[:4]}-{raw[4:6]}-{raw[6:8]}"
+    else:
+        text = raw[:10]
     if len(text) != 10:
         return None
     try:
@@ -315,20 +319,179 @@ def _mcp_call(
         return data
 
 
+def _make_reusable_mcp_caller(
+    *, timeout: float = 30.0, poll_timeout_s: float = 45.0
+) -> Callable[..., dict[str, Any]]:
+    """Create a stateful caller reusing a single httpx.Client + Mcp-Session-Id (or local HTTP DataHub)."""
+    session_state: dict[str, Any] = {"client": None, "sid": None, "url": None, "req_id": 1}
+
+    def _call(
+        url: str,
+        token: str,
+        tool_name: str,
+        arguments: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        # Sanctioned loopback/admin HTTP DataHub mode when URL is an RWB web origin (not /mcp/harness)
+        if not url.rstrip("/").endswith("/mcp/harness"):
+            base = url.rstrip("/")
+            if session_state["client"] is None:
+                session_state["client"] = httpx.Client(trust_env=False, timeout=timeout)
+            client: httpx.Client = session_state["client"]
+            headers = {"Authorization": f"Bearer {token}"} if token else {}
+            if tool_name == "rwb_datahub_catalog":
+                r = client.get(f"{base}/api/research/data/catalog", headers=headers)
+                r.raise_for_status()
+                return r.json()
+            if tool_name == "rwb_datahub_execute_tool":
+                inner_name = str((arguments or {}).get("tool_name") or "")
+                inner_args = (arguments or {}).get("arguments") or {}
+            else:
+                inner_name = tool_name
+                inner_args = arguments or {}
+            r = client.post(
+                f"{base}/api/research/data/tools/{inner_name}/execute",
+                json={"arguments": inner_args},
+                headers=headers,
+            )
+            r.raise_for_status()
+            body = r.json()
+            if body.get("data_success") is False or body.get("status") == "failed":
+                raise RuntimeError(
+                    f"DataHub HTTP tool {inner_name} failed: {body.get('failure_code') or body.get('status')}"
+                )
+            return body
+
+        # Standard /mcp/harness StreamableHTTP MCP mode reusing Mcp-Session-Id
+        if session_state["client"] is None or session_state["url"] != url:
+            session_state["client"] = httpx.Client(trust_env=False, timeout=timeout)
+            session_state["url"] = url
+            session_state["sid"] = None
+        client = session_state["client"]
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
+        if session_state["sid"]:
+            headers["Mcp-Session-Id"] = session_state["sid"]
+
+        def _post(method: str, params: dict[str, Any]) -> dict[str, Any]:
+            req_id = session_state["req_id"]
+            session_state["req_id"] = req_id + 1
+            for attempt in range(4):
+                r = client.post(
+                    url,
+                    json={"jsonrpc": "2.0", "id": req_id, "method": method, "params": params},
+                    headers=headers,
+                    timeout=timeout,
+                )
+                if r.status_code == 429 and attempt < 3:
+                    wait_s = min(float(r.headers.get("Retry-After") or (2.0 * (attempt + 1))), 15.0)
+                    time.sleep(wait_s)
+                    continue
+                r.raise_for_status()
+                sid = r.headers.get("mcp-session-id")
+                if sid:
+                    session_state["sid"] = sid
+                    headers["Mcp-Session-Id"] = sid
+                return _parse_mcp_response(r)
+            raise RuntimeError("MCP request rate-limited (429)")
+
+        def _extract(body: dict[str, Any]) -> dict[str, Any]:
+            if "error" in body:
+                raise RuntimeError(f"MCP error: {body['error']}")
+            res = body.get("result") or {}
+            if res.get("isError"):
+                raise RuntimeError(f"MCP tool error: {res.get('content')}")
+            if res.get("structuredContent") is not None:
+                return res["structuredContent"]
+            return json.loads(res["content"][0]["text"])
+
+        if not session_state["sid"]:
+            _post(
+                "initialize",
+                {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "rwb-commercial-adapter", "version": "1.1"},
+                },
+            )
+        data = _extract(_post("tools/call", {"name": tool_name, "arguments": arguments or {}}))
+        if (
+            isinstance(data, dict)
+            and data.get("id")
+            and data.get("status") in ("running", "queued", "pending")
+            and tool_name != "rwb_datahub_status"
+        ):
+            qid = str(data["id"])
+            deadline = time.monotonic() + poll_timeout_s
+            while time.monotonic() < deadline:
+                time.sleep(0.6)
+                polled = _extract(
+                    _post(
+                        "tools/call",
+                        {
+                            "name": "rwb_datahub_status",
+                            "arguments": {"query_id": qid, "offset": 0, "limit": 500},
+                        },
+                    )
+                )
+                st = str(polled.get("status") or "")
+                if st in ("completed", "failed", "cancelled"):
+                    if st != "completed" or polled.get("data_success") is False:
+                        raise RuntimeError(
+                            f"DataHub async job {qid} failed: {polled.get('failure_code') or st}"
+                        )
+                    res_block = polled.get("result") or {}
+                    items = list(res_block.get("items") or polled.get("rows") or [])
+                    total = int(res_block.get("total") or len(items))
+                    offset = len(items)
+                    while offset < total and offset < 5000:
+                        page_polled = _extract(
+                            _post(
+                                "tools/call",
+                                {
+                                    "name": "rwb_datahub_status",
+                                    "arguments": {
+                                        "query_id": qid,
+                                        "offset": offset,
+                                        "limit": 500,
+                                    },
+                                },
+                            )
+                        )
+                        page_items = list((page_polled.get("result") or {}).get("items") or [])
+                        if not page_items:
+                            break
+                        items.extend(page_items)
+                        offset += len(page_items)
+                    polled["rows"] = items
+                    return polled
+            raise RuntimeError(f"DataHub async job {qid} timed out after {poll_timeout_s}s")
+        return data
+
+    return _call
+
+
 def probe_rwb_commercial_readiness(
     harness_url: str | None = None,
     pat_token: str | None = None,
     *,
     mcp_call_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Check which RWB commercial DataHub sources are callable via authorized Harness PAT.
+    """Check which RWB commercial DataHub sources are callable via authorized Harness PAT or sanctioned HTTP DataHub.
 
-    Never touches OS Keychain; fails closed with `status="MANUAL_REQUIRED"` when PAT is missing.
+    Never touches OS Keychain; fails closed with `status="MANUAL_REQUIRED"` when neither PAT nor
+    an explicit sanctioned local HTTP DataHub URL (`RWB_DATAHUB_HTTP_URL`) is configured.
     """
-    url = harness_url or os.environ.get("RWB_HARNESS_URL") or DEFAULT_HARNESS_URL
+    http_override = (os.environ.get("RWB_DATAHUB_HTTP_URL") or "").strip()
+    url = harness_url or http_override or os.environ.get("RWB_HARNESS_URL") or DEFAULT_HARNESS_URL
     token = pat_token if pat_token is not None else (os.environ.get("RWB_HARNESS_PAT") or "")
     token = token.strip()
-    if not token:
+    using_http_mode = not url.rstrip("/").endswith("/mcp/harness") and bool(
+        harness_url or http_override
+    )
+    if not token and not using_http_mode:
         return {
             "authorized": False,
             "status": MANUAL_REQUIRED_STATUS,
@@ -343,7 +506,7 @@ def probe_rwb_commercial_readiness(
             ),
         }
 
-    caller = mcp_call_fn or _mcp_call
+    caller = mcp_call_fn or _make_reusable_mcp_caller()
     try:
         catalog = caller(url, token, "rwb_datahub_catalog", {})
     except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
@@ -396,30 +559,71 @@ def _normalize_consensus_rows(
     out: list[tuple[Any, ...]] = []
     seen: set[tuple[str, str, int, str, str]] = set()
     for it in items:
-        biz = _iso_date(it.get("business_date") or it.get("report_date") or it.get("date"))
+        biz = _iso_date(
+            it.get("business_date")
+            or it.get("report_date")
+            or it.get("calc_date")
+            or it.get("date")
+        )
         avail = _iso_date(
             it.get("available_at") or it.get("published_at") or it.get("pub_date") or biz
         )
         if not biz or not avail or avail > ref_today or avail < biz:
             continue
-        fyear = int(it.get("forecast_year") or int(biz[:4]))
         inst = str(it.get("institution") or it.get("broker") or "__CONSENSUS__").strip()
-        rating = str(it.get("rating") or "") or None
+        rating = str(it.get("rating") or it.get("rating_code") or "") or None
         pit_basis = validate_pit_basis(str(it.get("pit_basis") or "vendor_native"))
+        raw_str = json.dumps(it, ensure_ascii=False)
 
-        # Support either narrow metric_key/value_num or wide eps/revenue/net_profit/target_price
+        # Support Zhiqiu nested multi-year dicts: eps_consensus / profit_consensus / revenue_consensus
+        nested_added = False
+        for dict_key, metric_name in (
+            ("eps_consensus", "eps"),
+            ("profit_consensus", "net_profit"),
+            ("revenue_consensus", "revenue"),
+        ):
+            mapping = it.get(dict_key)
+            if isinstance(mapping, dict):
+                for yr_str, yr_val in mapping.items():
+                    v = _f(yr_val)
+                    try:
+                        fy = int(str(yr_str).strip())
+                    except ValueError:
+                        continue
+                    if v is None:
+                        continue
+                    pk = (sym, biz, fy, metric_name, inst)
+                    if pk not in seen:
+                        seen.add(pk)
+                        out.append(
+                            (
+                                sym,
+                                biz,
+                                avail,
+                                pit_basis,
+                                fy,
+                                metric_name,
+                                inst,
+                                v,
+                                rating,
+                                raw_str,
+                                source,
+                            )
+                        )
+                        nested_added = True
+
+        fyear = int(it.get("forecast_year") or int(biz[:4]))
         pairs: list[tuple[str, float | None]] = []
         if it.get("metric_key"):
             pairs.append((str(it["metric_key"]).strip().lower(), _f(it.get("value_num"))))
         else:
-            for key_name in ("eps", "revenue", "net_profit", "target_price"):
+            for key_name in ("eps", "revenue", "net_profit", "target_price", "rating_score"):
                 v = _f(it.get(key_name))
                 if v is not None:
                     pairs.append((key_name, v))
-            if not pairs and rating:
+            if not pairs and not nested_added and rating:
                 pairs.append(("rating_only", None))
 
-        raw_str = json.dumps(it, ensure_ascii=False)
         for mkey, mval in pairs:
             pk = (sym, biz, fyear, mkey, inst)
             if pk in seen:
@@ -441,10 +645,14 @@ def _normalize_cne6_rows(
     out: list[tuple[Any, ...]] = []
     seen: set[tuple[str, str]] = set()
     for it in items:
-        dt = _iso_date(it.get("trade_date") or it.get("date"))
+        dt = _iso_date(it.get("trade_date") or it.get("trade_dt") or it.get("date"))
         avail = _iso_date(it.get("available_at") or dt)
         fname = str(it.get("factor_name") or it.get("factor") or "").strip()
-        val = _f(it.get("factor_return") if "factor_return" in it else it.get("value"))
+        val = _f(
+            it.get("factor_return")
+            if "factor_return" in it
+            else (it.get("ret") if "ret" in it else it.get("value"))
+        )
         if not dt or not avail or not fname or val is None or avail > ref_today or avail < dt:
             continue
         pk = (dt, fname)
@@ -466,10 +674,21 @@ def _normalize_rotation_rows(
     out: list[tuple[Any, ...]] = []
     seen: set[tuple[str, str, str]] = set()
     for it in items:
-        dt = _iso_date(it.get("trade_date") or it.get("date"))
+        dt = _iso_date(
+            it.get("trade_date") or it.get("date") or it.get("as_of") or it.get("latest_date")
+        )
         avail = _iso_date(it.get("available_at") or dt)
-        tcode = str(it.get("target_code") or it.get("code") or it.get("name") or "").strip()
-        ttype = str(it.get("target_type") or "sw1").strip().lower()
+        tcode = str(
+            it.get("target_code")
+            or it.get("code")
+            or it.get("entity_key")
+            or it.get("display_name")
+            or it.get("name")
+            or ""
+        ).strip()
+        ttype = (
+            str(it.get("target_type") or ("style" if it.get("category") else "sw1")).strip().lower()
+        )
         if not dt or not avail or not tcode or avail > ref_today or avail < dt:
             continue
         pk = (dt, tcode, ttype)
@@ -477,6 +696,24 @@ def _normalize_rotation_rows(
             continue
         seen.add(pk)
         pit_basis = validate_pit_basis(str(it.get("pit_basis") or "vendor_native"))
+        odds = _f(
+            it.get("odds_score")
+            if it.get("odds_score") is not None
+            else (it.get("odds") if it.get("odds") is not None else it.get("analyst_score"))
+        )
+        trend = _f(
+            it.get("trend_score")
+            if it.get("trend_score") is not None
+            else (it.get("trend") if it.get("trend") is not None else it.get("analyst_prosperity"))
+        )
+        crowd = _f(
+            it.get("crowding_score") if it.get("crowding_score") is not None else it.get("crowd")
+        )
+        comp = _f(
+            it.get("composite_score")
+            if it.get("composite_score") is not None
+            else it.get("total_score")
+        )
         out.append(
             (
                 dt,
@@ -484,10 +721,10 @@ def _normalize_rotation_rows(
                 ttype,
                 avail,
                 pit_basis,
-                _f(it.get("odds_score")),
-                _f(it.get("trend_score")),
-                _f(it.get("crowding_score")),
-                _f(it.get("composite_score")),
+                odds,
+                trend,
+                crowd,
+                comp,
                 json.dumps(it, ensure_ascii=False),
                 source,
             )
@@ -680,8 +917,8 @@ def sync_consensus_via_rwb_harness(
         }
 
     url = status["harness_url"]
-    token = (pat_token or os.environ["RWB_HARNESS_PAT"]).strip()
-    caller = mcp_call_fn or _mcp_call
+    token = (pat_token or os.environ.get("RWB_HARNESS_PAT") or "").strip()
+    caller = mcp_call_fn or _make_reusable_mcp_caller()
     rows_to_insert: list[tuple[Any, ...]] = []
     errors: list[str] = []
 
@@ -899,8 +1136,8 @@ def sync_all_commercial_domains_managed(
 
     # Authorized PAT path: execute sanctioned read-only MCP tool calls per domain
     url = readiness["harness_url"]
-    token = (pat_token or os.environ["RWB_HARNESS_PAT"]).strip()
-    caller = mcp_call_fn or _mcp_call
+    token = (pat_token or os.environ.get("RWB_HARNESS_PAT") or "").strip()
+    caller = mcp_call_fn or _make_reusable_mcp_caller()
     active_domains = (
         {d.strip() for d in domains if d.strip()}
         if domains
@@ -956,26 +1193,44 @@ def sync_all_commercial_domains_managed(
     # 3. Guosheng style & industry rotation (odds x trend x crowding)
     rot_rows: list[tuple[Any, ...]] = []
     if "rotation_signals_daily" in active_domains:
-        try:
-            res_rot = caller(
-                url,
-                token,
-                "rwb_datahub_execute_tool",
-                {
-                    "tool_name": "get_quant_portfolios_signals",
-                    "arguments": {
-                        "request_id": f"m3-rot-{uuid.uuid4().hex[:8]}",
-                        "view": "style_latest",
+        rot_items: list[dict[str, Any]] = []
+        for rot_view, rot_type in (
+            ("style_latest", "style"),
+            ("industry_citic_latest", "citic_industry"),
+        ):
+            try:
+                res_rot = caller(
+                    url,
+                    token,
+                    "rwb_datahub_execute_tool",
+                    {
+                        "tool_name": "get_quant_portfolios_signals",
+                        "arguments": {
+                            "request_id": f"m3-rot-{rot_view}-{uuid.uuid4().hex[:6]}",
+                            "view": rot_view,
+                        },
                     },
-                },
-            )
-            rot_rows = _normalize_rotation_rows(
-                res_rot.get("rows") or res_rot.get("items") or [], today=ref_today
-            )
-        except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-            errors.append(
-                {"domain": "rotation_signals_daily", "error": f"{type(exc).__name__}:{exc}"}
-            )
+                )
+                for item in res_rot.get("rows") or res_rot.get("items") or []:
+                    if isinstance(item, dict):
+                        enriched = dict(item)
+                        enriched.setdefault("target_type", rot_type)
+                        rot_items.append(enriched)
+            except (
+                httpx.HTTPError,
+                OSError,
+                RuntimeError,
+                ValueError,
+                KeyError,
+                TypeError,
+            ) as exc:
+                errors.append(
+                    {
+                        "domain": "rotation_signals_daily",
+                        "error": f"{rot_view}:{type(exc).__name__}:{exc}",
+                    }
+                )
+        rot_rows = _normalize_rotation_rows(rot_items, today=ref_today)
 
     # 4. Convertible bonds
     bond_rows: list[tuple[Any, ...]] = []
