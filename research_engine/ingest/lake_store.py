@@ -1352,31 +1352,58 @@ def refresh_legacy_compat_views(conn: sqlite3.Connection) -> bool:
 
 
 def ensure_databases(
-    db_path: Path = DB_PATH,
-    knowledge_path: Path = KNOWLEDGE_DB_PATH,
+    db_path: Path | None = None,
+    knowledge_path: Path | None = None,
     *,
     create_legacy_views: bool = True,
 ) -> None:
-    """Create/upgrade the unified Option-A database schema and seed governance catalog."""
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    knowledge_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(db_path, timeout=60.0) as conn:
-        conn.executescript(UNIFIED_STANDARD_SCHEMA)
-        # Upgrade existing macro_series_pit if migrating in-place from V1
-        if _table_exists_as_table(conn, "macro_series_pit"):
-            _ensure_column(
-                conn, "macro_series_pit", "pit_basis", "TEXT NOT NULL DEFAULT 'official_release'"
-            )
-            _ensure_column(conn, "macro_series_pit", "frequency", "TEXT")
-            _ensure_column(conn, "macro_series_pit", "release_lag_days", "INTEGER")
-        if create_legacy_views:
-            # Refresh views only when legacy names are not physical tables
-            refresh_legacy_compat_views(conn)
-        seed_data_catalog(conn)
-        conn.commit()
-    with sqlite3.connect(knowledge_path, timeout=60.0) as conn:
-        conn.executescript(KNOWLEDGE_SCHEMA)
-        conn.commit()
+    """Create/upgrade the unified Option-A database schema and seed governance catalog.
+
+    When called with a custom ``db_path`` (for example, inside an isolated test
+    or temporary directory) and ``knowledge_path=None``, derive a sibling
+    ``knowledge.sqlite3`` beside ``db_path`` instead of writing to the default
+    WorkDisk ``KNOWLEDGE_DB_PATH`` (which fails with PermissionError on Linux CI).
+    Similarly, when called with only a custom ``knowledge_path``, do not touch
+    the default ``DB_PATH``.
+    """
+    init_research = db_path is not None or knowledge_path is None
+    init_knowledge = knowledge_path is not None or db_path is None
+
+    resolved_db = Path(db_path) if db_path is not None else DB_PATH
+    if knowledge_path is not None:
+        resolved_knowledge = Path(knowledge_path)
+    elif resolved_db == DB_PATH:
+        resolved_knowledge = KNOWLEDGE_DB_PATH
+    elif resolved_db.parent.name == "lake":
+        resolved_knowledge = resolved_db.parent.parent / "knowledge" / "knowledge.sqlite3"
+    else:
+        resolved_knowledge = resolved_db.parent / "knowledge.sqlite3"
+        init_knowledge = True
+
+    if init_research:
+        resolved_db.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(resolved_db, timeout=60.0) as conn:
+            conn.executescript(UNIFIED_STANDARD_SCHEMA)
+            # Upgrade existing macro_series_pit if migrating in-place from V1
+            if _table_exists_as_table(conn, "macro_series_pit"):
+                _ensure_column(
+                    conn,
+                    "macro_series_pit",
+                    "pit_basis",
+                    "TEXT NOT NULL DEFAULT 'official_release'",
+                )
+                _ensure_column(conn, "macro_series_pit", "frequency", "TEXT")
+                _ensure_column(conn, "macro_series_pit", "release_lag_days", "INTEGER")
+            if create_legacy_views:
+                # Refresh views only when legacy names are not physical tables
+                refresh_legacy_compat_views(conn)
+            seed_data_catalog(conn)
+            conn.commit()
+    if init_knowledge or (init_research and knowledge_path is None):
+        resolved_knowledge.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(resolved_knowledge, timeout=60.0) as conn:
+            conn.executescript(KNOWLEDGE_SCHEMA)
+            conn.commit()
 
 
 @contextmanager
