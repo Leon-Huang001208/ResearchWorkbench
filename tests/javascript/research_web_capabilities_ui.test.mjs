@@ -237,12 +237,40 @@ test('capability center renders every built-in Skill and disables receipt-gated 
     'political-policy-analysis',
     'stock-resonance-analysis',
   ];
+  const empiricalInstituteIDs = [
+    'chief-orchestrator-three-horizon-verdict',
+    'cycle-ai-semiconductor-optical',
+    'cycle-energy-materials-lithium',
+    'cycle-gold-precious-metals',
+    'cycle-hog-agriculture',
+    'flow-hot-money-and-metaphysics',
+    'fundamental-valuation-pe-pb-roe-dividend',
+    'indicator-bollinger-bands',
+    'indicator-chip-distribution',
+    'indicator-kdj-rsi-bias',
+    'indicator-ma-ribbon-obv',
+    'indicator-macd',
+    'industry-cycle-lead-lag',
+    'l1-l3-asset-allocation-and-fan-shield',
+    'macro-bubbles-crises-liquidity',
+    'pattern-long-flat-and-breakout-library',
+    'sector-divergence-recovery',
+  ];
   const coreIDs = builtinResearchSkills
     .filter(item => !investors.includes(item) && !ownedIDs.includes(item.id))
     .map(item => item.id)
     .sort();
-  assert.deepEqual(coreIDs, [...fixture.baseline_skill_ids, ...marketAnalysisIDs].sort());
-  assert.equal(builtinResearchSkills.length, fixture.expected_skill_count + investors.length + marketAnalysisIDs.length);
+  assert.deepEqual(
+    coreIDs,
+    [...fixture.baseline_skill_ids, ...marketAnalysisIDs, ...empiricalInstituteIDs].sort(),
+  );
+  assert.equal(
+    builtinResearchSkills.length,
+    fixture.expected_skill_count +
+      investors.length +
+      marketAnalysisIDs.length +
+      empiricalInstituteIDs.length,
+  );
   assert.equal(new Set(builtinResearchSkills.map(item => item.id)).size, builtinResearchSkills.length);
   assert.equal(builtinResearchSkills.every(item => item.kind === 'skill' && item.builtin), true);
   const receiptGated = new Set(fixture.receipt_gated);
