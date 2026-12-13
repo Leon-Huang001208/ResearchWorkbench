@@ -2,6 +2,8 @@
 
 > **2026-12-13 全 A 股严格 PIT 实证引擎、`/mcp/harness` 6 项只读 PIT 工具与 F9「PIT实证」标签页**：新增离线全历史严格 PIT 实证包 `research_engine/`（数据同步、10 核单遍技术形态/主升浪/大跌三分化/跨资产配置流水线、5 册中文研究手册与交互式仪表盘）、`app/research_web/skills/empirical-institute/`（17 项实证技能）及 33 位大师实证附录；新增纯标准库只读桥接 `app/research_web/mcp_facade/pit_research_bridge.py` 并在 `/mcp/harness` 挂载 6 项 `rwb_pit_*` 工具，新增 `GET /api/research/assets/pit-insights` 与 F9 第 8 个「PIT实证」标签页，配套合同测试 `tests/research_web/test_mcp_harness_pit_tools.py` 已登记至 `scripts/select_ci_pytest_shard.py`（313 → 314）。
 
+> **2026-12-13 个人金融与量化百科手册（Track E，`current`）**：新增独立个人学习参考文档库 `docs/finance-encyclopedia/`（入口 [金融、经济、量化与 AI 投研个人百科](finance-encyclopedia/README.md)），包含 6 大板块 26 篇 6 段体词条与零依赖离线检索阅读站 `docs/finance-encyclopedia/build_reader.mjs` / `reader.html`，并在 `docs/README.md` 与 `docs/REFERENCE.md` 登记主门户导航；与动态 `research-wiki` 及运行时源码零耦合，维护变动仅需同步词条索引并通过文档治理检查。
+
 > **2026-12-11 非主租户全数据源本机桥接隔离（Local Data Bridge）**：新增 `app/research_web/multiuser/data_bridge.py`、`app/research_web/datahub/bridge_client.py`、`scripts/rwb_data_bridge.py` 及 `tests/research_web/test_local_data_bridge.py`（已登记至 `scripts/select_ci_pytest_shard.py`），并在 `tenant_policy.py`、`datahub/{catalog,providers,providers_wind,providers_wind_api,probes,__init__}.py` 与 `multiuser/{gateway,runtime,resident_binding,resident,__main__}.py` 接线，实现非主租户全数据源服务端禁发并统一路由至用户本人电脑执行。
 
 > **2026-12-11 通用 Harness MCP（`/mcp/harness`）与 10 租户容量上限**：新增 `app/research_web/mcp_facade/harness.py` 及 `tests/research_web/test_mcp_facade_harness.py`（已登记至 `scripts/select_ci_pytest_shard.py`），在多用户网关挂载基于个人可吊销 Bearer PAT 的无状态 Streamable HTTP `/mcp/harness` 端点（仅暴露 DataHub 与 Skills，严格按用户隔离），并将 `RuntimePool` / CLI 活跃租户上限放宽至 10。
