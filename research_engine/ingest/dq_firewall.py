@@ -179,7 +179,10 @@ def validate_daily_bars_batch(
     ex_divs = ex_div_dates or set()
     boards = board_map or {}
     ipos = ipo_dates or {}
+    prev_close_by_sym: dict[str, float] = {}
 
+    # Canonicalize symbol & trade_date first so chronological per-symbol checks work on mixed symbol inputs
+    prepared_bars: list[tuple[str, date, dict[str, Any]]] = []
     for raw in rows:
         rec = dict(raw)
         sym_raw = rec.get("symbol")
@@ -229,7 +232,11 @@ def validate_daily_bars_batch(
             )
             continue
         rec["trade_date"] = dt_obj.isoformat()
+        prepared_bars.append((sym, dt_obj, rec))
 
+    prepared_bars.sort(key=lambda item: (item[0], item[1]))
+
+    for sym, dt_obj, rec in prepared_bars:
         # DQ6: Primary Key uniqueness within batch
         pk = (sym, rec["trade_date"])
         if pk in seen_pks:
@@ -253,6 +260,8 @@ def validate_daily_bars_batch(
         h = _to_float(rec.get("high"))
         lo = _to_float(rec.get("low"))
         c = _to_float(rec.get("close"))
+        preclose_raw = rec.get("preclose")
+        preclose = _to_float(preclose_raw)
         vol = _to_float(rec.get("volume"))
         amt = _to_float(rec.get("amount"))
 
@@ -261,6 +270,8 @@ def validate_daily_bars_batch(
             dq1_err = "missing_or_non_finite_ohlc"
         elif o <= 0 or h <= 0 or lo <= 0 or c <= 0:
             dq1_err = f"non_positive_price:o={o},h={h},l={lo},c={c}"
+        elif preclose_raw is not None and (preclose is None or preclose <= 0):
+            dq1_err = f"non_positive_preclose:{preclose_raw}"
         elif lo > min(o, c) + 1e-8 or max(o, c) > h + 1e-8 or lo > h + 1e-8:
             dq1_err = f"ohlc_envelope_violated:o={o},h={h},l={lo},c={c}"
         elif vol is not None and vol < 0:
@@ -285,40 +296,65 @@ def validate_daily_bars_batch(
         # DQ3: Board-specific price limit check (for A-share stocks only, excluding IPO first 5 trading days & ex-div days)
         asset_type = str(rec.get("asset_type") or "stock").lower()
         if asset_type == "stock" and not rec.get("is_ipo_unrestricted") and pk not in ex_divs:
-            pct = _to_float(rec.get("pct_chg"))
-            preclose = _to_float(rec.get("preclose"))
-            if pct is None and preclose is not None and preclose > 0:
-                pct = (c / preclose - 1.0) * 100.0
-            if pct is not None:
-                # Exempt IPO first 5 calendar weeks (~10 days) when listing date is known
-                is_ipo_window = False
-                ipo_str = ipos.get(sym)
-                if ipo_str:
-                    ipo_d = _parse_iso_date(ipo_str)
-                    if ipo_d is not None and (dt_obj - ipo_d).days <= 10:
-                        is_ipo_window = True
-                if not is_ipo_window:
-                    board = boards.get(sym) or classify_a_share_board(
-                        sym,
-                        name=str(rec.get("name") or ""),
-                        is_st=int(rec.get("is_st") or 0),
+            # Exempt IPO first 5 calendar weeks (~10 days) when listing date is known
+            is_ipo_window = False
+            ipo_str = ipos.get(sym)
+            if ipo_str:
+                ipo_d = _parse_iso_date(ipo_str)
+                if ipo_d is not None and (dt_obj - ipo_d).days <= 10:
+                    is_ipo_window = True
+            if not is_ipo_window:
+                board = boards.get(sym) or classify_a_share_board(
+                    sym,
+                    name=str(rec.get("name") or ""),
+                    is_st=int(rec.get("is_st") or 0),
+                )
+                limit_cap = BOARD_LIMIT_PCT.get(board, 11.5)
+                reported_pct = _to_float(rec.get("pct_chg"))
+                ref_preclose = preclose if (preclose is not None and preclose > 0) else prev_close_by_sym.get(sym)
+                calc_pct = (
+                    (c / ref_preclose - 1.0) * 100.0
+                    if (ref_preclose is not None and ref_preclose > 0)
+                    else None
+                )
+                # Always trust computed close/preclose over spoofed pct_chg; reject if EITHER breaches limit_cap
+                dq3_reason: str | None = None
+                if calc_pct is not None and abs(calc_pct) > limit_cap:
+                    dq3_reason = (
+                        f"calc_pct_chg_exceeds_board_limit:board={board},"
+                        f"calc_pct_chg={calc_pct:.2f}%,cap={limit_cap:.1f}%"
                     )
-                    limit_cap = BOARD_LIMIT_PCT.get(board, 11.5)
-                    # Note: Post-2020 ChiNext/STAR 20%, pre-2020-08-24 ChiNext was 10% (22% cap is safe superset)
-                    if abs(pct) > limit_cap:
-                        outcome.violations.append(
-                            DQViolation(
-                                target_table="bars_daily_raw",
-                                rule_id="DQ3_LIMIT_BREACH",
-                                severity="hard",
-                                symbol=sym,
-                                business_date=rec["trade_date"],
-                                reason=f"pct_chg_exceeds_board_limit:board={board},pct_chg={pct:.2f}%,cap={limit_cap:.1f}%",
-                                payload=rec,
-                            )
+                elif reported_pct is not None and abs(reported_pct) > limit_cap:
+                    dq3_reason = (
+                        f"pct_chg_exceeds_board_limit:board={board},"
+                        f"pct_chg={reported_pct:.2f}%,cap={limit_cap:.1f}%"
+                    )
+                elif calc_pct is None and reported_pct is None:
+                    # Neither preclose nor pct_chg available: guard against extreme intraday range exceeding limit-down->limit-up span
+                    max_intraday_span_pct = (
+                        2.0 * limit_cap / max(0.5, 1.0 - limit_cap / 100.0) + 2.0
+                    )
+                    intraday_span_pct = (h / lo - 1.0) * 100.0
+                    if intraday_span_pct > max_intraday_span_pct:
+                        dq3_reason = (
+                            f"intraday_range_exceeds_board_limit_without_preclose:board={board},"
+                            f"range={intraday_span_pct:.2f}%,cap={max_intraday_span_pct:.1f}%"
                         )
-                        continue
+                if dq3_reason is not None:
+                    outcome.violations.append(
+                        DQViolation(
+                            target_table="bars_daily_raw",
+                            rule_id="DQ3_LIMIT_BREACH",
+                            severity="hard",
+                            symbol=sym,
+                            business_date=rec["trade_date"],
+                            reason=dq3_reason,
+                            payload=rec,
+                        )
+                    )
+                    continue
 
+        prev_close_by_sym[sym] = c
         outcome.accepted.append(rec)
 
     return outcome
@@ -338,16 +374,25 @@ def validate_adjustment_factors_batch(
 ) -> DQBatchOutcome:
     """Apply DQ2: reject >0.5% adj_factor jump on a non-ex-dividend date without corporate action match."""
     outcome = DQBatchOutcome()
-    prev_map: dict[str, tuple[str, float]] = dict(previous_factors or {})
-    known_ex = known_ex_div_dates or set()
+    prev_map: dict[str, tuple[str, float]] = {}
+    for k, v in (previous_factors or {}).items():
+        try:
+            prev_map[normalize_canonical_symbol(str(k))] = v
+        except ValueError:
+            prev_map[str(k)] = v
+    known_ex: set[tuple[str, str]] = set()
+    for ks, kd in (known_ex_div_dates or set()):
+        try:
+            known_ex.add((normalize_canonical_symbol(str(ks)), str(kd)[:10]))
+        except ValueError:
+            known_ex.add((str(ks), str(kd)[:10]))
     seen_pks: set[tuple[str, str]] = set()
 
-    # Process chronologically per symbol
-    sorted_rows = sorted(
-        (dict(r) for r in rows),
-        key=lambda x: (str(x.get("symbol") or ""), str(x.get("trade_date") or "")),
-    )
-    for rec in sorted_rows:
+    # Canonicalize symbols and dates FIRST, then sort chronologically per canonical symbol
+    # so mixed inputs like '000001' and '000001.SZ' are grouped together cleanly.
+    prepared: list[tuple[str, str, dict[str, Any]]] = []
+    for raw in rows:
+        rec = dict(raw)
         try:
             sym = normalize_canonical_symbol(str(rec.get("symbol") or ""))
             rec["symbol"] = sym
@@ -381,7 +426,11 @@ def validate_adjustment_factors_batch(
             continue
         dt_str = dt_obj.isoformat()
         rec["trade_date"] = dt_str
+        prepared.append((sym, dt_str, rec))
 
+    prepared.sort(key=lambda item: (item[0], item[1]))
+
+    for sym, dt_str, rec in prepared:
         pk = (sym, dt_str)
         if pk in seen_pks:
             outcome.duplicate_pks += 1
@@ -416,10 +465,34 @@ def validate_adjustment_factors_batch(
             )
             continue
 
+        split_raw = rec.get("split_ratio")
+        split_val = _to_float(split_raw) if split_raw is not None else None
+        div_raw = rec.get("div_cash_ps")
+        div_val = _to_float(div_raw) if div_raw is not None else None
+        bonus_raw = rec.get("bonus_share_ps")
+        bonus_val = _to_float(bonus_raw) if bonus_raw is not None else None
+        if (
+            (split_raw is not None and (split_val is None or split_val <= 0))
+            or (div_raw is not None and (div_val is None or div_val < 0))
+            or (bonus_raw is not None and (bonus_val is None or bonus_val < 0))
+        ):
+            outcome.violations.append(
+                DQViolation(
+                    target_table="adjustment_factors",
+                    rule_id="DQ2_ADJ_JUMP",
+                    severity="hard",
+                    symbol=sym,
+                    business_date=dt_str,
+                    reason=f"invalid_corporate_action_params:split={split_raw},div={div_raw},bonus={bonus_raw}",
+                    payload=rec,
+                )
+            )
+            continue
+
         ex_div_matched = bool(rec.get("ex_div_date")) or pk in known_ex or (
-            (_to_float(rec.get("div_cash_ps")) or 0.0) > 0
-            or (_to_float(rec.get("bonus_share_ps")) or 0.0) > 0
-            or ((_to_float(rec.get("split_ratio")) or 1.0) != 1.0)
+            (div_val is not None and div_val > 0)
+            or (bonus_val is not None and bonus_val > 0)
+            or (split_val is not None and abs(split_val - 1.0) > 1e-9)
         )
 
         prev = prev_map.get(sym)
@@ -621,7 +694,8 @@ def validate_financials_pit_batch(
                     )
                     scale_violation = True
                     break
-            if mag >= min_scale_baseline:
+            # Always retain finite non-zero baseline (even < min_scale_baseline) so a jump like 5e4 -> 5e8 (10,000x) cannot escape
+            if mag >= 1.0:
                 magnitudes[mkey] = mag
 
         if scale_violation:
@@ -723,10 +797,10 @@ def validate_macro_series_pit_batch(
                     earliest_release.month,
                     min(min_monthly_lag_day, 28),
                 )
-            # PMI is released on the last day of the reference month (official NBS schedule),
+            # PMI is released on the last day of the reference month (official NBS schedule, >= day 28),
             # while CPI/PPI/M1/M2/TSF are released in the next month.
             if sid.startswith("CN_PMI"):
-                min_allowed = date(biz_d.year, biz_d.month, min(28, biz_d.day))
+                min_allowed = date(biz_d.year, biz_d.month, 28)
                 if avail_d < min_allowed:
                     outcome.violations.append(
                         DQViolation(

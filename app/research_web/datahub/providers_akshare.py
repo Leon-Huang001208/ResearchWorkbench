@@ -206,7 +206,7 @@ def _activity_bounds(query: BusinessQuery) -> tuple[date | None, date | None]:
     return start, end
 
 
-def validate_supported_query(query: BusinessQuery) -> None:
+def validate_supported_query(query: BusinessQuery, *, storage_read: bool = False) -> None:
     """Pure semantics check shared by selection/cache admission and execution."""
     parameters = query.parameters
     if parameters.get("question") is not None:
@@ -235,7 +235,14 @@ def validate_supported_query(query: BusinessQuery) -> None:
         if parameters.get("asset_type", "stock") not in {"stock", "index", "etf"}:
             raise ProviderError("data_not_equivalent")
         if parameters.get("asset_type", "stock") == "stock":
-            cn_stock_identity(parameters.get("asset"))
+            asset_val = parameters.get("asset")
+            is_bj_storage = bool(
+                storage_read
+                and isinstance(asset_val, str)
+                and re.fullmatch(r"(?:920|8[0-9]{2}|4[0-9]{2})[0-9]{3}\.BJ", asset_val.strip().upper())
+            )
+            if not is_bj_storage:
+                cn_stock_identity(asset_val)
         _frequency(parameters)
         if parameters.get("adjustment", "qfq") not in {"none", "qfq", "hfq"}:
             raise ProviderError("invalid_adjustment")

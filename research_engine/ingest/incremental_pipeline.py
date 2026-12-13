@@ -551,19 +551,27 @@ def run_incremental_10_stock_e2e(
         source_used = "akshare_sina_fallback"
         log.warning("baostock_unavailable_falling_back_to_sina reason=%s", bs_login_msg)
 
-    # Look up prior cumulative factor strictly before window start so incremental step factors chain monotonically
+    # Look up prior cumulative factor (date, cum_factor) strictly before window start so incremental step factors
+    # chain monotonically AND feed directly into DQ2 previous_factors validation.
+    prev_factor_map: dict[str, tuple[str, float]] = {}
     prev_cum_map: dict[str, float] = {}
     with connect_research(db_path=live_db, readonly=True) as ro:
         for sym in cohort_syms:
             row_prev = ro.execute(
                 """
-                SELECT cum_factor FROM adjustment_factors
+                SELECT trade_date, cum_factor FROM adjustment_factors
                 WHERE symbol = ? AND trade_date < ?
                 ORDER BY trade_date DESC LIMIT 1
                 """,
                 (sym, start_str),
             ).fetchone()
-            prev_cum_map[sym] = float(row_prev["cum_factor"]) if (row_prev and row_prev["cum_factor"]) else 1.0
+            if row_prev and row_prev["cum_factor"]:
+                prev_dt = str(row_prev["trade_date"])
+                prev_cf = float(row_prev["cum_factor"])
+                prev_factor_map[sym] = (prev_dt, prev_cf)
+                prev_cum_map[sym] = prev_cf
+            else:
+                prev_cum_map[sym] = 1.0
 
     try:
         for sym in cohort_syms:
@@ -600,11 +608,6 @@ def run_incremental_10_stock_e2e(
         "volume", "amount", "turnover_rate_pct", "pct_chg", "pe_ttm", "pb_mrq", "ps_ttm",
         "is_st", "available_at", "pit_basis", "source", "extra_json",
     ]
-    adj_cols = [
-        "symbol", "trade_date", "adj_factor", "cum_factor", "ex_div_date",
-        "div_cash_ps", "bonus_share_ps", "split_ratio", "factor_contract",
-        "available_at", "pit_basis", "source", "extra_json",
-    ]
     fin_cols = [
         "symbol", "business_date", "available_at", "pit_basis", "report_type", "metric_key",
         "value_num", "value_text", "currency", "unit_scale",
@@ -640,9 +643,22 @@ def run_incremental_10_stock_e2e(
                 },
             )
 
-            # DQ validate real fetched data
-            bars_dq = validate_daily_bars_batch(all_real_bars, board_map=board_map, today=today)
-            facs_dq = validate_adjustment_factors_batch(all_real_facs)
+            # DQ validate real fetched data (pass DB previous_factors into DQ2 and accepted ex-div dates into DQ3)
+            facs_dq = validate_adjustment_factors_batch(
+                all_real_facs,
+                previous_factors=prev_factor_map,
+            )
+            accepted_ex_divs = {
+                (r["symbol"], r["trade_date"])
+                for r in facs_dq.accepted
+                if r.get("ex_div_date")
+            }
+            bars_dq = validate_daily_bars_batch(
+                all_real_bars,
+                board_map=board_map,
+                ex_div_dates=accepted_ex_divs,
+                today=today,
+            )
             fins_dq = validate_financials_pit_batch(all_real_fins, today=today)
             real_quarantined = persist_quarantine(
                 conn,
@@ -689,19 +705,45 @@ def run_incremental_10_stock_e2e(
                     bar_tuples,
                 )
             n_bars_written = len(bar_tuples)
-            n_facs_written = upsert_many(
-                conn,
-                "adjustment_factors",
-                adj_cols,
-                [
-                    (
-                        r["symbol"], r["trade_date"], r["adj_factor"], r["cum_factor"], r.get("ex_div_date"),
-                        None, None, None, r.get("factor_contract", "baostock_fore_v1"),
-                        r["available_at"], r.get("pit_basis", "vendor_native"), r["source"], None,
-                    )
-                    for r in facs_dq.accepted
-                ],
-            )
+            fac_tuples = [
+                (
+                    r["symbol"], r["trade_date"], r["adj_factor"], r["cum_factor"], r.get("ex_div_date"),
+                    None, None, None, r.get("factor_contract", "baostock_fore_v1"),
+                    r["available_at"], r.get("pit_basis", "vendor_native"), r["source"], None,
+                )
+                for r in facs_dq.accepted
+            ]
+            if fac_tuples:
+                # Preserve higher-precision baostock_fore_v1 rows when fallback sina_qfq_ratio_v1 hits the same (symbol, trade_date)
+                conn.executemany(
+                    """
+                    INSERT INTO adjustment_factors
+                    (symbol, trade_date, adj_factor, cum_factor, ex_div_date,
+                     div_cash_ps, bonus_share_ps, split_ratio, factor_contract,
+                     available_at, pit_basis, source, extra_json)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(symbol, trade_date) DO UPDATE SET
+                        adj_factor = CASE
+                            WHEN adjustment_factors.factor_contract = 'baostock_fore_v1'
+                                 AND excluded.factor_contract = 'sina_qfq_ratio_v1'
+                            THEN adjustment_factors.adj_factor ELSE excluded.adj_factor END,
+                        cum_factor = CASE
+                            WHEN adjustment_factors.factor_contract = 'baostock_fore_v1'
+                                 AND excluded.factor_contract = 'sina_qfq_ratio_v1'
+                            THEN adjustment_factors.cum_factor ELSE excluded.cum_factor END,
+                        ex_div_date = COALESCE(adjustment_factors.ex_div_date, excluded.ex_div_date),
+                        factor_contract = CASE
+                            WHEN adjustment_factors.factor_contract = 'baostock_fore_v1'
+                                 AND excluded.factor_contract = 'sina_qfq_ratio_v1'
+                            THEN adjustment_factors.factor_contract ELSE excluded.factor_contract END,
+                        source = CASE
+                            WHEN adjustment_factors.factor_contract = 'baostock_fore_v1'
+                                 AND excluded.factor_contract = 'sina_qfq_ratio_v1'
+                            THEN adjustment_factors.source ELSE excluded.source END
+                    """,
+                    fac_tuples,
+                )
+            n_facs_written = len(fac_tuples)
             n_fins_written = upsert_many(
                 conn,
                 "financial_records_pit",
@@ -859,7 +901,7 @@ def run_incremental_10_stock_e2e(
                 },
             )
 
-        # 5. Export updated Parquet & DuckDB views (only touched tables for fast incremental publish!)
+        # 5. Export updated Parquet & DuckDB views (all mutated tables including bars_daily_raw & pattern_events_pit)
         parquet_res = {}
         if export_parquet:
             parquet_res = export_lake_to_parquet_and_duckdb(
@@ -867,9 +909,11 @@ def run_incremental_10_stock_e2e(
                 knowledge_path=k_db,
                 lake_root=lake_root,
                 tables=[
+                    "bars_daily_raw",
                     "trading_calendar",
                     "adjustment_factors",
                     "financial_records_pit",
+                    "pattern_events_pit",
                     "data_catalog",
                     "sync_runs",
                     "sync_watermarks",

@@ -406,10 +406,10 @@ def resolve(
                 unsupported_source = source_id
         if reason is None and source_id in {"akshare", "baostock"}:
             try:
-                validator = (
-                    validate_baostock_query if source_id == "baostock" else validate_supported_query
-                )
-                validator(query)
+                if source_id == "baostock":
+                    validate_baostock_query(query)
+                else:
+                    validate_supported_query(query, storage_read=storage_read)
             except ProviderError as exc:
                 reason = str(exc)
                 if unsupported_code is None or reason != "data_not_equivalent":

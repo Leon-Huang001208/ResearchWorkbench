@@ -929,3 +929,234 @@ def test_local_data_reader_financials_filters_and_bars_all_row_source_check(tmp_
         )
         is None
     )
+
+
+# ---------------------------------------------------------------------------
+# 8. Empirical Challenger Regressions:
+#    - DQ2 canonical symbol sort + split_ratio<=0 rejection
+#    - DQ3 spoofed pct_chg / missing preclose derivation / intraday span guard
+#    - DQ4 <1e5 early baseline retention (5e4 -> 5e8 jump caught)
+#    - DQ5 CN_PMI month-start premature disclosure (2026-10-01 -> 2026-10-02 rejected)
+#    - DataHub.query(..., asset="920000.BJ", source="auto") local read-through
+# ---------------------------------------------------------------------------
+
+
+def test_dq_challenger_edge_cases() -> None:
+    ref_today = date(2026, 12, 13)
+
+    # 1. DQ2: mixed non-canonical '000001' + canonical '000001.SZ' must sort together and catch jump
+    dq2_mixed = validate_adjustment_factors_batch(
+        [
+            {"symbol": "000001.SZ", "trade_date": "2026-12-10", "adj_factor": 1.0, "cum_factor": 2.5},
+            {"symbol": "000001", "trade_date": "2026-12-09", "adj_factor": 1.0, "cum_factor": 2.0},
+        ]
+    )
+    assert len(dq2_mixed.accepted) == 1
+    assert len(dq2_mixed.violations) == 1
+    assert dq2_mixed.violations[0].rule_id == "DQ2_ADJ_JUMP"
+    assert dq2_mixed.violations[0].symbol == "000001.SZ"
+
+    # 2. DQ2: split_ratio=0.0 or negative MUST be rejected, never treated as ex-div exemption
+    dq2_split0 = validate_adjustment_factors_batch(
+        [
+            {"symbol": "600519.SH", "trade_date": "2026-12-09", "adj_factor": 1.0, "cum_factor": 7.5},
+            {"symbol": "600519.SH", "trade_date": "2026-12-10", "adj_factor": 1.0, "cum_factor": 9.0, "split_ratio": 0.0},
+            {"symbol": "600519.SH", "trade_date": "2026-12-11", "adj_factor": 1.0, "cum_factor": 9.0, "split_ratio": -1.0},
+        ]
+    )
+    assert len(dq2_split0.accepted) == 1
+    assert len(dq2_split0.violations) == 2
+    assert all(v.rule_id == "DQ2_ADJ_JUMP" for v in dq2_split0.violations)
+
+    # 3. DQ3: spoofed pct_chg=1.0 when actual close/preclose = +50% MUST be rejected
+    dq3_spoof = validate_daily_bars_batch(
+        [
+            {
+                "symbol": "600519.SH",
+                "trade_date": "2026-12-10",
+                "asset_type": "stock",
+                "open": 10.5,
+                "high": 15.0,
+                "low": 10.5,
+                "close": 15.0,
+                "preclose": 10.0,
+                "pct_chg": 1.0,  # spoofed!
+                "volume": 1000.0,
+                "amount": 15000.0,
+            }
+        ],
+        board_map={"600519.SH": "MAIN"},
+        today=ref_today,
+    )
+    assert len(dq3_spoof.accepted) == 0
+    assert len(dq3_spoof.violations) == 1
+    assert dq3_spoof.violations[0].rule_id == "DQ3_LIMIT_BREACH"
+
+    # 4. DQ3: missing preclose & pct_chg caught via chronological prev close OR extreme intraday range
+    dq3_derived = validate_daily_bars_batch(
+        [
+            {
+                "symbol": "600036.SH",
+                "trade_date": "2026-12-09",
+                "asset_type": "stock",
+                "open": 10.0,
+                "high": 10.2,
+                "low": 9.9,
+                "close": 10.0,
+                "volume": 1000.0,
+                "amount": 10000.0,
+            },
+            {
+                "symbol": "600036.SH",
+                "trade_date": "2026-12-10",
+                "asset_type": "stock",
+                "open": 13.5,
+                "high": 14.0,
+                "low": 13.5,
+                "close": 14.0,  # +40% vs prev bar close 10.0, both preclose & pct_chg omitted!
+                "volume": 1000.0,
+                "amount": 14000.0,
+            },
+            {
+                "symbol": "000001.SZ",
+                "trade_date": "2026-12-10",
+                "asset_type": "stock",
+                "open": 10.0,
+                "high": 20.0,  # 100% intraday range with no preclose/pct_chg!
+                "low": 10.0,
+                "close": 15.0,
+                "volume": 1000.0,
+                "amount": 15000.0,
+            },
+        ],
+        board_map={"600036.SH": "MAIN", "000001.SZ": "MAIN"},
+        today=ref_today,
+    )
+    assert len(dq3_derived.accepted) == 1
+    assert len(dq3_derived.violations) == 2
+    assert all(v.rule_id == "DQ3_LIMIT_BREACH" for v in dq3_derived.violations)
+
+    # 5. DQ4: early value < min_scale_baseline (5e4) jumping to 5e8 (10,000x) MUST be caught
+    dq4_sub = validate_financials_pit_batch(
+        [
+            {
+                "symbol": "600519.SH",
+                "business_date": "2025-12-31",
+                "available_at": "2026-04-02",
+                "pit_basis": "official_release",
+                "report_type": "profit",
+                "metric_key": "summary",
+                "net_profit": 50_000.0,  # < 1e5
+            },
+            {
+                "symbol": "600519.SH",
+                "business_date": "2026-03-31",
+                "available_at": "2026-04-28",
+                "pit_basis": "official_release",
+                "report_type": "profit",
+                "metric_key": "summary",
+                "net_profit": 500_000_000.0,  # 10,000x jump!
+            },
+        ],
+        today=ref_today,
+    )
+    assert len(dq4_sub.accepted) == 1
+    assert len(dq4_sub.violations) == 1
+    assert dq4_sub.violations[0].rule_id == "DQ4_FIN_SCALE_PIT"
+
+    # 6. DQ5: CN_PMI with business_date=2026-10-01 MUST reject available_at=2026-10-02, accept 2026-10-31
+    dq5_pmi = validate_macro_series_pit_batch(
+        [
+            {
+                "series_id": "CN_PMI_MFG",
+                "business_date": "2026-10-01",
+                "available_at": "2026-10-02",
+                "pit_basis": "official_release",
+                "frequency": "monthly",
+                "value": 50.1,
+            },
+            {
+                "series_id": "CN_PMI_MFG",
+                "business_date": "2026-09-01",
+                "available_at": "2026-09-30",
+                "pit_basis": "official_release",
+                "frequency": "monthly",
+                "value": 49.8,
+            },
+        ],
+        today=ref_today,
+    )
+    assert len(dq5_pmi.accepted) == 1
+    assert dq5_pmi.accepted[0]["business_date"] == "2026-09-01"
+    assert len(dq5_pmi.violations) == 1
+    assert dq5_pmi.violations[0].rule_id == "DQ5_MACRO_LAG"
+
+
+def test_datahub_query_bj_920000_auto_readthrough(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lake_root = tmp_path / "lake_bj"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "knowledge.sqlite3")
+    with connect_research(db_path) as conn:
+        conn.execute(
+            "INSERT INTO dim_assets(symbol, code, name, asset_type, exchange, board_type, as_of_date, source) VALUES ('920000.BJ', '920000', '安徽凤凰', 'stock', 'BJ', 'BJ', '2026-12-11', 'akshare_sina_bj')"
+        )
+        for d, close_p in (("2026-12-09", 9.40), ("2026-12-10", 9.48), ("2026-12-11", 9.53)):
+            conn.execute(
+                "INSERT INTO trading_calendar(market, trade_date, is_trading_day, source) VALUES ('CN', ?, 1, 'test')",
+                (d,),
+            )
+            conn.execute(
+                """
+                INSERT INTO bars_daily_raw
+                (symbol, trade_date, asset_type, open, high, low, close, volume, amount, available_at, pit_basis, source)
+                VALUES ('920000.BJ', ?, 'stock', ?, ?, ?, ?, 10000, 95000, ?, 'vendor_native', 'akshare_sina_bj')
+                """,
+                (d, close_p, close_p + 0.1, close_p - 0.1, close_p, d),
+            )
+        conn.execute(
+            """
+            INSERT INTO adjustment_factors
+            (symbol, trade_date, adj_factor, cum_factor, ex_div_date, factor_contract, available_at, pit_basis, source)
+            VALUES ('920000.BJ', '2026-09-30', 1.0, 1.3020833333, '2026-09-30', 'sina_qfq_ratio_v1', '2026-09-30', 'vendor_native', 'akshare_sina_bj')
+            """
+        )
+
+    store = Store(tmp_path / "rwb_store_bj")
+    sid = store.create("fingpt", "bj-readthrough")["id"]
+    reader = LocalDataReader(
+        root=tmp_path / "unused_store_bj",
+        lake_root=lake_root,
+        enabled=True,
+        require_workdisk=False,
+        clock=lambda: datetime(2026, 12, 13, 8, 0, tzinfo=UTC),
+    )
+    hub = DataHub(store, local_reader=reader)
+    upstream_calls: list[dict[str, Any]] = []
+
+    async def fail_if_upstream(*args: Any, **kwargs: Any) -> Result:
+        upstream_calls.append({"args": args, "kwargs": kwargs})
+        raise AssertionError("Expected local BJ read-through without hitting live upstream!")
+
+    monkeypatch.setattr(hub, "_fetch_with_execution_health", fail_if_upstream)
+
+    for adj in ("qfq", "none"):
+        q = BusinessQuery(
+            capability="market_bars",
+            source="auto",
+            parameters={
+                "asset": "920000.BJ",
+                "asset_type": "stock",
+                "frequency": "daily",
+                "adjustment": adj,
+                "start_date": "2026-12-09",
+                "end_date": "2026-12-11",
+            },
+        )
+        res = asyncio.run(hub.query(sid, f"call-bj-{adj}", q))
+        assert res["status"] == "complete"
+        assert res["row_count"] == 3
+        assert res["provider_metadata"]["unified_lake_hit"] is True
+        assert len(upstream_calls) == 0
