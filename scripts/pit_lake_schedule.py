@@ -22,6 +22,7 @@ import os
 import plistlib
 import sqlite3
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,9 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from research_engine import resolve_research_lake_root
+from research_engine.ingest.backfill_commercial_full_market import (
+    run_daily_commercial_and_bond_incremental,
+)
 from research_engine.ingest.lake_store import utc_now_iso
 from research_engine.ops.decay_monitor import (
     evaluate_strategy_decay,
@@ -163,6 +167,8 @@ def run_daily_post_close(
     l1_budget_max_items: int = 20,
     l2_budget_max_items: int = 3,
     dry_run: bool = True,
+    commercial_sync_fn: Callable[..., dict[str, Any]] | None = None,
+    p0_l2_batch_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Tier 2 (1x/day after market close): L0 sync/DQ/screen -> L1 hard-budgeted 1-Hop -> L2 capped selection."""
     l0_summary: dict[str, Any] = {"token_cost": 0, "lake_available": db_path.is_file()}
@@ -189,12 +195,29 @@ def run_daily_post_close(
                     "dq_quarantine_total": int(dq_cnt),
                     "latest_vetoed_stocks": int(veto_cnt),
                     "incremental_sync_action": (
-                        "dry_run_plan_only" if dry_run else "ready_for_incremental_pipeline"
+                        "dry_run_plan_only" if dry_run else "commercial_and_bond_l0_sync"
                     ),
                 }
             )
         finally:
             conn.close()
+
+    # V3-A.4: L0 commercial + bond incremental sync (per-source fault isolation)
+    lake_root = db_path.parent.parent if db_path.parent.name == "lake" else db_path.parent
+    sync_fn = commercial_sync_fn or run_daily_commercial_and_bond_incremental
+    try:
+        l0_summary["commercial_and_bond_sync"] = sync_fn(
+            db_path=db_path,
+            lake_root=lake_root,
+            dry_run=dry_run,
+            export_parquet=not dry_run,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("daily_post_close_l0_sync_failed error=%s", exc)
+        l0_summary["commercial_and_bond_sync"] = {
+            "status": "failed_isolated",
+            "error": f"{type(exc).__name__}:{exc}",
+        }
 
     # L1 budget-capped intake triage
     intake_dir = wiki_root / "00-intake"
@@ -216,6 +239,32 @@ def run_daily_post_close(
 
     l1_dispatched = min(l1_candidates, max(0, int(l1_budget_max_items)))
     l2_dispatched = min(l2_candidates, max(0, int(l2_budget_max_items)))
+
+    # Optional guarded L2 P0 batch queue hook (owned by Track V3-D when present)
+    l2_queue_dispatch: dict[str, Any] | None = None
+    batch_fn = p0_l2_batch_fn
+    if batch_fn is None:
+        try:
+            from research_engine.knowledge.p0_l2_queue import schedule_daily_p0_l2_batch
+
+            batch_fn = schedule_daily_p0_l2_batch
+        except ImportError:
+            batch_fn = None
+    if batch_fn is not None:
+        try:
+            l2_queue_dispatch = batch_fn(
+                wiki_root=wiki_root,
+                db_path=db_path,
+                budget=int(l2_budget_max_items),
+                dry_run=dry_run,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("daily_post_close_p0_l2_queue_failed error=%s", exc)
+            l2_queue_dispatch = {
+                "status": "failed_isolated",
+                "error": f"{type(exc).__name__}:{exc}",
+            }
+
     return {
         "tier": "daily_post_close",
         "dry_run": dry_run,
@@ -232,6 +281,7 @@ def run_daily_post_close(
             "p0_candidates": l2_candidates,
             "scheduled_deep_items": l2_dispatched,
             "mode": "dry_run" if dry_run else "budget_capped_deep_research",
+            "p0_l2_queue": l2_queue_dispatch,
         },
         "executed_at": utc_now_iso(),
     }

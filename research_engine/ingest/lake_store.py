@@ -1285,6 +1285,30 @@ CREATE TABLE IF NOT EXISTS wisdom_verification_cards (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_wisdom_type ON wisdom_verification_cards(source_type, conclusion_grade);
+
+CREATE TABLE IF NOT EXISTS quant_paper_catalog (
+    paper_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    title_zh TEXT,
+    authors TEXT,
+    source_type TEXT,
+    source_provider TEXT,
+    source_url TEXT,
+    publication_date TEXT,
+    journal TEXT,
+    primary_category TEXT,
+    market TEXT,
+    domain TEXT,
+    methodology TEXT,
+    citation_count INTEGER,
+    concepts_json TEXT,
+    raw_json TEXT,
+    available_at TEXT NOT NULL,
+    pit_basis TEXT NOT NULL DEFAULT 'first_observed',
+    source TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_quant_paper_domain ON quant_paper_catalog(domain, market, publication_date);
 """
 
 

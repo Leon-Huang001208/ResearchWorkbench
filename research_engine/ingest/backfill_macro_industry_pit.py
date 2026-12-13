@@ -42,7 +42,7 @@ import re
 import time
 import uuid
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -1648,22 +1648,465 @@ def sync_macro_and_industry_pit(
     return summary
 
 
+BOND_COLS: list[str] = [
+    "symbol",
+    "trade_date",
+    "bond_type",
+    "open",
+    "high",
+    "low",
+    "close",
+    "clean_price",
+    "dirty_price",
+    "ytm",
+    "volume",
+    "amount",
+    "conv_premium_pct",
+    "available_at",
+    "pit_basis",
+    "source",
+    "extra_json",
+]
+
+TREASURY_GOLD_CB_ETFS: tuple[tuple[str, str], ...] = (
+    ("511010.SH", "gov"),
+    ("511090.SH", "gov"),
+    ("511260.SH", "gov"),
+    ("518880.SH", "gold_etf"),
+    ("511380.SH", "convertible"),
+)
+
+
+def _default_china_yield_fetch(start_yyyymmdd: str, end_yyyymmdd: str) -> pd.DataFrame:
+    import akshare as ak
+
+    fn = getattr(ak, "bond_china_yield", None)
+    if fn is None:
+        raise AttributeError("module 'akshare' has no attribute 'bond_china_yield'")
+    return fn(start_date=start_yyyymmdd, end_date=end_yyyymmdd)
+
+
+def _default_zh_us_yield_fetch(start_yyyymmdd: str) -> pd.DataFrame:
+    import akshare as ak
+
+    fn = getattr(ak, "bond_zh_us_yield_em", None)
+    if fn is None:
+        raise AttributeError("module 'akshare' has no attribute 'bond_zh_us_yield_em'")
+    return fn(start_date=start_yyyymmdd)
+
+
+def _default_etf_sina_fetch(symbol: str) -> pd.DataFrame:
+    import akshare as ak
+
+    fn = getattr(ak, "fund_etf_hist_sina", None)
+    if fn is None:
+        raise AttributeError("module 'akshare' has no attribute 'fund_etf_hist_sina'")
+    code, exch = symbol.split(".", 1)
+    sina_sym = f"{exch.lower()}{code}"
+    return fn(symbol=sina_sym)
+
+
+def _default_cb_index_fetch() -> pd.DataFrame:
+    import akshare as ak
+
+    fn = getattr(ak, "bond_cb_index_jsl", None)
+    if fn is None:
+        raise AttributeError("module 'akshare' has no attribute 'bond_cb_index_jsl'")
+    return fn()
+
+
+def sync_bond_and_yield_curve_pit(
+    *,
+    db_path: Path = DB_PATH,
+    lake_root: Path = LAKE_ROOT,
+    start_date: str = "2010-01-01",
+    end_date: str | None = None,
+    yield_fetch_fn: Callable[[], pd.DataFrame] | None = None,
+    china_yield_fetch_fn: Callable[[str, str], pd.DataFrame] | None = None,
+    etf_fetch_fn: Callable[[str], pd.DataFrame] | None = None,
+    cb_index_fetch_fn: Callable[[], pd.DataFrame] | None = None,
+    today: date | None = None,
+) -> dict[str, Any]:
+    """V3-A.3: Backfill ChinaBond yield curve (1Y/2Y/5Y/10Y/30Y), Treasury/Gold/CB ETFs & CB index.
+
+    Bypasses failing `ext_gjresearch` `get_bond_market_data` by ingesting authentic public
+    ChinaBond yield curves and exchange-traded Treasury/Gold/Convertible ETFs into
+    `macro_series_pit` and `bond_daily_raw` (populating `close` & `ytm` for `bond_type='gov'`).
+    """
+    t0 = time.monotonic()
+    ref_today = today or datetime.now(UTC).date()
+    today_str = ref_today.isoformat()
+    cutoff = min(end_date or today_str, today_str)
+    ensure_databases(db_path=db_path)
+    strip_proxies()
+
+    run_id = f"v3_a3_bond_{uuid.uuid4().hex[:12]}"
+    started_at = utc_now_iso()
+    errors: list[str] = []
+    macro_candidates: dict[tuple[str, str], dict[str, Any]] = {}
+    bond_candidates: dict[tuple[str, str], tuple[Any, ...]] = {}
+
+    def _add_gov_yield(series_id: str, dt: str, yld: Any, src: str) -> None:
+        clean_yld = _f(yld)
+        if clean_yld is None or not math.isfinite(clean_yld) or clean_yld <= 0:
+            return
+        if dt < start_date or dt > cutoff:
+            return
+        macro_candidates[(series_id, dt)] = _make_macro_row(
+            series_id,
+            dt,
+            dt,
+            clean_yld,
+            frequency="daily",
+            source=src,
+            pit_basis="official_release",
+        )
+        bond_candidates[(series_id, dt)] = (
+            series_id,
+            dt,
+            "gov",
+            clean_yld,
+            clean_yld,
+            clean_yld,
+            clean_yld,  # bond_daily_raw.close is REAL NOT NULL: mirror yield % into close & ytm
+            None,
+            None,
+            clean_yld,
+            None,
+            None,
+            None,
+            dt,
+            "official_release",
+            src,
+            json.dumps({"unit": "pct_yield", "series_id": series_id}, ensure_ascii=False),
+        )
+
+    # 1. ChinaBond + US Treasury yield curve (2Y/5Y/10Y/30Y + 10Y-2Y) via AKShare Eastmoney
+    try:
+        start_compact = start_date.replace("-", "")
+        df_em = (
+            yield_fetch_fn()
+            if yield_fetch_fn is not None
+            else _default_zh_us_yield_fetch(start_compact)
+        )
+        if df_em is not None and not df_em.empty and len(df_em.columns) > 0:
+            col_map = [
+                ("中国国债收益率2年", "CN_BOND_2Y", True),
+                ("中国国债收益率5年", "CN_BOND_5Y", True),
+                ("中国国债收益率10年", "CN_BOND_10Y", True),
+                ("中国国债收益率30年", "CN_BOND_30Y", True),
+                ("中国国债收益率10年-2年", "CN_BOND_10Y_2Y", False),
+                ("美国国债收益率2年", "US_BOND_2Y", False),
+                ("美国国债收益率5年", "US_BOND_5Y", False),
+                ("美国国债收益率10年", "US_BOND_10Y", False),
+                ("美国国债收益率30年", "US_BOND_30Y", False),
+                ("美国国债收益率10年-2年", "US_BOND_10Y_2Y", False),
+            ]
+            dcol = "日期" if "日期" in df_em.columns else df_em.columns[0]
+            for _, r in df_em.iterrows():
+                dt = _iso_date(r.get(dcol))
+                if not dt or dt < start_date or dt > cutoff:
+                    continue
+                for col, sid, mirror_bond in col_map:
+                    if col not in df_em.columns:
+                        continue
+                    v = _f(r.get(col))
+                    if v is None or not math.isfinite(v):
+                        continue
+                    if mirror_bond:
+                        _add_gov_yield(sid, dt, v, "akshare_bond_zh_us_yield_em")
+                    else:
+                        macro_candidates[(sid, dt)] = _make_macro_row(
+                            sid,
+                            dt,
+                            dt,
+                            v,
+                            frequency="daily",
+                            source="akshare_bond_zh_us_yield_em",
+                            pit_basis="official_release",
+                        )
+    except (
+        AttributeError,
+        httpx.HTTPError,
+        OSError,
+        RuntimeError,
+        ValueError,
+        KeyError,
+        TypeError,
+    ) as exc:
+        log.warning("bond_zh_us_yield_em_failed err=%s", exc)
+        errors.append(f"bond_zh_us_yield_em:{type(exc).__name__}")
+
+    # 2. ChinaBond official 1Y (+ 5Y/10Y/30Y fill) in <=360-day windows (ChinaBond endpoint cap)
+    win_start = max(date.fromisoformat(start_date), date(2015, 1, 1))
+    win_end = date.fromisoformat(cutoff)
+    cur = win_start
+    while cur <= win_end:
+        nxt = min(cur + timedelta(days=359), win_end)
+        s_str, e_str = cur.strftime("%Y%m%d"), nxt.strftime("%Y%m%d")
+        try:
+            df_cb = (
+                china_yield_fetch_fn(s_str, e_str)
+                if china_yield_fetch_fn is not None
+                else _default_china_yield_fetch(s_str, e_str)
+            )
+            if df_cb is not None and not df_cb.empty:
+                if "曲线名称" in df_cb.columns:
+                    df_cb = df_cb[df_cb["曲线名称"].astype(str).str.contains("国债", na=False)]
+                for _, r in df_cb.iterrows():
+                    dt = _iso_date(r.get("日期"))
+                    if not dt or dt > cutoff:
+                        continue
+                    for col, sid in (
+                        ("1年", "CN_BOND_1Y"),
+                        ("5年", "CN_BOND_5Y"),
+                        ("10年", "CN_BOND_10Y"),
+                        ("30年", "CN_BOND_30Y"),
+                    ):
+                        if col in df_cb.columns:
+                            v = _f(r.get(col))
+                            if (
+                                v is not None
+                                and math.isfinite(v)
+                                and v > 0
+                                and (sid, dt) not in bond_candidates
+                            ):
+                                _add_gov_yield(sid, dt, v, "akshare_bond_china_yield")
+        except (
+            AttributeError,
+            httpx.HTTPError,
+            OSError,
+            RuntimeError,
+            ValueError,
+            KeyError,
+            TypeError,
+        ) as exc:
+            log.warning("bond_china_yield_window_failed window=%s..%s err=%s", s_str, e_str, exc)
+            errors.append(f"bond_china_yield:{s_str}:{type(exc).__name__}")
+        cur = nxt + timedelta(days=1)
+
+    # 3. Treasury ETFs (511010/511090/511260), Gold ETF (518880), Convertible Bond ETF (511380)
+    for sym, btype in TREASURY_GOLD_CB_ETFS:
+        try:
+            df_etf = etf_fetch_fn(sym) if etf_fetch_fn is not None else _default_etf_sina_fetch(sym)
+            if df_etf is None or df_etf.empty or len(df_etf.columns) == 0:
+                continue
+            dcol = "date" if "date" in df_etf.columns else df_etf.columns[0]
+            for _, r in df_etf.iterrows():
+                dt = _iso_date(r.get(dcol))
+                cl = _f(r.get("close"))
+                if (
+                    not dt
+                    or cl is None
+                    or not math.isfinite(cl)
+                    or cl <= 0
+                    or dt < start_date
+                    or dt > cutoff
+                ):
+                    continue
+                bond_candidates[(sym, dt)] = (
+                    sym,
+                    dt,
+                    btype,
+                    _f(r.get("open")),
+                    _f(r.get("high")),
+                    _f(r.get("low")),
+                    cl,
+                    cl,
+                    cl,
+                    None,
+                    _f(r.get("volume")),
+                    _f(r.get("amount")),
+                    None,
+                    dt,
+                    "vendor_native",
+                    "akshare_fund_etf_sina",
+                    None,
+                )
+        except (
+            AttributeError,
+            httpx.HTTPError,
+            OSError,
+            RuntimeError,
+            ValueError,
+            KeyError,
+            TypeError,
+        ) as exc:
+            log.warning("bond_etf_fetch_failed symbol=%s err=%s", sym, exc)
+            errors.append(f"etf_{sym}:{type(exc).__name__}")
+
+    # 4. Convertible Bond equal-weight index (JSL)
+    try:
+        df_jsl = cb_index_fetch_fn() if cb_index_fetch_fn is not None else _default_cb_index_fetch()
+        if df_jsl is not None and not df_jsl.empty:
+            for _, r in df_jsl.iterrows():
+                dt = _iso_date(r.get("price_dt") or r.get("date"))
+                cl = _f(r.get("price") or r.get("close"))
+                if (
+                    not dt
+                    or cl is None
+                    or not math.isfinite(cl)
+                    or cl <= 0
+                    or dt < start_date
+                    or dt > cutoff
+                ):
+                    continue
+                bond_candidates[("JSL_CB_EQ.IDX", dt)] = (
+                    "JSL_CB_EQ.IDX",
+                    dt,
+                    "convertible",
+                    None,
+                    None,
+                    None,
+                    cl,
+                    _f(r.get("avg_price")),
+                    _f(r.get("mid_price")),
+                    _f(r.get("avg_ytm_rt")),
+                    _f(r.get("volume")),
+                    _f(r.get("amount")),
+                    _f(r.get("avg_premium_rt")),
+                    dt,
+                    "vendor_native",
+                    "akshare_bond_cb_index_jsl",
+                    json.dumps(
+                        {
+                            "temperature": _f(r.get("temperature")),
+                            "avg_dblow": _f(r.get("avg_dblow")),
+                            "count": _f(r.get("count")),
+                        },
+                        ensure_ascii=False,
+                    ),
+                )
+    except (
+        AttributeError,
+        httpx.HTTPError,
+        OSError,
+        RuntimeError,
+        ValueError,
+        KeyError,
+        TypeError,
+    ) as exc:
+        log.warning("bond_cb_index_jsl_failed err=%s", exc)
+        errors.append(f"cb_index_jsl:{type(exc).__name__}")
+
+    dq_macro = validate_macro_series_pit_batch(macro_candidates.values(), today=ref_today)
+    bond_rows = list(bond_candidates.values())
+
+    with lake_write_lock(lake_root), connect_research(db_path=db_path) as conn:
+        quarantined = persist_quarantine(conn, dq_macro.violations, run_id=run_id)
+        n_macro = upsert_many(
+            conn,
+            "macro_series_pit",
+            MACRO_COLS,
+            [tuple(r.get(c) for c in MACRO_COLS) for r in dq_macro.accepted],
+        )
+        n_bond = upsert_many(conn, "bond_daily_raw", BOND_COLS, bond_rows)
+
+        # Derive CN_BOND_10Y_2Y & CN_US_10Y_SPREAD if base points are present
+        d_macro, _ = _derive_spread_and_futures_series(conn, ref_today)
+        d_dedup = {(r["series_id"], r["business_date"]): r for r in d_macro}
+        dq_derived = validate_macro_series_pit_batch(d_dedup.values(), today=ref_today)
+        quarantined += persist_quarantine(conn, dq_derived.violations, run_id=run_id)
+        n_macro += upsert_many(
+            conn,
+            "macro_series_pit",
+            MACRO_COLS,
+            [tuple(r.get(c) for c in MACRO_COLS) for r in dq_derived.accepted],
+        )
+
+        bond_total = int(conn.execute("SELECT COUNT(*) FROM bond_daily_raw").fetchone()[0])
+        bond_max_dt = conn.execute("SELECT MAX(trade_date) FROM bond_daily_raw").fetchone()[0]
+        macro_total = int(conn.execute("SELECT COUNT(*) FROM macro_series_pit").fetchone()[0])
+        by_type = {
+            str(r[0]): int(r[1])
+            for r in conn.execute(
+                "SELECT bond_type, COUNT(*) FROM bond_daily_raw GROUP BY bond_type"
+            ).fetchall()
+        }
+        digest = json.dumps(
+            {"bond_total": bond_total, "by_type": by_type, "max_date": bond_max_dt}, sort_keys=True
+        ).encode("utf-8")
+        register_raw_original(
+            conn,
+            dataset_key="bond_daily_raw:v3_a3",
+            source="akshare_chinabond_etf_cb",
+            payload_bytes=digest,
+            metadata={"run_id": run_id, "sha256": hashlib.sha256(digest).hexdigest()},
+        )
+        record_sync_run(
+            conn,
+            run_id=run_id,
+            pipeline_name="v3_a3_bond_yield_backfill",
+            mode="backfill",
+            status=(
+                "succeeded"
+                if bond_total > 0 and not errors
+                else ("partial" if bond_total > 0 else "failed")
+            ),
+            started_at=started_at,
+            finished_at=utc_now_iso(),
+            rows_written=n_bond + n_macro,
+            rows_quarantined=quarantined,
+            detail={
+                "bond_rows_written": n_bond,
+                "macro_rows_written": n_macro,
+                "bond_total_in_db": bond_total,
+                "by_type": by_type,
+                "errors": errors[:20],
+            },
+        )
+        update_watermark(
+            conn,
+            "bond_daily_raw:v3_a3",
+            bond_max_dt,
+            bond_total,
+            "ok" if bond_total > 0 else "empty",
+            f"by_type={json.dumps(by_type, sort_keys=True)}",
+        )
+        refresh_data_catalog_stats(conn, tables=["bond_daily_raw", "macro_series_pit"])
+
+    return {
+        "run_id": run_id,
+        "status": (
+            "succeeded"
+            if bond_total > 0 and not errors
+            else ("partial" if bond_total > 0 else "failed")
+        ),
+        "elapsed_seconds": round(time.monotonic() - t0, 2),
+        "rows_written": {"bond_daily_raw": n_bond, "macro_series_pit": n_macro},
+        "bond_total_in_db": bond_total,
+        "macro_total_in_db": macro_total,
+        "bond_by_type": by_type,
+        "max_trade_date": bond_max_dt,
+        "errors": errors[:20],
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--skip-fred", action="store_true")
     parser.add_argument("--skip-sec", action="store_true")
+    parser.add_argument("--bond-only", action="store_true")
+    parser.add_argument("--include-bond", action="store_true")
     parser.add_argument("--receipt", type=Path, default=None)
     args = parser.parse_args(argv)
 
-    summary = sync_macro_and_industry_pit(
-        include_fred=not args.skip_fred,
-        include_sec_capex=not args.skip_sec,
-    )
+    if args.bond_only:
+        summary: dict[str, Any] = sync_bond_and_yield_curve_pit()
+    else:
+        summary = sync_macro_and_industry_pit(
+            include_fred=not args.skip_fred,
+            include_sec_capex=not args.skip_sec,
+        )
+        if args.include_bond:
+            summary["bond_backfill"] = sync_bond_and_yield_curve_pit()
     if args.receipt:
         args.receipt.parent.mkdir(parents=True, exist_ok=True)
         args.receipt.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
+    if args.bond_only:
+        return 0 if summary.get("bond_total_in_db", 0) > 0 else 1
     return 0 if summary["db_totals"]["macro_series_distinct"] >= 60 else 1
 
 
