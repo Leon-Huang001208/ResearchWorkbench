@@ -1550,7 +1550,10 @@ class DataHub:
                 raise StoreError("业务工具覆盖字段校验失败", "invalid_data_query", 400) from exc
         bypass_local = tool_name == "get_stock_quote" and query.as_of is None
         try:
-            outcome = await self.query(sid, call_id, query, _bypass_local_store=bypass_local)
+            if bypass_local:
+                outcome = await self.query(sid, call_id, query, _bypass_local_store=True)
+            else:
+                outcome = await self.query(sid, call_id, query)
         except StoreError as exc:
             self._record_tool_telemetry(tool_name, started_monotonic=started, error_code=exc.code)
             raise
@@ -1601,13 +1604,21 @@ class DataHub:
                 raise StoreError("系统业务工具覆盖字段校验失败", "invalid_data_query", 400) from exc
         bypass_local = tool_name == "get_stock_quote" and query.as_of is None
         try:
-            outcome = await self.query(
-                scope_key,
-                effective_call_id,
-                query,
-                _system_scope=True,
-                _bypass_local_store=bypass_local,
-            )
+            if bypass_local:
+                outcome = await self.query(
+                    scope_key,
+                    effective_call_id,
+                    query,
+                    _system_scope=True,
+                    _bypass_local_store=True,
+                )
+            else:
+                outcome = await self.query(
+                    scope_key,
+                    effective_call_id,
+                    query,
+                    _system_scope=True,
+                )
         except StoreError as exc:
             self._record_tool_telemetry(tool_name, started_monotonic=started, error_code=exc.code)
             raise
