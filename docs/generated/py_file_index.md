@@ -29823,12 +29823,14 @@ Module docstring:
 Imports:
 - `__future__`
 - `argparse`
+- `collections.abc`
 - `json`
 - `logging`
 - `os`
 - `pathlib`
 - `plistlib`
 - `research_engine`
+- `research_engine.ingest.backfill_commercial_full_market`
 - `research_engine.ingest.lake_store`
 - `research_engine.ops.decay_monitor`
 - `sqlite3`

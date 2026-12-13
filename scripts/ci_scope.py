@@ -339,7 +339,10 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_research_wiki_v2.py",
     ),
     "scripts/verify_mcp_harness_pit_e2e.py": ("tests/research_web/test_mcp_harness_pit_tools.py",),
-    "scripts/pit_lake_schedule.py": ("tests/research_web/test_v2_track_d_skills_mcp_and_ops.py",),
+    "scripts/pit_lake_schedule.py": (
+        "tests/research_web/test_v2_track_d_skills_mcp_and_ops.py",
+        "tests/research_web/test_v3_commercial_and_bond_lake.py",
+    ),
     "research_engine/knowledge/chart_spec_extractor.py": (
         "tests/research_web/test_track_c_p2_skills_frameworks_models.py",
     ),
@@ -575,6 +578,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_mcp_harness_pit_tools.py",
             "test_v2_lake_dq_and_readthrough.py",
             "test_v2_m3_pit_backfill_and_veto.py",
+            "test_v3_commercial_and_bond_lake.py",
         ),
     ),
     (

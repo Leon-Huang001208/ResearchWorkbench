@@ -26,6 +26,7 @@ import json
 import logging
 import math
 import os
+import re
 import time
 import uuid
 from collections.abc import Callable, Sequence
@@ -169,6 +170,54 @@ def _iso_date(val: Any) -> str | None:
         return text
     except ValueError:
         return None
+
+
+def _extract_payload_error(payload: Any) -> str | None:
+    if payload is None:
+        return "empty_payload"
+    if not isinstance(payload, dict):
+        return f"invalid_payload_type:{type(payload).__name__}"
+    err = payload.get("error")
+    if err:
+        if isinstance(err, dict):
+            return str(err.get("code") or err.get("message") or "error")
+        return str(err)
+    if payload.get("ok") is False or payload.get("data_success") is False:
+        return str(payload.get("failure_code") or payload.get("status") or "failed")
+    if str(payload.get("status") or "").strip().lower() in ("error", "failed"):
+        return str(payload.get("failure_code") or payload.get("message") or payload.get("status"))
+    return None
+
+
+def _extract_rows_from_payload(payload: Any) -> list[dict[str, Any]]:
+    if not isinstance(payload, dict):
+        return []
+    raw = payload.get("rows")
+    if raw is None:
+        raw = payload.get("items")
+    if not isinstance(raw, list):
+        return []
+    return [item for item in raw if isinstance(item, dict)]
+
+
+def _parse_forecast_year(raw: Any, default_year: int) -> int:
+    if raw is None or isinstance(raw, bool):
+        return default_year
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, float):
+        return int(raw) if math.isfinite(raw) else default_year
+    text = str(raw).strip()
+    if not text:
+        return default_year
+    m = re.search(r"(19\d{2}|20\d{2})", text)
+    if m:
+        return int(m.group(1))
+    try:
+        num = float(text)
+        return int(num) if math.isfinite(num) else default_year
+    except (TypeError, ValueError):
+        return default_year
 
 
 def _parse_mcp_response(resp: httpx.Response) -> dict[str, Any]:
@@ -338,28 +387,74 @@ def _make_reusable_mcp_caller(
                 session_state["client"] = httpx.Client(trust_env=False, timeout=timeout)
             client: httpx.Client = session_state["client"]
             headers = {"Authorization": f"Bearer {token}"} if token else {}
+
+            def _http_with_backoff(
+                method: str, endpoint: str, *, json_body: dict[str, Any] | None = None
+            ) -> dict[str, Any]:
+                last_exc: Exception | None = None
+                for attempt in range(4):
+                    try:
+                        if method == "GET":
+                            r = client.get(endpoint, headers=headers, timeout=timeout)
+                        else:
+                            r = client.post(
+                                endpoint, json=json_body, headers=headers, timeout=timeout
+                            )
+                    except (httpx.TimeoutException, httpx.TransportError) as exc:
+                        last_exc = exc
+                        if attempt < 3:
+                            time.sleep(min(1.5 * (2**attempt), 12.0))
+                            continue
+                        raise
+                    if r.status_code in (429, 503) and attempt < 3:
+                        retry_after = r.headers.get("Retry-After")
+                        wait_s = (
+                            float(retry_after)
+                            if retry_after and retry_after.replace(".", "", 1).isdigit()
+                            else min(2.0 * (2**attempt), 15.0)
+                        )
+                        time.sleep(min(wait_s, 20.0))
+                        continue
+                    if r.status_code >= 400:
+                        detail = ""
+                        try:
+                            err_payload = r.json()
+                            err_obj = (
+                                err_payload.get("error") if isinstance(err_payload, dict) else None
+                            )
+                            if isinstance(err_obj, dict):
+                                detail = str(err_obj.get("code") or err_obj.get("message") or "")
+                        except (ValueError, TypeError):
+                            detail = ""
+                        if detail in ("provider_busy", "vendor_timeout") and attempt < 3:
+                            time.sleep(min(1.5 * (2**attempt), 12.0))
+                            continue
+                        r.raise_for_status()
+                    body = r.json()
+                    err_msg = _extract_payload_error(body)
+                    if err_msg is not None:
+                        if err_msg in ("provider_busy", "vendor_timeout") and attempt < 3:
+                            time.sleep(min(1.5 * (2**attempt), 12.0))
+                            continue
+                        raise RuntimeError(f"DataHub HTTP tool {tool_name} failed: {err_msg}")
+                    return body
+                if last_exc is not None:
+                    raise last_exc
+                raise RuntimeError(f"DataHub HTTP call exhausted retries: {endpoint}")
+
             if tool_name == "rwb_datahub_catalog":
-                r = client.get(f"{base}/api/research/data/catalog", headers=headers)
-                r.raise_for_status()
-                return r.json()
+                return _http_with_backoff("GET", f"{base}/api/research/data/catalog")
             if tool_name == "rwb_datahub_execute_tool":
                 inner_name = str((arguments or {}).get("tool_name") or "")
                 inner_args = (arguments or {}).get("arguments") or {}
             else:
                 inner_name = tool_name
                 inner_args = arguments or {}
-            r = client.post(
+            return _http_with_backoff(
+                "POST",
                 f"{base}/api/research/data/tools/{inner_name}/execute",
-                json={"arguments": inner_args},
-                headers=headers,
+                json_body={"arguments": inner_args},
             )
-            r.raise_for_status()
-            body = r.json()
-            if body.get("data_success") is False or body.get("status") == "failed":
-                raise RuntimeError(
-                    f"DataHub HTTP tool {inner_name} failed: {body.get('failure_code') or body.get('status')}"
-                )
-            return body
 
         # Standard /mcp/harness StreamableHTTP MCP mode reusing Mcp-Session-Id
         if session_state["client"] is None or session_state["url"] != url:
@@ -509,7 +604,15 @@ def probe_rwb_commercial_readiness(
     caller = mcp_call_fn or _make_reusable_mcp_caller()
     try:
         catalog = caller(url, token, "rwb_datahub_catalog", {})
-    except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+    except (
+        AttributeError,
+        httpx.HTTPError,
+        OSError,
+        RuntimeError,
+        ValueError,
+        KeyError,
+        TypeError,
+    ) as exc:
         log.warning("commercial_harness_probe_failed url=%s err=%s", url, exc)
         return {
             "authorized": False,
@@ -521,7 +624,22 @@ def probe_rwb_commercial_readiness(
             "callable_commercial_sources": [],
         }
 
-    sources = catalog.get("sources") or []
+    catalog_err = _extract_payload_error(catalog)
+    if catalog_err is not None:
+        log.warning("commercial_harness_probe_error_payload url=%s err=%s", url, catalog_err)
+        return {
+            "authorized": False,
+            "status": MANUAL_REQUIRED_STATUS,
+            "reason": f"HARNESS_CATALOG_ERROR:{catalog_err[:80]}",
+            "harness_url": url,
+            "keychain_bypass_forbidden": True,
+            "callable_commercial_sources": [],
+        }
+
+    raw_sources = catalog.get("sources")
+    sources = (
+        [s for s in raw_sources if isinstance(s, dict)] if isinstance(raw_sources, list) else []
+    )
     callable_comm = [
         {
             "id": s.get("id"),
@@ -531,8 +649,9 @@ def probe_rwb_commercial_readiness(
             "allowed": bool((s.get("readiness") or {}).get("allowed")),
         }
         for s in sources
-        if (s.get("readiness") or {}).get("callable")
-        and (s.get("readiness") or {}).get("allowed")
+        if isinstance(s.get("readiness"), dict)
+        and s["readiness"].get("callable")
+        and s["readiness"].get("allowed")
         and str(s.get("fee") or "").strip().lower() != "free"
     ]
     return {
@@ -554,11 +673,15 @@ def _normalize_consensus_rows(
     today: date | None = None,
 ) -> list[tuple[Any, ...]]:
     """Convert commercial consensus payloads into strict PIT `consensus_pit` tuples."""
+    if not items or isinstance(items, (str, bytes, dict)):
+        return []
     sym = normalize_canonical_symbol(symbol)
     ref_today = (today or datetime.now(UTC).date()).isoformat()
     out: list[tuple[Any, ...]] = []
     seen: set[tuple[str, str, int, str, str]] = set()
     for it in items:
+        if not isinstance(it, dict):
+            continue
         biz = _iso_date(
             it.get("business_date")
             or it.get("report_date")
@@ -586,12 +709,10 @@ def _normalize_consensus_rows(
             if isinstance(mapping, dict):
                 for yr_str, yr_val in mapping.items():
                     v = _f(yr_val)
-                    try:
-                        fy = int(str(yr_str).strip())
-                    except ValueError:
+                    m_yr = re.search(r"(19\d{2}|20\d{2})", str(yr_str).strip())
+                    if not m_yr or v is None:
                         continue
-                    if v is None:
-                        continue
+                    fy = int(m_yr.group(1))
                     pk = (sym, biz, fy, metric_name, inst)
                     if pk not in seen:
                         seen.add(pk)
@@ -612,7 +733,7 @@ def _normalize_consensus_rows(
                         )
                         nested_added = True
 
-        fyear = int(it.get("forecast_year") or int(biz[:4]))
+        fyear = _parse_forecast_year(it.get("forecast_year"), int(biz[:4]))
         pairs: list[tuple[str, float | None]] = []
         if it.get("metric_key"):
             pairs.append((str(it["metric_key"]).strip().lower(), _f(it.get("value_num"))))
@@ -641,10 +762,14 @@ def _normalize_cne6_rows(
     source: str = "rwb_harness_cne6",
     today: date | None = None,
 ) -> list[tuple[Any, ...]]:
+    if not items or isinstance(items, (str, bytes, dict)):
+        return []
     ref_today = (today or datetime.now(UTC).date()).isoformat()
     out: list[tuple[Any, ...]] = []
     seen: set[tuple[str, str]] = set()
     for it in items:
+        if not isinstance(it, dict):
+            continue
         dt = _iso_date(it.get("trade_date") or it.get("trade_dt") or it.get("date"))
         avail = _iso_date(it.get("available_at") or dt)
         fname = str(it.get("factor_name") or it.get("factor") or "").strip()
@@ -670,10 +795,14 @@ def _normalize_rotation_rows(
     source: str = "rwb_harness_gsdatabase",
     today: date | None = None,
 ) -> list[tuple[Any, ...]]:
+    if not items or isinstance(items, (str, bytes, dict)):
+        return []
     ref_today = (today or datetime.now(UTC).date()).isoformat()
     out: list[tuple[Any, ...]] = []
     seen: set[tuple[str, str, str]] = set()
     for it in items:
+        if not isinstance(it, dict):
+            continue
         dt = _iso_date(
             it.get("trade_date") or it.get("date") or it.get("as_of") or it.get("latest_date")
         )
@@ -682,13 +811,24 @@ def _normalize_rotation_rows(
             it.get("target_code")
             or it.get("code")
             or it.get("entity_key")
+            or it.get("style")
+            or it.get("industry")
             or it.get("display_name")
+            or it.get("style_name")
+            or it.get("industry_name")
             or it.get("name")
             or ""
         ).strip()
-        ttype = (
-            str(it.get("target_type") or ("style" if it.get("category") else "sw1")).strip().lower()
-        )
+        inferred_type = "sw1"
+        if it.get("target_type"):
+            inferred_type = str(it["target_type"])
+        elif it.get("industry_type") == "etf":
+            inferred_type = "etf"
+        elif it.get("industry_type") == "citic":
+            inferred_type = "citic_industry"
+        elif it.get("style") or it.get("category"):
+            inferred_type = "style"
+        ttype = inferred_type.strip().lower()
         if not dt or not avail or not tcode or avail > ref_today or avail < dt:
             continue
         pk = (dt, tcode, ttype)
@@ -712,7 +852,11 @@ def _normalize_rotation_rows(
         comp = _f(
             it.get("composite_score")
             if it.get("composite_score") is not None
-            else it.get("total_score")
+            else (
+                it.get("total_score")
+                if it.get("total_score") is not None
+                else it.get("prosperity_score")
+            )
         )
         out.append(
             (
@@ -738,10 +882,14 @@ def _normalize_bond_rows(
     source: str = "rwb_harness_bond",
     today: date | None = None,
 ) -> list[tuple[Any, ...]]:
+    if not items or isinstance(items, (str, bytes, dict)):
+        return []
     ref_today = (today or datetime.now(UTC).date()).isoformat()
     out: list[tuple[Any, ...]] = []
     seen: set[tuple[str, str]] = set()
     for it in items:
+        if not isinstance(it, dict):
+            continue
         raw_sym = str(it.get("symbol") or it.get("asset") or "").strip()
         dt = _iso_date(it.get("trade_date") or it.get("date"))
         avail = _iso_date(it.get("available_at") or dt)
@@ -796,10 +944,14 @@ def _normalize_flow_margin_rows(
     today: date | None = None,
 ) -> list[tuple[Any, ...]]:
     """Convert commercial margin/flow payloads into strict PIT `flow_margin_pit` tuples."""
+    if not items or isinstance(items, (str, bytes, dict)):
+        return []
     ref_today = (today or datetime.now(UTC).date()).isoformat()
     out: list[tuple[Any, ...]] = []
     seen: set[tuple[str, str, str, str]] = set()
     for it in items:
+        if not isinstance(it, dict):
+            continue
         raw_sym = str(it.get("symbol") or it.get("asset") or "").strip()
         dt = _iso_date(it.get("business_date") or it.get("trade_date") or it.get("date"))
         avail = _iso_date(it.get("available_at") or dt)
@@ -863,10 +1015,14 @@ def _normalize_industry_alt_rows(
     today: date | None = None,
 ) -> list[tuple[Any, ...]]:
     """Convert commercial high-frequency industry spot payloads into strict PIT `industry_alt_series_pit`."""
+    if not items or isinstance(items, (str, bytes, dict)):
+        return []
     ref_today = (today or datetime.now(UTC).date()).isoformat()
     out: list[tuple[Any, ...]] = []
     seen: set[tuple[str, str]] = set()
     for it in items:
+        if not isinstance(it, dict):
+            continue
         sid = str(it.get("series_id") or it.get("code") or "").strip().upper()
         dt = _iso_date(it.get("business_date") or it.get("date"))
         avail = _iso_date(it.get("available_at") or dt)
@@ -937,11 +1093,22 @@ def sync_consensus_via_rwb_harness(
                     },
                 },
             )
-            items = res.get("rows") or res.get("items") or []
+            err_msg = _extract_payload_error(res)
+            if err_msg is not None:
+                raise RuntimeError(f"consensus_tool_error:{err_msg}")
+            items = _extract_rows_from_payload(res)
             rows_to_insert.extend(
                 _normalize_consensus_rows(sym, items, source="rwb_harness_commercial", today=today)
             )
-        except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+        except (
+            AttributeError,
+            httpx.HTTPError,
+            OSError,
+            RuntimeError,
+            ValueError,
+            KeyError,
+            TypeError,
+        ) as exc:
             errors.append(f"{sym}:{type(exc).__name__}")
 
     inserted = 0
@@ -1184,10 +1351,19 @@ def sync_all_commercial_domains_managed(
                     },
                 },
             )
-            cne6_rows = _normalize_cne6_rows(
-                res_cne6.get("rows") or res_cne6.get("items") or [], today=ref_today
-            )
-        except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+            err_msg = _extract_payload_error(res_cne6)
+            if err_msg is not None:
+                raise RuntimeError(f"cne6_tool_error:{err_msg}")
+            cne6_rows = _normalize_cne6_rows(_extract_rows_from_payload(res_cne6), today=ref_today)
+        except (
+            AttributeError,
+            httpx.HTTPError,
+            OSError,
+            RuntimeError,
+            ValueError,
+            KeyError,
+            TypeError,
+        ) as exc:
             errors.append({"domain": "cne6_risk_daily", "error": f"{type(exc).__name__}:{exc}"})
 
     # 3. Guosheng style & industry rotation (odds x trend x crowding)
@@ -1211,12 +1387,15 @@ def sync_all_commercial_domains_managed(
                         },
                     },
                 )
-                for item in res_rot.get("rows") or res_rot.get("items") or []:
-                    if isinstance(item, dict):
-                        enriched = dict(item)
-                        enriched.setdefault("target_type", rot_type)
-                        rot_items.append(enriched)
+                err_msg = _extract_payload_error(res_rot)
+                if err_msg is not None:
+                    raise RuntimeError(f"rotation_tool_error:{err_msg}")
+                for item in _extract_rows_from_payload(res_rot):
+                    enriched = dict(item)
+                    enriched.setdefault("target_type", rot_type)
+                    rot_items.append(enriched)
             except (
+                AttributeError,
                 httpx.HTTPError,
                 OSError,
                 RuntimeError,
@@ -1248,13 +1427,22 @@ def sync_all_commercial_domains_managed(
                     },
                 },
             )
-            bond_rows = _normalize_bond_rows(
-                res_bond.get("rows") or res_bond.get("items") or [], today=ref_today
-            )
-        except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+            err_msg = _extract_payload_error(res_bond)
+            if err_msg is not None:
+                raise RuntimeError(f"bond_tool_error:{err_msg}")
+            bond_rows = _normalize_bond_rows(_extract_rows_from_payload(res_bond), today=ref_today)
+        except (
+            AttributeError,
+            httpx.HTTPError,
+            OSError,
+            RuntimeError,
+            ValueError,
+            KeyError,
+            TypeError,
+        ) as exc:
             errors.append({"domain": "bond_daily_raw", "error": f"{type(exc).__name__}:{exc}"})
 
-    # 5. Stock margin & capital flow events (auto-chunked to <=90d windows per DataHub contract)
+    # 5. Stock margin & capital flow events (auto-chunked to <=55d windows, strictly <60d per DataHub contract)
     from datetime import timedelta
 
     flow_rows_raw: list[tuple[Any, ...]] = []
@@ -1263,7 +1451,7 @@ def sync_all_commercial_domains_managed(
     flow_windows: list[tuple[str, str]] = []
     cur_d = win_start_d
     while cur_d <= win_end_d:
-        nxt_d = min(cur_d + timedelta(days=89), win_end_d)
+        nxt_d = min(cur_d + timedelta(days=54), win_end_d)
         flow_windows.append((cur_d.isoformat(), nxt_d.isoformat()))
         cur_d = nxt_d + timedelta(days=1)
 
@@ -1286,12 +1474,16 @@ def sync_all_commercial_domains_managed(
                             },
                         },
                     )
+                    err_msg = _extract_payload_error(res_flow)
+                    if err_msg is not None:
+                        raise RuntimeError(f"flow_tool_error:{err_msg}")
                     flow_rows_raw.extend(
                         _normalize_flow_margin_rows(
-                            res_flow.get("rows") or res_flow.get("items") or [], today=ref_today
+                            _extract_rows_from_payload(res_flow), today=ref_today
                         )
                     )
                 except (
+                    AttributeError,
                     httpx.HTTPError,
                     OSError,
                     RuntimeError,
@@ -1323,10 +1515,21 @@ def sync_all_commercial_domains_managed(
                     "arguments": {"start_date": start_date, "end_date": cutoff},
                 },
             )
+            err_msg = _extract_payload_error(res_alt)
+            if err_msg is not None:
+                raise RuntimeError(f"alt_tool_error:{err_msg}")
             alt_rows = _normalize_industry_alt_rows(
-                res_alt.get("rows") or res_alt.get("items") or [], today=ref_today
+                _extract_rows_from_payload(res_alt), today=ref_today
             )
-        except (httpx.HTTPError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+        except (
+            AttributeError,
+            httpx.HTTPError,
+            OSError,
+            RuntimeError,
+            ValueError,
+            KeyError,
+            TypeError,
+        ) as exc:
             errors.append(
                 {"domain": "industry_alt_series_pit", "error": f"{type(exc).__name__}:{exc}"}
             )
