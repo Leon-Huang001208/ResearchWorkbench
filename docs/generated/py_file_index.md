@@ -9669,10 +9669,115 @@ Functions:
 ## `app/research_web/llm_wiki/__init__.py`
 
 Module docstring:
-> Obsidian-compatible incremental research wiki compiler bridging WeKnora and DataHub.
+> Obsidian-compatible incremental research wiki compiler (V1 legacy + V2 anti-avalanche kernel).
 
 Imports:
+- `graph_schema`
+- `graph_vault`
 - `vault`
+- `wiki_index`
+
+
+## `app/research_web/llm_wiki/graph_schema.py`
+
+Module docstring:
+> Schema, taxonomy, and deterministic YAML frontmatter utilities for research-wiki V2.
+
+Imports:
+- `__future__`
+- `dataclasses`
+- `datetime`
+- `hashlib`
+- `logging`
+- `pathlib`
+- `re`
+- `typing`
+
+Classes:
+- `_FallbackStructuredLogger`
+  - Stdlib structured-log adapter used only when running inside minimal offline venvs.
+  - methods: __init__, _fmt, info, warning, error
+- `AtomicIntelCard`
+  - Normalized atomic intelligence item routed through 00-intake/.
+  - methods: resolved_atom_id
+- `ThesisUpdateResult`
+  - Receipt returned after a strict 1-Hop leaf update.
+- `RollupSummary`
+  - Receipt returned after weekly bottom-up unidirectional DAG rollup.
+- `SearchHit`
+  - Dual-track SQLite metadata + FTS5 search hit.
+- `GraphAuditReport`
+  - Comprehensive read-only audit report for research-wiki V2.
+
+Functions:
+- `get_wiki_logger`
+  - Use project core.observability logger in RWB runtime; fall back cleanly in offline venvs.
+- `utc_now_iso`
+- `utc_today_str`
+- `validate_node_id`
+- `allows_exact_numbers`
+- `compute_atom_id`
+  - Deterministic SHA-256 idempotency key for an atomic intelligence card.
+- `format_wikilink`
+- `extract_wikilinks`
+  - Return list of (target_id, display_label) parsed from [[id|label]] links.
+- `_format_yaml_scalar`
+- `_parse_yaml_scalar`
+- `dump_frontmatter`
+  - Serialize metadata dict to deterministic YAML frontmatter without external deps.
+- `split_frontmatter`
+  - Parse YAML frontmatter block and return (metadata, markdown_body).
+- `check_shallow_depth`
+  - Return directory depth relative to vault root (0=root, 1=domain/, 2=domain/sub/).
+
+
+## `app/research_web/llm_wiki/graph_vault.py`
+
+Module docstring:
+> Anti-avalanche, reclassifiable research-wiki V2 graph kernel.
+
+Imports:
+- `__future__`
+- `collections`
+- `datetime`
+- `graph_schema`
+- `pathlib`
+- `plistlib`
+- `re`
+- `subprocess`
+- `typing`
+- `wiki_index`
+
+Functions:
+- `verify_workdisk_volume_uuid`
+  - Enforce APFS Volume UUID identity before writing anywhere under /Volumes/WorkDisk.
+- `_append_dispatch_log`
+- `_safe_filename`
+- `_render_dual_zone_body`
+- `init_research_wiki`
+  - Initialize 2-layer shallow research-wiki skeleton, 31 SW1 industry nodes, and SQLite index.
+- `_find_all_node_files`
+  - Scan all shallow domain directories and return {node_id: path}.
+- `_locate_node_file`
+- `_refresh_root_index_md`
+- `create_wiki_node`
+  - Create a dual-zone research-wiki node under a strictly <=2-level shallow path.
+- `reclassify_wiki_node`
+  - Reclassify a node purely by editing YAML frontmatter — zero path moves, zero broken links.
+- `submit_intake_atom`
+  - Record an atomic intelligence card into 00-intake/daily-briefs/YYYY-MM-DD.md (idempotent).
+- `_next_era_id`
+- `_write_regime_shift_snapshot`
+  - Automatically persist an immutable dated Snapshot when Regime_Shift occurs.
+- `_increment_evidence_count`
+- `_insert_before_marker`
+- `apply_one_hop_update`
+  - Apply an atomic intel card strictly 1-Hop to 1-2 direct leaf nodes with atom_id idempotency.
+- `_extract_active_thesis_line`
+- `run_weekly_dag_rollup`
+  - Weekly strictly bottom-up unidirectional DAG rollup: company -> sw2 -> sw1 -> theme/strategy.
+- `audit_research_wiki`
+  - Read-only integrity audit across all 7 shallow domains using stable node_ids.
 
 
 ## `app/research_web/llm_wiki/vault.py`
@@ -9682,14 +9787,16 @@ Module docstring:
 
 Imports:
 - `__future__`
-- `core.observability`
 - `dataclasses`
 - `datetime`
+- `graph_schema`
+- `graph_vault`
 - `json`
 - `pathlib`
 - `re`
 - `shutil`
 - `typing`
+- `wiki_index`
 
 Classes:
 - `VaultAuditReport`
@@ -9708,6 +9815,42 @@ Functions:
   - Create or incrementally update a wiki page without silently overwriting prior views.
 - `audit_vault`
   - Read-only consistency audit across inbox/, raw/, and wiki/.
+
+
+## `app/research_web/llm_wiki/wiki_index.py`
+
+Module docstring:
+> Dual-track SQLite index (metadata relation edges + FTS5 full-text search) for research-wiki.
+
+Imports:
+- `__future__`
+- `graph_schema`
+- `hashlib`
+- `json`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `time`
+- `typing`
+
+Functions:
+- `build_fts_text`
+  - Augment CJK runs with overlapping bigrams/trigrams so SQLite FTS5 matches Chinese sub-terms.
+- `build_fts_query`
+  - Convert a natural Chinese/English search phrase into a safe SQLite FTS5 MATCH expression.
+- `_init_schema`
+- `_as_str_list`
+- `_iter_wiki_markdown_files`
+- `rebuild_wiki_index`
+  - Rebuild dual-track wiki_index.sqlite transactionally from vault Markdown files.
+- `search_wiki_index`
+  - Sub-5ms dual-track search combining FTS5 BM25 ranking with metadata filters.
+- `query_node_edges`
+  - Query metadata & wikilink relation edges around a node_id.
+- `record_applied_atom`
+  - Persist an idempotent atom application receipt into wiki_index.sqlite.
+- `is_atom_applied`
+  - Check whether atom_id has already been applied to node_id.
 
 
 ## `app/research_web/local_integrations/__init__.py`
@@ -14965,13 +15108,18 @@ Functions:
 ## `app/research_web/research_skills/__init__.py`
 
 Module docstring:
-> Vertical research skills refactored onto ResearchWorkbench DataHub contracts.
+> Vertical research skills refactored onto ResearchWorkbench DataHub and research-wiki contracts.
 
 Imports:
-- `announcements_lhb`
-- `investment_masters`
+- `__future__`
+- `importlib`
 - `kb_classify`
-- `wyckoff`
+- `meeting_minutes_intake`
+- `mineru_pdf_intake`
+- `typing`
+
+Functions:
+- `__getattr__`
 
 
 ## `app/research_web/research_skills/announcements_lhb.py`
@@ -15019,21 +15167,103 @@ Functions:
 ## `app/research_web/research_skills/kb_classify.py`
 
 Module docstring:
-> Research text classification and CITIC/SW industry tagging via RWB industry snapshots.
+> Research text classification, 31-SW1 tagging, and 1-Hop leaf router for research-wiki V2.
 
 Imports:
 - `__future__`
+- `app.research_web.llm_wiki.graph_schema`
 - `collections.abc`
-- `core.observability`
 - `dataclasses`
 - `re`
 
 Classes:
 - `ClassificationResult`
+- `LeafRouteDecision`
+  - Strict 1-Hop routing plan mapping an atomic intel item to <=2 direct leaf node_ids.
 
 Functions:
 - `classify_research_text`
-  - Classify research text and map codes to industries using an RWB lookup callback.
+  - Classify research text and map codes to SW1 industries using an RWB lookup callback.
+- `infer_change_route`
+  - Heuristically suggest one of the 4 thesis change routes from atomic intel text.
+- `route_atom_to_leaf_nodes`
+  - Deterministically route an atomic intel item to at most 1-2 direct leaf node_ids (1-Hop).
+
+
+## `app/research_web/research_skills/meeting_minutes_intake.py`
+
+Module docstring:
+> Cross-platform structured meeting minutes parser (refactored from GJ tencent-meeting-minutes).
+
+Imports:
+- `__future__`
+- `app.research_web.llm_wiki.graph_schema`
+- `app.research_web.llm_wiki.graph_vault`
+- `app.research_web.research_skills.kb_classify`
+- `dataclasses`
+- `hashlib`
+- `json`
+- `pathlib`
+- `re`
+- `typing`
+
+Classes:
+- `MeetingQaItem`
+- `MeetingMinutesRecord`
+  - Normalized meeting minutes record strictly tagged as `meeting_note` (non-filing tier).
+
+Functions:
+- `_extract_from_json_payload`
+- `parse_meeting_minutes`
+  - Parse TMSpeech log / raw Markdown / JSON / plain transcript while preserving verbatim text.
+- `ingest_meeting_minutes_to_intake`
+  - Structure a meeting transcript and write provenance card + atomic intel into 00-intake/.
+
+
+## `app/research_web/research_skills/mineru_pdf_intake.py`
+
+Module docstring:
+> Zero-cloud local L0 PDF extractor (refactored from GJ mineru-pdf-extractor) wired to 00-intake.
+
+Imports:
+- `__future__`
+- `app.research_web.llm_wiki.graph_schema`
+- `app.research_web.llm_wiki.graph_vault`
+- `app.research_web.research_skills.kb_classify`
+- `contextlib`
+- `csv`
+- `dataclasses`
+- `hashlib`
+- `pathlib`
+- `re`
+- `signal`
+- `subprocess`
+- `threading`
+- `time`
+- `typing`
+
+Classes:
+- `_PageExtractTimeoutError`
+  - Raised when pdfplumber exceeds per-page wall-clock budget (BaseException avoids pdfminer re-wrap).
+- `PdfExtractionResult`
+  - Structured result of local zero-cloud PDF extraction for 00-intake/.
+
+Functions:
+- `_page_alarm_timeout`
+  - POSIX SIGALRM guard active on main thread of each worker process.
+- `compute_file_sha256`
+- `clean_extracted_text`
+  - Normalize extracted PDF text (preserving semantic lines while stripping noise).
+- `infer_publish_date`
+- `classify_pdf_value_tier`
+  - Deterministic L0 value grading queue: filter morning noise, prioritize deep/quant/cycle.
+- `_write_clean_table_csv`
+- `_run_local_mineru_cli`
+  - Invoke local-only MinerU CLI (never calls cloud mineru.net API).
+- `extract_pdf_local`
+  - Extract clean Markdown, structured CSV tables, and chart PNG crops strictly locally (0 Token).
+- `write_pdf_provenance_card`
+  - Emit a lightweight 00-intake/sources/ provenance card referencing read-only PDF source.
 
 
 ## `app/research_web/research_skills/wyckoff.py`
