@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PYTHONUNBUFFERED</key>
+		<string>1</string>
+	</dict>
+	<key>Label</key>
+	<string>com.rwb.pit-lake.weekend-dag</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Volumes/WorkDisk/Data/RWB/a_share_research_lake/.venv/bin/python</string>
+		<string>/Users/leon/.t3/worktrees/ResearchWorkbench-main/feat-v2-track-d-m5-m6-49ab8e8fd5e0d4c2/scripts/pit_lake_schedule.py</string>
+		<string>--tier</string>
+		<string>weekend_dag</string>
+	</array>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>StandardErrorPath</key>
+	<string>/Volumes/WorkDisk/Data/RWB/a_share_research_lake/runs/ops_logs/weekend_dag.err.log</string>
+	<key>StandardOutPath</key>
+	<string>/Volumes/WorkDisk/Data/RWB/a_share_research_lake/runs/ops_logs/weekend_dag.out.log</string>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>10</integer>
+		<key>Minute</key>
+		<integer>0</integer>
+		<key>Weekday</key>
+		<integer>6</integer>
+	</dict>
+	<key>WorkingDirectory</key>
+	<string>/Users/leon/.t3/worktrees/ResearchWorkbench-main/feat-v2-track-d-m5-m6-49ab8e8fd5e0d4c2</string>
+</dict>
+</plist>

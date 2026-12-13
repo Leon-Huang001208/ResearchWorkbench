@@ -257,6 +257,8 @@ class CapabilityCatalog:
         # Share metadata only within this startup transaction; later checks stay fresh.
         self._initializing = True
         self._initial_module_distributions = None
+        self._defer_save = False
+        self._save_dirty = False
         try:
             if self.index.exists():
                 self.data = json.loads(self.index.read_text(encoding="utf-8"))
@@ -271,7 +273,10 @@ class CapabilityCatalog:
             self.data.setdefault("pack_read_equivalences", {})
             # Built-ins are additive so existing local catalogs receive newly
             # shipped reviewed capabilities without rewriting user packages.
+            # Defer per-item catalog.json fsyncs across the initial seed batch
+            # and flush once atomically so cold startup stays O(N) instead of O(N^2).
             builtins = dict(seed_packages())
+            self._defer_save = True
             for cid, draft in builtins.items():
                 if cid not in self.data["items"]:
                     try:
@@ -287,6 +292,10 @@ class CapabilityCatalog:
                         )
                         continue
                     self.publish(cid, _status=builtin_initial_status(cid))
+            self._defer_save = False
+            if self._save_dirty or not self.index.exists():
+                self._save_dirty = False
+                self.save()
             self._migrate_legacy_tool_ids(builtins)
             self._migrate_stage2_builtins(builtins)
             self._migrate_stage3_builtins(builtins)
@@ -303,6 +312,8 @@ class CapabilityCatalog:
         finally:
             self._initializing = False
             self._initial_module_distributions = None
+            self._defer_save = False
+            self._save_dirty = False
 
     @classmethod
     def _from_template_clone(cls, root: Path, template_root: Path, template_data: dict):
@@ -334,6 +345,8 @@ class CapabilityCatalog:
             instance.index = target_root / "catalog.json"
             instance._initializing = False
             instance._initial_module_distributions = None
+            instance._defer_save = False
+            instance._save_dirty = False
             instance.data = copy.deepcopy(template_data)
             return instance
         except (OSError, ValueError, TypeError) as exc:
@@ -1085,6 +1098,9 @@ class CapabilityCatalog:
             self.save()
 
     def save(self):
+        if getattr(self, "_defer_save", False):
+            self._save_dirty = True
+            return
         fd, name = tempfile.mkstemp(prefix="catalog-", dir=self.root)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:

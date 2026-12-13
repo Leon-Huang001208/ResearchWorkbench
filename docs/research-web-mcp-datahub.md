@@ -116,3 +116,5 @@ HTTP 受理、Provider 执行结束、数据质量可用分别判断。`status=c
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：DataHub 业务工具目录扩展至 9 域 63 工具（新增 `derivatives_data` 6 工具、`industry_alt_data` 3 工具及 `read_research_report`、`get_earnings_transcript`），连同 10 个 `rwb_*` 配套工具共 73 个入站 MCP 工具。**
 > **2026-12-13（Harness 客户端遥测）：`mcp_facade/harness.py` 记录外部客户端名称与最近接入时间，不影响既有 DataHub 工具路由、只读冻结快照门禁及 OAuth scope 边界。**
+
+> **2026-12-13（V2 Track D M5+M6）：`mcp_facade/harness.py` 扩展只读 PIT 工具至 8 项（新增动态常胜框架与因子货架只读查询），不改变既有 DataHub 10 域 47 工具路由、只读冻结快照门禁及 OAuth scope 边界。**

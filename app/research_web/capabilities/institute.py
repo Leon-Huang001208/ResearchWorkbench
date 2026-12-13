@@ -162,6 +162,67 @@ SKILL_INSTITUTE_MAP: dict[str, str] = {
     "framework-research": "common",
     "fundamental-valuation-pe-pb-roe-dividend": "common",
     "chief-orchestrator-three-horizon-verdict": "common",
+    # Track D V2-5.5: 31 申万一级行业周期专属 Skill
+    "sw1-cycle-agriculture": "consumer",
+    "sw1-cycle-basic-chemicals": "energy_materials",
+    "sw1-cycle-steel": "energy_materials",
+    "sw1-cycle-nonferrous-metals": "energy_materials",
+    "sw1-cycle-electronics": "tech",
+    "sw1-cycle-home-appliances": "consumer",
+    "sw1-cycle-food-beverage": "consumer",
+    "sw1-cycle-textiles-apparel": "consumer",
+    "sw1-cycle-light-manufacturing": "consumer",
+    "sw1-cycle-pharmaceuticals": "healthcare",
+    "sw1-cycle-utilities": "energy_materials",
+    "sw1-cycle-transportation": "energy_materials",
+    "sw1-cycle-real-estate": "financials",
+    "sw1-cycle-commercial-trade": "consumer",
+    "sw1-cycle-social-services": "consumer",
+    "sw1-cycle-conglomerates": "consumer",
+    "sw1-cycle-building-materials": "energy_materials",
+    "sw1-cycle-construction-decoration": "energy_materials",
+    "sw1-cycle-power-equipment": "manufacturing",
+    "sw1-cycle-defense-military": "manufacturing",
+    "sw1-cycle-computers": "tech",
+    "sw1-cycle-media": "tech",
+    "sw1-cycle-communications": "tech",
+    "sw1-cycle-banking": "financials",
+    "sw1-cycle-nonbank-financials": "financials",
+    "sw1-cycle-automobiles": "manufacturing",
+    "sw1-cycle-machinery": "manufacturing",
+    "sw1-cycle-coal": "energy_materials",
+    "sw1-cycle-petroleum-petrochem": "energy_materials",
+    "sw1-cycle-environmental": "energy_materials",
+    "sw1-cycle-beauty-care": "consumer",
+    # Track D / Track C-P2 合流：国金 PPTX S09-S12 四大报告 Skill
+    "etf-index-valuation-report": "quant",
+    "fund-six-module-analysis": "quant",
+    "stock-review": "common",
+    "earnings-comment": "common",
+    # Track D V2-5.6：补齐 F5 全部 15 单指标原子 Skill（新增 12 项 + 原有 chip/boll/macd = 15）
+    "indicator-kdj": "quant",
+    "indicator-rsi": "quant",
+    "indicator-bias": "quant",
+    "indicator-ma-ribbon": "quant",
+    "indicator-obv": "quant",
+    "indicator-vr-volume-ratio": "quant",
+    "indicator-ema-expma": "quant",
+    "indicator-dmi-adx": "quant",
+    "indicator-cci": "quant",
+    "indicator-wr-williams": "quant",
+    "indicator-atr-volatility": "quant",
+    "indicator-psy-emotion": "quant",
+    # Track D V2-5.6：高胜率细分形态与宏观/资金/量化原子专题 Skill（10 项）
+    "pattern-vcp-volatility-contraction": "quant",
+    "pattern-cup-and-handle-breakout": "quant",
+    "pattern-limit-up-first-board-rebound": "quant",
+    "pattern-top-distribution-warning": "quant",
+    "quant-multifactor-ic-cne6-audit": "quant",
+    "quant-paper-six-step-reproduction": "quant",
+    "strategy-dynamic-framework-meta-regime": "strategy",
+    "strategy-portfolio-risk-budget-and-journal": "strategy",
+    "macro-liquidity-ipo-drain-monitor": "macro",
+    "flow-institutional-and-northbound-tracking": "strategy",
 }
 
 EMPIRICAL_INSTITUTE_SLUGS: frozenset[str] = frozenset(
@@ -184,6 +245,306 @@ EMPIRICAL_INSTITUTE_SLUGS: frozenset[str] = frozenset(
         "fundamental-valuation-pe-pb-roe-dividend",
         "chief-orchestrator-three-horizon-verdict",
     }
+)
+
+# Track D V2-5.5/5.6: 57 new atomic skills (31 SW1 industry cycles + 4 GJ PPTX reports + 12 F5 single indicators + 10 thematic)
+GJ_REPORT_SKILL_SLUGS: frozenset[str] = frozenset(
+    {
+        "etf-index-valuation-report",
+        "fund-six-module-analysis",
+        "stock-review",
+        "earnings-comment",
+    }
+)
+
+SW31_INDUSTRY_SKILL_ROUTES: tuple[dict[str, Any], ...] = (
+    {
+        "index_code": "801010.SI",
+        "name": "农林牧渔",
+        "slug": "sw1-cycle-agriculture",
+        "group_id": "consumer",
+        "keywords": ("农林牧渔", "农林", "牧渔", "生猪", "猪周期", "养殖", "种业", "禽链"),
+    },
+    {
+        "index_code": "801030.SI",
+        "name": "基础化工",
+        "slug": "sw1-cycle-basic-chemicals",
+        "group_id": "energy_materials",
+        "keywords": ("基础化工", "化工", "化学原料", "农化", "聚氨酯", "制冷剂", "氟化工", "纯碱"),
+    },
+    {
+        "index_code": "801040.SI",
+        "name": "钢铁",
+        "slug": "sw1-cycle-steel",
+        "group_id": "energy_materials",
+        "keywords": ("钢铁", "普钢", "特钢", "铁矿石", "螺纹钢"),
+    },
+    {
+        "index_code": "801050.SI",
+        "name": "有色金属",
+        "slug": "sw1-cycle-nonferrous-metals",
+        "group_id": "energy_materials",
+        "keywords": ("有色金属", "有色", "黄金", "贵金属", "铜", "铝", "锂", "碳酸锂", "稀土"),
+    },
+    {
+        "index_code": "801080.SI",
+        "name": "电子",
+        "slug": "sw1-cycle-electronics",
+        "group_id": "tech",
+        "keywords": ("电子", "半导体", "芯片", "存储", "消费电子", "PCB", "面板", "光学"),
+    },
+    {
+        "index_code": "801110.SI",
+        "name": "家用电器",
+        "slug": "sw1-cycle-home-appliances",
+        "group_id": "consumer",
+        "keywords": ("家用电器", "家电", "白电", "黑电", "小家电", "空调", "厨电"),
+    },
+    {
+        "index_code": "801120.SI",
+        "name": "食品饮料",
+        "slug": "sw1-cycle-food-beverage",
+        "group_id": "consumer",
+        "keywords": ("食品饮料", "白酒", "啤酒", "乳制品", "调味品", "零食", "饮料", "茅台"),
+    },
+    {
+        "index_code": "801130.SI",
+        "name": "纺织服饰",
+        "slug": "sw1-cycle-textiles-apparel",
+        "group_id": "consumer",
+        "keywords": ("纺织服饰", "纺织", "服装", "运动服饰", "棉花"),
+    },
+    {
+        "index_code": "801140.SI",
+        "name": "轻工制造",
+        "slug": "sw1-cycle-light-manufacturing",
+        "group_id": "consumer",
+        "keywords": ("轻工制造", "轻工", "造纸", "家居", "包装", "文具"),
+    },
+    {
+        "index_code": "801150.SI",
+        "name": "医药生物",
+        "slug": "sw1-cycle-pharmaceuticals",
+        "group_id": "healthcare",
+        "keywords": ("医药生物", "医药", "生物", "创新药", "CXO", "中药", "医疗器械", "疫苗"),
+    },
+    {
+        "index_code": "801160.SI",
+        "name": "公用事业",
+        "slug": "sw1-cycle-utilities",
+        "group_id": "energy_materials",
+        "keywords": ("公用事业", "电力", "水电", "核电", "火电", "燃气", "绿电"),
+    },
+    {
+        "index_code": "801170.SI",
+        "name": "交通运输",
+        "slug": "sw1-cycle-transportation",
+        "group_id": "energy_materials",
+        "keywords": ("交通运输", "交运", "航运", "油运", "集运", "航空", "快递", "港口", "物流"),
+    },
+    {
+        "index_code": "801180.SI",
+        "name": "房地产",
+        "slug": "sw1-cycle-real-estate",
+        "group_id": "financials",
+        "keywords": ("房地产", "地产", "物业", "二手房", "房企"),
+    },
+    {
+        "index_code": "801200.SI",
+        "name": "商贸零售",
+        "slug": "sw1-cycle-commercial-trade",
+        "group_id": "consumer",
+        "keywords": ("商贸零售", "商贸", "零售", "百货", "超市", "跨境电商", "免税"),
+    },
+    {
+        "index_code": "801210.SI",
+        "name": "社会服务",
+        "slug": "sw1-cycle-social-services",
+        "group_id": "consumer",
+        "keywords": ("社会服务", "社服", "旅游", "酒店", "餐饮", "景区", "教育"),
+    },
+    {
+        "index_code": "801230.SI",
+        "name": "综合",
+        "slug": "sw1-cycle-conglomerates",
+        "group_id": "consumer",
+        "keywords": ("综合", "综合类", "多元控股", "创投"),
+    },
+    {
+        "index_code": "801710.SI",
+        "name": "建筑材料",
+        "slug": "sw1-cycle-building-materials",
+        "group_id": "energy_materials",
+        "keywords": ("建筑材料", "建材", "水泥", "玻璃", "玻纤", "防水", "涂料"),
+    },
+    {
+        "index_code": "801720.SI",
+        "name": "建筑装饰",
+        "slug": "sw1-cycle-construction-decoration",
+        "group_id": "energy_materials",
+        "keywords": ("建筑装饰", "建筑", "基建", "建筑央企", "国际工程"),
+    },
+    {
+        "index_code": "801730.SI",
+        "name": "电力设备",
+        "slug": "sw1-cycle-power-equipment",
+        "group_id": "manufacturing",
+        "keywords": (
+            "电力设备",
+            "电新",
+            "新能源",
+            "光伏",
+            "风电",
+            "锂电池",
+            "电池",
+            "储能",
+            "电网",
+            "特高压",
+        ),
+    },
+    {
+        "index_code": "801740.SI",
+        "name": "国防军工",
+        "slug": "sw1-cycle-defense-military",
+        "group_id": "manufacturing",
+        "keywords": (
+            "国防军工",
+            "军工",
+            "航空装备",
+            "导弹",
+            "船舶",
+            "军工电子",
+            "低空经济",
+            "商业航天",
+        ),
+    },
+    {
+        "index_code": "801750.SI",
+        "name": "计算机",
+        "slug": "sw1-cycle-computers",
+        "group_id": "tech",
+        "keywords": ("计算机", "软件", "信创", "AI应用", "大模型", "云计算", "网络安全", "SaaS"),
+    },
+    {
+        "index_code": "801760.SI",
+        "name": "传媒",
+        "slug": "sw1-cycle-media",
+        "group_id": "tech",
+        "keywords": ("传媒", "游戏", "影视", "出版", "广告", "短剧"),
+    },
+    {
+        "index_code": "801770.SI",
+        "name": "通信",
+        "slug": "sw1-cycle-communications",
+        "group_id": "tech",
+        "keywords": ("通信", "光模块", "算力", "CPO", "运营商", "交换机", "液冷", "光纤"),
+    },
+    {
+        "index_code": "801780.SI",
+        "name": "银行",
+        "slug": "sw1-cycle-banking",
+        "group_id": "financials",
+        "keywords": ("银行", "国有大行", "股份行", "城商行", "农商行", "净息差"),
+    },
+    {
+        "index_code": "801790.SI",
+        "name": "非银金融",
+        "slug": "sw1-cycle-nonbank-financials",
+        "group_id": "financials",
+        "keywords": ("非银金融", "非银", "券商", "证券", "保险", "金融科技", "多元金融"),
+    },
+    {
+        "index_code": "801880.SI",
+        "name": "汽车",
+        "slug": "sw1-cycle-automobiles",
+        "group_id": "manufacturing",
+        "keywords": ("汽车", "整车", "新能源车", "汽车零部件", "智能驾驶", "重卡"),
+    },
+    {
+        "index_code": "801890.SI",
+        "name": "机械设备",
+        "slug": "sw1-cycle-machinery",
+        "group_id": "manufacturing",
+        "keywords": (
+            "机械设备",
+            "机械",
+            "工程机械",
+            "机器人",
+            "人形机器人",
+            "机床",
+            "自动化",
+            "轨交",
+        ),
+    },
+    {
+        "index_code": "801950.SI",
+        "name": "煤炭",
+        "slug": "sw1-cycle-coal",
+        "group_id": "energy_materials",
+        "keywords": ("煤炭", "动力煤", "焦煤", "长协煤", "神华"),
+    },
+    {
+        "index_code": "801960.SI",
+        "name": "石油石化",
+        "slug": "sw1-cycle-petroleum-petrochem",
+        "group_id": "energy_materials",
+        "keywords": ("石油石化", "石油", "石化", "原油", "炼化", "三桶油", "油气"),
+    },
+    {
+        "index_code": "801970.SI",
+        "name": "环保",
+        "slug": "sw1-cycle-environmental",
+        "group_id": "energy_materials",
+        "keywords": ("环保", "水务", "固废", "垃圾焚烧", "环卫", "碳中和"),
+    },
+    {
+        "index_code": "801980.SI",
+        "name": "美容护理",
+        "slug": "sw1-cycle-beauty-care",
+        "group_id": "consumer",
+        "keywords": ("美容护理", "美护", "化妆品", "护肤", "医美", "重组胶原蛋白"),
+    },
+)
+
+SW31_INDUSTRY_SKILL_SLUGS: frozenset[str] = frozenset(r["slug"] for r in SW31_INDUSTRY_SKILL_ROUTES)
+
+F5_SINGLE_INDICATOR_SLUGS: frozenset[str] = frozenset(
+    {
+        "indicator-kdj",
+        "indicator-rsi",
+        "indicator-bias",
+        "indicator-ma-ribbon",
+        "indicator-obv",
+        "indicator-vr-volume-ratio",
+        "indicator-ema-expma",
+        "indicator-dmi-adx",
+        "indicator-cci",
+        "indicator-wr-williams",
+        "indicator-atr-volatility",
+        "indicator-psy-emotion",
+    }
+)
+
+THEMATIC_ATOMIC_SKILL_SLUGS: frozenset[str] = frozenset(
+    {
+        "pattern-vcp-volatility-contraction",
+        "pattern-cup-and-handle-breakout",
+        "pattern-limit-up-first-board-rebound",
+        "pattern-top-distribution-warning",
+        "quant-multifactor-ic-cne6-audit",
+        "quant-paper-six-step-reproduction",
+        "strategy-dynamic-framework-meta-regime",
+        "strategy-portfolio-risk-budget-and-journal",
+        "macro-liquidity-ipo-drain-monitor",
+        "flow-institutional-and-northbound-tracking",
+    }
+)
+
+ATOMIC_INSTITUTE_SLUGS: frozenset[str] = (
+    SW31_INDUSTRY_SKILL_SLUGS
+    | GJ_REPORT_SKILL_SLUGS
+    | F5_SINGLE_INDICATOR_SLUGS
+    | THEMATIC_ATOMIC_SKILL_SLUGS
 )
 
 # Problem -> Specialist domain routing matrix for chief-orchestrator-three-horizon-verdict.
@@ -327,13 +688,29 @@ def _best_industry_route(text: str) -> tuple[dict[str, Any], str] | None:
     return best_route, best_kw
 
 
+def _best_sw31_route(text: str) -> tuple[dict[str, Any], str] | None:
+    if not text:
+        return None
+    text_upper = text.upper()
+    best_route: dict[str, Any] | None = None
+    best_kw = ""
+    for route in SW31_INDUSTRY_SKILL_ROUTES:
+        for kw in route["keywords"]:
+            if _keyword_matches(kw, text, text_upper) and len(kw) > len(best_kw):
+                best_route = route
+                best_kw = kw
+    if best_route is None:
+        return None
+    return best_route, best_kw
+
+
 def resolve_specialist_committee(
     *,
     sector: str = "",
     question: str = "",
     include_macro: bool = True,
 ) -> dict[str, Any]:
-    """Select a bounded multi-agent committee (1 industry + 4 micro + macro/strategy/verdict)."""
+    """Select a bounded multi-agent committee (1 SW31+group industry + 4 micro + macro/strategy/verdict)."""
     sector_clean = str(sector or "").strip()
     question_clean = str(question or "").strip()
     haystack = f"{sector_clean} {question_clean}".strip()
@@ -341,28 +718,46 @@ def resolve_specialist_committee(
 
     selected_industry: dict[str, Any] = SPECIALIST_INDUSTRY_ROUTES[0]
     matched_reason = "default_fallback_tech"
-    # Match explicit sector first so mentions of unrelated topics in question cannot hijack sector.
-    sector_hit = _best_industry_route(sector_clean)
-    if sector_hit is not None:
-        selected_industry, matched_kw = sector_hit
-        matched_reason = f"sector:{matched_kw}"
+    matched_sw31: dict[str, Any] | None = None
+
+    # First match exact 31 SW1 industry (explicit sector takes strict priority over question buzzwords)
+    sw_hit = _best_sw31_route(sector_clean) or _best_sw31_route(question_clean)
+    if sw_hit is not None:
+        matched_sw31, sw_kw = sw_hit
+        group_id = matched_sw31["group_id"]
+        selected_industry = next(
+            (r for r in SPECIALIST_INDUSTRY_ROUTES if r["group_id"] == group_id),
+            SPECIALIST_INDUSTRY_ROUTES[0],
+        )
+        matched_reason = f"sw1:{matched_sw31['name']}:{sw_kw}"
     else:
-        question_hit = _best_industry_route(question_clean)
-        if question_hit is not None:
-            selected_industry, matched_kw = question_hit
-            matched_reason = f"question:{matched_kw}"
+        sector_hit = _best_industry_route(sector_clean)
+        if sector_hit is not None:
+            selected_industry, matched_kw = sector_hit
+            matched_reason = f"sector:{matched_kw}"
+        else:
+            question_hit = _best_industry_route(question_clean)
+            if question_hit is not None:
+                selected_industry, matched_kw = question_hit
+                matched_reason = f"question:{matched_kw}"
 
     # Narrow energy_materials skills to <= 2 when gold vs energy is unambiguous.
-    industry_skills = list(selected_industry["skills"])
+    base_group_skills = list(selected_industry["skills"])
     if selected_industry["group_id"] == "energy_materials":
         gold_hit = any(k in haystack for k in ("黄金", "贵金属", "白银", "铜", "有色"))
         lithium_hit = any(k in haystack for k in ("锂", "原油", "煤炭", "钢铁", "石化", "化工"))
         if gold_hit and not lithium_hit:
-            industry_skills = ["cycle-gold-precious-metals", "commodity-supply-demand-curve"]
+            base_group_skills = ["cycle-gold-precious-metals", "commodity-supply-demand-curve"]
         elif lithium_hit and not gold_hit:
-            industry_skills = ["cycle-energy-materials-lithium", "commodity-supply-demand-curve"]
+            base_group_skills = ["cycle-energy-materials-lithium", "commodity-supply-demand-curve"]
         else:
-            industry_skills = industry_skills[:SPECIALIST_MAX_SKILLS_PER_AGENT]
+            base_group_skills = base_group_skills[:2]
+
+    if matched_sw31 is not None:
+        # Pair the exact SW1 industry cycle skill with the primary parent-group skill (strictly <= 2 skills)
+        industry_skills = [matched_sw31["slug"], base_group_skills[0]]
+    else:
+        industry_skills = base_group_skills[:SPECIALIST_MAX_SKILLS_PER_AGENT]
 
     # Pick <= 3 technical skills tailored to indicators mentioned in question (word-bounded ASCII).
     tech_skills: list[str] = ["pattern-long-flat-and-breakout-library"]
@@ -444,10 +839,12 @@ def resolve_specialist_committee(
     unique_skills = sorted({s for agent in agents for s in agent["skills"]})
     return {
         "orchestrator": "chief-orchestrator-three-horizon-verdict",
-        "policy": "bounded_specialist_committee_v1",
+        "policy": "bounded_specialist_committee_v2_sw31",
         "max_skills_per_agent": SPECIALIST_MAX_SKILLS_PER_AGENT,
         "industry_group": selected_industry["group_id"],
         "industry_group_label": industry_label,
+        "sw1_industry": matched_sw31["name"] if matched_sw31 else None,
+        "sw1_industry_skill": matched_sw31["slug"] if matched_sw31 else None,
         "agents": agents,
         "agent_count": len(agents),
         "unique_skill_count": len(unique_skills),

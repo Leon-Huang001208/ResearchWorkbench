@@ -3,14 +3,32 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
-from core.observability import get_logger
 
-log = get_logger(__name__)
+class _StdlibStructLogger:
+    """Minimal fallback logger when quant_audit runs inside the standalone offline lake venv."""
+
+    def __init__(self, name: str) -> None:
+        self._logger = logging.getLogger(name)
+
+    def info(self, event: str, **kwargs: Any) -> None:
+        self._logger.info("%s %s", event, kwargs)
+
+    def warning(self, event: str, **kwargs: Any) -> None:
+        self._logger.warning("%s %s", event, kwargs)
+
+
+try:
+    from core.observability import get_logger
+
+    log: Any = get_logger(__name__)
+except ImportError:
+    log = _StdlibStructLogger(__name__)
 
 AUDIT_RULES: tuple[str, ...] = (
     "R1_IS_OOS_SPLIT",

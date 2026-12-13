@@ -27,8 +27,11 @@ _ST_NAME_PREFIX_RE = re.compile(r"^(?:\*?S?ST|退市)", re.IGNORECASE)
 
 
 def resolve_lake_root() -> Path:
-    env_root = os.environ.get("RWB_PIT_LAKE_ROOT", "").strip()
-    return Path(env_root) if env_root else DEFAULT_PIT_LAKE_ROOT
+    for env_key in ("RWB_PIT_LAKE_ROOT", "RWB_RESEARCH_LAKE_ROOT"):
+        env_root = os.environ.get(env_key, "").strip()
+        if env_root:
+            return Path(env_root)
+    return DEFAULT_PIT_LAKE_ROOT
 
 
 def _open_ro(db_path: Path) -> sqlite3.Connection | None:
@@ -181,6 +184,7 @@ def pit_allocate() -> dict[str, Any]:
         except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
             log.warning("pit_receipt_read_failed", path=str(receipt_path), error=str(exc))
 
+    meta_schedule = _read_meta_regime_schedule_from_conn(conn=None, root=root)
     return {
         "available": True,
         "as_of_date": r["trade_date"],
@@ -213,6 +217,7 @@ def pit_allocate() -> dict[str, Any]:
         "core_etf_trends": etf_trends,
         "decay_monitor": decay,
         "tiers_backtest_summary": tiers_summary,
+        "meta_regime_schedule": meta_schedule,
     }
 
 
@@ -410,6 +415,20 @@ def pit_diagnose_stock(symbol: str) -> dict[str, Any]:
                 """,
                 (sector_name, latest_date),
             ).fetchall()
+        veto_row = None
+        try:
+            veto_row = conn.execute(
+                """
+                SELECT trade_date, is_vetoed, veto_reasons_json
+                FROM veto_flags_daily
+                WHERE symbol = ? AND trade_date <= ?
+                ORDER BY trade_date DESC
+                LIMIT 1
+                """,
+                (sym, latest_date),
+            ).fetchone()
+        except sqlite3.Error:
+            veto_row = None
     finally:
         conn.close()
 
@@ -864,6 +883,22 @@ def pit_diagnose_stock(symbol: str) -> dict[str, Any]:
         "note": "预留右脑 research-wiki Era 逻辑与 Regime_Shift 摘录插槽（待 Track C 知识图谱挂载）",
     }
 
+    veto_gate = {
+        "is_vetoed": bool(veto_row["is_vetoed"]) if veto_row is not None else False,
+        "as_of_date": str(veto_row["trade_date"]) if veto_row is not None else latest_date,
+        "reasons": (
+            json.loads(veto_row["veto_reasons_json"])
+            if (veto_row is not None and veto_row["veto_reasons_json"])
+            else []
+        ),
+        "position_rule": (
+            "一票否决硬红线触发：强制 0% 仓位禁止入场"
+            if (veto_row is not None and bool(veto_row["is_vetoed"]))
+            else "通过五大排雷硬红线"
+        ),
+    }
+    meta_schedule = _read_meta_regime_schedule_from_conn(conn=None, root=root)
+
     return {
         "available": True,
         "found": True,
@@ -876,6 +911,8 @@ def pit_diagnose_stock(symbol: str) -> dict[str, Any]:
         "close": round(close_now, 2),
         "headline_status": headline,
         "headline_tone": tone,
+        "veto_gate": veto_gate,
+        "meta_regime_schedule": meta_schedule,
         "market_context": {
             "regime": regime,
             "sentiment_phase": reg["sentiment_phase"] if reg else "unknown",
@@ -1155,3 +1192,258 @@ def pit_wisdom_audit(
         for r in rows
     ]
     return {"available": True, "total_matching": total, "returned": len(items), "items": items}
+
+
+def _read_meta_regime_schedule_from_conn(
+    *,
+    conn: sqlite3.Connection | None,
+    root: Path,
+) -> dict[str, Any] | None:
+    """Pure-stdlib reader for latest Meta-Regime dynamic framework schedule."""
+    own_conn = conn is None
+    db_conn = conn or _open_ro(root / "lake" / "research.sqlite3")
+    if db_conn is None:
+        return None
+    try:
+        try:
+            sig = db_conn.execute("""
+                SELECT trade_date, regime_label, equity_weight, bond_weight, gold_weight, cash_weight, signals_json
+                FROM macro_allocation_signals
+                ORDER BY trade_date DESC
+                LIMIT 1
+                """).fetchone()
+            if sig is not None and sig["signals_json"]:
+                parsed = json.loads(sig["signals_json"])
+                if isinstance(parsed, dict) and parsed.get("active_frameworks") is not None:
+                    return parsed
+        except (sqlite3.Error, json.JSONDecodeError, TypeError, ValueError):
+            pass
+
+        # Fallback: compute lightweight schedule directly from market_regime_daily + framework_backtest_ledgers
+        try:
+            reg = db_conn.execute(
+                "SELECT * FROM market_regime_daily ORDER BY trade_date DESC LIMIT 1"
+            ).fetchone()
+            ledgers = db_conn.execute("""
+                SELECT framework_id, as_of_date, oos_cagr, oos_sharpe, oos_max_dd, quant_audit_pass, details_json
+                FROM framework_backtest_ledgers
+                WHERE quant_audit_pass = 1
+                ORDER BY oos_sharpe DESC
+                """).fetchall()
+        except sqlite3.Error:
+            return None
+
+        if reg is None or not ledgers:
+            return None
+
+        regime = str(reg["regime_label"] or "range").lower()
+        fan = float(reg["fan_rotation_speed"]) if reg["fan_rotation_speed"] is not None else 50.0
+        bub = float(reg["bubble_temp_score"]) if reg["bubble_temp_score"] is not None else 50.0
+        active: list[dict[str, Any]] = []
+        dormant: list[dict[str, Any]] = []
+        for row in ledgers:
+            details = {}
+            if row["details_json"]:
+                try:
+                    details = json.loads(row["details_json"])
+                except (json.JSONDecodeError, TypeError):
+                    details = {}
+            if not details.get("selected_evergreen", True):
+                continue
+            fid = str(row["framework_id"])
+            name = str(details.get("name") or fid)
+            school = str(details.get("school") or "")
+            is_shield = any(k in fid for k in ("all_weather", "bond_gold", "dividend", "fcf"))
+            if (regime == "bear" or bub >= 85.0) and not is_shield:
+                dormant.append(
+                    {
+                        "framework_id": fid,
+                        "name": name,
+                        "school": school,
+                        "status": "RED_DORMANT",
+                        "suggested_weight": 0.0,
+                        "sleep_reason": f"红灯休眠：土壤={regime}, 泡沫温度={bub:.1f}",
+                    }
+                )
+            elif fan >= 80.0 and any(
+                k in fid for k in ("trend", "breakout", "growth", "rotation", "cycle")
+            ):
+                dormant.append(
+                    {
+                        "framework_id": fid,
+                        "name": name,
+                        "school": school,
+                        "status": "RED_DORMANT",
+                        "suggested_weight": 0.0,
+                        "sleep_reason": f"红灯休眠：电风扇轮动速度 {fan:.1f} >= 80",
+                    }
+                )
+            else:
+                active.append(
+                    {
+                        "framework_id": fid,
+                        "name": name,
+                        "school": school,
+                        "status": "GREEN_ACTIVE",
+                        "suggested_weight": 0.0,
+                        "oos_cagr_pct": row["oos_cagr"],
+                        "oos_sharpe": row["oos_sharpe"],
+                        "oos_max_dd_pct": row["oos_max_dd"],
+                    }
+                )
+
+        max_budget = (
+            0.85
+            if regime == "bull" and bub < 85.0
+            else (0.68 if regime == "range" and bub < 85.0 else 0.40)
+        )
+        focused = active[:6]
+        if focused:
+            per_w = round(min(0.30, max_budget / len(focused)), 4)
+            for item in focused:
+                item["suggested_weight"] = per_w
+        tot_w = round(sum(float(x["suggested_weight"]) for x in focused), 4)
+        return {
+            "as_of_date": str(reg["trade_date"]),
+            "soil_diagnosis": {
+                "as_of_date": str(reg["trade_date"]),
+                "regime": regime,
+                "fan_rotation_speed": round(fan, 1),
+                "bubble_temp_score": round(bub, 1),
+            },
+            "active_frameworks": focused,
+            "dormant_frameworks": dormant,
+            "total_active_weight": tot_w,
+            "cash_and_shield_weight": round(max(0.0, 1.0 - tot_w), 4),
+            "regime_headline": f"Meta-Regime 动态调度（土壤={regime}，激活 {len(focused)} 套 / 休眠 {len(dormant)} 套）",
+        }
+    finally:
+        if own_conn:
+            db_conn.close()
+
+
+def pit_dynamic_frameworks(*, include_all_candidates: bool = False) -> dict[str, Any]:
+    """Read curated evergreen frameworks, Kill-Switch ablation & Meta-Regime schedule from PIT lake."""
+    root = resolve_lake_root()
+    conn = _open_ro(root / "lake" / "research.sqlite3")
+    if conn is None:
+        return _lake_unavailable()
+    try:
+        try:
+            rows = conn.execute("""
+                SELECT ledger_id, framework_id, as_of_date, oos_cagr, oos_sharpe, oos_max_dd,
+                       quant_audit_pass, details_json, updated_at
+                FROM framework_backtest_ledgers
+                ORDER BY quant_audit_pass DESC, oos_sharpe DESC
+                """).fetchall()
+        except sqlite3.Error as exc:
+            return _lake_unavailable(f"framework_ledgers_unavailable:{exc}")
+        schedule = _read_meta_regime_schedule_from_conn(conn=conn, root=root)
+    finally:
+        conn.close()
+
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        details = {}
+        if r["details_json"]:
+            try:
+                details = json.loads(r["details_json"])
+            except (json.JSONDecodeError, TypeError):
+                details = {}
+        is_selected = bool(details.get("selected_evergreen", False))
+        if not include_all_candidates and not is_selected:
+            continue
+        items.append(
+            {
+                "framework_id": r["framework_id"],
+                "name": details.get("name", r["framework_id"]),
+                "school": details.get("school", ""),
+                "as_of_date": r["as_of_date"],
+                "selected_evergreen": is_selected,
+                "selection_reason": details.get("selection_reason", ""),
+                "quant_audit_passed": bool(r["quant_audit_pass"]),
+                "oos_cagr_pct": r["oos_cagr"],
+                "oos_sharpe": r["oos_sharpe"],
+                "oos_max_dd_pct": r["oos_max_dd"],
+                "with_kill_switch": details.get("with_kill_switch", {}),
+                "always_invested": details.get("always_invested", {}),
+                "kill_switch_ablation": details.get("kill_switch_ablation", {}),
+                "cash_period_ratio_pct": details.get("cash_period_ratio_pct"),
+                "four_dim_manual": details.get("four_dim_manual", {}),
+                "updated_at": r["updated_at"],
+            }
+        )
+    return {
+        "available": True,
+        "total_ledgers": len(rows),
+        "returned": len(items),
+        "meta_regime_schedule": schedule,
+        "frameworks": items,
+    }
+
+
+def pit_quant_factors(
+    *,
+    status: str | None = None,
+    category: str | None = None,
+    limit: int = 30,
+) -> dict[str, Any]:
+    """Read evaluated daily/weekly quant factor shelf from `quant_factor_catalog`."""
+    root = resolve_lake_root()
+    conn = _open_ro(root / "lake" / "research.sqlite3")
+    if conn is None:
+        return _lake_unavailable()
+    try:
+        clauses = ["1=1"]
+        params: list[Any] = []
+        if status:
+            clauses.append("quant_audit_status = ?")
+            params.append(status)
+        if category:
+            clauses.append("category = ?")
+            params.append(category)
+        lim = max(1, min(int(limit), 100))
+        try:
+            rows = conn.execute(
+                f"""
+                SELECT factor_id, factor_name, category, formula_desc,
+                       oos_ic, oos_rank_ic, oos_icir, quant_audit_status, updated_at, metadata_json
+                FROM quant_factor_catalog
+                WHERE {' AND '.join(clauses)}
+                ORDER BY oos_icir DESC, factor_id ASC
+                LIMIT ?
+                """,
+                [*params, lim],
+            ).fetchall()
+        except sqlite3.Error as exc:
+            return _lake_unavailable(f"quant_factor_catalog_unavailable:{exc}")
+    finally:
+        conn.close()
+
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        meta = {}
+        if r["metadata_json"]:
+            try:
+                meta = json.loads(r["metadata_json"])
+            except (json.JSONDecodeError, TypeError):
+                meta = {}
+        items.append(
+            {
+                "factor_id": r["factor_id"],
+                "factor_name": r["factor_name"],
+                "category": r["category"],
+                "formula_desc": r["formula_desc"],
+                "oos_ic": r["oos_ic"],
+                "oos_rank_ic": r["oos_rank_ic"],
+                "oos_icir": r["oos_icir"],
+                "quant_audit_status": r["quant_audit_status"],
+                "neutral_rank_ic_mean": meta.get("neutral_rank_ic_mean"),
+                "neutral_icir": meta.get("neutral_icir"),
+                "monotonicity_spearman": meta.get("monotonicity_spearman"),
+                "annual_turnover": meta.get("annual_turnover"),
+                "cash_period_ratio_pct": meta.get("cash_period_ratio_pct"),
+                "updated_at": r["updated_at"],
+            }
+        )
+    return {"available": True, "returned": len(items), "items": items}
