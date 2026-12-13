@@ -1,5 +1,7 @@
 # DataHub、研究资料与实际文件
 
+> **2026-12-13 WorkDisk A 股 PIT 研究湖 V2（Option-A 统一湖）与原子切换边界**：外置 WorkDisk 根 `/Volumes/WorkDisk/Data/RWB/a_share_research_lake/`（强校验 APFS 卷 UUID 与 `lake_write_lock` 文件锁，与 `~/.research-workbench/research-web` 状态根物理隔离）升级为 Option-A 统一标准布局：`lake/research.sqlite3` 承载 **19 张核心标准实体表**（+6 张扩展领域表）、**6 张治理表**（`data_catalog` / `sync_runs` / `sync_watermarks` / `sync_checkpoints` / `sync_gaps` / `raw_originals`）与 **`dq_quarantine`**；强制 `bars_daily_raw`（不复权 OHLCV）与独立 `adjustment_factors` 物理分表（动态前/后复权）、`bars_minute_raw` 仅作近窗口热缓存、非行情表强制 `business_date + available_at + pit_basis` 5 级 PIT 口径并由 DQ Firewall 6 项硬校验准入；同步导出 41 张 ZSTD Parquet（`lake/{bronze,silver,gold,governance}/`）与 `lake/research.duckdb`（47 视图），切换前在 `lake/snapshots/research.pre_swap_*.sqlite3` 保留完整回滚快照，并通过 `LEGACY_COMPAT_VIEWS_SQL` 维持 F9 API / `/mcp/harness` 零中断读取。`app/research_web/local_store/reader.py` 与 `app/research_web/datahub/__init__.py` 按 `plan_read_through` 实现历史窗口毫秒直读、缺失区间按 `trading_calendar` 补拉拼接，以及 `market_snapshot`（`get_stock_quote`）与 `refresh=True` 强制直连上游；不修改账号 `accounts.sqlite3`、会话原件或旧冻结快照格式。
+
 > **2026-12-11 `accounts.sqlite3` 增量表 `mcp_api_tokens`**：持久化个人 Harness MCP PAT 的 SHA-256 哈希与元数据，支持按账号外键级联删除及改密/停用自动吊销。
 
 > **2026-12-11 `accounts.sqlite3` 幂等迁移**：`accounts` 表新增可选唯一 `email` 列及部分唯一索引 `accounts_email`，启动时自动为存量库补列，不破坏现有账号数据。

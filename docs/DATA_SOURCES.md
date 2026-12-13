@@ -1,5 +1,7 @@
 # 数据源清单
 
+2026-12-13：WorkDisk A 股 PIT 研究湖完成 V2（Track A-P1 / M1）无损迁移与 DataHub `LocalDataReader` 读穿挂载：落盘 19 张核心标准实体表 + 6 张治理表 + `dq_quarantine`（`bars_daily_raw` 与 `adjustment_factors` 物理分表、动态前复权误差 `4.55e-13 < 1e-8`、`bars_minute_raw` 近窗口热缓存、6 项 DQ 硬校验），覆盖 5,584 股 1,771.5 万行日线与 20.4 万行龙虎榜；实测当前 Mac mini 出口 IP 登录 BaoStock 返回黑名单受限，增量流水线已自动降级 AKShare 新浪历史源（`stock_zh_a_hist_sina`），详见 [M1 验收报告](../.ai/reports/2026-12-13-v2-track-a-m1.md)。
+
 2026-11-25：`ext_finance_mcp` 新增正式 `market_bars` binding（固定岗底斯日频不复权）。
 600519.SH 11-10～13 四行与 BaoStock OHLC/股数量一致、金额差异≤1元，total=4；
 这是有限样本的股/元口径证据，复权与 PIT 未核验，默认源顺序不变。
@@ -31,7 +33,8 @@ AlphaDesk 的逐端点证据另在本机私有补充 `~/.research-workbench/sour
 | Wind MCP · 项目 Skill | A 股、港股、美股的筛选、行情快照、K 线、分钟行情及基本面；基金与 ETF 净值、规模、持仓及业绩；指数、板块、债券、宏观和行业 EDB | 已有独立工具入口。需要 Wind MCP 的有效接入及工具权限，实际范围以工具合同与请求结果为准。见 [Wind MCP 工具](../.agents/skills/wind-mcp-skill/references/tool-contracts.md)。 |
 | 天软 CJPY · DataHub `tinysoft` | A 股及基金证券目录、交易日历；股票近期报价、日线、限定股票的分时／分钟 K、换手、复权因子、估值、财务摘要、股东、行业分类及两融等封闭字段 | 已适配。需受支持的 CJPY SDK 和账户配置，分时、复权与单位以逐接口已核范围为准。见 [DataHub 合同](research-web-datahub.md)。 |
 | AKShare · DataHub `akshare` | A 股证券目录、A 股及 ETF 历史、指数不复权日线、交易日历、最近日线报价；财务摘要、限定新浪利润表、东方财富个股资金流和 CPI / GDP / PMI / 货币供应等宏观数据 | 已适配，部分有取数样例，需 SDK 就绪。AKShare 是接入库，保留新浪、东方财富、同花顺等实际出处。沪深指数日线的 SDK 主接口不可用时，可用新浪公开日线回退核验最近区间（最多 400 条，保留实际端点，成交量单位未知）。最近一条日线的报价属于日频。见 [来源账本](research-web-source-repair-ledger.md)与 [原生快照合同](research-web-vendor-snapshots.md)。 |
-| BaoStock · DataHub `baostock` | 沪深股票不复权日线、证券目录、交易日历、单只股票、指定一个季末报告期的盈利能力及现金流比率 | 已适配，历史日线与部分财务指标有样例。财务累计／单季及集团／归母口径按字段核验，历史披露时点仍缺证据。见 [来源账本](research-web-source-repair-ledger.md)与 [DataHub 合同](research-web-datahub.md)。 |
+| BaoStock · DataHub `baostock` | 沪深股票不复权日线、证券目录、交易日历、单只股票、指定一个季末报告期的盈利能力及现金流比率 | 已适配，历史日线与部分财务指标有样例。财务累计／单季及集团／归母口径按字段核验，历史披露时点仍缺证据。2026-12-13 Mac mini 本机出口 IP 实测登录返回 `黑名单用户`，V2 增量流水线已自动降级至 AKShare 新浪源（不含季报），不可在未复通前推定当前实时可直连。见 [来源账本](research-web-source-repair-ledger.md)与 [DataHub 合同](research-web-datahub.md)。 |
+| WorkDisk A 股 PIT 研究湖 V2（Option-A 统一湖）· DataHub `LocalDataReader` / `research_engine` | A 股 5,584 股不复权日线（1,771.5 万行，`1990-12-19`..`2026-12-11`）、独立复权因子（28.9 万条，支持动态 `qfq`/`hfq`）、近窗口分钟热缓存表（`bars_minute_raw`）、指数/ETF/申万/期货日线（25.8 万行）、龙虎榜（20.4 万行）、交易日历（8,783 日）及 PIT 财务/股东/宏观/形态/双层波段 | 2026-12-13 Mac mini WorkDisk 实测完成无损迁移与读穿挂载（APFS UUID 校验、19 张标准实体表 + 6 张治理表 + `dq_quarantine`、41 张 ZSTD Parquet + 47 个 DuckDB 视图，动态前复权最大误差 `4.55e-13`）。DataHub 历史窗口平均 `4.21 ms` 本地直读，缺口按 `trading_calendar` 仅向上游补拉拼接；`get_stock_quote`（`market_snapshot`）与 `refresh=True` 强制直连上游；非行情表强制 5 级 `pit_basis` 与 DQ 6 项硬校验。数据来源于上游同步快照而非原始交易所直连。见 [本地数据仓设计](research-web-local-data-store.md)与 [M1 验收报告](../.ai/reports/2026-12-13-v2-track-a-m1.md)。 |
 | 东方财富基金 · DataHub `eastmoney_fund` | 基金净值及历史净值、当前档案、分红、披露持仓 | 已适配，部分历史净值有样例。按请求日期、实际分页和持仓披露范围使用。报告期和披露日分开记录，使用总回报时需另核复权口径。见 [DataHub 基金查询](research-web-datahub.md#查询与来源)。 |
 | 东方财富访客行情 · `eastmoney_market` | 沪深北股票池及行情、涨跌宽度及成交额、指数报价和分时、行业和概念排行、沪深大盘资金 | 已并入 DataHub `market_snapshot`、`market_intraday`、`index_data` 与 `market_activity` 能力（对应七域工具 `get_stock_market_snapshot`、`get_stock_fund_flow`、`get_index_quote`、`get_industry_classification_snapshot` 与 `DataHub.query_system`）。沪深大盘资金排除北交所；新浪有限指数历史可用于专项对账。见 [市场数据合同](research-web-datahub.md#无会话全市场数据)和 [缺口实测](../.ai/reports/2026-10-22-market-gaps.md)。 |
 | 腾讯行情 · `global_indices` | 固定九个境内外指数的报价和近期开收高低日线 | 已并入 DataHub `index_data`（`get_index_quote` / `get_index_kline` 与 `DataHub.query_system`）。已有九指数报价和每指数 100 条日线样例。成交量单位保留未知，扩展指数或日期须单独核验。见 [九指数验收](../.ai/reports/2026-11-06-global-market-indices-backend.md)。 |
