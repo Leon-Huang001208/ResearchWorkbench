@@ -517,6 +517,30 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     ("app/research_web/integrations/", ("test_integration_coordinator.py",)),
+    (
+        "research_engine/ingest/",
+        (
+            "test_mcp_harness_pit_tools.py",
+            "test_v2_lake_dq_and_readthrough.py",
+            "test_v2_m3_pit_backfill_and_veto.py",
+        ),
+    ),
+    (
+        "research_engine/attribution/",
+        (
+            "test_mcp_harness_pit_tools.py",
+            "test_v2_lake_dq_and_readthrough.py",
+            "test_v2_m3_pit_backfill_and_veto.py",
+        ),
+    ),
+    (
+        "research_engine/features/",
+        (
+            "test_mcp_harness_pit_tools.py",
+            "test_v2_lake_dq_and_readthrough.py",
+            "test_v2_m3_pit_backfill_and_veto.py",
+        ),
+    ),
     ("docker/", ("test_docker_", "test_release_maintenance.py", "test_protocol.py")),
     ("integrations/weknora/", ("test_fingpt_",)),
     ("docs/manual/", ("test_documentation_center.py", "test_documentation.py")),
