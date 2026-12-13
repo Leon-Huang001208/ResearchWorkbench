@@ -11227,6 +11227,7 @@ Imports:
 - `json`
 - `models`
 - `multiuser.accounts`
+- `os`
 - `pit_research_bridge`
 - `pydantic`
 - `re`
@@ -11249,6 +11250,7 @@ Classes:
   - methods: __init__, _check_rate_limit, _authenticate, _call_tool, _dispatch_one, handle
 
 Functions:
+- `_resolve_harness_rate_limit_per_min`
 - `_hash_pat`
 - `_clean_label`
 - `sanitize_client_hint`
