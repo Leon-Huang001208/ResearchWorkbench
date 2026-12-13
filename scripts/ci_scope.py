@@ -355,6 +355,13 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
     "research_engine/knowledge/xhs_auditor.py": (
         "tests/research_web/test_track_c_p2_skills_frameworks_models.py",
     ),
+    "research_engine/knowledge/p0_l2_queue.py": (
+        "tests/research_web/test_v3_feishu_ws_and_p0_queue.py",
+    ),
+    "scripts/feishu_personal_bot.py": ("tests/research_web/test_v3_feishu_ws_and_p0_queue.py",),
+    "deploy/launchd/com.rwb.feishu-personal-bot.plist": (
+        "tests/research_web/test_v3_feishu_ws_and_p0_queue.py",
+    ),
 }
 
 DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -539,6 +546,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_phase3_productivity_loops.py",
             "test_track_c_p2_skills_frameworks_models.py",
+            "test_v3_feishu_ws_and_p0_queue.py",
         ),
     ),
     (
@@ -557,7 +565,10 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "templates/excel_models/",
-        ("test_track_c_p2_skills_frameworks_models.py",),
+        (
+            "test_track_c_p2_skills_frameworks_models.py",
+            "test_v3_feishu_ws_and_p0_queue.py",
+        ),
     ),
     (
         "app/research_web/llm_wiki/",
@@ -566,6 +577,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_phase3_productivity_loops.py",
             "test_phase4_skills_frameworks_audit.py",
             "test_track_c_p2_skills_frameworks_models.py",
+            "test_v3_feishu_ws_and_p0_queue.py",
         ),
     ),
     (
@@ -575,6 +587,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_phase4_skills_frameworks_audit.py",
             "test_track_c_p2_skills_frameworks_models.py",
             "test_v2_track_d_skills_mcp_and_ops.py",
+            "test_v3_feishu_ws_and_p0_queue.py",
         ),
     ),
     ("app/research_web/integrations/", ("test_integration_coordinator.py",)),
@@ -634,6 +647,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_track_c_p2_skills_frameworks_models.py",
             "test_v2_track_d_skills_mcp_and_ops.py",
+            "test_v3_feishu_ws_and_p0_queue.py",
         ),
     ),
     (

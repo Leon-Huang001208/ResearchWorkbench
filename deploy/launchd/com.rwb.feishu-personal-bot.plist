@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PYTHONUNBUFFERED</key>
+		<string>1</string>
+		<key>RWB_RESEARCH_LAKE_ROOT</key>
+		<string>/Volumes/WorkDisk/Data/RWB/a_share_research_lake</string>
+		<key>RWB_RESEARCH_WIKI_ROOT</key>
+		<string>/Volumes/WorkDisk/Data/RWB/research-wiki</string>
+	</dict>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>Label</key>
+	<string>com.rwb.feishu-personal-bot</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/leon/.research-workbench/current/.venv/bin/python</string>
+		<string>/Users/leon/.research-workbench/current/scripts/feishu_personal_bot.py</string>
+		<string>--lake-root</string>
+		<string>/Volumes/WorkDisk/Data/RWB/a_share_research_lake</string>
+		<string>--wiki-root</string>
+		<string>/Volumes/WorkDisk/Data/RWB/research-wiki</string>
+	</array>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>StandardErrorPath</key>
+	<string>/Volumes/WorkDisk/Data/RWB/a_share_research_lake/runs/ops_logs/feishu_personal_bot.err.log</string>
+	<key>StandardOutPath</key>
+	<string>/Volumes/WorkDisk/Data/RWB/a_share_research_lake/runs/ops_logs/feishu_personal_bot.out.log</string>
+	<key>ThrottleInterval</key>
+	<integer>15</integer>
+	<key>WorkingDirectory</key>
+	<string>/Users/leon/.research-workbench/current</string>
+</dict>
+</plist>
