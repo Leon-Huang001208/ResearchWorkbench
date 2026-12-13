@@ -1488,13 +1488,22 @@ class LocalDataReader:
         if not raw_rows:
             return None
 
-        mapped_source = _map_lake_source(str(raw_rows[0]["source"]))
-        if exact_source is not None and mapped_source != exact_source:
+        row_sources = {_map_lake_source(str(r["source"])) for r in raw_rows}
+        if exact_source is not None and row_sources != {exact_source}:
             return None
-        if allowed_sources is not None and mapped_source not in allowed_sources:
+        if allowed_sources is not None and not row_sources.issubset(allowed_sources):
             return None
+        mapped_source = (
+            exact_source
+            if exact_source is not None
+            else _map_lake_source(str(raw_rows[-1]["source"]))
+        )
         if query.required_semantics == RAW_STOCK_SEMANTICS:
-            if asset_type != "stock" or adj != "none" or mapped_source not in _CN_STOCK_VERIFIED_SOURCES:
+            if (
+                asset_type != "stock"
+                or adj != "none"
+                or not row_sources.issubset(_CN_STOCK_VERIFIED_SOURCES)
+            ):
                 return None
             try:
                 cn_stock_identity(asset)
@@ -1738,11 +1747,44 @@ class LocalDataReader:
             asset = str(params.get("asset", "")).strip().upper()
             if not asset:
                 return None
+
+            raw_stmts = params.get("statements")
+            req_stmts: set[str] = set()
+            if isinstance(raw_stmts, str) and raw_stmts.strip():
+                req_stmts.add(raw_stmts.strip())
+            elif isinstance(raw_stmts, (list, tuple, set)):
+                req_stmts = {str(s).strip() for s in raw_stmts if str(s).strip()}
+            ds_param = str(params.get("dataset") or "").strip()
+            if ds_param:
+                req_stmts.add(ds_param)
+
+            raw_periods = params.get("periods")
+            req_periods: set[str] = set()
+            if isinstance(raw_periods, str) and raw_periods.strip():
+                req_periods.add(normalize_date_str(raw_periods.strip()))
+            elif isinstance(raw_periods, (list, tuple, set)):
+                req_periods = {
+                    normalize_date_str(str(p).strip())
+                    for p in raw_periods
+                    if str(p).strip()
+                }
+
+            req_schema = str(params.get("schema_version") or "").strip() or None
+
             clauses = ["symbol = ?"]
             sql_params = [asset]
             if as_of_day is not None:
                 clauses.append("available_at <= ?")
                 sql_params.append(as_of_day)
+            if req_stmts:
+                ordered_stmts = sorted(req_stmts)
+                clauses.append(f"report_type IN ({','.join(['?'] * len(ordered_stmts))})")
+                sql_params.extend(ordered_stmts)
+            if req_periods:
+                ordered_periods = sorted(req_periods)
+                clauses.append(f"business_date IN ({','.join(['?'] * len(ordered_periods))})")
+                sql_params.extend(ordered_periods)
+
             rows_db = conn.execute(
                 f"""
                 SELECT symbol, business_date, available_at, pit_basis, report_type,
@@ -1757,11 +1799,41 @@ class LocalDataReader:
             ).fetchall()
             if not rows_db:
                 return None
-            mapped_source = _map_lake_source(str(rows_db[0]["source"]))
-            if exact_source is not None and mapped_source != exact_source:
+
+            row_sources = {_map_lake_source(str(r["source"])) for r in rows_db}
+            if exact_source is not None and row_sources != {exact_source}:
                 return None
-            if allowed_sources is not None and mapped_source not in allowed_sources:
+            if allowed_sources is not None and not row_sources.issubset(allowed_sources):
                 return None
+            mapped_source = (
+                exact_source
+                if exact_source is not None
+                else _map_lake_source(str(rows_db[-1]["source"]))
+            )
+
+            found_stmts = {str(r["report_type"]) for r in rows_db}
+            found_periods = {str(r["business_date"]) for r in rows_db}
+            found_pairs = {(str(r["report_type"]), str(r["business_date"])) for r in rows_db}
+            if req_stmts and not req_stmts.issubset(found_stmts):
+                return None
+            if req_periods and not req_periods.issubset(found_periods):
+                return None
+            if req_stmts and req_periods:
+                required_pairs = {(s, p) for s in req_stmts for p in req_periods}
+                if not required_pairs.issubset(found_pairs):
+                    return None
+
+            schema_version: str | None = None
+            if mapped_source == "baostock":
+                if found_stmts == {"cash_flow"}:
+                    schema_version = CASH_FLOW_SCHEMA
+                elif found_stmts.issubset({"profit", "profitability", "growth", "dividend"}):
+                    schema_version = BAOSTOCK_FINANCIAL_SCHEMA
+            elif mapped_source == "akshare" and found_stmts == {"income_statement"}:
+                schema_version = SINA_FINANCIAL_SCHEMA
+            if req_schema is not None and schema_version != req_schema:
+                return None
+
             out_rows = [
                 {
                     "asset": str(r["symbol"]),
@@ -1780,6 +1852,16 @@ class LocalDataReader:
                 for r in rows_db
             ]
             raw_bytes = [canonical_json_bytes(out_rows)]
+            metadata: dict[str, Any] = {
+                "local_store_hit": True,
+                "unified_lake_hit": True,
+                "local_store_dataset_id": "unified_lake.financial_records_pit",
+                "availability_basis": str(rows_db[0]["pit_basis"] or "official_release"),
+                "historical_point_in_time": True,
+                "quality_accepted": True,
+            }
+            if schema_version is not None:
+                metadata["schema_version"] = schema_version
             res = providers.Result(
                 rows=out_rows,
                 raw=raw_bytes,
@@ -1792,14 +1874,7 @@ class LocalDataReader:
                 as_of=max((r["report_period"] for r in out_rows), default=None),
                 raw_bytes=sum(len(b) for b in raw_bytes),
                 provider_id=mapped_source,
-                metadata={
-                    "local_store_hit": True,
-                    "unified_lake_hit": True,
-                    "local_store_dataset_id": "unified_lake.financial_records_pit",
-                    "availability_basis": str(rows_db[0]["pit_basis"] or "official_release"),
-                    "historical_point_in_time": True,
-                    "quality_accepted": True,
-                },
+                metadata=metadata,
             )
             return LocalReadThroughPlan(status="complete", local_result=res, source=mapped_source)
 

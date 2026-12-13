@@ -150,8 +150,10 @@ def _fetch_incremental_bars_and_factors_sina(
     symbol: str,
     start_date: str,
     end_date: str,
+    *,
+    prev_db_cum_factor: float = 1.0,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Fetch incremental raw bars + adjustment factor ratio from AKShare Sina (`stock_zh_a_hist_sina`)."""
+    """Fetch incremental raw bars + chained cumulative adjustment factors from AKShare Sina (`stock_zh_a_hist_sina`)."""
     import akshare as ak
 
     code, exch = symbol.split(".", 1)
@@ -180,6 +182,7 @@ def _fetch_incremental_bars_and_factors_sina(
     factors: list[dict[str, Any]] = []
     prev_c: float | None = None
     prev_af: float | None = None
+    running_cum = float(prev_db_cum_factor) if (prev_db_cum_factor and prev_db_cum_factor > 0) else 1.0
     src_tag = "akshare_sina_bj" if exch == "BJ" else "akshare"
     for _, r in df.iterrows():
         dt = str(r["date"])[:10]
@@ -215,20 +218,26 @@ def _fetch_incremental_bars_and_factors_sina(
         qfq_c = qfq_map.get(dt)
         if qfq_c is not None and c > 0:
             af = qfq_c / c
-            if prev_af is not None and abs(af - prev_af) > 1e-6:
-                factors.append(
-                    {
-                        "symbol": symbol,
-                        "trade_date": dt,
-                        "adj_factor": af,
-                        "cum_factor": af / prev_af if prev_af > 0 else 1.0,
-                        "ex_div_date": dt,
-                        "factor_contract": "sina_qfq_ratio_v1",
-                        "available_at": dt,
-                        "pit_basis": "vendor_native",
-                        "source": src_tag,
-                    }
-                )
+            if prev_af is not None and prev_af > 0 and prev_c is not None and prev_c > 0:
+                # Sina rounds qfq close to 0.01 CNY, introducing <= 0.01/price daily rounding jitter.
+                # Require a genuine step jump above rounding noise before recording an ex-div event.
+                rounding_tol = max(1e-4, 0.015 / min(c, prev_c))
+                if abs(af - prev_af) > rounding_tol:
+                    step_ratio = af / prev_af
+                    running_cum = running_cum * step_ratio
+                    factors.append(
+                        {
+                            "symbol": symbol,
+                            "trade_date": dt,
+                            "adj_factor": af,
+                            "cum_factor": running_cum,
+                            "ex_div_date": dt,
+                            "factor_contract": "sina_qfq_ratio_v1",
+                            "available_at": dt,
+                            "pit_basis": "vendor_native",
+                            "source": src_tag,
+                        }
+                    )
             prev_af = af
         prev_c = c
     return bars, factors
@@ -542,18 +551,37 @@ def run_incremental_10_stock_e2e(
         source_used = "akshare_sina_fallback"
         log.warning("baostock_unavailable_falling_back_to_sina reason=%s", bs_login_msg)
 
+    # Look up prior cumulative factor strictly before window start so incremental step factors chain monotonically
+    prev_cum_map: dict[str, float] = {}
+    with connect_research(db_path=live_db, readonly=True) as ro:
+        for sym in cohort_syms:
+            row_prev = ro.execute(
+                """
+                SELECT cum_factor FROM adjustment_factors
+                WHERE symbol = ? AND trade_date < ?
+                ORDER BY trade_date DESC LIMIT 1
+                """,
+                (sym, start_str),
+            ).fetchone()
+            prev_cum_map[sym] = float(row_prev["cum_factor"]) if (row_prev and row_prev["cum_factor"]) else 1.0
+
     try:
         for sym in cohort_syms:
             try:
+                prev_db_cum = prev_cum_map.get(sym, 1.0)
                 if sym.endswith(".BJ") or not bs_logged_in:
-                    bars, facs = _fetch_incremental_bars_and_factors_sina(sym, start_str, end_str)
+                    bars, facs = _fetch_incremental_bars_and_factors_sina(
+                        sym, start_str, end_str, prev_db_cum_factor=prev_db_cum
+                    )
                     fetched_bars[sym] = bars
                     fetched_factors[sym] = facs
                     fetched_fins[sym] = []
                 else:
                     bars, facs, fins = _fetch_incremental_bars_and_factors_bs(sym, start_str, end_str)
                     if not bars:
-                        bars, facs = _fetch_incremental_bars_and_factors_sina(sym, start_str, end_str)
+                        bars, facs = _fetch_incremental_bars_and_factors_sina(
+                            sym, start_str, end_str, prev_db_cum_factor=prev_db_cum
+                        )
                     fetched_bars[sym] = bars
                     fetched_factors[sym] = facs
                     fetched_fins[sym] = fins

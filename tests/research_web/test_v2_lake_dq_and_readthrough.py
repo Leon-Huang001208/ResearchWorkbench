@@ -655,3 +655,277 @@ def test_f9_api_and_mcp_harness_same_contract_on_v2_lake(
 
     assert f9_resp["as_of_date"] == mcp_resp["as_of_date"] == dh_plan.local_result.rows[-1]["date"] == "2026-12-12"
     assert f9_resp["close"] == mcp_resp["close"] == round(dh_plan.local_result.rows[-1]["close"], 2)
+
+
+# ---------------------------------------------------------------------------
+# 7. Cold-Start Review Regressions:
+#    - Sina incremental cum_factor chaining + rounding-noise suppression
+#    - Dynamic QFQ in SQLite stock_daily_bars compat view after new ex-div
+#    - LocalDataReader financials statements/periods/schema_version filtering
+#    - LocalDataReader bars_daily exact_source / allowed_sources across all rows
+# ---------------------------------------------------------------------------
+
+
+def test_sina_incremental_cum_factor_chaining_and_dynamic_compat_views(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+    import types
+
+    from research_engine.ingest.incremental_pipeline import _fetch_incremental_bars_and_factors_sina
+
+    # Mock akshare.stock_zh_a_hist_sina with:
+    # - Day 1 (12-09) & Day 2 (12-10): pre-ex-div with realistic 0.01 CNY qfq rounding jitter
+    # - Day 3 (12-11): real 20% ex-div event (raw close drops 100 -> 80, qfq stays 80 -> ratio jumps 0.80 -> 1.00)
+    raw_df = pd.DataFrame(
+        [
+            {"date": "2026-12-09", "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 1000.0, "amount": 100000.0, "turnover": 0.01},
+            {"date": "2026-12-10", "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 1000.0, "amount": 100000.0, "turnover": 0.01},
+            {"date": "2026-12-11", "open": 80.0, "high": 81.0, "low": 79.0, "close": 80.0, "volume": 1200.0, "amount": 96000.0, "turnover": 0.012},
+        ]
+    )
+    qfq_df = pd.DataFrame(
+        [
+            {"date": "2026-12-09", "close": 80.00},
+            {"date": "2026-12-10", "close": 80.01},  # +0.01 CNY rounding jitter -> must NOT emit spurious factor
+            {"date": "2026-12-11", "close": 80.00},  # genuine ex-div jump: af 0.8001 -> 1.0000
+        ]
+    )
+    fake_ak = types.SimpleNamespace(
+        stock_zh_a_hist_sina=lambda symbol, start_date, end_date, adjust="": (
+            qfq_df.copy() if adjust == "qfq" else raw_df.copy()
+        )
+    )
+    monkeypatch.setitem(sys.modules, "akshare", fake_ak)
+
+    bars, facs = _fetch_incremental_bars_and_factors_sina(
+        "600519.SH", "2026-12-09", "2026-12-11", prev_db_cum_factor=8.0
+    )
+    assert len(bars) == 3
+    # Only the genuine ex-div date is recorded (rounding jitter on 12-10 is suppressed)
+    assert len(facs) == 1
+    assert facs[0]["trade_date"] == "2026-12-11"
+    # Chained off prev_db_cum_factor=8.0 (approx 10.0, NEVER unchained ~1.25)
+    expected_cum = 8.0 * (1.0 / (80.01 / 100.0))
+    assert facs[0]["cum_factor"] == pytest.approx(expected_cum, rel=1e-9)
+    assert facs[0]["cum_factor"] > 9.9
+
+    # Now verify SQLite stock_daily_bars compat view dynamically rescales pre-ex-div rows!
+    lake_root = tmp_path / "lake_exdiv"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "knowledge.sqlite3")
+    with connect_research(db_path) as conn:
+        conn.execute(
+            "INSERT INTO dim_assets(symbol, code, name, asset_type, exchange, board_type, as_of_date, source) VALUES ('600519.SH', '600519', '贵州茅台', 'stock', 'SH', 'MAIN', '2026-12-11', 'test')"
+        )
+        # Historical baseline factor BEFORE new ex-div: cum_factor = 8.0, stored adj_factor was 1.0 before 12-11!
+        conn.execute(
+            """
+            INSERT INTO adjustment_factors
+            (symbol, trade_date, adj_factor, cum_factor, ex_div_date, factor_contract, available_at, pit_basis, source)
+            VALUES ('600519.SH', '2026-01-02', 1.0, 8.0, '2026-01-02', 'baostock_fore_v1', '2026-01-02', 'vendor_native', 'baostock')
+            """
+        )
+        # Insert historical + new ex-div bars and the new chained factor (WITHOUT touching 2026-01-02 adj_factor!)
+        for b in bars:
+            conn.execute(
+                """
+                INSERT INTO bars_daily_raw
+                (symbol, trade_date, asset_type, open, high, low, close, volume, amount, available_at, pit_basis, source)
+                VALUES (?, ?, 'stock', ?, ?, ?, ?, ?, ?, ?, 'vendor_native', 'baostock')
+                """,
+                (b["symbol"], b["trade_date"], b["open"], b["high"], b["low"], b["close"], b["volume"], b["amount"], b["available_at"]),
+            )
+        conn.execute(
+            """
+            INSERT INTO adjustment_factors
+            (symbol, trade_date, adj_factor, cum_factor, ex_div_date, factor_contract, available_at, pit_basis, source)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'vendor_native', 'akshare')
+            """,
+            (
+                facs[0]["symbol"],
+                facs[0]["trade_date"],
+                facs[0]["adj_factor"],
+                facs[0]["cum_factor"],
+                facs[0]["ex_div_date"],
+                facs[0]["factor_contract"],
+                facs[0]["available_at"],
+            ),
+        )
+        view_rows = conn.execute(
+            "SELECT trade_date, close, adj_factor, close_qfq FROM stock_daily_bars WHERE symbol='600519.SH' ORDER BY trade_date ASC"
+        ).fetchall()
+
+    assert len(view_rows) == 3
+    # Pre-ex-div 12-09 & 12-10 must be dynamically scaled down by 8.0 / expected_cum (~0.8001), NOT left at 1.0 * 100 = 100!
+    assert view_rows[0]["adj_factor"] == pytest.approx(8.0 / expected_cum, rel=1e-9)
+    assert view_rows[0]["close_qfq"] == pytest.approx(80.01, abs=1e-6)
+    assert view_rows[1]["close_qfq"] == pytest.approx(80.01, abs=1e-6)
+    # Ex-div day 12-11 must have adj_factor = 1.0 and close_qfq = 80.0
+    assert view_rows[2]["adj_factor"] == pytest.approx(1.0, rel=1e-9)
+    assert view_rows[2]["close_qfq"] == pytest.approx(80.0, abs=1e-6)
+
+    # Confirm DataHub LocalDataReader dynamic QFQ matches SQLite compat view identically
+    reader = LocalDataReader(lake_root=lake_root, enabled=True, require_workdisk=False)
+    plan = reader.plan_read_through(
+        BusinessQuery(
+            capability="market_bars",
+            parameters={
+                "asset": "600519.SH",
+                "asset_type": "stock",
+                "frequency": "daily",
+                "adjustment": "qfq",
+                "start_date": "2026-12-09",
+                "end_date": "2026-12-11",
+            },
+        )
+    )
+    assert plan is not None and plan.status == "complete"
+    assert [round(r["close"], 4) for r in plan.local_result.rows] == [
+        round(view_rows[0]["close_qfq"], 4),
+        round(view_rows[1]["close_qfq"], 4),
+        round(view_rows[2]["close_qfq"], 4),
+    ]
+
+
+def test_local_data_reader_financials_filters_and_bars_all_row_source_check(tmp_path: Path) -> None:
+    lake_root = tmp_path / "lake_filters"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "knowledge.sqlite3")
+
+    with connect_research(db_path) as conn:
+        conn.execute(
+            "INSERT INTO dim_assets(symbol, code, name, asset_type, exchange, board_type, as_of_date, source) VALUES ('600519.SH', '600519', '贵州茅台', 'stock', 'SH', 'MAIN', '2026-12-11', 'test')"
+        )
+        for d in ("2026-12-09", "2026-12-10"):
+            conn.execute(
+                "INSERT INTO trading_calendar(market, trade_date, is_trading_day, source) VALUES ('CN', ?, 1, 'test')",
+                (d,),
+            )
+        # Mixed-source bar window: day 1 baostock, day 2 akshare
+        conn.execute(
+            """
+            INSERT INTO bars_daily_raw
+            (symbol, trade_date, asset_type, open, high, low, close, volume, amount, available_at, pit_basis, source)
+            VALUES
+              ('600519.SH', '2026-12-09', 'stock', 1500, 1510, 1495, 1505, 1000, 1505000, '2026-12-09', 'vendor_native', 'baostock'),
+              ('600519.SH', '2026-12-10', 'stock', 1505, 1520, 1500, 1515, 1100, 1666500, '2026-12-10', 'vendor_native', 'akshare')
+            """
+        )
+        # Financials: only 'profit' for 2025-12-31 and 2026-03-31 (NO cash_flow, NO 2026-06-30)
+        conn.execute(
+            """
+            INSERT INTO financial_records_pit
+            (symbol, business_date, available_at, pit_basis, report_type, metric_key, roe_avg, net_profit, source)
+            VALUES
+              ('600519.SH', '2025-12-31', '2026-04-02', 'official_release', 'profit', 'summary', 32.0, 86000000000.0, 'baostock'),
+              ('600519.SH', '2026-03-31', '2026-04-28', 'official_release', 'profit', 'summary', 10.5, 26000000000.0, 'baostock')
+            """
+        )
+
+    reader = LocalDataReader(lake_root=lake_root, enabled=True, require_workdisk=False)
+
+    # 1. Mixed-source bar window must reject exact_source="baostock" and allowed_sources={"baostock"}
+    bar_q_exact = BusinessQuery(
+        capability="market_bars",
+        source="baostock",
+        parameters={
+            "asset": "600519.SH",
+            "asset_type": "stock",
+            "frequency": "daily",
+            "adjustment": "none",
+            "start_date": "2026-12-09",
+            "end_date": "2026-12-10",
+        },
+    )
+    assert reader.plan_read_through(bar_q_exact) is None
+
+    bar_q_auto = BusinessQuery(
+        capability="market_bars",
+        parameters={
+            "asset": "600519.SH",
+            "asset_type": "stock",
+            "frequency": "daily",
+            "adjustment": "none",
+            "start_date": "2026-12-09",
+            "end_date": "2026-12-10",
+        },
+    )
+    assert reader.plan_read_through(bar_q_auto, allowed_sources={"baostock"}) is None
+    plan_both = reader.plan_read_through(bar_q_auto, allowed_sources={"baostock", "akshare"})
+    assert plan_both is not None and plan_both.status == "complete" and len(plan_both.local_result.rows) == 2
+
+    # 2. Financials: exact matching statements & periods hit with proper schema_version
+    fin_hit = reader.plan_read_through(
+        BusinessQuery(
+            capability="financials",
+            parameters={
+                "asset": "600519.SH",
+                "statements": ["profit"],
+                "periods": ["2025-12-31"],
+            },
+        )
+    )
+    assert fin_hit is not None and fin_hit.status == "complete"
+    assert len(fin_hit.local_result.rows) == 1
+    assert fin_hit.local_result.rows[0]["report_period"] == "2025-12-31"
+    from app.research_web.local_store.reader import BAOSTOCK_FINANCIAL_SCHEMA
+
+    assert fin_hit.local_result.metadata.get("schema_version") == BAOSTOCK_FINANCIAL_SCHEMA
+
+    # 3. Financials: missing statement (cash_flow) or partial statements MUST return None (fallback upstream)
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="financials",
+                parameters={"asset": "600519.SH", "statements": ["cash_flow"]},
+            )
+        )
+        is None
+    )
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="financials",
+                parameters={"asset": "600519.SH", "statements": ["profit", "cash_flow"]},
+            )
+        )
+        is None
+    )
+
+    # 4. Financials: missing requested period MUST return None
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="financials",
+                parameters={
+                    "asset": "600519.SH",
+                    "statements": ["profit"],
+                    "periods": ["2025-12-31", "2026-06-30"],
+                },
+            )
+        )
+        is None
+    )
+
+    # 5. Financials: mismatched statement (income_statement) or exact source mismatch MUST return None
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="financials",
+                parameters={"asset": "600519.SH", "statements": ["income_statement"]},
+            )
+        )
+        is None
+    )
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="financials",
+                source="akshare",
+                parameters={"asset": "600519.SH", "statements": ["profit"], "periods": ["2025-12-31"]},
+            )
+        )
+        is None
+    )

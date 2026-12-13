@@ -1047,15 +1047,37 @@ SELECT
     b.ps_ttm,
     b.is_st,
     COALESCE(
-        (SELECT a.adj_factor FROM adjustment_factors a
-         WHERE a.symbol = b.symbol AND a.trade_date <= b.trade_date
-         ORDER BY a.trade_date DESC LIMIT 1),
+        COALESCE(
+            (SELECT a.cum_factor FROM adjustment_factors a
+             WHERE a.symbol = b.symbol AND a.trade_date <= b.trade_date
+             ORDER BY a.trade_date DESC LIMIT 1),
+            (SELECT a_first.cum_factor FROM adjustment_factors a_first
+             WHERE a_first.symbol = b.symbol
+             ORDER BY a_first.trade_date ASC LIMIT 1)
+        )
+        / NULLIF(
+            (SELECT a_latest.cum_factor FROM adjustment_factors a_latest
+             WHERE a_latest.symbol = b.symbol
+             ORDER BY a_latest.trade_date DESC LIMIT 1),
+            0.0
+        ),
         1.0
     ) AS adj_factor,
     b.close * COALESCE(
-        (SELECT a.adj_factor FROM adjustment_factors a
-         WHERE a.symbol = b.symbol AND a.trade_date <= b.trade_date
-         ORDER BY a.trade_date DESC LIMIT 1),
+        COALESCE(
+            (SELECT a.cum_factor FROM adjustment_factors a
+             WHERE a.symbol = b.symbol AND a.trade_date <= b.trade_date
+             ORDER BY a.trade_date DESC LIMIT 1),
+            (SELECT a_first.cum_factor FROM adjustment_factors a_first
+             WHERE a_first.symbol = b.symbol
+             ORDER BY a_first.trade_date ASC LIMIT 1)
+        )
+        / NULLIF(
+            (SELECT a_latest.cum_factor FROM adjustment_factors a_latest
+             WHERE a_latest.symbol = b.symbol
+             ORDER BY a_latest.trade_date DESC LIMIT 1),
+            0.0
+        ),
         1.0
     ) AS close_qfq,
     b.source
@@ -1220,6 +1242,31 @@ def seed_data_catalog(conn: sqlite3.Connection) -> None:
     )
 
 
+LEGACY_COMPAT_VIEW_NAMES: tuple[str, ...] = (
+    "stock_universe",
+    "stock_daily_bars",
+    "index_daily_bars",
+    "financials_pit",
+    "holder_count_pit",
+    "dragon_tiger_pit",
+)
+
+
+def refresh_legacy_compat_views(conn: sqlite3.Connection) -> bool:
+    """Recreate legacy compatibility views when none of the legacy names are physical tables."""
+    if any(_table_exists_as_table(conn, name) for name in LEGACY_COMPAT_VIEW_NAMES):
+        return False
+    for name in LEGACY_COMPAT_VIEW_NAMES:
+        row = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='view' AND name=?",
+            (name,),
+        ).fetchone()
+        if row is not None:
+            conn.execute(f'DROP VIEW IF EXISTS "{name}"')
+    conn.executescript(LEGACY_COMPAT_VIEWS_SQL)
+    return True
+
+
 def ensure_databases(
     db_path: Path = DB_PATH,
     knowledge_path: Path = KNOWLEDGE_DB_PATH,
@@ -1237,17 +1284,8 @@ def ensure_databases(
             _ensure_column(conn, "macro_series_pit", "frequency", "TEXT")
             _ensure_column(conn, "macro_series_pit", "release_lag_days", "INTEGER")
         if create_legacy_views:
-            # Only create views if the legacy physical tables do not already exist
-            legacy_names = (
-                "stock_universe",
-                "stock_daily_bars",
-                "index_daily_bars",
-                "financials_pit",
-                "holder_count_pit",
-                "dragon_tiger_pit",
-            )
-            if not any(_table_exists_as_table(conn, name) for name in legacy_names):
-                conn.executescript(LEGACY_COMPAT_VIEWS_SQL)
+            # Refresh views only when legacy names are not physical tables
+            refresh_legacy_compat_views(conn)
         seed_data_catalog(conn)
         conn.commit()
     with sqlite3.connect(knowledge_path, timeout=60.0) as conn:

@@ -148,6 +148,14 @@ def _register_duckdb_compat_views(con_duck: Any) -> None:
     """)
     con_duck.execute("""
         CREATE OR REPLACE VIEW stock_daily_bars AS
+        WITH factor_bounds AS (
+            SELECT
+                symbol,
+                arg_min(cum_factor, trade_date) AS first_cum_factor,
+                arg_max(cum_factor, trade_date) AS latest_cum_factor
+            FROM adjustment_factors
+            GROUP BY symbol
+        )
         SELECT
             b.symbol,
             b.trade_date,
@@ -165,12 +173,20 @@ def _register_duckdb_compat_views(con_duck: Any) -> None:
             b.pb_mrq,
             b.ps_ttm,
             b.is_st,
-            COALESCE(a.adj_factor, 1.0) AS adj_factor,
-            b.close * COALESCE(a.adj_factor, 1.0) AS close_qfq,
+            COALESCE(
+                COALESCE(a.cum_factor, f.first_cum_factor) / NULLIF(f.latest_cum_factor, 0.0),
+                1.0
+            ) AS adj_factor,
+            b.close * COALESCE(
+                COALESCE(a.cum_factor, f.first_cum_factor) / NULLIF(f.latest_cum_factor, 0.0),
+                1.0
+            ) AS close_qfq,
             b.source
         FROM bars_daily_raw b
         ASOF LEFT JOIN adjustment_factors a
             ON b.symbol = a.symbol AND b.trade_date >= a.trade_date
+        LEFT JOIN factor_bounds f
+            ON b.symbol = f.symbol
         WHERE b.asset_type = 'stock';
     """)
     con_duck.execute("""
