@@ -182,7 +182,9 @@ def _fetch_incremental_bars_and_factors_sina(
     factors: list[dict[str, Any]] = []
     prev_c: float | None = None
     prev_af: float | None = None
-    running_cum = float(prev_db_cum_factor) if (prev_db_cum_factor and prev_db_cum_factor > 0) else 1.0
+    running_cum = (
+        float(prev_db_cum_factor) if (prev_db_cum_factor and prev_db_cum_factor > 0) else 1.0
+    )
     src_tag = "akshare_sina_bj" if exch == "BJ" else "akshare"
     for _, r in df.iterrows():
         dt = str(r["date"])[:10]
@@ -485,10 +487,7 @@ def _run_poisoned_dq_drill(conn, *, run_id: str, ref_today: date) -> dict[str, A
     )
 
     all_violations = (
-        bar_drill.violations
-        + adj_drill.violations
-        + fin_drill.violations
-        + macro_drill.violations
+        bar_drill.violations + adj_drill.violations + fin_drill.violations + macro_drill.violations
     )
     quarantined = persist_quarantine(conn, all_violations, run_id=run_id)
     rules_hit = sorted({v.rule_id for v in all_violations})
@@ -585,7 +584,9 @@ def run_incremental_10_stock_e2e(
                     fetched_factors[sym] = facs
                     fetched_fins[sym] = []
                 else:
-                    bars, facs, fins = _fetch_incremental_bars_and_factors_bs(sym, start_str, end_str)
+                    bars, facs, fins = _fetch_incremental_bars_and_factors_bs(
+                        sym, start_str, end_str
+                    )
                     if not bars:
                         bars, facs = _fetch_incremental_bars_and_factors_sina(
                             sym, start_str, end_str, prev_db_cum_factor=prev_db_cum
@@ -604,16 +605,51 @@ def run_incremental_10_stock_e2e(
 
     # 2. Apply DQ Firewall, register raw_originals, upsert accepted rows, drill quarantine & sync_gaps backfill
     bar_cols = [
-        "symbol", "trade_date", "asset_type", "open", "high", "low", "close", "preclose",
-        "volume", "amount", "turnover_rate_pct", "pct_chg", "pe_ttm", "pb_mrq", "ps_ttm",
-        "is_st", "available_at", "pit_basis", "source", "extra_json",
+        "symbol",
+        "trade_date",
+        "asset_type",
+        "open",
+        "high",
+        "low",
+        "close",
+        "preclose",
+        "volume",
+        "amount",
+        "turnover_rate_pct",
+        "pct_chg",
+        "pe_ttm",
+        "pb_mrq",
+        "ps_ttm",
+        "is_st",
+        "available_at",
+        "pit_basis",
+        "source",
+        "extra_json",
     ]
     fin_cols = [
-        "symbol", "business_date", "available_at", "pit_basis", "report_type", "metric_key",
-        "value_num", "value_text", "currency", "unit_scale",
-        "roe_avg", "net_profit", "np_margin", "gp_margin", "eps_ttm",
-        "yoy_ni", "yoy_equity", "cash_div_ps", "forecast_type",
-        "forecast_chg_up", "forecast_chg_down", "raw_json", "source",
+        "symbol",
+        "business_date",
+        "available_at",
+        "pit_basis",
+        "report_type",
+        "metric_key",
+        "value_num",
+        "value_text",
+        "currency",
+        "unit_scale",
+        "roe_avg",
+        "net_profit",
+        "np_margin",
+        "gp_margin",
+        "eps_ttm",
+        "yoy_ni",
+        "yoy_equity",
+        "cash_div_ps",
+        "forecast_type",
+        "forecast_chg_up",
+        "forecast_chg_down",
+        "raw_json",
+        "source",
     ]
 
     with lake_write_lock(lake_root):
@@ -634,7 +670,9 @@ def run_incremental_10_stock_e2e(
                 conn,
                 dataset_key="bars_daily_raw:incremental_10",
                 source=source_used,
-                payload_bytes=json.dumps(all_real_bars, ensure_ascii=False, sort_keys=True).encode("utf-8"),
+                payload_bytes=json.dumps(all_real_bars, ensure_ascii=False, sort_keys=True).encode(
+                    "utf-8"
+                ),
                 metadata={
                     "run_id": run_id,
                     "symbols": cohort_syms,
@@ -649,9 +687,7 @@ def run_incremental_10_stock_e2e(
                 previous_factors=prev_factor_map,
             )
             accepted_ex_divs = {
-                (r["symbol"], r["trade_date"])
-                for r in facs_dq.accepted
-                if r.get("ex_div_date")
+                (r["symbol"], r["trade_date"]) for r in facs_dq.accepted if r.get("ex_div_date")
             }
             bars_dq = validate_daily_bars_batch(
                 all_real_bars,
@@ -669,11 +705,26 @@ def run_incremental_10_stock_e2e(
             # Upsert accepted rows while preserving existing valuation fields (pe_ttm/pb_mrq/ps_ttm/is_st) when fallback lacks them
             bar_tuples = [
                 (
-                    r["symbol"], r["trade_date"], r["asset_type"],
-                    r["open"], r["high"], r["low"], r["close"], r.get("preclose"),
-                    r.get("volume"), r.get("amount"), r.get("turnover_rate_pct"), r.get("pct_chg"),
-                    r.get("pe_ttm"), r.get("pb_mrq"), r.get("ps_ttm"), int(r.get("is_st") or 0),
-                    r["available_at"], r.get("pit_basis", "vendor_native"), r["source"], None,
+                    r["symbol"],
+                    r["trade_date"],
+                    r["asset_type"],
+                    r["open"],
+                    r["high"],
+                    r["low"],
+                    r["close"],
+                    r.get("preclose"),
+                    r.get("volume"),
+                    r.get("amount"),
+                    r.get("turnover_rate_pct"),
+                    r.get("pct_chg"),
+                    r.get("pe_ttm"),
+                    r.get("pb_mrq"),
+                    r.get("ps_ttm"),
+                    int(r.get("is_st") or 0),
+                    r["available_at"],
+                    r.get("pit_basis", "vendor_native"),
+                    r["source"],
+                    None,
                 )
                 for r in bars_dq.accepted
             ]
@@ -707,9 +758,19 @@ def run_incremental_10_stock_e2e(
             n_bars_written = len(bar_tuples)
             fac_tuples = [
                 (
-                    r["symbol"], r["trade_date"], r["adj_factor"], r["cum_factor"], r.get("ex_div_date"),
-                    None, None, None, r.get("factor_contract", "baostock_fore_v1"),
-                    r["available_at"], r.get("pit_basis", "vendor_native"), r["source"], None,
+                    r["symbol"],
+                    r["trade_date"],
+                    r["adj_factor"],
+                    r["cum_factor"],
+                    r.get("ex_div_date"),
+                    None,
+                    None,
+                    None,
+                    r.get("factor_contract", "baostock_fore_v1"),
+                    r["available_at"],
+                    r.get("pit_basis", "vendor_native"),
+                    r["source"],
+                    None,
                 )
                 for r in facs_dq.accepted
             ]
@@ -750,11 +811,29 @@ def run_incremental_10_stock_e2e(
                 fin_cols,
                 [
                     (
-                        r["symbol"], r["business_date"], r["available_at"], r["pit_basis"],
-                        r["report_type"], r["metric_key"], r.get("value_num"), None, "CNY", "yuan",
-                        r.get("roe_avg"), r.get("net_profit"), r.get("np_margin"), r.get("gp_margin"),
-                        r.get("eps_ttm"), r.get("yoy_ni"), r.get("yoy_equity"), None, None, None, None,
-                        r.get("raw_json"), r["source"],
+                        r["symbol"],
+                        r["business_date"],
+                        r["available_at"],
+                        r["pit_basis"],
+                        r["report_type"],
+                        r["metric_key"],
+                        r.get("value_num"),
+                        None,
+                        "CNY",
+                        "yuan",
+                        r.get("roe_avg"),
+                        r.get("net_profit"),
+                        r.get("np_margin"),
+                        r.get("gp_margin"),
+                        r.get("eps_ttm"),
+                        r.get("yoy_ni"),
+                        r.get("yoy_equity"),
+                        None,
+                        None,
+                        None,
+                        None,
+                        r.get("raw_json"),
+                        r["source"],
                     )
                     for r in fins_dq.accepted
                 ],
@@ -772,7 +851,11 @@ def run_incremental_10_stock_e2e(
                 )
 
             # Controlled DQ poison drill (verifying all 6 rules quarantine cleanly without touching live data)
-            dq_drill_res = _run_poisoned_dq_drill(conn, run_id=run_id, ref_today=today) if run_dq_drill else None
+            dq_drill_res = (
+                _run_poisoned_dq_drill(conn, run_id=run_id, ref_today=today)
+                if run_dq_drill
+                else None
+            )
 
             # Controlled sync_gaps detection & automatic backfill drill
             gap_drill_res: dict[str, Any] = {"executed": False}
@@ -805,13 +888,26 @@ def run_incremental_10_stock_e2e(
                     bar_cols,
                     [
                         (
-                            target_rec["symbol"], target_rec["trade_date"], target_rec["asset_type"],
-                            target_rec["open"], target_rec["high"], target_rec["low"], target_rec["close"],
-                            target_rec.get("preclose"), target_rec.get("volume"), target_rec.get("amount"),
-                            target_rec.get("turnover_rate_pct"), target_rec.get("pct_chg"),
-                            target_rec.get("pe_ttm"), target_rec.get("pb_mrq"), target_rec.get("ps_ttm"),
-                            int(target_rec.get("is_st") or 0), target_rec["available_at"],
-                            target_rec.get("pit_basis", "vendor_native"), target_rec["source"], None,
+                            target_rec["symbol"],
+                            target_rec["trade_date"],
+                            target_rec["asset_type"],
+                            target_rec["open"],
+                            target_rec["high"],
+                            target_rec["low"],
+                            target_rec["close"],
+                            target_rec.get("preclose"),
+                            target_rec.get("volume"),
+                            target_rec.get("amount"),
+                            target_rec.get("turnover_rate_pct"),
+                            target_rec.get("pct_chg"),
+                            target_rec.get("pe_ttm"),
+                            target_rec.get("pb_mrq"),
+                            target_rec.get("ps_ttm"),
+                            int(target_rec.get("is_st") or 0),
+                            target_rec["available_at"],
+                            target_rec.get("pit_basis", "vendor_native"),
+                            target_rec["source"],
+                            None,
                         )
                     ],
                 )
@@ -859,7 +955,9 @@ def run_incremental_10_stock_e2e(
                             (sym,),
                         ).fetchone()[0]
                     )
-                    update_watermark(conn, f"stock_bars:{sym}", latest_d, total_sym_rows, "ok", f"run={run_id}")
+                    update_watermark(
+                        conn, f"stock_bars:{sym}", latest_d, total_sym_rows, "ok", f"run={run_id}"
+                    )
 
         # 3. Incremental F5 indicators / rolling PIT chips / 42 patterns / dual-level waves refresh
         t_ref = time.monotonic()
@@ -891,7 +989,8 @@ def run_incremental_10_stock_e2e(
                 finished_at=utc_now_iso(),
                 rows_read=len(all_real_bars) + len(all_real_facs) + len(all_real_fins),
                 rows_written=n_bars_written + n_facs_written + n_fins_written,
-                rows_quarantined=real_quarantined + (dq_drill_res["quarantined_count"] if dq_drill_res else 0),
+                rows_quarantined=real_quarantined
+                + (dq_drill_res["quarantined_count"] if dq_drill_res else 0),
                 gaps_detected=real_gaps["gaps_detected"] + (gap_drill_res.get("gaps_detected", 0)),
                 gaps_resolved=gap_drill_res.get("resolved_count", 0),
                 detail={
@@ -1028,7 +1127,9 @@ def run_incremental_10_stock_e2e(
                         "mode": "sqlite_compat_view_only",
                         "f9_mcp_found": v_row is not None,
                         "f9_mcp_as_of": v_row[0] if v_row else None,
-                        "f9_mcp_close": round(float(v_row[2]), 2) if (v_row and v_row[2] is not None) else None,
+                        "f9_mcp_close": (
+                            round(float(v_row[2]), 2) if (v_row and v_row[2] is not None) else None
+                        ),
                         "f9_mcp_waves": int(w_cnt),
                         "close_match": v_row is not None and v_row[2] is not None,
                         "bridge_latency_ms": round((time.monotonic() - t_q) * 1000.0, 2),

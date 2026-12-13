@@ -105,7 +105,9 @@ DataHub 路由层（`app/research_web/datahub/broker.py`）通过声明式规则
 - **圣路易斯联储 FRED（`ext_fred`）**：已接入 `economic_data` 域 `get_economic_series`，提供 `us_dff`（`DFF`）、`us_dgs10`（`DGS10`）、`us_cpi`（`CPIAUCSL`）、`us_unrate`（`UNRATE`）四项美国官方宏观序列（单次最多 366 天，复用原件冻结快照，不声明历史 PIT）。
 - **十域规范工具与四态边界**：10 个业务域、47 项规范工具已全部登记；其中 31 项为 `available`，16 项为 `credential_required`（含 `bond_data` 3 项、`analytics_data` 3 项、`quant_factor_data` 5 项及知丘研报/纪要/公众号/盈利预测等受控机构数据源），0 项 `qa_only`、0 项 `planned`，均保持 fail-closed 缺失声明。
 
-## WorkDisk 本地研究湖 V2（Option-A 统一湖）与 LocalDataReader 读穿
+## WorkDisk 本地化行情仓（local_store）与优先读链路
+
+### V2 Option-A 统一研究湖与 LocalDataReader 读穿
 
 `research_engine/ingest/` 与 `app/research_web/local_store/` 共同构成面向 Mac mini 外置 WorkDisk 的本地化研究仓体系（A 股 PIT 研究湖默认路径 `/Volumes/WorkDisk/Data/RWB/a_share_research_lake`，旧分片行情仓默认路径 `/Volumes/WorkDisk/Data/RWB/market-data`，均强制校验 APFS 与卷 UUID，与 `~/.research-workbench/research-web` 状态目录完全隔离）：
 

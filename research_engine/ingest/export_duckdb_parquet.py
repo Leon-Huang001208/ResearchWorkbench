@@ -76,11 +76,7 @@ LAYER_MAP: dict[str, str] = {
 }
 
 ALL_EXPORT_TABLES: tuple[str, ...] = (
-    STANDARD_ENTITY_TABLES
-    + EXTENDED_ENTITY_TABLES
-    + GOVERNANCE_TABLES
-    + DQ_TABLES
-    + GOLD_TABLES
+    STANDARD_ENTITY_TABLES + EXTENDED_ENTITY_TABLES + GOVERNANCE_TABLES + DQ_TABLES + GOLD_TABLES
 )
 
 
@@ -311,20 +307,24 @@ def export_lake_to_parquet_and_duckdb(
     try:
         with connect_research(db_path=db_path, readonly=True) as sconn:
             has_v2 = _table_exists(sconn, "bars_daily_raw")
-            export_list = list(ALL_EXPORT_TABLES) if has_v2 else [
-                "stock_universe",
-                "stock_daily_bars",
-                "index_daily_bars",
-                "macro_series_pit",
-                "financials_pit",
-                "holder_count_pit",
-                "dragon_tiger_pit",
-                "market_regime_daily",
-                "pattern_events_pit",
-                "waves_dual_level",
-                "pattern_probability_cards",
-                "sync_watermarks",
-            ]
+            export_list = (
+                list(ALL_EXPORT_TABLES)
+                if has_v2
+                else [
+                    "stock_universe",
+                    "stock_daily_bars",
+                    "index_daily_bars",
+                    "macro_series_pit",
+                    "financials_pit",
+                    "holder_count_pit",
+                    "dragon_tiger_pit",
+                    "market_regime_daily",
+                    "pattern_events_pit",
+                    "waves_dual_level",
+                    "pattern_probability_cards",
+                    "sync_watermarks",
+                ]
+            )
             for table in export_list:
                 if not _table_exists(sconn, table):
                     continue

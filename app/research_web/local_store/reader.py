@@ -172,7 +172,9 @@ def _lake_dynamic_adjust_rows(
         tail_cum = step_cum[-1] or 1.0
         qfq_mults = [c / tail_cum for c in step_cum]
 
-    mults = qfq_mults if adj_mode == "qfq" else (step_cum if adj_mode == "hfq" else [1.0] * len(bars))
+    mults = (
+        qfq_mults if adj_mode == "qfq" else (step_cum if adj_mode == "hfq" else [1.0] * len(bars))
+    )
     out: list[dict[str, Any]] = []
     for bar, mult in zip(bars, mults, strict=True):
         row = dict(bar)
@@ -1411,7 +1413,9 @@ class LocalDataReader:
             return _weekday_dates(start_str, end_str)
         # If query extends beyond the calendar watermark (e.g. today), append weekdays after max_cal
         if max_cal is not None and end_str > max_cal:
-            tail_start_d = max(date.fromisoformat(start_str), date.fromisoformat(max_cal) + timedelta(days=1))
+            tail_start_d = max(
+                date.fromisoformat(start_str), date.fromisoformat(max_cal) + timedelta(days=1)
+            )
             if tail_start_d <= date.fromisoformat(end_str):
                 dates.extend(_weekday_dates(tail_start_d.isoformat(), end_str))
         return sorted(set(dates))
@@ -1526,7 +1530,10 @@ class LocalDataReader:
                 """,
                 fac_params,
             ).fetchall()
-            factors = [(str(r["trade_date"]), float(r["adj_factor"]), float(r["cum_factor"])) for r in fac_rows]
+            factors = [
+                (str(r["trade_date"]), float(r["adj_factor"]), float(r["cum_factor"]))
+                for r in fac_rows
+            ]
             bars_dicts = _lake_dynamic_adjust_rows(bars_dicts, factors, adjust=adj, as_of=as_of_day)
             if not bars_dicts:
                 return None
@@ -1615,14 +1622,18 @@ class LocalDataReader:
             for b in bars_dicts
         ]
         raw_bytes = [canonical_json_bytes(out_rows)]
-        fields = dict(_CNY_STOCK_FIELDS) if asset_type == "stock" else {
-            "open": {"unit": "currency_per_share", "currency": "CNY"},
-            "high": {"unit": "currency_per_share", "currency": "CNY"},
-            "low": {"unit": "currency_per_share", "currency": "CNY"},
-            "close": {"unit": "currency_per_share", "currency": "CNY"},
-            "volume": {"unit": "share", "currency": None},
-            "turnover": {"unit": "currency", "currency": "CNY"},
-        }
+        fields = (
+            dict(_CNY_STOCK_FIELDS)
+            if asset_type == "stock"
+            else {
+                "open": {"unit": "currency_per_share", "currency": "CNY"},
+                "high": {"unit": "currency_per_share", "currency": "CNY"},
+                "low": {"unit": "currency_per_share", "currency": "CNY"},
+                "close": {"unit": "currency_per_share", "currency": "CNY"},
+                "volume": {"unit": "share", "currency": None},
+                "turnover": {"unit": "currency", "currency": "CNY"},
+            }
+        )
         as_of_val = (
             query.as_of.astimezone(UTC).isoformat()
             if query.as_of is not None
@@ -1692,7 +1703,9 @@ class LocalDataReader:
 
         if cap == "trading_calendar":
             market = str(params.get("market", "CN")).strip().upper() or "CN"
-            start_d = normalize_date_str(params.get("start_date")) if params.get("start_date") else None
+            start_d = (
+                normalize_date_str(params.get("start_date")) if params.get("start_date") else None
+            )
             end_d = normalize_date_str(params.get("end_date")) if params.get("end_date") else None
             clauses = ["market = ?"]
             sql_params: list[Any] = [market]
@@ -1764,9 +1777,7 @@ class LocalDataReader:
                 req_periods.add(normalize_date_str(raw_periods.strip()))
             elif isinstance(raw_periods, (list, tuple, set)):
                 req_periods = {
-                    normalize_date_str(str(p).strip())
-                    for p in raw_periods
-                    if str(p).strip()
+                    normalize_date_str(str(p).strip()) for p in raw_periods if str(p).strip()
                 }
 
             req_schema = str(params.get("schema_version") or "").strip() or None
@@ -1999,7 +2010,9 @@ class LocalDataReader:
                     chosen_records,
                     expected_dates,
                 ):
-                    result = self._build_provider_result(query, target, chosen_source, chosen_records)
+                    result = self._build_provider_result(
+                        query, target, chosen_source, chosen_records
+                    )
                     if result.rows:
                         return LocalReadThroughPlan(
                             status="complete",
@@ -2018,8 +2031,14 @@ class LocalDataReader:
                     start_str = normalize_date_str(target["start_date"])
                     end_str = normalize_date_str(target["end_date"])
                     cal = self._calendar_dates_from_store(start_str, end_str)
-                    exp_list = cal[0] if (cal is not None and cal[0]) else _weekday_dates(start_str, end_str)
-                    present = {str(r.get("trade_date")) for r in chosen_records if r.get("trade_date")}
+                    exp_list = (
+                        cal[0]
+                        if (cal is not None and cal[0])
+                        else _weekday_dates(start_str, end_str)
+                    )
+                    present = {
+                        str(r.get("trade_date")) for r in chosen_records if r.get("trade_date")
+                    }
                     missing = sorted(set(exp_list) - present)
                     if present and missing and len(missing) < len(exp_list):
                         gap_ranges = _group_contiguous_date_ranges(missing)

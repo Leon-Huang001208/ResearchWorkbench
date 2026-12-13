@@ -239,7 +239,9 @@ def validate_supported_query(query: BusinessQuery, *, storage_read: bool = False
             is_bj_storage = bool(
                 storage_read
                 and isinstance(asset_val, str)
-                and re.fullmatch(r"(?:920|8[0-9]{2}|4[0-9]{2})[0-9]{3}\.BJ", asset_val.strip().upper())
+                and re.fullmatch(
+                    r"(?:920|8[0-9]{2}|4[0-9]{2})[0-9]{3}\.BJ", asset_val.strip().upper()
+                )
             )
             if not is_bj_storage:
                 cn_stock_identity(asset_val)

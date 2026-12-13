@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "根目录 README.md 已涵盖 Research Web 工作台、多用户私网网关、外部 Harness MCP 接入与研究所技能体系。本轮交付离线全 A 股严格 PIT 研究引擎（research_engine/）、17 项实证技能与 33 位大师实证附录、/mcp/harness 的 6 项只读 PIT 查询工具及个股 F9「PIT实证」标签页，未改变产品定位、公开安装入口、依赖锁或运行拓扑，无需修改 README.md。",
-  "reason": "2026-12-13 复核 README.md 与本轮全 A 股 PIT 研究库、/mcp/harness 只读工具及 F9 PIT 实证页交付保持一致。"
+  "summary": "根目录 README.md 已涵盖 Research Web 工作台、DataHub 统一数据调度与本地标准化存储能力。本轮 V2 Track A-P1（M1）在 research_engine/ingest/ 与 app/research_web/local_store/、app/research_web/datahub/ 落地统一本地数据仓（DuckDB+Parquet 19+6 张标准表）、DQ 6 道防毒门与 DataHub 本地读穿缓存，未改变产品定位、公开安装入口、依赖锁或运行拓扑，无需修改 README.md。",
+  "reason": "2026-12-13 复核 README.md 与 V2 Track A-P1（M1）统一本地标准仓、DQ 防毒门及 DataHub 本地读穿交付保持一致。"
 }

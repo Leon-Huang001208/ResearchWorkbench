@@ -92,9 +92,7 @@ def test_v2_schema_19_entity_6_governance_dq_and_canonical_symbols(tmp_path: Pat
     with connect_research(db_path=db, readonly=True) as conn:
         tables = {
             r[0]
-            for r in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            ).fetchall()
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
         }
         for t in STANDARD_ENTITY_TABLES + EXTENDED_ENTITY_TABLES + GOVERNANCE_TABLES + DQ_TABLES:
             assert t in tables, f"missing_table:{t}"
@@ -103,7 +101,16 @@ def test_v2_schema_19_entity_6_governance_dq_and_canonical_symbols(tmp_path: Pat
         bar_cols = {r[1] for r in conn.execute("PRAGMA table_info(bars_daily_raw)").fetchall()}
         assert "adj_factor" not in bar_cols
         assert "close_qfq" not in bar_cols
-        assert {"symbol", "trade_date", "open", "high", "low", "close", "volume", "amount"} <= bar_cols
+        assert {
+            "symbol",
+            "trade_date",
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
+            "amount",
+        } <= bar_cols
 
         # data_catalog is seeded for all 19 + 6 + 6 + 1 = 32 governed tables
         cat_rows = {
@@ -134,10 +141,50 @@ def test_dynamic_qfq_hfq_adjustment_parity_under_1e_8() -> None:
     # Two ex-div events: 2025-06-20 (factor step 0.8 -> 0.9) and 2026-06-20 (0.9 -> 1.0)
     bars = pd.DataFrame(
         [
-            {"symbol": "600519.SH", "trade_date": "2025-06-19", "open": 100.0, "high": 102.0, "low": 99.0, "close": 100.0, "preclose": 99.5, "volume": 1000.0, "amount": 100000.0},
-            {"symbol": "600519.SH", "trade_date": "2025-06-20", "open": 88.8, "high": 90.0, "low": 88.0, "close": 88.88888889, "preclose": 88.88888889, "volume": 1200.0, "amount": 106666.0},
-            {"symbol": "600519.SH", "trade_date": "2026-06-19", "open": 110.0, "high": 112.0, "low": 109.0, "close": 111.11111111, "preclose": 110.0, "volume": 1100.0, "amount": 122222.0},
-            {"symbol": "600519.SH", "trade_date": "2026-06-20", "open": 99.0, "high": 101.0, "low": 98.5, "close": 100.0, "preclose": 100.0, "volume": 1500.0, "amount": 150000.0},
+            {
+                "symbol": "600519.SH",
+                "trade_date": "2025-06-19",
+                "open": 100.0,
+                "high": 102.0,
+                "low": 99.0,
+                "close": 100.0,
+                "preclose": 99.5,
+                "volume": 1000.0,
+                "amount": 100000.0,
+            },
+            {
+                "symbol": "600519.SH",
+                "trade_date": "2025-06-20",
+                "open": 88.8,
+                "high": 90.0,
+                "low": 88.0,
+                "close": 88.88888889,
+                "preclose": 88.88888889,
+                "volume": 1200.0,
+                "amount": 106666.0,
+            },
+            {
+                "symbol": "600519.SH",
+                "trade_date": "2026-06-19",
+                "open": 110.0,
+                "high": 112.0,
+                "low": 109.0,
+                "close": 111.11111111,
+                "preclose": 110.0,
+                "volume": 1100.0,
+                "amount": 122222.0,
+            },
+            {
+                "symbol": "600519.SH",
+                "trade_date": "2026-06-20",
+                "open": 99.0,
+                "high": 101.0,
+                "low": 98.5,
+                "close": 100.0,
+                "preclose": 100.0,
+                "volume": 1500.0,
+                "amount": 150000.0,
+            },
         ]
     )
     factors = pd.DataFrame(
@@ -157,7 +204,9 @@ def test_dynamic_qfq_hfq_adjustment_parity_under_1e_8() -> None:
     assert qfq["amount"].tolist() == [100000.0, 106666.0, 122222.0, 150000.0]
 
     # Historical PIT QFQ anchored at 2025-06-20 (before 2026-06-20 ex-div!)
-    qfq_pit = apply_dynamic_adjustment(bars.iloc[:2], factors.iloc[:2], adjust="qfq", as_of="2025-06-20")
+    qfq_pit = apply_dynamic_adjustment(
+        bars.iloc[:2], factors.iloc[:2], adjust="qfq", as_of="2025-06-20"
+    )
     assert abs(qfq_pit.iloc[0]["close"] - (100.0 * (1.0 / 1.125))) < 1e-8
     assert abs(qfq_pit.iloc[1]["close"] - 88.88888889) < 1e-8
 
@@ -176,36 +225,167 @@ def test_dq_firewall_all_6_hard_rules_and_quarantine(tmp_path: Path) -> None:
     bars_res = validate_daily_bars_batch(
         [
             # Valid MAIN (+9.9%)
-            {"symbol": "600519.SH", "trade_date": "2026-12-11", "asset_type": "stock", "open": 1500, "high": 1650, "low": 1495, "close": 1648, "preclose": 1500, "pct_chg": 9.87, "volume": 1000, "amount": 1.6e6},
+            {
+                "symbol": "600519.SH",
+                "trade_date": "2026-12-11",
+                "asset_type": "stock",
+                "open": 1500,
+                "high": 1650,
+                "low": 1495,
+                "close": 1648,
+                "preclose": 1500,
+                "pct_chg": 9.87,
+                "volume": 1000,
+                "amount": 1.6e6,
+            },
             # DQ1: negative price
-            {"symbol": "600519.SH", "trade_date": "2026-12-10", "asset_type": "stock", "open": -1, "high": 1500, "low": 1490, "close": 1500, "volume": 100, "amount": 1e5},
+            {
+                "symbol": "600519.SH",
+                "trade_date": "2026-12-10",
+                "asset_type": "stock",
+                "open": -1,
+                "high": 1500,
+                "low": 1490,
+                "close": 1500,
+                "volume": 100,
+                "amount": 1e5,
+            },
             # DQ1: low > high
-            {"symbol": "600519.SH", "trade_date": "2026-12-09", "asset_type": "stock", "open": 1500, "high": 1490, "low": 1510, "close": 1500, "volume": 100, "amount": 1e5},
+            {
+                "symbol": "600519.SH",
+                "trade_date": "2026-12-09",
+                "asset_type": "stock",
+                "open": 1500,
+                "high": 1490,
+                "low": 1510,
+                "close": 1500,
+                "volume": 100,
+                "amount": 1e5,
+            },
             # DQ1: negative volume
-            {"symbol": "600519.SH", "trade_date": "2026-12-08", "asset_type": "stock", "open": 1500, "high": 1510, "low": 1490, "close": 1505, "volume": -5, "amount": 1e5},
+            {
+                "symbol": "600519.SH",
+                "trade_date": "2026-12-08",
+                "asset_type": "stock",
+                "open": 1500,
+                "high": 1510,
+                "low": 1490,
+                "close": 1505,
+                "volume": -5,
+                "amount": 1e5,
+            },
             # DQ3: MAIN +18% breach
-            {"symbol": "000001.SZ", "trade_date": "2026-12-11", "asset_type": "stock", "open": 10, "high": 11.8, "low": 10, "close": 11.8, "preclose": 10, "pct_chg": 18.0, "volume": 1000, "amount": 1.1e4},
+            {
+                "symbol": "000001.SZ",
+                "trade_date": "2026-12-11",
+                "asset_type": "stock",
+                "open": 10,
+                "high": 11.8,
+                "low": 10,
+                "close": 11.8,
+                "preclose": 10,
+                "pct_chg": 18.0,
+                "volume": 1000,
+                "amount": 1.1e4,
+            },
             # DQ3: ST +8% breach
-            {"symbol": "000004.SZ", "trade_date": "2026-12-11", "asset_type": "stock", "open": 10, "high": 10.8, "low": 10, "close": 10.8, "preclose": 10, "pct_chg": 8.0, "is_st": 1, "volume": 1000, "amount": 1e4},
+            {
+                "symbol": "000004.SZ",
+                "trade_date": "2026-12-11",
+                "asset_type": "stock",
+                "open": 10,
+                "high": 10.8,
+                "low": 10,
+                "close": 10.8,
+                "preclose": 10,
+                "pct_chg": 8.0,
+                "is_st": 1,
+                "volume": 1000,
+                "amount": 1e4,
+            },
             # Valid ChiNext +19.8% and BJ +29.5%
-            {"symbol": "300308.SZ", "trade_date": "2026-12-11", "asset_type": "stock", "open": 100, "high": 119.8, "low": 99, "close": 119.8, "preclose": 100, "pct_chg": 19.8, "volume": 1000, "amount": 1e5},
-            {"symbol": "920000.BJ", "trade_date": "2026-12-11", "asset_type": "stock", "open": 10, "high": 12.95, "low": 10, "close": 12.95, "preclose": 10, "pct_chg": 29.5, "volume": 1000, "amount": 1.2e4},
+            {
+                "symbol": "300308.SZ",
+                "trade_date": "2026-12-11",
+                "asset_type": "stock",
+                "open": 100,
+                "high": 119.8,
+                "low": 99,
+                "close": 119.8,
+                "preclose": 100,
+                "pct_chg": 19.8,
+                "volume": 1000,
+                "amount": 1e5,
+            },
+            {
+                "symbol": "920000.BJ",
+                "trade_date": "2026-12-11",
+                "asset_type": "stock",
+                "open": 10,
+                "high": 12.95,
+                "low": 10,
+                "close": 12.95,
+                "preclose": 10,
+                "pct_chg": 29.5,
+                "volume": 1000,
+                "amount": 1.2e4,
+            },
             # DQ6: duplicate PK for 600519.SH on 2026-12-11
-            {"symbol": "600519.SH", "trade_date": "2026-12-11", "asset_type": "stock", "open": 1500, "high": 1650, "low": 1495, "close": 1648, "preclose": 1500, "pct_chg": 9.87, "volume": 1000, "amount": 1.6e6},
+            {
+                "symbol": "600519.SH",
+                "trade_date": "2026-12-11",
+                "asset_type": "stock",
+                "open": 1500,
+                "high": 1650,
+                "low": 1495,
+                "close": 1648,
+                "preclose": 1500,
+                "pct_chg": 9.87,
+                "volume": 1000,
+                "amount": 1.6e6,
+            },
         ],
-        board_map={"600519.SH": "MAIN", "000001.SZ": "MAIN", "000004.SZ": "ST", "300308.SZ": "CHINEXT", "920000.BJ": "BJ"},
+        board_map={
+            "600519.SH": "MAIN",
+            "000001.SZ": "MAIN",
+            "000004.SZ": "ST",
+            "300308.SZ": "CHINEXT",
+            "920000.BJ": "BJ",
+        },
         today=ref_today,
     )
     assert len(bars_res.accepted) == 3
     assert bars_res.duplicate_pks == 1
-    assert {v.rule_id for v in bars_res.violations} == {"DQ1_PRICE_VOLUME", "DQ3_LIMIT_BREACH", "DQ6_PK_CALENDAR"}
+    assert {v.rule_id for v in bars_res.violations} == {
+        "DQ1_PRICE_VOLUME",
+        "DQ3_LIMIT_BREACH",
+        "DQ6_PK_CALENDAR",
+    }
 
     # DQ2: non-ex-div jump rejected, ex-div jump accepted
     adj_res = validate_adjustment_factors_batch(
         [
-            {"symbol": "600519.SH", "trade_date": "2026-06-18", "adj_factor": 0.95, "cum_factor": 1.0, "ex_div_date": None},
-            {"symbol": "600519.SH", "trade_date": "2026-06-19", "adj_factor": 1.05, "cum_factor": 1.105, "ex_div_date": None},  # 10.5% jump without ex_div -> REJECT
-            {"symbol": "600519.SH", "trade_date": "2026-06-20", "adj_factor": 1.00, "cum_factor": 1.0526, "ex_div_date": "2026-06-20"},  # valid ex_div -> ACCEPT
+            {
+                "symbol": "600519.SH",
+                "trade_date": "2026-06-18",
+                "adj_factor": 0.95,
+                "cum_factor": 1.0,
+                "ex_div_date": None,
+            },
+            {
+                "symbol": "600519.SH",
+                "trade_date": "2026-06-19",
+                "adj_factor": 1.05,
+                "cum_factor": 1.105,
+                "ex_div_date": None,
+            },  # 10.5% jump without ex_div -> REJECT
+            {
+                "symbol": "600519.SH",
+                "trade_date": "2026-06-20",
+                "adj_factor": 1.00,
+                "cum_factor": 1.0526,
+                "ex_div_date": "2026-06-20",
+            },  # valid ex_div -> ACCEPT
         ]
     )
     assert len(adj_res.accepted) == 2
@@ -214,10 +394,34 @@ def test_dq_firewall_all_6_hard_rules_and_quarantine(tmp_path: Path) -> None:
     # DQ4: financial >100x scale jump & PIT lookahead rejected
     fin_res = validate_financials_pit_batch(
         [
-            {"symbol": "600519.SH", "business_date": "2026-06-30", "available_at": "2026-08-10", "report_type": "profit", "net_profit": 4.2e10},
-            {"symbol": "600519.SH", "business_date": "2026-09-30", "available_at": "2026-10-25", "report_type": "profit", "net_profit": 6.0e6},  # wan-yuan mix-up -> REJECT
-            {"symbol": "000001.SZ", "business_date": "2026-09-30", "available_at": "2026-09-15", "report_type": "profit", "net_profit": 3.0e10},  # lookahead -> REJECT
-            {"symbol": "600519.SH", "business_date": "2026-09-30", "available_at": "2026-10-26", "report_type": "profit", "net_profit": 6.1e10},  # valid -> ACCEPT
+            {
+                "symbol": "600519.SH",
+                "business_date": "2026-06-30",
+                "available_at": "2026-08-10",
+                "report_type": "profit",
+                "net_profit": 4.2e10,
+            },
+            {
+                "symbol": "600519.SH",
+                "business_date": "2026-09-30",
+                "available_at": "2026-10-25",
+                "report_type": "profit",
+                "net_profit": 6.0e6,
+            },  # wan-yuan mix-up -> REJECT
+            {
+                "symbol": "000001.SZ",
+                "business_date": "2026-09-30",
+                "available_at": "2026-09-15",
+                "report_type": "profit",
+                "net_profit": 3.0e10,
+            },  # lookahead -> REJECT
+            {
+                "symbol": "600519.SH",
+                "business_date": "2026-09-30",
+                "available_at": "2026-10-26",
+                "report_type": "profit",
+                "net_profit": 6.1e10,
+            },  # valid -> ACCEPT
         ],
         today=ref_today,
     )
@@ -227,8 +431,20 @@ def test_dq_firewall_all_6_hard_rules_and_quarantine(tmp_path: Path) -> None:
     # DQ5: monthly macro official publication lag guard
     macro_res = validate_macro_series_pit_batch(
         [
-            {"series_id": "CN_CPI_YOY", "business_date": "2026-10-28", "available_at": "2026-10-28", "frequency": "monthly", "value": 0.3},  # same month -> REJECT
-            {"series_id": "CN_CPI_YOY", "business_date": "2026-10-28", "available_at": "2026-11-10", "frequency": "monthly", "value": 0.3},  # next month -> ACCEPT
+            {
+                "series_id": "CN_CPI_YOY",
+                "business_date": "2026-10-28",
+                "available_at": "2026-10-28",
+                "frequency": "monthly",
+                "value": 0.3,
+            },  # same month -> REJECT
+            {
+                "series_id": "CN_CPI_YOY",
+                "business_date": "2026-10-28",
+                "available_at": "2026-11-10",
+                "frequency": "monthly",
+                "value": 0.3,
+            },  # next month -> ACCEPT
         ],
         today=ref_today,
     )
@@ -247,14 +463,12 @@ def test_dq_firewall_all_6_hard_rules_and_quarantine(tmp_path: Path) -> None:
             "INSERT INTO trading_calendar (market, trade_date, is_trading_day, source) VALUES ('CN', ?, 1, 'test')",
             [("2026-12-09",), ("2026-12-10",), ("2026-12-11",)],
         )
-        conn.execute(
-            """
+        conn.execute("""
             INSERT INTO bars_daily_raw
             (symbol, trade_date, asset_type, open, high, low, close, available_at, pit_basis, source)
             VALUES ('600519.SH', '2026-12-09', 'stock', 1500, 1510, 1490, 1505, '2026-12-09', 'vendor_native', 'baostock'),
                    ('600519.SH', '2026-12-11', 'stock', 1505, 1520, 1500, 1515, '2026-12-11', 'vendor_native', 'baostock')
-            """
-        )
+            """)
         gap_out = reconcile_calendar_gaps(
             conn,
             symbols=["600519.SH"],
@@ -273,7 +487,9 @@ def test_dq_firewall_all_6_hard_rules_and_quarantine(tmp_path: Path) -> None:
         assert resolved == 1
 
 
-def test_v1_to_v2_lossless_migration_and_bridge_compat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_v1_to_v2_lossless_migration_and_bridge_compat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = tmp_path / "mini_v1_lake"
     (root / "lake").mkdir(parents=True)
     (root / "knowledge").mkdir(parents=True)
@@ -409,7 +625,9 @@ def test_datahub_local_reader_readthrough_gap_stitch_and_quote_bypass(
         business_query: Any = None,
     ) -> Result:
         q_eff = business_query if business_query is not None else query_obj
-        params = dict(getattr(q_eff, "parameters", None) or getattr(query_obj, "parameters", None) or {})
+        params = dict(
+            getattr(q_eff, "parameters", None) or getattr(query_obj, "parameters", None) or {}
+        )
         cap = getattr(q_eff, "capability", getattr(query_obj, "capability", ""))
         upstream_calls.append({"capability": cap, "params": params})
         if cap == "market_snapshot":
@@ -493,7 +711,9 @@ def test_datahub_local_reader_readthrough_gap_stitch_and_quote_bypass(
     assert upstream_calls[0]["params"]["end_date"] == "2026-12-11"
     assert res_stitch["row_count"] == 4
     assert res_stitch["provider_metadata"]["local_store_stitched"] is True
-    assert res_stitch["provider_metadata"]["local_store_gap_ranges"] == [["2026-12-11", "2026-12-11"]]
+    assert res_stitch["provider_metadata"]["local_store_gap_ranges"] == [
+        ["2026-12-11", "2026-12-11"]
+    ]
     stitched_rows = hub.rows(sid, res_stitch["dataset_id"], 0, 10)["items"]
     assert [r["date"] for r in stitched_rows] == [
         "2026-12-08",
@@ -556,20 +776,16 @@ def test_f9_api_and_mcp_harness_same_contract_on_v2_lake(
     db = lake_root / "lake" / "research.sqlite3"
     ensure_databases(db_path=db, knowledge_path=lake_root / "knowledge" / "knowledge.sqlite3")
     with connect_research(db_path=db) as conn:
-        conn.execute(
-            """
+        conn.execute("""
             INSERT INTO dim_assets
             (symbol, code, name, asset_type, exchange, board_type, sector_sw1, is_golden_50, as_of_date, source)
             VALUES ('600519.SH','600519','贵州茅台','stock','SH','MAIN','食品饮料',1,'2026-12-12','test')
-            """
-        )
-        conn.execute(
-            """
+            """)
+        conn.execute("""
             INSERT INTO market_regime_daily
             (trade_date, available_at, regime_label, trend_score, sentiment_phase, fan_rotation_speed, bubble_temp_score, erp_spread, growth_vs_value_20d)
             VALUES ('2026-12-12','2026-12-12','range',58.0,'ferment',60.0,42.0,3.4,-1.2)
-            """
-        )
+            """)
         for i in range(65):
             day = (
                 f"2026-10-{(i % 28) + 1:02d}"
@@ -590,13 +806,11 @@ def test_f9_api_and_mcp_harness_same_contract_on_v2_lake(
                 "INSERT OR IGNORE INTO trading_calendar (market, trade_date, is_trading_day, source) VALUES ('CN', ?, 1, 'test')",
                 (day,),
             )
-        conn.execute(
-            """
+        conn.execute("""
             INSERT INTO adjustment_factors
             (symbol, trade_date, adj_factor, cum_factor, ex_div_date, factor_contract, available_at, pit_basis, source)
             VALUES ('600519.SH','2026-10-01',1.0,1.0,NULL,'baostock_fore_v1','2026-10-01','vendor_native','baostock')
-            """
-        )
+            """)
 
     monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(lake_root))
 
@@ -653,7 +867,12 @@ def test_f9_api_and_mcp_harness_same_contract_on_v2_lake(
     )
     assert dh_plan is not None and dh_plan.status == "complete"
 
-    assert f9_resp["as_of_date"] == mcp_resp["as_of_date"] == dh_plan.local_result.rows[-1]["date"] == "2026-12-12"
+    assert (
+        f9_resp["as_of_date"]
+        == mcp_resp["as_of_date"]
+        == dh_plan.local_result.rows[-1]["date"]
+        == "2026-12-12"
+    )
     assert f9_resp["close"] == mcp_resp["close"] == round(dh_plan.local_result.rows[-1]["close"], 2)
 
 
@@ -680,15 +899,45 @@ def test_sina_incremental_cum_factor_chaining_and_dynamic_compat_views(
     # - Day 3 (12-11): real 20% ex-div event (raw close drops 100 -> 80, qfq stays 80 -> ratio jumps 0.80 -> 1.00)
     raw_df = pd.DataFrame(
         [
-            {"date": "2026-12-09", "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 1000.0, "amount": 100000.0, "turnover": 0.01},
-            {"date": "2026-12-10", "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 1000.0, "amount": 100000.0, "turnover": 0.01},
-            {"date": "2026-12-11", "open": 80.0, "high": 81.0, "low": 79.0, "close": 80.0, "volume": 1200.0, "amount": 96000.0, "turnover": 0.012},
+            {
+                "date": "2026-12-09",
+                "open": 100.0,
+                "high": 101.0,
+                "low": 99.0,
+                "close": 100.0,
+                "volume": 1000.0,
+                "amount": 100000.0,
+                "turnover": 0.01,
+            },
+            {
+                "date": "2026-12-10",
+                "open": 100.0,
+                "high": 101.0,
+                "low": 99.0,
+                "close": 100.0,
+                "volume": 1000.0,
+                "amount": 100000.0,
+                "turnover": 0.01,
+            },
+            {
+                "date": "2026-12-11",
+                "open": 80.0,
+                "high": 81.0,
+                "low": 79.0,
+                "close": 80.0,
+                "volume": 1200.0,
+                "amount": 96000.0,
+                "turnover": 0.012,
+            },
         ]
     )
     qfq_df = pd.DataFrame(
         [
             {"date": "2026-12-09", "close": 80.00},
-            {"date": "2026-12-10", "close": 80.01},  # +0.01 CNY rounding jitter -> must NOT emit spurious factor
+            {
+                "date": "2026-12-10",
+                "close": 80.01,
+            },  # +0.01 CNY rounding jitter -> must NOT emit spurious factor
             {"date": "2026-12-11", "close": 80.00},  # genuine ex-div jump: af 0.8001 -> 1.0000
         ]
     )
@@ -720,13 +969,11 @@ def test_sina_incremental_cum_factor_chaining_and_dynamic_compat_views(
             "INSERT INTO dim_assets(symbol, code, name, asset_type, exchange, board_type, as_of_date, source) VALUES ('600519.SH', '600519', '贵州茅台', 'stock', 'SH', 'MAIN', '2026-12-11', 'test')"
         )
         # Historical baseline factor BEFORE new ex-div: cum_factor = 8.0, stored adj_factor was 1.0 before 12-11!
-        conn.execute(
-            """
+        conn.execute("""
             INSERT INTO adjustment_factors
             (symbol, trade_date, adj_factor, cum_factor, ex_div_date, factor_contract, available_at, pit_basis, source)
             VALUES ('600519.SH', '2026-01-02', 1.0, 8.0, '2026-01-02', 'baostock_fore_v1', '2026-01-02', 'vendor_native', 'baostock')
-            """
-        )
+            """)
         # Insert historical + new ex-div bars and the new chained factor (WITHOUT touching 2026-01-02 adj_factor!)
         for b in bars:
             conn.execute(
@@ -735,7 +982,17 @@ def test_sina_incremental_cum_factor_chaining_and_dynamic_compat_views(
                 (symbol, trade_date, asset_type, open, high, low, close, volume, amount, available_at, pit_basis, source)
                 VALUES (?, ?, 'stock', ?, ?, ?, ?, ?, ?, ?, 'vendor_native', 'baostock')
                 """,
-                (b["symbol"], b["trade_date"], b["open"], b["high"], b["low"], b["close"], b["volume"], b["amount"], b["available_at"]),
+                (
+                    b["symbol"],
+                    b["trade_date"],
+                    b["open"],
+                    b["high"],
+                    b["low"],
+                    b["close"],
+                    b["volume"],
+                    b["amount"],
+                    b["available_at"],
+                ),
             )
         conn.execute(
             """
@@ -804,25 +1061,21 @@ def test_local_data_reader_financials_filters_and_bars_all_row_source_check(tmp_
                 (d,),
             )
         # Mixed-source bar window: day 1 baostock, day 2 akshare
-        conn.execute(
-            """
+        conn.execute("""
             INSERT INTO bars_daily_raw
             (symbol, trade_date, asset_type, open, high, low, close, volume, amount, available_at, pit_basis, source)
             VALUES
               ('600519.SH', '2026-12-09', 'stock', 1500, 1510, 1495, 1505, 1000, 1505000, '2026-12-09', 'vendor_native', 'baostock'),
               ('600519.SH', '2026-12-10', 'stock', 1505, 1520, 1500, 1515, 1100, 1666500, '2026-12-10', 'vendor_native', 'akshare')
-            """
-        )
+            """)
         # Financials: only 'profit' for 2025-12-31 and 2026-03-31 (NO cash_flow, NO 2026-06-30)
-        conn.execute(
-            """
+        conn.execute("""
             INSERT INTO financial_records_pit
             (symbol, business_date, available_at, pit_basis, report_type, metric_key, roe_avg, net_profit, source)
             VALUES
               ('600519.SH', '2025-12-31', '2026-04-02', 'official_release', 'profit', 'summary', 32.0, 86000000000.0, 'baostock'),
               ('600519.SH', '2026-03-31', '2026-04-28', 'official_release', 'profit', 'summary', 10.5, 26000000000.0, 'baostock')
-            """
-        )
+            """)
 
     reader = LocalDataReader(lake_root=lake_root, enabled=True, require_workdisk=False)
 
@@ -854,7 +1107,11 @@ def test_local_data_reader_financials_filters_and_bars_all_row_source_check(tmp_
     )
     assert reader.plan_read_through(bar_q_auto, allowed_sources={"baostock"}) is None
     plan_both = reader.plan_read_through(bar_q_auto, allowed_sources={"baostock", "akshare"})
-    assert plan_both is not None and plan_both.status == "complete" and len(plan_both.local_result.rows) == 2
+    assert (
+        plan_both is not None
+        and plan_both.status == "complete"
+        and len(plan_both.local_result.rows) == 2
+    )
 
     # 2. Financials: exact matching statements & periods hit with proper schema_version
     fin_hit = reader.plan_read_through(
@@ -924,7 +1181,11 @@ def test_local_data_reader_financials_filters_and_bars_all_row_source_check(tmp_
             BusinessQuery(
                 capability="financials",
                 source="akshare",
-                parameters={"asset": "600519.SH", "statements": ["profit"], "periods": ["2025-12-31"]},
+                parameters={
+                    "asset": "600519.SH",
+                    "statements": ["profit"],
+                    "periods": ["2025-12-31"],
+                },
             )
         )
         is None
@@ -947,7 +1208,12 @@ def test_dq_challenger_edge_cases() -> None:
     # 1. DQ2: mixed non-canonical '000001' + canonical '000001.SZ' must sort together and catch jump
     dq2_mixed = validate_adjustment_factors_batch(
         [
-            {"symbol": "000001.SZ", "trade_date": "2026-12-10", "adj_factor": 1.0, "cum_factor": 2.5},
+            {
+                "symbol": "000001.SZ",
+                "trade_date": "2026-12-10",
+                "adj_factor": 1.0,
+                "cum_factor": 2.5,
+            },
             {"symbol": "000001", "trade_date": "2026-12-09", "adj_factor": 1.0, "cum_factor": 2.0},
         ]
     )
@@ -959,9 +1225,26 @@ def test_dq_challenger_edge_cases() -> None:
     # 2. DQ2: split_ratio=0.0 or negative MUST be rejected, never treated as ex-div exemption
     dq2_split0 = validate_adjustment_factors_batch(
         [
-            {"symbol": "600519.SH", "trade_date": "2026-12-09", "adj_factor": 1.0, "cum_factor": 7.5},
-            {"symbol": "600519.SH", "trade_date": "2026-12-10", "adj_factor": 1.0, "cum_factor": 9.0, "split_ratio": 0.0},
-            {"symbol": "600519.SH", "trade_date": "2026-12-11", "adj_factor": 1.0, "cum_factor": 9.0, "split_ratio": -1.0},
+            {
+                "symbol": "600519.SH",
+                "trade_date": "2026-12-09",
+                "adj_factor": 1.0,
+                "cum_factor": 7.5,
+            },
+            {
+                "symbol": "600519.SH",
+                "trade_date": "2026-12-10",
+                "adj_factor": 1.0,
+                "cum_factor": 9.0,
+                "split_ratio": 0.0,
+            },
+            {
+                "symbol": "600519.SH",
+                "trade_date": "2026-12-11",
+                "adj_factor": 1.0,
+                "cum_factor": 9.0,
+                "split_ratio": -1.0,
+            },
         ]
     )
     assert len(dq2_split0.accepted) == 1
@@ -1116,13 +1399,11 @@ def test_datahub_query_bj_920000_auto_readthrough(
                 """,
                 (d, close_p, close_p + 0.1, close_p - 0.1, close_p, d),
             )
-        conn.execute(
-            """
+        conn.execute("""
             INSERT INTO adjustment_factors
             (symbol, trade_date, adj_factor, cum_factor, ex_div_date, factor_contract, available_at, pit_basis, source)
             VALUES ('920000.BJ', '2026-09-30', 1.0, 1.3020833333, '2026-09-30', 'sina_qfq_ratio_v1', '2026-09-30', 'vendor_native', 'akshare_sina_bj')
-            """
-        )
+            """)
 
     store = Store(tmp_path / "rwb_store_bj")
     sid = store.create("fingpt", "bj-readthrough")["id"]

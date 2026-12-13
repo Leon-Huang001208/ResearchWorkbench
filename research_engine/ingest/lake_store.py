@@ -125,29 +125,107 @@ GOLD_TABLES: tuple[str, ...] = (
 DATA_CATALOG_SEED: tuple[tuple[str, str, str, int, str], ...] = (
     ("dim_assets", "stock_data", "bronze", 0, "统一证券/指数/ETF/债券/期货主数据维表"),
     ("trading_calendar", "stock_data", "bronze", 0, "交易所交易日历(CN/HK/US)，缺口对账权威基准"),
-    ("bars_daily_raw", "stock_data", "bronze", 0, "全市场不复权日线 OHLCV（股票/ETF/指数统一实体表）"),
-    ("bars_minute_raw", "stock_data", "bronze", 0, "分钟K线近窗口按需热缓存与重点池增量表(5m/15m/30m/60m)"),
-    ("adjustment_factors", "stock_data", "bronze", 0, "独立复权因子表，支持按任意 as_of 动态前/后复权"),
-    ("financial_records_pit", "stock_data", "bronze", 1, "严格 PIT 财报/业绩预告/分红窄长与核心指标表"),
+    (
+        "bars_daily_raw",
+        "stock_data",
+        "bronze",
+        0,
+        "全市场不复权日线 OHLCV（股票/ETF/指数统一实体表）",
+    ),
+    (
+        "bars_minute_raw",
+        "stock_data",
+        "bronze",
+        0,
+        "分钟K线近窗口按需热缓存与重点池增量表(5m/15m/30m/60m)",
+    ),
+    (
+        "adjustment_factors",
+        "stock_data",
+        "bronze",
+        0,
+        "独立复权因子表，支持按任意 as_of 动态前/后复权",
+    ),
+    (
+        "financial_records_pit",
+        "stock_data",
+        "bronze",
+        1,
+        "严格 PIT 财报/业绩预告/分红窄长与核心指标表",
+    ),
     ("holders_events_pit", "stock_data", "bronze", 1, "严格 PIT 股东户数与十大流通股东/机构持仓表"),
     ("flow_margin_pit", "stock_data", "bronze", 1, "龙虎榜、资金流向与融资融券 PIT 事实表"),
     ("consensus_pit", "stock_data", "bronze", 1, "分析师一致预期(EPS/营收/目标价) PIT 事实表"),
-    ("risk_metrics_daily", "stock_data", "silver", 0, "日频流动性/波动率/涨跌停锁死/冲击成本风险表"),
+    (
+        "risk_metrics_daily",
+        "stock_data",
+        "silver",
+        0,
+        "日频流动性/波动率/涨跌停锁死/冲击成本风险表",
+    ),
     ("fund_records_pit", "fund_data", "bronze", 1, "ETF 与公募基金净值/份额/持仓 PIT 表"),
-    ("industry_membership_pit", "index_data", "bronze", 1, "申万/中信历史行业成分归属区间表(防行业穿越)"),
+    (
+        "industry_membership_pit",
+        "index_data",
+        "bronze",
+        1,
+        "申万/中信历史行业成分归属区间表(防行业穿越)",
+    ),
     ("bond_daily_raw", "bond_data", "bronze", 0, "国债/可转债/信用债不复权日行情与强赎指标表"),
-    ("doc_metadata_index", "financial_docs", "bronze", 1, "公告/研报/纪要轻量元数据索引(正文逻辑入右脑wiki)"),
+    (
+        "doc_metadata_index",
+        "financial_docs",
+        "bronze",
+        1,
+        "公告/研报/纪要轻量元数据索引(正文逻辑入右脑wiki)",
+    ),
     ("event_timeline_pit", "financial_docs", "bronze", 1, "历史重大事件与催化时间轴 PIT 表"),
-    ("macro_series_pit", "economic_data", "bronze", 1, "宏观经济与流动性窄长表(强制月度官方发布滞后)"),
+    (
+        "macro_series_pit",
+        "economic_data",
+        "bronze",
+        1,
+        "宏观经济与流动性窄长表(强制月度官方发布滞后)",
+    ),
     ("economic_calendar_pit", "economic_data", "bronze", 1, "财经日历与官方发布日程 PIT 表"),
     ("macro_allocation_signals", "economic_data", "silver", 1, "宏观配置信号与流动性状态衍生表"),
-    ("derivatives_daily_raw", "derivatives_data", "bronze", 0, "商品/金融期货主连日线、持仓与期权链基础表"),
-    ("commodity_spot_fundamentals_pit", "derivatives_data", "bronze", 1, "大宗商品/农产品现货价与库存周期 PIT 表"),
-    ("industry_alt_series_pit", "industry_alt_data", "bronze", 1, "产业链高频指标/南向资金/IPO抽血账本窄长表"),
-    ("quant_factor_catalog", "quant_factor_data", "silver", 0, "通过 quant_audit 复现的日频量化因子货架目录"),
+    (
+        "derivatives_daily_raw",
+        "derivatives_data",
+        "bronze",
+        0,
+        "商品/金融期货主连日线、持仓与期权链基础表",
+    ),
+    (
+        "commodity_spot_fundamentals_pit",
+        "derivatives_data",
+        "bronze",
+        1,
+        "大宗商品/农产品现货价与库存周期 PIT 表",
+    ),
+    (
+        "industry_alt_series_pit",
+        "industry_alt_data",
+        "bronze",
+        1,
+        "产业链高频指标/南向资金/IPO抽血账本窄长表",
+    ),
+    (
+        "quant_factor_catalog",
+        "quant_factor_data",
+        "silver",
+        0,
+        "通过 quant_audit 复现的日频量化因子货架目录",
+    ),
     ("quant_factor_values", "quant_factor_data", "silver", 1, "高频核心因子横截面数值表"),
     ("cne6_risk_daily", "quant_factor_data", "silver", 0, "Barra CNE6 风格与行业因子日收益表"),
-    ("rotation_signals_daily", "quant_factor_data", "silver", 0, "风格/行业赔率×趋势×拥挤度日频轮动表"),
+    (
+        "rotation_signals_daily",
+        "quant_factor_data",
+        "silver",
+        0,
+        "风格/行业赔率×趋势×拥挤度日频轮动表",
+    ),
     ("data_catalog", "analytics_data", "governance", 0, "统一数据仓元数据自省目录表"),
     ("sync_runs", "analytics_data", "governance", 0, "增量/回补同步批次运行审计表"),
     ("sync_watermarks", "analytics_data", "governance", 0, "数据集/标的水位线与行数跟踪表"),
@@ -269,10 +347,14 @@ def _is_under_workdisk(path: Path) -> bool:
     return norm == WORKDISK_MOUNT_POINT or WORKDISK_MOUNT_POINT in norm.parents
 
 
-def verify_workdisk_identity(target_path: Path, *, require_workdisk: bool | None = None) -> dict[str, Any]:
+def verify_workdisk_identity(
+    target_path: Path, *, require_workdisk: bool | None = None
+) -> dict[str, Any]:
     """Verify /Volumes/WorkDisk APFS Volume UUID before any write on WorkDisk."""
     resolved = Path(os.path.abspath(str(target_path)))
-    must_check = _is_under_workdisk(resolved) if require_workdisk is None else bool(require_workdisk)
+    must_check = (
+        _is_under_workdisk(resolved) if require_workdisk is None else bool(require_workdisk)
+    )
     if not must_check:
         return {"verified": True, "workdisk_required": False, "path": str(resolved)}
 
@@ -291,7 +373,9 @@ def verify_workdisk_identity(target_path: Path, *, require_workdisk: bool | None
     vol_uuid = str(plist.get("VolumeUUID", "")).strip().upper()
     fs_type = str(plist.get("FilesystemType", "")).strip().lower()
     if vol_uuid != WORKDISK_APFS_UUID:
-        raise RuntimeError(f"workdisk_uuid_mismatch:expected={WORKDISK_APFS_UUID},actual={vol_uuid}")
+        raise RuntimeError(
+            f"workdisk_uuid_mismatch:expected={WORKDISK_APFS_UUID},actual={vol_uuid}"
+        )
     if fs_type != "apfs":
         raise RuntimeError(f"workdisk_not_apfs:actual={fs_type}")
     usage = shutil.disk_usage(WORKDISK_MOUNT_POINT)
@@ -1280,7 +1364,9 @@ def ensure_databases(
         conn.executescript(UNIFIED_STANDARD_SCHEMA)
         # Upgrade existing macro_series_pit if migrating in-place from V1
         if _table_exists_as_table(conn, "macro_series_pit"):
-            _ensure_column(conn, "macro_series_pit", "pit_basis", "TEXT NOT NULL DEFAULT 'official_release'")
+            _ensure_column(
+                conn, "macro_series_pit", "pit_basis", "TEXT NOT NULL DEFAULT 'official_release'"
+            )
             _ensure_column(conn, "macro_series_pit", "frequency", "TEXT")
             _ensure_column(conn, "macro_series_pit", "release_lag_days", "INTEGER")
         if create_legacy_views:
@@ -1584,7 +1670,9 @@ def apply_dynamic_adjustment(
         qfq_mult = step_cum / step_cum[-1]
 
     out["adj_factor"] = qfq_mult
-    out["close_qfq"] = pd.to_numeric(out["close"], errors="coerce").to_numpy(dtype=np.float64) * qfq_mult
+    out["close_qfq"] = (
+        pd.to_numeric(out["close"], errors="coerce").to_numpy(dtype=np.float64) * qfq_mult
+    )
 
     if adj_mode == "none":
         return out
@@ -1846,7 +1934,9 @@ def refresh_data_catalog_stats(
         )
         min_d = max_d = None
         if date_col and cnt > 0:
-            row = conn.execute(f'SELECT MIN("{date_col}"), MAX("{date_col}") FROM "{tbl}"').fetchone()
+            row = conn.execute(
+                f'SELECT MIN("{date_col}"), MAX("{date_col}") FROM "{tbl}"'
+            ).fetchone()
             if row:
                 min_d, max_d = row[0], row[1]
         conn.execute(

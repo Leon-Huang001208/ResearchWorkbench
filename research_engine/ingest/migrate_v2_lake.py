@@ -100,7 +100,9 @@ def _verify_dynamic_qfq_parity(
                 ).fetchall()
             ]
             step = max(1, len(all_syms) // 40)
-            chosen = list(dict.fromkeys([s for s in must_have if s in set(all_syms)] + all_syms[::step]))
+            chosen = list(
+                dict.fromkeys([s for s in must_have if s in set(all_syms)] + all_syms[::step])
+            )
             sample_symbols = chosen[:50]
 
         max_abs_err = 0.0
@@ -127,7 +129,9 @@ def _verify_dynamic_qfq_parity(
                 params=(sym,),
             )
             if len(v1) != len(v2_bars):
-                raise RuntimeError(f"parity_row_count_mismatch:{sym}:v1={len(v1)},v2={len(v2_bars)}")
+                raise RuntimeError(
+                    f"parity_row_count_mismatch:{sym}:v1={len(v1)},v2={len(v2_bars)}"
+                )
 
             adj_df = apply_dynamic_adjustment(v2_bars, v2_facs, adjust="qfq")
             v1_qfq = pd.to_numeric(v1["close_qfq"], errors="coerce").to_numpy(dtype=np.float64)
@@ -202,20 +206,67 @@ def migrate_v1_lake_to_v2(
             if not src_is_v1 and not src_is_v2:
                 raise RuntimeError("source_db_missing_bars_tables")
             src_counts = {
-                "stock_universe": _count(probe, "stock_universe") if _has_table(probe, "stock_universe") else _count(probe, "dim_assets", "asset_type='stock'"),
-                "stock_daily_bars": _count(probe, "stock_daily_bars") if src_is_v1 else _count(probe, "bars_daily_raw", "asset_type='stock'"),
-                "index_daily_bars": _count(probe, "index_daily_bars") if _has_table(probe, "index_daily_bars") else (
-                    _count(probe, "bars_daily_raw", "asset_type!='stock'") + _count(probe, "derivatives_daily_raw", "contract_type='futures'")
+                "stock_universe": (
+                    _count(probe, "stock_universe")
+                    if _has_table(probe, "stock_universe")
+                    else _count(probe, "dim_assets", "asset_type='stock'")
                 ),
-                "dragon_tiger_pit": _count(probe, "dragon_tiger_pit") if _has_table(probe, "dragon_tiger_pit") else _count(probe, "flow_margin_pit", "record_type='lhb'"),
-                "financials_pit": _count(probe, "financials_pit") if _has_table(probe, "financials_pit") else _count(probe, "financial_records_pit"),
-                "holder_count_pit": _count(probe, "holder_count_pit") if _has_table(probe, "holder_count_pit") else _count(probe, "holders_events_pit", "record_type='holder_count'"),
-                "macro_series_pit": _count(probe, "macro_series_pit") if _has_table(probe, "macro_series_pit") else 0,
-                "market_regime_daily": _count(probe, "market_regime_daily") if _has_table(probe, "market_regime_daily") else 0,
-                "pattern_events_pit": _count(probe, "pattern_events_pit") if _has_table(probe, "pattern_events_pit") else 0,
-                "pattern_probability_cards": _count(probe, "pattern_probability_cards") if _has_table(probe, "pattern_probability_cards") else 0,
-                "waves_dual_level": _count(probe, "waves_dual_level") if _has_table(probe, "waves_dual_level") else 0,
-                "sync_watermarks": _count(probe, "sync_watermarks") if _has_table(probe, "sync_watermarks") else 0,
+                "stock_daily_bars": (
+                    _count(probe, "stock_daily_bars")
+                    if src_is_v1
+                    else _count(probe, "bars_daily_raw", "asset_type='stock'")
+                ),
+                "index_daily_bars": (
+                    _count(probe, "index_daily_bars")
+                    if _has_table(probe, "index_daily_bars")
+                    else (
+                        _count(probe, "bars_daily_raw", "asset_type!='stock'")
+                        + _count(probe, "derivatives_daily_raw", "contract_type='futures'")
+                    )
+                ),
+                "dragon_tiger_pit": (
+                    _count(probe, "dragon_tiger_pit")
+                    if _has_table(probe, "dragon_tiger_pit")
+                    else _count(probe, "flow_margin_pit", "record_type='lhb'")
+                ),
+                "financials_pit": (
+                    _count(probe, "financials_pit")
+                    if _has_table(probe, "financials_pit")
+                    else _count(probe, "financial_records_pit")
+                ),
+                "holder_count_pit": (
+                    _count(probe, "holder_count_pit")
+                    if _has_table(probe, "holder_count_pit")
+                    else _count(probe, "holders_events_pit", "record_type='holder_count'")
+                ),
+                "macro_series_pit": (
+                    _count(probe, "macro_series_pit")
+                    if _has_table(probe, "macro_series_pit")
+                    else 0
+                ),
+                "market_regime_daily": (
+                    _count(probe, "market_regime_daily")
+                    if _has_table(probe, "market_regime_daily")
+                    else 0
+                ),
+                "pattern_events_pit": (
+                    _count(probe, "pattern_events_pit")
+                    if _has_table(probe, "pattern_events_pit")
+                    else 0
+                ),
+                "pattern_probability_cards": (
+                    _count(probe, "pattern_probability_cards")
+                    if _has_table(probe, "pattern_probability_cards")
+                    else 0
+                ),
+                "waves_dual_level": (
+                    _count(probe, "waves_dual_level")
+                    if _has_table(probe, "waves_dual_level")
+                    else 0
+                ),
+                "sync_watermarks": (
+                    _count(probe, "sync_watermarks") if _has_table(probe, "sync_watermarks") else 0
+                ),
             }
         log.info("migrate_v2_source_counts %s", src_counts)
 
@@ -342,7 +393,9 @@ def migrate_v1_lake_to_v2(
                     FROM ordered
                     WHERE prev_af IS NULL OR ABS(adj_factor - prev_af) > 1e-12
                 """)
-                log.info("migrate_v2_adjustment_factors_done elapsed=%.1fs", time.monotonic() - t_adj)
+                log.info(
+                    "migrate_v2_adjustment_factors_done elapsed=%.1fs", time.monotonic() - t_adj
+                )
 
                 # Update dim_assets.list_date from earliest observed bar
                 conn.execute("""
@@ -418,15 +471,36 @@ def migrate_v1_lake_to_v2(
             else:
                 # Source is already V2 — copy standard tables cleanly
                 for tbl in (
-                    "dim_assets", "trading_calendar", "bars_daily_raw", "bars_minute_raw",
-                    "adjustment_factors", "financial_records_pit", "holders_events_pit",
-                    "flow_margin_pit", "consensus_pit", "risk_metrics_daily", "fund_records_pit",
-                    "industry_membership_pit", "bond_daily_raw", "doc_metadata_index",
-                    "event_timeline_pit", "macro_series_pit", "derivatives_daily_raw",
-                    "commodity_spot_fundamentals_pit", "industry_alt_series_pit",
-                    "economic_calendar_pit", "macro_allocation_signals", "quant_factor_catalog",
-                    "quant_factor_values", "cne6_risk_daily", "rotation_signals_daily",
-                    "sync_runs", "sync_checkpoints", "sync_gaps", "raw_originals", "dq_quarantine",
+                    "dim_assets",
+                    "trading_calendar",
+                    "bars_daily_raw",
+                    "bars_minute_raw",
+                    "adjustment_factors",
+                    "financial_records_pit",
+                    "holders_events_pit",
+                    "flow_margin_pit",
+                    "consensus_pit",
+                    "risk_metrics_daily",
+                    "fund_records_pit",
+                    "industry_membership_pit",
+                    "bond_daily_raw",
+                    "doc_metadata_index",
+                    "event_timeline_pit",
+                    "macro_series_pit",
+                    "derivatives_daily_raw",
+                    "commodity_spot_fundamentals_pit",
+                    "industry_alt_series_pit",
+                    "economic_calendar_pit",
+                    "macro_allocation_signals",
+                    "quant_factor_catalog",
+                    "quant_factor_values",
+                    "cne6_risk_daily",
+                    "rotation_signals_daily",
+                    "sync_runs",
+                    "sync_checkpoints",
+                    "sync_gaps",
+                    "raw_originals",
+                    "dq_quarantine",
                 ):
                     if _has_table(conn, tbl, schema="src"):
                         conn.execute(f'INSERT INTO "{tbl}" SELECT * FROM src."{tbl}"')
@@ -461,7 +535,9 @@ def migrate_v1_lake_to_v2(
                 "sync_watermarks",
             ):
                 if _has_table(conn, gold_tbl, schema="src"):
-                    conn.execute(f'INSERT OR REPLACE INTO "{gold_tbl}" SELECT * FROM src."{gold_tbl}"')
+                    conn.execute(
+                        f'INSERT OR REPLACE INTO "{gold_tbl}" SELECT * FROM src."{gold_tbl}"'
+                    )
 
             conn.commit()
             conn.execute("DETACH DATABASE src")
@@ -493,7 +569,9 @@ def migrate_v1_lake_to_v2(
                 "trading_calendar": _count(conn, "trading_calendar"),
                 "flow_margin_pit_lhb": _count(conn, "flow_margin_pit", "record_type='lhb'"),
                 "financial_records_pit": _count(conn, "financial_records_pit"),
-                "holders_events_pit": _count(conn, "holders_events_pit", "record_type='holder_count'"),
+                "holders_events_pit": _count(
+                    conn, "holders_events_pit", "record_type='holder_count'"
+                ),
                 "macro_series_pit": _count(conn, "macro_series_pit"),
                 "market_regime_daily": _count(conn, "market_regime_daily"),
                 "pattern_events_pit": _count(conn, "pattern_events_pit"),
@@ -503,24 +581,34 @@ def migrate_v1_lake_to_v2(
             }
 
             # Hard zero-loss assertions
-            assert dst_counts["bars_daily_raw_stock"] == src_counts["stock_daily_bars"], (
-                f"stock_bars_mismatch:{dst_counts['bars_daily_raw_stock']}!={src_counts['stock_daily_bars']}"
-            )
-            assert dst_counts["dim_assets_stock"] == src_counts["stock_universe"], (
-                f"stock_universe_mismatch:{dst_counts['dim_assets_stock']}!={src_counts['stock_universe']}"
-            )
+            assert (
+                dst_counts["bars_daily_raw_stock"] == src_counts["stock_daily_bars"]
+            ), f"stock_bars_mismatch:{dst_counts['bars_daily_raw_stock']}!={src_counts['stock_daily_bars']}"
+            assert (
+                dst_counts["dim_assets_stock"] == src_counts["stock_universe"]
+            ), f"stock_universe_mismatch:{dst_counts['dim_assets_stock']}!={src_counts['stock_universe']}"
             assert (
                 dst_counts["bars_daily_raw_non_stock"] + dst_counts["derivatives_daily_raw"]
                 == src_counts["index_daily_bars"]
             ), "index_daily_bars_mismatch"
-            assert dst_counts["flow_margin_pit_lhb"] == src_counts["dragon_tiger_pit"], (
-                f"lhb_mismatch:{dst_counts['flow_margin_pit_lhb']}!={src_counts['dragon_tiger_pit']}"
-            )
-            assert dst_counts["financial_records_pit"] == src_counts["financials_pit"], "financials_mismatch"
-            assert dst_counts["holders_events_pit"] == src_counts["holder_count_pit"], "holders_mismatch"
-            assert dst_counts["macro_series_pit"] == src_counts["macro_series_pit"], "macro_mismatch"
-            assert dst_counts["pattern_events_pit"] == src_counts["pattern_events_pit"], "patterns_mismatch"
-            assert dst_counts["waves_dual_level"] == src_counts["waves_dual_level"], "waves_mismatch"
+            assert (
+                dst_counts["flow_margin_pit_lhb"] == src_counts["dragon_tiger_pit"]
+            ), f"lhb_mismatch:{dst_counts['flow_margin_pit_lhb']}!={src_counts['dragon_tiger_pit']}"
+            assert (
+                dst_counts["financial_records_pit"] == src_counts["financials_pit"]
+            ), "financials_mismatch"
+            assert (
+                dst_counts["holders_events_pit"] == src_counts["holder_count_pit"]
+            ), "holders_mismatch"
+            assert (
+                dst_counts["macro_series_pit"] == src_counts["macro_series_pit"]
+            ), "macro_mismatch"
+            assert (
+                dst_counts["pattern_events_pit"] == src_counts["pattern_events_pit"]
+            ), "patterns_mismatch"
+            assert (
+                dst_counts["waves_dual_level"] == src_counts["waves_dual_level"]
+            ), "waves_mismatch"
 
             distinct_syms = int(
                 conn.execute(

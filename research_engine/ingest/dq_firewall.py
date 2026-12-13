@@ -38,11 +38,11 @@ log = logging.getLogger(__name__)
 
 # Board daily price limit thresholds (percentage points, with small rounding/corporate-action tolerance)
 BOARD_LIMIT_PCT: dict[str, float] = {
-    "ST": 6.0,       # 5% nominal limit
-    "MAIN": 11.5,    # 10% nominal limit
-    "STAR": 22.0,    # 20% nominal limit
-    "CHINEXT": 22.0, # 20% nominal limit
-    "BJ": 33.0,      # 30% nominal limit
+    "ST": 6.0,  # 5% nominal limit
+    "MAIN": 11.5,  # 10% nominal limit
+    "STAR": 22.0,  # 20% nominal limit
+    "CHINEXT": 22.0,  # 20% nominal limit
+    "BJ": 33.0,  # 30% nominal limit
 }
 
 # Monthly CN macro series requiring next-month official publication lag
@@ -311,7 +311,11 @@ def validate_daily_bars_batch(
                 )
                 limit_cap = BOARD_LIMIT_PCT.get(board, 11.5)
                 reported_pct = _to_float(rec.get("pct_chg"))
-                ref_preclose = preclose if (preclose is not None and preclose > 0) else prev_close_by_sym.get(sym)
+                ref_preclose = (
+                    preclose
+                    if (preclose is not None and preclose > 0)
+                    else prev_close_by_sym.get(sym)
+                )
                 calc_pct = (
                     (c / ref_preclose - 1.0) * 100.0
                     if (ref_preclose is not None and ref_preclose > 0)
@@ -381,7 +385,7 @@ def validate_adjustment_factors_batch(
         except ValueError:
             prev_map[str(k)] = v
     known_ex: set[tuple[str, str]] = set()
-    for ks, kd in (known_ex_div_dates or set()):
+    for ks, kd in known_ex_div_dates or set():
         try:
             known_ex.add((normalize_canonical_symbol(str(ks)), str(kd)[:10]))
         except ValueError:
@@ -489,10 +493,14 @@ def validate_adjustment_factors_batch(
             )
             continue
 
-        ex_div_matched = bool(rec.get("ex_div_date")) or pk in known_ex or (
-            (div_val is not None and div_val > 0)
-            or (bonus_val is not None and bonus_val > 0)
-            or (split_val is not None and abs(split_val - 1.0) > 1e-9)
+        ex_div_matched = (
+            bool(rec.get("ex_div_date"))
+            or pk in known_ex
+            or (
+                (div_val is not None and div_val > 0)
+                or (bonus_val is not None and bonus_val > 0)
+                or (split_val is not None and abs(split_val - 1.0) > 1e-9)
+            )
         )
 
         prev = prev_map.get(sym)
