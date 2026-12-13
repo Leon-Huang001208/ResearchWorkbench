@@ -50,6 +50,7 @@ Windows 使用 `rwb.cmd`。`runtime status|use` 管理安装后的 Native/Docker
 - [运行与用量](research-web-operations.md)
 - [研究框架](architecture/research-web/08-research-frameworks.md)
 - [统一集成协调器](architecture/research-web/09-integration-coordinator.md)
+- [金融、经济、量化与 AI 投研个人百科](finance-encyclopedia/README.md)（`current`，面向个人系统学习与日常查阅，含 6 大板块 26 篇 6 段体词条与零依赖离线检索站 `finance-encyclopedia/reader.html`）
 
 ## 兼容平台
 

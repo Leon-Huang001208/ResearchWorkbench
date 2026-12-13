@@ -8,7 +8,7 @@ Product-Progress: not-required — 独立个人金融百科文档库，不涉及
 - **任务类型**：文档与知识库建设（Wave 1 · Track E，纯文档 + 目录内离线静态阅读站）
 - **基线提交**：`origin/master` `8df34336acb5299498761e4dd7dc11f7fcb1e696`
 - **工作分支**：`feat/v2-track-e-encyclopedia`
-- **写入范围核验**：严格限定于 `docs/finance-encyclopedia/` 与本任务报告 `.ai/reports/2026-12-13-v2-track-e-encyclopedia.md`；零触碰 `scripts/`、`app/research_web/`、`research_engine/`、`requirements/web.lock`、`docs/architecture/`、`docs/documentation-governance.json`、`progress-data.json`、外置盘 `/Volumes/WorkDisk/Data/RWB/`、OS Keychain 或常驻服务。
+- **写入范围核验**：限定于 `docs/finance-encyclopedia/`、本任务报告 `.ai/reports/2026-12-13-v2-track-e-encyclopedia.md`，以及按追加要求同步的 3 处 RWB 主文档门户导航（`docs/README.md`、`docs/REFERENCE.md`、`docs/DEVELOPMENT_MAP.md`）；零触碰 `scripts/`、`app/research_web/`、`research_engine/`、`requirements/web.lock`、`docs/manual/`、`docs/architecture/`、`outputs/research-web-architecture/`、`docs/documentation-governance.json`、`progress-data.json`、外置盘 `/Volumes/WorkDisk/Data/RWB/`、OS Keychain 或常驻服务。
 
 ## 2. 交付内容清单
 
@@ -70,5 +70,6 @@ Product-Progress: not-required — 独立个人金融百科文档库，不涉及
   - 词条结构与交叉引用完整性核对（YAML frontmatter 字段、6 段体标题、Mermaid 区块、`related_ids` 闭环）；
   - `node scripts/check_documentation_governance.mjs --project .`（0 违规、0 断链）；
   - `node --test tests/javascript/documentation_governance.test.mjs`；
+  - `node scripts/check_research_architecture.mjs --project . --base origin/master`；
   - `node scripts/check_product_progress.mjs --base 8df34336acb5299498761e4dd7dc11f7fcb1e696`。
 - **跨平台状态**：纯 Markdown 百科与静态 HTML 阅读站，无平台原生编译或桌面端变更；Windows/Linux 平台原生门禁保持 `NOT_RUN`（不适用，不从 Mac 派发他平台产品任务）。

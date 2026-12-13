@@ -50,6 +50,7 @@ Research Web 当前安装说明区分 Native 与 Docker：两者复用产品数�
 | [Research Web UI](research-web-ui.md) | current | 使用者、前端开发 | 页面、交互与 DOM 合同 | 用户流程或 UI 合同变化 |
 | [数据源清单](DATA_SOURCES.md) | current | 使用者、Agent | 行情与文本的选源入口、覆盖和核验状态 | 新来源获证或已有来源发生变化 |
 | [能力与版本](research-web-capabilities.md) | current | 使用者、能力开发 | Skill、Method、Tool、Workflow | 能力目录或版本规则变化 |
+| [金融、经济、量化与 AI 投研个人百科](finance-encyclopedia/README.md) | current | 个人学习与日常投研查阅 | 宏观货币、市场情绪、财务排雷、行业周期、技术筹码、量化与 AI 投研 6 大板块 26 篇 6 段体词条与离线检索站 `finance-encyclopedia/reader.html` | 新增词条、时代逻辑演变账本修订或 RWB 查数入口变更 |
 
 ## 当前架构
 
