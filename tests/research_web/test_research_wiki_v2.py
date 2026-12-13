@@ -134,6 +134,17 @@ def test_one_hop_anti_avalanche_cycle_prevention_and_idempotency(tmp_path: Path)
             route="Reinforce",
         )
 
+    # 2b. Multi-target pre-validation atomicity: if ANY target is missing, ZERO targets are mutated
+    co_before = (vault / "05-companies" / "300308-中际旭创" / "co_300308.md").read_text(
+        encoding="utf-8"
+    )
+    with pytest.raises(FileNotFoundError, match="wiki_target_node_not_found:nonexistent_node"):
+        apply_one_hop_update(vault, atom, ["co_300308", "nonexistent_node"], route="Reinforce")
+    assert (vault / "05-companies" / "300308-中际旭创" / "co_300308.md").read_text(
+        encoding="utf-8"
+    ) == co_before
+    assert not (vault / "00-intake" / "daily-briefs" / "2026-12-13.md").exists()
+
     # 3. Valid 1-Hop write mutates ONLY co_300308, never its linked neighbors (co_300502 / ind_optical_module)
     res1 = apply_one_hop_update(vault, atom, ["co_300308"], route="Reinforce")
     assert res1.hop_count == 1

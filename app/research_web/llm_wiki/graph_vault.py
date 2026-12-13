@@ -732,24 +732,29 @@ def apply_one_hop_update(
     db_path = root / DEFAULT_INDEX_FILENAME
     tier_note = "" if allows_exact_numbers(atom.source_tier) else " [仅机制与观点·非财务定数]"
 
-    submit_intake_atom(root, atom)
     node_registry = _find_all_node_files(root)
 
-    touched: list[str] = []
-    skipped: list[str] = []
-    snapshots: list[str] = []
-    new_eras: dict[str, str] = {}
-
+    # Atomic pre-validation: verify ALL targets exist and are leaf-writable before ANY write
+    validated_targets: list[tuple[str, Path, dict[str, Any], str]] = []
     for node_id in dedup_targets:
         if node_id not in node_registry:
             raise FileNotFoundError(f"wiki_target_node_not_found:{node_id}")
         page_path = node_registry[node_id]
         raw_text = page_path.read_text(encoding="utf-8")
         meta, body = split_frontmatter(raw_text)
-
         node_type = str(meta.get("node_type") or "")
         if node_type and node_type not in LEAF_WRITABLE_TYPES:
             raise ValueError(f"one_hop_non_writable_node_type:{node_id}:{node_type}")
+        validated_targets.append((node_id, page_path, meta, body))
+
+    submit_intake_atom(root, atom)
+
+    touched: list[str] = []
+    skipped: list[str] = []
+    snapshots: list[str] = []
+    new_eras: dict[str, str] = {}
+
+    for node_id, page_path, meta, body in validated_targets:
 
         applied_list = list(meta.get("applied_atoms") or [])
         if atom_id in applied_list or is_atom_applied(db_path, atom_id, node_id):

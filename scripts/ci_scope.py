@@ -29,6 +29,7 @@ FULL_UNIT_TESTS: tuple[str, ...] = (
     "tests/unit/test_select_ci_pytest_shard.py",
     "tests/unit/test_research_web_test_env.py",
     "tests/unit/test_ci_pytest_evidence_staging.py",
+    "tests/unit/test_pdf_batch_intake.py",
 )
 
 FIXTURE_COMMIT_MODULES: frozenset[str] = frozenset(
@@ -332,6 +333,9 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
     "scripts/documentation_ci_scope.py": ("tests/research_web/test_documentation_center.py",),
     "scripts/build_documentation_center.mjs": ("tests/research_web/test_documentation_center.py",),
     "scripts/build_research_web_api_atlas.mjs": ("tests/research_web/test_documentation.py",),
+    "research_engine/knowledge/pdf_batch_intake.py": (
+        "tests/research_web/test_research_wiki_v2.py",
+    ),
 }
 
 DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -496,6 +500,21 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     ("app/research_web/frameworks/", ("test_frameworks.py", "test_fixture_credentials.py")),
+    (
+        "app/research_web/llm_wiki/",
+        (
+            "test_research_wiki_v2.py",
+            "test_phase3_productivity_loops.py",
+            "test_phase4_skills_frameworks_audit.py",
+        ),
+    ),
+    (
+        "app/research_web/research_skills/",
+        (
+            "test_research_wiki_v2.py",
+            "test_phase4_skills_frameworks_audit.py",
+        ),
+    ),
     ("app/research_web/integrations/", ("test_integration_coordinator.py",)),
     ("docker/", ("test_docker_", "test_release_maintenance.py", "test_protocol.py")),
     ("integrations/weknora/", ("test_fingpt_",)),
@@ -698,6 +717,8 @@ def classify_scope(
                 "app/research_web/multiuser/fingpt_config.py",
             }:
                 selected_unit.add("tests/unit/test_fingpt_legacy_cutover.py")
+            if name == "research_engine/knowledge/pdf_batch_intake.py":
+                selected_unit.add("tests/unit/test_pdf_batch_intake.py")
             continue
         if TEST_PATH.fullmatch(name) and name in full_set:
             selected_web.add(name)
@@ -708,6 +729,8 @@ def classify_scope(
         domain_matches = _match_domain_prefix(name, full_modules)
         if domain_matches:
             selected_web.update(domain_matches)
+            if name.startswith(("app/research_web/llm_wiki/", "app/research_web/research_skills/")):
+                selected_unit.add("tests/unit/test_pdf_batch_intake.py")
             if name.startswith("app/research_web/"):
                 run_js = True
             if name.startswith("app/research_web/discovery/"):
