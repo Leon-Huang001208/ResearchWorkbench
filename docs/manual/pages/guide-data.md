@@ -53,6 +53,15 @@ console.table(catalog.sources.map(source => ({
 ./rwb data describe get_fund_detail --json
 ```
 
+## WorkDisk 本地研究湖直读与缺口补拉（LocalDataReader）
+
+当本机挂载了外置 WorkDisk A 股 PIT 研究湖 V2（通过 `RWB_LOCAL_DATA_READ_ENABLED=1` 或 `RWB_PIT_LAKE_ROOT` 启用）时，DataHub 对历史日线、交易日历与标准实体查询自动优先走本地只读读穿，无需人工切换工具名：
+
+- **历史窗口直读与动态复权**：`bars_daily_raw`（不复权）与独立 `adjustment_factors` 物理分表存储，读侧按需动态计算 `qfq`/`hfq`，已覆盖的历史窗口毫秒级直出。
+- **按交易日历局部补拉**：当查询窗口包含当日未收盘或中间缺口时，`LocalDataReader` 按 `trading_calendar` 仅向上游补拉缺失日期区间并与本地数据确定性拼接，不重复拉取全段历史。
+- **实时与强制刷新直连上游**：`get_stock_quote`（`market_snapshot`）实时报价及显式传入 `refresh=true` 的请求始终绕过本地湖直连上游，避免用历史日线冒充盘中快照。
+- **口径与质量门禁**：非行情表强制保留 `business_date`、`available_at` 与 5 级 `pit_basis`，所有增量写入先过 DQ Firewall 6 项硬校验，异常记录隔离至 `dq_quarantine` 而不污染主表。完整表结构与口径见[数据字段与口径](../../../outputs/research-web-architecture/reference-data.html)。
+
 ## 常见错误
 
 - `401` 时回到 Research Web 重新登录。

@@ -1,5 +1,7 @@
 # Research Web DataHub
 
+> **2026-12-13 Track A M1 统一选项 A 标准仓读穿与缺口拼接（V2-0.3）**：`LocalDataReader.plan_read_through()` 新增纯标准库只读 SQLite WAL 通道，支持直连 `/Volumes/WorkDisk/Data/RWB/a_share_research_lake/lake/research.sqlite3`（`bars_daily_raw` + `adjustment_factors` 动态前/后复权 + `trading_calendar` + `sync_gaps`）；`DataHub._local_store_read` / `_stitch_local_gaps` 对完整历史窗口直接毫秒返回本地命中，对当日或交易日历缺口仅向上游补拉缺失子区间并按日期确定性拼接，`get_stock_quote` 与 `refresh=True` 强制绕过本地直连上游。未新增运行进程、外部服务或生产依赖。
+
 > **2026-12-11 非主租户全数据源本机桥接隔离**：非主多用户租户（`RWB_TENANT_MODE=1` 且 `RWB_TENANT_PRIMARY!=1`）通过 `local_data_bridge_required()` 在目录、探测、Provider 执行（含 Wind/天软/iFinD 及全部公开源）与资产目录入口强制走 `bridge_client.py` 转发至用户本人电脑（`scripts/rwb_data_bridge.py`）；未连接桥接时服务端所有数据源保持 `blocked_config`/`unavailable`，绝不共享或调用宿主凭据、本地终端或服务器网络出口。
 
 > **2026-12-03 Phase 2 四通道收敛**：HTTP API（`/api/research/data/tools*`）、入站 MCP（`/mcp`）、内部 DSH Agent（`runtime/public-data.mjs` + `datahub-tools-schema.json`）与 `./rwb data` CLI（`app/cli/commands/data.py`）四条通道现已全部统一至 `app/research_web/datahub/task_contracts.py` 与 `domains.py` 定义的 **7 个 Wind 业务域共 52 个规范工具**；`DataHub.query_system` 与 `snapshots.py` 新增 `"cli"` 隔离作用域（`datahub_system/cli/`），`DataHub.execute_tool` 补齐 `"as_of"` 覆盖透传并保留 `EconomicData`/`FinancialData` 业务 `source` 字段不冲突。

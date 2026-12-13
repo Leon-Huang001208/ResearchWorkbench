@@ -107,12 +107,15 @@ DataHub 路由层（`app/research_web/datahub/broker.py`）通过声明式规则
 
 ## WorkDisk 本地化行情仓（local_store）与优先读链路
 
-`app/research_web/local_store/` 提供面向 Mac mini 外置 WorkDisk 的隔离式本地 SQLite 分区仓（默认路径 `/Volumes/WorkDisk/Data/RWB/market-data`，强制校验 APFS 与卷 UUID，与 `~/.research-workbench/research-web` 状态目录完全隔离），共注册 **4 大类 18 个规范数据集**（行情日线/1m/5m/复权因子/指数/ETF/快照/交易日历、财务基本面、宏观/EDB、资讯/公告/研报/KB）。
+### V2 Option-A 统一研究湖与 LocalDataReader 读穿
 
-- **读链路与开关**：默认关闭；配置 `RWB_LOCAL_DATA_READ_ENABLED=1` 后，所有经由 `DataHub.query`（含 7 域 52 个 Wind MCP 业务工具与 `DataHub.query_system` 系统调用）的查询按 `_warehouse_read → LocalDataReader → Session Cache → Live` 优先命中本地仓，未命中或传 `refresh=true` 时无缝回源实时上游。
-- **已衔接能力**：`market_bars`、`market_intraday`（股票/ETF 分钟线及 `[begin, end]` 窗口过滤）、`fund_data`（兼容 `510300.SH` 与 6 位代码 `510300`）、`trading_calendar`、`financials`、`market_activity`、`factor_macro`、`external_data`、`index_data`、`market_snapshot`、`search_assets`、`search_news`、`search_announcements`、`search_research`。
-- **强门禁与口径**：每次本地命中均强制执行 `_authorize_query(..., storage_read=True)`、`source_configuration_digest` 凭据失效校验、复权枚举 `none | qfq | hfq | na`、`required_semantics="cn_stock_daily_cny_share_v1"`（拒绝未认证价格单位源）、`as_of` PIT 门禁（不以 `ingested_at` 冒充 `available_at`）及 `quality="strict"` 缺口与新鲜度校验。
-- **管理入口**：HTTP 提供 `GET /api/research/data/local-store/status`、`GET /api/research/data/local-store/datasets/{dataset_id}/gaps`、`POST /api/research/data/local-store/sync`；CLI 提供 `rwb local-data {estimate,init,sync,import-cache,backfill,gaps,status,read}`。完整设计与容量建模见[本地数据存储设计](https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-local-data-store.md)与[存储容量估算](https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-storage-estimation.md)。
+`research_engine/ingest/` 与 `app/research_web/local_store/` 共同构成面向 Mac mini 外置 WorkDisk 的本地化研究仓体系（A 股 PIT 研究湖默认路径 `/Volumes/WorkDisk/Data/RWB/a_share_research_lake`，旧分片行情仓默认路径 `/Volumes/WorkDisk/Data/RWB/market-data`，均强制校验 APFS 与卷 UUID，与 `~/.research-workbench/research-web` 状态目录完全隔离）：
+
+- **V2 统一标准 Schema（对齐 DataHub 10 域 47 工具）**：`lake_store.py` 落地 **19 张核心标准实体表**（+6 张扩展领域表）、**6 张治理表**（`data_catalog`、`sync_runs`、`sync_watermarks`、`sync_checkpoints`、`sync_gaps`、`raw_originals`）与 **`dq_quarantine`**，并同步导出分层 ZSTD Parquet 与 DuckDB 只读视图，同时以 `LEGACY_COMPAT_VIEWS_SQL` 兼容既有 F9 API 与 `/mcp/harness` 查询。
+- **强制物理分表与热缓存边界**：`bars_daily_raw` 仅保存不复权 OHLCV，复权因子独立落盘至 `adjustment_factors`（读侧动态计算 `qfq` / `hfq`，与落盘前复权误差 `<1e-8`）；`bars_minute_raw` 仅作为近窗口按需热缓存；非行情实体表强制保留 `business_date + available_at + pit_basis` 5 级 PIT 语义（`official_release` / `official_archived_release` / `vendor_native` / `first_observed` / `derived_reference`）。
+- **DQ Firewall 6 项硬校验**：`dq_firewall.py` 在写库前强制拦截 ① OHLCV 合法性（`DQ1_PRICE_VOLUME`）、② 非除权日复权因子突跳（`DQ2_ADJ_JUMP`）、③ 分板块涨跌幅越界（`DQ3_LIMIT_BREACH`，主板/双创/北交 `920xxx`/ST）、④ 财报元/万元量级突变（`>100x`）与 `available_at < business_date` 未来函数（`DQ4_FIN_SCALE_PIT`）、⑤ 月度宏观零滞后披露（`DQ5_MACRO_LAG`）以及 ⑥ 主键重复与 `trading_calendar` 缺口对账入 `sync_gaps`（`DQ6_PK_CALENDAR`）；不合格记录统一隔离写入 `dq_quarantine`。
+- **DataHub `LocalDataReader` 读穿合同**：配置 `RWB_LOCAL_DATA_READ_ENABLED=1` 或指定 `RWB_PIT_LAKE_ROOT` 后，`DataHub.query` 按 `_warehouse_read → LocalDataReader → Session Cache → Live` 读穿；历史完整窗口毫秒直读（`status="complete"`），当日或缺失区间经 `plan_read_through` 与 `_stitch_local_gaps` 按 `trading_calendar` 仅向上游补拉缺失范围并确定性拼接（`status="partial_gaps"`）；`get_stock_quote`（`market_snapshot`）实时快照与 `refresh=true` 强制绕过本地湖直连上游。
+- **强门禁与管理入口**：每次本地命中均强制执行 `_authorize_query(..., storage_read=True)`、`source_configuration_digest` 凭据失效校验、复权枚举 `none | qfq | hfq | na`、`required_semantics="cn_stock_daily_cny_share_v1"`、`as_of` PIT 门禁及 `quality="strict"` 新鲜度校验。HTTP 管理端点提供 `GET /api/research/data/local-store/status`、`GET /api/research/data/local-store/datasets/{dataset_id}/gaps`、`POST /api/research/data/local-store/sync`；CLI 提供 `rwb local-data {estimate,init,sync,import-cache,backfill,gaps,status,read}`。完整设计与容量建模见[本地数据存储设计](https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-local-data-store.md)与[存储容量估算](https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-storage-estimation.md)。
 
 ## 数据字段字典的范围
 

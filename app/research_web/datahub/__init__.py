@@ -913,34 +913,83 @@ class DataHub:
                 raise
         return None, initial
 
-    async def _local_store_read(self, sid, query, initial, *, system_scope: bool = False):
+    async def _local_store_read(
+        self,
+        sid,
+        query,
+        initial,
+        *,
+        call_id: str | None = None,
+        system_scope: bool = False,
+    ):
         if self.local_reader is None or not isinstance(query, BusinessQuery) or query.refresh:
             return None, initial
+        plan_fn = getattr(self.local_reader, "plan_read_through", None)
         excluded: set[str] = set()
         for _ in range(16):
-            if not excluded:
-                result = await asyncio.to_thread(self.local_reader.read_for_business_query, query)
-            else:
-                catalog_sources = {
-                    item["id"] for item in self.admission_catalog().get("sources", [])
-                } - excluded
-                if not catalog_sources:
+            if callable(plan_fn):
+                if not excluded:
+                    plan = await asyncio.to_thread(plan_fn, query)
+                else:
+                    catalog_sources = {
+                        item["id"] for item in self.admission_catalog().get("sources", [])
+                    } - excluded
+                    if not catalog_sources:
+                        return None, initial
+                    plan = await asyncio.to_thread(
+                        plan_fn,
+                        query,
+                        allowed_sources=catalog_sources,
+                    )
+                if plan is None:
                     return None, initial
-                result = await asyncio.to_thread(
-                    self.local_reader.read_for_business_query,
-                    query,
-                    allowed_sources=catalog_sources,
-                )
-            if result is None:
-                return None, initial
+                result = plan.local_result
+                plan_status = getattr(plan, "status", "complete")
+                missing_ranges = tuple(getattr(plan, "missing_ranges", ()) or ())
+            else:
+                if not excluded:
+                    result = await asyncio.to_thread(
+                        self.local_reader.read_for_business_query, query
+                    )
+                else:
+                    catalog_sources = {
+                        item["id"] for item in self.admission_catalog().get("sources", [])
+                    } - excluded
+                    if not catalog_sources:
+                        return None, initial
+                    result = await asyncio.to_thread(
+                        self.local_reader.read_for_business_query,
+                        query,
+                        allowed_sources=catalog_sources,
+                    )
+                if result is None:
+                    return None, initial
+                plan_status = "complete"
+                missing_ranges = ()
+
             hit_source = result.provider_id or query.source
             if not isinstance(hit_source, str) or not hit_source or hit_source == "auto":
                 return None, initial
             try:
                 digest_before = self.source_configuration_digest(hit_source)
+                meta_preview = result.metadata or {}
+                auth_params = dict(query.parameters)
+                if (
+                    meta_preview.get("unified_lake_hit") is True
+                    and hit_source == "baostock"
+                    and query.capability == "market_bars"
+                    and auth_params.get("adjustment") in {"qfq", "hfq"}
+                ):
+                    auth_params["adjustment"] = "none"
                 resolution = self._authorize_query(
                     sid,
-                    query.model_copy(update={"source": hit_source, "allow_fallback": False}),
+                    query.model_copy(
+                        update={
+                            "source": hit_source,
+                            "allow_fallback": False,
+                            "parameters": auth_params,
+                        }
+                    ),
                     storage_read=True,
                     system_scope=system_scope,
                 )
@@ -979,8 +1028,117 @@ class DataHub:
                         continue
                     return None, initial
                 self._local_store_bound_digests[bound_key] = digest_before
-            return result, resolution
+
+            if plan_status == "complete" or not missing_ranges:
+                return result, resolution
+
+            # Partial local hit: fetch ONLY the missing calendar/today gap ranges from upstream & stitch
+            stitched = await self._stitch_local_gaps(
+                sid,
+                call_id or "local-gap",
+                query,
+                result,
+                missing_ranges,
+                system_scope=system_scope,
+            )
+            if stitched is not None:
+                return stitched, resolution
+            return None, initial
         return None, initial
+
+    async def _stitch_local_gaps(
+        self,
+        sid,
+        call_id: str,
+        query: BusinessQuery,
+        local_result: providers.Result,
+        missing_ranges: tuple[tuple[str, str], ...],
+        *,
+        system_scope: bool = False,
+    ) -> providers.Result | None:
+        """Fetch only missing calendar/today date ranges from upstream and stitch with local rows."""
+        upstream_rows: list[dict[str, Any]] = []
+        combined_raw: list[bytes] = list(local_result.raw)
+        fetched_ranges: list[list[str]] = []
+        gap_sources: list[str] = []
+
+        for idx, (gap_start, gap_end) in enumerate(missing_ranges):
+            gap_params = {**query.parameters, "start_date": gap_start, "end_date": gap_end}
+            gap_query = query.model_copy(update={"parameters": gap_params, "refresh": True})
+            try:
+                gap_initial = self._authorize_query(
+                    sid,
+                    gap_query,
+                    storage_read=False,
+                    system_scope=system_scope,
+                )
+                gap_res, gap_resolution = await self._execute_business(
+                    sid,
+                    f"{call_id}:gap:{idx}",
+                    gap_query,
+                    gap_initial,
+                    system_scope=system_scope,
+                )
+            except (StoreError, providers.ProviderError) as exc:
+                log.warning(
+                    "datahub_local_gap_patch_failed",
+                    gap_start=gap_start,
+                    gap_end=gap_end,
+                    error=str(exc),
+                )
+                return None
+
+            if gap_res.status not in {"complete", "snapshot", "empty"}:
+                log.warning(
+                    "datahub_local_gap_patch_incomplete",
+                    gap_start=gap_start,
+                    gap_end=gap_end,
+                    status=gap_res.status,
+                )
+                return None
+            upstream_rows.extend(gap_res.rows)
+            combined_raw.extend(gap_res.raw)
+            fetched_ranges.append([gap_start, gap_end])
+            gap_sources.append(gap_resolution.provider_id)
+
+        # Deterministic stitch: local rows first, upstream gap rows override overlapping dates
+        by_date: dict[str, dict[str, Any]] = {}
+        for row in local_result.rows:
+            d = str(row.get("date") or "")[:10]
+            if d:
+                by_date[d] = row
+        for row in upstream_rows:
+            d = str(row.get("date") or "")[:10]
+            if d:
+                by_date[d] = row
+        merged_rows = [by_date[k] for k in sorted(by_date.keys())]
+        if not merged_rows:
+            return None
+
+        merged_meta = {
+            **(local_result.metadata or {}),
+            "local_store_hit": True,
+            "local_store_stitched": True,
+            "local_store_gap_ranges": fetched_ranges,
+            "local_store_gap_sources": sorted(set(gap_sources)),
+            "local_store_local_rows": len(local_result.rows),
+            "local_store_upstream_rows": len(upstream_rows),
+            "quality_accepted": True,
+        }
+        return providers.Result(
+            rows=merged_rows,
+            raw=combined_raw,
+            source_url=local_result.source_url,
+            status="complete",
+            pages_fetched=local_result.pages_fetched + len(fetched_ranges),
+            provider_total=len(merged_rows),
+            pagination_complete=True,
+            fields=dict(local_result.fields),
+            as_of=max((str(r.get("date") or "") for r in merged_rows), default=local_result.as_of),
+            raw_bytes=sum(len(b) for b in combined_raw),
+            provider_id=local_result.provider_id,
+            metadata=merged_meta,
+        )
 
     async def _execute_business(self, sid, call_id, query, initial, *, system_scope=False):
         """Reauthorize each attempt; explicit fixed-source requests stay fixed."""
@@ -1390,8 +1548,12 @@ class DataHub:
                 query = BusinessQuery.model_validate({**query.model_dump(), **overrides})
             except ValueError as exc:
                 raise StoreError("业务工具覆盖字段校验失败", "invalid_data_query", 400) from exc
+        bypass_local = tool_name == "get_stock_quote" and query.as_of is None
         try:
-            outcome = await self.query(sid, call_id, query)
+            if bypass_local:
+                outcome = await self.query(sid, call_id, query, _bypass_local_store=True)
+            else:
+                outcome = await self.query(sid, call_id, query)
         except StoreError as exc:
             self._record_tool_telemetry(tool_name, started_monotonic=started, error_code=exc.code)
             raise
@@ -1440,8 +1602,23 @@ class DataHub:
                 query = BusinessQuery.model_validate({**query.model_dump(), **merged_overrides})
             except ValueError as exc:
                 raise StoreError("系统业务工具覆盖字段校验失败", "invalid_data_query", 400) from exc
+        bypass_local = tool_name == "get_stock_quote" and query.as_of is None
         try:
-            outcome = await self.query(scope_key, effective_call_id, query, _system_scope=True)
+            if bypass_local:
+                outcome = await self.query(
+                    scope_key,
+                    effective_call_id,
+                    query,
+                    _system_scope=True,
+                    _bypass_local_store=True,
+                )
+            else:
+                outcome = await self.query(
+                    scope_key,
+                    effective_call_id,
+                    query,
+                    _system_scope=True,
+                )
         except StoreError as exc:
             self._record_tool_telemetry(tool_name, started_monotonic=started, error_code=exc.code)
             raise
@@ -1766,7 +1943,15 @@ class DataHub:
             },
         }
 
-    async def query(self, sid, call_id, query: BusinessQuery, *, _system_scope: bool = False):
+    async def query(
+        self,
+        sid,
+        call_id,
+        query: BusinessQuery,
+        *,
+        _system_scope: bool = False,
+        _bypass_local_store: bool = False,
+    ):
         if _system_scope:
             if sid not in SYSTEM_SCOPES:
                 raise StoreError("系统数据域未登记", "invalid_system_scope", 400)
@@ -1827,7 +2012,13 @@ class DataHub:
             raise StoreError("验收数据来源费用尚未核算", SOURCE_ERROR, 409)
         self.snapshots.receipt(sid, call_id, {"status": "pending", "fingerprint": fingerprint})
         task = asyncio.create_task(
-            self._query(sid, call_id, query, system_scope=_system_scope),
+            self._query(
+                sid,
+                call_id,
+                query,
+                system_scope=_system_scope,
+                bypass_local_store=_bypass_local_store,
+            ),
             name="datahub-query",
         )
         self.tasks[key] = task
@@ -2363,13 +2554,24 @@ class DataHub:
         log.info("datahub_weekly_excel_registered", session_id=sid)
         return {"baseline_dataset_id": saved["dataset_id"]}
 
-    async def _query(self, sid, call_id, query, *, system_scope: bool = False):
+    async def _query(
+        self,
+        sid,
+        call_id,
+        query,
+        *,
+        system_scope: bool = False,
+        bypass_local_store: bool = False,
+    ):
         fingerprint = query.fingerprint(include_refresh=True)
         try:
             resolution = self._authorize_query(
                 sid,
                 query,
-                storage_read=(self.warehouse is not None or self.local_reader is not None),
+                storage_read=(
+                    self.warehouse is not None
+                    or (self.local_reader is not None and not bypass_local_store)
+                ),
                 system_scope=system_scope,
             )
             warehouse_result = None
@@ -2393,9 +2595,9 @@ class DataHub:
                 warehouse_result, resolution = await self._warehouse_read(
                     sid, query, resolution, system_scope=system_scope
                 )
-                if warehouse_result is None:
+                if warehouse_result is None and not bypass_local_store:
                     local_store_result, resolution = await self._local_store_read(
-                        sid, query, resolution, system_scope=system_scope
+                        sid, query, resolution, call_id=call_id, system_scope=system_scope
                     )
             if not query.refresh and warehouse_result is None and local_store_result is None:
                 for candidate in self.list(sid):
