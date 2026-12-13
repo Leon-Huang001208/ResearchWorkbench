@@ -49,6 +49,7 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
       { id: 'ranking', label: '综合排名', href: '#/market?view=ranking', icon: 'candles' },
       { id: 'sectors', label: '板块与情绪', href: '#/market?view=sectors', icon: 'network' },
       { id: 'macro', label: '宏观与择时', href: '#/market?view=macro', icon: 'globe' },
+      { id: 'cockpit', label: '投研指挥舱', href: '#/market?view=cockpit', icon: 'shield' },
     ],
   },
   {

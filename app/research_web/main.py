@@ -66,6 +66,7 @@ from .mcp_registry import RegistryError
 from .mcp_registry.routes import router as mcp_registry_router
 from .mcp_runtime.routes import router as mcp_runtime_router
 from .operations import router as operations_router
+from .pit_cockpit_routes import router as pit_cockpit_router
 from .plugin_routes import router as plugin_router
 from .plugins.runtime_restart import router as plugin_runtime_router
 from .portfolio_decisions.routes import router as portfolio_decisions_router
@@ -451,6 +452,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(asset_router)
     app.include_router(asset_research_router)
     app.include_router(market_router)
+    app.include_router(pit_cockpit_router)
     app.include_router(discovery_router)
     app.include_router(capabilities_router)
     app.include_router(specialists_router)

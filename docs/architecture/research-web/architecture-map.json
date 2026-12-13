@@ -243,7 +243,8 @@
         "tests/javascript/research_web_phase3_skills_reports.test.mjs",
         "tests/javascript/research_web_phase3_ops.test.mjs",
         "tests/javascript/research_web_phase3_pages.test.mjs",
-        "tests/e2e/research_web_phase3_pages.mjs"
+        "tests/e2e/research_web_phase3_pages.mjs",
+        "tests/javascript/research_web_pit_cockpit.test.mjs"
       ]
     },
     {
@@ -275,6 +276,7 @@
         "app/research_web/market_analysis.py",
         "app/research_web/market_portfolio.py",
         "app/research_web/market_indices.py",
+        "app/research_web/pit_cockpit_routes.py",
         "app/research_web/specialists/",
         "app/research_web/maintenance.py"
       ],
@@ -320,7 +322,8 @@
         "tests/research_web/test_market_reader.py",
         "tests/research_web/test_market_reader_live_postgres.py",
         "tests/research_web/test_market_terminal.py",
-        "tests/research_web/test_market_indices.py"
+        "tests/research_web/test_market_indices.py",
+        "tests/research_web/test_v3_pit_cockpit_ui.py"
       ]
     },
     {
@@ -5495,6 +5498,55 @@
       "source": "app/research_web/operations.py",
       "declaredPath": "/usage",
       "prefix": "/api/research/operations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/pit-cockpit/factors",
+      "source": "app/research_web/pit_cockpit_routes.py",
+      "declaredPath": "/factors",
+      "prefix": "/api/research/pit-cockpit"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/pit-cockpit/industries",
+      "source": "app/research_web/pit_cockpit_routes.py",
+      "declaredPath": "/industries",
+      "prefix": "/api/research/pit-cockpit"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/pit-cockpit/journal",
+      "source": "app/research_web/pit_cockpit_routes.py",
+      "declaredPath": "/journal",
+      "prefix": "/api/research/pit-cockpit"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/pit-cockpit/journal",
+      "source": "app/research_web/pit_cockpit_routes.py",
+      "declaredPath": "/journal",
+      "prefix": "/api/research/pit-cockpit"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/research/pit-cockpit/journal/{entry_id}",
+      "source": "app/research_web/pit_cockpit_routes.py",
+      "declaredPath": "/journal/{entry_id}",
+      "prefix": "/api/research/pit-cockpit"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/pit-cockpit/journal/{entry_id}",
+      "source": "app/research_web/pit_cockpit_routes.py",
+      "declaredPath": "/journal/{entry_id}",
+      "prefix": "/api/research/pit-cockpit"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/pit-cockpit/overview",
+      "source": "app/research_web/pit_cockpit_routes.py",
+      "declaredPath": "/overview",
+      "prefix": "/api/research/pit-cockpit"
     },
     {
       "source": "app/research_web/plugin_routes.py",

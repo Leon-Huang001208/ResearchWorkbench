@@ -1,7 +1,32 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-13",
+  "asOf": "2026-12-14",
   "features": [
+    {
+      "id": "v3-pit-alpha-cockpit-web",
+      "module": "市场观察",
+      "title": "RWB Web「投研指挥舱」全栈工作区（#/market?view=cockpit）",
+      "summary": "新增纯标准库只读/加锁读写路由模块 pit_cockpit_routes.py（7 条 /api/research/pit-cockpit/* 端点，保持 Clean Web Wheel 零 research_engine 依赖隔离）与 React 工作区 PitCockpitWorkspace.tsx（市场土壤与进攻/均衡配置条、动态常胜框架三色衰减灯与 Kill-Switch 消融对照、PIT 因子货架与申万 31 行业周期矩阵、个人持仓与盘中止损 CRUD 账本），并完整同步至 PrimaryRail、shell-dist ESM 包、API 文档中心与进度台账。",
+      "scope": "app/research_web/pit_cockpit_routes.py、app/research_web/main.py、app/research_web/ui/{core,market-hub,module-navigation,navigation-catalog,shell-bridge}.mjs、app/research_web/ui_frontend/src/{PitCockpitWorkspace.tsx,MarketWorkspace.tsx,PrimaryRail.tsx,entry.tsx,workspace-types.ts,styles/pit-cockpit.css}、shell-dist 与架构/文档中心产物。",
+      "next": "配合测试与 CI 分片登记完成全量后端/前端/浏览器验收并合入 master，Windows/Linux 原生验收保持 NOT_RUN 由对应平台接手。",
+      "owner": "RWB 项目维护者",
+      "source": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-ui.md",
+      "updated": "2026-12-14",
+      "status": "validating",
+      "platforms": [
+        "macos"
+      ],
+      "included": true,
+      "activation": "unknown",
+      "limitations": "已在 macOS 本地隔离 worktree 完成 shell-dist 重建、Zero-Token 门禁、API 参数文档、JS 导航与资产打包校验；WorkDisk PIT 实盘联调、Playwright 浏览器验收与 CI 分片由对应测试集补充，Windows/Linux 原生未运行。",
+      "evidence": [
+        {
+          "kind": "reference",
+          "label": "投研指挥舱前端规范与架构文档",
+          "url": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-ui.md"
+        }
+      ]
+    },
     {
       "id": "ui-standards-full-site-and-multiuser-governance",
       "module": "产品体验",

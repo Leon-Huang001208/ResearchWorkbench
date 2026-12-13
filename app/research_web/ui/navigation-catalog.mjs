@@ -49,3 +49,5 @@ export const marketTabs = [
   ['sectors', '板块与情绪', '#/market?view=sectors'],
   ['macro', '宏观与择时', '#/market?view=macro'],
 ];
+
+export const cockpitMarketTab = ['cockpit', '投研指挥舱', '#/market?view=cockpit'];

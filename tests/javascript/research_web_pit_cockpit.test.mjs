@@ -1,0 +1,998 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+
+import { createAPI, parseRoute } from '../../app/research_web/ui/core.mjs';
+import {
+  MARKET_COCKPIT_VIEW,
+  MARKET_HUB_VIEWS,
+  createMarketHubAdapter,
+  createMarketHubController,
+  resolveHubView,
+} from '../../app/research_web/ui/market-hub.mjs';
+import { renderModuleSidebar, secondaryEntries } from '../../app/research_web/ui/module-navigation.mjs';
+import { cockpitMarketTab, marketTabs } from '../../app/research_web/ui/navigation-catalog.mjs';
+import { marketWorkspaceModel } from '../../app/research_web/ui/shell-bridge.mjs';
+
+const rootDir = path.resolve(new URL('../../', import.meta.url).pathname);
+const readText = (relPath) => fs.readFileSync(path.join(rootDir, relPath), 'utf8');
+const shellDistEntry = path.join(rootDir, 'app/research_web/ui/shell-dist/shell.js');
+const REACT_ELEMENT_TYPE = Symbol.for('react.transitional.element');
+
+function h(type, props, ...children) {
+  const normalizedProps = props ? { ...props } : {};
+  if (children.length === 1) normalizedProps.children = children[0];
+  else if (children.length > 1) normalizedProps.children = children;
+  return {
+    $$typeof: REACT_ELEMENT_TYPE,
+    type,
+    key: normalizedProps.key ?? null,
+    props: normalizedProps,
+  };
+}
+
+function createMinimalDom() {
+  const listenersSymbol = Symbol('listeners');
+
+  function matchSimpleSelector(el, selector) {
+    if (!el || el.nodeType !== 1) return false;
+    const sel = selector.trim();
+    if (!sel) return false;
+    if (sel === '*') return true;
+    const parts = sel.match(/(\[[^\]]+\]|#[a-zA-Z0-9_-]+|\.[a-zA-Z0-9_-]+|:[a-zA-Z0-9_-]+(?:\([^)]*\))?|[a-zA-Z0-9_-]+)/g);
+    if (!parts) return false;
+    for (const part of parts) {
+      if (part.startsWith('#')) {
+        if (el.getAttribute('id') !== part.slice(1)) return false;
+      } else if (part.startsWith('.')) {
+        const classes = (el.getAttribute('class') || '').split(/\s+/).filter(Boolean);
+        if (!classes.includes(part.slice(1))) return false;
+      } else if (part.startsWith('[')) {
+        const inner = part.slice(1, -1);
+        const eq = inner.indexOf('=');
+        if (eq === -1) {
+          if (!el.hasAttribute(inner)) return false;
+        } else {
+          const attrName = inner.slice(0, eq).trim();
+          const expected = inner.slice(eq + 1).trim().replace(/^['"]|['"]$/g, '');
+          if (el.getAttribute(attrName) !== expected) return false;
+        }
+      } else if (part === ':disabled') {
+        if (!el.disabled) return false;
+      } else if (part === ':not(:disabled)') {
+        if (el.disabled) return false;
+      } else if (part.startsWith(':not(')) {
+        if (matchSimpleSelector(el, part.slice(5, -1))) return false;
+      } else if (el.tagName.toLowerCase() !== part.toLowerCase()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function matchSelector(el, selectorGroup) {
+    return selectorGroup
+      .split(',')
+      .map((s) => s.trim())
+      .some((sel) => {
+        const tokens = sel.split(/\s+/).filter(Boolean);
+        if (tokens.length === 1) return matchSimpleSelector(el, tokens[0]);
+        let current = el;
+        if (!matchSimpleSelector(current, tokens[tokens.length - 1])) return false;
+        for (let i = tokens.length - 2; i >= 0; i -= 1) {
+          let ancestor = current.parentNode;
+          while (ancestor && !matchSimpleSelector(ancestor, tokens[i])) ancestor = ancestor.parentNode;
+          if (!ancestor) return false;
+          current = ancestor;
+        }
+        return true;
+      });
+  }
+
+  class DomEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.bubbles = Boolean(init.bubbles);
+      this.cancelable = Boolean(init.cancelable);
+      this.defaultPrevented = false;
+      this.target = null;
+      this.currentTarget = null;
+      this.key = init.key ?? '';
+      this._propagationStopped = false;
+    }
+    preventDefault() { this.defaultPrevented = true; }
+    stopPropagation() { this._propagationStopped = true; }
+    stopImmediatePropagation() { this._propagationStopped = true; }
+  }
+
+  class DomNode {
+    constructor(nodeType, nodeName, ownerDocument) {
+      this.nodeType = nodeType;
+      this.nodeName = nodeName;
+      this.ownerDocument = ownerDocument;
+      this.parentNode = null;
+      this.childNodes = [];
+      this[listenersSymbol] = new Map();
+    }
+    get firstChild() { return this.childNodes[0] ?? null; }
+    get lastChild() { return this.childNodes[this.childNodes.length - 1] ?? null; }
+    get nextSibling() {
+      if (!this.parentNode) return null;
+      const idx = this.parentNode.childNodes.indexOf(this);
+      return idx >= 0 ? this.parentNode.childNodes[idx + 1] ?? null : null;
+    }
+    get previousSibling() {
+      if (!this.parentNode) return null;
+      const idx = this.parentNode.childNodes.indexOf(this);
+      return idx > 0 ? this.parentNode.childNodes[idx - 1] ?? null : null;
+    }
+    get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
+    get isConnected() {
+      let curr = this;
+      while (curr) {
+        if (curr === this.ownerDocument || curr === this.ownerDocument?.documentElement) return true;
+        curr = curr.parentNode;
+      }
+      return false;
+    }
+    contains(other) {
+      let curr = other;
+      while (curr) {
+        if (curr === this) return true;
+        curr = curr.parentNode;
+      }
+      return false;
+    }
+    appendChild(child) { return this.insertBefore(child, null); }
+    insertBefore(child, referenceNode) {
+      if (child.nodeType === 11) {
+        for (const item of [...child.childNodes]) this.insertBefore(item, referenceNode);
+        return child;
+      }
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      if (!referenceNode) this.childNodes.push(child);
+      else {
+        const idx = this.childNodes.indexOf(referenceNode);
+        if (idx === -1) this.childNodes.push(child);
+        else this.childNodes.splice(idx, 0, child);
+      }
+      return child;
+    }
+    removeChild(child) {
+      const idx = this.childNodes.indexOf(child);
+      if (idx !== -1) {
+        this.childNodes.splice(idx, 1);
+        child.parentNode = null;
+      }
+      return child;
+    }
+    addEventListener(type, handler, options) {
+      const capture = typeof options === 'boolean' ? options : Boolean(options?.capture);
+      if (!this[listenersSymbol].has(type)) this[listenersSymbol].set(type, []);
+      const list = this[listenersSymbol].get(type);
+      if (!list.some((item) => item.handler === handler && item.capture === capture)) {
+        list.push({ handler, capture });
+      }
+    }
+    removeEventListener(type, handler, options) {
+      const capture = typeof options === 'boolean' ? options : Boolean(options?.capture);
+      const list = this[listenersSymbol].get(type);
+      if (!list) return;
+      const idx = list.findIndex((item) => item.handler === handler && item.capture === capture);
+      if (idx !== -1) list.splice(idx, 1);
+    }
+    dispatchEvent(event) {
+      event.target = this;
+      const path = [];
+      let curr = this;
+      while (curr) {
+        path.push(curr);
+        curr = curr.parentNode;
+      }
+      for (let i = path.length - 1; i >= 1; i -= 1) {
+        if (event._propagationStopped) break;
+        const target = path[i];
+        event.currentTarget = target;
+        const handlers = target[listenersSymbol]?.get(event.type);
+        if (handlers) {
+          for (const { handler, capture } of [...handlers]) {
+            if (!capture) continue;
+            if (typeof handler === 'function') handler.call(target, event);
+            else if (handler && typeof handler.handleEvent === 'function') handler.handleEvent(event);
+          }
+        }
+      }
+      if (!event._propagationStopped) {
+        event.currentTarget = this;
+        const selfHandlers = this[listenersSymbol]?.get(event.type);
+        if (selfHandlers) {
+          for (const { handler } of [...selfHandlers]) {
+            if (typeof handler === 'function') handler.call(this, event);
+            else if (handler && typeof handler.handleEvent === 'function') handler.handleEvent(event);
+          }
+        }
+      }
+      if (event.bubbles) {
+        for (let i = 1; i < path.length; i += 1) {
+          if (event._propagationStopped) break;
+          const target = path[i];
+          event.currentTarget = target;
+          const handlers = target[listenersSymbol]?.get(event.type);
+          if (handlers) {
+            for (const { handler, capture } of [...handlers]) {
+              if (capture) continue;
+              if (typeof handler === 'function') handler.call(target, event);
+              else if (handler && typeof handler.handleEvent === 'function') handler.handleEvent(event);
+            }
+          }
+        }
+      }
+      return !event.defaultPrevented;
+    }
+    get textContent() {
+      if (this.nodeType === 3 || this.nodeType === 8) return this._data;
+      return this.childNodes.map((child) => child.textContent).join('');
+    }
+    set textContent(value) {
+      if (this.nodeType === 3 || this.nodeType === 8) {
+        this._data = String(value ?? '');
+        return;
+      }
+      for (const child of [...this.childNodes]) this.removeChild(child);
+      if (value !== undefined && value !== null && value !== '') {
+        this.appendChild(this.ownerDocument.createTextNode(String(value)));
+      }
+    }
+  }
+
+  class DomText extends DomNode {
+    constructor(data, ownerDocument) {
+      super(3, '#text', ownerDocument);
+      this._data = String(data ?? '');
+    }
+    get nodeValue() { return this._data; }
+    set nodeValue(v) { this._data = String(v ?? ''); }
+    get data() { return this._data; }
+    set data(v) { this._data = String(v ?? ''); }
+  }
+
+  class DomComment extends DomNode {
+    constructor(data, ownerDocument) {
+      super(8, '#comment', ownerDocument);
+      this._data = String(data ?? '');
+    }
+    get nodeValue() { return this._data; }
+    set nodeValue(v) { this._data = String(v ?? ''); }
+  }
+
+  class DomElement extends DomNode {
+    constructor(tagName, ownerDocument) {
+      super(1, tagName.toUpperCase(), ownerDocument);
+      this.tagName = tagName.toUpperCase();
+      this.namespaceURI = 'http://www.w3.org/1999/xhtml';
+      this._attrs = new Map();
+      this._value = '';
+      this._checked = false;
+      this.style = { setProperty() {}, removeProperty() {} };
+      this.dataset = new Proxy({}, {
+        get: (_, prop) => this._attrs.get('data-' + String(prop).replace(/[A-Z]/g, (m) => '-' + m.toLowerCase())),
+        set: (_, prop, val) => {
+          const attr = 'data-' + String(prop).replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
+          if (val === undefined) this._attrs.delete(attr);
+          else this._attrs.set(attr, String(val));
+          return true;
+        },
+      });
+    }
+    get id() { return this.getAttribute('id') || ''; }
+    set id(v) { this.setAttribute('id', v); }
+    get className() { return this.getAttribute('class') || ''; }
+    set className(v) { this.setAttribute('class', v); }
+    get htmlFor() { return this.getAttribute('for') || ''; }
+    set htmlFor(v) { this.setAttribute('for', v); }
+    get hidden() { return this.hasAttribute('hidden'); }
+    set hidden(v) { if (v) this.setAttribute('hidden', ''); else this.removeAttribute('hidden'); }
+    get disabled() { return this.hasAttribute('disabled'); }
+    set disabled(v) { if (v) this.setAttribute('disabled', ''); else this.removeAttribute('disabled'); }
+    get type() {
+      if (this.hasAttribute('type')) return this.getAttribute('type');
+      return this.tagName === 'BUTTON' ? 'submit' : 'text';
+    }
+    set type(v) { this.setAttribute('type', v); }
+    get options() { return this.querySelectorAll('option'); }
+    get selected() { return Boolean(this._selected); }
+    set selected(v) { this._selected = Boolean(v); }
+    get defaultSelected() { return this.hasAttribute('selected'); }
+    set defaultSelected(v) { if (v) this.setAttribute('selected', ''); else this.removeAttribute('selected'); }
+    get defaultValue() { return this.getAttribute('value') || ''; }
+    set defaultValue(v) { this.setAttribute('value', v); }
+    get value() {
+      if (this.tagName === 'SELECT') {
+        const opts = this.querySelectorAll('option');
+        const selected = opts.find((o) => o._selected);
+        return selected ? selected.getAttribute('value') ?? selected.textContent : this._value;
+      }
+      if (this.tagName === 'OPTION') {
+        return this.hasAttribute('value') ? this.getAttribute('value') : this.textContent;
+      }
+      return this._value || this.getAttribute('value') || '';
+    }
+    set value(v) {
+      this._value = String(v ?? '');
+      if (this.tagName === 'SELECT') {
+        for (const opt of this.querySelectorAll('option')) {
+          opt._selected = (opt.getAttribute('value') ?? opt.textContent) === this._value;
+        }
+      }
+    }
+    get checked() { return Boolean(this._checked); }
+    set checked(v) { this._checked = Boolean(v); }
+    get defaultChecked() { return this.hasAttribute('checked'); }
+    set defaultChecked(v) {
+      if (v) this.setAttribute('checked', '');
+      else this.removeAttribute('checked');
+      this._checked = Boolean(v);
+    }
+    get open() { return this.hasAttribute('open'); }
+    set open(v) { if (v) this.setAttribute('open', ''); else this.removeAttribute('open'); }
+    get tabIndex() {
+      const raw = this.getAttribute('tabindex');
+      return raw === null ? -1 : Number(raw);
+    }
+    set tabIndex(v) { this.setAttribute('tabindex', String(v)); }
+    get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
+    get innerHTML() { return this.textContent; }
+    set innerHTML(v) { this.textContent = v; }
+    setAttribute(name, value) {
+      const key = String(name).toLowerCase();
+      this._attrs.set(key, String(value ?? ''));
+      if (key === 'value') this._value = String(value ?? '');
+      if (key === 'checked') this._checked = true;
+    }
+    getAttribute(name) {
+      const val = this._attrs.get(String(name).toLowerCase());
+      return val === undefined ? null : val;
+    }
+    hasAttribute(name) { return this._attrs.has(String(name).toLowerCase()); }
+    removeAttribute(name) {
+      const key = String(name).toLowerCase();
+      this._attrs.delete(key);
+      if (key === 'checked') this._checked = false;
+    }
+    matches(selector) { return matchSelector(this, selector); }
+    closest(selector) {
+      let curr = this;
+      while (curr && curr.nodeType === 1) {
+        if (matchSelector(curr, selector)) return curr;
+        curr = curr.parentNode;
+      }
+      return null;
+    }
+    querySelectorAll(selector) {
+      const found = [];
+      const walk = (node) => {
+        for (const child of node.childNodes) {
+          if (child.nodeType === 1) {
+            if (matchSelector(child, selector)) found.push(child);
+            walk(child);
+          }
+        }
+      };
+      walk(this);
+      return found;
+    }
+    querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
+    focus() { this.ownerDocument.activeElement = this; }
+    blur() {
+      if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body;
+    }
+    showModal() { this.setAttribute('open', ''); }
+    close() {
+      if (!this.open) return;
+      this.removeAttribute('open');
+      this.dispatchEvent(new DomEvent('close', { bubbles: false }));
+    }
+    click() {
+      if (this.disabled) return;
+      if (this.tagName === 'INPUT' && (this.type === 'checkbox' || this.type === 'radio')) {
+        if (this.type === 'checkbox') this._checked = !this._checked;
+        else {
+          const formScope = this.closest('fieldset') || this.ownerDocument.body;
+          const groupName = this.getAttribute('name');
+          for (const input of formScope.querySelectorAll('input')) {
+            if (input.type === 'radio' && input.getAttribute('name') === groupName) {
+              input._checked = input === this;
+            }
+          }
+        }
+      }
+      this.dispatchEvent(new DomEvent('click', { bubbles: true, cancelable: true }));
+    }
+  }
+
+  class DomDocument extends DomNode {
+    constructor() {
+      super(9, '#document', null);
+      this.ownerDocument = this;
+      this.documentElement = new DomElement('html', this);
+      this.head = new DomElement('head', this);
+      this.body = new DomElement('body', this);
+      this.documentElement.appendChild(this.head);
+      this.documentElement.appendChild(this.body);
+      this.appendChild(this.documentElement);
+      this.activeElement = this.body;
+      this.defaultView = null;
+    }
+    createElement(tag) { return new DomElement(tag, this); }
+    createElementNS(_ns, tag) { return new DomElement(tag, this); }
+    createTextNode(data) { return new DomText(data, this); }
+    createComment(data) { return new DomComment(data, this); }
+    createDocumentFragment() { return new DomNode(11, '#document-fragment', this); }
+    getElementById(id) { return this.documentElement.querySelector(`#${id}`); }
+    querySelector(sel) { return this.documentElement.querySelector(sel); }
+    querySelectorAll(sel) { return this.documentElement.querySelectorAll(sel); }
+  }
+
+  const document = new DomDocument();
+  const windowObj = {
+    document,
+    navigator: { userAgent: 'node-dom-shim' },
+    Node: DomNode,
+    Element: DomElement,
+    HTMLElement: DomElement,
+    HTMLDialogElement: DomElement,
+    HTMLInputElement: DomElement,
+    HTMLSelectElement: DomElement,
+    HTMLButtonElement: DomElement,
+    HTMLIFrameElement: class HTMLIFrameElement extends DomElement {},
+    Text: DomText,
+    Comment: DomComment,
+    Event: DomEvent,
+    KeyboardEvent: DomEvent,
+    MouseEvent: DomEvent,
+    FocusEvent: DomEvent,
+    requestAnimationFrame: (fn) => setTimeout(() => fn(Date.now()), 0),
+    cancelAnimationFrame: (id) => clearTimeout(id),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  windowObj.window = windowObj;
+  document.defaultView = windowObj;
+  return { document, window: windowObj, DomEvent };
+}
+
+async function flushReact() {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+test('core.mjs parses #/market?view=cockpit and exposes all 7 pitCockpit* API methods with userAction guards', async () => {
+  assert.deepEqual(parseRoute('#/market?view=cockpit'), {
+    page: 'market',
+    sessionId: null,
+    marketView: 'cockpit',
+    marketBoardId: null,
+  });
+
+  const calls = [];
+  const api = createAPI({
+    logger() {},
+    fetcher: async (url, options) => {
+      calls.push({ url, options });
+      return { ok: true, status: 200, json: async () => ({ available: true }) };
+    },
+  });
+
+  for (const methodName of [
+    'pitCockpitOverview',
+    'pitCockpitFactors',
+    'pitCockpitIndustries',
+    'pitCockpitJournal',
+    'pitCockpitCreateJournal',
+    'pitCockpitUpdateJournal',
+    'pitCockpitDeleteJournal',
+  ]) {
+    assert.equal(typeof api[methodName], 'function', `api.${methodName} must exist`);
+  }
+
+  await api.pitCockpitOverview('balanced');
+  await api.pitCockpitFactors({ category: 'quality', audit_status: 'passed', q: 'roe', sort_by: 'oos_cagr', limit: 25 });
+  await api.pitCockpitIndustries({ sort_by: 'ret_5d', limit: 31 });
+  await api.pitCockpitJournal({ symbol: '600519.SH', limit: 20 });
+  await api.pitCockpitCreateJournal({ symbol: '600519', action: 'buy', trade_date: '2026-12-12' });
+  await api.pitCockpitUpdateJournal('tdj_1', { stop_loss_price: 1450 });
+  await api.pitCockpitDeleteJournal('tdj_1');
+
+  assert.equal(calls.length, 7);
+  assert.equal(calls[0].url, '/api/research/pit-cockpit/overview?profile=balanced');
+  assert.equal(calls[0].options.method, 'GET');
+
+  assert.match(calls[1].url, /^\/api\/research\/pit-cockpit\/factors\?/);
+  assert.match(calls[1].url, /category=quality/);
+  assert.match(calls[1].url, /audit_status=passed/);
+  assert.match(calls[1].url, /q=roe/);
+  assert.match(calls[1].url, /sort_by=oos_cagr/);
+  assert.match(calls[1].url, /limit=25/);
+
+  assert.equal(calls[2].url, '/api/research/pit-cockpit/industries?sort_by=ret_5d&limit=31');
+  assert.equal(calls[3].url, '/api/research/pit-cockpit/journal?symbol=600519.SH&limit=20');
+
+  assert.equal(calls[4].url, '/api/research/pit-cockpit/journal');
+  assert.equal(calls[4].options.method, 'POST');
+  assert.equal(calls[4].options.headers['X-Research-User-Action'], '?1');
+
+  assert.equal(calls[5].url, '/api/research/pit-cockpit/journal/tdj_1');
+  assert.equal(calls[5].options.method, 'PATCH');
+  assert.equal(calls[5].options.headers['X-Research-User-Action'], '?1');
+
+  assert.equal(calls[6].url, '/api/research/pit-cockpit/journal/tdj_1');
+  assert.equal(calls[6].options.method, 'DELETE');
+  assert.equal(calls[6].options.headers['X-Research-User-Action'], '?1');
+});
+
+test('navigation-catalog.mjs and module-navigation.mjs activate cockpit cleanly while keeping 4-item marketTabs intact', () => {
+  assert.equal(marketTabs.length, 4);
+  assert.deepEqual(cockpitMarketTab, ['cockpit', '投研指挥舱', '#/market?view=cockpit']);
+
+  const regularEntries = secondaryEntries(parseRoute('#/market?view=macro'));
+  assert.equal(regularEntries.length, 4);
+  assert.equal(regularEntries.some((x) => x.id === 'cockpit'), false);
+
+  const cockpitRoute = parseRoute('#/market?view=cockpit');
+  const cockpitEntries = secondaryEntries(cockpitRoute);
+  assert.equal(cockpitEntries.length, 5);
+  assert.deepEqual(
+    cockpitEntries.filter((x) => x.active).map((x) => x.id),
+    ['cockpit'],
+  );
+  const sidebarHtml = renderModuleSidebar({ route: cockpitRoute });
+  assert.match(sidebarHtml, /href="#\/market\?view=cockpit" aria-current="page">投研指挥舱<\/a>/);
+});
+
+test('market-hub.mjs and shell-bridge.mjs handle cockpit load, profile switch, factor/industry filters, and journal CRUD', async () => {
+  assert.deepEqual(MARKET_COCKPIT_VIEW, {
+    id: 'cockpit',
+    label: '投研指挥舱',
+    href: '#/market?view=cockpit',
+  });
+  assert.equal(MARKET_HUB_VIEWS.length, 4);
+  assert.equal(resolveHubView('cockpit'), 'cockpit');
+
+  const apiLog = [];
+  let journalEntries = [];
+  const api = {
+    async request() { return { data_success: true, rows: [] }; },
+    async pitCockpitOverview(profile) {
+      apiLog.push(['overview', profile]);
+      return {
+        available: true,
+        profile,
+        market_state: { regime_label: 'sideways_rotation', trend_score: 60 },
+        allocation: { profile, asset_bar: { equity_pct: profile === 'balanced' ? 45 : 65, bond_pct: 20, gold_pct: 10, cash_pct: 5 } },
+        veto_summary: { veto_count: 1, items: [] },
+        decay_monitor: { summary: { frameworks_total: 1, frameworks_green: 1, frameworks_yellow: 0, frameworks_red: 0, patterns_total: 0, patterns_green: 0, patterns_yellow: 0, patterns_red: 0 }, frameworks: [] },
+      };
+    },
+    async pitCockpitFactors(filters) {
+      apiLog.push(['factors', filters]);
+      return { available: true, total: 1, categories: ['quality'], factors: [{ factor_id: 'fac_roe', factor_name: 'ROE', category: 'quality', quant_audit_status: 'passed', oos_icir: 1.8 }] };
+    },
+    async pitCockpitIndustries(params) {
+      apiLog.push(['industries', params]);
+      return { available: true, total: 1, industries: [{ symbol: '801100.SI', name: '农林牧渔', trade_date: '2026-12-12', latest_close: 2500, ret_5d_pct: 1.2, ret_20d_pct: 3.4, ret_60d_pct: 6.5, max_dd_60d_pct: -4.1 }], alt_series: [] };
+    },
+    async pitCockpitJournal() {
+      apiLog.push(['journal_list']);
+      return { available: true, entries: [...journalEntries], stats: { total_decisions: journalEntries.length, open_count: journalEntries.length, closed_count: 0, discipline_violation_count: 0, veto_violation_count: 0, framework_red_violation_count: 0 } };
+    },
+    async pitCockpitCreateJournal(payload) {
+      apiLog.push(['journal_create', payload]);
+      const created = { entry_id: 'tdj_mock_1', ...payload, status: 'OPEN', discipline_clean: true, discipline_violations: [] };
+      journalEntries = [created];
+      return { created: true, entry: created };
+    },
+    async pitCockpitUpdateJournal(entryId, payload) {
+      apiLog.push(['journal_update', entryId, payload]);
+      journalEntries = journalEntries.map((item) => (item.entry_id === entryId ? { ...item, ...payload } : item));
+      return { updated: true, entry: journalEntries[0] };
+    },
+    async pitCockpitDeleteJournal(entryId) {
+      apiLog.push(['journal_delete', entryId]);
+      journalEntries = journalEntries.filter((item) => item.entry_id !== entryId);
+      return { deleted: true, entry_id: entryId };
+    },
+  };
+
+  let renders = 0;
+  const adapter = createMarketHubAdapter({
+    api,
+    calendarController: { state: {}, handleClick() {}, handleChange() {}, cancel() {} },
+    getState: () => ({ route: { page: 'market', marketView: 'cockpit' }, watchlists: [] }),
+    render: () => { renders += 1; },
+    renderCalendar: () => '',
+    getToastController: () => ({ show() {} }),
+    safeLog: () => {},
+    dispatchHarnessOpen: () => {},
+  });
+
+  await adapter.activate({ marketView: 'cockpit' });
+  assert.equal(adapter.state.loaded.cockpit, true);
+  assert.equal(adapter.state.cockpitOverview.profile, 'aggressive');
+  assert.ok(renders >= 1);
+
+  await adapter.setCockpitProfile('balanced');
+  assert.equal(adapter.state.cockpitProfile, 'balanced');
+  assert.equal(adapter.state.cockpitOverview.profile, 'balanced');
+
+  await adapter.filterCockpitFactors({ category: 'quality', q: 'roe', sort_by: 'factor_id' });
+  assert.equal(adapter.state.cockpitFactorCategory, 'quality');
+  assert.equal(adapter.state.cockpitFactorQuery, 'roe');
+
+  await adapter.sortCockpitIndustries('ret_5d');
+  assert.equal(adapter.state.cockpitIndustrySort, 'ret_5d');
+
+  await adapter.createCockpitJournal({ symbol: '600519', action: 'buy', trade_date: '2026-12-12', stop_loss_price: 1450 });
+  assert.equal(adapter.state.cockpitJournal.entries.length, 1);
+
+  await adapter.updateCockpitJournal('tdj_mock_1', { stop_loss_price: 1480 });
+  assert.equal(adapter.state.cockpitJournal.entries[0].stop_loss_price, 1480);
+
+  await adapter.deleteCockpitJournal('tdj_mock_1');
+  assert.equal(adapter.state.cockpitJournal.entries.length, 0);
+
+  const hubModel = adapter.buildModel({ marketView: 'cockpit' });
+  assert.equal(hubModel.activeView, 'cockpit');
+  assert.equal(typeof hubModel.onCockpitProfileChange, 'function');
+  assert.equal(typeof hubModel.onCockpitFilterFactors, 'function');
+  assert.equal(typeof hubModel.onCockpitSortIndustries, 'function');
+  assert.equal(typeof hubModel.onCockpitCreateJournal, 'function');
+  assert.equal(typeof hubModel.onCockpitUpdateJournal, 'function');
+  assert.equal(typeof hubModel.onCockpitDeleteJournal, 'function');
+
+  const bridgeModel = marketWorkspaceModel({
+    route: { page: 'market', marketView: 'cockpit' },
+    hubState: hubModel,
+    callbacks: { onRefresh: hubModel.onRefresh },
+  });
+  assert.equal(bridgeModel.activeView, 'cockpit');
+  assert.equal(bridgeModel.cockpitProfile, 'balanced');
+  adapter.cancel();
+});
+
+test('pit-cockpit.css and PitCockpitWorkspace.tsx enforce design tokens, zero status dots, and safety rules', () => {
+  const cssRaw = readText('app/research_web/ui_frontend/src/styles/pit-cockpit.css');
+  const css = cssRaw.replace(/\/\*[\s\S]*?\*\//g, '');
+  const barePx = [...css.matchAll(/(\d+(?:\.\d+)?)px\b/g)].map((m) => Number(m[1])).filter((v) => v > 3);
+  assert.deepEqual(barePx, [], `pit-cockpit.css has bare px > 3: ${barePx.join(', ')}`);
+  const bareHex = [...css.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0]);
+  assert.deepEqual(bareHex, [], `pit-cockpit.css has bare #hex colors: ${bareHex.join(', ')}`);
+  assert.match(css, /font-variant-numeric:\s*tabular-nums/);
+
+  const tsx = readText('app/research_web/ui_frontend/src/PitCockpitWorkspace.tsx');
+  assert.equal(tsx.includes('dangerouslySetInnerHTML'), false);
+  assert.equal(tsx.includes('LegacyMarkup'), false);
+  assert.equal(/tiny-dot|status-dot|pulse-dot/.test(tsx), false, 'PitCockpitWorkspace must never render status dots');
+  assert.ok(tsx.includes('data-tooltip'), 'PitCockpitWorkspace must use data-tooltip for truncated hints');
+  assert.ok(tsx.includes("'--'") || tsx.includes('"--"'), 'PitCockpitWorkspace must render -- for nulls');
+});
+
+test('shell-dist PitCockpitWorkspace renders missing-lake state, all 4 panels, zero status dots, and CRUD actions', async (t) => {
+  if (!fs.existsSync(shellDistEntry)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${shellDistEntry}`);
+    }
+    t.skip('shell-dist/shell.js is not built in pre-build unit lane');
+    return;
+  }
+
+  const dom = createMinimalDom();
+  const prevGlobals = {};
+  for (const key of [
+    'window', 'document', 'Node', 'Element', 'HTMLElement', 'HTMLDialogElement',
+    'HTMLInputElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLIFrameElement',
+    'Text', 'Comment', 'Event', 'KeyboardEvent', 'MouseEvent', 'FocusEvent',
+    'requestAnimationFrame', 'cancelAnimationFrame',
+  ]) {
+    prevGlobals[key] = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: dom.window[key] });
+  }
+
+  const container = dom.document.createElement('div');
+  dom.document.body.appendChild(container);
+  const shell = await import(pathToFileURL(shellDistEntry).href);
+  assert.equal(typeof shell.PitCockpitWorkspace, 'function');
+
+  let handle = null;
+  try {
+    handle = shell.mountResearchShell(container, { marker: 'cockpit-test' });
+    await flushReact();
+
+    // 1. Missing-lake graceful degradation
+    handle.render({
+      children: h(shell.PitCockpitWorkspace, {
+        overview: { available: false, reason: 'pit_lake_not_found' },
+        profile: 'aggressive',
+      }),
+    });
+    await flushReact();
+    assert.match(container.textContent, /尚未检测到本地 PIT 投研数据湖/);
+    assert.match(container.textContent, /pit_lake_not_found/);
+
+    // 2. Populated 4-panel workspace + CRUD interactions
+    const calls = { profile: [], create: [], update: [], del: [] };
+    handle.render({
+      children: h(shell.PitCockpitWorkspace, {
+        profile: 'aggressive',
+        overview: {
+          available: true,
+          market_state: {
+            as_of_date: '2026-12-12',
+            regime_label: 'sideways_rotation',
+            trend_score: 61.5,
+            fan_rotation_speed: 74.2,
+            bubble_temp_score: null,
+            growth_vs_value_20d: 3.45,
+          },
+          allocation: {
+            profile: 'aggressive',
+            regime_headline: '震荡轮动控回撤',
+            asset_bar: { equity_pct: 65, bond_pct: 19.2, gold_pct: 8.8, cash_pct: 7.0, risk_multiplier: 1.0 },
+            active_frameworks: [],
+            dormant_frameworks: [],
+          },
+          veto_summary: {
+            trade_date: '2026-12-12',
+            veto_count: 1,
+            items: [{ symbol: '600608.SH', name: 'ST沪科', trade_date: '2026-12-12', reasons: ['ST退市警示'] }],
+          },
+          decay_monitor: {
+            summary: {
+              frameworks_total: 3, frameworks_green: 1, frameworks_yellow: 1, frameworks_red: 1,
+              patterns_total: 3, patterns_green: 1, patterns_yellow: 1, patterns_red: 1,
+            },
+            frameworks: [
+              {
+                framework_id: 'fw_green',
+                name: '质量护城河',
+                school: '价值学派',
+                as_of_date: '2026-12-12',
+                status: 'GREEN_HEALTHY',
+                recommended_weight_multiplier: 1.0,
+                action: '绿灯健康',
+                quant_audit_pass: true,
+                oos_cagr_pct: 18.5,
+                oos_sharpe: 1.25,
+                oos_max_dd_pct: -9.0,
+                with_kill_switch: { cagr_pct: 18.5, sharpe: 1.25, max_dd_pct: -9.0, calmar: 2.06 },
+                always_invested: { cagr_pct: 13.1, sharpe: 0.82, max_dd_pct: -22.4 },
+                dd_reduction_pct: 13.4,
+              },
+              {
+                framework_id: 'fw_yellow',
+                name: 'AI 趋势',
+                school: '动量学派',
+                as_of_date: '2026-12-12',
+                status: 'YELLOW_DECAY_WATCH',
+                recommended_weight_multiplier: 0.5,
+                action: '降权观察',
+                quant_audit_pass: true,
+                oos_cagr_pct: 4.2,
+                oos_sharpe: 0.28,
+                oos_max_dd_pct: -13.5,
+              },
+              {
+                framework_id: 'fw_red',
+                name: '深度反转',
+                school: '烟蒂学派',
+                as_of_date: '2026-12-12',
+                status: 'RED_SUSPEND',
+                recommended_weight_multiplier: 0.0,
+                action: '红灯停用',
+                quant_audit_pass: false,
+                oos_cagr_pct: -7.5,
+                oos_sharpe: 0.05,
+                oos_max_dd_pct: -24.0,
+              },
+            ],
+            patterns_summary: { total: 3, green: 1, yellow: 1, red: 1 },
+          },
+          intake_summary: { receipt_available: true, as_of_date: '2026-12-12', status: 'ok', chart_specs_count: 2 },
+        },
+        factors: {
+          available: true,
+          total: 1,
+          categories: ['quality'],
+          factors: [
+            {
+              factor_id: 'fac_roe_ttm',
+              factor_name: 'ROE(TTM)质量',
+              category: 'quality',
+              formula_desc: 'net_profit_ttm / avg_equity',
+              oos_ic: 0.042,
+              oos_rank_ic: 0.051,
+              oos_icir: 1.84,
+              oos_cagr_pct: 16.8,
+              oos_max_dd_pct: -11.2,
+              quant_audit_status: 'passed',
+            },
+          ],
+        },
+        industries: {
+          available: true,
+          as_of_date: '2026-12-12',
+          total: 1,
+          industries: [
+            {
+              symbol: '801770.SI',
+              name: '通信',
+              trade_date: '2026-12-12',
+              latest_close: 3120.5,
+              ret_5d_pct: 2.1,
+              ret_20d_pct: 6.4,
+              ret_60d_pct: 14.8,
+              max_dd_60d_pct: -5.2,
+            },
+          ],
+          alt_series: [{ series_id: 'ALT_1', domain_tag: '通信', business_date: '2026-12-12', value: 91.4, unit: '%' }],
+        },
+        journal: {
+          available: true,
+          entries: [
+            {
+              entry_id: 'tdj_1',
+              symbol: '600519.SH',
+              name: '贵州茅台',
+              action: 'buy',
+              trade_date: '2026-12-10',
+              framework_id: 'fw_green',
+              stop_loss_price: 1450.0,
+              planned_price: 1500.0,
+              fill_price: 1502.0,
+              slippage_bps: 13.3,
+              latest_close: 1560.0,
+              distance_to_stop_pct: 7.05,
+              status: 'OPEN',
+              subsequent_ret_5d_pct: null,
+              subsequent_ret_20d_pct: null,
+              discipline_violations: [],
+              discipline_clean: true,
+              veto_triggered_at_entry: false,
+              notes: '核心资产',
+              created_at: '2026-12-10T09:30:00Z',
+            },
+          ],
+          stats: {
+            total_decisions: 1,
+            open_count: 1,
+            closed_count: 0,
+            avg_slippage_bps: 13.3,
+            logic_accuracy_pct: null,
+            avg_closed_pnl_pct: null,
+            discipline_violation_count: 0,
+            veto_violation_count: 0,
+            framework_red_violation_count: 0,
+          },
+        },
+        onProfileChange: (next) => calls.profile.push(next),
+        onCreateJournal: (payload) => calls.create.push(payload),
+        onUpdateJournal: (id, payload) => calls.update.push([id, payload]),
+        onDeleteJournal: (id) => calls.del.push(id),
+      }),
+    });
+    await flushReact();
+
+    const text = container.textContent;
+    assert.match(text, /1\. 市场土壤 & 周度配置/);
+    assert.match(text, /2\. 动态常胜框架 & 衰减监控/);
+    assert.match(text, /3A\. 量化因子货架/);
+    assert.match(text, /3B\. 申万 31 行业周期矩阵/);
+    assert.match(text, /4\. 个人持仓与盘中止损账本/);
+    assert.match(text, /GREEN_HEALTHY/);
+    assert.match(text, /YELLOW_DECAY_WATCH/);
+    assert.match(text, /RED_SUSPEND/);
+    assert.match(text, /ROE\(TTM\)质量/);
+    assert.match(text, /通信/);
+    assert.match(text, /贵州茅台/);
+    assert.ok(text.includes('--'), 'Null metrics like bubble_temp_score/5D return must display --');
+
+    // Enforce zero status dots in DOM
+    assert.equal(container.querySelectorAll('.tiny-dot, .status-dot, .pulse-dot').length, 0);
+    // Enforce data-tooltip and tabular-nums numeric spans
+    assert.ok(container.querySelectorAll('[data-tooltip]').length >= 3);
+    assert.ok(container.querySelectorAll('.rwb-cockpit-num').length >= 10);
+
+    // Switch SegmentedControl to balanced
+    const radios = container.querySelectorAll('input[type="radio"]');
+    const balancedRadio = radios.find((r) => r.getAttribute('value') === 'balanced');
+    assert.ok(balancedRadio);
+    balancedRadio.click();
+    await flushReact();
+    assert.deepEqual(calls.profile, ['balanced']);
+
+    // Open inline editor and click delete on journal row
+    const buttons = container.querySelectorAll('button');
+    const editBtn = buttons.find((b) => b.textContent.includes('调止损/平仓'));
+    assert.ok(editBtn);
+    editBtn.click();
+    await flushReact();
+    const saveStopBtn = container.querySelectorAll('button').find((b) => b.textContent.includes('保存止损'));
+    assert.ok(saveStopBtn);
+    saveStopBtn.click();
+    await flushReact();
+    assert.equal(calls.update.length, 1);
+    assert.equal(calls.update[0][0], 'tdj_1');
+
+    const delBtn = container.querySelectorAll('button').find((b) => b.textContent === '删除');
+    assert.ok(delBtn);
+    delBtn.click();
+    await flushReact();
+    assert.deepEqual(calls.del, [], 'first delete click must only reveal inline confirmation');
+
+    const confirmDelBtn = container.querySelectorAll('button').find((b) => b.textContent === '确认删除');
+    assert.ok(confirmDelBtn);
+    confirmDelBtn.click();
+    await flushReact();
+    assert.deepEqual(calls.del, ['tdj_1']);
+  } finally {
+    handle?.dispose();
+    for (const [key, desc] of Object.entries(prevGlobals)) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete globalThis[key];
+    }
+  }
+});
+
+test('market-hub setCockpitProfile ignores stale out-of-order responses when switching profiles rapidly', async () => {
+  let resolveBalanced;
+  let resolveAggressive;
+  let initial = true;
+  const api = {
+    async request() { return { data_success: true, rows: [] }; },
+    pitCockpitOverview(profile) {
+      if (initial) {
+        initial = false;
+        return Promise.resolve({ available: true, profile });
+      }
+      if (profile === 'balanced') {
+        return new Promise((resolve) => {
+          resolveBalanced = () => resolve({ available: true, profile: 'balanced' });
+        });
+      }
+      if (profile === 'aggressive') {
+        return new Promise((resolve) => {
+          resolveAggressive = () => resolve({ available: true, profile: 'aggressive' });
+        });
+      }
+      return Promise.resolve({ available: true, profile });
+    },
+    pitCockpitFactors: async () => ({ available: true, total: 0, categories: [], factors: [] }),
+    pitCockpitIndustries: async () => ({ available: true, total: 0, industries: [], alt_series: [] }),
+    pitCockpitJournal: async () => ({ available: true, entries: [], stats: {} }),
+  };
+
+  const adapter = createMarketHubAdapter({
+    api,
+    calendarController: { state: {}, handleClick() {}, handleChange() {}, cancel() {} },
+    getState: () => ({ route: { page: 'market', marketView: 'cockpit' }, watchlists: [] }),
+    render() {},
+    renderCalendar: () => '',
+    getToastController: () => ({ show() {} }),
+    safeLog() {},
+    dispatchHarnessOpen() {},
+  });
+
+  await adapter.activate({ marketView: 'cockpit' });
+  const pBalanced = adapter.setCockpitProfile('balanced');
+  const pAggressive = adapter.setCockpitProfile('aggressive');
+  resolveAggressive();
+  await pAggressive;
+  resolveBalanced();
+  await pBalanced;
+
+  assert.equal(adapter.state.cockpitProfile, 'aggressive');
+  assert.equal(adapter.state.cockpitOverview.profile, 'aggressive');
+  adapter.cancel();
+});

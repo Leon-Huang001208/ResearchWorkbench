@@ -1,0 +1,317 @@
+/* PIT Alpha Cockpit (`#/market?view=cockpit`) — 100% design-token compliant (zero bare px > 3, zero bare #hex). */
+
+.rwb-cockpit-root {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.rwb-cockpit-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.rwb-cockpit-pos {
+  color: var(--color-up, var(--text));
+}
+
+.rwb-cockpit-neg {
+  color: var(--color-down, var(--text));
+}
+
+.rwb-cockpit-warn {
+  color: var(--color-warning, var(--text));
+}
+
+.rwb-cockpit-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg, 1rem);
+  border: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
+  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 72%), transparent);
+}
+
+.rwb-cockpit-title-group {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.rwb-cockpit-eyebrow {
+  margin: 0;
+  font-size: var(--text-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.rwb-cockpit-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rwb-cockpit-title-row h1 {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.rwb-cockpit-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2-5);
+}
+
+.rwb-cockpit-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.rwb-cockpit-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.rwb-cockpit-kpi-tile {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border-radius: var(--radius-md, 0.75rem);
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  background: color-mix(in srgb, var(--surface-2, var(--surface)) 75%, transparent);
+  min-width: 0;
+}
+
+.rwb-cockpit-kpi-label {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rwb-cockpit-kpi-value {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.rwb-cockpit-alloc-bar {
+  display: flex;
+  width: 100%;
+  height: 0.75rem;
+  border-radius: var(--radius-pill, 999rem);
+  overflow: hidden;
+  background: color-mix(in srgb, var(--line) 45%, transparent);
+  margin-block: var(--space-2);
+}
+
+.rwb-cockpit-alloc-seg {
+  height: 100%;
+  min-width: 0;
+  transition: opacity var(--duration-fast, 140ms) var(--ease-standard, ease);
+}
+
+.rwb-cockpit-alloc-seg.equity {
+  background: var(--accent);
+}
+
+.rwb-cockpit-alloc-seg.bond {
+  background: var(--color-info, var(--accent));
+  opacity: 0.72;
+}
+
+.rwb-cockpit-alloc-seg.gold {
+  background: var(--color-warning);
+}
+
+.rwb-cockpit-alloc-seg.cash {
+  background: color-mix(in srgb, var(--muted) 42%, transparent);
+}
+
+.rwb-cockpit-alloc-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rwb-cockpit-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.rwb-cockpit-swatch {
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: var(--radius-xs, 0.2rem);
+  flex-shrink: 0;
+}
+
+.rwb-cockpit-swatch.equity {
+  background: var(--accent);
+}
+
+.rwb-cockpit-swatch.bond {
+  background: var(--color-info, var(--accent));
+  opacity: 0.72;
+}
+
+.rwb-cockpit-swatch.gold {
+  background: var(--color-warning);
+}
+
+.rwb-cockpit-swatch.cash {
+  background: color-mix(in srgb, var(--muted) 42%, transparent);
+}
+
+.rwb-cockpit-fw-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17.5rem, 1fr));
+  gap: var(--space-3);
+}
+
+.rwb-cockpit-fw-card {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3-5);
+  border-radius: var(--radius-md, 0.75rem);
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  background: color-mix(in srgb, var(--surface-2, var(--surface)) 65%, transparent);
+  min-width: 0;
+}
+
+.rwb-cockpit-fw-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.rwb-cockpit-fw-title {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  margin: 0;
+}
+
+.rwb-cockpit-fw-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rwb-cockpit-fw-action {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.rwb-cockpit-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2-5);
+  margin-bottom: var(--space-3);
+}
+
+.rwb-cockpit-input,
+.rwb-cockpit-textarea {
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-sm, 0.5rem);
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.rwb-cockpit-toolbar .rwb-cockpit-input {
+  width: auto;
+  min-width: 12rem;
+  flex: 1 1 12rem;
+}
+
+.rwb-cockpit-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--space-3);
+  align-items: end;
+  margin-bottom: var(--space-4);
+}
+
+.rwb-cockpit-form-span-full {
+  grid-column: 1 / -1;
+}
+
+.rwb-cockpit-pill-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.rwb-cockpit-veto-list {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2-5);
+}
+
+.rwb-cockpit-veto-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-sm, 0.5rem);
+  border: 1px solid color-mix(in srgb, var(--color-danger) 28%, var(--line));
+  background: color-mix(in srgb, var(--color-danger) 6%, transparent);
+  font-size: var(--text-xs);
+}
+
+.rwb-cockpit-journal-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.rwb-cockpit-inline-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2-5);
+  padding: var(--space-3);
+  margin-block: var(--space-2);
+  border-radius: var(--radius-md, 0.75rem);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: color-mix(in srgb, var(--surface-2, var(--surface)) 82%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rwb-cockpit-alloc-seg {
+    transition: none;
+  }
+}
+
+:root[data-motion='reduced'] .rwb-cockpit-alloc-seg {
+  transition: none;
+}

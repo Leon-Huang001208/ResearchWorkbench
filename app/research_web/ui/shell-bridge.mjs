@@ -834,7 +834,7 @@ export function marketWorkspaceModel({
   callbacks = {},
 } = {}) {
   const rawView = String(route?.marketView || hubState?.activeView || 'dashboard').toLowerCase();
-  const activeView = ['dashboard', 'ranking', 'sectors', 'macro', 'calendar'].includes(rawView)
+  const activeView = ['dashboard', 'ranking', 'sectors', 'macro', 'calendar', 'cockpit'].includes(rawView)
     ? rawView
     : 'dashboard';
   return {

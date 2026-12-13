@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import './styles/shell.css';
 import './styles/workspace-polish.css';
+import './styles/pit-cockpit.css';
 
 export { createWorkbench } from './workbench';
 export type { WorkbenchProps } from './workbench';
@@ -47,6 +48,7 @@ export type {
 export { ShellIcon, hasShellIcon } from './icons';
 export { FinGPTWorkspace } from './FinGPTWorkspace';
 export { MarketWorkspace } from './MarketWorkspace';
+export { PitCockpitWorkspace, type PitCockpitWorkspaceProps } from './PitCockpitWorkspace';
 export { AssetWorkspace } from './AssetWorkspace';
 export { EventLabSection } from './EventLabSection';
 export { IntelWorkspace } from './IntelWorkspace';
@@ -142,6 +144,18 @@ export type {
   OperationsMetricsData,
   OperationsWorkspaceProps,
   OverlaysHostProps,
+  PitCockpitCreateJournalPayload,
+  PitCockpitDecayFramework,
+  PitCockpitFactorItem,
+  PitCockpitFactorsData,
+  PitCockpitIndustriesData,
+  PitCockpitIndustryItem,
+  PitCockpitJournalData,
+  PitCockpitJournalEntry,
+  PitCockpitJournalStats,
+  PitCockpitOverviewData,
+  PitCockpitProfileKind,
+  PitCockpitUpdateJournalPayload,
   ProgressEntryItem,
   ProgressWorkspaceProps,
   ReportProjectDetailModel,

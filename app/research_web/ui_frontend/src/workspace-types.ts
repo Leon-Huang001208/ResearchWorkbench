@@ -274,9 +274,228 @@ export interface FinGPTWorkspaceProps {
   onRetry?: () => void;
 }
 
-export type MarketHubView = 'dashboard' | 'ranking' | 'sectors' | 'macro' | 'calendar';
+export type MarketHubView = 'dashboard' | 'ranking' | 'sectors' | 'macro' | 'calendar' | 'cockpit';
 
 export type MarketViewKind = MarketHubView;
+
+export type PitCockpitProfileKind = 'aggressive' | 'balanced';
+
+export interface PitCockpitDecayFramework {
+  framework_id: string;
+  name: string;
+  school?: string;
+  as_of_date?: string;
+  status: 'GREEN_HEALTHY' | 'YELLOW_DECAY_WATCH' | 'RED_SUSPEND' | string;
+  recommended_weight_multiplier?: number;
+  action?: string;
+  quant_audit_pass?: boolean;
+  oos_cagr_pct?: number | null;
+  oos_sharpe?: number | null;
+  oos_max_dd_pct?: number | null;
+  is_max_dd_pct?: number | null;
+  dd_breach_ratio?: number | null;
+  kill_switch_rule?: string;
+  cash_period_ratio_pct?: number | null;
+  with_kill_switch?: {
+    cagr_pct?: number | null;
+    sharpe?: number | null;
+    max_dd_pct?: number | null;
+    calmar?: number | null;
+  };
+  always_invested?: {
+    cagr_pct?: number | null;
+    sharpe?: number | null;
+    max_dd_pct?: number | null;
+  };
+  dd_reduction_pct?: number | null;
+}
+
+export interface PitCockpitOverviewData {
+  available: boolean;
+  reason?: string;
+  lake_db_path?: string;
+  generated_at?: string;
+  profile?: PitCockpitProfileKind;
+  market_state?: {
+    as_of_date?: string;
+    regime_label?: string;
+    trend_score?: number | null;
+    fan_rotation_speed?: number | null;
+    bubble_temp_score?: number | null;
+    growth_vs_value_20d?: number | null;
+    sentiment_phase?: string | null;
+  };
+  allocation?: {
+    profile?: PitCockpitProfileKind;
+    regime_headline?: string;
+    cash_and_shield_weight?: number | null;
+    asset_bar?: {
+      profile?: PitCockpitProfileKind;
+      equity_pct: number;
+      bond_pct: number;
+      gold_pct: number;
+      cash_pct: number;
+      risk_multiplier?: number;
+    };
+    active_frameworks?: Array<Record<string, any>>;
+    dormant_frameworks?: Array<Record<string, any>>;
+  };
+  veto_summary?: {
+    trade_date?: string | null;
+    veto_count: number;
+    items: Array<{
+      symbol: string;
+      name: string;
+      trade_date: string;
+      reasons: string[];
+    }>;
+  };
+  decay_monitor?: {
+    summary: {
+      frameworks_total: number;
+      frameworks_green: number;
+      frameworks_yellow: number;
+      frameworks_red: number;
+      patterns_total: number;
+      patterns_green: number;
+      patterns_yellow: number;
+      patterns_red: number;
+    };
+    frameworks: PitCockpitDecayFramework[];
+  };
+  intake_summary?: {
+    receipt_available: boolean;
+    as_of_date?: string | null;
+    status?: string;
+    chart_specs_count: number;
+  };
+}
+
+export interface PitCockpitFactorItem {
+  factor_id: string;
+  factor_name: string;
+  category: string;
+  formula_desc?: string;
+  oos_ic?: number | null;
+  oos_rank_ic?: number | null;
+  oos_icir?: number | null;
+  oos_cagr_pct?: number | null;
+  oos_max_dd_pct?: number | null;
+  always_in_max_dd_pct?: number | null;
+  quant_audit_status: string;
+  updated_at?: string | null;
+}
+
+export interface PitCockpitFactorsData {
+  available: boolean;
+  reason?: string;
+  factors: PitCockpitFactorItem[];
+  categories: string[];
+  total: number;
+}
+
+export interface PitCockpitIndustryItem {
+  symbol: string;
+  name: string;
+  trade_date: string;
+  latest_close?: number | null;
+  ret_5d_pct?: number | null;
+  ret_20d_pct?: number | null;
+  ret_60d_pct?: number | null;
+  max_dd_60d_pct?: number | null;
+}
+
+export interface PitCockpitIndustriesData {
+  available: boolean;
+  reason?: string;
+  as_of_date?: string | null;
+  industries: PitCockpitIndustryItem[];
+  alt_series?: Array<{
+    series_id: string;
+    domain_tag: string;
+    business_date: string;
+    value: number | null;
+    unit: string;
+  }>;
+  total: number;
+}
+
+export interface PitCockpitJournalEntry {
+  entry_id: string;
+  symbol: string;
+  name?: string;
+  action: 'buy' | 'sell' | 'hold' | 'skip' | string;
+  trade_date: string;
+  framework_id?: string | null;
+  stop_loss_price?: number | null;
+  target_price?: number | null;
+  position_size_pct?: number | null;
+  planned_price?: number | null;
+  fill_price?: number | null;
+  slippage_bps?: number | null;
+  latest_close?: number | null;
+  latest_trade_date?: string | null;
+  distance_to_stop_pct?: number | null;
+  status: 'OPEN' | 'CLOSED' | string;
+  exit_date?: string | null;
+  exit_price?: number | null;
+  realized_pnl_pct?: number | null;
+  lesson_learned?: string;
+  subsequent_ret_5d_pct?: number | null;
+  subsequent_ret_20d_pct?: number | null;
+  logic_verdict?: string;
+  discipline_violations: string[];
+  discipline_clean: boolean;
+  framework_status_at_entry?: string;
+  veto_triggered_at_entry?: boolean;
+  veto_reasons?: string[];
+  wiki_era_id?: string | null;
+  notes?: string;
+  created_at?: string;
+}
+
+export interface PitCockpitJournalStats {
+  total_decisions: number;
+  open_count: number;
+  closed_count: number;
+  avg_slippage_bps: number | null;
+  logic_accuracy_pct: number | null;
+  avg_closed_pnl_pct: number | null;
+  discipline_violation_count: number;
+  veto_violation_count: number;
+  framework_red_violation_count: number;
+}
+
+export interface PitCockpitJournalData {
+  available: boolean;
+  reason?: string;
+  entries: PitCockpitJournalEntry[];
+  stats: PitCockpitJournalStats;
+}
+
+export interface PitCockpitCreateJournalPayload {
+  symbol: string;
+  action: 'buy' | 'sell' | 'hold' | 'skip';
+  trade_date: string;
+  planned_price?: number;
+  fill_price?: number;
+  stop_loss_price?: number;
+  target_price?: number;
+  position_size_pct?: number;
+  framework_id?: string;
+  notes?: string;
+}
+
+export interface PitCockpitUpdateJournalPayload {
+  stop_loss_price?: number;
+  target_price?: number;
+  position_size_pct?: number;
+  status?: 'OPEN' | 'CLOSED';
+  exit_date?: string;
+  exit_price?: number;
+  notes?: string;
+  lesson_learned?: string;
+}
 
 export interface MarketTableColumn {
   key: string;
@@ -339,7 +558,31 @@ export interface MarketHubProps {
   previewList?: Array<{ symbol: string; name: string }>;
   watchedSet?: Set<string> | null;
   calendarHtml?: string;
+  cockpitLoading?: boolean;
+  cockpitBusy?: boolean;
+  cockpitError?: string;
+  cockpitProfile?: PitCockpitProfileKind;
+  cockpitOverview?: PitCockpitOverviewData | null;
+  cockpitFactors?: PitCockpitFactorsData | null;
+  cockpitIndustries?: PitCockpitIndustriesData | null;
+  cockpitJournal?: PitCockpitJournalData | null;
+  cockpitFactorCategory?: string;
+  cockpitFactorAudit?: string;
+  cockpitFactorQuery?: string;
+  cockpitFactorSort?: string;
+  cockpitIndustrySort?: string;
   onRefresh?: () => void;
+  onCockpitProfileChange?: (profile: PitCockpitProfileKind) => void;
+  onCockpitFilterFactors?: (filters: {
+    category?: string;
+    audit_status?: string;
+    q?: string;
+    sort_by?: string;
+  }) => void;
+  onCockpitSortIndustries?: (sortBy: string) => void;
+  onCockpitCreateJournal?: (payload: PitCockpitCreateJournalPayload) => Promise<any> | void;
+  onCockpitUpdateJournal?: (entryId: string, payload: PitCockpitUpdateJournalPayload) => Promise<any> | void;
+  onCockpitDeleteJournal?: (entryId: string) => Promise<any> | void;
   onOpenRecap?: () => void;
   onToggleWatchlist?: (symbol: string, name: string) => void;
   onOpenPreview?: (symbol: string, name: string, siblings: Array<{ symbol: string; name: string }>) => void;
