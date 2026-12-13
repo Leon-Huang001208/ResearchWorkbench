@@ -865,3 +865,48 @@ test('F9 pit tab renders strictly-PIT diagnosis, pattern bubbles, wave attributi
   assert.ok(pitHtml.includes('85,000'));
   assert.ok(pitHtml.includes('+218.3%'));
 });
+
+test('computeSevenDimensionResonance backfills missing live dimensions from PIT warehouse and renders wiki Era slot', async () => {
+  const { computeSevenDimensionResonance, renderF9SubTabMarkup } = await import(
+    '../../app/research_web/ui/asset-f9-view.mjs'
+  );
+  const pitPayload = {
+    available: true,
+    found: true,
+    symbol: '300308.SZ',
+    as_of_date: '2026-12-11',
+    seven_dim_resonance: {
+      composite_score: 74,
+      scored_count: 7,
+      total_count: 7,
+      dimensions: {
+        fundamental: { id: 'fundamental', score: 82, stance: 'bullish', evidence: 'PIT ROE 35.0% · PE 22.0' },
+        prosperity: { id: 'prosperity', score: 78, stance: 'bullish', evidence: '通信20日 +12.4%' },
+        capital: { id: 'capital', score: 71, stance: 'bullish', evidence: '获利筹码 72.0% · 套牢压制 18.0%' },
+        policy: { id: 'policy', score: 66, stance: 'bullish', evidence: 'PIT 财报窗口 2026-10-25' },
+        sentiment: { id: 'sentiment', score: 70, stance: 'bullish', evidence: '20日 +11.2%' },
+        technical: { id: 'technical', score: 80, stance: 'bullish', evidence: '站稳 MA20/MA60 · 形态 VCP' },
+        macro_risk: { id: 'macro_risk', score: 69, stance: 'bullish', evidence: '大盘 range · 60日最大回撤 -9.2%' },
+      },
+    },
+    wiki_era_slot: {
+      status: 'reserved',
+      slot: 'research_wiki_era',
+      era_id: '2024_2026',
+      summary: null,
+      note: '预留右脑 research-wiki Era 逻辑插槽',
+    },
+  };
+
+  const res = computeSevenDimensionResonance({ pitInsights: pitPayload });
+  assert.equal(res.scoredCount, 7);
+  assert.equal(res.pitBackfilledCount, 7);
+  assert.equal(res.pitAsOfDate, '2026-12-11');
+  assert.equal(res.dims.find((d) => d.id === 'fundamental').source, 'pit');
+  assert.equal(res.dims.find((d) => d.id === 'fundamental').score, 82);
+
+  const html = renderF9SubTabMarkup('resonance', { pitInsights: pitPayload });
+  assert.ok(html.includes('PIT仓'));
+  assert.ok(html.includes('data-f9-wiki-era-slot="1"'));
+  assert.ok(html.includes('Era 2024_2026'));
+});

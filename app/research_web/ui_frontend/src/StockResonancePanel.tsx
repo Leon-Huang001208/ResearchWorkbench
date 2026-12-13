@@ -107,6 +107,87 @@ interface DimensionEntry {
 
 type ResonanceState = Record<ResonanceDimensionId, DimensionEntry>;
 
+interface PitDimensionPayload {
+  id: ResonanceDimensionId;
+  score: number | null;
+  stance: ResonanceStance;
+  evidence: string;
+  source?: string;
+  as_of_date?: string;
+}
+
+interface PitWikiEraSlot {
+  status: 'reserved' | 'linked' | string;
+  slot?: string;
+  symbol?: string;
+  sector?: string;
+  era_id?: string | null;
+  era_label?: string | null;
+  regime_shift_flag?: boolean;
+  summary?: string | null;
+  note?: string;
+}
+
+interface PitInsightsPayload {
+  available: boolean;
+  found?: boolean;
+  symbol?: string;
+  name?: string;
+  board?: string;
+  is_st?: boolean;
+  sector?: string;
+  as_of_date?: string;
+  headline_status?: string;
+  headline_tone?: 'success' | 'neutral' | 'danger' | 'warning' | string;
+  seven_dim_resonance?: {
+    as_of_date?: string;
+    composite_score?: number | null;
+    scored_count?: number;
+    total_count?: number;
+    summary_label?: string;
+    summary_tone?: string;
+    dimensions?: Partial<Record<ResonanceDimensionId, PitDimensionPayload>>;
+  };
+  wiki_era_slot?: PitWikiEraSlot;
+  specialist_committee?: {
+    orchestrator?: string;
+    industry_group?: string;
+    industry_group_label?: string;
+    agent_count?: number;
+    unique_skill_count?: number;
+  };
+}
+
+function normalizePitStance(raw: unknown): ResonanceStance {
+  return typeof raw === 'string' && VALID_STANCES.has(raw as ResonanceStance)
+    ? (raw as ResonanceStance)
+    : 'unknown';
+}
+
+function mergePitIntoResonance(
+  current: ResonanceState,
+  pitDims: Partial<Record<ResonanceDimensionId, PitDimensionPayload>>,
+  overwriteAll: boolean,
+): { next: ResonanceState; changed: boolean } {
+  let changed = false;
+  const next: ResonanceState = { ...current };
+  for (const def of RESONANCE_DIMENSIONS) {
+    const pit = pitDims[def.id];
+    if (!pit) continue;
+    const pitStance = normalizePitStance(pit.stance);
+    const pitNote = typeof pit.evidence === 'string' ? pit.evidence.trim() : '';
+    const existing = normalizeDimensionEntry(current[def.id]);
+    const isUntouched = existing.stance === 'unknown' && existing.note.trim() === '';
+    if (!overwriteAll && !isUntouched) continue;
+    if (pitStance === 'unknown' && !pitNote) continue;
+    if (existing.stance !== pitStance || existing.note !== pitNote) {
+      next[def.id] = { stance: pitStance, note: pitNote };
+      changed = true;
+    }
+  }
+  return { next, changed };
+}
+
 function createEmptyResonance(): ResonanceState {
   return {
     fundamental: { stance: 'unknown', note: '' },
@@ -248,6 +329,10 @@ export function StockResonancePanel({
   const [confirmReset, setConfirmReset] = useState(false);
   const [undoSnapshot, setUndoSnapshot] = useState<ResonanceState | null>(null);
   const [justSaved, setJustSaved] = useState(false);
+  const [pitData, setPitData] = useState<PitInsightsPayload | null>(null);
+  const [pitLoading, setPitLoading] = useState(false);
+  const [pitError, setPitError] = useState('');
+  const [pitReloadSeq, setPitReloadSeq] = useState(0);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -265,7 +350,56 @@ export function StockResonancePanel({
     setConfirmReset(false);
     setUndoSnapshot(null);
     setJustSaved(false);
+    setPitData(null);
+    setPitLoading(false);
+    setPitError('');
   }, [storageKey]);
+
+  useEffect(() => {
+    const cleanSym = String(symbol || '').trim();
+    if (!cleanSym || !/^[A-Za-z0-9._-]{2,32}$/.test(cleanSym) || typeof globalThis.fetch !== 'function') {
+      return;
+    }
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    let active = true;
+    setPitLoading(true);
+    setPitError('');
+    void globalThis
+      .fetch(`/api/research/assets/pit-insights?asset=${encodeURIComponent(cleanSym)}`, {
+        headers: { Accept: 'application/json' },
+        signal: controller?.signal,
+      })
+      .then((resp) => (resp.ok ? resp.json() : Promise.reject(new Error(`HTTP ${resp.status}`))))
+      .then((payload: PitInsightsPayload) => {
+        if (!active) return;
+        setPitData(payload);
+        if (payload?.available && payload?.found && payload.seven_dim_resonance?.dimensions) {
+          const pitDims = payload.seven_dim_resonance.dimensions;
+          setEntries((prev) => {
+            const merged = mergePitIntoResonance(prev, pitDims, false);
+            if (merged.changed) {
+              writeJsonStorage(storageKey, merged.next);
+              return merged.next;
+            }
+            return prev;
+          });
+        }
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        if (err && typeof err === 'object' && 'name' in err && (err as { name?: string }).name === 'AbortError') {
+          return;
+        }
+        setPitError('PIT 实证仓暂不可用');
+      })
+      .finally(() => {
+        if (active) setPitLoading(false);
+      });
+    return () => {
+      active = false;
+      controller?.abort();
+    };
+  }, [symbol, storageKey, pitReloadSeq]);
 
   useEffect(() => {
     return () => {
@@ -273,6 +407,35 @@ export function StockResonancePanel({
       if (savedTimerRef.current) globalThis.clearTimeout?.(savedTimerRef.current);
     };
   }, []);
+
+  const pitDimensions = pitData?.available && pitData?.found ? pitData.seven_dim_resonance?.dimensions : undefined;
+  const pitComposite =
+    pitData?.available && pitData?.found ? (pitData.seven_dim_resonance?.composite_score ?? null) : null;
+  const wikiEraSlot = pitData?.available && pitData?.found ? pitData.wiki_era_slot : undefined;
+
+  const handleApplyPitAll = () => {
+    if (!pitDimensions) {
+      setPitReloadSeq((n) => n + 1);
+      return;
+    }
+    setConfirmReset(false);
+    let previousSnapshot: ResonanceState | null = null;
+    setEntries((prev) => {
+      const merged = mergePitIntoResonance(prev, pitDimensions, true);
+      if (!merged.changed) return prev;
+      previousSnapshot = prev;
+      writeJsonStorage(storageKey, merged.next);
+      return merged.next;
+    });
+    if (previousSnapshot) {
+      setUndoSnapshot(previousSnapshot);
+      if (undoTimerRef.current) globalThis.clearTimeout?.(undoTimerRef.current);
+      undoTimerRef.current = globalThis.setTimeout?.(() => {
+        setUndoSnapshot(null);
+      }, 6000) ?? null;
+    }
+    markAutoSaved();
+  };
 
   const updateDimension = (
     id: ResonanceDimensionId,
@@ -330,17 +493,27 @@ export function StockResonancePanel({
 
   const buildBriefMarkdown = () => {
     const title = assetName ? `${assetName} (${symbol})` : symbol || '当前标的';
+    const pitSummaryLine =
+      pitData?.available && pitData?.found
+        ? `- PIT 实证仓联动：截至 ${pitData.as_of_date || '--'} · 综合分 ${pitComposite ?? '--'} · ${pitData.headline_status || '--'}`
+        : '- PIT 实证仓联动：未同步或未挂载（已优雅降级为手动核验）';
+    const eraLine = wikiEraSlot
+      ? `- 右脑 research-wiki Era 插槽：${wikiEraSlot.summary || `${wikiEraSlot.era_id ? `Era ${wikiEraSlot.era_id} · ` : ''}预留插槽（待 Track C 挂载）`}`
+      : '';
     const lines = [
       `# 个股七维共振研判清单 — ${title}`,
       `- 汇总判别：${summary.label}（正向 ${summary.bullish} / 中性 ${summary.neutral} / 负向 ${summary.bearish} / 待核验 ${summary.unknown}）`,
-      `- 推荐调用技能：\`stock-resonance-analysis\``,
+      pitSummaryLine,
+      ...(eraLine ? [eraLine] : []),
+      `- 推荐调用技能：\`stock-resonance-analysis\` / \`chief-orchestrator-three-horizon-verdict\``,
       '',
-      '| 维度 | 方向 | 关键事实/反证 |',
-      '| --- | --- | --- |',
+      '| 维度 | 方向 | PIT 分值 | 关键事实/反证 |',
+      '| --- | --- | --- | --- |',
       ...RESONANCE_DIMENSIONS.map((def) => {
         const entry = entries[def.id];
+        const pitScore = pitDimensions?.[def.id]?.score;
         const note = entry.note.trim().replace(/\|/g, '\\|') || '（待补充可核验证据）';
-        return `| ${def.title} | ${STANCE_META[entry.stance].label} | ${note} |`;
+        return `| ${def.title} | ${STANCE_META[entry.stance].label} | ${pitScore ?? '--'} | ${note} |`;
       }),
     ];
     return lines.join('\n');
@@ -455,6 +628,16 @@ export function StockResonancePanel({
               重置
             </Button>
           )}
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-resonance-sync-pit=""
+            pending={pitLoading}
+            onClick={handleApplyPitAll}
+          >
+            {pitDimensions ? '同步 PIT' : '拉取 PIT'}
+          </Button>
           <Button type="button" variant="secondary" size="sm" onClick={handleCopyBrief}>
             {copied ? '已复制' : '复制简报'}
           </Button>
@@ -471,50 +654,89 @@ export function StockResonancePanel({
       }
     >
       {collapsed ? null : (
-        <div className="rwb-resonance-grid">
-          {RESONANCE_DIMENSIONS.map((def) => {
-            const entry = entries[def.id];
-            return (
-              <div
-                key={def.id}
-                className={`rwb-resonance-item is-${entry.stance}`}
-                data-resonance-dim={def.id}
-              >
-                <div className="rwb-resonance-item-head">
-                  <div className="rwb-resonance-title-wrap">
-                    <span className="rwb-resonance-idx">{def.index}</span>
-                    <strong>{def.title}</strong>
-                  </div>
-                  <span className="rwb-resonance-tag">{def.tag}</span>
-                </div>
+        <>
+          <div className="rwb-resonance-pit-strip" data-resonance-pit-strip="">
+            <span className="rwb-resonance-pit-status">
+              {pitLoading
+                ? '正在同步底层 PIT 实证仓分值…'
+                : pitError
+                  ? pitError
+                  : pitData?.available && pitData?.found
+                    ? `PIT 数值仓已联动 · 截至 ${pitData.as_of_date || '--'} · 综合分 ${pitComposite ?? '--'}${pitData.is_st ? ' · ST 风险警示' : ''}`
+                    : pitData?.available && pitData?.found === false
+                      ? '该标的暂未入 PIT 历史仓（已降级为手动 7 维核验）'
+                      : '本地 PIT 实证仓未挂载（可手动逐维核验）'}
+            </span>
+            {pitData?.specialist_committee?.industry_group ? (
+              <span className="rwb-resonance-pit-meta">
+                投委会路由：{pitData.specialist_committee.industry_group_label || pitData.specialist_committee.industry_group}（{pitData.specialist_committee.agent_count ?? 8} 席）
+              </span>
+            ) : null}
+          </div>
 
-                <div className="rwb-stance-group" role="group" aria-label={`${def.title}方向选择`}>
-                  {(['bullish', 'neutral', 'bearish', 'unknown'] as const).map((stance) => (
-                    <button
-                      key={stance}
-                      type="button"
-                      data-stance={stance}
-                      aria-pressed={entry.stance === stance}
-                      className={`rwb-stance-btn${entry.stance === stance ? ' is-selected' : ''}`}
-                      onClick={() => updateDimension(def.id, { stance })}
+          <div className="rwb-resonance-grid">
+            {RESONANCE_DIMENSIONS.map((def) => {
+              const entry = entries[def.id];
+              const pitDim = pitDimensions?.[def.id];
+              const pitScore = typeof pitDim?.score === 'number' ? pitDim.score : null;
+              return (
+                <div
+                  key={def.id}
+                  className={`rwb-resonance-item is-${entry.stance}`}
+                  data-resonance-dim={def.id}
+                >
+                  <div className="rwb-resonance-item-head">
+                    <div className="rwb-resonance-title-wrap">
+                      <span className="rwb-resonance-idx">{def.index}</span>
+                      <strong>{def.title}</strong>
+                    </div>
+                    <span
+                      className="rwb-resonance-tag"
+                      data-tooltip={pitDim?.evidence ? `PIT 实证：${pitDim.evidence}` : undefined}
                     >
-                      {STANCE_META[stance].shortLabel}
-                    </button>
-                  ))}
-                </div>
+                      {pitScore !== null ? `PIT ${pitScore}` : def.tag}
+                    </span>
+                  </div>
 
-                <input
-                  type="text"
-                  className="rwb-input rwb-resonance-note"
-                  value={entry.note}
-                  placeholder={def.placeholder}
-                  aria-label={`${def.title}事实备注`}
-                  onChange={(e) => updateDimension(def.id, { note: e.target.value })}
-                />
-              </div>
-            );
-          })}
-        </div>
+                  <div className="rwb-stance-group" role="group" aria-label={`${def.title}方向选择`}>
+                    {(['bullish', 'neutral', 'bearish', 'unknown'] as const).map((stance) => (
+                      <button
+                        key={stance}
+                        type="button"
+                        data-stance={stance}
+                        aria-pressed={entry.stance === stance}
+                        className={`rwb-stance-btn${entry.stance === stance ? ' is-selected' : ''}`}
+                        onClick={() => updateDimension(def.id, { stance })}
+                      >
+                        {STANCE_META[stance].shortLabel}
+                      </button>
+                    ))}
+                  </div>
+
+                  <input
+                    type="text"
+                    className="rwb-input rwb-resonance-note"
+                    value={entry.note}
+                    placeholder={def.placeholder}
+                    aria-label={`${def.title}事实备注`}
+                    onChange={(e) => updateDimension(def.id, { note: e.target.value })}
+                  />
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="rwb-resonance-wiki-slot" data-wiki-era-slot={wikiEraSlot?.status || 'reserved'}>
+            <span className="rwb-resonance-wiki-label">右脑 research-wiki · Era 逻辑插槽</span>
+            <span className="rwb-resonance-wiki-value">
+              {wikiEraSlot?.summary
+                ? wikiEraSlot.summary
+                : wikiEraSlot?.era_id
+                  ? `当前波段 Era ${wikiEraSlot.era_id} · 预留挂载右脑时代逻辑与 Regime_Shift 摘录`
+                  : '预留插槽 · 待 Track C research-wiki 知识图谱挂载个股时代逻辑与范式切换摘录'}
+            </span>
+          </div>
+        </>
       )}
     </GlassCard>
   );

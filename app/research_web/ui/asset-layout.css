@@ -580,8 +580,8 @@ body.rwb-asset-pinned-on .asset-observation-page .asset-rail-meta-actions {
 .rwb-f9-code { font-family:var(--font-mono); font-size:0.75rem; color:var(--muted); }
 .rwb-f9-price { font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-size:0.9375rem; font-weight:700; }
 .rwb-f9-delta { font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-size:0.75rem; font-weight:600; }
-.rwb-f9-price.tone-up,.rwb-f9-delta.tone-up,.rwb-f9-kv-v.tone-up { color:var(--color-up,var(--danger)); }
-.rwb-f9-price.tone-down,.rwb-f9-delta.tone-down,.rwb-f9-kv-v.tone-down { color:var(--color-down,var(--green)); }
+.rwb-f9-price.tone-up,.rwb-f9-delta.tone-up,.rwb-f9-kv-v.tone-up,.rwb-f9-table td.tone-up { color:var(--color-up,var(--danger)); }
+.rwb-f9-price.tone-down,.rwb-f9-delta.tone-down,.rwb-f9-kv-v.tone-down,.rwb-f9-table td.tone-down { color:var(--color-down,var(--green)); }
 .rwb-f9-stamp { font-family:var(--font-mono); font-size:0.6875rem; color:var(--muted); }
 .rwb-f9-actions { display:flex; align-items:center; gap:0.5rem; flex-shrink:0; }
 .rwb-f9-mode-switch {
@@ -3185,6 +3185,11 @@ dialog.rwb-wl-batch-dialog[open] {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  flex-shrink: 0;
+}
+.rwb-f9-pit-actions button {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .rwb-f9-pit-badge {
   display: inline-flex;

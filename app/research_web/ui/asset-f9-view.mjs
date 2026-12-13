@@ -292,15 +292,39 @@ export function computeSevenDimensionResonance(dh = {}) {
     technical: dim06,
     macro_risk: dim07,
   };
+  const pitInsights =
+    dh?.pitInsights && dh.pitInsights.available && dh.pitInsights.found ? dh.pitInsights : null;
+  const pitDims = pitInsights?.seven_dim_resonance?.dimensions || null;
+  let pitBackfilledCount = 0;
+
   const dims = RESONANCE_DIMS.map((def) => {
     const calc = byId[def.id] || { score: null, evidence: '' };
-    const meta = scoreToneAndLabel(calc.score);
+    const pitDim = pitDims && typeof pitDims === 'object' ? pitDims[def.id] || null : null;
+    const pitScore = toNum(pitDim?.score);
+    let score = calc.score;
+    let evidence = calc.evidence || def.factors;
+    let source = score !== null ? 'live' : 'pending';
+    if (score === null && pitScore !== null) {
+      score = clampScore(pitScore);
+      evidence = String(pitDim?.evidence || '').trim() || evidence;
+      source = 'pit';
+      pitBackfilledCount += 1;
+    } else if (score !== null && pitScore !== null) {
+      source = 'live+pit';
+      const pitNote = String(pitDim?.evidence || '').trim();
+      if (pitNote) {
+        evidence = `${evidence} · PIT(${clampScore(pitScore)}): ${pitNote}`;
+      }
+    }
+    const meta = scoreToneAndLabel(score);
     return {
       ...def,
-      score: calc.score,
+      score,
+      pitScore: pitScore !== null ? clampScore(pitScore) : null,
+      source,
       tone: meta.tone,
       status: meta.label,
-      evidence: calc.evidence || def.factors,
+      evidence,
     };
   });
   const scored = dims.filter((d) => d.score !== null);
@@ -315,6 +339,10 @@ export function computeSevenDimensionResonance(dh = {}) {
     totalCount: dims.length,
     tone: compMeta.tone,
     label: compMeta.label,
+    pitBackfilledCount,
+    pitAsOfDate: pitInsights?.as_of_date || null,
+    wikiEraSlot: pitInsights?.wiki_era_slot || null,
+    specialistCommittee: pitInsights?.specialist_committee || null,
   };
 }
 
@@ -322,10 +350,12 @@ function renderResonanceCardsHtml(res) {
   const dimCards = res.dims
     .map((dim) => {
       const scoreText = dim.score === null ? '--' : String(dim.score);
+      const sourceLabel =
+        dim.source === 'pit' ? 'PIT仓' : dim.source === 'live+pit' ? '实时+PIT' : dim.tag;
       const barHtml = dim.score === null
         ? '<div class="rwb-f9-res-bar is-pending"><i></i></div>'
         : `<div class="rwb-f9-res-bar"><i class="tone-${dim.tone}" style="width:${dim.score}%"></i></div>`;
-      return `<div class="rwb-f9-res-card${dim.score === null ? ' is-pending' : ''}" data-f9-res-dim="${dim.id}"><div class="rwb-f9-res-head"><span class="rwb-f9-res-idx">${dim.index}</span><strong>${escapeHtml(dim.title)}</strong><span class="rwb-f9-res-tag">${escapeHtml(dim.tag)}</span></div><div class="rwb-f9-res-score-row"><span class="rwb-f9-res-score tone-${dim.tone}">${scoreText}</span><span class="rwb-f9-res-status tone-${dim.tone}">${escapeHtml(dim.status)}</span></div>${barHtml}<p class="rwb-f9-res-factors">${escapeHtml(dim.evidence)}</p></div>`;
+      return `<div class="rwb-f9-res-card${dim.score === null ? ' is-pending' : ''}" data-f9-res-dim="${dim.id}" data-f9-res-source="${escapeHtml(dim.source || 'pending')}"><div class="rwb-f9-res-head"><span class="rwb-f9-res-idx">${dim.index}</span><strong>${escapeHtml(dim.title)}</strong><span class="rwb-f9-res-tag">${escapeHtml(sourceLabel)}</span></div><div class="rwb-f9-res-score-row"><span class="rwb-f9-res-score tone-${dim.tone}">${scoreText}</span><span class="rwb-f9-res-status tone-${dim.tone}">${escapeHtml(dim.status)}</span></div>${barHtml}<p class="rwb-f9-res-factors" data-tooltip="${escapeHtml(dim.evidence)}">${escapeHtml(dim.evidence)}</p></div>`;
     })
     .join('');
 
@@ -344,8 +374,22 @@ function renderResonanceCardsHtml(res) {
     .join('');
   const jumpTab = missing.some((d) => d.id === 'fundamental')
     ? { tab: 'financials', label: '补齐财务数据 →' }
-    : { tab: 'overview', label: '查看 F9 资料 →' };
-  const summaryCard = `<div class="rwb-f9-res-card rwb-f9-res-overview-card" data-f9-res-overview="1"><div class="rwb-f9-res-head"><span class="rwb-f9-res-idx">Σ</span><strong>共振结构总览</strong><span class="rwb-f9-res-tag">${res.scoredCount}/${res.totalCount} 维已量化</span></div><div class="rwb-f9-res-overview-body"><div class="rwb-f9-res-spectrum" role="img" aria-label="七维共振分值谱图">${spectrumHtml}</div><div class="rwb-f9-res-insights"><div class="rwb-f9-res-insight-row"><span>强共振维</span><strong>${strongCount} / ${scored.length || res.totalCount} 项</strong></div>${strongest ? `<div class="rwb-f9-res-insight-row"><span>最强催化</span><strong class="tone-${strongest.tone}">${escapeHtml(strongest.title)} · ${strongest.score}</strong></div>` : ''}${weakest ? `<div class="rwb-f9-res-insight-row"><span>相对偏弱</span><strong class="tone-${weakest.tone}">${escapeHtml(weakest.title)} · ${weakest.score}</strong></div>` : ''}${missing.length ? `<div class="rwb-f9-res-insight-row"><span>待补维度</span><strong>${escapeHtml(missing.map((d) => d.title).join('、'))}</strong></div>` : ''}<div class="rwb-f9-res-overview-foot"><button type="button" class="rwb-f9-link" data-f9-res-jump-tab="${jumpTab.tab}">${jumpTab.label}</button></div></div></div></div>`;
+    : res.pitAsOfDate
+      ? { tab: 'pit', label: '查看 PIT 实证 →' }
+      : { tab: 'overview', label: '查看 F9 资料 →' };
+  const eraSlot = res.wikiEraSlot;
+  const eraText = eraSlot
+    ? (eraSlot.summary
+        ? String(eraSlot.summary)
+        : `${eraSlot.era_id ? `Era ${eraSlot.era_id} · ` : ''}右脑 research-wiki 逻辑插槽（待挂载）`)
+    : '';
+  const eraRowHtml = eraText
+    ? `<div class="rwb-f9-res-insight-row" data-f9-wiki-era-slot="1"><span>右脑逻辑</span><strong data-tooltip="${escapeHtml(eraSlot?.note || eraText)}">${escapeHtml(eraText)}</strong></div>`
+    : '';
+  const overviewTag = res.pitAsOfDate
+    ? `${res.scoredCount}/${res.totalCount} 维 · PIT ${res.pitAsOfDate}`
+    : `${res.scoredCount}/${res.totalCount} 维已量化`;
+  const summaryCard = `<div class="rwb-f9-res-card rwb-f9-res-overview-card" data-f9-res-overview="1"><div class="rwb-f9-res-head"><span class="rwb-f9-res-idx">Σ</span><strong>共振结构总览</strong><span class="rwb-f9-res-tag">${escapeHtml(overviewTag)}</span></div><div class="rwb-f9-res-overview-body"><div class="rwb-f9-res-spectrum" role="img" aria-label="七维共振分值谱图">${spectrumHtml}</div><div class="rwb-f9-res-insights"><div class="rwb-f9-res-insight-row"><span>强共振维</span><strong>${strongCount} / ${scored.length || res.totalCount} 项</strong></div>${strongest ? `<div class="rwb-f9-res-insight-row"><span>最强催化</span><strong class="tone-${strongest.tone}">${escapeHtml(strongest.title)} · ${strongest.score}</strong></div>` : ''}${weakest ? `<div class="rwb-f9-res-insight-row"><span>相对偏弱</span><strong class="tone-${weakest.tone}">${escapeHtml(weakest.title)} · ${weakest.score}</strong></div>` : ''}${missing.length ? `<div class="rwb-f9-res-insight-row"><span>待补维度</span><strong>${escapeHtml(missing.map((d) => d.title).join('、'))}</strong></div>` : ''}${eraRowHtml}<div class="rwb-f9-res-overview-foot"><button type="button" class="rwb-f9-link" data-f9-res-jump-tab="${jumpTab.tab}">${jumpTab.label}</button></div></div></div></div>`;
   return `${dimCards}${summaryCard}`;
 }
 
@@ -1873,7 +1917,7 @@ export function renderF9PitInsightsMarkup(pitData, { loading = false, error = ''
     const retCls = (w.ret_total_pct ?? 0) > 0 ? 'tone-up' : (w.ret_total_pct ?? 0) < 0 ? 'tone-down' : '';
     const alphaCls = (w.ret_alpha_pct ?? 0) > 0 ? 'tone-up' : (w.ret_alpha_pct ?? 0) < 0 ? 'tone-down' : '';
     const driversText = Array.isArray(w.drivers) ? w.drivers.join(' · ') : '—';
-    return `<tr><td class="is-num">${escapeHtml(w.t_start)} → ${escapeHtml(w.t_end)}</td><td class="is-num">${escapeHtml(String(w.trading_days || '—'))}日</td><td class="is-num ${retCls}">${escapeHtml(fmtPitPct(w.ret_total_pct, { signed: true }))}</td><td class="is-num ${alphaCls}">${escapeHtml(fmtPitPct(w.ret_alpha_pct, { signed: true }))}</td><td>${escapeHtml(w.capital_type || '—')}</td><td class="rwb-f9-pit-driver" data-tooltip="${escapeHtml(driversText)}">${escapeHtml(driversText)}</td></tr>`;
+    return `<tr><td>${escapeHtml(w.t_start)} → ${escapeHtml(w.t_end)}</td><td class="is-num">${escapeHtml(String(w.trading_days || '—'))}日</td><td class="is-num ${retCls}">${escapeHtml(fmtPitPct(w.ret_total_pct, { signed: true }))}</td><td class="is-num ${alphaCls}">${escapeHtml(fmtPitPct(w.ret_alpha_pct, { signed: true }))}</td><td>${escapeHtml(w.capital_type || '—')}</td><td class="rwb-f9-pit-driver" data-tooltip="${escapeHtml(driversText)}">${escapeHtml(driversText)}</td></tr>`;
   }).join('');
 
   const allWaves = [...trendWaves.slice(0, 8), ...shortWaves.slice(0, 6)];
@@ -1882,13 +1926,13 @@ export function renderF9PitInsightsMarkup(pitData, { loading = false, error = ''
     : '<p class="rwb-f9-pit-note">当前标的暂无已切分的波段记录。</p>';
 
   const valTableHtml = valHist.length
-    ? `<div class="rwb-f9-table-wrap"><table class="rwb-f9-table"><thead><tr><th>截面日期</th><th class="is-num">收盘价</th><th class="is-num">PE-TTM</th><th class="is-num">PB-MRQ</th><th class="is-num">PS-TTM</th></tr></thead><tbody>${valHist.map((row) => `<tr><td class="is-num">${escapeHtml(row.trade_date)}</td><td class="is-num">${escapeHtml(fmtPitNum(row.close, 2))}</td><td class="is-num">${escapeHtml(fmtPitNum(row.pe_ttm, 1))}</td><td class="is-num">${escapeHtml(fmtPitNum(row.pb_mrq, 2))}</td><td class="is-num">${escapeHtml(fmtPitNum(row.ps_ttm, 2))}</td></tr>`).join('')}</tbody></table></div>`
+    ? `<div class="rwb-f9-table-wrap"><table class="rwb-f9-table"><thead><tr><th>截面日期</th><th class="is-num">收盘价</th><th class="is-num">PE-TTM</th><th class="is-num">PB-MRQ</th><th class="is-num">PS-TTM</th></tr></thead><tbody>${valHist.map((row) => `<tr><td>${escapeHtml(row.trade_date)}</td><td class="is-num">${escapeHtml(fmtPitNum(row.close, 2))}</td><td class="is-num">${escapeHtml(fmtPitNum(row.pe_ttm, 1))}</td><td class="is-num">${escapeHtml(fmtPitNum(row.pb_mrq, 2))}</td><td class="is-num">${escapeHtml(fmtPitNum(row.ps_ttm, 2))}</td></tr>`).join('')}</tbody></table></div>`
     : '<p class="rwb-f9-pit-note">暂无历史估值序列。</p>';
 
   const hldTableHtml = hldHist.length
     ? `<div class="rwb-f9-table-wrap"><table class="rwb-f9-table"><thead><tr><th>统计截止日</th><th>公告日(PIT)</th><th class="is-num">股东户数</th><th class="is-num">较上期变动</th></tr></thead><tbody>${hldHist.map((row) => {
         const cCls = (row.holder_chg_pct ?? 0) < 0 ? 'tone-up' : (row.holder_chg_pct ?? 0) > 0 ? 'tone-down' : '';
-        return `<tr><td class="is-num">${escapeHtml(row.stat_date)}</td><td class="is-num">${escapeHtml(row.available_at)}</td><td class="is-num">${escapeHtml(row.holder_count != null ? Number(row.holder_count).toLocaleString('zh-CN') : '—')}</td><td class="is-num ${cCls}">${escapeHtml(fmtPitPct(row.holder_chg_pct, { signed: true, digits: 2 }))}</td></tr>`;
+        return `<tr><td>${escapeHtml(row.stat_date)}</td><td>${escapeHtml(row.available_at)}</td><td class="is-num">${escapeHtml(row.holder_count != null ? Number(row.holder_count).toLocaleString('zh-CN') : '—')}</td><td class="is-num ${cCls}">${escapeHtml(fmtPitPct(row.holder_chg_pct, { signed: true, digits: 2 }))}</td></tr>`;
       }).join('')}</tbody></table></div>`
     : '<p class="rwb-f9-pit-note">暂无股东户数历史序列。</p>';
 
@@ -1900,7 +1944,7 @@ export function renderF9PitInsightsMarkup(pitData, { loading = false, error = ''
           <span class="rwb-f9-pit-badge ${toneClass}">${escapeHtml(pitData.headline_status || '—')}</span>
         </div>
         <div class="rwb-f9-pit-actions">
-          <button type="button" class="rwb-f9-more-btn" data-f9-pit-reload="1">${loading ? '刷新中…' : '刷新'}</button>
+          <button type="button" class="rwb-f9-more-btn" data-f9-pit-reload="1"${loading ? ' disabled aria-busy="true"' : ''}>${loading ? '刷新中…' : '刷新'}</button>
           <button type="button" class="rwb-f9-deep-btn" data-f9-ai="pit">AI 结合实证深研 ↗</button>
         </div>
       </div>
@@ -1981,33 +2025,60 @@ export function createAssetF9Controller({
   let pitCacheData = null;
   let pitLoading = false;
   let pitError = '';
+  let pitRequestSeq = 0;
+  let pitAbortController = null;
+
+  const cancelPitRequest = () => {
+    pitRequestSeq += 1;
+    if (pitAbortController) {
+      try { pitAbortController.abort(); } catch { /* ignore */ }
+      pitAbortController = null;
+    }
+    pitLoading = false;
+  };
 
   const loadPitInsights = (symbol, { force = false } = {}) => {
     const sym = String(symbol || '').trim();
     if (!sym || typeof win?.fetch !== 'function') return;
-    if (!force && pitCacheSymbol === sym && (pitCacheData || pitLoading)) return;
+    const changedSymbol = pitCacheSymbol !== sym;
+    if (!force && !changedSymbol && (pitCacheData || pitLoading)) return;
+    if (pitAbortController) {
+      try { pitAbortController.abort(); } catch { /* ignore */ }
+      pitAbortController = null;
+    }
     pitCacheSymbol = sym;
-    if (!force && pitCacheSymbol !== sym) pitCacheData = null;
+    if (changedSymbol) pitCacheData = null;
+    pitRequestSeq += 1;
+    const seq = pitRequestSeq;
+    const controller = typeof win?.AbortController === 'function'
+      ? new win.AbortController()
+      : typeof globalThis.AbortController === 'function'
+        ? new globalThis.AbortController()
+        : null;
+    pitAbortController = controller;
     pitLoading = true;
     pitError = '';
     renderUI();
     void win
       .fetch(`/api/research/assets/pit-insights?asset=${encodeURIComponent(sym)}`, {
         headers: { Accept: 'application/json' },
+        ...(controller ? { signal: controller.signal } : {}),
       })
       .then((resp) => (resp.ok ? resp.json() : Promise.reject(new Error(`HTTP ${resp.status}`))))
       .then((data) => {
-        if (disposed || pitCacheSymbol !== sym) return;
+        if (disposed || seq !== pitRequestSeq || pitCacheSymbol !== sym) return;
         pitCacheData = data;
         pitError = '';
       })
       .catch((err) => {
-        if (disposed || pitCacheSymbol !== sym) return;
+        if (disposed || seq !== pitRequestSeq || pitCacheSymbol !== sym) return;
+        if (err?.name === 'AbortError') return;
         pitError = err?.message || 'PIT 实证接口暂不可用';
         safeLog('asset_f9_pit_load_failed', { symbol: sym, status: err?.name || 'failed' });
       })
       .finally(() => {
-        if (disposed || pitCacheSymbol !== sym) return;
+        if (disposed || seq !== pitRequestSeq) return;
+        if (pitAbortController === controller) pitAbortController = null;
         pitLoading = false;
         renderUI();
       });
@@ -2347,7 +2418,14 @@ export function createAssetF9Controller({
     const modal = ensureResModal();
     if (!modal) return;
     const dh = getSnapshot() || {};
-    const res = computeSevenDimensionResonance(dh);
+    if (model.symbol && pitCacheSymbol !== model.symbol) {
+      loadPitInsights(model.symbol, { force: false });
+    }
+    const dhWithPit = {
+      ...dh,
+      pitInsights: pitCacheSymbol === model.symbol ? pitCacheData : (dh?.pitInsights || null),
+    };
+    const res = computeSevenDimensionResonance(dhWithPit);
     const pillText = res.composite !== null
       ? `综合分 ${res.composite} · ${res.label}（已量化 ${res.scoredCount}/${res.totalCount} 维）`
       : '数据同步中 · 综合分 --';
@@ -2509,6 +2587,7 @@ export function createAssetF9Controller({
     mode = 'f5';
     starMenuOpen = false;
     resonanceOpen = false;
+    cancelPitRequest();
     lastBarHtml = '';
     lastBarStructureKey = '';
     lastResModalHtml = '';
@@ -2570,14 +2649,15 @@ export function createAssetF9Controller({
       return `<button type="button" role="tab" class="rwb-f9-tab${activeTab === t.id ? ' is-active' : ''}" data-f9-tab="${t.id}" aria-selected="${activeTab === t.id}"><span>${escapeHtml(t.label)}</span>${badge ? `<em class="rwb-f9-badge">${badge}</em>` : ''}</button>`;
     }).join('');
 
-    const dhForSubTab = activeTab === 'pit'
-      ? {
-          ...dh,
-          pitInsights: pitCacheSymbol === model.symbol ? pitCacheData : (dh?.pitInsights || null),
-          pitLoading: pitCacheSymbol === model.symbol ? pitLoading : false,
-          pitError: pitCacheSymbol === model.symbol ? pitError : '',
-        }
-      : dh;
+    const dhForSubTab =
+      activeTab === 'pit' || activeTab === 'resonance'
+        ? {
+            ...dh,
+            pitInsights: pitCacheSymbol === model.symbol ? pitCacheData : (dh?.pitInsights || null),
+            pitLoading: pitCacheSymbol === model.symbol ? pitLoading : false,
+            pitError: pitCacheSymbol === model.symbol ? pitError : '',
+          }
+        : dh;
     const bodyHtml =
       activeTab === 'overview'
         ? renderF9OverviewMarkup(model, {
@@ -2928,6 +3008,7 @@ export function createAssetF9Controller({
     dispose() {
       disposed = true;
       mode = 'f5';
+      cancelPitRequest();
       setPinnedBodyClass(false);
       resizeObserver?.disconnect?.();
       resizeObserver = null;

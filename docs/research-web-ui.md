@@ -1,5 +1,7 @@
 # Research Web 前端
 
+> **2026-12-13 Track B（M2 · F9 七维共振 PIT 自动灌数、右脑 Era 逻辑插槽与 17 项实证 Skill 能力页可见）**：`StockResonancePanel.tsx` 与 `asset-f9-view.mjs` 打通 `GET /api/research/assets/pit-insights` 自动灌数联动，未手工编辑维度自动回填 PIT 实证仓分值与证据（支持一键同步与撤销），并预留右脑 `research-wiki` Era 逻辑插槽与投委会中文分组路由展示；同步补齐 `asset-f9-view.mjs` 的 `AbortController` 切股竞态保护、F9 波段表涨跌色令牌对齐与窄屏按钮防折行，零新增 UI Token 裸值债；能力中心「研究所与能力」现直接展示全部 17 项实证 Skill（支持检索与复制为草稿）。
+
 > **2026-12-13 F9「PIT实证」标签页与个股只读洞察**：`asset-f9-view.mjs` 在个股 F9 视图新增第 8 个「PIT实证」标签，调用 `GET /api/research/assets/pit-insights?asset=...` 只读展示外置研究湖全历史严格 PIT 统计（形态历史概率卡、大跌三分化归因、主升浪阶段与 17 项实证技能目录），复用现有设计 Token，无新增前端依赖或写接口。
 
 > **2026-12-11 账号页一键本机数据源桥接与个人令牌卡片**：`AccountHistoryWorkspace.tsx` 复用 `GlassCard`、`Badge`、`Button`、`StatusBanner`、`RefreshButton` 新增「本机数据源桥接与个人令牌」卡片，实时展示本机桥接在线状态与可用数据源，支持一键生成/复制/吊销个人令牌、复制 Claude Code MCP 接入命令及一键下载内置 `cjpy` wheel 的跨平台启动包（`GET /api/server/data-bridge/client-bundle`），同步修正 `/mcp/applications` 链接适配子路径前缀。

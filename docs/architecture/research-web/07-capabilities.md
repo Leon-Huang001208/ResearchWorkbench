@@ -1,5 +1,7 @@
 # 能力包、版本与原生调用
 
+> **2026-12-13 Track B（M2 · 17 项实证 Skill 正式注册与 Specialist 多 Agent 路由矩阵）**：将 `app/research_web/skills/empirical-institute/` 全部 17 项严格 PIT 实证 Skill 通过 `capabilities/institute.py` 与 `capabilities/seeds.py` 注册进内置能力目录（`105 → 122` 项，全部 `public`/`enabled` 并映射至既有 13 组），在 `chief-orchestrator-three-horizon-verdict` 与 `institute.py::resolve_specialist_committee` 落地「问题 → 领域路由矩阵」（仅按需唤醒 1 行业 + 4 微观 + 宏观/策略/总控风控席，单 Agent `<= 3` 项 Skill，严禁全库灌入单 AI），不改变既有版本、沙箱或 DSH 权限边界。
+
 > **2026-12-11 Harness MCP 技能发现复用**：`/mcp/harness` 复用 `list_skills` 与 `get_skill_guide` 公开启用技能读取契约，不改变技能目录与权限边界。
 
 > **2026-12-03 Phase 2 52 工具与 UI 守卫同步**：`capabilities/tools.py` 从 `datahub-tools-schema.json` + `guard.mjs` 投影全部 52 个规范七域工具（`get_fund_price_indicators` 因 `planned` 保持 `selectable=False`），`rwb_query_latest_cls_news` 改为依赖 `get_financial_news`；`models.py::data_preflight` 对 52 工具、`rwb_query_latest_cls_news` 与历史 `datahub_*` 统一执行 `data_contract_missing` 预检；`datahub/catalog.py` 通过 `CAPABILITY_PRIMARY_TOOL` 与 `canonical_tools` 绑定主工具（`database_schema` 为 `""`，`data-catalog.mjs` / `capability-workspace.mjs` / `capability-actions.mjs` 禁用空 `tool_id` 加入草稿）。

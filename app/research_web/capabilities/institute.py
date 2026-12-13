@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 INSTITUTE_GROUPS: tuple[dict[str, Any], ...] = (
@@ -93,6 +94,7 @@ INSTITUTE_GROUP_BY_ID: dict[str, dict[str, Any]] = {
 SKILL_INSTITUTE_MAP: dict[str, str] = {
     # 宏观经济
     "macro-asset-research": "macro",
+    "macro-bubbles-crises-liquidity": "macro",
     # 地缘政治与政策
     "policy-sentinel": "geopolitics",
     "political-policy-analysis": "geopolitics",
@@ -113,9 +115,13 @@ SKILL_INSTITUTE_MAP: dict[str, str] = {
     "flows-positioning-analysis": "strategy",
     "expectation-gap-analysis": "strategy",
     "cross-market-comparison": "strategy",
+    "l1-l3-asset-allocation-and-fan-shield": "strategy",
+    "flow-hot-money-and-metaphysics": "strategy",
+    "sector-divergence-recovery": "strategy",
+    "industry-cycle-lead-lag": "strategy",
     # 固定收益
     "rate-ma-timing-research": "fixed_income",
-    # 金工量化（含因子、形态择时、基金与组合）
+    # 金工量化（含因子、形态择时、基金与组合、实证指标库）
     "factor-database-research": "quant",
     "fund-evaluation": "quant",
     "fund-matcher": "quant",
@@ -126,14 +132,24 @@ SKILL_INSTITUTE_MAP: dict[str, str] = {
     "platform-breakout": "quant",
     "chanlun": "quant",
     "multifactor-rotation-framework": "quant",
-    # 产业研究（6 个产业 Agent 首批专属技能）
+    "indicator-chip-distribution": "quant",
+    "indicator-bollinger-bands": "quant",
+    "indicator-macd": "quant",
+    "indicator-kdj-rsi-bias": "quant",
+    "indicator-ma-ribbon-obv": "quant",
+    "pattern-long-flat-and-breakout-library": "quant",
+    # 产业研究（6 个产业 Agent 专属技能 + 周期实证专员）
     "tech-capex-cycle": "tech",
+    "cycle-ai-semiconductor-optical": "tech",
     "manufacturing-capacity-cycle": "manufacturing",
     "consumer-channel-pricing": "consumer",
+    "cycle-hog-agriculture": "consumer",
     "healthcare-pipeline-catalysts": "healthcare",
     "commodity-supply-demand-curve": "energy_materials",
+    "cycle-energy-materials-lithium": "energy_materials",
+    "cycle-gold-precious-metals": "energy_materials",
     "financials-nim-asset-quality": "financials",
-    # 公共研究底座（跨行业通用的公司/行业/财报/研报/资料/框架能力）
+    # 公共研究底座（跨行业通用的公司/行业/财报/研报/资料/框架/总控能力）
     "document-reading": "common",
     "company-research": "common",
     "stock-resonance-analysis": "common",
@@ -144,7 +160,300 @@ SKILL_INSTITUTE_MAP: dict[str, str] = {
     "earnings-preview-monitor": "common",
     "sell-side-report-reader": "common",
     "framework-research": "common",
+    "fundamental-valuation-pe-pb-roe-dividend": "common",
+    "chief-orchestrator-three-horizon-verdict": "common",
 }
+
+EMPIRICAL_INSTITUTE_SLUGS: frozenset[str] = frozenset(
+    {
+        "macro-bubbles-crises-liquidity",
+        "l1-l3-asset-allocation-and-fan-shield",
+        "flow-hot-money-and-metaphysics",
+        "sector-divergence-recovery",
+        "industry-cycle-lead-lag",
+        "indicator-chip-distribution",
+        "indicator-bollinger-bands",
+        "indicator-macd",
+        "indicator-kdj-rsi-bias",
+        "indicator-ma-ribbon-obv",
+        "pattern-long-flat-and-breakout-library",
+        "cycle-ai-semiconductor-optical",
+        "cycle-energy-materials-lithium",
+        "cycle-gold-precious-metals",
+        "cycle-hog-agriculture",
+        "fundamental-valuation-pe-pb-roe-dividend",
+        "chief-orchestrator-three-horizon-verdict",
+    }
+)
+
+# Problem -> Specialist domain routing matrix for chief-orchestrator-three-horizon-verdict.
+# Rule: NEVER dump the full skill catalog into a single AI; wake ONLY 1 matching industry
+# specialist + 4 focused micro specialists + macro/strategy/risk-veto seats (<= 3 skills/agent).
+SPECIALIST_INDUSTRY_ROUTES: tuple[dict[str, Any], ...] = (
+    {
+        "group_id": "tech",
+        "keywords": (
+            "电子",
+            "半导体",
+            "芯片",
+            "存储",
+            "光模块",
+            "算力",
+            "通信",
+            "计算机",
+            "软件",
+            "传媒",
+            "AI",
+            "人工智能",
+            "TMT",
+        ),
+        "skills": ("cycle-ai-semiconductor-optical", "tech-capex-cycle"),
+    },
+    {
+        "group_id": "energy_materials",
+        "keywords": (
+            "煤炭",
+            "石油",
+            "石化",
+            "原油",
+            "化工",
+            "钢铁",
+            "黑色",
+            "有色",
+            "黄金",
+            "贵金属",
+            "铜",
+            "铝",
+            "锂",
+            "碳酸锂",
+            "建材",
+            "建筑",
+            "公用",
+            "电力",
+            "交运",
+            "航运",
+        ),
+        "skills": (
+            "cycle-energy-materials-lithium",
+            "cycle-gold-precious-metals",
+            "commodity-supply-demand-curve",
+        ),
+    },
+    {
+        "group_id": "consumer",
+        "keywords": (
+            "食品",
+            "饮料",
+            "白酒",
+            "家电",
+            "农林",
+            "牧渔",
+            "生猪",
+            "猪周期",
+            "养殖",
+            "农业",
+            "纺织",
+            "服装",
+            "轻工",
+            "商贸",
+            "零售",
+            "社会服务",
+            "旅游",
+            "美容",
+            "消费",
+        ),
+        "skills": ("cycle-hog-agriculture", "consumer-channel-pricing"),
+    },
+    {
+        "group_id": "manufacturing",
+        "keywords": (
+            "机械",
+            "电力设备",
+            "新能源",
+            "光伏",
+            "风电",
+            "电池",
+            "储能",
+            "汽车",
+            "零部件",
+            "国防",
+            "军工",
+            "机器人",
+            "制造",
+        ),
+        "skills": ("manufacturing-capacity-cycle", "industry-cycle-lead-lag"),
+    },
+    {
+        "group_id": "healthcare",
+        "keywords": ("医药", "生物", "创新药", "中药", "器械", "医疗", "CXO", "保健"),
+        "skills": ("healthcare-pipeline-catalysts", "industry-research"),
+    },
+    {
+        "group_id": "financials",
+        "keywords": ("银行", "非银", "券商", "证券", "保险", "地产", "房地产", "金融"),
+        "skills": ("financials-nim-asset-quality", "industry-research"),
+    },
+)
+
+SPECIALIST_MAX_SKILLS_PER_AGENT = 3
+
+
+def _keyword_matches(keyword: str, text: str, text_upper: str) -> bool:
+    if not text:
+        return False
+    if keyword.isascii():
+        return bool(
+            re.search(
+                rf"(?<![A-Z0-9]){re.escape(keyword.upper())}(?![A-Z0-9])",
+                text_upper,
+            )
+        )
+    return keyword in text
+
+
+def _best_industry_route(text: str) -> tuple[dict[str, Any], str] | None:
+    if not text:
+        return None
+    text_upper = text.upper()
+    best_route: dict[str, Any] | None = None
+    best_kw = ""
+    for route in SPECIALIST_INDUSTRY_ROUTES:
+        for kw in route["keywords"]:
+            if _keyword_matches(kw, text, text_upper) and len(kw) > len(best_kw):
+                best_route = route
+                best_kw = kw
+    if best_route is None:
+        return None
+    return best_route, best_kw
+
+
+def resolve_specialist_committee(
+    *,
+    sector: str = "",
+    question: str = "",
+    include_macro: bool = True,
+) -> dict[str, Any]:
+    """Select a bounded multi-agent committee (1 industry + 4 micro + macro/strategy/verdict)."""
+    sector_clean = str(sector or "").strip()
+    question_clean = str(question or "").strip()
+    haystack = f"{sector_clean} {question_clean}".strip()
+    haystack_upper = haystack.upper()
+
+    selected_industry: dict[str, Any] = SPECIALIST_INDUSTRY_ROUTES[0]
+    matched_reason = "default_fallback_tech"
+    # Match explicit sector first so mentions of unrelated topics in question cannot hijack sector.
+    sector_hit = _best_industry_route(sector_clean)
+    if sector_hit is not None:
+        selected_industry, matched_kw = sector_hit
+        matched_reason = f"sector:{matched_kw}"
+    else:
+        question_hit = _best_industry_route(question_clean)
+        if question_hit is not None:
+            selected_industry, matched_kw = question_hit
+            matched_reason = f"question:{matched_kw}"
+
+    # Narrow energy_materials skills to <= 2 when gold vs energy is unambiguous.
+    industry_skills = list(selected_industry["skills"])
+    if selected_industry["group_id"] == "energy_materials":
+        gold_hit = any(k in haystack for k in ("黄金", "贵金属", "白银", "铜", "有色"))
+        lithium_hit = any(k in haystack for k in ("锂", "原油", "煤炭", "钢铁", "石化", "化工"))
+        if gold_hit and not lithium_hit:
+            industry_skills = ["cycle-gold-precious-metals", "commodity-supply-demand-curve"]
+        elif lithium_hit and not gold_hit:
+            industry_skills = ["cycle-energy-materials-lithium", "commodity-supply-demand-curve"]
+        else:
+            industry_skills = industry_skills[:SPECIALIST_MAX_SKILLS_PER_AGENT]
+
+    # Pick <= 3 technical skills tailored to indicators mentioned in question (word-bounded ASCII).
+    tech_skills: list[str] = ["pattern-long-flat-and-breakout-library"]
+    if any(
+        _keyword_matches(k, haystack, haystack_upper)
+        for k in ("KDJ", "RSI", "BIAS", "超买", "超卖")
+    ):
+        tech_skills.append("indicator-kdj-rsi-bias")
+    elif any(
+        _keyword_matches(k, haystack, haystack_upper) for k in ("均线", "MA", "OBV", "VR", "量能")
+    ):
+        tech_skills.append("indicator-ma-ribbon-obv")
+    else:
+        tech_skills.append("indicator-bollinger-bands")
+    tech_skills.append("indicator-macd")
+
+    industry_label = INSTITUTE_GROUP_BY_ID[selected_industry["group_id"]]["name"]
+    agents: list[dict[str, Any]] = [
+        {
+            "seat": "industry_specialist",
+            "role": f"{industry_label}专员",
+            "institute_group": selected_industry["group_id"],
+            "skills": industry_skills[:SPECIALIST_MAX_SKILLS_PER_AGENT],
+            "routing_reason": matched_reason,
+        },
+        {
+            "seat": "micro_fundamental",
+            "role": "微观基本面与估值专员",
+            "institute_group": "common",
+            "skills": ["fundamental-valuation-pe-pb-roe-dividend", "company-research"],
+        },
+        {
+            "seat": "micro_capital_chip",
+            "role": "微观资金筹码与游资专员",
+            "institute_group": "quant",
+            "skills": ["indicator-chip-distribution", "flow-hot-money-and-metaphysics"],
+        },
+        {
+            "seat": "micro_technical_pattern",
+            "role": "微观形态与量价技术专员",
+            "institute_group": "quant",
+            "skills": tech_skills[:SPECIALIST_MAX_SKILLS_PER_AGENT],
+        },
+        {
+            "seat": "micro_divergence_cycle",
+            "role": "微观赛道分化与领先滞后专员",
+            "institute_group": "strategy",
+            "skills": ["sector-divergence-recovery", "industry-cycle-lead-lag"],
+        },
+    ]
+
+    if include_macro:
+        agents.extend(
+            [
+                {
+                    "seat": "macro_liquidity",
+                    "role": "L1 宏观流动性与危机风控席",
+                    "institute_group": "macro",
+                    "skills": ["macro-bubbles-crises-liquidity"],
+                },
+                {
+                    "seat": "strategy_allocation",
+                    "role": "L1–L3 配置与电风扇降频席",
+                    "institute_group": "strategy",
+                    "skills": ["l1-l3-asset-allocation-and-fan-shield"],
+                },
+            ]
+        )
+
+    agents.append(
+        {
+            "seat": "chief_orchestrator",
+            "role": "首席总控裁决与风控一票否决席",
+            "institute_group": "common",
+            "skills": ["chief-orchestrator-three-horizon-verdict"],
+        }
+    )
+
+    unique_skills = sorted({s for agent in agents for s in agent["skills"]})
+    return {
+        "orchestrator": "chief-orchestrator-three-horizon-verdict",
+        "policy": "bounded_specialist_committee_v1",
+        "max_skills_per_agent": SPECIALIST_MAX_SKILLS_PER_AGENT,
+        "industry_group": selected_industry["group_id"],
+        "industry_group_label": industry_label,
+        "agents": agents,
+        "agent_count": len(agents),
+        "unique_skill_count": len(unique_skills),
+        "unique_skills": unique_skills,
+    }
+
 
 # Internal scaffolding packages hidden from default user-facing skill views:
 # - 9 research-pack-* + 3 owned-* + 4 empty workflow templates + 10 stub reasoning methods

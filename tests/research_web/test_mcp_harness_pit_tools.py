@@ -265,3 +265,161 @@ def test_asset_pit_insights_http_route_and_commercial_adapter_fail_closed(tmp_pa
     probe = probe_rwb_commercial_readiness()
     assert probe["authorized"] is False
     assert probe["reason"] == "RWB_HARNESS_PAT_NOT_SET"
+
+
+def test_pit_seven_dim_resonance_wiki_slot_and_five_stock_classes(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+
+    from app.research_web.asset_routes import router
+
+    lake = tmp_path / "mini_lake_5classes"
+    _seed_mini_lake(lake)
+    db = sqlite3.connect(lake / "lake" / "research.sqlite3")
+    extra_stocks = [
+        ("600519.SH", "600519", "贵州茅台", "SH", "MAIN", "食品饮料", "白酒", 0, 1500.0, 22.0),
+        ("920185.BJ", "920185", "贝特瑞", "BJ", "BJ", "电力设备", "北交", 0, 28.0, 18.0),
+        ("600608.SH", "600608", "ST沪科", "SH", "ST", "商贸零售", "ST股", 1, 4.5, -15.0),
+    ]
+    for sym, code, name, ex, board, sector, tag, is_st, base_px, pe in extra_stocks:
+        db.execute(
+            "INSERT INTO stock_universe VALUES (?,?,?,?,?,?,?,0,'2026-12-11','test')",
+            (sym, code, name, ex, board, sector, tag),
+        )
+        for idx in range(25):
+            day = f"2026-11-{idx + 1:02d}"
+            px = base_px + idx * 0.05
+            db.execute(
+                "INSERT INTO stock_daily_bars VALUES (?,?,?,?,?,?,?,?,10000,1e7,1.2,0.1,?,2.1,3.0,?,1.0,?,'test')",
+                (sym, day, day, px, px + 0.2, px - 0.2, px, px, pe, is_st, px),
+            )
+    db.commit()
+    db.close()
+
+    monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(lake))
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+
+    # 1. MAIN board
+    r_main = client.get("/api/research/assets/pit-insights?asset=600519.SH").json()
+    assert r_main["available"] is True and r_main["found"] is True
+    assert r_main["board"] == "MAIN" and r_main["is_st"] is False
+    assert r_main["seven_dim_resonance"]["total_count"] == 7
+    assert r_main["wiki_era_slot"]["status"] == "reserved"
+    assert r_main["specialist_committee"]["industry_group"] == "consumer"
+
+    # 2. CHINEXT board
+    r_cy = client.get("/api/research/assets/pit-insights?asset=300308.SZ").json()
+    assert r_cy["board"] == "CHINEXT"
+    assert r_cy["seven_dim_resonance"]["scored_count"] == 7
+    assert r_cy["wiki_era_slot"]["era_id"] == "2024_2026"
+    assert r_cy["specialist_committee"]["industry_group"] == "tech"
+
+    # 3. BJ 920xxx board (电力设备 routes to manufacturing, not shadowed by 电力)
+    r_bj = client.get("/api/research/assets/pit-insights?asset=920185.BJ").json()
+    assert r_bj["board"] == "BJ"
+    assert r_bj["specialist_committee"]["industry_group"] == "manufacturing"
+    assert "北交所" in r_bj["seven_dim_resonance"]["dimensions"]["macro_risk"]["evidence"]
+
+    # 4. ST stock warning
+    r_st = client.get("/api/research/assets/pit-insights?asset=600608.SH").json()
+    assert r_st["is_st"] is True
+    assert "ST" in r_st["seven_dim_resonance"]["dimensions"]["fundamental"]["evidence"]
+    assert "ST" in r_st["seven_dim_resonance"]["dimensions"]["macro_risk"]["evidence"]
+
+    # 5. Missing stock graceful degradation
+    r_miss = client.get("/api/research/assets/pit-insights?asset=999999.SH").json()
+    assert r_miss["available"] is True and r_miss["found"] is False
+
+
+def test_mcp_harness_pit_auth_boundaries_and_e2e_verifier_script(tmp_path, monkeypatch):
+    from scripts.verify_mcp_harness_pit_e2e import run_verification
+
+    lake = tmp_path / "mini_lake_e2e"
+    _seed_mini_lake(lake)
+    monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(lake))
+
+    # Without PAT -> honest MANUAL_REQUIRED (never fabricates or reads Keychain)
+    manual = run_verification(url="http://localhost/mcp/harness", pat="")
+    assert manual["status"] == "MANUAL_REQUIRED"
+    assert manual["reason"] == "RWB_HARNESS_PAT_NOT_SET"
+
+    store = AccountStore(tmp_path / "accounts_e2e", clock=lambda: 1000.0)
+    admin = store.create_user("admin", "a safe admin password", "admin")
+    pool = _StubPool({admin.id: Backend("http://primary.local", "primary-key")})
+    upstream = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, json={}))
+    )
+    app = create_gateway(store, pool, origin=ORIGIN, upstream=upstream, mcp_enabled=True)
+    client = TestClient(app, base_url=ORIGIN)
+
+    with client:
+        assert (
+            client.post(
+                "/api/server/login",
+                json={"username": "admin", "password": "a safe admin password"},
+                headers={"Origin": ORIGIN},
+            ).status_code
+            == 200
+        )
+        created = client.post(
+            "/api/server/me/mcp-tokens",
+            json={"label": "pit-e2e-check", "ttl_days": 1},
+            headers={"Origin": ORIGIN},
+        ).json()
+        raw_pat = created["token"]
+        token_id = created["item"]["id"]
+
+        # Forged PAT must be rejected with 401
+        forged = client.post(
+            "/mcp/harness",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+            headers={"Authorization": "Bearer rwb_pat_" + ("a" * 43)},
+        )
+        assert forged.status_code == 401
+
+        def _testclient_poster(url, payload, *, headers, timeout=20.0):
+            resp = client.post("/mcp/harness", json=payload, headers=headers)
+            return resp.status_code, dict(resp.headers), resp.json()
+
+        receipt = run_verification(
+            url="http://localhost/mcp/harness",
+            pat=raw_pat,
+            symbol="300308.SZ",
+            poster=_testclient_poster,
+        )
+        assert receipt["status"] == "PASS", receipt
+        assert receipt["passed"] == receipt["total"]
+        # Strict sanitization: raw PAT and its secret suffix must NEVER appear anywhere in the receipt
+        import json as _json
+
+        receipt_str = _json.dumps(receipt, ensure_ascii=False)
+        assert raw_pat not in receipt_str
+        assert raw_pat[8:16] not in receipt_str
+        assert receipt["pat_prefix"].startswith("rwb_pat_***")
+
+        # When PIT lake is absent/unmounted, verifier MUST return FAIL (never false PASS)
+        monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(tmp_path / "missing_lake_e2e"))
+        failed_receipt = run_verification(
+            url="http://localhost/mcp/harness",
+            pat=raw_pat,
+            symbol="300308.SZ",
+            poster=_testclient_poster,
+        )
+        assert failed_receipt["status"] == "FAIL"
+        monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(lake))
+
+        # Revoking the PAT immediately blocks subsequent calls
+        assert (
+            client.delete(
+                f"/api/server/me/mcp-tokens/{token_id}",
+                headers={"Origin": ORIGIN},
+            ).status_code
+            == 200
+        )
+        revoked_resp = client.post(
+            "/mcp/harness",
+            json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+            headers={"Authorization": f"Bearer {raw_pat}"},
+        )
+        assert revoked_resp.status_code == 401
