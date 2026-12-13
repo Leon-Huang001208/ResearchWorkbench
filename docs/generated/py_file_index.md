@@ -4601,7 +4601,7 @@ Imports:
 
 Classes:
 - `DataHub`
-  - methods: __init__, _storage, authenticate, _latest_probes, admission_catalog, catalog, _record_execution_health, _latest_execution_health, _fetch_with_execution_health, connection_center, directory_fingerprint, asset_directory, _asset_directory, source_configuration_digest, catalog_capability, catalog_source, start_probe, _probe, add_probe_listener, _notify_probe_listeners, _mark_probe_terminal, _prune_probes, probe, run_probe, restore_probe_statuses, detail, summaries, copy_for_upgrade, copy_selected, list, rows, short, _authorize_query, _can_plan_wind_gaps, _warehouse_read, _local_store_read, _execute_business, _record_tool_telemetry, get_tool_telemetry, execute_tool, query_system, _is_preopen_empty_market_quotes, _is_preopen_empty_sector_flows, _read_snapshot_rows, _last_valid_session_path, _save_last_valid_market_session, _load_last_valid_market_session, _apply_market_preopen_session_policy, _fallback_previous_market_snapshot, _cached_system_index_snapshot, query, _wait_query, collect_report_weekly, _report_weekly_run_context, register_report_weekly_inputs, _query, cancel, close
+  - methods: __init__, _storage, authenticate, _latest_probes, admission_catalog, catalog, _record_execution_health, _latest_execution_health, _fetch_with_execution_health, connection_center, directory_fingerprint, asset_directory, _asset_directory, source_configuration_digest, catalog_capability, catalog_source, start_probe, _probe, add_probe_listener, _notify_probe_listeners, _mark_probe_terminal, _prune_probes, probe, run_probe, restore_probe_statuses, detail, summaries, copy_for_upgrade, copy_selected, list, rows, short, _authorize_query, _can_plan_wind_gaps, _warehouse_read, _local_store_read, _stitch_local_gaps, _execute_business, _record_tool_telemetry, get_tool_telemetry, execute_tool, query_system, _is_preopen_empty_market_quotes, _is_preopen_empty_sector_flows, _read_snapshot_rows, _last_valid_session_path, _save_last_valid_market_session, _load_last_valid_market_session, _apply_market_preopen_session_policy, _fallback_previous_market_snapshot, _cached_system_index_snapshot, query, _wait_query, collect_report_weekly, _report_weekly_run_context, register_report_weekly_inputs, _query, cancel, close
 
 Functions:
 - `summarize_large_result`
@@ -10050,8 +10050,10 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `bisect`
 - `collections.abc`
 - `core.observability`
+- `dataclasses`
 - `datahub`
 - `datahub.contracts`
 - `datahub.providers`
@@ -10072,15 +10074,25 @@ Imports:
 - `storage`
 - `typing`
 - `uuid`
+- `workdisk`
 - `zlib`
 - `zoneinfo`
 
 Classes:
+- `LocalReadThroughPlan`
+  - Read-through execution plan returned by `LocalDataReader.plan_read_through`.
 - `LocalDataReader`
   - Fast, read-only WorkDisk local-store reader with strict PIT, semantics, and TTL gates.
-  - methods: __init__, _store_ready, _read_raw_originals, _calendar_dates_from_store, _has_open_gaps, _resolve_targets, _filter_target_records, _ranked_source_candidates, _check_coverage_and_freshness, _build_provider_result, read_for_business_query, read_market_overview
+  - methods: __init__, _store_ready, _read_raw_originals, _calendar_dates_from_store, _has_open_gaps, _resolve_targets, _filter_target_records, _ranked_source_candidates, _check_coverage_and_freshness, _build_provider_result, _lake_db_path, _open_lake_ro, _lake_calendar_dates, _lake_plan_bars_daily, _lake_plan_non_bar_query, plan_read_through, read_for_business_query, read_market_overview
 
 Functions:
+- `_map_lake_source`
+- `_is_live_stock_quote_query`
+  - Live stock quote queries (`get_stock_quote`) must bypass local read-through and hit upstream.
+- `_group_contiguous_date_ranges`
+  - Coalesce sorted ISO dates into compact `(start_date, end_date)` ranges.
+- `_lake_dynamic_adjust_rows`
+  - Pure-stdlib dynamic QFQ/HFQ calculation matching `lake_store.apply_dynamic_adjustment`.
 - `_parse_intraday_bound`
 - `_utc_now`
 - `_weekday_dates`

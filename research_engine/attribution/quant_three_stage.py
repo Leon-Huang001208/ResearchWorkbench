@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -110,9 +109,7 @@ def run_wave_attribution_all(
             mid_fin = s_fin[(s_fin["available_at"] > w.t_start) & (s_fin["available_at"] <= w.t_end)] if not s_fin.empty else pd.DataFrame()
             pre_hld = s_hld[s_hld["available_at"] <= w.t_start] if not s_hld.empty else pd.DataFrame()
 
-            # LHB strictly before start (pre-signal within 15d) and during wave (mid-acceleration)
-            pre_lhb_win = (pd.Timestamp(w.t_start) - pd.Timedelta(days=15)).strftime("%Y-%m-%d")
-            pre_lhb = s_lhb[(s_lhb["available_at"] <= w.t_start) & (s_lhb["available_at"] >= pre_lhb_win)] if not s_lhb.empty else pd.DataFrame()
+            # LHB during wave (mid-acceleration)
             mid_lhb = s_lhb[(s_lhb["available_at"] >= w.t_start) & (s_lhb["available_at"] <= w.t_end)] if not s_lhb.empty else pd.DataFrame()
 
             # Extract PIT fundamental growth & forecast strictly <= t_start
@@ -218,7 +215,7 @@ def run_wave_attribution_all(
                 "avg_turnover_pct": round(avg_turn, 2),
                 "lhb_hits": lhb_hits,
                 "inst_lhb_hits": inst_lhb,
-                "mid_fin_releases": int(len(mid_fin)),
+                "mid_fin_releases": len(mid_fin),
                 "val_contrib": round(val_contrib, 4) if val_contrib is not None else None,
                 "eps_contrib": round(eps_contrib, 4) if eps_contrib is not None else None,
             }
@@ -336,12 +333,12 @@ def analyze_post_drawdown_trifurcation(db_path: Path = DB_PATH) -> dict[str, Any
     ]:
         if len(sub) >= 5:
             by_yoy[label] = {
-                "n": int(len(sub)),
+                "n": len(sub),
                 "strong_new_high_pct": round(float((sub["outcome"] == "strong_new_high").mean() * 100.0), 2),
                 "weak_dead_cat_pct": round(float((sub["outcome"] == "weak_dead_cat").mean() * 100.0), 2),
                 "persistent_decline_pct": round(float((sub["outcome"] == "persistent_decline").mean() * 100.0), 2),
             }
-    return {"total_drawdown_events": int(len(rdf)), "overall_trifurcation_pct": dist, "pit_discriminator_matrix": by_yoy}
+    return {"total_drawdown_events": len(rdf), "overall_trifurcation_pct": dist, "pit_discriminator_matrix": by_yoy}
 
 
 def analyze_cycle_lead_lag(db_path: Path = DB_PATH) -> list[dict[str, Any]]:
@@ -363,7 +360,6 @@ def analyze_cycle_lead_lag(db_path: Path = DB_PATH) -> list[dict[str, Any]]:
     results = []
     for label, fut_sym, lead_stk, sw_sym in pairs:
         fut = idx_map.get(fut_sym)
-        sw = idx_map.get(sw_sym)
         stk_df = read_stock_bars(lead_stk, db_path=db_path)
         if fut is None or fut.empty or stk_df.empty:
             continue
@@ -393,7 +389,7 @@ def analyze_cycle_lead_lag(db_path: Path = DB_PATH) -> list[dict[str, Any]]:
                 "futures_symbol": fut_sym,
                 "leader_stock": lead_stk,
                 "sw1_index": sw_sym,
-                "months_overlap": int(len(joined)),
+                "months_overlap": len(joined),
                 "span": f"{joined.index.min().strftime('%Y-%m')}..{joined.index.max().strftime('%Y-%m')}",
                 "corr_by_stock_lead_months": corrs,
                 "best_stock_lead_months": int(best_lead),
@@ -425,7 +421,7 @@ def analyze_metaphysics_and_hot_money(db_path: Path = DB_PATH) -> dict[str, Any]
             char_clusters.append(
                 {
                     "char": ch,
-                    "spike_days_ge3_stocks": int(len(spikes)),
+                    "spike_days_ge3_stocks": len(spikes),
                     "max_same_day_stocks": int(spikes["cnt"].max()),
                     "avg_fan_speed_on_spike": round(float(spikes["fan"].dropna().mean()), 1) if spikes["fan"].notna().any() else None,
                     "sample_dates": spikes.sort_values("cnt", ascending=False).head(3).index.tolist(),
@@ -435,17 +431,17 @@ def analyze_metaphysics_and_hot_money(db_path: Path = DB_PATH) -> dict[str, Any]
     hm = merged[merged["is_hot_money"]]
     inst = merged[merged["is_inst"]]
     return {
-        "lhb_total_rows": int(len(lhb)),
+        "lhb_total_rows": len(lhb),
         "lhb_span": f"{lhb['trade_date'].min()}..{lhb['trade_date'].max()}",
         "hot_money_profile": {
-            "count": int(len(hm)),
+            "count": len(hm),
             "median_float_mktcap_yi": round(float(hm["float_mktcap"].dropna().median() / 1e8), 2) if hm["float_mktcap"].notna().any() else None,
             "median_turnover_pct": round(float(hm["turnover_pct"].dropna().median()), 2) if hm["turnover_pct"].notna().any() else None,
             "median_net_buy_wan": round(float(hm["net_buy"].dropna().median() / 1e4), 1) if hm["net_buy"].notna().any() else None,
             "regime_dist": (hm["regime_label"].value_counts(normalize=True) * 100.0).round(1).to_dict(),
         },
         "institution_lhb_profile": {
-            "count": int(len(inst)),
+            "count": len(inst),
             "median_float_mktcap_yi": round(float(inst["float_mktcap"].dropna().median() / 1e8), 2) if inst["float_mktcap"].notna().any() else None,
             "median_turnover_pct": round(float(inst["turnover_pct"].dropna().median()), 2) if inst["turnover_pct"].notna().any() else None,
         },
@@ -496,10 +492,222 @@ def analyze_latent_pre_rally_features(db_path: Path = DB_PATH) -> dict[str, Any]
             "big_down_le_neg25_median": _med(big_dn, f),
         }
     return {
-        "big_up_wave_count": int(len(big_up)),
-        "big_down_wave_count": int(len(big_dn)),
+        "big_up_wave_count": len(big_up),
+        "big_down_wave_count": len(big_dn),
         "big_up_regime_dist_pct": (big_up["regime"].value_counts(normalize=True) * 100.0).round(1).to_dict() if len(big_up) else {},
         "big_down_regime_dist_pct": (big_dn["regime"].value_counts(normalize=True) * 100.0).round(1).to_dict() if len(big_dn) else {},
         "pre_wave_feature_medians": comparison,
         "board_wave_counts": pdf.groupby(["board_type", "direction"]).size().unstack(fill_value=0).to_dict(orient="index"),
+    }
+
+
+def refresh_symbols_incremental(
+    symbols: list[str],
+    *,
+    db_path: Path = DB_PATH,
+) -> dict[str, Any]:
+    """Incrementally recompute F5 indicators, PIT chips, 42 pattern events, and dual-level waves for a symbol subset.
+
+    Only touches rows for `symbols` inside `pattern_events_pit` and `waves_dual_level`, leaving the rest
+    of the 5,584-stock market lake untouched.
+    """
+    from research_engine.ingest.lake_store import normalize_canonical_symbol
+    from research_engine.patterns.detectors import PATTERN_CATALOG, detect_all_patterns_pit
+    from research_engine.patterns.probability_scorer import evaluate_forward_outcomes
+
+    norm_syms = [normalize_canonical_symbol(s) for s in symbols]
+    if not norm_syms:
+        return {"symbols": [], "pattern_events_written": 0, "waves_written": 0}
+
+    with connect_research(db_path=db_path, readonly=True) as conn:
+        uni_df = pd.read_sql_query("SELECT symbol, name, board_type, sector_sw1 FROM stock_universe", conn)
+        uni_map = uni_df.set_index("symbol").to_dict(orient="index")
+        reg_df = pd.read_sql_query("SELECT trade_date, regime_label, bubble_temp_score FROM market_regime_daily", conn)
+        reg_map = reg_df.set_index("trade_date").to_dict(orient="index")
+        idx_df = pd.read_sql_query(
+            "SELECT symbol, trade_date, close FROM index_daily_bars WHERE kind IN ('benchmark', 'sw1') ORDER BY trade_date ASC",
+            conn,
+        )
+        placeholders = ",".join(["?"] * len(norm_syms))
+        lhb_df = pd.read_sql_query(
+            f"SELECT symbol, trade_date, available_at, net_buy, interpretation, reason FROM dragon_tiger_pit WHERE symbol IN ({placeholders})",
+            conn,
+            params=norm_syms,
+        )
+        fin_df = pd.read_sql_query(
+            f"SELECT symbol, available_at, report_type, roe_avg, yoy_ni, forecast_chg_up FROM financials_pit WHERE symbol IN ({placeholders}) ORDER BY available_at ASC",
+            conn,
+            params=norm_syms,
+        )
+        hld_df = pd.read_sql_query(
+            f"SELECT symbol, available_at, holder_chg_pct FROM holder_count_pit WHERE symbol IN ({placeholders}) ORDER BY available_at ASC",
+            conn,
+            params=norm_syms,
+        )
+
+    idx_series: dict[str, pd.Series] = {}
+    for sym_i, grp in idx_df.groupby("symbol"):
+        idx_series[str(sym_i)] = grp.drop_duplicates("trade_date").set_index("trade_date")["close"].sort_index()
+    mkt_s = idx_series.get("000300.SH", idx_series.get("000001.SH", pd.Series(dtype=float)))
+
+    lhb_by_sym = {s: g for s, g in lhb_df.groupby("symbol")} if not lhb_df.empty else {}
+    fin_by_sym = {s: g for s, g in fin_df.groupby("symbol")} if not fin_df.empty else {}
+    hld_by_sym = {s: g for s, g in hld_df.groupby("symbol")} if not hld_df.empty else {}
+
+    evt_cols = [
+        "event_id", "symbol", "board_type", "trade_date", "available_at",
+        "pattern_id", "category", "direction", "regime_at_signal",
+        "ret_5d", "ret_10d", "ret_20d", "ret_60d", "ret_120d",
+        "max_up_60d", "max_dd_60d", "barrier_outcome", "days_to_outcome",
+        "chip_profit_frac", "chip_conc90", "vol_ratio_20d", "pe_pct_rank", "details_json",
+    ]
+    wave_cols = [
+        "wave_id", "symbol", "board_type", "level", "direction",
+        "t_start", "t_end", "trading_days", "start_price", "end_price",
+        "ret_total", "ret_market_beta", "ret_industry_beta", "ret_alpha",
+        "max_drawdown_in_wave", "regime_at_start", "era_id",
+        "dominant_drivers_json", "capital_type", "is_signal_led",
+        "pre_start_pit_json", "mid_pit_json", "turn_pit_json", "confidence",
+    ]
+
+    evt_rows: list[tuple[Any, ...]] = []
+    wave_rows: list[tuple[Any, ...]] = []
+    per_symbol: dict[str, dict[str, Any]] = {}
+
+    for sym in norm_syms:
+        df = read_stock_bars(sym, db_path=db_path)
+        if len(df) < 60:
+            per_symbol[sym] = {"bars": len(df), "patterns": 0, "waves": 0, "skipped": True}
+            continue
+        meta = uni_map.get(sym, {})
+        board = str(meta.get("board_type") or "MAIN")
+        sec_name = str(meta.get("sector_sw1") or "")
+        sw_code = SW1_NAME_TO_CODE.get(sec_name)
+        ind_s = idx_series.get(sw_code, pd.Series(dtype=float)) if sw_code else pd.Series(dtype=float)
+
+        enriched = compute_f5_indicators(df)
+        chips = compute_rolling_chips_pit(df)
+        for col in chips.columns:
+            enriched[col] = chips[col].to_numpy()
+
+        raw_c = enriched["close"].to_numpy(dtype=np.float64)
+        c_qfq = enriched["close_qfq"].to_numpy(dtype=np.float64)
+        adj = np.divide(c_qfq, raw_c, out=np.ones_like(c_qfq), where=(np.isfinite(raw_c) & (raw_c > 0)))
+        h_qfq = enriched["high"].to_numpy(dtype=np.float64) * adj
+        l_qfq = enriched["low"].to_numpy(dtype=np.float64) * adj
+        dates = enriched["trade_date"].astype(str).tolist()
+        chip_prof = enriched["chip_profit_frac"].to_numpy(dtype=np.float64)
+        chip_conc = enriched["chip_conc90"].to_numpy(dtype=np.float64)
+        chip_over = enriched["chip_overhead_pressure"].to_numpy(dtype=np.float64)
+        pe_num = pd.to_numeric(enriched["pe_ttm"], errors="coerce")
+
+        sym_evts = 0
+        if len(df) >= 80:
+            pe_pos = pe_num.where((pe_num > 0) & (pe_num < 300))
+            pe_rank = pe_pos.expanding(min_periods=40).rank(pct=True).to_numpy()
+            vol = pd.to_numeric(enriched["volume"], errors="coerce").fillna(0.0).to_numpy(dtype=np.float64)
+            vma20 = pd.Series(vol).rolling(20, min_periods=20).mean().to_numpy()
+            vratio = np.divide(vol, vma20, out=np.full_like(vol, np.nan), where=(np.isfinite(vma20) & (vma20 > 0)))
+            signals = detect_all_patterns_pit(enriched, board_type=board)
+            for spec in PATTERN_CATALOG:
+                fire_indices = np.flatnonzero(signals[spec.pattern_id])
+                for i in fire_indices:
+                    dt = dates[i]
+                    reg_lbl = str(reg_map.get(dt, {}).get("regime_label") or "unknown")
+                    fwd = evaluate_forward_outcomes(c_qfq, h_qfq, l_qfq, int(i), spec.direction)
+                    evt_rows.append(
+                        (
+                            f"{sym}:{dt}:{spec.pattern_id}", sym, board, dt, dt,
+                            spec.pattern_id, spec.category, spec.direction, reg_lbl,
+                            fwd["ret_5d"], fwd["ret_10d"], fwd["ret_20d"], fwd["ret_60d"], fwd["ret_120d"],
+                            fwd["max_up_60d"], fwd["max_dd_60d"], fwd["barrier_outcome"], fwd["days_to_outcome"],
+                            None if np.isnan(chip_prof[i]) else float(chip_prof[i]),
+                            None if np.isnan(chip_conc[i]) else float(chip_conc[i]),
+                            None if np.isnan(vratio[i]) else float(vratio[i]),
+                            None if np.isnan(pe_rank[i]) else float(pe_rank[i]),
+                            json.dumps(
+                                {"chip_overhead": None if np.isnan(chip_over[i]) else round(float(chip_over[i]), 4)},
+                                ensure_ascii=False,
+                            ),
+                        )
+                    )
+                    sym_evts += 1
+
+        waves = segment_trend_waves(df, sym, board) + segment_short_impulse_waves(df, sym, board)
+        enriched_idx = enriched.set_index("trade_date", drop=False)
+        s_lhb = lhb_by_sym.get(sym, pd.DataFrame())
+        s_fin = fin_by_sym.get(sym, pd.DataFrame())
+        s_hld = hld_by_sym.get(sym, pd.DataFrame())
+        sym_waves = 0
+        for w in waves:
+            mkt_ret = compute_interval_return(mkt_s, w.t_start, w.t_end)
+            ind_ret = compute_interval_return(ind_s, w.t_start, w.t_end)
+            beta_ref = ind_ret if ind_ret is not None else (mkt_ret or 0.0)
+            alpha = w.ret_total - beta_ref
+            reg_info = reg_map.get(w.t_start, {})
+            reg_lbl = str(reg_info.get("regime_label") or "unknown")
+            pre_row = enriched_idx.loc[w.t_start] if w.t_start in enriched_idx.index else None
+            turn_row = enriched_idx.loc[w.t_end] if w.t_end in enriched_idx.index else None
+            pre_fin = s_fin[s_fin["available_at"] <= w.t_start] if not s_fin.empty else pd.DataFrame()
+            mid_lhb = s_lhb[(s_lhb["available_at"] >= w.t_start) & (s_lhb["available_at"] <= w.t_end)] if not s_lhb.empty else pd.DataFrame()
+            pre_hld = s_hld[s_hld["available_at"] <= w.t_start] if not s_hld.empty else pd.DataFrame()
+
+            pre_yoy_ni = None
+            pre_roe = None
+            if not pre_fin.empty:
+                g_rows = pre_fin[pre_fin["report_type"] == "growth"].dropna(subset=["yoy_ni"])
+                if not g_rows.empty:
+                    pre_yoy_ni = float(g_rows.iloc[-1]["yoy_ni"])
+                p_rows = pre_fin[pre_fin["report_type"] == "profit"].dropna(subset=["roe_avg"])
+                if not p_rows.empty:
+                    pre_roe = float(p_rows.iloc[-1]["roe_avg"])
+
+            pe_s = float(pre_row["pe_ttm"]) if (pre_row is not None and pd.notna(pre_row["pe_ttm"]) and pre_row["pe_ttm"] > 0) else None
+            pe_e = float(turn_row["pe_ttm"]) if (turn_row is not None and pd.notna(turn_row["pe_ttm"]) and turn_row["pe_ttm"] > 0) else None
+            drivers = ["大盘系统性普涨" if (w.direction == "up" and mkt_ret and mkt_ret >= 0.15) else ("技术破位/资金流出" if w.direction == "down" else "趋势/筹码共振")]
+            era_id = "2024_2026" if w.t_start >= "2024-09-19" else ("2021_2024" if w.t_start >= "2021-02-19" else "pre_2021")
+            wave_id = f"{sym}:{w.level}:{w.direction}:{w.t_start}:{w.t_end}"
+            pre_pit = {
+                "pe_ttm": round(pe_s, 2) if pe_s else None,
+                "pre_yoy_ni": round(pre_yoy_ni, 4) if pre_yoy_ni is not None else None,
+                "pre_roe": round(pre_roe, 4) if pre_roe is not None else None,
+                "holder_chg_pct": round(float(pre_hld.iloc[-1]["holder_chg_pct"]), 2) if (not pre_hld.empty and pd.notna(pre_hld.iloc[-1]["holder_chg_pct"])) else None,
+            }
+            mid_pit = {"lhb_hits": len(mid_lhb)}
+            turn_pit = {"pe_ttm_end": round(pe_e, 2) if pe_e else None}
+            wave_rows.append(
+                (
+                    wave_id, sym, board, w.level, w.direction,
+                    w.t_start, w.t_end, w.trading_days, w.start_price, w.end_price,
+                    w.ret_total, mkt_ret, ind_ret, alpha, w.max_drawdown_in_wave,
+                    reg_lbl, era_id, json.dumps(drivers, ensure_ascii=False),
+                    "institution_trend" if w.trading_days >= 40 else "mixed_market_flow",
+                    1 if pre_yoy_ni is not None else 0,
+                    json.dumps(pre_pit, ensure_ascii=False),
+                    json.dumps(mid_pit, ensure_ascii=False),
+                    json.dumps(turn_pit, ensure_ascii=False),
+                    0.75,
+                )
+            )
+            sym_waves += 1
+
+        per_symbol[sym] = {
+            "bars": len(df),
+            "latest_date": dates[-1],
+            "patterns": sym_evts,
+            "waves": sym_waves,
+        }
+
+    with connect_research(db_path=db_path) as conn:
+        placeholders = ",".join(["?"] * len(norm_syms))
+        conn.execute(f"DELETE FROM pattern_events_pit WHERE symbol IN ({placeholders})", norm_syms)
+        conn.execute(f"DELETE FROM waves_dual_level WHERE symbol IN ({placeholders})", norm_syms)
+        n_evt = upsert_many(conn, "pattern_events_pit", evt_cols, evt_rows)
+        n_wav = upsert_many(conn, "waves_dual_level", wave_cols, wave_rows)
+
+    return {
+        "symbols": norm_syms,
+        "pattern_events_written": n_evt,
+        "waves_written": n_wav,
+        "per_symbol": per_symbol,
     }

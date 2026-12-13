@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import json
 import math
 import os
@@ -9,6 +10,7 @@ import sqlite3
 import uuid
 import zlib
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -44,10 +46,144 @@ from .models import (
     parse_utc_datetime,
 )
 from .storage import LocalDataStore
+from .workdisk import verify_workdisk_root
 
 log = get_logger(__name__)
 
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+DEFAULT_UNIFIED_LAKE_ROOT = Path("/Volumes/WorkDisk/Data/RWB/a_share_research_lake")
+
+_LAKE_SOURCE_TO_DATAHUB: dict[str, str] = {
+    "baostock": "baostock",
+    "akshare": "akshare",
+    "akshare_sina_bj": "akshare",
+    "akshare_sina_etf": "akshare",
+    "akshare_sina": "akshare",
+    "akshare_sina_fut": "akshare",
+    "akshare_sw": "akshare",
+    "akshare_em": "akshare",
+    "akshare_em_lhb": "akshare",
+    "akshare_macro": "akshare",
+    "akshare_bond_zh_us": "akshare",
+    "akshare_lpr": "akshare",
+    "wind": "wind",
+    "tinysoft": "tinysoft",
+    "ext_finance_mcp": "ext_finance_mcp",
+}
+
+
+@dataclass(frozen=True)
+class LocalReadThroughPlan:
+    """Read-through execution plan returned by `LocalDataReader.plan_read_through`."""
+
+    status: str  # "complete" | "partial_gaps"
+    local_result: providers.Result
+    missing_ranges: tuple[tuple[str, str], ...] = ()
+    missing_dates: tuple[str, ...] = ()
+    expected_dates: tuple[str, ...] = ()
+    source: str = ""
+
+
+def _map_lake_source(raw_source: str) -> str:
+    cleaned = str(raw_source or "").strip().lower()
+    if not cleaned:
+        return "baostock"
+    return _LAKE_SOURCE_TO_DATAHUB.get(cleaned, cleaned)
+
+
+def _is_live_stock_quote_query(query: BusinessQuery) -> bool:
+    """Live stock quote queries (`get_stock_quote`) must bypass local read-through and hit upstream."""
+    if query.capability != "market_snapshot":
+        return False
+    if query.as_of is not None:
+        return False
+    params = query.parameters
+    return bool(params.get("assets") or params.get("asset") or params.get("quote_mode"))
+
+
+def _group_contiguous_date_ranges(
+    missing_dates: Sequence[str],
+    *,
+    max_bridge_days: int = 3,
+) -> tuple[tuple[str, str], ...]:
+    """Coalesce sorted ISO dates into compact `(start_date, end_date)` ranges."""
+    unique = sorted({str(d)[:10] for d in missing_dates if d})
+    if not unique:
+        return ()
+    ranges: list[tuple[str, str]] = []
+    cur_start = unique[0]
+    cur_end = unique[0]
+    prev_d = date.fromisoformat(unique[0])
+    for raw in unique[1:]:
+        d = date.fromisoformat(raw)
+        if (d - prev_d).days <= max_bridge_days:
+            cur_end = raw
+        else:
+            ranges.append((cur_start, cur_end))
+            cur_start = raw
+            cur_end = raw
+        prev_d = d
+    ranges.append((cur_start, cur_end))
+    return tuple(ranges)
+
+
+def _lake_dynamic_adjust_rows(
+    bars: list[dict[str, Any]],
+    factors: list[tuple[str, float, float]],
+    *,
+    adjust: str,
+    as_of: str | None = None,
+) -> list[dict[str, Any]]:
+    """Pure-stdlib dynamic QFQ/HFQ calculation matching `lake_store.apply_dynamic_adjustment`."""
+    if not bars:
+        return []
+    adj_mode = str(adjust or "none").strip().lower()
+    f_dates = [f[0] for f in factors]
+    f_adj = [f[1] for f in factors]
+    f_cum = [f[2] for f in factors]
+
+    step_adj: list[float] = []
+    step_cum: list[float] = []
+    for bar in bars:
+        dt = str(bar["trade_date"])
+        if not f_dates:
+            step_adj.append(1.0)
+            step_cum.append(1.0)
+        else:
+            pos = bisect.bisect_right(f_dates, dt) - 1
+            pos = max(pos, 0)
+            step_adj.append(f_adj[pos])
+            step_cum.append(f_cum[pos])
+
+    has_non_unit_tail = bool(step_adj and abs(step_adj[-1] - 1.0) > 1e-9)
+    if as_of is not None:
+        as_of_day = str(as_of)[:10]
+        anchor_idx = -1
+        for i, bar in enumerate(bars):
+            if str(bar["trade_date"]) <= as_of_day:
+                anchor_idx = i
+        if anchor_idx < 0:
+            return []
+        anchor_cum = step_cum[anchor_idx] or 1.0
+        qfq_mults = [c / anchor_cum for c in step_cum]
+    elif has_non_unit_tail:
+        qfq_mults = list(step_adj)
+    else:
+        tail_cum = step_cum[-1] or 1.0
+        qfq_mults = [c / tail_cum for c in step_cum]
+
+    mults = qfq_mults if adj_mode == "qfq" else (step_cum if adj_mode == "hfq" else [1.0] * len(bars))
+    out: list[dict[str, Any]] = []
+    for bar, mult in zip(bars, mults, strict=True):
+        row = dict(bar)
+        if adj_mode in {"qfq", "hfq"}:
+            for col in ("open", "high", "low", "close", "preclose"):
+                val = row.get(col)
+                if val is not None:
+                    row[col] = float(val) * mult
+        row["adjustment"] = adj_mode
+        out.append(row)
+    return out
 
 
 def _parse_intraday_bound(raw: str | None) -> datetime | None:
@@ -228,6 +364,7 @@ class LocalDataReader:
         self,
         root: Path | str | None = None,
         *,
+        lake_root: Path | str | None = None,
         enabled: bool | None = None,
         require_workdisk: bool | None = None,
         market_ttl_seconds: float = 900.0,
@@ -248,6 +385,19 @@ class LocalDataReader:
         self.news_ttl_seconds = max(1.0, float(news_ttl_seconds))
         self.allow_stale_ttl_seconds = max(1.0, float(allow_stale_ttl_seconds))
         self.clock = clock or (lambda: datetime.now(UTC))
+
+        # Option-A unified research lake root (pure stdlib read-only SQLite WAL).
+        # Explicitly isolated when `root` is provided in unit tests unless `lake_root` or env is set.
+        if lake_root is not None:
+            self.lake_root: Path | None = Path(os.path.abspath(os.path.expanduser(str(lake_root))))
+        else:
+            env_lake = os.environ.get("RWB_PIT_LAKE_ROOT", "").strip()
+            if env_lake:
+                self.lake_root = Path(os.path.abspath(os.path.expanduser(env_lake)))
+            elif root is None:
+                self.lake_root = DEFAULT_UNIFIED_LAKE_ROOT
+            else:
+                self.lake_root = None
 
     def _store_ready(self) -> bool:
         if not self.enabled:
@@ -1196,17 +1346,486 @@ class LocalDataReader:
             metadata=metadata,
         )
 
-    def read_for_business_query(
+    # ------------------------------------------------------------------
+    # Option-A Unified Research Lake Read-Through (pure stdlib sqlite3 RO)
+    # ------------------------------------------------------------------
+
+    def _lake_db_path(self) -> Path | None:
+        if not self.enabled or self.lake_root is None:
+            return None
+        db_path = self.lake_root / "lake" / "research.sqlite3"
+        try:
+            verify_workdisk_root(
+                self.lake_root,
+                require_workdisk=self.require_workdisk,
+                use_cache=True,
+            )
+            if db_path.is_symlink() or not db_path.is_file():
+                return None
+            return db_path
+        except (LocalStoreError, OSError) as exc:
+            log.debug("unified_lake_unavailable", error=str(exc))
+            return None
+
+    def _open_lake_ro(self) -> sqlite3.Connection | None:
+        db_path = self._lake_db_path()
+        if db_path is None:
+            return None
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
+            conn.row_factory = sqlite3.Row
+            has_v2 = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bars_daily_raw'"
+            ).fetchone()
+            if has_v2 is None:
+                conn.close()
+                return None
+            return conn
+        except sqlite3.Error as exc:
+            log.debug("unified_lake_open_failed", error=str(exc))
+            return None
+
+    @staticmethod
+    def _lake_calendar_dates(
+        conn: sqlite3.Connection,
+        start_str: str,
+        end_str: str,
+        *,
+        market: str = "CN",
+    ) -> list[str]:
+        rows = conn.execute(
+            """
+            SELECT trade_date FROM trading_calendar
+            WHERE market = ? AND is_trading_day = 1 AND trade_date >= ? AND trade_date <= ?
+            ORDER BY trade_date ASC
+            """,
+            (market, start_str, end_str),
+        ).fetchall()
+        dates = [str(r["trade_date"]) for r in rows]
+        max_row = conn.execute(
+            "SELECT MAX(trade_date) AS mx FROM trading_calendar WHERE market = ? AND is_trading_day = 1",
+            (market,),
+        ).fetchone()
+        max_cal = str(max_row["mx"]) if (max_row and max_row["mx"]) else None
+        if not dates and max_cal is None:
+            return _weekday_dates(start_str, end_str)
+        # If query extends beyond the calendar watermark (e.g. today), append weekdays after max_cal
+        if max_cal is not None and end_str > max_cal:
+            tail_start_d = max(date.fromisoformat(start_str), date.fromisoformat(max_cal) + timedelta(days=1))
+            if tail_start_d <= date.fromisoformat(end_str):
+                dates.extend(_weekday_dates(tail_start_d.isoformat(), end_str))
+        return sorted(set(dates))
+
+    def _lake_plan_bars_daily(
+        self,
+        conn: sqlite3.Connection,
+        query: BusinessQuery,
+        *,
+        exact_source: str | None,
+        allowed_sources: set[str] | None,
+        expected_dates: Sequence[date | str] | None,
+    ) -> LocalReadThroughPlan | None:
+        params = query.parameters
+        freq = str(params.get("frequency", "daily")).lower()
+        if freq not in {"daily", "day", "1d"}:
+            return None
+        asset_type = str(params.get("asset_type", "stock")).lower()
+        adj = str(params.get("adjustment", "none")).lower()
+        if adj not in {"none", "qfq", "hfq"}:
+            return None
+        asset = str(params.get("asset", "")).strip().upper()
+        if not asset:
+            return None
+        if "." not in asset and len(asset) == 6 and asset.isdigit():
+            if asset.startswith(("60", "68", "90", "51", "56", "58")):
+                asset = f"{asset}.SH"
+            elif asset.startswith(("00", "30", "20", "15", "16", "39")):
+                asset = f"{asset}.SZ"
+            elif asset.startswith(("92", "8", "4")):
+                asset = f"{asset}.BJ"
+
+        start_d = normalize_date_str(params.get("start_date")) if params.get("start_date") else None
+        end_d = normalize_date_str(params.get("end_date")) if params.get("end_date") else None
+        as_of_day = (
+            parse_utc_datetime(query.as_of).astimezone(_SHANGHAI_TZ).date().isoformat()
+            if query.as_of is not None
+            else None
+        )
+
+        # Asset type mapping in bars_daily_raw (unary + forces SQLite to use PRIMARY KEY (symbol, trade_date))
+        if asset_type == "stock":
+            type_clause = "+asset_type = 'stock'"
+        elif asset_type == "etf":
+            type_clause = "+asset_type = 'etf'"
+        elif asset_type == "index":
+            type_clause = "+asset_type IN ('benchmark', 'sw1', 'global_index', 'index')"
+        else:
+            return None
+
+        clauses = ["symbol = ?", type_clause]
+        sql_params: list[Any] = [asset]
+        if start_d is not None:
+            clauses.append("trade_date >= ?")
+            sql_params.append(start_d)
+        if end_d is not None:
+            clauses.append("trade_date <= ?")
+            sql_params.append(end_d)
+        if as_of_day is not None:
+            clauses.append("available_at <= ?")
+            sql_params.append(as_of_day)
+
+        raw_rows = conn.execute(
+            f"""
+            SELECT symbol, trade_date, asset_type, open, high, low, close, preclose,
+                   volume, amount, turnover_rate_pct, pct_chg, pe_ttm, pb_mrq, ps_ttm,
+                   is_st, available_at, pit_basis, source
+            FROM bars_daily_raw
+            WHERE {' AND '.join(clauses)}
+            ORDER BY trade_date ASC
+            """,
+            sql_params,
+        ).fetchall()
+        if not raw_rows:
+            return None
+
+        mapped_source = _map_lake_source(str(raw_rows[0]["source"]))
+        if exact_source is not None and mapped_source != exact_source:
+            return None
+        if allowed_sources is not None and mapped_source not in allowed_sources:
+            return None
+        if query.required_semantics == RAW_STOCK_SEMANTICS:
+            if asset_type != "stock" or adj != "none" or mapped_source not in _CN_STOCK_VERIFIED_SOURCES:
+                return None
+            try:
+                cn_stock_identity(asset)
+            except ProviderError:
+                return None
+
+        bars_dicts = [dict(r) for r in raw_rows]
+        if adj in {"qfq", "hfq"}:
+            fac_clauses = ["symbol = ?"]
+            fac_params: list[Any] = [asset]
+            if as_of_day is not None:
+                fac_clauses.append("available_at <= ?")
+                fac_params.append(as_of_day)
+            fac_rows = conn.execute(
+                f"""
+                SELECT trade_date, adj_factor, cum_factor
+                FROM adjustment_factors
+                WHERE {' AND '.join(fac_clauses)}
+                ORDER BY trade_date ASC
+                """,
+                fac_params,
+            ).fetchall()
+            factors = [(str(r["trade_date"]), float(r["adj_factor"]), float(r["cum_factor"])) for r in fac_rows]
+            bars_dicts = _lake_dynamic_adjust_rows(bars_dicts, factors, adjust=adj, as_of=as_of_day)
+            if not bars_dicts:
+                return None
+        else:
+            for b in bars_dicts:
+                b["adjustment"] = "none"
+
+        # Determine expected dates & open gaps using trading_calendar
+        present_dates = {str(b["trade_date"]) for b in bars_dicts}
+        now_utc = _utc_now(self.clock)
+        today_sh = now_utc.astimezone(_SHANGHAI_TZ).date().isoformat()
+
+        exp_dates: list[str] = []
+        if expected_dates is not None and len(expected_dates) > 0:
+            exp_dates = sorted({normalize_date_str(d) for d in expected_dates})
+        elif start_d is not None and end_d is not None:
+            exp_dates = self._lake_calendar_dates(conn, start_d, end_d, market="CN")
+            # Trim days strictly before stock's earliest known listing date in lake
+            first_row = conn.execute(
+                "SELECT MIN(trade_date) AS mn FROM bars_daily_raw WHERE symbol = ?",
+                (asset,),
+            ).fetchone()
+            if first_row and first_row["mn"]:
+                first_seen = str(first_row["mn"])
+                exp_dates = [d for d in exp_dates if d >= first_seen]
+        elif (
+            end_d is None
+            and query.as_of is None
+            and date.fromisoformat(today_sh).weekday() < 5
+            and today_sh not in present_dates
+        ):
+            # Unbounded latest query: if today is a weekday and not present in lake, treat today as missing tail
+            exp_dates = sorted(present_dates | {today_sh})
+
+        # Open gaps explicitly tracked in sync_gaps
+        open_gap_dates: set[str] = set()
+        gap_clauses = ["symbol = ?", "state = 'open'", "dataset_key = 'bars_daily_raw'"]
+        gap_params: list[Any] = [asset]
+        if start_d is not None:
+            gap_clauses.append("missing_date >= ?")
+            gap_params.append(start_d)
+        if end_d is not None:
+            gap_clauses.append("missing_date <= ?")
+            gap_params.append(end_d)
+        try:
+            for gr in conn.execute(
+                f"SELECT missing_date FROM sync_gaps WHERE {' AND '.join(gap_clauses)}",
+                gap_params,
+            ).fetchall():
+                open_gap_dates.add(str(gr["missing_date"]))
+        except sqlite3.Error:
+            pass
+
+        missing_set = set(open_gap_dates)
+        if exp_dates:
+            missing_set |= set(exp_dates) - present_dates
+        # Current-day freshness: if query covers today (weekday) and today is not yet in lake, fetch today upstream
+        if (
+            query.as_of is None
+            and end_d is not None
+            and end_d >= today_sh
+            and date.fromisoformat(today_sh).weekday() < 5
+            and today_sh not in present_dates
+        ):
+            missing_set.add(today_sh)
+
+        missing_sorted = sorted(missing_set)
+
+        out_rows = [
+            {
+                "asset": b["symbol"],
+                "date": b["trade_date"],
+                "open": b.get("open"),
+                "high": b.get("high"),
+                "low": b.get("low"),
+                "close": b.get("close"),
+                "volume": b.get("volume"),
+                "turnover": b.get("amount"),
+                "turnover_rate_pct": b.get("turnover_rate_pct"),
+                "pct_chg": b.get("pct_chg"),
+                "pe_ttm": b.get("pe_ttm"),
+                "pb_mrq": b.get("pb_mrq"),
+                "ps_ttm": b.get("ps_ttm"),
+                "adjustment": b.get("adjustment", adj),
+            }
+            for b in bars_dicts
+        ]
+        raw_bytes = [canonical_json_bytes(out_rows)]
+        fields = dict(_CNY_STOCK_FIELDS) if asset_type == "stock" else {
+            "open": {"unit": "currency_per_share", "currency": "CNY"},
+            "high": {"unit": "currency_per_share", "currency": "CNY"},
+            "low": {"unit": "currency_per_share", "currency": "CNY"},
+            "close": {"unit": "currency_per_share", "currency": "CNY"},
+            "volume": {"unit": "share", "currency": None},
+            "turnover": {"unit": "currency", "currency": "CNY"},
+        }
+        as_of_val = (
+            query.as_of.astimezone(UTC).isoformat()
+            if query.as_of is not None
+            else max((r["date"] for r in out_rows), default=None)
+        )
+        local_result = providers.Result(
+            rows=out_rows,
+            raw=raw_bytes,
+            source_url=f"unified-lake://bars_daily_raw/{mapped_source}",
+            status="complete" if not missing_sorted else "partial",
+            pages_fetched=1,
+            provider_total=len(out_rows),
+            pagination_complete=not missing_sorted,
+            fields=fields,
+            as_of=as_of_val,
+            raw_bytes=sum(len(b) for b in raw_bytes),
+            provider_id=mapped_source,
+            metadata={
+                "local_store_hit": True,
+                "unified_lake_hit": True,
+                "local_store_dataset_id": f"unified_lake.bars_daily_raw.{adj}",
+                "availability_basis": str(raw_rows[0]["pit_basis"] or "vendor_native"),
+                "historical_point_in_time": True,
+                "quality_accepted": not missing_sorted,
+            },
+        )
+
+        if not missing_sorted:
+            return LocalReadThroughPlan(
+                status="complete",
+                local_result=local_result,
+                expected_dates=tuple(exp_dates),
+                source=mapped_source,
+            )
+
+        # Partial hit: only allow gap-only upstream patching when local has real coverage & bounded ranges
+        if query.as_of is not None:
+            # Strict historical as_of with missing dates cannot be patched from live upstream
+            return None
+        gap_ranges = _group_contiguous_date_ranges(missing_sorted)
+        if not gap_ranges or len(gap_ranges) > 8:
+            return None
+        return LocalReadThroughPlan(
+            status="partial_gaps",
+            local_result=local_result,
+            missing_ranges=gap_ranges,
+            missing_dates=tuple(missing_sorted),
+            expected_dates=tuple(exp_dates),
+            source=mapped_source,
+        )
+
+    def _lake_plan_non_bar_query(
+        self,
+        conn: sqlite3.Connection,
+        query: BusinessQuery,
+        *,
+        exact_source: str | None,
+        allowed_sources: set[str] | None,
+    ) -> LocalReadThroughPlan | None:
+        cap = query.capability
+        params = query.parameters
+        as_of_day = (
+            parse_utc_datetime(query.as_of).astimezone(_SHANGHAI_TZ).date().isoformat()
+            if query.as_of is not None
+            else None
+        )
+
+        if cap == "trading_calendar":
+            market = str(params.get("market", "CN")).strip().upper() or "CN"
+            start_d = normalize_date_str(params.get("start_date")) if params.get("start_date") else None
+            end_d = normalize_date_str(params.get("end_date")) if params.get("end_date") else None
+            clauses = ["market = ?"]
+            sql_params: list[Any] = [market]
+            if start_d:
+                clauses.append("trade_date >= ?")
+                sql_params.append(start_d)
+            if end_d:
+                clauses.append("trade_date <= ?")
+                sql_params.append(end_d)
+            rows_db = conn.execute(
+                f"SELECT market, trade_date, is_trading_day FROM trading_calendar WHERE {' AND '.join(clauses)} ORDER BY trade_date ASC",
+                sql_params,
+            ).fetchall()
+            if not rows_db:
+                return None
+            mapped_source = exact_source or "baostock"
+            if allowed_sources is not None and mapped_source not in allowed_sources:
+                return None
+            out_rows = [
+                {
+                    "market": str(r["market"]),
+                    "date": str(r["trade_date"]),
+                    "is_trading_day": bool(int(r["is_trading_day"])),
+                }
+                for r in rows_db
+            ]
+            raw_bytes = [canonical_json_bytes(out_rows)]
+            res = providers.Result(
+                rows=out_rows,
+                raw=raw_bytes,
+                source_url=f"unified-lake://trading_calendar/{mapped_source}",
+                status="complete",
+                pages_fetched=1,
+                provider_total=len(out_rows),
+                pagination_complete=True,
+                fields={"is_trading_day": {"unit": "boolean", "currency": None}},
+                as_of=max((r["date"] for r in out_rows), default=None),
+                raw_bytes=sum(len(b) for b in raw_bytes),
+                provider_id=mapped_source,
+                metadata={
+                    "local_store_hit": True,
+                    "unified_lake_hit": True,
+                    "local_store_dataset_id": "unified_lake.trading_calendar",
+                    "availability_basis": "official_release",
+                    "historical_point_in_time": True,
+                    "quality_accepted": True,
+                },
+            )
+            return LocalReadThroughPlan(status="complete", local_result=res, source=mapped_source)
+
+        if cap == "financials":
+            asset = str(params.get("asset", "")).strip().upper()
+            if not asset:
+                return None
+            clauses = ["symbol = ?"]
+            sql_params = [asset]
+            if as_of_day is not None:
+                clauses.append("available_at <= ?")
+                sql_params.append(as_of_day)
+            rows_db = conn.execute(
+                f"""
+                SELECT symbol, business_date, available_at, pit_basis, report_type,
+                       roe_avg, net_profit, np_margin, gp_margin, eps_ttm,
+                       yoy_ni, yoy_equity, cash_div_ps, forecast_type,
+                       forecast_chg_up, forecast_chg_down, source
+                FROM financial_records_pit
+                WHERE {' AND '.join(clauses)}
+                ORDER BY business_date ASC, available_at ASC
+                """,
+                sql_params,
+            ).fetchall()
+            if not rows_db:
+                return None
+            mapped_source = _map_lake_source(str(rows_db[0]["source"]))
+            if exact_source is not None and mapped_source != exact_source:
+                return None
+            if allowed_sources is not None and mapped_source not in allowed_sources:
+                return None
+            out_rows = [
+                {
+                    "asset": str(r["symbol"]),
+                    "report_period": str(r["business_date"]),
+                    "pub_date": str(r["available_at"]),
+                    "statement": str(r["report_type"]),
+                    "roe_avg": r["roe_avg"],
+                    "net_profit": r["net_profit"],
+                    "np_margin": r["np_margin"],
+                    "gp_margin": r["gp_margin"],
+                    "eps_ttm": r["eps_ttm"],
+                    "yoy_ni": r["yoy_ni"],
+                    "yoy_equity": r["yoy_equity"],
+                    "cash_div_ps": r["cash_div_ps"],
+                }
+                for r in rows_db
+            ]
+            raw_bytes = [canonical_json_bytes(out_rows)]
+            res = providers.Result(
+                rows=out_rows,
+                raw=raw_bytes,
+                source_url=f"unified-lake://financial_records_pit/{mapped_source}",
+                status="complete",
+                pages_fetched=1,
+                provider_total=len(out_rows),
+                pagination_complete=True,
+                fields={},
+                as_of=max((r["report_period"] for r in out_rows), default=None),
+                raw_bytes=sum(len(b) for b in raw_bytes),
+                provider_id=mapped_source,
+                metadata={
+                    "local_store_hit": True,
+                    "unified_lake_hit": True,
+                    "local_store_dataset_id": "unified_lake.financial_records_pit",
+                    "availability_basis": str(rows_db[0]["pit_basis"] or "official_release"),
+                    "historical_point_in_time": True,
+                    "quality_accepted": True,
+                },
+            )
+            return LocalReadThroughPlan(status="complete", local_result=res, source=mapped_source)
+
+        return None
+
+    def plan_read_through(
         self,
         query: BusinessQuery,
         *,
         allowed_sources: set[str] | None = None,
         expected_dates: Sequence[date | str] | None = None,
-    ) -> providers.Result | None:
-        """Attempt to satisfy a BusinessQuery from WorkDisk LocalDataStore; return None on miss."""
-        if not isinstance(query, BusinessQuery) or query.refresh or not self.enabled:
-            return None
-        if not self._store_ready():
+    ) -> LocalReadThroughPlan | None:
+        """Build a local-first read-through plan (`complete` or `partial_gaps` for upstream stitching).
+
+        Rules (Track A / M1 · V2-0.3):
+        - `refresh=True` and live `get_stock_quote` queries always bypass local storage (`None`).
+        - Historical windows fully covered locally return `status='complete'` in milliseconds.
+        - Windows with local historical coverage plus today/calendar gaps return `status='partial_gaps'`
+          with exact contiguous `missing_ranges` so DataHub only fetches those missing ranges upstream.
+        """
+        if (
+            not isinstance(query, BusinessQuery)
+            or query.refresh
+            or not self.enabled
+            or _is_live_stock_quote_query(query)
+        ):
             return None
 
         exact_source = (
@@ -1219,10 +1838,43 @@ class LocalDataReader:
         ):
             return None
 
+        # 1. Try Option-A Unified Research Lake (if configured/mounted)
+        lake_conn = self._open_lake_ro()
+        if lake_conn is not None:
+            try:
+                if query.capability == "market_bars":
+                    plan = self._lake_plan_bars_daily(
+                        lake_conn,
+                        query,
+                        exact_source=exact_source,
+                        allowed_sources=allowed_sources,
+                        expected_dates=expected_dates,
+                    )
+                    if plan is not None:
+                        return plan
+                else:
+                    plan = self._lake_plan_non_bar_query(
+                        lake_conn,
+                        query,
+                        exact_source=exact_source,
+                        allowed_sources=allowed_sources,
+                    )
+                    if plan is not None:
+                        return plan
+            except (sqlite3.Error, ValueError, LocalStoreError) as exc:
+                log.debug("unified_lake_read_miss", capability=query.capability, error=str(exc))
+            finally:
+                lake_conn.close()
+
+        # 2. Fall back to partitioned LocalDataStore (preserving 100% existing behavior + partial gap planning)
+        if not self._store_ready():
+            return None
+
         targets = self._resolve_targets(query, exact_source)
         if not targets:
             return None
 
+        partial_candidate: LocalReadThroughPlan | None = None
         for target in targets:
             try:
                 read_res = self._store.query_records(
@@ -1265,20 +1917,68 @@ class LocalDataReader:
                 continue
 
             for chosen_source, chosen_records in candidates:
-                if not self._check_coverage_and_freshness(
+                if self._check_coverage_and_freshness(
                     query,
                     target,
                     chosen_source,
                     chosen_records,
                     expected_dates,
                 ):
-                    continue
+                    result = self._build_provider_result(query, target, chosen_source, chosen_records)
+                    if result.rows:
+                        return LocalReadThroughPlan(
+                            status="complete",
+                            local_result=result,
+                            source=chosen_source,
+                        )
 
-                result = self._build_provider_result(query, target, chosen_source, chosen_records)
-                if not result.rows:
-                    continue
-                return result
+                # If daily bars have partial coverage in LocalDataStore, emit partial_gaps plan
+                if (
+                    partial_candidate is None
+                    and target["table_name"] == "bars_daily"
+                    and query.as_of is None
+                    and target.get("start_date")
+                    and target.get("end_date")
+                ):
+                    start_str = normalize_date_str(target["start_date"])
+                    end_str = normalize_date_str(target["end_date"])
+                    cal = self._calendar_dates_from_store(start_str, end_str)
+                    exp_list = cal[0] if (cal is not None and cal[0]) else _weekday_dates(start_str, end_str)
+                    present = {str(r.get("trade_date")) for r in chosen_records if r.get("trade_date")}
+                    missing = sorted(set(exp_list) - present)
+                    if present and missing and len(missing) < len(exp_list):
+                        gap_ranges = _group_contiguous_date_ranges(missing)
+                        if gap_ranges and len(gap_ranges) <= 8:
+                            partial_res = self._build_provider_result(
+                                query, target, chosen_source, chosen_records
+                            )
+                            if partial_res.rows:
+                                partial_candidate = LocalReadThroughPlan(
+                                    status="partial_gaps",
+                                    local_result=partial_res,
+                                    missing_ranges=gap_ranges,
+                                    missing_dates=tuple(missing),
+                                    expected_dates=tuple(exp_list),
+                                    source=chosen_source,
+                                )
 
+        return partial_candidate
+
+    def read_for_business_query(
+        self,
+        query: BusinessQuery,
+        *,
+        allowed_sources: set[str] | None = None,
+        expected_dates: Sequence[date | str] | None = None,
+    ) -> providers.Result | None:
+        """Attempt to satisfy a BusinessQuery completely from local storage; return None on miss/partial."""
+        plan = self.plan_read_through(
+            query,
+            allowed_sources=allowed_sources,
+            expected_dates=expected_dates,
+        )
+        if plan is not None and plan.status == "complete":
+            return plan.local_result
         return None
 
     def read_market_overview(self, section: str, key: str = "*") -> dict[str, Any] | None:
@@ -1347,4 +2047,4 @@ class LocalDataReader:
         return result
 
 
-__all__ = ["LocalDataReader"]
+__all__ = ["LocalDataReader", "LocalReadThroughPlan"]

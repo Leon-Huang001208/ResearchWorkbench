@@ -1,5 +1,7 @@
 # Module: scripts
 
+> **2026-12-13 Track A M1 CI 登记**：`scripts/select_ci_pytest_shard.py`（314 → 315）与 `scripts/ci_scope.py`（`app/research_web/local_store/`、`app/research_web/asset_routes.py`、`app/research_web/mcp_facade/`）登记 `tests/research_web/test_v2_lake_dq_and_readthrough.py`。
+
 Published PRs whose refreshed candidate is still prepared may adopt a second
 real master advance through the existing prepare operation. The recorded
 published PR head, prior candidate ancestry, clean owned worktrees and receipt

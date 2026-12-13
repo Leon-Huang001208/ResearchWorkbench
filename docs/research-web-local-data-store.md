@@ -1,7 +1,9 @@
 # Research Web WorkDisk 本地数据存储与增量同步合同
 
 状态：`current`
-最后更新：2026-12-02
+最后更新：2026-12-13
+
+> **2026-12-13 Track A M1 统一选项 A 数据仓衔接**：`LocalDataReader` 扩展可选 `lake_root`（支持 `RWB_PIT_LAKE_ROOT` 或默认 `/Volumes/WorkDisk/Data/RWB/a_share_research_lake`）与 `plan_read_through()`，在保留既有 `LocalDataStore` 分区读取的同时，纯标准库只读接入统一 `bars_daily_raw` + `adjustment_factors` 动态复权与 `trading_calendar` / `sync_gaps` 缺口规划；`get_stock_quote` 实时报价与 `refresh=True` 强制直连上游。
 
 本文定义 Research Web 的 WorkDisk 本地行情/研究数据底座（`app/research_web/local_store/`）的物理布局、分区与去重策略、读取优先级、Point-in-Time（PIT）语义门禁、增量同步调度、HTTP/CLI 接口及安全/回滚边界。容量预算量化模型见[WorkDisk 存储容量估算](research-web-storage-estimation.md)。
 

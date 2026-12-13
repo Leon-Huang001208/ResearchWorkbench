@@ -1,0 +1,657 @@
+"""Comprehensive tests for Track A / M1 (V2-0.1 ~ V2-0.4):
+- Unified Option-A schema (19 standard entity + 6 extended + 6 governance + dq_quarantine)
+- Canonical symbol normalization & 5-tier PIT taxonomy
+- Dynamic QFQ/HFQ adjustment parity (< 1e-8) without historical bar mutation
+- DQ Firewall 6 hard validation gates + quarantine + trading_calendar sync_gaps reconciliation
+- Lossless V1 -> V2 atomic migration & backward-compatible pit_research_bridge views
+- DataHub LocalDataReader read-through (historical ms hit, gap-only upstream stitch, get_stock_quote & refresh=True bypass)
+- Incremental refresh + F9 API / DataHub / /mcp/harness same-contract verification
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pandas as pd
+import pytest
+from fastapi import FastAPI
+from starlette.testclient import TestClient
+
+from app.research_web.asset_routes import router as asset_router
+from app.research_web.datahub import DataHub
+from app.research_web.datahub.contracts import BusinessQuery
+from app.research_web.datahub.providers import Result
+from app.research_web.local_store.reader import LocalDataReader
+from app.research_web.mcp_facade.pit_research_bridge import (
+    pit_allocate,
+    pit_diagnose_stock,
+    pit_query_stock_waves,
+)
+from app.research_web.multiuser.accounts import AccountStore
+from app.research_web.multiuser.gateway import create_gateway
+from app.research_web.multiuser.runtime import Backend
+from app.research_web.store import Store
+from research_engine.ingest.dq_firewall import (
+    persist_quarantine,
+    reconcile_calendar_gaps,
+    validate_adjustment_factors_batch,
+    validate_daily_bars_batch,
+    validate_financials_pit_batch,
+    validate_macro_series_pit_batch,
+)
+from research_engine.ingest.lake_store import (
+    DQ_TABLES,
+    EXTENDED_ENTITY_TABLES,
+    GOVERNANCE_TABLES,
+    STANDARD_ENTITY_TABLES,
+    VALID_PIT_BASES,
+    apply_dynamic_adjustment,
+    connect_research,
+    ensure_databases,
+    normalize_canonical_symbol,
+    resolve_sync_gap,
+    validate_pit_basis,
+)
+from research_engine.ingest.migrate_v2_lake import migrate_v1_lake_to_v2
+
+ORIGIN = "http://localhost"
+
+
+class _StubPool:
+    def __init__(self, running: dict[str, Backend]):
+        self.running = running
+
+    async def backend_for(self, user_id: str) -> Backend:
+        return self.running[user_id]
+
+    async def backend_for_readonly(self, user_id: str) -> Backend:
+        return self.running[user_id]
+
+    async def stop(self, user_id: str) -> None:
+        return None
+
+    async def close(self) -> None:
+        return None
+
+
+def test_v2_schema_19_entity_6_governance_dq_and_canonical_symbols(tmp_path: Path) -> None:
+    db = tmp_path / "lake" / "research.sqlite3"
+    kdb = tmp_path / "knowledge" / "knowledge.sqlite3"
+    ensure_databases(db_path=db, knowledge_path=kdb)
+
+    assert len(STANDARD_ENTITY_TABLES) == 19
+    assert len(EXTENDED_ENTITY_TABLES) == 6
+    assert len(GOVERNANCE_TABLES) == 6
+    assert DQ_TABLES == ("dq_quarantine",)
+
+    with connect_research(db_path=db, readonly=True) as conn:
+        tables = {
+            r[0]
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        for t in STANDARD_ENTITY_TABLES + EXTENDED_ENTITY_TABLES + GOVERNANCE_TABLES + DQ_TABLES:
+            assert t in tables, f"missing_table:{t}"
+
+        # bars_daily_raw MUST NOT embed adj_factor or close_qfq
+        bar_cols = {r[1] for r in conn.execute("PRAGMA table_info(bars_daily_raw)").fetchall()}
+        assert "adj_factor" not in bar_cols
+        assert "close_qfq" not in bar_cols
+        assert {"symbol", "trade_date", "open", "high", "low", "close", "volume", "amount"} <= bar_cols
+
+        # data_catalog is seeded for all 19 + 6 + 6 + 1 = 32 governed tables
+        cat_rows = {
+            r[0]: r[1]
+            for r in conn.execute("SELECT table_name, datahub_domain FROM data_catalog").fetchall()
+        }
+        assert len(cat_rows) == 32
+        assert len(set(cat_rows.values())) == 10
+
+    # Canonical symbol normalization
+    assert normalize_canonical_symbol("000001") == "000001.SZ"
+    assert normalize_canonical_symbol("sh.600519") == "600519.SH"
+    assert normalize_canonical_symbol("bj920000") == "920000.BJ"
+    assert normalize_canonical_symbol("700.hk") == "00700.HK"
+    assert normalize_canonical_symbol("aapl.us") == "AAPL.US"
+    assert normalize_canonical_symbol("801010.si") == "801010.SI"
+    assert normalize_canonical_symbol("au0.fut") == "AU0.FUT"
+
+    # 5-tier PIT basis enforcement
+    assert len(VALID_PIT_BASES) == 5
+    for b in VALID_PIT_BASES:
+        assert validate_pit_basis(b) == b
+    with pytest.raises(ValueError, match="invalid_pit_basis"):
+        validate_pit_basis("guessed_timestamp")
+
+
+def test_dynamic_qfq_hfq_adjustment_parity_under_1e_8() -> None:
+    # Two ex-div events: 2025-06-20 (factor step 0.8 -> 0.9) and 2026-06-20 (0.9 -> 1.0)
+    bars = pd.DataFrame(
+        [
+            {"symbol": "600519.SH", "trade_date": "2025-06-19", "open": 100.0, "high": 102.0, "low": 99.0, "close": 100.0, "preclose": 99.5, "volume": 1000.0, "amount": 100000.0},
+            {"symbol": "600519.SH", "trade_date": "2025-06-20", "open": 88.8, "high": 90.0, "low": 88.0, "close": 88.88888889, "preclose": 88.88888889, "volume": 1200.0, "amount": 106666.0},
+            {"symbol": "600519.SH", "trade_date": "2026-06-19", "open": 110.0, "high": 112.0, "low": 109.0, "close": 111.11111111, "preclose": 110.0, "volume": 1100.0, "amount": 122222.0},
+            {"symbol": "600519.SH", "trade_date": "2026-06-20", "open": 99.0, "high": 101.0, "low": 98.5, "close": 100.0, "preclose": 100.0, "volume": 1500.0, "amount": 150000.0},
+        ]
+    )
+    factors = pd.DataFrame(
+        [
+            {"trade_date": "2025-06-19", "adj_factor": 0.80, "cum_factor": 1.000},
+            {"trade_date": "2025-06-20", "adj_factor": 0.90, "cum_factor": 1.125},
+            {"trade_date": "2026-06-20", "adj_factor": 1.00, "cum_factor": 1.250},
+        ]
+    )
+
+    qfq = apply_dynamic_adjustment(bars, factors, adjust="qfq")
+    expected_qfq = [80.0, 80.0, 100.0, 100.0]
+    for got, exp in zip(qfq["close"].tolist(), expected_qfq, strict=True):
+        assert abs(got - exp) < 1e-8
+    # Volume & amount remain raw unadjusted
+    assert qfq["volume"].tolist() == [1000.0, 1200.0, 1100.0, 1500.0]
+    assert qfq["amount"].tolist() == [100000.0, 106666.0, 122222.0, 150000.0]
+
+    # Historical PIT QFQ anchored at 2025-06-20 (before 2026-06-20 ex-div!)
+    qfq_pit = apply_dynamic_adjustment(bars.iloc[:2], factors.iloc[:2], adjust="qfq", as_of="2025-06-20")
+    assert abs(qfq_pit.iloc[0]["close"] - (100.0 * (1.0 / 1.125))) < 1e-8
+    assert abs(qfq_pit.iloc[1]["close"] - 88.88888889) < 1e-8
+
+    # Dynamic HFQ anchored at listing (cum_factor)
+    hfq = apply_dynamic_adjustment(bars, factors, adjust="hfq")
+    assert abs(hfq.iloc[0]["close"] - 100.0) < 1e-8
+    assert abs(hfq.iloc[3]["close"] - 125.0) < 1e-8
+
+
+def test_dq_firewall_all_6_hard_rules_and_quarantine(tmp_path: Path) -> None:
+    db = tmp_path / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db, knowledge_path=tmp_path / "knowledge" / "k.sqlite3")
+    ref_today = date(2026, 12, 13)
+
+    # DQ1 (price/volume) + DQ3 (board limits) + DQ6 (dup PK)
+    bars_res = validate_daily_bars_batch(
+        [
+            # Valid MAIN (+9.9%)
+            {"symbol": "600519.SH", "trade_date": "2026-12-11", "asset_type": "stock", "open": 1500, "high": 1650, "low": 1495, "close": 1648, "preclose": 1500, "pct_chg": 9.87, "volume": 1000, "amount": 1.6e6},
+            # DQ1: negative price
+            {"symbol": "600519.SH", "trade_date": "2026-12-10", "asset_type": "stock", "open": -1, "high": 1500, "low": 1490, "close": 1500, "volume": 100, "amount": 1e5},
+            # DQ1: low > high
+            {"symbol": "600519.SH", "trade_date": "2026-12-09", "asset_type": "stock", "open": 1500, "high": 1490, "low": 1510, "close": 1500, "volume": 100, "amount": 1e5},
+            # DQ1: negative volume
+            {"symbol": "600519.SH", "trade_date": "2026-12-08", "asset_type": "stock", "open": 1500, "high": 1510, "low": 1490, "close": 1505, "volume": -5, "amount": 1e5},
+            # DQ3: MAIN +18% breach
+            {"symbol": "000001.SZ", "trade_date": "2026-12-11", "asset_type": "stock", "open": 10, "high": 11.8, "low": 10, "close": 11.8, "preclose": 10, "pct_chg": 18.0, "volume": 1000, "amount": 1.1e4},
+            # DQ3: ST +8% breach
+            {"symbol": "000004.SZ", "trade_date": "2026-12-11", "asset_type": "stock", "open": 10, "high": 10.8, "low": 10, "close": 10.8, "preclose": 10, "pct_chg": 8.0, "is_st": 1, "volume": 1000, "amount": 1e4},
+            # Valid ChiNext +19.8% and BJ +29.5%
+            {"symbol": "300308.SZ", "trade_date": "2026-12-11", "asset_type": "stock", "open": 100, "high": 119.8, "low": 99, "close": 119.8, "preclose": 100, "pct_chg": 19.8, "volume": 1000, "amount": 1e5},
+            {"symbol": "920000.BJ", "trade_date": "2026-12-11", "asset_type": "stock", "open": 10, "high": 12.95, "low": 10, "close": 12.95, "preclose": 10, "pct_chg": 29.5, "volume": 1000, "amount": 1.2e4},
+            # DQ6: duplicate PK for 600519.SH on 2026-12-11
+            {"symbol": "600519.SH", "trade_date": "2026-12-11", "asset_type": "stock", "open": 1500, "high": 1650, "low": 1495, "close": 1648, "preclose": 1500, "pct_chg": 9.87, "volume": 1000, "amount": 1.6e6},
+        ],
+        board_map={"600519.SH": "MAIN", "000001.SZ": "MAIN", "000004.SZ": "ST", "300308.SZ": "CHINEXT", "920000.BJ": "BJ"},
+        today=ref_today,
+    )
+    assert len(bars_res.accepted) == 3
+    assert bars_res.duplicate_pks == 1
+    assert {v.rule_id for v in bars_res.violations} == {"DQ1_PRICE_VOLUME", "DQ3_LIMIT_BREACH", "DQ6_PK_CALENDAR"}
+
+    # DQ2: non-ex-div jump rejected, ex-div jump accepted
+    adj_res = validate_adjustment_factors_batch(
+        [
+            {"symbol": "600519.SH", "trade_date": "2026-06-18", "adj_factor": 0.95, "cum_factor": 1.0, "ex_div_date": None},
+            {"symbol": "600519.SH", "trade_date": "2026-06-19", "adj_factor": 1.05, "cum_factor": 1.105, "ex_div_date": None},  # 10.5% jump without ex_div -> REJECT
+            {"symbol": "600519.SH", "trade_date": "2026-06-20", "adj_factor": 1.00, "cum_factor": 1.0526, "ex_div_date": "2026-06-20"},  # valid ex_div -> ACCEPT
+        ]
+    )
+    assert len(adj_res.accepted) == 2
+    assert [v.rule_id for v in adj_res.violations] == ["DQ2_ADJ_JUMP"]
+
+    # DQ4: financial >100x scale jump & PIT lookahead rejected
+    fin_res = validate_financials_pit_batch(
+        [
+            {"symbol": "600519.SH", "business_date": "2026-06-30", "available_at": "2026-08-10", "report_type": "profit", "net_profit": 4.2e10},
+            {"symbol": "600519.SH", "business_date": "2026-09-30", "available_at": "2026-10-25", "report_type": "profit", "net_profit": 6.0e6},  # wan-yuan mix-up -> REJECT
+            {"symbol": "000001.SZ", "business_date": "2026-09-30", "available_at": "2026-09-15", "report_type": "profit", "net_profit": 3.0e10},  # lookahead -> REJECT
+            {"symbol": "600519.SH", "business_date": "2026-09-30", "available_at": "2026-10-26", "report_type": "profit", "net_profit": 6.1e10},  # valid -> ACCEPT
+        ],
+        today=ref_today,
+    )
+    assert len(fin_res.accepted) == 2
+    assert [v.rule_id for v in fin_res.violations] == ["DQ4_FIN_SCALE_PIT", "DQ4_FIN_SCALE_PIT"]
+
+    # DQ5: monthly macro official publication lag guard
+    macro_res = validate_macro_series_pit_batch(
+        [
+            {"series_id": "CN_CPI_YOY", "business_date": "2026-10-28", "available_at": "2026-10-28", "frequency": "monthly", "value": 0.3},  # same month -> REJECT
+            {"series_id": "CN_CPI_YOY", "business_date": "2026-10-28", "available_at": "2026-11-10", "frequency": "monthly", "value": 0.3},  # next month -> ACCEPT
+        ],
+        today=ref_today,
+    )
+    assert len(macro_res.accepted) == 1
+    assert [v.rule_id for v in macro_res.violations] == ["DQ5_MACRO_LAG"]
+
+    # Persist all violations into dq_quarantine & reconcile calendar gaps into sync_gaps
+    with connect_research(db_path=db) as conn:
+        q_count = persist_quarantine(
+            conn,
+            bars_res.violations + adj_res.violations + fin_res.violations + macro_res.violations,
+            run_id="test_dq_run",
+        )
+        assert q_count == 10
+        conn.executemany(
+            "INSERT INTO trading_calendar (market, trade_date, is_trading_day, source) VALUES ('CN', ?, 1, 'test')",
+            [("2026-12-09",), ("2026-12-10",), ("2026-12-11",)],
+        )
+        conn.execute(
+            """
+            INSERT INTO bars_daily_raw
+            (symbol, trade_date, asset_type, open, high, low, close, available_at, pit_basis, source)
+            VALUES ('600519.SH', '2026-12-09', 'stock', 1500, 1510, 1490, 1505, '2026-12-09', 'vendor_native', 'baostock'),
+                   ('600519.SH', '2026-12-11', 'stock', 1505, 1520, 1500, 1515, '2026-12-11', 'vendor_native', 'baostock')
+            """
+        )
+        gap_out = reconcile_calendar_gaps(
+            conn,
+            symbols=["600519.SH"],
+            start_date="2026-12-09",
+            end_date="2026-12-11",
+            run_id="test_dq_run",
+        )
+        assert gap_out["gaps_detected"] == 1
+        assert gap_out["gaps_by_symbol"] == {"600519.SH": ["2026-12-10"]}
+        resolved = resolve_sync_gap(
+            conn,
+            dataset_key="bars_daily_raw",
+            symbol="600519.SH",
+            missing_date="2026-12-10",
+        )
+        assert resolved == 1
+
+
+def test_v1_to_v2_lossless_migration_and_bridge_compat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "mini_v1_lake"
+    (root / "lake").mkdir(parents=True)
+    (root / "knowledge").mkdir(parents=True)
+    db = root / "lake" / "research.sqlite3"
+    conn = sqlite3.connect(db)
+    conn.executescript("""
+        CREATE TABLE stock_universe (symbol TEXT PRIMARY KEY, code TEXT, name TEXT, exchange TEXT, board_type TEXT, sector_sw1 TEXT, tag TEXT, is_golden_50 INT, as_of_date TEXT, source TEXT);
+        CREATE TABLE stock_daily_bars (symbol TEXT, trade_date TEXT, available_at TEXT, open REAL, high REAL, low REAL, close REAL, preclose REAL, volume REAL, amount REAL, turnover_rate_pct REAL, pct_chg REAL, pe_ttm REAL, pb_mrq REAL, ps_ttm REAL, is_st INT, adj_factor REAL, close_qfq REAL, source TEXT, PRIMARY KEY(symbol, trade_date));
+        CREATE TABLE index_daily_bars (symbol TEXT, name TEXT, kind TEXT, trade_date TEXT, available_at TEXT, open REAL, high REAL, low REAL, close REAL, volume REAL, amount REAL, pct_chg REAL, source TEXT, PRIMARY KEY(symbol, trade_date));
+        CREATE TABLE macro_series_pit (series_id TEXT, business_date TEXT, available_at TEXT, value REAL, extra_json TEXT, source TEXT, PRIMARY KEY(series_id, business_date));
+        CREATE TABLE financials_pit (symbol TEXT, stat_date TEXT, available_at TEXT, report_type TEXT, roe_avg REAL, net_profit REAL, np_margin REAL, gp_margin REAL, eps_ttm REAL, yoy_ni REAL, yoy_equity REAL, cash_div_ps REAL, forecast_type TEXT, forecast_chg_up REAL, forecast_chg_down REAL, raw_json TEXT, source TEXT);
+        CREATE TABLE holder_count_pit (symbol TEXT, stat_date TEXT, available_at TEXT, holder_count REAL, holder_chg_pct REAL, avg_shares REAL, source TEXT);
+        CREATE TABLE dragon_tiger_pit (symbol TEXT, trade_date TEXT, available_at TEXT, name TEXT, close REAL, pct_chg REAL, net_buy REAL, buy_amt REAL, sell_amt REAL, lhb_amt REAL, mkt_amt REAL, net_buy_ratio REAL, turnover_pct REAL, float_mktcap REAL, reason TEXT, interpretation TEXT, source TEXT);
+        CREATE TABLE market_regime_daily (trade_date TEXT PRIMARY KEY, available_at TEXT, regime_label TEXT, trend_score REAL, breadth_up_ratio REAL, pct_above_ma20 REAL, pct_above_ma60 REAL, limit_up_count INT, limit_down_count INT, sentiment_phase TEXT, fan_rotation_speed REAL, bubble_temp_score REAL, erp_spread REAL, growth_vs_value_20d REAL, large_vs_small_20d REAL, details_json TEXT);
+        CREATE TABLE waves_dual_level (wave_id TEXT PRIMARY KEY, symbol TEXT, board_type TEXT, level TEXT, direction TEXT, t_start TEXT, t_end TEXT, trading_days INT, start_price REAL, end_price REAL, ret_total REAL, ret_market_beta REAL, ret_industry_beta REAL, ret_alpha REAL, max_drawdown_in_wave REAL, regime_at_start TEXT, era_id TEXT, dominant_drivers_json TEXT, capital_type TEXT, is_signal_led INT, pre_start_pit_json TEXT, mid_pit_json TEXT, turn_pit_json TEXT, confidence REAL);
+        CREATE TABLE pattern_events_pit (event_id TEXT PRIMARY KEY, symbol TEXT, board_type TEXT, trade_date TEXT, available_at TEXT, pattern_id TEXT, category TEXT, direction TEXT, regime_at_signal TEXT, ret_5d REAL, ret_10d REAL, ret_20d REAL, ret_60d REAL, ret_120d REAL, max_up_60d REAL, max_dd_60d REAL, barrier_outcome TEXT, days_to_outcome INT, chip_profit_frac REAL, chip_conc90 REAL, vol_ratio_20d REAL, pe_pct_rank REAL, details_json TEXT);
+        CREATE TABLE pattern_probability_cards (pattern_id TEXT PRIMARY KEY, pattern_name TEXT, category TEXT, direction TEXT, sample_count INT, stock_count INT, era_span TEXT, win_rate_5d REAL, win_rate_20d REAL, win_rate_60d REAL, avg_ret_20d REAL, median_ret_20d REAL, avg_ret_60d REAL, median_ret_60d REAL, barrier_success_prob REAL, barrier_fail_prob REAL, barrier_dissipation_prob REAL, payoff_ratio REAL, expectancy REAL, oos_is_win_rate REAL, oos_out_win_rate REAL, oos_stability_pass INT, regime_matrix_json TEXT, board_matrix_json TEXT, seven_dim_lift_json TEXT, updated_at TEXT);
+        CREATE TABLE sync_watermarks (dataset_key TEXT PRIMARY KEY, last_date TEXT, row_count INT, status TEXT, updated_at TEXT, detail TEXT);
+        INSERT INTO stock_universe VALUES ('300308.SZ','300308','中际旭创','SZ','CHINEXT','通信','AI光模块',1,'2026-12-11','test');
+        INSERT INTO market_regime_daily VALUES ('2026-12-11','2026-12-11','bull',72.0,0.6,0.65,0.62,80,5,'ferment',55.0,45.0,3.2,4.1,1.0,'{}');
+        INSERT INTO dragon_tiger_pit VALUES ('300308.SZ','2026-12-11','2026-12-11','中际旭创',210.0,5.0,1e8,2e8,1e8,3e8,1e9,0.1,3.2,2e11,'日涨幅偏离值达7%','机构净买','akshare_em_lhb');
+        INSERT INTO financials_pit VALUES ('300308.SZ','2026-09-30','2026-10-25','profit',0.36,4e9,0.22,0.34,4.2,NULL,NULL,NULL,NULL,NULL,NULL,'{}','baostock');
+        INSERT INTO holder_count_pit VALUES ('300308.SZ','2026-09-30','2026-10-25',85000,-6.0,12000,'akshare_em');
+        INSERT INTO macro_series_pit VALUES ('CN_CPI_YOY','2026-10-28','2026-11-15',0.4,NULL,'akshare_macro');
+        INSERT INTO waves_dual_level VALUES ('300308.SZ:trend:up:2026-10-01:2026-12-11','300308.SZ','CHINEXT','trend','up','2026-10-01','2026-12-11',50,150.0,210.0,0.4,0.1,0.2,0.2,-0.05,'bull','2024_2026','["戴维斯双击"]','institution_trend',1,'{}','{}','{}',0.85);
+    """)
+    for i in range(65):
+        day = (
+            f"2026-10-{(i % 28) + 1:02d}"
+            if i < 28
+            else (f"2026-11-{(i % 28) + 1:02d}" if i < 56 else f"2026-12-{i - 53:02d}")
+        )
+        af = 0.85 if i < 30 else 1.0
+        px = 150.0 + i * 0.9
+        conn.execute(
+            "INSERT INTO stock_daily_bars VALUES ('300308.SZ',?,?,?,?,?,?,?,100000,1e8,2.1,0.5,22.0,5.2,6.1,0,?,?,'baostock')",
+            (day, day, px, px + 1, px - 1, px, px - 0.5, af, px * af),
+        )
+        conn.execute(
+            "INSERT INTO index_daily_bars VALUES ('518880.SH','黄金ETF','etf',?,?,5.0,5.1,4.9,?,1000,5000,0.1,'akshare_sina_etf')",
+            (day, day, 5.0 + i * 0.01),
+        )
+    conn.commit()
+    conn.close()
+
+    receipt = migrate_v1_lake_to_v2(
+        lake_root=root,
+        export_parquet=False,
+        require_workdisk=False,
+    )
+    assert receipt["status"] == "succeeded"
+    assert receipt["dst_counts"]["bars_daily_raw_stock"] == 65
+    assert receipt["dst_counts"]["adjustment_factors"] == 2
+    assert receipt["dst_counts"]["flow_margin_pit_lhb"] == 1
+    assert receipt["qfq_parity"]["passed"] is True
+    assert receipt["qfq_parity"]["max_abs_err"] < 1e-8
+    assert Path(receipt["swap"]["rollback_snapshot"]).is_file()
+
+    # Live pit_research_bridge.py MUST seamlessly read the migrated V2 DB via compat views!
+    monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(root))
+    alloc = pit_allocate()
+    assert alloc["available"] is True and alloc["market_state"]["regime"] == "bull"
+    diag = pit_diagnose_stock("300308.SZ")
+    assert diag["available"] is True and diag["found"] is True
+    assert diag["key_pit_metrics"]["latest_pit_roe_pct"] == 36.0
+    waves = pit_query_stock_waves("300308.SZ")
+    assert waves["total_waves"] == 1
+
+
+def test_datahub_local_reader_readthrough_gap_stitch_and_quote_bypass(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lake_root = tmp_path / "opt_a_lake"
+    db = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db, knowledge_path=lake_root / "knowledge" / "k.sqlite3")
+
+    with connect_research(db_path=db) as conn:
+        conn.executemany(
+            "INSERT INTO trading_calendar (market, trade_date, is_trading_day, source) VALUES ('CN', ?, 1, 'test')",
+            [
+                ("2026-12-08",),
+                ("2026-12-09",),
+                ("2026-12-10",),
+                ("2026-12-11",),
+                ("2026-12-14",),
+            ],
+        )
+        # Seed 3 historical days (Dec 8, 9, 10) in bars_daily_raw; Dec 11 is MISSING (gap/today)!
+        conn.executemany(
+            """
+            INSERT INTO bars_daily_raw
+            (symbol, trade_date, asset_type, open, high, low, close, preclose, volume, amount,
+             turnover_rate_pct, pct_chg, available_at, pit_basis, source)
+            VALUES (?, ?, 'stock', ?, ?, ?, ?, ?, 100000, 1.5e8, 0.5, 0.5, ?, 'vendor_native', 'baostock')
+            """,
+            [
+                ("600519.SH", "2026-12-08", 1500.0, 1510.0, 1495.0, 1505.0, 1500.0, "2026-12-08"),
+                ("600519.SH", "2026-12-09", 1505.0, 1520.0, 1500.0, 1515.0, 1505.0, "2026-12-09"),
+                ("600519.SH", "2026-12-10", 1515.0, 1530.0, 1510.0, 1525.0, 1515.0, "2026-12-10"),
+            ],
+        )
+        conn.executemany(
+            """
+            INSERT INTO adjustment_factors
+            (symbol, trade_date, adj_factor, cum_factor, ex_div_date, factor_contract, available_at, pit_basis, source)
+            VALUES (?, ?, ?, ?, ?, 'baostock_fore_v1', ?, 'vendor_native', 'baostock')
+            """,
+            [
+                ("600519.SH", "2026-12-08", 0.90, 1.0, None, "2026-12-08"),
+                ("600519.SH", "2026-12-09", 1.00, 1.0 / 0.90, "2026-12-09", "2026-12-09"),
+            ],
+        )
+
+    reader = LocalDataReader(
+        root=tmp_path / "unused_store",
+        lake_root=lake_root,
+        enabled=True,
+        require_workdisk=False,
+        clock=lambda: datetime(2026, 12, 11, 8, 0, tzinfo=UTC),
+    )
+
+    store = Store(tmp_path / "app-data")
+    sid = store.create("fingpt", "v2-readthrough")["id"]
+    hub = DataHub(store, local_reader=reader)
+    upstream_calls: list[dict[str, Any]] = []
+
+    async def fake_fetch(
+        _sid: str,
+        query_obj: Any,
+        _configuration: str | None = None,
+        *,
+        business_query: Any = None,
+    ) -> Result:
+        q_eff = business_query if business_query is not None else query_obj
+        params = dict(getattr(q_eff, "parameters", None) or getattr(query_obj, "parameters", None) or {})
+        cap = getattr(q_eff, "capability", getattr(query_obj, "capability", ""))
+        upstream_calls.append({"capability": cap, "params": params})
+        if cap == "market_snapshot":
+            return Result(
+                rows=[{"asset": "600519.SH", "price": 1542.0, "change_pct": 1.11}],
+                raw=[b'{"asset":"600519.SH","price":1542.0}'],
+                source_url="mock://live-quote",
+                status="snapshot",
+                provider_id="akshare",
+            )
+        # Return only the requested gap date (2026-12-11)
+        return Result(
+            rows=[
+                {
+                    "asset": "600519.SH",
+                    "date": "2026-12-11",
+                    "open": 1525.0,
+                    "high": 1545.0,
+                    "low": 1520.0,
+                    "close": 1540.0,
+                    "volume": 120000.0,
+                    "turnover": 1.84e8,
+                    "adjustment": params.get("adjustment", "none"),
+                }
+            ],
+            raw=[b'{"date":"2026-12-11","close":1540.0}'],
+            source_url="mock://baostock-gap",
+            status="complete",
+            provider_id="baostock",
+        )
+
+    monkeypatch.setattr(hub, "_fetch_with_execution_health", fake_fetch)
+
+    # 1. Historical complete window (Dec 8..10) -> 0 upstream calls, direct local ms hit + dynamic QFQ!
+    res_hist = asyncio.run(
+        hub.query(
+            sid,
+            "call-hist-qfq",
+            BusinessQuery(
+                capability="market_bars",
+                source="auto",
+                parameters={
+                    "asset": "600519.SH",
+                    "asset_type": "stock",
+                    "frequency": "daily",
+                    "adjustment": "qfq",
+                    "start_date": "2026-12-08",
+                    "end_date": "2026-12-10",
+                },
+            ),
+        )
+    )
+    assert len(upstream_calls) == 0
+    assert res_hist["row_count"] == 3
+    assert res_hist["provider_metadata"]["unified_lake_hit"] is True
+    hist_rows = hub.rows(sid, res_hist["dataset_id"], 0, 10)["items"]
+    assert abs(hist_rows[0]["close"] - 1505.0 * 0.90) < 1e-8
+    assert abs(hist_rows[1]["close"] - 1515.0) < 1e-8
+
+    # 2. Historical + today/gap window (Dec 8..11) -> fetches ONLY Dec 11 upstream and stitches!
+    res_stitch = asyncio.run(
+        hub.query(
+            sid,
+            "call-gap-stitch",
+            BusinessQuery(
+                capability="market_bars",
+                source="baostock",
+                parameters={
+                    "asset": "600519.SH",
+                    "asset_type": "stock",
+                    "frequency": "daily",
+                    "adjustment": "none",
+                    "start_date": "2026-12-08",
+                    "end_date": "2026-12-11",
+                },
+            ),
+        )
+    )
+    assert len(upstream_calls) == 1
+    assert upstream_calls[0]["params"]["start_date"] == "2026-12-11"
+    assert upstream_calls[0]["params"]["end_date"] == "2026-12-11"
+    assert res_stitch["row_count"] == 4
+    assert res_stitch["provider_metadata"]["local_store_stitched"] is True
+    assert res_stitch["provider_metadata"]["local_store_gap_ranges"] == [["2026-12-11", "2026-12-11"]]
+    stitched_rows = hub.rows(sid, res_stitch["dataset_id"], 0, 10)["items"]
+    assert [r["date"] for r in stitched_rows] == [
+        "2026-12-08",
+        "2026-12-09",
+        "2026-12-10",
+        "2026-12-11",
+    ]
+    assert stitched_rows[-1]["close"] == 1540.0
+
+    # 3. refresh=True MUST bypass LocalDataReader and hit upstream directly
+    upstream_calls.clear()
+    asyncio.run(
+        hub.query(
+            sid,
+            "call-force-refresh",
+            BusinessQuery(
+                capability="market_bars",
+                source="baostock",
+                refresh=True,
+                parameters={
+                    "asset": "600519.SH",
+                    "asset_type": "stock",
+                    "frequency": "daily",
+                    "adjustment": "none",
+                    "start_date": "2026-12-08",
+                    "end_date": "2026-12-10",
+                },
+            ),
+        )
+    )
+    assert len(upstream_calls) == 1
+    assert upstream_calls[0]["params"]["start_date"] == "2026-12-08"
+
+    # 4. get_stock_quote MUST bypass LocalDataReader and hit upstream directly
+    upstream_calls.clear()
+    quote_plan = reader.plan_read_through(
+        BusinessQuery(
+            capability="market_snapshot",
+            parameters={"assets": ["600519.SH"]},
+        )
+    )
+    assert quote_plan is None
+    res_quote = asyncio.run(
+        hub.execute_tool(
+            sid,
+            "call-live-quote",
+            "get_stock_quote",
+            {"assets": ["600519.SH"]},
+        )
+    )
+    assert len(upstream_calls) == 1
+    assert res_quote["row_count"] == 1
+
+
+def test_f9_api_and_mcp_harness_same_contract_on_v2_lake(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lake_root = tmp_path / "same_contract_lake"
+    db = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db, knowledge_path=lake_root / "knowledge" / "knowledge.sqlite3")
+    with connect_research(db_path=db) as conn:
+        conn.execute(
+            """
+            INSERT INTO dim_assets
+            (symbol, code, name, asset_type, exchange, board_type, sector_sw1, is_golden_50, as_of_date, source)
+            VALUES ('600519.SH','600519','贵州茅台','stock','SH','MAIN','食品饮料',1,'2026-12-12','test')
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO market_regime_daily
+            (trade_date, available_at, regime_label, trend_score, sentiment_phase, fan_rotation_speed, bubble_temp_score, erp_spread, growth_vs_value_20d)
+            VALUES ('2026-12-12','2026-12-12','range',58.0,'ferment',60.0,42.0,3.4,-1.2)
+            """
+        )
+        for i in range(65):
+            day = (
+                f"2026-10-{(i % 28) + 1:02d}"
+                if i < 28
+                else (f"2026-11-{(i % 28) + 1:02d}" if i < 56 else f"2026-12-{i - 52:02d}")
+            )
+            px = 1480.0 + i * 1.0
+            conn.execute(
+                """
+                INSERT INTO bars_daily_raw
+                (symbol, trade_date, asset_type, open, high, low, close, preclose, volume, amount,
+                 turnover_rate_pct, pct_chg, pe_ttm, pb_mrq, ps_ttm, is_st, available_at, pit_basis, source)
+                VALUES ('600519.SH', ?, 'stock', ?, ?, ?, ?, ?, 10000, 1.5e7, 0.2, 0.1, 20.5, 7.1, 9.2, 0, ?, 'vendor_native', 'baostock')
+                """,
+                (day, px, px + 2, px - 2, px, px - 1, day),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO trading_calendar (market, trade_date, is_trading_day, source) VALUES ('CN', ?, 1, 'test')",
+                (day,),
+            )
+        conn.execute(
+            """
+            INSERT INTO adjustment_factors
+            (symbol, trade_date, adj_factor, cum_factor, ex_div_date, factor_contract, available_at, pit_basis, source)
+            VALUES ('600519.SH','2026-10-01',1.0,1.0,NULL,'baostock_fore_v1','2026-10-01','vendor_native','baostock')
+            """
+        )
+
+    monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(lake_root))
+
+    # 1. F9 HTTP API
+    f9_app = FastAPI()
+    f9_app.include_router(asset_router)
+    f9_client = TestClient(f9_app)
+    f9_resp = f9_client.get("/api/research/assets/pit-insights?asset=600519.SH").json()
+
+    # 2. /mcp/harness
+    store = AccountStore(tmp_path / "accounts", clock=lambda: 1000.0)
+    admin = store.create_user("admin", "a safe admin password", "admin")
+    pool = _StubPool({admin.id: Backend("http://primary.local", "primary-key")})
+    upstream = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, json={}))
+    )
+    gw = create_gateway(store, pool, origin=ORIGIN, upstream=upstream, mcp_enabled=True)
+    with TestClient(gw, base_url=ORIGIN) as gw_client:
+        gw_client.post(
+            "/api/server/login",
+            json={"username": "admin", "password": "a safe admin password"},
+            headers={"Origin": ORIGIN},
+        )
+        tok = gw_client.post(
+            "/api/server/me/mcp-tokens",
+            json={"label": "v2-same-contract", "ttl_days": 7},
+            headers={"Origin": ORIGIN},
+        ).json()["token"]
+        mcp_resp = gw_client.post(
+            "/mcp/harness",
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "rwb_pit_diagnose_stock", "arguments": {"symbol": "600519.SH"}},
+            },
+            headers={"Authorization": f"Bearer {tok}"},
+        ).json()["result"]["structuredContent"]
+
+    # 3. DataHub LocalDataReader
+    reader = LocalDataReader(lake_root=lake_root, enabled=True, require_workdisk=False)
+    dh_plan = reader.plan_read_through(
+        BusinessQuery(
+            capability="market_bars",
+            parameters={
+                "asset": "600519.SH",
+                "asset_type": "stock",
+                "frequency": "daily",
+                "adjustment": "qfq",
+                "start_date": "2026-12-01",
+                "end_date": "2026-12-12",
+            },
+        )
+    )
+    assert dh_plan is not None and dh_plan.status == "complete"
+
+    assert f9_resp["as_of_date"] == mcp_resp["as_of_date"] == dh_plan.local_result.rows[-1]["date"] == "2026-12-12"
+    assert f9_resp["close"] == mcp_resp["close"] == round(dh_plan.local_result.rows[-1]["close"], 2)
