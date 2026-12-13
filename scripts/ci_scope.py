@@ -31,6 +31,7 @@ FULL_UNIT_TESTS: tuple[str, ...] = (
     "tests/unit/test_ci_pytest_evidence_staging.py",
     "tests/unit/test_pdf_batch_intake.py",
     "tests/unit/test_track_c_p2_chart_specs_and_xhs_audit.py",
+    "tests/unit/test_v2_track_d_quant_and_frameworks.py",
 )
 
 FIXTURE_COMMIT_MODULES: frozenset[str] = frozenset(
@@ -338,6 +339,7 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_research_wiki_v2.py",
     ),
     "scripts/verify_mcp_harness_pit_e2e.py": ("tests/research_web/test_mcp_harness_pit_tools.py",),
+    "scripts/pit_lake_schedule.py": ("tests/research_web/test_v2_track_d_skills_mcp_and_ops.py",),
     "research_engine/knowledge/chart_spec_extractor.py": (
         "tests/research_web/test_track_c_p2_skills_frameworks_models.py",
     ),
@@ -589,6 +591,50 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_v2_m3_pit_backfill_and_veto.py",
         ),
     ),
+    (
+        "research_engine/quant/",
+        (
+            "test_mcp_harness_pit_tools.py",
+            "test_v2_track_d_skills_mcp_and_ops.py",
+        ),
+    ),
+    (
+        "research_engine/frameworks/",
+        (
+            "test_mcp_harness_pit_tools.py",
+            "test_v2_track_d_skills_mcp_and_ops.py",
+        ),
+    ),
+    (
+        "research_engine/backtest/",
+        (
+            "test_mcp_harness_pit_tools.py",
+            "test_v2_track_d_skills_mcp_and_ops.py",
+        ),
+    ),
+    (
+        "research_engine/ops/",
+        ("test_v2_track_d_skills_mcp_and_ops.py",),
+    ),
+    (
+        "research_engine/knowledge/",
+        (
+            "test_track_c_p2_skills_frameworks_models.py",
+            "test_v2_track_d_skills_mcp_and_ops.py",
+        ),
+    ),
+    (
+        "research_engine/reporting/",
+        ("test_v2_track_d_skills_mcp_and_ops.py",),
+    ),
+    (
+        "research_engine/cli/",
+        ("test_v2_track_d_skills_mcp_and_ops.py",),
+    ),
+    (
+        "deploy/launchd/",
+        ("test_v2_track_d_skills_mcp_and_ops.py",),
+    ),
     ("docker/", ("test_docker_", "test_release_maintenance.py", "test_protocol.py")),
     ("integrations/weknora/", ("test_fingpt_",)),
     ("docs/manual/", ("test_documentation_center.py", "test_documentation.py")),
@@ -810,6 +856,18 @@ def classify_scope(
             if name.startswith(("app/research_web/llm_wiki/", "app/research_web/research_skills/")):
                 selected_unit.add("tests/unit/test_pdf_batch_intake.py")
                 selected_unit.add("tests/unit/test_track_c_p2_chart_specs_and_xhs_audit.py")
+            if name.startswith(
+                (
+                    "research_engine/quant/",
+                    "research_engine/frameworks/",
+                    "research_engine/backtest/",
+                    "research_engine/ops/",
+                    "research_engine/knowledge/",
+                    "research_engine/reporting/",
+                    "research_engine/cli/",
+                )
+            ):
+                selected_unit.add("tests/unit/test_v2_track_d_quant_and_frameworks.py")
             if name.startswith("app/research_web/"):
                 run_js = True
             if name.startswith("app/research_web/discovery/"):

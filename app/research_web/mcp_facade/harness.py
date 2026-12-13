@@ -37,8 +37,10 @@ from .models import CONFIGURED_DATA_SCOPE, SCOPE, TokenRecord
 from .pit_research_bridge import (
     pit_allocate,
     pit_diagnose_stock,
+    pit_dynamic_frameworks,
     pit_industry_cycles,
     pit_pattern_probabilities,
+    pit_quant_factors,
     pit_query_stock_waves,
     pit_wisdom_audit,
 )
@@ -607,7 +609,7 @@ def _static_tool_definitions() -> list[dict[str, Any]]:
         },
         {
             "name": "rwb_pit_wisdom_audit",
-            "description": "Query PIT-verified cards from local broker reports, 33 investment masters, 10 classic books, and XHS social KOL audit.",
+            "description": "Query PIT-verified cards from local broker reports, 33 investment masters, 22 classic books, and XHS social KOL audit.",
             "inputSchema": _schema_without_extra(
                 {
                     "type": "object",
@@ -615,6 +617,37 @@ def _static_tool_definitions() -> list[dict[str, Any]]:
                         "source_type": {"type": ["string", "null"]},
                         "grade": {"type": ["string", "null"]},
                         "query": {"type": ["string", "null"]},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 30},
+                    },
+                }
+            ),
+            "annotations": ro,
+        },
+        {
+            "name": "rwb_pit_dynamic_frameworks",
+            "description": "Query curated cross-school evergreen frameworks, mandatory Kill-Switch ablation, and live Meta-Regime dynamic framework schedule.",
+            "inputSchema": _schema_without_extra(
+                {
+                    "type": "object",
+                    "properties": {
+                        "include_all_candidates": {"type": "boolean", "default": False},
+                    },
+                }
+            ),
+            "annotations": ro,
+        },
+        {
+            "name": "rwb_pit_quant_factors",
+            "description": "Query evaluated daily/weekly multi-factor shelf (IC/RankIC/ICIR, CNE6 neutralization, monotonicity & R1-R10 audit status).",
+            "inputSchema": _schema_without_extra(
+                {
+                    "type": "object",
+                    "properties": {
+                        "status": {
+                            "type": ["string", "null"],
+                            "enum": ["passed", "failed_replication", "pending", None],
+                        },
+                        "category": {"type": ["string", "null"]},
                         "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 30},
                     },
                 }
@@ -783,8 +816,12 @@ class HarnessMCP:
             symbol = arguments.get("symbol")
             if not isinstance(symbol, str) or not symbol.strip():
                 raise ValueError("invalid_symbol")
-            limit_trend = int(arguments.get("limit_trend", 24))
-            limit_short = int(arguments.get("limit_short", 16))
+            limit_trend = arguments.get("limit_trend", 24)
+            limit_short = arguments.get("limit_short", 16)
+            if isinstance(limit_trend, bool) or not isinstance(limit_trend, int) or limit_trend < 1:
+                raise ValueError("invalid_limit_trend")
+            if isinstance(limit_short, bool) or not isinstance(limit_short, int) or limit_short < 1:
+                raise ValueError("invalid_limit_short")
             return pit_query_stock_waves(symbol, limit_trend=limit_trend, limit_short=limit_short)
 
         if name == "rwb_pit_pattern_probabilities":
@@ -799,11 +836,30 @@ class HarnessMCP:
             return pit_industry_cycles()
 
         if name == "rwb_pit_wisdom_audit":
+            limit = arguments.get("limit", 30)
+            if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+                raise ValueError("invalid_limit")
             return pit_wisdom_audit(
                 source_type=arguments.get("source_type"),
                 grade=arguments.get("grade"),
                 query=arguments.get("query"),
-                limit=int(arguments.get("limit", 30)),
+                limit=limit,
+            )
+
+        if name == "rwb_pit_dynamic_frameworks":
+            inc = arguments.get("include_all_candidates", False)
+            if not isinstance(inc, bool):
+                raise ValueError("invalid_include_all_candidates")
+            return pit_dynamic_frameworks(include_all_candidates=inc)
+
+        if name == "rwb_pit_quant_factors":
+            limit = arguments.get("limit", 30)
+            if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+                raise ValueError("invalid_limit")
+            return pit_quant_factors(
+                status=arguments.get("status"),
+                category=arguments.get("category"),
+                limit=limit,
             )
 
         if name in TASKS:

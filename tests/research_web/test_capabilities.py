@@ -14,7 +14,7 @@ from test_api import NativeFixture
 
 from app.research_web.capabilities.catalog import CapabilityCatalog
 from app.research_web.capabilities.models import CapabilityError
-from app.research_web.capabilities.seeds import seed_packages
+from app.research_web.capabilities.seeds import ATOMIC_INSTITUTE_SPECS, seed_packages
 from app.research_web.main import create_app
 from app.research_web.service import ResearchService
 from app.research_web.store import Store
@@ -1031,6 +1031,7 @@ def test_offline_seed_catalog_tools_and_workflows_without_session(api, monkeypat
         "猪周期与农业周期实证",
         "基本面估值与盈利修正实证",
         "首席投研总控裁决与多 Agent 路由",
+        *{spec["name"] for spec in ATOMIC_INSTITUTE_SPECS},
     }
     assert all(r["source"] == "builtin" and r["version"] == 1 for r in rows)
     workflows = client.get("/api/research/workflows").json()["items"]

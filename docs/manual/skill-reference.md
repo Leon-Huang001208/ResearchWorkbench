@@ -5521,6 +5521,2921 @@
         "实时行情与市场温度快照补充"
       ]
     }
+  },
+  "sw1-cycle-agriculture": {
+    "kind": "skill",
+    "name": "农林牧渔行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「农林牧渔(801010.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「农林牧渔行业周期专员（SW1）」完成对应场景（农林牧渔行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-basic-chemicals": {
+    "kind": "skill",
+    "name": "基础化工行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「基础化工(801030.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「基础化工行业周期专员（SW1）」完成对应场景（基础化工行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-steel": {
+    "kind": "skill",
+    "name": "钢铁行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「钢铁(801040.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「钢铁行业周期专员（SW1）」完成对应场景（钢铁行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-nonferrous-metals": {
+    "kind": "skill",
+    "name": "有色金属行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「有色金属(801050.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「有色金属行业周期专员（SW1）」完成对应场景（有色金属行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-electronics": {
+    "kind": "skill",
+    "name": "电子行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「电子(801080.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「电子行业周期专员（SW1）」完成对应场景（电子行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-home-appliances": {
+    "kind": "skill",
+    "name": "家用电器行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「家用电器(801110.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「家用电器行业周期专员（SW1）」完成对应场景（家用电器行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-food-beverage": {
+    "kind": "skill",
+    "name": "食品饮料行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「食品饮料(801120.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「食品饮料行业周期专员（SW1）」完成对应场景（食品饮料行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-textiles-apparel": {
+    "kind": "skill",
+    "name": "纺织服饰行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「纺织服饰(801130.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「纺织服饰行业周期专员（SW1）」完成对应场景（纺织服饰行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-light-manufacturing": {
+    "kind": "skill",
+    "name": "轻工制造行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「轻工制造(801140.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「轻工制造行业周期专员（SW1）」完成对应场景（轻工制造行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-pharmaceuticals": {
+    "kind": "skill",
+    "name": "医药生物行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「医药生物(801150.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「医药生物行业周期专员（SW1）」完成对应场景（医药生物行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-utilities": {
+    "kind": "skill",
+    "name": "公用事业行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「公用事业(801160.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「公用事业行业周期专员（SW1）」完成对应场景（公用事业行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-transportation": {
+    "kind": "skill",
+    "name": "交通运输行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「交通运输(801170.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「交通运输行业周期专员（SW1）」完成对应场景（交通运输行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-real-estate": {
+    "kind": "skill",
+    "name": "房地产行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「房地产(801180.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「房地产行业周期专员（SW1）」完成对应场景（房地产行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-commercial-trade": {
+    "kind": "skill",
+    "name": "商贸零售行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「商贸零售(801200.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「商贸零售行业周期专员（SW1）」完成对应场景（商贸零售行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-social-services": {
+    "kind": "skill",
+    "name": "社会服务行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「社会服务(801210.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「社会服务行业周期专员（SW1）」完成对应场景（社会服务行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-conglomerates": {
+    "kind": "skill",
+    "name": "综合行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「综合(801230.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「综合行业周期专员（SW1）」完成对应场景（综合行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-building-materials": {
+    "kind": "skill",
+    "name": "建筑材料行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「建筑材料(801710.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「建筑材料行业周期专员（SW1）」完成对应场景（建筑材料行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-construction-decoration": {
+    "kind": "skill",
+    "name": "建筑装饰行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「建筑装饰(801720.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「建筑装饰行业周期专员（SW1）」完成对应场景（建筑装饰行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-power-equipment": {
+    "kind": "skill",
+    "name": "电力设备行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「电力设备(801730.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「电力设备行业周期专员（SW1）」完成对应场景（电力设备行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-defense-military": {
+    "kind": "skill",
+    "name": "国防军工行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「国防军工(801740.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「国防军工行业周期专员（SW1）」完成对应场景（国防军工行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-computers": {
+    "kind": "skill",
+    "name": "计算机行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「计算机(801750.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「计算机行业周期专员（SW1）」完成对应场景（计算机行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-media": {
+    "kind": "skill",
+    "name": "传媒行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「传媒(801760.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「传媒行业周期专员（SW1）」完成对应场景（传媒行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-communications": {
+    "kind": "skill",
+    "name": "通信行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「通信(801770.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「通信行业周期专员（SW1）」完成对应场景（通信行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-banking": {
+    "kind": "skill",
+    "name": "银行行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「银行(801780.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「银行行业周期专员（SW1）」完成对应场景（银行行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-nonbank-financials": {
+    "kind": "skill",
+    "name": "非银金融行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「非银金融(801790.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「非银金融行业周期专员（SW1）」完成对应场景（非银金融行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-automobiles": {
+    "kind": "skill",
+    "name": "汽车行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「汽车(801880.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「汽车行业周期专员（SW1）」完成对应场景（汽车行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-machinery": {
+    "kind": "skill",
+    "name": "机械设备行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「机械设备(801890.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「机械设备行业周期专员（SW1）」完成对应场景（机械设备行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-coal": {
+    "kind": "skill",
+    "name": "煤炭行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「煤炭(801950.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「煤炭行业周期专员（SW1）」完成对应场景（煤炭行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-petroleum-petrochem": {
+    "kind": "skill",
+    "name": "石油石化行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「石油石化(801960.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「石油石化行业周期专员（SW1）」完成对应场景（石油石化行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-environmental": {
+    "kind": "skill",
+    "name": "环保行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「环保(801970.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「环保行业周期专员（SW1）」完成对应场景（环保行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "sw1-cycle-beauty-care": {
+    "kind": "skill",
+    "name": "美容护理行业周期专员（SW1）",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_industry_classification",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万一级行业最新指数走势补充"
+        ]
+      }
+    ],
+    "purpose": "申万一级行业「美容护理(801980.SI)」专属周期研判 Skill：覆盖供需驱动、大小周期、股价领先月数、选股排序与证伪清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「美容护理行业周期专员（SW1）」完成对应场景（美容护理行业周期专员、申万一级行业周期研判）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万一级行业最新指数走势补充"
+      ]
+    }
+  },
+  "etf-index-valuation-report": {
+    "kind": "skill",
+    "name": "ETF / 指数投价报告（国金 S09）",
+    "category": "基金",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline",
+      "get_economic_series",
+      "get_global_fund_flows",
+      "search_research_reports"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "ETF / 指数投价报告（国金 S09）在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "对照国金 PPTX S09 六章体系，消费 Option-A 统一仓与 research-wiki 生成 ETF/宽基与行业指数投价报告。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「ETF / 指数投价报告（国金 S09）」完成对应场景（ETF 指数投价报告、宽基与行业估值分位报告）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "ETF / 指数投价报告（国金 S09）在线行情与数据补充"
+      ]
+    }
+  },
+  "fund-six-module-analysis": {
+    "kind": "skill",
+    "name": "基金 6 模块深度分析（国金 S10）",
+    "category": "基金",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_fund_detail",
+      "get_fund_kline",
+      "get_global_fund_flows",
+      "search_research_reports"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "基金 6 模块深度分析（国金 S10）在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "对照国金 PPTX S10 六大模块框架，基于本地 PIT 基金仓/DataHub 与知识图谱输出公募基金深度分析。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「基金 6 模块深度分析（国金 S10）」完成对应场景（基金 6 模块深度分析、基金持仓与风格归因报告）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "基金 6 模块深度分析（国金 S10）在线行情与数据补充"
+      ]
+    }
+  },
+  "stock-review": {
+    "kind": "skill",
+    "name": "个股 7 章深度复盘（国金 S11）",
+    "category": "公司",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_profile",
+      "get_stock_kline",
+      "get_stock_financials",
+      "get_stock_holders_events",
+      "get_stock_board",
+      "search_announcements"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "个股 7 章深度复盘（国金 S11）在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "对照国金 PPTX S11 七章深度复盘体系，打通统一仓行情/财报/龙虎榜/威科夫/大师评分与 research-wiki Era 链。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「个股 7 章深度复盘（国金 S11）」完成对应场景（个股 7 章深度复盘、个股多维历史复盘）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "个股 7 章深度复盘（国金 S11）在线行情与数据补充"
+      ]
+    }
+  },
+  "earnings-comment": {
+    "kind": "skill",
+    "name": "财报业绩点评（国金 S12）",
+    "category": "公司与业绩",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_financials",
+      "search_announcements",
+      "get_earnings_transcript",
+      "read_research_report"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "财报业绩点评（国金 S12）在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "对照国金 PPTX S12 业绩点评框架，严守 PIT 披露日期并对接公告龙虎榜、research-wiki 与 Excel 三表底稿。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「财报业绩点评（国金 S12）」完成对应场景（财报业绩点评、业绩超预期与盈利预测调整）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "财报业绩点评（国金 S12）在线行情与数据补充"
+      ]
+    }
+  },
+  "indicator-kdj": {
+    "kind": "skill",
+    "name": "KDJ(9,3,3) 纯单指标实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "KDJ(9,3,3) 纯单指标实证在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "纯粹从 KDJ(9,3,3) 低位金叉、高位钝化与 J 值极端背离评估短线赔率与牛熊边界。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「KDJ(9,3,3) 纯单指标实证」完成对应场景（F5 单指标纯视角诊断）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "KDJ(9,3,3) 纯单指标实证在线行情与数据补充"
+      ]
+    }
+  },
+  "indicator-rsi": {
+    "kind": "skill",
+    "name": "RSI(6,12,24) 强弱指标纯视角实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "RSI(6,12,24) 强弱指标纯视角实证在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "纯粹从 RSI(6,12,24) 超买超卖区、顶底背离与中轴 50 强弱分水岭诊断趋势动能。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「RSI(6,12,24) 强弱指标纯视角实证」完成对应场景（F5 单指标纯视角诊断）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "RSI(6,12,24) 强弱指标纯视角实证在线行情与数据补充"
+      ]
+    }
+  },
+  "indicator-bias": {
+    "kind": "skill",
+    "name": "BIAS(6,12,24) 乖离率纯视角实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "BIAS(6,12,24) 乖离率纯视角实证在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "纯粹从股价偏离均线的正负乖离率历史分位识别短期过热回归与恐慌超跌反抽。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「BIAS(6,12,24) 乖离率纯视角实证」完成对应场景（F5 单指标纯视角诊断）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "BIAS(6,12,24) 乖离率纯视角实证在线行情与数据补充"
+      ]
+    }
+  },
+  "indicator-ma-ribbon": {
+    "kind": "skill",
+    "name": "均线簇 MA5–250 纯视角实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "均线簇 MA5–250 纯视角实证在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "纯粹从 MA5/10/20/60/120/250 多空排列、粘合发散与回踩支撑评估中长期趋势结构。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「均线簇 MA5–250 纯视角实证」完成对应场景（F5 单指标纯视角诊断）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "均线簇 MA5–250 纯视角实证在线行情与数据补充"
+      ]
+    }
+  },
+  "indicator-obv": {
+    "kind": "skill",
+    "name": "OBV 能量潮纯视角实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "OBV 能量潮纯视角实证在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "纯粹从 OBV 能量潮先行创新高与量价背离识别主力隐蔽吸筹与高位派发。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「OBV 能量潮纯视角实证」完成对应场景（F5 单指标纯视角诊断）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "OBV 能量潮纯视角实证在线行情与数据补充"
+      ]
+    }
+  },
+  "indicator-vr-volume-ratio": {
+    "kind": "skill",
+    "name": "VR(26) 成交量变异率纯视角实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "VR(26) 成交量变异率纯视角实证在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "纯粹从 VR 成交量变异率低位枯竭区（<70）与过热警戒区（>350）判断交投冷热极值。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「VR(26) 成交量变异率纯视角实证」完成对应场景（F5 单指标纯视角诊断）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "VR(26) 成交量变异率纯视角实证在线行情与数据补充"
+      ]
+    }
+  },
+  "indicator-ema-expma": {
+    "kind": "skill",
+    "name": "EXPMA(12,50) 指数平滑均线实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "EXPMA(12,50) 指数平滑均线实证在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "纯粹从 EXPMA 金叉/死叉与快慢线斜率过滤震荡假突破并跟踪机构趋势段。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「EXPMA(12,50) 指数平滑均线实证」完成对应场景（F5 单指标纯视角诊断）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "EXPMA(12,50) 指数平滑均线实证在线行情与数据补充"
+      ]
+    }
+  },
+  "indicator-dmi-adx": {
+    "kind": "skill",
+    "name": "DMI / ADX(14) 趋势强度纯视角实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "DMI / ADX(14) 趋势强度纯视角实证在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "纯粹从 +DI/-DI 交叉与 ADX 趋势强度阈值区分单边主升段与无趋势电风扇箱体。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「DMI / ADX(14) 趋势强度纯视角实证」完成对应场景（F5 单指标纯视角诊断）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "DMI / ADX(14) 趋势强度纯视角实证在线行情与数据补充"
+      ]
+    }
+  },
+  "indicator-cci": {
+    "kind": "skill",
+    "name": "CCI(14) 顺势指标纯视角实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "CCI(14) 顺势指标纯视角实证在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "纯粹从 CCI 突破 +100 强势加速区与跌破 -100 超跌拐点捕捉极端波段起爆。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「CCI(14) 顺势指标纯视角实证」完成对应场景（F5 单指标纯视角诊断）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "CCI(14) 顺势指标纯视角实证在线行情与数据补充"
+      ]
+    }
+  },
+  "indicator-wr-williams": {
+    "kind": "skill",
+    "name": "WR(10,6) 威廉指标纯视角实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "WR(10,6) 威廉指标纯视角实证在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "纯粹从威廉指标高位钝化与 80–100 冰点反抽定位短线择时窗口。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「W&R(10,6) 威廉指标纯视角实证」完成对应场景（F5 单指标纯视角诊断）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "WR(10,6) 威廉指标纯视角实证在线行情与数据补充"
+      ]
+    }
+  },
+  "indicator-atr-volatility": {
+    "kind": "skill",
+    "name": "ATR(14) 真实波幅与动态止损实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "ATR(14) 真实波幅与动态止损实证在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "纯粹从 ATR 真实波幅收敛识别变盘前夜，并基于 2×ATR 动态设定防洗盘止损位。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「ATR(14) 真实波幅与动态止损实证」完成对应场景（F5 单指标纯视角诊断）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "ATR(14) 真实波幅与动态止损实证在线行情与数据补充"
+      ]
+    }
+  },
+  "indicator-psy-emotion": {
+    "kind": "skill",
+    "name": "PSY(12,6) 心理线情绪纯视角实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "PSY(12,6) 心理线情绪纯视角实证在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "纯粹从 PSY 心理线极高（>=75）与极低（<=25）定位短期群体情绪过热或冰点。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「PSY(12,6) 心理线情绪纯视角实证」完成对应场景（F5 单指标纯视角诊断）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "PSY(12,6) 心理线情绪纯视角实证在线行情与数据补充"
+      ]
+    }
+  },
+  "pattern-vcp-volatility-contraction": {
+    "kind": "skill",
+    "name": "VCP 波动率逐级收敛突破实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "VCP 波动率逐级收敛突破实证在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "专注识别第二阶段多头趋势中的 VCP 波动率收敛（振幅与量能逐级递减）放量突破买点与失败止损边界。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「VCP 波动率逐级收敛突破实证」完成对应场景（VCP 波动率收敛突破）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "VCP 波动率逐级收敛突破实证在线行情与数据补充"
+      ]
+    }
+  },
+  "pattern-cup-and-handle-breakout": {
+    "kind": "skill",
+    "name": "杯柄形态与 250 日新高突破实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "杯柄形态与 250 日新高突破实证在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "专注检验杯柄结构与一年平台新高突破在非熊市、低上方套牢盘条件下的历史胜率与盈亏比。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「杯柄形态与 250 日新高突破实证」完成对应场景（杯柄形态突破）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "杯柄形态与 250 日新高突破实证在线行情与数据补充"
+      ]
+    }
+  },
+  "pattern-limit-up-first-board-rebound": {
+    "kind": "skill",
+    "name": "长横盘试盘涨停与首板反包实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline",
+      "get_stock_board"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "长横盘试盘涨停与首板反包实证在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "专注区分底部缩量长横盘试盘涨停（主力建仓激活）与高位缩量一字/烂板派发陷阱，严格遵守 T+1 与一字板买不进约束。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「长横盘试盘涨停与首板反包实证」完成对应场景（试盘涨停识别）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "长横盘试盘涨停与首板反包实证在线行情与数据补充"
+      ]
+    }
+  },
+  "pattern-top-distribution-warning": {
+    "kind": "skill",
+    "name": "顶部派发与 A 杀预警形态实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline",
+      "get_stock_flow_margin"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "顶部派发与 A 杀预警形态实证在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "专注识别高位天量滞涨、长上影墓碑线、断板巨阴与获利盘 >=90% 放量派发信号，触发强制锁利与移动止盈。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「顶部派发与 A 杀预警形态实证」完成对应场景（顶部派发预警）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "顶部派发与 A 杀预警形态实证在线行情与数据补充"
+      ]
+    }
+  },
+  "quant-multifactor-ic-cne6-audit": {
+    "kind": "skill",
+    "name": "日周频多因子 IC 与 CNE6 中性化审计",
+    "category": "因子研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "search_quant_factors",
+      "get_quant_factor_values",
+      "get_risk_model",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "日周频多因子 IC 与 CNE6 中性化审计在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "执行全市场横截面 IC/RankIC/ICIR、分层单调性、SW1+市值+CNE6 风格中性化及带空仓阴影净值检验，剔除伪 Alpha。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「日周频多因子 IC 与 CNE6 中性化审计」完成对应场景（多因子 IC 中性化审计）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "日周频多因子 IC 与 CNE6 中性化审计在线行情与数据补充"
+      ]
+    }
+  },
+  "quant-paper-six-step-reproduction": {
+    "kind": "skill",
+    "name": "金工研报与量化论文六步 PIT 复现",
+    "category": "因子研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "search_quant_papers",
+      "search_quant_factors",
+      "get_risk_model"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "金工研报与量化论文六步 PIT 复现在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "按六步复现流水线（公式抽取→标准仓映射→IC/分层→CNE6 中性化→quant_audit R1-R10 门禁→上架/避坑库）独立复现金工研报与前沿论文。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「金工研报与量化论文六步 PIT 复现」完成对应场景（金工论文六步复现）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "金工研报与量化论文六步 PIT 复现在线行情与数据补充"
+      ]
+    }
+  },
+  "strategy-dynamic-framework-meta-regime": {
+    "kind": "skill",
+    "name": "Meta-Regime 动态常胜框架调度器",
+    "category": "研究框架",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_macro_allocation_signals",
+      "get_index_kline",
+      "get_quant_portfolios_signals"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "Meta-Regime 动态常胜框架调度器在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "每日/每周诊断大盘土壤（牛/震荡/熊、电风扇速度、泡沫温度、风格跷跷板），自动输出激活顺风框架权重与红灯强制休眠清单。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「Meta-Regime 动态常胜框架调度器」完成对应场景（Meta-Regime 动态框架调度）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "Meta-Regime 动态常胜框架调度器在线行情与数据补充"
+      ]
+    }
+  },
+  "strategy-portfolio-risk-budget-and-journal": {
+    "kind": "skill",
+    "name": "组合风险预算器与交易决策复盘账本",
+    "category": "研究框架",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_risk_metrics",
+      "get_industry_classification",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "组合风险预算器与交易决策复盘账本在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "执行行业上限、主题相关性防假分散、风格偏离、流动性容量与月度回撤熔断，并记录 7 维快照与止损位自动复盘滑点与纪律违背。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「组合风险预算器与交易决策复盘账本」完成对应场景（组合级风险预算约束）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "组合风险预算器与交易决策复盘账本在线行情与数据补充"
+      ]
+    }
+  },
+  "macro-liquidity-ipo-drain-monitor": {
+    "kind": "skill",
+    "name": "宏观流动性、社融与 IPO 抽血监测",
+    "category": "宏观与资产",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_economic_series",
+      "get_global_fund_flows",
+      "get_macro_allocation_signals"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "宏观流动性、社融与 IPO 抽血监测在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "跟踪 M1-M2 剪刀差、社融脉冲、中美利差、IPO/再融资抽血与南向资金分流，严守月度官方发布滞后（DQ5_MACRO_LAG）。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「宏观流动性、社融与 IPO 抽血监测」完成对应场景（宏观流动性与抽血监测）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "宏观流动性、社融与 IPO 抽血监测在线行情与数据补充"
+      ]
+    }
+  },
+  "flow-institutional-and-northbound-tracking": {
+    "kind": "skill",
+    "name": "机构持仓、北向与股东筹码集中追踪",
+    "category": "市场",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_holders_events",
+      "get_stock_flow_margin",
+      "get_stock_board"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "机构持仓、北向与股东筹码集中追踪在线行情与数据补充"
+        ]
+      }
+    ],
+    "purpose": "基于严格公告日 PIT 股东户数变化、十大流通股东（国家队/社保/北向/公募/险资）打标与龙虎榜机构席位评估筹码定价权。",
+    "materials": "研究问题、对应标的/行业代码与本地标准仓或 DataHub 可用数据。",
+    "example": "请调用「机构持仓、北向与股东筹码集中追踪」完成对应场景（机构持仓与股东筹码追踪）的严格 PIT 研判。",
+    "output": "结构化 PIT 结论、核心指标口径、操作纪律与证伪条件清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）与排雷硬红线；外置仓或在线数据源缺失时诚实降级标注。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "机构持仓、北向与股东筹码集中追踪在线行情与数据补充"
+      ]
+    }
   }
 }
 ```

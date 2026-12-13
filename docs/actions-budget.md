@@ -801,3 +801,5 @@ A 股 MCP 工具拆分新增的八个参考页登记在 `documentation_paths()`�
 > **2026-12-11（固定报告工作台与外部 Harness 编排 PR 3）：`scripts/select_ci_pytest_shard.py` 登记新增 `test_report_workflow_external_harness.py`（`FULL_CI_SELECTORS` 303 → 304），`scripts/ci_scope.py` 补充精确映射，复用既有 4 路分片拓扑，不新增 job、runner、依赖或超时。**
 > **2026-12-13（多用户治理/安全审计/统一日历与全站 UI 精修）：`scripts/select_ci_pytest_shard.py` 登记新增 9 份测试模块（`FULL_CI_SELECTORS` 304 → 313），`scripts/ci_scope.py` 补充 `discovery/` 与 `mcp_facade/` 直接导入映射，复用既有 4 路分片拓扑，不新增 job、runner、依赖或超时。**
 > **2026-12-13（Track C Phase C1）：`scripts/select_ci_pytest_shard.py` 登记新增 `tests/research_web/test_research_wiki_v2.py`（`FULL_CI_SELECTORS` 314 → 315），`scripts/ci_scope.py` 补充 `llm_wiki/`、`research_skills/`、`pdf_batch_intake.py` 与 `tests/unit/test_pdf_batch_intake.py` 映射，复用既有 4 路分片拓扑，不新增 job、runner、依赖或超时。**
+
+> **2026-12-13（V2 Track D M5+M6）：`scripts/select_ci_pytest_shard.py` 登记新增 `tests/research_web/test_v2_track_d_skills_mcp_and_ops.py`（`FULL_CI_SELECTORS` 318 → 319），`scripts/ci_scope.py` 补充量化/框架/运维模块映射，全部新增单测支持 `RWB_RESEARCH_LAKE_ROOT=/dev/null/no-workdisk` 离线秒跑，复用既有 4 路分片拓扑，不新增 job、runner、依赖或超时。**

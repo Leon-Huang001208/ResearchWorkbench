@@ -1044,3 +1044,5 @@ FinGPT 完整前端只接收固定 client 的短期一次性身份交换，真�
 > **2026-12-11（多租户网关防攻击与防爬盾 `multiuser/security.py`）：仅在直连 peer 属于 `RWB_TRUSTED_PROXY_IPS` 时解析最右侧非受信任 `X-Forwarded-For`/`X-Real-IP` 防伪造绕过；登录接口按 IP（15 次/分）限流并按归一化账号指纹（SHA-256 前 12 位，日志不记密码或原始输入）实施 5 次锁 5 分钟 / 10 次锁 30 分钟渐进锁定；无效 Bearer PAT 高频尝试自动封禁 IP 10 分钟；常见漏洞探测路径与恶意扫描器/搜索引擎爬虫 UA 提前拦截且绝不唤醒租户后端；已登录账号区分静态资源独立高突发通道（`/static/`、`/server-static/` 1800/分、突发 400）、常规 API（600/分、突发 150）、数据密集端点（120/分 + 5 分钟高频审计日志 `security_high_volume_data_access`）与本机桥接独立通道（180/分），全内存表有界上限防 OOM。**
 
 > **2026-12-11-r2（非主租户独立凭据目录）：`multiuser/runtime.py` 为每个非主租户创建 `users/<user_id>/credentials`（`0o700`，位于 `research-web/` 数据目录之外）并注入 `RESEARCH_CREDENTIAL_HOME`，避免多租户后台进程触碰宿主机 macOS Keychain 或跨租户混用凭据。**
+
+> **2026-12-13（V2 Track D M5+M6）：`mcp_facade/pit_research_bridge.py` 维持纯标准库 `mode=ro` 只读查询与缺湖 fail-closed；`mcp_facade/harness.py` 对新增 PIT 工具整数参数实施严格类型校验（拒绝 `null`/`bool`）；`scripts/pit_lake_schedule.py` 硬编码禁止向 `~/Library/LaunchAgents/` 写入或调用 `launchctl`（`MANUAL_REQUIRED`）；`research_engine/ops/decay_monitor.py` 外部推送严格保持 `dry_run / MANUAL_REQUIRED`，零凭据落盘。**

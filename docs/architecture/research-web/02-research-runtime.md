@@ -965,3 +965,5 @@ AlphaDesk 会话由 Host 管理任务状态和独立报告验收。进程重启�
 > **2026-12-11（情报中心与深度研报检索升级 PR 2）：`api_parameter_docs.py` 补全 `/api/research/discovery/research-docs*` 与 `/research-charts*` 11 个查询参数中文说明并同步 `api-reference.json`（477 操作 / 472 参数），未改变运行时进程与安全边界。**
 > **2026-12-11（固定报告工作台与外部 Harness 编排 PR 3）：`report_workflows/external_harness.py` 与 `api_parameter_docs.py` 补全固定报告外部派发/认领/产物归档/审阅契约及 8 个查询/路径参数中文说明，同步 `api-reference.json`（492 操作），未改变进程拓扑与安全边界。**
 > **2026-12-13（Harness 客户端遥测与多租户运行池治理）：`mcp_facade/harness.py` 记录清洗后的外部客户端标识与最近调用时间，配合非主租户独立凭据目录与空闲休眠治理，不改变既有运行时进程模型与安全边界。**
+
+> **2026-12-13（V2 Track D M5+M6）：`app/research_web/quant_audit/gate.py` 新增标准库结构化日志回退以兼容离线研究湖 venv 独立审计；`mcp_facade/harness.py` 挂载 2 个只读 PIT 工具并严格校验整数入参；`capabilities/institute.py` 升级 `resolve_specialist_committee` 为 `bounded_specialist_committee_v2_sw31`（覆盖 31 申万一级行业，严格保持单 Agent `<= 3` 项 Skill），不改变既有进程拓扑与运行时安全边界。**

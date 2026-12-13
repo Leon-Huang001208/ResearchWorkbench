@@ -3914,8 +3914,9 @@ Imports:
 Functions:
 - `_keyword_matches`
 - `_best_industry_route`
+- `_best_sw31_route`
 - `resolve_specialist_committee`
-  - Select a bounded multi-agent committee (1 industry + 4 micro + macro/strategy/verdict).
+  - Select a bounded multi-agent committee (1 SW31+group industry + 4 micro + macro/strategy/verdict).
 - `resolve_institute_metadata`
   - Return canonical institute group, Swarm scope, and catalog visibility metadata.
 
@@ -4313,6 +4314,8 @@ Functions:
 - `_workflow_package`
 - `_empirical_institute_packages`
   - Publish the 17 empirical-institute PIT skills bundled with the product.
+- `_atomic_institute_packages`
+  - Publish the 57 Track D atomic skills (31 SW1 + 4 GJ reports + 12 F5 + 10 thematic).
 - `seed_packages`
 - `_method_package`
 
@@ -11486,6 +11489,12 @@ Functions:
   - Query 31 SW1 industry latest momentum/trends + commodity cycle lead-lag playbook summary.
 - `pit_wisdom_audit`
   - Query verified broker reports, 33 investment masters, 10 classic books, and XHS social KOL audit cards.
+- `_read_meta_regime_schedule_from_conn`
+  - Pure-stdlib reader for latest Meta-Regime dynamic framework schedule.
+- `pit_dynamic_frameworks`
+  - Read curated evergreen frameworks, Kill-Switch ablation & Meta-Regime schedule from PIT lake.
+- `pit_quant_factors`
+  - Read evaluated daily/weekly quant factor shelf from `quant_factor_catalog`.
 
 
 ## `app/research_web/mcp_facade/read_policy.py`
@@ -13909,14 +13918,17 @@ Module docstring:
 
 Imports:
 - `__future__`
-- `core.observability`
 - `dataclasses`
 - `datetime`
 - `json`
+- `logging`
 - `pathlib`
 - `typing`
 
 Classes:
+- `_StdlibStructLogger`
+  - Minimal fallback logger when quant_audit runs inside the standalone offline lake venv.
+  - methods: __init__, info, warning
 - `OosAlreadyReleasedError`
   - Raised when an agent attempts to re-read or repeatedly tune against OOS results.
 - `StrategySpec`
@@ -29800,6 +29812,39 @@ Functions:
   - Run the full derived state rebuild after re-ingestion.
 - `run_smoke_validation`
   - Run end-to-end smoke validation after recovery.
+- `main`
+
+
+## `scripts/pit_lake_schedule.py`
+
+Module docstring:
+> V2-6.1: Mac mini L0 / L1 / L2 multi-frequency automated operations scheduler & launchd template generator.
+
+Imports:
+- `__future__`
+- `argparse`
+- `json`
+- `logging`
+- `os`
+- `pathlib`
+- `plistlib`
+- `research_engine`
+- `research_engine.ingest.lake_store`
+- `research_engine.ops.decay_monitor`
+- `sqlite3`
+- `sys`
+- `typing`
+
+Functions:
+- `resolve_wiki_root`
+- `run_intraday_l0`
+  - Tier 1 (0 Token): Check open trade_decision_journal positions against latest stop-loss & veto flags.
+- `run_daily_post_close`
+  - Tier 2 (1x/day after market close): L0 sync/DQ/screen -> L1 hard-budgeted 1-Hop -> L2 capped selection.
+- `run_weekend_dag`
+  - Tier 3 (1x/week): One-way DAG audit, wiki_index.sqlite integrity, live charts check, Decay & Brief.
+- `render_launchd_plist_templates`
+  - Render standard macOS launchd plist templates into `output_dir` (NEVER installs to ~/Library/LaunchAgents).
 - `main`
 
 

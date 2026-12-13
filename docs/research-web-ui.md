@@ -1091,3 +1091,5 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 - **2026-12-11（固定报告双栏工作台 PR 3）**：独立拆分 `styles/reports.css`，重构 `ReportsWorkspace.tsx` 双栏体验（统一无放大镜搜索框、行内新建/改名、拖拽排序、二次确认删除、顶栏固定 `报告 / 固定报告`、页内缓存零刷新切换），抽离 `createReportPageController` 至 `report-operations.mjs` 以保持 `app.mjs <= 256 KiB`。
 
 <!-- sync-note 2026-12-11-r2: 非主租户首次无深链登录且本机数据源未连接时，`app.mjs` 每会话自动落地 `#/account` 完成启动包与令牌配置；`discovery.mjs`、`IntelWorkspace.tsx` 与 `global-quick-search.mjs` 对 `local_data_bridge_offline` 提供温和引导与 `#/account` 直达入口。 -->
+
+<!-- sync-note 2026-12-13-track-d: 能力目录新增 57 项原子 Skill（31 申万一级行业周期 + 4 国金 S09–S12 报告 + 12 F5 单指标 + 10 专题，总公开 Skill 达 143 项，179 项内建能力包），同步刷新文档中心静态索引与能力 UI 合同测试；全站 UI 视觉样式与令牌零改动。 -->

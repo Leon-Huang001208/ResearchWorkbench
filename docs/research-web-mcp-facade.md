@@ -201,3 +201,5 @@ issuer/resource、旧授权、批准选材或四项冻结工具。Doctor 只显�
 > **2026-12-11（通用个人令牌默认永久有效）：`POST /api/server/me/mcp-tokens` 与 `HarnessTokenStore.create_token` 在未传 `ttl_days` 时默认签发永久有效令牌（`expires_at=None`，改密或停用账号仍自动失效），同时用于本机数据源桥接与 `/mcp/harness` 接入。**
 > **2026-12-11（固定报告工作流外部 Harness MCP 接入 PR 3）：`mcp_facade/backend.py` 与 `mcp_facade/tools.py` 同步支持外部 Codex / Harness Agent 巡检到期报告、获取执行简报、认领/回报进度与提交产物，沿用既有认证、scope 与安全边界。**
 > **2026-12-13（Harness 客户端接入遥测）：`mcp_facade/harness.py` 为 `mcp_api_tokens` 补充清洗后的 `last_client_hint` 与 `last_harness_at` 遥测字段，供账号页展示已接入的外部客户端标识，不改变既有 OAuth scope 与只读权限边界。**
+
+> **2026-12-13（V2 Track D M5+M6）：入站 `/mcp/harness` 新增 2 个只读 PIT 工具 `rwb_pit_dynamic_frameworks` 与 `rwb_pit_quant_factors`（`pit_research_bridge.py` 纯 stdlib `mode=ro` 只读查询，同步丰富 `pit_allocate` 与 `pit_diagnose_stock` 的 `meta_regime_schedule`），严格校验整数参数拒绝 `null`/`bool`，沿用既有 OAuth scope 与只读权限边界。**

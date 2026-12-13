@@ -61,12 +61,13 @@ function productCapabilityFixture() {
     'import json, tempfile',
     'from pathlib import Path',
     'from app.research_web.capabilities.catalog import CapabilityCatalog',
+    'from app.research_web.capabilities.institute import ATOMIC_INSTITUTE_SLUGS',
     'from app.research_web.capabilities.seeds import RECEIPT_GATED_SKILLS, SKILL_SPECS',
     'from app.research_web.capabilities.pack_resources import PACK_NAMES',
     'from app.research_web.capabilities.scenario_method_packages import METHODS, METHOD_VERSION',
     'with tempfile.TemporaryDirectory(prefix="rwb-ui-capabilities-") as directory:',
     '    catalog = CapabilityCatalog(Path(directory))',
-    '    payload = {"items": catalog.list(kind="skill")["items"], "expected_skill_count": len(SKILL_SPECS) + len(PACK_NAMES) + len(METHODS), "baseline_skill_ids": sorted([row["slug"] for row in SKILL_SPECS] + ["research-pack-" + key for key in PACK_NAMES]), "owned_method_ids": sorted(METHODS), "owned_method_version": METHOD_VERSION, "receipt_gated": sorted(RECEIPT_GATED_SKILLS)}',
+    '    payload = {"items": catalog.list(kind="skill")["items"], "expected_skill_count": len(SKILL_SPECS) + len(PACK_NAMES) + len(METHODS), "baseline_skill_ids": sorted([row["slug"] for row in SKILL_SPECS] + ["research-pack-" + key for key in PACK_NAMES]), "atomic_institute_ids": sorted(ATOMIC_INSTITUTE_SLUGS), "owned_method_ids": sorted(METHODS), "owned_method_version": METHOD_VERSION, "receipt_gated": sorted(RECEIPT_GATED_SKILLS)}',
     `    print(${JSON.stringify(marker)} + json.dumps(payload, ensure_ascii=False))`,
   ].join('\n');
   const result = spawnSync(projectPython(), ['-c', script], {
@@ -256,20 +257,23 @@ test('capability center renders every built-in Skill and disables receipt-gated 
     'pattern-long-flat-and-breakout-library',
     'sector-divergence-recovery',
   ];
+  const atomicInstituteIDs = fixture.atomic_institute_ids || [];
+  assert.equal(atomicInstituteIDs.length, 57);
   const coreIDs = builtinResearchSkills
     .filter(item => !investors.includes(item) && !ownedIDs.includes(item.id))
     .map(item => item.id)
     .sort();
   assert.deepEqual(
     coreIDs,
-    [...fixture.baseline_skill_ids, ...marketAnalysisIDs, ...empiricalInstituteIDs].sort(),
+    [...fixture.baseline_skill_ids, ...marketAnalysisIDs, ...empiricalInstituteIDs, ...atomicInstituteIDs].sort(),
   );
   assert.equal(
     builtinResearchSkills.length,
     fixture.expected_skill_count +
       investors.length +
       marketAnalysisIDs.length +
-      empiricalInstituteIDs.length,
+      empiricalInstituteIDs.length +
+      atomicInstituteIDs.length,
   );
   assert.equal(new Set(builtinResearchSkills.map(item => item.id)).size, builtinResearchSkills.length);
   assert.equal(builtinResearchSkills.every(item => item.kind === 'skill' && item.builtin), true);

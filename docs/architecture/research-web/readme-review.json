@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "根目录 README.md 已涵盖 Research Web 工作台、知识库/研报摄入、逻辑模块、能力中心与研究所技能体系。本轮 V2 Track C-P2 在既有 research_skills/finboard/frameworks/framework_evolution/model_updater/quant_audit 与 research_engine/knowledge 边界内完成 Option-A 统一仓改接、国金 PPTX 四大报告透明重写、多入口摄入管道、研报图表四要素与活图表引擎、4 套标准 Excel 模板及小红书 157 博主 PIT 打假红黑榜，未改变产品定位、公开安装入口、依赖锁、HTTP 路由或运行拓扑，无需修改 README.md。",
-  "reason": "2026-12-13 复核 README.md 与 V2 Track C-P2（V2-3.2b～V2-3.8）交付保持一致。"
+  "summary": "根目录 README.md 已涵盖 Research Web 工作台、知识库/研报摄入、逻辑模块、能力中心与研究所技能体系。本轮 Wave 3 Track D（M5 + M6）在既有 research_engine/{quant,frameworks,backtest,knowledge,ops,reporting,cli}、app/research_web/{capabilities,skills/atomic-institute,mcp_facade,quant_audit} 与 scripts/pit_lake_schedule.py 边界内完成日周频多因子评测货架、金工论文六步复现、22->9 动态常胜框架与 Meta-Regime 调度器、组合风险预算器与交易复盘账本、31 申万行业/百级原子 Skill 矩阵、22 经典著作 PIT 蒸馏、5 册手册与仪表盘 V2 及 Mac mini L0/L1/L2 分频运维模板，未改变产品定位、公开安装入口、依赖锁、HTTP 写路由或常驻拓扑，无需修改 README.md。",
+  "reason": "2026-12-13 复核 README.md 与 Wave 3 Track D（V2-5.1～V2-6.3）交付保持一致。"
 }
