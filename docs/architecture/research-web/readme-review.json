@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "根目录 README.md 已涵盖 Research Web 工作台、DataHub 统一数据调度与本地标准化存储能力。本轮 V2 Track A-P1（M1）在 research_engine/ingest/ 与 app/research_web/local_store/、app/research_web/datahub/ 落地统一本地数据仓（DuckDB+Parquet 19+6 张标准表）、DQ 6 道防毒门与 DataHub 本地读穿缓存，未改变产品定位、公开安装入口、依赖锁或运行拓扑，无需修改 README.md。",
-  "reason": "2026-12-13 复核 README.md 与 V2 Track A-P1（M1）统一本地标准仓、DQ 防毒门及 DataHub 本地读穿交付保持一致。"
+  "summary": "根目录 README.md 已涵盖 Research Web 工作台、知识库/研报摄入、能力中心与研究所技能体系。本轮 V2 Track C-P1 在既有 app/research_web/llm_wiki/、app/research_web/research_skills/ 与 research_engine/knowledge/ 边界内升级防雪崩知识图谱内核（research-wiki V2）、本地零云端 PDF/纪要摄入器与 1,896 份历史研报 L0 批处理转档，未改变产品定位、公开安装入口、依赖锁或运行拓扑，无需修改 README.md。",
+  "reason": "2026-12-13 复核 README.md 与 V2 Track C-P1 research-wiki V2 图谱内核、国金 19 分包评审及 L0 PDF 批处理交付保持一致。"
 }
