@@ -4663,6 +4663,864 @@
         "金融与地产多期财报在线拉取"
       ]
     }
+  },
+  "macro-bubbles-crises-liquidity": {
+    "kind": "skill",
+    "name": "宏观四周期与流动性危机实证",
+    "category": "宏观与资产",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_economic_series",
+      "get_index_kline",
+      "get_macro_allocation_signals"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "实时跨市场指数与 ERP 序列补充"
+        ]
+      }
+    ],
+    "purpose": "整合康波/库兹涅茨/朱格拉/基钦四周期、ERP 股债性价比、泡沫温度计与流动性枯竭实证。",
+    "materials": "研究时点、宽基/利率/社融/IPO 节奏及外置 PIT 市场状态。",
+    "example": "当前 A 股是否处于泡沫过热或流动性抽血阶段？总仓位应锁定在什么上限？",
+    "output": "宏观四周期定位、泡沫温度与流动性结论、仓位硬约束与证伪条件。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）统计口径；外置 PIT 仓与在线数据按账号可用性自动降级，统计概率仅供投研参考。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "实时跨市场指数与 ERP 序列补充"
+      ]
+    }
+  },
+  "l1-l3-asset-allocation-and-fan-shield": {
+    "kind": "skill",
+    "name": "L1–L3 大类配置与电风扇降频实证",
+    "category": "宏观与资产",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_index_kline",
+      "get_macro_allocation_signals",
+      "get_global_fund_flows"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "实时核心宽基与黄金国债 ETF 趋势补充"
+        ]
+      }
+    ],
+    "purpose": "基于严格 PIT 全历史扣成本回测的股/债/黄金/现金周频配置与电风扇降频保护。",
+    "materials": "大盘状态、电风扇轮动速度、成长价值跷跷板及三档风险偏好要求。",
+    "example": "当前电风扇速度较高，稳健/平衡/进攻三档组合应如何配置股债金现金比例？",
+    "output": "周频大类配置矩阵、行业轮动频率护栏、衰减监控与调整纪律。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）统计口径；外置 PIT 仓与在线数据按账号可用性自动降级，统计概率仅供投研参考。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "实时核心宽基与黄金国债 ETF 趋势补充"
+      ]
+    }
+  },
+  "flow-hot-money-and-metaphysics": {
+    "kind": "skill",
+    "name": "游资龙虎榜与玄学情绪实证",
+    "category": "市场",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_board",
+      "get_stock_flow_margin",
+      "get_stock_quote"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_activity",
+        "dataset": "fund_flow",
+        "required": false,
+        "omit_sections": [
+          "实时涨停池与龙虎榜资金流补充"
+        ]
+      }
+    ],
+    "purpose": "基于 2015–2026 全市场龙虎榜实证的游资画像与无主线玄学字辈退潮识别。",
+    "materials": "标的龙虎榜明细、流通市值、换手率与同期市场主线宽度。",
+    "example": "该票连续上龙虎榜且伴随题材字辈跟风，当前处于接力发酵还是派发退潮？",
+    "output": "游资资金画像、筹码承接与玄学聚集警报、短线博弈止盈止损纪律。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）统计口径；外置 PIT 仓与在线数据按账号可用性自动降级，统计概率仅供投研参考。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_activity",
+          "dataset": "fund_flow",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "实时涨停池与龙虎榜资金流补充"
+      ]
+    }
+  },
+  "sector-divergence-recovery": {
+    "kind": "skill",
+    "name": "同赛道大跌走势三分法实证",
+    "category": "行业与主题",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline",
+      "get_stock_financials",
+      "get_industry_classification"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "个股回撤区间与同业相对强弱补充"
+        ]
+      }
+    ],
+    "purpose": "针对大幅回撤（>=30%）个股，基于当下 PIT 业绩、估值锚与筹码压制给出强反/死猫跳/阴跌三分概率。",
+    "materials": "回撤区间、最新已披露财报增速、估值分位与上方套牢盘比例。",
+    "example": "该赛道龙头高位回撤 40% 后，更接近强反新高、弱反弹还是持续阴跌？",
+    "output": "三分概率评估、核心区分因子核验与右侧确认/回避清单。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）统计口径；外置 PIT 仓与在线数据按账号可用性自动降级，统计概率仅供投研参考。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "个股回撤区间与同业相对强弱补充"
+      ]
+    }
+  },
+  "industry-cycle-lead-lag": {
+    "kind": "skill",
+    "name": "行业周期股价领先现货实证",
+    "category": "行业与主题",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_commodity_spot",
+      "get_index_kline",
+      "get_industry_classification"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "index_data",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "申万行业与商品主连最新走势补充"
+        ]
+      }
+    ],
+    "purpose": "基于商品期货主连与申万行业全历史交叉相关，量化周期股价领先现货月数与阶段选股锚。",
+    "materials": "目标商品/产业链品种、期货/现货价格与板块指数走势。",
+    "example": "当前铜、锂或生猪价格处于周期什么阶段？股价一般领先现货几个月拐点？",
+    "output": "领先滞后月数实证、周期阶段映射与细分龙头选股锚。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）统计口径；外置 PIT 仓与在线数据按账号可用性自动降级，统计概率仅供投研参考。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "index_data",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "申万行业与商品主连最新走势补充"
+      ]
+    }
+  },
+  "indicator-chip-distribution": {
+    "kind": "skill",
+    "name": "筹码峰分布纯视角实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline",
+      "get_stock_flow_margin"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "最新日线换手率与筹码峰更新"
+        ]
+      }
+    ],
+    "purpose": "纯粹从 RWB F5 筹码峰模型评估获利盘、套牢压制、90% 集中度与筹码出清胜率。",
+    "materials": "个股日线换手序列与当前筹码峰分布快照。",
+    "example": "当前个股上方套牢压制是否过重？筹码集中度是否支持突破？",
+    "output": "筹码获利/套牢/集中度诊断、历史胜率对照与解套抛压警示。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）统计口径；外置 PIT 仓与在线数据按账号可用性自动降级，统计概率仅供投研参考。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "最新日线换手率与筹码峰更新"
+      ]
+    }
+  },
+  "indicator-bollinger-bands": {
+    "kind": "skill",
+    "name": "布林带 BOLL(20,2) 纯视角实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "最新日线布林带轨道重算"
+        ]
+      }
+    ],
+    "purpose": "纯粹从 BOLL(20,2) 带宽缩口变盘、开口加速、中轨支撑与下轨阴跌评估历史胜率。",
+    "materials": "个股日线收盘序列及 BOLL(20,2) 轨道位置。",
+    "example": "该股布林带极度缩口后放量站上中轨，牛熊不同环境下的历史胜率如何？",
+    "output": "布林轨道形态归类、不同大盘环境下的胜率/盈亏比与风控位。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）统计口径；外置 PIT 仓与在线数据按账号可用性自动降级，统计概率仅供投研参考。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "最新日线布林带轨道重算"
+      ]
+    }
+  },
+  "indicator-macd": {
+    "kind": "skill",
+    "name": "MACD(12,26,9) 纯视角实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "最新日线 MACD 序列重算"
+        ]
+      }
+    ],
+    "purpose": "1:1 复刻 RWB F5 MACD(12,26,9) 参数，量化零轴上二次金叉、水上翻红与水下底背离胜率。",
+    "materials": "个股日线序列与 MACD(12,26,9) 指标状态。",
+    "example": "当前出现零轴上二次金叉，结合大盘状态历史 20/60 日胜率表现如何？",
+    "output": "MACD 纯视角信号诊断、牛/震荡/熊市条件概率与失效边界。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）统计口径；外置 PIT 仓与在线数据按账号可用性自动降级，统计概率仅供投研参考。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "最新日线 MACD 序列重算"
+      ]
+    }
+  },
+  "indicator-kdj-rsi-bias": {
+    "kind": "skill",
+    "name": "KDJ / RSI / BIAS 摆动指标实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "最新日线摆动指标重算"
+        ]
+      }
+    ],
+    "purpose": "1:1 复刻 RWB F5 KDJ(9,3,3)、RSI(6,12,24) 与 BIAS(6,12,24) 量化短线超买超卖边界。",
+    "materials": "个股近期日线序列与摆动指标读数。",
+    "example": "短线连续拉升后 RSI/BIAS 高位钝化，是否触发超买止盈警戒？",
+    "output": "摆动指标极值判定、牛熊适用边界与短线反抽/回调纪律。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）统计口径；外置 PIT 仓与在线数据按账号可用性自动降级，统计概率仅供投研参考。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "最新日线摆动指标重算"
+      ]
+    }
+  },
+  "indicator-ma-ribbon-obv": {
+    "kind": "skill",
+    "name": "均线系统与 OBV/VR 量能实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "最新日线均线簇与 OBV 序列重算"
+        ]
+      }
+    ],
+    "purpose": "1:1 复刻 RWB F5 MA5–250 与 OBV/VR 量能体系，量化均线粘合发散、回踩 MA20 与量能先行胜率。",
+    "materials": "个股日线量价序列与各周期均线排列状态。",
+    "example": "股价回踩 MA20 且 OBV 率先新高，属于有效多头回踩还是假突破？",
+    "output": "均线结构与量能配合诊断、历史胜率对照与破位止损参考。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）统计口径；外置 PIT 仓与在线数据按账号可用性自动降级，统计概率仅供投研参考。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "最新日线均线簇与 OBV 序列重算"
+      ]
+    }
+  },
+  "pattern-long-flat-and-breakout-library": {
+    "kind": "skill",
+    "name": "全谱系 42 形态历史概率库实证",
+    "category": "量化研究",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "最新日线形态触发检测"
+        ]
+      }
+    ],
+    "purpose": "基于严格 PIT 全历史扫描的 42 种底部潜伏、趋势突破、涨停反包与顶部预警形态概率库。",
+    "materials": "个股近期 K 线形态特征或 PIT 触发形态列表。",
+    "example": "长横盘叠加间歇试盘涨停或 VCP 收敛突破，在全市场 PIT 样本中的胜率与盈亏比是多少？",
+    "output": "命中形态概率卡（N/20日与60日胜率/触及成功与失败率/样本外稳定性）与实战规则。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）统计口径；外置 PIT 仓与在线数据按账号可用性自动降级，统计概率仅供投研参考。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "最新日线形态触发检测"
+      ]
+    }
+  },
+  "cycle-ai-semiconductor-optical": {
+    "kind": "skill",
+    "name": "硬科技周期与双链分化实证",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_kline",
+      "get_stock_financials",
+      "get_industry_chain_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "硬科技龙头行情与中观景气补充"
+        ]
+      }
+    ],
+    "purpose": "硬科技周期与海外链/国产链分化实证（半导体/存储/光模块/AI），量化资本开支与股价领先关系。",
+    "materials": "硬科技细分环节、龙头财报与产业链景气指标。",
+    "example": "光模块与国产半导体当前处于哪一阶段？海外算力链与国产替代链如何分化？",
+    "output": "硬科技周期阶段定位、双链景气对比与核心观察/证伪指标。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）统计口径；外置 PIT 仓与在线数据按账号可用性自动降级，统计概率仅供投研参考。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "硬科技龙头行情与中观景气补充"
+      ]
+    }
+  },
+  "cycle-energy-materials-lithium": {
+    "kind": "skill",
+    "name": "能源与中游材料周期实证",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_commodity_spot",
+      "get_stock_kline",
+      "get_stock_financials"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "能源材料现货与标的走势补充"
+        ]
+      }
+    ],
+    "purpose": "能源与中游材料周期实证（原油/煤炭/钢铁/碳酸锂），结合期货与股价领先关系指导阶段选股。",
+    "materials": "能源/材料品种价格、库存/资本开支与代表龙头行情。",
+    "example": "碳酸锂与煤炭当前分别处于周期底部的产能出清还是盈利扩张期？",
+    "output": "品种周期定位、股价领先窗口与阶段选股纪律。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）统计口径；外置 PIT 仓与在线数据按账号可用性自动降级，统计概率仅供投研参考。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "能源材料现货与标的走势补充"
+      ]
+    }
+  },
+  "cycle-gold-precious-metals": {
+    "kind": "skill",
+    "name": "黄金与有色金属周期实证",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_commodity_spot",
+      "get_economic_series",
+      "get_stock_kline"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "黄金有色现货与关联标的走势补充"
+        ]
+      }
+    ],
+    "purpose": "黄金与有色金属周期实证（实际利率、央行购金与铜金周期领先滞后法则）。",
+    "materials": "黄金/铜现货期货、实际利率宏观指标与矿企走势。",
+    "example": "黄金与铜矿板块在当前实际利率与央行购金格局下处于什么位置？",
+    "output": "贵金属与工业金属周期定位、领先滞后锚与仓位节奏。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）统计口径；外置 PIT 仓与在线数据按账号可用性自动降级，统计概率仅供投研参考。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "黄金有色现货与关联标的走势补充"
+      ]
+    }
+  },
+  "cycle-hog-agriculture": {
+    "kind": "skill",
+    "name": "猪周期与农业周期实证",
+    "category": "行业",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_commodity_spot",
+      "get_stock_kline",
+      "get_stock_financials"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_bars",
+        "dataset": "daily_quotes",
+        "required": false,
+        "omit_sections": [
+          "生猪现货与养殖龙头行情补充"
+        ]
+      }
+    ],
+    "purpose": "猪周期与农业周期实证（能繁母猪产能去化、股价领先猪价现货与阶段标的选择）。",
+    "materials": "能繁母猪存栏、生猪现货/期货价格与养殖公司头均估值。",
+    "example": "生猪养殖板块当前是否已进入产能去化右侧？股价领先现货几个季度？",
+    "output": "猪周期阶段判定、头均市值与成本锚及风险退出信号。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）统计口径；外置 PIT 仓与在线数据按账号可用性自动降级，统计概率仅供投研参考。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_bars",
+          "dataset": "daily_quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "生猪现货与养殖龙头行情补充"
+      ]
+    }
+  },
+  "fundamental-valuation-pe-pb-roe-dividend": {
+    "kind": "skill",
+    "name": "基本面估值与盈利修正实证",
+    "category": "公司与业绩",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_financials",
+      "get_stock_quote",
+      "get_stock_consensus"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "financials",
+        "dataset": "financials",
+        "required": false,
+        "omit_sections": [
+          "多期财报与最新估值分位在线补充"
+        ]
+      }
+    ],
+    "purpose": "严格遵循财报公告日 available_at <= T，基于 PB-ROE、PE/PS 分位与股息率评估长期底仓价值。",
+    "materials": "标的已公告财报、ROE/增速、分红率与当前估值水平。",
+    "example": "在严格 PIT 口径下，当前 PE/PB-ROE 与股息率是否构成中长期安全垫？",
+    "output": "基本面与估值安全垫评估、盈利修正信号与长期持有证伪底线。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）统计口径；外置 PIT 仓与在线数据按账号可用性自动降级，统计概率仅供投研参考。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "financials",
+          "dataset": "financials",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "多期财报与最新估值分位在线补充"
+      ]
+    }
+  },
+  "chief-orchestrator-three-horizon-verdict": {
+    "kind": "skill",
+    "name": "首席投研总控裁决与多 Agent 路由",
+    "category": "研究框架",
+    "inputs": [
+      {
+        "name": "question",
+        "label": "研究问题与资料",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "required_tools": [
+      "research_run_script",
+      "get_stock_quote",
+      "get_stock_kline",
+      "get_stock_financials",
+      "get_macro_allocation_signals",
+      "get_stock_risk_metrics"
+    ],
+    "default_formats": [],
+    "data_requirements": [
+      {
+        "capability": "market_snapshot",
+        "dataset": "quotes",
+        "required": false,
+        "omit_sections": [
+          "实时行情与市场温度快照补充"
+        ]
+      }
+    ],
+    "purpose": "按问题路由 1 行业 + 4 微观 + 宏观/策略/风控 Specialist 投委会，执行 L1/L3 一票否决并输出短/中/长三维度仓位止损指令。",
+    "materials": "标的/行业问题、PIT 实证诊断与各专员席位结构化判词。",
+    "example": "请路由对应投委会专员对中际旭创做短/中/长三维度实战裁决并给出风控止损位。",
+    "output": "投委会路由清单、7 档综合状态、短/中/长三维度判词、三档仓位建议与逻辑证伪止损位。",
+    "limits": "严格遵循 Point-in-Time（available_at <= T）统计口径；外置 PIT 仓与在线数据按账号可用性自动降级，统计概率仅供投研参考。",
+    "initial_status": "enabled",
+    "data_readiness": {
+      "status": "limited",
+      "admitted": true,
+      "missing": [
+        {
+          "capability": "market_snapshot",
+          "dataset": "quotes",
+          "required": false,
+          "code": "data_dependency_unavailable"
+        }
+      ],
+      "omitted_sections": [
+        "实时行情与市场温度快照补充"
+      ]
+    }
   }
 }
 ```

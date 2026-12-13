@@ -1014,6 +1014,23 @@ def test_offline_seed_catalog_tools_and_workflows_without_session(api, monkeypat
         "医药管线与集采催化跟踪",
         "周期品供需平衡与成本曲线",
         "金融息差资产质量与地产现金流",
+        "宏观四周期与流动性危机实证",
+        "L1–L3 大类配置与电风扇降频实证",
+        "游资龙虎榜与玄学情绪实证",
+        "同赛道大跌走势三分法实证",
+        "行业周期股价领先现货实证",
+        "筹码峰分布纯视角实证",
+        "布林带 BOLL(20,2) 纯视角实证",
+        "MACD(12,26,9) 纯视角实证",
+        "KDJ / RSI / BIAS 摆动指标实证",
+        "均线系统与 OBV/VR 量能实证",
+        "全谱系 42 形态历史概率库实证",
+        "硬科技周期与双链分化实证",
+        "能源与中游材料周期实证",
+        "黄金与有色金属周期实证",
+        "猪周期与农业周期实证",
+        "基本面估值与盈利修正实证",
+        "首席投研总控裁决与多 Agent 路由",
     }
     assert all(r["source"] == "builtin" and r["version"] == 1 for r in rows)
     workflows = client.get("/api/research/workflows").json()["items"]
@@ -1545,3 +1562,33 @@ def test_research_script_requires_explicit_review_and_never_executes(api):
     value["reviewed_scripts"] = [reviewed]
     assert client.patch(base + "/draft", json=value).status_code == 200
     assert client.post(base + "/publish").status_code == 200
+
+
+def test_empirical_institute_skills_visible_searchable_and_cloneable_to_draft(api):
+    from app.research_web.capabilities.institute import EMPIRICAL_INSTITUTE_SLUGS
+
+    client, _, _ = api
+    listed = client.get("/api/research/capabilities").json()
+    by_id = {item["id"]: item for item in listed["items"]}
+    for slug in EMPIRICAL_INSTITUTE_SLUGS:
+        assert slug in by_id, slug
+        assert by_id[slug]["catalog_visibility"] == "public"
+        assert by_id[slug]["status"] == "enabled"
+
+    # Detail endpoint exposes packaged SKILL.md & references (including routing matrix)
+    detail = client.get(
+        "/api/research/capabilities/chief-orchestrator-three-horizon-verdict"
+    ).json()
+    ref_paths = {f["path"] for f in detail["draft"]["files"]}
+    assert "references/empirical-stats.md" in ref_paths
+    assert "references/specialist-routing-matrix.json" in ref_paths
+
+    # One-click copy into a custom research draft works cleanly
+    copied = client.post(
+        "/api/research/capabilities/chief-orchestrator-three-horizon-verdict/copy",
+        json={"name": "我的总控实证草稿", "slug": "my-chief-verdict-draft"},
+    )
+    assert copied.status_code == 201, copied.text
+    copied_body = copied.json()
+    assert copied_body["source"] == "copy"
+    assert copied_body["status"] == "draft"

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "根目录 README.md 已涵盖 Research Web 工作台、知识库/研报摄入、能力中心与研究所技能体系。本轮 V2 Track C-P1 在既有 app/research_web/llm_wiki/、app/research_web/research_skills/ 与 research_engine/knowledge/ 边界内升级防雪崩知识图谱内核（research-wiki V2）、本地零云端 PDF/纪要摄入器与 1,896 份历史研报 L0 批处理转档，未改变产品定位、公开安装入口、依赖锁或运行拓扑，无需修改 README.md。",
-  "reason": "2026-12-13 复核 README.md 与 V2 Track C-P1 research-wiki V2 图谱内核、国金 19 分包评审及 L0 PDF 批处理交付保持一致。"
+  "summary": "根目录 README.md 已涵盖 Research Web 工作台、能力中心研究所分组、资产观察与 MCP 接入。本轮 V2 Track B（M2）在既有 capabilities/、asset_routes.py、mcp_facade/pit_research_bridge.py、StockResonancePanel.tsx 与 asset-f9-view.mjs 边界内将 17 项 empirical-institute 实证 Skill 接入能力中心 UI、落地 Specialist 多 Agent 路由矩阵并打通 F9 七维共振 PIT 自动灌数，未改变产品定位、公开安装入口、依赖锁或运行拓扑，无需修改 README.md。",
+  "reason": "2026-12-13 复核 README.md 与 V2 Track B（M2）能力中心 17 项实证 Skill 接线、Specialist 路由及 F9 七维共振联动交付保持一致。"
 }

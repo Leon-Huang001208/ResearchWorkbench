@@ -3435,7 +3435,7 @@ Functions:
 - `patch_alert`
 - `notifications`
 - `asset_pit_insights`
-  - Read-only PIT empirical diagnosis, pattern probabilities, dual-level waves & valuation history.
+  - Read-only PIT empirical diagnosis, 7D resonance backfill, wiki Era slot & specialist routing.
 
 
 ## `app/research_web/asset_workspace.py`
@@ -3908,9 +3908,14 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `re`
 - `typing`
 
 Functions:
+- `_keyword_matches`
+- `_best_industry_route`
+- `resolve_specialist_committee`
+  - Select a bounded multi-agent committee (1 industry + 4 micro + macro/strategy/verdict).
 - `resolve_institute_metadata`
   - Return canonical institute group, Swarm scope, and catalog visibility metadata.
 
@@ -4306,6 +4311,8 @@ Functions:
 - `_investor_packages`
   - Publish the RWB editions of the investor perspectives bundled with the product.
 - `_workflow_package`
+- `_empirical_institute_packages`
+  - Publish the 17 empirical-institute PIT skills bundled with the product.
 - `seed_packages`
 - `_method_package`
 
@@ -30572,6 +30579,32 @@ Functions:
 - `_update_oil_sheet`
 - `update_huaan_chart_workbook`
   - Update chart sources and remove duplicate right-side data ranges.
+
+
+## `scripts/verify_mcp_harness_pit_e2e.py`
+
+Module docstring:
+> Read-only E2E verification script for /mcp/harness 6 rwb_pit_* tools.
+
+Imports:
+- `__future__`
+- `argparse`
+- `datetime`
+- `json`
+- `os`
+- `pathlib`
+- `sys`
+- `typing`
+- `urllib.error`
+- `urllib.request`
+
+Functions:
+- `mask_pat`
+- `_sanitize_text`
+- `_post_jsonrpc`
+- `run_verification`
+  - Execute sanitized read-only verification against /mcp/harness.
+- `main`
 
 
 ## `scripts/view_db.py`

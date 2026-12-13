@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "policy": "bounded_specialist_committee_v1",
+  "orchestrator": "chief-orchestrator-three-horizon-verdict",
+  "max_skills_per_agent": 3,
+  "never_load_full_catalog_into_single_ai": true,
+  "industry_routes": [
+    {
+      "group_id": "tech",
+      "label": "大科技（TMT）",
+      "keywords": ["电子", "半导体", "芯片", "存储", "光模块", "算力", "通信", "计算机", "软件", "传媒", "AI", "人工智能", "TMT"],
+      "skills": ["cycle-ai-semiconductor-optical", "tech-capex-cycle"]
+    },
+    {
+      "group_id": "energy_materials",
+      "label": "能源材料与基建公用",
+      "keywords": ["煤炭", "石油", "石化", "原油", "化工", "钢铁", "黑色", "有色", "黄金", "贵金属", "铜", "铝", "锂", "碳酸锂", "建材", "建筑", "公用", "电力", "交运", "航运"],
+      "skills": ["cycle-energy-materials-lithium", "cycle-gold-precious-metals", "commodity-supply-demand-curve"]
+    },
+    {
+      "group_id": "consumer",
+      "label": "大消费",
+      "keywords": ["食品", "饮料", "白酒", "家电", "农林", "牧渔", "生猪", "猪周期", "养殖", "农业", "纺织", "服装", "轻工", "商贸", "零售", "社会服务", "旅游", "美容", "消费"],
+      "skills": ["cycle-hog-agriculture", "consumer-channel-pricing"]
+    },
+    {
+      "group_id": "manufacturing",
+      "label": "大制造与新能源",
+      "keywords": ["机械", "电力设备", "新能源", "光伏", "风电", "电池", "储能", "汽车", "零部件", "国防", "军工", "机器人", "制造"],
+      "skills": ["manufacturing-capacity-cycle", "industry-cycle-lead-lag"]
+    },
+    {
+      "group_id": "healthcare",
+      "label": "医药保健",
+      "keywords": ["医药", "生物", "创新药", "中药", "器械", "医疗", "CXO", "保健"],
+      "skills": ["healthcare-pipeline-catalysts", "industry-research"]
+    },
+    {
+      "group_id": "financials",
+      "label": "大金融与地产",
+      "keywords": ["银行", "非银", "券商", "证券", "保险", "地产", "房地产", "金融"],
+      "skills": ["financials-nim-asset-quality", "industry-research"]
+    }
+  ],
+  "micro_specialists": [
+    {
+      "seat": "micro_fundamental",
+      "institute_group": "common",
+      "skills": ["fundamental-valuation-pe-pb-roe-dividend", "company-research"]
+    },
+    {
+      "seat": "micro_capital_chip",
+      "institute_group": "quant",
+      "skills": ["indicator-chip-distribution", "flow-hot-money-and-metaphysics"]
+    },
+    {
+      "seat": "micro_technical_pattern",
+      "institute_group": "quant",
+      "default_skills": ["pattern-long-flat-and-breakout-library", "indicator-bollinger-bands", "indicator-macd"],
+      "conditional_swap": {
+        "oscillator_keywords": ["KDJ", "RSI", "BIAS", "超买", "超卖"],
+        "oscillator_skill": "indicator-kdj-rsi-bias",
+        "ma_volume_keywords": ["均线", "MA", "OBV", "VR", "量能"],
+        "ma_volume_skill": "indicator-ma-ribbon-obv"
+      }
+    },
+    {
+      "seat": "micro_divergence_cycle",
+      "institute_group": "strategy",
+      "skills": ["sector-divergence-recovery", "industry-cycle-lead-lag"]
+    }
+  ],
+  "macro_strategy_risk_seats": [
+    {
+      "seat": "macro_liquidity",
+      "institute_group": "macro",
+      "skills": ["macro-bubbles-crises-liquidity"]
+    },
+    {
+      "seat": "strategy_allocation",
+      "institute_group": "strategy",
+      "skills": ["l1-l3-asset-allocation-and-fan-shield"]
+    },
+    {
+      "seat": "chief_orchestrator",
+      "institute_group": "common",
+      "skills": ["chief-orchestrator-three-horizon-verdict"]
+    }
+  ]
+}

@@ -23,6 +23,7 @@ log = get_logger(__name__)
 
 DEFAULT_PIT_LAKE_ROOT = Path("/Volumes/WorkDisk/Data/RWB/a_share_research_lake")
 _SYMBOL_RE = re.compile(r"^[0-9A-Za-z._-]{2,20}$")
+_ST_NAME_PREFIX_RE = re.compile(r"^(?:\*?S?ST|退市)", re.IGNORECASE)
 
 
 def resolve_lake_root() -> Path:
@@ -312,7 +313,7 @@ def pit_diagnose_stock(symbol: str) -> dict[str, Any]:
         ).fetchone()
         bars = conn.execute(
             """
-            SELECT trade_date, open, high, low, close, close_qfq, volume, turnover_rate_pct, pct_chg, pe_ttm, pb_mrq, ps_ttm
+            SELECT trade_date, open, high, low, close, close_qfq, volume, turnover_rate_pct, pct_chg, pe_ttm, pb_mrq, ps_ttm, is_st
             FROM stock_daily_bars
             WHERE symbol = ?
             ORDER BY trade_date DESC
@@ -330,14 +331,15 @@ def pit_diagnose_stock(symbol: str) -> dict[str, Any]:
 
         latest_date = str(bars[0]["trade_date"])
         reg = conn.execute(
-            "SELECT * FROM market_regime_daily ORDER BY trade_date DESC LIMIT 1"
+            "SELECT * FROM market_regime_daily WHERE trade_date <= ? ORDER BY trade_date DESC LIMIT 1",
+            (latest_date,),
         ).fetchone()
         fin_rows = conn.execute(
             """
             SELECT stat_date, available_at, report_type, roe_avg, yoy_ni, eps_ttm, cash_div_ps, forecast_type, forecast_chg_up
             FROM financials_pit
             WHERE symbol = ? AND available_at <= ?
-            ORDER BY available_at DESC
+            ORDER BY available_at DESC, stat_date DESC
             LIMIT 24
             """,
             (sym, latest_date),
@@ -356,11 +358,11 @@ def pit_diagnose_stock(symbol: str) -> dict[str, Any]:
             """
             SELECT trade_date, net_buy, turnover_pct, reason, interpretation
             FROM dragon_tiger_pit
-            WHERE symbol = ?
+            WHERE symbol = ? AND trade_date <= ?
             ORDER BY trade_date DESC
             LIMIT 15
             """,
-            (sym,),
+            (sym, latest_date),
         ).fetchall()
         # Recent triggered pattern events (last 10 trading days) joined with global probability cards
         recent_dates = [str(b["trade_date"]) for b in bars[:10]]
@@ -373,16 +375,16 @@ def pit_diagnose_stock(symbol: str) -> dict[str, Any]:
                    c.barrier_success_prob, c.barrier_fail_prob, c.oos_stability_pass
             FROM pattern_events_pit e
             LEFT JOIN pattern_probability_cards c ON e.pattern_id = c.pattern_id
-            WHERE e.symbol = ? AND e.trade_date >= ?
+            WHERE e.symbol = ? AND e.trade_date >= ? AND e.trade_date <= ?
             ORDER BY e.trade_date DESC, c.barrier_success_prob DESC
             LIMIT 16
             """,
-            (sym, min_recent),
+            (sym, min_recent, latest_date),
         ).fetchall()
         # Latest chip metrics from most recent pattern event or wave snapshot
         last_evt = conn.execute(
-            "SELECT trade_date, chip_profit_frac, chip_conc90, details_json FROM pattern_events_pit WHERE symbol = ? ORDER BY trade_date DESC LIMIT 1",
-            (sym,),
+            "SELECT trade_date, chip_profit_frac, chip_conc90, details_json FROM pattern_events_pit WHERE symbol = ? AND trade_date <= ? ORDER BY trade_date DESC LIMIT 1",
+            (sym, latest_date),
         ).fetchone()
         # Downsampled quarterly valuation history (strictly PIT)
         val_hist = conn.execute(
@@ -395,11 +397,40 @@ def pit_diagnose_stock(symbol: str) -> dict[str, Any]:
             """,
             (sym, latest_date),
         ).fetchall()
+        sector_name = str(u["sector_sw1"]).strip() if (u and u["sector_sw1"]) else ""
+        sw_rows: list[sqlite3.Row] = []
+        if sector_name:
+            sw_rows = conn.execute(
+                """
+                SELECT trade_date, close
+                FROM index_daily_bars
+                WHERE kind = 'sw1' AND name = ? AND trade_date <= ?
+                ORDER BY trade_date DESC
+                LIMIT 65
+                """,
+                (sector_name, latest_date),
+            ).fetchall()
     finally:
         conn.close()
 
-    closes = [float(b["close_qfq"] or b["close"]) for b in bars if (b["close_qfq"] or b["close"])]
-    close_now = float(bars[0]["close"])
+    closes = [
+        float(b["close_qfq"] if b["close_qfq"] is not None else b["close"])
+        for b in bars
+        if (b["close_qfq"] if b["close_qfq"] is not None else b["close"]) is not None
+        and float(b["close_qfq"] if b["close_qfq"] is not None else b["close"]) > 0
+    ]
+    raw_close_candidate = next(
+        (float(b["close"]) for b in bars if b["close"] is not None and float(b["close"]) > 0),
+        None,
+    )
+    if not closes or raw_close_candidate is None:
+        return {
+            "available": True,
+            "found": False,
+            "symbol": sym,
+            "reason": "symbol_bars_invalid",
+        }
+    close_now = raw_close_candidate
     close_qfq_now = closes[0]
     ma20 = sum(closes[:20]) / min(20, len(closes))
     ma60 = sum(closes[:60]) / min(60, len(closes))
@@ -546,13 +577,301 @@ def pit_diagnose_stock(symbol: str) -> dict[str, Any]:
         pos_cap = "观望/维持底仓"
 
     waves_info = pit_query_stock_waves(sym, limit_trend=12, limit_short=10)
+    board_type = str(u["board_type"]) if (u and u["board_type"]) else "MAIN"
+    stock_name = str(u["name"]) if (u and u["name"]) else sym
+    is_st_flag = (
+        bool(bars[0]["is_st"])
+        or board_type.upper() == "ST"
+        or bool(_ST_NAME_PREFIX_RE.match(stock_name.strip()))
+    )
+    bubble_temp = (
+        round(float(reg["bubble_temp_score"]), 1)
+        if (reg and reg["bubble_temp_score"] is not None)
+        else None
+    )
+
+    def _clamp(val: float) -> int:
+        return max(5, min(98, round(val)))
+
+    def _stance_for_score(score: int | None) -> str:
+        if score is None:
+            return "unknown"
+        if score >= 65:
+            return "bullish"
+        if score <= 42:
+            return "bearish"
+        return "neutral"
+
+    def _ret_pct(series: list[float], lag: int) -> float | None:
+        if len(series) <= lag or series[lag] <= 0:
+            return None
+        return (series[0] / series[lag] - 1.0) * 100.0
+
+    ret5 = _ret_pct(closes, 5)
+    ret20 = _ret_pct(closes, 20)
+    ret60 = _ret_pct(closes, 60)
+    sw_closes = [float(x["close"]) for x in sw_rows if x["close"] is not None]
+    sw_ret20 = _ret_pct(sw_closes, 20)
+    sw_ret60 = _ret_pct(sw_closes, 60)
+
+    # 01 fundamental
+    dim01_score: int | None = None
+    dim01_notes: list[str] = []
+    if latest_roe is not None or latest_yoy is not None or pe is not None or pb is not None:
+        s = 54.0
+        if latest_roe is not None:
+            s += (
+                14
+                if latest_roe >= 15
+                else (6 if latest_roe >= 8 else (-12 if latest_roe < 0 else -2))
+            )
+            dim01_notes.append(f"PIT ROE {latest_roe:.1f}%")
+        if latest_yoy is not None:
+            s += (
+                14
+                if latest_yoy >= 20
+                else (
+                    7
+                    if latest_yoy >= 5
+                    else (-14 if latest_yoy < -15 else -5 if latest_yoy < 0 else 1)
+                )
+            )
+            dim01_notes.append(f"PIT 净利同比 {latest_yoy:+.1f}%")
+        if pe is not None and pe > 0:
+            s += 6 if pe <= 25 else (-8 if pe >= 80 else 0)
+            dim01_notes.append(f"PE {pe:.1f}")
+        elif pe is not None and pe < 0:
+            s -= 12
+            dim01_notes.append(f"PE {pe:.1f}(亏损)")
+        if pb is not None and pb > 0:
+            dim01_notes.append(f"PB {pb:.2f}")
+        if is_st_flag:
+            s -= 18
+            dim01_notes.append("ST风险警示")
+        dim01_score = _clamp(s)
+
+    # 02 prosperity
+    dim02_score: int | None = None
+    dim02_notes: list[str] = []
+    if sw_ret20 is not None or sw_ret60 is not None or ret60 is not None:
+        s = 52.0
+        if sw_ret20 is not None:
+            s += 12 if sw_ret20 >= 8 else (5 if sw_ret20 >= 0 else (-12 if sw_ret20 <= -8 else -5))
+            dim02_notes.append(f"{sector_name}20日 {sw_ret20:+.1f}%")
+        if sw_ret60 is not None:
+            s += 10 if sw_ret60 >= 15 else (4 if sw_ret60 >= 0 else -8)
+            dim02_notes.append(f"行业60日 {sw_ret60:+.1f}%")
+        if ret60 is not None:
+            s += 12 if ret60 >= 15 else (5 if ret60 >= 0 else (-12 if ret60 <= -15 else -4))
+            dim02_notes.append(f"个股60日 {ret60:+.1f}%")
+        dim02_score = _clamp(s)
+
+    # 03 capital
+    latest_hld_chg = (
+        round(float(hld_rows[0]["holder_chg_pct"]), 2)
+        if (hld_rows and hld_rows[0]["holder_chg_pct"] is not None)
+        else None
+    )
+    dim03_score: int | None = None
+    dim03_notes: list[str] = []
+    if chip_prof is not None or chip_over is not None or latest_hld_chg is not None or lhb_30d > 0:
+        s = 54.0
+        if chip_prof is not None:
+            s += (
+                10
+                if 45.0 <= chip_prof <= 85.0
+                else (-8 if chip_prof >= 92.0 else (-10 if chip_prof <= 15.0 else 0))
+            )
+            dim03_notes.append(f"获利筹码 {chip_prof:.1f}%")
+        if chip_over is not None:
+            s += 12 if chip_over <= 20.0 else (-16 if chip_over >= 38.0 else -4)
+            dim03_notes.append(f"套牢压制 {chip_over:.1f}%")
+        if chip_conc is not None:
+            s += 6 if chip_conc <= 15.0 else 0
+            dim03_notes.append(f"90%集中度 {chip_conc:.1f}%")
+        if latest_hld_chg is not None:
+            s += 8 if latest_hld_chg <= -3.0 else (-6 if latest_hld_chg >= 5.0 else 0)
+            dim03_notes.append(f"股东户数 {latest_hld_chg:+.1f}%")
+        if lhb_30d > 0:
+            dim03_notes.append(f"近30日龙虎榜 {lhb_30d} 次")
+        dim03_score = _clamp(s)
+
+    # 04 policy / events
+    dim04_score: int | None = None
+    dim04_notes: list[str] = []
+    latest_fin = fin_rows[0] if fin_rows else None
+    latest_wave = (waves_info.get("trend_waves") or [None])[0]
+    if latest_fin is not None or latest_wave is not None or is_st_flag:
+        s = 54.0
+        if latest_fin is not None:
+            f_type = str(latest_fin["forecast_type"] or "")
+            if any(k in f_type for k in ("预增", "略增", "扭亏", "续盈")):
+                s += 14
+            elif any(k in f_type for k in ("预减", "略减", "首亏", "续亏")):
+                s -= 14
+            dim04_notes.append(f"PIT 财报窗口 {latest_fin['available_at']}")
+            if f_type:
+                dim04_notes.append(f"预告 {f_type}")
+        if latest_wave and latest_wave.get("drivers"):
+            drivers_str = " / ".join(str(x) for x in latest_wave["drivers"][:2])
+            wave_dir = latest_wave.get("direction")
+            wave_prefix = (
+                "主升归因"
+                if wave_dir == "up"
+                else ("回撤归因" if wave_dir == "down" else "波段归因")
+            )
+            dim04_notes.append(f"{wave_prefix} {drivers_str}")
+            if wave_dir == "up":
+                s += 6
+            elif wave_dir == "down":
+                s -= 6
+        if is_st_flag:
+            s -= 22
+            dim04_notes.append("ST 特别处理/退市风险约束")
+        dim04_score = _clamp(s)
+
+    # 05 sentiment
+    dim05_score: int | None = None
+    dim05_notes: list[str] = []
+    recent60_closes = closes[: min(60, len(closes))]
+    pct60 = None
+    if len(recent60_closes) >= 2:
+        hi60 = max(recent60_closes)
+        lo60 = min(recent60_closes)
+        if hi60 > lo60:
+            pct60 = round(((recent60_closes[0] - lo60) / (hi60 - lo60)) * 100.0)
+    if ret5 is not None or ret20 is not None or pct60 is not None:
+        s = 52.0
+        if ret5 is not None:
+            s += 10 if ret5 >= 4 else (4 if ret5 >= 0 else (-10 if ret5 <= -6 else -3))
+            dim05_notes.append(f"5日 {ret5:+.1f}%")
+        if ret20 is not None:
+            s += 12 if ret20 >= 10 else (6 if ret20 >= 2 else (-12 if ret20 <= -10 else -4))
+            dim05_notes.append(f"20日 {ret20:+.1f}%")
+        if pct60 is not None:
+            s += 8 if 40 <= pct60 <= 85 else (-5 if pct60 > 95 else (-7 if pct60 < 20 else 0))
+            dim05_notes.append(f"60日分位 {pct60}%")
+        if fan is not None:
+            if fan >= 80:
+                s -= 10
+            dim05_notes.append(f"电风扇 {fan:.0f}")
+        dim05_score = _clamp(s)
+
+    # 06 technical
+    dim06_score: int | None = None
+    dim06_notes: list[str] = []
+    if len(closes) >= 20:
+        s = 52.0
+        if close_now >= ma20_raw and close_now >= ma60_raw:
+            s += 18
+            dim06_notes.append(f"站稳 MA20({ma20_raw:.2f})/MA60({ma60_raw:.2f})")
+        elif close_now >= ma20_raw:
+            s += 8
+            dim06_notes.append(f"站上 MA20({ma20_raw:.2f})")
+        else:
+            s -= 12
+            dim06_notes.append(f"弱于 MA20({ma20_raw:.2f})")
+        if bull_pats:
+            top_pat = bull_pats[0]
+            s += 14
+            dim06_notes.append(
+                f"形态 {top_pat['name']}(60日胜率{top_pat['hist_60d_win_pct'] if top_pat['hist_60d_win_pct'] is not None else '—'}%)"
+            )
+        if warn_pats:
+            top_warn = warn_pats[0]
+            s -= 16
+            dim06_notes.append(f"预警 {top_warn['name']}")
+        if short_overbought:
+            s -= 8
+            dim06_notes.append("触及布林上轨")
+        dim06_score = _clamp(s)
+
+    # 07 macro_risk
+    dim07_score: int | None = None
+    dim07_notes: list[str] = []
+    max_dd60 = None
+    if len(recent60_closes) >= 15:
+        chron = list(reversed(recent60_closes))
+        peak = chron[0]
+        dd_min = 0.0
+        for px in chron:
+            peak = max(peak, px)
+            if peak > 0:
+                dd_min = min(dd_min, (px - peak) / peak * 100.0)
+        max_dd60 = round(dd_min, 1)
+    if max_dd60 is not None or reg is not None:
+        s = 70.0
+        if regime == "bull":
+            s += 10
+        elif regime == "bear":
+            s -= 26
+        dim07_notes.append(f"大盘 {regime}")
+        if bubble_temp is not None:
+            if bubble_temp >= 85:
+                s -= 20
+            dim07_notes.append(f"泡沫温度 {bubble_temp:.0f}")
+        if max_dd60 is not None:
+            s += (
+                10
+                if max_dd60 >= -8
+                else (2 if max_dd60 >= -15 else (-20 if max_dd60 <= -28 else -10))
+            )
+            dim07_notes.append(f"60日最大回撤 {max_dd60:.1f}%")
+        if is_st_flag:
+            s -= 18
+            dim07_notes.append("ST 波动与退市底线预警")
+        elif board_type.upper() == "BJ":
+            s -= 4
+            dim07_notes.append("北交所 30% 涨跌幅流动性约束")
+        dim07_score = _clamp(s)
+
+    pit_dim_rows = [
+        ("fundamental", dim01_score, " · ".join(dim01_notes) or "PIT 财务/估值暂缺"),
+        ("prosperity", dim02_score, " · ".join(dim02_notes) or "PIT 行业景气序列暂缺"),
+        ("capital", dim03_score, " · ".join(dim03_notes) or "PIT 筹码与股东户数暂缺"),
+        ("policy", dim04_score, " · ".join(dim04_notes) or "PIT 财报/波段催化暂缺"),
+        ("sentiment", dim05_score, " · ".join(dim05_notes) or "PIT 近期量价情绪暂缺"),
+        ("technical", dim06_score, " · ".join(dim06_notes) or "PIT 均线与形态序列暂缺"),
+        ("macro_risk", dim07_score, " · ".join(dim07_notes) or "PIT 系统性风险样本暂缺"),
+    ]
+    pit_dimensions: dict[str, dict[str, Any]] = {}
+    scored_vals: list[int] = []
+    for dim_id, sc, ev in pit_dim_rows:
+        if sc is not None:
+            scored_vals.append(sc)
+        pit_dimensions[dim_id] = {
+            "id": dim_id,
+            "score": sc,
+            "stance": _stance_for_score(sc),
+            "evidence": ev,
+            "source": "pit_lake",
+            "as_of_date": latest_date,
+        }
+    composite_pit = round(sum(scored_vals) / len(scored_vals)) if scored_vals else None
+    latest_era_id = next(
+        (w.get("era_id") for w in waves_info.get("trend_waves", []) if w.get("era_id")),
+        None,
+    )
+    wiki_era_slot = {
+        "status": "reserved",
+        "slot": "research_wiki_era",
+        "symbol": sym,
+        "sector": sector_name,
+        "era_id": latest_era_id,
+        "era_label": None,
+        "regime_shift_flag": False,
+        "summary": None,
+        "note": "预留右脑 research-wiki Era 逻辑与 Regime_Shift 摘录插槽（待 Track C 知识图谱挂载）",
+    }
+
     return {
         "available": True,
         "found": True,
         "symbol": sym,
-        "name": u["name"] if u else sym,
-        "board": u["board_type"] if u else "MAIN",
-        "sector": u["sector_sw1"] if u else "",
+        "name": stock_name,
+        "board": board_type,
+        "is_st": is_st_flag,
+        "sector": sector_name,
         "as_of_date": latest_date,
         "close": round(close_now, 2),
         "headline_status": headline,
@@ -561,6 +880,7 @@ def pit_diagnose_stock(symbol: str) -> dict[str, Any]:
             "regime": regime,
             "sentiment_phase": reg["sentiment_phase"] if reg else "unknown",
             "fan_rotation_speed": fan,
+            "bubble_temp_score": bubble_temp,
         },
         "three_horizon_verdict": {
             "short_term_1_15d": short_verdict,
@@ -585,6 +905,16 @@ def pit_diagnose_stock(symbol: str) -> dict[str, Any]:
             },
             "recent_30d_lhb_hits": int(lhb_30d),
         },
+        "seven_dim_resonance": {
+            "as_of_date": latest_date,
+            "composite_score": composite_pit,
+            "scored_count": len(scored_vals),
+            "total_count": 7,
+            "summary_label": headline,
+            "summary_tone": tone,
+            "dimensions": pit_dimensions,
+        },
+        "wiki_era_slot": wiki_era_slot,
         "recent_patterns": recent_patterns,
         "action_and_risk_plan": {
             "suggested_action": action,
@@ -740,7 +1070,8 @@ def pit_industry_cycles() -> dict[str, Any]:
         closes = [float(x["close"]) for x in rlist if x["close"] is not None]
         if len(closes) >= 21:
             ret20 = (closes[0] / closes[20] - 1.0) * 100.0 if closes[20] > 0 else 0.0
-            ret60 = (closes[0] / closes[min(60, len(closes) - 1)] - 1.0) * 100.0
+            base60 = closes[min(60, len(closes) - 1)]
+            ret60 = (closes[0] / base60 - 1.0) * 100.0 if base60 > 0 else 0.0
             ma60 = sum(closes[:60]) / min(60, len(closes))
             sw_list.append(
                 {

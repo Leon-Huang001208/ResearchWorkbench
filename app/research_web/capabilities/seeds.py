@@ -1539,6 +1539,340 @@ MARKET_ANALYSIS_SPECS = (
 )
 
 
+EMPIRICAL_INSTITUTE_SPECS = (
+    {
+        "slug": "macro-bubbles-crises-liquidity",
+        "name": "宏观四周期与流动性危机实证",
+        "category": "宏观与资产",
+        "scenarios": ["宏观四周期定位", "流动性枯竭与泡沫温度研判"],
+        "required_tools": [
+            "research_run_script",
+            "get_economic_series",
+            "get_index_kline",
+            "get_macro_allocation_signals",
+        ],
+        "data_requirements": [
+            {
+                "capability": "index_data",
+                "dataset": "daily_quotes",
+                "required": False,
+                "omit_sections": ["实时跨市场指数与 ERP 序列补充"],
+            }
+        ],
+    },
+    {
+        "slug": "l1-l3-asset-allocation-and-fan-shield",
+        "name": "L1–L3 大类配置与电风扇降频实证",
+        "category": "宏观与资产",
+        "scenarios": ["周频股债金现金配置", "行业轮动电风扇降频保护"],
+        "required_tools": [
+            "research_run_script",
+            "get_index_kline",
+            "get_macro_allocation_signals",
+            "get_global_fund_flows",
+        ],
+        "data_requirements": [
+            {
+                "capability": "index_data",
+                "dataset": "daily_quotes",
+                "required": False,
+                "omit_sections": ["实时核心宽基与黄金国债 ETF 趋势补充"],
+            }
+        ],
+    },
+    {
+        "slug": "flow-hot-money-and-metaphysics",
+        "name": "游资龙虎榜与玄学情绪实证",
+        "category": "市场",
+        "scenarios": ["龙虎榜游资画像", "无主线玄学题材退潮识别"],
+        "required_tools": [
+            "research_run_script",
+            "get_stock_board",
+            "get_stock_flow_margin",
+            "get_stock_quote",
+        ],
+        "data_requirements": [
+            {
+                "capability": "market_activity",
+                "dataset": "fund_flow",
+                "required": False,
+                "omit_sections": ["实时涨停池与龙虎榜资金流补充"],
+            }
+        ],
+    },
+    {
+        "slug": "sector-divergence-recovery",
+        "name": "同赛道大跌走势三分法实证",
+        "category": "行业与主题",
+        "scenarios": ["大幅回撤个股强反/死猫跳/阴跌判别"],
+        "required_tools": [
+            "research_run_script",
+            "get_stock_kline",
+            "get_stock_financials",
+            "get_industry_classification",
+        ],
+        "data_requirements": [
+            {
+                "capability": "market_bars",
+                "dataset": "daily_quotes",
+                "required": False,
+                "omit_sections": ["个股回撤区间与同业相对强弱补充"],
+            }
+        ],
+    },
+    {
+        "slug": "industry-cycle-lead-lag",
+        "name": "行业周期股价领先现货实证",
+        "category": "行业与主题",
+        "scenarios": ["大宗/农业/硬科技股价领先商品现货月数锚定"],
+        "required_tools": [
+            "research_run_script",
+            "get_commodity_spot",
+            "get_index_kline",
+            "get_industry_classification",
+        ],
+        "data_requirements": [
+            {
+                "capability": "index_data",
+                "dataset": "daily_quotes",
+                "required": False,
+                "omit_sections": ["申万行业与商品主连最新走势补充"],
+            }
+        ],
+    },
+    {
+        "slug": "indicator-chip-distribution",
+        "name": "筹码峰分布纯视角实证",
+        "category": "量化研究",
+        "scenarios": ["筹码获利盘/套牢压制/集中度胜率诊断"],
+        "required_tools": ["research_run_script", "get_stock_kline", "get_stock_flow_margin"],
+        "data_requirements": [
+            {
+                "capability": "market_bars",
+                "dataset": "daily_quotes",
+                "required": False,
+                "omit_sections": ["最新日线换手率与筹码峰更新"],
+            }
+        ],
+    },
+    {
+        "slug": "indicator-bollinger-bands",
+        "name": "布林带 BOLL(20,2) 纯视角实证",
+        "category": "量化研究",
+        "scenarios": ["布林缩口变盘、开口加速与贴下轨风险实证"],
+        "required_tools": ["research_run_script", "get_stock_kline"],
+        "data_requirements": [
+            {
+                "capability": "market_bars",
+                "dataset": "daily_quotes",
+                "required": False,
+                "omit_sections": ["最新日线布林带轨道重算"],
+            }
+        ],
+    },
+    {
+        "slug": "indicator-macd",
+        "name": "MACD(12,26,9) 纯视角实证",
+        "category": "量化研究",
+        "scenarios": ["零轴上二次金叉与水下底背离牛熊胜率"],
+        "required_tools": ["research_run_script", "get_stock_kline"],
+        "data_requirements": [
+            {
+                "capability": "market_bars",
+                "dataset": "daily_quotes",
+                "required": False,
+                "omit_sections": ["最新日线 MACD 序列重算"],
+            }
+        ],
+    },
+    {
+        "slug": "indicator-kdj-rsi-bias",
+        "name": "KDJ / RSI / BIAS 摆动指标实证",
+        "category": "量化研究",
+        "scenarios": ["短线超买超卖极值与牛熊边界核验"],
+        "required_tools": ["research_run_script", "get_stock_kline"],
+        "data_requirements": [
+            {
+                "capability": "market_bars",
+                "dataset": "daily_quotes",
+                "required": False,
+                "omit_sections": ["最新日线摆动指标重算"],
+            }
+        ],
+    },
+    {
+        "slug": "indicator-ma-ribbon-obv",
+        "name": "均线系统与 OBV/VR 量能实证",
+        "category": "量化研究",
+        "scenarios": ["MA5–250 均线粘合发散与 OBV 量能先行检验"],
+        "required_tools": ["research_run_script", "get_stock_kline"],
+        "data_requirements": [
+            {
+                "capability": "market_bars",
+                "dataset": "daily_quotes",
+                "required": False,
+                "omit_sections": ["最新日线均线簇与 OBV 序列重算"],
+            }
+        ],
+    },
+    {
+        "slug": "pattern-long-flat-and-breakout-library",
+        "name": "全谱系 42 形态历史概率库实证",
+        "category": "量化研究",
+        "scenarios": ["长横盘试盘涨停、VCP、杯柄与顶部预警形态概率检索"],
+        "required_tools": ["research_run_script", "get_stock_kline"],
+        "data_requirements": [
+            {
+                "capability": "market_bars",
+                "dataset": "daily_quotes",
+                "required": False,
+                "omit_sections": ["最新日线形态触发检测"],
+            }
+        ],
+    },
+    {
+        "slug": "cycle-ai-semiconductor-optical",
+        "name": "硬科技周期与双链分化实证",
+        "category": "行业",
+        "scenarios": ["半导体/存储/光模块/AI 海外链与国产链周期研判"],
+        "required_tools": [
+            "research_run_script",
+            "get_stock_kline",
+            "get_stock_financials",
+            "get_industry_chain_metrics",
+        ],
+        "data_requirements": [
+            {
+                "capability": "market_bars",
+                "dataset": "daily_quotes",
+                "required": False,
+                "omit_sections": ["硬科技龙头行情与中观景气补充"],
+            }
+        ],
+    },
+    {
+        "slug": "cycle-energy-materials-lithium",
+        "name": "能源与中游材料周期实证",
+        "category": "行业",
+        "scenarios": ["原油/煤炭/钢铁/碳酸锂周期位置与阶段选股"],
+        "required_tools": [
+            "research_run_script",
+            "get_commodity_spot",
+            "get_stock_kline",
+            "get_stock_financials",
+        ],
+        "data_requirements": [
+            {
+                "capability": "market_bars",
+                "dataset": "daily_quotes",
+                "required": False,
+                "omit_sections": ["能源材料现货与标的走势补充"],
+            }
+        ],
+    },
+    {
+        "slug": "cycle-gold-precious-metals",
+        "name": "黄金与有色金属周期实证",
+        "category": "行业",
+        "scenarios": ["实际利率、央行购金与铜金周期领先滞后研判"],
+        "required_tools": [
+            "research_run_script",
+            "get_commodity_spot",
+            "get_economic_series",
+            "get_stock_kline",
+        ],
+        "data_requirements": [
+            {
+                "capability": "market_bars",
+                "dataset": "daily_quotes",
+                "required": False,
+                "omit_sections": ["黄金有色现货与关联标的走势补充"],
+            }
+        ],
+    },
+    {
+        "slug": "cycle-hog-agriculture",
+        "name": "猪周期与农业周期实证",
+        "category": "行业",
+        "scenarios": ["能繁母猪产能去化、股价领先现货与周期选股"],
+        "required_tools": [
+            "research_run_script",
+            "get_commodity_spot",
+            "get_stock_kline",
+            "get_stock_financials",
+        ],
+        "data_requirements": [
+            {
+                "capability": "market_bars",
+                "dataset": "daily_quotes",
+                "required": False,
+                "omit_sections": ["生猪现货与养殖龙头行情补充"],
+            }
+        ],
+    },
+    {
+        "slug": "fundamental-valuation-pe-pb-roe-dividend",
+        "name": "基本面估值与盈利修正实证",
+        "category": "公司与业绩",
+        "scenarios": ["严格 PIT 的 PE/PB/PS/PB-ROE/股息率安全垫评估"],
+        "required_tools": [
+            "research_run_script",
+            "get_stock_financials",
+            "get_stock_quote",
+            "get_stock_consensus",
+        ],
+        "data_requirements": [
+            {
+                "capability": "financials",
+                "dataset": "financials",
+                "required": False,
+                "omit_sections": ["多期财报与最新估值分位在线补充"],
+            }
+        ],
+    },
+    {
+        "slug": "chief-orchestrator-three-horizon-verdict",
+        "name": "首席投研总控裁决与多 Agent 路由",
+        "category": "研究框架",
+        "scenarios": ["按问题路由 Specialist 投委会并输出 L1–L4 短/中/长三维度仓位止损指令"],
+        "required_tools": [
+            "research_run_script",
+            "get_stock_quote",
+            "get_stock_kline",
+            "get_stock_financials",
+            "get_macro_allocation_signals",
+            "get_stock_risk_metrics",
+        ],
+        "data_requirements": [
+            {
+                "capability": "market_snapshot",
+                "dataset": "quotes",
+                "required": False,
+                "omit_sections": ["实时行情与市场温度快照补充"],
+            }
+        ],
+    },
+)
+
+
+def _empirical_institute_packages(root, protocol):
+    """Publish the 17 empirical-institute PIT skills bundled with the product."""
+    library = root / "empirical-institute"
+    for spec in EMPIRICAL_INSTITUTE_SPECS:
+        entry = library / spec["slug"] / "SKILL.md"
+        header, _body = frontmatter(entry.read_text(encoding="utf-8"))
+        yield _skill_package(
+            library,
+            {
+                "description": header.get("description", ""),
+                "default_formats": [],
+                "evidence_protocol": False,
+                **spec,
+            },
+            protocol,
+        )
+
+
 def seed_packages():
     root = Path(__file__).parents[1] / "skills"
     protocol = root / "_shared" / "evidence-protocol.md"
@@ -1559,6 +1893,7 @@ def seed_packages():
             )
             for spec in MARKET_ANALYSIS_SPECS
         ),
+        *_empirical_institute_packages(root, protocol),
         *_investor_packages(root, protocol),
         *(_workflow_package(spec) for spec in WORKFLOW_SPECS),
         *(_method_package(spec) for spec in METHOD_SPECS),

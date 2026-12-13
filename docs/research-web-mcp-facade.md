@@ -1,6 +1,8 @@
 # RWB 入站 MCP 私网只读合同
 
-> **2026-12-13 `/mcp/harness` 新增 6 项只读 A 股全历史 PIT 实证工具**：通过纯标准库只读桥接 `app/research_web/mcp_facade/pit_research_bridge.py` 在 `/mcp/harness` 挂载 `rwb_pit_research_overview`、`rwb_pit_pattern_probabilities`、`rwb_pit_stock_history`、`rwb_pit_sector_divergence`、`rwb_pit_wisdom_cards` 与 `rwb_pit_allocation_regime`，仅读取外置研究湖只读产物与技能目录，不改变 `/mcp` OAuth 边界、租户隔离、限流或只读安全契约。
+> **2026-12-13 Track B（M2 · `/mcp/harness` 6 项只读 PIT 工具增强与脱敏联调入口）**：`app/research_web/mcp_facade/pit_research_bridge.py` 现役挂载的 6 项只读工具（`rwb_pit_allocate`、`rwb_pit_diagnose_stock`、`rwb_pit_query_stock_waves`、`rwb_pit_pattern_probabilities`、`rwb_pit_industry_cycles`、`rwb_pit_wisdom_audit`）收紧严格 PIT `<= latest_date` 边界与空值/除零防御，并在 `rwb_pit_diagnose_stock` 只读返回体追加 `seven_dim_resonance`、`wiki_era_slot` 与 `is_st`；配套纯标准库联调核验入口 `scripts/verify_mcp_harness_pit_e2e.py` 严禁绕过 OS Keychain 或输出密文，未提供 `RWB_HARNESS_PAT` 时诚实返回 `MANUAL_REQUIRED`，不改变 `/mcp` 或 `/mcp/harness` 的鉴权、限流与只读隔离边界。
+
+> **2026-12-13 `/mcp/harness` 新增 6 项只读 A 股全历史 PIT 实证工具**：通过纯标准库只读桥接 `app/research_web/mcp_facade/pit_research_bridge.py` 在 `/mcp/harness` 挂载 6 项严格 PIT 实证只读工具（现役名称见上条），仅读取外置研究湖只读产物与技能目录，不改变 `/mcp` OAuth 边界、租户隔离、限流或只读安全契约。
 
 > **2026-12-11 通用 Harness Agent 入站入口（`/mcp/harness`）**：新增无状态 Streamable HTTP 入口 `/mcp/harness`，通过可吊销个人 Bearer PAT（`rwb_pat_*`）鉴权，兼容 2024-11-05 至 2025-11-25 协议版本，仅暴露 DataHub 业务工具与公开 Skills，并严格绑定调用者本人运行中租户后端（不回退主实例）及单 Token 60 次/分限流。
 

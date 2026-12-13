@@ -336,6 +336,7 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
     "research_engine/knowledge/pdf_batch_intake.py": (
         "tests/research_web/test_research_wiki_v2.py",
     ),
+    "scripts/verify_mcp_harness_pit_e2e.py": ("tests/research_web/test_mcp_harness_pit_tools.py",),
 }
 
 DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (

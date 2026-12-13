@@ -279,7 +279,7 @@ def test_skill_categories_open_from_index_sidebar_search_and_direct_reader():
     source = (ROOT / "docs/manual/skill-reference.md").read_text()
     entries = json.loads(source.split("```json\n", 1)[1].rsplit("```", 1)[0])
     packages = seed_packages()
-    assert len(packages) == 105
+    assert len(packages) == 122
     assert entries.keys() == {cid for cid, _ in packages}
     empty_catalog = {"sources": [], "bindings": []}
     missing_contract_cids = set()
