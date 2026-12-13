@@ -225,6 +225,12 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_workbench_operations.py",
     ),
     "app/research_web/asset_research.py": ("tests/research_web/test_asset_research_workspace.py",),
+    "app/research_web/pit_cockpit_routes.py": (
+        "tests/research_web/test_v3_pit_cockpit_ui.py",
+        "tests/research_web/test_api_parameter_docs.py",
+        "tests/research_web/test_documentation.py",
+        "tests/research_web/test_documentation_center.py",
+    ),
     "app/research_web/watchlist_import.py": (
         "tests/research_web/test_asset_workspace.py",
         "tests/research_web/test_source_capture_store_interaction.py",
@@ -579,6 +585,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_v2_lake_dq_and_readthrough.py",
             "test_v2_m3_pit_backfill_and_veto.py",
             "test_v3_commercial_and_bond_lake.py",
+            "test_v3_pit_cockpit_ui.py",
         ),
     ),
     (

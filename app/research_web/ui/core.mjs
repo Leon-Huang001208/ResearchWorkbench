@@ -38,7 +38,7 @@ export function parseRoute(hash = '') {
     route.reportStatus = ['due', 'enabled', 'needs_attention', 'draft', 'disabled'].includes(params.get('status')) ? params.get('status') : 'all';
   }
   if (page === 'market') {
-    route.marketView = ['overview', 'quotes', 'ranking', 'sectors', 'macro', 'calendar', 'workbench'].includes(params.get('view')) ? params.get('view') : params.has('view') ? 'overview' : 'dashboard';
+    route.marketView = ['overview', 'quotes', 'ranking', 'sectors', 'macro', 'calendar', 'workbench', 'cockpit'].includes(params.get('view')) ? params.get('view') : params.has('view') ? 'overview' : 'dashboard';
     route.marketBoardId = /^BK[0-9]{4,6}$/.test(params.get('board_id') || '') ? params.get('board_id') : null;
   }
   if (page === 'aihot') {
@@ -422,6 +422,32 @@ export function createAPI({ fetcher = globalThis.fetch.bind(globalThis), EventSo
     dataTools: () => request('/data/tools'),
     dataTool: (name) => request(`/data/tools/${segment(name)}`),
     executeDataTool: (name, body = {}, options = {}) => request(`/data/tools/${segment(name)}/execute`, { ...options, method: 'POST', body }),
+    pitCockpitOverview: (profile = 'aggressive', options = {}) => request(`/pit-cockpit/overview?profile=${segment(profile)}`, options),
+    pitCockpitFactors: ({ category = '', audit_status = '', q = '', sort_by = 'oos_icir', limit = 50 } = {}, options = {}) => {
+      const p = new URLSearchParams();
+      if (category) p.set('category', category);
+      if (audit_status) p.set('audit_status', audit_status);
+      if (q) p.set('q', q);
+      if (sort_by) p.set('sort_by', sort_by);
+      if (limit) p.set('limit', String(limit));
+      const qs = p.toString();
+      return request(`/pit-cockpit/factors${qs ? `?${qs}` : ''}`, options);
+    },
+    pitCockpitIndustries: ({ sort_by = 'ret_20d', limit = 31 } = {}, options = {}) => {
+      const p = new URLSearchParams();
+      if (sort_by) p.set('sort_by', sort_by);
+      if (limit) p.set('limit', String(limit));
+      return request(`/pit-cockpit/industries?${p.toString()}`, options);
+    },
+    pitCockpitJournal: ({ symbol = '', limit = 50 } = {}, options = {}) => {
+      const p = new URLSearchParams();
+      if (symbol) p.set('symbol', symbol);
+      if (limit) p.set('limit', String(limit));
+      return request(`/pit-cockpit/journal?${p.toString()}`, options);
+    },
+    pitCockpitCreateJournal: (body, options = {}) => request('/pit-cockpit/journal', { ...options, method: 'POST', body, userAction: true }),
+    pitCockpitUpdateJournal: (entryId, body, options = {}) => request(`/pit-cockpit/journal/${segment(entryId)}`, { ...options, method: 'PATCH', body, userAction: true }),
+    pitCockpitDeleteJournal: (entryId, options = {}) => request(`/pit-cockpit/journal/${segment(entryId)}`, { ...options, method: 'DELETE', userAction: true }),
     warehouseStatus: (options = {}) => request('/data/warehouse', options),
     warehouseControl: (body, options = {}) => request('/data/warehouse', {...options, method:'POST', body}),
     dataCapability: (id) => request(`/data/capabilities/${segment(id)}`),

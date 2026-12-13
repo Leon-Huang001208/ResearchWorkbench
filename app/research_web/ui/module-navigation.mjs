@@ -1,4 +1,4 @@
-import { PRIMARY_NAVIGATION, QA_NAVIGATION, settingsSections, intelTabs, assetTabs, activeAssetTab, marketTabs } from './navigation-catalog.mjs';
+import { PRIMARY_NAVIGATION, QA_NAVIGATION, settingsSections, intelTabs, assetTabs, activeAssetTab, marketTabs, cockpitMarketTab } from './navigation-catalog.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { icon, hasIcon } from './icons.mjs';
 import { safeLog } from './core.mjs';
@@ -64,7 +64,9 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     rows = base;
     selected = route.page === 'aihot' ? 'aihot' : (route.intelTab || (route.section === 'hot' ? 'hot' : 'discovery'));
   } else if (key === 'market') {
-    rows = marketTabs; selected = route.marketView || 'dashboard';
+    const view = route.marketView || 'dashboard';
+    rows = view === 'cockpit' ? [...marketTabs, cockpitMarketTab] : marketTabs;
+    selected = view;
   } else if (key === 'simulation') {
     rows = [['etf','ETF 模拟','#/simulation/etf'],['strategies','策略验证','#/simulation/strategies'],['events','事件与日历研究','#/simulation/events'],['scores','六维评分','#/simulation/scores']]; selected = route.simulationView || 'etf';
   } else if (key === 'reports') {

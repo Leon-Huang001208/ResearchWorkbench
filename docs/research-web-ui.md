@@ -1093,3 +1093,5 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 <!-- sync-note 2026-12-11-r2: 非主租户首次无深链登录且本机数据源未连接时，`app.mjs` 每会话自动落地 `#/account` 完成启动包与令牌配置；`discovery.mjs`、`IntelWorkspace.tsx` 与 `global-quick-search.mjs` 对 `local_data_bridge_offline` 提供温和引导与 `#/account` 直达入口。 -->
 
 <!-- sync-note 2026-12-13-track-d: 能力目录新增 57 项原子 Skill（31 申万一级行业周期 + 4 国金 S09–S12 报告 + 12 F5 单指标 + 10 专题，总公开 Skill 达 143 项，179 项内建能力包），同步刷新文档中心静态索引与能力 UI 合同测试；全站 UI 视觉样式与令牌零改动。 -->
+
+<!-- sync-note 2026-12-14-v3-track-c: 市场模块新增 `#/market?view=cockpit`「投研指挥舱」全栈视图（`PitCockpitWorkspace.tsx` + `pit-cockpit.css` + `PrimaryRail.tsx` 入口），在保留既有 4 项 `marketTabs`/`MARKET_HUB_VIEWS` 导航契约的同时透出市场土壤与进攻/均衡配置条、动态常胜框架三色衰减灯与 Kill-Switch 消融对照、PIT 因子货架与 31 申万行业周期及个人持仓止损 CRUD；样式严格遵循 0 新增 bare px/hex 令牌预算与零圆点 Badge 规范并重建 `shell-dist`。 -->

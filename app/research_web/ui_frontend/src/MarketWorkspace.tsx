@@ -1,6 +1,7 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RefreshButton } from './components';
 import { ShellIcon } from './icons';
+import { PitCockpitWorkspace } from './PitCockpitWorkspace';
 import { sanitizeHref } from './workspace-utils';
 import type { MarketHubProps, MarketHubView, MarketWorkspaceProps } from './workspace-types';
 
@@ -3404,7 +3405,26 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
     previewList = [],
     watchedSet = null,
     calendarHtml = '',
+    cockpitLoading = false,
+    cockpitBusy = false,
+    cockpitError = '',
+    cockpitProfile = 'aggressive',
+    cockpitOverview = null,
+    cockpitFactors = null,
+    cockpitIndustries = null,
+    cockpitJournal = null,
+    cockpitFactorCategory = '',
+    cockpitFactorAudit = '',
+    cockpitFactorQuery = '',
+    cockpitFactorSort = 'oos_icir',
+    cockpitIndustrySort = 'ret_20d',
     onRefresh = NOOP,
+    onCockpitProfileChange = NOOP,
+    onCockpitFilterFactors = NOOP,
+    onCockpitSortIndustries = NOOP,
+    onCockpitCreateJournal = NOOP,
+    onCockpitUpdateJournal = NOOP,
+    onCockpitDeleteJournal = NOOP,
     onOpenRecap = NOOP,
     onToggleWatchlist = NOOP,
     onOpenPreview = NOOP,
@@ -3447,7 +3467,7 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [previewSymbol, previewName, onClosePreview, onStepPreview, onToggleWatchlist]);
 
-  const showTopHeader = activeView !== 'ranking' && activeView !== 'calendar';
+  const showTopHeader = activeView !== 'ranking' && activeView !== 'calendar' && activeView !== 'cockpit';
 
   return (
     <div
@@ -3595,6 +3615,29 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
               <ForeignCdsCard foreignRows={macroForeignSentiment} macroLoading={macroLoading} onRefresh={onRefresh} />
             </div>
           </>
+        ) : activeView === 'cockpit' ? (
+          <PitCockpitWorkspace
+            loading={cockpitLoading}
+            busy={cockpitBusy}
+            error={cockpitError}
+            profile={cockpitProfile}
+            overview={cockpitOverview}
+            factors={cockpitFactors}
+            industries={cockpitIndustries}
+            journal={cockpitJournal}
+            factorCategory={cockpitFactorCategory}
+            factorAudit={cockpitFactorAudit}
+            factorQuery={cockpitFactorQuery}
+            factorSort={cockpitFactorSort}
+            industrySort={cockpitIndustrySort}
+            onRefresh={onRefresh}
+            onProfileChange={onCockpitProfileChange}
+            onFilterFactors={onCockpitFilterFactors}
+            onSortIndustries={onCockpitSortIndustries}
+            onCreateJournal={onCockpitCreateJournal}
+            onUpdateJournal={onCockpitUpdateJournal}
+            onDeleteJournal={onCockpitDeleteJournal}
+          />
         ) : (
           <CalendarHostView
             calendarHtml={calendarHtml}

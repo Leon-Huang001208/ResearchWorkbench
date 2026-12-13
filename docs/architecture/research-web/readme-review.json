@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "根目录 README.md 已涵盖 Research Web 工作台、知识库/研报摄入、逻辑模块、能力中心与研究所技能体系。本轮 Wave 3 Track D（M5 + M6）在既有 research_engine/{quant,frameworks,backtest,knowledge,ops,reporting,cli}、app/research_web/{capabilities,skills/atomic-institute,mcp_facade,quant_audit} 与 scripts/pit_lake_schedule.py 边界内完成日周频多因子评测货架、金工论文六步复现、22->9 动态常胜框架与 Meta-Regime 调度器、组合风险预算器与交易复盘账本、31 申万行业/百级原子 Skill 矩阵、22 经典著作 PIT 蒸馏、5 册手册与仪表盘 V2 及 Mac mini L0/L1/L2 分频运维模板，未改变产品定位、公开安装入口、依赖锁、HTTP 写路由或常驻拓扑，无需修改 README.md。",
-  "reason": "2026-12-13 复核 README.md 与 Wave 3 Track D（V2-5.1～V2-6.3）交付保持一致。"
+  "summary": "根目录 README.md 已涵盖 Research Web 工作台、知识库/研报摄入、逻辑模块、市场观察、能力中心与研究所技能体系。本轮 Wave 3 Track C（V3-C）在既有 app/research_web/pit_cockpit_routes.py、main.py、ui/* 与 ui_frontend/src/* 边界内交付 #/market?view=cockpit「投研指挥舱」全栈能力（市场土壤与周度配置、动态常胜框架衰减灯与 Kill-Switch 消融对照、PIT 量化因子货架与 31 申万行业周期、个人持仓与盘中止损 CRUD 账本），未改变产品定位、公开安装入口、依赖锁、Clean Wheel 隔离契约或常驻拓扑，无需修改 README.md。",
+  "reason": "2026-12-14 复核 README.md 与 V3 Track C（RWB Web 投研指挥舱）交付保持一致。"
 }

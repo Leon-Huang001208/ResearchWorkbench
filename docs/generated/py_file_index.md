@@ -10493,7 +10493,7 @@ Imports:
 - `fastapi.responses`
 - `fastapi.staticfiles`
 - `frameworks.base`
-- ... 50 more
+- ... 51 more
 
 Classes:
 - `NewSession`
@@ -13276,6 +13276,81 @@ Functions:
 - `services`
 - `storage`
 - `summary`
+
+
+## `app/research_web/pit_cockpit_routes.py`
+
+Module docstring:
+> Read/write API routes for the Research Workbench PIT Alpha Cockpit (`#/market?view=cockpit`).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `datetime`
+- `fastapi`
+- `fcntl`
+- `json`
+- `os`
+- `pathlib`
+- `plistlib`
+- `pydantic`
+- `re`
+- `sqlite3`
+- `subprocess`
+- `typing`
+- `uuid`
+
+Classes:
+- `CreateJournalEntryRequest`
+  - Strict payload for recording a new position / trade decision in the PIT journal.
+  - methods: _check_symbol, _check_trade_date
+- `UpdateJournalEntryRequest`
+  - Strict payload for adjusting stop-loss, closing a trade, or recording post-mortem lessons.
+  - methods: _check_exit_date
+
+Functions:
+- `_utc_now_iso`
+- `resolve_lake_root`
+  - Resolve the PIT research lake root directory without importing `research_engine`.
+- `resolve_lake_db_path`
+  - Return `(lake_root, sqlite_db_path)`.
+- `resolve_wiki_root`
+  - Resolve the PIT research-wiki root directory (`00-intake/chart_specs/`).
+- `_verify_workdisk_identity_if_needed`
+  - Verify APFS VolumeUUID whenever writing under `/Volumes/WorkDisk`.
+- `_lake_write_lock`
+  - Acquire non-blocking/timed POSIX exclusive lock matching `lake_store.lake_write_lock`.
+- `_open_ro`
+- `_open_rw`
+- `_require_user_action`
+- `_normalize_symbol`
+- `_validate_iso_date`
+- `_safe_json_loads`
+- `_safe_json_dict`
+- `_num_sort_key`
+- `_table_exists`
+- `_compute_decay_light`
+- `_derive_asset_allocation`
+- `_read_intake_summary`
+- `get_pit_cockpit_overview`
+  - Return market regime soil, weekly allocation brief, decay lights, Kill-Switch ablation, and veto summary.
+- `get_pit_cockpit_factors`
+  - Return PIT quant factor shelf metrics with audit badges and filtering.
+- `get_pit_cockpit_industries`
+  - Return Shenwan Level-1 (SW1) 31-industry return & drawdown cycle matrix plus PIT alt-series.
+- `_evaluate_journal_entries`
+- `list_pit_cockpit_journal`
+  - Return personal trade decision & intraday stop-loss journal entries plus post-mortem KPIs.
+- `_lookup_entry_context`
+  - Pure-stdlib PIT context enrichment (veto status, framework kill-switch status, market regime era).
+- `create_pit_cockpit_journal_entry`
+  - Create a trade decision / stop-loss journal entry under POSIX flock and explicit user action.
+- `update_pit_cockpit_journal_entry`
+  - Update stop-loss, target price, close status, or post-mortem lesson on an existing journal entry.
+- `delete_pit_cockpit_journal_entry`
+  - Delete a journal entry under POSIX flock and explicit user action.
 
 
 ## `app/research_web/plugin_routes.py`
