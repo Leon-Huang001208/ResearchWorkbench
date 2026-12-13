@@ -3434,6 +3434,8 @@ Functions:
 - `create_alert`
 - `patch_alert`
 - `notifications`
+- `asset_pit_insights`
+  - Read-only PIT empirical diagnosis, pattern probabilities, dual-level waves & valuation history.
 
 
 ## `app/research_web/asset_workspace.py`
@@ -11063,6 +11065,7 @@ Imports:
 - `json`
 - `models`
 - `multiuser.accounts`
+- `pit_research_bridge`
 - `pydantic`
 - `re`
 - `secrets`
@@ -11249,6 +11252,40 @@ Functions:
   - Narrow existing /auth UI handoff; SDK revalidates all OAuth parameters.
 - `callback_response`
 - `create_browser_routes`
+
+
+## `app/research_web/mcp_facade/pit_research_bridge.py`
+
+Module docstring:
+> Read-only stdlib SQLite WAL bridge exposing the A-share PIT Research Lake to RWB MCP Harness & F5/F9 UI.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `json`
+- `os`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `typing`
+
+Functions:
+- `resolve_lake_root`
+- `_open_ro`
+- `_lake_unavailable`
+- `_normalize_symbol`
+- `pit_allocate`
+  - L1-L3 weekly macro regime, electric-fan rotation speed, style seesaw & 3-tier allocation guidance.
+- `pit_query_stock_waves`
+  - Query strictly PIT dual-level wave attribution timeline for any listed A-share.
+- `pit_diagnose_stock`
+  - L4 single-stock short/medium/long PIT diagnosis card + recent patterns + valuation/holder history.
+- `pit_pattern_probabilities`
+  - Query the 42 PIT technical pattern / BOLL / chip / F5-indicator probability cards.
+- `pit_industry_cycles`
+  - Query 31 SW1 industry latest momentum/trends + commodity cycle lead-lag playbook summary.
+- `pit_wisdom_audit`
+  - Query verified broker reports, 33 investment masters, 10 classic books, and XHS social KOL audit cards.
 
 
 ## `app/research_web/mcp_facade/read_policy.py`

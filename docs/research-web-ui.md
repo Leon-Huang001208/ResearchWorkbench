@@ -1,5 +1,7 @@
 # Research Web 前端
 
+> **2026-12-13 F9「PIT实证」标签页与个股只读洞察**：`asset-f9-view.mjs` 在个股 F9 视图新增第 8 个「PIT实证」标签，调用 `GET /api/research/assets/pit-insights?asset=...` 只读展示外置研究湖全历史严格 PIT 统计（形态历史概率卡、大跌三分化归因、主升浪阶段与 17 项实证技能目录），复用现有设计 Token，无新增前端依赖或写接口。
+
 > **2026-12-11 账号页一键本机数据源桥接与个人令牌卡片**：`AccountHistoryWorkspace.tsx` 复用 `GlassCard`、`Badge`、`Button`、`StatusBanner`、`RefreshButton` 新增「本机数据源桥接与个人令牌」卡片，实时展示本机桥接在线状态与可用数据源，支持一键生成/复制/吊销个人令牌、复制 Claude Code MCP 接入命令及一键下载内置 `cjpy` wheel 的跨平台启动包（`GET /api/server/data-bridge/client-bundle`），同步修正 `/mcp/applications` 链接适配子路径前缀。
 
 > **2026-12-11 多用户邮箱登录与子路径前缀支持**：登录页（`server-accounts.html`）提示支持账号/邮箱输入，`ui/server/*`、`app.mjs`、`appearance.css` 与 `SettingsWorkbench.tsx` 统一支持经 `<meta name="rwb-base-path">` 注入的反向代理子路径前缀（如 `/rwb`），根路径 `/` 行为保持不变。

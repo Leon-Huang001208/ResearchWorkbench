@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "根目录 README.md 已涵盖多用户管理、本机数据源桥接、统一情报日历、外部 Harness MCP 接入与全站 Web 工作台能力。本轮同步多用户治理与安全审计、共享报告/自选、统一财经日历及全站 7 站 UI_STANDARDS 视觉精修，未改变产品定位、安装入口或运行拓扑，无需修改 README.md。",
-  "reason": "2026-12-13 复核 README.md 与本轮多用户治理、统一财经日历及全站 UI 精修保持一致。"
+  "summary": "根目录 README.md 已涵盖 Research Web 工作台、多用户私网网关、外部 Harness MCP 接入与研究所技能体系。本轮交付离线全 A 股严格 PIT 研究引擎（research_engine/）、17 项实证技能与 33 位大师实证附录、/mcp/harness 的 6 项只读 PIT 查询工具及个股 F9「PIT实证」标签页，未改变产品定位、公开安装入口、依赖锁或运行拓扑，无需修改 README.md。",
+  "reason": "2026-12-13 复核 README.md 与本轮全 A 股 PIT 研究库、/mcp/harness 只读工具及 F9 PIT 实证页交付保持一致。"
 }

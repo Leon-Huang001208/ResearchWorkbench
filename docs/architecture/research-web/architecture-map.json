@@ -3384,6 +3384,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/assets/pit-insights",
+      "source": "app/research_web/asset_routes.py",
+      "declaredPath": "/assets/pit-insights",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/assets/observations",
       "source": "app/research_web/asset_routes.py",
       "declaredPath": "/assets/observations",
