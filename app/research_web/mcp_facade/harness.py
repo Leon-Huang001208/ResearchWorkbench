@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -50,7 +51,21 @@ HARNESS_PATH = "/mcp/harness"
 HARNESS_SCOPES: tuple[str, ...] = (SCOPE, CONFIGURED_DATA_SCOPE)
 HARNESS_REQUEST_BYTES = 128 * 1024
 HARNESS_RESPONSE_BYTES = 512 * 1024
-HARNESS_RATE_LIMIT_PER_MIN = 60
+HARNESS_RATE_LIMIT_PER_MIN = 240
+HARNESS_RATE_LIMIT_MAX_PER_MIN = 600
+
+
+def _resolve_harness_rate_limit_per_min() -> int:
+    raw = (os.environ.get("RWB_HARNESS_RATE_LIMIT_PER_MIN") or "").strip()
+    if not raw:
+        return HARNESS_RATE_LIMIT_PER_MIN
+    try:
+        parsed = int(raw)
+    except ValueError:
+        return HARNESS_RATE_LIMIT_PER_MIN
+    return max(1, min(parsed, HARNESS_RATE_LIMIT_MAX_PER_MIN))
+
+
 MAX_ACTIVE_TOKENS_PER_USER = 16
 MAX_TTL_DAYS = 365
 SUPPORTED_PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -661,8 +676,9 @@ class HarnessMCP:
     def _check_rate_limit(self, token_id: str) -> bool:
         now = self.tokens.accounts._now()
         cutoff = now - 60.0
+        limit = _resolve_harness_rate_limit_per_min()
         history = [ts for ts in self._rate_windows.get(token_id, []) if ts > cutoff]
-        if len(history) >= HARNESS_RATE_LIMIT_PER_MIN:
+        if len(history) >= limit:
             self._rate_windows[token_id] = history
             return False
         history.append(now)

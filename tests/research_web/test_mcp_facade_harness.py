@@ -349,7 +349,9 @@ def test_harness_mcp_strategy_b_never_falls_back_to_primary_backend(tmp_path):
         assert admin.id not in pool.readonly_calls
 
 
-def test_harness_mcp_enforces_per_token_rate_limit(tmp_path):
+def test_harness_mcp_enforces_per_token_rate_limit(tmp_path, monkeypatch):
+    assert HARNESS_RATE_LIMIT_PER_MIN == 240
+    monkeypatch.setenv("RWB_HARNESS_RATE_LIMIT_PER_MIN", "12")
     now = [1000.0]
     client, _, _, _, _ = _build_server(tmp_path, alice_running=True, clock=lambda: now[0])
     with client:
@@ -360,7 +362,7 @@ def test_harness_mcp_enforces_per_token_rate_limit(tmp_path):
             headers={"Origin": ORIGIN},
         ).json()["token"]
         auth = {"Authorization": f"Bearer {raw_token}"}
-        for i in range(HARNESS_RATE_LIMIT_PER_MIN):
+        for i in range(12):
             r = client.post(
                 "/mcp/harness", json={"jsonrpc": "2.0", "id": i, "method": "ping"}, headers=auth
             )
@@ -370,3 +372,19 @@ def test_harness_mcp_enforces_per_token_rate_limit(tmp_path):
         )
         assert limited.status_code == 429
         assert limited.json()["error"]["code"] == "rate_limited"
+
+
+def test_harness_mcp_rate_limit_env_is_clamped(monkeypatch):
+    from app.research_web.mcp_facade.harness import (
+        HARNESS_RATE_LIMIT_MAX_PER_MIN,
+        _resolve_harness_rate_limit_per_min,
+    )
+
+    monkeypatch.delenv("RWB_HARNESS_RATE_LIMIT_PER_MIN", raising=False)
+    assert _resolve_harness_rate_limit_per_min() == 240
+    monkeypatch.setenv("RWB_HARNESS_RATE_LIMIT_PER_MIN", "99999")
+    assert _resolve_harness_rate_limit_per_min() == HARNESS_RATE_LIMIT_MAX_PER_MIN
+    monkeypatch.setenv("RWB_HARNESS_RATE_LIMIT_PER_MIN", "0")
+    assert _resolve_harness_rate_limit_per_min() == 1
+    monkeypatch.setenv("RWB_HARNESS_RATE_LIMIT_PER_MIN", "not-a-number")
+    assert _resolve_harness_rate_limit_per_min() == 240
