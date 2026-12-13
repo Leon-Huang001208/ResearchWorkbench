@@ -18,6 +18,7 @@ const F9_TABS = [
   { id: 'announcements', label: '公告' },
   { id: 'materials', label: '资料' },
   { id: 'research', label: '研报' },
+  { id: 'pit', label: 'PIT实证' },
 ];
 
 const RESONANCE_DIMS = [
@@ -1801,7 +1802,135 @@ export function renderF9SubTabMarkup(tabId, dh = {}, { finPeriod = 'all' } = {})
     return `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><div class="rwb-f9-res-summary"><h3>七维共振量化评分</h3><span class="rwb-f9-res-pill tone-${res.tone}">${escapeHtml(pillText)}</span></div><button type="button" class="rwb-f9-deep-btn" data-f9-ai="resonance">AI 七维深研 ↗</button></div><div class="rwb-f9-res-grid">${renderResonanceCardsHtml(res)}</div></section>`;
   }
 
+  if (tabId === 'pit') {
+    return renderF9PitInsightsMarkup(dh?.pitInsights || null, {
+      loading: Boolean(dh?.pitLoading),
+      error: dh?.pitError || '',
+      symbol: dh?.symbol || '',
+    });
+  }
+
   return '';
+}
+
+function fmtPitPct(val, { signed = false, digits = 1 } = {}) {
+  if (val === null || val === undefined || !Number.isFinite(Number(val))) return '—';
+  const n = Number(val);
+  const sign = signed && n > 0 ? '+' : '';
+  return `${sign}${n.toFixed(digits)}%`;
+}
+
+function fmtPitNum(val, digits = 2) {
+  if (val === null || val === undefined || !Number.isFinite(Number(val))) return '—';
+  return Number(val).toFixed(digits);
+}
+
+export function renderF9PitInsightsMarkup(pitData, { loading = false, error = '', symbol = '' } = {}) {
+  if (loading && !pitData) {
+    return '<div class="rwb-f9-sub"><div class="rwb-inline-skel-rows" role="status" aria-label="正在加载严格 PIT 实证诊断与波段归因"><span class="rwb-skel-bar" style="width:42%"></span><span class="rwb-skel-bar" style="width:94%"></span><span class="rwb-skel-bar" style="width:88%"></span><span class="rwb-skel-bar" style="width:92%"></span><span class="rwb-skel-bar" style="width:74%"></span></div></div>';
+  }
+  if (error && !pitData) {
+    return `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>严格 PIT 实证诊断与波段归因</h3><button type="button" class="rwb-f9-more-btn" data-f9-pit-reload="1">重试</button></div><p class="rwb-f9-pit-note" role="alert">${escapeHtml(error)}</p></section>`;
+  }
+  if (!pitData || pitData.available === false) {
+    return `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>严格 PIT 实证诊断与波段归因</h3><button type="button" class="rwb-f9-more-btn" data-f9-pit-reload="1">刷新</button></div><p class="rwb-f9-pit-note">未检测到本地外置盘 PIT 分析仓（可通过 RWB_PIT_LAKE_ROOT 指定路径后刷新查看）。</p></section>`;
+  }
+  if (pitData.found === false) {
+    return `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>严格 PIT 实证诊断 · ${escapeHtml(symbol || pitData.symbol || '')}</h3></div><p class="rwb-f9-pit-note">当前标的尚未完成全历史同步（可运行 sync_batch 扩容后自动呈现波段归因与形态概率）。</p></section>`;
+  }
+
+  const m = pitData.key_pit_metrics || {};
+  const v = pitData.three_horizon_verdict || {};
+  const plan = pitData.action_and_risk_plan || {};
+  const ctx = pitData.market_context || {};
+  const pats = Array.isArray(pitData.recent_patterns) ? pitData.recent_patterns : [];
+  const trendWaves = Array.isArray(pitData.waves?.trend_waves) ? pitData.waves.trend_waves : [];
+  const shortWaves = Array.isArray(pitData.waves?.short_impulse_waves) ? pitData.waves.short_impulse_waves : [];
+  const valHist = Array.isArray(pitData.valuation_history) ? pitData.valuation_history.slice(-12).reverse() : [];
+  const hldHist = Array.isArray(pitData.holder_history) ? pitData.holder_history.slice(0, 8) : [];
+
+  const toneClass = pitData.headline_tone === 'success' ? 'is-up' : pitData.headline_tone === 'danger' ? 'is-down' : pitData.headline_tone === 'warning' ? 'is-warn' : 'is-neutral';
+  const kpiItems = [
+    ['获利筹码', fmtPitPct(m.chip_profit_pct)],
+    ['上方套牢压制', fmtPitPct(m.chip_overhead_pressure_pct)],
+    ['90% 筹码集中度', fmtPitPct(m.chip_conc90_pct)],
+    ['近 30 日龙虎榜', m.recent_30d_lhb_hits !== undefined ? `${m.recent_30d_lhb_hits} 次` : '—'],
+    ['PIT 净利同比', fmtPitPct(m.latest_pit_yoy_ni_pct, { signed: true })],
+    ['PIT ROE', fmtPitPct(m.latest_pit_roe_pct)],
+    ['PE-TTM / PB', `${fmtPitNum(m.pe_ttm, 1)} / ${fmtPitNum(m.pb_mrq, 2)}`],
+    ['MA20 / MA60', `${fmtPitNum(m.ma20, 2)} / ${fmtPitNum(m.ma60, 2)}`],
+  ];
+
+  const patHtml = pats.length
+    ? `<div class="rwb-f9-pit-chips">${pats.map((p) => {
+        const cls = p.direction === 'warning' ? 'is-warn' : 'is-up';
+        const tip = `${p.name} (${p.trade_date}) · 历史样本 ${p.sample_count} · 60日胜率 ${fmtPitPct(p.hist_60d_win_pct)} · 触及成功 ${fmtPitPct(p.barrier_success_pct)} / 失败 ${fmtPitPct(p.barrier_fail_pct)}`;
+        return `<div class="rwb-f9-pit-pat ${cls}" data-tooltip="${escapeHtml(tip)}"><div class="rwb-f9-pit-pat-name">${escapeHtml(p.name)}</div><div class="rwb-f9-pit-pat-meta"><span class="is-num">60日胜率 ${escapeHtml(fmtPitPct(p.hist_60d_win_pct))}</span><span class="is-num">触及成功 ${escapeHtml(fmtPitPct(p.barrier_success_pct))}</span><span class="is-num">N=${escapeHtml(String(p.sample_count || 0))}</span></div></div>`;
+      }).join('')}</div>`
+    : '<p class="rwb-f9-pit-note">近 10 个交易日未触发高显著技术形态信号。</p>';
+
+  const renderWaveRows = (waves) => waves.map((w) => {
+    const retCls = (w.ret_total_pct ?? 0) > 0 ? 'tone-up' : (w.ret_total_pct ?? 0) < 0 ? 'tone-down' : '';
+    const alphaCls = (w.ret_alpha_pct ?? 0) > 0 ? 'tone-up' : (w.ret_alpha_pct ?? 0) < 0 ? 'tone-down' : '';
+    const driversText = Array.isArray(w.drivers) ? w.drivers.join(' · ') : '—';
+    return `<tr><td class="is-num">${escapeHtml(w.t_start)} → ${escapeHtml(w.t_end)}</td><td class="is-num">${escapeHtml(String(w.trading_days || '—'))}日</td><td class="is-num ${retCls}">${escapeHtml(fmtPitPct(w.ret_total_pct, { signed: true }))}</td><td class="is-num ${alphaCls}">${escapeHtml(fmtPitPct(w.ret_alpha_pct, { signed: true }))}</td><td>${escapeHtml(w.capital_type || '—')}</td><td class="rwb-f9-pit-driver" data-tooltip="${escapeHtml(driversText)}">${escapeHtml(driversText)}</td></tr>`;
+  }).join('');
+
+  const allWaves = [...trendWaves.slice(0, 8), ...shortWaves.slice(0, 6)];
+  const wavesTableHtml = allWaves.length
+    ? `<div class="rwb-f9-table-wrap"><table class="rwb-f9-table"><thead><tr><th>波段区间</th><th class="is-num">天数</th><th class="is-num">总涨跌</th><th class="is-num">剥离β超额</th><th>主导资金</th><th>严格 PIT 归因驱动</th></tr></thead><tbody>${renderWaveRows(allWaves)}</tbody></table></div>`
+    : '<p class="rwb-f9-pit-note">当前标的暂无已切分的波段记录。</p>';
+
+  const valTableHtml = valHist.length
+    ? `<div class="rwb-f9-table-wrap"><table class="rwb-f9-table"><thead><tr><th>截面日期</th><th class="is-num">收盘价</th><th class="is-num">PE-TTM</th><th class="is-num">PB-MRQ</th><th class="is-num">PS-TTM</th></tr></thead><tbody>${valHist.map((row) => `<tr><td class="is-num">${escapeHtml(row.trade_date)}</td><td class="is-num">${escapeHtml(fmtPitNum(row.close, 2))}</td><td class="is-num">${escapeHtml(fmtPitNum(row.pe_ttm, 1))}</td><td class="is-num">${escapeHtml(fmtPitNum(row.pb_mrq, 2))}</td><td class="is-num">${escapeHtml(fmtPitNum(row.ps_ttm, 2))}</td></tr>`).join('')}</tbody></table></div>`
+    : '<p class="rwb-f9-pit-note">暂无历史估值序列。</p>';
+
+  const hldTableHtml = hldHist.length
+    ? `<div class="rwb-f9-table-wrap"><table class="rwb-f9-table"><thead><tr><th>统计截止日</th><th>公告日(PIT)</th><th class="is-num">股东户数</th><th class="is-num">较上期变动</th></tr></thead><tbody>${hldHist.map((row) => {
+        const cCls = (row.holder_chg_pct ?? 0) < 0 ? 'tone-up' : (row.holder_chg_pct ?? 0) > 0 ? 'tone-down' : '';
+        return `<tr><td class="is-num">${escapeHtml(row.stat_date)}</td><td class="is-num">${escapeHtml(row.available_at)}</td><td class="is-num">${escapeHtml(row.holder_count != null ? Number(row.holder_count).toLocaleString('zh-CN') : '—')}</td><td class="is-num ${cCls}">${escapeHtml(fmtPitPct(row.holder_chg_pct, { signed: true, digits: 2 }))}</td></tr>`;
+      }).join('')}</tbody></table></div>`
+    : '<p class="rwb-f9-pit-note">暂无股东户数历史序列。</p>';
+
+  return `
+    <section class="rwb-f9-sub">
+      <div class="rwb-f9-sec-head">
+        <div class="rwb-f9-pit-head-main">
+          <h3>严格 PIT 实证诊断 <span class="rwb-f9-sec-meta">截至 ${escapeHtml(pitData.as_of_date || '—')} · 大盘 ${escapeHtml(ctx.regime || '—')} · 电风扇 ${escapeHtml(fmtPitNum(ctx.fan_rotation_speed, 1))}</span></h3>
+          <span class="rwb-f9-pit-badge ${toneClass}">${escapeHtml(pitData.headline_status || '—')}</span>
+        </div>
+        <div class="rwb-f9-pit-actions">
+          <button type="button" class="rwb-f9-more-btn" data-f9-pit-reload="1">${loading ? '刷新中…' : '刷新'}</button>
+          <button type="button" class="rwb-f9-deep-btn" data-f9-ai="pit">AI 结合实证深研 ↗</button>
+        </div>
+      </div>
+      <div class="rwb-f9-pit-horizons">
+        <div class="rwb-f9-pit-card"><div class="rwb-f9-pit-k">短期（1–15日 · 量价情绪）</div><div class="rwb-f9-pit-v">${escapeHtml(v.short_term_1_15d || '—')}</div></div>
+        <div class="rwb-f9-pit-card"><div class="rwb-f9-pit-k">中期（1–6月 · 趋势筹码）</div><div class="rwb-f9-pit-v">${escapeHtml(v.medium_term_1_6m || '—')}</div></div>
+        <div class="rwb-f9-pit-card"><div class="rwb-f9-pit-k">长期（6月–2年 · 基本面估值）</div><div class="rwb-f9-pit-v">${escapeHtml(v.long_term_6m_2y || '—')}</div></div>
+      </div>
+      <div class="rwb-f9-pit-plan">
+        <div><strong>操作与风控建议：</strong>${escapeHtml(plan.suggested_action || '—')}</div>
+        <span class="rwb-f9-pit-cap">仓位建议：${escapeHtml(plan.position_cap || '—')}</span>
+      </div>
+      <div class="rwb-f9-pit-kpis">${kpiItems.map(([k, val]) => `<div class="rwb-f9-pit-kpi"><span>${escapeHtml(k)}</span><strong class="is-num">${escapeHtml(val)}</strong></div>`).join('')}</div>
+    </section>
+    <section class="rwb-f9-sub">
+      <div class="rwb-f9-sec-head"><h3>近 10 日触发技术形态与全历史概率</h3></div>
+      ${patHtml}
+    </section>
+    <section class="rwb-f9-sub">
+      <div class="rwb-f9-sec-head"><h3>全历史双级别波段归因 <span class="rwb-f9-sec-meta">共 ${escapeHtml(String(pitData.waves?.total_waves || 0))} 段（展示近期主干与短线）</span></h3></div>
+      ${wavesTableHtml}
+    </section>
+    <section class="rwb-f9-sub">
+      <div class="rwb-f9-pit-split">
+        <div><div class="rwb-f9-sec-head"><h3>历史 PIT 估值截面（PE / PB / PS）</h3></div>${valTableHtml}</div>
+        <div><div class="rwb-f9-sec-head"><h3>股东户数 PIT 筹码集中轨迹</h3></div>${hldTableHtml}</div>
+      </div>
+      <p class="rwb-f9-pit-note">${escapeHtml(pitData.disclaimer || '')}</p>
+    </section>
+  `;
 }
 
 export function createAssetF9Controller({
@@ -1848,6 +1977,41 @@ export function createAssetF9Controller({
   let lastOverviewStatsHtml = '';
   let lastLayerFallbackHtml = '';
   let lastChartKey = '';
+  let pitCacheSymbol = '';
+  let pitCacheData = null;
+  let pitLoading = false;
+  let pitError = '';
+
+  const loadPitInsights = (symbol, { force = false } = {}) => {
+    const sym = String(symbol || '').trim();
+    if (!sym || typeof win?.fetch !== 'function') return;
+    if (!force && pitCacheSymbol === sym && (pitCacheData || pitLoading)) return;
+    pitCacheSymbol = sym;
+    if (!force && pitCacheSymbol !== sym) pitCacheData = null;
+    pitLoading = true;
+    pitError = '';
+    renderUI();
+    void win
+      .fetch(`/api/research/assets/pit-insights?asset=${encodeURIComponent(sym)}`, {
+        headers: { Accept: 'application/json' },
+      })
+      .then((resp) => (resp.ok ? resp.json() : Promise.reject(new Error(`HTTP ${resp.status}`))))
+      .then((data) => {
+        if (disposed || pitCacheSymbol !== sym) return;
+        pitCacheData = data;
+        pitError = '';
+      })
+      .catch((err) => {
+        if (disposed || pitCacheSymbol !== sym) return;
+        pitError = err?.message || 'PIT 实证接口暂不可用';
+        safeLog('asset_f9_pit_load_failed', { symbol: sym, status: err?.name || 'failed' });
+      })
+      .finally(() => {
+        if (disposed || pitCacheSymbol !== sym) return;
+        pitLoading = false;
+        renderUI();
+      });
+  };
 
   const resetLayerCache = () => {
     tabsNavEl = null;
@@ -2085,6 +2249,10 @@ export function createAssetF9Controller({
         if (!dh.loadedTopics?.announcements) safeLoadTopic('announcements');
         if (!dh.loadedTopics?.holders) safeLoadTopic('holders');
       }
+      return;
+    }
+    if (tabId === 'pit') {
+      loadPitInsights(dh.symbol, { force: false });
       return;
     }
     if (!dh.loadedTopics?.[tabId]) {
@@ -2402,6 +2570,14 @@ export function createAssetF9Controller({
       return `<button type="button" role="tab" class="rwb-f9-tab${activeTab === t.id ? ' is-active' : ''}" data-f9-tab="${t.id}" aria-selected="${activeTab === t.id}"><span>${escapeHtml(t.label)}</span>${badge ? `<em class="rwb-f9-badge">${badge}</em>` : ''}</button>`;
     }).join('');
 
+    const dhForSubTab = activeTab === 'pit'
+      ? {
+          ...dh,
+          pitInsights: pitCacheSymbol === model.symbol ? pitCacheData : (dh?.pitInsights || null),
+          pitLoading: pitCacheSymbol === model.symbol ? pitLoading : false,
+          pitError: pitCacheSymbol === model.symbol ? pitError : '',
+        }
+      : dh;
     const bodyHtml =
       activeTab === 'overview'
         ? renderF9OverviewMarkup(model, {
@@ -2409,7 +2585,7 @@ export function createAssetF9Controller({
             loadingNews: !dh?.loadedTopics?.news && !model.recentNews.length,
             loadingAnn: !dh?.loadedTopics?.announcements && !model.recentAnnouncements.length,
           })
-        : renderF9SubTabMarkup(activeTab, dh, { finPeriod });
+        : renderF9SubTabMarkup(activeTab, dhForSubTab, { finPeriod });
 
     const viewKey = `${model.symbol}|${activeTab}|${feedTab}|${finPeriod}`;
     const wasHidden = Boolean(host.hidden);
@@ -2639,6 +2815,12 @@ export function createAssetF9Controller({
       if (topic) safeLoadTopic(topic, { refresh: true });
       return;
     }
+    if (event.target?.closest?.('[data-f9-pit-reload]')) {
+      const dh = getSnapshot() || {};
+      const sym = dh?.symbol || getRoute()?.asset || '';
+      if (sym) loadPitInsights(sym, { force: true });
+      return;
+    }
     const tabBtn = event.target?.closest?.('[data-f9-tab]');
     if (tabBtn) {
       const next = tabBtn.getAttribute('data-f9-tab');
@@ -2670,6 +2852,13 @@ export function createAssetF9Controller({
         dispatchFinGPT(
           `请从基本面与经营、行业景气度、资金与筹码、政策与事件、情绪与题材、量价与技术、系统性风险七个维度，结合真实行情与财报数据对 ${model.name}（${model.symbol}）做结构化共振评估：`,
           `已带入标的：${model.name} (${model.symbol}) · 七维共振预研`,
+        );
+        return;
+      }
+      if (id === 'pit') {
+        dispatchFinGPT(
+          `请结合本地严格 PIT 实证仓的形态胜率、上方套牢筹码压制、双级别波段归因与当前大盘电风扇状态，对 ${model.name}（${model.symbol}）输出短/中/长三周期综合研判与仓位/止损计划：`,
+          `已带入标的：${model.name} (${model.symbol}) · PIT 实证联合深研`,
         );
         return;
       }

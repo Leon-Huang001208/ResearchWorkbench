@@ -1,0 +1,53 @@
+# A 股全历史多轮牛熊周期标定与关键制度分水岭
+eras_and_milestones:
+  - {date: "2005-06-06", label: "股权分置改革启动", impact: "开启 2005-2007 超级大牛市"}
+  - {date: "2007-11-05", label: "中石油上市巨型IPO抽血", impact: "A股历史性见顶与流动性虹吸标志"}
+  - {date: "2010-03-31", label: "融资融券试点启动", impact: "杠杆资金进入A股"}
+  - {date: "2015-06-15", label: "配资去杠杆与流动性股灾", impact: "高杠杆泡沫破裂与千股跌停"}
+  - {date: "2018-04-27", label: "资管新规正式落地", impact: "信用收缩、去通道与白马/中小创分化"}
+  - {date: "2019-07-22", label: "科创板开板(20cm)", impact: "硬科技20%涨跌幅新制度"}
+  - {date: "2020-08-24", label: "创业板注册制(20cm)", impact: "短线资金向20cm套利与高频量化迁移"}
+  - {date: "2021-11-15", label: "北交所开市(30cm)", impact: "专精特新微盘30%高弹性制度"}
+  - {date: "2023-02-17", label: "全面注册制正式实施", impact: "主板新股机制变化、壳价值大幅压缩"}
+  - {date: "2024-04-12", label: "新国九条与严监管分红退市新规", impact: "4月决断强化、微盘出清、红利低波与央国企市值管理重估"}
+
+# 宏观牛熊背景参考区间（用于跨周期分桶统计，严格 PIT 实时判断另由三层大盘滚动指标生成）
+historical_cycles:
+  - {id: "1991_2004_early", name: "早期草莽与周期震荡", start: "1991-01-01", end: "2005-06-05", regime: "mixed"}
+  - {id: "2005_2007_bull", name: "股改与经济过热超级大牛", start: "2005-06-06", end: "2007-10-16", regime: "bull"}
+  - {id: "2007_2008_bear", name: "次贷危机与泡沫破裂深熊", start: "2007-10-17", end: "2008-10-28", regime: "bear"}
+  - {id: "2008_2009_rebound", name: "四万亿刺激V型复苏牛", start: "2008-10-29", end: "2009-08-04", regime: "bull"}
+  - {id: "2009_2014_range", name: "长期结构震荡与创业板起步", start: "2009-08-05", end: "2014-07-21", regime: "range"}
+  - {id: "2014_2015_bull", name: "互联网+与配资杠杆疯牛", start: "2014-07-22", end: "2015-06-12", regime: "bull"}
+  - {id: "2015_2016_bear", name: "去杠杆与熔断股灾", start: "2015-06-15", end: "2016-01-27", regime: "bear"}
+  - {id: "2016_2017_core", name: "供给侧改革与白马漂亮50", start: "2016-01-28", end: "2018-01-29", regime: "range"}
+  - {id: "2018_bear", name: "贸易摩擦与资管去杠杆熊市", start: "2018-01-30", end: "2019-01-03", regime: "bear"}
+  - {id: "2019_2021_struct_bull", name: "核心资产/新能源/半导体结构牛", start: "2019-01-04", end: "2021-02-18", regime: "bull"}
+  - {id: "2021_2024_bear_rot", name: "地产下行/美联储加息/红利防御熊市", start: "2021-02-19", end: "2024-09-18", regime: "bear"}
+  - {id: "2024_2026_ai_rot", name: "924政策反转/AI算力与电风扇轮动", start: "2024-09-19", end: "2026-12-31", regime: "bull"}
+
+risk_tiers:
+  conservative_low_vol:
+    name: "稳健低波/绝对收益类"
+    target_max_dd_pct: 12.0
+    max_equity_weight: 0.45
+    min_bond_gold_cash_weight: 0.55
+    commission_bps: 2.5
+    stamp_duty_sell_bps: 5.0
+    slippage_bps: 5.0
+  balanced_trend:
+    name: "平衡进取/趋势波段类"
+    target_max_dd_pct: 22.0
+    max_equity_weight: 0.85
+    min_bond_gold_cash_weight: 0.15
+    commission_bps: 2.5
+    stamp_duty_sell_bps: 5.0
+    slippage_bps: 10.0
+  aggressive_alpha:
+    name: "高波高赔率/锐度博弈类"
+    target_max_dd_pct: 35.0
+    max_equity_weight: 1.00
+    single_position_cap: 0.15
+    commission_bps: 2.5
+    stamp_duty_sell_bps: 5.0
+    slippage_bps: 15.0

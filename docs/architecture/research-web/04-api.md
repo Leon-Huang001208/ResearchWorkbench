@@ -704,6 +704,7 @@ MCP staging、安装 payload、清单与确认令牌目录的 Windows mode 修�
 | POST | `/api/research/asset-alerts` | `app/research_web/asset_routes.py` |
 | PATCH | `/api/research/asset-alerts/{alert_id}` | `app/research_web/asset_routes.py` |
 | GET | `/api/research/asset-notifications` | `app/research_web/asset_routes.py` |
+| GET | `/api/research/assets/pit-insights` | `app/research_web/asset_routes.py` |
 | GET | `/api/research/operations/summary` | `app/research_web/operations.py` |
 | GET | `/api/research/operations/usage` | `app/research_web/operations.py` |
 | GET | `/api/research/operations/tools` | `app/research_web/operations.py` |

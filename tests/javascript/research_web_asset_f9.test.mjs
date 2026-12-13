@@ -791,3 +791,77 @@ test('createAssetF9Controller avoids full-page innerHTML wipes, preserves scroll
 
   ctrl.dispose();
 });
+
+test('F9 pit tab renders strictly-PIT diagnosis, pattern bubbles, wave attribution, valuation & holder tables', () => {
+  const unavailHtml = renderF9SubTabMarkup('pit', { symbol: '300308.SZ', pitInsights: { available: false } });
+  assert.ok(unavailHtml.includes('未检测到本地外置盘 PIT 分析仓'));
+
+  const loadingHtml = renderF9SubTabMarkup('pit', { symbol: '300308.SZ', pitLoading: true });
+  assert.ok(loadingHtml.includes('rwb-inline-skel-rows'));
+
+  const pitHtml = renderF9SubTabMarkup('pit', {
+    symbol: '300308.SZ',
+    pitInsights: {
+      available: true,
+      found: true,
+      symbol: '300308.SZ',
+      as_of_date: '2026-12-11',
+      headline_status: '情绪退潮/上方套牢沉重',
+      headline_tone: 'danger',
+      market_context: { regime: 'bear', fan_rotation_speed: 80.0 },
+      three_horizon_verdict: {
+        short_term_1_15d: '短期超卖',
+        medium_term_1_6m: '上方套牢重',
+        long_term_6m_2y: '长期基本面优异',
+      },
+      key_pit_metrics: {
+        chip_profit_pct: 23.6,
+        chip_overhead_pressure_pct: 40.5,
+        chip_conc90_pct: 41.1,
+        recent_30d_lhb_hits: 2,
+        latest_pit_yoy_ni_pct: 218.3,
+        latest_pit_roe_pct: 35.8,
+        pe_ttm: 18.9,
+        pb_mrq: 5.18,
+        ma20: 434.8,
+        ma60: 604.95,
+      },
+      recent_patterns: [
+        {
+          trade_date: '2026-12-11',
+          pattern_id: 'kdj_oversold_golden_cross',
+          name: 'KDJ超卖低位金叉',
+          direction: 'bullish',
+          sample_count: 12065,
+          hist_60d_win_pct: 50.5,
+          barrier_success_pct: 28.9,
+          barrier_fail_pct: 53.1,
+        },
+      ],
+      action_and_risk_plan: { suggested_action: '等待站稳 MA60', position_cap: '0% 观望' },
+      waves: {
+        total_waves: 1,
+        trend_waves: [
+          {
+            t_start: '2026-01-01',
+            t_end: '2026-07-01',
+            trading_days: 120,
+            ret_total_pct: 85.0,
+            ret_alpha_pct: 60.0,
+            capital_type: 'institution_trend',
+            drivers: ['戴维斯双击'],
+          },
+        ],
+        short_impulse_waves: [],
+      },
+      valuation_history: [{ trade_date: '2026-11-30', close: 420.0, pe_ttm: 19.0, pb_mrq: 5.2, ps_ttm: 6.0 }],
+      holder_history: [{ stat_date: '2026-09-30', available_at: '2026-10-25', holder_count: 85000, holder_chg_pct: -6.2 }],
+      disclaimer: 'PIT实证参考',
+    },
+  });
+  assert.ok(pitHtml.includes('40.5%'));
+  assert.ok(pitHtml.includes('KDJ超卖低位金叉'));
+  assert.ok(pitHtml.includes('戴维斯双击'));
+  assert.ok(pitHtml.includes('85,000'));
+  assert.ok(pitHtml.includes('+218.3%'));
+});

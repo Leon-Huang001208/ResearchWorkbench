@@ -190,6 +190,7 @@ FULL_CI_SELECTORS: tuple[str, ...] = (
     "tests/research_web/test_mcp_facade_read_policy.py",
     "tests/research_web/test_mcp_facade_store.py",
     "tests/research_web/test_mcp_facade_tools.py",
+    "tests/research_web/test_mcp_harness_pit_tools.py",
     "tests/research_web/test_mcp_managed_sandbox.py",
     "tests/research_web/test_mcp_seek_alpha.py",
     "tests/research_web/test_mcp_skills_and_telemetry.py",

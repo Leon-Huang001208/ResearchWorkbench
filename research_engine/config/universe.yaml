@@ -1,0 +1,92 @@
+# 50 只跨板块/跨周期/跨牛熊纵切验证代表股（涵盖主板/双创/北交所/ST/次新及用户点名案例）
+golden_sample_50:
+  # 用户明确点名及情绪/字辈/妖股代表
+  - {symbol: "002242.SZ", name: "九阳股份", sector: "家用电器", tag: "字辈阳字/家电消费"}
+  - {symbol: "002714.SZ", name: "牧原股份", sector: "农林牧渔", tag: "猪周期核心龙头"}
+  - {symbol: "300498.SZ", name: "温氏股份", sector: "农林牧渔", tag: "猪周期对照标的"}
+  - {symbol: "000876.SZ", name: "新希望", sector: "农林牧渔", tag: "猪周期高杠杆对照"}
+  # 科技硬件/AI算力/存储/半导体（同赛道暴跌分化 & 海外链 vs 国产链）
+  - {symbol: "300308.SZ", name: "中际旭创", sector: "通信", tag: "海外AI光模块龙头"}
+  - {symbol: "300502.SZ", name: "新易盛", sector: "通信", tag: "海外AI光模块强弹性"}
+  - {symbol: "601138.SH", name: "工业富联", sector: "电子", tag: "海外AI服务器中军"}
+  - {symbol: "002475.SZ", name: "立讯精密", sector: "电子", tag: "果链海外消费电子"}
+  - {symbol: "002371.SZ", name: "北方华创", sector: "电子", tag: "国产半导体设备龙头"}
+  - {symbol: "688256.SH", name: "寒武纪", sector: "电子", tag: "国产AI算力芯片"}
+  - {symbol: "688981.SH", name: "中芯国际", sector: "电子", tag: "国产晶圆制造中军"}
+  - {symbol: "603986.SH", name: "兆易创新", sector: "电子", tag: "存储芯片周期代表"}
+  - {symbol: "000977.SZ", name: "浪潮信息", sector: "计算机", tag: "算力服务器波动代表"}
+  - {symbol: "002230.SZ", name: "科大讯飞", sector: "计算机", tag: "AI大模型预期博弈"}
+  - {symbol: "002415.SZ", name: "海康威视", sector: "计算机", tag: "硬科技成熟价值分化"}
+  - {symbol: "603501.SH", name: "韦尔股份", sector: "电子", tag: "半导体周期大起大落"}
+  # 食品饮料/大消费（基本面承压但高低切对照）
+  - {symbol: "600519.SH", name: "贵州茅台", sector: "食品饮料", tag: "消费核心白马锚"}
+  - {symbol: "000858.SZ", name: "五粮液", sector: "食品饮料", tag: "白酒周期对照"}
+  - {symbol: "600887.SH", name: "伊利股份", sector: "食品饮料", tag: "大众消费红利"}
+  - {symbol: "603288.SH", name: "海天味业", sector: "食品饮料", tag: "高估值杀跌典型"}
+  - {symbol: "000333.SZ", name: "美的集团", sector: "家用电器", tag: "出海家电红利稳健"}
+  - {symbol: "000651.SZ", name: "格力电器", sector: "家用电器", tag: "高股息价值防御"}
+  # 红利/银行/公用/煤炭/资源/贵金属（跷跷板防御 & 大宗周期）
+  - {symbol: "601398.SH", name: "工商银行", sector: "银行", tag: "国家队红利银行总锚"}
+  - {symbol: "600036.SH", name: "招商银行", sector: "银行", tag: "顺周期零售银行"}
+  - {symbol: "600900.SH", name: "长江电力", sector: "公用事业", tag: "类债红利防御典范"}
+  - {symbol: "601088.SH", name: "中国神华", sector: "煤炭", tag: "高股息煤炭周期龙头"}
+  - {symbol: "601857.SH", name: "中国石油", sector: "石油石化", tag: "大盘IPO抽血/原油央国企"}
+  - {symbol: "601899.SH", name: "紫金矿业", sector: "有色金属", tag: "铜金矿业成长周期"}
+  - {symbol: "600547.SH", name: "山东黄金", sector: "有色金属", tag: "纯黄金股弹性锚"}
+  - {symbol: "600019.SH", name: "宝钢股份", sector: "钢铁", tag: "黑色钢铁周期锚"}
+  - {symbol: "601919.SH", name: "中远海控", sector: "交通运输", tag: "航运强周期超级弹性"}
+  # 新能源/汽车/医药/金融地产（完整大周期样本）
+  - {symbol: "300750.SZ", name: "宁德时代", sector: "电力设备", tag: "新能源电池成长周期"}
+  - {symbol: "002594.SZ", name: "比亚迪", sector: "汽车", tag: "第二曲线新能源车龙头"}
+  - {symbol: "601012.SH", name: "隆基绿能", sector: "电力设备", tag: "光伏产能过剩周期样本"}
+  - {symbol: "601127.SH", name: "赛力斯", sector: "汽车", tag: "华为国产链第二曲线"}
+  - {symbol: "600276.SH", name: "恒瑞医药", sector: "医药生物", tag: "创新药出海周期反转"}
+  - {symbol: "603259.SH", name: "药明康德", sector: "医药生物", tag: "海外地缘制裁冲击样本"}
+  - {symbol: "300059.SZ", name: "东方财富", sector: "非银金融", tag: "牛市情绪高弹性券商"}
+  - {symbol: "600030.SH", name: "中信证券", sector: "非银金融", tag: "大盘券商风向标"}
+  - {symbol: "000002.SZ", name: "万科A", sector: "房地产", tag: "地产大周期下行样本"}
+  # 游资/妖股/连板/长横盘试盘样本
+  - {symbol: "000062.SZ", name: "深圳华强", sector: "电子", tag: "游资连板总龙头样本"}
+  - {symbol: "000158.SZ", name: "常山北明", sector: "计算机", tag: "国产题材游资接力样本"}
+  - {symbol: "600611.SH", name: "大众交通", sector: "交通运输", tag: "长横盘游资情绪主升样本"}
+  - {symbol: "002625.SZ", name: "光启技术", sector: "国防军工", tag: "筹码控盘与趋势样本"}
+  - {symbol: "000001.SZ", name: "平安银行", sector: "银行", tag: "1991起全历史最长周期基准"}
+  # 北交所 30cm 代表（真实 920xxx 代码）
+  - {symbol: "920000.BJ", name: "安徽凤凰", sector: "汽车", tag: "北交所30cm长历史样本"}
+  - {symbol: "920001.BJ", name: "纬达光电", sector: "电子", tag: "北交所30cm光学样本"}
+  - {symbol: "920002.BJ", name: "万达轴承", sector: "机械设备", tag: "北交所30cm机器人样本"}
+  # ST 5% 制度与次新股代表（由 sync 动态补充确认在市代码）
+  - {symbol: "000004.SZ", name: "ST国华", sector: "计算机", tag: "ST5%制度样本"}
+  - {symbol: "600608.SH", name: "ST沪科", sector: "商贸零售", tag: "ST摘帽保壳制度样本"}
+
+core_etfs:
+  # L1 大类资产配置核心标的（股/债/金/海外）
+  - {symbol: "sh510300", code: "510300.SH", name: "沪深300ETF", asset_class: "equity_large", style: "large_blend"}
+  - {symbol: "sh510500", code: "510500.SH", name: "中证500ETF", asset_class: "equity_mid", style: "mid_blend"}
+  - {symbol: "sh512100", code: "512100.SH", name: "中证1000ETF", asset_class: "equity_small", style: "small_growth"}
+  - {symbol: "sz159915", code: "159915.SZ", name: "创业板ETF", asset_class: "equity_growth", style: "growth"}
+  - {symbol: "sh588000", code: "588000.SH", name: "科创50ETF", asset_class: "equity_tech", style: "hard_tech"}
+  - {symbol: "sh510880", code: "510880.SH", name: "红利ETF", asset_class: "equity_dividend", style: "value_dividend"}
+  - {symbol: "sh511010", code: "511010.SH", name: "国债ETF", asset_class: "bond_gov", style: "defense_bond"}
+  - {symbol: "sh511260", code: "511260.SH", name: "十年国债ETF", asset_class: "bond_long", style: "defense_long_bond"}
+  - {symbol: "sh518880", code: "518880.SH", name: "黄金ETF", asset_class: "gold", style: "safe_haven_gold"}
+  - {symbol: "sh513100", code: "513100.SH", name: "纳指ETF", asset_class: "global_us", style: "us_tech"}
+  - {symbol: "sh513180", code: "513180.SH", name: "恒生科技ETF", asset_class: "global_hk", style: "hk_tech"}
+  # L3 行业与风格跷跷板核心行业 ETF
+  - {symbol: "sh512480", code: "512480.SH", name: "半导体ETF", asset_class: "sector", style: "tech_semi"}
+  - {symbol: "sh515880", code: "515880.SH", name: "通信ETF", asset_class: "sector", style: "tech_ai_comm"}
+  - {symbol: "sh512800", code: "512800.SH", name: "银行ETF", asset_class: "sector", style: "value_bank"}
+  - {symbol: "sh512690", code: "512690.SH", name: "酒ETF", asset_class: "sector", style: "consumer_liquor"}
+  - {symbol: "sh512880", code: "512880.SH", name: "证券ETF", asset_class: "sector", style: "broker_beta"}
+  - {symbol: "sh515220", code: "515220.SH", name: "煤炭ETF", asset_class: "sector", style: "cycle_coal"}
+  - {symbol: "sz159865", code: "159865.SZ", name: "养殖ETF", asset_class: "sector", style: "cycle_hog"}
+  - {symbol: "sh512010", code: "512010.SH", name: "医药ETF", asset_class: "sector", style: "healthcare"}
+  - {symbol: "sh515030", code: "515030.SH", name: "新能车ETF", asset_class: "sector", style: "new_energy"}
+
+benchmark_indices:
+  - {code: "sh.000001", symbol: "000001.SH", name: "上证指数"}
+  - {code: "sh.000300", symbol: "000300.SH", name: "沪深300"}
+  - {code: "sh.000905", symbol: "000905.SH", name: "中证500"}
+  - {code: "sh.000852", symbol: "000852.SH", name: "中证1000"}
+  - {code: "sz.399006", symbol: "399006.SZ", name: "创业板指"}
+  - {code: "sh.000688", symbol: "000688.SH", name: "科创50"}
