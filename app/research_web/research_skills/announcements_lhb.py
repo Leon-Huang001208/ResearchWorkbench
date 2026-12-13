@@ -88,3 +88,58 @@ def analyze_lhb_rows(rows: list[dict[str, Any]]) -> LhbSummary:
         top_buy_seats=buys[:5],
         top_sell_seats=sells[:5],
     )
+
+
+def filter_announcements_from_unified_store(
+    adapter: Any,
+    *,
+    symbol: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    as_of: str | None = None,
+    categories: set[str] | None = None,
+    limit: int = 100,
+) -> AnnouncementFilterResult:
+    """Read PIT announcements/events from Option-A unified store and filter material notices."""
+    rows = adapter.read_announcements_rows(
+        symbol=symbol,
+        start_date=start_date,
+        end_date=end_date,
+        as_of=as_of,
+        limit=limit,
+    )
+    return filter_important_announcements(rows, categories=categories)
+
+
+def analyze_lhb_from_unified_store(
+    adapter: Any,
+    *,
+    symbol: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    as_of: str | None = None,
+    limit: int = 200,
+) -> dict[str, Any]:
+    """Read PIT Dragon-Tiger List rows from Option-A flow_margin_pit and attach wiki context."""
+    rows = adapter.read_lhb_rows(
+        symbol=symbol,
+        start_date=start_date,
+        end_date=end_date,
+        as_of=as_of,
+        limit=limit,
+    )
+    summary = analyze_lhb_rows(rows)
+    wiki_hits = (
+        adapter.query_wiki_context(symbol, limit=3)
+        if symbol and hasattr(adapter, "query_wiki_context")
+        else []
+    )
+    return {
+        "symbol": symbol or "ALL",
+        "as_of": as_of or "latest",
+        "source": "option_a_unified_lake:flow_margin_pit",
+        "summary": summary,
+        "wiki_context": [
+            {"node_id": h.node_id, "title": h.title, "active_era": h.active_era} for h in wiki_hits
+        ],
+    }

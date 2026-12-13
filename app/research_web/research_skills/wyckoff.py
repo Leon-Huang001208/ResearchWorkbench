@@ -88,3 +88,51 @@ def detect_wyckoff_events(bars: list[dict[str, Any]], *, lookback: int = 20) -> 
             )
     log.info("skill_wyckoff_events_detected", bars=len(bars), events=len(events))
     return events
+
+
+def detect_wyckoff_from_unified_store(
+    adapter: Any,
+    symbol: str,
+    *,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    as_of: str | None = None,
+    adjust: str = "qfq",
+    lookback: int = 20,
+    limit: int = 260,
+) -> dict[str, Any]:
+    """Read PIT dynamic-adjusted bars from Option-A lake, detect Wyckoff events, attach wiki context."""
+    bars = adapter.read_adjusted_bars(
+        symbol,
+        start_date=start_date,
+        end_date=end_date,
+        adjust=adjust,
+        as_of=as_of,
+        limit=limit,
+    )
+    events = detect_wyckoff_events(bars, lookback=lookback)
+    profile = adapter.read_asset_profile(symbol)
+    query_terms = " ".join(
+        part
+        for part in (symbol, str(profile.get("name") or ""), str(profile.get("sector_sw1") or ""))
+        if part
+    )
+    wiki_hits = (
+        adapter.query_wiki_context(query_terms, sw1=profile.get("sector_sw1") or None, limit=3)
+        if query_terms and hasattr(adapter, "query_wiki_context")
+        else []
+    )
+    return {
+        "symbol": profile.get("symbol") or symbol,
+        "name": profile.get("name") or "",
+        "sector_sw1": profile.get("sector_sw1") or "",
+        "adjust": adjust,
+        "as_of": as_of or (bars[-1]["trade_date"] if bars else ""),
+        "bars_count": len(bars),
+        "events": events,
+        "latest_event": events[-1] if events else None,
+        "source": "option_a_unified_lake:bars_daily_raw+adjustment_factors",
+        "wiki_context": [
+            {"node_id": h.node_id, "title": h.title, "active_era": h.active_era} for h in wiki_hits
+        ],
+    }

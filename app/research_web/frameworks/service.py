@@ -6,6 +6,7 @@ from pathlib import Path
 from core.observability import get_logger
 
 from .base import FrameworkError
+from .live_charts import LiveChartEngine
 from .registry import FrameworkRegistry, FrameworkRuntime
 from .scheduler import FrameworkScheduler
 
@@ -155,3 +156,33 @@ class FrameworkService:
             session["id"], prompt, key, skill_id="framework-research"
         )
         return {"session": session, "binding": binding, "mode": "verify", **accepted}
+
+    def live_charts(
+        self,
+        slug: str,
+        *,
+        db_path: Path | None = None,
+        wiki_root: Path | None = None,
+        as_of: str | None = None,
+        limit: int = 180,
+    ) -> dict:
+        """Build Option-A lake-backed live chart upgrade bundle for a registered framework."""
+        self.registry.get(slug)
+        engine = LiveChartEngine(db_path=db_path, wiki_root=wiki_root)
+        bundle = engine.build_live_bundle(slug, as_of=as_of, limit=limit)
+        return {**bundle.to_dict(), "html": bundle.html}
+
+    def refresh_live_charts(
+        self,
+        slug: str,
+        output_dir: Path,
+        *,
+        db_path: Path | None = None,
+        wiki_root: Path | None = None,
+        as_of: str | None = None,
+        limit: int = 180,
+    ) -> dict:
+        """Refresh and persist live chart HTML/JSON upgrade snapshot for a registered framework."""
+        self.registry.get(slug)
+        engine = LiveChartEngine(db_path=db_path, wiki_root=wiki_root)
+        return engine.write_live_snapshot(output_dir, slug, as_of=as_of, limit=limit)

@@ -250,6 +250,37 @@ def evolve_framework(
     return updated
 
 
+def _resolve_wiki_page_path(vault_root: Path, page_or_node_id: str) -> Path:
+    """Resolve either V1 wiki/<page>.md or V2 research-wiki node_id across shallow domains."""
+    v1_path = vault_root / "wiki" / f"{page_or_node_id}.md"
+    if v1_path.is_file():
+        return v1_path
+    direct = vault_root / page_or_node_id
+    if direct.is_file():
+        return direct
+    # V2 research-wiki lookup via wiki_index.sqlite or shallow directory scan
+    index_db = vault_root / "wiki_index.sqlite"
+    if index_db.is_file():
+        import sqlite3
+
+        with sqlite3.connect(f"file:{index_db}?mode=ro", uri=True) as conn:
+            row = conn.execute(
+                "SELECT rel_path FROM nodes WHERE node_id = ? LIMIT 1",
+                (page_or_node_id,),
+            ).fetchone()
+            if row is not None:
+                candidate = vault_root / str(row[0])
+                if candidate.is_file():
+                    return candidate
+    for candidate in sorted(vault_root.glob(f"*/*{page_or_node_id}.md")):
+        if candidate.stem == page_or_node_id:
+            return candidate
+    for candidate in sorted(vault_root.glob(f"*/*/{page_or_node_id}.md")):
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError(f"wiki_page_missing:{v1_path}")
+
+
 def distill_framework_from_wiki(
     vault_root: Path,
     *,
@@ -258,17 +289,26 @@ def distill_framework_from_wiki(
     source_pages: list[str],
     triggers: list[str],
 ) -> ResearchFramework:
-    """Distill a reusable framework directly from owned llm_wiki pages."""
-    wiki_dir = vault_root / "wiki"
+    """Distill a reusable framework from V1 llm_wiki pages or V2 research-wiki node_ids."""
     extracted: list[str] = []
     for page in source_pages:
-        path = wiki_dir / f"{page}.md"
-        if not path.is_file():
-            raise FileNotFoundError(f"wiki_page_missing:{path}")
-        for line in path.read_text(encoding="utf-8").splitlines():
+        path = _resolve_wiki_page_path(vault_root, page)
+        raw_text = path.read_text(encoding="utf-8")
+        # Prefer V2 Current Active Thesis zone when present so historical Ledger noise is excluded
+        active_marker = "## Current Active Thesis"
+        ledger_marker = "## Thesis Evolution Ledger"
+        if active_marker in raw_text:
+            start = raw_text.find(active_marker)
+            end = raw_text.find(ledger_marker, start)
+            scope_text = raw_text[start:end] if end > start else raw_text[start:]
+        else:
+            scope_text = raw_text
+        for line in scope_text.splitlines():
             stripped = line.strip()
             if stripped.startswith(("- ", "* ")) and len(stripped) > 4:
-                extracted.append(stripped[2:].strip())
+                item = stripped[2:].strip()
+                if item and item not in extracted and not item.startswith("[["):
+                    extracted.append(item)
     if not extracted:
         extracted = [f"参考自有 Wiki 页面：{', '.join(source_pages)}"]
     fw = ResearchFramework(
@@ -282,3 +322,45 @@ def distill_framework_from_wiki(
     )
     log.info("framework_distilled_from_wiki", framework_id=framework_id, rules=len(fw.checklist))
     return fw
+
+
+def route_frameworks_with_wiki(
+    question: str,
+    *,
+    wiki_root: Path | None = None,
+    top_k: int = 3,
+    extra_frameworks: tuple[ResearchFramework, ...] = (),
+) -> dict[str, object]:
+    """Route matching research frameworks and attach live research-wiki V2 Era hits."""
+    selected = route_frameworks(question, top_k=top_k, extra_frameworks=extra_frameworks)
+    wiki_nodes: list[dict[str, str]] = []
+    if wiki_root is not None and (wiki_root / "wiki_index.sqlite").is_file():
+        from ..llm_wiki.wiki_index import search_wiki_index
+
+        db_file = wiki_root / "wiki_index.sqlite"
+        hits = search_wiki_index(db_file, query=question, limit=4)
+        if not hits and selected:
+            # Fallback to matched trigger tokens from routed frameworks when natural-language query has no spaces
+            matched_tokens = [
+                kw for fw in selected for kw in fw.triggers if kw.lower() in question.lower()
+            ]
+            for token in matched_tokens[:3]:
+                hits = search_wiki_index(db_file, query=token, limit=4)
+                if hits:
+                    break
+        wiki_nodes = [
+            {
+                "node_id": hit.node_id,
+                "title": hit.title,
+                "domain": hit.domain,
+                "sw1": hit.sw1,
+                "active_era": hit.active_era,
+                "rel_path": hit.rel_path,
+            }
+            for hit in hits
+        ]
+    return {
+        "question": question,
+        "frameworks": selected,
+        "wiki_nodes": wiki_nodes,
+    }

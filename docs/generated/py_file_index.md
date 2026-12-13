@@ -8291,6 +8291,9 @@ Classes:
 - `LocalDatasetProvider`
   - Read local CSV or JSON datasets for offline dashboard prototyping.
   - methods: load_file
+- `UnifiedLakeProvider`
+  - Read PIT-safe series directly from Option-A unified local SQLite lake.
+  - methods: __init__, adapter, load_stock_bars, load_macro_series, load_market_regime, load_lhb
 
 
 ## `app/research_web/fingpt_retirement.py`
@@ -8344,8 +8347,12 @@ Functions:
 - `_bump_version`
 - `evolve_framework`
   - Create a new versioned framework snapshot without overwriting prior versions.
+- `_resolve_wiki_page_path`
+  - Resolve either V1 wiki/<page>.md or V2 research-wiki node_id across shallow domains.
 - `distill_framework_from_wiki`
-  - Distill a reusable framework directly from owned llm_wiki pages.
+  - Distill a reusable framework from V1 llm_wiki pages or V2 research-wiki node_ids.
+- `route_frameworks_with_wiki`
+  - Route matching research frameworks and attach live research-wiki V2 Era hits.
 
 
 ## `app/research_web/frameworks/__init__.py`
@@ -8354,6 +8361,7 @@ Module docstring:
 > Versioned, Web-only research framework runtime.
 
 Imports:
+- `live_charts`
 - `service`
 
 
@@ -8717,6 +8725,33 @@ Classes:
   - methods: __init__
 
 
+## `app/research_web/frameworks/live_charts.py`
+
+Module docstring:
+> Data-driven live chart engine upgrading RWB `frameworks/` & `finboard/` from verified chart_specs.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `finboard.engine`
+- `finboard.providers`
+- `hashlib`
+- `json`
+- `os`
+- `pathlib`
+- `tempfile`
+- `typing`
+
+Classes:
+- `LiveChartSeriesData`
+- `LiveFrameworkUpgradeBundle`
+  - methods: to_dict
+- `LiveChartEngine`
+  - Binds verified `chart_spec.json` definitions to Option-A lake and renders live finboard HTML.
+  - methods: __init__, load_specs, _fetch_series_for_spec, build_live_bundle, write_live_snapshot
+
+
 ## `app/research_web/frameworks/registry.py`
 
 Module docstring:
@@ -8802,13 +8837,14 @@ Imports:
 - `base`
 - `core.observability`
 - `json`
+- `live_charts`
 - `pathlib`
 - `registry`
 - `scheduler`
 
 Classes:
 - `FrameworkService`
-  - methods: __init__, start, close, catalog, data, _binding, _session_binding, _context, create_session, send_message, verify
+  - methods: __init__, start, close, catalog, data, _binding, _session_binding, _context, create_session, send_message, verify, live_charts, refresh_live_charts
 
 
 ## `app/research_web/frameworks/sources.py`
@@ -12473,7 +12509,51 @@ Module docstring:
 > Excel financial model updater and Excel relay bridge.
 
 Imports:
+- `templates`
 - `updater`
+
+
+## `app/research_web/model_updater/templates.py`
+
+Module docstring:
+> Standardized Excel research model template library with Option-A mirror, ExcelRelay & wiki writeback.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `httpx`
+- `llm_wiki.graph_schema`
+- `llm_wiki.graph_vault`
+- `openpyxl`
+- `os`
+- `pathlib`
+- `research_skills.unified_store_adapter`
+- `tempfile`
+- `typing`
+- `updater`
+
+Classes:
+- `ExcelTemplateSpec`
+
+Functions:
+- `list_excel_templates`
+  - Return catalog metadata for all standardized Excel research templates.
+- `_wind_formula_from_spec`
+  - Convert chart_spec `wind_field` descriptor (e.g. `EDB:S0059749` or `WSD:300308.SZ,CLOSE`) to Excel formula.
+- `_build_company_three_statement`
+- `_build_industry_supply_demand`
+- `_build_macro_allocation`
+- `_build_report_chart_reproduction`
+- `_num_cell`
+- `evaluate_template_balance_offline`
+  - Independently recompute template accounting/weight identities from live Assumptions cells.
+- `build_template_workbook`
+  - Atomically create a standardized Excel research workbook template on disk.
+- `materialize_all_templates`
+  - Generate all 4 standard institutional Excel research templates into `output_dir`.
+- `run_model_update_and_wiki_writeback`
+  - Execute full model update loop: update -> audit -> optional ExcelRelay -> gated 1-Hop wiki writeback.
 
 
 ## `app/research_web/model_updater/updater.py`
@@ -13848,6 +13928,10 @@ Classes:
 Functions:
 - `audit_strategy_spec`
   - Evaluate R1-R10 anti-overfitting and data-integrity gates in an independent context.
+- `verify_pit_source_against_unified_lake`
+  - Inspect Option-A unified lake PIT health to ground quant_audit R9 verification.
+- `audit_strategy_with_unified_lake`
+  - Evaluate R1-R10 while binding R9_PIT_DATA_VERIFIED directly to Option-A unified lake health.
 
 
 ## `app/research_web/report_documents.py`
@@ -15151,6 +15235,60 @@ Functions:
   - Filter material corporate disclosures from RWB DataHub announcement rows.
 - `analyze_lhb_rows`
   - Aggregate net buy and top buy/sell seats from RWB DataHub billboard rows.
+- `filter_announcements_from_unified_store`
+  - Read PIT announcements/events from Option-A unified store and filter material notices.
+- `analyze_lhb_from_unified_store`
+  - Read PIT Dragon-Tiger List rows from Option-A flow_margin_pit and attach wiki context.
+
+
+## `app/research_web/research_skills/intake_pipeline.py`
+
+Module docstring:
+> Multi-entry automated intake pipeline for research-wiki V2 (Hot Folder + WeChat/Feishu adapters).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `hmac`
+- `json`
+- `kb_classify`
+- `llm_wiki.graph_schema`
+- `llm_wiki.graph_vault`
+- `llm_wiki.wiki_index`
+- `meeting_minutes_intake`
+- `mineru_pdf_intake`
+- `os`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `tempfile`
+- `time`
+- `typing`
+
+Classes:
+- `IntakeFileReceipt`
+- `IntakeBatchReport`
+- `WeChatExportAdapter`
+  - Read-only parser for legally exported WeChat / WeFlow JSON or TXT chat records.
+  - methods: looks_like_wechat_export, parse_export
+- `FeishuBotIntakeAdapter`
+  - Read-only Feishu Bot event / exported file payload adapter contract.
+  - methods: looks_like_feishu_payload, verify_token, parse_payload
+- `HotFolderIntakePipeline`
+  - Deterministic local hot-folder batch/poll intake pipeline feeding research-wiki V2.
+  - methods: __init__, _load_state, _save_state, _available_wiki_nodes, _route_and_apply_cards, _process_single_file, scan_once
+
+Functions:
+- `is_noise_text`
+  - Deterministic L0 noise filter for chat chatter and empty fragments.
+- `_split_text_into_claims`
+  - Split a plain note/article into concise atomic claims while filtering boilerplate.
+- `bot_integration_readiness`
+  - Report honest readiness for all V2-3.4 intake channels without faking external bots.
+- `watch_hot_folder`
+  - Run bounded hot-folder polling cycles (no uncontrolled daemon spawning).
 
 
 ## `app/research_web/research_skills/investment_masters.py`
@@ -15171,6 +15309,8 @@ Functions:
 - `_clamp`
 - `evaluate_with_investment_masters`
   - Score an A-share or HK equity across 4 schools / 10 masters using DataHub metrics.
+- `evaluate_masters_from_unified_store`
+  - Score an equity across 4 schools / 10 masters directly from Option-A PIT financials & wiki.
 
 
 ## `app/research_web/research_skills/kb_classify.py`
@@ -15275,6 +15415,87 @@ Functions:
   - Emit a lightweight 00-intake/sources/ provenance card referencing read-only PDF source.
 
 
+## `app/research_web/research_skills/report_skills.py`
+
+Module docstring:
+> Transparent rewrite of the 4 high-frequency GJ PPTX (S09-S12) report skills.
+
+Imports:
+- `__future__`
+- `announcements_lhb`
+- `core.observability`
+- `dataclasses`
+- `investment_masters`
+- `math`
+- `typing`
+- `unified_store_adapter`
+- `wyckoff`
+
+Classes:
+- `ReportSkillSpec`
+- `ReportSection`
+- `StructuredResearchReport`
+  - methods: to_dict
+
+Functions:
+- `list_report_skills`
+  - Return metadata for all 4 rewritten GJ PPTX report skills.
+- `_fmt_num`
+- `_calc_return_and_drawdown`
+- `_valuation_percentile`
+- `_render_markdown`
+- `generate_etf_index_report`
+  - S09: Transparent ETF / Index Investment Value Report on Option-A lake + wiki.
+- `generate_fund_six_module_report`
+  - S10: Transparent 6-Module Deep Fund Analysis on Option-A lake / DataHub + wiki.
+- `generate_stock_review_report`
+  - S11: Transparent 7-Chapter Deep Stock Review (`stock-review`) on Option-A lake + wiki.
+- `generate_earnings_comment_report`
+  - S12: Transparent Earnings Comment (`earnings-comment`) on Option-A PIT financials + wiki.
+- `generate_report_skill`
+  - Unified dispatcher for the 4 rewritten GJ PPTX report skills.
+
+
+## `app/research_web/research_skills/unified_store_adapter.py`
+
+Module docstring:
+> Unified Option-A local lake + DataHub + research-wiki read-only adapter.
+
+Imports:
+- `__future__`
+- `bisect`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `json`
+- `llm_wiki.graph_schema`
+- `llm_wiki.wiki_index`
+- `pathlib`
+- `sqlite3`
+- `typing`
+
+Classes:
+- `WikiContextHit`
+- `LakePitHealth`
+- `UnifiedStoreAdapter`
+  - Read-only adapter unifying Option-A SQLite lake, DataHub fallback, and research-wiki.
+  - methods: __init__, lake_available, wiki_available, _connect_ro, _table_exists, _table_columns, _fallback_datahub, read_asset_profile, read_adjusted_bars, read_pit_financials, read_lhb_rows, read_announcements_rows, read_macro_series, list_macro_series_ids, read_market_regime, read_holders_events, read_waves_and_patterns, read_fund_records, query_wiki_context, inspect_lake_pit_health
+
+Functions:
+- `normalize_a_share_symbol`
+  - Normalize stock/index symbol to canonical 6-digit.EX form (e.g. 600519.SH).
+- `_dynamic_adjust_bars`
+  - Apply pure-stdlib PIT dynamic QFQ/HFQ adjustment on raw daily bars.
+- `_extract_active_thesis_summary`
+  - Extract concise active thesis section text from a V2 wiki node.
+- `_filter_rows_pit`
+  - Enforce strict PIT date cutoff on DataHub fallback rows when `as_of` is provided.
+- `_to_percent_by_unit_scale`
+  - Convert ratio to percentage strictly by declared `unit_scale`, never by magnitude guessing.
+- `load_json_safe`
+  - Parse optional JSON column safely without throwing on empty strings.
+
+
 ## `app/research_web/research_skills/wyckoff.py`
 
 Module docstring:
@@ -15293,6 +15514,8 @@ Functions:
 - `_num`
 - `detect_wyckoff_events`
   - Detect core Wyckoff events (SC, BC, Spring, Upthrust, SOS, SOW) on RWB OHLCV rows.
+- `detect_wyckoff_from_unified_store`
+  - Read PIT dynamic-adjusted bars from Option-A lake, detect Wyckoff events, attach wiki context.
 
 
 ## `app/research_web/research_web_numeric.py`

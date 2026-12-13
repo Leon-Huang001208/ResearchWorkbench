@@ -1,5 +1,7 @@
 # 研究框架
 
+> **2026-12-13 Track C Phase C2 逻辑模块活图表升级**：新增 `app/research_web/frameworks/live_charts.py` 并在 `FrameworkService` 提供非侵入式 `live_charts()` / `refresh_live_charts()`，将从 837 份 P0 深度研报抽取并验真的 `chart_spec.json` 绑定 Option-A 统一仓自动刷新，由 `finboard` 输出遵循 `UI_STANDARDS.md` Token 的自包含活图表看板；既有 11 项 `catalog()`/`data()` 契约、HTTP 路由与 `embeds/` 静态资产 SHA-256 清单保持 100% 不变。
+
 > **2026-12-11 前端子路径挂载复核**：本次多用户登录与 `rwb-base-path` 前缀支持仅调整认证入口与壳层静态/接口前缀改写，未改变研究框架路由与前端模块契约。
 
 > **2026-12-10 兼容说明**：本轮更新 `UI_STANDARDS.md`、情报工作区样式与 `app.mjs` 浏览器端壳层恢复逻辑，不改变研究框架与投研方法包运行时拓扑。

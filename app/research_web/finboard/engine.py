@@ -154,21 +154,90 @@ def build_dashboard_html(spec: DashboardSpec) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>{html.escape(spec.title)}</title>
 <style>
-  body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; padding: 24px; background: #0f172a; color: #e2e8f0; }}
-  header {{ margin-bottom: 20px; border-bottom: 1px solid #334155; padding-bottom: 12px; }}
-  h1 {{ margin: 0 0 6px; font-size: 22px; }}
-  .subtitle {{ color: #94a3b8; font-size: 13px; }}
-  .kpi-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 20px; }}
-  .kpi-card {{ background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 14px; }}
-  .kpi-label {{ font-size: 12px; color: #94a3b8; }}
-  .kpi-value {{ font-size: 24px; font-weight: 600; margin: 6px 0; }}
-  .kpi-unit {{ font-size: 12px; color: #94a3b8; margin-left: 4px; }}
-  .kpi-meta {{ font-size: 11px; color: #cbd5e1; }}
-  .charts-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }}
-  .chart-panel {{ background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 16px; }}
-  .chart-meta {{ font-size: 12px; color: #94a3b8; margin-bottom: 10px; }}
-  .chart-canvas {{ min-height: 240px; }}
-  footer {{ margin-top: 24px; font-size: 12px; color: #94a3b8; border-top: 1px solid #334155; padding-top: 12px; }}
+  :root {{
+    --canvas: #fafafa;
+    --surface: #ffffff;
+    --text: #111114;
+    --muted: #6c6c78;
+    --line: #e6e6eb;
+    --color-well: #f3f3f5;
+    --color-up: #dc2626;
+    --color-down: #059669;
+    --chart-s1: #111114;
+    --chart-s2: #0369a1;
+    --chart-s3: #047857;
+    --chart-s4: #c2410c;
+    --chart-s5: #6d28d9;
+    --chart-s6: #be123c;
+    --radius-md: 8px;
+    --radius-lg: 12px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+    --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+    --font-num: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  }}
+  @media (prefers-color-scheme: dark) {{
+    :root:not([data-theme="light"]) {{
+      --canvas: #0a0a0c;
+      --surface: #141418;
+      --text: #f4f4f5;
+      --muted: #8f8f9b;
+      --line: #232329;
+      --color-well: #1b1b21;
+      --color-up: #f87171;
+      --color-down: #34d399;
+      --chart-s1: #f4f4f5;
+      --chart-s2: #38bdf8;
+      --chart-s3: #34d399;
+      --chart-s4: #fb923c;
+      --chart-s5: #a78bfa;
+      --chart-s6: #fb7185;
+    }}
+  }}
+  :root[data-theme="dark"] {{
+    --canvas: #0a0a0c;
+    --surface: #141418;
+    --text: #f4f4f5;
+    --muted: #8f8f9b;
+    --line: #232329;
+    --color-well: #1b1b21;
+    --color-up: #f87171;
+    --color-down: #34d399;
+    --chart-s1: #f4f4f5;
+    --chart-s2: #38bdf8;
+    --chart-s3: #34d399;
+    --chart-s4: #fb923c;
+    --chart-s5: #a78bfa;
+    --chart-s6: #fb7185;
+  }}
+  :root[data-market-color="intl"] {{
+    --color-up: #059669;
+    --color-down: #dc2626;
+  }}
+  :root[data-theme="dark"][data-market-color="intl"] {{
+    --color-up: #34d399;
+    --color-down: #f87171;
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{ font-family: var(--font-ui); margin: 0; padding: var(--space-6); background: var(--canvas); color: var(--text); line-height: 1.5; }}
+  header {{ margin-bottom: var(--space-5); border-bottom: 1px solid var(--line); padding-bottom: var(--space-3); }}
+  h1 {{ margin: 0 0 6px; font-size: 20px; font-weight: 600; text-wrap: balance; }}
+  .subtitle {{ color: var(--muted); font-size: 13px; }}
+  .kpi-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-3); margin-bottom: var(--space-5); }}
+  .kpi-card {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-4); min-width: 0; }}
+  .kpi-label {{ font-size: 12px; color: var(--muted); }}
+  .kpi-value {{ font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: 24px; font-weight: 600; margin: 6px 0; }}
+  .kpi-unit {{ font-size: 12px; color: var(--muted); margin-left: 4px; font-weight: 400; }}
+  .kpi-meta {{ font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }}
+  .charts-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: var(--space-4); }}
+  .chart-panel {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-4); min-width: 0; }}
+  .chart-panel h3 {{ margin: 0 0 4px; font-size: 15px; font-weight: 600; }}
+  .chart-meta {{ font-size: 12px; color: var(--muted); margin-bottom: var(--space-3); }}
+  .chart-canvas {{ min-height: 240px; background: var(--color-well); border-radius: var(--radius-md); padding: var(--space-2); }}
+  footer {{ margin-top: var(--space-6); font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding-top: var(--space-3); }}
 </style>
 </head>
 <body data-template="{html.escape(spec.template)}">
