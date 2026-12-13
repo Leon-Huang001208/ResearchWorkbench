@@ -391,10 +391,13 @@ def extract_pdf_local(
     if engine == "auto_l0" and not is_scanned:
         try:
             import pdfplumber
-            from pdfplumber.utils.exceptions import PdfminerException
         except ImportError:
             warnings_list.append("pdfplumber_unavailable_text_only")
         else:
+            try:
+                from pdfplumber.utils.exceptions import PdfminerException
+            except ImportError:
+                PdfminerException = RuntimeError  # type: ignore[assignment,misc]
             try:
                 engine_used = "pypdfium2+pdfplumber"
                 scale = render_dpi / 72.0

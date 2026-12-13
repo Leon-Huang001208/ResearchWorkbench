@@ -226,7 +226,16 @@ def test_high_vector_density_skips_extract_tables_and_preserves_text(
 
     fake_pdfplumber = types.ModuleType("pdfplumber")
     fake_pdfplumber.open = lambda _path: _FakePdf()  # type: ignore[attr-defined]
+    fake_utils = types.ModuleType("pdfplumber.utils")
+    fake_exceptions = types.ModuleType("pdfplumber.utils.exceptions")
+
+    class _FakePdfminerException(Exception):
+        pass
+
+    fake_exceptions.PdfminerException = _FakePdfminerException  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "pdfplumber", fake_pdfplumber)
+    monkeypatch.setitem(sys.modules, "pdfplumber.utils", fake_utils)
+    monkeypatch.setitem(sys.modules, "pdfplumber.utils.exceptions", fake_exceptions)
 
     derived = tmp_path / "derived_dense"
     res = extract_pdf_local(
