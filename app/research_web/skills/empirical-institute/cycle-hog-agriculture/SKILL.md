@@ -7,7 +7,7 @@ description: 猪周期与农业周期实证 Skill（产能去化、股价领先�
 
 - **所属研究所集群**：集群二 · 产业研究部周期专员
 - **时间因果铁律**：严格遵循 Point-in-Time（`available_at <= T`），禁止使用未来信息。
-- **实证统计更新**：2026-12-12T18:41:31+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
+- **实证统计更新**：2026-12-13T02:28:15+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
 
 ## 猪周期阶段投资纪律
 1. **左侧去化期**：能繁母猪去化/行业深度亏损期，优选头均市值最低、资产负债表扛寒冬的弹性标的。

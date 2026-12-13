@@ -33,6 +33,14 @@ from ..datahub.task_contracts import (
 from ..multiuser.accounts import AccountError, AccountStore
 from .backend import DataHubBackend, ReadError
 from .models import CONFIGURED_DATA_SCOPE, SCOPE, TokenRecord
+from .pit_research_bridge import (
+    pit_allocate,
+    pit_diagnose_stock,
+    pit_industry_cycles,
+    pit_pattern_probabilities,
+    pit_query_stock_waves,
+    pit_wisdom_audit,
+)
 from .tools import CONDITIONAL_DEFAULT_FIELDS
 
 log = get_logger(__name__)
@@ -497,6 +505,107 @@ def _static_tool_definitions() -> list[dict[str, Any]]:
             ),
             "annotations": ro,
         },
+        {
+            "name": "rwb_pit_allocate",
+            "description": "Strictly PIT L1-L3 weekly macro regime, electric-fan rotation speed, bubble thermometer, style seesaw & 3-tier allocation guidance.",
+            "inputSchema": _schema_without_extra({"type": "object", "properties": {}}),
+            "annotations": ro,
+        },
+        {
+            "name": "rwb_pit_diagnose_stock",
+            "description": "Strictly PIT L4 single-stock short/medium/long three-horizon diagnosis card with pattern probabilities, chip overhead pressure, waves & valuation history.",
+            "inputSchema": _schema_without_extra(
+                {
+                    "type": "object",
+                    "properties": {
+                        "symbol": {
+                            "type": "string",
+                            "description": "A-share code e.g. 300308.SZ or 002242.SZ",
+                        }
+                    },
+                    "required": ["symbol"],
+                }
+            ),
+            "annotations": ro,
+        },
+        {
+            "name": "rwb_pit_query_stock_waves",
+            "description": "Query strictly PIT full-history dual-level (trend + short impulse) wave attribution timeline with Beta-stripped Alpha & drivers.",
+            "inputSchema": _schema_without_extra(
+                {
+                    "type": "object",
+                    "properties": {
+                        "symbol": {"type": "string"},
+                        "limit_trend": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100,
+                            "default": 24,
+                        },
+                        "limit_short": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100,
+                            "default": 16,
+                        },
+                    },
+                    "required": ["symbol"],
+                }
+            ),
+            "annotations": ro,
+        },
+        {
+            "name": "rwb_pit_pattern_probabilities",
+            "description": "Query the 42 PIT technical pattern, BOLL, chip distribution & F5-indicator empirical probability cards (success/fail/dissipation, bull/bear & 7-dim filter lift).",
+            "inputSchema": _schema_without_extra(
+                {
+                    "type": "object",
+                    "properties": {
+                        "category": {
+                            "type": ["string", "null"],
+                            "enum": [
+                                "bottom",
+                                "breakout",
+                                "boll",
+                                "chip",
+                                "indicator",
+                                "top_warning",
+                                None,
+                            ],
+                        },
+                        "direction": {
+                            "type": ["string", "null"],
+                            "enum": ["bullish", "warning", None],
+                        },
+                        "pattern_id": {"type": ["string", "null"]},
+                        "query": {"type": ["string", "null"]},
+                    },
+                }
+            ),
+            "annotations": ro,
+        },
+        {
+            "name": "rwb_pit_industry_cycles",
+            "description": "Query 31 Shenwan Level-1 industry latest PIT momentum & trend status.",
+            "inputSchema": _schema_without_extra({"type": "object", "properties": {}}),
+            "annotations": ro,
+        },
+        {
+            "name": "rwb_pit_wisdom_audit",
+            "description": "Query PIT-verified cards from local broker reports, 33 investment masters, 10 classic books, and XHS social KOL audit.",
+            "inputSchema": _schema_without_extra(
+                {
+                    "type": "object",
+                    "properties": {
+                        "source_type": {"type": ["string", "null"]},
+                        "grade": {"type": ["string", "null"]},
+                        "query": {"type": ["string", "null"]},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 30},
+                    },
+                }
+            ),
+            "annotations": ro,
+        },
     ]
     for name, task in TASKS.items():
         schema = _schema_without_extra(task.schema.model_json_schema())
@@ -643,6 +752,42 @@ class HarnessMCP:
             include_refs = bool(arguments.get("include_references", False))
             return await self.datahub.get_skill_guide(
                 record, skill_id, include_references=include_refs
+            )
+
+        if name == "rwb_pit_allocate":
+            return pit_allocate()
+
+        if name == "rwb_pit_diagnose_stock":
+            symbol = arguments.get("symbol")
+            if not isinstance(symbol, str) or not symbol.strip():
+                raise ValueError("invalid_symbol")
+            return pit_diagnose_stock(symbol)
+
+        if name == "rwb_pit_query_stock_waves":
+            symbol = arguments.get("symbol")
+            if not isinstance(symbol, str) or not symbol.strip():
+                raise ValueError("invalid_symbol")
+            limit_trend = int(arguments.get("limit_trend", 24))
+            limit_short = int(arguments.get("limit_short", 16))
+            return pit_query_stock_waves(symbol, limit_trend=limit_trend, limit_short=limit_short)
+
+        if name == "rwb_pit_pattern_probabilities":
+            return pit_pattern_probabilities(
+                category=arguments.get("category"),
+                direction=arguments.get("direction"),
+                pattern_id=arguments.get("pattern_id"),
+                query=arguments.get("query"),
+            )
+
+        if name == "rwb_pit_industry_cycles":
+            return pit_industry_cycles()
+
+        if name == "rwb_pit_wisdom_audit":
+            return pit_wisdom_audit(
+                source_type=arguments.get("source_type"),
+                grade=arguments.get("grade"),
+                query=arguments.get("query"),
+                limit=int(arguments.get("limit", 30)),
             )
 
         if name in TASKS:

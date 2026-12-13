@@ -31,7 +31,7 @@ def generate_empirical_skills_and_ledgers(
     EMPIRICAL_SKILLS_ROOT.mkdir(parents=True, exist_ok=True)
     with connect_research(db_path=db_path, readonly=True) as conn:
         cards_df = pd.read_sql_query("SELECT * FROM pattern_probability_cards ORDER BY category, barrier_success_prob DESC", conn)
-        waves_df = pd.read_sql_query("SELECT * FROM waves_dual_level", conn)
+        waves_count = int(conn.execute("SELECT COUNT(*) FROM waves_dual_level").fetchone()[0])
 
     now = utc_now_iso()
     created_skills: list[str] = []
@@ -252,7 +252,7 @@ description: {description}
         "empirical_skills_created": created_skills,
         "existing_33_masters_calibrated": masters_updated,
         "pattern_cards_count": int(len(cards_df)),
-        "waves_attributed_count": int(len(waves_df)),
+        "waves_attributed_count": waves_count,
     }
     (EMPIRICAL_SKILLS_ROOT / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     return manifest

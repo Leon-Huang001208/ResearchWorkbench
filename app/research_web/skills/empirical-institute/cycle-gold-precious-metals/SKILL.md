@@ -7,7 +7,7 @@ description: 黄金与有色金属周期实证 Skill（实际利率、央行购�
 
 - **所属研究所集群**：集群二 · 产业研究部周期专员
 - **时间因果铁律**：严格遵循 Point-in-Time（`available_at <= T`），禁止使用未来信息。
-- **实证统计更新**：2026-12-12T18:41:31+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
+- **实证统计更新**：2026-12-13T02:28:15+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
 
 ## 贵金属与工业金属周期纪律
 1. **黄金双锚**：美债实际利率下行 + 全球央行购金构成双驱动；熊市避险直配黄金 ETF（`518880.SH`），主升扩张配高储量弹性矿企。

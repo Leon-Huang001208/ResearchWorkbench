@@ -27,7 +27,8 @@ from research_engine.reporting.build_manuals import build_all_five_manuals
 from research_engine.skills_gen.build_empirical_skills import generate_empirical_skills_and_ledgers
 
 
-def run_all_phases_after_sync(from_step: int = 1) -> dict:
+def run_all_phases_after_sync(from_step: int = 1, parallel_workers: int = 10) -> dict:
+    from research_engine.cli.parallel_scan import run_unified_parallel_scan
     from research_engine.ingest.lake_store import connect_research
     import pandas as pd
 
@@ -39,24 +40,34 @@ def run_all_phases_after_sync(from_step: int = 1) -> dict:
             reg_df = pd.read_sql_query("SELECT * FROM market_regime_daily", conn)
     print(f"  market_regime_daily rows={len(reg_df)}", flush=True)
 
-    if from_step <= 2:
-        print("=== [2/8] Scanning all 42 PIT patterns & computing empirical probability cards ===", flush=True)
-        cards_df = scan_and_score_patterns()
+    trif = None
+    if from_step <= 2 and parallel_workers > 1:
+        print(f"=== [2-4a/8] Single-pass {parallel_workers}-core parallel scan (42 PIT patterns + dual-level waves + drawdown trifurcation) ===", flush=True)
+        ps = run_unified_parallel_scan(workers=parallel_workers)
+        cards_df = ps["cards_df"]
+        trif = ps["trifurcation"]
+        waves_count = ps["waves_count"]
     else:
-        with connect_research(readonly=True) as conn:
-            cards_df = pd.read_sql_query("SELECT * FROM pattern_probability_cards", conn)
-    print(f"  pattern_probability_cards generated={len(cards_df)}", flush=True)
+        if from_step <= 2:
+            print("=== [2/8] Scanning all 42 PIT patterns & computing empirical probability cards ===", flush=True)
+            cards_df = scan_and_score_patterns()
+        else:
+            with connect_research(readonly=True) as conn:
+                cards_df = pd.read_sql_query("SELECT * FROM pattern_probability_cards", conn)
+        print(f"  pattern_probability_cards generated={len(cards_df)}", flush=True)
 
-    if from_step <= 3:
-        print("=== [3/8] Running dual-level wave segmentation, Beta stripping & 3-stage PIT attribution ===", flush=True)
-        waves_df = run_wave_attribution_all()
-    else:
-        with connect_research(readonly=True) as conn:
-            waves_df = pd.read_sql_query("SELECT * FROM waves_dual_level", conn)
-    print(f"  waves_dual_level attributed={len(waves_df)}", flush=True)
+        if from_step <= 3:
+            print("=== [3/8] Running dual-level wave segmentation, Beta stripping & 3-stage PIT attribution ===", flush=True)
+            waves_df = run_wave_attribution_all()
+            waves_count = len(waves_df)
+        else:
+            with connect_research(readonly=True) as conn:
+                waves_count = int(conn.execute("SELECT COUNT(*) FROM waves_dual_level").fetchone()[0])
+    print(f"  pattern_probability_cards={len(cards_df)} waves_dual_level={waves_count}", flush=True)
 
     print("=== [4/8] Analyzing post-drawdown trifurcation, cycle lead-lag, hot-money, metaphysics & latent features ===", flush=True)
-    trif = analyze_post_drawdown_trifurcation()
+    if trif is None:
+        trif = analyze_post_drawdown_trifurcation()
     cycles = analyze_cycle_lead_lag()
     hm_meta = analyze_metaphysics_and_hot_money()
     latent = analyze_latent_pre_rally_features()
@@ -99,7 +110,7 @@ def run_all_phases_after_sync(from_step: int = 1) -> dict:
     receipt = {
         "regime_days": int(len(reg_df)),
         "pattern_cards": int(len(cards_df)),
-        "waves_attributed": int(len(waves_df)),
+        "waves_attributed": int(waves_count),
         "skill_manifest": skill_manifest,
         "manuals": manuals,
         "parquet_duckdb": pq_stats,
@@ -116,7 +127,8 @@ if __name__ == "__main__":
 
     p = argparse.ArgumentParser()
     p.add_argument("--from-step", type=int, default=1)
+    p.add_argument("--parallel-workers", type=int, default=10)
     a = p.parse_args()
-    res = run_all_phases_after_sync(from_step=a.from_step)
+    res = run_all_phases_after_sync(from_step=a.from_step, parallel_workers=a.parallel_workers)
     print("\n=== PIPELINE COMPLETE ===", flush=True)
     print(json.dumps({k: v for k, v in res.items() if k != "tiers_summary"}, ensure_ascii=False, indent=2))

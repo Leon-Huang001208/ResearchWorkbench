@@ -513,3 +513,16 @@ async def notifications(request: Request):
     rows = list(request.app.state.research.store.data["asset_notifications"].values())
     rows.sort(key=lambda row: row["created_at"], reverse=True)
     return {"items": rows}
+
+
+@router.get("/assets/pit-insights")
+async def asset_pit_insights(
+    asset: str = Query(min_length=2, max_length=32, pattern=r"^[A-Za-z0-9._-]+$"),
+):
+    """Read-only PIT empirical diagnosis, pattern probabilities, dual-level waves & valuation history."""
+    from .mcp_facade.pit_research_bridge import pit_diagnose_stock
+
+    try:
+        return pit_diagnose_stock(asset)
+    except ValueError as exc:
+        return {"available": False, "found": False, "reason": str(exc)}

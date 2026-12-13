@@ -1,6 +1,6 @@
 # 手册 03：A 股核心博弈、游资与玄学乱炒、同赛道大跌三分法及宏观泡沫危机专题集
 
-> **生成时间**：2026-12-12T18:41:31+00:00
+> **生成时间**：2026-12-13T02:28:15+00:00
 
 ## 一、全市场龙虎榜游资画像 vs 机构席位画像（2015–2026 实测）
 ```json
@@ -131,12 +131,12 @@
 ## 三、同赛道大幅回撤（>=30%）后走势三分法实测（强反新高 vs 死猫跳 vs 持续阴跌）
 ```json
 {
-  "total_drawdown_events": 4237,
+  "total_drawdown_events": 101211,
   "overall_trifurcation_pct": {
-    "persistent_decline": 30.52,
-    "strong_new_high": 26.43,
-    "sideways_repair": 23.44,
-    "weak_dead_cat": 19.61
+    "persistent_decline": 30.87,
+    "strong_new_high": 25.73,
+    "sideways_repair": 23.36,
+    "weak_dead_cat": 20.04
   },
   "pit_discriminator_matrix": {
     "业绩高增(YOY>=20%)": {
@@ -152,28 +152,28 @@
       "persistent_decline_pct": 27.91
     },
     "估值有锚(0<PE<=35)": {
-      "n": 1515,
-      "strong_new_high_pct": 25.41,
-      "weak_dead_cat_pct": 18.48,
-      "persistent_decline_pct": 31.82
+      "n": 34419,
+      "strong_new_high_pct": 24.77,
+      "weak_dead_cat_pct": 19.21,
+      "persistent_decline_pct": 29.66
     },
     "无估值锚(PE>35或亏损)": {
-      "n": 2722,
-      "strong_new_high_pct": 27.0,
-      "weak_dead_cat_pct": 20.24,
-      "persistent_decline_pct": 29.79
+      "n": 66792,
+      "strong_new_high_pct": 26.23,
+      "weak_dead_cat_pct": 20.47,
+      "persistent_decline_pct": 31.49
     },
     "低套牢压制(<=30%)": {
-      "n": 1055,
-      "strong_new_high_pct": 31.94,
-      "weak_dead_cat_pct": 17.25,
-      "persistent_decline_pct": 25.31
+      "n": 21712,
+      "strong_new_high_pct": 29.65,
+      "weak_dead_cat_pct": 19.92,
+      "persistent_decline_pct": 26.22
     },
     "高套牢压制(>=45%)": {
-      "n": 2261,
-      "strong_new_high_pct": 23.71,
-      "weak_dead_cat_pct": 20.83,
-      "persistent_decline_pct": 32.6
+      "n": 60024,
+      "strong_new_high_pct": 24.11,
+      "weak_dead_cat_pct": 20.13,
+      "persistent_decline_pct": 33.08
     },
     "非熊市+业绩正增+估值有锚": {
       "n": 64,

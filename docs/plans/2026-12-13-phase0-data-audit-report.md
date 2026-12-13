@@ -2,7 +2,7 @@
 
 > **盘点日期**：2026-12-13  
 > **宿主平台**：macOS（Mac mini 主开发）  
-> **对应总纲**：[2026-12-13-a-share-full-history-attribution-and-allocation-master-plan.md](/Users/leon/Developer/ResearchWorkbench-main/docs/plans/2026-12-13-a-share-full-history-attribution-and-allocation-master-plan.md)  
+> **对应总纲**：[2026-12-13-a-share-full-history-attribution-and-allocation-master-plan.md](./2026-12-13-a-share-full-history-attribution-and-allocation-master-plan.md)  
 > **盘点性质**：100% 只读实测（未修改业务源码、未安装新包、未写入外置盘数据仓、未触碰凭据明文）
 
 ---

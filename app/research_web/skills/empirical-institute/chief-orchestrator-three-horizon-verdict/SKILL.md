@@ -7,7 +7,7 @@ description: 汇总 L1 宏观大类、L2 风格宽基、L3 行业与电风扇、
 
 - **所属研究所集群**：集群六 · 总控首席裁决
 - **时间因果铁律**：严格遵循 Point-in-Time（`available_at <= T`），禁止使用未来信息。
-- **实证统计更新**：2026-12-12T18:41:31+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
+- **实证统计更新**：2026-12-13T02:28:15+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
 
 ## 冲突消解优先级（自上而下硬约束）
 1. **L1 宏观与泡沫风控一票否决**：当市场处于熊市主跌或泡沫温度 >= 85 时，总仓位上限直接锁死，个股技术买点降权。

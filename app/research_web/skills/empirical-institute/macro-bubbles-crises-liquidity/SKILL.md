@@ -7,7 +7,7 @@ description: 整合康波/库兹涅茨/朱格拉/基钦四周期、ERP 股债性
 
 - **所属研究所集群**：集群一 · 总量研究部（宏观/地缘/固收）
 - **时间因果铁律**：严格遵循 Point-in-Time（`available_at <= T`），禁止使用未来信息。
-- **实证统计更新**：2026-12-12T18:41:31+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
+- **实证统计更新**：2026-12-13T02:28:15+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
 
 ## 核心宏观裁决协议
 1. **泡沫温度计 >= 85**：强制执行“这次不一样”辨伪检查（估值分位、杠杆/换手拥挤、龙头滞涨），收紧仓位上限。

@@ -7,7 +7,7 @@ description: 硬科技周期与海外链/国产链分化实证 Skill（半导体
 
 - **所属研究所集群**：集群二 · 产业研究部周期专员
 - **时间因果铁律**：严格遵循 Point-in-Time（`available_at <= T`），禁止使用未来信息。
-- **实证统计更新**：2026-12-12T18:41:31+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
+- **实证统计更新**：2026-12-13T02:28:15+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
 
 ## 硬科技周期与双链分化纪律
 1. **大周期叠加小周期**：新需求爆发（AI 算力）叠加传统半导体库存周期触底，产生最高弹性超级主升浪。

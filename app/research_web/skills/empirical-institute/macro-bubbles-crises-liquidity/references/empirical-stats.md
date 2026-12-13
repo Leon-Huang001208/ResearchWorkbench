@@ -13,10 +13,10 @@
     ],
     "pit_proxy": "bubble_temp_score >= 82 -> 未来120日沪深300胜率与最大回撤预警",
     "pit_test_result": {
-      "bubble_ge82_n": 346,
-      "bubble_ge82_avg60_pct": 13.65,
-      "bubble_le25_n": 811,
-      "bubble_le25_avg60_pct": 2.58
+      "bubble_ge82_n": 387,
+      "bubble_ge82_avg60_pct": 12.32,
+      "bubble_le25_n": 645,
+      "bubble_le25_avg60_pct": 4.83
     },
     "grade": "⚠️"
   },
@@ -31,10 +31,10 @@
     ],
     "pit_proxy": "pct_above_ma20 >= 0.85 (极端一致狂热) vs <= 0.15 (极端绝望冰点)",
     "pit_test_result": {
-      "ice_n": 664,
-      "ice_avg60_pct": 1.24,
-      "climax_n": 475,
-      "climax_avg60_pct": 5.08
+      "ice_n": 683,
+      "ice_avg60_pct": 1.78,
+      "climax_n": 773,
+      "climax_avg60_pct": 4.15
     },
     "grade": "✅"
   },
@@ -104,9 +104,9 @@
     "pit_proxy": "cup_and_handle / platform_breakout_250d + 非熊市过滤胜率检验",
     "pit_test_result": {
       "pattern_id": "platform_breakout_250d",
-      "n": 2721,
-      "pure_win_60d_pct": 50.4,
-      "filtered_win_60d_pct": 53.0,
+      "n": 55172,
+      "pure_win_60d_pct": 45.9,
+      "filtered_win_60d_pct": 47.8,
       "oos_pass": false
     },
     "grade": "⚠️"
@@ -123,9 +123,9 @@
     "pit_proxy": "vcp_contraction 全历史 PIT 概率体检卡",
     "pit_test_result": {
       "pattern_id": "vcp_contraction",
-      "n": 6762,
-      "pure_win_60d_pct": 48.5,
-      "filtered_win_60d_pct": 51.3,
+      "n": 149072,
+      "pure_win_60d_pct": 46.0,
+      "filtered_win_60d_pct": 47.6,
       "oos_pass": false
     },
     "grade": "⚠️"

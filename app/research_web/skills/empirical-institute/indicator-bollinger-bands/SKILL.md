@@ -7,7 +7,7 @@ description: 纯粹从 BOLL(20,2) 带宽极限缩口变盘、开口沿上轨加�
 
 - **所属研究所集群**：集群三 · 技术面·指标与筹码专员
 - **时间因果铁律**：严格遵循 Point-in-Time（`available_at <= T`），禁止使用未来信息。
-- **实证统计更新**：2026-12-12T18:41:31+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
+- **实证统计更新**：2026-12-13T02:28:15+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
 
 ## 纯视角研判清单
 1. **极限缩口向上变盘**：布林带宽跌至近120日15%低分位后放量站上上轨。

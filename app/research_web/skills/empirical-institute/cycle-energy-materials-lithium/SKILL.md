@@ -7,7 +7,7 @@ description: 能源与中游材料周期实证 Skill（原油/煤炭/钢铁/碳�
 
 - **所属研究所集群**：集群二 · 产业研究部周期专员
 - **时间因果铁律**：严格遵循 Point-in-Time（`available_at <= T`），禁止使用未来信息。
-- **实证统计更新**：2026-12-12T18:41:31+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
+- **实证统计更新**：2026-12-13T02:28:15+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
 
 ## 能源与材料周期纪律
 1. **高股息煤炭**：从纯弹性周期切换为高现金流红利防御资产时，锚定股息率与长协煤占比。

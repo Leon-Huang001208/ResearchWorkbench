@@ -13,7 +13,7 @@
 
 1. **把历史看透**：对当前全部在市 A 股的全历史每一段上涨与下跌，严格仅用当时及之前可得信息，查清“为什么涨、为什么跌、为什么加速、为什么见顶或止跌”；
 2. **把概率算清**：对全谱系 40+ 技术形态、RWB F5/F9 指标与筹码峰、同赛道大跌分化、游资/踩踏/跷跷板/玄学乱炒、卖方研报观点、33 位投资大师逻辑以及经典投研书籍法则，全部在多轮牛熊与样本外反复验证，给出明确的**成功概率、失败概率、耗散概率与盈亏比**；
-3. **把认知变成活能力**：直接以 RWB 现有 [institute.py](/Users/leon/Developer/ResearchWorkbench-main/app/research_web/capabilities/institute.py) 研究所骨架为母体，构建 **「头部研究所级多 Agent 组织架构（5 大集群 · 50+ 专业 Agent）」**，按“单指标 / 单形态 / 单行业 / 单专题”沉淀与升级 **150+ 个高度纯粹的独立实证 Skill（含盘活现有 ~35 个研究所框架 Skill 与 33 位投资大师 Skill 的全历史 PIT 概率校准）**，以及可查询、可增量更新的本地投研数据仓、31 行业周期说明书库与外部智慧验真知识库；
+3. **把认知变成活能力**：直接以 RWB 现有 [institute.py](../../app/research_web/capabilities/institute.py) 研究所骨架为母体，构建 **「头部研究所级多 Agent 组织架构（5 大集群 · 50+ 专业 Agent）」**，按“单指标 / 单形态 / 单行业 / 单专题”沉淀与升级 **150+ 个高度纯粹的独立实证 Skill（含盘活现有 ~35 个研究所框架 Skill 与 33 位投资大师 Skill 的全历史 PIT 概率校准）**，以及可查询、可增量更新的本地投研数据仓、31 行业周期说明书库与外部智慧验真知识库；
 4. **把方法论跑通真回测**：形成**纯做多、T+1、买得进卖得出、扣真实成本**的端到端 PIT 回测引擎，按 **稳健低波 / 平衡波段 / 高波进攻** 三档风险偏好输出跨牛熊稳定盈利策略库与日常实战诊断工具。
 
 ---
@@ -197,7 +197,7 @@
 
 ## 六、头部研究所级多 Agent 组织架构 × 150+ 纯粹实证 Skill 矩阵
 
-> **核心架构理念（直接长在 RWB 现有 [institute.py](/Users/leon/Developer/ResearchWorkbench-main/app/research_web/capabilities/institute.py) 与 Specialist 多 Agent 骨架上）**：绝不把所有 Skill 塞给单个 AI，也不另造第二套平行体系。按真实头部研究所建制设立 **5 大集群 · 50+ 专业 Agent**（总量 5 大部 + 31 个申万一级行业 Agent 及重点二级赛道专员 + 5 大个股微观专研面 + 外部智慧验真部 + 风控审查与投委会总控），每个 Agent 只挂载本岗位的纯粹独立实证 Skill（**全库 150+ 个独立 Skill，含盘活升级现有 ~35 个研究所框架 Skill 与 33 位大师 Skill**）。日常提问时由投委会总控按需精准唤醒对应几席 Agent 并行研判（例如问一只猪肉股只唤醒宏观/策略/农林牧渔-生猪二级/基本面/技术/资金/情绪 + 风控，绝不全员空转）。
+> **核心架构理念（直接长在 RWB 现有 [institute.py](../../app/research_web/capabilities/institute.py) 与 Specialist 多 Agent 骨架上）**：绝不把所有 Skill 塞给单个 AI，也不另造第二套平行体系。按真实头部研究所建制设立 **5 大集群 · 50+ 专业 Agent**（总量 5 大部 + 31 个申万一级行业 Agent 及重点二级赛道专员 + 5 大个股微观专研面 + 外部智慧验真部 + 风控审查与投委会总控），每个 Agent 只挂载本岗位的纯粹独立实证 Skill（**全库 150+ 个独立 Skill，含盘活升级现有 ~35 个研究所框架 Skill 与 33 位大师 Skill**）。日常提问时由投委会总控按需精准唤醒对应几席 Agent 并行研判（例如问一只猪肉股只唤醒宏观/策略/农林牧渔-生猪二级/基本面/技术/资金/情绪 + 风控，绝不全员空转）。
 
 ### 6.1 五大研究所集群与专业 Agent 编制
 
@@ -412,7 +412,7 @@ flowchart TD
 | | `W0.3` | 外置盘空间、目录权限与 Python 依赖评估 | `docs/plans/2026-12-13-phase0-data-audit-report.md` | 确认 WorkDisk 余量 3.5 TiB、独立 venv 缺包清单待用户授权 | ✅ |
 | **Phase 1** | `W1.1` | 仓库 `research_engine/` 骨架与外置盘 Lake Schema 建表 | `research_engine/ingest/lake_store.py` | 强制 `business_date + available_at` 双时间字段建表通过 | ✅ |
 | | `W1.2` | Golden Sample 50 股全链路拉数与断点续传验证 | `lake/bronze/*`（50/50 黄金样本含财务/股东户数） | 幂等重跑无重复、停牌/复权/公告日校验 0 错误 | ✅ |
-| | `W1.3` | 全市场在市 A 股 + 场内 ETF + 宏观/商品/周期全历史落盘 | `lake/bronze/*` + `research.duckdb` | 5,584 全在市名录 + 31申万 + 20ETF + 宏观 + 8期货 + 20.4万龙虎榜全历史落盘；个股日线已完成 150 股跨板块全历史（78.4万行，含北交所/ST/双创），支持 `sync_batch --mode all` 一键扩至全部 5,584 股 | 🟡（150股全板块闭环完成，5584全量可续跑扩容） |
+| | `W1.3` | 全市场在市 A 股 + 场内 ETF + 宏观/商品/周期全历史落盘 | `lake/bronze/*` + `research.duckdb` | **全部 5,584 / 5,584 只在市沪深北 A 股（含 358 北交所 `920xxx` / ST / 次新，17,715,373 行日线）** + 31 申万 + 20 ETF + 宏观 + 8 期货 + 20.4 万龙虎榜 100% 落盘并导出 DuckDB/ZSTD Parquet | ✅ |
 | | `W1.4` | F5 15 项指标 & 滚动 PIT 筹码峰 1:1 复刻与对拍 | `f5_indicators.py`, `f5_chips_pit.py` | 通过 **F5 前端数值对拍测试（<1e-8）** + **PIT 截断不变性测试（<1e-12）** | ✅ |
 | **Phase 2** | `W2.1` | 牛熊周期、制度分水岭、三层大盘标尺与电风扇指数 | `market_regime_and_fan.py` | 输出 5,329 交易日市场阶段、电风扇转速与泡沫温度计序列并通过 PIT 测试 | ✅ |
 | | `W2.2` | 双级别波段切分（分制度适配）+ Beta/行业/风格剥离 | `waves/segment_dual_level.py` | 150 股全历史切分 22,735 波段（趋势 6,348 + 短线 16,387）并完成大盘/行业 Beta 剥离 | ✅ |
@@ -432,8 +432,8 @@ flowchart TD
 | | `W5.4` | 日常交互接口验证：大局配置视图 + 个股短/中/长三周期诊断卡 | `cli/main.py` (`allocate`, `diagnose`, `query-stock`) | 现场实测 `allocate`、`diagnose`（九阳/牧原/中际旭创）、`query-stock` 全部输出真实 PIT 结论 | ✅ |
 | **Phase 6** | `W6.1` | 5 本核心实战手册成书（Markdown + 可交互 HTML 图表页） | `docs/research_manuals/*.{md,html}` | 5 份 Markdown 手册 + `02-interactive-dashboard.html` 均由实测库生成，零编造数字 | ✅ |
 | | `W6.2` | 日/周一键增量更新流水线 + 策略衰减监控（Decay Monitor） | `cli/main.py` (`update`, `decay-check`) | `decay-check` 实测通过（三档均 `GREEN_HEALTHY`），`update` + `sync_batch` 支持一键增量刷新 | ✅ |
-| | `W6.3` | **[待办扩展 A]** 打通方式二 RWB `/mcp/harness` 供多端共用 | `app/research_web/mcp_facade/` | 按用户确认留作后续待办，待单独立项接入 | ⬜（待办） |
-| | `W6.4` | **[待办扩展 B]** F5/F9 资产页可视化反哺（归因/形态气泡/历史估值） | `app/research_web/ui/` | 按用户确认留作后续待办，不触碰主工作区在途 UI 改动 | ⬜（待办） |
+| | `W6.3` | **[扩展 A]** 打通方式二 RWB `/mcp/harness` 供多端共用 | `app/research_web/mcp_facade/pit_research_bridge.py`, `harness.py` | 挂载 6 个只读 `rwb_pit_*` MCP 工具（零新依赖、fail-closed），既有 4 项 + 新增 3 项 pytest 全部通过 | ✅ |
+| | `W6.4` | **[扩展 B]** F5/F9 资产页可视化反哺（归因/形态气泡/历史估值） | `asset_routes.py`, `ui/asset-f9-view.mjs`, `ui/asset-layout.css` | 新增 `/api/research/assets/pit-insights` 与 F9 `PIT实证` 页签（三周期诊断/形态概率气泡/波段归因/历史估值与股东户数），通过 `check_ui_tokens.mjs` 与 10/10 F9 JS 测试 | ✅ |
 
 ---
 
@@ -555,3 +555,6 @@ flowchart TD
   - 完成 5,584 全在市 A 股名录、31 申万一级、20 核心 ETF、6 大盘指数、CN/US 宏观、8 大宗/农业期货主连、2015–2026 全市场 204,135 行龙虎榜，以及 150 只跨板块全历史个股（含全部 50/50 黄金样本、主板/双创/北交所 `920xxx`/ST，共 784,343 行日线）同步与 DuckDB/ZSTD Parquet 导出；
   - 4 项自动化门禁（F5 Node.js 1:1 对拍、指标与筹码 PIT 截断不变性、42 种形态 PIT 截断不变性、T+1 与一字涨跌停回测撮合）100% 零警告通过；
   - 产出 22,735 个双级别 PIT 归因波段、42 张形态概率卡（235,032 事件）、4,237 次大跌三分法实证、8 大周期股价领先现货月数、1,520 张智慧库验真卡（研报 + 33 大师 + 10 经典书 + 小红书 3,323 claims 体检）、17 个新增分领域实证 Skill + 33 位大师 A 股实证附录、5 份实战手册 + 可交互 HTML 看板，以及 5 条一键 CLI（`allocate / diagnose / query-stock / decay-check / update` + `sync_batch`）。
+- **2026-12-13（全市场 5,584 股全量扩跑 + 商业源适配 + `W6.3` `/mcp/harness` + `W6.4` F5/F9 反哺全量完成）**：
+  - 全市场 5,584 / 5,584 只在市 A 股（沪市 2,320 + 深市 2,906 + 北交所 358，含 ST/次新）100% 零失败落盘（**17,715,373 行日线**），并通过向量化筹码引擎 + 10 核单遍并行扫描在 16 分 24 秒内完成全市场重算：**5,377,347** 次严格 PIT 形态事件、**511,788** 段双级别归因波段、**101,211** 次大跌三分事件、**187** 篇研报真实股价 PIT 核验，全部流式导出 ZSTD Parquet（~1.6 GiB）与 DuckDB 视图；
+  - 完成商业源授权适配器（`rwb_commercial_adapter.py`，严守 Keychain 边界）、`W6.3` 方式二 `/mcp/harness` 6 个只读 PIT MCP 工具挂载与合约测试、以及 `W6.4` F5/F9 资产页 `PIT实证` 可视化反哺（`check_ui_tokens.mjs` PASS、F9 JS 10/10 PASS）。

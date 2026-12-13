@@ -7,7 +7,7 @@ description: 1:1 复刻 RWB F5 MACD(12,26,9) 参数，量化零轴上二次金�
 
 - **所属研究所集群**：集群三 · 技术面·指标与筹码专员
 - **时间因果铁律**：严格遵循 Point-in-Time（`available_at <= T`），禁止使用未来信息。
-- **实证统计更新**：2026-12-12T18:41:31+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
+- **实证统计更新**：2026-12-13T02:28:15+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
 
 ## 纯视角研判清单
 1. **零轴上二次金叉**：趋势延续性最强的右侧确认信号。

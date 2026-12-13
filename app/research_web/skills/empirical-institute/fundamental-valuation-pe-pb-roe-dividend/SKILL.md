@@ -7,7 +7,7 @@ description: 严格遵循财报公告日 `available_at <= T`，基于 PB-ROE、P
 
 - **所属研究所集群**：集群三 · 基本面与估值专员
 - **时间因果铁律**：严格遵循 Point-in-Time（`available_at <= T`），禁止使用未来信息。
-- **实证统计更新**：2026-12-12T18:41:31+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
+- **实证统计更新**：2026-12-13T02:28:15+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
 
 ## 估值与基本面铁律
 1. **绝不以报告期代替公告日**：所有 ROE/YOY 必须取 `available_at <= T` 最新已披露值。

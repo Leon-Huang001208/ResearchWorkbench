@@ -7,7 +7,7 @@ description: 基于 2015–2026 全市场龙虎榜实证提炼的游资画像（
 
 - **所属研究所集群**：集群三 · 纯粹资金面 & 纯粹情绪面
 - **时间因果铁律**：严格遵循 Point-in-Time（`available_at <= T`），禁止使用未来信息。
-- **实证统计更新**：2026-12-12T18:41:31+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
+- **实证统计更新**：2026-12-13T02:28:15+00:00（明细概率账本见 [empirical-stats.md](references/empirical-stats.md)）
 
 ## 实证要点
 1. 区分传统游资席位（高换手、中小流通市值、连板接力）与机构席位趋势资金。

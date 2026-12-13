@@ -130,64 +130,68 @@ def verify_33_investment_masters_a_share(
     knowledge_path: Path = KNOWLEDGE_DB_PATH,
 ) -> list[dict[str, Any]]:
     """Quantitatively PIT-test the core quantifiable rules of all 33 existing investment master skills on A-shares."""
-    # Load panel data across available stocks + ETFs for fast rule testing
+    # Load panel data cleanly across Golden 50 + stratified cross-market sample (bounded memory at 5584-stock scale)
     with connect_research(db_path=db_path, readonly=True) as conn:
-        stk_df = pd.read_sql_query(
-            "SELECT symbol, trade_date, close_qfq, pct_chg, pe_ttm, pb_mrq, ps_ttm, turnover_rate_pct FROM stock_daily_bars ORDER BY symbol, trade_date",
-            conn,
-        )
+        golden = [r[0] for r in conn.execute("SELECT symbol FROM stock_universe WHERE is_golden_50 = 1 ORDER BY symbol").fetchall()]
+        all_non_g = [r[0] for r in conn.execute("SELECT symbol FROM stock_universe WHERE is_golden_50 = 0 ORDER BY symbol").fetchall()]
+        step = max(1, len(all_non_g) // 350)
+        sample_syms = list(dict.fromkeys(golden + all_non_g[::step][:350]))
         fin_df = pd.read_sql_query(
             "SELECT symbol, available_at, report_type, roe_avg, yoy_ni, cash_div_ps FROM financials_pit ORDER BY available_at",
             conn,
         )
         reg_df = pd.read_sql_query("SELECT trade_date, regime_label, erp_spread FROM market_regime_daily", conn)
-        etf_df = pd.read_sql_query("SELECT symbol, trade_date, close FROM index_daily_bars WHERE kind IN ('etf','benchmark') ORDER BY trade_date", conn)
 
     reg_map = dict(zip(reg_df["trade_date"], reg_df["regime_label"]))
 
-    # Precompute strictly PIT monthly stock panel for master factor rules
+    # Precompute strictly PIT 20d-spaced stock panel for master factor rules
     panel_rows = []
     fin_by_sym = {s: g for s, g in fin_df.groupby("symbol")} if not fin_df.empty else {}
-    for sym, grp in stk_df.groupby("symbol"):
-        if len(grp) < 260:
-            continue
-        g = grp.sort_values("trade_date").reset_index(drop=True)
-        c = g["close_qfq"].to_numpy(dtype=np.float64)
-        ma200 = pd.Series(c).rolling(200, min_periods=200).mean().to_numpy()
-        hh250 = pd.Series(c).rolling(250, min_periods=200).max().shift(1).to_numpy()
-        ret20 = pd.Series(c).pct_change(20).to_numpy()
-        ret60 = pd.Series(c).pct_change(60).to_numpy()
-        ret250 = pd.Series(c).pct_change(250).to_numpy()
-        fwd60 = np.r_[c[60:] / np.maximum(c[:-60], 1e-9) - 1.0, np.full(60, np.nan)]
-        fwd120 = np.r_[c[120:] / np.maximum(c[:-120], 1e-9) - 1.0, np.full(120, np.nan)]
-        s_fin = fin_by_sym.get(sym, pd.DataFrame())
-        prof_f = s_fin[s_fin["report_type"] == "profit"].dropna(subset=["roe_avg"]).sort_values("available_at") if not s_fin.empty else pd.DataFrame()
-        grow_f = s_fin[s_fin["report_type"] == "growth"].dropna(subset=["yoy_ni"]).sort_values("available_at") if not s_fin.empty else pd.DataFrame()
-
-        # Sample every 20 trading days (strictly PIT) to avoid overlapping bloat
-        for i in range(250, len(g) - 60, 20):
-            dt = str(g.loc[i, "trade_date"])
-            roe = float(prof_f[prof_f["available_at"] <= dt]["roe_avg"].iloc[-1]) if (not prof_f.empty and (prof_f["available_at"] <= dt).any()) else np.nan
-            yoy = float(grow_f[grow_f["available_at"] <= dt]["yoy_ni"].iloc[-1]) if (not grow_f.empty and (grow_f["available_at"] <= dt).any()) else np.nan
-            panel_rows.append(
-                {
-                    "symbol": sym,
-                    "trade_date": dt,
-                    "regime": reg_map.get(dt, "range"),
-                    "close": c[i],
-                    "above_ma200": bool(c[i] > ma200[i]),
-                    "near_high_250": bool(c[i] >= hh250[i] * 0.92),
-                    "ret20": ret20[i],
-                    "ret60": ret60[i],
-                    "ret250": ret250[i],
-                    "pe": g.loc[i, "pe_ttm"],
-                    "pb": g.loc[i, "pb_mrq"],
-                    "roe": roe,
-                    "yoy_ni": yoy,
-                    "fwd60": fwd60[i],
-                    "fwd120": fwd120[i],
-                }
+    with connect_research(db_path=db_path, readonly=True) as conn:
+        for sym in sample_syms:
+            g = pd.read_sql_query(
+                "SELECT trade_date, close_qfq, pe_ttm, pb_mrq FROM stock_daily_bars WHERE symbol = ? ORDER BY trade_date ASC",
+                conn,
+                params=(sym,),
             )
+            if len(g) < 260:
+                continue
+            c = g["close_qfq"].to_numpy(dtype=np.float64)
+            ma200 = pd.Series(c).rolling(200, min_periods=200).mean().to_numpy()
+            hh250 = pd.Series(c).rolling(250, min_periods=200).max().shift(1).to_numpy()
+            ret20 = pd.Series(c).pct_change(20).to_numpy()
+            ret60 = pd.Series(c).pct_change(60).to_numpy()
+            ret250 = pd.Series(c).pct_change(250).to_numpy()
+            fwd60 = np.r_[c[60:] / np.maximum(c[:-60], 1e-9) - 1.0, np.full(60, np.nan)]
+            fwd120 = np.r_[c[120:] / np.maximum(c[:-120], 1e-9) - 1.0, np.full(120, np.nan)]
+            s_fin = fin_by_sym.get(sym, pd.DataFrame())
+            prof_f = s_fin[s_fin["report_type"] == "profit"].dropna(subset=["roe_avg"]).sort_values("available_at") if not s_fin.empty else pd.DataFrame()
+            grow_f = s_fin[s_fin["report_type"] == "growth"].dropna(subset=["yoy_ni"]).sort_values("available_at") if not s_fin.empty else pd.DataFrame()
+
+            # Sample every 20 trading days (strictly PIT) to avoid overlapping bloat
+            for i in range(250, len(g) - 60, 20):
+                dt = str(g.loc[i, "trade_date"])
+                roe = float(prof_f[prof_f["available_at"] <= dt]["roe_avg"].iloc[-1]) if (not prof_f.empty and (prof_f["available_at"] <= dt).any()) else np.nan
+                yoy = float(grow_f[grow_f["available_at"] <= dt]["yoy_ni"].iloc[-1]) if (not grow_f.empty and (grow_f["available_at"] <= dt).any()) else np.nan
+                panel_rows.append(
+                    {
+                        "symbol": sym,
+                        "trade_date": dt,
+                        "regime": reg_map.get(dt, "range"),
+                        "close": c[i],
+                        "above_ma200": bool(c[i] > ma200[i]),
+                        "near_high_250": bool(c[i] >= hh250[i] * 0.92),
+                        "ret20": ret20[i],
+                        "ret60": ret60[i],
+                        "ret250": ret250[i],
+                        "pe": g.loc[i, "pe_ttm"],
+                        "pb": g.loc[i, "pb_mrq"],
+                        "roe": roe,
+                        "yoy_ni": yoy,
+                        "fwd60": fwd60[i],
+                        "fwd120": fwd120[i],
+                    }
+                )
     pdf = pd.DataFrame(panel_rows)
 
     # Define archetype rule tests mapped to all 33 master directories

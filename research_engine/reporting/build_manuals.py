@@ -32,7 +32,10 @@ def build_all_five_manuals(
     written: list[str] = []
 
     with connect_research(db_path=db_path, readonly=True) as conn:
-        waves_df = pd.read_sql_query("SELECT * FROM waves_dual_level", conn)
+        waves_df = pd.read_sql_query(
+            "SELECT level, direction, capital_type, is_signal_led, dominant_drivers_json FROM waves_dual_level",
+            conn,
+        )
         cards_df = pd.read_sql_query("SELECT * FROM pattern_probability_cards ORDER BY category, barrier_success_prob DESC", conn)
         reg_df = pd.read_sql_query("SELECT * FROM market_regime_daily ORDER BY trade_date ASC", conn)
         uni_df = pd.read_sql_query("SELECT symbol, name, board_type, sector_sw1 FROM stock_universe", conn)

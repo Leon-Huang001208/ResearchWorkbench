@@ -285,79 +285,90 @@ def compute_rolling_chips_pit(
     peak_frac_arr = np.full(n, np.nan)
     overhead_arr = np.full(n, np.nan)
 
-    def _vec_cdf(x: float, l_s: np.ndarray, h_s: np.ndarray, m_s: np.ndarray, w_s: np.ndarray) -> float:
-        span = h_s - l_s
+    def _vec_cdf_many(xs: np.ndarray, l_s: np.ndarray, h_s: np.ndarray, m_s: np.ndarray, w_s: np.ndarray) -> np.ndarray:
+        """Evaluate exact triangular-kernel CDF at all points `xs` (shape M,) in one vectorized BLAS matvec."""
+        x = xs[:, None]          # (M, 1)
+        l = l_s[None, :]         # (1, K)
+        h = h_s[None, :]
+        m = m_s[None, :]
+        span = h - l
         atom = span <= 1e-12
-        # For non-atom triangular kernels
-        c = np.zeros_like(l_s)
-        c = np.where(atom, (x >= l_s).astype(np.float64), c)
-        above = (~atom) & (x >= h_s)
-        c = np.where(above, 1.0, c)
-        left = (~atom) & (x > l_s) & (x <= m_s) & (m_s > l_s)
-        right = (~atom) & (x > m_s) & (x < h_s) & (h_s > m_s)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            c = np.where(left, (x - l_s) ** 2 / (span * (m_s - l_s)), c)
-            c = np.where(right, 1.0 - (h_s - x) ** 2 / (span * (h_s - m_s)), c)
-        return float(np.clip(np.dot(w_s, c), 0.0, 1.0))
+        c = np.zeros((len(xs), len(l_s)), dtype=np.float64)
+        # Above h or atom with x >= l
+        c = np.where(atom, (x >= l).astype(np.float64), np.where(x >= h, 1.0, 0.0))
+        left = (~atom) & (x > l) & (x <= m) & (m > l)
+        right = (~atom) & (x > m) & (x < h) & (h > m)
+        if left.any():
+            denom_l = np.where(left, span * (m - l), 1.0)
+            c = np.where(left, ((x - l) ** 2) / denom_l, c)
+        if right.any():
+            denom_r = np.where(right, span * (h - m), 1.0)
+            c = np.where(right, 1.0 - ((h - x) ** 2) / denom_r, c)
+        return np.clip(c @ w_s, 0.0, 1.0)
+
+    # Pre-allocate reusable survival scratch buffer
+    w_buf = np.empty(max_lookback, dtype=np.float64)
+    n_grid = 33  # 32-bin grid (fast & accurate for peak + q05/q15/q85/q95)
 
     for t in range(4, n):
         start = max(0, t - max_lookback + 1)
         r_slice = rates[start : t + 1]
-        # Compute survival backwards strictly on 0..t window
         k_len = len(r_slice)
-        w = np.empty(k_len, dtype=np.float64)
         surv = 1.0
         eff_start = 0
         for j in range(k_len - 1, -1, -1):
             if j == 0:
-                w[j] = surv
+                w_buf[j] = surv
             else:
                 rj = r_slice[j]
-                w[j] = surv * rj
+                w_buf[j] = surv * rj
                 surv *= 1.0 - rj
                 if surv < survival_eps:
                     eff_start = j
                     break
-        if eff_start > 0:
-            w = w[eff_start:]
-            sl = slice(start + eff_start, t + 1)
-        else:
-            sl = slice(start, t + 1)
-        w_sum = w.sum()
-        if w_sum <= 0:
+        w = w_buf[eff_start:k_len]
+        sl = slice(start + eff_start, t + 1)
+        w_sum = float(w.sum())
+        if w_sum <= 0.0:
             continue
-        w /= w_sum
+        w_norm = w / w_sum
 
         l_s = lows[sl]
         h_s = highs[sl]
         m_s = vwaps[sl]
         mean_s = means[sl]
 
-        avg_cost = float(np.dot(w, mean_s))
+        avg_cost = float(np.dot(w_norm, mean_s))
         ref_c = closes[t]
-        prof = _vec_cdf(ref_c, l_s, h_s, m_s, w)
-        # Overhead pressure: chips trapped between +3% and +30% above current close
-        c_up30 = _vec_cdf(ref_c * 1.30, l_s, h_s, m_s, w)
-        c_up03 = _vec_cdf(ref_c * 1.03, l_s, h_s, m_s, w)
-
         lo_all = float(l_s.min())
         hi_all = float(h_s.max())
+
         if hi_all > lo_all + 1e-9:
-            # 64-bin fast peak + quantile approximation (exact quantile via bisection)
-            grid = np.linspace(lo_all, hi_all, 65)
-            cdfs = np.array([_vec_cdf(float(gx), l_s, h_s, m_s, w) for gx in grid])
+            grid = np.linspace(lo_all, hi_all, n_grid)
+            # Batch-evaluate grid + [ref_c, ref_c*1.03, ref_c*1.30] in a single vectorized matvec!
+            eval_xs = np.empty(n_grid + 3, dtype=np.float64)
+            eval_xs[:n_grid] = grid
+            eval_xs[n_grid] = ref_c
+            eval_xs[n_grid + 1] = ref_c * 1.03
+            eval_xs[n_grid + 2] = ref_c * 1.30
+            all_cdfs = _vec_cdf_many(eval_xs, l_s, h_s, m_s, w_norm)
+            cdfs = all_cdfs[:n_grid]
+            prof = float(all_cdfs[n_grid])
+            c_up03 = float(all_cdfs[n_grid + 1])
+            c_up30 = float(all_cdfs[n_grid + 2])
+
             diffs = np.diff(cdfs)
             pk_idx = int(np.argmax(diffs))
             pk_price = float((grid[pk_idx] + grid[pk_idx + 1]) * 0.5)
-            q05 = float(np.interp(0.05, cdfs, grid))
-            q15 = float(np.interp(0.15, cdfs, grid))
-            q85 = float(np.interp(0.85, cdfs, grid))
-            q95 = float(np.interp(0.95, cdfs, grid))
+            q05, q15, q85, q95 = (float(v) for v in np.interp((0.05, 0.15, 0.85, 0.95), cdfs, grid))
+            pk_lo_hi = _vec_cdf_many(np.array([pk_price * 0.90, pk_price * 1.10]), l_s, h_s, m_s, w_norm)
+            pk_frac = max(0.0, float(pk_lo_hi[1] - pk_lo_hi[0]))
         else:
+            scalars = _vec_cdf_many(np.array([ref_c, ref_c * 1.03, ref_c * 1.30]), l_s, h_s, m_s, w_norm)
+            prof, c_up03, c_up30 = float(scalars[0]), float(scalars[1]), float(scalars[2])
             pk_price = lo_all
             q05 = q15 = q85 = q95 = lo_all
-
-        pk_frac = max(0.0, _vec_cdf(pk_price * 1.10, l_s, h_s, m_s, w) - _vec_cdf(pk_price * 0.90, l_s, h_s, m_s, w))
+            pk_frac = 1.0
 
         avg_cost_arr[t] = avg_cost
         peak_arr[t] = pk_price
