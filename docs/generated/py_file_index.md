@@ -12870,6 +12870,7 @@ Imports:
 - `fastapi.responses`
 - `fastapi.staticfiles`
 - `fingpt`
+- `hmac`
 - `httpx`
 - `io`
 - `json`
@@ -12879,8 +12880,7 @@ Imports:
 - `os`
 - `pathlib`
 - `plugin_routes`
-- `plugins`
-- ... 13 more
+- ... 14 more
 
 Classes:
 - `StrictBody`
@@ -12921,6 +12921,8 @@ Functions:
 - `_apply_html_base`
 - `_session_token`
   - The document cookie is only accepted for the fixed documentation allowlist.
+- `_valuation_session`
+  - Page binding only. It cannot authenticate and is invalid after a gateway restart.
 - `_weknora_oauth_navigation`
   - Allow the validated OAuth navigation and its login redirect only.
 - `create_gateway`
