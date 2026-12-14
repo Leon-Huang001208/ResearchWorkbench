@@ -29,12 +29,18 @@ import pandas as pd
 
 from app.research_web.quant_audit.gate import StrategySpec, audit_strategy_spec
 from research_engine import DB_PATH
+from research_engine.features.market_regime_and_fan import (
+    is_defensive_regime,
+    normalize_regime_5state,
+    regime_to_legacy_3state,
+)
 from research_engine.ingest.lake_store import (
     connect_research,
     lake_write_lock,
     upsert_many,
     utc_now_iso,
 )
+from research_engine.ops.decay_monitor import classify_framework_archetype
 from research_engine.quant.factor_engine import (
     _extract_cash_windows,
     _period_nav_from_returns,
@@ -71,6 +77,11 @@ class CandidateFrameworkSpec:
     max_bubble_temp: float
     min_breadth: float
     manual: FourDimManual
+    risk_archetype: str = "equity_offensive"  # equity_offensive | defensive_shield
+    style_profile: str = "balanced_core"  # right_side_high_beta | balanced_core | defensive_shield
+    hold_buffer_mult: float = 2.5
+    trailing_stop_pct: float | None = None
+    hard_stop_pct: float | None = None
 
 
 CANDIDATE_FRAMEWORKS: tuple[CandidateFrameworkSpec, ...] = (
@@ -582,8 +593,181 @@ CANDIDATE_FRAMEWORKS: tuple[CandidateFrameworkSpec, ...] = (
     ),
 )
 
+# V3-B.4: 6 High-Elasticity Right-Side Main-Wave Offensive Frameworks (User Primary Account Anchor)
+RIGHT_SIDE_HIGH_BETA_FRAMEWORKS: tuple[CandidateFrameworkSpec, ...] = (
+    CandidateFrameworkSpec(
+        framework_id="fw_23_rightside_vcp_breakout_high_beta",
+        name="V3 右侧 VCP 缩量平台突破主升浪框架",
+        school="右侧高弹性主升浪",
+        universe_mode="stock_panel",
+        rebalance_days=5,
+        top_n=25,
+        cost_bps_one_way=12.5,
+        max_allowed_turnover=22.0,
+        parameter_trials=4,
+        is_control_pitfall=False,
+        kill_switch_mode="right_side_only",
+        allowed_regimes=("bull_main_wave", "rebound_rotation", "bull"),
+        max_fan_speed=90.0,
+        max_bubble_temp=85.0,
+        min_breadth=0.25,
+        manual=FourDimManual(
+            tailwind_soil="右侧主升浪与结构反弹期：低拥挤流动性溢价 + VCP 振幅收口 + 盈利质量托底 + 均线多头。",
+            kill_switch_rule="仅在右侧主升浪/结构反弹期出击；无主线磨底(range_chop)、熊市主跌(bear_defensive)或泡沫顶(>=85)强制停泊真实债金避险盾。",
+            persona_and_execution="主账户右侧高弹性核心框架；4.5x 滞回持股缓冲大幅降换手，配合 -10% 硬止损 / -15% 移动止盈吃主升浪中段鱼身。",
+            decay_monitor="按权益进攻型阈值：OOS 夏普 <0.35 或回撤 >28% 黄灯降权 50%，<0.05 或 >35% 红灯归零。",
+        ),
+        risk_archetype="equity_offensive",
+        style_profile="right_side_high_beta",
+        hold_buffer_mult=4.5,
+        trailing_stop_pct=0.15,
+        hard_stop_pct=0.10,
+    ),
+    CandidateFrameworkSpec(
+        framework_id="fw_24_mainline_industry_leader_momentum",
+        name="V3 行业主线景气 × 右侧龙头加速框架",
+        school="右侧主线龙头",
+        universe_mode="stock_panel",
+        rebalance_days=5,
+        top_n=25,
+        cost_bps_one_way=12.5,
+        max_allowed_turnover=22.0,
+        parameter_trials=4,
+        is_control_pitfall=False,
+        kill_switch_mode="right_side_only",
+        allowed_regimes=("bull_main_wave", "rebound_rotation", "bull"),
+        max_fan_speed=88.0,
+        max_bubble_temp=85.0,
+        min_breadth=0.25,
+        manual=FourDimManual(
+            tailwind_soil="主线清晰的结构牛与主升浪：申万主线景气 + 盈利增长 + 日内洗盘缩量承接龙头。",
+            kill_switch_rule="仅右侧土壤激活，箱体无主线/熊市主跌/泡沫过热强制切换真实债金避险盾。",
+            persona_and_execution="主账户高弹性进攻矛；4.5x 持股缓冲控摩擦成本，吃主线戴维斯双击。",
+            decay_monitor="权益进攻型阈值监控，衰减自动降权或归零并无缝交接债金盾。",
+        ),
+        risk_archetype="equity_offensive",
+        style_profile="right_side_high_beta",
+        hold_buffer_mult=4.5,
+        trailing_stop_pct=0.15,
+        hard_stop_pct=0.10,
+    ),
+    CandidateFrameworkSpec(
+        framework_id="fw_25_earnings_catalyst_rightside_drift",
+        name="V3 业绩加速 + 毛利扩张右侧趋势漂移框架",
+        school="业绩催化右侧主升浪",
+        universe_mode="stock_panel",
+        rebalance_days=5,
+        top_n=25,
+        cost_bps_one_way=12.5,
+        max_allowed_turnover=20.0,
+        parameter_trials=4,
+        is_control_pitfall=False,
+        kill_switch_mode="right_side_only",
+        allowed_regimes=("bull_main_wave", "rebound_rotation", "bull"),
+        max_fan_speed=92.0,
+        max_bubble_temp=85.0,
+        min_breadth=0.25,
+        manual=FourDimManual(
+            tailwind_soil="严格 PIT 净利润同比加速 + 毛利率边际扩张 + 高 ROE×成长估值安全锚 + 右侧顺风土壤。",
+            kill_switch_rule="非右侧/熊市/泡沫顶强制切真实债金避险盾；排雷硬否决 0 容忍；极低换手长持业绩主升浪。",
+            persona_and_execution="兼顾基本面硬锚与右侧弹性；4.5x 滞回持股缓冲控换手，适合财报季与主升浪持有。",
+            decay_monitor="权益进攻型阈值监控，严格闭环联动 Meta-Regime。",
+        ),
+        risk_archetype="equity_offensive",
+        style_profile="right_side_high_beta",
+        hold_buffer_mult=4.5,
+        trailing_stop_pct=0.15,
+        hard_stop_pct=0.10,
+    ),
+    CandidateFrameworkSpec(
+        framework_id="fw_26_lgbm_rightside_alpha_high_beta",
+        name="V3 LightGBM 滚动多因子右侧高弹性主升浪框架",
+        school="机器学习右侧高弹性",
+        universe_mode="stock_panel",
+        rebalance_days=5,
+        top_n=35,
+        cost_bps_one_way=12.5,
+        max_allowed_turnover=24.0,
+        parameter_trials=5,
+        is_control_pitfall=False,
+        kill_switch_mode="right_side_only",
+        allowed_regimes=("bull_main_wave", "rebound_rotation", "bull"),
+        max_fan_speed=94.0,
+        max_bubble_temp=85.0,
+        min_breadth=0.22,
+        manual=FourDimManual(
+            tailwind_soil="全市场截面分化期：严格动态 embargo + 样本内选特征的原生 LightGBM 滚动多因子合成（OOS RankIC ~0.08）。",
+            kill_switch_rule="仅在右侧主升浪/结构反弹期释放高弹性多头，箱体磨底/熊市/泡沫顶强制停泊真实债金避险盾。",
+            persona_and_execution="主账户量化 Alpha 底座；4.5x 滞回持股缓冲大幅压降周频换手成本，持股 35 只严控尾部风险。",
+            decay_monitor="滚动 OOS 夏普与回撤按权益进攻阈值实时闭环监控。",
+        ),
+        risk_archetype="equity_offensive",
+        style_profile="right_side_high_beta",
+        hold_buffer_mult=4.5,
+        trailing_stop_pct=None,
+        hard_stop_pct=None,
+    ),
+    CandidateFrameworkSpec(
+        framework_id="fw_27_high_beta_etf_sector_main_wave",
+        name="V3 双创/科技主线高弹性 ETF 右侧主升浪框架",
+        school="高弹性主线 ETF 右侧波段",
+        universe_mode="etf_macro",
+        rebalance_days=5,
+        top_n=2,
+        cost_bps_one_way=3.5,
+        max_allowed_turnover=18.0,
+        parameter_trials=4,
+        is_control_pitfall=False,
+        kill_switch_mode="bear_or_bubble",
+        allowed_regimes=("bull_main_wave", "rebound_rotation", "range_chop", "bull", "range"),
+        max_fan_speed=92.0,
+        max_bubble_temp=86.0,
+        min_breadth=0.25,
+        manual=FourDimManual(
+            tailwind_soil="牛市主升浪与结构主线反弹期：在双创/半导体/通信/新能车/券商/中证1000/红利/煤炭高弹性 ETF 中精选站稳均线 Top-2 领涨主线。",
+            kill_switch_rule="所选 ETF 跌破 MA20/MA60 或土壤转熊市/泡沫顶，立即无缝切入真实 bond_daily_raw 国债+黄金避险盾。",
+            persona_and_execution="零印花税、极低滑点、带滞回持股缓冲防频繁切换；主账户高弹性抓主线核心武器。",
+            decay_monitor="权益进攻型阈值闭环监控，回撤天然受均线与债金盾双层保护。",
+        ),
+        risk_archetype="equity_offensive",
+        style_profile="right_side_high_beta",
+    ),
+    CandidateFrameworkSpec(
+        framework_id="fw_28_smart_money_margin_breakout",
+        name="V3 聪明钱量价 + 流动性溢价右侧主升浪框架",
+        school="聪明钱资金筹码右侧",
+        universe_mode="stock_panel",
+        rebalance_days=5,
+        top_n=30,
+        cost_bps_one_way=12.5,
+        max_allowed_turnover=22.0,
+        parameter_trials=4,
+        is_control_pitfall=False,
+        kill_switch_mode="right_side_only",
+        allowed_regimes=("bull_main_wave", "rebound_rotation", "bull"),
+        max_fan_speed=92.0,
+        max_bubble_temp=85.0,
+        min_breadth=0.22,
+        manual=FourDimManual(
+            tailwind_soil="融合 Amihud 流动性溢价、聪明钱换手加权反转、日内洗盘反转与量价背离，在右侧主升浪/反弹期释放高弹性超额。",
+            kill_switch_rule="仅右侧土壤激活，箱体磨底/熊市主跌/泡沫顶强制停泊真实债金避险盾。",
+            persona_and_execution="与纯基本面/ETF 框架低相关互补，4.5x 滞回持股缓冲控换手。",
+            decay_monitor="权益进攻型阈值闭环监控。",
+        ),
+        risk_archetype="equity_offensive",
+        style_profile="right_side_high_beta",
+        hold_buffer_mult=4.5,
+        trailing_stop_pct=None,
+        hard_stop_pct=None,
+    ),
+)
+
+ALL_CANDIDATE_FRAMEWORKS_V3: tuple[CandidateFrameworkSpec, ...] = (
+    CANDIDATE_FRAMEWORKS + RIGHT_SIDE_HIGH_BETA_FRAMEWORKS
+)
+
 FRAMEWORK_SPEC_BY_ID: dict[str, CandidateFrameworkSpec] = {
-    f.framework_id: f for f in CANDIDATE_FRAMEWORKS
+    f.framework_id: f for f in ALL_CANDIDATE_FRAMEWORKS_V3
 }
 
 
@@ -609,6 +793,8 @@ class FrameworkEvaluation:
     max_corr_with_selected: float
     four_dim_manual: dict[str, str]
     nav_series_sample: list[dict[str, Any]] = field(default_factory=list)
+    risk_archetype: str = "equity_offensive"
+    style_profile: str = "balanced_core"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -624,14 +810,20 @@ def _should_kill_switch(
     mode = spec.kill_switch_mode
     if mode in {"none_shield", "always_on_control"}:
         return False
+    canon = normalize_regime_5state(regime)
+    defensive = is_defensive_regime(canon, bubble)
     if mode == "bubble_only":
-        return bubble >= spec.max_bubble_temp
+        return bubble >= spec.max_bubble_temp or canon == "bubble_overheat"
     if mode == "non_panic_sleep":
-        return bubble > spec.max_bubble_temp or regime == "bull"
+        return bubble > spec.max_bubble_temp or canon in {"bull_main_wave", "bubble_overheat"}
+    if mode == "right_side_only":
+        return (canon not in {"bull_main_wave", "rebound_rotation"}) or (
+            bubble >= spec.max_bubble_temp
+        )
     if mode == "bear_or_fan":
-        return (regime == "bear") or (fan >= spec.max_fan_speed) or (bubble >= spec.max_bubble_temp)
+        return defensive or (fan >= spec.max_fan_speed) or (bubble >= spec.max_bubble_temp)
     # Default: bear_or_bubble
-    return (regime == "bear") or (bubble >= spec.max_bubble_temp)
+    return defensive or (bubble >= spec.max_bubble_temp)
 
 
 def _score_stock_cross_section(sub: pd.DataFrame, framework_id: str) -> np.ndarray:
@@ -750,8 +942,128 @@ def _score_stock_cross_section(sub: pd.DataFrame, framework_id: str) -> np.ndarr
             + 0.35 * _z("ep_ttm_pit", 1.0)
             + 0.25 * _z("roe_pit_quality", 1.0)
         )
+    if framework_id == "fw_23_rightside_vcp_breakout_high_beta":
+        # Right-side VCP + liquidity premium + quality-value anchor + trend alignment
+        return (
+            0.25 * _z("amihud_illiq_60d", 1.0)
+            + 0.20 * _z("roe_x_growth_pit", 1.0)
+            + 0.20 * _z("ep_ttm_pit", 1.0)
+            + 0.15 * _z("vcp_range_contraction", -1.0)
+            + 0.10 * _z("ma_align_20_60", 1.0)
+            + 0.10 * _z("price_vol_corr_20d", -1.0)
+        )
+    if framework_id == "fw_24_mainline_industry_leader_momentum":
+        # Mainline SW1 60d trend + fundamental growth + low-crowding intraday pullback entry
+        return (
+            0.24 * _z("sw1_rel_mom_60d", 1.0)
+            + 0.22 * _z("earnings_growth_pit", 1.0)
+            + 0.22 * _z("amihud_illiq_60d", 1.0)
+            + 0.18 * _z("intraday_rev_20d", -1.0)
+            + 0.14 * _z("price_vol_corr_20d", -1.0)
+        )
+    if framework_id == "fw_25_earnings_catalyst_rightside_drift":
+        # Strictly PIT earnings growth + acceleration + gross-margin expansion + value-quality anchor
+        return (
+            0.25 * _z("earnings_growth_pit", 1.0)
+            + 0.22 * _z("roe_x_growth_pit", 1.0)
+            + 0.20 * _z("quality_growth_value_anchor", 1.0)
+            + 0.18 * _z("gp_margin_delta_pit", 1.0)
+            + 0.15 * _z("growth_delta_pit", 1.0)
+        )
+    if framework_id == "fw_26_lgbm_rightside_alpha_high_beta":
+        # Strictly causal rolling LightGBM OOS prediction stabilized with low-turnover quality-liquidity anchor
+        if "lgbm_oos_score" in sub.columns and sub["lgbm_oos_score"].notna().sum() >= 10:
+            return (
+                0.65 * _z("lgbm_oos_score", 1.0)
+                + 0.20 * _z("amihud_illiq_60d", 1.0)
+                + 0.15 * _z("roe_x_growth_pit", 1.0)
+            )
+        return (
+            0.25 * _z("amihud_illiq_60d", 1.0)
+            + 0.22 * _z("intraday_rev_20d", -1.0)
+            + 0.20 * _z("roe_x_growth_pit", 1.0)
+            + 0.18 * _z("smart_money_ret_to_20d", -1.0)
+            + 0.15 * _z("price_vol_corr_20d", -1.0)
+        )
+    if framework_id == "fw_28_smart_money_margin_breakout":
+        # Smart-money turnover-weighted reversal + illiquidity premium + intraday-overnight + price-vol divergence
+        return (
+            0.30 * _z("amihud_illiq_60d", 1.0)
+            + 0.24 * _z("intraday_rev_20d", -1.0)
+            + 0.20 * _z("smart_money_ret_to_20d", -1.0)
+            + 0.14 * _z("price_vol_corr_20d", -1.0)
+            + 0.12 * _z("inst_holder_ratio_pit", 1.0)
+        )
     # fw_22_naive_micro_speculation_control
     return 0.65 * _z("high_turnover_chase_pitfall", 1.0) + 0.35 * _z("low_vol_20d", 1.0)
+
+
+def _build_bond_gold_shield_series(
+    etf_px: pd.DataFrame,
+    bond_px: pd.DataFrame,
+    yield_10y: pd.Series,
+    horizon_days: int = 5,
+) -> dict[str, float]:
+    """Compute strictly causal T+1 forward return of the real bond+gold crisis shield for Kill-Switch parking."""
+    # Combine real bond_daily_raw ETFs with index_daily_bars ETFs (bond_daily_raw takes priority)
+    px = etf_px.copy() if not etf_px.empty else pd.DataFrame()
+    if not bond_px.empty:
+        for col in bond_px.columns:
+            px[col] = bond_px[col] if col not in px.columns else bond_px[col].combine_first(px[col])
+    if px.empty:
+        return {}
+    px = px.sort_index().ffill()
+    needed = [c for c in ("511010.SH", "511260.SH", "518880.SH") if c in px.columns]
+    if not needed:
+        return {}
+    sub = px[needed]
+    ma60 = sub.rolling(60, min_periods=20).mean()
+    fwd = sub.shift(-(horizon_days + 1)) / sub.shift(-1) - 1.0
+    y10 = (
+        yield_10y.reindex(sub.index).ffill()
+        if not yield_10y.empty
+        else pd.Series(np.nan, index=sub.index)
+    )
+    y10_ma60 = y10.rolling(60, min_periods=20).mean()
+    rf_period = 0.022 / max(242.0 / max(horizon_days, 1), 1.0)
+
+    out: dict[str, float] = {}
+    for i in range(20, len(sub) - horizon_days - 1):
+        dt = str(sub.index[i])
+        r_row = fwd.iloc[i]
+        gold_ok = (
+            "518880.SH" in needed
+            and pd.notna(sub.iloc[i]["518880.SH"])
+            and pd.notna(ma60.iloc[i]["518880.SH"])
+            and float(sub.iloc[i]["518880.SH"]) > float(ma60.iloc[i]["518880.SH"])
+            and pd.notna(r_row.get("518880.SH"))
+        )
+        # Duration switch: falling 10Y yield -> prefer 10Y bond ETF 511260.SH when available
+        rates_falling = bool(
+            pd.notna(y10.iloc[i])
+            and pd.notna(y10_ma60.iloc[i])
+            and float(y10.iloc[i]) < float(y10_ma60.iloc[i])
+        )
+        bond_sym = (
+            "511260.SH"
+            if (rates_falling and "511260.SH" in needed and pd.notna(r_row.get("511260.SH")))
+            else (
+                "511010.SH" if "511010.SH" in needed and pd.notna(r_row.get("511010.SH")) else None
+            )
+        )
+        w_gold = 0.35 if gold_ok else 0.05
+        w_bond = 0.60 if bond_sym else 0.0
+        w_cash = max(0.0, 1.0 - w_gold - w_bond)
+        r_gold = (
+            float(r_row["518880.SH"])
+            if ("518880.SH" in needed and pd.notna(r_row.get("518880.SH")))
+            else rf_period
+        )
+        r_bond = float(r_row[bond_sym]) if bond_sym else rf_period
+        val = w_gold * r_gold + w_bond * r_bond + w_cash * rf_period
+        if np.isfinite(val):
+            out[dt] = float(np.clip(val, -0.15, 0.15))
+    return out
 
 
 def _simulate_stock_panel_candidate(
@@ -760,15 +1072,18 @@ def _simulate_stock_panel_candidate(
     *,
     horizon_days: int = 5,
     oos_split_date: str = "2022-01-01",
+    shield_ret_by_date: dict[str, float] | None = None,
 ) -> tuple[FrameworkEvaluation, pd.Series]:
-    """Run strictly PIT backtest for a stock-panel framework with Kill-Switch ablation."""
+    """Run strictly PIT backtest for a stock-panel framework with Kill-Switch ablation, holding buffer & trailing stop."""
     clean = panel
     if "is_vetoed" in clean.columns and not spec.is_control_pitfall:
         clean = clean[clean["is_vetoed"].fillna(0).astype(int) == 0]
 
     periods_per_year = max(242.0 / max(horizon_days, 1), 1.0)
-    rf_period = 0.022 / periods_per_year  # cash + short-bond money market yield during kill-switch
+    rf_period = 0.022 / periods_per_year
     cost_rate = spec.cost_bps_one_way / 10000.0
+    shield_map = shield_ret_by_date or {}
+    use_buffer = (not spec.is_control_pitfall) and spec.hold_buffer_mult > 1.0
 
     dates: list[str] = []
     rets_ks: list[float] = []
@@ -777,6 +1092,9 @@ def _simulate_stock_panel_candidate(
     turnovers: list[float] = []
     prev_picks_ai: set[str] = set()
     prev_picks_ks: set[str] = set()
+    # Strictly causal per-stock cum_nav & peak_nav updated AFTER each holding period finishes
+    pos_nav_ks: dict[str, float] = {}
+    pos_peak_ks: dict[str, float] = {}
 
     for dt, grp in clean.groupby("trade_date", sort=True):
         fwd = grp["fwd_ret"].to_numpy(dtype=np.float64)
@@ -787,19 +1105,73 @@ def _simulate_stock_panel_candidate(
         rv = np.clip(fwd[valid], -0.55, 1.20)
         scores = _score_stock_cross_section(sub, spec.framework_id)
         k = min(spec.top_n, len(scores))
-        top_idx = np.argsort(scores)[-k:]
+        order = np.argsort(scores)[::-1]
         syms = sub["symbol"].astype(str).to_numpy()
-        picks = set(syms[top_idx].tolist())
+        sym_to_idx = {str(syms[idx]): idx for idx in range(len(syms))}
+
+        def _select_with_buffer(
+            prev_set: set[str],
+            stopped_out: set[str],
+            *,
+            _order: np.ndarray = order,
+            _syms: np.ndarray = syms,
+            _sym_to_idx: dict[str, int] = sym_to_idx,
+            _k: int = k,
+        ) -> tuple[np.ndarray, set[str]]:
+            if not use_buffer or not prev_set:
+                top_i = _order[:_k]
+                return top_i, set(_syms[top_i].tolist())
+            buf_n = min(len(_order), round(_k * spec.hold_buffer_mult))
+            buf_syms = set(_syms[_order[:buf_n]].tolist())
+            kept = [
+                s for s in prev_set if s in buf_syms and s in _sym_to_idx and s not in stopped_out
+            ][:_k]
+            chosen = list(kept)
+            chosen_set = set(chosen)
+            for idx in _order:
+                if len(chosen) >= _k:
+                    break
+                s_c = str(_syms[idx])
+                if s_c not in chosen_set and s_c not in stopped_out:
+                    chosen.append(s_c)
+                    chosen_set.add(s_c)
+            if len(chosen) < _k:
+                for idx in _order:
+                    if len(chosen) >= _k:
+                        break
+                    s_c = str(_syms[idx])
+                    if s_c not in chosen_set:
+                        chosen.append(s_c)
+                        chosen_set.add(s_c)
+            return np.array([_sym_to_idx[s] for s in chosen], dtype=int), chosen_set
+
+        # Causal stop-loss check using ONLY returns realized strictly BEFORE date `dt`
+        stopped_ks: set[str] = set()
+        if spec.hard_stop_pct is not None or spec.trailing_stop_pct is not None:
+            for s_held in prev_picks_ks:
+                cur_n = pos_nav_ks.get(s_held, 1.0)
+                pk_n = pos_peak_ks.get(s_held, 1.0)
+                hit_hard = spec.hard_stop_pct is not None and (cur_n - 1.0 <= -spec.hard_stop_pct)
+                hit_trail = (
+                    spec.trailing_stop_pct is not None
+                    and pk_n > 1.0
+                    and (cur_n / pk_n - 1.0 <= -spec.trailing_stop_pct)
+                )
+                if hit_hard or hit_trail:
+                    stopped_ks.add(s_held)
+
+        top_idx_ai, picks_ai = _select_with_buffer(prev_picks_ai, set())
+        top_idx_ks, picks_ks = _select_with_buffer(prev_picks_ks, stopped_ks)
 
         # Independent turnover accounting for Always-Invested vs Kill-Switch portfolios
         if prev_picks_ai:
-            to_ai = 1.0 - (len(prev_picks_ai & picks) / max(len(picks), 1))
+            to_ai = 1.0 - (len(prev_picks_ai & picks_ai) / max(len(picks_ai), 1))
             fee_ai = 2.0 * to_ai * cost_rate
         else:
             fee_ai = 1.0 * cost_rate
-        prev_picks_ai = picks
+        prev_picks_ai = picks_ai
 
-        reg = str(sub["regime_label"].iloc[0]) if "regime_label" in sub.columns else "range"
+        reg = str(sub["regime_label"].iloc[0]) if "regime_label" in sub.columns else "range_chop"
         bub = (
             float(sub["bubble_temp_score"].iloc[0])
             if "bubble_temp_score" in sub.columns and pd.notna(sub["bubble_temp_score"].iloc[0])
@@ -812,28 +1184,40 @@ def _simulate_stock_panel_candidate(
         )
         kill = _should_kill_switch(spec, regime=reg, bubble=bub, fan=fan)
 
-        raw_port_r = float(np.mean(rv[top_idx]))
-        r_ai = raw_port_r - fee_ai
+        r_ai = float(np.mean(rv[top_idx_ai])) - fee_ai
+        dt_str = str(dt)
+        shield_r = shield_map.get(dt_str, rf_period)
 
         if kill:
-            # Exiting 100% of holdings to cash incurs 1.0x one-way exit fee; staying in cash incurs 0.
             exit_to = 1.0 if prev_picks_ks else 0.0
-            r_ks = rf_period - exit_to * cost_rate
+            r_ks = shield_r - exit_to * cost_rate
             turnovers.append(exit_to * 0.5)
             prev_picks_ks = set()
+            pos_nav_ks.clear()
+            pos_peak_ks.clear()
         else:
             if prev_picks_ks:
-                to_ks = 1.0 - (len(prev_picks_ks & picks) / max(len(picks), 1))
+                to_ks = 1.0 - (len(prev_picks_ks & picks_ks) / max(len(picks_ks), 1))
                 fee_ks = 2.0 * to_ks * cost_rate
                 turnovers.append(to_ks)
             else:
-                # Re-entering 100% from cash incurs 1.0x one-way entry fee
                 fee_ks = 1.0 * cost_rate
                 turnovers.append(0.5)
-            r_ks = raw_port_r - fee_ks
-            prev_picks_ks = picks
+            r_ks = float(np.mean(rv[top_idx_ks])) - fee_ks
+            # Update causal holding NAV trackers AFTER period return is observed (used on NEXT period)
+            next_nav: dict[str, float] = {}
+            next_peak: dict[str, float] = {}
+            for idx_p in top_idx_ks:
+                s_p = str(syms[idx_p])
+                prev_n = pos_nav_ks.get(s_p, 1.0)
+                new_n = prev_n * (1.0 + float(rv[idx_p]))
+                next_nav[s_p] = new_n
+                next_peak[s_p] = max(pos_peak_ks.get(s_p, 1.0), new_n)
+            pos_nav_ks = next_nav
+            pos_peak_ks = next_peak
+            prev_picks_ks = picks_ks
 
-        dates.append(str(dt))
+        dates.append(dt_str)
         rets_ai.append(r_ai)
         rets_ks.append(r_ks)
         cash_flags.append(kill)
@@ -856,13 +1240,17 @@ def _simulate_etf_or_sw1_candidate(
     etf_px: pd.DataFrame,
     sw_px: pd.DataFrame,
     reg_df: pd.DataFrame,
+    bond_px: pd.DataFrame | None = None,
+    yield_10y: pd.Series | None = None,
+    shield_ret_by_date: dict[str, float] | None = None,
     horizon_days: int = 5,
     oos_split_date: str = "2022-01-01",
 ) -> tuple[FrameworkEvaluation, pd.Series]:
-    """Run strictly PIT weekly backtest for macro ETF or SW1 industry-rotation candidates."""
+    """Run strictly PIT weekly backtest for macro ETF, high-beta sector ETF, or SW1 rotation candidates."""
     periods_per_year = max(242.0 / max(horizon_days, 1), 1.0)
     rf_period = 0.022 / periods_per_year
     cost_rate = spec.cost_bps_one_way / 10000.0
+    shield_map = shield_ret_by_date or {}
 
     dates: list[str] = []
     rets_ks: list[float] = []
@@ -871,20 +1259,212 @@ def _simulate_etf_or_sw1_candidate(
     turnovers: list[float] = []
 
     if spec.universe_mode == "etf_macro":
+        # Merge real bond_daily_raw ETF prices (511010/511260/518880/511380) with etf_px
+        merged_px = etf_px.copy() if not etf_px.empty else pd.DataFrame()
+        if bond_px is not None and not bond_px.empty:
+            for bc in bond_px.columns:
+                merged_px[bc] = (
+                    bond_px[bc]
+                    if bc not in merged_px.columns
+                    else bond_px[bc].combine_first(merged_px[bc])
+                )
+        if spec.framework_id == "fw_27_high_beta_etf_sector_main_wave":
+            high_beta_pool = (
+                "159915.SZ",
+                "588000.SH",
+                "512480.SH",
+                "515880.SH",
+                "515030.SH",
+                "512880.SH",
+                "512100.SH",
+                "510500.SH",
+                "515220.SH",
+                "512800.SH",
+                "510880.SH",
+                "510300.SH",
+            )
+            shield_pool = ("511010.SH", "511260.SH", "518880.SH")
+            cols = [c for c in (*high_beta_pool, *shield_pool) if c in merged_px.columns]
+            if len(cols) < 3:
+                return _package_framework_eval(
+                    spec, [], [], [], [], [], horizon_days, oos_split_date
+                )
+            # Do NOT drop early rows before newer sector ETFs (e.g. 588000.SH launched 2020) existed!
+            px = merged_px[cols].sort_index()
+            core_anchor = "159915.SZ" if "159915.SZ" in cols else cols[0]
+            px = px.loc[px[core_anchor].notna()]
+            if len(px) < 80:
+                return _package_framework_eval(
+                    spec, [], [], [], [], [], horizon_days, oos_split_date
+                )
+            ma20 = px.rolling(20, min_periods=15).mean()
+            ma60 = px.rolling(60, min_periods=30).mean()
+            mom20 = px.pct_change(20, fill_method=None)
+            mom60 = px.pct_change(60, fill_method=None)
+            vol20 = px.pct_change(fill_method=None).rolling(20, min_periods=15).std()
+            fwd_px = px.shift(-(horizon_days + 1)) / px.shift(-1) - 1.0
+            reg_a = reg_df.reindex(px.index).ffill()
+            y10 = (
+                yield_10y.reindex(px.index).ffill()
+                if yield_10y is not None and not yield_10y.empty
+                else pd.Series(np.nan, index=px.index)
+            )
+            y10_ma60 = y10.rolling(60, min_periods=20).mean()
+            prev_w = np.zeros(len(cols), dtype=np.float64)
+            eq_syms = [c for c in high_beta_pool if c in cols]
+
+            for i in range(65, len(px) - horizon_days - 1, horizon_days):
+                dt = str(px.index[i])
+                reg = (
+                    str(reg_a.iloc[i]["regime_label"])
+                    if "regime_label" in reg_a.columns and pd.notna(reg_a.iloc[i]["regime_label"])
+                    else "range_chop"
+                )
+                bub = (
+                    float(reg_a.iloc[i]["bubble_temp_score"])
+                    if "bubble_temp_score" in reg_a.columns
+                    and pd.notna(reg_a.iloc[i]["bubble_temp_score"])
+                    else 50.0
+                )
+                fan = (
+                    float(reg_a.iloc[i]["fan_rotation_speed"])
+                    if "fan_rotation_speed" in reg_a.columns
+                    and pd.notna(reg_a.iloc[i]["fan_rotation_speed"])
+                    else 50.0
+                )
+                r_vec = fwd_px.iloc[i].fillna(0.0).to_numpy(dtype=np.float64)
+
+                # Always-invested equal-weight high-beta ETFs benchmark (only currently listed ETFs)
+                avail_eq = [
+                    s for s in eq_syms if pd.notna(px.iloc[i][s]) and pd.notna(fwd_px.iloc[i][s])
+                ]
+                w_ai = np.zeros(len(cols), dtype=np.float64)
+                if avail_eq:
+                    for s in avail_eq:
+                        w_ai[cols.index(s)] = 1.0 / len(avail_eq)
+
+                # Right-side qualified ETFs: strictly above MA20 & MA60 with positive 20d momentum
+                scored: list[tuple[str, float]] = []
+                for s in avail_eq:
+                    p_i = float(px.iloc[i][s])
+                    m20_i = ma20.iloc[i][s]
+                    m60_i = ma60.iloc[i][s]
+                    r20_i = mom20.iloc[i][s]
+                    r60_i = mom60.iloc[i][s]
+                    v20_i = vol20.iloc[i][s]
+                    if (
+                        pd.notna(m20_i)
+                        and pd.notna(m60_i)
+                        and pd.notna(r20_i)
+                        and p_i > float(m20_i)
+                        and p_i > float(m60_i)
+                    ):
+                        vol_eff = max(float(v20_i) if pd.notna(v20_i) else 0.02, 0.008)
+                        r60_v = float(r60_i) if pd.notna(r60_i) else float(r20_i)
+                        sc = (0.55 * float(r20_i) + 0.45 * r60_v) / vol_eff
+                        if sc > 0:
+                            scored.append((s, sc))
+                scored.sort(key=lambda x: x[1], reverse=True)
+
+                kill = _should_kill_switch(spec, regime=reg, bubble=bub, fan=fan) or (
+                    len(scored) == 0
+                )
+                w_ks = np.zeros(len(cols), dtype=np.float64)
+                gold_up = (
+                    "518880.SH" in cols
+                    and pd.notna(px.iloc[i]["518880.SH"])
+                    and pd.notna(ma60.iloc[i]["518880.SH"])
+                    and float(px.iloc[i]["518880.SH"]) > float(ma60.iloc[i]["518880.SH"])
+                )
+                rates_falling = bool(
+                    pd.notna(y10.iloc[i])
+                    and pd.notna(y10_ma60.iloc[i])
+                    and float(y10.iloc[i]) < float(y10_ma60.iloc[i])
+                )
+                bond_sym = (
+                    "511260.SH"
+                    if (rates_falling and "511260.SH" in cols and pd.notna(px.iloc[i]["511260.SH"]))
+                    else (
+                        "511010.SH"
+                        if "511010.SH" in cols and pd.notna(px.iloc[i]["511010.SH"])
+                        else None
+                    )
+                )
+
+                if kill:
+                    if gold_up:
+                        w_ks[cols.index("518880.SH")] = 0.35
+                    if bond_sym is not None:
+                        w_ks[cols.index(bond_sym)] = 0.60
+                else:
+                    # Hysteresis holding buffer on sector ETFs: keep prior held ETF if still top-4 & qualified
+                    prev_held_eq = [s for s in eq_syms if prev_w[cols.index(s)] > 0.15]
+                    top4_syms = {s for s, _ in scored[:4]}
+                    kept = [s for s in prev_held_eq if s in top4_syms][: spec.top_n]
+                    pick_syms = list(kept)
+                    for s, _ in scored:
+                        if len(pick_syms) >= spec.top_n:
+                            break
+                        if s not in pick_syms:
+                            pick_syms.append(s)
+                    canon_reg = normalize_regime_5state(reg)
+                    eq_budget = (
+                        0.95
+                        if canon_reg == "bull_main_wave"
+                        else (0.85 if canon_reg == "rebound_rotation" else 0.70)
+                    )
+                    per_w = eq_budget / len(pick_syms)
+                    for s in pick_syms:
+                        w_ks[cols.index(s)] = per_w
+                    rem = max(0.0, 1.0 - eq_budget)
+                    if gold_up and rem > 0.01:
+                        w_ks[cols.index("518880.SH")] += rem * 0.5
+                        if bond_sym is not None:
+                            w_ks[cols.index(bond_sym)] += rem * 0.5
+                    elif bond_sym is not None and rem > 0.01:
+                        w_ks[cols.index(bond_sym)] += rem
+
+                to = float(np.abs(w_ks - prev_w).sum()) * 0.5
+                prev_w = w_ks.copy()
+                cash_w_ks = max(0.0, 1.0 - float(w_ks.sum()))
+                cash_w_ai = max(0.0, 1.0 - float(w_ai.sum()))
+                r_ks = float(np.dot(w_ks, r_vec)) + cash_w_ks * rf_period - 2.0 * to * cost_rate
+                r_ai = float(np.dot(w_ai, r_vec)) + cash_w_ai * rf_period - 0.05 * cost_rate
+                dates.append(dt)
+                rets_ks.append(r_ks)
+                rets_ai.append(r_ai)
+                cash_flags.append(kill)
+                turnovers.append(to)
+            return _package_framework_eval(
+                spec, dates, rets_ks, rets_ai, cash_flags, turnovers, horizon_days, oos_split_date
+            )
+
         cols = [
             c
-            for c in ("510300.SH", "159915.SZ", "510880.SH", "511010.SH", "518880.SH")
-            if c in etf_px.columns
+            for c in ("510300.SH", "159915.SZ", "510880.SH", "511010.SH", "511260.SH", "518880.SH")
+            if c in merged_px.columns
         ]
         if len(cols) < 2:
             return _package_framework_eval(spec, [], [], [], [], [], horizon_days, oos_split_date)
-        px = etf_px[cols].dropna().sort_index()
+        core_cols = [
+            c
+            for c in ("510300.SH", "159915.SZ", "510880.SH", "511010.SH", "518880.SH")
+            if c in cols
+        ]
+        px = merged_px[cols].sort_index()
+        px = px.dropna(subset=core_cols) if core_cols else px.dropna()
         if len(px) < 80:
             return _package_framework_eval(spec, [], [], [], [], [], horizon_days, oos_split_date)
-        ma60 = px.rolling(60).mean()
+        ma60 = px.rolling(60, min_periods=20).mean()
         # Strict T+1 execution: signal observed at close(t) enters at t+1 and exits at t+horizon+1
         fwd_px = px.shift(-(horizon_days + 1)) / px.shift(-1) - 1.0
         reg_a = reg_df.reindex(px.index).ffill()
+        y10 = (
+            yield_10y.reindex(px.index).ffill()
+            if yield_10y is not None and not yield_10y.empty
+            else pd.Series(np.nan, index=px.index)
+        )
+        y10_ma60 = y10.rolling(60, min_periods=20).mean()
         prev_w = np.zeros(len(cols), dtype=np.float64)
 
         for i in range(65, len(px) - horizon_days - 1, horizon_days):
@@ -892,8 +1472,9 @@ def _simulate_etf_or_sw1_candidate(
             reg = (
                 str(reg_a.iloc[i]["regime_label"])
                 if "regime_label" in reg_a.columns and pd.notna(reg_a.iloc[i]["regime_label"])
-                else "range"
+                else "range_chop"
             )
+            legacy_reg = regime_to_legacy_3state(reg)
             bub = (
                 float(reg_a.iloc[i]["bubble_temp_score"])
                 if "bubble_temp_score" in reg_a.columns
@@ -916,6 +1497,21 @@ def _simulate_etf_or_sw1_candidate(
             div_up = ("510880.SH" in cols) and bool(
                 px.iloc[i]["510880.SH"] > ma60.iloc[i]["510880.SH"]
             )
+            rates_falling = bool(
+                pd.notna(y10.iloc[i])
+                and pd.notna(y10_ma60.iloc[i])
+                and float(y10.iloc[i]) < float(y10_ma60.iloc[i])
+            )
+            pref_bond = (
+                "511260.SH"
+                if (
+                    rates_falling
+                    and "511260.SH" in cols
+                    and pd.notna(px.iloc[i]["511260.SH"])
+                    and pd.notna(fwd_px.iloc[i]["511260.SH"])
+                )
+                else "511010.SH"
+            )
 
             w_ai = np.zeros(len(cols), dtype=np.float64)
             w_ks = np.zeros(len(cols), dtype=np.float64)
@@ -926,42 +1522,42 @@ def _simulate_etf_or_sw1_candidate(
                     w[cols.index(sym)] = val
 
             if spec.framework_id == "fw_09_macro_all_weather_parity":
-                # Always-in static 50/50 equity/bond vs dynamic regime all-weather
                 _set(w_ai, "510300.SH", 0.50)
                 _set(w_ai, "511010.SH", 0.35)
                 _set(w_ai, "518880.SH", 0.15)
-                if reg == "bull" and bub < 85:
+                if legacy_reg == "bull" and bub < 85:
                     _set(w_ks, "510300.SH", 0.25)
                     _set(w_ks, "159915.SZ", 0.20 if cyb_up else 0.05)
                     _set(w_ks, "510880.SH", 0.20 if div_up else 0.10)
                     _set(w_ks, "518880.SH", 0.18 if gold_up else 0.08)
-                    _set(w_ks, "511010.SH", max(0.0, 1.0 - w_ks.sum()))
-                elif reg == "range":
+                    _set(w_ks, pref_bond, max(0.0, 1.0 - w_ks.sum()))
+                elif legacy_reg == "range":
                     _set(w_ks, "510880.SH", 0.20 if div_up else 0.08)
                     _set(w_ks, "510300.SH", 0.12)
                     _set(w_ks, "518880.SH", 0.25 if gold_up else 0.10)
-                    _set(w_ks, "511010.SH", max(0.0, 0.95 - w_ks.sum()))
+                    _set(w_ks, pref_bond, max(0.0, 0.95 - w_ks.sum()))
                 else:
                     kill = True
                     _set(w_ks, "518880.SH", 0.28 if gold_up else 0.08)
-                    _set(w_ks, "511010.SH", 0.62)
+                    _set(w_ks, pref_bond, 0.65)
             elif spec.framework_id == "fw_20_bond_gold_crisis_shield":
+                # Real bond_daily_raw yield-curve duration switch + gold trend shield
                 _set(w_ai, "518880.SH", 0.50)
                 _set(w_ai, "511010.SH", 0.50)
                 if gold_up:
                     _set(w_ks, "518880.SH", 0.35)
-                    _set(w_ks, "511010.SH", 0.60)
+                    _set(w_ks, pref_bond, 0.62)
                 else:
                     kill = True
                     _set(w_ks, "518880.SH", 0.05)
-                    _set(w_ks, "511010.SH", 0.70)
+                    _set(w_ks, pref_bond, 0.75)
             else:  # fw_13_high_elasticity_growth_swing
                 _set(w_ai, "159915.SZ", 0.70)
                 _set(w_ai, "510300.SH", 0.30)
                 kill = _should_kill_switch(spec, regime=reg, bubble=bub, fan=fan) or (not cyb_up)
                 if kill:
-                    _set(w_ks, "511010.SH", 0.55)
-                    _set(w_ks, "518880.SH", 0.20 if gold_up else 0.0)
+                    _set(w_ks, pref_bond, 0.60)
+                    _set(w_ks, "518880.SH", 0.25 if gold_up else 0.05)
                 else:
                     _set(w_ks, "159915.SZ", 0.65)
                     _set(w_ks, "510300.SH", 0.20)
@@ -988,7 +1584,6 @@ def _simulate_etf_or_sw1_candidate(
         mom20 = px.pct_change(20)
         mom60 = px.pct_change(60)
         vol20 = px.pct_change().rolling(20).std()
-        # Strict T+1 execution: signal observed at close(t) enters at t+1 and exits at t+horizon+1
         fwd_px = px.shift(-(horizon_days + 1)) / px.shift(-1) - 1.0
         reg_a = reg_df.reindex(px.index).ffill()
         prev_picks_ai: set[str] = set()
@@ -1014,7 +1609,7 @@ def _simulate_etf_or_sw1_candidate(
             reg = (
                 str(reg_a.iloc[i]["regime_label"])
                 if "regime_label" in reg_a.columns and pd.notna(reg_a.iloc[i]["regime_label"])
-                else "range"
+                else "range_chop"
             )
             bub = (
                 float(reg_a.iloc[i]["bubble_temp_score"])
@@ -1040,10 +1635,9 @@ def _simulate_etf_or_sw1_candidate(
                 score = (m60.loc[pool] - 0.3 * m20.loc[pool]) / v20.loc[pool]
                 picks = set(score.nlargest(min(4, len(score))).index.tolist())
             elif spec.framework_id == "fw_16_sw1_odds_low_crowding_rotation":
-                # Risk-adjusted medium trend minus short-term crowding overheat
                 score = (0.5 * m60 - 0.5 * m20) / v20
                 picks = set(score.nlargest(min(spec.top_n, len(score))).index.tolist())
-            else:  # fw_21_naive_daily_chase_fan_control: chase hottest 20d winners blindly
+            else:
                 picks = set(m20.nlargest(min(spec.top_n, len(m20))).index.tolist())
 
             raw_r = float(f_row.loc[list(picks)].mean())
@@ -1056,9 +1650,10 @@ def _simulate_etf_or_sw1_candidate(
             r_ai = raw_r - fee_ai
 
             kill = _should_kill_switch(spec, regime=reg, bubble=bub, fan=fan)
+            shield_r = shield_map.get(dt, rf_period)
             if kill:
                 exit_to = 1.0 if prev_picks_ks else 0.0
-                r_ks = rf_period - exit_to * cost_rate
+                r_ks = shield_r - exit_to * cost_rate
                 turnovers.append(exit_to * 0.5)
                 prev_picks_ks = set()
             else:
@@ -1195,6 +1790,14 @@ def _package_framework_eval(
         max_corr_with_selected=0.0,
         four_dim_manual=asdict(spec.manual),
         nav_series_sample=nav_sample,
+        risk_archetype=classify_framework_archetype(
+            spec.framework_id,
+            school=spec.school,
+            explicit_archetype=(
+                spec.risk_archetype if spec.risk_archetype == "defensive_shield" else None
+            ),
+        ),
+        style_profile=spec.style_profile,
     )
     ret_series = pd.Series(rets_ks, index=dates, name=spec.framework_id, dtype=np.float64)
     return ev, ret_series
@@ -1214,8 +1817,10 @@ def mine_evergreen_frameworks(
     target_max_selected: int = 15,
     publish: bool = False,
     export_parquet: bool = False,
+    include_v3_rightside: bool = False,
+    lgbm_oos_scores: dict[tuple[str, str], float] | None = None,
 ) -> dict[str, Any]:
-    """Scan all 22 cross-school frameworks, run Kill-Switch ablation, R1-R10 audit & corr deduplication."""
+    """Scan cross-school frameworks (22 V2 or 28 V3 with right-side high-beta cluster), run Kill-Switch ablation, R1-R10 audit & corr deduplication."""
     if panel is None:
         panel = build_pit_factor_panel_from_lake(
             db_path=db_path,
@@ -1224,7 +1829,16 @@ def mine_evergreen_frameworks(
             frequency="weekly",
             horizon_days=horizon_days,
             min_avg_amount_20d=min_avg_amount_20d,
+            include_v3_factors=include_v3_rightside,
         )
+
+    work_panel = panel
+    if lgbm_oos_scores and not work_panel.empty:
+        work_panel = work_panel.copy()
+        work_panel["lgbm_oos_score"] = [
+            lgbm_oos_scores.get((str(d), str(s)), np.nan)
+            for d, s in zip(work_panel["trade_date"], work_panel["symbol"])
+        ]
 
     with connect_research(db_path=db_path, readonly=True) as conn:
         try:
@@ -1243,6 +1857,13 @@ def mine_evergreen_frameworks(
         except (sqlite3.Error, ValueError, KeyError) as exc:
             log.warning("strategy_miner_regime_read_failed error=%s", exc)
             reg_df = pd.DataFrame()
+        try:
+            bond_df = pd.read_sql_query(
+                "SELECT symbol, bond_type, trade_date, close, ytm FROM bond_daily_raw ORDER BY trade_date ASC",
+                conn,
+            )
+        except (sqlite3.Error, ValueError, KeyError):
+            bond_df = pd.DataFrame(columns=["symbol", "bond_type", "trade_date", "close", "ytm"])
 
     etf_px = (
         idx_df[idx_df["kind"] == "etf"]
@@ -1258,29 +1879,67 @@ def mine_evergreen_frameworks(
         if not idx_df.empty
         else pd.DataFrame()
     )
+    bond_etf_rows = (
+        bond_df[
+            bond_df["symbol"].isin(
+                ["511010.SH", "511260.SH", "511090.SH", "518880.SH", "511380.SH"]
+            )
+        ]
+        if not bond_df.empty
+        else pd.DataFrame()
+    )
+    bond_px = (
+        bond_etf_rows.pivot_table(
+            index="trade_date", columns="symbol", values="close", aggfunc="last"
+        ).sort_index()
+        if not bond_etf_rows.empty
+        else pd.DataFrame()
+    )
+    y10_rows = bond_df[bond_df["symbol"] == "CN_BOND_10Y"] if not bond_df.empty else pd.DataFrame()
+    yield_10y = (
+        y10_rows.drop_duplicates("trade_date", keep="last")
+        .set_index("trade_date")["ytm"]
+        .fillna(
+            y10_rows.drop_duplicates("trade_date", keep="last").set_index("trade_date")["close"]
+        )
+        .sort_index()
+        if not y10_rows.empty
+        else pd.Series(dtype=float)
+    )
+
     if start_date:
         if not etf_px.empty:
             etf_px = etf_px.loc[start_date:]
         if not sw_px.empty:
             sw_px = sw_px.loc[start_date:]
+        if not bond_px.empty:
+            bond_px = bond_px.loc[start_date:]
     if end_date:
         if not etf_px.empty:
             etf_px = etf_px.loc[:end_date]
         if not sw_px.empty:
             sw_px = sw_px.loc[:end_date]
+        if not bond_px.empty:
+            bond_px = bond_px.loc[:end_date]
+
+    shield_ret_by_date = _build_bond_gold_shield_series(
+        etf_px, bond_px, yield_10y, horizon_days=horizon_days
+    )
 
     evals: list[FrameworkEvaluation] = []
     ret_map: dict[str, pd.Series] = {}
+    specs_to_scan = ALL_CANDIDATE_FRAMEWORKS_V3 if include_v3_rightside else CANDIDATE_FRAMEWORKS
 
-    for spec in CANDIDATE_FRAMEWORKS:
+    for spec in specs_to_scan:
         if spec.universe_mode == "stock_panel":
-            if panel.empty:
+            if work_panel.empty:
                 continue
             ev, r_ser = _simulate_stock_panel_candidate(
                 spec,
-                panel,
+                work_panel,
                 horizon_days=horizon_days,
                 oos_split_date=oos_split_date,
+                shield_ret_by_date=shield_ret_by_date,
             )
         else:
             ev, r_ser = _simulate_etf_or_sw1_candidate(
@@ -1288,6 +1947,9 @@ def mine_evergreen_frameworks(
                 etf_px=etf_px,
                 sw_px=sw_px,
                 reg_df=reg_df,
+                bond_px=bond_px,
+                yield_10y=yield_10y,
+                shield_ret_by_date=shield_ret_by_date,
                 horizon_days=horizon_days,
                 oos_split_date=oos_split_date,
             )
@@ -1425,9 +2087,14 @@ def publish_framework_ledgers_to_lake(
     for ev in evals:
         span = str(ev.with_kill_switch.get("span", ""))
         as_of = span.split("..")[-1] if ".." in span else now[:10]
+        ledger_prefix = (
+            "v3"
+            if ev.framework_id.startswith(("fw_23", "fw_24", "fw_25", "fw_26", "fw_27", "fw_28"))
+            else "v2"
+        )
         rows.append(
             (
-                f"v2:{ev.framework_id}",
+                f"{ledger_prefix}:{ev.framework_id}",
                 ev.framework_id,
                 as_of,
                 float(ev.oos_metrics.get("cagr_pct", 0.0)),

@@ -214,6 +214,17 @@ def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
     return row is not None
 
 
+_DEFENSIVE_SHIELD_KEYWORDS = (
+    "bond_gold",
+    "crisis_shield",
+    "all_weather",
+    "bond_shield",
+    "危机避险",
+    "宏观全天候",
+    "债金",
+)
+
+
 def _compute_decay_light(
     *,
     oos_cagr: float | None,
@@ -221,28 +232,63 @@ def _compute_decay_light(
     oos_max_dd: float | None,
     is_max_dd: float | None,
     audit_ok: bool,
+    framework_id: str = "",
+    school: str = "",
+    risk_archetype: str | None = None,
 ) -> tuple[str, float, str]:
     cagr = float(oos_cagr) if oos_cagr is not None else 0.0
     sharpe = float(oos_sharpe) if oos_sharpe is not None else 0.0
     oos_dd = float(oos_max_dd) if oos_max_dd is not None else 0.0
     is_dd = float(is_max_dd) if is_max_dd is not None else (oos_dd or -10.0)
-    dd_ratio = abs(oos_dd) / max(abs(is_dd), 5.0)
-    if not audit_ok or sharpe < 0.10 or cagr <= -5.0 or dd_ratio >= 1.50:
+    abs_oos_dd = abs(oos_dd)
+    dd_ratio = abs_oos_dd / max(abs(is_dd), 5.0)
+    arch = risk_archetype
+    if arch not in {"defensive_shield", "equity_offensive"}:
+        blob = f"{framework_id} {school}".lower()
+        arch = (
+            "defensive_shield"
+            if any(kw in blob for kw in _DEFENSIVE_SHIELD_KEYWORDS)
+            else "equity_offensive"
+        )
+    if arch == "defensive_shield":
+        if not audit_ok or sharpe < 0.0 or cagr <= -2.0 or abs_oos_dd > 16.0:
+            return (
+                "RED_SUSPEND",
+                0.0,
+                "【债金防御红灯】避险保护失效（负夏普或回撤 >16%），强制归零切换纯现金货币基金",
+            )
+        if sharpe < 0.30 or cagr <= 0.0 or abs_oos_dd > 12.0:
+            return (
+                "YELLOW_DECAY_WATCH",
+                0.5,
+                "【债金防御黄灯】绝对收益动能偏弱或回撤超 12%，防御预算降权 50% 并增配现金",
+            )
+        return (
+            "GREEN_HEALTHY",
+            1.0,
+            "【债金防御绿灯】低回撤正夏普避险有效，维持全额防御/危机盾预算",
+        )
+    if not audit_ok or sharpe < 0.05 or cagr <= -3.0 or abs_oos_dd > 35.0:
         return (
             "RED_SUSPEND",
             0.0,
-            "触发红灯停用：建议权重降至 0% 并切换现金/国债黄金盾，复核因子/逻辑是否结构性失效",
+            "【权益进攻红灯】触发红灯停用：建议权重降至 0% 并切换现金/国债黄金盾，复核因子/逻辑是否结构性失效",
         )
-    if sharpe < 0.40 or cagr <= 0.0 or dd_ratio >= 1.15:
+    if (
+        sharpe < 0.35
+        or cagr <= 0.0
+        or abs_oos_dd > 28.0
+        or (abs_oos_dd > 18.0 and dd_ratio >= 1.45)
+    ):
         return (
             "YELLOW_DECAY_WATCH",
             0.5,
-            "触发黄灯衰减观察：建议风险预算降权 50%，持续观察近 60 日样本外修复情况",
+            "【权益进攻黄灯】触发黄灯衰减观察：建议风险预算降权 50%，持续观察近 60 日样本外修复情况",
         )
     return (
         "GREEN_HEALTHY",
         1.0,
-        "绿灯健康：维持 Meta-Regime 正常动态风险预算",
+        "【权益进攻绿灯】绿灯健康：维持 Meta-Regime 正常动态风险预算",
     )
 
 
@@ -539,6 +585,9 @@ async def get_pit_cockpit_overview(
                         oos_max_dd=oos_dd,
                         is_max_dd=float(is_dd) if is_dd is not None else None,
                         audit_ok=audit_ok,
+                        framework_id=fid,
+                        school=str(det.get("school") or ""),
+                        risk_archetype=det.get("risk_archetype"),
                     )
                     with_ks = _safe_json_dict(det.get("with_kill_switch"))
                     always_in = _safe_json_dict(det.get("always_invested"))
@@ -623,8 +672,28 @@ async def get_pit_cockpit_overview(
         meta_schedule=meta_schedule,
         db_weights=db_weights,
     )
-    active_fws = meta_schedule.get("active_frameworks") or []
-    dormant_fws = meta_schedule.get("dormant_frameworks") or []
+    profiles_map = meta_schedule.get("profiles")
+    prof_entry = (
+        profiles_map.get(profile)
+        if isinstance(profiles_map, dict) and isinstance(profiles_map.get(profile), dict)
+        else {}
+    )
+    active_fws = (
+        prof_entry.get("active_frameworks")
+        if isinstance(prof_entry.get("active_frameworks"), list)
+        else (meta_schedule.get("active_frameworks") or [])
+    )
+    dormant_fws = (
+        prof_entry.get("dormant_frameworks")
+        if isinstance(prof_entry.get("dormant_frameworks"), list)
+        else (meta_schedule.get("dormant_frameworks") or [])
+    )
+    headline = str(prof_entry.get("regime_headline") or meta_schedule.get("regime_headline") or "")
+    cash_shield_w = (
+        prof_entry.get("cash_and_shield_weight")
+        if prof_entry.get("cash_and_shield_weight") is not None
+        else meta_schedule.get("cash_and_shield_weight")
+    )
     decay_summary = {
         "frameworks_total": len(frameworks),
         "frameworks_green": sum(1 for x in frameworks if x["status"] == "GREEN_HEALTHY"),
@@ -643,8 +712,8 @@ async def get_pit_cockpit_overview(
         "market_state": market_state,
         "allocation": {
             "profile": profile,
-            "regime_headline": meta_schedule.get("regime_headline") or "",
-            "cash_and_shield_weight": meta_schedule.get("cash_and_shield_weight"),
+            "regime_headline": headline,
+            "cash_and_shield_weight": cash_shield_w,
             "asset_bar": asset_allocation,
             "active_frameworks": active_fws,
             "dormant_frameworks": dormant_fws,

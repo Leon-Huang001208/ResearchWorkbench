@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "根目录 README.md 已涵盖 Research Web 工作台、知识库/研报摄入、逻辑模块、市场观察、能力中心与研究所技能体系。本轮 Wave 3 Track C（V3-C）在既有 app/research_web/pit_cockpit_routes.py、main.py、ui/* 与 ui_frontend/src/* 边界内交付 #/market?view=cockpit「投研指挥舱」全栈能力（市场土壤与周度配置、动态常胜框架衰减灯与 Kill-Switch 消融对照、PIT 量化因子货架与 31 申万行业周期、个人持仓与盘中止损 CRUD 账本），未改变产品定位、公开安装入口、依赖锁、Clean Wheel 隔离契约或常驻拓扑，无需修改 README.md。",
-  "reason": "2026-12-14 复核 README.md 与 V3 Track C（RWB Web 投研指挥舱）交付保持一致。"
+  "summary": "根目录 README.md 已涵盖 Research Web 工作台、知识库/研报摄入、逻辑模块、市场观察、能力中心与研究所技能体系。本轮 V3 Wave 2 · Track V3-B 聚焦离线量化实证引擎 research_engine/（多宽基防抖五态土壤模型、真 Barra CNE6 160 候选/51 实证过关因子货架、Decay↔Meta 零矛盾闭环、6 套右侧高弹性主升浪框架与双档 Meta-Regime 调度及 5 册手册/仪表盘 V3 刷新），仅对 app/research_web/pit_cockpit_routes.py 与 app/research_web/mcp_facade/pit_research_bridge.py 做纯标准库只读五态标签/分类衰减/双档投影向后兼容适配，未改变产品定位、公开安装入口、依赖锁（requirements/web.lock）、Clean Wheel 隔离契约或常驻拓扑，无需修改 README.md。",
+  "reason": "2026-12-14 复核 README.md 与 V3 Wave 2 · Track V3-B（量化 Alpha 与高波高弹性右侧主升浪常胜框架 V3）交付保持一致。"
 }

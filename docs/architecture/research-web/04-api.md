@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+> **2026-12-14 V3 Wave 2 · Track V3-B 接口不变说明**：仅在 `app/research_web/pit_cockpit_routes.py` 同步 V3 分类衰减阈值（`defensive_shield` vs `equity_offensive`）与双档 Meta-Regime（`right_side_high_beta`/`aggressive` vs `steady_balanced`/`balanced`）只读投影兼容，保持纯标准库 `mode=ro`、零 `research_engine` 导入及既有 `/api/research/pit-cockpit/*` 7 条端点与 OpenAPI 契约完全不变。
+
 > **2026-12-13 Track C Phase C2 接口不变说明**：本轮仅在 `FrameworkService` 增加内部领域方法 `live_charts()` / `refresh_live_charts()`，并在独立子模块扩展 Python API（统一仓适配、四大报告引擎、热文件夹/Bot 摄入、活图表与底稿模板闭环），未新增或修改任何公开 HTTP 路由或 OpenAPI 契约。
 
 > **2026-12-12 多用户治理、告警与团队协同路由（M1–M5 & R2-D1–D5）**：新增批量建号/强退/休眠/治理/删除（`/api/server/users/{batch,{user_id}/force-logout,{user_id}/hibernate,{user_id}/governance,{user_id},mcp-tokens/revoke-all}`）、安全概览与管理员告警（`/api/server/security/{overview,unban-ip,unlock-account,alerts,alerts/test}`）、本机桥接诊断/清缓存与本地只读研报（`/api/server/data-bridge/{diagnose,clear-cache}`、`/api/server/local-reports*`）、团队只读模板/股票池/研报阅览室（`/api/server/{shared-templates*,team-watchlists*,team-reports*}`），以及首登强制改密（`must_change_password`）。均已登记至 `architecture-map.json`。
