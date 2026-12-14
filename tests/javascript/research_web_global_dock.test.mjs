@@ -65,7 +65,7 @@ test('normalizeTickerNews formats Shanghai HH:MM, strips CLS prefix, and blocks 
   assert.equal(formatNewsTime('invalid 09:45'), '09:45');
 });
 
-test('mountGlobalQuickSearch renders two-row dock, auto-refreshes not_loaded indices, and cleans up on dispose', async () => {
+test('mountGlobalQuickSearch renders two-row dock, auto-refreshes not_loaded indices, and cleans up on dispose', async t => {
   const calls = [];
   const listeners = new Map();
   const makeNode = (tag) => {
@@ -154,7 +154,25 @@ test('mountGlobalQuickSearch renders two-row dock, auto-refreshes not_loaded ind
     },
   };
 
-  const dock = mountGlobalQuickSearch({ api, doc, win, refreshMs: 0, enableClock: false });
+  const paused = mountGlobalQuickSearch({ api, doc, win, refreshMs: 0, indexRefreshMs: 60000, enableClock: false, feedsPaused: true });
+  await paused.refresh();
+  await paused.refreshIndices();
+  assert.deepEqual(calls, []);
+  try {
+    paused.setFeedsPaused(false);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls.map(call => call.refresh), [false, false, false]);
+    paused.setFeedsPaused(true);
+    paused.setFeedsPaused(false);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.length, 3);
+  } finally {
+    paused.dispose();
+  }
+  calls.length = 0;
+  const timers = new Map();
+  t.mock.method(globalThis, 'setInterval', (fn, ms) => { timers.set(ms, fn); });
+  const dock = mountGlobalQuickSearch({ api, doc, win, refreshMs: 60000, indexRefreshMs: 0, enableClock: false });
   await new Promise((r) => setTimeout(r, 20));
 
   assert.ok(appended);
@@ -166,6 +184,41 @@ test('mountGlobalQuickSearch renders two-row dock, auto-refreshes not_loaded ind
   assert.equal(parts['[data-dock-signal]'].dataset.state, 'live');
   assert.ok(calls.some((c) => c.name === 'get_index_quote' && c.refresh === true));
 
+  const before = calls.length;
+  const indices = parts['[data-dock-track="indices"]'].innerHTML;
+  dock.setFeedsPaused(true);
+  await dock.refresh();
+  dock.setFeedsPaused(false);
+  assert.equal(parts['[data-dock-track="indices"]'].innerHTML, indices);
+  assert.equal(calls.length, before);
+  await dock.refresh();
+  assert.deepEqual(calls.slice(before).map(call => call.refresh), [true, true, true]);
+  const news = parts['[data-dock-track="news"]'];
+  const pending = [];
+  api.executeDataTool = (name, body, { signal }) => new Promise(resolve => {
+    pending.push({ name, signal, finish: title => resolve({ rows: [{ title, published_at: '2026-12-07T14:30:00Z' }] }) });
+  });
+  const tick = timers.get(60000);
+  for (const round of [1, 2]) {
+    tick();
+    const old = pending.shift();
+    assert.equal(old.name, 'get_financial_news');
+    dock.setFeedsPaused(true);
+    assert.equal(old.signal.aborted, true);
+    tick();
+    dock.setFeedsPaused(false);
+    assert.equal(pending.length, 0);
+    tick();
+    const current = pending.shift();
+    assert.equal(current.signal.aborted, false);
+    current.finish(`恢复快讯${round}`);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(news.innerHTML.includes(`恢复快讯${round}`));
+    old.finish('过期快讯');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(news.innerHTML.includes(`恢复快讯${round}`));
+    assert.ok(!news.innerHTML.includes('过期快讯'));
+  }
   dock.dispose();
   assert.equal(appended.removed, true);
 });

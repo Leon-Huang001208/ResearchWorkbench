@@ -36,3 +36,12 @@ export function assetNewsCode(asset, assetType = 'stock') {
   const valid = market === 'SH' ? /^6\d{5}$/.test(code) : market === 'SZ' ? /^(00|30)\d{4}$/.test(code) : market === 'BJ' ? /^(4|8)\d{5}$|^92\d{4}$/.test(code) : /^(6\d{5}|(?:00|30)\d{4}|[48]\d{5}|92\d{4})$/.test(code);
   return valid ? code : null;
 }
+
+export function assetModalBlocksKey(doc, key) {
+  const selector = 'dialog[open], [aria-modal="true"]';
+  if (key !== 'F9' || !doc?.querySelectorAll) return Boolean(doc?.querySelector?.(selector));
+  for (const modal of doc.querySelectorAll(selector)) {
+    if (modal.checkVisibility?.({ visibilityProperty: true }) ?? modal.getClientRects().length > 0) return true;
+  }
+  return false;
+}

@@ -69,6 +69,13 @@ def local_data_bridge_required() -> bool:
     return enabled() and os.environ.get("RWB_TENANT_PRIMARY") != "1"
 
 
+def enforce_observation_block(block: str) -> None:
+    """The legacy valuation block persists results. Tenant delivery is gateway-only."""
+    if block == "valuation" and local_data_bridge_required():
+        log.warning("tenant_persistent_valuation_denied")
+        raise StoreError("请通过共享估值或本人数据源查询", "valuation_gateway_required", 403)
+
+
 def enforce_document_mode(mode: str) -> None:
     """Guard the execution entry point, including independently signed callbacks."""
     if enabled() and mode != "file":

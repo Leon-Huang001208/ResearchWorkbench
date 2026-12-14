@@ -25,6 +25,8 @@ from .datahub.contracts import (
 )
 from .datahub.providers import cn_stock_identity
 from .store import StoreError
+from .tenant_policy import enforce_observation_block
+from .valuation import VALUATION_FIELDS
 
 if TYPE_CHECKING:
     from .watchlist_import import ConfirmRequest, ImportReceipt, PreviewRequest
@@ -348,6 +350,8 @@ class AssetWorkspace:
         existing = self.store.data["asset_observation_keys"].get(digest)
         if existing:
             return self.public_observation(self.store.data["asset_observations"][existing])
+        for section in body.sections:
+            enforce_observation_block(section)
         session_id = body.session_id
         if session_id is None:
             created = await self.service.create("fingpt", f"资产观察 · {body.asset}")
@@ -384,6 +388,7 @@ class AssetWorkspace:
         return self.public_observation(row)
 
     async def refresh_block(self, observation_id: str, block: str, idempotency_key: str) -> dict:
+        enforce_observation_block(block)
         row = _uuid_record(self.store.data["asset_observations"], observation_id, "资产观察")
         if block not in BLOCK_QUERIES or block not in row["blocks"]:
             raise AssetWorkspaceError("该观察没有此区块")
@@ -451,6 +456,7 @@ class AssetWorkspace:
         """Admit a missing/stale block without mutating another frozen snapshot."""
         if self.closed:
             raise StoreError("资产区块加载已关闭", "asset_workspace_closed", 503)
+        enforce_observation_block(block)
         row = _uuid_record(self.store.data["asset_observations"], observation_id, "资产观察")
         if block not in BLOCK_QUERIES or block in {"news", "announcements"}:
             raise AssetWorkspaceError("区块不支持按需读取")
@@ -613,7 +619,7 @@ class AssetWorkspace:
             return {
                 "assets": [asset],
                 "asset_type": row["asset_type"],
-                "fields": ["close", "pe_ttm", "pb", "pb_mrq", "ps_ttm", "total_shares"],
+                "fields": list(VALUATION_FIELDS),
             }
         if block == "history":
             return {

@@ -6,6 +6,7 @@ import asyncio
 import base64
 import binascii
 import csv
+import hmac
 import io
 import json
 import math
@@ -36,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.observability import get_logger
 
-from .. import shell_assets
+from .. import shell_assets, valuation
 from ..ai_news_routes import router as ai_news_router
 from ..ai_news_service import create_ai_news_service
 from ..aihot_routes import router as aihot_router
@@ -82,6 +83,7 @@ from .security import (
 log = get_logger(__name__)
 UI = Path(__file__).resolve().parents[1] / "ui"
 COOKIE = "rwb_session"
+_VALUATION_KEY = secrets.token_bytes(32)
 DOCUMENT_COOKIE = "rwb_documentation"
 DOCUMENT_PREFIX = "/api/research/documentation/"
 DOCUMENT_PATHS = frozenset(f"{DOCUMENT_PREFIX}{name}" for name in DOCUMENT_NAMES)
@@ -202,6 +204,11 @@ def _session_token(request: Request) -> str:
     return request.cookies.get(DOCUMENT_COOKIE, "")
 
 
+def _valuation_session(token: str) -> str:
+    """Page binding only. It cannot authenticate and is invalid after a gateway restart."""
+    return hmac.digest(_VALUATION_KEY, token.encode(), "sha256").hex()
+
+
 class StrictBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -310,6 +317,11 @@ class CreateMCPToken(StrictBody):
     ttl_days: int | None = Field(default=None, ge=1, le=365)
 
 
+class PersonalValuationBody(StrictBody):
+    symbol: str = Field(strict=True, max_length=16)
+    source: str = Field(strict=True, max_length=16)
+
+
 class DataBridgePollBody(StrictBody):
     client_id: str = Field(min_length=4, max_length=80)
     client_version: str | None = Field(default=None, max_length=32)
@@ -393,6 +405,7 @@ def create_gateway(
     weknora_oauth_origin: str | None = None,
     fingpt_config: FinGPTConfig | None = None,
     security_shield: GatewaySecurityShield | None = None,
+    valuation_grants: tuple[valuation.SharedGrant, ...] = (),
 ) -> FastAPI:
     """Build one gateway without starting tenant processes or reading model secrets."""
     origin = validate_origin(origin)
@@ -853,9 +866,14 @@ def create_gateway(
         } or request.url.path.startswith(("/static/", "/server-static/"))
         try:
             if machine:
+                request.state.user = None
+                if request.url.path in DATA_BRIDGE_MACHINE_PATHS:
+                    response = await call_next(request)
+                    response.headers["Cache-Control"] = "no-store"
+                    response.headers["X-Accel-Buffering"] = "no"
+                    return _apply_extra_headers(response)
                 # The AS explicitly uses browser login only for /authorize.
                 # Resource server and token routes authenticate independently.
-                request.state.user = None
                 return _apply_extra_headers(await call_next(request))
             try:
                 user = (
@@ -1014,6 +1032,11 @@ def create_gateway(
         except AccountError:
             shield.record_login_result(client_ip, body.username, success=False)
             raise
+        # A successful Set-Cookie replaces this browser session. Retire only its
+        # previous cookie so its in-flight results cannot survive a same-user login.
+        previous = request.cookies.get(COOKIE)
+        if previous and previous != token:
+            await asyncio.to_thread(accounts.logout, previous)
         shield.record_login_result(client_ip, body.username, success=True)
         prefix = _forwarded_prefix(request)
         cookie_path = f"{prefix}/" if prefix else "/"
@@ -1121,6 +1144,7 @@ def create_gateway(
             "user_group": gov.get("user_group"),
             "must_change_password": bool(gov.get("must_change_password", False)),
             "primary": request.state.user.id == _resolve_primary_user_id(),
+            "valuation_session": _valuation_session(_session_token(request)),
             "active_sessions": active_sessions,
             **q_summary,
             "permissions": {
@@ -1284,6 +1308,7 @@ def create_gateway(
         if expires_at is not None and accounts._now() >= float(expires_at):
             raise AccountError("account_expired", 403, "账号已过期，请联系管理员续期。")
         accounts.touch_last_active(record.user_id)
+        request.state.bridge_grant_id = record.grant_id
         return record.user_id
 
     def _bridge_tenant_user_id(request: Request) -> str:
@@ -1296,6 +1321,81 @@ def create_gateway(
             raise DataBridgeError("tenant_backend_auth_denied", 403)
         return user_id
 
+    def _valuation_user(request: Request) -> str:
+        user = request.state.user
+        if user is None or request.headers.get("X-RWB-Page-User") != user.id:
+            raise AccountError("account_changed", 401)
+        bindings = request.headers.getlist("X-RWB-Valuation-Session")
+        if len(bindings) != 1 or not hmac.compare_digest(
+            bindings[0].encode(), _valuation_session(_session_token(request)).encode()
+        ):
+            raise AccountError("session_revoked", 401)
+        if not page_matches(request, user) or user.id == _resolve_primary_user_id():
+            raise AccountError("permission_denied", 403)
+        return user.id
+
+    def _check_valuation_access(session: str, user_id: str, grant_id: str | None) -> None:
+        current = accounts.authenticate(session)
+        if current is None or current.id != user_id:
+            raise DataBridgeError("session_revoked", 401)
+        gov = accounts.get_user_governance(user_id)
+        if gov.get("must_change_password") or user_id == _resolve_primary_user_id():
+            raise DataBridgeError("permission_denied", 403)
+        if grant_id is None:
+            return
+        if bridge_tokens is None or not gov.get("allow_mcp_harness", True):
+            raise DataBridgeError("permission_denied", 403)
+        if not any(
+            item.id == grant_id
+            and not item.revoked
+            and (item.expires_at is None or item.expires_at > accounts._now())
+            for item in bridge_tokens.list_tokens(user_id)
+        ):
+            raise DataBridgeError("permission_denied", 403)
+
+    @app.get("/api/server/me/valuation/shared")
+    async def shared_valuation(request: Request, symbol: str):
+        user_id = _valuation_user(request)
+        await asyncio.to_thread(_check_valuation_access, _session_token(request), user_id, None)
+        try:
+            return valuation.shared_valuation(user_id, symbol, grants=valuation_grants)
+        except ValueError:
+            return error("invalid_request", 400)
+
+    @app.post("/api/server/me/valuation/personal")
+    async def personal_valuation(request: Request, body: PersonalValuationBody):
+        user_id = _valuation_user(request)
+        try:
+            query = valuation.personal_query(body.symbol, body.source)
+        except ValueError:
+            return error("invalid_request", 400)
+        session = _session_token(request)
+        binding = data_bridge.personal_binding(user_id)
+
+        async def authorize() -> None:
+            try:
+                await asyncio.to_thread(_check_valuation_access, session, user_id, binding[0])
+            except AccountError:
+                raise DataBridgeError("session_revoked", 401) from None
+            if data_bridge.personal_binding(user_id) != binding:
+                raise DataBridgeError("local_data_bridge_reconnected", 409)
+
+        # Only this HTTP request owns the future. No tenant proxy, snapshot or retry.
+        pending = asyncio.create_task(data_bridge.dispatch(user_id, query, authorize=authorize))
+        try:
+            while not pending.done():
+                await asyncio.wait({pending}, timeout=0.5)
+                if await request.is_disconnected():
+                    raise DataBridgeError("session_revoked", 499)
+                if not pending.done():
+                    await authorize()
+            payload = pending.result()
+            await authorize()
+            return JSONResponse(payload, headers={"X-Accel-Buffering": "no"})
+        finally:
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+
     @app.post("/api/server/data-bridge/poll")
     async def data_bridge_poll(body: DataBridgePollBody, request: Request):
         user_id = await asyncio.to_thread(_bridge_bearer_user_id, request)
@@ -1303,6 +1403,7 @@ def create_gateway(
             user_id,
             client_id=body.client_id,
             client_version=body.client_version,
+            grant_id=request.state.bridge_grant_id,
             host_platform=body.host_platform,
             mode=body.mode,
             sources=body.sources,
@@ -1322,6 +1423,7 @@ def create_gateway(
             user_id,
             client_id=body.client_id,
             job_id=body.job_id,
+            grant_id=request.state.bridge_grant_id,
             ok=body.ok,
             result=body.result,
             error_code=body.error_code,

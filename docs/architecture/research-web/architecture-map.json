@@ -1108,6 +1108,8 @@
         "app/research_web/shared_templates.py",
         "app/research_web/shared_watchlists.py",
         "app/research_web/tenant_policy.py",
+        "app/research_web/valuation.py",
+        "scripts/rwb_data_bridge.py",
         "research_workbench_entrypoint/server.py",
         "research_workbench_entrypoint/knowledge_configuration.py",
         "app/research_web/fingpt_retirement.py"
@@ -1124,6 +1126,8 @@
       ],
       "tests": [
         "tests/research_web/test_multiuser_accounts.py",
+        "tests/research_web/test_local_data_bridge.py",
+        "tests/research_web/test_asset_workspace.py",
         "tests/research_web/test_model_provider_upgrade.py",
         "tests/research_web/test_ai_news_multiuser.py",
         "tests/research_web/test_multiuser_gateway.py",
@@ -6840,6 +6844,20 @@
       "path": "/api/server/me",
       "source": "app/research_web/multiuser/gateway.py",
       "declaredPath": "/api/server/me",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/me/valuation/shared",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/me/valuation/shared",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/me/valuation/personal",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/me/valuation/personal",
       "prefix": ""
     },
     {

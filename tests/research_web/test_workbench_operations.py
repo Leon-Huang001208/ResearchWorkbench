@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -83,6 +84,18 @@ def api(tmp_path):
         yield client, service
 
 
+def _wait_for_desk_query(client, query_id):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        response = client.get(f"/api/research/data/queries/{query_id}")
+        assert response.status_code == 200, response.text
+        status = response.json()
+        if status["status"] != "running":
+            return status
+        time.sleep(0.01)
+    raise AssertionError("Research desk query still running after 5 seconds")
+
+
 def test_research_desk_query_is_idempotent_and_exposes_safe_status(api):
     client, service = api
     sid = client.post("/api/research/sessions", json={}).json()["id"]
@@ -101,10 +114,7 @@ def test_research_desk_query_is_idempotent_and_exposes_safe_status(api):
     assert second.status_code == 202
     assert first.json()["id"] == second.json()["id"]
     query_id = first.json()["id"]
-    for _ in range(20):
-        status = client.get(f"/api/research/data/queries/{query_id}").json()
-        if status["status"] != "running":
-            break
+    status = _wait_for_desk_query(client, query_id)
     assert status["status"] == "completed"
     assert status["dataset"]["row_count"] == 1
     assert "sample" not in status["dataset"]
@@ -178,10 +188,7 @@ def test_index_workspace_query_persists_and_reads_a_frozen_quote(api, monkeypatc
     )
     assert submitted.status_code == 202, submitted.text
     query_id = submitted.json()["id"]
-    for _ in range(100):
-        record = client.get(f"/api/research/data/queries/{query_id}").json()
-        if record["status"] != "running":
-            break
+    record = _wait_for_desk_query(client, query_id)
     assert record["dataset"]["status"] == "complete", record
     assert client.get("/api/research/data/queries?section=indexes").json()["items"] == [record]
     assert client.get("/api/research/data/queries?section=funds").json()["items"] == []

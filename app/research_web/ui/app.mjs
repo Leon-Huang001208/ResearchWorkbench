@@ -46,7 +46,8 @@ import { createCapabilityActions } from './capability-actions.mjs';
 import { createClawActions } from './claw-actions.mjs';
 import { createAssetPageBridge } from './asset-page-bridge.mjs';
 import { mountGlobalQuickSearch } from './global-quick-search.mjs';
-import { detectAssetType, normalizeAssetSymbol, readRecentAssetSymbols, searchMultiAssetCatalog } from './asset-datahub.mjs';
+import { bindValuationLifecycle, createValuationController, valuationSymbol } from './asset-valuation.mjs';
+import { detectAssetType, normalizeAssetSymbol, searchMultiAssetCatalog } from './asset-datahub.mjs';
 import { createAssetLiveRuntime } from './asset-live-runtime.mjs';
 import { readWorkbenchQuery, renderWorkbench, startWorkbenchQuery } from './workbench.mjs';
 import { readAssetObservation } from './asset-workspace.mjs';
@@ -507,6 +508,7 @@ const marketHub = createMarketHubAdapter({
   dispatchHarnessOpen,
 });
 const assetBridge = createAssetPageBridge({
+  notify: message => toastController.show(message),
   api,
   root,
   getState: () => state,
@@ -782,8 +784,10 @@ if (globalThis.MutationObserver && document.documentElement) {
   });
 }
 
-mountGlobalQuickSearch({
+const valuation = createValuationController();
+const globalDock = mountGlobalQuickSearch({
   api,
+  feedsPaused: Boolean(valuationSymbol(parseRoute(location.hash))),
   onSelect: (item) => {
     const sym = normalizeAssetSymbol(item?.asset || '');
     if (!sym) return;
@@ -1903,7 +1907,8 @@ function render() {
               route: state.route,
               state,
               assetState: assetBridge.state,
-              assetDataHubState: assetBridge.assetDataHub.state,
+              valuation: valuationSymbol(state.route) ? valuation : undefined,
+              assetDataHubState: valuationSymbol(state.route) ? null : assetBridge.assetDataHub.state,
               workbenchQueries,
               dataCatalog: catalog.dataCatalog,
               notices,
@@ -2656,7 +2661,8 @@ async function loadWorkbench() {
   if (section === 'bonds') return;
   if (section === 'assets') {
     delete catalog.errors.artifacts;
-    await Promise.all([loadCatalog(['dataCatalog']), loadAssetWorkspace(current)]);
+    if (valuationSymbol(state.route)) await loadAssetWorkspace(current);
+    else await Promise.all([loadCatalog(['dataCatalog']), loadAssetWorkspace(current)]);
     if (current()) render();
     return;
   }
@@ -2687,6 +2693,13 @@ async function loadWorkbench() {
 
 async function loadAssetWorkspace(current = workbenchOwner(), { reload = false } = {}) {
   const ticket = pageGeneration;
+  const target = valuationSymbol(state.route);
+  if (target) {
+    workbenchContext = {};
+    delete catalog.errors.assetWorkspace;
+    if (current() && isAssetPage()) await valuation.shared(target);
+    return;
+  }
   await assetBridge.loadPersonal({ reload });
   if (ticket !== pageGeneration || !current() || !isAssetPage()) return;
   const routeSymbol = normalizeAssetSymbol(state.route.asset || '');
@@ -2694,23 +2707,7 @@ async function loadAssetWorkspace(current = workbenchOwner(), { reload = false }
     assetBridge.assetDataHub.clearActive?.();
     workbenchContext = {};
     delete catalog.errors.assetWorkspace;
-    const wlSymbols = (assetBridge.state.watchlists || []).flatMap((list) =>
-      (list?.items || []).map((item) => item?.asset || item?.symbol).filter(Boolean),
-    );
-    const acct = String(globalThis.__RWB_USER_ID__ || state.account?.id || 'single-user');
-    const recentSymbols = readRecentAssetSymbols(acct);
-    const allSymbols = [...new Set([...wlSymbols, ...recentSymbols])];
-    if (allSymbols.length) {
-      const firstPreview = wlSymbols[0] || recentSymbols[0];
-      void Promise.resolve(assetBridge.assetDataHub.loadWatchlistQuotes?.(allSymbols, { refresh: reload })).finally(() => {
-        if (watchlistBoards?.isBoardsMode?.()) return;
-        const curPreviewSym = assetBridge.assetDataHub.state.previewSymbol;
-        const curPreviewHasBars = Array.isArray(assetBridge.assetDataHub.state.previewBars) && assetBridge.assetDataHub.state.previewBars.length >= 2;
-        if (firstPreview && (!curPreviewSym || !allSymbols.includes(curPreviewSym) || !curPreviewHasBars || reload)) {
-          void assetBridge.assetDataHub.loadPreviewKline?.(firstPreview);
-        }
-      });
-    }
+    assetLiveRuntime.loadWatchlistPreview(current, reload);
     return;
   }
   await assetBridge.assetDataHub.activate(state.route, {
@@ -2798,6 +2795,7 @@ async function showRoute() {
     location.hash = legacyTarget;
   }
   let requestedRoute = parseRoute(location.hash);
+  valuation.clear();
   if (requestedRoute.page === 'account' && !globalThis.__RWB_ACCOUNT__) {
     history.replaceState(null, '', '#/settings/general');
     requestedRoute = parseRoute(location.hash);
@@ -2834,6 +2832,7 @@ async function showRoute() {
     hasAccount: Boolean(globalThis.__RWB_ACCOUNT__),
     hasWorkbench: Boolean(workbench),
   });
+  if (overlayTransition !== 'enter-overlay') globalDock.setFeedsPaused?.(Boolean(valuationSymbol(requestedRoute)));
   if (overlayTransition === 'enter-overlay') {
     const settingsTicket = ++settingsOverlayGeneration;
     resetSettingsRequests(requestedRoute);
@@ -2861,7 +2860,8 @@ async function showRoute() {
         ? conversationNavigation.state(requestedRoute.page).view.collapsed
         : modulePreferences.get(moduleKey(requestedRoute));
     render();
-    if (isAssetPage()) assetBridge.refreshTheme();
+    if (valuationSymbol(requestedRoute)) await loadAssetWorkspace();
+    else if (isAssetPage()) assetBridge.refreshTheme();
     return;
   }
   settingsOverlayGeneration += 1;
@@ -2872,7 +2872,7 @@ async function showRoute() {
   const requestedAssetType = detectAssetType(requestedAssetSymbol, requestedRoute.assetType || 'stock');
   const requestedAssetIdentity = `${requestedAssetType}:${requestedAssetSymbol}`;
   const sameAssetPage = isAssetPage() && requestedRoute.assetView !== 'dossiers' && ['assets', 'workbench'].includes(requestedRoute.page) && requestedRoute.section === 'assets' && assetPage?.dataset.assetIdentity === requestedAssetIdentity;
-  if (sameAssetPage && requestedRoute.assetView !== state.route.assetView) {
+  if (sameAssetPage && !valuationSymbol(requestedRoute) && !valuationSymbol(state.route) && requestedRoute.assetView !== state.route.assetView) {
     const ticket = ++pageGeneration;
     assetBridge.topicNavigation = ticket;
     state.route = requestedRoute;
@@ -3629,6 +3629,11 @@ root.addEventListener('submit', async (event) => {
   if (event.target.matches('[data-asset-observation]')) {
     const formData = new FormData(event.target);
     const nextAsset = normalizeAssetSymbol(formData.get('asset') || state.route.asset || assetBridge.assetDataHub.state.symbol || '');
+    if (valuationSymbol({ ...state.route, asset: nextAsset })) {
+      if (nextAsset === valuationSymbol(state.route)) await loadAssetWorkspace();
+      else location.hash = assetHref(nextAsset, 'stock', 'overview');
+      return;
+    }
     await assetBridge.assetDataHub.activate(
       { ...state.route, asset: nextAsset || state.route.asset },
       { fallbackSymbol: nextAsset, refresh: true },
@@ -4566,6 +4571,7 @@ async function loadWorkflowVersion() {
 controller.subscribe(() => { catalog.sessions = reconcileSessionSummary(catalog.sessions, state.detail); render(); void loadWorkflowVersion(); });
 window.addEventListener('hashchange', () => { clearTimeout(localStatusExpiryTimer); executionEvidenceExpiry.cancel(); void showRoute(); });
 window.addEventListener('pagehide', () => executionEvidenceExpiry.cancel());
+bindValuationLifecycle(valuation, () => state.route);
 window.addEventListener('pageshow', () => { if (root.querySelector('[data-connection-workbench]')) render(); });
 window.addEventListener('visibilitychange', () => {
   if (!document.hidden && state.detail?.status === 'completed') render();

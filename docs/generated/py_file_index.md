@@ -3456,9 +3456,11 @@ Imports:
 - `operator`
 - `re`
 - `store`
+- `tenant_policy`
 - `time`
 - `typing`
 - `uuid`
+- `valuation`
 - `weakref`
 - `zoneinfo`
 
@@ -12754,6 +12756,7 @@ Imports:
 - `__future__`
 - `asyncio`
 - `collections`
+- `collections.abc`
 - `core.observability`
 - `dataclasses`
 - `io`
@@ -12774,7 +12777,7 @@ Classes:
   - methods: is_live, public_status
 - `LocalDataBridgeBroker`
   - In-memory per-user long-poll job dispatcher for local workstation DataHubs.
-  - methods: __init__, _state_unlocked, _fail_all_unlocked, status, poll, _pop_live_job_unlocked, submit_result, disconnect, dispatch, call_reports_task
+  - methods: __init__, _state_unlocked, _fail_all_unlocked, status, poll, _handoff, _pop_live_job_unlocked, submit_result, disconnect, personal_binding, dispatch, call_reports_task
 
 Functions:
 - `_validate_client_id`
@@ -12867,6 +12870,7 @@ Imports:
 - `fastapi.responses`
 - `fastapi.staticfiles`
 - `fingpt`
+- `hmac`
 - `httpx`
 - `io`
 - `json`
@@ -12876,8 +12880,7 @@ Imports:
 - `os`
 - `pathlib`
 - `plugin_routes`
-- `plugins`
-- ... 13 more
+- ... 14 more
 
 Classes:
 - `StrictBody`
@@ -12897,6 +12900,7 @@ Classes:
 - `TeamReportPublish`
 - `DiscoveryTrackingControl`
 - `CreateMCPToken`
+- `PersonalValuationBody`
 - `DataBridgePollBody`
 - `DataBridgeResultBody`
 - `DataBridgeDisconnectBody`
@@ -12917,6 +12921,8 @@ Functions:
 - `_apply_html_base`
 - `_session_token`
   - The document cookie is only accepted for the fixed documentation allowlist.
+- `_valuation_session`
+  - Page binding only. It cannot authenticate and is invalid after a gateway restart.
 - `_weknora_oauth_navigation`
   - Allow the validated OAuth navigation and its login redirect only.
 - `create_gateway`
@@ -18166,6 +18172,8 @@ Functions:
   - Each tenant manages their own isolated model providers (official & openai-compatible).
 - `local_data_bridge_required`
   - Non-primary tenant backends fetch all DataHub sources via the user's own local bridge.
+- `enforce_observation_block`
+  - The legacy valuation block persists results. Tenant delivery is gateway-only.
 - `enforce_document_mode`
   - Guard the execution entry point, including independently signed callbacks.
 - `enforce_model_configuration`
@@ -18174,6 +18182,39 @@ Functions:
 - `_denied`
 - `check_request`
   - Authenticate every backend route before product handlers see the request.
+
+
+## `app/research_web/valuation.py`
+
+Module docstring:
+> Request-scoped stock valuation for the authenticated gateway. No broker or store.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `math`
+- `re`
+
+Classes:
+- `SharedSnapshot`
+- `SharedGrant`
+  - One server-approved publication per user/security, never built from an HTTP body.
+
+Functions:
+- `_check_symbol`
+- `_date_valid`
+- `_timestamp_valid`
+- `_numeric`
+- `_empty`
+- `shared_valuation`
+  - Read exactly one matching publication. No inferred grants or combining snapshots.
+- `personal_query`
+  - Only the explicit single-source bridge capability can execute this query.
+- `personal_valuation`
+  - Validate the entire assistant response and reconstruct only approved scalar fields.
 
 
 ## `app/research_web/warehouse_diagnostics.py`
@@ -30386,15 +30427,18 @@ Imports:
 - `argparse`
 - `asyncio`
 - `base64`
+- `datetime`
 - `hashlib`
 - `importlib`
 - `importlib.util`
 - `json`
 - `logging`
+- `math`
 - `os`
 - `pathlib`
 - `platform`
 - `plistlib`
+- `re`
 - `secrets`
 - `signal`
 - `socket`
@@ -30411,6 +30455,8 @@ Classes:
 - `LocalQueryCache`
   - User-local disk cache (~/.rwb-bridge/cache) with per-capability TTL and LRU eviction.
   - methods: __init__, _key_for, get, put, _evict_if_needed, clear, stats
+- `_ValuationFailure`
+  - Only fixed local error categories may cross the personal bridge.
 - `LocalExecutor`
   - Executes DataHub BusinessQuery payloads and read-only reports tasks locally.
   - methods: __init__, reports_mount_info, detect_sources, _detect_rwb_sources, _wind_standalone_ready, _detect_standalone_sources, diagnose_sources, execute, _require_reports_root, _resolve_reports_target, execute_reports_list, execute_reports_read, _execute_rwb, _execute_standalone, _execute_tinysoft_standalone, _execute_windpy_standalone, _execute_eastmoney_fund_standalone, _execute_cls_standalone
@@ -30426,6 +30472,7 @@ Functions:
 - `_default_client_id`
 - `_module_available`
 - `_rwb_available`
+- `_personal_valuation`
 - `run_once`
   - Execute one poll cycle. Returns True if a job was processed.
 - `_install_autostart`

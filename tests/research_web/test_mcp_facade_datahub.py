@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -530,6 +531,18 @@ def test_provider_403_is_reported_without_successful_snapshot(gateway):
     assert env.state.calls[0].url.host == "api.bls.gov"
 
 
+def _wait_for_datahub_query(client, query_id):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        response = client.get(f"/api/research/data/queries/{query_id}")
+        assert response.status_code == 200, response.text
+        status = response.json()
+        if status["status"] != "running":
+            return status
+        time.sleep(0.01)
+    raise AssertionError("DataHub query still running after 5 seconds")
+
+
 def test_actual_service_only_app_allows_datahub_but_not_embedded_execution(tmp_path, monkeypatch):
     """Exercise create_app's real middleware/lifespan, not a bare router fixture."""
     monkeypatch.delenv("RWB_TENANT_MODE", raising=False)
@@ -553,12 +566,7 @@ def test_actual_service_only_app_allows_datahub_but_not_embedded_execution(tmp_p
         )
         assert submitted.status_code == 202, submitted.text
         query_id = submitted.json()["id"]
-        for _ in range(30):
-            response = client.get(f"/api/research/data/queries/{query_id}")
-            assert response.status_code == 200, response.text
-            status = response.json()
-            if status["status"] != "running":
-                break
+        status = _wait_for_datahub_query(client, query_id)
         assert status["status"] == "completed" and status["dataset"]["row_count"] == 1
         assert (
             client.post(f"/api/research/data/queries/{query_id}/cancel").json()["status"]

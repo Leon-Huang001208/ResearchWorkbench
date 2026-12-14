@@ -145,7 +145,16 @@ test('createAssetF9Controller keeps pinned bar visible in F5/F9, supports shortc
 
   // Press F9 opens F9 layer directly below the pinned bar and prefetches overview feeds
   let prevented = false;
-  winListeners.get('keydown')?.({ key: 'F9', target: {}, preventDefault() { prevented = true; } });
+  const modals = [{ checkVisibility: () => false }, { checkVisibility: () => true }];
+  doc.querySelectorAll = () => modals;
+  const pressF9 = target => winListeners.get('keydown')?.({ key: 'F9', target, preventDefault() { prevented = true; } });
+  pressF9({});
+  modals.pop();
+  pressF9({ tagName: 'INPUT' });
+  pressF9({ isContentEditable: true });
+  assert.equal(prevented, false);
+  assert.equal(ctrl.getMode(), 'f5');
+  pressF9({});
   const layer = nodes.find((n) => n.id === 'rwb-asset-f9-layer');
   assert.equal(prevented, true);
   assert.equal(ctrl.getMode(), 'f9');

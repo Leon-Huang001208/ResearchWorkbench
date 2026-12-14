@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
-import {createAccountAPI, legacyAccountTarget} from '../../app/research_web/ui/server/account-api.mjs';
+import {createAccountAPI, legacyAccountTarget, notifySessionInvalidated} from '../../app/research_web/ui/server/account-api.mjs';
 
 const source = readFileSync(new URL('../../app/research_web/ui/server/accounts.mjs', import.meta.url), 'utf8').replace(/^import .*;$/gm, '');
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -15,7 +15,7 @@ function fixture(fetcher, pathname = '/auth') {
   const form = {hidden:true, attributes:{}, elements:{username:{value:'fixture-user'}, password}, querySelector:()=>button, setAttribute(name,value){this.attributes[name]=value;}, addEventListener(name,handler){assert.equal(name,'submit');submit=handler;}};
   const nodes = {'login-form':form, message, heading:{textContent:''}, description:{textContent:''}};
   // Match the browser URL API and an /auth page with no return query.
-  vm.runInNewContext(source, {URLSearchParams,createAccountAPI:options=>createAccountAPI({...options,fetcher:async(...args)=>{requests.push(args);return fetcher(...args);}}),legacyAccountTarget,safeLog:(...args)=>logs.push(args),document:{getElementById:id=>nodes[id]},location:{pathname,search:'',assign:url=>redirects.push(url),replace:url=>redirects.push(url)}});
+  vm.runInNewContext(source, {URLSearchParams,notifySessionInvalidated,createAccountAPI:options=>createAccountAPI({...options,fetcher:async(...args)=>{requests.push(args);return fetcher(...args);}}),legacyAccountTarget,safeLog:(...args)=>logs.push(args),document:{getElementById:id=>nodes[id]},location:{pathname,search:'',assign:url=>redirects.push(url),replace:url=>redirects.push(url)}});
   return {form,button,password,message,requests,logs,redirects,submit:()=>submit({preventDefault(){}})};
 }
 

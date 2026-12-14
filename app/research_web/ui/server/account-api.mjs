@@ -43,3 +43,21 @@ export function legacyAccountTarget(pathname, hash='', base = readBasePath()) {
   const normalized = base && typeof pathname === 'string' && pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : pathname;
   return normalized==='/account'||/^#\/settings\/account(?:\?|$)/.test(hash)?`${base}/#/account`:null;
 }
+
+// Send both signals: another window may have different browser capabilities.
+export function notifySessionInvalidated(win, basePath, logger) {
+  const key = `rwb-session${basePath}`;
+  try {
+    if (win.BroadcastChannel) {
+      const channel = new win.BroadcastChannel(key);
+      try { channel.postMessage('invalidate'); } finally { channel.close(); }
+    }
+  } catch { logger('session_notification_failed'); }
+  try {
+    const storage = win.localStorage;
+    if (storage) {
+      storage.setItem(key, 'invalidate');
+      storage.removeItem(key);
+    }
+  } catch { logger('session_storage_notification_failed'); }
+}

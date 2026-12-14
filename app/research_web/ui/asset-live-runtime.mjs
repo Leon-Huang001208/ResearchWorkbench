@@ -2,8 +2,9 @@
  * Live quote polling and keyboard navigation runtime for the Asset/Watchlist hub.
  * Extracted from app.mjs to preserve the 256 KiB static health-check budget.
  */
-import { detectAssetType, isAShareTradingSession, normalizeAssetSymbol } from './asset-datahub.mjs';
-import { assetHref } from './asset-navigation.mjs';
+import { detectAssetType, isAShareTradingSession, normalizeAssetSymbol, readRecentAssetSymbols } from './asset-datahub.mjs';
+import { valuationSymbol } from './asset-valuation.mjs';
+import { assetHref, assetModalBlocksKey } from './asset-navigation.mjs';
 
 export function createAssetLiveRuntime({
   getState,
@@ -24,9 +25,29 @@ export function createAssetLiveRuntime({
   function isAssetLiveRoute() {
     const r = getState()?.route;
     if (!r) return false;
-    if (r.assetView === 'dossiers') return false;
+    if (valuationSymbol(r) || r.assetView === 'dossiers') return false;
     if (r.page === 'assets') return !/^#\/?assets\/search/i.test(globalThis.location?.hash || '');
     return r.page === 'workbench' && (r.section || 'assets') === 'assets';
+  }
+
+  function loadWatchlistPreview(current, reload) {
+    const wlSymbols = (assetBridge.state.watchlists || []).flatMap((list) =>
+      (list?.items || []).map((item) => item?.asset || item?.symbol).filter(Boolean),
+    );
+    const acct = String(globalThis.__RWB_USER_ID__ || getState()?.account?.id || 'single-user');
+    const recentSymbols = readRecentAssetSymbols(acct);
+    const allSymbols = [...new Set([...wlSymbols, ...recentSymbols])];
+    if (allSymbols.length) {
+      const firstPreview = wlSymbols[0] || recentSymbols[0];
+      void Promise.resolve(assetBridge.assetDataHub.loadWatchlistQuotes?.(allSymbols, { refresh: reload })).finally(() => {
+        if (!current() || getWatchlistBoards?.()?.isBoardsMode?.()) return;
+        const curPreviewSym = assetBridge.assetDataHub.state.previewSymbol;
+        const curPreviewHasBars = Array.isArray(assetBridge.assetDataHub.state.previewBars) && assetBridge.assetDataHub.state.previewBars.length >= 2;
+        if (firstPreview && (!curPreviewSym || !allSymbols.includes(curPreviewSym) || !curPreviewHasBars || reload)) {
+          void assetBridge.assetDataHub.loadPreviewKline?.(firstPreview);
+        }
+      });
+    }
   }
 
   function activeLiveStockSymbol() {
@@ -122,7 +143,7 @@ export function createAssetLiveRuntime({
 
   function isAssetKeyboardNavBlocked(event) {
     if (!event || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return true;
-    if (confirmDialog.isOpen || document.querySelector?.('dialog[open], [aria-modal="true"]')) return true;
+    if (confirmDialog.isOpen || assetModalBlocksKey(document, event.key)) return true;
     if (document.querySelector?.('.rwb-gqs-popup:not([hidden])')) return true;
     const target = event.target || document.activeElement;
     const tag = String(target?.tagName || '').toUpperCase();
@@ -176,6 +197,11 @@ export function createAssetLiveRuntime({
         const route = getState()?.route;
         if (isAssetKeyboardNavBlocked(event)) return;
         if (isSettingsOverlayRoute(route, Boolean(globalThis.__RWB_ACCOUNT__))) return;
+        if (event.key === 'F9' && route && valuationSymbol(route)) {
+          event.preventDefault();
+          assetBridge.requestOpenF9?.(route.asset, 'overview');
+          return;
+        }
         const isListRoute =
           route?.page === 'assets' &&
           !route?.asset &&
@@ -239,6 +265,7 @@ export function createAssetLiveRuntime({
 
   return {
     isLiveTrading: () => liveQuotePollingEnabled && isAShareTradingSession(),
+    loadWatchlistPreview,
     snapshotAssetNavSequence,
     mount,
   };
