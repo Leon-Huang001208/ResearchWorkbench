@@ -8,7 +8,8 @@ import { createAssetF9Controller } from './asset-f9-view.mjs';
 import { cleanSecurityName, createAssetDataHubController, detectAssetType, lookupCatalogAsset, normalizeAssetSymbol, searchMultiAssetCatalog } from './asset-datahub.mjs';
 import { normalizeChipSettings } from './asset-chips.mjs';
 import { normalizeFavorites, normalizeIndicatorSettings, validIndicatorIds } from './asset-indicator-library.mjs';
-import { assetHref } from './asset-navigation.mjs';
+import { ASSET_VIEWS, assetHref } from './asset-navigation.mjs';
+import { valuationSymbol } from './asset-valuation.mjs';
 import { mountAssetSearch } from './asset-search.mjs';
 import { buildWindRailViewModel, renderWindRailBodyHtml } from './asset-wind-rail.mjs';
 
@@ -184,6 +185,7 @@ function normalizePreferencesPayload(data) {
 
 export function createAssetPageBridge({
   api,
+  notify,
   root,
   getState,
   render,
@@ -1139,6 +1141,11 @@ export function createAssetPageBridge({
   }
 
   function mountIndicators(keepTerminal = false) {
+    if (valuationSymbol(getState().route || {})) {
+      pendingF9Request = null;
+      assetF9.hide();
+      return;
+    }
     if (!isAssetPage()) {
       if (!keepTerminal) assetF9.hide();
       return;
@@ -1234,6 +1241,13 @@ export function createAssetPageBridge({
 
   function requestOpenF9(symbol = '', tab = 'overview') {
     const sym = normalizeAssetSymbol(symbol);
+    const assetView = ASSET_VIEWS.includes(tab) ? tab : 'overview';
+    // F9 requires a terminal snapshot and starts additional topic loads.
+    if (valuationSymbol({ page: 'assets', section: 'assets', asset: sym, assetView })) {
+      pendingF9Request = null;
+      notify?.('估值页暂不支持 F9。点击「资料」可查看 F10 公司档案。');
+      return false;
+    }
     const currentSym = normalizeAssetSymbol(getState().route?.asset || assetDataHub.state.symbol || '');
     if (isAssetPage() && root.querySelector('[data-asset-identity]') && (!sym || sym === currentSym)) {
       pendingF9Request = null;

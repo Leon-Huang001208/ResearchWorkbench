@@ -391,6 +391,7 @@ export function mountGlobalQuickSearch({
   let feedTimer = null;
   let indexTimer = null;
   let clockTimer = null;
+  let feedStarted = false;
   let feedBusy = false;
   let indexBusy = false;
   let lastIndexSig = '';
@@ -489,7 +490,7 @@ export function mountGlobalQuickSearch({
     newsTrack.innerHTML = `<div class="rwb-dock-segment">${segmentHtml}</div><div class="rwb-dock-segment" aria-hidden="true">${segmentHtml}</div>`;
   };
 
-  const executeToolRows = async (toolName, args, forceRefresh, signal) => {
+  const executeToolRows = async (toolName, args, forceRefresh, signal, allowLive = true) => {
     if (typeof api.executeDataTool !== 'function') return { rows: [], usedLive: false };
     const toolArgs = { request_id: makeRequestId('dock'), ...args };
     if (forceRefresh && toolName === 'get_index_quote') {
@@ -505,7 +506,7 @@ export function mountGlobalQuickSearch({
       : Array.isArray(res?.data?.rows)
         ? res.data.rows
         : [];
-    if (!feedsPaused && !signal?.aborted && !rows.length && !forceRefresh && (res?.status === 'not_loaded' || res?.status === 'empty' || res?.status === 'stale')) {
+    if (allowLive && !feedsPaused && !signal?.aborted && !rows.length && !forceRefresh && (res?.status === 'not_loaded' || res?.status === 'empty' || res?.status === 'stale')) {
       const liveArgs = { request_id: makeRequestId('dock-live'), ...args };
       if (toolName === 'get_index_quote') liveArgs.refresh = true;
       const livePayload = {
@@ -560,8 +561,9 @@ export function mountGlobalQuickSearch({
   const refreshNews = async (forceRefresh = true) => {
     if (disposed || feedsPaused || typeof api.executeDataTool !== 'function') return false;
     try {
-      const { rows } = await executeToolRows('get_financial_news', { limit: 20 }, forceRefresh, feedAbort?.signal);
-      if (disposed || feedsPaused) return false;
+      const signal = feedAbort?.signal;
+      const { rows } = await executeToolRows('get_financial_news', { limit: 20 }, forceRefresh, signal);
+      if (disposed || feedsPaused || signal?.aborted) return false;
       const newsItems = normalizeTickerNews(rows, 20);
       if (newsItems.length || !newsTrack?.classList.contains('is-scrolling')) {
         renderNews(newsItems);
@@ -575,9 +577,10 @@ export function mountGlobalQuickSearch({
     }
   };
 
-  const refreshFeeds = async (forceRefresh = false) => {
+  const refreshFeeds = async (forceRefresh = false, { allowLive = true } = {}) => {
     if (disposed || feedsPaused || typeof api.executeDataTool !== 'function') return;
     if (feedBusy && !forceRefresh) return;
+    feedStarted = true;
     feedBusy = true;
     feedAbort?.abort();
     feedAbort = new AbortController();
@@ -590,9 +593,9 @@ export function mountGlobalQuickSearch({
     let idxUsedLive = Boolean(forceRefresh);
     try {
       const [globalRes, coreRes, newsRes] = await Promise.allSettled([
-        executeToolRows('get_index_quote', { index_set: 'global-v1' }, forceRefresh, signal),
-        executeToolRows('get_index_quote', { index_set: 'core-v1' }, forceRefresh, signal),
-        executeToolRows('get_financial_news', { limit: 20 }, forceRefresh, signal),
+        executeToolRows('get_index_quote', { index_set: 'global-v1' }, forceRefresh, signal, allowLive),
+        executeToolRows('get_index_quote', { index_set: 'core-v1' }, forceRefresh, signal, allowLive),
+        executeToolRows('get_financial_news', { limit: 20 }, forceRefresh, signal, allowLive),
       ]);
       if (disposed || signal.aborted) return;
 
@@ -641,7 +644,7 @@ export function mountGlobalQuickSearch({
       feedBusy = false;
       refreshBtn?.classList.remove('is-spinning');
     }
-    if (!disposed && !signal.aborted && !idxUsedLive && resolvedIndexRefreshMs > 0 && doc.visibilityState !== 'hidden') {
+    if (allowLive && !disposed && !signal.aborted && !idxUsedLive && resolvedIndexRefreshMs > 0 && doc.visibilityState !== 'hidden') {
       void refreshIndices(true);
     }
   };
@@ -940,8 +943,10 @@ export function mountGlobalQuickSearch({
   function pauseFeeds() {
     feedAbort?.abort();
     indexAbort?.abort();
-    renderIndices([]);
-    renderNews([]);
+    if (!feedStarted) {
+      renderIndices([]);
+      renderNews([]);
+    }
     setSignalState('idle', '个股估值页已暂停行情与快讯同步');
     if (refreshBtn) refreshBtn.disabled = true;
   }
@@ -974,7 +979,15 @@ export function mountGlobalQuickSearch({
       if (paused) pauseFeeds();
       else {
         if (refreshBtn) refreshBtn.disabled = false;
-        void refreshFeeds(true);
+        // Restore the normal timers. Only a cold dock needs an initial read.
+        if (!feedStarted) {
+          renderIndices([]);
+          renderNews([]);
+          void refreshFeeds(false, { allowLive: false });
+        } else {
+          feedAbort = new AbortController();
+          setSignalState('idle', '已恢复定时同步');
+        }
       }
     },
     focus() {

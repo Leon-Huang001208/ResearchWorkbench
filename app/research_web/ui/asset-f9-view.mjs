@@ -4,6 +4,7 @@
  * with 4 focused FinGPT quick-research launches via `rwb:harness-open`.
  */
 
+import { assetModalBlocksKey } from './asset-navigation.mjs';
 import { safeLog } from './core.mjs';
 import { cleanSecurityName } from './asset-datahub.mjs';
 
@@ -2968,7 +2969,8 @@ export function createAssetF9Controller({
       renderUI();
       return;
     }
-    if (doc?.querySelector?.('dialog[open], [aria-modal="true"]')) return;
+    if (assetModalBlocksKey(doc, event.key)) return;
+    if (event.key === 'F9' && (event.shiftKey || event.isComposing || doc?.querySelector?.('.rwb-gqs-popup:not([hidden])'))) return;
     if (event.key === 'Escape' && starMenuOpen) {
       event.preventDefault();
       starMenuOpen = false;

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { ASSET_VIEWS, assetHref, assetModalBlocksKey } from '../../app/research_web/ui/asset-navigation.mjs';
+import { createSettingsOverlayGuard } from '../../app/research_web/ui/settings-overlay-guard.mjs';
 import { createAssetDataHubController, normalizeAssetSymbol } from '../../app/research_web/ui/asset-datahub.mjs';
 import { bindValuationLifecycle, createValuationController, valuationSymbol } from '../../app/research_web/ui/asset-valuation.mjs';
 
@@ -314,3 +316,81 @@ for (const capability of ['available', 'missing', 'throws']) {
     }
   });
 }
+
+test('settings over a valuation background keep the dock paused until a different topic opens', () => {
+  const settingsOverlay = createSettingsOverlayGuard();
+  settingsOverlay.markInitialized();
+  const stock = { page: 'assets', section: 'assets', assetView: 'overview', asset: symbol };
+  const state = { route: stock };
+  const pauses = [];
+  const source = app.slice(app.indexOf('const overlayTransition = settingsOverlay.planTransition('),
+    app.indexOf("if (overlayTransition === 'enter-overlay') {"));
+  for (const requestedRoute of [{ page: 'settings' }, { page: 'settings', settingsSection: 'hot' }, stock,
+    { ...stock, assetView: 'materials' }]) {
+    runInNewContext(source, {
+      requestedRoute, state, settingsOverlay, workbench: {}, __RWB_ACCOUNT__: { primary: false },
+      valuationSymbol: route => valuationSymbol(route, { primary: false }),
+      globalDock: { setFeedsPaused: value => pauses.push(value) },
+    });
+    state.route = requestedRoute;
+  }
+  assert.deepEqual(pauses, [true, false]);
+});
+
+test('watchlist F9 clicks and keys reject pilot reservations, preserve other stocks and respect visible modals', () => {
+  const bridge = readFileSync(new URL('../../app/research_web/ui/asset-page-bridge.mjs', import.meta.url), 'utf8');
+  const runtime = readFileSync(new URL('../../app/research_web/ui/asset-live-runtime.mjs', import.meta.url), 'utf8');
+  const account = { primary: false };
+  const notices = [];
+  const modals = [{ checkVisibility: () => false }];
+  let keydown;
+  const route = { page: 'assets', section: 'assets', assetView: 'overview' };
+  const context = {
+    ASSET_VIEWS, assetHref, assetModalBlocksKey, normalizeAssetSymbol, detectAssetType: () => 'stock', location: {},
+    getState: () => ({ route }),
+    isAssetPage: () => true, root: { querySelector: () => null }, assetDataHub: { state: {} },
+    valuationSymbol: route => valuationSymbol(route, account), notify: message => notices.push(message),
+    pendingF9Request: { symbol }, document: { querySelector: () => null, querySelectorAll: () => modals },
+    window: { addEventListener(name, callback) { if (name === 'keydown') keydown = callback; } },
+  };
+  const start = bridge.indexOf('function requestOpenF9(');
+  context.assetBridge = { requestOpenF9: runInNewContext(
+    `${bridge.slice(start, bridge.indexOf('function cancel()', start))}\nrequestOpenF9`, context) };
+  const create = runInNewContext(`${runtime.slice(runtime.indexOf('function createAssetLiveRuntime('))}\ncreateAssetLiveRuntime`, context);
+  context.assetLiveRuntime = create({
+    getState: context.getState, assetBridge: context.assetBridge, confirmDialog: {}, isSettingsOverlayRoute: () => false,
+    getRoot: () => ({ querySelector: () => ({ tBodies: [{ rows: [{ tagName: 'TR', dataset: { symbol } }] }] }) }),
+    watchlistPreview: { getActiveSymbol: () => symbol },
+  });
+  context.assetLiveRuntime.mount();
+  for (const [, callback] of app.matchAll(/onOpenDetail: (\(sym, topic\) => \{[\s\S]*?\n  \}),/g)) {
+    const openDetail = runInNewContext(`(${callback})`, context);
+    openDetail('00700.HK', 'overview');
+    assert.equal(context.pendingF9Request.symbol, '00700.HK');
+    openDetail(symbol, 'overview');
+    assert.equal(context.pendingF9Request, null);
+    assert.equal(context.location.hash, assetHref(symbol));
+  }
+  assert.equal(notices.length, 2);
+  const press = target => keydown({ key: 'F9', target, preventDefault() {} });
+  context.location.hash = '#/assets';
+  modals.push({ checkVisibility: () => true });
+  press();
+  modals.pop();
+  press({ tagName: 'INPUT' });
+  press({ isContentEditable: true });
+  assert.equal(context.location.hash, '#/assets');
+  press();
+  assert.equal(context.location.hash, assetHref(symbol));
+  assert.equal(context.pendingF9Request, null);
+  assert.equal(notices.length, 3);
+  assert.match(notices[2], /「资料」/);
+  route.asset = symbol;
+  press();
+  assert.equal(notices.length, 4);
+  assert.equal(context.pendingF9Request, null);
+  delete route.asset;
+  account.primary = true;
+  press();
+  assert.equal(context.pendingF9Request.symbol, symbol);
+});

@@ -34,7 +34,7 @@ sequenceDiagram
 
 响应以 `symbol`、`mode`、`source`、`status` 区分记录。`data_date` 表示数据日，未知时保留空值，`collected_at` 表示采集时刻。`fields` 包含 `close`、`pe_ttm`、`pb`、`pb_mrq`、`ps_ttm`、`total_shares`。每列独立报告 `status` 和 `value`，`ok` 可为零，`missing`、`unsupported`、`denied`、`expired` 不能用其他列或来源回填。`pb` 与 `pb_mrq` 分开。
 
-`symbol` 限 `6xxxxx.SH`、`00xxxx.SZ`、`30xxxx.SZ`，其中 `x` 为十进制数字。仅核对格式，不据此认定证券存在。本批共享快照只接受 `synthetic` 测试来源。个人助手使用已连接的 WindPy，读取 `close`、`pe_ttm`、`pb_lf`，最后一列映射为 `pb`。其余三列不返回数值。本次 WSS 查询没有可核实的交易日，`data_date` 返回 `null`。设备时钟只用于采集时间。
+`symbol` 限 `6xxxxx.SH`、`00xxxx.SZ`、`30xxxx.SZ`，其中 `x` 为十进制数字。仅核对格式，不据此认定证券存在。本批共享快照只接受 `synthetic` 测试来源。个人助手使用已连接的 WindPy，读取 `close`、`pe_ttm`、`pb_lf`，`pb_lf` 映射为 `pb`。按列名匹配，支持的列缺失时标为 `missing`，保留其他有效值。重复、未知列或错行会使整笔响应无效。其余三列标为 `unsupported`。本次 WSS 查询没有可核实的交易日，`data_date` 返回 `null`。设备时钟只用于采集时间。
 
 个人查询不生成观察编号、下载链接或历史查询接口。会话失效、超时、取消或断开后，助手可能已调用厂商，丢弃结果不等于返还额度。网站临时交付不删除助手本机原有缓存。生产代理检查见[安装说明](../../research-web-installation.md#多用户个股估值试点)。
 

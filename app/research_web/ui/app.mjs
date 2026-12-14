@@ -508,6 +508,7 @@ const marketHub = createMarketHubAdapter({
   dispatchHarnessOpen,
 });
 const assetBridge = createAssetPageBridge({
+  notify: message => toastController.show(message),
   api,
   root,
   getState: () => state,
@@ -2795,7 +2796,6 @@ async function showRoute() {
   }
   let requestedRoute = parseRoute(location.hash);
   valuation.clear();
-  globalDock.setFeedsPaused?.(Boolean(valuationSymbol(requestedRoute)));
   if (requestedRoute.page === 'account' && !globalThis.__RWB_ACCOUNT__) {
     history.replaceState(null, '', '#/settings/general');
     requestedRoute = parseRoute(location.hash);
@@ -2832,6 +2832,7 @@ async function showRoute() {
     hasAccount: Boolean(globalThis.__RWB_ACCOUNT__),
     hasWorkbench: Boolean(workbench),
   });
+  if (overlayTransition !== 'enter-overlay') globalDock.setFeedsPaused?.(Boolean(valuationSymbol(requestedRoute)));
   if (overlayTransition === 'enter-overlay') {
     const settingsTicket = ++settingsOverlayGeneration;
     resetSettingsRequests(requestedRoute);
