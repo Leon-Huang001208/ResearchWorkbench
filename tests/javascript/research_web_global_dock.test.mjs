@@ -154,6 +154,14 @@ test('mountGlobalQuickSearch renders two-row dock, auto-refreshes not_loaded ind
     },
   };
 
+  const paused = mountGlobalQuickSearch({ api, doc, win, refreshMs: 0, enableClock: false, feedsPaused: true });
+  await paused.refresh();
+  await paused.refreshIndices();
+  assert.deepEqual(calls, []);
+  paused.setFeedsPaused(false);
+  assert.ok(calls.length > 0);
+  paused.dispose();
+  calls.length = 0;
   const dock = mountGlobalQuickSearch({ api, doc, win, refreshMs: 0, enableClock: false });
   await new Promise((r) => setTimeout(r, 20));
 
@@ -166,6 +174,10 @@ test('mountGlobalQuickSearch renders two-row dock, auto-refreshes not_loaded ind
   assert.equal(parts['[data-dock-signal]'].dataset.state, 'live');
   assert.ok(calls.some((c) => c.name === 'get_index_quote' && c.refresh === true));
 
+  const before = calls.length;
+  dock.setFeedsPaused(true);
+  await dock.refresh();
+  assert.equal(calls.length, before);
   dock.dispose();
   assert.equal(appended.removed, true);
 });

@@ -7,8 +7,8 @@
       "module": "资产研究",
       "title": "分开查看共享估值与本人查询结果",
       "summary": "普通账户可在获准范围内读取已有估值。个人查询需主动发起，使用本人电脑上的助手和本人额度，结果仅返回发起页面。",
-      "scope": "多用户网关的个股估值试点，使用合成记录核对权限和时效。",
-      "next": "核对页面交互、会话失效和临时结果清理，再评估真实数据许可与代理配置。",
+      "scope": "多用户普通账户的沪深试点个股概览，验证使用合成记录。",
+      "next": "核验真实数据许可、个人助手和代理缓存与日志配置。",
       "owner": "RWB 项目维护者",
       "source": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/architecture/research-web/04-api.md",
       "updated": "2026-12-14",
@@ -18,7 +18,7 @@
       ],
       "included": false,
       "activation": "disabled",
-      "limitations": "网页接入待验收。未开放真实共享数据，未核验个人终端或生产环境。",
+      "limitations": "仅覆盖试点个股概览。未开放真实共享数据，未核验个人终端或生产环境。",
       "evidence": [
         {
           "kind": "reference",
