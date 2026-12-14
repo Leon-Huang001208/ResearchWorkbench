@@ -222,6 +222,8 @@ def _make_feishu_event(
     event_id: str = "evt_001",
     message_id: str = "om_msg_001",
     event_type: str = "im.message.receive_v1",
+    chat_type: str = "p2p",
+    message_type: str = "text",
 ) -> dict[str, Any]:
     return {
         "schema": "2.0",
@@ -237,7 +239,8 @@ def _make_feishu_event(
             },
             "message": {
                 "message_id": message_id,
-                "message_type": "text",
+                "chat_type": chat_type,
+                "message_type": message_type,
                 "content": json.dumps({"text": text}, ensure_ascii=False),
             },
         },
@@ -363,13 +366,13 @@ def test_strict_owner_gate_and_event_deduplication(tmp_path: Path) -> None:
     # 1. Unauthorized sender attempting write command MUST be rejected before execution or reply
     assert (
         bot.is_authorized_owner(
-            _make_feishu_event(open_id="ou_attacker", text="买 300308 120"), "ou_true_owner"
+            _make_feishu_event(open_id="ou_attacker", text="/rwb buy 300308 120"), "ou_true_owner"
         )
         is False
     )
     intruder_evt = _make_feishu_event(
         open_id="ou_attacker",
-        text="买 300308 120 止损 108",
+        text="/rwb buy 300308 120 --stop 108",
         event_id="evt_intruder_1",
         message_id="om_intruder_1",
     )
@@ -380,10 +383,46 @@ def test_strict_owner_gate_and_event_deduplication(tmp_path: Path) -> None:
     with sqlite3.connect(lake / "lake" / "research.sqlite3") as conn:
         assert conn.execute("SELECT COUNT(*) FROM trade_decision_journal").fetchone()[0] == 0
 
+    # 1b. Non-p2p (group) message even from owner MUST be rejected silently (zero reply, zero write)
+    group_evt = _make_feishu_event(
+        open_id="ou_true_owner",
+        text="/rwb buy 300308 120 --stop 108",
+        event_id="evt_group_1",
+        message_id="om_group_1",
+        chat_type="group",
+    )
+    res_group = asyncio.run(ws_bot.process_event_payload(group_evt, send_reply=True))
+    assert res_group["status"] == "rejected_non_p2p"
+    assert res_group["handled"] is False
+    assert sent_replies == []
+
+    # 1c. Non-/rwb messages (e.g. Super Agent `/chief`, `/任务`, plain chat, long text) are silently ignored
+    for idx, non_rwb_text in enumerate(
+        (
+            "/chief new 修复登录接口",
+            "/任务 帮我总结今天会议",
+            "300308",
+            "周报",
+            "这是一段超过四十个字的普通聊天内容，不应该在没有显式 /rwb intake 前缀时被误触发入库，避免与日常对话和 Super Agent 冲突。",
+        ),
+        start=1,
+    ):
+        ign_evt = _make_feishu_event(
+            open_id="ou_true_owner",
+            text=non_rwb_text,
+            event_id=f"evt_ign_{idx}",
+            message_id=f"om_ign_{idx}",
+        )
+        res_ign = asyncio.run(ws_bot.process_event_payload(ign_evt, send_reply=True))
+        assert res_ign["status"] == "ignored_non_rwb"
+        assert res_ign["intent"] == "ignored"
+        assert res_ign["handled"] is False
+    assert sent_replies == []
+
     # 2. Authorized owner executes once, duplicate event_id & duplicate message_id are skipped
     owner_evt = _make_feishu_event(
         open_id="ou_true_owner",
-        text="周报",
+        text="/rwb brief",
         event_id="evt_owner_1",
         message_id="om_owner_1",
     )
@@ -458,7 +497,7 @@ def test_four_natural_language_commands_and_sqlite_hotfolder_persistence(tmp_pat
             require_workdisk_uuid=False,
             http_client=client_ok,
         )
-        q1 = bot.handle_owner_message(text="300308", ctx=ctx_http)
+        q1 = bot.handle_owner_message(text="/rwb stock 300308", ctx=ctx_http)
         assert q1["intent"] == "stock_diagnose"
         assert q1["symbol"] == "300308.SZ"
         assert q1["source"] == "http_8088"
@@ -477,44 +516,55 @@ def test_four_natural_language_commands_and_sqlite_hotfolder_persistence(tmp_pat
             require_workdisk_uuid=False,
             http_client=client_down,
         )
-        q2 = bot.handle_owner_message(text="查 600519", ctx=ctx_fallback)
+        q2 = bot.handle_owner_message(text="/rwb 查 600519", ctx=ctx_fallback)
         assert q2["intent"] == "stock_diagnose"
         assert q2["symbol"] == "600519.SH"
         assert q2["source"] == "stdlib_fallback"
         assert "贵州茅台 (600519.SH)" in q2["reply_text"]
 
-        q_name = bot.handle_owner_message(text="中际旭创怎么样", ctx=ctx_fallback)
+        # Supports case-insensitive `/RWB`, full-width `／rwb`, and Chinese stock names
+        q_name = bot.handle_owner_message(text="／RWB 诊断 中际旭创", ctx=ctx_fallback)
         assert q_name["intent"] == "stock_diagnose"
         assert q_name["symbol"] == "300308.SZ"
         assert q_name["source"] == "stdlib_fallback"
 
-    # 2. Allocation & frameworks (`周报`, `现在仓位`, `框架`)
-    for phrase in ("周报", "现在仓位", "框架"):
+    # 2. Allocation & frameworks (`/rwb brief`, `/rwb 周报`, `/rwb 框架`)
+    for phrase in ("/rwb brief", "/rwb 周报", "/rwb 框架"):
         alloc_res = bot.handle_owner_message(text=phrase, ctx=ctx_fallback)
         assert alloc_res["intent"] == "allocation_brief"
         assert "深度价值低波红利左侧框架" in alloc_res["reply_text"]
         assert "range" in alloc_res["reply_text"]
 
-    # 3. Position & stop-loss CRUD (`买` -> `改止损` -> `持仓` -> `卖`)
+    # 2b. Help menu (`/rwb` and `/rwb help` / `/rwb 帮助`)
+    for help_phrase in ("/rwb", "/rwb help", "/rwb 帮助"):
+        help_res = bot.handle_owner_message(text=help_phrase, ctx=ctx_fallback)
+        assert help_res["intent"] == "help"
+        assert "/rwb stock" in help_res["reply_text"]
+
+    # 3. Position & stop-loss CRUD (`buy` -> `stop` -> `positions` -> `sell`, bilingual aliases)
     buy_res = bot.handle_owner_message(
-        text="买 300308 120 止损 108", ctx=ctx_fallback, event_id="e_buy"
+        text="/rwb buy 300308 120 --stop 108", ctx=ctx_fallback, event_id="e_buy"
     )
     assert buy_res["intent"] == "journal_buy"
     assert buy_res["record"]["symbol"] == "300308.SZ"
     assert buy_res["record"]["stop_loss_price"] == pytest.approx(108.0)
 
-    upd_res = bot.handle_owner_message(text="改止损 300308 112", ctx=ctx_fallback, event_id="e_upd")
+    upd_res = bot.handle_owner_message(
+        text="/rwb 改止损 300308 112", ctx=ctx_fallback, event_id="e_upd"
+    )
     assert upd_res["intent"] == "journal_update_stop"
     assert upd_res["update"]["updated"] is True
     assert upd_res["update"]["old_stop_loss_price"] == pytest.approx(108.0)
     assert upd_res["update"]["new_stop_loss_price"] == pytest.approx(112.0)
 
-    list_res = bot.handle_owner_message(text="持仓", ctx=ctx_fallback)
+    list_res = bot.handle_owner_message(text="/rwb positions", ctx=ctx_fallback)
     assert list_res["intent"] == "journal_list"
     assert len(list_res["items"]) == 1
     assert list_res["items"][0]["stop_loss_price"] == pytest.approx(112.0)
 
-    sell_res = bot.handle_owner_message(text="卖 300308 135", ctx=ctx_fallback, event_id="e_sell")
+    sell_res = bot.handle_owner_message(
+        text="/rwb sell 300308 135", ctx=ctx_fallback, event_id="e_sell"
+    )
     assert sell_res["intent"] == "journal_sell"
     assert sell_res["record"]["action"] == "sell"
 
@@ -526,28 +576,30 @@ def test_four_natural_language_commands_and_sqlite_hotfolder_persistence(tmp_pat
     assert rows[0] == ("buy", "300308.SZ", 112.0)
     assert rows[1][0] == "sell" and rows[1][1] == "300308.SZ"
 
-    # 4. Research intake (URL, long text >= 40 chars, and PDF attachment bytes)
+    # 4. Research intake (`/rwb intake <url>`, `/rwb 入库 <text>`, and direct PDF attachment bytes)
     url_res = bot.handle_owner_message(
-        text="https://example.com/research/optical-module-800g-2026",
+        text="/rwb intake https://example.com/research/optical-module-800g-2026",
         ctx=ctx_fallback,
     )
     assert url_res["intent"] == "research_intake"
     assert url_res["intake_kind"] == "url"
     assert Path(url_res["dropped_file"]).is_file()
+    assert "/rwb intake" not in Path(url_res["dropped_file"]).read_text(encoding="utf-8")
     assert url_res["report"]["ingested_files"] == 1
 
     long_note = (
-        "通信光模块 800G/1.6T 海外算力链需求超预期，北美云厂商资本开支持续上修，"
+        "/rwb 入库 通信光模块 800G/1.6T 海外算力链需求超预期，北美云厂商资本开支持续上修，"
         "300308.SZ 订单能见度延伸至明年下半年，毛利率维持高位。"
     )
     text_res = bot.handle_owner_message(text=long_note, ctx=ctx_fallback)
     assert text_res["intent"] == "research_intake"
     assert text_res["intake_kind"] == "text"
+    assert "/rwb 入库" not in Path(text_res["dropped_file"]).read_text(encoding="utf-8")
     assert text_res["report"]["ingested_files"] == 1
 
-    # PDF attachment (with mocked extract_pdf_local so no pdfplumber dependency is required)
+    # PDF attachment (direct file drop still routes to research_intake without needing /rwb text)
     pdf_res = bot.handle_owner_message(
-        text="请入库这份研报",
+        text="ai_compute_deep.pdf",
         ctx=ctx_fallback,
         attachment_name="ai_compute_deep.pdf",
         attachment_bytes=b"%PDF-1.4\n%fake-pdf-payload\n%%EOF\n",
@@ -909,13 +961,51 @@ def test_regression_zero_price_commands_do_not_crash_or_write_zero_to_journal(
             http_client=offline_client,
         )
         # Must not crash WS handler with uncaught ValueError("stop_loss_price_must_be_positive")
-        res_stop_zero = bot.handle_owner_message(text="改止损 600519 0", ctx=ctx)
-        assert res_stop_zero["intent"] in {"help", "journal_update_stop"}
+        res_stop_zero = bot.handle_owner_message(text="/rwb stop 600519 0", ctx=ctx)
+        assert res_stop_zero["intent"] == "invalid_command"
+        assert res_stop_zero["error_code"] == "RWB_INVALID_STOP_PRICE"
 
         # Must not persist 0.0 buy/sell/stop_loss_price entries
-        bot.handle_owner_message(text="买 600519 0", ctx=ctx, event_id="e_zero_buy")
-        bot.handle_owner_message(text="买 600519 1500 止损 0", ctx=ctx, event_id="e_zero_stop")
-        bot.handle_owner_message(text="卖 600519 0", ctx=ctx, event_id="e_zero_sell")
+        res_buy_zero = bot.handle_owner_message(
+            text="/rwb buy 600519 0", ctx=ctx, event_id="e_zero_buy"
+        )
+        assert res_buy_zero["intent"] == "invalid_command"
+        res_stop_inline_zero = bot.handle_owner_message(
+            text="/rwb buy 600519 1500 --stop=0", ctx=ctx, event_id="e_zero_stop"
+        )
+        assert res_stop_inline_zero["intent"] == "invalid_command"
+        res_sell_zero = bot.handle_owner_message(
+            text="/rwb sell 600519 0", ctx=ctx, event_id="e_zero_sell"
+        )
+        assert res_sell_zero["intent"] == "invalid_command"
+
+        # Invalid actions, missing args, unexpected args, control chars & >16000 chars fail closed
+        assert (
+            bot.handle_owner_message(text="/rwb unknown_action", ctx=ctx)["error_code"]
+            == "RWB_COMMAND_UNKNOWN_ACTION"
+        )
+        assert (
+            bot.handle_owner_message(text="/rwb stock", ctx=ctx)["error_code"]
+            == "RWB_COMMAND_MISSING_ARG"
+        )
+        assert (
+            bot.handle_owner_message(text="/rwb brief extra", ctx=ctx)["error_code"]
+            == "RWB_COMMAND_UNEXPECTED_ARGS"
+        )
+        assert (
+            bot.handle_owner_message(text="/rwb intake", ctx=ctx)["error_code"]
+            == "RWB_COMMAND_MISSING_ARG"
+        )
+        assert (
+            bot.handle_owner_message(text="/rwb intake hello\x00world", ctx=ctx)["error_code"]
+            == "RWB_FEISHU_CONTROL_CHAR_REJECTED"
+        )
+        assert (
+            bot.handle_owner_message(text="/rwb intake " + ("a" * 16_001), ctx=ctx)["error_code"]
+            == "RWB_FEISHU_MESSAGE_TOO_LONG"
+        )
+        # Prefix boundary: `/rwbfoo` is NOT `/rwb` namespace -> silently ignored
+        assert bot.handle_owner_message(text="/rwbfoo brief", ctx=ctx)["intent"] == "ignored"
 
     with sqlite3.connect(lake / "lake" / "research.sqlite3") as conn:
         count = conn.execute("SELECT COUNT(*) FROM trade_decision_journal").fetchone()[0]
@@ -1047,13 +1137,13 @@ def test_regression_closed_position_stop_loss_rejected_even_within_same_second(
             http_client=offline_client,
         )
         buy_res = bot.handle_owner_message(
-            text="买 600519 1500 止损 1350", ctx=ctx, event_id="e_b1"
+            text="/rwb 买 600519 1500 止损 1350", ctx=ctx, event_id="e_b1"
         )
         assert buy_res["record"]["action"] == "buy"
 
-        sell_res = bot.handle_owner_message(text="卖 600519 1600", ctx=ctx, event_id="e_s1")
+        sell_res = bot.handle_owner_message(text="/rwb 卖 600519 1600", ctx=ctx, event_id="e_s1")
         assert sell_res["record"]["action"] == "sell"
 
-        upd_res = bot.handle_owner_message(text="改止损 600519 1400", ctx=ctx, event_id="e_u1")
+        upd_res = bot.handle_owner_message(text="/rwb 改止损 600519 1400", ctx=ctx, event_id="e_u1")
         assert upd_res["update"]["updated"] is False
         assert upd_res["update"]["reason"] == "position_already_closed"
