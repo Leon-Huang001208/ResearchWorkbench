@@ -29648,6 +29648,7 @@ Imports:
 - `hmac`
 - `httpx`
 - `json`
+- `math`
 - `os`
 - `pathlib`
 - `re`
@@ -29660,8 +29661,9 @@ Imports:
 - `tempfile`
 - `time`
 - `typing`
+- `unicodedata`
 - `urllib.parse`
-- `websockets`
+- ... 1 more
 
 Classes:
 - `Pbbp2Header`
@@ -29702,6 +29704,8 @@ Functions:
 - `is_authorized_owner`
   - Fail-closed constant-time verification that sender open_id equals bound_open_id.
 - `_resolve_symbol_from_token`
+- `_parse_positive_float`
+- `_invalid_command`
 - `parse_bot_command`
 - `_fetch_pit_insights`
   - Query local RWB 8088 `/api/research/assets/pit-insights` with pure-stdlib fallback.

@@ -7,17 +7,21 @@ Features:
 - Strict credential hygiene: reads `~/.research-workbench/secrets/feishu_app.json`
   (verifying regular file & `0600` permissions; overrideable via `RWB_FEISHU_CONFIG_PATH` /
   `--config`), never logs or prints `app_secret` or tenant tokens.
-- Strict Owner-Only Gate: verifies `event.sender.sender_id.open_id == bound_open_id`
-  before parsing or executing any command; non-owner messages are rejected & ignored.
-- 4 Natural-Language Command Handlers:
-  1. Stock Diagnosis (`300308`, `中际旭创怎么样`, `查 600519`) via 8088 HTTP with
-     pure-stdlib `pit_diagnose_stock()` fallback.
-  2. Allocation & Frameworks (`周报`, `现在仓位`, `框架`) via `pit_allocate()` &
-     `pit_dynamic_frameworks()`.
-  3. Position & Stop-Loss CRUD (`买 300308 120 止损 108`, `改止损 600519 1450`,
-     `卖 600519 1580`, `持仓`) via `TradeDecisionJournal` + locked SQLite `stop_loss_price` update.
-  4. Research Intake (URL, long text >= 40 chars, or PDF attachment) via atomic drop
-     into `<wiki_root>/00-intake/hotfolder/` + `HotFolderIntakePipeline.scan_once()`.
+- Strict Owner-Only & P2P Gate: verifies `chat_type == "p2p"` and
+  `event.sender.sender_id.open_id == bound_open_id` before parsing or executing any command;
+  non-owner or non-p2p messages are rejected & ignored.
+- Strict `/rwb <action>` Namespace Isolation (zero collision with `/chief`, `/任务`, or chat):
+  - Text messages not starting with `/rwb` are silently ignored (zero reply, zero intake).
+  - Unknown `/rwb <action>` or malformed arguments fail closed with an explicit error code and
+    usage hint.
+  - Direct PDF file attachments in owner P2P chat route straight to `research_intake`.
+  - Bilingual actions:
+    1. `/rwb stock|查 <代码/简称>` — PIT 7-dim diagnosis (`8088` HTTP + `pit_diagnose_stock` fallback).
+    2. `/rwb brief|周报` — Weekly macro allocation & dynamic evergreen frameworks.
+    3. `/rwb positions|持仓`, `/rwb buy|买 <标的> <价> [--stop|止损 <价>]`,
+       `/rwb stop|改止损 <标的> <价>`, `/rwb sell|卖 <标的> [价]` — Trade journal CRUD.
+    4. `/rwb intake|入库 <链接或正文>` (or direct PDF file) — Hot-folder intake into Research Wiki.
+    5. `/rwb` / `/rwb help|帮助` — Command menu.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import sqlite3
@@ -34,6 +39,7 @@ import stat
 import sys
 import tempfile
 import time
+import unicodedata
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -77,17 +83,81 @@ FEISHU_WS_ENDPOINT_URL = "https://open.feishu.cn/callback/ws/endpoint"
 FEISHU_TOKEN_URL = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal"
 FEISHU_API_BASE_URL = "https://open.feishu.cn/open-apis"
 
+COMMAND_NAMESPACE = "/rwb"
+MAX_MESSAGE_TEXT_LENGTH = 16_000
+
 _CODE_6_RE = re.compile(
     r"(?<!\d)(60\d{4}|688\d{3}|00\d{4}|30\d{4}|92\d{4})(?:\.(?:SH|SZ|BJ))?(?!\d)", re.IGNORECASE
 )
 _URL_RE = re.compile(r"https?://[^\s<>\"'）】]+", re.IGNORECASE)
-_BUY_RE = re.compile(
-    r"^(?:买入|买|建仓)\s+([^\s]+)\s+(\d+(?:\.\d+)?)(?:\s*(?:元|块)?\s*(?:止损|止损价)\s*(\d+(?:\.\d+)?))?$"
+_CONTROL_CHAR_RE = re.compile(r"[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]")
+_ACTION_SPLIT_RE = re.compile(r"^(\S+)(?:[\s]+([\s\S]*))?$")
+_INLINE_STOP_RE = re.compile(r"^(?:--stop|-s|止损价|止损)[=:](.+)$", re.IGNORECASE)
+
+_ACTION_ALIASES: dict[str, str] = {
+    "help": "help",
+    "h": "help",
+    "?": "help",
+    "帮助": "help",
+    "菜单": "help",
+    "指令": "help",
+    "stock": "stock",
+    "s": "stock",
+    "查": "stock",
+    "查询": "stock",
+    "个股": "stock",
+    "诊断": "stock",
+    "brief": "brief",
+    "alloc": "brief",
+    "allocation": "brief",
+    "周报": "brief",
+    "配置": "brief",
+    "仓位": "brief",
+    "框架": "brief",
+    "土壤": "brief",
+    "positions": "positions",
+    "pos": "positions",
+    "journal": "positions",
+    "list": "positions",
+    "持仓": "positions",
+    "账本": "positions",
+    "我的持仓": "positions",
+    "buy": "buy",
+    "b": "buy",
+    "买": "buy",
+    "买入": "buy",
+    "建仓": "buy",
+    "stop": "stop",
+    "sl": "stop",
+    "改止损": "stop",
+    "止损": "stop",
+    "调整止损": "stop",
+    "更新止损": "stop",
+    "sell": "sell",
+    "卖": "sell",
+    "卖出": "sell",
+    "平仓": "sell",
+    "intake": "intake",
+    "in": "intake",
+    "入库": "intake",
+    "研报": "intake",
+    "收集": "intake",
+}
+
+_STOP_FLAG_TOKENS = {"--stop", "-s", "止损", "止损价"}
+
+RWB_HELP_TEXT = (
+    "【RWB 个人投研助手指令（固定 `/rwb <动作>` 前缀）】\n"
+    "1. 个股诊断：`/rwb stock 300308` 或 `/rwb 查 中际旭创`\n"
+    "2. 周报/配置/框架：`/rwb brief` 或 `/rwb 周报`\n"
+    "3. 查看持仓：`/rwb positions` 或 `/rwb 持仓`\n"
+    "4. 买入建仓：`/rwb buy 300308 120 --stop 108` 或 `/rwb 买 300308 120 止损 108`\n"
+    "5. 修改止损：`/rwb stop 600519 1450` 或 `/rwb 改止损 600519 1450`\n"
+    "6. 卖出平仓：`/rwb sell 600519 1580` 或 `/rwb 卖 600519`\n"
+    "7. 研报入库：`/rwb intake <链接或研报正文>` 或直接发送 PDF 文件\n"
+    "8. 查看帮助：`/rwb` 或 `/rwb help`\n"
+    "提示：非 `/rwb` 开头的普通聊天或 `/chief` 等其他指令会被静默忽略。"
 )
-_SELL_RE = re.compile(r"^(?:卖出|卖|平仓)\s+([^\s]+)(?:\s+(\d+(?:\.\d+)?))?$")
-_UPDATE_STOP_RE = re.compile(r"^(?:改止损|调整止损|更新止损|止损)\s+([^\s]+)\s+(\d+(?:\.\d+)?)$")
-_STOCK_QUERY_PREFIX_RE = re.compile(r"^(?:查|诊断|看看|分析|问下|问一下)\s+(.+)$")
-_STOCK_QUERY_SUFFIX_RE = re.compile(r"^(.+?)\s*(?:怎么样|如何|能买吗|怎么看|诊断|分析)[？?！!。]*$")
 
 
 # ---------------------------------------------------------------------------
@@ -479,7 +549,7 @@ class BoundedIdCache:
 
 
 # ---------------------------------------------------------------------------
-# Natural-Language Command Parsing & Handlers
+# Strict `/rwb <action>` Command Parsing & Handlers
 # ---------------------------------------------------------------------------
 
 
@@ -515,14 +585,47 @@ def _resolve_symbol_from_token(token: str, db_path: Path) -> str | None:
     return None
 
 
+def _parse_positive_float(token: str) -> float | None:
+    normalized = unicodedata.normalize("NFKC", str(token or "")).strip()
+    if not normalized:
+        return None
+    try:
+        value = float(normalized)
+    except ValueError:
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return value
+
+
 @dataclass(frozen=True)
 class ParsedCommand:
-    intent: str  # stock_diagnose | allocation_brief | journal_buy | journal_sell | journal_update_stop | journal_list | research_intake | help
+    intent: str  # stock_diagnose | allocation_brief | journal_buy | journal_sell | journal_update_stop | journal_list | research_intake | help | invalid_command | ignored
     raw_text: str
+    action: str = ""
     symbol: str = ""
     price: float | None = None
     stop_loss_price: float | None = None
     intake_kind: str = ""  # url | text | pdf
+    content_text: str = ""
+    error_code: str = ""
+    error_message: str = ""
+
+
+def _invalid_command(
+    raw_text: str,
+    *,
+    action: str = "",
+    error_code: str,
+    error_message: str,
+) -> ParsedCommand:
+    return ParsedCommand(
+        intent="invalid_command",
+        raw_text=raw_text,
+        action=action,
+        error_code=error_code,
+        error_message=error_message,
+    )
 
 
 def parse_bot_command(
@@ -531,80 +634,300 @@ def parse_bot_command(
     db_path: Path,
     has_pdf_attachment: bool = False,
 ) -> ParsedCommand:
-    cleaned = " ".join(str(text or "").strip().splitlines()).strip()
-    raw_stripped = str(text or "").strip()
+    raw_input = str(text or "")
+    raw_stripped = raw_input.strip()
 
     if has_pdf_attachment:
-        return ParsedCommand(intent="research_intake", raw_text=raw_stripped, intake_kind="pdf")
+        return ParsedCommand(
+            intent="research_intake",
+            raw_text=raw_stripped,
+            action="intake",
+            intake_kind="pdf",
+            content_text=raw_stripped,
+        )
 
-    if not cleaned:
-        return ParsedCommand(intent="help", raw_text="")
+    if not raw_stripped:
+        return ParsedCommand(intent="ignored", raw_text="")
 
-    # 1. Position & Stop-Loss CRUD
-    if cleaned in {"持仓", "我的持仓", "查看持仓", "仓位列表", "账本"}:
-        return ParsedCommand(intent="journal_list", raw_text=cleaned)
+    # Normalize leading command prefix (supports full-width `／rwb` & case-insensitive `/RWB`)
+    # while keeping the remaining payload verbatim for URLs/research notes.
+    trimmed_orig = raw_input.lstrip()
+    prefix_nfkc = unicodedata.normalize("NFKC", trimmed_orig[: len(COMMAND_NAMESPACE)]).lower()
+    has_prefix_boundary = len(trimmed_orig) == len(COMMAND_NAMESPACE) or (
+        len(trimmed_orig) > len(COMMAND_NAMESPACE)
+        and trimmed_orig[len(COMMAND_NAMESPACE)].isspace()
+    )
+    if prefix_nfkc != COMMAND_NAMESPACE or not has_prefix_boundary:
+        return ParsedCommand(intent="ignored", raw_text=raw_stripped)
 
-    m_stop = _UPDATE_STOP_RE.match(cleaned)
-    if m_stop:
-        sym = _resolve_symbol_from_token(m_stop.group(1), db_path)
-        if sym:
-            return ParsedCommand(
-                intent="journal_update_stop",
-                raw_text=cleaned,
-                symbol=sym,
-                stop_loss_price=float(m_stop.group(2)),
+    if len(raw_input) > MAX_MESSAGE_TEXT_LENGTH:
+        return _invalid_command(
+            raw_stripped[:200],
+            error_code="RWB_FEISHU_MESSAGE_TOO_LONG",
+            error_message=f"指令长度超过上限（最多 {MAX_MESSAGE_TEXT_LENGTH} 字符）。",
+        )
+    if _CONTROL_CHAR_RE.search(raw_input):
+        return _invalid_command(
+            raw_stripped[:200],
+            error_code="RWB_FEISHU_CONTROL_CHAR_REJECTED",
+            error_message="指令包含非法控制字符，已拒绝执行。",
+        )
+
+    rest = trimmed_orig[len(COMMAND_NAMESPACE) :].strip()
+    if not rest:
+        return ParsedCommand(intent="help", raw_text=raw_stripped, action="help")
+
+    m_action = _ACTION_SPLIT_RE.match(rest)
+    if not m_action:
+        return ParsedCommand(intent="help", raw_text=raw_stripped, action="help")
+
+    raw_action = m_action.group(1)
+    body = (m_action.group(2) or "").strip()
+    action_key = unicodedata.normalize("NFKC", raw_action).lower()
+    canonical = _ACTION_ALIASES.get(action_key)
+
+    if canonical is None:
+        return _invalid_command(
+            raw_stripped,
+            action=action_key,
+            error_code="RWB_COMMAND_UNKNOWN_ACTION",
+            error_message=(
+                f"未知动作 `{raw_action}`。\n"
+                "可用动作：`stock/查`、`brief/周报`、`positions/持仓`、`buy/买`、`stop/改止损`、`sell/卖`、`intake/入库`、`help/帮助`。"
+            ),
+        )
+
+    if canonical == "help":
+        return ParsedCommand(intent="help", raw_text=raw_stripped, action="help")
+
+    if canonical == "brief":
+        if body:
+            return _invalid_command(
+                raw_stripped,
+                action="brief",
+                error_code="RWB_COMMAND_UNEXPECTED_ARGS",
+                error_message="`/rwb brief` 不接受额外参数。示例：`/rwb brief` 或 `/rwb 周报`。",
             )
+        return ParsedCommand(intent="allocation_brief", raw_text=raw_stripped, action="brief")
 
-    m_buy = _BUY_RE.match(cleaned)
-    if m_buy:
-        sym = _resolve_symbol_from_token(m_buy.group(1), db_path)
-        if sym:
-            return ParsedCommand(
-                intent="journal_buy",
-                raw_text=cleaned,
-                symbol=sym,
-                price=float(m_buy.group(2)),
-                stop_loss_price=float(m_buy.group(3)) if m_buy.group(3) else None,
+    if canonical == "positions":
+        if body:
+            return _invalid_command(
+                raw_stripped,
+                action="positions",
+                error_code="RWB_COMMAND_UNEXPECTED_ARGS",
+                error_message="`/rwb positions` 不接受额外参数。示例：`/rwb positions` 或 `/rwb 持仓`。",
             )
+        return ParsedCommand(intent="journal_list", raw_text=raw_stripped, action="positions")
 
-    m_sell = _SELL_RE.match(cleaned)
-    if m_sell:
-        sym = _resolve_symbol_from_token(m_sell.group(1), db_path)
-        if sym:
-            return ParsedCommand(
-                intent="journal_sell",
-                raw_text=cleaned,
-                symbol=sym,
-                price=float(m_sell.group(2)) if m_sell.group(2) else None,
+    if canonical == "stock":
+        tokens = body.split()
+        if not tokens:
+            return _invalid_command(
+                raw_stripped,
+                action="stock",
+                error_code="RWB_COMMAND_MISSING_ARG",
+                error_message="缺少股票代码或简称。示例：`/rwb stock 300308` 或 `/rwb 查 中际旭创`。",
             )
+        if len(tokens) > 1:
+            return _invalid_command(
+                raw_stripped,
+                action="stock",
+                error_code="RWB_COMMAND_INVALID_ARGS",
+                error_message="`/rwb stock` 仅接受单个股票代码或简称。示例：`/rwb stock 300308`。",
+            )
+        sym = _resolve_symbol_from_token(tokens[0], db_path)
+        if not sym:
+            return _invalid_command(
+                raw_stripped,
+                action="stock",
+                error_code="RWB_SYMBOL_NOT_FOUND",
+                error_message=f"未识别到 A 股标的 `{tokens[0]}`，请使用 6 位代码或标准简称（如 `/rwb stock 300308`）。",
+            )
+        return ParsedCommand(
+            intent="stock_diagnose",
+            raw_text=raw_stripped,
+            action="stock",
+            symbol=sym,
+        )
 
-    # 2. Allocation / Frameworks (keep short so long research notes fall through to intake)
-    if len(cleaned) <= 24 and any(
-        kw in cleaned for kw in ("周报", "现在仓位", "大类配置", "配置", "框架", "土壤")
-    ):
-        return ParsedCommand(intent="allocation_brief", raw_text=cleaned)
+    if canonical == "buy":
+        tokens = body.split()
+        if len(tokens) < 2:
+            return _invalid_command(
+                raw_stripped,
+                action="buy",
+                error_code="RWB_COMMAND_MISSING_ARG",
+                error_message=(
+                    "参数不足。用法：`/rwb buy <代码或简称> <买入价> [--stop <止损价>]`\n"
+                    "示例：`/rwb buy 300308 120 --stop 108` 或 `/rwb 买 300308 120 止损 108`。"
+                ),
+            )
+        sym = _resolve_symbol_from_token(tokens[0], db_path)
+        if not sym:
+            return _invalid_command(
+                raw_stripped,
+                action="buy",
+                error_code="RWB_SYMBOL_NOT_FOUND",
+                error_message=f"未识别到 A 股标的 `{tokens[0]}`。示例：`/rwb buy 300308 120 --stop 108`。",
+            )
+        price = _parse_positive_float(tokens[1])
+        if price is None:
+            return _invalid_command(
+                raw_stripped,
+                action="buy",
+                error_code="RWB_INVALID_PRICE",
+                error_message="买入价格必须为大于 0 的数字。示例：`/rwb buy 300308 120 --stop 108`。",
+            )
+        stop_loss_price: float | None = None
+        extra = tokens[2:]
+        if len(extra) == 1:
+            m_inline = _INLINE_STOP_RE.match(unicodedata.normalize("NFKC", extra[0]))
+            if not m_inline:
+                return _invalid_command(
+                    raw_stripped,
+                    action="buy",
+                    error_code="RWB_COMMAND_INVALID_ARGS",
+                    error_message=(
+                        f"无法解析附加参数 `{extra[0]}`。用法：`/rwb buy 300308 120 --stop 108` "
+                        "或 `/rwb 买 300308 120 止损 108`。"
+                    ),
+                )
+            stop_loss_price = _parse_positive_float(m_inline.group(1))
+            if stop_loss_price is None:
+                return _invalid_command(
+                    raw_stripped,
+                    action="buy",
+                    error_code="RWB_INVALID_STOP_PRICE",
+                    error_message="止损价必须为大于 0 的数字。示例：`/rwb buy 300308 120 --stop 108`。",
+                )
+        elif len(extra) == 2:
+            flag_norm = unicodedata.normalize("NFKC", extra[0]).lower()
+            if flag_norm not in _STOP_FLAG_TOKENS:
+                return _invalid_command(
+                    raw_stripped,
+                    action="buy",
+                    error_code="RWB_COMMAND_INVALID_ARGS",
+                    error_message=(
+                        f"不支持的选项 `{extra[0]}`，止损请使用 `--stop` 或 `止损`。"
+                        "示例：`/rwb buy 300308 120 --stop 108`。"
+                    ),
+                )
+            stop_loss_price = _parse_positive_float(extra[1])
+            if stop_loss_price is None:
+                return _invalid_command(
+                    raw_stripped,
+                    action="buy",
+                    error_code="RWB_INVALID_STOP_PRICE",
+                    error_message="止损价必须为大于 0 的数字。示例：`/rwb buy 300308 120 --stop 108`。",
+                )
+        elif len(extra) > 2:
+            return _invalid_command(
+                raw_stripped,
+                action="buy",
+                error_code="RWB_COMMAND_INVALID_ARGS",
+                error_message="`/rwb buy` 参数过多。示例：`/rwb buy 300308 120 --stop 108`。",
+            )
+        return ParsedCommand(
+            intent="journal_buy",
+            raw_text=raw_stripped,
+            action="buy",
+            symbol=sym,
+            price=price,
+            stop_loss_price=stop_loss_price,
+        )
 
-    # 3. Research Intake (URL or long text >= 40 chars)
-    if _URL_RE.search(raw_stripped):
-        return ParsedCommand(intent="research_intake", raw_text=raw_stripped, intake_kind="url")
-    if len(raw_stripped) >= 40:
-        return ParsedCommand(intent="research_intake", raw_text=raw_stripped, intake_kind="text")
+    if canonical == "stop":
+        tokens = body.split()
+        if len(tokens) != 2:
+            return _invalid_command(
+                raw_stripped,
+                action="stop",
+                error_code="RWB_COMMAND_INVALID_ARGS",
+                error_message="用法：`/rwb stop <代码或简称> <新止损价>`（或 `/rwb 改止损 600519 1450`）。",
+            )
+        sym = _resolve_symbol_from_token(tokens[0], db_path)
+        if not sym:
+            return _invalid_command(
+                raw_stripped,
+                action="stop",
+                error_code="RWB_SYMBOL_NOT_FOUND",
+                error_message=f"未识别到 A 股标的 `{tokens[0]}`。示例：`/rwb stop 600519 1450`。",
+            )
+        stop_price = _parse_positive_float(tokens[1])
+        if stop_price is None:
+            return _invalid_command(
+                raw_stripped,
+                action="stop",
+                error_code="RWB_INVALID_STOP_PRICE",
+                error_message="止损价必须为大于 0 的数字。示例：`/rwb stop 600519 1450`。",
+            )
+        return ParsedCommand(
+            intent="journal_update_stop",
+            raw_text=raw_stripped,
+            action="stop",
+            symbol=sym,
+            stop_loss_price=stop_price,
+        )
 
-    # 4. Stock Diagnosis
-    candidate_token = cleaned
-    m_pref = _STOCK_QUERY_PREFIX_RE.match(cleaned)
-    if m_pref:
-        candidate_token = m_pref.group(1).strip()
-    else:
-        m_suff = _STOCK_QUERY_SUFFIX_RE.match(cleaned)
-        if m_suff:
-            candidate_token = m_suff.group(1).strip()
+    if canonical == "sell":
+        tokens = body.split()
+        if len(tokens) not in {1, 2}:
+            return _invalid_command(
+                raw_stripped,
+                action="sell",
+                error_code="RWB_COMMAND_INVALID_ARGS",
+                error_message="用法：`/rwb sell <代码或简称> [卖出价]`（或 `/rwb 卖 600519 1580`）。",
+            )
+        sym = _resolve_symbol_from_token(tokens[0], db_path)
+        if not sym:
+            return _invalid_command(
+                raw_stripped,
+                action="sell",
+                error_code="RWB_SYMBOL_NOT_FOUND",
+                error_message=f"未识别到 A 股标的 `{tokens[0]}`。示例：`/rwb sell 600519 1580`。",
+            )
+        sell_price: float | None = None
+        if len(tokens) == 2:
+            sell_price = _parse_positive_float(tokens[1])
+            if sell_price is None:
+                return _invalid_command(
+                    raw_stripped,
+                    action="sell",
+                    error_code="RWB_INVALID_PRICE",
+                    error_message="卖出价格必须为大于 0 的数字（或省略价格）。示例：`/rwb sell 600519 1580`。",
+                )
+        return ParsedCommand(
+            intent="journal_sell",
+            raw_text=raw_stripped,
+            action="sell",
+            symbol=sym,
+            price=sell_price,
+        )
 
-    sym = _resolve_symbol_from_token(candidate_token, db_path)
-    if sym:
-        return ParsedCommand(intent="stock_diagnose", raw_text=cleaned, symbol=sym)
+    if canonical == "intake":
+        if not body:
+            return _invalid_command(
+                raw_stripped,
+                action="intake",
+                error_code="RWB_COMMAND_MISSING_ARG",
+                error_message="缺少入库内容。用法：`/rwb intake <链接或研报正文>`，或直接发送 PDF 文件。",
+            )
+        kind = "url" if _URL_RE.search(body) else "text"
+        return ParsedCommand(
+            intent="research_intake",
+            raw_text=raw_stripped,
+            action="intake",
+            intake_kind=kind,
+            content_text=body,
+        )
 
-    return ParsedCommand(intent="help", raw_text=cleaned)
+    return _invalid_command(
+        raw_stripped,
+        action=action_key,
+        error_code="RWB_COMMAND_UNSUPPORTED",
+        error_message="指令未受支持，发送 `/rwb help` 查看可用指令。",
+    )
 
 
 class _ScopedLakeEnv:
@@ -849,6 +1172,26 @@ def handle_owner_message(
     has_pdf = bool(attachment_bytes and (attachment_name or "").lower().endswith(".pdf"))
     cmd = parse_bot_command(text, db_path=ctx.db_path, has_pdf_attachment=has_pdf)
 
+    if cmd.intent == "ignored":
+        return {
+            "intent": "ignored",
+            "should_reply": False,
+            "reply_text": "",
+        }
+
+    if cmd.intent == "invalid_command":
+        return {
+            "intent": "invalid_command",
+            "status": "rejected",
+            "action": cmd.action,
+            "error_code": cmd.error_code,
+            "reply_text": (
+                f"【指令错误 · {cmd.error_code}】\n"
+                f"{cmd.error_message}\n\n"
+                "发送 `/rwb help` 查看完整指令。"
+            ),
+        }
+
     if cmd.intent == "stock_diagnose":
         data, source = _fetch_pit_insights(
             cmd.symbol,
@@ -889,7 +1232,7 @@ def handle_owner_message(
         if not items:
             return {
                 "intent": cmd.intent,
-                "reply_text": "当前交易复盘账本暂无记录。可用 `买 300308 120 止损 108` 录入。",
+                "reply_text": "当前交易复盘账本暂无记录。可用 `/rwb buy 300308 120 --stop 108` 录入。",
                 "items": [],
             }
         lines = [f"【个人持仓与决策账本】最近 {min(10, len(items))} 条："]
@@ -910,7 +1253,7 @@ def handle_owner_message(
                 "status": "rejected",
                 "symbol": cmd.symbol,
                 "reason": "price_must_be_positive",
-                "reply_text": "买入价格必须大于 0（例如：买 300308 120 止损 108）。",
+                "reply_text": "买入价格必须大于 0（例如：`/rwb buy 300308 120 --stop 108`）。",
             }
         if cmd.intent == "journal_sell" and cmd.price is not None and cmd.price <= 0:
             return {
@@ -918,7 +1261,7 @@ def handle_owner_message(
                 "status": "rejected",
                 "symbol": cmd.symbol,
                 "reason": "price_must_be_positive",
-                "reply_text": "卖出价格必须大于 0（或省略价格，例如：卖 600519 1580）。",
+                "reply_text": "卖出价格必须大于 0（或省略价格，例如：`/rwb sell 600519 1580`）。",
             }
         if cmd.stop_loss_price is not None and cmd.stop_loss_price <= 0:
             return {
@@ -926,7 +1269,7 @@ def handle_owner_message(
                 "status": "rejected",
                 "symbol": cmd.symbol,
                 "reason": "stop_loss_price_must_be_positive",
-                "reply_text": "止损价必须大于 0（例如：买 300308 120 止损 108）。",
+                "reply_text": "止损价必须大于 0（例如：`/rwb buy 300308 120 --stop 108`）。",
             }
         if ctx.dry_run:
             return {
@@ -982,7 +1325,7 @@ def handle_owner_message(
                 "status": "rejected",
                 "symbol": cmd.symbol,
                 "reason": "stop_loss_price_must_be_positive",
-                "reply_text": "止损价必须大于 0（例如：改止损 600519 1450）。",
+                "reply_text": "止损价必须大于 0（例如：`/rwb stop 600519 1450`）。",
             }
         if ctx.dry_run:
             return {
@@ -1018,7 +1361,8 @@ def handle_owner_message(
                 "reply_text": f"[DRY-RUN] 计划投递 {cmd.intake_kind} 至 {ctx.hot_folder}",
             }
         ts = datetime.now(tz=UTC).strftime("%Y%m%dT%H%M%SZ")
-        digest = hashlib.sha256(attachment_bytes or cmd.raw_text.encode("utf-8")).hexdigest()[:10]
+        intake_body = cmd.content_text or cmd.raw_text
+        digest = hashlib.sha256(attachment_bytes or intake_body.encode("utf-8")).hexdigest()[:10]
         if cmd.intake_kind == "pdf" and attachment_bytes is not None:
             safe_name = Path(attachment_name or f"feishu_{ts}_{digest}.pdf").name
             if not safe_name.lower().endswith(".pdf"):
@@ -1034,7 +1378,7 @@ def handle_owner_message(
                 f"# 飞书投研速递 ({utc_today_str()})\n\n"
                 f"- **采集时间**: `{ts}`\n"
                 f"- **类型**: `{cmd.intake_kind}`\n\n"
-                f"{cmd.raw_text}\n"
+                f"{intake_body}\n"
             ).encode()
             dropped = _atomic_drop_hotfolder_file(
                 ctx.hot_folder,
@@ -1073,14 +1417,7 @@ def handle_owner_message(
             "reply_text": reply,
         }
 
-    help_text = (
-        "支持指令：\n"
-        "1. 查个股：`300308`、`中际旭创怎么样`、`查 600519`\n"
-        "2. 查配置/框架：`周报`、`现在仓位`、`框架`\n"
-        "3. 持仓与止损：`买 300308 120 止损 108`、`改止损 600519 1450`、`卖 600519 1580`、`持仓`\n"
-        "4. 研报入库：直接发送链接、>=40字长文或 PDF 文件"
-    )
-    return {"intent": "help", "reply_text": help_text}
+    return {"intent": "help", "reply_text": RWB_HELP_TEXT}
 
 
 # ---------------------------------------------------------------------------
@@ -1335,10 +1672,36 @@ class FeishuPersonalWsBot:
         if event_type and event_type != "im.message.receive_v1":
             return {"status": "ignored_event_type", "handled": False, "event_type": event_type}
 
+        chat_type = str(message.get("chat_type") or "").strip().lower()
+        if chat_type != "p2p":
+            log.warning(
+                "feishu_bot_rejected_non_p2p",
+                chat_type=chat_type or "missing",
+                event_id=event_id,
+            )
+            return {
+                "status": "rejected_non_p2p",
+                "handled": False,
+                "chat_type": chat_type or "missing",
+            }
+
         msg_type, text, file_key = _extract_message_text(message)
+        if msg_type not in {"text", "post", "file"}:
+            return {
+                "status": "ignored_message_type",
+                "handled": False,
+                "message_type": msg_type,
+            }
+
         attachment_bytes: bytes | None = None
         attachment_name: str | None = None
-        if msg_type == "file" and file_key and message_id and text.lower().endswith(".pdf"):
+        if msg_type == "file":
+            if not (file_key and message_id and text.lower().endswith(".pdf")):
+                return {
+                    "status": "ignored_non_pdf_file",
+                    "handled": False,
+                    "file_name": text,
+                }
             attachment_name = text
             attachment_bytes = await self.api_client.download_message_file(
                 message_id=message_id,
@@ -1353,11 +1716,16 @@ class FeishuPersonalWsBot:
             attachment_bytes=attachment_bytes,
             event_id=event_id,
         )
+        if result.get("intent") == "ignored" or result.get("should_reply") is False:
+            return {"status": "ignored_non_rwb", "handled": False, **result}
+
         if send_reply and not self.ctx.dry_run:
-            await self.api_client.reply_text(
-                text=str(result.get("reply_text") or ""),
-                reply_to_message_id=message_id or None,
-            )
+            reply_text = str(result.get("reply_text") or "").strip()
+            if reply_text:
+                await self.api_client.reply_text(
+                    text=reply_text,
+                    reply_to_message_id=message_id or None,
+                )
         return {"status": "ok", "handled": True, **result}
 
     async def handle_ws_frame(self, raw_bytes: bytes, ws: Any) -> dict[str, Any]:
