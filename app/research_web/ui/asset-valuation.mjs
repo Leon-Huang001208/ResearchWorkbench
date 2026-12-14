@@ -116,11 +116,12 @@ export function createValuationController({ request = (...args) => fetch(...args
 
 export function bindValuationLifecycle(controller, route, win = window, doc = document) {
   if (!globalThis.__RWB_ACCOUNT__ || globalThis.__RWB_ACCOUNT__.primary) return;
+  const key = `rwb-session${globalThis.__RWB_BASE_PATH__ || ''}`;
   let channel;
   function listen() {
     if (!win.BroadcastChannel || channel) return;
     try {
-      channel = new win.BroadcastChannel(`rwb-session${globalThis.__RWB_BASE_PATH__ || ''}`);
+      channel = new win.BroadcastChannel(key);
       channel.onmessage = event => {
         if (event.data === 'invalidate') controller.clear();
       };
@@ -132,6 +133,13 @@ export function bindValuationLifecycle(controller, route, win = window, doc = do
   }
   listen();
   win.addEventListener('rwb-session-invalidated', controller.clear);
+  win.addEventListener('storage', event => {
+    if (event.key === key && event.newValue === 'invalidate') controller.clear();
+  });
+  // Storage may be blocked or full even when the API exists.
+  win.addEventListener('blur', () => {
+    if (!channel && controller.getSnapshot()?.mode === 'personal') controller.clear();
+  });
   win.addEventListener('pagehide', () => {
     controller.clear();
     channel?.close();

@@ -271,3 +271,46 @@ test('visibility restore clears old values and stays closed on same-user session
     delete globalThis.__RWB_ACCOUNT__;
   }
 });
+
+for (const capability of ['available', 'missing', 'throws']) {
+  test(`fixed storage signal clears personal result across windows, BroadcastChannel ${capability}`, async () => {
+    const { notifySessionInvalidated } = await import('../../app/research_web/ui/server/account-api.mjs');
+    const events = {};
+    const { controller, calls } = fixture(() => response('personal'));
+    const receiver = { addEventListener(name, callback) { events[name] = callback; } };
+    if (capability !== 'missing') receiver.BroadcastChannel = class {
+      constructor() { if (capability === 'throws') throw new Error('denied'); }
+    };
+    const route = { page: 'assets', section: 'assets', assetView: 'overview', asset: symbol };
+    const writes = [];
+    const sender = {
+      BroadcastChannel: class { constructor() { throw new Error('unavailable'); } },
+      localStorage: {
+        setItem(key, newValue) { writes.push([key, newValue]); events.storage({ key, newValue }); },
+        removeItem(key) { writes.push([key]); events.storage({ key, newValue: null }); },
+      },
+    };
+    globalThis.__RWB_ACCOUNT__ = { primary: false };
+    globalThis.__RWB_BASE_PATH__ = '/rwb';
+    try {
+      bindValuationLifecycle(controller, () => route, receiver, receiver);
+      await controller.shared(symbol);
+      await controller.personal(symbol);
+      events.storage({ key: 'rwb-session/other', newValue: 'invalidate' });
+      assert.equal(controller.getSnapshot().mode, 'personal');
+      notifySessionInvalidated(sender, '/rwb', () => {});
+      assert.deepEqual(writes, [['rwb-session/rwb', 'invalidate'], ['rwb-session/rwb']]);
+      assert.equal(controller.getSnapshot(), null);
+      assert.equal(calls.length, 2);
+      if (capability !== 'available') {
+        await controller.shared(symbol);
+        await controller.personal(symbol);
+        events.blur();
+        assert.equal(controller.getSnapshot(), null);
+      }
+    } finally {
+      delete globalThis.__RWB_ACCOUNT__;
+      delete globalThis.__RWB_BASE_PATH__;
+    }
+  });
+}

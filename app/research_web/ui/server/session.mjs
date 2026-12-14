@@ -1,4 +1,5 @@
 /** Server-only account entry; never stores a session token in JavaScript storage. */
+import { notifySessionInvalidated } from './account-api.mjs';
 import { mountLegacyAccountMenu } from './account-menu.mjs';
 import { mountLegacyAccountWorkspace } from './account-workspace.mjs';
 import { safeLog } from '../static/core.mjs';
@@ -43,11 +44,7 @@ window.fetch = async (...args) => {
   const valuation = local && ['shared', 'personal'].some(mode => target.pathname === withBase(`/api/server/me/valuation/${mode}`));
   if (local && target.pathname === withBase('/api/server/logout')) {
     window.dispatchEvent?.(new Event('rwb-session-invalidated'));
-    try {
-      const channel = new BroadcastChannel(`rwb-session${basePath}`);
-      channel.postMessage('invalidate');
-      channel.close();
-    } catch { safeLog('session_notification_failed'); }
+    notifySessionInvalidated(window, basePath, safeLog);
   }
   let response;
   if (valuation || (local && isResearchApiPath(target.pathname))) {

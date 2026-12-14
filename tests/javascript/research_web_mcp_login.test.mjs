@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { notifySessionInvalidated } from '../../app/research_web/ui/server/account-api.mjs';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
@@ -16,6 +17,7 @@ async function login(result, failure = false) {
     location: { pathname: '/auth', search: '?return_to=%2Fauthorize%3Fclient_id%3Drwb-codex-native', assign: value => redirects.push(value) },
     document: { getElementById: id => id === 'login-form' ? form : message },
     URLSearchParams,
+    notifySessionInvalidated,
     BroadcastChannel: class {
       constructor(name) { assert.equal(name, 'rwb-session'); }
       postMessage(value) { notices.push(value); }

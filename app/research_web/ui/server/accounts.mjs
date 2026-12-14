@@ -1,5 +1,5 @@
 /** Login stays standalone; old /account links enter the authenticated workspace. */
-import { createAccountAPI, legacyAccountTarget } from './account-api.mjs';
+import { createAccountAPI, legacyAccountTarget, notifySessionInvalidated } from './account-api.mjs';
 import { safeLog } from '../static/core.mjs';
 const rawBasePath = typeof document !== 'undefined' ? (document.querySelector?.('meta[name="rwb-base-path"]')?.getAttribute?.('content') || '') : '';
 const basePath = /^(?:\/[a-z0-9][a-z0-9_-]{0,31}){1,4}$/.test(rawBasePath) ? rawBasePath : '';
@@ -32,13 +32,7 @@ if (target) {
     busy=true; const button=form.querySelector('button[type="submit"]')||form.querySelector('button');button.disabled=true;button.textContent='正在登录…';form.setAttribute('aria-busy','true');message.textContent='正在登录…';
     void (async()=>{
       try {const result=await api('login','POST',{username:form.elements.username.value,password:form.elements.password.value,return_to:new URLSearchParams(location.search).get('return_to')});
-        if (typeof BroadcastChannel === 'function') {
-          try {
-            const channel = new BroadcastChannel(`rwb-session${basePath}`);
-            channel.postMessage('invalidate');
-            channel.close();
-          } catch { safeLog('session_notification_failed'); }
-        }
+        notifySessionInvalidated(globalThis, basePath, safeLog);
         try{sessionStorage.removeItem('rwb.bridge-landing.v1');}catch{}
         location.assign(withBase(result.return_to||'/'));
       }

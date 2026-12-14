@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { notifySessionInvalidated } from '../../app/research_web/ui/server/account-api.mjs';
 import fs from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
@@ -150,7 +151,8 @@ test('server session prefixes fetch, EventSource, stylesheets, and 401 redirects
   }
   assert.equal(JSON.stringify(context.__RWB_ACCOUNT__).includes('a'.repeat(64)), false);
   const messages = [];
-  context.BroadcastChannel = class {
+  context.notifySessionInvalidated = notifySessionInvalidated;
+  window.BroadcastChannel = class {
     constructor(name) { assert.equal(name, 'rwb-session/rwb'); }
     postMessage(value) { messages.push(value); }
     close() {}
