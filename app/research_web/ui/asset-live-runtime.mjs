@@ -2,7 +2,8 @@
  * Live quote polling and keyboard navigation runtime for the Asset/Watchlist hub.
  * Extracted from app.mjs to preserve the 256 KiB static health-check budget.
  */
-import { detectAssetType, isAShareTradingSession, normalizeAssetSymbol } from './asset-datahub.mjs';
+import { detectAssetType, isAShareTradingSession, normalizeAssetSymbol, readRecentAssetSymbols } from './asset-datahub.mjs';
+import { valuationSymbol } from './asset-valuation.mjs';
 import { assetHref } from './asset-navigation.mjs';
 
 export function createAssetLiveRuntime({
@@ -24,9 +25,29 @@ export function createAssetLiveRuntime({
   function isAssetLiveRoute() {
     const r = getState()?.route;
     if (!r) return false;
-    if (r.assetView === 'dossiers') return false;
+    if (valuationSymbol(r) || r.assetView === 'dossiers') return false;
     if (r.page === 'assets') return !/^#\/?assets\/search/i.test(globalThis.location?.hash || '');
     return r.page === 'workbench' && (r.section || 'assets') === 'assets';
+  }
+
+  function loadWatchlistPreview(current, reload) {
+    const wlSymbols = (assetBridge.state.watchlists || []).flatMap((list) =>
+      (list?.items || []).map((item) => item?.asset || item?.symbol).filter(Boolean),
+    );
+    const acct = String(globalThis.__RWB_USER_ID__ || getState()?.account?.id || 'single-user');
+    const recentSymbols = readRecentAssetSymbols(acct);
+    const allSymbols = [...new Set([...wlSymbols, ...recentSymbols])];
+    if (allSymbols.length) {
+      const firstPreview = wlSymbols[0] || recentSymbols[0];
+      void Promise.resolve(assetBridge.assetDataHub.loadWatchlistQuotes?.(allSymbols, { refresh: reload })).finally(() => {
+        if (!current() || getWatchlistBoards?.()?.isBoardsMode?.()) return;
+        const curPreviewSym = assetBridge.assetDataHub.state.previewSymbol;
+        const curPreviewHasBars = Array.isArray(assetBridge.assetDataHub.state.previewBars) && assetBridge.assetDataHub.state.previewBars.length >= 2;
+        if (firstPreview && (!curPreviewSym || !allSymbols.includes(curPreviewSym) || !curPreviewHasBars || reload)) {
+          void assetBridge.assetDataHub.loadPreviewKline?.(firstPreview);
+        }
+      });
+    }
   }
 
   function activeLiveStockSymbol() {
@@ -239,6 +260,7 @@ export function createAssetLiveRuntime({
 
   return {
     isLiveTrading: () => liveQuotePollingEnabled && isAShareTradingSession(),
+    loadWatchlistPreview,
     snapshotAssetNavSequence,
     mount,
   };

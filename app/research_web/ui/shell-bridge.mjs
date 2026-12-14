@@ -1153,6 +1153,7 @@ export function assetWorkspaceModel({
   workbenchQueries = [],
   dataCatalog = {},
   notices = [],
+  valuation = undefined,
   onSelectTopic = undefined,
   onSelectSymbol = undefined,
   onRefresh = undefined,
@@ -1850,6 +1851,7 @@ export function assetWorkspaceModel({
           asOf: safeText(latestSectionQuery.dataset?.as_of || latestSectionQuery.dataset?.actual_range?.end_date || ''),
         }
       : null,
+    ...(valuation ? { valuation } : {}),
     onSelectTopic,
     onSelectSymbol,
     onRefresh,

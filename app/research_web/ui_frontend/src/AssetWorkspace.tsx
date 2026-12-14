@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Badge, Button, GlassCard, GlassModal, GlassSurface, RefreshButton, StateView, StatusBanner, type Tone } from './components';
+import { StockValuation, type ValuationController } from './StockValuation';
 import { ShellIcon } from './icons';
 import { KlineOverlayToolbar, StockResonancePanel } from './StockResonancePanel';
 import type {
@@ -505,6 +506,7 @@ function WatchlistDayRange({ low, high, open, price, tone }: { low?: string; hig
 }
 
 type AssetWorkspaceExtendedProps = AssetWorkspaceProps & {
+  valuation?: ValuationController;
   landingMode?: 'watchlist' | 'search';
   terminalSnapshot?: AssetTerminalSnapshot | null;
   watchlistLoading?: boolean;
@@ -1233,6 +1235,11 @@ function WatchlistManagerModal({
 }
 
 export function AssetWorkspace(props: AssetWorkspaceExtendedProps) {
+  if (props.valuation) return <StockValuation symbol={props.symbol} tabs={props.topicTabs} controller={props.valuation} />;
+  return <AssetDashboard {...props} />;
+}
+
+function AssetDashboard(props: AssetWorkspaceExtendedProps) {
   const {
     section,
     landingMode = 'watchlist',
