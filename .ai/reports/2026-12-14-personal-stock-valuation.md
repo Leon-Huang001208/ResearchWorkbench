@@ -1,0 +1,15 @@
+# 多用户个股估值试点
+
+本次为 macOS 功能开发，范围限于普通账户的共享存量读取、本人助手临时查询和主账户回归。使用合成记录，未接入真实共享库或变更常驻服务。见[请求时序](../../docs/architecture/research-web/04-api.md#多用户个股估值)和[安全验收方法](../../docs/architecture/research-web/05-security-validation.md)。
+
+## 架构复核
+
+<!-- architecture-review {"group":"private-multiuser","structure":"unchanged","diagrams":[],"reason":"网关增加两条估值路由，沿用原个人助手和长轮询中枢，部署节点与持久存储不变。新时序及旁路规则单列在接口清单。"} -->
+<!-- architecture-review {"group":"workbench","structure":"unchanged","diagrams":[],"reason":"原资产观察入口增加普通账户估值边界，主账户的观察和冻结数据流保持原有拓扑。"} -->
+<!-- architecture-review {"group":"ui","structure":"unchanged","diagrams":[],"reason":"研发进展沿用静态清单和原有渲染入口，不增加进程、存储或独立工作区。"} -->
+
+## 验收边界
+
+- 安装沿用原 Web 要求、锁文件、安装脚本和 Bootstrap 工作流。个人助手在用户设备上单独运行。
+- 真实共享授权、厂商许可、生产代理缓存与日志、容量和上线均未验收。Windows 与 Linux 原生检查由各自平台执行。
+- 若出现串户、未经授权的调用、留存或重放，停止开放对应查询。保留原账户隔离、本人历史读取和主账户正常路径，禁止借用主账户补数。

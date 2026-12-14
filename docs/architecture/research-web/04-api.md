@@ -1,5 +1,39 @@
 # Research Web 接口清单
 
+## 多用户个股估值
+
+两条接口挂在登录网关，要求普通账户会话与 `X-RWB-Page-User` 一致。页面身份只供核对，许可由服务端决定。响应设置 `Cache-Control: no-store`。
+
+| 请求 | 输入 | 用户可见结果 |
+| --- | --- | --- |
+| `GET /api/server/me/valuation/shared` | 查询参数 `symbol` | 只读获准的 `stock_valuation` 记录。按用户、证券、数据日、有效期及字段核对。默认拒绝，无记录或过期均不触发厂商刷新。 |
+| `POST /api/server/me/valuation/personal` | JSON 对象含 `symbol` 和 `source`，首期仅 `wind` | 主动使用本人助手和额度，结果随原请求返回。失败不自动再发，重新请求可能再次扣额。 |
+
+```mermaid
+sequenceDiagram
+    participant P as 发起页面
+    participant G as 登录网关
+    participant B as 本人电脑上的助手
+    P->>G: 读取共享估值
+    G->>G: 校验会话与服务端授权范围
+    G-->>P: 共享记录或不可用原因
+    opt 本人主动查询
+        P->>G: 请求个人估值
+        G->>G: 检查当前用户和绑定设备
+        B->>G: 领取本人任务
+        G-->>B: 证券、来源和限定字段
+        B->>G: 提交裁剪结果或错误类别
+        G->>G: 核对任务、会话、设备与结果
+        G-->>P: 仅向原请求交付或返回错误
+    end
+```
+
+响应以 `symbol`、`mode`、`source`、`status` 区分记录。`data_date` 表示数据日，未知时保留空值，`collected_at` 表示采集时刻。`fields` 包含 `close`、`pe_ttm`、`pb`、`pb_mrq`、`ps_ttm`、`total_shares`。每列独立报告 `status` 和 `value`，`ok` 可为零，`missing`、`unsupported`、`denied`、`expired` 不能用其他列或来源回填。`pb` 与 `pb_mrq` 分开。
+
+`symbol` 限 `6xxxxx.SH`、`00xxxx.SZ`、`30xxxx.SZ`，其中 `x` 为十进制数字。仅核对格式，不据此认定证券存在。本批共享快照只接受 `synthetic` 测试来源。个人助手使用已连接的 WindPy，读取 `close`、`pe_ttm`、`pb_lf`，最后一列映射为 `pb`。其余三列不返回数值。本次 WSS 查询没有可核实的交易日，`data_date` 返回 `null`。设备时钟只用于采集时间。
+
+个人查询不生成观察编号、下载链接或历史查询接口。会话失效、超时、取消或断开后，助手可能已调用厂商，丢弃结果不等于返还额度。网站临时交付不删除助手本机原有缓存。生产代理检查见[安装说明](../../research-web-installation.md#多用户个股估值试点)。
+
 > **2026-12-14 `PUT /api/research/delivery-channels` 扩展 `feishu_app` 渠道类型**：`DeliveryChannelPut.kind` 新增 `"feishu_app"` 及可选字段 `app_id` / `receive_id` / `receive_id_type`（复用 `secret` 存 `app_secret`，全部落入本机加密凭据库，零明文落盘与回传）；`POST /api/research/delivery-channels/{id}/test` 与定时交付经既有 `PinnedHTTPSTransport` 调用飞书 OpenAPI 单聊发送；公开路由集合不变。
 
 > **2026-12-14 V3 Wave 2 · Track V3-B 接口不变说明**：仅在 `app/research_web/pit_cockpit_routes.py` 同步 V3 分类衰减阈值（`defensive_shield` vs `equity_offensive`）与双档 Meta-Regime（`right_side_high_beta`/`aggressive` vs `steady_balanced`/`balanced`）只读投影兼容，保持纯标准库 `mode=ro`、零 `research_engine` 导入及既有 `/api/research/pit-cockpit/*` 7 条端点与 OpenAPI 契约完全不变。
