@@ -58,7 +58,12 @@ export function StockValuation({ symbol, tabs, controller }: {
             {personal ? '返回共享估值' : '刷新共享估值'}
           </Button>
           <Button variant="primary" disabled={!view || view.pending || view.blocked} aria-describedby="valuation-cost"
-            onClick={() => void controller.personal(symbol)}>用本人 Wind 查询</Button>
+            onKeyDown={event => {
+              if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+            }}
+            onClick={event => {
+              if (event.detail <= 1) void controller.personal(symbol);
+            }}>用本人 Wind 查询</Button>
         </>}>
         <p id="valuation-cost">本机助手需在线。个人查询使用本人额度，网站不保存结果。已发出的查询即使取消仍可能扣费，再次查询可能再次扣费。</p>
         {!view && <StatusBanner>请刷新共享估值以验证当前会话。</StatusBanner>}
