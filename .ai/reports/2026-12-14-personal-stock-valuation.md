@@ -6,7 +6,7 @@
 
 <!-- architecture-review {"group":"private-multiuser","structure":"unchanged","diagrams":[],"reason":"网关增加两条估值路由，沿用原个人助手和长轮询中枢，部署节点与持久存储不变。新时序及旁路规则单列在接口清单。"} -->
 <!-- architecture-review {"group":"workbench","structure":"unchanged","diagrams":[],"reason":"原资产观察入口增加普通账户估值边界，主账户的观察和冻结数据流保持原有拓扑。"} -->
-<!-- architecture-review {"group":"ui","structure":"unchanged","diagrams":[],"reason":"研发进展沿用静态清单和原有渲染入口，不增加进程、存储或独立工作区。"} -->
+<!-- architecture-review {"group":"ui","structure":"unchanged","diagrams":[],"reason":"个股概览沿用现有工作区和网关，估值控制器在页面内存中维护当前结果，不增加部署节点、持久存储或独立工作区。"} -->
 
 ## 验收边界
 
