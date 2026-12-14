@@ -20,9 +20,11 @@ import importlib
 import importlib.util
 import json
 import logging
+import math
 import os
 import platform
 import plistlib
+import re
 import secrets
 import signal
 import socket
@@ -33,12 +35,14 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 log = logging.getLogger("rwb.data_bridge")
 
-BRIDGE_CLIENT_VERSION = "2.1.0"
+BRIDGE_CLIENT_VERSION = "2.2.0"
+VALUATION_FIELDS = ("close", "pe_ttm", "pb", "pb_mrq", "ps_ttm", "total_shares")
 MACOS_LAUNCHAGENT_LABEL = "com.rwb.local-data-bridge"
 MAX_ROWS = 5000
 POLL_WAIT_SECONDS = 25.0
@@ -281,6 +285,62 @@ def _rwb_available() -> bool:
     return _module_available("app.research_web.datahub.providers")
 
 
+class _ValuationFailure(Exception):
+    """Only fixed local error categories may cross the personal bridge."""
+
+
+def _personal_valuation(query: dict[str, Any]) -> dict[str, Any]:
+    # The standalone download contains just this script. Keep this narrow protocol
+    # independent of the full DataHub, including its cache and provider fallbacks.
+    symbol = query.get("symbol")
+    if (
+        not isinstance(symbol, str)
+        or not re.fullmatch(r"(?:6[0-9]{5}\.SH|(?:00|30)[0-9]{4}\.SZ)", symbol)
+        or query
+        != {
+            "capability": "personal_valuation",
+            "symbol": symbol,
+            "source": "wind",
+            "fields": list(VALUATION_FIELDS),
+        }
+    ):
+        raise _ValuationFailure("permission_denied")
+    if not _module_available("WindPy"):
+        raise _ValuationFailure("source_unavailable")
+    wind = importlib.import_module("WindPy").w
+    if not wind.isconnected():
+        raise _ValuationFailure("source_unavailable")
+    response = wind.wss(symbol, "close,pe_ttm,pb_lf")
+    if response.ErrorCode:
+        code = {
+            -40522017: "quota_exceeded",
+            -40522005: "permission_denied",
+            -40520007: "upstream_timeout",
+        }.get(response.ErrorCode, "source_unavailable")
+        raise _ValuationFailure(code)
+    if (
+        list(response.Codes) != [symbol]
+        or [name.lower() for name in response.Fields] != ["close", "pe_ttm", "pb_lf"]
+        or len(response.Data) != 3
+    ):
+        raise _ValuationFailure("invalid_bridge_result")
+    fields = {name: {"status": "unsupported", "value": None} for name in VALUATION_FIELDS}
+    for name, column in zip(VALUATION_FIELDS[:3], response.Data, strict=True):
+        if len(column) != 1:
+            raise _ValuationFailure("invalid_bridge_result")
+        value = column[0]
+        if type(value) in (int, float) and math.isfinite(value):
+            fields[name] = {"status": "ok", "value": value}
+        else:
+            fields[name] = {"status": "missing", "value": None}
+    # WSS without an explicit trading date gives no verified data date.
+    return {
+        "fields": fields,
+        "data_date": None,
+        "collected_at": datetime.now(timezone.utc).isoformat(),  # noqa: UP017 - Python 3.10 client
+    }
+
+
 class LocalExecutor:
     """Executes DataHub BusinessQuery payloads and read-only reports tasks locally."""
 
@@ -480,6 +540,8 @@ class LocalExecutor:
 
     def execute(self, query_payload: dict[str, Any]) -> dict[str, Any]:
         task_kind = str(query_payload.get("task") or query_payload.get("capability") or "")
+        if task_kind == "personal_valuation":
+            return _personal_valuation(query_payload)
         if task_kind == "reports.list":
             return self.execute_reports_list(query_payload)
         if task_kind == "reports.read":
@@ -1117,6 +1179,27 @@ def run_once(
         raise RuntimeError(f"bridge_poll_http_{status}")
     job_id = str(payload["job_id"])
     query = payload["query"]
+    if query.get("capability") == "personal_valuation":
+        try:
+            result = _personal_valuation(query)
+        except _ValuationFailure as exc:
+            code = str(exc)
+        except TimeoutError:
+            code = "upstream_timeout"
+        except Exception:  # noqa: BLE001 - vendor text may contain credentials.
+            code = "source_unavailable"
+        else:
+            code = None
+        try:
+            if code is None:
+                client.submit_result(job_id=job_id, ok=True, result=result)
+            else:
+                log.warning("personal_valuation_failed code=%s", code)
+                client.submit_result(job_id=job_id, ok=False, error_code=code)
+        except Exception:  # noqa: BLE001 - never log a raw transport error.
+            # Delivery is single-shot, even when its acknowledgement was lost.
+            log.warning("personal_valuation_delivery_failed")
+        return True
     try:
         result = executor.execute(query)
         client.submit_result(job_id=job_id, ok=True, result=result)
