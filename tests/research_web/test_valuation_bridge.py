@@ -174,6 +174,42 @@ async def test_replacement_timeout_and_cancel_do_not_reassign_jobs():
             await broker.submit_result("alice", grant_id="first", **reply(job))
 
 
+def test_standalone_handles_partial_and_reordered_wind_columns(monkeypatch):
+    wind = Mock()
+    monkeypatch.setattr(assistant, "_module_available", lambda name: name == "WindPy")
+    monkeypatch.setattr(
+        assistant, "importlib", SimpleNamespace(import_module=lambda _: SimpleNamespace(w=wind))
+    )
+    query = valuation.personal_query(**QUERY)
+
+    def read(columns, data, symbol=QUERY["symbol"]):
+        wind.wss.return_value = SimpleNamespace(
+            ErrorCode=0, Codes=[symbol], Fields=columns, Data=data
+        )
+        result = assistant._personal_valuation(query)
+        return valuation.personal_valuation(**QUERY, result=result)["fields"]
+
+    partial = read(["CLOSE", "PB_LF"], [[0], [1.25]])
+    assert partial["close"] == {"status": "ok", "value": 0}
+    assert partial["pb"] == {"status": "ok", "value": 1.25}
+    assert partial["pe_ttm"] == {"status": "missing", "value": None}
+    assert partial["pb_mrq"] == {"status": "unsupported", "value": None}
+    reordered = read(["PB_LF", "close", "Pe_Ttm"], [[1.25], [0], [-7]])
+    assert [reordered[name]["value"] for name in ("close", "pe_ttm", "pb")] == [0, -7, 1.25]
+    for columns, data in (
+        (["CLOSE", "close"], [[0], [1]]),
+        (["CLOSE", "OTHER"], [[0], [1]]),
+        (["CLOSE", "PE_TTM"], [[0]]),
+        (["CLOSE"], [[0], [1]]),
+        (["CLOSE"], [[0, 1]]),
+        (["CLOSE"], [[]]),
+    ):
+        with pytest.raises(assistant._ValuationFailure, match="invalid_bridge_result"):
+            read(columns, data)
+    with pytest.raises(assistant._ValuationFailure, match="invalid_bridge_result"):
+        read(["CLOSE"], [[0]], symbol="600001.SH")
+
+
 def test_standalone_minimizes_before_submit_and_never_retries(monkeypatch, caplog):
     marker = "private-synthetic-marker"
     wind = Mock()

@@ -318,21 +318,28 @@ def _personal_valuation(query: dict[str, Any]) -> dict[str, Any]:
             -40520007: "upstream_timeout",
         }.get(response.ErrorCode, "source_unavailable")
         raise _ValuationFailure(code)
+    supported = {"close": "close", "pe_ttm": "pe_ttm", "pb_lf": "pb"}
     if (
         list(response.Codes) != [symbol]
-        or [name.lower() for name in response.Fields] != ["close", "pe_ttm", "pb_lf"]
-        or len(response.Data) != 3
+        or not isinstance(response.Fields, (list, tuple))
+        or not isinstance(response.Data, (list, tuple))
+        or len(response.Fields) != len(response.Data)
+        or len(response.Fields) > len(supported)
     ):
         raise _ValuationFailure("invalid_bridge_result")
-    fields = {name: {"status": "unsupported", "value": None} for name in VALUATION_FIELDS}
-    for name, column in zip(VALUATION_FIELDS[:3], response.Data, strict=True):
-        if len(column) != 1:
+    fields = {
+        name: {"status": "missing" if name in supported.values() else "unsupported", "value": None}
+        for name in VALUATION_FIELDS
+    }
+    seen: set[str] = set()
+    for raw, column in zip(response.Fields, response.Data, strict=True):
+        name = supported.get(raw.lower()) if isinstance(raw, str) else None
+        if not name or name in seen or not isinstance(column, (list, tuple)) or len(column) != 1:
             raise _ValuationFailure("invalid_bridge_result")
+        seen.add(name)
         value = column[0]
         if type(value) in (int, float) and math.isfinite(value):
             fields[name] = {"status": "ok", "value": value}
-        else:
-            fields[name] = {"status": "missing", "value": None}
     # WSS without an explicit trading date gives no verified data date.
     return {
         "fields": fields,
