@@ -19,6 +19,10 @@
 
 `761f039d` 的 Research Web Checks 49312191105 在 primary 分片发现磁盘上的两个新增测试模块未登记。离线复现 `test_four_lanes_cover_the_full_ci_suite_without_overlap` 退出码 1，临时根已回收。将 2 条估值合同用例归入资产工作区测试，6 条助手与网关用例归入本地数据桥测试，沿用原有四路分片和全覆盖断言。产品与 CI 配置未改动。
 
+## 第三次 CI 返修
+
+`a704453e` 的 Research Web Checks 49316521528 在 primary 分片报告直接导入与测试范围映射不一致。离线 `test_scoped_mappings_cover_all_direct_ast_test_importers` 退出码 1，临时根已回收。数据桥夹具直接引用令牌存储，导致 `mcp_facade` 包和 `harness` 模块两处映射遗漏。夹具改用进程内 ASGI 网关的本人签发和管理员撤销接口，检查签发状态、撤销状态与数量，保留原有隔离断言。未修改产品或 CI 路由规则。
+
 ## 验收边界
 
 - 安装沿用原 Web 要求、锁文件、安装脚本和 Bootstrap 工作流。个人助手在用户设备上单独运行。

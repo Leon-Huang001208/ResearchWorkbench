@@ -22,7 +22,6 @@ from app.research_web.datahub.catalog import build_catalog
 from app.research_web.datahub.contracts import BusinessQuery
 from app.research_web.datahub.providers import ProviderError
 from app.research_web.datahub.providers_wind_api import WindAPIQuery, WindClientAPIProvider
-from app.research_web.mcp_facade.harness import HarnessTokenStore
 from app.research_web.multiuser.accounts import AccountStore
 from app.research_web.multiuser.data_bridge import DataBridgeError, LocalDataBridgeBroker
 from app.research_web.multiuser.gateway import _valuation_session, create_gateway
@@ -657,11 +656,18 @@ DEVICE = {
 }
 
 
-def synthetic_gateway(tmp_path, grants_factory=lambda users: ()):
+async def _issue_bridge_bearer(client, page):
+    response = await client.post(
+        "/api/server/me/mcp-tokens", headers=page, json={"label": "synthetic-bridge"}
+    )
+    assert response.status_code == 201
+    return {"Authorization": f"Bearer {response.json()['token']}"}
+
+
+async def synthetic_gateway(tmp_path, grants_factory=lambda users: ()):
     root = tmp_path / "server"
     root.mkdir(mode=0o700)
     accounts = AccountStore(root)
-    tokens = HarnessTokenStore(accounts)
     users, headers, bearers = {}, {}, {}
     for name in ("admin", "alice", "bob"):
         password = secrets.token_urlsafe(24)
@@ -674,8 +680,6 @@ def synthetic_gateway(tmp_path, grants_factory=lambda users: ()):
             "X-RWB-Page-User": user.id,
             "X-RWB-Valuation-Session": _valuation_session(session),
         }
-        token, _ = tokens.create_token(user.id)
-        bearers[name] = {"Authorization": f"Bearer {token}"}
     app = create_gateway(
         accounts,
         SimpleNamespace(primary_user_id=users["admin"].id),
@@ -683,6 +687,9 @@ def synthetic_gateway(tmp_path, grants_factory=lambda users: ()):
         mcp_enabled=True,
         valuation_grants=tuple(grants_factory(users)),
     )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+        for name, page in headers.items():
+            bearers[name] = await _issue_bridge_bearer(client, page)
     return app, accounts, users, headers, bearers
 
 
@@ -712,7 +719,7 @@ async def claim(client, headers, bearer):
 
 @pytest.mark.asyncio
 async def test_gateway_session_and_device_revocation(tmp_path):
-    app, accounts, users, headers, bearers = synthetic_gateway(tmp_path)
+    app, accounts, users, headers, bearers = await synthetic_gateway(tmp_path)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
         alice = headers["alice"]
         bearer = bearers["alice"]
@@ -730,7 +737,11 @@ async def test_gateway_session_and_device_revocation(tmp_path):
         response = await asyncio.wait_for(pending, 3)
         assert response.status_code == 401 and "81726354" not in response.text
         pending, job = await claim(client, headers["bob"], bearers["bob"])
-        HarnessTokenStore(accounts).revoke_all_tokens(users["bob"].id)
+        revoked = await client.post(
+            f"/api/server/users/{users['bob'].id}/mcp-tokens/revoke-all", headers=headers["admin"]
+        )
+        assert revoked.status_code == 200
+        assert revoked.json() == {"ok": True, "revoked": 1}
         assert (await asyncio.wait_for(pending, 3)).status_code == 403
         late = await client.post(RESULT, headers=bearers["bob"], json=reply(job))
         assert late.status_code == 401
@@ -740,7 +751,7 @@ async def test_gateway_session_and_device_revocation(tmp_path):
 
 @pytest.mark.asyncio
 async def test_reject_raw_results_and_error_text(tmp_path):
-    app, _, _, headers, bearers = synthetic_gateway(tmp_path)
+    app, _, _, headers, bearers = await synthetic_gateway(tmp_path)
     marker = "private-synthetic-marker"
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
         bearer = bearers["alice"]
@@ -879,11 +890,9 @@ def test_standalone_minimizes_before_submit_and_never_retries(monkeypatch, caplo
 
 @pytest.mark.asyncio
 async def test_same_user_relogin_retires_only_replaced_session(tmp_path):
-    app, accounts, _, _, _ = synthetic_gateway(tmp_path)
+    app, accounts, _, _, _ = await synthetic_gateway(tmp_path)
     password = secrets.token_urlsafe(24)
     user = accounts.create_user("carol", password)
-    token, _ = HarnessTokenStore(accounts).create_token(user.id)
-    bearer = {"Authorization": f"Bearer {token}"}
     other, _ = accounts.login("carol", password)
     origin = {"Origin": ORIGIN}
     login = "/api/server/login"
@@ -897,6 +906,7 @@ async def test_same_user_relogin_retires_only_replaced_session(tmp_path):
         old = client.cookies["rwb_session"]
         assert old not in me.text and accounts.authenticate(first) is None
         page = {**origin, "X-RWB-Page-User": user.id}
+        bearer = await _issue_bridge_bearer(client, page)
         for invalid in (page, {**page, key: "f" * 64}, {**page, key: _valuation_session(other)}):
             assert (await client.post(PERSONAL, headers=invalid, json=QUERY)).status_code == 401
         wrong = {**credentials, "password": secrets.token_urlsafe(24)}
@@ -921,7 +931,7 @@ async def test_same_user_relogin_retires_only_replaced_session(tmp_path):
 
 @pytest.mark.asyncio
 async def test_personal_valuation_is_delivered_once_only_to_requesting_page(tmp_path):
-    app, _, users, headers, bearers = synthetic_gateway(tmp_path)
+    app, _, users, headers, bearers = await synthetic_gateway(tmp_path)
     markers = {"alice": 8172635492, "bob": 9138426735}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
         shared = await client.get(
