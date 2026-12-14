@@ -154,13 +154,21 @@ test('mountGlobalQuickSearch renders two-row dock, auto-refreshes not_loaded ind
     },
   };
 
-  const paused = mountGlobalQuickSearch({ api, doc, win, refreshMs: 0, enableClock: false, feedsPaused: true });
+  const paused = mountGlobalQuickSearch({ api, doc, win, refreshMs: 0, indexRefreshMs: 60000, enableClock: false, feedsPaused: true });
   await paused.refresh();
   await paused.refreshIndices();
   assert.deepEqual(calls, []);
-  paused.setFeedsPaused(false);
-  assert.ok(calls.length > 0);
-  paused.dispose();
+  try {
+    paused.setFeedsPaused(false);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls.map(call => call.refresh), [false, false, false]);
+    paused.setFeedsPaused(true);
+    paused.setFeedsPaused(false);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.length, 3);
+  } finally {
+    paused.dispose();
+  }
   calls.length = 0;
   const dock = mountGlobalQuickSearch({ api, doc, win, refreshMs: 0, enableClock: false });
   await new Promise((r) => setTimeout(r, 20));
@@ -175,9 +183,14 @@ test('mountGlobalQuickSearch renders two-row dock, auto-refreshes not_loaded ind
   assert.ok(calls.some((c) => c.name === 'get_index_quote' && c.refresh === true));
 
   const before = calls.length;
+  const indices = parts['[data-dock-track="indices"]'].innerHTML;
   dock.setFeedsPaused(true);
   await dock.refresh();
+  dock.setFeedsPaused(false);
+  assert.equal(parts['[data-dock-track="indices"]'].innerHTML, indices);
   assert.equal(calls.length, before);
+  await dock.refresh();
+  assert.deepEqual(calls.slice(before).map(call => call.refresh), [true, true, true]);
   dock.dispose();
   assert.equal(appended.removed, true);
 });

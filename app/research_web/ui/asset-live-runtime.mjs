@@ -4,7 +4,7 @@
  */
 import { detectAssetType, isAShareTradingSession, normalizeAssetSymbol, readRecentAssetSymbols } from './asset-datahub.mjs';
 import { valuationSymbol } from './asset-valuation.mjs';
-import { assetHref } from './asset-navigation.mjs';
+import { assetHref, assetModalBlocksKey } from './asset-navigation.mjs';
 
 export function createAssetLiveRuntime({
   getState,
@@ -143,7 +143,7 @@ export function createAssetLiveRuntime({
 
   function isAssetKeyboardNavBlocked(event) {
     if (!event || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return true;
-    if (confirmDialog.isOpen || document.querySelector?.('dialog[open], [aria-modal="true"]')) return true;
+    if (confirmDialog.isOpen || assetModalBlocksKey(document, event.key)) return true;
     if (document.querySelector?.('.rwb-gqs-popup:not([hidden])')) return true;
     const target = event.target || document.activeElement;
     const tag = String(target?.tagName || '').toUpperCase();
@@ -197,6 +197,11 @@ export function createAssetLiveRuntime({
         const route = getState()?.route;
         if (isAssetKeyboardNavBlocked(event)) return;
         if (isSettingsOverlayRoute(route, Boolean(globalThis.__RWB_ACCOUNT__))) return;
+        if (event.key === 'F9' && route && valuationSymbol(route)) {
+          event.preventDefault();
+          assetBridge.requestOpenF9?.(route.asset, 'overview');
+          return;
+        }
         const isListRoute =
           route?.page === 'assets' &&
           !route?.asset &&
