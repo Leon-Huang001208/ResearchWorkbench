@@ -6,6 +6,7 @@ import asyncio
 import base64
 import binascii
 import csv
+import hmac
 import io
 import json
 import math
@@ -82,6 +83,7 @@ from .security import (
 log = get_logger(__name__)
 UI = Path(__file__).resolve().parents[1] / "ui"
 COOKIE = "rwb_session"
+_VALUATION_KEY = secrets.token_bytes(32)
 DOCUMENT_COOKIE = "rwb_documentation"
 DOCUMENT_PREFIX = "/api/research/documentation/"
 DOCUMENT_PATHS = frozenset(f"{DOCUMENT_PREFIX}{name}" for name in DOCUMENT_NAMES)
@@ -200,6 +202,11 @@ def _session_token(request: Request) -> str:
     if token or request.url.path not in DOCUMENT_PATHS:
         return token
     return request.cookies.get(DOCUMENT_COOKIE, "")
+
+
+def _valuation_session(token: str) -> str:
+    """Page binding only. It cannot authenticate and is invalid after a gateway restart."""
+    return hmac.digest(_VALUATION_KEY, token.encode(), "sha256").hex()
 
 
 class StrictBody(BaseModel):
@@ -1025,6 +1032,11 @@ def create_gateway(
         except AccountError:
             shield.record_login_result(client_ip, body.username, success=False)
             raise
+        # A successful Set-Cookie replaces this browser session. Retire only its
+        # previous cookie so its in-flight results cannot survive a same-user login.
+        previous = request.cookies.get(COOKIE)
+        if previous and previous != token:
+            await asyncio.to_thread(accounts.logout, previous)
         shield.record_login_result(client_ip, body.username, success=True)
         prefix = _forwarded_prefix(request)
         cookie_path = f"{prefix}/" if prefix else "/"
@@ -1132,6 +1144,7 @@ def create_gateway(
             "user_group": gov.get("user_group"),
             "must_change_password": bool(gov.get("must_change_password", False)),
             "primary": request.state.user.id == _resolve_primary_user_id(),
+            "valuation_session": _valuation_session(_session_token(request)),
             "active_sessions": active_sessions,
             **q_summary,
             "permissions": {
@@ -1312,6 +1325,11 @@ def create_gateway(
         user = request.state.user
         if user is None or request.headers.get("X-RWB-Page-User") != user.id:
             raise AccountError("account_changed", 401)
+        bindings = request.headers.getlist("X-RWB-Valuation-Session")
+        if len(bindings) != 1 or not hmac.compare_digest(
+            bindings[0].encode(), _valuation_session(_session_token(request)).encode()
+        ):
+            raise AccountError("session_revoked", 401)
         if not page_matches(request, user) or user.id == _resolve_primary_user_id():
             raise AccountError("permission_denied", 403)
         return user.id

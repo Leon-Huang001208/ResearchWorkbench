@@ -1,4 +1,5 @@
 /** Server-only account entry; never stores a session token in JavaScript storage. */
+import { notifySessionInvalidated } from './account-api.mjs';
 import { mountLegacyAccountMenu } from './account-menu.mjs';
 import { mountLegacyAccountWorkspace } from './account-workspace.mjs';
 import { safeLog } from '../static/core.mjs';
@@ -9,7 +10,7 @@ const withBase = url => (!basePath || typeof url !== 'string' || !url.startsWith
 const needsBasePrefix = pathname => Boolean(basePath) && pathname !== basePath && !pathname.startsWith(`${basePath}/`) && (pathname.startsWith('/api/') || pathname.startsWith('/static/') || pathname.startsWith('/server-static/'));
 const isResearchApiPath = pathname => pathname.startsWith('/api/research/') || (Boolean(basePath) && pathname.startsWith(`${basePath}/api/research/`));
 const originalFetch = window.fetch.bind(window);
-const identity = await originalFetch(withBase('/api/server/me'), { credentials: 'same-origin' });
+const identity = await originalFetch(withBase('/api/server/me'), { credentials: 'same-origin', cache: 'no-store' });
 if (!identity.ok) { location.replace(withBase('/auth')); throw Error('login_required'); }
 const identityData = await identity.json();
 const user = { ...identityData.user, primary: identityData.primary === true };
@@ -39,11 +40,22 @@ window.fetch = async (...args) => {
   const target = new URL(args[0] instanceof Request ? args[0].url : String(args[0]), location.href);
   const rewritten = target.origin === location.origin && needsBasePrefix(target.pathname);
   if (rewritten) target.pathname = `${basePath}${target.pathname}`;
+  const local = target.origin === location.origin;
+  const valuation = local && ['shared', 'personal'].some(mode => target.pathname === withBase(`/api/server/me/valuation/${mode}`));
+  if (local && target.pathname === withBase('/api/server/logout')) {
+    window.dispatchEvent?.(new Event('rwb-session-invalidated'));
+    notifySessionInvalidated(window, basePath, safeLog);
+  }
   let response;
-  if (target.origin === location.origin && isResearchApiPath(target.pathname)) {
+  if (valuation || (local && isResearchApiPath(target.pathname))) {
     const input = args[0] instanceof Request ? (rewritten ? new Request(target.href, args[0]) : args[0]) : target;
     const request = new Request(input, args[1]);
     request.headers.set('X-RWB-Page-User', user.id);
+    if (valuation) {
+      const binding = identityData.valuation_session;
+      if (typeof binding !== 'string' || !binding) throw new Error('valuation_session_missing');
+      request.headers.set('X-RWB-Valuation-Session', binding);
+    }
     response = await originalFetch(request);
   } else if (rewritten) {
     const input = args[0] instanceof Request ? new Request(target.href, args[0]) : target;

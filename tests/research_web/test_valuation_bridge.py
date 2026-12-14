@@ -13,7 +13,7 @@ from app.research_web import valuation
 from app.research_web.mcp_facade.harness import HarnessTokenStore
 from app.research_web.multiuser.accounts import AccountStore
 from app.research_web.multiuser.data_bridge import DataBridgeError, LocalDataBridgeBroker
-from app.research_web.multiuser.gateway import create_gateway
+from app.research_web.multiuser.gateway import _valuation_session, create_gateway
 from scripts import rwb_data_bridge as assistant
 
 ORIGIN = "https://rwb.tail1234.ts.net"
@@ -45,6 +45,7 @@ def synthetic_gateway(tmp_path, grants_factory=lambda users: ()):
             "Cookie": f"rwb_session={session}",
             "Origin": ORIGIN,
             "X-RWB-Page-User": user.id,
+            "X-RWB-Valuation-Session": _valuation_session(session),
         }
         token, _ = tokens.create_token(user.id)
         bearers[name] = {"Authorization": f"Bearer {token}"}
@@ -211,3 +212,45 @@ def test_standalone_minimizes_before_submit_and_never_retries(monkeypatch, caplo
         job_id="synthetic-job", ok=False, error_code="source_unavailable"
     )
     assert marker not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_same_user_relogin_retires_only_replaced_session(tmp_path):
+    app, accounts, _, _, _ = synthetic_gateway(tmp_path)
+    password = secrets.token_urlsafe(24)
+    user = accounts.create_user("carol", password)
+    token, _ = HarnessTokenStore(accounts).create_token(user.id)
+    bearer = {"Authorization": f"Bearer {token}"}
+    other, _ = accounts.login("carol", password)
+    origin = {"Origin": ORIGIN}
+    login = "/api/server/login"
+    credentials = {"username": "carol", "password": password}
+    key = "X-RWB-Valuation-Session"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+        assert (await client.post(login, headers=origin, json=credentials)).status_code == 200
+        me = await client.get("/api/server/me")
+        assert me.headers["cache-control"] == "no-store"
+        first = me.json()["valuation_session"]
+        old = client.cookies["rwb_session"]
+        assert old not in me.text and accounts.authenticate(first) is None
+        page = {**origin, "X-RWB-Page-User": user.id}
+        for invalid in (page, {**page, key: "f" * 64}, {**page, key: _valuation_session(other)}):
+            assert (await client.post(PERSONAL, headers=invalid, json=QUERY)).status_code == 401
+        wrong = {**credentials, "password": secrets.token_urlsafe(24)}
+        assert (await client.post(login, headers=origin, json=wrong)).status_code == 401
+        assert accounts.authenticate(old) == user
+        prior = {**page, key: first}
+        pending, job = await claim(client, prior, bearer)
+        assert (await client.post(login, headers=origin, json=credentials)).status_code == 200
+        assert accounts.authenticate(old) is None and accounts.authenticate(other) == user
+        second = (await client.get("/api/server/me")).json()["valuation_session"]
+        assert second != first
+        await client.post(RESULT, headers=bearer, json=reply(job, 69172532))
+        response = await asyncio.wait_for(pending, 3)
+        assert response.status_code == 401 and "69172532" not in response.text
+        assert (await client.post(PERSONAL, headers=prior, json=QUERY)).status_code == 401
+        params = {"symbol": QUERY["symbol"]}
+        assert (await client.get(SHARED, headers=prior, params=params)).status_code == 401
+        current = {**page, key: second}
+        assert (await client.get(SHARED, headers=current, params=params)).status_code == 200
+        assert (await client.post(POLL, headers=bearer, json=DEVICE)).status_code == 204

@@ -2,7 +2,9 @@
 
 ## 多用户个股估值
 
-两条接口挂在登录网关，要求普通账户会话与 `X-RWB-Page-User` 一致。页面身份只供核对，许可由服务端决定。响应设置 `Cache-Control: no-store`。
+页面启动时从已认证的 `GET /api/server/me` 响应读取顶层 `valuation_session`（64 位小写十六进制字符串），只保留在页面内存中。它由当前网关进程根据会话派生，不能用于登录。网关重启或重新登录后需刷新页面。
+
+两条估值接口均要求当前普通账户与 `X-RWB-Page-User` 一致，并且只携带一个 `X-RWB-Valuation-Session`，取值为原页的 `valuation_session`。登录有效且用户一致时，缺失、重复、伪造或同账户旧会话的标识均返回 `401 session_revoked`。授权由服务端决定。身份和估值响应均设置 `Cache-Control: no-store`。
 
 | 请求 | 输入 | 用户可见结果 |
 | --- | --- | --- |
@@ -14,6 +16,8 @@ sequenceDiagram
     participant P as 发起页面
     participant G as 登录网关
     participant B as 本人电脑上的助手
+    P->>G: 读取登录身份
+    G-->>P: 当前用户和估值会话标识
     P->>G: 读取共享估值
     G->>G: 校验会话与服务端授权范围
     G-->>P: 共享记录或不可用原因
