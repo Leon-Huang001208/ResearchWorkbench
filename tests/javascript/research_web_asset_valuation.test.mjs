@@ -177,7 +177,7 @@ test('pagehide and logout erase personal values, persisted pageshow reads shared
     events.pageshow({ persisted: false });
     events.pageshow({ persisted: true });
     assert.deepEqual(calls.map(req => req.method), ['GET', 'POST', 'GET']);
-    events.click({ target: { closest: selector => selector === '[data-account-logout]' } });
+    events['rwb-session-invalidated']();
     assert.equal(controller.getSnapshot(), null);
   } finally {
     delete globalThis.__RWB_ACCOUNT__;
@@ -201,4 +201,73 @@ test('trading session ticks stop in pilot and resume on other topics', () => {
   route.assetView = 'financials';
   win.__RWB_LIVE_QUOTES__.triggerNow();
   assert.deepEqual(calls, [symbol, 'intraday']);
+});
+
+for (const pending of [false, true]) {
+  test(`another tab invalidates personal data without mutating page identity (pending=${pending})`, async () => {
+    let channel;
+    let finish;
+    const { controller, calls } = fixture(() => new Promise(resolve => { finish = resolve; }));
+    const events = {};
+    const target = {
+      addEventListener(name, callback) { events[name] = callback; },
+      BroadcastChannel: class {
+        constructor(name) { assert.equal(name, 'rwb-session'); channel = this; }
+      },
+    };
+    const route = { page: 'assets', section: 'assets', assetView: 'overview', asset: symbol };
+    globalThis.__RWB_ACCOUNT__ = { primary: false };
+    try {
+      bindValuationLifecycle(controller, () => route, target, target);
+      await controller.shared(symbol);
+      const query = controller.personal(symbol);
+      if (!pending) {
+        finish(response('personal'));
+        await query;
+        assert.equal(controller.getSnapshot().result.rows[1].value, 456);
+      }
+      channel.onmessage({ data: 'invalidate' });
+      assert.equal(controller.getSnapshot(), null);
+      if (pending) {
+        assert.equal(calls[1].signal.aborted, true);
+        finish(response('personal'));
+        await query;
+      }
+      assert.equal(controller.getSnapshot(), null);
+      assert.equal(controller.personal(symbol), undefined);
+      assert.equal(calls.length, 2);
+    } finally {
+      delete globalThis.__RWB_ACCOUNT__;
+    }
+  });
+}
+
+test('visibility restore clears old values and stays closed on same-user session replacement', async () => {
+  const events = {};
+  const target = { addEventListener(name, callback) { events[name] = callback; } };
+  const route = { page: 'assets', section: 'assets', assetView: 'overview', asset: symbol };
+  const methods = [];
+  const controller = createValuationController({ user: () => 'unchanged', request: async (_, init) => {
+    methods.push(init.method || 'GET');
+    return methods.length === 3 ? Response.json({ error: { code: 'session_revoked' } }, { status: 401 })
+      : response(init.method ? 'personal' : 'shared');
+  } });
+  globalThis.__RWB_ACCOUNT__ = { primary: false };
+  try {
+    bindValuationLifecycle(controller, () => route, target, target);
+    await controller.shared(symbol);
+    await controller.personal(symbol);
+    target.hidden = true;
+    events.visibilitychange();
+    assert.equal(controller.getSnapshot(), null);
+    target.hidden = false;
+    events.visibilitychange();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(controller.getSnapshot().blocked, true);
+    assert.equal(controller.getSnapshot().result, undefined);
+    assert.equal(controller.personal(symbol), undefined);
+    assert.deepEqual(methods, ['GET', 'POST', 'GET']);
+  } finally {
+    delete globalThis.__RWB_ACCOUNT__;
+  }
 });

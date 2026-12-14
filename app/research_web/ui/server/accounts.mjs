@@ -31,7 +31,17 @@ if (target) {
     event.preventDefault(); if(busy)return;
     busy=true; const button=form.querySelector('button[type="submit"]')||form.querySelector('button');button.disabled=true;button.textContent='正在登录…';form.setAttribute('aria-busy','true');message.textContent='正在登录…';
     void (async()=>{
-      try {const result=await api('login','POST',{username:form.elements.username.value,password:form.elements.password.value,return_to:new URLSearchParams(location.search).get('return_to')});try{sessionStorage.removeItem('rwb.bridge-landing.v1');}catch{}location.assign(withBase(result.return_to||'/'));}
+      try {const result=await api('login','POST',{username:form.elements.username.value,password:form.elements.password.value,return_to:new URLSearchParams(location.search).get('return_to')});
+        if (typeof BroadcastChannel === 'function') {
+          try {
+            const channel = new BroadcastChannel(`rwb-session${basePath}`);
+            channel.postMessage('invalidate');
+            channel.close();
+          } catch { safeLog('session_notification_failed'); }
+        }
+        try{sessionStorage.removeItem('rwb.bridge-landing.v1');}catch{}
+        location.assign(withBase(result.return_to||'/'));
+      }
       catch(error){message.textContent=error.message;safeLog('account_login_failed',{status:error.status||0});}
       finally {form.elements.password.value='';busy=false;button.disabled=false;button.textContent='登录';form.setAttribute('aria-busy','false');}
     })();

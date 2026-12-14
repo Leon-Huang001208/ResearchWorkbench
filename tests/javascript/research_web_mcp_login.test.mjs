@@ -7,7 +7,7 @@ import { mountLegacyAccountMenu, renderAccountMenu } from '../../app/research_we
 const source = readFileSync(new URL('../../app/research_web/ui/server/accounts.mjs', import.meta.url), 'utf8').replace(/^import .*;$/gm, '');
 
 async function login(result, failure = false) {
-  const requests = [], redirects = [], logs = [];
+  const requests = [], redirects = [], logs = [], notices = [];
   let submit;
   const button = {};
   const form = { elements: { username: { value: 'synthetic' }, password: { value: 'fixture-password' } }, setAttribute() {}, querySelector: () => button, addEventListener: (_, handler) => { submit = handler; } };
@@ -16,17 +16,23 @@ async function login(result, failure = false) {
     location: { pathname: '/auth', search: '?return_to=%2Fauthorize%3Fclient_id%3Drwb-codex-native', assign: value => redirects.push(value) },
     document: { getElementById: id => id === 'login-form' ? form : message },
     URLSearchParams,
+    BroadcastChannel: class {
+      constructor(name) { assert.equal(name, 'rwb-session'); }
+      postMessage(value) { notices.push(value); }
+      close() {}
+    },
     legacyAccountTarget: () => null,
     safeLog: (...args) => logs.push(args),
     createAccountAPI: () => async (...args) => { requests.push(args); if (failure) throw new Error('login_failed'); return result; },
   });
   submit({ preventDefault() {} });
   await new Promise(resolve => setImmediate(resolve));
-  return { requests, redirects, logs, form };
+  return { requests, redirects, logs, form, notices };
 }
 
 test('existing login returns only server validated OAuth target and clears password', async () => {
   const result = await login({ return_to: '/authorize?client_id=rwb-codex-native' });
+  assert.deepEqual(result.notices, ['invalidate']);
   assert.equal(result.requests[0][0], 'login');
   assert.equal(result.requests[0][2].return_to, '/authorize?client_id=rwb-codex-native');
   assert.deepEqual(result.redirects, ['/authorize?client_id=rwb-codex-native']);
@@ -38,6 +44,7 @@ test('disabled or rejected return target uses normal root; failed login never na
   assert.deepEqual((await login({ user: {} })).redirects, ['/']);
   const failed = await login({}, true);
   assert.deepEqual(failed.redirects, []);
+  assert.deepEqual(failed.notices, []);
   assert.equal(failed.form.elements.password.value, '');
   assert.equal(failed.logs[0][0], 'account_login_failed');
 });

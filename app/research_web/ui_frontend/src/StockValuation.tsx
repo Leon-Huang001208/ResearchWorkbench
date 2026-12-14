@@ -6,6 +6,7 @@ type Snapshot = {
   symbol: string;
   mode: 'shared' | 'personal';
   pending?: boolean;
+  blocked?: boolean;
   message?: string;
   result?: {
     source: string;
@@ -56,19 +57,19 @@ export function StockValuation({ symbol, tabs, controller }: {
           <Button disabled={view?.pending} onClick={() => void controller.shared(symbol)}>
             {personal ? '返回共享估值' : '刷新共享估值'}
           </Button>
-          <Button variant="primary" disabled={!view || view.pending} aria-describedby="valuation-cost"
+          <Button variant="primary" disabled={!view || view.pending || view.blocked} aria-describedby="valuation-cost"
             onClick={() => void controller.personal(symbol)}>用本人 Wind 查询</Button>
-          {view?.pending && <Button onClick={controller.cancel}>取消查询</Button>}
         </>}>
         <p id="valuation-cost">本机助手需在线。个人查询使用本人额度，网站不保存结果。已发出的查询即使取消仍可能扣费，再次查询可能再次扣费。</p>
-        {view?.pending && <StatusBanner>{personal ? '正在等待本机助手响应…' : '正在读取共享估值…'}</StatusBanner>}
+        {!view && <StatusBanner>请刷新共享估值以验证当前会话。</StatusBanner>}
+        {view?.pending && <StatusBanner actions={<Button onClick={controller.cancel}>取消查询</Button>}>{personal ? '正在等待本机助手响应…' : '正在读取共享估值…'}</StatusBanner>}
         {view?.message && <StatusBanner>{view.message}</StatusBanner>}
         {result && <>
           <StatusBanner title={result.status}>
             来源 {result.source} · 数据日期 {result.date} · 采集时间 {result.collected}
           </StatusBanner>
           <div className="market-table-scroll" role="region" tabIndex={0} aria-label="估值指标">
-            <table className="market-table" aria-label={`${symbol} ${personal ? '个人' : '共享'}估值`}>
+            <table data-no-enhance="true" className="market-table" aria-label={`${symbol} ${personal ? '个人' : '共享'}估值`}>
               <thead><tr><th scope="col">指标</th><th scope="col" className="is-num">数值</th><th scope="col">状态</th></tr></thead>
               <tbody>{result.rows.map(row => (
                 <tr key={row.label}>

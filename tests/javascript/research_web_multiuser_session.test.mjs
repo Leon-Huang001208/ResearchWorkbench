@@ -22,6 +22,8 @@ test('server fetch wrapper preserves RequestInit overrides and binds requests an
   assert.equal(context.__RWB_ACCOUNT__.role, 'user');
   assert.equal(Object.isFrozen(context.__RWB_ACCOUNT__), true);
   assert.ok(!source.includes('document.body.append'));
+  await assert.rejects(window.fetch('/api/server/me/valuation/shared?symbol=600000.SH'), /valuation_session_missing/);
+  assert.equal(sent.length, 0);
   const signal = AbortSignal.abort();
   const initial = new Request('https://unit.tailabc.ts.net/api/research/sessions', { method: 'POST', body: 'old' });
   await window.fetch(initial, { method: 'DELETE', headers: { 'X-Override': 'yes' }, body: 'new', signal });
@@ -95,7 +97,7 @@ test('server session prefixes fetch, EventSource, stylesheets, and 401 redirects
     fetch: async input => {
       const url = input instanceof Request ? input.url : String(input);
       if (url === '/rwb/api/server/me') {
-        return { ok: true, json: async () => ({ user: { id: userId, username: 'alice', role: 'user' } }) };
+        return { ok: true, json: async () => ({ valuation_session: 'a'.repeat(64), user: { id: userId, username: 'alice', role: 'user' } }) };
       }
       sent.push(input);
       if (url.includes('expired')) return { status: 401 };
@@ -140,4 +142,21 @@ test('server session prefixes fetch, EventSource, stylesheets, and 401 redirects
   const eventUrl = new URL(events.url);
   assert.equal(eventUrl.pathname, '/rwb/api/research/sessions/1/events');
   assert.equal(eventUrl.searchParams.get('rwb_user'), userId);
+  assert.equal(sent[0].headers.has('X-RWB-Valuation-Session'), false);
+  for (const path of ['/api/server/me/valuation/shared?symbol=600000.SH', '/rwb/api/server/me/valuation/personal']) {
+    await window.fetch(path, { headers: { 'X-RWB-Valuation-Session': 'forged' } });
+    assert.equal(sent.at(-1).headers.get('X-RWB-Valuation-Session'), 'a'.repeat(64));
+    assert.equal(sent.at(-1).headers.get('X-RWB-Page-User'), userId);
+  }
+  assert.equal(JSON.stringify(context.__RWB_ACCOUNT__).includes('a'.repeat(64)), false);
+  const messages = [];
+  context.BroadcastChannel = class {
+    constructor(name) { assert.equal(name, 'rwb-session/rwb'); }
+    postMessage(value) { messages.push(value); }
+    close() {}
+  };
+  context.Event = Event;
+  window.dispatchEvent = event => messages.push(event.type);
+  await window.fetch('/api/server/logout', { method: 'POST' });
+  assert.deepEqual(messages, ['rwb-session-invalidated', 'invalidate']);
 });

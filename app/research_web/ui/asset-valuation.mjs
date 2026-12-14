@@ -84,7 +84,7 @@ export function createValuationController({ request = (...args) => fetch(...args
         const code = response.status === 401 ? 'session_revoked' : data?.error?.code;
         const message = Object.hasOwn(errors, code) ? errors[code] : '查询失败，请检查连接和权限。';
         safeLog('valuation_failed', { status: response.status });
-        publish({ symbol, mode, message });
+        publish({ symbol, mode, message, blocked: !personal || response.status === 401 });
       } else {
         publish({ symbol, mode, result: readResult(data, symbol, mode) });
       }
@@ -92,7 +92,7 @@ export function createValuationController({ request = (...args) => fetch(...args
       if (active !== controller) return;
       if (owner !== user()) return clear();
       safeLog('valuation_failed', { status: signal.aborted ? 'timeout' : 'request_failed' });
-      publish({ symbol, mode, message: signal.aborted ? '查询超时。' : '无法读取估值数据。' });
+      publish({ symbol, mode, blocked: !personal, message: signal.aborted ? '查询超时。' : '无法读取估值数据。' });
     } finally {
       if (active === controller) active = undefined;
     }
@@ -103,24 +103,48 @@ export function createValuationController({ request = (...args) => fetch(...args
     getSnapshot: () => snapshot,
     shared: symbol => load(symbol, 'shared'),
     personal(symbol) {
-      if (snapshot?.symbol === symbol && !snapshot.pending) return load(symbol, 'personal');
+      if (snapshot?.symbol === symbol && !snapshot.pending && !snapshot.blocked) return load(symbol, 'personal');
     },
     cancel() {
       if (!active) return;
       active.abort();
       active = undefined;
-      publish({ symbol: snapshot.symbol, mode: snapshot.mode, message: '已取消查询。' });
+      publish({ symbol: snapshot.symbol, mode: snapshot.mode, blocked: snapshot.mode === 'shared', message: '已取消查询。' });
     },
   };
 }
 
 export function bindValuationLifecycle(controller, route, win = window, doc = document) {
-  win.addEventListener('pagehide', controller.clear);
-  win.addEventListener('pageshow', event => {
+  if (!globalThis.__RWB_ACCOUNT__ || globalThis.__RWB_ACCOUNT__.primary) return;
+  let channel;
+  function listen() {
+    if (!win.BroadcastChannel || channel) return;
+    try {
+      channel = new win.BroadcastChannel(`rwb-session${globalThis.__RWB_BASE_PATH__ || ''}`);
+      channel.onmessage = event => {
+        if (event.data === 'invalidate') controller.clear();
+      };
+    } catch { safeLog('session_listener_failed'); }
+  }
+  function restore() {
     const symbol = valuationSymbol(route());
-    if (event.persisted && symbol) void controller.shared(symbol);
+    if (!doc.hidden && symbol && !controller.getSnapshot()) void controller.shared(symbol);
+  }
+  listen();
+  win.addEventListener('rwb-session-invalidated', controller.clear);
+  win.addEventListener('pagehide', () => {
+    controller.clear();
+    channel?.close();
+    channel = undefined;
   });
-  doc.addEventListener('click', event => {
-    if (event.target.closest?.('[data-account-logout]')) controller.clear();
-  }, true);
+  win.addEventListener('pageshow', event => {
+    if (event.persisted) {
+      listen();
+      restore();
+    }
+  });
+  doc.addEventListener('visibilitychange', () => {
+    if (doc.hidden) controller.clear();
+    else restore();
+  });
 }
