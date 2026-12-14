@@ -561,8 +561,9 @@ export function mountGlobalQuickSearch({
   const refreshNews = async (forceRefresh = true) => {
     if (disposed || feedsPaused || typeof api.executeDataTool !== 'function') return false;
     try {
-      const { rows } = await executeToolRows('get_financial_news', { limit: 20 }, forceRefresh, feedAbort?.signal);
-      if (disposed || feedsPaused) return false;
+      const signal = feedAbort?.signal;
+      const { rows } = await executeToolRows('get_financial_news', { limit: 20 }, forceRefresh, signal);
+      if (disposed || feedsPaused || signal?.aborted) return false;
       const newsItems = normalizeTickerNews(rows, 20);
       if (newsItems.length || !newsTrack?.classList.contains('is-scrolling')) {
         renderNews(newsItems);
@@ -983,7 +984,10 @@ export function mountGlobalQuickSearch({
           renderIndices([]);
           renderNews([]);
           void refreshFeeds(false, { allowLive: false });
-        } else setSignalState('idle', '已恢复定时同步');
+        } else {
+          feedAbort = new AbortController();
+          setSignalState('idle', '已恢复定时同步');
+        }
       }
     },
     focus() {
