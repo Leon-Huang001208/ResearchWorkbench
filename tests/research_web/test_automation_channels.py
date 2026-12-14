@@ -141,3 +141,62 @@ def test_new_channel_and_delete_roll_back_when_index_save_fails(tmp_path):
         channels.delete(created["id"])
     assert channels.get(created["id"])["name"] == "保留渠道"
     assert channels.configuration(created["id"])["secret"] == "keep-secret"
+
+
+def test_feishu_app_channel_stores_credentials_only_in_keyring_and_preserves_secret_on_edit(
+    tmp_path,
+):
+    keyring = MemoryKeyring()
+    store = Store(tmp_path)
+    channels = DeliveryChannelStore(store, keyring_backend=keyring)
+
+    with pytest.raises(Exception, match="App Secret"):
+        channels.put(
+            DeliveryChannelPut(
+                name="个人飞书单聊",
+                kind="feishu_app",
+                app_id="cli_test_app",
+                receive_id="ou_owner_123",
+            )
+        )
+
+    created = channels.put(
+        DeliveryChannelPut(
+            name="个人飞书单聊",
+            kind="feishu_app",
+            app_id="cli_test_app",
+            receive_id="ou_owner_123",
+            secret="feishu-app-secret-xyz",
+        )
+    )
+    raw = store.index.read_text(encoding="utf-8")
+    assert created["kind"] == "feishu_app"
+    assert created["configured"] is True
+    assert "cli_test_app" not in raw
+    assert "ou_owner_123" not in raw
+    assert "feishu-app-secret-xyz" not in raw
+    cfg = channels.configuration(created["id"])
+    assert cfg["receive_id_type"] == "open_id"
+    assert cfg["secret"] == "feishu-app-secret-xyz"
+
+    # Editing without secret keeps existing secret intact
+    updated = channels.put(
+        DeliveryChannelPut(
+            id=created["id"],
+            name="个人飞书单聊（主账号）",
+            kind="feishu_app",
+            app_id="cli_test_app",
+            receive_id="ou_owner_123",
+        )
+    )
+    assert updated["name"] == "个人飞书单聊（主账号）"
+    assert channels.configuration(created["id"])["secret"] == "feishu-app-secret-xyz"
+
+    with pytest.raises(ValidationError):
+        DeliveryChannelPut(
+            name="非法 ID",
+            kind="feishu_app",
+            app_id="cli_bad\nid",
+            receive_id="ou_owner_123",
+            secret="sec",
+        )

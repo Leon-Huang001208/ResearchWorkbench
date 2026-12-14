@@ -229,15 +229,28 @@ class AutomationUpdate(StrictModel):
 class DeliveryChannelPut(StrictModel):
     id: str | None = Field(default=None, pattern=IDENTIFIER_PATTERN)
     name: str = Field(min_length=1, max_length=160)
-    kind: Literal["smtp", "webhook", "feishu", "wecom", "dingtalk"]
+    kind: Literal["smtp", "webhook", "feishu", "feishu_app", "wecom", "dingtalk"]
     enabled: bool = True
     endpoint: str | None = Field(default=None, max_length=2048)
+    app_id: str | None = Field(default=None, max_length=128)
+    receive_id: str | None = Field(default=None, max_length=128)
+    receive_id_type: Literal["open_id", "user_id", "chat_id"] | None = Field(default=None)
     smtp_host: str | None = Field(default=None, max_length=253)
     smtp_port: int | None = Field(default=None, ge=1, le=65535)
     smtp_username: str | None = Field(default=None, max_length=320)
     sender: str | None = Field(default=None, max_length=320)
     recipients: list[str] = Field(default_factory=list, max_length=32)
     secret: str | None = Field(default=None, min_length=1, max_length=4096, repr=False)
+
+    @field_validator("app_id", "receive_id")
+    @classmethod
+    def opaque_identifier_is_safe(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned or any(ord(ch) < 33 or ord(ch) == 127 for ch in cleaned):
+            raise ValueError("feishu_app_identifier_invalid")
+        return cleaned
 
     @field_validator("smtp_host")
     @classmethod
@@ -285,6 +298,11 @@ class DeliveryChannelPut(StrictModel):
                 or not self.recipients
             ):
                 raise ValueError("smtp_configuration_incomplete")
+        elif self.kind == "feishu_app":
+            if not self.app_id or not self.receive_id:
+                raise ValueError("feishu_app_configuration_incomplete")
+            if self.receive_id_type is None:
+                self.receive_id_type = "open_id"
         elif not self.endpoint:
             raise ValueError("webhook_endpoint_required")
         return self

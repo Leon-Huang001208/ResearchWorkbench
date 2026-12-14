@@ -279,6 +279,9 @@ class DeliveryTransport:
         if channel["kind"] == "smtp":
             await asyncio.to_thread(self._smtp, configuration, event)
             return
+        if channel["kind"] == "feishu_app":
+            await self._feishu_app(configuration, event)
+            return
         await self._webhook(channel["kind"], configuration, event)
 
     @staticmethod
@@ -344,6 +347,86 @@ class DeliveryTransport:
         finally:
             _DELIVERY_SUPPRESS_HTTP_CLIENT_LOGS.reset(token)
         if response.status_code >= 300:
+            raise AutomationError("投递渠道测试发送失败", "delivery_channel_test_failed", 502)
+
+    async def _feishu_app(self, configuration: dict, event: dict) -> None:
+        app_id = str(configuration.get("app_id") or "").strip()
+        app_secret = str(configuration.get("secret") or "").strip()
+        receive_id = str(configuration.get("receive_id") or "").strip()
+        receive_id_type = str(configuration.get("receive_id_type") or "open_id").strip()
+        if not app_id or not app_secret or not receive_id:
+            raise AutomationError("飞书自建应用配置不完整", "delivery_channel_unconfigured", 409)
+        if receive_id_type not in {"open_id", "user_id", "chat_id"}:
+            raise AutomationError("飞书接收者类型不支持", "delivery_channel_unconfigured", 422)
+
+        token_url = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal"
+        messages_url = "https://open.feishu.cn/open-apis/im/v1/messages"
+        ascii_host, target_port, pinned_ip = validate_outbound_url(
+            token_url,
+            resolver=self.resolver,
+            skip_dns=(self.http_transport is not None and self.resolver is None),
+        )
+        transport: httpx.AsyncBaseTransport
+        if self.http_transport is not None:
+            transport = self.http_transport
+        else:
+            assert pinned_ip is not None
+            transport = PinnedHTTPSTransport(
+                ascii_host, pinned_ip, target_port, timeout=OUTBOUND_TIMEOUT_SECONDS
+            )
+
+        message_text = self._message(event)[:3800]
+        _ensure_http_client_log_filter()
+        log_token = _DELIVERY_SUPPRESS_HTTP_CLIENT_LOGS.set(True)
+        try:
+            async with httpx.AsyncClient(
+                transport=transport,
+                follow_redirects=False,
+                trust_env=False,
+                timeout=httpx.Timeout(OUTBOUND_TIMEOUT_SECONDS, connect=5.0),
+            ) as client:
+                token_resp = await client.post(
+                    token_url,
+                    json={"app_id": app_id, "app_secret": app_secret},
+                )
+                if token_resp.status_code >= 300:
+                    raise AutomationError(
+                        "投递渠道测试发送失败", "delivery_channel_test_failed", 502
+                    )
+                try:
+                    token_payload = token_resp.json()
+                except ValueError as exc:
+                    raise AutomationError(
+                        "投递渠道测试发送失败", "delivery_channel_test_failed", 502
+                    ) from exc
+                tenant_token = str(token_payload.get("tenant_access_token") or "").strip()
+                if int(token_payload.get("code", -1)) != 0 or not tenant_token:
+                    raise AutomationError(
+                        "投递渠道测试发送失败", "delivery_channel_test_failed", 502
+                    )
+
+                msg_resp = await client.post(
+                    messages_url,
+                    params={"receive_id_type": receive_id_type},
+                    headers={"Authorization": f"Bearer {tenant_token}"},
+                    json={
+                        "receive_id": receive_id,
+                        "msg_type": "text",
+                        "content": json.dumps({"text": message_text}, ensure_ascii=False),
+                    },
+                )
+        finally:
+            _DELIVERY_SUPPRESS_HTTP_CLIENT_LOGS.reset(log_token)
+
+        if msg_resp.status_code >= 300:
+            raise AutomationError("投递渠道测试发送失败", "delivery_channel_test_failed", 502)
+        try:
+            msg_payload = msg_resp.json()
+        except ValueError as exc:
+            raise AutomationError(
+                "投递渠道测试发送失败", "delivery_channel_test_failed", 502
+            ) from exc
+        if int(msg_payload.get("code", -1)) != 0:
             raise AutomationError("投递渠道测试发送失败", "delivery_channel_test_failed", 502)
 
     def _smtp(self, configuration: dict, event: dict) -> None:

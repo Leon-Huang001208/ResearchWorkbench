@@ -3593,7 +3593,7 @@ Classes:
   - methods: values_are_unique
 - `AutomationUpdate`
 - `DeliveryChannelPut`
-  - methods: smtp_host_is_plain, mailbox_is_safe, recipients_are_safe, _validate_mailbox, validate_channel
+  - methods: opaque_identifier_is_safe, smtp_host_is_plain, mailbox_is_safe, recipients_are_safe, _validate_mailbox, validate_channel
 - `MigrationApply`
   - methods: workflow_ids_are_unique
 
@@ -3735,7 +3735,7 @@ Classes:
   - methods: __init__, _get_socket
 - `DeliveryTransport`
   - Resolve secret channel configuration only at the outbound boundary.
-  - methods: __init__, __call__, _message, _webhook, _smtp
+  - methods: __init__, __call__, _message, _webhook, _feishu_app, _smtp
 
 Functions:
 - `_ensure_http_client_log_filter`
