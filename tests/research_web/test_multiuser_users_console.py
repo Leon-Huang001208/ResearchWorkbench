@@ -378,7 +378,12 @@ def test_gateway_users_panoramic_console_endpoints(tmp_path: Path):
             r = client.request(method, path, json=body, headers={"Origin": ORIGIN})
             assert r.status_code == 403
 
-        # Admin inspects panoramic GET /api/server/users.
+        # Keep Alice's authenticated request. Admin logs in from a separate cookie jar
+        # because a same-browser login retires the previous session.
+        alice_me = client.build_request("GET", "/api/server/me")
+        assert alice_me.headers["cookie"] == me_alice.request.headers["cookie"]
+        client.cookies.clear()
+        client.headers.pop("X-RWB-Page-User")
         _login(client, "admin", ADMIN_PW)
         users_resp = client.get("/api/server/users")
         assert users_resp.status_code == 200
@@ -438,6 +443,7 @@ def test_gateway_users_panoramic_console_endpoints(tmp_path: Path):
         assert forced.status_code == 200
         assert forced.json()["revoked_sessions"] == 1
         assert store.active_session_count(alice.id) == 0
+        assert client.send(alice_me).status_code == 401
 
         # Revoke all MCP tokens for alice -> blocks subsequent /mcp/harness calls.
         tok_list = client.get(f"/api/server/users/{alice.id}/mcp-tokens")

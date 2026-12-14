@@ -713,6 +713,11 @@ def test_connection_store_reads_multi_account_pool_and_no_restart_required(tmp_p
 
 
 def test_lru_pool_balances_5_accounts_and_reuses_persisted_cookies_safely(tmp_path):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    # Shift priority precedes LRU. Keep all five fake accounts on shift across restart.
+    afternoon = datetime(2026, 12, 9, 15, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
     now = [1000.0]
     state_file = tmp_path / "zhiqiu_pool_state.json"
     created: list[_FakeZhiqiuClient] = []
@@ -727,6 +732,7 @@ def test_lru_pool_balances_5_accounts_and_reuses_persisted_cookies_safely(tmp_pa
         state_path=state_file,
         clock=lambda: now[0],
         wall_clock=lambda: now[0],
+        now_fn=lambda: afternoon,
     )
     accounts = [
         {"id": f"account-{i}", "username": f"u{i}@example.com", "password": f"secret-pw-{i}"}
@@ -754,6 +760,7 @@ def test_lru_pool_balances_5_accounts_and_reuses_persisted_cookies_safely(tmp_pa
         state_path=state_file,
         clock=lambda: now[0],
         wall_clock=lambda: now[0],
+        now_fn=lambda: afternoon,
     )
     now[0] += 5.0
     _, restored_aid = pool_restarted.execute(accounts, lambda c: c.username)
