@@ -1,49 +1,197 @@
 # 手册 05：研报原件、33 位投资大师、22 本经典著作、金工论文与小红书红黑榜（V2）
 
-> **生成时间**：2026-12-13T14:42:38+00:00 ｜ **铁律**：结论与逻辑分离评估，全部以 A 股严格 PIT 历史实证说话
+> **生成时间**：2026-12-14T01:03:04+00:00 ｜ **铁律**：结论与逻辑分离评估，全部以 A 股严格 PIT 历史实证说话
 
 ## 一、金工研报 & 论文六步复现红黑榜（V2-5.2）
-- 商业论文库边界：`LOCAL_LAKE_REPRODUCED_COMMERCIAL_MANUAL_REQUIRED`
+- 商业论文库边界：`V3_HUAYUAN_CATALOG_SCREENED_AND_CNE6_VERIFIED`
 | 论文 ID | 因子 ID | 中性化 RankIC | OOS RankIC | OOS ICIR | R1–R10 门禁 | 处置结论 |
 | :--- | :--- | ---: | ---: | ---: | :---: | :---: |
-| `qp_01_ep_value_a_share` | `ep_ttm_pit` | 0.0150 | 0.0099 | 0.77 | PASS | ✅ 上架 |
-| `qp_02_bp_book_to_price` | `bp_mrq_pit` | 0.0095 | 0.0152 | 1.53 | PASS | ❌ 避坑库 |
-| `qp_03_pit_roe_quality` | `roe_pit_quality` | 0.0155 | 0.0075 | 0.64 | PASS | ❌ 避坑库 |
-| `qp_04_earnings_growth_pit` | `earnings_growth_pit` | 0.0196 | 0.0124 | 1.74 | PASS | ✅ 上架 |
-| `qp_05_short_term_reversal_20d` | `rev_20d_reversal` | 0.0344 | 0.0278 | 1.83 | PASS | ✅ 上架 |
-| `qp_06_low_volatility_anomaly` | `low_vol_20d` | 0.0367 | 0.0361 | 1.80 | PASS | ❌ 避坑库 |
-| `qp_07_amihud_illiquidity` | `amihud_illiq_20d` | 0.0332 | 0.0332 | 1.89 | PASS | ✅ 上架 |
-| `qp_08_abnormal_turnover_suppression` | `turnover_stability_20d` | 0.0136 | 0.0136 | 1.80 | PASS | ❌ 避坑库 |
-| `qp_09_price_volume_correlation` | `price_vol_corr_20d` | 0.0221 | 0.0158 | 2.15 | PASS | ✅ 上架 |
-| `qp_10_holder_concentration_pit` | `holder_concentration_pit` | -0.0020 | -0.0088 | -1.03 | PASS | ❌ 避坑库 |
-| `qp_11_medium_term_momentum_skip20` | `mom_60_skip20` | 0.0040 | 0.0051 | 0.39 | PASS | ❌ 避坑库 |
-| `qp_12_naive_high_turnover_chase_pitfall` | `high_turnover_chase_pitfall` | -0.0340 | -0.0297 | -3.60 | FAIL | ❌ 避坑库 |
+| `qp_01_ep_value_a_share` | `ep_ttm_pit` | 0.0123 | 0.0054 | 0.43 | PASS | ❌ 避坑库 |
+| `qp_02_bp_book_to_price` | `bp_mrq_pit` | 0.0041 | 0.0122 | 1.27 | PASS | ❌ 避坑库 |
+| `qp_03_pit_roe_quality` | `roe_pit_quality` | 0.0134 | 0.0040 | 0.71 | PASS | ❌ 避坑库 |
+| `qp_04_earnings_growth_pit` | `earnings_growth_pit` | 0.0149 | 0.0130 | 1.61 | PASS | ✅ 上架 |
+| `qp_05_short_term_reversal_20d` | `rev_20d_reversal` | 0.0383 | 0.0312 | 2.19 | PASS | ✅ 上架 |
+| `qp_11_medium_term_momentum_skip20` | `mom_60_skip20` | 0.0048 | 0.0056 | 0.45 | PASS | ❌ 避坑库 |
+| `qp_06_low_volatility_anomaly` | `low_vol_20d` | 0.0111 | 0.0149 | 1.50 | PASS | ❌ 避坑库 |
+| `qp_07_amihud_illiquidity` | `amihud_illiq_20d` | 0.0315 | 0.0304 | 1.86 | PASS | ✅ 上架 |
+| `qp_08_abnormal_turnover_suppression` | `turnover_stability_20d` | 0.0193 | 0.0161 | 2.54 | PASS | ❌ 避坑库 |
+| `qp_09_price_volume_correlation` | `price_vol_corr_20d` | 0.0167 | 0.0121 | 2.04 | PASS | ✅ 上架 |
+| `qp_10_holder_concentration_pit` | `holder_concentration_pit` | -0.0069 | -0.0123 | -1.04 | PASS | ❌ 避坑库 |
+| `qp_12_naive_high_turnover_chase_pitfall` | `high_turnover_chase_pitfall` | -0.0337 | -0.0284 | -3.65 | FAIL | ❌ 避坑库 |
+| `qp_v3_013_sp_ttm_pit` | `sp_ttm_pit` | -0.0022 | -0.0000 | -0.01 | PASS | ❌ 避坑库 |
+| `qp_v3_014_div_yield_pit` | `div_yield_pit` | -0.0037 | -0.0007 | -0.16 | PASS | ❌ 避坑库 |
+| `qp_v3_015_ep_chg_20d` | `ep_chg_20d` | 0.0071 | 0.0042 | 0.77 | PASS | ❌ 避坑库 |
+| `qp_v3_016_ep_chg_60d` | `ep_chg_60d` | 0.0089 | 0.0035 | 0.57 | PASS | ❌ 避坑库 |
+| `qp_v3_017_bp_chg_60d` | `bp_chg_60d` | 0.0010 | -0.0051 | -0.55 | PASS | ❌ 避坑库 |
+| `qp_v3_018_ep_x_bp_value` | `ep_x_bp_value` | -0.0018 | 0.0039 | 0.78 | PASS | ❌ 避坑库 |
+| `qp_v3_019_ep_vol_adj_20d` | `ep_vol_adj_20d` | -0.0019 | -0.0014 | -0.27 | PASS | ❌ 避坑库 |
+| `qp_v3_020_bp_vol_adj_20d` | `bp_vol_adj_20d` | 0.0016 | -0.0001 | -0.02 | PASS | ❌ 避坑库 |
+| `qp_v3_021_value_liq_composite` | `value_liq_composite` | -0.0052 | -0.0031 | -0.56 | PASS | ❌ 避坑库 |
+| `qp_v3_022_earnings_yield_to_pb` | `earnings_yield_to_pb` | -0.0032 | 0.0028 | 0.54 | PASS | ❌ 避坑库 |
+| `qp_v3_023_np_margin_pit` | `np_margin_pit` | 0.0006 | -0.0082 | -0.81 | PASS | ❌ 避坑库 |
+| `qp_v3_024_gp_margin_pit` | `gp_margin_pit` | 0.0061 | 0.0007 | 0.12 | PASS | ❌ 避坑库 |
+| `qp_v3_025_eps_ttm_pit` | `eps_ttm_pit` | -0.0024 | -0.0162 | -1.00 | PASS | ❌ 避坑库 |
+| `qp_v3_026_roe_x_gp_margin` | `roe_x_gp_margin` | 0.0167 | 0.0072 | 1.44 | PASS | ❌ 避坑库 |
+| `qp_v3_027_roe_x_np_margin` | `roe_x_np_margin` | 0.0221 | 0.0185 | 1.57 | PASS | ✅ 上架 |
+| `qp_v3_028_margin_efficiency_pit` | `margin_efficiency_pit` | 0.0013 | -0.0051 | -0.49 | PASS | ❌ 避坑库 |
+| `qp_v3_029_roe_delta_pit` | `roe_delta_pit` | 0.0139 | 0.0109 | 1.80 | PASS | ✅ 上架 |
+| `qp_v3_030_gp_margin_delta_pit` | `gp_margin_delta_pit` | 0.0115 | 0.0124 | 3.46 | PASS | ✅ 上架 |
+| `qp_v3_031_np_margin_delta_pit` | `np_margin_delta_pit` | 0.0102 | -0.0000 | -0.00 | PASS | ❌ 避坑库 |
+| `qp_v3_032_roe_to_vol_quality` | `roe_to_vol_quality` | 0.0129 | 0.0052 | 1.03 | PASS | ❌ 避坑库 |
+| `qp_v3_033_forecast_chg_mid_pit` | `forecast_chg_mid_pit` | 0.0065 | -0.0005 | -0.06 | PASS | ❌ 避坑库 |
+| `qp_v3_034_forecast_upside_spread_pit` | `forecast_upside_spread_pit` | 0.0070 | 0.0001 | 0.02 | PASS | ❌ 避坑库 |
+| `qp_v3_035_growth_delta_pit` | `growth_delta_pit` | 0.0139 | 0.0163 | 2.62 | PASS | ✅ 上架 |
+| `qp_v3_036_garp_ep_growth_pit` | `garp_ep_growth_pit` | 0.0094 | 0.0046 | 0.92 | PASS | ❌ 避坑库 |
+| `qp_v3_037_roe_x_growth_pit` | `roe_x_growth_pit` | 0.0210 | 0.0162 | 2.59 | PASS | ✅ 上架 |
+| `qp_v3_038_growth_low_to_pit` | `growth_low_to_pit` | 0.0120 | 0.0070 | 1.01 | PASS | ❌ 避坑库 |
+| `qp_v3_039_growth_low_vol_pit` | `growth_low_vol_pit` | 0.0096 | 0.0040 | 0.57 | PASS | ❌ 避坑库 |
+| `qp_v3_040_forecast_x_low_to_pit` | `forecast_x_low_to_pit` | 0.0062 | -0.0010 | -0.12 | PASS | ❌ 避坑库 |
+| `qp_v3_041_quality_growth_value_anchor` | `quality_growth_value_anchor` | 0.0131 | 0.0116 | 1.03 | PASS | ✅ 上架 |
+| `qp_v3_042_rev_5d_reversal` | `rev_5d_reversal` | 0.0411 | 0.0324 | 2.77 | FAIL | ❌ 避坑库 |
+| `qp_v3_043_rev_10d_reversal` | `rev_10d_reversal` | 0.0426 | 0.0365 | 2.81 | PASS | ✅ 上架 |
+| `qp_v3_044_rev_40d_reversal` | `rev_40d_reversal` | 0.0240 | 0.0203 | 1.36 | PASS | ✅ 上架 |
+| `qp_v3_045_intraday_rev_5d` | `intraday_rev_5d` | 0.0331 | 0.0269 | 3.10 | FAIL | ❌ 避坑库 |
+| `qp_v3_046_intraday_rev_20d` | `intraday_rev_20d` | 0.0389 | 0.0311 | 2.39 | PASS | ✅ 上架 |
+| `qp_v3_047_overnight_rev_5d` | `overnight_rev_5d` | 0.0061 | 0.0026 | 0.49 | FAIL | ❌ 避坑库 |
+| `qp_v3_048_overnight_rev_20d` | `overnight_rev_20d` | 0.0189 | 0.0124 | 2.29 | PASS | ❌ 避坑库 |
+| `qp_v3_049_intraday_minus_overnight_20d` | `intraday_minus_overnight_20d` | 0.0202 | 0.0127 | 2.22 | PASS | ❌ 避坑库 |
+| `qp_v3_050_vwap_dev_5d` | `vwap_dev_5d` | 0.0282 | 0.0190 | 2.37 | FAIL | ❌ 避坑库 |
+| `qp_v3_051_vwap_dev_20d` | `vwap_dev_20d` | 0.0135 | 0.0021 | 0.34 | PASS | ❌ 避坑库 |
+| `qp_v3_052_high_dist_20d` | `high_dist_20d` | 0.0412 | 0.0384 | 3.23 | PASS | ✅ 上架 |
+| `qp_v3_053_low_dist_20d` | `low_dist_20d` | 0.0334 | 0.0297 | 2.68 | PASS | ✅ 上架 |
+| `qp_v3_054_mom_120_skip20` | `mom_120_skip20` | 0.0094 | 0.0083 | 0.67 | PASS | ❌ 避坑库 |
+| `qp_v3_055_mom_250_skip20` | `mom_250_skip20` | 0.0129 | 0.0107 | 0.92 | PASS | ❌ 避坑库 |
+| `qp_v3_056_price_pos_60d` | `price_pos_60d` | 0.0017 | 0.0013 | 0.12 | PASS | ❌ 避坑库 |
+| `qp_v3_057_price_pos_120d` | `price_pos_120d` | 0.0062 | 0.0057 | 0.49 | PASS | ❌ 避坑库 |
+| `qp_v3_058_price_pos_250d` | `price_pos_250d` | 0.0091 | 0.0090 | 0.74 | PASS | ❌ 避坑库 |
+| `qp_v3_059_ma_align_20_60` | `ma_align_20_60` | 0.0161 | 0.0184 | 1.51 | PASS | ❌ 避坑库 |
+| `qp_v3_060_ma_align_60_120` | `ma_align_60_120` | 0.0090 | 0.0093 | 0.75 | PASS | ❌ 避坑库 |
+| `qp_v3_061_ma_ribbon_bull_score` | `ma_ribbon_bull_score` | 0.0026 | 0.0044 | 0.45 | PASS | ❌ 避坑库 |
+| `qp_v3_062_vcp_vol_contraction` | `vcp_vol_contraction` | 0.0135 | 0.0200 | 2.96 | FAIL | ❌ 避坑库 |
+| `qp_v3_063_vcp_range_contraction` | `vcp_range_contraction` | 0.0198 | 0.0237 | 3.41 | FAIL | ❌ 避坑库 |
+| `qp_v3_064_risk_adj_mom_60_skip20` | `risk_adj_mom_60_skip20` | 0.0047 | 0.0045 | 0.38 | PASS | ❌ 避坑库 |
+| `qp_v3_065_risk_adj_mom_120_skip20` | `risk_adj_mom_120_skip20` | 0.0098 | 0.0079 | 0.66 | PASS | ❌ 避坑库 |
+| `qp_v3_066_low_vol_10d` | `low_vol_10d` | 0.0175 | 0.0229 | 2.55 | FAIL | ❌ 避坑库 |
+| `qp_v3_067_low_vol_60d` | `low_vol_60d` | 0.0077 | 0.0177 | 1.72 | PASS | ❌ 避坑库 |
+| `qp_v3_068_hl_range_5d` | `hl_range_5d` | 0.0245 | 0.0328 | 3.16 | FAIL | ❌ 避坑库 |
+| `qp_v3_069_hl_range_20d` | `hl_range_20d` | 0.0115 | 0.0159 | 1.36 | PASS | ❌ 避坑库 |
+| `qp_v3_070_hl_range_60d` | `hl_range_60d` | 0.0117 | 0.0190 | 1.57 | PASS | ❌ 避坑库 |
+| `qp_v3_071_atr_pct_20d` | `atr_pct_20d` | 0.0121 | 0.0157 | 1.36 | PASS | ❌ 避坑库 |
+| `qp_v3_072_max_ret_20d` | `max_ret_20d` | 0.0114 | 0.0058 | 0.95 | PASS | ❌ 避坑库 |
+| `qp_v3_073_max_ret_60d` | `max_ret_60d` | 0.0019 | 0.0083 | 1.41 | PASS | ❌ 避坑库 |
+| `qp_v3_074_min_ret_20d` | `min_ret_20d` | -0.0084 | -0.0095 | -1.72 | PASS | ❌ 避坑库 |
+| `qp_v3_075_downside_vol_20d` | `downside_vol_20d` | 0.0046 | 0.0093 | 0.93 | PASS | ❌ 避坑库 |
+| `qp_v3_076_upside_vol_20d` | `upside_vol_20d` | 0.0119 | 0.0152 | 1.62 | PASS | ❌ 避坑库 |
+| `qp_v3_077_vol_asym_20d` | `vol_asym_20d` | 0.0063 | 0.0036 | 0.54 | PASS | ❌ 避坑库 |
+| `qp_v3_078_skew_20d` | `skew_20d` | -0.0011 | -0.0084 | -1.02 | FAIL | ❌ 避坑库 |
+| `qp_v3_079_vol_of_vol_20d` | `vol_of_vol_20d` | 0.0213 | 0.0200 | 2.55 | PASS | ❌ 避坑库 |
+| `qp_v3_080_amihud_illiq_60d` | `amihud_illiq_60d` | 0.0340 | 0.0319 | 1.99 | PASS | ✅ 上架 |
+| `qp_v3_081_turnover_mean_5d` | `turnover_mean_5d` | 0.0222 | 0.0192 | 2.06 | PASS | ❌ 避坑库 |
+| `qp_v3_082_turnover_mean_20d` | `turnover_mean_20d` | 0.0099 | 0.0054 | 0.52 | PASS | ❌ 避坑库 |
+| `qp_v3_083_turnover_mean_60d` | `turnover_mean_60d` | 0.0106 | 0.0080 | 0.82 | PASS | ❌ 避坑库 |
+| `qp_v3_084_turnover_std_20d` | `turnover_std_20d` | 0.0160 | 0.0069 | 0.72 | PASS | ❌ 避坑库 |
+| `qp_v3_085_turnover_std_60d` | `turnover_std_60d` | 0.0155 | 0.0099 | 1.02 | PASS | ✅ 上架 |
+| `qp_v3_086_turnover_cv_20d` | `turnover_cv_20d` | 0.0178 | 0.0078 | 1.45 | PASS | ❌ 避坑库 |
+| `qp_v3_087_turnover_decay_10_60` | `turnover_decay_10_60` | 0.0088 | 0.0054 | 0.83 | PASS | ❌ 避坑库 |
+| `qp_v3_088_amount_ratio_5_20` | `amount_ratio_5_20` | 0.0259 | 0.0257 | 3.80 | PASS | ❌ 避坑库 |
+| `qp_v3_089_amount_std_20d` | `amount_std_20d` | 0.0165 | 0.0083 | 1.35 | PASS | ❌ 避坑库 |
+| `qp_v3_090_amihud_shock_20_60` | `amihud_shock_20_60` | -0.0117 | -0.0067 | -1.02 | PASS | ❌ 避坑库 |
+| `qp_v3_091_volume_cv_20d` | `volume_cv_20d` | 0.0185 | 0.0079 | 1.40 | PASS | ❌ 避坑库 |
+| `qp_v3_092_price_vol_corr_10d` | `price_vol_corr_10d` | 0.0249 | 0.0191 | 3.36 | PASS | ✅ 上架 |
+| `qp_v3_093_price_vol_corr_60d` | `price_vol_corr_60d` | 0.0062 | 0.0013 | 0.20 | PASS | ❌ 避坑库 |
+| `qp_v3_094_ret_vol_corr_20d` | `ret_vol_corr_20d` | 0.0159 | 0.0136 | 2.33 | PASS | ✅ 上架 |
+| `qp_v3_095_ret_to_corr_20d` | `ret_to_corr_20d` | 0.0130 | 0.0117 | 2.02 | PASS | ❌ 避坑库 |
+| `qp_v3_096_price_to_corr_20d` | `price_to_corr_20d` | 0.0183 | 0.0141 | 2.33 | PASS | ✅ 上架 |
+| `qp_v3_097_hl_vol_corr_20d` | `hl_vol_corr_20d` | 0.0063 | 0.0015 | 0.30 | PASS | ❌ 避坑库 |
+| `qp_v3_098_upper_shadow_20d` | `upper_shadow_20d` | 0.0010 | 0.0059 | 0.88 | PASS | ❌ 避坑库 |
+| `qp_v3_099_lower_shadow_20d` | `lower_shadow_20d` | -0.0049 | -0.0014 | -0.17 | PASS | ❌ 避坑库 |
+| `qp_v3_100_shadow_balance_20d` | `shadow_balance_20d` | -0.0022 | 0.0047 | 0.81 | PASS | ❌ 避坑库 |
+| `qp_v3_101_close_loc_value_20d` | `close_loc_value_20d` | 0.0037 | -0.0052 | -0.76 | PASS | ❌ 避坑库 |
+| `qp_v3_102_smart_money_ret_to_20d` | `smart_money_ret_to_20d` | 0.0223 | 0.0199 | 3.51 | PASS | ✅ 上架 |
+| `qp_v3_103_pv_weighted_ret_5d` | `pv_weighted_ret_5d` | 0.0331 | 0.0303 | 3.82 | FAIL | ❌ 避坑库 |
+| `qp_v3_104_holder_avg_shares_pit` | `holder_avg_shares_pit` | -0.0026 | -0.0063 | -0.80 | PASS | ❌ 避坑库 |
+| `qp_v3_105_inst_holder_ratio_pit` | `inst_holder_ratio_pit` | 0.0015 | -0.0029 | -0.48 | PASS | ❌ 避坑库 |
+| `qp_v3_106_lhb_net_buy_20d_pit` | `lhb_net_buy_20d_pit` | 0.0233 | 0.0227 | 2.10 | PASS | ❌ 避坑库 |
+| `qp_v3_107_lhb_freq_60d_pit` | `lhb_freq_60d_pit` | 0.0014 | -0.0049 | -0.61 | PASS | ❌ 避坑库 |
+| `qp_v3_108_sw1_rel_mom_20d` | `sw1_rel_mom_20d` | 0.0379 | 0.0304 | 2.15 | PASS | ✅ 上架 |
+| `qp_v3_109_sw1_rel_mom_60d` | `sw1_rel_mom_60d` | 0.0109 | 0.0044 | 0.32 | PASS | ❌ 避坑库 |
+| `qp_v3_110_beta_60d_low_beta` | `beta_60d_low_beta` | -0.0043 | 0.0039 | 0.28 | PASS | ❌ 避坑库 |
+| `qp_v3_111_lottery_max5_pitfall` | `lottery_max5_pitfall` | -0.0114 | -0.0058 | -0.95 | PASS | ❌ 避坑库 |
+| `qp_v3_112_extreme_vol_chase_pitfall` | `extreme_vol_chase_pitfall` | -0.0341 | -0.0294 | -3.70 | FAIL | ❌ 避坑库 |
+| `qp_v3_113_amihud_illiq_10d` | `amihud_illiq_10d` | 0.0298 | 0.0286 | 1.79 | PASS | ✅ 上架 |
+| `qp_v3_114_amihud_illiq_40d` | `amihud_illiq_40d` | 0.0336 | 0.0321 | 1.98 | PASS | ✅ 上架 |
+| `qp_v3_115_amihud_illiq_120d` | `amihud_illiq_120d` | 0.0319 | 0.0305 | 1.92 | PASS | ✅ 上架 |
+| `qp_v3_116_amihud_vol_adj_20d` | `amihud_vol_adj_20d` | 0.0334 | 0.0339 | 2.08 | PASS | ✅ 上架 |
+| `qp_v3_117_amihud_low_to_20d` | `amihud_low_to_20d` | 0.0266 | 0.0216 | 2.41 | PASS | ✅ 上架 |
+| `qp_v3_118_amihud_x_ep_value` | `amihud_x_ep_value` | 0.0010 | -0.0049 | -1.01 | PASS | ❌ 避坑库 |
+| `qp_v3_119_amihud_x_roe_quality` | `amihud_x_roe_quality` | 0.0118 | 0.0004 | 0.06 | PASS | ❌ 避坑库 |
+| `qp_v3_120_intraday_rev_10d` | `intraday_rev_10d` | 0.0421 | 0.0350 | 2.82 | PASS | ✅ 上架 |
+| `qp_v3_121_intraday_rev_40d` | `intraday_rev_40d` | 0.0270 | 0.0237 | 1.89 | PASS | ✅ 上架 |
+| `qp_v3_122_intraday_rev_60d` | `intraday_rev_60d` | 0.0214 | 0.0169 | 1.43 | PASS | ✅ 上架 |
+| `qp_v3_123_rev_15d_reversal` | `rev_15d_reversal` | 0.0405 | 0.0340 | 2.53 | PASS | ✅ 上架 |
+| `qp_v3_124_rev_30d_reversal` | `rev_30d_reversal` | 0.0281 | 0.0201 | 1.36 | PASS | ✅ 上架 |
+| `qp_v3_125_rev_60d_reversal` | `rev_60d_reversal` | 0.0169 | 0.0117 | 0.80 | PASS | ✅ 上架 |
+| `qp_v3_126_high_dist_10d` | `high_dist_10d` | 0.0299 | 0.0245 | 2.19 | PASS | ❌ 避坑库 |
+| `qp_v3_127_high_dist_40d` | `high_dist_40d` | 0.0367 | 0.0336 | 2.40 | PASS | ✅ 上架 |
+| `qp_v3_128_high_dist_60d` | `high_dist_60d` | 0.0324 | 0.0281 | 1.84 | PASS | ✅ 上架 |
+| `qp_v3_129_low_dist_10d` | `low_dist_10d` | 0.0352 | 0.0323 | 3.03 | PASS | ✅ 上架 |
+| `qp_v3_130_low_dist_40d` | `low_dist_40d` | 0.0240 | 0.0205 | 1.85 | PASS | ❌ 避坑库 |
+| `qp_v3_131_low_dist_60d` | `low_dist_60d` | 0.0191 | 0.0168 | 1.55 | PASS | ❌ 避坑库 |
+| `qp_v3_132_vwap_dev_10d` | `vwap_dev_10d` | 0.0232 | 0.0132 | 1.77 | PASS | ✅ 上架 |
+| `qp_v3_133_vwap_dev_40d` | `vwap_dev_40d` | 0.0078 | -0.0011 | -0.12 | PASS | ❌ 避坑库 |
+| `qp_v3_134_vwap_dev_60d` | `vwap_dev_60d` | 0.0060 | -0.0046 | -0.46 | PASS | ❌ 避坑库 |
+| `qp_v3_135_smart_money_ret_to_10d` | `smart_money_ret_to_10d` | 0.0311 | 0.0305 | 3.92 | PASS | ✅ 上架 |
+| `qp_v3_136_smart_money_ret_to_40d` | `smart_money_ret_to_40d` | 0.0143 | 0.0131 | 1.71 | PASS | ✅ 上架 |
+| `qp_v3_137_smart_money_ret_to_60d` | `smart_money_ret_to_60d` | 0.0105 | 0.0102 | 1.20 | PASS | ✅ 上架 |
+| `qp_v3_138_price_vol_corr_40d` | `price_vol_corr_40d` | 0.0118 | 0.0047 | 0.70 | PASS | ❌ 避坑库 |
+| `qp_v3_139_price_to_corr_10d` | `price_to_corr_10d` | 0.0257 | 0.0200 | 3.46 | PASS | ✅ 上架 |
+| `qp_v3_140_price_to_corr_60d` | `price_to_corr_60d` | 0.0078 | 0.0033 | 0.50 | PASS | ❌ 避坑库 |
+| `qp_v3_141_ret_vol_corr_10d` | `ret_vol_corr_10d` | 0.0172 | 0.0191 | 3.12 | PASS | ❌ 避坑库 |
+| `qp_v3_142_ret_vol_corr_60d` | `ret_vol_corr_60d` | 0.0147 | 0.0106 | 1.67 | PASS | ✅ 上架 |
+| `qp_v3_143_sw1_rel_mom_10d` | `sw1_rel_mom_10d` | 0.0406 | 0.0338 | 2.61 | PASS | ✅ 上架 |
+| `qp_v3_144_sw1_rel_mom_40d` | `sw1_rel_mom_40d` | 0.0240 | 0.0204 | 1.38 | PASS | ✅ 上架 |
+| `qp_v3_145_turnover_std_120d` | `turnover_std_120d` | 0.0133 | 0.0086 | 0.89 | PASS | ✅ 上架 |
+| `qp_v3_146_turnover_mean_120d` | `turnover_mean_120d` | 0.0093 | 0.0074 | 0.80 | PASS | ❌ 避坑库 |
+| `qp_v3_147_ep_x_roe_quality` | `ep_x_roe_quality` | 0.0121 | 0.0081 | 1.38 | PASS | ✅ 上架 |
+| `qp_v3_148_bp_x_roe_quality` | `bp_x_roe_quality` | 0.0144 | 0.0111 | 2.34 | PASS | ✅ 上架 |
+| `qp_v3_149_sp_x_gp_margin` | `sp_x_gp_margin` | 0.0042 | 0.0073 | 1.89 | PASS | ❌ 避坑库 |
+| `qp_v3_150_ep_x_growth_delta` | `ep_x_growth_delta` | 0.0101 | 0.0066 | 1.54 | PASS | ❌ 避坑库 |
+| `qp_v3_151_garp_amihud_combo` | `garp_amihud_combo` | 0.0031 | -0.0041 | -0.72 | PASS | ❌ 避坑库 |
+| `qp_v3_152_growth_x_margin_delta` | `growth_x_margin_delta` | 0.0201 | 0.0155 | 2.18 | PASS | ✅ 上架 |
+| `qp_v3_153_np_margin_x_growth` | `np_margin_x_growth` | 0.0160 | 0.0072 | 0.81 | PASS | ❌ 避坑库 |
+| `qp_v3_154_gp_margin_x_growth` | `gp_margin_x_growth` | 0.0212 | 0.0157 | 2.29 | PASS | ✅ 上架 |
+| `qp_v3_155_inst_x_roe_quality` | `inst_x_roe_quality` | 0.0038 | 0.0075 | 1.91 | PASS | ❌ 避坑库 |
+| `qp_v3_156_inst_x_ep_value` | `inst_x_ep_value` | -0.0039 | 0.0010 | 0.25 | PASS | ❌ 避坑库 |
+| `qp_v3_157_holder_conc_x_roe` | `holder_conc_x_roe` | -0.0077 | -0.0116 | -0.96 | PASS | ❌ 避坑库 |
+| `qp_v3_158_div_yield_x_roe` | `div_yield_x_roe` | 0.0060 | 0.0075 | 1.44 | PASS | ❌ 避坑库 |
+| `qp_v3_159_rev20_x_roe_quality` | `rev20_x_roe_quality` | 0.0381 | 0.0310 | 2.20 | PASS | ✅ 上架 |
+| `qp_v3_160_intraday20_x_amihud` | `intraday20_x_amihud` | 0.0139 | 0.0088 | 1.55 | PASS | ✅ 上架 |
 
 ## 二、22 本经典投资与金融危机著作蒸馏及 A 股 PIT 验真对照（V2-5.6）
 | 序号 | 经典书籍 | 作者 | 映射层级 | 蒸馏核心框架 | 实证摘要 | 评级 |
 | ---: | :--- | :--- | :--- | :--- | :--- | :---: |
-| 1 | 《这次不一样：八百年金融危机史》 | 卡门·莱因哈特 / 肯尼斯·罗格夫 | L1 泡沫与金融危机 | 高杠杆扩张 + 资产价格脱离现金流 + 流动性收紧是几乎所有系统性危机的共同导火索；泡沫末期市场普遍用新估值范式高喊“这次不一样”，实为见顶警示 | `{"bubble_ge82_n": 387, "bubble_ge82_avg60_pct": 12.32, "bubble_le25_n": 645, "bubble_le25_avg60_pct": 4.83}` | ⚠️ |
-| 2 | 《乌合之众》 | 古斯塔夫·勒庞 | L1/L3 群体心理与情绪极值 | 群体情绪具有传染性与极端一致性：极端一致狂热时边际买盘耗尽，极端一致绝望时卖盘出清；情绪驱动的短期价格偏离在群体退潮后呈剧烈均值回归（A杀） | `{"ice_n": 683, "ice_avg60_pct": 1.78, "climax_n": 773, "climax_avg60_pct": 4.15}` | ✅ |
-| 3 | 《金融炼金术》 | 乔治·索罗斯 | L1/L3 反身性与趋势加速/踩踏 | 价格上涨本身会强化基本面融资/情绪预期形成正反馈，下跌则触发赎回/平仓死亡循环；在正反馈加速中段顺势参与，在反身性临界点反转时果断转向 | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
-| 4 | 《周期》 | 霍华德·马克斯 | L1/L3 周期钟摆与赔率位置 | 市场如钟摆在极度贪婪与极度恐惧间摆动，长期停留中间的时间极少；测度当下处于周期的哪个位置，决定攻守仓位而非预测精确拐点 | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
-| 5 | 《涛动周期论》 | 周金涛 | L1 康波与四周期嵌套 | 康波(60年)×地产(20年)×产能朱格拉(10年)×库存基钦(3-4年)四周期嵌套定位大类资产方向；康波萧条/回升转换期重点配置黄金与核心新科技革命主线 | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
+| 1 | 《主动投资组合管理》 | 理查德·格林诺德 / 罗纳德·卡恩 | 量化基础定律（IR = IC × √BR）与风险中性化 | 信息比率由预测能力（IC）与独立下注广度（Breadth）共同决定，去冗余提升有效广度；收益拆解必须扣除行业、市值与风格风险暴露（CNE6 中性化），只为纯 Alpha 付换手成本 | `{"factor_id": "low_vol_20d", "oos_rank_ic": 0.03611, "oos_icir": 1.802, "quant_audit_status": "failed_replication"}` | ✅ |
+| 2 | 《金融炼金术》 | 乔治·索罗斯 | L1/L3 反身性与趋势加速/踩踏 | 价格上涨本身会强化基本面融资/情绪预期形成正反馈，下跌则触发赎回/平仓死亡循环；在正反馈加速中段顺势参与，在反身性临界点反转时果断转向 | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
+| 3 | 《反脆弱》 | 纳西姆·塔勒布 | L1/风控 杠铃策略与肥尾保护 | 杠铃配置（极度稳健的债/现金底仓 + 严格限额的高赔率锐度小仓）优于盲目中等风险；防范金融市场肥尾黑天鹅，单笔风险封顶、收益敞口不封顶 | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
+| 4 | 《巴菲特致股东的信》 | 沃伦·巴菲特 | L4 护城河、自由现金流与资本配置 | 长期回报收敛于企业 ROE 与自由现金流再投资收益率，远离高资本开支低回报陷阱；在别人贪婪时恐惧（保留现金与短债），在系统性恐慌时买进优质股权 | `{"factor_id": "roe_pit_quality", "oos_rank_ic": 0.00747, "oos_icir": 0.64, "quant_audit_status": "failed_replication"}` | ✅ |
+| 5 | 《怎样选择成长股》 | 菲利普·费雪 | L3/L4 产业调研与真成长护城河 | 通过产业链草根调研（闲聊法）验证研发壁垒、利润率与第二增长曲线；在业绩真正兑现的高景气周期长期持有真龙头，警惕伪成长概念股 | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
 | 6 | 《笑傲股市》 | 威廉·欧奈尔 | L4 形态突破与成长主升(CANSLIM+杯柄) | 业绩加速(C/A) + 新高/杯柄/平台突破(N) + 放量供需(S) + 大盘方向过滤(M)；单笔亏损严格止损（7%-8%），绝不向下摊平亏损头寸 | `{"pattern_id": "platform_breakout_250d", "n": 55172, "pure_win_60d_pct": 45.9, "filtered_win_60d_pct": 47.8, "oos_pass": false}` | ⚠️ |
-| 7 | 《股票魔法师》 | 马克·米勒维尼 | L4 VCP波动率收敛与第二阶段趋势 | 只在第二阶段多头趋势中买入 VCP（波动率逐级收窄、成交量枯竭）后的放量突破；严格执行风险回报不对称与移动止盈保护利润 | `{"pattern_id": "vcp_contraction", "n": 149072, "pure_win_60d_pct": 46.0, "filtered_win_60d_pct": 47.6, "oos_pass": false}` | ⚠️ |
-| 8 | 《股票大作手回忆录》 | 埃德温·勒菲弗（利弗莫尔） | L4 关键点突破与大势顺势 | 大钱来自顺大势坐稳主升浪，而非高频来回折腾电风扇；只买领涨板块总龙头，远离弱势跟风补涨股 | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
-| 9 | 《安全边际》 | 塞思·克拉曼 | L1/L4 永久损失规避与现金期权 | 风险不是波动而是永久本金损失；没有足够安全边际时持有现金/债券等待极度恐慌；熊市高现金+债券防御大幅压低最大回撤与水下修复期 | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
-| 10 | 《反脆弱》 | 纳西姆·塔勒布 | L1/风控 杠铃策略与肥尾保护 | 杠铃配置（极度稳健的债/现金底仓 + 严格限额的高赔率锐度小仓）优于盲目中等风险；防范金融市场肥尾黑天鹅，单笔风险封顶、收益敞口不封顶 | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
-| 11 | 《海龟交易法则》 | 柯蒂斯·费思 | L4 趋势跟踪与 ATR 仓位风控 | 以唐奇安通道/平台突破捕捉尾部大趋势，用 N(ATR) 统一归一化单笔波动风险（1%–2% 账户净值）；低胜率必须配极高盈亏比与铁血止损，电风扇震荡市必须接受连续小损或启动震荡过滤开关 | `{"pattern_id": "platform_breakout_60d", "n": 135886, "pure_win_60d_pct": 44.7, "filtered_win_60d_pct": 47.0, "oos_pass": false}` | ⚠️ |
-| 12 | 《投资最重要的事》 | 霍华德·马克斯 | L1/L4 第二层思维与风险控制 | 第一层思维看公司好坏，第二层思维看价格已隐含多少共识预期与赔率边际；优异投资者并非牛市赚最多，而是熊市亏最少（防御决定长期复利） | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
-| 13 | 《穷查理宝典》 | 查理·芒格 | 跨学科思维格栅与反过来想 | 反过来想（Inversion）：先列出所有必死雷区并一票否决（排雷门），再挑长期高 ROE 复利标的；多学科心智模型交叉验证，只在能力圈内高赔率节点重锤出击 | `{"veto_flags_intercepted_rows": 1307191, "roe_factor": {"factor_id": "roe_pit_quality", "oos_rank_ic": 0.00747, "oos_icir": 0.64, "quant_audit_status": "failed_replication"}}` | ✅ |
-| 14 | 《聪明的投资者》 | 本杰明·格雷厄姆 | L4 市场先生与低估值安全垫 | 把市场先生的情绪报价当作工具而非导师：极端恐慌折价买入、狂热溢价卖出；分散持有低 PE/PB 且盈利稳健的组合，股债动态再平衡控制永久亏损 | `{"factor_id": "ep_ttm_pit", "oos_rank_ic": 0.00994, "oos_icir": 0.77, "quant_audit_status": "passed"}` | ✅ |
-| 15 | 《怎样选择成长股》 | 菲利普·费雪 | L3/L4 产业调研与真成长护城河 | 通过产业链草根调研（闲聊法）验证研发壁垒、利润率与第二增长曲线；在业绩真正兑现的高景气周期长期持有真龙头，警惕伪成长概念股 | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
-| 16 | 《彼得·林奇的成功投资》 | 彼得·林奇 | L4 六类股票分类与 PEG 估值锚 | 严格区分缓慢增长/稳定增长/快速增长/周期/困境反转/隐蔽资产六类公司，绝不混用估值尺子；周期股在低 PE（盈利高点）卖出、高 PE（盈利谷底）买入，反直觉但极其有效 | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
-| 17 | 《专业投机原理》 | 维克多·斯波朗迪 | L1/L4 趋势 1-2-3 法则与风控优先 | 保障资本、一致获利、追求卓越回报三原则不可颠倒；用趋势线突破与二次确认（1-2-3 / 2B 法则）识别大级别顶部与底部反转 | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
-| 18 | 《以交易为生》 | 亚历山大·埃尔德 | L4 三重滤网与资金管理（2%/6%法则） | 三重滤网：长周期定方向（大盘/周线）、中周期找回踩/摆动信号、短周期精确执行；单笔风险不超过账户 2%，月度总回撤触及 6% 强制停手冷却（月度熔断器） | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
-| 19 | 《巴菲特致股东的信》 | 沃伦·巴菲特 | L4 护城河、自由现金流与资本配置 | 长期回报收敛于企业 ROE 与自由现金流再投资收益率，远离高资本开支低回报陷阱；在别人贪婪时恐惧（保留现金与短债），在系统性恐慌时买进优质股权 | `{"factor_id": "roe_pit_quality", "oos_rank_ic": 0.00747, "oos_icir": 0.64, "quant_audit_status": "failed_replication"}` | ✅ |
-| 20 | 《非理性繁荣》 | 罗伯特·席勒 | L1 估值周期（CAPE）与叙事泡沫 | 宏观故事与媒体叙事会放大资产泡沫，高估值买入注定透支未来数年回报；用长周期盈利估值分位与股债风险溢价（ERP）锚定长期预期收益 | `{"bubble_ge82_n": 387, "bubble_ge82_avg60_pct": 12.32, "bubble_le25_n": 645, "bubble_le25_avg60_pct": 4.83}` | ⚠️ |
-| 21 | 《证券分析》 | 本杰明·格雷厄姆 / 戴维·多德 | L4 财务排雷与资产负债表底线 | 投资必须建立在详尽分析、本金安全与满意回报三要素之上，否则皆为投机；资产负债表失真、现金流长期造血不足或商誉/质押高危标的一律一票否决 | `{"veto_flags_intercepted_rows": 1307191, "roe_factor": {"factor_id": "roe_pit_quality", "oos_rank_ic": 0.00747, "oos_icir": 0.64, "quant_audit_status": "failed_replication"}}` | ✅ |
-| 22 | 《主动投资组合管理》 | 理查德·格林诺德 / 罗纳德·卡恩 | 量化基础定律（IR = IC × √BR）与风险中性化 | 信息比率由预测能力（IC）与独立下注广度（Breadth）共同决定，去冗余提升有效广度；收益拆解必须扣除行业、市值与风格风险暴露（CNE6 中性化），只为纯 Alpha 付换手成本 | `{"factor_id": "low_vol_20d", "oos_rank_ic": 0.03611, "oos_icir": 1.802, "quant_audit_status": "failed_replication"}` | ✅ |
+| 7 | 《非理性繁荣》 | 罗伯特·席勒 | L1 估值周期（CAPE）与叙事泡沫 | 宏观故事与媒体叙事会放大资产泡沫，高估值买入注定透支未来数年回报；用长周期盈利估值分位与股债风险溢价（ERP）锚定长期预期收益 | `{"bubble_ge82_n": 387, "bubble_ge82_avg60_pct": 12.32, "bubble_le25_n": 645, "bubble_le25_avg60_pct": 4.83}` | ⚠️ |
+| 8 | 《安全边际》 | 塞思·克拉曼 | L1/L4 永久损失规避与现金期权 | 风险不是波动而是永久本金损失；没有足够安全边际时持有现金/债券等待极度恐慌；熊市高现金+债券防御大幅压低最大回撤与水下修复期 | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
+| 9 | 《周期》 | 霍华德·马克斯 | L1/L3 周期钟摆与赔率位置 | 市场如钟摆在极度贪婪与极度恐惧间摆动，长期停留中间的时间极少；测度当下处于周期的哪个位置，决定攻守仓位而非预测精确拐点 | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
+| 10 | 《彼得·林奇的成功投资》 | 彼得·林奇 | L4 六类股票分类与 PEG 估值锚 | 严格区分缓慢增长/稳定增长/快速增长/周期/困境反转/隐蔽资产六类公司，绝不混用估值尺子；周期股在低 PE（盈利高点）卖出、高 PE（盈利谷底）买入，反直觉但极其有效 | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
+| 11 | 《穷查理宝典》 | 查理·芒格 | 跨学科思维格栅与反过来想 | 反过来想（Inversion）：先列出所有必死雷区并一票否决（排雷门），再挑长期高 ROE 复利标的；多学科心智模型交叉验证，只在能力圈内高赔率节点重锤出击 | `{"veto_flags_intercepted_rows": 1307191, "roe_factor": {"factor_id": "roe_pit_quality", "oos_rank_ic": 0.00747, "oos_icir": 0.64, "quant_audit_status": "failed_replication"}}` | ✅ |
+| 12 | 《股票大作手回忆录》 | 埃德温·勒菲弗（利弗莫尔） | L4 关键点突破与大势顺势 | 大钱来自顺大势坐稳主升浪，而非高频来回折腾电风扇；只买领涨板块总龙头，远离弱势跟风补涨股 | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
+| 13 | 《证券分析》 | 本杰明·格雷厄姆 / 戴维·多德 | L4 财务排雷与资产负债表底线 | 投资必须建立在详尽分析、本金安全与满意回报三要素之上，否则皆为投机；资产负债表失真、现金流长期造血不足或商誉/质押高危标的一律一票否决 | `{"veto_flags_intercepted_rows": 1307191, "roe_factor": {"factor_id": "roe_pit_quality", "oos_rank_ic": 0.00747, "oos_icir": 0.64, "quant_audit_status": "failed_replication"}}` | ✅ |
+| 14 | 《涛动周期论》 | 周金涛 | L1 康波与四周期嵌套 | 康波(60年)×地产(20年)×产能朱格拉(10年)×库存基钦(3-4年)四周期嵌套定位大类资产方向；康波萧条/回升转换期重点配置黄金与核心新科技革命主线 | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
+| 15 | 《乌合之众》 | 古斯塔夫·勒庞 | L1/L3 群体心理与情绪极值 | 群体情绪具有传染性与极端一致性：极端一致狂热时边际买盘耗尽，极端一致绝望时卖盘出清；情绪驱动的短期价格偏离在群体退潮后呈剧烈均值回归（A杀） | `{"ice_n": 683, "ice_avg60_pct": 1.78, "climax_n": 773, "climax_avg60_pct": 4.15}` | ✅ |
+| 16 | 《聪明的投资者》 | 本杰明·格雷厄姆 | L4 市场先生与低估值安全垫 | 把市场先生的情绪报价当作工具而非导师：极端恐慌折价买入、狂热溢价卖出；分散持有低 PE/PB 且盈利稳健的组合，股债动态再平衡控制永久亏损 | `{"factor_id": "ep_ttm_pit", "oos_rank_ic": 0.00994, "oos_icir": 0.77, "quant_audit_status": "passed"}` | ✅ |
+| 17 | 《投资最重要的事》 | 霍华德·马克斯 | L1/L4 第二层思维与风险控制 | 第一层思维看公司好坏，第二层思维看价格已隐含多少共识预期与赔率边际；优异投资者并非牛市赚最多，而是熊市亏最少（防御决定长期复利） | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
+| 18 | 《这次不一样：八百年金融危机史》 | 卡门·莱因哈特 / 肯尼斯·罗格夫 | L1 泡沫与金融危机 | 高杠杆扩张 + 资产价格脱离现金流 + 流动性收紧是几乎所有系统性危机的共同导火索；泡沫末期市场普遍用新估值范式高喊“这次不一样”，实为见顶警示 | `{"bubble_ge82_n": 387, "bubble_ge82_avg60_pct": 12.32, "bubble_le25_n": 645, "bubble_le25_avg60_pct": 4.83}` | ⚠️ |
+| 19 | 《股票魔法师》 | 马克·米勒维尼 | L4 VCP波动率收敛与第二阶段趋势 | 只在第二阶段多头趋势中买入 VCP（波动率逐级收窄、成交量枯竭）后的放量突破；严格执行风险回报不对称与移动止盈保护利润 | `{"pattern_id": "vcp_contraction", "n": 149072, "pure_win_60d_pct": 46.0, "filtered_win_60d_pct": 47.6, "oos_pass": false}` | ⚠️ |
+| 20 | 《专业投机原理》 | 维克多·斯波朗迪 | L1/L4 趋势 1-2-3 法则与风控优先 | 保障资本、一致获利、追求卓越回报三原则不可颠倒；用趋势线突破与二次确认（1-2-3 / 2B 法则）识别大级别顶部与底部反转 | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
+| 21 | 《以交易为生》 | 亚历山大·埃尔德 | L4 三重滤网与资金管理（2%/6%法则） | 三重滤网：长周期定方向（大盘/周线）、中周期找回踩/摆动信号、短周期精确执行；单笔风险不超过账户 2%，月度总回撤触及 6% 强制停手冷却（月度熔断器） | `{"bull_days": 1807, "bull_avg60_pct": 7.75, "bear_days": 1515, "bear_avg60_pct": -0.13}` | ✅ |
+| 22 | 《海龟交易法则》 | 柯蒂斯·费思 | L4 趋势跟踪与 ATR 仓位风控 | 以唐奇安通道/平台突破捕捉尾部大趋势，用 N(ATR) 统一归一化单笔波动风险（1%–2% 账户净值）；低胜率必须配极高盈亏比与铁血止损，电风扇震荡市必须接受连续小损或启动震荡过滤开关 | `{"pattern_id": "platform_breakout_60d", "n": 135886, "pure_win_60d_pct": 44.7, "filtered_win_60d_pct": 47.0, "oos_pass": false}` | ⚠️ |
 
 ## 三、33 位国内外投资大师 A 股 PIT 水土服帖度红黑榜
 | 大师 | 映射层级 | 量化原型规则 | 样本数 | 60日胜率 | 60日均收益 | 评级 |

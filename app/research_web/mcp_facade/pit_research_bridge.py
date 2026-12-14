@@ -117,7 +117,7 @@ def pit_allocate() -> dict[str, Any]:
     g_vs_v = float(r["growth_vs_value_20d"]) if r["growth_vs_value_20d"] is not None else 0.0
     gold_up = etf_trends.get("518880.SH", {}).get("above_ma60", False)
 
-    if regime == "bull" and bub < 85:
+    if regime in {"bull", "bull_main_wave"} and bub < 85:
         cons = {
             "权益(红利+300)": "35%",
             "国债ETF": "40%",
@@ -125,33 +125,34 @@ def pit_allocate() -> dict[str, Any]:
             "现金": "5%" if gold_up else "15%",
         }
         bal = {
-            "权益(成长+红利+300)": "70%",
-            "国债ETF": "15%",
+            "权益(成长+红利+300)": "68%",
+            "国债ETF": "17%",
             "黄金ETF": "15%" if gold_up else "5%",
             "现金": "0%" if gold_up else "10%",
         }
         agg = {
-            "权益(高弹性成长/主线)": "85%",
-            "黄金ETF": "15%" if gold_up else "0%",
-            "现金": "0%" if gold_up else "15%",
+            "权益(高波右侧主升浪)": "90%~96%",
+            "黄金ETF": "10%" if gold_up else "0%",
+            "现金/债盾": "0%" if gold_up else "10%",
         }
-    elif regime == "range":
+    elif regime in {"range", "range_chop", "rebound_rotation"} and bub < 85:
+        is_rebound = regime == "rebound_rotation"
         cons = {
-            "权益(红利底仓)": "15%",
-            "国债ETF": "55%",
+            "权益(红利底仓)": "20%" if is_rebound else "15%",
+            "国债ETF": "50%" if is_rebound else "55%",
             "黄金ETF": "22%" if gold_up else "10%",
             "现金": "8%" if gold_up else "20%",
         }
         bal = {
-            "权益(红利+细分真龙头哑铃)": "45%",
-            "国债ETF": "30%",
-            "黄金ETF": "20%" if gold_up else "10%",
-            "现金": "5%" if gold_up else "15%",
+            "权益(红利+细分真龙头哑铃)": "52%" if is_rebound else "45%",
+            "国债ETF": "26%" if is_rebound else "30%",
+            "黄金ETF": "18%" if gold_up else "10%",
+            "现金": "4%" if gold_up else "15%",
         }
         agg = {
-            "权益(精选波段龙头)": "60%",
-            "黄金ETF": "25%" if gold_up else "10%",
-            "现金": "15%" if gold_up else "30%",
+            "权益(右侧弹性/主线龙头)": "75%~82%" if is_rebound else "60%",
+            "黄金ETF": "15%" if (is_rebound and gold_up) else ("20%" if gold_up else "10%"),
+            "现金/债盾": "10%" if is_rebound else ("20%" if gold_up else "30%"),
         }
     else:
         cons = {
@@ -1254,7 +1255,8 @@ def _read_meta_regime_schedule_from_conn(
             name = str(details.get("name") or fid)
             school = str(details.get("school") or "")
             is_shield = any(k in fid for k in ("all_weather", "bond_gold", "dividend", "fcf"))
-            if (regime == "bear" or bub >= 85.0) and not is_shield:
+            is_defensive = regime in {"bear", "bear_defensive", "bubble_overheat"} or bub >= 85.0
+            if is_defensive and not is_shield:
                 dormant.append(
                     {
                         "framework_id": fid,
@@ -1293,9 +1295,13 @@ def _read_meta_regime_schedule_from_conn(
                 )
 
         max_budget = (
-            0.85
-            if regime == "bull" and bub < 85.0
-            else (0.68 if regime == "range" and bub < 85.0 else 0.40)
+            0.90
+            if regime in {"bull", "bull_main_wave"} and bub < 85.0
+            else (
+                0.75
+                if regime == "rebound_rotation" and bub < 85.0
+                else (0.65 if regime in {"range", "range_chop"} and bub < 85.0 else 0.40)
+            )
         )
         focused = active[:6]
         if focused:

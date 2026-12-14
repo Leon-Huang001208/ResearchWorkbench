@@ -32,6 +32,7 @@ FULL_UNIT_TESTS: tuple[str, ...] = (
     "tests/unit/test_pdf_batch_intake.py",
     "tests/unit/test_track_c_p2_chart_specs_and_xhs_audit.py",
     "tests/unit/test_v2_track_d_quant_and_frameworks.py",
+    "tests/unit/test_v3_alpha_regime_and_decay.py",
 )
 
 FIXTURE_COMMIT_MODULES: frozenset[str] = frozenset(
@@ -885,6 +886,7 @@ def classify_scope(
                 selected_unit.add("tests/unit/test_track_c_p2_chart_specs_and_xhs_audit.py")
             if name.startswith(
                 (
+                    "research_engine/features/",
                     "research_engine/quant/",
                     "research_engine/frameworks/",
                     "research_engine/backtest/",
@@ -895,6 +897,7 @@ def classify_scope(
                 )
             ):
                 selected_unit.add("tests/unit/test_v2_track_d_quant_and_frameworks.py")
+                selected_unit.add("tests/unit/test_v3_alpha_regime_and_decay.py")
             if name.startswith("app/research_web/"):
                 run_js = True
             if name.startswith("app/research_web/discovery/"):

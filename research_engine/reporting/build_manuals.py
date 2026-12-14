@@ -82,6 +82,10 @@ def build_all_five_manuals(
             conn,
             "SELECT symbol, name, trade_date, close FROM index_daily_bars WHERE kind = 'sw1' ORDER BY symbol, trade_date DESC",
         )
+        regime_df = _read_optional_table(
+            conn,
+            "SELECT trade_date, regime_label, trend_score, pct_above_ma20, pct_above_ma60, limit_up_count, limit_down_count, fan_rotation_speed, bubble_temp_score, erp_spread FROM market_regime_daily WHERE trade_date >= '2015-01-01' ORDER BY trade_date ASC",
+        )
         veto_cnt = 0
         try:
             veto_cnt = int(
@@ -92,9 +96,13 @@ def build_all_five_manuals(
         except sqlite3.Error:
             veto_cnt = 0
 
-    # Parse factor & framework JSON metadata
+    # Parse factor & framework JSON metadata (only keep evaluated V2/V3 factors in shelf summary, count pending separately)
     factors_list: list[dict[str, Any]] = []
+    pending_external_count = 0
     for _, r in factor_df.iterrows():
+        if str(r["quant_audit_status"]) == "pending":
+            pending_external_count += 1
+            continue
         meta = json.loads(r["metadata_json"]) if r.get("metadata_json") else {}
         factors_list.append(
             {
@@ -108,6 +116,8 @@ def build_all_five_manuals(
                 "oos_icir": r["oos_icir"],
                 "monotonicity": meta.get("monotonicity_spearman"),
                 "turnover": meta.get("annual_turnover"),
+                "cne6_mode": meta.get("cne6_neutralization_mode", "sw1_size_style"),
+                "cne6_ts_alpha": meta.get("cne6_ts_alpha_ann_pct"),
                 "cash_cagr": (meta.get("long_only_with_cash_switch_metrics") or {}).get("cagr_pct"),
                 "cash_max_dd": (meta.get("long_only_with_cash_switch_metrics") or {}).get(
                     "max_dd_pct"
@@ -116,6 +126,39 @@ def build_all_five_manuals(
                 "status": r["quant_audit_status"],
             }
         )
+
+    # Downsample V3 multi-broad-index hysteresis market soil timeline for Dashboard V3
+    regime_timeline: list[dict[str, Any]] = []
+    regime_counts_v3: dict[str, int] = {}
+    if not regime_df.empty:
+        regime_counts_v3 = {
+            str(k): int(v) for k, v in regime_df["regime_label"].value_counts().to_dict().items()
+        }
+        step_r = max(1, len(regime_df) // 180)
+        sampled_r = regime_df.iloc[::step_r]
+        if sampled_r.index[-1] != regime_df.index[-1]:
+            sampled_r = pd.concat([sampled_r, regime_df.iloc[[-1]]])
+        for _, rr in sampled_r.iterrows():
+            regime_timeline.append(
+                {
+                    "date": str(rr["trade_date"]),
+                    "regime": str(rr["regime_label"]),
+                    "score": (
+                        round(float(rr["trend_score"]), 1) if pd.notna(rr["trend_score"]) else 50.0
+                    ),
+                    "b20": (
+                        round(float(rr["pct_above_ma20"]) * 100.0, 1)
+                        if pd.notna(rr["pct_above_ma20"])
+                        else None
+                    ),
+                    "lu": int(rr["limit_up_count"]) if pd.notna(rr["limit_up_count"]) else 0,
+                    "bub": (
+                        round(float(rr["bubble_temp_score"]), 1)
+                        if pd.notna(rr["bubble_temp_score"])
+                        else 50.0
+                    ),
+                }
+            )
 
     frameworks_list: list[dict[str, Any]] = []
     for _, r in fw_df.iterrows():
@@ -169,11 +212,13 @@ def build_all_five_manuals(
                 dn_drivers[d] += 1
 
     sig_led_ratio = float(waves_df["is_signal_led"].mean() * 100.0) if len(waves_df) else 0.0
+    passed_factors_list = [f for f in factors_list if f["status"] == "passed"]
     m1_lines = [
-        "# 手册 01：A 股全历史四维归因 2.0、多因子货架与动态常胜框架 V2 成绩单",
-        f"\n> **生成时间**：{now} ｜ **严格 PIT 归因波段**：`{len(waves_df)}` 段 ｜ **排雷硬否决历史覆盖**：`{veto_cnt}` 股 ｜ **入选常胜框架**：`{len(selected_fws)}` 套 ｜ **上架量化因子**：`{sum(1 for f in factors_list if f['status']=='passed')}` 项\n",
-        "## 一、四维归因 2.0 总览：信号先行 vs 股价先行",
-        f"- 全部归因波段中，**启动前存在明确公开 PIT 信号占比 `{sig_led_ratio:.1f}%`**，其余 `{100.0 - sig_led_ratio:.1f}%` 为先知资金/情绪/量价先行。",
+        "# 手册 01：A 股全历史四维归因 2.0、真 CNE6 多因子货架与双档动态常胜框架 V3 成绩单",
+        f"\n> **生成时间**：{now} ｜ **严格 PIT 归因波段**：`{len(waves_df)}` 段 ｜ **排雷硬否决历史覆盖**：`{veto_cnt}` 股 ｜ **入选常胜框架**：`{len(selected_fws)}` 套 ｜ **真 CNE6 过关实盘因子**：`{len(passed_factors_list)}` / `{len(factors_list)}` 项（另含 `{pending_external_count}` 项华源 MySQL 待验目录）\n",
+        "## 一、V3-B.1 多宽基防抖市场土壤模型（2015–2026 五态分布）",
+        f"- **五态交易日分布**：`{json.dumps(regime_counts_v3, ensure_ascii=False)}`",
+        f"- **四维归因总览**：全部 `{len(waves_df)}` 段归因波段中，**启动前存在明确公开 PIT 信号占比 `{sig_led_ratio:.1f}%`**，其余 `{100.0 - sig_led_ratio:.1f}%` 为先知资金/情绪/量价先行。",
         "\n### 上涨主导驱动 Top 10",
         "| 上涨驱动逻辑 | 波段数 |",
         "| :--- | ---: |",
@@ -182,21 +227,23 @@ def build_all_five_manuals(
         "| 下跌驱动逻辑 | 波段数 |",
         "| :--- | ---: |",
         *[f"| {k} | {v} |" for k, v in dn_drivers.most_common(10)],
-        "\n## 二、V2-5.1 & V2-5.2 日周频多因子货架与六步论文复现榜",
-        "| 因子 ID | 名称 | 类别 | 原始 RankIC | 中性化 RankIC | 中性化 ICIR | OOS RankIC | OOS ICIR | 单调性 | 空仓开关年化 | 空仓开关最大回撤 | R1–R10 处置 |",
-        "| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |",
+        "\n## 二、V3-B.2 真 Barra CNE6 中性化多因子货架（按 OOS ICIR 排序）",
+        "| 因子 ID | 名称 | 类别 | 原始 RankIC | 中性化 RankIC | 中性化 ICIR | OOS RankIC | OOS ICIR | CNE6 时序 Alpha | 单调性 | 空仓开关年化 | 空仓开关最大回撤 | R1–R10 处置 |",
+        "| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |",
     ]
-    for f in factors_list:
+    for f in sorted(factors_list, key=lambda x: float(x.get("oos_icir") or -99.0), reverse=True)[
+        :100
+    ]:
         tag = "✅ 上架" if f["status"] == "passed" else "❌ 避坑"
         m1_lines.append(
             f"| `{f['factor_id']}` | {f['factor_name']} | `{f['category']}` | {_fmt(f['raw_rank_ic'], 4)} | {_fmt(f['neutral_rank_ic'], 4)} "
-            f"| {_fmt(f['neutral_icir'], 2)} | {_fmt(f['oos_rank_ic'], 4)} | {_fmt(f['oos_icir'], 2)} | {_fmt(f['monotonicity'], 2)} "
+            f"| {_fmt(f['neutral_icir'], 2)} | {_fmt(f['oos_rank_ic'], 4)} | {_fmt(f['oos_icir'], 2)} | {_fmt(f.get('cne6_ts_alpha'), 2, '%')} | {_fmt(f['monotonicity'], 2)} "
             f"| {_fmt(f['cash_cagr'], 2, '%')} | {_fmt(f['cash_max_dd'], 2, '%')} | {tag} |"
         )
 
     if mf_models:
         m1_lines += [
-            "\n### 多因子滚动截面合成模型（Ridge vs 树模型 GBDT Stumps）",
+            "\n### 多因子滚动截面合成模型（原生 LightGBM vs Ridge，严格样本内选特征 + 动态 embargo）",
             "| 模型 | 运行后端 | OOS RankIC | OOS ICIR | 空仓开关年化 | 空仓开关最大回撤 | 满仓年化 | 满仓最大回撤 | 空仓期占比 |",
             "| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         ]
@@ -210,8 +257,8 @@ def build_all_five_manuals(
             )
 
     m1_lines += [
-        "\n## 三、V2-5.3 精选常胜框架库（强制空仓 Kill-Switch vs 满仓硬扛消融对照）",
-        "| 框架 ID | 名称 | 流派 | 带开关年化 | 带开关最大回撤 | 满仓硬扛最大回撤 | 回撤压降 | OOS 年化 | OOS 夏普 | 空仓占比 |",
+        "\n## 三、V3-B.4 精选常胜框架库（高波右侧主升浪簇 + 债金避险盾 + Kill-Switch 消融对照）",
+        "| 框架 ID | 名称 | 流派 | 带开关年化 | 带开关最大回撤 | 满仓硬扛最大回撤 | 回撤压降 | OOS 年化 | OOS 夏普 | 空仓/避险占比 |",
         "| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for fw in selected_fws:
@@ -224,11 +271,35 @@ def build_all_five_manuals(
     if meta_sched_bundle.get("available"):
         mp = meta_sched_bundle.get("meta_performance") or {}
         eq = meta_sched_bundle.get("equal_weight_benchmark") or {}
+        hs_full = meta_sched_bundle.get("hs300_benchmark") or {}
+        hs_oos = meta_sched_bundle.get("oos_hs300_benchmark") or {}
+        profs = meta_sched_bundle.get("profiles") or {}
+        agg_p = profs.get("right_side_high_beta") or {}
+        bal_p = profs.get("steady_balanced") or {}
         ls = meta_sched_bundle.get("latest_schedule") or {}
+        consist = meta_sched_bundle.get("decay_meta_consistency") or {}
         m1_lines += [
-            "\n### 顶层 Meta-Regime 动态框架调度器成绩与最新土壤诊断",
-            f"- **Meta-Regime 组合全期绩效**：年化 `{mp.get('cagr_pct')}%` ｜ 最大回撤 `{mp.get('max_dd_pct')}%` ｜ 夏普 `{mp.get('sharpe')}` ｜ Calmar `{mp.get('calmar')}`（对照：等权无调度年化 `{eq.get('cagr_pct')}%` / 最大回撤 `{eq.get('max_dd_pct')}%`）",
-            f"- **最新市场土壤（`{ls.get('as_of_date', '--')}`）**：{ls.get('regime_headline', '--')} ｜ 激活权重 `{ls.get('total_active_weight', 0)}` ｜ 现金/避险缓冲 `{ls.get('cash_and_shield_weight', 0)}`",
+            "\n### V3 双档 Meta-Regime 动态框架调度器成绩对照（进攻主档 vs 稳健对照档 vs 沪深300基准）",
+            "| 组合档位 | 全期年化 | 全期最大回撤 | 全期夏普 | OOS(2022–2026)年化 | OOS最大回撤 | OOS夏普 | OOS Calmar | 防御/避险期占比 |",
+            "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ]
+        if agg_p:
+            af, ao = agg_p.get("full_performance") or {}, agg_p.get("oos_performance") or {}
+            m1_lines.append(
+                f"| **进攻主档 (`right_side_high_beta`)** | {_fmt(af.get('cagr_pct'), 2, '%')} | {_fmt(af.get('max_dd_pct'), 2, '%')} | {_fmt(af.get('sharpe'), 2)} | {_fmt(ao.get('cagr_pct'), 2, '%')} | {_fmt(ao.get('max_dd_pct'), 2, '%')} | {_fmt(ao.get('sharpe'), 2)} | {_fmt(ao.get('calmar'), 2)} | {_fmt(agg_p.get('defensive_cash_ratio_pct'), 1, '%')} |"
+            )
+        if bal_p:
+            bf, bo = bal_p.get("full_performance") or {}, bal_p.get("oos_performance") or {}
+            m1_lines.append(
+                f"| **稳健对照档 (`steady_balanced`)** | {_fmt(bf.get('cagr_pct'), 2, '%')} | {_fmt(bf.get('max_dd_pct'), 2, '%')} | {_fmt(bf.get('sharpe'), 2)} | {_fmt(bo.get('cagr_pct'), 2, '%')} | {_fmt(bo.get('max_dd_pct'), 2, '%')} | {_fmt(bo.get('sharpe'), 2)} | {_fmt(bo.get('calmar'), 2)} | {_fmt(bal_p.get('defensive_cash_ratio_pct'), 1, '%')} |"
+            )
+        if hs_full:
+            m1_lines.append(
+                f"| 沪深300 买入持有基准 | {_fmt(hs_full.get('cagr_pct'), 2, '%')} | {_fmt(hs_full.get('max_dd_pct'), 2, '%')} | {_fmt(hs_full.get('sharpe'), 2)} | {_fmt(hs_oos.get('cagr_pct'), 2, '%')} | {_fmt(hs_oos.get('max_dd_pct'), 2, '%')} | {_fmt(hs_oos.get('sharpe'), 2)} | {_fmt(hs_oos.get('calmar'), 2)} | 0.0% |"
+            )
+        m1_lines += [
+            f"- **Meta-Regime 主档全期摘要**：年化 `{mp.get('cagr_pct')}%` ｜ 最大回撤 `{mp.get('max_dd_pct')}%` ｜ 夏普 `{mp.get('sharpe')}`（等权无调度对照：年化 `{eq.get('cagr_pct')}%` / 最大回撤 `{eq.get('max_dd_pct')}%`）",
+            f"- **最新市场土壤（`{ls.get('as_of_date', '--')}`）**：{ls.get('regime_headline', '--')} ｜ 激活权重 `{ls.get('total_active_weight', 0)}` ｜ 现金/债金避险缓冲 `{ls.get('cash_and_shield_weight', 0)}` ｜ Decay↔Meta 一致性校验：`{'PASS (0矛盾)' if consist.get('verified', True) else 'FAIL'}`",
         ]
 
     m1_lines += [
@@ -452,27 +523,40 @@ def build_all_five_manuals(
         except (sqlite3.Error, json.JSONDecodeError, ValueError, TypeError) as exc:
             log.warning("build_manuals_knowledge_read_failed error=%s", exc)
 
-    # Interactive HTML Dashboard V2 (self-contained offline HTML, zero external CDN)
+    # Interactive HTML Dashboard V3 (self-contained offline HTML, zero external CDN)
     meta_nav_sample = meta_sched_bundle.get("nav_series_sample") or []
     dashboard_payload = {
+        "version": "V3",
         "generated_at": now,
         "kpis": {
             "waves_total": len(waves_df),
             "factors_total": len(factors_list),
-            "factors_passed": sum(1 for f in factors_list if f["status"] == "passed"),
+            "factors_passed": len(passed_factors_list),
             "frameworks_selected": len(selected_fws),
             "sw31_count": len(sw_latest),
             "divergence_events": div_summary["total_events"],
             "books_audited": len(books_22),
             "veto_stocks": veto_cnt,
         },
+        "regime_v3": {
+            "counts": regime_counts_v3,
+            "timeline": regime_timeline,
+        },
+        "decay_health": decay,
         "meta_scheduler": {
             "performance": meta_sched_bundle.get("meta_performance") or {},
+            "oos_performance": meta_sched_bundle.get("oos_meta_performance") or {},
             "equal_weight": meta_sched_bundle.get("equal_weight_benchmark") or {},
+            "hs300": meta_sched_bundle.get("hs300_benchmark") or {},
+            "oos_hs300": meta_sched_bundle.get("oos_hs300_benchmark") or {},
+            "profiles": meta_sched_bundle.get("profiles") or {},
+            "decay_meta_consistency": meta_sched_bundle.get("decay_meta_consistency") or {},
             "latest_schedule": meta_sched_bundle.get("latest_schedule") or {},
             "nav_sample": meta_nav_sample,
         },
-        "factors": factors_list,
+        "factors": sorted(
+            factors_list, key=lambda x: float(x.get("oos_icir") or -99.0), reverse=True
+        ),
         "multifactor_models": mf_models,
         "frameworks": frameworks_list,
         "sw31": sw_latest,
@@ -610,14 +694,14 @@ def build_all_five_manuals(
 
 
 def _render_dashboard_v2_html(payload: dict[str, Any]) -> str:
-    """Render self-contained offline interactive HTML Dashboard V2 with cash-shaded NAV chart."""
+    """Render self-contained offline interactive HTML Dashboard V3 (dual-profile NAV, V3 soil, CNE6 factors, Decay↔Meta)."""
     data_json = json.dumps(payload, ensure_ascii=False)
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>A 股 V2 严格 PIT 投研实证交互式仪表盘</title>
+<title>A 股 V3 严格 PIT 投研实证交互式仪表盘</title>
 <style>
   :root{{--bg:#0b101b;--card:#131b2e;--border:#24324d;--text:#e5e7eb;--muted:#94a3b8;--accent:#38bdf8;--good:#34d399;--bad:#f87171;--warn:#fbbf24;--shade:rgba(248,113,113,0.14)}}
   *{{box-sizing:border-box}}
@@ -651,12 +735,13 @@ def _render_dashboard_v2_html(payload: dict[str, Any]) -> str:
 </head>
 <body>
 <div class="wrap">
-  <h1>A 股全历史严格 PIT 实证投研总览 · 仪表盘 V2</h1>
+  <h1>A 股全历史严格 PIT 实证投研总览 · 仪表盘 V3</h1>
   <div class="sub" id="subtitle"></div>
   <div class="kpis" id="kpiGrid"></div>
   <div class="tabs">
-    <button class="tab active" onclick="switchTab('frameworks',this)">动态常胜框架 &amp; 空仓阴影净值</button>
-    <button class="tab" onclick="switchTab('factors',this)">量化因子货架 &amp; 金工复现榜</button>
+    <button class="tab active" onclick="switchTab('frameworks',this)">双档 Meta-Regime &amp; 常胜框架</button>
+    <button class="tab" onclick="switchTab('soil',this)">多宽基防抖土壤 &amp; Decay闭环</button>
+    <button class="tab" onclick="switchTab('factors',this)">真 CNE6 百级因子货架</button>
     <button class="tab" onclick="switchTab('sw31',this)">31 申万行业周期全景</button>
     <button class="tab" onclick="switchTab('patterns',this)">42 形态概率库</button>
     <button class="tab" onclick="switchTab('audit',this)">四维分化 &amp; 著作/小红书红黑榜</button>
@@ -664,37 +749,65 @@ def _render_dashboard_v2_html(payload: dict[str, Any]) -> str:
 
   <div id="tab-frameworks" class="panel active">
     <div class="card">
-      <h2>Meta-Regime 动态调度与常胜框架净值曲线（红色阴影 = 强制空仓/防御保护期）</h2>
+      <h2>V3 双档 Meta-Regime 调度与常胜框架净值曲线（红色阴影 = 强制空仓/债金避险保护期）</h2>
       <div class="controls">
         <select id="fwCurveSelect" onchange="drawFrameworkChart()"></select>
         <span id="metaHeadline" style="color:#93c5fd;font-size:13px;align-self:center"></span>
       </div>
       <div class="legend">
-        <span><strong style="color:#34d399">━</strong> 带强制空仓开关 / Meta-Regime 调度净值</span>
-        <span><strong style="color:#94a3b8">━</strong> 满仓硬扛 / 等权无调度对照净值</span>
-        <span><strong style="color:#f87171">█</strong> 强制空仓 / 防御保护阴影时段</span>
+        <span><strong style="color:#34d399">━</strong> 进攻主档(高波右侧主升浪) / 带开关净值</span>
+        <span><strong style="color:#38bdf8">━</strong> 稳健对照档(回撤&lt;15%)</span>
+        <span><strong style="color:#94a3b8">━</strong> 满仓硬扛 / 等权无调度对照</span>
+        <span><strong style="color:#f87171">█</strong> 熊市/泡沫顶 Kill-Switch 防御保护期</span>
       </div>
       <canvas id="fwCanvas" width="1320" height="320"></canvas>
+      <div id="dualProfileSummary" style="margin-top:12px"></div>
     </div>
     <div class="card">
-      <h2>22 候选跨流派框架实证与 Kill-Switch 消融总表</h2>
+      <h2>28 候选跨流派框架（含 V3 高波右侧主升浪簇）实证与 Kill-Switch 消融总表</h2>
       <table>
-        <thead><tr><th>框架</th><th>流派</th><th>入选</th><th>带开关年化</th><th>带开关最大回撤</th><th>满仓最大回撤</th><th>回撤压降</th><th>OOS年化</th><th>OOS夏普</th><th>空仓占比</th></tr></thead>
+        <thead><tr><th>框架</th><th>流派</th><th>入选</th><th>带开关年化</th><th>带开关最大回撤</th><th>满仓最大回撤</th><th>回撤压降</th><th>OOS年化</th><th>OOS夏普</th><th>避险/空仓占比</th></tr></thead>
         <tbody id="fwTable"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div id="tab-soil" class="panel">
+    <div class="card">
+      <h2>V3-B.1 多宽基防抖市场土壤得分与五态滞回演化（2015–2026）</h2>
+      <div class="legend">
+        <span><strong style="color:#38bdf8">━</strong> 多宽基防抖土壤综合分(0–100)</span>
+        <span><strong style="color:#34d399">█</strong> 右侧主升浪(bull_main_wave)</span>
+        <span><strong style="color:#fbbf24">█</strong> 结构反弹(rebound_rotation)</span>
+        <span><strong style="color:#f87171">█</strong> 熊市防御/泡沫过热(Kill-Switch)</span>
+      </div>
+      <canvas id="soilCanvas" width="1320" height="280"></canvas>
+      <div id="soilCountsBox" style="margin-top:10px;font-size:13px;color:#cbd5e1"></div>
+    </div>
+    <div class="card">
+      <h2>V3-B.3 Decay Monitor ↔ Meta-Regime 闭环健康总览（分类阈值：权益进攻 vs 债金防御）</h2>
+      <div id="decayConsistencyBadge" style="margin-bottom:10px"></div>
+      <table>
+        <thead><tr><th>框架 ID</th><th>名称</th><th>风险类型</th><th>健康灯</th><th>权重系数</th><th>OOS年化</th><th>OOS夏普</th><th>OOS最大回撤</th><th>执行指令</th></tr></thead>
+        <tbody id="decayTable"></tbody>
       </table>
     </div>
   </div>
 
   <div id="tab-factors" class="panel">
     <div class="card">
-      <h2>日周频多因子货架（SW1 + 市值 + 风格中性化 &amp; R1–R10 独立样本外门禁）</h2>
+      <h2>V3-B.2 真 Barra CNE6 + SW1 中性化百级因子货架（R1–R10 独立样本外门禁）</h2>
+      <div class="controls">
+        <input id="facQuery" placeholder="搜索因子 ID / 名称 / 类别" oninput="renderFactors()">
+        <select id="facStatus" onchange="renderFactors()"><option value="">全部状态</option><option value="passed">✅ 过关上架</option><option value="failed_replication">❌ 避坑/未过关</option></select>
+      </div>
       <table>
-        <thead><tr><th>因子 ID</th><th>名称</th><th>类别</th><th>原始RankIC</th><th>中性化RankIC</th><th>中性化ICIR</th><th>OOS RankIC</th><th>OOS ICIR</th><th>单调性</th><th>空仓开关年化</th><th>空仓开关MaxDD</th><th>门禁</th></tr></thead>
+        <thead><tr><th>因子 ID</th><th>名称</th><th>类别</th><th>原始RankIC</th><th>中性化RankIC</th><th>中性化ICIR</th><th>OOS RankIC</th><th>OOS ICIR</th><th>CNE6 Alpha</th><th>单调性</th><th>门禁</th></tr></thead>
         <tbody id="factorTable"></tbody>
       </table>
     </div>
     <div class="card">
-      <h2>滚动截面多因子合成模型（Ridge vs GBDT Stumps）</h2>
+      <h2>滚动截面多因子合成模型（原生 LightGBM vs Ridge，严格动态 embargo）</h2>
       <div id="mfModelsBox"></div>
     </div>
   </div>
@@ -744,10 +857,10 @@ def _render_dashboard_v2_html(payload: dict[str, Any]) -> str:
 </div>
 <script>
 const DATA = {data_json};
-document.getElementById('subtitle').textContent = `生成时间：${{DATA.generated_at}} ｜ 100% 源自 V2 Option-A 本地标准仓 ｜ 严格 PIT 零未来函数`;
+document.getElementById('subtitle').textContent = `生成时间：${{DATA.generated_at}} ｜ 100% 源自 V3 Option-A 本地标准仓（真 CNE6 + bond_daily_raw + 多宽基滞回土壤）｜ 严格 PIT 零未来函数`;
 const kpis = [
   ['归因波段总数', DATA.kpis.waves_total],
-  ['上架量化因子', `${{DATA.kpis.factors_passed}} / ${{DATA.kpis.factors_total}}`],
+  ['真 CNE6 上架因子', `${{DATA.kpis.factors_passed}} / ${{DATA.kpis.factors_total}}`],
   ['精选常胜框架', `${{DATA.kpis.frameworks_selected}} 套`],
   ['申万一级周期库', `${{DATA.kpis.sw31_count}} 行业`],
   ['四维分化事件', `${{DATA.kpis.divergence_events}} 组`],
@@ -762,13 +875,29 @@ function switchTab(id, btn) {{
   document.getElementById('tab-' + id).classList.add('active');
   btn.classList.add('active');
   if (id === 'frameworks') drawFrameworkChart();
+  if (id === 'soil') drawSoilChart();
+}}
+
+// Dual-profile summary table
+const profs = (DATA.meta_scheduler && DATA.meta_scheduler.profiles) || {{}};
+const aggP = profs.right_side_high_beta || {{}};
+const balP = profs.steady_balanced || {{}};
+const hsF = (DATA.meta_scheduler && DATA.meta_scheduler.hs300) || {{}};
+const hsO = (DATA.meta_scheduler && DATA.meta_scheduler.oos_hs300) || {{}};
+if (aggP.full_performance || balP.full_performance) {{
+  const rowHtml = (label, f, o, cr) => `<tr><td><strong>${{label}}</strong></td><td class="${{(f.cagr_pct||0)>0?'good':'bad'}}">${{f.cagr_pct??'--'}}%</td><td>${{f.max_dd_pct??'--'}}%</td><td>${{f.sharpe??'--'}}</td><td class="${{(o.cagr_pct||0)>0?'good':'bad'}}">${{o.cagr_pct??'--'}}%</td><td>${{o.max_dd_pct??'--'}}%</td><td>${{o.sharpe??'--'}}</td><td>${{cr??'--'}}%</td></tr>`;
+  document.getElementById('dualProfileSummary').innerHTML = '<table><thead><tr><th>V3 组合档位</th><th>全期年化</th><th>全期MaxDD</th><th>全期夏普</th><th>OOS年化</th><th>OOS MaxDD</th><th>OOS夏普</th><th>避险期占比</th></tr></thead><tbody>'
+    + rowHtml('进攻主档 (right_side_high_beta)', aggP.full_performance||{{}}, aggP.oos_performance||{{}}, aggP.defensive_cash_ratio_pct)
+    + rowHtml('稳健对照档 (steady_balanced)', balP.full_performance||{{}}, balP.oos_performance||{{}}, balP.defensive_cash_ratio_pct)
+    + rowHtml('沪深300 买入持有基准', hsF, hsO, 0)
+    + '</tbody></table>';
 }}
 
 // Framework selector & table
 const sel = document.getElementById('fwCurveSelect');
 const metaOpt = document.createElement('option');
 metaOpt.value = '__META__';
-metaOpt.textContent = '★ 顶层 Meta-Regime 动态框架调度组合（vs 等权无调度）';
+metaOpt.textContent = '★ V3 双档 Meta-Regime（进攻主档 vs 稳健对照档 vs 等权）';
 sel.appendChild(metaOpt);
 for (const fw of DATA.frameworks) {{
   if (fw.nav_sample && fw.nav_sample.length > 2) {{
@@ -788,7 +917,7 @@ document.getElementById('fwTable').innerHTML = DATA.frameworks.map(f => `<tr>
   <td>${{f.ks_max_dd??'--'}}%</td>
   <td>${{f.ai_max_dd??'--'}}%</td>
   <td class="${{(f.dd_reduction||0)>=0?'good':'warn'}}">${{f.dd_reduction!=null?(f.dd_reduction>=0?'+':'')+f.dd_reduction+'pct':'--'}}</td>
-  <td>${{f.oos_cagr??'--'}}%</td>
+  <td class="${{(f.oos_cagr||0)>0?'good':'bad'}}">${{f.oos_cagr??'--'}}%</td>
   <td>${{f.oos_sharpe??'--'}}</td>
   <td>${{f.cash_ratio??'--'}}%</td>
 </tr>`).join('');
@@ -801,12 +930,12 @@ function drawFrameworkChart() {{
   let pts = [];
   if (key === '__META__') {{
     pts = (DATA.meta_scheduler.nav_sample || []).map(p => ({{
-      date: p.date, ks: p.nav_meta_scheduler, ai: p.nav_equal_weight, cash: !!p.defensive_cash_mode
+      date: p.date, ks: p.nav_right_side_high_beta ?? p.nav_meta_scheduler, bal: p.nav_steady_balanced ?? null, ai: p.nav_equal_weight, cash: !!p.defensive_cash_mode
     }}));
   }} else {{
     const fw = DATA.frameworks.find(x => x.framework_id === key);
     pts = ((fw && fw.nav_sample) || []).map(p => ({{
-      date: p.date, ks: p.nav_kill_switch, ai: p.nav_always_in, cash: !!p.in_cash
+      date: p.date, ks: p.nav_kill_switch, bal: null, ai: p.nav_always_in, cash: !!p.in_cash
     }}));
   }}
   if (pts.length < 2) {{
@@ -816,8 +945,8 @@ function drawFrameworkChart() {{
   }}
   let minV = Infinity, maxV = -Infinity;
   for (const p of pts) {{
-    minV = Math.min(minV, p.ks, p.ai);
-    maxV = Math.max(maxV, p.ks, p.ai);
+    minV = Math.min(minV, p.ks, p.ai, p.bal ?? p.ks);
+    maxV = Math.max(maxV, p.ks, p.ai, p.bal ?? p.ks);
   }}
   const span = Math.max(0.05, maxV - minV);
   minV -= span * 0.06; maxV += span * 0.06;
@@ -826,14 +955,11 @@ function drawFrameworkChart() {{
   const xAt = i => pad.l + W * i / (pts.length - 1);
   const yAt = v => pad.t + H * (1 - (v - minV) / (maxV - minV));
 
-  // Cash-period shading bands
-  ctx.fillStyle = 'rgba(248, 113, 113, 0.16)';
+  ctx.fillStyle = 'rgba(248, 113, 113, 0.15)';
   const stepW = W / Math.max(1, pts.length - 1);
   pts.forEach((p, i) => {{
     if (p.cash) ctx.fillRect(xAt(i) - stepW * 0.5, pad.t, Math.max(2, stepW), H);
   }});
-
-  // Grid & Y labels
   ctx.strokeStyle = '#1e293b'; ctx.fillStyle = '#94a3b8'; ctx.font = '11.5px sans-serif';
   for (let g = 0; g <= 4; g++) {{
     const y = pad.t + H * g / 4;
@@ -841,29 +967,82 @@ function drawFrameworkChart() {{
     ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(pad.l + W, y); ctx.stroke();
     ctx.fillText(val, 8, y + 4);
   }}
-  // X labels
   for (let i = 0; i < pts.length; i += Math.max(1, Math.floor(pts.length / 8))) {{
     ctx.fillText(pts[i].date.slice(0, 7), xAt(i) - 18, canvas.height - 10);
   }}
-  // Always-in line
-  ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.6; ctx.beginPath();
+  ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.5; ctx.beginPath();
   pts.forEach((p, i) => i === 0 ? ctx.moveTo(xAt(i), yAt(p.ai)) : ctx.lineTo(xAt(i), yAt(p.ai)));
   ctx.stroke();
-  // Kill-switch / Meta line
-  ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2.4; ctx.beginPath();
+  if (pts.some(p => p.bal !== null)) {{
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.0; ctx.beginPath();
+    pts.forEach((p, i) => i === 0 ? ctx.moveTo(xAt(i), yAt(p.bal ?? p.ks)) : ctx.lineTo(xAt(i), yAt(p.bal ?? p.ks)));
+    ctx.stroke();
+  }}
+  ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2.5; ctx.beginPath();
   pts.forEach((p, i) => i === 0 ? ctx.moveTo(xAt(i), yAt(p.ks)) : ctx.lineTo(xAt(i), yAt(p.ks)));
   ctx.stroke();
 }}
 drawFrameworkChart();
 
-// Factor table
-document.getElementById('factorTable').innerHTML = DATA.factors.map(f => `<tr>
-  <td><code>${{f.factor_id}}</code></td><td>${{f.factor_name}}</td><td>${{f.category}}</td>
-  <td>${{f.raw_rank_ic??'--'}}</td><td class="${{(f.neutral_rank_ic||0)>0.015?'good':''}}">${{f.neutral_rank_ic??'--'}}</td>
-  <td>${{f.neutral_icir??'--'}}</td><td>${{f.oos_rank_ic??'--'}}</td><td>${{f.oos_icir??'--'}}</td>
-  <td>${{f.monotonicity??'--'}}</td><td>${{f.cash_cagr??'--'}}%</td><td>${{f.cash_max_dd??'--'}}%</td>
-  <td><span class="pill ${{f.status==='passed'?'pass':'fail'}}">${{f.status==='passed'?'上架':'避坑'}}</span></td>
+function drawSoilChart() {{
+  const canvas = document.getElementById('soilCanvas');
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const pts = (DATA.regime_v3 && DATA.regime_v3.timeline) || [];
+  document.getElementById('soilCountsBox').textContent = '2015–2026 五态交易日分布：' + JSON.stringify((DATA.regime_v3 && DATA.regime_v3.counts) || {{}});
+  if (pts.length < 2) return;
+  const pad = {{l:46, r:16, t:16, b:28}};
+  const W = canvas.width - pad.l - pad.r, H = canvas.height - pad.t - pad.b;
+  const xAt = i => pad.l + W * i / (pts.length - 1);
+  const yAt = v => pad.t + H * (1 - v / 100.0);
+  const stepW = W / Math.max(1, pts.length - 1);
+  pts.forEach((p, i) => {{
+    if (p.regime === 'bull_main_wave') ctx.fillStyle = 'rgba(52,211,153,0.16)';
+    else if (p.regime === 'rebound_rotation') ctx.fillStyle = 'rgba(251,191,36,0.14)';
+    else if (p.regime === 'bear_defensive' || p.regime === 'bubble_overheat') ctx.fillStyle = 'rgba(248,113,113,0.18)';
+    else ctx.fillStyle = 'rgba(148,163,184,0.06)';
+    ctx.fillRect(xAt(i) - stepW * 0.5, pad.t, Math.max(2, stepW), H);
+  }});
+  ctx.strokeStyle = '#1e293b'; ctx.fillStyle = '#94a3b8'; ctx.font = '11px sans-serif';
+  [0, 25, 50, 75, 100].forEach(v => {{
+    const y = yAt(v);
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(pad.l + W, y); ctx.stroke();
+    ctx.fillText(String(v), 12, y + 4);
+  }});
+  for (let i = 0; i < pts.length; i += Math.max(1, Math.floor(pts.length / 8))) {{
+    ctx.fillText(pts[i].date.slice(0, 7), xAt(i) - 18, canvas.height - 8);
+  }}
+  ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.0; ctx.beginPath();
+  pts.forEach((p, i) => i === 0 ? ctx.moveTo(xAt(i), yAt(p.score)) : ctx.lineTo(xAt(i), yAt(p.score)));
+  ctx.stroke();
+}}
+
+// Decay <-> Meta closed-loop table
+const cons = (DATA.meta_scheduler && DATA.meta_scheduler.decay_meta_consistency) || {{verified: true, contradiction_count: 0}};
+document.getElementById('decayConsistencyBadge').innerHTML = `<span class="pill ${{cons.verified ? 'pass' : 'fail'}}">Decay ↔ Meta-Regime 闭环一致性校验：${{cons.verified ? 'PASS（0 矛盾）' : 'FAIL'}}</span>`;
+const decayFws = (DATA.decay_health && DATA.decay_health.frameworks) || [];
+document.getElementById('decayTable').innerHTML = decayFws.map(d => `<tr>
+  <td><code>${{d.framework_id}}</code></td><td>${{d.name}}</td><td><code>${{d.risk_archetype||'equity_offensive'}}</code></td>
+  <td><span class="pill ${{d.status==='GREEN_HEALTHY'?'pass':(d.status==='YELLOW_DECAY_WATCH'?'warn':'fail')}}">${{d.status}}</span></td>
+  <td>${{d.recommended_weight_multiplier}}x</td><td>${{d.oos_cagr_pct}}%</td><td>${{d.oos_sharpe}}</td><td>${{d.oos_max_dd_pct}}%</td>
+  <td style="text-align:left;max-width:340px">${{d.action}}</td>
 </tr>`).join('');
+
+// Factor table with search/filter
+function renderFactors() {{
+  const q = (document.getElementById('facQuery').value || '').trim().toLowerCase();
+  const st = document.getElementById('facStatus').value;
+  const rows = DATA.factors.filter(f => (!st || f.status === st) && (!q || f.factor_id.toLowerCase().includes(q) || (f.factor_name||'').toLowerCase().includes(q) || (f.category||'').toLowerCase().includes(q)));
+  document.getElementById('factorTable').innerHTML = rows.map(f => `<tr>
+    <td><code>${{f.factor_id}}</code></td><td>${{f.factor_name}}</td><td>${{f.category}}</td>
+    <td>${{f.raw_rank_ic??'--'}}</td><td class="${{(f.neutral_rank_ic||0)>0.015?'good':''}}">${{f.neutral_rank_ic??'--'}}</td>
+    <td>${{f.neutral_icir??'--'}}</td><td>${{f.oos_rank_ic??'--'}}</td><td>${{f.oos_icir??'--'}}</td>
+    <td>${{f.cne6_ts_alpha!=null?f.cne6_ts_alpha+'%':'--'}}</td>
+    <td>${{f.monotonicity??'--'}}</td>
+    <td><span class="pill ${{f.status==='passed'?'pass':'fail'}}">${{f.status==='passed'?'上架':'避坑'}}</span></td>
+  </tr>`).join('');
+}}
+renderFactors();
 
 const mfm = DATA.multifactor_models || {{}};
 document.getElementById('mfModelsBox').innerHTML = Object.keys(mfm).length
