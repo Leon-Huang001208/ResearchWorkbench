@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "根目录 README.md 已涵盖 Research Web 工作台、自动化外发通知与设置面板。本轮在既有 app/research_web/automation/{models,channels,transport}.py 与 ui_frontend/src/SettingsWorkbench.tsx 边界内为外发通知渠道新增 feishu_app（飞书自建应用单聊）类型，凭据沿用既有本机加密凭据库与 PinnedHTTPSTransport 防 SSRF 外发链，未改变产品定位、公开路由集合、安装入口或依赖锁，无需修改 README.md。",
-  "reason": "2026-12-14 复核 README.md 与飞书自建应用单聊外发通知渠道扩展保持一致。"
+  "summary": "根目录 README.md 已列出资产研究入口并链接多用户安装说明。本次为既有网关增加两条估值试点接口，保留安装入口和依赖锁，未开放真实共享数据。",
+  "reason": "2026-12-14 复核产品定位和安装导航。试点权限及助手要求在安装说明和接口清单维护，首页不宣称已上线。"
 }

@@ -1157,3 +1157,74 @@ async def test_legacy_saved_observation_reads_without_migration_and_preserves_gl
     )
     assert adapter.calls == []
     await service.datahub.close()
+
+
+@pytest.mark.asyncio
+async def test_old_valuation_admission_checks_every_write_path_before_charging(
+    monkeypatch, tmp_path
+):
+    from unittest.mock import AsyncMock
+
+    from app.research_web.asset_routes import BlockLoadRequest
+    from app.research_web.asset_workspace import AssetWorkspace
+    from app.research_web.store import StoreError
+
+    query = AsyncMock(return_value={"status": "complete", "dataset_id": "admin-marker"})
+
+    def workspace(name):
+        store = Store(tmp_path / name)
+        service = SimpleNamespace(
+            store=store, datahub=SimpleNamespace(query=query), notify=lambda: None
+        )
+        return AssetWorkspace(service), store.create("fingpt", name)["id"]
+
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    monkeypatch.setenv("RWB_TENANT_PRIMARY", "1")
+    admin, sid = workspace("admin")
+    body = ObservationRequest(
+        asset="600000.SH",
+        asset_type="stock",
+        session_id=sid,
+        sections=["valuation"],
+        section_sources={"valuation": "wind"},
+    )
+    oid = (await admin.create_observation(body, "admin-key"))["id"]
+    await asyncio.gather(*admin.tasks.values())
+    assert admin.observation(oid)["dataset_ids"] == ["admin-marker"]
+    query.assert_awaited_once()
+    assert query.await_args.args[2].source == "wind"
+    query.reset_mock()
+    monkeypatch.delenv("RWB_TENANT_PRIMARY")
+    user, uid = workspace("alice")
+    body = body.model_copy(update={"session_id": uid})
+    with pytest.raises(StoreError):
+        user.observation(oid)
+    own_id = "b" * 36
+    user.store.data["asset_observations"][own_id] = {
+        "id": own_id,
+        "asset": body.asset,
+        "asset_type": "stock",
+        "source": "wind",
+        "request": {},
+        "blocks": {"valuation": {"status": "complete", "dataset": {"dataset_id": "own-marker"}}},
+    }
+    before = user.store.index.read_bytes()
+    with pytest.raises(StoreError) as create:
+        await user.create_observation(body, "alice-key")
+    with pytest.raises(StoreError) as refresh:
+        await user.refresh_block(own_id, "valuation", "alice-refresh")
+    with pytest.raises(StoreError) as load:
+        await user.load_block(
+            own_id, "valuation", BlockLoadRequest(refresh=True, source="wind"), "alice-load"
+        )
+    assert all(exc.value.status == 403 for exc in (create, refresh, load))
+    assert user.observation(own_id)["dataset_ids"] == ["own-marker"]
+    assert not user.tasks
+    assert user.store.index.read_bytes() == before
+    query.assert_not_called()
+    own_query = AsyncMock(return_value={"status": "complete", "dataset_id": "own-financials"})
+    user.service.datahub.query = own_query
+    other = body.model_copy(update={"sections": ["financials"]})
+    await user.create_observation(other, "alice-other")
+    await asyncio.gather(*user.tasks.values())
+    own_query.assert_awaited_once()

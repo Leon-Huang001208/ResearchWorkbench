@@ -636,3 +636,39 @@ async def test_bridge_version_diagnostics_clear_cache_and_autostart_bundle(tmp_p
         assert "rwb-local-data-bridge/disable-autostart-macos.command" in names
         assert "rwb-local-data-bridge/enable-autostart-windows.bat" in names
         assert "rwb-local-data-bridge/disable-autostart-windows.bat" in names
+
+
+@pytest.mark.asyncio
+async def test_personal_valuation_is_delivered_once_only_to_requesting_page(tmp_path):
+    from tests.research_web.test_valuation_bridge import (
+        QUERY,
+        RESULT,
+        SHARED,
+        claim,
+        reply,
+        synthetic_gateway,
+    )
+
+    app, _, users, headers, bearers = synthetic_gateway(tmp_path)
+    markers = {"alice": 8172635492, "bob": 9138426735}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+        shared = await client.get(
+            SHARED, params={"symbol": QUERY["symbol"]}, headers=headers["alice"]
+        )
+        assert shared.json()["status"] == "denied"
+        requests = await asyncio.gather(
+            *(claim(client, headers[name], bearers[name]) for name in markers)
+        )
+        for name, (pending, job) in zip(markers, requests, strict=True):
+            body = reply(job, markers[name])
+            other = "bob" if name == "alice" else "alice"
+            assert (await client.post(RESULT, headers=bearers[other], json=body)).status_code == 404
+            assert (await client.post(RESULT, headers=bearers[name], json=body)).status_code == 200
+            response = await asyncio.wait_for(pending, 3)
+            assert response.headers["cache-control"] == "no-store"
+            assert response.headers["x-accel-buffering"] == "no"
+            assert response.json()["fields"]["close"]["value"] == markers[name]
+            assert str(markers[other]) not in response.text
+            assert (await client.post(RESULT, headers=bearers[name], json=body)).status_code == 404
+            state = app.state.data_bridge._users[users[name].id]
+            assert not state.queue and not state.in_flight

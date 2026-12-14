@@ -1,5 +1,7 @@
 # 安全边界与验证方法
 
+**[个股估值试点](04-api.md#多用户个股估值)** 的验收要同时检查调用者与收件人。用三个不同的合成来源先验证主账户计数器确实增加，再归零并验证普通账户读取共享值和查询本人来源均不新增主账户调用。同账户重新登录也不能接收旧任务。助手发出前裁剪字段，网关校验字段、时效、错误及附加内容。对成功、超时、撤权和迟到路径，先用已知写入证明标记探测有效，再查存储调用、文件、数据库、日志及重启后的可取回性。真实厂商权限、代理缓冲和浏览器持久存储需分别取证。
+
 > **2026-12-13 Track C Phase C2 摄入、凭据与 PIT 安全边界**：`intake_pipeline.py` 严禁硬编码外部 Bot 凭据，飞书 Token 校验采用 `hmac.compare_digest` 恒定时间比对，微信合法导出强制标定 `source_tier="social"`（禁止引作财务定数），外部 Bot 通道保持 `MANUAL_REQUIRED`；`chart_spec_extractor.py` 对大批量 L2 LLM 精读默认硬锁（`allow_l2_llm=False`）；`xhs_auditor.py` 严格隔离无日期帖并标定 20 个 `crawl_gap` 月；WorkDisk 写入持续校验固定 APFS UUID 且零原件 PDF 拷贝；`quant_audit/gate.py` R9 联动校验 Option-A 湖健康度。
 
 > **2026-12-11 全数据源本机桥接隔离边界**：网关托管每用户内存态长轮询中枢 `multiuser/data_bridge.py`（`/api/server/data-bridge/{poll,result,disconnect,status}` 仅认个人可吊销 Bearer PAT，`/api/server/internal/data-bridge/{status,query}` 仅认 `X-RWB-Tenant-User` + `verify_tenant_key()` 恒定时间校验），空闲不占用租户后端槽位；非主租户全部 DataHub 请求严格绑定本人 `user_id` 桥接，严禁跨用户或回退宿主服务器取数。
