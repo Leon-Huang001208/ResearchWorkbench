@@ -287,6 +287,13 @@ test('app.mjs discovery-tracking avoids 404 fetch in standalone mode and handles
     ]),
   );
   const originalInfo = console.info;
+  const originalSetInterval = globalThis.setInterval;
+  const trackedIntervals = new Set();
+  globalThis.setInterval = (...args) => {
+    const handle = originalSetInterval(...args);
+    trackedIntervals.add(handle);
+    return handle;
+  };
   const runScenario = async ({ multiuser, discoveryStatus }) => {
     const calls = [];
     const handlers = new Map();
@@ -400,6 +407,9 @@ test('app.mjs discovery-tracking avoids 404 fetch in standalone mode and handles
       'Multiuser mode must handle /api/server/discovery-tracking-status 404 gracefully',
     );
   } finally {
+    for (const handle of trackedIntervals) clearInterval(handle);
+    trackedIntervals.clear();
+    globalThis.setInterval = originalSetInterval;
     console.info = originalInfo;
     for (const [key, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -991,6 +1001,13 @@ test('R2 app.mjs bootstrap appearance sync applies customized=true, preserves cu
     ]),
   );
   const originalInfo = console.info;
+  const originalSetInterval = globalThis.setInterval;
+  const trackedIntervals = new Set();
+  globalThis.setInterval = (...args) => {
+    const handle = originalSetInterval(...args);
+    trackedIntervals.add(handle);
+    return handle;
+  };
   const runApp = async ({ appearanceStatus = 200, appearanceBody = null, mobile = false }) => {
     const appliedCalls = [];
     const putCalls = [];
@@ -1131,6 +1148,9 @@ test('R2 app.mjs bootstrap appearance sync applies customized=true, preserves cu
     assert.equal(mobileToggle.appliedCalls.length, 1);
     assert.equal(mobileToggle.putCalls.length, 0);
   } finally {
+    for (const handle of trackedIntervals) clearInterval(handle);
+    trackedIntervals.clear();
+    globalThis.setInterval = originalSetInterval;
     console.info = originalInfo;
     for (const [key, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
