@@ -104,7 +104,7 @@ export interface DeliveryChannelActionResult {
 export interface DeliveryChannelItem {
   id: string;
   name: string;
-  kind: 'webhook' | 'smtp' | 'feishu' | 'wecom' | 'dingtalk';
+  kind: 'webhook' | 'smtp' | 'feishu' | 'feishu_app' | 'wecom' | 'dingtalk';
   enabled: boolean;
   configured?: boolean;
 }
@@ -112,9 +112,12 @@ export interface DeliveryChannelItem {
 export interface DeliveryChannelSavePayload {
   id?: string;
   name: string;
-  kind: 'webhook' | 'smtp' | 'feishu' | 'wecom' | 'dingtalk';
+  kind: 'webhook' | 'smtp' | 'feishu' | 'feishu_app' | 'wecom' | 'dingtalk';
   enabled: boolean;
   endpoint?: string;
+  app_id?: string;
+  receive_id?: string;
+  receive_id_type?: 'open_id' | 'user_id' | 'chat_id';
   smtp_host?: string;
   smtp_port?: number;
   smtp_username?: string | null;
@@ -320,8 +323,17 @@ const CHANNEL_KIND_OPTIONS: ReadonlyArray<readonly [DeliveryChannelItem['kind'],
   ['webhook', '签名 Webhook'],
   ['smtp', 'SMTP 邮件'],
   ['feishu', '飞书机器人'],
+  ['feishu_app', '飞书自建应用（单聊）'],
   ['wecom', '企业微信机器人'],
   ['dingtalk', '钉钉机器人'],
+];
+
+const FEISHU_RECEIVE_ID_TYPE_OPTIONS: ReadonlyArray<
+  readonly [NonNullable<DeliveryChannelSavePayload['receive_id_type']>, string]
+> = [
+  ['open_id', '个人 open_id'],
+  ['user_id', '用户 user_id'],
+  ['chat_id', '群聊 chat_id'],
 ];
 
 const INDICATOR_DEFS: ReadonlyArray<{
@@ -3591,6 +3603,7 @@ function validatePlainMailbox(value: string): boolean {
 
 const CHANNEL_KIND_META: Record<string, { label: string; icon?: string; svgIcon?: string; tone: string }> = {
   feishu: { label: '飞书机器人', icon: '/static/icons/sources/channel_feishu.png', tone: 'blue' },
+  feishu_app: { label: '飞书自建应用（单聊）', icon: '/static/icons/sources/channel_feishu.png', tone: 'blue' },
   wecom: { label: '企业微信机器人', icon: '/static/icons/sources/channel_wecom.png', tone: 'blue' },
   dingtalk: { label: '钉钉机器人', icon: '/static/icons/sources/channel_dingtalk.png', tone: 'blue' },
   smtp: { label: 'SMTP 邮件', svgIcon: 'send', tone: 'teal' },
@@ -3619,6 +3632,9 @@ function NotificationChannelsTab({
   const [channelKind, setChannelKind] = useState<DeliveryChannelItem['kind']>('feishu');
   const [channelEnabled, setChannelEnabled] = useState(true);
   const [endpoint, setEndpoint] = useState('');
+  const [feishuAppId, setFeishuAppId] = useState('');
+  const [feishuReceiveId, setFeishuReceiveId] = useState('');
+  const [feishuReceiveIdType, setFeishuReceiveIdType] = useState<'open_id' | 'user_id' | 'chat_id'>('open_id');
   const [smtpHost, setSmtpHost] = useState('');
   const [smtpPort, setSmtpPort] = useState('587');
   const [smtpUsername, setSmtpUsername] = useState('');
@@ -3640,6 +3656,9 @@ function NotificationChannelsTab({
     setChannelKind('feishu');
     setChannelEnabled(true);
     setEndpoint('');
+    setFeishuAppId('');
+    setFeishuReceiveId('');
+    setFeishuReceiveIdType('open_id');
     setSmtpHost('');
     setSmtpPort('587');
     setSmtpUsername('');
@@ -3656,6 +3675,9 @@ function NotificationChannelsTab({
     setChannelKind(item.kind);
     setChannelEnabled(Boolean(item.enabled));
     setEndpoint('');
+    setFeishuAppId('');
+    setFeishuReceiveId('');
+    setFeishuReceiveIdType('open_id');
     setSmtpHost('');
     setSmtpPort('587');
     setSmtpUsername('');
@@ -3706,6 +3728,37 @@ function NotificationChannelsTab({
         smtp_username: smtpUsername.trim() || null,
         sender: senderEmail,
         recipients: recipientList,
+        ...(submittedSecret ? { secret: submittedSecret } : {}),
+      };
+      setChannelFieldErrors({});
+      const result = await onSaveDeliveryChannel?.(payload);
+      if (result?.ok) {
+        setChannelFeedback({ tone: 'success', text: editingId ? '通知渠道已更新。' : '通知渠道已创建并保存到本机凭据库。' });
+        resetChannelEditor(true);
+      } else {
+        setChannelFeedback({ tone: 'danger', text: result?.error || '保存通知渠道失败，请核对参数。' });
+      }
+      return;
+    }
+
+    if (channelKind === 'feishu_app') {
+      const trimmedAppId = feishuAppId.trim();
+      const trimmedReceiveId = feishuReceiveId.trim();
+      if (!trimmedAppId || /\s/.test(trimmedAppId)) errors.app_id = '请填写有效的飞书应用 App ID（如 cli_...）';
+      if (!trimmedReceiveId || /\s/.test(trimmedReceiveId)) errors.receive_id = '请填写有效的接收者 ID（如个人 ou_...）';
+      if (!editingId && !submittedSecret) errors.secret = '新建飞书自建应用渠道必须提供 App Secret';
+      if (Object.keys(errors).length) {
+        setChannelFieldErrors(errors);
+        return;
+      }
+      const payload: DeliveryChannelSavePayload = {
+        ...(editingId ? { id: editingId } : {}),
+        name: trimmedName,
+        kind: 'feishu_app',
+        enabled: channelEnabled,
+        app_id: trimmedAppId,
+        receive_id: trimmedReceiveId,
+        receive_id_type: feishuReceiveIdType,
         ...(submittedSecret ? { secret: submittedSecret } : {}),
       };
       setChannelFieldErrors({});
@@ -4135,6 +4188,59 @@ function NotificationChannelsTab({
                   </div>
                 </div>
               </>
+            ) : channelKind === 'feishu_app' ? (
+              <>
+                <div className="rwb-sp-row">
+                  <div className="rwb-sp-row-copy">
+                    <label className="rwb-sp-row-title" htmlFor="dc-feishu-app-id">飞书应用 App ID</label>
+                    {channelFieldErrors.app_id ? (
+                      <span className="rwb-sp-field-error">{channelFieldErrors.app_id}</span>
+                    ) : (
+                      <span className="rwb-sp-row-desc">飞书开放平台自建应用的 App ID（以 cli_ 开头）。</span>
+                    )}
+                  </div>
+                  <div className="rwb-sp-row-control">
+                    <input
+                      id="dc-feishu-app-id"
+                      name="app_id"
+                      className="rwb-sp-secret-input"
+                      value={feishuAppId}
+                      placeholder="cli_a1b2c3d4..."
+                      onChange={(e) => setFeishuAppId(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="rwb-sp-row">
+                  <div className="rwb-sp-row-copy">
+                    <label className="rwb-sp-row-title" htmlFor="dc-feishu-receive-id">接收人 ID 与类型</label>
+                    {channelFieldErrors.receive_id ? (
+                      <span className="rwb-sp-field-error">{channelFieldErrors.receive_id}</span>
+                    ) : (
+                      <span className="rwb-sp-row-desc">个人单聊推荐使用 open_id（ou_ 开头），无需建群。</span>
+                    )}
+                  </div>
+                  <div className="rwb-sp-row-control rwb-sp-inline-pair">
+                    <input
+                      id="dc-feishu-receive-id"
+                      name="receive_id"
+                      className="rwb-sp-compact-input"
+                      value={feishuReceiveId}
+                      placeholder="ou_..."
+                      onChange={(e) => setFeishuReceiveId(e.target.value)}
+                    />
+                    <SettingsSelect
+                      id="dc-feishu-receive-id-type"
+                      name="receive_id_type"
+                      label="接收者类型"
+                      value={feishuReceiveIdType}
+                      options={FEISHU_RECEIVE_ID_TYPE_OPTIONS}
+                      onChange={(val) =>
+                        setFeishuReceiveIdType(val as 'open_id' | 'user_id' | 'chat_id')
+                      }
+                    />
+                  </div>
+                </div>
+              </>
             ) : (
               <div className="rwb-sp-row">
                 <div className="rwb-sp-row-copy">
@@ -4161,13 +4267,21 @@ function NotificationChannelsTab({
             <div className="rwb-sp-row">
               <div className="rwb-sp-row-copy">
                 <label className="rwb-sp-row-title" htmlFor="dc-secret">
-                  {channelKind === 'smtp' ? 'SMTP 密码 / 授权码' : '签名密钥'}
+                  {channelKind === 'smtp'
+                    ? 'SMTP 密码 / 授权码'
+                    : channelKind === 'feishu_app'
+                      ? '飞书应用 App Secret'
+                      : '签名密钥'}
                 </label>
                 {channelFieldErrors.secret ? (
                   <span className="rwb-sp-field-error">{channelFieldErrors.secret}</span>
                 ) : (
                   <span className="rwb-sp-row-desc">
-                    {editingId ? '留空保留原密钥，仅存本机凭据库。' : channelKind === 'webhook' ? '必填，仅存本机凭据库。' : '可选，仅存本机凭据库。'}
+                    {editingId
+                      ? '留空保留原密钥，仅存本机凭据库。'
+                      : channelKind === 'webhook' || channelKind === 'feishu_app'
+                        ? '必填，仅存本机凭据库。'
+                        : '可选，仅存本机凭据库。'}
                   </span>
                 )}
               </div>

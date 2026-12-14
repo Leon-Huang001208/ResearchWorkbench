@@ -155,6 +155,12 @@ class DeliveryChannelStore:
             payload["secret"] = previous_configuration["secret"]
         if body.kind == "webhook" and not payload.get("secret"):
             raise AutomationError("Webhook 签名秘密未配置", "delivery_channel_unconfigured", 422)
+        if body.kind == "feishu_app":
+            payload.setdefault("receive_id_type", "open_id")
+            if not payload.get("secret"):
+                raise AutomationError(
+                    "飞书自建应用 App Secret 未配置", "delivery_channel_unconfigured", 422
+                )
         account = self._account(channel_id)
         try:
             self.keyring.set_password(
