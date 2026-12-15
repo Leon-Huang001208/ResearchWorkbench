@@ -174,11 +174,15 @@ class ResearchRequest(BaseModel):
     requestId: str = Field(pattern=UUID_PATTERN)
 
 
+def _default_research_formats() -> list[Literal["md", "docx"]]:
+    return ["md"]
+
+
 class ResearchExecutionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question: str = Field(min_length=1, max_length=6000, strict=True)
     formats: list[Literal["md", "docx"]] = Field(
-        default_factory=lambda: ["md"], min_length=1, max_length=2
+        default_factory=_default_research_formats, min_length=1, max_length=2
     )
 
 

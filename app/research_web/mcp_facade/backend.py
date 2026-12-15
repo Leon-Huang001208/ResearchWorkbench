@@ -376,7 +376,7 @@ class DataHubBackend(FrozenBackend):
                 continue
             if item.get("catalog_visibility") == "internal":
                 continue
-            meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+            meta = value if isinstance(value := item.get("metadata"), dict) else {}
             item_group = str(item.get("institute_group") or "").strip()
             item_scope = str(item.get("skill_scope") or "").strip()
             if group_filter:
@@ -442,11 +442,9 @@ class DataHubBackend(FrozenBackend):
             or item.get("catalog_visibility") == "internal"
         ):
             raise ReadError("skill_not_found")
-        draft = item.get("draft") if isinstance(item.get("draft"), dict) else {}
-        current_ver = (
-            item.get("current_version") if isinstance(item.get("current_version"), dict) else {}
-        )
-        meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+        draft = value if isinstance(value := item.get("draft"), dict) else {}
+        current_ver = value if isinstance(value := item.get("current_version"), dict) else {}
+        meta = value if isinstance(value := item.get("metadata"), dict) else {}
         instructions = str(
             current_ver.get("instructions")
             or draft.get("instructions")

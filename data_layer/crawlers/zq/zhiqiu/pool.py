@@ -300,16 +300,16 @@ class ZhiQiuAccountPool:
                             disk_cookies = disk.get("cookies")
                             if isinstance(disk_cookies, dict):
                                 for daid, drec in disk_cookies.items():
-                                    if daid not in payload["cookies"] and isinstance(drec, dict):
-                                        payload["cookies"][daid] = drec
+                                    if daid not in cookies_snapshot and isinstance(drec, dict):
+                                        cookies_snapshot[daid] = drec
                             disk_stats = disk.get("stats")
                             if isinstance(disk_stats, dict):
                                 for daid, dstat in disk_stats.items():
                                     if not isinstance(dstat, dict):
                                         continue
-                                    local_stat = payload["stats"].get(daid)
+                                    local_stat = stats_snapshot.get(daid)
                                     if local_stat is None:
-                                        payload["stats"][daid] = dstat
+                                        stats_snapshot[daid] = dstat
                                     elif float(dstat.get("cooldown_until_wall", 0.0)) > float(
                                         local_stat.get("cooldown_until_wall", 0.0)
                                     ):

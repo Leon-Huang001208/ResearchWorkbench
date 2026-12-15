@@ -51,7 +51,8 @@ def import_pricing(manager, value: dict, *, verified: bool, reason: str) -> dict
                 data=path.read_bytes();digest=hashlib.sha256(data).hexdigest();reused=True
         _event(manager.project,"pricing","started")
         archive=folder/(digest+".json")
-        temporary=[];visible=reused;issues={}
+        temporary=[];visible=reused
+        issues: dict[str, str] = {}
         try:
             if archive.exists():
                 _read(archive,private=True)

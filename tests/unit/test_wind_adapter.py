@@ -831,6 +831,39 @@ class TestWindAdapterNewMethods:
         assert df.iloc[1]["open"] == 100.5
         assert "adj_close" not in df.columns
 
+    @pytest.mark.parametrize("fallback", [False, True], ids=["wsd", "weekday-fallback"])
+    def test_daily_quote_formula_order_and_day_mapping(self, fallback: bool) -> None:
+        from data_layer.adapters.wind import WindAdapter, WindExcelClient
+
+        code = "600519.SH"
+        dates = ["2025-01-06", "2025-01-07" if fallback else "2025-01-08"]
+        client = MagicMock(spec=WindExcelClient)
+        client.execute_wsd.return_value = [] if fallback else [[day] for day in dates]
+        client.execute_batch.return_value = list(range(1, 23))
+        frame = WindAdapter(client=client).fetch_daily_quotes([code], *dates, adj_type=3)
+
+        expected = []
+        for day in dates:
+            expected.extend(
+                [
+                    wf.daily_open(code, day, 3),
+                    wf.daily_high(code, day, 3),
+                    wf.daily_low(code, day, 3),
+                    wf.daily_close(code, day, 3),
+                    wf.daily_volume(code, day),
+                    wf.daily_amount(code, day),
+                    wf.daily_turnover(code, day),
+                    wf.daily_adj_factor(code, day),
+                    wf.daily_vwap(code, day),
+                    wf.daily_pct_change(code, day),
+                    wf.daily_amplitude(code, day),
+                ]
+            )
+        client.execute_batch.assert_called_once_with(expected)
+        fields = "open high low close volume amount turnover adj_factor vwap pct_change amplitude"
+        assert frame["date"].tolist() == dates
+        assert frame[fields.split()].values.tolist() == [list(range(1, 12)), list(range(12, 23))]
+
     def test_fetch_daily_quotes_with_adj_type(self):
         """测试 adj_type=2 时调用 adj 参数"""
         from data_layer.adapters.wind import WindAdapter, WindExcelClient

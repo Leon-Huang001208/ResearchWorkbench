@@ -24,6 +24,7 @@ except ImportError:
 import shutil
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TypeGuard
 from uuid import UUID, uuid4
 
 from .hot import HotError, _node, _no_alias, _read, normalize, save_settings
@@ -676,7 +677,7 @@ class HotManager:
             log.warning("hot_research_evidence_invalid")
             raise HotError("hot_research_response_invalid") from None
 
-    def _valid_research_run(self, value, run_id):
+    def _valid_research_run(self, value: object, run_id: str) -> TypeGuard[dict]:
         if (not isinstance(value, dict) or value.get("runId") != run_id
                 or type(value.get("revision")) is not int or value["revision"] < 1
                 or value.get("state") not in {"prepared", "session_creating", "session_outcome_unknown", "session_ready", "snapshot_ready", "execution_starting", "execution_outcome_unknown", "running", "completed", "failed", "abandoned"}
@@ -793,7 +794,7 @@ class HotManager:
                 valid = False
             except (KeyError, TypeError, ValueError):
                 valid = False
-            if not valid:
+            if not valid or not isinstance(value, dict):
                 log.warning("hot_control_outcome_unknown")
                 return {"state": "outcome_unknown", "code": "hot_control_outcome_unknown", "operation": operation, "requestId": request_id}
             log.info("hot_control_saved")
@@ -955,7 +956,7 @@ class HotManager:
                 raise HotError("hot_source_config_invalid")
             if request_id is not None and not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", request_id):
                 raise HotError("hot_source_request_invalid")
-            params = {"sourceId": source, "expectedRevision": revision}
+            params: dict[str, str | int | bool | None] = {"sourceId": source, "expectedRevision": revision}
             if enabled is not None:
                 params["enabled"] = enabled
             if frequency is not None:
@@ -1194,7 +1195,9 @@ class HotManager:
                 child = subprocess.Popen([_node(), str(self.project / "services/hot/scripts/serve.ts"), launch_id],
                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
                                          cwd=self.project, start_new_session=True,
-                                         **({"env": {**os.environ, "RWB_SUPERVISOR_ROLE": "web"}} if docker_guest else {}))
+                                         env={**os.environ, "RWB_SUPERVISOR_ROLE": "web"} if docker_guest else None)
+                if child.stdin is None or child.stdout is None:
+                    raise HotError("hot_start_failed")
                 packet = json.dumps(payload).encode()
                 if len(packet) > 65536:
                     raise HotError("hot_bootstrap_limit")

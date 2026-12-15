@@ -41,6 +41,12 @@ class AihotRemoteError(RuntimeError):
         self.status_code = status_code
 
 
+def _dict_or(value: object, fallback: dict[str, object] | None = None) -> dict[str, object]:
+    if isinstance(value, dict):
+        return value
+    return fallback if fallback is not None else {}
+
+
 def _str(value: Any, limit: int = 240) -> str:
     if not isinstance(value, str):
         return ""
@@ -109,7 +115,9 @@ def _parse_mcp_payload(content_type: str, raw_text: str) -> dict[str, Any]:
 
 
 def _normalize_hot_topics(sc: dict[str, Any], retrieved_at: str) -> dict[str, Any]:
-    raw_items = sc.get("items") if isinstance(sc.get("items"), list) else []
+    raw_items = sc.get("items")
+    if not isinstance(raw_items, list):
+        raw_items = []
     topics: list[dict[str, Any]] = []
     for idx, item in enumerate(raw_items[:10], start=1):
         if not isinstance(item, dict):
@@ -117,8 +125,8 @@ def _normalize_hot_topics(sc: dict[str, Any], retrieved_at: str) -> dict[str, An
         title = _str(item.get("title"), 200)
         if not title:
             continue
-        source = item.get("source") if isinstance(item.get("source"), dict) else {}
-        links = item.get("links") if isinstance(item.get("links"), dict) else {}
+        source = _dict_or(item.get("source"))
+        links = _dict_or(item.get("links"))
         source_names = [
             _str(name, 80) for name in (item.get("sourceNames") or [])[:6] if isinstance(name, str)
         ]
@@ -151,8 +159,9 @@ def _normalize_hot_topics(sc: dict[str, Any], retrieved_at: str) -> dict[str, An
 def _normalize_digest(
     kind: Literal["daily", "weekly", "monthly"], sc: dict[str, Any], retrieved_at: str
 ) -> dict[str, Any]:
-    report = sc.get("report") if isinstance(sc.get("report"), dict) else sc
-    lead_raw = report.get("lead") if isinstance(report.get("lead"), dict) else {}
+    raw_report = sc.get("report")
+    report = raw_report if isinstance(raw_report, dict) else sc
+    lead_raw = _dict_or(report.get("lead"))
     lead = {
         "title": _str(lead_raw.get("title"), 220),
         "summary": _str(lead_raw.get("leadParagraph") or lead_raw.get("summary"), 600),
@@ -168,8 +177,8 @@ def _normalize_digest(
             title = _str(it.get("title"), 220)
             if not title:
                 continue
-            src = it.get("source") if isinstance(it.get("source"), dict) else {}
-            links = it.get("links") if isinstance(it.get("links"), dict) else {}
+            src = _dict_or(it.get("source"))
+            links = _dict_or(it.get("links"))
             sec_items.append(
                 {
                     "id": _str(it.get("id"), 80),
@@ -189,7 +198,7 @@ def _normalize_digest(
         title = _str(fl.get("title") or fl.get("summary"), 220)
         if not title:
             continue
-        links = fl.get("links") if isinstance(fl.get("links"), dict) else {}
+        links = _dict_or(fl.get("links"))
         flashes.append(
             {
                 "id": _str(fl.get("id"), 80),
@@ -199,7 +208,7 @@ def _normalize_digest(
                 "aihot_url": _safe_url(links.get("aihot")),
             }
         )
-    links = report.get("links") if isinstance(report.get("links"), dict) else {}
+    links = _dict_or(report.get("links"))
     return {
         "source": "aihot.news",
         "mode": "remote_mcp",
@@ -215,14 +224,14 @@ def _normalize_digest(
 
 
 def _normalize_story(story_id: str, sc: dict[str, Any], retrieved_at: str) -> dict[str, Any]:
-    story = sc.get("story") if isinstance(sc.get("story"), dict) else sc
+    story = _dict_or(sc.get("story"), sc)
     timeline_raw = story.get("timeline") or story.get("developments") or []
     timeline: list[dict[str, Any]] = []
     if isinstance(timeline_raw, list):
         for entry in timeline_raw[:20]:
             if not isinstance(entry, dict):
                 continue
-            links = entry.get("links") if isinstance(entry.get("links"), dict) else {}
+            links = _dict_or(entry.get("links"))
             timeline.append(
                 {
                     "title": _str(entry.get("title") or entry.get("summary"), 240),
@@ -243,7 +252,7 @@ def _normalize_story(story_id: str, sc: dict[str, Any], retrieved_at: str) -> di
                     "aihot_url": _safe_url(links.get("aihot")),
                 }
             )
-    links = story.get("links") if isinstance(story.get("links"), dict) else {}
+    links = _dict_or(story.get("links"))
     return {
         "source": "aihot.news",
         "mode": "remote_mcp",
@@ -420,21 +429,21 @@ class AihotRemoteClient:
         """Combined Top 10 AI hot topics + latest daily lead for Hot Insights sidebar."""
         topics_task = self.get_hot_topics(refresh=refresh)
         daily_task = self.get_digest("daily", refresh=refresh)
+        topics_res: dict[str, Any] | BaseException
+        daily_res: dict[str, Any] | BaseException
         topics_res, daily_res = await asyncio.gather(
             topics_task, daily_task, return_exceptions=True
         )
-        topics_ok = isinstance(topics_res, dict)
-        daily_ok = isinstance(daily_res, dict)
-        if not topics_ok and not daily_ok:
+        if not isinstance(topics_res, dict) and not isinstance(daily_res, dict):
             if isinstance(topics_res, AihotRemoteError):
                 raise topics_res
             raise AihotRemoteError("aihot_remote_unavailable", "AIHOT 远程专题暂不可用。")
-        topics = topics_res.get("items", []) if topics_ok else []
-        lead = daily_res.get("lead", {}) if daily_ok else {}
-        daily_date = daily_res.get("date") if daily_ok else None
-        stale = bool(
-            (topics_ok and topics_res.get("stale")) or (daily_ok and daily_res.get("stale"))
-        )
+        topics_data = topics_res if isinstance(topics_res, dict) else {}
+        daily_data = daily_res if isinstance(daily_res, dict) else {}
+        topics = topics_data.get("items", [])
+        lead = daily_data.get("lead", {})
+        daily_date = daily_data.get("date")
+        stale = bool(topics_data.get("stale") or daily_data.get("stale"))
         summary_text = (
             lead.get("title")
             or (topics[0]["title"] if topics else "")
@@ -448,8 +457,8 @@ class AihotRemoteClient:
             "stale": stale,
             "retrieved_at": (
                 topics_res.get("retrieved_at")
-                if topics_ok
-                else daily_res.get("retrieved_at") if daily_ok else datetime.now(UTC).isoformat()
+                if isinstance(topics_res, dict)
+                else daily_data.get("retrieved_at")
             ),
             "daily_date": daily_date,
             "daily_lead": lead,

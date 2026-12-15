@@ -922,6 +922,7 @@ class MarketService:
     async def _collect_via_datahub(self, section: str, parameters: dict) -> dict:
         if self.datahub is None:
             raise MarketError("market_datahub_unavailable", "市场采集需经 DataHub 执行。", 503)
+        args: dict[str, object]
         if section == "quotes":
             tool_name, args = "get_stock_quote", {"exchange": "ALL"}
         elif section == "indices":

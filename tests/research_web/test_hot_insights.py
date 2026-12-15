@@ -276,6 +276,61 @@ async def test_aihot_remote_client_sse_and_stale_fallback():
 
 
 @pytest.mark.asyncio
+async def test_aihot_summary_keeps_successful_side(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.research_web.aihot_remote import AihotRemoteClient, _normalize_hot_topics
+
+    client = AihotRemoteClient()
+    topics = _normalize_hot_topics({"items": [{"title": "专题"}]}, "topics-time")
+    daily = {"lead": {"title": "日报"}, "retrieved_at": "daily-time", "stale": True}
+    monkeypatch.setattr(
+        client, "get_hot_topics", AsyncMock(side_effect=[topics, TimeoutError(), {}])
+    )
+    monkeypatch.setattr(
+        client, "get_digest", AsyncMock(side_effect=[TimeoutError(), daily, TimeoutError()])
+    )
+
+    topics_only = await client.summary()
+    assert topics_only["summary"] == "专题"
+    assert topics_only["retrieved_at"] == "topics-time"
+    assert topics_only["stale"] is False
+    assert topics_only["daily_lead"] == {}
+
+    daily_only = await client.summary()
+    assert daily_only["summary"] == "日报"
+    assert daily_only["retrieved_at"] == "daily-time"
+    assert daily_only["stale"] is True
+    assert daily_only["hot_topics"] == []
+
+    empty = await client.summary()
+    assert empty["available"] is True
+    assert empty["retrieved_at"] is None
+    assert empty["stale"] is False
+
+
+@pytest.mark.asyncio
+async def test_aihot_summary_double_failure_prefers_topic_error(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.research_web.aihot_remote import AihotRemoteClient, AihotRemoteError
+
+    client = AihotRemoteClient()
+    topic_error = AihotRemoteError("topics_failed", "专题失败")
+    daily_error = AihotRemoteError("daily_failed", "日报失败")
+    monkeypatch.setattr(
+        client, "get_hot_topics", AsyncMock(side_effect=[topic_error, TimeoutError()])
+    )
+    monkeypatch.setattr(client, "get_digest", AsyncMock(side_effect=daily_error))
+    with pytest.raises(AihotRemoteError) as raised:
+        await client.summary()
+    assert raised.value is topic_error
+    with pytest.raises(AihotRemoteError) as fallback:
+        await client.summary()
+    assert fallback.value.code == "aihot_remote_unavailable"
+
+
+@pytest.mark.asyncio
 async def test_theme_enrichment_and_opinions_quiet_hours_graceful():
     from app.research_web.discovery.opinions import DiscoveryOpinionsCache
     from app.research_web.hot_insights import (

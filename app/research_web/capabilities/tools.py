@@ -522,7 +522,7 @@ def tool_catalog(
             )
     if "...DATAHUB_TOOLS" in match[1]:
         allowed.update(manifest_tools)
-    items = []
+    items: list[dict[str, object]] = []
     for name, (label, source, fields, required, condition) in DECLARATIONS.items():
         if name not in allowed:
             continue
@@ -580,9 +580,8 @@ def tool_catalog(
         capability = capabilities[task.capability]
         availability_detail = tool_availability_detail(tool_id, _catalog=data_catalog)
         selectable = availability_detail["status"] != "planned"
-        manifest_entry = (
-            manifest_tools.get(tool_id) if isinstance(manifest_tools.get(tool_id), dict) else {}
-        )
+        raw_entry = manifest_tools.get(tool_id)
+        manifest_entry = raw_entry if isinstance(raw_entry, dict) else {}
         doc_entry = doc_tools.get(tool_id) if isinstance(doc_tools.get(tool_id), dict) else None
         raw_bindings = sorted(
             (

@@ -212,6 +212,13 @@ class TradingCalendar(TaskArguments):
     end_date: str
 
 
+_QuoteField = Literal["price", "change_pct", "volume", "turnover", "pe_ttm", "pb", "total_shares"]
+
+
+def _default_quote_fields() -> list[_QuoteField]:
+    return ["price"]
+
+
 class StockQuote(TaskArguments):
     assets: list[str] | None = Field(
         default=None, min_length=1, max_length=20, description="最多 20 只沪深股票代码。"
@@ -225,9 +232,9 @@ class StockQuote(TaskArguments):
     exchange: Literal["ALL", "SH", "SZ", "BJ"] | None = None
     board: Literal["all", "main", "chinext", "star", "bse"] | None = None
     page: int | None = Field(default=None, ge=1, le=9999)
-    fields: list[
-        Literal["price", "change_pct", "volume", "turnover", "pe_ttm", "pb", "total_shares"]
-    ] = Field(default_factory=lambda: ["price"], description="仅 snapshot 可传，默认仅 price。")
+    fields: list[_QuoteField] = Field(
+        default_factory=_default_quote_fields, description="仅 snapshot 可传，默认仅 price。"
+    )
     view: Literal["snapshot", "sina_source", "sina_market_page"] = Field(
         default="snapshot",
         description="snapshot=标准快照/交易所池；sina_source=单股新浪原生报价；sina_market_page=新浪沪深全市场分页快照。",
@@ -1694,7 +1701,7 @@ def _tool_implemented_sources(tool_name: str, static_catalog: dict) -> list[str]
 
     if task.capability == "fund_data":
         tool_datasets = _FUND_TOOL_DATASETS[tool_name]
-        candidates: set[str] = set()
+        candidates = set()
         for binding in static_catalog["bindings"]:
             if binding["capability_id"] != "fund_data" or not active_binding(binding):
                 continue
@@ -1958,7 +1965,7 @@ def business_directory(
     if len(set(selected)) != len(selected):
         raise ValueError("duplicate_business_tool")
     static_catalog = build_catalog(environ={}, connection_statuses={})
-    by_domain = {item.id: [] for item in DOMAINS}
+    by_domain: dict[str, list[dict[str, object]]] = {item.id: [] for item in DOMAINS}
     for name in selected:
         task = TASKS[name]
         availability = tool_availability_detail(name, _catalog=static_catalog)["status"]
@@ -2101,11 +2108,8 @@ def _prepare_market_activity_params(
         return params
     if dataset == "events":
         anchor = today or datetime.now(ZoneInfo("Asia/Shanghai")).date()
-        if not start and not end:
-            end_day = anchor
-            start_day = anchor - timedelta(days=29)
-        elif not start:
-            end_day = date.fromisoformat(end)
+        if not start:
+            end_day = date.fromisoformat(end) if end else anchor
             start_day = end_day - timedelta(days=29)
         elif not end:
             start_day = date.fromisoformat(start)
@@ -2149,6 +2153,7 @@ def _economic_series_query(
         end_day = date.fromisoformat(end_date)
         if series_key in {"us_sofr", "us_tga"} and (end_day - start_day).days > 366:
             raise ValueError("workload_too_large")
+        arguments_obj: dict[str, dict[str, str | int]]
         if series_key == "us_sofr":
             ext_source, dataset, arguments_obj = (
                 "ext_nyfed",
@@ -3313,7 +3318,7 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
                 },
             )
         if values.get("exchange") or values.get("board") or values.get("page") is not None:
-            pool_params: dict[str, Any] = {"asset_type": "stock"}
+            pool_params = {"asset_type": "stock"}
             for k in ("exchange", "board", "page"):
                 if k in values:
                     pool_params[k] = values[k]

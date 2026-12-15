@@ -2,6 +2,8 @@
 
 from typing import List, Optional
 
+from sqlalchemy import ColumnElement
+
 from core.contracts import AssetAnalysisSnapshot
 from core.interfaces import AssetSnapshotRepository
 from core.observability import get_logger
@@ -117,13 +119,14 @@ class AssetSnapshotRepositoryImpl(BaseRepository, AssetSnapshotRepository):
 
         start_dt = datetime.fromisoformat(start_time)
         end_dt = datetime.fromisoformat(end_time)
+        as_of: ColumnElement[datetime] = AssetSnapshotModel.as_of
 
         models = (
             self.db.query(AssetSnapshotModel)
             .filter(
                 AssetSnapshotModel.canonical_id == canonical_id,
-                AssetSnapshotModel.as_of >= start_dt,
-                AssetSnapshotModel.as_of <= end_dt,
+                as_of >= start_dt,
+                as_of <= end_dt,
             )
             .order_by(AssetSnapshotModel.as_of.desc())
             .all()
