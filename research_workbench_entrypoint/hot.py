@@ -10,9 +10,12 @@ import os
 import shutil
 import stat
 import subprocess
+from collections.abc import Callable
+from contextlib import suppress
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import TypeVar
 from uuid import uuid4
-from datetime import datetime, timezone
 
 log = logging.getLogger(__name__)
 MAX_BYTES = 65536
@@ -20,6 +23,16 @@ MAX_BYTES = 65536
 
 class HotError(RuntimeError):
     """Stable errors never contain input, credential values or subprocess output."""
+
+
+T = TypeVar("T")
+
+
+def _credential_call(operation: Callable[..., T], *args: str) -> T:
+    # Backend-specific exceptions can include the secret, even in their chained context.
+    with suppress(Exception):
+        return operation(*args)
+    raise HotError("hot_credentials_unavailable")
 
 
 class SafeParser(argparse.ArgumentParser):
@@ -39,12 +52,18 @@ def _no_alias(path: Path) -> None:
 def _read(path: Path, *, private: bool = False) -> dict:
     _no_alias(path)
     try:
-        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        descriptor = os.open(
+            path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        )
         with os.fdopen(descriptor, "rb") as stream:
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > MAX_BYTES:
                 raise HotError("hot_config_unsafe")
-            if private and (os.name != "posix" or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600):
+            if private and (
+                os.name != "posix"
+                or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o600
+            ):
                 raise HotError("hot_config_unsafe")
             value = json.loads(stream.read(MAX_BYTES + 1))
         if not isinstance(value, dict):
@@ -69,7 +88,11 @@ def normalize(project: Path, value: dict) -> dict:
     try:
         result = subprocess.run(
             [_node(), str(project / "services/hot/scripts/check-config.ts")],
-            input=json.dumps(value), capture_output=True, text=True, timeout=10,
+            check=False,
+            input=json.dumps(value),
+            capture_output=True,
+            text=True,
+            timeout=10,
             cwd=project,
         )
         if result.returncode or len(result.stdout.encode()) > MAX_BYTES:
@@ -85,18 +108,39 @@ def normalize(project: Path, value: dict) -> dict:
 
 
 def _record_configuration(project: Path, home: Path | None = None) -> None:
-    docker_guest = bool(home and os.path.isfile("/.dockerenv") and os.environ.get("RESEARCH_RUN_MODE") == "web-prod"
-                        and os.environ.get("RESEARCH_CREDENTIAL_HOME") is not None and os.environ.get("RWB_DATA_ROOT") == str(home))
-    path = home / "hot" / "logs" / "configuration.jsonl" if docker_guest and home is not None else project / "logs" / "hot" / "configuration.jsonl"
+    docker_guest = bool(
+        home
+        and os.path.isfile("/.dockerenv")
+        and os.environ.get("RESEARCH_RUN_MODE") == "web-prod"
+        and os.environ.get("RESEARCH_CREDENTIAL_HOME") is not None
+        and os.environ.get("RWB_DATA_ROOT") == str(home)
+    )
+    path = (
+        home / "hot" / "logs" / "configuration.jsonl"
+        if docker_guest and home is not None
+        else project / "logs" / "hot" / "configuration.jsonl"
+    )
     _no_alias(path)
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        descriptor = os.open(
+            path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600
+        )
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_nlink != 1
+                or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o600
+            ):
                 raise HotError("hot_log_unsafe")
-            stream.write(json.dumps({"event": "hot_configuration_saved", "time": datetime.now(timezone.utc).isoformat()}) + "\n")
+            stream.write(
+                json.dumps(
+                    {"event": "hot_configuration_saved", "time": datetime.now(UTC).isoformat()}
+                )
+                + "\n"
+            )
             stream.flush()
     except OSError:
         raise HotError("hot_log_unavailable") from None
@@ -124,9 +168,13 @@ def save_settings(project: Path, home: Path, config: dict) -> dict:
         raise HotError("hot_storage_unavailable") from None
     temporary = "settings-" + uuid4().hex + ".tmp"
     try:
-        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+        descriptor = os.open(
+            temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory
+        )
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump({"schemaVersion": 1, "projectRoot": str(project), "config": normalized}, stream)
+            json.dump(
+                {"schemaVersion": 1, "projectRoot": str(project), "config": normalized}, stream
+            )
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, "settings.json", src_dir_fd=directory, dst_dir_fd=directory)
@@ -139,9 +187,17 @@ def save_settings(project: Path, home: Path, config: dict) -> dict:
     try:
         _record_configuration(project, home)
     except HotError:
-        return {"state": "configured" if normalized["enabled"] else "disabled", "enabled": normalized["enabled"],
-                "config_saved": True, "logging": "unavailable", "code": "hot_log_unavailable"}
-    return {"state": "configured" if normalized["enabled"] else "disabled", "enabled": normalized["enabled"]}
+        return {
+            "state": "configured" if normalized["enabled"] else "disabled",
+            "enabled": normalized["enabled"],
+            "config_saved": True,
+            "logging": "unavailable",
+            "code": "hot_log_unavailable",
+        }
+    return {
+        "state": "configured" if normalized["enabled"] else "disabled",
+        "enabled": normalized["enabled"],
+    }
 
 
 def status(project: Path, home: Path) -> dict:
@@ -155,13 +211,28 @@ def status(project: Path, home: Path) -> dict:
     config = record.get("config")
     if not isinstance(config, dict) or not isinstance(config.get("enabled"), bool):
         raise HotError("hot_config_invalid")
-    return {"state": "configured" if config["enabled"] else "disabled", "enabled": config["enabled"],
-            "service": "not_integrated", "lifecycle": "not_integrated"}
+    return {
+        "state": "configured" if config["enabled"] else "disabled",
+        "enabled": config["enabled"],
+        "service": "not_integrated",
+        "lifecycle": "not_integrated",
+    }
 
 
 def dispatch(argv: list[str], project: Path) -> int:
-    parser = SafeParser(prog="rwb hot", description="Hot configuration and diagnostics; lifecycle integration is in progress.")
-    parser.add_argument("--data-home", type=Path, default=Path(os.environ.get("RESEARCH_DATA_HOME", str(Path.home() / ".research-workbench/research-web"))))
+    parser = SafeParser(
+        prog="rwb hot",
+        description="Hot configuration and diagnostics; lifecycle integration is in progress.",
+    )
+    parser.add_argument(
+        "--data-home",
+        type=Path,
+        default=Path(
+            os.environ.get(
+                "RESEARCH_DATA_HOME", str(Path.home() / ".research-workbench/research-web")
+            )
+        ),
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     for command in ("status", "doctor", "start", "stop", "restart", "sources"):
         sub.add_parser(command).add_argument("--json", action="store_true")
@@ -184,7 +255,11 @@ def dispatch(argv: list[str], project: Path) -> int:
         events.add_argument("--" + option)
     events.add_argument("--from", dest="from_time")
     events.add_argument("--to", dest="to_time")
-    events.add_argument("--sort", choices=("recent", "importance", "heat", "increment", "relevance"), default="recent")
+    events.add_argument(
+        "--sort",
+        choices=("recent", "importance", "heat", "increment", "relevance"),
+        default="recent",
+    )
     events.add_argument("--limit", type=int, default=20)
     events.add_argument("--offset", type=int, default=0)
     events.add_argument("--min-relevance", type=int)
@@ -255,24 +330,58 @@ def dispatch(argv: list[str], project: Path) -> int:
     configure.add_argument("--file", type=Path, required=True)
     configure.add_argument("--json", action="store_true")
     credential = sub.add_parser("credential")
-    credential.add_argument("kind", choices=("worker", "controller", "migration", "rpc-controller", "rpc-reader"))
+    credential.add_argument(
+        "kind", choices=("worker", "controller", "migration", "rpc-controller", "rpc-reader")
+    )
     args = parser.parse_args(argv)
     home = args.data_home.absolute()
     try:
         if args.command == "configure":
             value = save_settings(project, home, _read(args.file.absolute()))
-        elif args.command in ("setup", "start", "stop", "restart", "credential", "backup", "restore", "restore-research-snapshots", "sources", "source-configure", "channels", "events", "event", "channel-configure", "event-correct", "model-attempts", "model-authorize", "model-terminate", "model-amend-tokens", "model-pricing-import") or (
-            args.command in ("status", "doctor") and (home / "hot" / "process.json").exists()
-        ):
-            from .bootstrap import native_python, native_environment
+        elif args.command in (
+            "setup",
+            "start",
+            "stop",
+            "restart",
+            "credential",
+            "backup",
+            "restore",
+            "restore-research-snapshots",
+            "sources",
+            "source-configure",
+            "channels",
+            "events",
+            "event",
+            "channel-configure",
+            "event-correct",
+            "model-attempts",
+            "model-authorize",
+            "model-terminate",
+            "model-amend-tokens",
+            "model-pricing-import",
+        ) or (args.command in ("status", "doctor") and (home / "hot" / "process.json").exists()):
+            from .bootstrap import native_environment, native_python
 
             python = native_python(project)
             if not python.is_file():
                 raise HotError("hot_native_environment_missing")
             if Path(os.path.abspath(os.sys.executable)) != Path(os.path.abspath(python)):
                 os.chdir(project)
-                os.execve(str(python), [str(python), "-m", "research_workbench_entrypoint", "hot", "--data-home", str(home), *argv[argv.index(args.command):]], native_environment(project))
+                os.execve(
+                    str(python),
+                    [
+                        str(python),
+                        "-m",
+                        "research_workbench_entrypoint",
+                        "hot",
+                        "--data-home",
+                        str(home),
+                        *argv[argv.index(args.command) :],
+                    ],
+                    native_environment(project),
+                )
             from app.research_web.credential_backend import SystemKeyringBackend
+
             from .hot_manager import HotManager
 
             manager = HotManager(project, home, SystemKeyringBackend())
@@ -280,13 +389,13 @@ def dispatch(argv: list[str], project: Path) -> int:
                 if not os.isatty(0) or not os.isatty(2):
                     raise HotError("hot_credential_requires_terminal")
                 config = manager._config()
-                account = {"worker": config["database"]["secretRef"], "controller": config["database"]["controllerSecretRef"],
-                           "migration": "hot-migration-database"}.get(args.kind, args.kind)
+                account = {
+                    "worker": config["database"]["secretRef"],
+                    "controller": config["database"]["controllerSecretRef"],
+                    "migration": "hot-migration-database",
+                }.get(args.kind, args.kind)
                 secret = getpass.getpass("Hot credential (stored in system credential store): ")
-                try:
-                    manager.credentials.set_password(manager.service, account, secret)
-                except Exception:
-                    raise HotError("hot_credentials_unavailable") from None
+                _credential_call(manager.credentials.set_password, manager.service, account, secret)
                 value = {"state": "credential_saved"}
             elif args.command == "setup":
                 value = manager.setup(args.migration_user, args.migration_account)
@@ -296,40 +405,98 @@ def dispatch(argv: list[str], project: Path) -> int:
                     filters["scopeId"] = args.scope
                 value = manager.model_operation("attempts", filters)
             elif args.command == "model-pricing-import":
-                value = manager.import_pricing(_read(args.file.absolute()), verified=args.verify_official_pricing, reason=args.reason)
+                value = manager.import_pricing(
+                    _read(args.file.absolute()),
+                    verified=args.verify_official_pricing,
+                    reason=args.reason,
+                )
             elif args.command in ("model-authorize", "model-terminate", "model-amend-tokens"):
                 operation = args.command.removeprefix("model-")
                 if operation == "amend-tokens":
-                    parameters = {"scopeId": args.scope, "maxTokens": args.max_tokens,
-                                  "dailyMaxTokens": args.daily_max_tokens, "authorizePaid": args.authorize_paid}
+                    parameters = {
+                        "scopeId": args.scope,
+                        "maxTokens": args.max_tokens,
+                        "dailyMaxTokens": args.daily_max_tokens,
+                        "authorizePaid": args.authorize_paid,
+                    }
                 else:
-                    parameters = {"policy": _read(args.file.absolute()), "authorizePaid": args.authorize_paid} if operation == "authorize" else {"attemptId": args.attempt}
-                value = manager.model_operation(operation, parameters, reason=args.reason, request_id=args.request_id,
-                                                migration_user=args.migration_user, migration_account=args.migration_account)
+                    parameters = (
+                        {
+                            "policy": _read(args.file.absolute()),
+                            "authorizePaid": args.authorize_paid,
+                        }
+                        if operation == "authorize"
+                        else {"attemptId": args.attempt}
+                    )
+                value = manager.model_operation(
+                    operation,
+                    parameters,
+                    reason=args.reason,
+                    request_id=args.request_id,
+                    migration_user=args.migration_user,
+                    migration_account=args.migration_account,
+                )
             elif args.command == "source-configure":
-                value = manager.configure_source(args.source, args.expected_revision, args.enabled,
-                                                 args.frequency_seconds, args.request_id, args.use_catalog, args.reason)
+                value = manager.configure_source(
+                    args.source,
+                    args.expected_revision,
+                    args.enabled,
+                    args.frequency_seconds,
+                    args.request_id,
+                    args.use_catalog,
+                    args.reason,
+                )
             elif args.command == "channels":
                 value = manager.channels(args.cutoff)
             elif args.command == "events":
-                filters = {"channelId": args.channel, "cutoff": args.cutoff, "q": args.query, "topic": args.topic,
-                           "institution": args.institution, "asset": args.asset, "from": args.from_time, "to": args.to_time,
-                           "sort": args.sort, "limit": args.limit, "offset": args.offset, "minRelevance": args.min_relevance}
-                value = manager.events({key: item for key, item in filters.items() if item is not None})
+                filters = {
+                    "channelId": args.channel,
+                    "cutoff": args.cutoff,
+                    "q": args.query,
+                    "topic": args.topic,
+                    "institution": args.institution,
+                    "asset": args.asset,
+                    "from": args.from_time,
+                    "to": args.to_time,
+                    "sort": args.sort,
+                    "limit": args.limit,
+                    "offset": args.offset,
+                    "minRelevance": args.min_relevance,
+                }
+                value = manager.events(
+                    {key: item for key, item in filters.items() if item is not None}
+                )
             elif args.command == "event":
-                value = manager.event_detail(args.event_id, args.cutoff, args.report_offset, args.report_limit)
+                value = manager.event_detail(
+                    args.event_id, args.cutoff, args.report_offset, args.report_limit
+                )
             elif args.command == "channel-configure":
                 config = _read(args.file.absolute())
                 if "channels" in config:
-                    if set(config) != {"version", "channels"} or type(config["version"]) is not int or config["version"] != 1 or not isinstance(config["channels"], dict) or not isinstance(config["channels"].get(args.channel), dict):
+                    if (
+                        set(config) != {"version", "channels"}
+                        or type(config["version"]) is not int
+                        or config["version"] != 1
+                        or not isinstance(config["channels"], dict)
+                        or not isinstance(config["channels"].get(args.channel), dict)
+                    ):
                         raise HotError("hot_channel_request_invalid")
                     config = config["channels"][args.channel]
-                value = manager.configure_channel(args.channel, args.expected_version, config, args.request_id)
+                value = manager.configure_channel(
+                    args.channel, args.expected_version, config, args.request_id
+                )
             elif args.command == "event-correct":
-                value = manager.correct_event(_read(args.file.absolute()), args.reason, args.request_id)
+                value = manager.correct_event(
+                    _read(args.file.absolute()), args.reason, args.request_id
+                )
             elif args.command == "restore-research-snapshots":
                 from .hot_joint_archive import restore_research
-                value = restore_research(args.research_data_home.absolute(), args.archive_directory.absolute(), manager._secret("rpc-controller"))
+
+                value = restore_research(
+                    args.research_data_home.absolute(),
+                    args.archive_directory.absolute(),
+                    manager._secret("rpc-controller"),
+                )
             elif args.command in ("backup", "restore"):
                 directory = args.archive_directory.absolute() if args.command == "restore" else None
                 research_home = getattr(args, "research_data_home", None)
@@ -337,29 +504,66 @@ def dispatch(argv: list[str], project: Path) -> int:
                 joint = bool(directory and (directory / "research-manifest.json").exists())
                 if joint:
                     from .hot_joint_archive import preflight_research_restore
-                    preflight_research_restore(research_home, directory, manager._secret("rpc-controller"))
-                value = manager.archive(args.command, directory, getattr(args, "target_database", None),
-                                        args.migration_user, args.migration_account)
+
+                    preflight_research_restore(
+                        research_home, directory, manager._secret("rpc-controller")
+                    )
+                value = manager.archive(
+                    args.command,
+                    directory,
+                    getattr(args, "target_database", None),
+                    args.migration_user,
+                    args.migration_account,
+                )
                 if args.command == "backup" and args.include_session:
                     from .hot_joint_archive import backup_research
-                    value["researchSnapshots"] = backup_research(home, Path(value["directory"]), args.include_session, manager._secret("rpc-controller"))
+
+                    value["researchSnapshots"] = backup_research(
+                        home,
+                        Path(value["directory"]),
+                        args.include_session,
+                        manager._secret("rpc-controller"),
+                    )
                 elif joint:
                     from .hot_joint_archive import restore_research
-                    value["researchSnapshots"] = restore_research(research_home, directory, manager._secret("rpc-controller"))
+
+                    value["researchSnapshots"] = restore_research(
+                        research_home, directory, manager._secret("rpc-controller")
+                    )
             elif args.command == "doctor":
                 value = manager.status()
-                value["checks"] = {"service": "PASS" if value["state"] == "initialized" else "NOT_RUN",
-                                   "source_catalog": value.get("sourceControl", {}).get("catalogActivation", "NOT_RUN"),
-                                   "model": "NOT_RUN", "research": "NOT_RUN"}
+                value["checks"] = {
+                    "service": "PASS" if value["state"] == "initialized" else "NOT_RUN",
+                    "source_catalog": value.get("sourceControl", {}).get(
+                        "catalogActivation", "NOT_RUN"
+                    ),
+                    "model": "NOT_RUN",
+                    "research": "NOT_RUN",
+                }
             else:
                 value = getattr(manager, args.command)()
         else:
             value = status(project, home)
             if args.command == "doctor":
-                value["checks"] = {"configuration": "configured" if value["enabled"] else "disabled",
-                                   "service": "NOT_RUN", "database": "NOT_RUN", "model": "NOT_RUN", "source_catalog": "NOT_RUN"}
+                value["checks"] = {
+                    "configuration": "configured" if value["enabled"] else "disabled",
+                    "service": "NOT_RUN",
+                    "database": "NOT_RUN",
+                    "model": "NOT_RUN",
+                    "source_catalog": "NOT_RUN",
+                }
         print(json.dumps(value, ensure_ascii=False))
-        return 1 if isinstance(value, dict) and (value.get("logging") == "unavailable" or value.get("persistence") == "unavailable" or value.get("durability") == "unavailable" or value.get("state") in ("outcome_unknown","rejected")) else 0
+        return (
+            1
+            if isinstance(value, dict)
+            and (
+                value.get("logging") == "unavailable"
+                or value.get("persistence") == "unavailable"
+                or value.get("durability") == "unavailable"
+                or value.get("state") in ("outcome_unknown", "rejected")
+            )
+            else 0
+        )
     except HotError as error:
         log.warning("hot_operation_failed code=%s", str(error))
         print(json.dumps({"state": "unavailable", "code": str(error)}))

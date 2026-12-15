@@ -27,7 +27,7 @@ from typing import Any
 
 from core.observability import get_logger
 
-from .discovery.sources import safe_url, string
+from .discovery.sources import string
 
 log = get_logger(__name__)
 
@@ -219,7 +219,9 @@ _CURATED_MAJOR_EVENTS: tuple[dict[str, Any], ...] = (
 )
 
 
-def _infer_region_from_text(text: str, default: tuple[str, str] = ("GLOBAL", "全球")) -> tuple[str, str]:
+def _infer_region_from_text(
+    text: str, default: tuple[str, str] = ("GLOBAL", "全球")
+) -> tuple[str, str]:
     clean = text.strip()
     for keywords, code, label in _REGION_PREFIX_MAP:
         if any(k in clean for k in keywords):
@@ -271,7 +273,9 @@ def _fetch_json_sync(url: str, *, timeout: float = _HTTP_TIMEOUT) -> Any:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https" or parsed.hostname not in _ALLOWED_HOSTS:
         raise ValueError(f"calendar_host_not_allowed:{parsed.hostname}")
-    req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT, "Accept": "application/json"})
+    req = urllib.request.Request(
+        url, headers={"User-Agent": _USER_AGENT, "Accept": "application/json"}
+    )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         raw = resp.read().decode("utf-8-sig", errors="ignore")
     return json.loads(raw)
@@ -409,7 +413,9 @@ def _normalize_baidu_economic(raw_days: Any) -> list[dict[str, Any]]:
             t_str = string(row.get("time"), 16).strip()
             time_label = t_str[:5] if len(t_str) >= 5 and ":" in t_str else "全天"
             star_raw = str(row.get("star") or "1").strip()
-            imp = "high" if star_raw in {"3", "4", "5"} else ("medium" if star_raw == "2" else "low")
+            imp = (
+                "high" if star_raw in {"3", "4", "5"} else ("medium" if star_raw == "2" else "low")
+            )
             # Keep major regions or >=2-star items to suppress micro-country noise
             region, region_label = _infer_region_from_text(title)
             if region == "GLOBAL" and imp == "low":
@@ -446,7 +452,9 @@ def _normalize_baidu_economic(raw_days: Any) -> list[dict[str, Any]]:
                     "actual": act_v,
                     "surprise_direction": surprise,
                     "metric_primary": act_v or "待公布",
-                    "metric_secondary": f"预期 {fcst_v}" if fcst_v else (f"前值 {prev_v}" if prev_v else ""),
+                    "metric_secondary": (
+                        f"预期 {fcst_v}" if fcst_v else (f"前值 {prev_v}" if prev_v else "")
+                    ),
                     "is_watchlist": False,
                     "stock_code": "",
                     "stock_name": "",
@@ -480,6 +488,7 @@ def _normalize_baidu_earnings(
         rows = day_block.get("list")
         if not day_iso or len(day_iso) != 10 or not isinstance(rows, list):
             continue
+
         # Sort by market cap descending so blue chips always rank first
         def _cap(item: Any) -> float:
             try:
@@ -500,7 +509,11 @@ def _normalize_baidu_earnings(
             if market == "hk" and code.isdigit():
                 code_norm = f"{code.zfill(5)}.HK"
             elif market == "ab" and code.isdigit() and len(code) == 6:
-                suffix = "SH" if code.startswith(("6", "9")) else ("BJ" if code.startswith(("4", "8")) else "SZ")
+                suffix = (
+                    "SH"
+                    if code.startswith(("6", "9"))
+                    else ("BJ" if code.startswith(("4", "8")) else "SZ")
+                )
                 code_norm = f"{code}.{suffix}"
             else:
                 code_norm = code
@@ -587,9 +600,15 @@ async def fetch_baidu_calendar(
         return merged
 
     (eco_raw, eco_st), (us_raw, us_st), (hk_raw, hk_st) = await asyncio.gather(
-        _cached_fetch(cache_dir, eco_key, lambda: _get_baidu("economic_data", ""), ttl_s=600, refresh=refresh),
-        _cached_fetch(cache_dir, us_key, lambda: _get_baidu("report_time", "us"), ttl_s=1800, refresh=refresh),
-        _cached_fetch(cache_dir, hk_key, lambda: _get_baidu("report_time", "hk"), ttl_s=1800, refresh=refresh),
+        _cached_fetch(
+            cache_dir, eco_key, lambda: _get_baidu("economic_data", ""), ttl_s=600, refresh=refresh
+        ),
+        _cached_fetch(
+            cache_dir, us_key, lambda: _get_baidu("report_time", "us"), ttl_s=1800, refresh=refresh
+        ),
+        _cached_fetch(
+            cache_dir, hk_key, lambda: _get_baidu("report_time", "hk"), ttl_s=1800, refresh=refresh
+        ),
     )
 
     items = [
@@ -597,7 +616,9 @@ async def fetch_baidu_calendar(
         *_normalize_baidu_earnings(us_raw, market="us", full_wl=full_wl, bare_wl=bare_wl),
         *_normalize_baidu_earnings(hk_raw, market="hk", full_wl=full_wl, bare_wl=bare_wl),
     ]
-    status = "ready" if "ready" in {eco_st, us_st, hk_st} else ("cached" if items else "unavailable")
+    status = (
+        "ready" if "ready" in {eco_st, us_st, hk_st} else ("cached" if items else "unavailable")
+    )
     return items, {
         "id": "baidu_finance_calendar",
         "label": "百度股市通宏观与海外财报",
@@ -611,7 +632,9 @@ async def fetch_baidu_calendar(
 # ---------------------------------------------------------------------------
 
 
-def _em_query(report_name: str, flt: str, sort_col: str, page_size: int = 80) -> list[dict[str, Any]]:
+def _em_query(
+    report_name: str, flt: str, sort_col: str, page_size: int = 80
+) -> list[dict[str, Any]]:
     qs = urllib.parse.urlencode(
         {
             "reportName": report_name,
@@ -643,11 +666,41 @@ async def fetch_eastmoney_calendar(
     def _fetch_all_em() -> dict[str, list[dict[str, Any]]]:
         payload: dict[str, list[dict[str, Any]]] = {}
         queries = (
-            ("ipo", "RPTA_APP_IPOAPPLY", f"(APPLY_DATE>='{start_iso}')(APPLY_DATE<='{end_iso}')", "APPLY_DATE", 40),
-            ("ipo_list", "RPTA_APP_IPOAPPLY", f"(LISTING_DATE>='{start_iso}')(LISTING_DATE<='{end_iso}')", "LISTING_DATE", 40),
-            ("predict", "RPT_PUBLIC_OP_NEWPREDICT", f"(NOTICE_DATE>='{start_iso}')(NOTICE_DATE<='{end_iso}')", "NOTICE_DATE", 60),
-            ("bonus", "RPT_SHAREBONUS_DET", f"(EX_DIVIDEND_DATE>='{start_iso}')(EX_DIVIDEND_DATE<='{end_iso}')", "EX_DIVIDEND_DATE", 50),
-            ("lift", "RPT_LIFT_STAGE", f"(FREE_DATE>='{start_iso}')(FREE_DATE<='{end_iso}')", "FREE_DATE", 50),
+            (
+                "ipo",
+                "RPTA_APP_IPOAPPLY",
+                f"(APPLY_DATE>='{start_iso}')(APPLY_DATE<='{end_iso}')",
+                "APPLY_DATE",
+                40,
+            ),
+            (
+                "ipo_list",
+                "RPTA_APP_IPOAPPLY",
+                f"(LISTING_DATE>='{start_iso}')(LISTING_DATE<='{end_iso}')",
+                "LISTING_DATE",
+                40,
+            ),
+            (
+                "predict",
+                "RPT_PUBLIC_OP_NEWPREDICT",
+                f"(NOTICE_DATE>='{start_iso}')(NOTICE_DATE<='{end_iso}')",
+                "NOTICE_DATE",
+                60,
+            ),
+            (
+                "bonus",
+                "RPT_SHAREBONUS_DET",
+                f"(EX_DIVIDEND_DATE>='{start_iso}')(EX_DIVIDEND_DATE<='{end_iso}')",
+                "EX_DIVIDEND_DATE",
+                50,
+            ),
+            (
+                "lift",
+                "RPT_LIFT_STAGE",
+                f"(FREE_DATE>='{start_iso}')(FREE_DATE<='{end_iso}')",
+                "FREE_DATE",
+                50,
+            ),
         )
         for name, rpt, flt, sort_col, size in queries:
             try:
@@ -659,7 +712,12 @@ async def fetch_eastmoney_calendar(
 
     raw, status = await _cached_fetch(cache_dir, key, _fetch_all_em, ttl_s=1200, refresh=refresh)
     if not isinstance(raw, dict):
-        return [], {"id": "eastmoney_calendar", "label": "东财 A 股新股与公司提醒", "status": status, "count": 0}
+        return [], {
+            "id": "eastmoney_calendar",
+            "label": "东财 A 股新股与公司提醒",
+            "status": status,
+            "count": 0,
+        }
 
     items: list[dict[str, Any]] = []
 
@@ -673,7 +731,11 @@ async def fetch_eastmoney_calendar(
         if not code or len(day) != 10:
             continue
         price = row.get("ISSUE_PRICE")
-        price_str = f"发行价 {price}元" if price not in (None, "") else (string(row.get("MARKET_TYPE_NEW"), 20) or "新股申购")
+        price_str = (
+            f"发行价 {price}元"
+            if price not in (None, "")
+            else (string(row.get("MARKET_TYPE_NEW"), 20) or "新股申购")
+        )
         is_wl = _is_watchlist_match(code, full_wl, bare_wl)
         items.append(
             {
@@ -771,7 +833,9 @@ async def fetch_eastmoney_calendar(
         elif isinstance(amp_lo, (int, float)):
             amp_str = f"{amp_lo:+.0f}%"
         is_wl = _is_watchlist_match(code, full_wl, bare_wl)
-        imp = "high" if (is_wl or ptype in {"预增", "扭亏", "预亏", "首亏", "大幅上升"}) else "medium"
+        imp = (
+            "high" if (is_wl or ptype in {"预增", "扭亏", "预亏", "首亏", "大幅上升"}) else "medium"
+        )
         items.append(
             {
                 "id": f"em_predict:{day}:{code}",
@@ -791,7 +855,11 @@ async def fetch_eastmoney_calendar(
                 "previous": None,
                 "forecast": None,
                 "actual": amp_str or ptype,
-                "surprise_direction": "up" if ptype in {"预增", "略增", "续盈", "扭亏"} else ("down" if ptype in {"预减", "略减", "首亏", "续亏"} else "flat"),
+                "surprise_direction": (
+                    "up"
+                    if ptype in {"预增", "略增", "续盈", "扭亏"}
+                    else ("down" if ptype in {"预减", "略减", "首亏", "续亏"} else "flat")
+                ),
                 "metric_primary": code,
                 "metric_secondary": amp_str or ptype,
                 "is_watchlist": is_wl,
@@ -800,7 +868,8 @@ async def fetch_eastmoney_calendar(
                 "sector_tag": "业绩预告",
                 "source": "东方财富业绩预告",
                 "source_url": f"https://data.eastmoney.com/bbsj/yjyg/{code.split('.')[0]}.html",
-                "summary": string(row.get("PREDICT_CONTENT"), 240) or f"{name} 披露 {ptype} 业绩预告。",
+                "summary": string(row.get("PREDICT_CONTENT"), 240)
+                or f"{name} 披露 {ptype} 业绩预告。",
                 "event_study_hint": f"可检验 {code} 业绩预告披露后 T-5 ~ T+20 的超额收益漂移。",
             }
         )
@@ -865,7 +934,11 @@ async def fetch_eastmoney_calendar(
             continue
         cap_wan = float(row.get("LIFT_MARKET_CAP") or 0)
         cap_yi = cap_wan / 10000.0
-        cap_str = f"解禁 {cap_yi:.1f}亿" if cap_yi >= 1.0 else (f"解禁 {cap_wan:.0f}万" if cap_wan > 0 else "限售解禁")
+        cap_str = (
+            f"解禁 {cap_yi:.1f}亿"
+            if cap_yi >= 1.0
+            else (f"解禁 {cap_wan:.0f}万" if cap_wan > 0 else "限售解禁")
+        )
         is_wl = _is_watchlist_match(code, full_wl, bare_wl)
         imp = "high" if (is_wl or cap_yi >= 10.0) else "medium"
         items.append(
@@ -916,13 +989,68 @@ async def fetch_eastmoney_calendar(
 
 def _classify_cls_event(title: str) -> tuple[str, str, str]:
     """Return (sub_category, kind_badge, sector_tag)."""
-    if any(k in title for k in ("指数", "样本股", "调样", "沪深300", "创业板指", "中证", "富时", "MSCI")):
+    if any(
+        k in title
+        for k in ("指数", "样本股", "调样", "沪深300", "创业板指", "中证", "富时", "MSCI")
+    ):
         return "指数调样", "调样", "宽基/指数"
-    if any(k in title for k in ("世界杯", "奥运", "亚运", "网球", "大满贯", "马拉松", "电竞", "赛事", "联赛", "锦标赛", "F1", "NBA", "欧洲杯")):
+    if any(
+        k in title
+        for k in (
+            "世界杯",
+            "奥运",
+            "亚运",
+            "网球",
+            "大满贯",
+            "马拉松",
+            "电竞",
+            "赛事",
+            "联赛",
+            "锦标赛",
+            "F1",
+            "NBA",
+            "欧洲杯",
+        )
+    ):
         return "赛事活动", "赛事", "体育/消费"
-    if any(k in title for k in ("国务院", "央行", "发改委", "证监会", "工信部", "财政部", "政治局", "两会", "会议", "听证", "立法", "关税", "政策", "白皮书")):
+    if any(
+        k in title
+        for k in (
+            "国务院",
+            "央行",
+            "发改委",
+            "证监会",
+            "工信部",
+            "财政部",
+            "政治局",
+            "两会",
+            "会议",
+            "听证",
+            "立法",
+            "关税",
+            "政策",
+            "白皮书",
+        )
+    ):
         return "政策会议", "政策", "政策监管"
-    if any(k in title for k in ("大会", "峰会", "论坛", "博览会", "交易会", "展会", "发布会", "展览", "CES", "MWC", "GTC", "WWDC", "WAIC")):
+    if any(
+        k in title
+        for k in (
+            "大会",
+            "峰会",
+            "论坛",
+            "博览会",
+            "交易会",
+            "展会",
+            "发布会",
+            "展览",
+            "CES",
+            "MWC",
+            "GTC",
+            "WWDC",
+            "WAIC",
+        )
+    ):
         return "产业大会", "大会", "产业催化"
     return "产业大会", "活动", "事件催化"
 
@@ -976,7 +1104,12 @@ async def fetch_cls_calendar(
 
     raw, status = await _cached_fetch(cache_dir, key, _fetch_cls, ttl_s=900, refresh=refresh)
     if not isinstance(raw, list):
-        return [], {"id": "cls_calendar", "label": "财联社投资日历与休市", "status": status, "count": 0}
+        return [], {
+            "id": "cls_calendar",
+            "label": "财联社投资日历与休市",
+            "status": status,
+            "count": 0,
+        }
 
     items: list[dict[str, Any]] = []
     for it in raw:
@@ -998,7 +1131,9 @@ async def fetch_cls_calendar(
                 continue
             sub_cat, kind_badge, sector_tag = _classify_cls_event(title)
             region, region_label = _infer_region_from_text(title, default=("CN", "中国"))
-            imp = "high" if (it.get("mark_red") or sub_cat in {"政策会议", "指数调样"}) else "medium"
+            imp = (
+                "high" if (it.get("mark_red") or sub_cat in {"政策会议", "指数调样"}) else "medium"
+            )
             items.append(
                 {
                     "id": f"cls_evt:{it.get('id') or day_iso}:{hash(title) & 0xFFFF}",
@@ -1046,12 +1181,18 @@ async def fetch_cls_calendar(
                 region, region_label = "HK", "香港"
             elif any(k in full_text for k in ("美国", "纽交所", "纳斯达克", "NYSE", "NASDAQ")):
                 region, region_label = "US", "美国"
-            elif any(k in full_text for k in ("上海", "深圳", "北京", "上交所", "深交所", "沪深", "中国")):
+            elif any(
+                k in full_text for k in ("上海", "深圳", "北京", "上交所", "深交所", "沪深", "中国")
+            ):
                 region, region_label = "CN", "中国"
             else:
                 continue
             badge = _holiday_badge_for(region, title_body)
-            state_txt = "半日市" if "半日" in title_body else ("提前休市" if "提前" in title_body else "休市一日")
+            state_txt = (
+                "半日市"
+                if "半日" in title_body
+                else ("提前休市" if "提前" in title_body else "休市一日")
+            )
             items.append(
                 {
                     "id": f"cls_hol:{day_iso}:{region}:{it.get('id') or 0}",
@@ -1063,7 +1204,11 @@ async def fetch_cls_calendar(
                     "category": "holidays",
                     "category_label": "休市",
                     "sub_category": "节假休市",
-                    "kind_badge": "半日" if "半日" in title_body else ("早收" if "提前" in title_body else "休市"),
+                    "kind_badge": (
+                        "半日"
+                        if "半日" in title_body
+                        else ("早收" if "提前" in title_body else "休市")
+                    ),
                     "holiday_badge": badge,
                     "region": region,
                     "region_label": region_label,
@@ -1133,7 +1278,10 @@ async def fetch_public_holidays_cn_us_hk(
             zh_name = (
                 local_name
                 if any("\u4e00" <= ch <= "\u9fff" for ch in local_name)
-                else _HOLIDAY_ZH_MAP.get(eng_name) or _HOLIDAY_ZH_MAP.get(local_name) or eng_name or local_name
+                else _HOLIDAY_ZH_MAP.get(eng_name)
+                or _HOLIDAY_ZH_MAP.get(local_name)
+                or eng_name
+                or local_name
             )
             if not zh_name:
                 continue
@@ -1257,8 +1405,14 @@ class CalendarUserStore:
             data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 return {
-                    "bookmarks": data.get("bookmarks") if isinstance(data.get("bookmarks"), dict) else {},
-                    "custom_events": data.get("custom_events") if isinstance(data.get("custom_events"), list) else [],
+                    "bookmarks": (
+                        data.get("bookmarks") if isinstance(data.get("bookmarks"), dict) else {}
+                    ),
+                    "custom_events": (
+                        data.get("custom_events")
+                        if isinstance(data.get("custom_events"), list)
+                        else []
+                    ),
                 }
         except (OSError, ValueError):
             pass
@@ -1273,7 +1427,7 @@ class CalendarUserStore:
         path = self._state_path(research)
         with self._lock:
             state = self._load(path)
-        bm_ids = {str(k) for k in (state.get("bookmarks") or {}).keys()}
+        bm_ids = {str(k) for k in (state.get("bookmarks") or {})}
         custom_rows = [r for r in (state.get("custom_events") or []) if isinstance(r, dict)]
         return bm_ids, custom_rows
 

@@ -714,13 +714,17 @@ def build_calendar_feed_response(
             score += 2
         return score
 
-    enriched = [_enrich_unified_fields(dict(it), bookmarked_ids=bm_set, now_bj=now_bj) for it in all_items]
+    enriched = [
+        _enrich_unified_fields(dict(it), bookmarked_ids=bm_set, now_bj=now_bj) for it in all_items
+    ]
     enriched.sort(key=_quality, reverse=True)
 
     deduped: list[dict[str, Any]] = []
     seen_keys: set[tuple[str, str, str]] = set()
     for item in enriched:
-        norm_title = "".join(ch for ch in str(item.get("title", "")).casefold() if ch.isalnum())[:42]
+        norm_title = "".join(ch for ch in str(item.get("title", "")).casefold() if ch.isalnum())[
+            :42
+        ]
         key = (item.get("date", ""), item.get("category", ""), norm_title)
         if key in seen_keys:
             continue
@@ -731,7 +735,11 @@ def build_calendar_feed_response(
     deduped.sort(
         key=lambda x: (
             x.get("date") or "",
-            "00:00" if x.get("time_label") in {"全天", "开盘", "早盘"} else (x.get("time_label") or "99:99"),
+            (
+                "00:00"
+                if x.get("time_label") in {"全天", "开盘", "早盘"}
+                else (x.get("time_label") or "99:99")
+            ),
             imp_rank.get(x.get("importance") or "medium", 1),
             x.get("title") or "",
         )
@@ -744,8 +752,7 @@ def build_calendar_feed_response(
     upcoming_holidays = [
         x
         for x in deduped
-        if x.get("category") == "holidays"
-        and today_iso <= (x.get("date") or "") <= hol_horizon_iso
+        if x.get("category") == "holidays" and today_iso <= (x.get("date") or "") <= hol_horizon_iso
     ]
 
     by_day: dict[str, list[dict[str, Any]]] = {}
@@ -772,7 +779,11 @@ def build_calendar_feed_response(
                 continue
             if r.get("importance") == "high" or r.get("is_watchlist") or r.get("is_custom"):
                 short = string(r.get("title"), 12)
-                tone = "watchlist" if r.get("is_watchlist") else ("high" if r.get("importance") == "high" else "event")
+                tone = (
+                    "watchlist"
+                    if r.get("is_watchlist")
+                    else ("high" if r.get("importance") == "high" else "event")
+                )
                 highlights.append({"label": short, "tone": tone})
         days.append(
             {
@@ -784,7 +795,9 @@ def build_calendar_feed_response(
                 "is_today": d_iso == today_iso,
                 "total": len(day_rows),
                 "high_count": sum(1 for r in day_rows if r.get("importance") == "high"),
-                "watchlist_count": sum(1 for r in day_rows if r.get("is_watchlist") or r.get("bookmarked")),
+                "watchlist_count": sum(
+                    1 for r in day_rows if r.get("is_watchlist") or r.get("bookmarked")
+                ),
                 "holiday_badge": holiday_badge,
                 "highlights": highlights,
             }
@@ -834,7 +847,9 @@ def build_calendar_feed_response(
         "summary": {
             "week_total": len(range_items),
             "week_high": sum(1 for x in range_items if x.get("importance") == "high"),
-            "week_watchlist": sum(1 for x in range_items if x.get("is_watchlist") or x.get("bookmarked")),
+            "week_watchlist": sum(
+                1 for x in range_items if x.get("is_watchlist") or x.get("bookmarked")
+            ),
             "total_loaded": len(deduped),
         },
         "sources_status": sources_status,
@@ -863,8 +878,8 @@ class CalendarInsightsService:
         view_mode = "month" if str(view).lower() == "month" else "week"
         monday, sunday = week_bounds(anchor)
         grid_start, grid_end, _, _ = month_grid_bounds(anchor)
-        fetch_start = (grid_start if view_mode == "month" else monday)
-        fetch_end = (grid_end if view_mode == "month" else sunday)
+        fetch_start = grid_start if view_mode == "month" else monday
+        fetch_end = grid_end if view_mode == "month" else sunday
         cache_key = f"{view_mode}:{fetch_start.isoformat()}:{fetch_end.isoformat()}"
         bm_ids, custom_items = self.user_store.read_state(research)
 

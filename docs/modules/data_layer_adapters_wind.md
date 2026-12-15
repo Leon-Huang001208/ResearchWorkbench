@@ -65,3 +65,7 @@ single-call transport so an unknown result cannot trigger an implicit retry.
 Near tests: `tests/unit/test_wind_excel_instances.py` and
 `tests/unit/test_wind_adapter.py`. Real Office/Wind, Windows and Linux acceptance
 remain separate from mocks.
+
+## Batch and optional query errors
+
+Each field lookup binds the current batch. Consensus estimates propagate formula exceptions. Other batch field lookups return a missing value for the affected cell. A failed heartbeat reports unavailable, a failed WSD calendar query falls back to weekday batches, and a failed real-time index query retains supplied names with missing prices. The optional query boundary logs a fixed event name without the vendor exception text.
