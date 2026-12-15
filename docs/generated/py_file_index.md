@@ -29323,6 +29323,28 @@ Functions:
   - 检查数据库中的数据
 
 
+## `scripts/check_doc_health.py`
+
+Module docstring:
+> Automated documentation health, index coverage, and size-ratchet checker (Phase 7 Batch 4F).
+
+Imports:
+- `__future__`
+- `argparse`
+- `json`
+- `logging`
+- `pathlib`
+- `re`
+- `sys`
+- `typing`
+
+Functions:
+- `_classify_path`
+- `audit_doc_health`
+  - Inspect doc governance classification, root index coverage, and core doc size ceilings.
+- `main`
+
+
 ## `scripts/check_doc_sync.py`
 
 Module docstring:
