@@ -1140,3 +1140,7 @@ AlphaDesk 回合正文与事件写入账号会话下的 `.control/qa.json`。冻
 <!-- sync-note 2026-12-13-track-c-p1: `llm_wiki` V2 实体知识库落盘于 WorkDisk `/Volumes/WorkDisk/Data/RWB/research-wiki/`（写前核验 APFS Volume UUID `2BC466D2-FD62-4395-86AC-45CFF653BC51`），采用 2 层浅目录（`00-intake/`–`06-methodology/`）、`00-intake/snapshots/` 不可变 `Regime_Shift` 快照、`00-intake/sources/` 轻量溯源卡（只读引用源 PDF 路径，严禁拷贝原件）及 `wiki_index.sqlite`（`nodes` / `edges` / `applied_atoms` + FTS5 倒排表，重建原子替换）。 -->
 
 <!-- sync-note 2026-12-13-track-d: WorkDisk 研究湖新增并原子刷新 `quant_factor_catalog`、`quant_factor_values`、`framework_backtest_ledgers`、`macro_allocation_signals` 与 `trade_decision_journal`（全部受 APFS UUID `2BC466D2-FD62-4395-86AC-45CFF653BC51` 与 `lake_write_lock` 保护，无 WorkDisk 时遵循 `RWB_RESEARCH_LAKE_ROOT` 降级隔离）；WorkDisk Wiki 同步写入 `06-methodology/quant-papers/`、`06-methodology/classic-books-pit-audit.md` 并幂等增补 31 篇 `03-industries/ind_sw1_*.md`。 -->
+
+### 日历书签和事件查询
+
+日历用户状态从 `bookmarks` 字典的键读取事件 ID，非字典输入按空书签处理。事件仓储的 SQL 文本匹配继续使用 SQLAlchemy 的 `cast(payload, Text)`，与 Python 侧的类型标注分开。两者均沿用已有持久化格式。

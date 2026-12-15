@@ -1,6 +1,7 @@
 """资产分析快照仓储实现"""
 
-from typing import List, Optional
+import builtins
+from datetime import UTC
 
 from sqlalchemy import ColumnElement
 
@@ -18,12 +19,11 @@ class AssetSnapshotRepositoryImpl(BaseRepository, AssetSnapshotRepository):
 
     def _to_domain(self, model: AssetSnapshotModel) -> AssetAnalysisSnapshot:
         """转换为领域模型"""
-        from datetime import timezone
 
         as_of = model.as_of
         # 确保 as_of 带有 UTC 时区信息（SQLite 可能丢失时区）
         if as_of is not None and as_of.tzinfo is None:
-            as_of = as_of.replace(tzinfo=timezone.utc)
+            as_of = as_of.replace(tzinfo=UTC)
 
         return AssetAnalysisSnapshot(
             canonical_id=model.canonical_id,
@@ -86,12 +86,12 @@ class AssetSnapshotRepositoryImpl(BaseRepository, AssetSnapshotRepository):
         logger.debug("asset snapshot saved", canonical_id=entity.canonical_id, as_of=entity.as_of)
         return self._to_domain(model)
 
-    def get(self, id: str) -> Optional[AssetAnalysisSnapshot]:
+    def get(self, id: str) -> AssetAnalysisSnapshot | None:
         """根据 ID 获取快照"""
         model = self.db.query(AssetSnapshotModel).filter_by(snapshot_id=id).first()
         return self._to_domain(model) if model else None
 
-    def list(self, limit: int = 100, offset: int = 0) -> List[AssetAnalysisSnapshot]:
+    def list(self, limit: int = 100, offset: int = 0) -> list[AssetAnalysisSnapshot]:
         """列出快照"""
         models = self.db.query(AssetSnapshotModel).limit(limit).offset(offset).all()
         return [self._to_domain(m) for m in models]
@@ -101,7 +101,7 @@ class AssetSnapshotRepositoryImpl(BaseRepository, AssetSnapshotRepository):
         count = self.db.query(AssetSnapshotModel).filter_by(snapshot_id=id).delete()
         return count > 0
 
-    def get_latest_by_canonical_id(self, canonical_id: str) -> Optional[AssetAnalysisSnapshot]:
+    def get_latest_by_canonical_id(self, canonical_id: str) -> AssetAnalysisSnapshot | None:
         """获取某资产的最新快照"""
         model = (
             self.db.query(AssetSnapshotModel)
@@ -113,7 +113,7 @@ class AssetSnapshotRepositoryImpl(BaseRepository, AssetSnapshotRepository):
 
     def get_by_canonical_id_and_time_range(
         self, canonical_id: str, start_time: str, end_time: str
-    ) -> List[AssetAnalysisSnapshot]:
+    ) -> builtins.list[AssetAnalysisSnapshot]:
         """获取某资产在时间范围内的快照"""
         from datetime import datetime
 

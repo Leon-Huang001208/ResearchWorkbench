@@ -1,7 +1,6 @@
 """PDF Artifact Repository — PDF 制品仓储"""
 
 from datetime import datetime
-from typing import Optional
 
 from sqlalchemy import Row, func
 from sqlalchemy.orm import Session
@@ -20,23 +19,23 @@ def add_pdf_artifact(db: Session, artifact: PDFArtifactV1DB) -> PDFArtifactV1DB:
     return artifact
 
 
-def get_pdf_by_id(db: Session, pdf_id: str) -> Optional[PDFArtifactV1DB]:
+def get_pdf_by_id(db: Session, pdf_id: str) -> PDFArtifactV1DB | None:
     """通过 ID 获取 PDF"""
     return db.query(PDFArtifactV1DB).filter(PDFArtifactV1DB.pdf_id == pdf_id).first()
 
 
-def get_pdf_by_doc_id(db: Session, doc_id: str) -> Optional[PDFArtifactV1DB]:
+def get_pdf_by_doc_id(db: Session, doc_id: str) -> PDFArtifactV1DB | None:
     """通过文档 ID 获取 PDF"""
     return db.query(PDFArtifactV1DB).filter(PDFArtifactV1DB.doc_id == doc_id).first()
 
 
-def get_pdf_by_hash(db: Session, file_hash: str) -> Optional[PDFArtifactV1DB]:
+def get_pdf_by_hash(db: Session, file_hash: str) -> PDFArtifactV1DB | None:
     """通过哈希获取 PDF"""
     return db.query(PDFArtifactV1DB).filter(PDFArtifactV1DB.file_hash_sha256 == file_hash).first()
 
 
 def get_pdfs_by_source(
-    db: Session, source_type: str, source_name: Optional[str] = None, limit: int = 100
+    db: Session, source_type: str, source_name: str | None = None, limit: int = 100
 ) -> list[PDFArtifactV1DB]:
     """按来源获取 PDFs"""
     query = db.query(PDFArtifactV1DB).filter(PDFArtifactV1DB.source_type == source_type)
@@ -58,9 +57,9 @@ def update_conversion_status(
     db: Session,
     conversion_id: str,
     status: str,
-    error_log: Optional[str] = None,
-    completed_at: Optional[datetime] = None,
-) -> Optional[PDFConversionV1DB]:
+    error_log: str | None = None,
+    completed_at: datetime | None = None,
+) -> PDFConversionV1DB | None:
     """更新转换状态"""
     conversion = (
         db.query(PDFConversionV1DB).filter(PDFConversionV1DB.conversion_id == conversion_id).first()

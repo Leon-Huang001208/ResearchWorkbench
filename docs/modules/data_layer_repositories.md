@@ -382,3 +382,7 @@ When files in this module change, check:
 
 - `core/connectors/` — 连接器通过 `DocumentConnector.persist()` 将 `IngestionRecord` 入队到 `IngestionQueueRepository`，最终由 `KnowledgeWorker` 消费
 - `connectors/` — 具体连接器在 `persist()` 中调用本模块的仓储进行数据库写入
+
+### 事件过滤与快照时间
+
+事件仓储用 `sa.cast` 将 payload 转为 SQL 文本表达式。资产快照只给无时区时间补 UTC 标记，已处理条目继续按无时区 UTC 计算回查窗口。
