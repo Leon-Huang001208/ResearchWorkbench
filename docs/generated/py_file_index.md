@@ -4426,6 +4426,7 @@ Imports:
 - `pathlib`
 - `projection`
 - `runtime_auth`
+- `runtime_protocol`
 - `typing`
 - `urllib.parse`
 - `uuid`
@@ -16057,6 +16058,24 @@ Functions:
 - `_validate`
 - `load_runtime_contract`
   - Load bounded UTF-8 JSON, rejecting aliases, replacements and invalid facts.
+
+
+## `app/research_web/runtime_protocol.py`
+
+Module docstring:
+> Abstract runtime client protocol decoupling ResearchService from DSH wire details (Phase 7 4D).
+
+Imports:
+- `__future__`
+- `dataclasses`
+- `typing`
+
+Classes:
+- `RuntimeCapabilities`
+  - Typed capability summary for an attached research execution runtime.
+- `ResearchRuntimeClient`
+  - Minimal transport-agnostic contract required by `ResearchService`.
+  - methods: rpc, history, respond, plugin_json, close
 
 
 ## `app/research_web/runtime_state.py`

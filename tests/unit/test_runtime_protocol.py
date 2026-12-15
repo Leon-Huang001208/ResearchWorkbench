@@ -74,7 +74,11 @@ def test_research_web_has_zero_imports_from_legacy_runtimes_dsh() -> None:
                 for alias in node.names:
                     if alias.name == "runtimes.dsh" or alias.name.startswith("runtimes.dsh."):
                         hits.append(f"{py_file.relative_to(REPO_ROOT)}:{node.lineno}")
-            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-                if node.module == "runtimes.dsh" or node.module.startswith("runtimes.dsh."):
-                    hits.append(f"{py_file.relative_to(REPO_ROOT)}:{node.lineno}")
+            elif (
+                isinstance(node, ast.ImportFrom)
+                and node.level == 0
+                and node.module
+                and (node.module == "runtimes.dsh" or node.module.startswith("runtimes.dsh."))
+            ):
+                hits.append(f"{py_file.relative_to(REPO_ROOT)}:{node.lineno}")
     assert hits == []
