@@ -1,5 +1,7 @@
 # 研究协议、执行状态与恢复
 
+> **2026-12-16 阶段七 4D DSH 运行时协议解耦与评估**：新增 `app/research_web/runtime_protocol.py`（`ResearchRuntimeClient` Protocol 与 `RuntimeCapabilities`），`DSHClient`/`ExternalExecutionClient` 显式声明 `supports_embedded_execution` 并解耦 `ResearchService` 的具体类判断；实测职责与退出成本评估见 [dsh-assessment.md](dsh-assessment.md)。
+
 ## PIT 读取的运行位置
 
 PIT 读取保留显式传入的空列表和零权重。维护门由服务在装配客户端时注入，类型声明本身不会启动维护或创建客户端。账号失败路径继续抛出账户错误。

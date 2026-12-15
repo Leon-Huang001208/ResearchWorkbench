@@ -310,7 +310,7 @@ class ResearchService(ModelProfilesMixin):
 
     def __init__(
         self,
-        client: DSHClient | ExternalExecutionClient,
+        client: DSHClient | ExternalExecutionClient | Any,
         store: Store,
         *,
         owned: bool = True,
@@ -327,7 +327,11 @@ class ResearchService(ModelProfilesMixin):
         local_sync=None,
     ):
         self.client, self.store, self.owned = client, store, owned
-        self.service_only = isinstance(client, ExternalExecutionClient)
+        self.service_only = not getattr(
+            client,
+            "supports_embedded_execution",
+            not isinstance(client, ExternalExecutionClient),
+        )
         from .knowledge_backend import KnowledgeService
 
         self.knowledge = KnowledgeService(store)
