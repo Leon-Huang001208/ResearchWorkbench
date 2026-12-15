@@ -694,7 +694,9 @@ def test_unfinished_gateway_relocation_blocks_launch_before_binding(tmp_path, mo
     assert not (root / "accounts.sqlite3").exists()
 
 
-def test_pit_read_reverifies_attached_primary_without_gateway_fallback(attached, monkeypatch):
+def test_pit_read_reverifies_attached_primary_without_gateway_fallback(
+    attached, monkeypatch, pit_offline
+):
     pool, private, admin, _user = attached
     forwarded = []
 
@@ -706,6 +708,7 @@ def test_pit_read_reverifies_attached_primary_without_gateway_fallback(attached,
     app = create_gateway(
         pool.accounts, pool, origin="http://localhost", upstream=client, mcp_enabled=True
     )
+    app.state.mcp_facade.harness.datahub.client = client
     with TestClient(app, base_url="http://localhost") as browser:
         headers = {"Origin": "http://localhost"}
         assert (

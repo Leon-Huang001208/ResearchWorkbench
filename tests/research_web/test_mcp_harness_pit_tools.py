@@ -105,7 +105,7 @@ def _seed_mini_lake(root: Path) -> None:
     kdb.close()
 
 
-def test_pit_tools_exposed_and_callable_via_mcp_harness(tmp_path, monkeypatch):
+def test_pit_tools_exposed_and_callable_via_mcp_harness(tmp_path, monkeypatch, pit_offline):
     lake = tmp_path / "mini_lake"
     _seed_mini_lake(lake)
     monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(lake))
@@ -128,6 +128,7 @@ def test_pit_tools_exposed_and_callable_via_mcp_harness(tmp_path, monkeypatch):
     monkeypatch.setenv("RWB_TENANT_USER", admin.id)
     upstream = _pit_upstream()
     app = create_gateway(store, pool, origin=ORIGIN, upstream=upstream, mcp_enabled=True)
+    app.state.mcp_facade.harness.datahub.client = upstream
     client = TestClient(app, base_url=ORIGIN)
 
     with client:
@@ -359,7 +360,9 @@ def test_pit_seven_dim_resonance_wiki_slot_and_five_stock_classes(tmp_path, monk
     assert r_miss["available"] is True and r_miss["found"] is False
 
 
-def test_mcp_harness_pit_auth_boundaries_and_e2e_verifier_script(tmp_path, monkeypatch):
+def test_mcp_harness_pit_auth_boundaries_and_e2e_verifier_script(
+    tmp_path, monkeypatch, pit_offline
+):
     from scripts.verify_mcp_harness_pit_e2e import run_verification
 
     lake = tmp_path / "mini_lake_e2e"
@@ -379,6 +382,7 @@ def test_mcp_harness_pit_auth_boundaries_and_e2e_verifier_script(tmp_path, monke
     monkeypatch.setenv("RWB_TENANT_USER", admin.id)
     upstream = _pit_upstream()
     app = create_gateway(store, pool, origin=ORIGIN, upstream=upstream, mcp_enabled=True)
+    app.state.mcp_facade.harness.datahub.client = upstream
     client = TestClient(app, base_url=ORIGIN)
 
     with client:
@@ -453,7 +457,7 @@ def test_mcp_harness_pit_auth_boundaries_and_e2e_verifier_script(tmp_path, monke
         assert revoked_resp.status_code == 401
 
 
-def test_pit_harness_routes_only_to_token_owner(tmp_path, monkeypatch):
+def test_pit_harness_routes_only_to_token_owner(tmp_path, monkeypatch, pit_offline):
     from app.research_web.mcp_facade.harness import HarnessTokenStore
     from app.research_web.multiuser.runtime import RuntimeErrorSafe
 
@@ -475,6 +479,7 @@ def test_pit_harness_routes_only_to_token_owner(tmp_path, monkeypatch):
     pat = tokens.create_token(bob.id, label="pit-owner")[0]
     upstream = _pit_upstream()
     gateway = create_gateway(store, pool, origin=ORIGIN, upstream=upstream, mcp_enabled=True)
+    gateway.state.mcp_facade.harness.datahub.client = upstream
     connect = sqlite3.connect
     opened = []
 

@@ -770,6 +770,7 @@ def test_datahub_local_reader_readthrough_gap_stitch_and_quote_bypass(
 
 
 def test_f9_api_and_mcp_harness_same_contract_on_v2_lake(
+    pit_offline: None,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -831,6 +832,7 @@ def test_f9_api_and_mcp_harness_same_contract_on_v2_lake(
     f9_app.include_router(pit_router)
     upstream = httpx.AsyncClient(transport=httpx.ASGITransport(app=f9_app))
     gw = create_gateway(store, pool, origin=ORIGIN, upstream=upstream, mcp_enabled=True)
+    gw.state.mcp_facade.harness.datahub.client = upstream
     with TestClient(gw, base_url=ORIGIN) as gw_client:
         gw_client.post(
             "/api/server/login",

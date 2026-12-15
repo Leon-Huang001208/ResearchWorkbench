@@ -1019,7 +1019,7 @@ def test_malformed_nested_json_and_zero_metric_sorting_are_safe(tmp_path, monkey
     assert ids.index("fac_zero_cagr") < ids.index("fac_overfit_noise"), ids
 
 
-def test_pit_overview_and_resident_read_same_lake(tmp_path, monkeypatch):
+def test_pit_overview_and_resident_read_same_lake(tmp_path, monkeypatch, pit_offline):
     from app.research_web import pit_lake
 
     disk, local = tmp_path / "disk", tmp_path / "local?#"
