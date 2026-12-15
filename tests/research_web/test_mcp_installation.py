@@ -13,6 +13,7 @@ import tempfile
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from pydantic import ValidationError
@@ -453,6 +454,13 @@ def test_remote_preview_locks_registry_endpoint_without_artifacts(tmp_path: Path
     store = InstallationStore(tmp_path, integrity_key=b"k" * 32)
     manifest = store.create(plan, tokens.issue(plan), tokens)
     assert store.get(manifest.id).plan.target_kind == "remote"
+
+    module = importlib.import_module("app.research_web.mcp_runtime.package_installer")
+    credentials = Mock(spec=RuntimeCredentialStore)
+    installer = module.PackageInstaller(tmp_path, tmp_path / "installed", credentials=credentials)
+    with pytest.raises(module.PackageInstallError, match="mcp_managed_offline_target_invalid"):
+        installer.managed_target(manifest)
+    credentials.read.assert_not_called()
 
 
 @pytest.mark.parametrize(

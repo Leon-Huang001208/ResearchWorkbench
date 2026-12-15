@@ -7,6 +7,8 @@ import stat
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
 from app.research_web.datahub.broker import resolve
 from app.research_web.datahub.connections import MySQLConnectionStore
@@ -26,6 +28,19 @@ from data_layer.crawlers.zq.zhiqiu.exceptions import (
     ZhiQiuRateLimitError,
     ZhiQiuSessionExpiredError,
 )
+from data_layer.crawlers.zq.zhiqiu.utils import rsa_encrypt
+
+
+def test_rsa_encrypt_rejects_non_rsa_and_malformed_keys() -> None:
+    public_key = ec.generate_private_key(ec.SECP256R1()).public_key()
+    pem = public_key.public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    with pytest.raises(AttributeError, match="has no attribute 'encrypt'") as exc:
+        rsa_encrypt("sample", pem.decode("ascii"))
+    assert exc.value.name == "encrypt"
+    with pytest.raises(ValueError):
+        rsa_encrypt("sample", "invalid-public-key")
 
 
 class _MemoryKeyring:
