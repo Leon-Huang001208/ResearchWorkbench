@@ -88,7 +88,7 @@ export function createValuationController({ request = (...args) => fetch(...args
         if (response.status === 401) message = code === 'account_changed' ? errors.account_changed : errors.session_revoked;
         if (response.status === 504 && personal && code !== 'local_data_bridge_timeout') message = errors.upstream_timeout;
         if (response.status === 403) message = personal
-          ? '个人估值查询未获试点授权。请联系管理员核对账号和设备授权。'
+          ? '个人估值查询被拒绝。请核对账号和设备的试点授权，以及本人的 Wind 权限。'
           : errors.permission_denied;
         if (personal && response.status >= 500 && !message.includes(billingWarning)) message += billingWarning;
         safeLog('valuation_failed', { status: response.status });
