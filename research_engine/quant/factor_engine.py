@@ -311,15 +311,23 @@ def _period_nav_from_returns(
         )
     except (ValueError, TypeError):
         years = max(len(rets_arr) / periods_per_year, 1e-4)
+    from core.performance import (
+        annualized_volatility,
+        calmar_ratio,
+        drawdown_series,
+        max_drawdown,
+        sharpe_ratio,
+    )
+
     eff_ppy = max(len(rets_arr) / years, 1.0)
     total_ret = float(nav[-1] - 1.0)
     cagr = float((max(nav[-1], 1e-6)) ** (1.0 / years) - 1.0)
-    ann_vol = float(np.std(rets_arr, ddof=1) * math.sqrt(eff_ppy))
-    sharpe = (cagr - 0.02) / ann_vol if ann_vol > 1e-9 else 0.0
-    run_max = np.maximum.accumulate(nav)
-    dd = nav / run_max - 1.0
-    max_dd = float(dd.min())
-    calmar = cagr / abs(max_dd) if abs(max_dd) > 1e-6 else 0.0
+    ann_vol = annualized_volatility(rets_arr.tolist(), periods_per_year=eff_ppy, ddof=1) or 0.0
+    sharpe = sharpe_ratio(cagr, ann_vol, risk_free_rate=0.02)
+    nav_list = nav.tolist()
+    dd = drawdown_series(nav_list)
+    max_dd, _ = max_drawdown(nav_list)
+    calmar = calmar_ratio(cagr, max_dd)
 
     # Downsample nav series to <= 120 points for lightweight JSON/HTML rendering
     curve_dates = [dates[0], *dates]
