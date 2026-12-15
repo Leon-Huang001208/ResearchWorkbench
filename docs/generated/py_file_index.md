@@ -29346,6 +29346,33 @@ Functions:
 - `main`
 
 
+## `scripts/check_layer_boundaries.py`
+
+Module docstring:
+> AST-based architectural layer & dependency boundary gate (Phase 7 Batch 4A).
+
+Imports:
+- `__future__`
+- `argparse`
+- `ast`
+- `json`
+- `logging`
+- `pathlib`
+- `sys`
+- `typing`
+
+Functions:
+- `_module_from_relpath`
+- `_resolve_relative_import`
+- `extract_imports`
+  - Return `(lineno, candidate_modules)` per static import or literal `import_module` call.
+- `_matches_target`
+- `_iter_rule_files`
+- `check_layer_boundaries`
+  - Run all hard-deny and ratchet layer rules against `project_root`.
+- `main`
+
+
 ## `scripts/check_market_data_schema.py`
 
 Module docstring:
