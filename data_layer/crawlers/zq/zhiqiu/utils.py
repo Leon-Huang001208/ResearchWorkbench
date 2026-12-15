@@ -5,7 +5,7 @@ import re
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, cast
+from typing import Any, cast
 
 try:
     from cryptography.hazmat.primitives import serialization as _crypto_serialization
@@ -18,9 +18,9 @@ except ImportError:
     from Crypto.Cipher import PKCS1_v1_5
     from Crypto.PublicKey import RSA
 
-_config_cache: Dict[str, Dict[str, Any]] = {}
+_config_cache: dict[str, dict[str, Any]] = {}
 _created_dirs: set[str] = set()
-_allowed_accounts_cache: Dict[str, Any] = {}
+_allowed_accounts_cache: dict[str, Any] = {}
 
 
 _HTML_PATTERNS = [
@@ -74,12 +74,12 @@ def rsa_encrypt(text: str, public_key_pem: str) -> str:
     return base64.b64encode(encrypted).decode("utf-8")
 
 
-def parse_timestamp(report: Dict) -> str:
+def parse_timestamp(report: dict) -> str:
     """统一处理时间戳解析"""
     timestamp_keys = ["createat", "publishTime", "time", "timestamp"]
     timestamp = None
     for key in timestamp_keys:
-        if key in report and report[key]:
+        if report.get(key):
             timestamp = report[key]
             break
 
@@ -103,23 +103,23 @@ def ensure_dir(path: str) -> None:
     _created_dirs.add(path)
 
 
-def load_config(config_path: str) -> Dict[str, Any]:
+def load_config(config_path: str) -> dict[str, Any]:
     """加载配置文件，使用缓存避免重复读取"""
-    global _config_cache
-
     if config_path in _config_cache:
         return _config_cache[config_path]
 
     try:
         import yaml
-
-        with open(config_path, "r", encoding="utf-8") as f:
-            config = cast(Dict[str, Any], yaml.safe_load(f) or {})
-        _config_cache[config_path] = config
-        return config
     except ImportError:
         return {}
-    except Exception:
+
+    try:
+        with open(config_path, "r", encoding="utf-8") as f:
+            config = cast(dict[str, Any], yaml.safe_load(f) or {})
+        _config_cache[config_path] = config
+        return config
+    except (OSError, ValueError, OverflowError, RecursionError, yaml.YAMLError):
+        logging.getLogger(__name__).warning("zhiqiu_config_read_failed")
         return {}
 
 

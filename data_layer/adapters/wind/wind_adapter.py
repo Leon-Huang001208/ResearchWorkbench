@@ -1,8 +1,11 @@
 """Wind 数据适配器 —— 通过 Excel 插件获取 Wind 数据"""
 
+from collections.abc import Callable
+from contextlib import suppress
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar, TypeVar
 
 import pandas as pd
 
@@ -13,6 +16,26 @@ from data_layer.adapters.wind import formulas as wf
 from data_layer.adapters.wind.client import WindExcelClient
 
 logger = get_logger(__name__)
+
+
+T = TypeVar("T")
+
+
+def _optional_query(query: Callable[[], T], failure: str) -> T | None:
+    # Excel bridges expose platform-specific exceptions. Never log their raw payloads.
+    with suppress(Exception):
+        return query()
+    logger.warning(failure)
+    return None
+
+
+def _batch_value(raw: list[Any], idx: int, *, strict: bool = False) -> Any:
+    value = raw[idx]
+    if isinstance(value, Exception):
+        if strict:
+            raise value
+        return None
+    return value
 
 
 class WindAdapter(BaseDataAdapter):
@@ -33,11 +56,9 @@ class WindAdapter(BaseDataAdapter):
 
     def is_available(self) -> bool:
         """检查 Wind 是否可用"""
-        try:
-            client = self._get_client()
-            return client.heartbeat()
-        except Exception:
-            return False
+        return bool(
+            _optional_query(lambda: self._get_client().heartbeat(), "wind_heartbeat_unavailable")
+        )
 
     def close(self) -> None:
         """关闭当前客户端并清除引用，避免后续误复用 Excel 会话。"""
@@ -76,11 +97,7 @@ class WindAdapter(BaseDataAdapter):
             ]
             raw = client.execute_batch(formulas)
 
-            def _val(idx: int):
-                r = raw[idx]
-                if isinstance(r, Exception):
-                    raise r
-                return r
+            _val = partial(_batch_value, raw, strict=True)
 
             rows.append(
                 {
@@ -129,11 +146,7 @@ class WindAdapter(BaseDataAdapter):
                 ]
                 raw = client.execute_batch(formulas)
 
-                def _val(idx: int):
-                    r = raw[idx]
-                    if isinstance(r, Exception):
-                        return None
-                    return r
+                _val = partial(_batch_value, raw)
 
                 rows.append(
                     {
@@ -178,11 +191,7 @@ class WindAdapter(BaseDataAdapter):
                 ]
                 raw = client.execute_batch(formulas)
 
-                def _val(idx: int):
-                    r = raw[idx]
-                    if isinstance(r, Exception):
-                        return None
-                    return r
+                _val = partial(_batch_value, raw)
 
                 buy_amt = _val(0)
                 sell_amt = _val(1)
@@ -209,7 +218,7 @@ class WindAdapter(BaseDataAdapter):
     # ===== 二期接口 =====
 
     # 日行情字段定义（_fetch_dq_recent_batch 和 fetch_daily_quotes 共享）
-    _DQ_FIELD_KEYS = [
+    _DQ_FIELD_KEYS: ClassVar[list[str]] = [
         "open",
         "high",
         "low",
@@ -266,17 +275,17 @@ class WindAdapter(BaseDataAdapter):
             logger.info(f"获取日行情: {code}, {start_date}~{end_date}")
 
             # Step 1: WSD 获取交易日历日期（用 open 字段，只取日期列可靠）
-            try:
-                wsd_raw = client.execute_wsd(
+            wsd_raw = _optional_query(
+                partial(
+                    client.execute_wsd,
                     code=code,
                     fields="open",
                     start_date=start_date,
                     end_date=end_date,
                     options="",
-                )
-            except Exception as exc:
-                logger.warning(f"WSD 获取交易日历失败: {code}: {exc}")
-                wsd_raw = []
+                ),
+                "wind_calendar_query_failed",
+            )
 
             if not wsd_raw or len(wsd_raw) < 2:
                 # 回退：生成 weekday 日期并批量获取
@@ -395,9 +404,7 @@ class WindAdapter(BaseDataAdapter):
 
         raw = client.execute_batch(formulas)
 
-        def _val(idx):
-            r = raw[idx]
-            return None if isinstance(r, Exception) else r
+        _val = partial(_batch_value, raw)
 
         header = ["DATE"] + self._DQ_FIELD_KEYS
         result = [header]
@@ -435,11 +442,7 @@ class WindAdapter(BaseDataAdapter):
             ]
             raw = client.execute_batch(formulas)
 
-            def _val(idx: int):
-                r = raw[idx]
-                if isinstance(r, Exception):
-                    return None
-                return r
+            _val = partial(_batch_value, raw)
 
             rows.append(
                 {
@@ -479,11 +482,7 @@ class WindAdapter(BaseDataAdapter):
             ]
             raw = client.execute_batch(formulas, timeout=timeout)
 
-            def _val(idx: int):
-                r = raw[idx]
-                if isinstance(r, Exception):
-                    return None
-                return r
+            _val = partial(_batch_value, raw)
 
             rows.append(
                 {
@@ -537,10 +536,11 @@ class WindAdapter(BaseDataAdapter):
             formulas.append(wf.index_rt_pct_change(code))
 
         logger.info("获取 Wind 指数实时行情: count=%s, %s", len(codes), td)
-        try:
-            raw_values = client.execute_batch(formulas, timeout=10.0) if formulas else []
-        except Exception as exc:
-            logger.warning("Wind index realtime batch failed: %s", exc)
+        raw_values = _optional_query(
+            lambda: client.execute_batch(formulas, timeout=10.0) if formulas else [],
+            "wind_index_batch_failed",
+        )
+        if raw_values is None:
             raw_values = [None] * len(formulas)
 
         def _value(code: str, field: str):
@@ -637,9 +637,7 @@ class WindAdapter(BaseDataAdapter):
             all_formulas = td_formulas + rd_formulas + nd_formulas
             raw = client.execute_batch(all_formulas)
 
-            def _safe(idx):
-                r = raw[idx]
-                return None if isinstance(r, Exception) else r
+            _safe = partial(_batch_value, raw)
 
             row = {"code": code, "trade_date": td}
             if rd:
@@ -673,11 +671,7 @@ class WindAdapter(BaseDataAdapter):
             ]
             raw = client.execute_batch(formulas)
 
-            def _val(idx: int):
-                r = raw[idx]
-                if isinstance(r, Exception):
-                    return None
-                return r
+            _val = partial(_batch_value, raw)
 
             rows.append(
                 {
@@ -740,9 +734,7 @@ class WindAdapter(BaseDataAdapter):
             # 一次性批量执行
             raw = client.execute_batch(formulas)
 
-            def _val(idx: int):
-                r = raw[idx]
-                return None if isinstance(r, Exception) else r
+            _val = partial(_batch_value, raw)
 
             # 按日期重新分组结果
             n_fields = len(field_keys)
@@ -790,11 +782,7 @@ class WindAdapter(BaseDataAdapter):
             ]
             raw = client.execute_batch(formulas)
 
-            def _val(idx: int):
-                r = raw[idx]
-                if isinstance(r, Exception):
-                    return None
-                return r
+            _val = partial(_batch_value, raw)
 
             rows.append(
                 {

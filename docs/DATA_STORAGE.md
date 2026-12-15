@@ -2091,3 +2091,7 @@ alembic history --verbose
 - **维度**: 1536 (OpenAI text-embedding-ada-002 兼容)
 - **存储格式**: PostgreSQL vector 类型
 - **索引**: HNSW 索引，使用 cosine 距离度量
+
+### UTC 时间兼容
+
+资产快照读取 SQLite 返回的无时区时间时补上 UTC。已处理条目的去重窗口以 UTC 计算，比较前移除时区标记，保持现有无时区列的语义。
