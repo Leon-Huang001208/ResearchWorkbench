@@ -1017,3 +1017,71 @@ def test_malformed_nested_json_and_zero_metric_sorting_are_safe(tmp_path, monkey
     assert fac.status_code == 200, fac.text
     ids = [row["factor_id"] for row in fac.json()["factors"]]
     assert ids.index("fac_zero_cagr") < ids.index("fac_overfit_noise"), ids
+
+
+def test_pit_overview_and_resident_read_same_lake(tmp_path, monkeypatch, pit_offline):
+    from app.research_web import pit_lake
+
+    disk, local = tmp_path / "disk", tmp_path / "local?#"
+    monkeypatch.setattr(pit_lake, "DEFAULT_ROOT", disk)
+    monkeypatch.setattr(pit_lake, "LOCAL_ROOT", local)
+    monkeypatch.setenv("RWB_RESEARCH_WIKI_ROOT", str(tmp_path / "wiki"))
+    for key in (*pit_lake.ROOT_KEYS, "RWB_TENANT_MODE"):
+        monkeypatch.delenv(key, raising=False)
+
+    def seed(root, version):
+        (root / "lake").mkdir(parents=True)
+        db = sqlite3.connect(root / pit_lake.DB)
+        with db:
+            db.executescript("""
+                CREATE TABLE market_regime_daily(trade_date, regime_label, trend_score,
+                    fan_rotation_speed, bubble_temp_score, growth_vs_value_20d, sentiment_phase, erp_spread);
+                CREATE TABLE index_daily_bars(kind, symbol, name, trade_date, close);
+            """)
+            db.execute(
+                "INSERT INTO market_regime_daily VALUES('2026-04-21', ?, 1,2,3,4,'neutral',5)",
+                (version,),
+            )
+        db.close()
+
+    origin = "http://127.0.0.1:8088"
+    client = TestClient(create_app(), base_url=origin, client=("127.0.0.1", 12345))
+
+    def check(expected):
+        overview = client.get("/api/research/pit-cockpit/overview")
+        allocation = client.post(
+            "/api/research/internal/pit/read",
+            headers={"Origin": origin},
+            json={"user_id": "alice", "name": "rwb_pit_allocate", "arguments": {}},
+        )
+        for reply, key in ((overview, "regime_label"), (allocation, "regime")):
+            assert reply.status_code == 200
+            assert str(tmp_path) not in reply.text
+            data = reply.json()
+            if expected.startswith("pit_lake_"):
+                assert not data["available"] and data["reason"] == expected
+            else:
+                assert data["available"] and data["market_state"][key] == expected
+
+    check("pit_lake_not_found")
+    seed(local, "L2")
+    check("L2")
+    seed(disk, "D1")
+    check("D1")
+    local.rename(tmp_path / "offline")
+    check("D1")
+    (tmp_path / "offline").rename(local)
+    monkeypatch.setenv("RWB_RESEARCH_LAKE_ROOT", str(local))
+    check("L2")
+    monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(disk))
+    check("D1")
+    monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(tmp_path / "missing"))
+    check("pit_lake_not_found")
+    broken = tmp_path / "broken"
+    (broken / "lake").mkdir(parents=True)
+    (broken / pit_lake.DB).write_bytes(b"not SQLite")
+    monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(broken))
+    check("pit_lake_read_error")
+    monkeypatch.delenv("RWB_RESEARCH_LAKE_ROOT")
+    monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(local))
+    check("L2")

@@ -59,7 +59,8 @@
         "tests/research_web/test_mcp_facade_tools.py",
         "tests/research_web/test_mcp_facade_lifecycle.py",
         "tests/research_web/test_mcp_facade_config.py",
-        "tests/research_web/test_mcp_facade_datahub.py"
+        "tests/research_web/test_mcp_facade_datahub.py",
+        "tests/research_web/test_mcp_harness_pit_tools.py"
       ]
     },
     {
@@ -277,6 +278,7 @@
         "app/research_web/market_portfolio.py",
         "app/research_web/market_indices.py",
         "app/research_web/pit_cockpit_routes.py",
+        "app/research_web/pit_lake.py",
         "app/research_web/specialists/",
         "app/research_web/maintenance.py"
       ],
@@ -615,7 +617,8 @@
       ],
       "documents": [
         "docs/research-web-capabilities.md",
-        "docs/architecture/research-web/07-capabilities.md"
+        "docs/architecture/research-web/07-capabilities.md",
+        "docs/research-web-history-replay.md"
       ],
       "diagrams": [
         "02-module-dependencies",
@@ -4970,6 +4973,13 @@
       "source": "app/research_web/mcp_runtime/routes.py",
       "declaredPath": "/mcp/tools/call",
       "prefix": "/api/research/internal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/internal/pit/read",
+      "source": "app/research_web/mcp_facade/pit_routes.py",
+      "declaredPath": "/api/research/internal/pit/read",
+      "prefix": ""
     },
     {
       "source": "app/research_web/plugins/runtime_restart.py",

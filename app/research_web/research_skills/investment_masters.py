@@ -121,7 +121,9 @@ def evaluate_masters_from_unified_store(
         if part
     )
     wiki_hits = (
-        adapter.query_wiki_context(query_terms, sw1=profile.get("sector_sw1") or None, limit=3)
+        adapter.query_wiki_context(
+            query_terms, sw1=profile.get("sector_sw1") or None, limit=3, as_of=as_of
+        )
         if query_terms and hasattr(adapter, "query_wiki_context")
         else []
     )

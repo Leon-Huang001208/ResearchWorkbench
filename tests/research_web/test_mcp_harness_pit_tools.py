@@ -6,6 +6,7 @@ import sqlite3
 from pathlib import Path
 
 import httpx
+from fastapi import FastAPI
 from starlette.testclient import TestClient
 
 from app.research_web.mcp_facade.harness import HARNESS_TOOL_NAMES
@@ -17,11 +18,18 @@ from app.research_web.mcp_facade.pit_research_bridge import (
     pit_query_stock_waves,
     pit_wisdom_audit,
 )
+from app.research_web.mcp_facade.pit_routes import router as pit_router
 from app.research_web.multiuser.accounts import AccountStore
 from app.research_web.multiuser.gateway import create_gateway
 from app.research_web.multiuser.runtime import Backend
 
 ORIGIN = "http://localhost"
+
+
+def _pit_upstream():
+    app = FastAPI()
+    app.include_router(pit_router)
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app))
 
 
 class _StubPool:
@@ -97,7 +105,7 @@ def _seed_mini_lake(root: Path) -> None:
     kdb.close()
 
 
-def test_pit_tools_exposed_and_callable_via_mcp_harness(tmp_path, monkeypatch):
+def test_pit_tools_exposed_and_callable_via_mcp_harness(tmp_path, monkeypatch, pit_offline):
     lake = tmp_path / "mini_lake"
     _seed_mini_lake(lake)
     monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(lake))
@@ -115,10 +123,12 @@ def test_pit_tools_exposed_and_callable_via_mcp_harness(tmp_path, monkeypatch):
     store = AccountStore(tmp_path / "accounts", clock=lambda: 1000.0)
     admin = store.create_user("admin", "a safe admin password", "admin")
     pool = _StubPool({admin.id: Backend("http://primary.local", "primary-key")})
-    upstream = httpx.AsyncClient(
-        transport=httpx.MockTransport(lambda req: httpx.Response(200, json={}))
-    )
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    monkeypatch.setenv("RWB_TENANT_PRIMARY", "1")
+    monkeypatch.setenv("RWB_TENANT_USER", admin.id)
+    upstream = _pit_upstream()
     app = create_gateway(store, pool, origin=ORIGIN, upstream=upstream, mcp_enabled=True)
+    app.state.mcp_facade.harness.datahub.client = upstream
     client = TestClient(app, base_url=ORIGIN)
 
     with client:
@@ -136,6 +146,15 @@ def test_pit_tools_exposed_and_callable_via_mcp_harness(tmp_path, monkeypatch):
             headers={"Origin": ORIGIN},
         ).json()["token"]
         auth = {"Authorization": f"Bearer {tok}"}
+
+        assert (
+            client.post(
+                "/api/research/internal/pit/read",
+                headers={"Origin": ORIGIN},
+                json={"user_id": admin.id, "name": "rwb_pit_allocate", "arguments": {}},
+            ).status_code
+            == 403
+        )
 
         # 1. rwb_pit_allocate
         r1 = client.post(
@@ -230,6 +249,19 @@ def test_pit_tools_exposed_and_callable_via_mcp_harness(tmp_path, monkeypatch):
         assert r6.json()["result"]["structuredContent"]["total_matching"] == 1
 
 
+def test_pit_invalid_receipt_keeps_database_result(tmp_path, monkeypatch):
+    lake = tmp_path / "lake_root"
+    _seed_mini_lake(lake)
+    monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(lake))
+    monkeypatch.delenv("RWB_TENANT_MODE", raising=False)
+    receipt = lake / "runs" / "latest_pipeline_receipt.json"
+    receipt.parent.mkdir(exist_ok=True)
+    receipt.write_text("[]", encoding="utf-8")
+    result = pit_allocate()
+    assert result["market_state"]["regime"] == "range"
+    assert result["decay_monitor"] is None and result["tiers_backtest_summary"] is None
+
+
 def test_pit_bridge_fails_closed_when_lake_absent(tmp_path, monkeypatch):
     monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(tmp_path / "missing_dir"))
     assert pit_allocate()["available"] is False
@@ -241,8 +273,6 @@ def test_pit_bridge_fails_closed_when_lake_absent(tmp_path, monkeypatch):
 
 
 def test_asset_pit_insights_http_route_and_commercial_adapter_fail_closed(tmp_path, monkeypatch):
-    from fastapi import FastAPI
-
     from app.research_web.asset_routes import router
     from research_engine.ingest.rwb_commercial_adapter import probe_rwb_commercial_readiness
 
@@ -268,8 +298,6 @@ def test_asset_pit_insights_http_route_and_commercial_adapter_fail_closed(tmp_pa
 
 
 def test_pit_seven_dim_resonance_wiki_slot_and_five_stock_classes(tmp_path, monkeypatch):
-    from fastapi import FastAPI
-
     from app.research_web.asset_routes import router
 
     lake = tmp_path / "mini_lake_5classes"
@@ -332,7 +360,9 @@ def test_pit_seven_dim_resonance_wiki_slot_and_five_stock_classes(tmp_path, monk
     assert r_miss["available"] is True and r_miss["found"] is False
 
 
-def test_mcp_harness_pit_auth_boundaries_and_e2e_verifier_script(tmp_path, monkeypatch):
+def test_mcp_harness_pit_auth_boundaries_and_e2e_verifier_script(
+    tmp_path, monkeypatch, pit_offline
+):
     from scripts.verify_mcp_harness_pit_e2e import run_verification
 
     lake = tmp_path / "mini_lake_e2e"
@@ -347,10 +377,12 @@ def test_mcp_harness_pit_auth_boundaries_and_e2e_verifier_script(tmp_path, monke
     store = AccountStore(tmp_path / "accounts_e2e", clock=lambda: 1000.0)
     admin = store.create_user("admin", "a safe admin password", "admin")
     pool = _StubPool({admin.id: Backend("http://primary.local", "primary-key")})
-    upstream = httpx.AsyncClient(
-        transport=httpx.MockTransport(lambda req: httpx.Response(200, json={}))
-    )
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    monkeypatch.setenv("RWB_TENANT_PRIMARY", "1")
+    monkeypatch.setenv("RWB_TENANT_USER", admin.id)
+    upstream = _pit_upstream()
     app = create_gateway(store, pool, origin=ORIGIN, upstream=upstream, mcp_enabled=True)
+    app.state.mcp_facade.harness.datahub.client = upstream
     client = TestClient(app, base_url=ORIGIN)
 
     with client:
@@ -423,3 +455,84 @@ def test_mcp_harness_pit_auth_boundaries_and_e2e_verifier_script(tmp_path, monke
             headers={"Authorization": f"Bearer {raw_pat}"},
         )
         assert revoked_resp.status_code == 401
+
+
+def test_pit_harness_routes_only_to_token_owner(tmp_path, monkeypatch, pit_offline):
+    from app.research_web.mcp_facade.harness import HarnessTokenStore
+    from app.research_web.multiuser.runtime import RuntimeErrorSafe
+
+    store = AccountStore(tmp_path / "accounts", clock=lambda: 1000.0)
+    alice = store.create_user("alice", "a safe admin password", "admin")
+    bob = store.create_user("bob", "a safe user password", "user")
+    pool = _StubPool({bob.id: Backend("http://bob.local", "bob-key")})
+    home = tmp_path / "bob"
+    restricted = tmp_path / "alice"
+    _seed_mini_lake(restricted)
+    _seed_mini_lake(home / "a_share_research_lake")
+    monkeypatch.setenv("RESEARCH_DATA_HOME", str(home))
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    monkeypatch.delenv("RWB_TENANT_PRIMARY", raising=False)
+    monkeypatch.setenv("RWB_TENANT_USER", bob.id)
+    monkeypatch.delenv("RWB_RESEARCH_LAKE_ROOT", raising=False)
+    monkeypatch.delenv("RWB_PIT_LAKE_ROOT", raising=False)
+    tokens = HarnessTokenStore(store)
+    pat = tokens.create_token(bob.id, label="pit-owner")[0]
+    upstream = _pit_upstream()
+    gateway = create_gateway(store, pool, origin=ORIGIN, upstream=upstream, mcp_enabled=True)
+    gateway.state.mcp_facade.harness.datahub.client = upstream
+    connect = sqlite3.connect
+    opened = []
+
+    def audit(database, *args, **kwargs):
+        if str(database).endswith((".sqlite3?mode=ro", "research.sqlite3", "knowledge.sqlite3")):
+            opened.append(str(database))
+        return connect(database, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", audit)
+    with TestClient(gateway, base_url=ORIGIN) as client:
+
+        def call(arguments=None):
+            reply = client.post(
+                "/mcp/harness",
+                headers={"Authorization": f"Bearer {pat}"},
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {"name": "rwb_pit_allocate", "arguments": arguments or {}},
+                },
+            )
+            assert str(tmp_path) not in reply.text
+            return reply.json()["result"]
+
+        assert call()["structuredContent"]["market_state"]["regime"] == "range"
+        assert opened and all(home.as_uri() in path and "mode=ro" in path for path in opened)
+        opened.clear()
+        assert call({"user_id": alice.id})["isError"]
+        pool.running[bob.id] = Backend("http://127.0.0.1:8088", "")
+        assert call()["isError"]
+        pool.running[bob.id] = Backend("http://bob.local", "bob-key", service_only=True)
+        assert call()["isError"]
+        pool.running[bob.id] = Backend("http://bob.local", "bob-key")
+        monkeypatch.setenv("RWB_TENANT_USER", alice.id)
+        assert call()["isError"]
+        monkeypatch.setenv("RWB_TENANT_USER", bob.id)
+        monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(restricted))
+        assert call()["structuredContent"]["reason"] == "pit_lake_forbidden"
+        assert pit_wisdom_audit()["reason"] == "pit_lake_forbidden"
+        (home / "linked").symlink_to(restricted, target_is_directory=True)
+        monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(home / "linked"))
+        assert call()["structuredContent"]["reason"] == "pit_lake_forbidden"
+
+        monkeypatch.delenv("RWB_PIT_LAKE_ROOT")
+        sidecar = home / "a_share_research_lake/lake/research.sqlite3-journal"
+        sidecar.symlink_to(restricted / "lake/research.sqlite3")
+        assert call()["structuredContent"]["reason"] == "pit_lake_forbidden"
+
+        async def unavailable(user_id):
+            assert user_id == bob.id
+            raise RuntimeErrorSafe("runtime_not_running")
+
+        monkeypatch.setattr(pool, "backend_for_readonly", unavailable)
+        assert call()["isError"]
+        assert not opened

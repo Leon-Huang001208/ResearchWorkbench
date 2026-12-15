@@ -841,6 +841,12 @@ async def test_service_only_cold_web_and_frozen_mcp_read(tmp_path, attached):
             denied = await client.post(f"/api/research/sessions/{sid}/messages", headers=headers)
             assert denied.status_code == 403
             assert denied.json()["error"]["code"] == "embedded_research_disabled"
+            pit_path = "/api/research/internal/pit/read"
+            pit_body = {"user_id": user, "name": "rwb_pit_allocate", "arguments": {}}
+            assert (await client.post(pit_path, json=pit_body)).status_code == 403
+            pit_denied = await client.post(pit_path, headers=headers, json=pit_body)
+            assert pit_denied.status_code == 403
+            assert pit_denied.json()["error"]["code"] == "embedded_research_disabled"
             evidence = await FrozenBackend(pool, client).read(user, material)
             assert evidence["text"].encode() == body
             with pytest.raises(runtime.RuntimeErrorSafe, match="runtime_not_running"):

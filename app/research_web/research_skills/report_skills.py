@@ -14,14 +14,18 @@ Skills implemented:
 from __future__ import annotations
 
 import math
+import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from core import financial_history
 from core.observability import get_logger
 
 from .announcements_lhb import (
     analyze_lhb_from_unified_store,
     filter_announcements_from_unified_store,
+    filter_important_announcements,
 )
 from .investment_masters import evaluate_masters_from_unified_store
 from .unified_store_adapter import UnifiedStoreAdapter, load_json_safe, normalize_a_share_symbol
@@ -63,6 +67,7 @@ class StructuredResearchReport:
     missing_gaps: list[str]
     wiki_refs: list[dict[str, str]]
     markdown: str
+    decision_inputs: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -86,6 +91,11 @@ class StructuredResearchReport:
             "missing_gaps": self.missing_gaps,
             "wiki_refs": self.wiki_refs,
             "markdown": self.markdown,
+            **(
+                {"decision_inputs": self.decision_inputs}
+                if self.decision_inputs is not None
+                else {}
+            ),
         }
 
 
@@ -319,6 +329,9 @@ def _render_markdown(
                 lines.append(f"- **[证据缺失]** {gap}")
         lines.append("")
 
+    for gap in missing_gaps:
+        if not any(gap in section.gaps for section in sections):
+            lines.append(f"- **[证据缺失]** {gap}")
     if wiki_refs:
         lines.append("## 关联 `research-wiki` 节点")
         lines.append("")
@@ -359,11 +372,8 @@ def generate_etf_index_report(
         )
         if p
     )
-    wiki_hits = store.query_wiki_context(query_str, limit=4)
-    wiki_refs = [
-        {"node_id": h.node_id, "title": h.title, "domain": h.domain, "active_era": h.active_era}
-        for h in wiki_hits
-    ]
+    wiki_hits = store.query_wiki_context(query_str, limit=4, as_of=as_of)
+    wiki_refs = [h.reference() for h in wiki_hits]
     effective_as_of = as_of or (str(bars[-1]["trade_date"]) if bars else "")
 
     provenance = [
@@ -373,6 +383,8 @@ def generate_etf_index_report(
     if wiki_refs:
         provenance.append("research_wiki:wiki_index.sqlite")
     gaps: list[str] = []
+    if as_of and not wiki_refs:
+        gaps.append("缺少可核验的历史知识版本，未使用当前观点。")
     if not bars:
         gaps.append(f"统一仓缺少 {canonical} 日线行情，收益率与回撤标为 `--`")
     if pe_pct["current"] is None and pb_pct["current"] is None:
@@ -503,11 +515,10 @@ def generate_fund_six_module_report(
     extra = extra_context or {}
     bars = store.read_adjusted_bars(cleaned, adjust="qfq", as_of=as_of, limit=260)
     perf = _calc_return_and_drawdown(bars)
-    wiki_hits = store.query_wiki_context(f"基金 {cleaned} {extra.get('manager', '')}", limit=3)
-    wiki_refs = [
-        {"node_id": h.node_id, "title": h.title, "domain": h.domain, "active_era": h.active_era}
-        for h in wiki_hits
-    ]
+    wiki_hits = store.query_wiki_context(
+        f"基金 {cleaned} {extra.get('manager', '')}", limit=3, as_of=as_of
+    )
+    wiki_refs = [h.reference() for h in wiki_hits]
     effective_as_of = as_of or (
         str(fund_rows[0].get("business_date") or "")
         if fund_rows
@@ -520,6 +531,8 @@ def generate_fund_six_module_report(
         provenance.append("research_wiki:wiki_index.sqlite")
 
     gaps: list[str] = []
+    if as_of and not wiki_refs:
+        gaps.append("缺少可核验的历史知识版本，未使用当前观点。")
     latest_fund = fund_rows[0] if fund_rows else {}
     fund_payload = load_json_safe(latest_fund.get("payload_json"))
     raw_nav = latest_fund.get("unit_nav")
@@ -674,12 +687,9 @@ def generate_stock_review_report(
         if part
     )
     wiki_hits = store.query_wiki_context(
-        query_terms, sw1=profile.get("sector_sw1") or None, limit=5
+        query_terms, sw1=profile.get("sector_sw1") or None, limit=5, as_of=as_of
     )
-    wiki_refs = [
-        {"node_id": h.node_id, "title": h.title, "domain": h.domain, "active_era": h.active_era}
-        for h in wiki_hits
-    ]
+    wiki_refs = [h.reference() for h in wiki_hits]
     effective_as_of = as_of or (str(bars[-1]["trade_date"]) if bars else "")
 
     provenance = [
@@ -695,6 +705,8 @@ def generate_stock_review_report(
     eval_obj = masters_res["evaluation"]
     lhb_summary = lhb_res["summary"]
     gaps: list[str] = []
+    if as_of and not wiki_refs:
+        gaps.append("缺少可核验的历史知识版本，未使用当前观点。")
     if not bars:
         gaps.append(f"统一仓缺少 {canonical} 日线行情")
     if eval_obj.missing_metrics:
@@ -843,52 +855,94 @@ def generate_earnings_comment_report(
     adapter: UnifiedStoreAdapter | None = None,
     as_of: str | None = None,
     extra_context: dict[str, Any] | None = None,
+    visibility: str | None = None,
 ) -> StructuredResearchReport:
     """S12: Transparent Earnings Comment (`earnings-comment`) on Option-A PIT financials + wiki."""
-    store = adapter or UnifiedStoreAdapter()
+    store = adapter if adapter is not None else UnifiedStoreAdapter()
     spec = REPORT_SKILL_REGISTRY["earnings-comment"]
     canonical = normalize_a_share_symbol(symbol)
-    profile = store.read_asset_profile(canonical)
-    fin = store.read_pit_financials(canonical, as_of=as_of)
-    ann = filter_announcements_from_unified_store(
-        store,
-        symbol=canonical,
-        as_of=as_of,
-        categories={"earnings", "risk_regulatory"},
-        limit=30,
-    )
-    extra = extra_context or {}
-    consensus = extra.get("consensus") or {}
+    # Date-only requests retain the existing public, end-of-day contract. An
+    # intraday decision needs receipt evidence, unavailable for live extras.
+    decision = visibility is not None or (as_of is not None and len(as_of) > 10)
+    if decision:
+        if visibility is None:
+            visibility = "personal"
+        if visibility not in ("public", "source", "personal") or not as_of:
+            raise ValueError("invalid_decision_visibility_or_cutoff")
+        financial_history.shanghai_cutoff(as_of)
+        if adapter is None or not adapter.explicit_report_stores:
+            raise PermissionError("authorized_report_stores_required")
+        profile: dict[str, Any] = {}
+        fin = store.read_pit_financials(canonical, as_of=as_of, visibility=visibility)
+        ann = filter_important_announcements([])
+        consensus: dict[str, Any] = {}
+    else:
+        profile = store.read_asset_profile(canonical)
+        fin = store.read_pit_financials(canonical, as_of=as_of)
+        ann = filter_announcements_from_unified_store(
+            store,
+            symbol=canonical,
+            as_of=as_of,
+            categories={"earnings", "risk_regulatory"},
+            limit=30,
+        )
+        consensus = (extra_context or {}).get("consensus") or {}
     wiki_hits = store.query_wiki_context(
         f"{canonical} {profile.get('name', '')} 业绩 财报",
         sw1=profile.get("sector_sw1") or None,
         limit=4,
+        as_of=as_of,
     )
-    wiki_refs = [
-        {"node_id": h.node_id, "title": h.title, "domain": h.domain, "active_era": h.active_era}
-        for h in wiki_hits
-    ]
+    wiki_refs = [h.reference() for h in wiki_hits]
     effective_as_of = as_of or str(
         fin.get("latest_available_at") or fin.get("latest_trade_date") or ""
     )
 
-    provenance = [
-        "option_a_unified_lake:financial_records_pit",
-        "option_a_unified_lake:bars_daily_raw",
-    ]
+    provenance = ["option_a_unified_lake:financial_records_pit"]
+    if not decision or visibility == "public":
+        provenance.append("option_a_unified_lake:bars_daily_raw")
     if wiki_refs:
         provenance.append("research_wiki:wiki_index.sqlite")
 
     gaps: list[str] = []
+    if as_of and not wiki_refs:
+        gaps.append("缺少可核验的历史知识版本，未使用当前观点。")
+    inputs = None
+    roe = fin.get("roe_ttm") or {}
+    if decision:
+        # Only approved version references and computed results leave the adapter.
+        # Never serialize the raw rows, receipt log, query or private context.
+        inputs = {
+            "schema": 1,
+            "as_of": as_of,
+            "target": canonical,
+            "visibility": visibility,
+            "financial_refs": fin.get("financial_refs", []),
+            "history_gap": fin.get("history_gap"),
+            "roe_gap": roe.get("gap"),
+            "net_profit": fin.get("net_profit"),
+            "net_profit_ref": fin.get("net_profit_ref"),
+            "roe_definition": roe.get("definition_id"),
+            "roe_ratio": roe.get("ratio"),
+            "roe_business_date": roe.get("business_date"),
+            "roe_versions": list(roe.get("version_ids") or []),
+        }
+        if fin.get("history_gap"):
+            gaps.append(f"历史财报证据缺口：{fin['history_gap']}")
+        if not _has_profit_evidence(inputs):
+            gaps.append("缺少可核验的净利润及财报版本。")
+        if roe.get("gap"):
+            gaps.append(f"滚动归母 ROE 证据缺口：{roe['gap']}")
+        gaps.append("公司档案、公告与一致预期缺少对应时点凭据，未纳入当时决策。")
     if not fin.get("records"):
         gaps.append(
             f"统一仓 `financial_records_pit` 暂无 {canonical} 在 `{as_of or 'latest'}` 前的 PIT 财报记录"
         )
-    if not consensus:
+    if not decision and not consensus:
         gaps.append(
             "`consensus_pit` 一致预期数据暂缺（需商业源 PAT 入湖或传入 `extra_context['consensus']` 对比超/不及预期）"
         )
-    if ann.total == 0:
+    if not decision and ann.total == 0:
         gaps.append("未检索到业绩公告/纪要原文（建议经 `00-intake/` 导入业绩会纪要）")
 
     actual_ni_yoy = fin.get("yoy_ni")
@@ -911,6 +965,7 @@ def generate_earnings_comment_report(
             metrics={
                 "报告期 (`business_date`)": fin.get("latest_business_date") or "--",
                 "PIT 披露可用日 (`available_at`)": fin.get("latest_available_at") or "--",
+                "财报可见范围": visibility or "public",
                 "业绩记录条数": len(fin.get("records") or []),
             },
             gaps=[g for g in gaps if "financial_records_pit" in g],
@@ -920,6 +975,8 @@ def generate_earnings_comment_report(
             title=spec.chapters[1],
             summary="拆解盈利能力、成长增速与分红现金流核心财务指标。",
             metrics={
+                "净利润": fin.get("net_profit"),
+                "滚动四季归母 ROE(%)": _fmt_num(roe.get("percent"), "%"),
                 "ROE(%)": _fmt_num(fin.get("roe"), "%"),
                 "净利同比(%)": _fmt_num(fin.get("yoy_ni"), "%"),
                 "毛利率(%)": _fmt_num(fin.get("gp_margin"), "%"),
@@ -948,7 +1005,8 @@ def generate_earnings_comment_report(
                 f"[公告] {m.get('business_date') or '--'} {m.get('title') or ''}"
                 for m in ann.matched[:5]
             ]
-            or ["本地暂无匹配业绩公告条目。"],
+            + [f"[当时观点] {h.title}：{h.active_thesis_excerpt}" for h in wiki_hits]
+            or ["本地暂无可核验的公告或观点。"],
             gaps=[g for g in gaps if "业绩公告" in g],
         ),
         ReportSection(
@@ -988,6 +1046,7 @@ def generate_earnings_comment_report(
         missing_gaps=gaps,
         wiki_refs=wiki_refs,
         markdown=md,
+        decision_inputs=inputs,
     )
 
 
@@ -998,6 +1057,7 @@ def generate_report_skill(
     adapter: UnifiedStoreAdapter | None = None,
     as_of: str | None = None,
     extra_context: dict[str, Any] | None = None,
+    visibility: str | None = None,
 ) -> StructuredResearchReport:
     """Unified dispatcher for the 4 rewritten GJ PPTX report skills."""
     dispatch = {
@@ -1006,7 +1066,118 @@ def generate_report_skill(
         "stock-review": generate_stock_review_report,
         "earnings-comment": generate_earnings_comment_report,
     }
+    if visibility is not None:
+        if skill_id != "earnings-comment":
+            raise ValueError("visibility_requires_earnings_comment")
+        return generate_earnings_comment_report(
+            target,
+            adapter=adapter,
+            as_of=as_of,
+            extra_context=extra_context,
+            visibility=visibility,
+        )
     handler = dispatch.get(skill_id)
     if handler is None:
         raise KeyError(f"unknown_report_skill:{skill_id}")
     return handler(target, adapter=adapter, as_of=as_of, extra_context=extra_context)
+
+
+def _has_profit_evidence(inputs: dict[str, Any]) -> bool:
+    ref = inputs.get("net_profit_ref")
+    refs = inputs.get("financial_refs")
+    return bool(
+        inputs.get("net_profit") is not None
+        and isinstance(refs, list)
+        and refs
+        and isinstance(ref, dict)
+        and ref.get("source")
+        and ref.get("version_id")
+        and ref.get("business_date")
+        and ref.get("available_at")
+        and {key: ref[key] for key in ("source", "version_id", "business_date")} in refs
+    )
+
+
+def reopen_report_skill(
+    report_id: str,
+    *,
+    load_authorized: Callable[[str], tuple[dict[str, Any], UnifiedStoreAdapter] | None],
+) -> dict[str, Any]:
+    """Recheck a saved S12 decision against the caller's currently authorized stores.
+
+    The trusted host must check report ownership AND current grants for its sources
+    before loading by opaque id. Never accept an adapter or grants from saved JSON.
+    """
+    loaded = load_authorized(report_id)
+    if loaded is None:
+        raise PermissionError("report_access_denied")
+    saved, adapter = loaded
+    result: dict[str, Any] = {
+        "original": saved,
+        "recalculated": None,
+        "status": "unverifiable",
+        "gaps": ["历史引用缺失、失效或输入已改变，保留原报告，未用当前资料替代。"],
+    }
+    if "decision_inputs" not in saved:
+        result.update(status="legacy", gaps=["旧格式未保存完整历史引用，仅供原文查阅，无法核验。"])
+        return result
+    inputs = saved["decision_inputs"]
+    cutoff = saved.get("as_of")
+    target = saved.get("target")
+    if not (
+        saved.get("skill_id") == "earnings-comment"
+        and isinstance(inputs, dict)
+        and inputs.get("schema") == 1
+        and isinstance(cutoff, str)
+        and cutoff
+        and inputs.get("as_of") == cutoff
+        and isinstance(target, str)
+        and target
+        and inputs.get("target") == target
+        and inputs.get("visibility") in ("personal", "source", "public")
+        and _has_profit_evidence(inputs)
+        and inputs.get("roe_definition")
+        and saved.get("wiki_refs")
+    ):
+        return result
+    sections = saved.get("sections")
+    if (
+        not isinstance(sections, list)
+        or not sections
+        or any(not isinstance(section, dict) for section in sections)
+    ):
+        return result
+    metrics = sections[0].get("metrics")
+    if not isinstance(metrics, dict) or metrics.get("财报可见范围") != inputs["visibility"]:
+        return result
+    try:
+        replay = generate_report_skill(
+            "earnings-comment",
+            target,
+            adapter=adapter,
+            as_of=cutoff,
+            visibility=inputs["visibility"],
+        ).to_dict()
+    except PermissionError:
+        raise
+    except (OSError, sqlite3.Error, ValueError, OverflowError) as exc:
+        log.warning("report_history_unavailable", error_type=type(exc).__name__)
+        return result
+    if (
+        replay.get("decision_inputs") != inputs
+        or replay["wiki_refs"] != saved["wiki_refs"]
+        or replay["data_provenance"] != saved.get("data_provenance")
+    ):
+        return result
+    if (
+        len(sections) != len(replay["sections"])
+        or sections[3].get("bullets") != replay["sections"][3]["bullets"]
+    ):
+        return result
+    if [s.get("metrics") for s in sections] != [s["metrics"] for s in replay["sections"]]:
+        return result
+    # A reproducible gap present on day one differs from losing a reference
+    # later. The latter has already failed the exact decision-input comparison.
+    gaps = [inputs[key] for key in ("history_gap", "roe_gap") if inputs.get(key)]
+    result.update(status="partial" if gaps else "verified", recalculated=replay, gaps=gaps)
+    return result
