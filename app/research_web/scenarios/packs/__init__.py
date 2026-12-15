@@ -114,14 +114,14 @@ def _calculate_atom(method: str, records_by_kind: dict, parameters: dict):
             raise
         raise PackError("calculation_invalid") from exc
     metrics["input_counts"] = {kind: len(values) for kind, values in records.items()}
-    refs = list(
+    locators = list(
         {
             tuple(sorted(r["origin"]["locator"].items()))
             for values in records.values()
             for r in values
         }
     )
-    refs = [dict(x) for x in sorted(refs)]
+    refs = [dict(x) for x in sorted(locators)]
     status = (
         "insufficient_data"
         if missing and not rows and not metrics.get("percentile_interval")
@@ -219,12 +219,12 @@ def _calculate_pack(
         )
         if pack_id == "position-risk" and method == "join_risk_windows":
             position_parameters = parameters.get("validate_positions")
-            require(isinstance(position_parameters, dict), "position_universe_required")
+            if not isinstance(position_parameters, dict):
+                raise PackError("position_universe_required")
             expected = position_parameters.get("expected_universe")
             requested = parameters[method]["positions"]
-            require(
-                isinstance(expected, list) and isinstance(requested, list), "risk_universe_mismatch"
-            )
+            if not isinstance(expected, list) or not isinstance(requested, list):
+                raise PackError("risk_universe_mismatch")
             expected_keys = [security(item) for item in expected]
             risk_keys = [security(item) for item in requested]
             require(

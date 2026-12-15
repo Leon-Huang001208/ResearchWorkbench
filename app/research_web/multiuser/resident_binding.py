@@ -110,7 +110,8 @@ class LegacyBinding:
             project = Path(config["project"])
         else:
             raise RuntimeErrorSafe("resident_record_invalid")
-        ports = service_cfg.get("ports") if isinstance(service_cfg.get("ports"), dict) else {}
+        raw_ports = service_cfg.get("ports")
+        ports = raw_ports if isinstance(raw_ports, dict) else {}
         web_port = int(ports.get("web", config.get("web_port", 8088)))
         runtime_port = int(ports.get("runtime", config.get("runtime_port", 3081)))
         data = home / "research-web"

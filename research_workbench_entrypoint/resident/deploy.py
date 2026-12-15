@@ -408,7 +408,8 @@ def _resolve_ports(
     runtime_port: int | None,
     gateway_port: int | None,
 ) -> tuple[int, int, int]:
-    ports = service_cfg.get("ports") if isinstance(service_cfg.get("ports"), dict) else {}
+    raw_ports = service_cfg.get("ports")
+    ports = raw_ports if isinstance(raw_ports, dict) else {}
     resolved_web = web_port if web_port is not None else int(ports.get("web", DEFAULT_WEB_PORT))
     resolved_runtime = (
         runtime_port

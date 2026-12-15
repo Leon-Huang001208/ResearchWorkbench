@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import quote
 
 from core.observability import get_logger
@@ -233,7 +233,7 @@ class AccountStore:
         return info.st_dev, info.st_ino
 
     @staticmethod
-    def _failed(exc: Exception) -> None:
+    def _failed(exc: Exception) -> NoReturn:
         log.error("multiuser_account_store_failed", error_type=type(exc).__name__)
         raise AccountError("account_store_failed", 503) from exc
 

@@ -555,12 +555,12 @@ class GoldCollector:
                 rows.sort(key=_row_date)
                 nets = [
                     float(
-                        item.get("m_money_positions_long_all")
+                        item["m_money_positions_long_all"]
                         if item.get("m_money_positions_long_all") is not None
                         else item["M_Money_Positions_Long_All"]
                     )
                     - float(
-                        item.get("m_money_positions_short_all")
+                        item["m_money_positions_short_all"]
                         if item.get("m_money_positions_short_all") is not None
                         else item["M_Money_Positions_Short_All"]
                     )

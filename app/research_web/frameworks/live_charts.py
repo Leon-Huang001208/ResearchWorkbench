@@ -338,6 +338,8 @@ class LiveChartEngine:
             try:
                 payload = json.loads(catalog_file.read_text(encoding="utf-8"))
                 raw_specs = payload.get("specs") if isinstance(payload, dict) else []
+                if raw_specs is None:
+                    raise TypeError("'NoneType' object is not iterable")
                 added = 0
                 for item in raw_specs:
                     if not isinstance(item, dict):

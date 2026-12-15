@@ -87,7 +87,7 @@ def normalize(project: Path, value: dict) -> dict:
 def _record_configuration(project: Path, home: Path | None = None) -> None:
     docker_guest = bool(home and os.path.isfile("/.dockerenv") and os.environ.get("RESEARCH_RUN_MODE") == "web-prod"
                         and os.environ.get("RESEARCH_CREDENTIAL_HOME") is not None and os.environ.get("RWB_DATA_ROOT") == str(home))
-    path = home / "hot" / "logs" / "configuration.jsonl" if docker_guest else project / "logs" / "hot" / "configuration.jsonl"
+    path = home / "hot" / "logs" / "configuration.jsonl" if docker_guest and home is not None else project / "logs" / "hot" / "configuration.jsonl"
     _no_alias(path)
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
