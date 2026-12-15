@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import date, datetime, time
+from datetime import date, datetime
 from typing import Any
-from zoneinfo import ZoneInfo
 
-_SHANGHAI = ZoneInfo("Asia/Shanghai")
+from core.pit_time import SHANGHAI_TZ, shanghai_cutoff
+
+_SHANGHAI = SHANGHAI_TZ
 _FIELDS = (
     "business_date",
     "available_at",
@@ -36,20 +37,6 @@ _FIELDS = (
     "source",
     "raw_json",
 )
-
-
-def shanghai_cutoff(value: str) -> datetime:
-    """A date is inclusive through local day end. Never infer midnight disclosure."""
-    if not isinstance(value, str):
-        raise TypeError("invalid_pit_time")
-    if len(value) == 10:
-        return datetime.combine(date.fromisoformat(value), time.max, _SHANGHAI)
-    if len(value) < 16 or value[10] not in (" ", "T"):
-        raise ValueError("invalid_pit_time")
-    moment = datetime.fromisoformat(value)
-    if moment.tzinfo is None:
-        return moment.replace(tzinfo=_SHANGHAI)
-    return moment.astimezone(_SHANGHAI)
 
 
 def _visible_disclosure(

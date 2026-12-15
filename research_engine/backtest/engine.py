@@ -23,31 +23,24 @@ class CostConfig:
 
 def compute_perf_metrics(nav: pd.Series, turnover_annual: float = 0.0) -> dict[str, Any]:
     """Standardized performance scorecard (CAGR, MaxDD, Calmar, Sharpe, yearly win ratio, underwater days)."""
+    from core.performance import summarize_nav_series
+
     nav = nav.dropna()
     if len(nav) < 20:
         return {"days": int(len(nav)), "cagr_pct": None}
-    rets = nav.pct_change().dropna()
-    years = max(len(nav) / 242.0, 1e-6)
-    total_ret = float(nav.iloc[-1] / nav.iloc[0] - 1.0)
-    cagr = (1.0 + total_ret) ** (1.0 / years) - 1.0
-    ann_vol = float(rets.std(ddof=1) * np.sqrt(242.0))
-    rf = 0.02
-    sharpe = (cagr - rf) / ann_vol if ann_vol > 1e-9 else 0.0
-
-    run_max = nav.cummax()
-    dd = nav / run_max - 1.0
-    max_dd = float(dd.min())
-    calmar = cagr / abs(max_dd) if abs(max_dd) > 1e-6 else 0.0
-
-    # Longest underwater period in trading days
-    uw = 0
-    max_uw = 0
-    for v in dd.to_numpy():
-        if v < -1e-6:
-            uw += 1
-            max_uw = max(max_uw, uw)
-        else:
-            uw = 0
+    summary = summarize_nav_series(
+        nav.to_numpy(dtype=float).tolist(),
+        periods_per_year=242.0,
+        risk_free_rate=0.02,
+        ddof=1,
+    )
+    total_ret = float(summary["total_return"])
+    cagr = float(summary["cagr"])
+    ann_vol = float(summary["ann_vol"])
+    sharpe = float(summary["sharpe"])
+    max_dd = float(summary["max_dd"])
+    calmar = float(summary["calmar"])
+    max_uw = int(summary["max_underwater_periods"])
 
     # Yearly breakdown & positive year ratio
     nav_dt = nav.copy()

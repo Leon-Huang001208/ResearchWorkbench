@@ -20,6 +20,18 @@ MAX_SCOPED_MODULES = 45
 TEST_PATH = re.compile(r"tests/research_web/test_[a-z0-9_]+\.py")
 UNIT_TEST_PATH = re.compile(r"tests/unit/test_[a-z0-9_]+\.py")
 CSS_PATH = re.compile(r"app/research_web/ui/[a-z0-9_/-]+\.css")
+UI_FRONTEND_SRC_PREFIX = "app/research_web/ui_frontend/src/"
+QA_FRONTEND_SRC_PREFIXES = (
+    "app/research_web/qa_frontend/components/",
+    "app/research_web/qa_frontend/pages/",
+    "app/research_web/qa_frontend/lib/",
+)
+QA_FRONTEND_SRC_FILES = frozenset(
+    {
+        "app/research_web/qa_frontend/entry.tsx",
+        "app/research_web/qa_frontend/qa.css",
+    }
+)
 
 FULL_UNIT_TESTS: tuple[str, ...] = (
     "tests/unit/test_wind_excel_instances.py",
@@ -849,6 +861,18 @@ def classify_scope(
             run_js = True
             selected_web.add("tests/research_web/test_static_delivery.py")
             continue
+        if name.startswith(UI_FRONTEND_SRC_PREFIX) and not name.endswith(".py"):
+            run_js = True
+            selected_web.add("tests/research_web/test_shell_assets.py")
+            selected_web.add("tests/research_web/test_static_delivery.py")
+            continue
+        if (
+            name in QA_FRONTEND_SRC_FILES or name.startswith(QA_FRONTEND_SRC_PREFIXES)
+        ) and not name.endswith(".py"):
+            run_js = True
+            selected_web.add("tests/research_web/test_alphadesk_qa.py")
+            selected_web.add("tests/research_web/test_static_delivery.py")
+            continue
         if is_js_only_file(name):
             run_js = True
             if name.startswith("services/ai_news/"):
@@ -959,12 +983,33 @@ def _write_selectors_from_env(env_var: str) -> int:
         return 1
 
 
+def local_changed_files(base_ref: str = "HEAD", root: Path = Path(".")) -> list[str]:
+    """Return changed tracked files against `base_ref` for fast local verification planning."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), "diff", "--name-only", base_ref],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as exc:
+        log.warning("ci_scope_local_diff_failed base=%s error=%s", base_ref, exc)
+        return []
+    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--write-github-output", action="store_true")
     group.add_argument("--write-selectors", action="store_true")
     group.add_argument("--write-unit-selectors", action="store_true")
+    group.add_argument(
+        "--local-diff",
+        action="store_true",
+        help="Print JSON scope decision for local git diff against --base.",
+    )
+    parser.add_argument("--base", default="HEAD", help="Git ref for --local-diff (default: HEAD)")
     parser.add_argument("--repo-root", type=Path, default=Path("."))
     args = parser.parse_args(argv)
 
@@ -972,6 +1017,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _write_selectors_from_env("RWB_CI_TARGETED_TESTS")
     if args.write_unit_selectors:
         return _write_selectors_from_env("RWB_CI_UNIT_TESTS")
+    if args.local_diff:
+        files = local_changed_files(args.base, root=args.repo_root)
+        decision = classify_scope(files, "pull_request", root=args.repo_root)
+        payload = asdict(decision)
+        payload["changed_files"] = files
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return 0
 
     event = os.environ.get("GITHUB_EVENT_NAME", "")
     files = (

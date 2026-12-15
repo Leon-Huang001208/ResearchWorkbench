@@ -25,6 +25,9 @@ from typing import Any
 
 from core import financial_history
 from core.observability import get_logger
+from core.pit_time import filter_rows_as_of
+from core.symbols import normalize_a_share_symbol as normalize_a_share_symbol
+from core.units import to_percent_by_unit_scale
 
 from ..llm_wiki.graph_schema import (
     ACTIVE_THESIS_HEADER,
@@ -39,28 +42,6 @@ DEFAULT_UNIFIED_LAKE_DB = Path(
     "/Volumes/WorkDisk/Data/RWB/a_share_research_lake/lake/research.sqlite3"
 )
 DEFAULT_RESEARCH_WIKI_ROOT = Path("/Volumes/WorkDisk/Data/RWB/research-wiki")
-
-
-def normalize_a_share_symbol(raw: str) -> str:
-    """Normalize stock/index symbol to canonical 6-digit.EX form (e.g. 600519.SH)."""
-    cleaned = str(raw or "").strip().upper()
-    if not cleaned:
-        return ""
-    if "." in cleaned:
-        left, right = cleaned.split(".", 1)
-        if right in {"SH", "SZ", "BJ", "HK", "US"}:
-            return f"{left}.{right}"
-        if left in {"SH", "SZ", "BJ"} and right.isdigit():
-            return f"{right}.{left}"
-    if cleaned[:2] in {"SH", "SZ", "BJ"} and cleaned[2:].isdigit():
-        return f"{cleaned[2:]}.{cleaned[:2]}"
-    if cleaned.isdigit() and len(cleaned) == 6:
-        if cleaned.startswith(("6", "9", "5")):
-            return f"{cleaned}.SH"
-        if cleaned.startswith(("4", "8", "92")):
-            return f"{cleaned}.BJ"
-        return f"{cleaned}.SZ"
-    return cleaned
 
 
 def _dynamic_adjust_bars(
@@ -148,27 +129,12 @@ def _filter_rows_pit(rows: list[dict[str, Any]], as_of: str | None) -> list[dict
     """Enforce strict PIT date cutoff on DataHub fallback rows when `as_of` is provided."""
     if not as_of:
         return rows
-    cutoff = str(as_of)[:10]
-    kept: list[dict[str, Any]] = []
-    for row in rows:
-        avail = row.get("available_at")
-        if avail is not None and str(avail).strip() and str(avail)[:10] > cutoff:
-            continue
-        for key in ("trade_date", "date", "business_date", "pub_date"):
-            val = row.get(key)
-            if val is not None and str(val).strip() and str(val)[:10] > cutoff:
-                break
-        else:
-            kept.append(row)
-    return kept
+    return filter_rows_as_of(rows, as_of)
 
 
 def _to_percent_by_unit_scale(val: float, unit_scale: str | None) -> float:
     """Convert ratio to percentage strictly by declared `unit_scale`, never by magnitude guessing."""
-    scale = str(unit_scale or "").strip().lower()
-    if scale in {"ratio", "fraction", "decimal", "unit", "1"}:
-        return round(val * 100.0, 4)
-    return round(val, 4)
+    return to_percent_by_unit_scale(val, unit_scale)
 
 
 @dataclass(frozen=True)

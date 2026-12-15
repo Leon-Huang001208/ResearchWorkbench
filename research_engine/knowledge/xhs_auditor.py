@@ -44,9 +44,9 @@ from app.research_web.llm_wiki.wiki_index import rebuild_wiki_index
 from app.research_web.research_skills.unified_store_adapter import (
     DEFAULT_UNIFIED_LAKE_DB,
     UnifiedStoreAdapter,
-    normalize_a_share_symbol,
 )
 from core.observability import get_logger
+from core.symbols import normalize_a_share_symbol
 
 log = get_logger(__name__)
 
