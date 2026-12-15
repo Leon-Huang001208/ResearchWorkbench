@@ -36,7 +36,7 @@ from .capabilities.models import CapabilityError, Metadata, Step, data_preflight
 from .capabilities.packages import MAX_COMPRESSED, import_package
 from .capabilities.tools import LEGACY_TO_CANONICAL_DEFAULT, SELECTABLE
 from .claw_projects import ClawProjects
-from .client import DSHClient, ExternalExecutionClient, RuntimeFailure
+from .client import DSHClient, ExternalExecutionClient, ResearchRuntimeClient, RuntimeFailure
 from .credential_backend import default_credential_backend
 from .datahub import DataHub
 from .datahub.broker import Resolution
@@ -310,7 +310,7 @@ class ResearchService(ModelProfilesMixin):
 
     def __init__(
         self,
-        client: DSHClient | ExternalExecutionClient | Any,
+        client: DSHClient | ExternalExecutionClient | ResearchRuntimeClient,
         store: Store,
         *,
         owned: bool = True,
