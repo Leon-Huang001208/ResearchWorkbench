@@ -271,21 +271,16 @@ class WindAdapter(BaseDataAdapter):
         client = self._get_client()
         all_rows = []
 
+        def fetch_calendar(symbol: str) -> list[list[Any]]:
+            return client.execute_wsd(
+                code=symbol, fields="open", start_date=start_date, end_date=end_date, options=""
+            )
+
         for code in codes:
             logger.info(f"获取日行情: {code}, {start_date}~{end_date}")
 
             # Step 1: WSD 获取交易日历日期（用 open 字段，只取日期列可靠）
-            wsd_raw = _optional_query(
-                partial(
-                    client.execute_wsd,
-                    code=code,
-                    fields="open",
-                    start_date=start_date,
-                    end_date=end_date,
-                    options="",
-                ),
-                "wind_calendar_query_failed",
-            )
+            wsd_raw = _optional_query(partial(fetch_calendar, code), "wind_calendar_query_failed")
 
             if not wsd_raw or len(wsd_raw) < 2:
                 # 回退：生成 weekday 日期并批量获取
