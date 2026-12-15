@@ -1386,17 +1386,18 @@ def create_gateway(
         if permission is None:
             raise DataBridgeError("permission_denied", 403)
 
-        # Only one coroutine may read the original browser connection at a time.
-        connection_check = asyncio.Lock()
+        # FastAPI has consumed the complete JSON body. The next ASGI event is a
+        # disconnect. Keep one receive alive through HTTP middleware, including
+        # while the assistant confirms. Fail closed if the receive channel fails.
+        disconnected = asyncio.ensure_future(request.receive())
 
         async def authorize() -> None:
             try:
                 await asyncio.to_thread(_check_valuation_access, session, user_id, binding[0])
             except AccountError:
                 raise DataBridgeError("session_revoked", 401) from None
-            async with connection_check:
-                if await request.is_disconnected():
-                    raise DataBridgeError("session_revoked", 499)
+            if disconnected.done():
+                raise DataBridgeError("session_revoked", 499)
             if valuation_pilot.personal_binding(user_id, binding[0]) is not permission:
                 raise DataBridgeError("permission_denied", 403)
             if data_bridge.personal_binding(user_id) != binding:
@@ -1406,7 +1407,11 @@ def create_gateway(
         pending = asyncio.create_task(data_bridge.dispatch(user_id, query, authorize=authorize))
         try:
             while not pending.done():
-                await asyncio.wait({pending}, timeout=0.5)
+                await asyncio.wait(
+                    {pending, disconnected}, timeout=0.5, return_when=asyncio.FIRST_COMPLETED
+                )
+                if disconnected.done():
+                    raise DataBridgeError("session_revoked", 499)
                 if not pending.done():
                     await authorize()
             payload = pending.result()
@@ -1414,7 +1419,8 @@ def create_gateway(
             return JSONResponse(payload, headers={"X-Accel-Buffering": "no"})
         finally:
             pending.cancel()
-            await asyncio.gather(pending, return_exceptions=True)
+            disconnected.cancel()
+            await asyncio.gather(pending, disconnected, return_exceptions=True)
 
     @app.post("/api/server/data-bridge/poll")
     async def data_bridge_poll(body: DataBridgePollBody, request: Request):
