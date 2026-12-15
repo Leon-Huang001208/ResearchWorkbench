@@ -677,11 +677,8 @@ async def get_pit_cockpit_overview(
         db_weights=db_weights,
     )
     profiles_map = meta_schedule.get("profiles")
-    prof_entry = (
-        profiles_map.get(profile)
-        if isinstance(profiles_map, dict) and isinstance(profiles_map.get(profile), dict)
-        else {}
-    )
+    raw_profile = profiles_map.get(profile) if isinstance(profiles_map, dict) else None
+    prof_entry = raw_profile if isinstance(raw_profile, dict) else {}
     active_fws = (
         prof_entry.get("active_frameworks")
         if isinstance(prof_entry.get("active_frameworks"), list)
