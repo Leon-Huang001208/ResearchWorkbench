@@ -94,7 +94,8 @@ async def scenario(
     server = root / "server"
     server.mkdir(mode=0o700)
     accounts = AccountStore(server)
-    pages, users, tokens = {}, {}, {}
+    pages, users = {}, {}
+    tokens: dict[str, dict[str, str]] = {}
     for name in ("admin", *MEMBERS):
         password = secrets.token_urlsafe(24)
         user = accounts.create_user(name, password, role="admin" if name == "admin" else "user")
@@ -295,7 +296,8 @@ async def scenario(
                 sample()
                 await asyncio.sleep(0.001)
 
-        admins, readers = [], []
+        admins: list[float] = []
+        readers: list[float] = []
         before = resource.getrusage(resource.RUSAGE_SELF)
         watcher = asyncio.create_task(monitor())
         try:
