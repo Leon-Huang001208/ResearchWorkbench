@@ -398,7 +398,7 @@ test('watchlist F9 clicks and keys reject pilot reservations, preserve other sto
 test('personal failures distinguish permission, session, rate and billing risks without replay', async () => {
   for (const [status, code, expected] of [
     [401, 'account_changed', /账号已切换/], [401, 'session_revoked', /会话已失效/],
-    [403, 'permission_denied', /个人估值查询未获试点授权/], [403, null, /个人估值查询未获试点授权/],
+    [403, 'permission_denied', /个人估值查询被拒绝.*试点授权.*Wind 权限/], [403, null, /个人估值查询被拒绝.*试点授权.*Wind 权限/],
     [409, 'bridge_upgrade_required', /2\.3\.0/], [429, 'rate_limited', /过于频繁/],
     [429, 'local_data_bridge_busy', /忙/], [504, 'local_data_bridge_timeout', /超时.*扣费/],
     [502, null, /扣费情况未知.*重复扣费/], [503, 'unknown_proxy', /扣费情况未知.*重复扣费/],
