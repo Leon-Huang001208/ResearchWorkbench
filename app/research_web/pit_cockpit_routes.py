@@ -152,31 +152,15 @@ def _require_user_action(x_research_user_action: str | None) -> None:
 
 
 def _normalize_symbol(raw: str, *, strict: bool = False) -> str:
-    text = str(raw or "").strip().upper()
-    if strict and (not text or ".." in text or not _VALID_SYMBOL_RE.match(text)):
-        raise ValueError("invalid_symbol")
-    m = _SYMBOL_RE.match(text)
-    if not m:
-        return text
-    code, suffix = m.group(1), m.group(2)
-    if suffix:
-        return f"{code}.{suffix}"
-    if code.startswith(("92", "8", "4")):
-        return f"{code}.BJ"
-    if code.startswith(("6", "9")):
-        return f"{code}.SH"
-    return f"{code}.SZ"
+    from core.symbols import normalize_pit_symbol
+
+    return normalize_pit_symbol(raw, strict=strict)
 
 
 def _validate_iso_date(raw: str) -> str:
-    text = str(raw or "").strip()
-    if not _DATE_RE.match(text):
-        raise ValueError("invalid_date_format")
-    try:
-        date.fromisoformat(text)
-    except ValueError as exc:
-        raise ValueError("invalid_calendar_date") from exc
-    return text
+    from core.pit_time import validate_iso_date
+
+    return validate_iso_date(raw)
 
 
 def _safe_json_loads(raw: Any, default: Any) -> Any:

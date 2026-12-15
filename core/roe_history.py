@@ -9,11 +9,13 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from core.units import AMOUNT_SCALES, PERCENT_SCALES, disclosed_ratio
+
 log = logging.getLogger(__name__)
 
 ROE_TTM_DEFINITION = "parent_net_profit_ttm_over_mean_parent_equity.v1"
-_PERCENT = ("pct", "percent", "%")
-_AMOUNT_SCALE = {"yuan": 1, "wan_yuan": 10_000, "yi_yuan": 100_000_000}
+_PERCENT = PERCENT_SCALES
+_AMOUNT_SCALE = AMOUNT_SCALES
 _PROFIT = "parent_net_profit_ytd"
 _EQUITY = "parent_equity"
 _QUARTERS = ("03-31", "06-30", "09-30", "12-31")
@@ -21,16 +23,7 @@ _QUARTERS = ("03-31", "06-30", "09-30", "12-31")
 
 def disclosed_roe_ratio(value: Any, unit_scale: str | None) -> float | None:
     """Legacy roe_avg is a ratio even when the row's amount is denominated in yuan."""
-    if value is None:
-        return None
-    try:
-        ratio = float(value)
-    except (TypeError, ValueError, OverflowError):
-        log.warning("invalid_disclosed_roe")
-        return None
-    if not math.isfinite(ratio):
-        return None
-    return ratio / 100 if str(unit_scale).strip().lower() in _PERCENT else ratio
+    return disclosed_ratio(value, unit_scale)
 
 
 def calculate_roe(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
