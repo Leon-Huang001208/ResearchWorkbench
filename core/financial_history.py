@@ -74,6 +74,8 @@ def _visible_disclosure(
     # A public replay must not expose later receipt timestamps, even as metadata.
     for key in _CLOCKS[visibility]:
         stamp = pit.get(key)
+        if not isinstance(stamp, str):
+            raise TypeError("missing_visibility_time")
         if cutoff and shanghai_cutoff(stamp) > cutoff:
             return None
         row[key] = stamp
