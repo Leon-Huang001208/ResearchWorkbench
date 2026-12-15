@@ -32,6 +32,7 @@ from app.research_web.mcp_facade.pit_research_bridge import (
     pit_diagnose_stock,
     pit_query_stock_waves,
 )
+from app.research_web.mcp_facade.pit_routes import router as pit_router
 from app.research_web.multiuser.accounts import AccountStore
 from app.research_web.multiuser.gateway import create_gateway
 from app.research_web.multiuser.runtime import Backend
@@ -824,9 +825,11 @@ def test_f9_api_and_mcp_harness_same_contract_on_v2_lake(
     store = AccountStore(tmp_path / "accounts", clock=lambda: 1000.0)
     admin = store.create_user("admin", "a safe admin password", "admin")
     pool = _StubPool({admin.id: Backend("http://primary.local", "primary-key")})
-    upstream = httpx.AsyncClient(
-        transport=httpx.MockTransport(lambda req: httpx.Response(200, json={}))
-    )
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    monkeypatch.setenv("RWB_TENANT_PRIMARY", "1")
+    monkeypatch.setenv("RWB_TENANT_USER", admin.id)
+    f9_app.include_router(pit_router)
+    upstream = httpx.AsyncClient(transport=httpx.ASGITransport(app=f9_app))
     gw = create_gateway(store, pool, origin=ORIGIN, upstream=upstream, mcp_enabled=True)
     with TestClient(gw, base_url=ORIGIN) as gw_client:
         gw_client.post(

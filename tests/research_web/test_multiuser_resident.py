@@ -692,3 +692,57 @@ def test_unfinished_gateway_relocation_blocks_launch_before_binding(tmp_path, mo
     with pytest.raises(RuntimeErrorSafe, match="gateway_source_recovery_required"):
         resident.run(root)
     assert not (root / "accounts.sqlite3").exists()
+
+
+def test_pit_read_reverifies_attached_primary_without_gateway_fallback(attached, monkeypatch):
+    pool, private, admin, _user = attached
+    forwarded = []
+
+    async def upstream(request):
+        forwarded.append(request)
+        return httpx.Response(200, json={"available": True, "version": "resident"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+    app = create_gateway(
+        pool.accounts, pool, origin="http://localhost", upstream=client, mcp_enabled=True
+    )
+    with TestClient(app, base_url="http://localhost") as browser:
+        headers = {"Origin": "http://localhost"}
+        assert (
+            browser.post(
+                "/api/server/login",
+                headers=headers,
+                json={"username": "admin", "password": "a private test password"},
+            ).status_code
+            == 200
+        )
+        token = browser.post(
+            "/api/server/me/mcp-tokens", headers=headers, json={"label": "pit"}
+        ).json()["token"]
+
+        def allocate():
+            return browser.post(
+                "/mcp/harness",
+                headers={"Authorization": f"Bearer {token}"},
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {"name": "rwb_pit_allocate", "arguments": {}},
+                },
+            ).json()["result"]
+
+        assert allocate()["structuredContent"]["version"] == "resident"
+        request = forwarded[-1]
+        assert str(request.url) == "http://127.0.0.1:8088/api/research/internal/pit/read"
+        assert json.loads(request.content)["user_id"] == admin.id
+        assert "x-rwb-tenant-gateway-key" not in request.headers
+        assert "authorization" not in request.headers
+        forwarded.clear()
+
+        def unavailable(self):
+            raise RuntimeErrorSafe("legacy_instance_unverified")
+
+        monkeypatch.setattr(LegacyBinding, "verify", unavailable)
+        assert allocate()["isError"]
+        assert not forwarded and not private.calls

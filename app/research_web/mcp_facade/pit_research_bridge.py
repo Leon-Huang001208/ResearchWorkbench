@@ -11,47 +11,51 @@ Design guarantees:
 from __future__ import annotations
 
 import json
-import os
 import re
 import sqlite3
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
 from core.observability import get_logger
 
+from .. import pit_lake
+
 log = get_logger(__name__)
 
-DEFAULT_PIT_LAKE_ROOT = Path("/Volumes/WorkDisk/Data/RWB/a_share_research_lake")
+DEFAULT_PIT_LAKE_ROOT = pit_lake.DEFAULT_ROOT
 _SYMBOL_RE = re.compile(r"^[0-9A-Za-z._-]{2,20}$")
 _ST_NAME_PREFIX_RE = re.compile(r"^(?:\*?S?ST|退市)", re.IGNORECASE)
 
 
 def resolve_lake_root() -> Path:
-    for env_key in ("RWB_PIT_LAKE_ROOT", "RWB_RESEARCH_LAKE_ROOT"):
-        env_root = os.environ.get(env_key, "").strip()
-        if env_root:
-            return Path(env_root)
-    return DEFAULT_PIT_LAKE_ROOT
+    return pit_lake.select_root()
 
 
 def _open_ro(db_path: Path) -> sqlite3.Connection | None:
-    if not db_path.exists():
+    pit_lake.check_private_path(db_path)
+    if not db_path.is_file():
         return None
-    try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
-        conn.row_factory = sqlite3.Row
-        return conn
-    except sqlite3.Error as exc:
-        log.warning("pit_lake_open_failed", path=str(db_path), error=str(exc))
-        return None
+    return pit_lake.open_readonly(db_path)
 
 
 def _lake_unavailable(detail: str = "pit_lake_not_found") -> dict[str, Any]:
-    return {
-        "available": False,
-        "reason": detail,
-        "lake_root": str(resolve_lake_root()),
-    }
+    return {"available": False, "reason": detail}
+
+
+def _lake_read(func):
+    @wraps(func)
+    def read(*args, **kwargs):
+        try:
+            return func(*args, **kwargs)
+        except pit_lake.LakeDenied:
+            log.warning("pit_lake_denied")
+            return _lake_unavailable("pit_lake_forbidden")
+        except (sqlite3.Error, OSError) as exc:
+            log.warning("pit_lake_read_failed", error_type=type(exc).__name__)
+            return _lake_unavailable("pit_lake_read_error")
+
+    return read
 
 
 def _normalize_symbol(symbol: str) -> str:
@@ -68,6 +72,7 @@ def _normalize_symbol(symbol: str) -> str:
     return s
 
 
+@_lake_read
 def pit_allocate() -> dict[str, Any]:
     """L1-L3 weekly macro regime, electric-fan rotation speed, style seesaw & 3-tier allocation guidance."""
     root = resolve_lake_root()
@@ -177,13 +182,15 @@ def pit_allocate() -> dict[str, Any]:
     receipt_path = root / "runs" / "latest_pipeline_receipt.json"
     decay = None
     tiers_summary = None
-    if receipt_path.exists():
+    if pit_lake.private_home() is None and receipt_path.exists():
         try:
             rec = json.loads(receipt_path.read_text(encoding="utf-8"))
+            if not isinstance(rec, dict):
+                raise TypeError("invalid_pit_receipt")
             decay = rec.get("decay_monitor")
             tiers_summary = rec.get("tiers_summary")
         except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
-            log.warning("pit_receipt_read_failed", path=str(receipt_path), error=str(exc))
+            log.warning("pit_receipt_read_failed", error_type=type(exc).__name__)
 
     meta_schedule = _read_meta_regime_schedule_from_conn(conn=None, root=root)
     return {
@@ -222,6 +229,7 @@ def pit_allocate() -> dict[str, Any]:
     }
 
 
+@_lake_read
 def pit_query_stock_waves(
     symbol: str, *, limit_trend: int = 24, limit_short: int = 16
 ) -> dict[str, Any]:
@@ -305,6 +313,7 @@ def pit_query_stock_waves(
     }
 
 
+@_lake_read
 def pit_diagnose_stock(symbol: str) -> dict[str, Any]:
     """L4 single-stock short/medium/long PIT diagnosis card + recent patterns + valuation/holder history."""
     sym = _normalize_symbol(symbol)
@@ -489,7 +498,9 @@ def pit_diagnose_stock(symbol: str) -> dict[str, Any]:
                 if ov is not None:
                     chip_over = round(float(ov) * 100.0, 1)
             except (json.JSONDecodeError, ValueError, TypeError, AttributeError) as exc:
-                log.warning("pit_event_details_parse_failed", symbol=sym, error=str(exc))
+                log.warning(
+                    "pit_event_details_parse_failed", symbol=sym, error_type=type(exc).__name__
+                )
 
     regime = str(reg["regime_label"]) if reg else "range"
     fan = (
@@ -990,6 +1001,7 @@ def pit_diagnose_stock(symbol: str) -> dict[str, Any]:
     }
 
 
+@_lake_read
 def pit_pattern_probabilities(
     *,
     category: str | None = None,
@@ -1081,6 +1093,7 @@ def pit_pattern_probabilities(
     return {"available": True, "total": len(items), "items": items}
 
 
+@_lake_read
 def pit_industry_cycles() -> dict[str, Any]:
     """Query 31 SW1 industry latest momentum/trends + commodity cycle lead-lag playbook summary."""
     root = resolve_lake_root()
@@ -1129,6 +1142,7 @@ def pit_industry_cycles() -> dict[str, Any]:
     }
 
 
+@_lake_read
 def pit_wisdom_audit(
     *,
     source_type: str | None = None,
@@ -1328,6 +1342,7 @@ def _read_meta_regime_schedule_from_conn(
             db_conn.close()
 
 
+@_lake_read
 def pit_dynamic_frameworks(*, include_all_candidates: bool = False) -> dict[str, Any]:
     """Read curated evergreen frameworks, Kill-Switch ablation & Meta-Regime schedule from PIT lake."""
     root = resolve_lake_root()
@@ -1343,7 +1358,8 @@ def pit_dynamic_frameworks(*, include_all_candidates: bool = False) -> dict[str,
                 ORDER BY quant_audit_pass DESC, oos_sharpe DESC
                 """).fetchall()
         except sqlite3.Error as exc:
-            return _lake_unavailable(f"framework_ledgers_unavailable:{exc}")
+            log.warning("framework_ledgers_unavailable", error_type=type(exc).__name__)
+            return _lake_unavailable("framework_ledgers_unavailable")
         schedule = _read_meta_regime_schedule_from_conn(conn=conn, root=root)
     finally:
         conn.close()
@@ -1388,6 +1404,7 @@ def pit_dynamic_frameworks(*, include_all_candidates: bool = False) -> dict[str,
     }
 
 
+@_lake_read
 def pit_quant_factors(
     *,
     status: str | None = None,
@@ -1422,7 +1439,8 @@ def pit_quant_factors(
                 [*params, lim],
             ).fetchall()
         except sqlite3.Error as exc:
-            return _lake_unavailable(f"quant_factor_catalog_unavailable:{exc}")
+            log.warning("quant_factor_catalog_unavailable", error_type=type(exc).__name__)
+            return _lake_unavailable("quant_factor_catalog_unavailable")
     finally:
         conn.close()
 

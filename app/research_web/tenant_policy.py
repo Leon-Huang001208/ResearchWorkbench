@@ -134,6 +134,7 @@ async def check_request(request) -> JSONResponse | None:
         if (
             path
             in {
+                "/api/research/internal/pit/read",
                 "/api/research/internal/plugin-runtime/freeze",
                 "/api/research/internal/plugin-runtime/unfreeze",
                 "/api/research/internal/plugin-runtime/commit",
@@ -146,7 +147,7 @@ async def check_request(request) -> JSONResponse | None:
                     return _denied("tenant_backend_auth_denied")
             except (OSError, ValueError, UnicodeError, TypeError):
                 return _denied("tenant_backend_auth_denied")
-            # Fixed router verifies one-use path/body/actor/generation proof.
+            # Plugin routes also verify their one-use proof. PIT checks the tenant ID.
             return None
         if path == "/api/research/internal/mcp/tools/call" and request.method == "POST":
             try:

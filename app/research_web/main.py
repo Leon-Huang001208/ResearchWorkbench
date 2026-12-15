@@ -62,6 +62,7 @@ from .local_store import sync_engine as _local_sync_engine
 from .local_store.routes import router as local_store_router
 from .market_routes import router as market_router
 from .market_scoring.routes import router as market_scores_router
+from .mcp_facade.pit_routes import router as pit_read_router
 from .mcp_registry import RegistryError
 from .mcp_registry.routes import router as mcp_registry_router
 from .mcp_runtime.routes import router as mcp_runtime_router
@@ -453,6 +454,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(asset_research_router)
     app.include_router(market_router)
     app.include_router(pit_cockpit_router)
+    app.include_router(pit_read_router)
     app.include_router(discovery_router)
     app.include_router(capabilities_router)
     app.include_router(specialists_router)
