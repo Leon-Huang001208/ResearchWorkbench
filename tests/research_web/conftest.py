@@ -102,3 +102,20 @@ def _rwb_fast_research_service_capabilities(
         return _ORIG_CATALOG_CLS(root)
 
     monkeypatch.setattr(service_module, "CapabilityCatalog", create_capability_catalog)
+
+
+@pytest.fixture
+def pit_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Require in-process PIT tests to use TestClient, ASGI or MockTransport only."""
+    import socket
+
+    import httpx
+
+    def deny_network(*args, **kwargs):
+        pytest.fail("Unexpected network operation in an offline PIT fixture")
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", deny_network)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", deny_network)
+    monkeypatch.setattr(socket, "getaddrinfo", deny_network)
+    monkeypatch.setattr(socket.socket, "connect", deny_network)
+    monkeypatch.setattr(socket.socket, "connect_ex", deny_network)

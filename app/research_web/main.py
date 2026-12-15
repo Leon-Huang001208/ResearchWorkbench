@@ -62,6 +62,7 @@ from .local_store import sync_engine as _local_sync_engine
 from .local_store.routes import router as local_store_router
 from .market_routes import router as market_router
 from .market_scoring.routes import router as market_scores_router
+from .mcp_facade.pit_routes import router as pit_read_router
 from .mcp_registry import RegistryError
 from .mcp_registry.routes import router as mcp_registry_router
 from .mcp_runtime.routes import router as mcp_runtime_router
@@ -453,6 +454,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(asset_research_router)
     app.include_router(market_router)
     app.include_router(pit_cockpit_router)
+    app.include_router(pit_read_router)
     app.include_router(discovery_router)
     app.include_router(capabilities_router)
     app.include_router(specialists_router)
@@ -715,8 +717,9 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             candidate_rev = release_meta.get("revision")
             if isinstance(candidate_rev, str) and re.fullmatch(r"[a-f0-9]{40}", candidate_rev):
                 revision = candidate_rev
-        if not re.fullmatch(r"[a-f0-9]{40}", revision) and (data_root is not None or setting):
-            home_dir = Path(setting).parent if setting else Path(data_root).parent
+        manifest_root = setting or data_root
+        if not re.fullmatch(r"[a-f0-9]{40}", revision) and manifest_root is not None:
+            home_dir = Path(manifest_root).parent
             manifest = _read_private_json_dict(home_dir / "install" / "manifest.json")
             if manifest.get("status") == "installed":
                 commit = manifest.get("code_commit")
@@ -905,8 +908,8 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                     "local_data_sync",
                     lambda: bool(
                         (
-                            getattr(research, "local_sync", None) is not None
-                            and getattr(research, "local_sync", None).active
+                            (local_sync := getattr(research, "local_sync", None)) is not None
+                            and local_sync.active
                         )
                         or (
                             callable(getattr(_local_sync_engine, "is_local_sync_active", None))

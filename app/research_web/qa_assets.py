@@ -38,7 +38,7 @@ def qa_file_digest(path: Path) -> str:
 
 def qa_source_files(source: Path) -> list[Path]:
     _plain_path(source, stat.S_ISDIR)
-    files = []
+    files: list[Path] = []
     for root, folders, names in os.walk(source):
         folders[:] = sorted(
             name for name in folders if name != "node_modules" and not name.startswith(".")
@@ -114,6 +114,8 @@ def qa_assets_root(app_root: Path) -> Path | None:
         wheel = distribution("research-workbench").locate_file("app/research_web/ui/qa-dist")
     except PackageNotFoundError:
         return None
+    if not isinstance(wheel, (str, os.PathLike)):
+        raise TypeError(f"expected str or os.PathLike object, not {type(wheel).__name__}")
     wheel_assets = Path(wheel)
     return wheel_assets if _valid_build(wheel_assets, expected_source) else None
 

@@ -119,14 +119,18 @@ def _clean_report_source(raw_source: str) -> str:
 
 
 def _normalize_golddata_reports(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    raw_items = payload.get("items") if isinstance(payload.get("items"), list) else []
+    raw_items = payload.get("items")
+    if not isinstance(raw_items, list):
+        raw_items = []
     docs: list[dict[str, Any]] = []
     for row in raw_items[:40]:
         if not isinstance(row, dict) or not row.get("id"):
             continue
         rid = string(row.get("id"), 120)
         title = string(row.get("title"), 240).strip() or "未命名研报"
-        proc = row.get("processing") if isinstance(row.get("processing"), dict) else {}
+        proc = row.get("processing")
+        if not isinstance(proc, dict):
+            proc = {}
         total_sections = proc.get("total")
         pages = (
             int(total_sections) if isinstance(total_sections, int) and total_sections > 0 else None
@@ -179,10 +183,14 @@ def _normalize_eastmoney_announcements(
         title = string(row.get("title") or row.get("title_ch"), 260).strip()
         if not art_code or not title:
             continue
-        codes = row.get("codes") if isinstance(row.get("codes"), list) else []
+        codes = row.get("codes")
+        if not isinstance(codes, list):
+            codes = []
         first_code = codes[0] if codes and isinstance(codes[0], dict) else {}
         sname = string(first_code.get("short_name"), 60) or stock_name_fallback
-        columns = row.get("columns") if isinstance(row.get("columns"), list) else []
+        columns = row.get("columns")
+        if not isinstance(columns, list):
+            columns = []
         col_names = [
             string(c.get("column_name"), 40)
             for c in columns[:2]
@@ -912,20 +920,24 @@ def _normalize_sec_edgar_submissions(
     recent = (payload.get("filings") or {}).get("recent")
     if not isinstance(recent, dict):
         return docs
-    forms = recent.get("form") if isinstance(recent.get("form"), list) else []
-    dates = recent.get("filingDate") if isinstance(recent.get("filingDate"), list) else []
-    acc_nums = (
-        recent.get("accessionNumber") if isinstance(recent.get("accessionNumber"), list) else []
-    )
-    primary_docs = (
-        recent.get("primaryDocument") if isinstance(recent.get("primaryDocument"), list) else []
-    )
-    descriptions = (
-        recent.get("primaryDocDescription")
-        if isinstance(recent.get("primaryDocDescription"), list)
-        else []
-    )
-    report_dates = recent.get("reportDate") if isinstance(recent.get("reportDate"), list) else []
+    forms = recent.get("form")
+    if not isinstance(forms, list):
+        forms = []
+    dates = recent.get("filingDate")
+    if not isinstance(dates, list):
+        dates = []
+    acc_nums = recent.get("accessionNumber")
+    if not isinstance(acc_nums, list):
+        acc_nums = []
+    primary_docs = recent.get("primaryDocument")
+    if not isinstance(primary_docs, list):
+        primary_docs = []
+    descriptions = recent.get("primaryDocDescription")
+    if not isinstance(descriptions, list):
+        descriptions = []
+    report_dates = recent.get("reportDate")
+    if not isinstance(report_dates, list):
+        report_dates = []
     cik_num = str(int(cik)) if cik.isdigit() else cik.lstrip("0")
 
     for i, raw_form in enumerate(forms):
@@ -994,14 +1006,20 @@ def _normalize_sec_edgar_fulltext(rows: list[dict[str, Any]]) -> list[dict[str, 
     for row in rows[:20]:
         if not isinstance(row, dict):
             continue
-        src = row.get("_source") if isinstance(row.get("_source"), dict) else row
+        src = row.get("_source")
+        if not isinstance(src, dict):
+            src = row
         form = string(src.get("form") or src.get("root_forms"), 24).strip().upper() or "Filing"
-        names = src.get("display_names") if isinstance(src.get("display_names"), list) else []
+        names = src.get("display_names")
+        if not isinstance(names, list):
+            names = []
         entity = string(names[0] if names else src.get("entity"), 120).strip() or "SEC Registrant"
         fdate = string(src.get("file_date") or src.get("filing_date"), 24).strip()
         desc = string(src.get("file_description") or src.get("file_type"), 180).strip()
         adsh = string(src.get("adsh") or row.get("_id"), 64).strip()
-        ciks = src.get("ciks") if isinstance(src.get("ciks"), list) else []
+        ciks = src.get("ciks")
+        if not isinstance(ciks, list):
+            ciks = []
         cik_raw = string(ciks[0] if ciks else "", 20).strip()
         cik_num = cik_raw.lstrip("0") if cik_raw else ""
         doc_part = ""
@@ -1171,7 +1189,9 @@ def _collect_local_docs(research: Any) -> list[dict[str, Any]]:
                 if not did or did in seen_ids:
                     continue
                 seen_ids.add(did)
-                subject = row.get("subject") if isinstance(row.get("subject"), dict) else {}
+                subject = row.get("subject")
+                if not isinstance(subject, dict):
+                    subject = {}
                 title = (
                     string(row.get("title"), 200)
                     or string(subject.get("label"), 120)
@@ -1218,8 +1238,12 @@ def _collect_local_docs(research: Any) -> list[dict[str, Any]]:
             if str(did) in seen_ids or not isinstance(row, dict) or row.get("archived"):
                 continue
             seen_ids.add(str(did))
-            subject = row.get("subject") if isinstance(row.get("subject"), dict) else {}
-            records = row.get("records") if isinstance(row.get("records"), list) else []
+            subject = row.get("subject")
+            if not isinstance(subject, dict):
+                subject = {}
+            records = row.get("records")
+            if not isinstance(records, list):
+                records = []
             title = (
                 string(row.get("title"), 200) or string(subject.get("label"), 120) or "本地研究档案"
             )
@@ -2343,11 +2367,13 @@ class ResearchInsightsService:
         elif kind == "golddata_report":
             try:
                 payload = await research.discovery.reader(f"/report-records/{clean_id}")
-                proc = (
-                    payload.get("processing") if isinstance(payload.get("processing"), dict) else {}
-                )
-                raw_secs = proc.get("sections") if isinstance(proc.get("sections"), list) else []
-                sections = []
+                proc = payload.get("processing")
+                if not isinstance(proc, dict):
+                    proc = {}
+                raw_secs = proc.get("sections")
+                if not isinstance(raw_secs, list):
+                    raw_secs = []
+                sections: list[dict[str, str]] = []
                 for sec in raw_secs[:20]:
                     if not isinstance(sec, dict):
                         continue
@@ -2416,7 +2442,7 @@ class ResearchInsightsService:
                         "sections": [],
                         "note": "知丘处于夜间静默窗口（22:30–07:30），07:30 后可读取正文。",
                     }
-                rows: list[dict[str, Any]] = []
+                rows = []
                 if isinstance(res.get("rows"), list):
                     rows = [r for r in res["rows"] if isinstance(r, dict)]
                 elif (
@@ -2437,9 +2463,9 @@ class ResearchInsightsService:
                     or first.get("abstract"),
                     18000,
                 ).strip()
-                raw_atts = (
-                    first.get("attachments") if isinstance(first.get("attachments"), list) else []
-                )
+                raw_atts = first.get("attachments")
+                if not isinstance(raw_atts, list):
+                    raw_atts = []
                 attachments: list[dict[str, Any]] = []
 
                 def _is_pdf_name(name: str) -> bool:
@@ -2519,19 +2545,19 @@ class ResearchInsightsService:
                     )
                     else None
                 )
-                raw_analysts = (
-                    first.get("analysts") if isinstance(first.get("analysts"), list) else []
-                )
+                raw_analysts = first.get("analysts")
+                if not isinstance(raw_analysts, list):
+                    raw_analysts = []
                 analysts = [
                     string(a.get("name"), 40).strip()
                     for a in raw_analysts[:6]
                     if isinstance(a, dict) and string(a.get("name"), 40).strip()
                 ]
-                raw_speakers = (
-                    first.get("speakers") if isinstance(first.get("speakers"), list) else []
-                )
+                raw_speakers = first.get("speakers")
+                if not isinstance(raw_speakers, list):
+                    raw_speakers = []
                 raw_qa = first.get("qa")
-                sections: list[dict[str, str]] = []
+                sections = []
                 for sp in raw_speakers[:12]:
                     if isinstance(sp, dict):
                         sp_name = string(sp.get("speaker") or sp.get("name"), 80)
@@ -2605,7 +2631,7 @@ class ResearchInsightsService:
                     ),
                     timeout=18.0,
                 )
-                rows: list[dict[str, Any]] = []
+                rows = []
                 if isinstance(res.get("rows"), list):
                     rows = [r for r in res["rows"] if isinstance(r, dict)]
                 elif (
@@ -2705,7 +2731,7 @@ class ResearchInsightsService:
                     ),
                     timeout=12.0,
                 )
-                rows: list[dict[str, Any]] = []
+                rows = []
                 if isinstance(res.get("rows"), list):
                     rows = [r for r in res["rows"] if isinstance(r, dict)]
                 elif (
@@ -3106,7 +3132,9 @@ class ResearchInsightsService:
                 src_doc_id = ""
             title = string(row.get("title"), 240).strip() or f"研报图表 {pic_id}"
             org = string(row.get("org"), 80).strip() or "卖方研报"
-            raw_authors = row.get("authors") if isinstance(row.get("authors"), list) else []
+            raw_authors = row.get("authors")
+            if not isinstance(raw_authors, list):
+                raw_authors = []
             authors = [string(a, 40).strip() for a in raw_authors[:5] if string(a, 40).strip()]
             doc_category = string(row.get("doc_category"), 60).strip()
             published_at = stamp(row.get("published_at"))

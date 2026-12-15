@@ -105,6 +105,8 @@ Update this section when:
 
 ### `data_layer/crawlers/zq/zhiqiu/account_manager.py`
 
+知秋客户端导出的 cookie 值允许为空，账号池按账号合并快照。公钥加密仅接受 RSA，非 RSA 公钥及无法解析的输入均终止该次加密。
+
 Purpose:
 
 - 并发安全的知丘账号管理器：文件锁协调多进程账号分配，账号状态持久化到 `.config_account_state.json`，支持租借（acquire/release）与轮换（round_robin/random/least_used）。
@@ -248,6 +250,8 @@ Update this section when:
 ---
 
 ### `data_layer/adapters/wind/` — Wind Excel 适配器
+
+两条日行情路径都按交易日调用 `_daily_formulas`，依次生成 11 个公式。只有开、高、低、收接收 `adj_type`。日期与公式逐项对应，修改字段顺序时同步核对 `test_daily_quote_formula_order_and_day_mapping`。
 
 新增于 2026-05-29。通过 xlwings → AppleScript → Excel Wind 插件获取专业金融数据，macOS 原生支持。
 

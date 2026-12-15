@@ -8,7 +8,7 @@ import json
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -19,6 +19,9 @@ from core.observability import get_logger
 
 from .projection import merge_event_records
 from .runtime_auth import RuntimeAuthFileError, read_runtime_auth_record
+
+if TYPE_CHECKING:
+    from .maintenance import MaintenanceGate
 
 log = get_logger(__name__)
 METHODS = frozenset(
@@ -103,6 +106,9 @@ def _runtime_metadata(path: Path, authority: str) -> dict[str, str]:
 class ExternalExecutionClient:
     """Service-only host boundary with no native transport."""
 
+    if TYPE_CHECKING:
+        maintenance: MaintenanceGate | None
+
     @staticmethod
     async def _reject(*_args, **_kwargs):
         log.warning("embedded_research_disabled")
@@ -116,6 +122,9 @@ class ExternalExecutionClient:
 
 class DSHClient:
     """Translate the stable Workbench call surface to slash-namespaced Typert RPC."""
+
+    if TYPE_CHECKING:
+        maintenance: MaintenanceGate | None
 
     def __init__(
         self,

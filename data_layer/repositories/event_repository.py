@@ -1,6 +1,6 @@
 from typing import Any, Dict, List, Optional, cast
 
-from sqlalchemy import Text
+from sqlalchemy import ColumnElement, Text
 from sqlalchemy import cast as sql_cast
 from sqlalchemy import false, func
 
@@ -161,11 +161,12 @@ class EventRepositoryImpl(BaseRepository, EventRepository):
             logger.warning("Invalid event time range", start=start, end=end)
             return []
 
+        event_time: ColumnElement[datetime] = CanonicalEventModel.event_time
         models = (
             self.db.query(CanonicalEventModel)
             .filter(
-                CanonicalEventModel.event_time >= start_dt,
-                CanonicalEventModel.event_time <= end_dt,
+                event_time >= start_dt,
+                event_time <= end_dt,
             )
             .all()
         )
@@ -206,7 +207,9 @@ class EventRepositoryImpl(BaseRepository, EventRepository):
 
     def list_approved_pending_signal(self, limit: int = 100) -> List[CanonicalEvent]:
         """列出已批准且尚未自动生成信号的事件。"""
-        signal_generated = CanonicalEventModel.payload["signal_generated"].as_boolean()
+        signal_generated: ColumnElement[bool] = CanonicalEventModel.payload[
+            "signal_generated"
+        ].as_boolean()
         models = (
             self.db.query(CanonicalEventModel)
             .filter(

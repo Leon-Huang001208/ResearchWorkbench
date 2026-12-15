@@ -32,18 +32,10 @@ from ..datahub.task_contracts import (
     domain_metadata,
 )
 from ..multiuser.accounts import AccountError, AccountStore
+from ..multiuser.resident_binding import AttachedPool
 from .backend import DataHubBackend, ReadError
 from .models import CONFIGURED_DATA_SCOPE, SCOPE, TokenRecord
-from .pit_research_bridge import (
-    pit_allocate,
-    pit_diagnose_stock,
-    pit_dynamic_frameworks,
-    pit_industry_cycles,
-    pit_pattern_probabilities,
-    pit_quant_factors,
-    pit_query_stock_waves,
-    pit_wisdom_audit,
-)
+from .pit_routes import PIT_TOOLS, validate_arguments
 from .tools import CONDITIONAL_DEFAULT_FIELDS
 
 log = get_logger(__name__)
@@ -803,64 +795,29 @@ class HarnessMCP:
                 record, skill_id, include_references=include_refs
             )
 
-        if name == "rwb_pit_allocate":
-            return pit_allocate()
-
-        if name == "rwb_pit_diagnose_stock":
-            symbol = arguments.get("symbol")
-            if not isinstance(symbol, str) or not symbol.strip():
-                raise ValueError("invalid_symbol")
-            return pit_diagnose_stock(symbol)
-
-        if name == "rwb_pit_query_stock_waves":
-            symbol = arguments.get("symbol")
-            if not isinstance(symbol, str) or not symbol.strip():
-                raise ValueError("invalid_symbol")
-            limit_trend = arguments.get("limit_trend", 24)
-            limit_short = arguments.get("limit_short", 16)
-            if isinstance(limit_trend, bool) or not isinstance(limit_trend, int) or limit_trend < 1:
-                raise ValueError("invalid_limit_trend")
-            if isinstance(limit_short, bool) or not isinstance(limit_short, int) or limit_short < 1:
-                raise ValueError("invalid_limit_short")
-            return pit_query_stock_waves(symbol, limit_trend=limit_trend, limit_short=limit_short)
-
-        if name == "rwb_pit_pattern_probabilities":
-            return pit_pattern_probabilities(
-                category=arguments.get("category"),
-                direction=arguments.get("direction"),
-                pattern_id=arguments.get("pattern_id"),
-                query=arguments.get("query"),
+        if name in PIT_TOOLS:
+            validate_arguments(name, arguments)
+            backend = await self.datahub._backend(record.user_id)
+            if backend.service_only:
+                raise ReadError("embedded_research_disabled")
+            if not backend.key:
+                pool = self.datahub.pool
+                if not (
+                    isinstance(pool, AttachedPool)
+                    and not pool.service_only
+                    and pool.primary_user_id == record.user_id
+                    and backend.url == f"http://127.0.0.1:{pool.binding.web_port}"
+                ):
+                    raise ReadError("pit_lake_forbidden")
+            result = await self.datahub._request(
+                backend,
+                "POST",
+                "/api/research/internal/pit/read",
+                body={"user_id": record.user_id, "name": name, "arguments": arguments},
             )
-
-        if name == "rwb_pit_industry_cycles":
-            return pit_industry_cycles()
-
-        if name == "rwb_pit_wisdom_audit":
-            limit = arguments.get("limit", 30)
-            if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
-                raise ValueError("invalid_limit")
-            return pit_wisdom_audit(
-                source_type=arguments.get("source_type"),
-                grade=arguments.get("grade"),
-                query=arguments.get("query"),
-                limit=limit,
-            )
-
-        if name == "rwb_pit_dynamic_frameworks":
-            inc = arguments.get("include_all_candidates", False)
-            if not isinstance(inc, bool):
-                raise ValueError("invalid_include_all_candidates")
-            return pit_dynamic_frameworks(include_all_candidates=inc)
-
-        if name == "rwb_pit_quant_factors":
-            limit = arguments.get("limit", 30)
-            if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
-                raise ValueError("invalid_limit")
-            return pit_quant_factors(
-                status=arguments.get("status"),
-                category=arguments.get("category"),
-                limit=limit,
-            )
+            if not isinstance(result.get("available"), bool):
+                raise ReadError("pit_backend_unavailable")
+            return result
 
         if name in TASKS:
             cleaned = dict(arguments)

@@ -202,7 +202,7 @@ def run_model_operation(manager, operation: str, params: dict, *, reason: str | 
                     if saved.get("logging")=="unavailable":
                         raise HotError("hot_config_saved_log_unavailable")
                 migration_user="postgres"
-            payload.update(migrationUser=migration_user,controllerToken=manager._secret("rpc-controller"),requestId=request_id,reason=reason.strip(),operator=operator)
+            payload.update(migrationUser=migration_user,controllerToken=manager._secret("rpc-controller"),requestId=request_id,reason=canonical["reason"],operator=operator)
         _event(manager.project,operation,"started")
         if mutable:
             _write_journal(journal,record)

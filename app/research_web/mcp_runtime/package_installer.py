@@ -183,6 +183,8 @@ class PackageInstaller:
         plan.assert_integrity()
         try:
             validate_plan(plan)
+            if plan.target_kind == "remote":
+                raise ValueError("mcp_managed_offline_python_required")
             return build_managed_target(
                 self.installation_root / manifest.id, plan.argv, plan.package_type
             )

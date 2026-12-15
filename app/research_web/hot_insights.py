@@ -148,7 +148,9 @@ def _extract_beneficiaries(market: dict[str, Any]) -> list[dict[str, Any]]:
             if isinstance(q, dict) and q.get("symbol"):
                 quotes_by_sym[str(q["symbol"]).upper()] = q
 
-    leaders_map = market.get("leaders") if isinstance(market.get("leaders"), dict) else {}
+    leaders_map = market.get("leaders")
+    if not isinstance(leaders_map, dict):
+        leaders_map = {}
     entries: dict[str, dict[str, Any]] = {}
 
     for opp in market.get("opportunities") or []:
@@ -160,7 +162,9 @@ def _extract_beneficiaries(market: dict[str, Any]) -> list[dict[str, Any]]:
         mkt = string(opp.get("market"), 16)
         norm = _normalize_symbol(raw_sym, mkt)
         q = quotes_by_sym.get(raw_sym.upper()) or quotes_by_sym.get(norm) or {}
-        links = opp.get("links") if isinstance(opp.get("links"), list) else []
+        links = opp.get("links")
+        if not isinstance(links, list):
+            links = []
         first_quote = ""
         if links and isinstance(links[0], dict):
             first_quote = string(links[0].get("quote"), 180)
@@ -187,7 +191,9 @@ def _extract_beneficiaries(market: dict[str, Any]) -> list[dict[str, Any]]:
         if not raw_code:
             continue
         norm = _normalize_symbol(raw_code, "CN")
-        returns = mem.get("returns") if isinstance(mem.get("returns"), dict) else {}
+        returns = mem.get("returns")
+        if not isinstance(returns, dict):
+            returns = {}
         pct_1d = _safe_float(returns.get("1"))
         pct_5d = _safe_float(returns.get("5"))
         existing = entries.get(norm)
@@ -239,9 +245,15 @@ def _extract_beneficiaries(market: dict[str, Any]) -> list[dict[str, Any]]:
     if not entries and market.get("proxy_code"):
         raw_proxy = string(market.get("proxy_code"), 40)
         norm = _normalize_symbol(raw_proxy, "CN")
-        horizons = market.get("horizons") if isinstance(market.get("horizons"), dict) else {}
-        h1 = horizons.get("1") if isinstance(horizons.get("1"), dict) else {}
-        h5 = horizons.get("5") if isinstance(horizons.get("5"), dict) else {}
+        horizons = market.get("horizons")
+        if not isinstance(horizons, dict):
+            horizons = {}
+        h1 = horizons.get("1")
+        if not isinstance(h1, dict):
+            h1 = {}
+        h5 = horizons.get("5")
+        if not isinstance(h5, dict):
+            h5 = {}
         entries[norm] = {
             "symbol": norm,
             "raw_symbol": raw_proxy,
@@ -366,7 +378,9 @@ def _heat_score(
     """Catalytic & attention intensity score (48-98), decoupled from price direction."""
     score = 45
     score += _SUPPORT_SCORE.get(string(theme.get("support_level"), 16), 8)
-    activity = theme.get("activity") if isinstance(theme.get("activity"), dict) else {}
+    activity = theme.get("activity")
+    if not isinstance(activity, dict):
+        activity = {}
     if activity.get("active"):
         score += 12
     score += min(13, doc_count // 3 + (2 if doc_count > 0 else 0))
@@ -872,16 +886,26 @@ def build_hot_insights(
 ) -> dict[str, Any]:
     """Project Golddata overview payload into structured Hot Insights channels, briefings, and clusters."""
     now_iso = retrieved_at or datetime.now(UTC).isoformat()
-    reading_rows = payload.get("reading") if isinstance(payload.get("reading"), list) else []
+    reading_rows = payload.get("reading")
+    if not isinstance(reading_rows, list):
+        reading_rows = []
     reading_by_id: dict[str, dict[str, Any]] = {}
     for row in reading_rows:
         if isinstance(row, dict) and row.get("id"):
             reading_by_id[str(row["id"])] = row
 
-    trading_rows = payload.get("trading") if isinstance(payload.get("trading"), list) else []
-    focus_rows = payload.get("focuses") if isinstance(payload.get("focuses"), list) else []
-    logic_rows = payload.get("logics") if isinstance(payload.get("logics"), list) else []
-    market_rows = payload.get("market") if isinstance(payload.get("market"), list) else []
+    trading_rows = payload.get("trading")
+    if not isinstance(trading_rows, list):
+        trading_rows = []
+    focus_rows = payload.get("focuses")
+    if not isinstance(focus_rows, list):
+        focus_rows = []
+    logic_rows = payload.get("logics")
+    if not isinstance(logic_rows, list):
+        logic_rows = []
+    market_rows = payload.get("market")
+    if not isinstance(market_rows, list):
+        market_rows = []
 
     trading_by_id: dict[str, dict[str, Any]] = {}
     for r in trading_rows:
@@ -923,7 +947,9 @@ def build_hot_insights(
         group = string(raw.get("group") or theme_id, 120)
         chain_raw = string(raw.get("chain"), 400).strip()
         chain_steps = [step.strip() for step in re.split(r"[→\->]+", chain_raw) if step.strip()]
-        raw_market = raw.get("market") if isinstance(raw.get("market"), dict) else {}
+        raw_market = raw.get("market")
+        if not isinstance(raw_market, dict):
+            raw_market = {}
         top_market = market_by_id.get(theme_id) or {}
         market = {**top_market, **raw_market}
         if not market.get("members") and isinstance(logic.get("assets"), dict):
@@ -931,17 +957,27 @@ def build_hot_insights(
                 {"code": code, "name": cname, "returns": {}, "source": "主题研究篮子"}
                 for code, cname in list(logic["assets"].items())[:8]
             ]
-        horizons = market.get("horizons") if isinstance(market.get("horizons"), dict) else {}
-        h1 = horizons.get("1") if isinstance(horizons.get("1"), dict) else {}
-        h5 = horizons.get("5") if isinstance(horizons.get("5"), dict) else {}
-        h20 = horizons.get("20") if isinstance(horizons.get("20"), dict) else {}
-        activity = raw.get("activity") if isinstance(raw.get("activity"), dict) else {}
+        horizons = market.get("horizons")
+        if not isinstance(horizons, dict):
+            horizons = {}
+        h1 = horizons.get("1")
+        if not isinstance(h1, dict):
+            h1 = {}
+        h5 = horizons.get("5")
+        if not isinstance(h5, dict):
+            h5 = {}
+        h20 = horizons.get("20")
+        if not isinstance(h20, dict):
+            h20 = {}
+        activity = raw.get("activity")
+        if not isinstance(activity, dict):
+            activity = {}
 
         support_ids = [str(x) for x in (raw.get("support_ids") or []) if x]
         counter_ids = [str(x) for x in (raw.get("counter_ids") or []) if x]
-        fp_map = (
-            raw.get("event_fingerprints") if isinstance(raw.get("event_fingerprints"), dict) else {}
-        )
+        fp_map = raw.get("event_fingerprints")
+        if not isinstance(fp_map, dict):
+            fp_map = {}
         candidate_ids = list(dict.fromkeys([*support_ids, *counter_ids, *list(fp_map.keys())[:20]]))
 
         related_events: list[dict[str, Any]] = []
@@ -1107,15 +1143,15 @@ def build_hot_insights(
     channel_counts = {
         ch: sum(1 for c in clusters if ch in c["channel_buckets"]) for ch in channel_order
     }
-    channels = [
+    channel_summaries = [
         {"id": ch, "label": ch, "count": channel_counts[ch]}
         for ch in channel_order
         if ch == "全市场" or channel_counts[ch] > 0
     ]
 
-    daily_raw = (
-        payload.get("daily_reading") if isinstance(payload.get("daily_reading"), dict) else {}
-    )
+    daily_raw = payload.get("daily_reading")
+    if not isinstance(daily_raw, dict):
+        daily_raw = {}
     daily_items: list[dict[str, Any]] = []
     cluster_by_id = {c["id"]: c for c in clusters}
     for item in (daily_raw.get("items") or [])[:6]:
@@ -1278,7 +1314,7 @@ def build_hot_insights(
         "retrieved_at": now_iso,
         "cache_stale": Boolean_or_false(payload.get("cache_stale")),
         "source_label": "Golddata 主线研判 · 国盛拥挤度 · 财联社实时脉冲",
-        "channels": channels,
+        "channels": channel_summaries,
         "briefings": briefings,
         "clusters": clusters,
         "local_hot_status": local_hot_status or {"state": "disabled"},
@@ -1904,7 +1940,9 @@ def save_tracked_theme(research: Any, payload: dict[str, Any]) -> dict[str, Any]
         store.data["hot_tracked_themes"] = table
     theme_id = string(payload.get("theme_id"), 120).strip()
     now_iso = datetime.now(UTC).isoformat()
-    existing = table.get(theme_id) if isinstance(table.get(theme_id), dict) else {}
+    existing = table.get(theme_id)
+    if not isinstance(existing, dict):
+        existing = {}
     record = {
         "theme_id": theme_id,
         "name": string(payload.get("name") or existing.get("name"), 160),

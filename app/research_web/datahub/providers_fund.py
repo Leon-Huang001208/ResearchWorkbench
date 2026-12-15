@@ -286,8 +286,9 @@ def _supplement_rows(dataset: str, result: Result, raw: bytes) -> None:
                         for key in ["股票代码", "股票名称", "占净值比例", "持股数", "持仓市值"]
                     )
                 }
-                row = {"report_period": report_period, "report_label": label, **selected}
-                result.rows.append(row)
+                result.rows.append(
+                    {"report_period": report_period, "report_label": label, **selected}
+                )
             for heading_text, normalized_h in zip(headings, normalized, strict=True):
                 if "万股" in normalized_h:
                     result.fields[heading_text] = {"unit": "万股", "currency": None}
