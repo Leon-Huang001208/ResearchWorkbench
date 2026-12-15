@@ -990,7 +990,9 @@ async def fetch_cls_calendar(
         hhmm = cal_time[11:16] if len(cal_time) >= 16 and cal_time[11:16] != "00:00" else "全天"
 
         if itype == 2:
-            ev = it.get("event") if isinstance(it.get("event"), dict) else {}
+            ev = it.get("event")
+            if not isinstance(ev, dict):
+                ev = {}
             title = string(ev.get("title") or it.get("title"), 240).strip()
             if not title:
                 continue
@@ -1030,7 +1032,9 @@ async def fetch_cls_calendar(
                 }
             )
         elif itype == 3:
-            hol = it.get("holiday") if isinstance(it.get("holiday"), dict) else {}
+            hol = it.get("holiday")
+            if not isinstance(hol, dict):
+                hol = {}
             exch = string(hol.get("exchange_name"), 40).strip()
             country = string(hol.get("country"), 24).strip()
             title_body = string(hol.get("title") or it.get("title"), 220).strip()

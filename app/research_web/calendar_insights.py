@@ -502,10 +502,14 @@ def _normalize_watchlist_announcements(
         day = raw_time[:10]
         if not art_code or not title or len(day) != 10:
             continue
-        codes = row.get("codes") if isinstance(row.get("codes"), list) else []
+        codes = row.get("codes")
+        if not isinstance(codes, list):
+            codes = []
         first_code = codes[0] if codes and isinstance(codes[0], dict) else {}
         sname = string(first_code.get("short_name"), 60) or stock_name
-        cols = row.get("columns") if isinstance(row.get("columns"), list) else []
+        cols = row.get("columns")
+        if not isinstance(cols, list):
+            cols = []
         col_label = " · ".join(
             string(c.get("column_name"), 40)
             for c in cols[:2]
@@ -557,7 +561,9 @@ def _normalize_timeline_records(rows: list[dict[str, Any]]) -> list[dict[str, An
     for row in rows[:120]:
         if not isinstance(row, dict):
             continue
-        payload = row.get("payload") if isinstance(row.get("payload"), dict) else row
+        payload = row.get("payload")
+        if not isinstance(payload, dict):
+            payload = row
         day = string(payload.get("occurrence_start"), 20).strip()[:10]
         title = string(payload.get("title"), 220).strip()
         if not day or len(day) != 10 or not title:
@@ -573,7 +579,9 @@ def _normalize_timeline_records(rows: list[dict[str, Any]]) -> list[dict[str, An
             if category == "exchange"
             else "公司大事" if category == "company" else "事件时间线"
         )
-        markets = payload.get("markets") if isinstance(payload.get("markets"), list) else []
+        markets = payload.get("markets")
+        if not isinstance(markets, list):
+            markets = []
         first_mkt = string(markets[0], 10).upper() if markets else "GLOBAL"
         region, region_label = _MARKET_REGION.get(first_mkt, ("GLOBAL", "全球"))
         items.append(
