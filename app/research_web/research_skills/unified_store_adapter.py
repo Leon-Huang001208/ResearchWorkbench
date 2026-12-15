@@ -219,6 +219,7 @@ class UnifiedStoreAdapter:
         wiki_root: Path | str | None = None,
         datahub_executor: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     ) -> None:
+        self.explicit_report_stores = db_path is not None and wiki_root is not None
         self.db_path = Path(db_path) if db_path is not None else DEFAULT_UNIFIED_LAKE_DB
         self.wiki_root = Path(wiki_root) if wiki_root is not None else DEFAULT_RESEARCH_WIKI_ROOT
         self._datahub_executor = datahub_executor
@@ -234,7 +235,9 @@ class UnifiedStoreAdapter:
     def _connect_ro(self) -> sqlite3.Connection:
         if not self.db_path.is_file():
             raise FileNotFoundError(f"unified_lake_db_missing:{self.db_path}")
-        conn = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, timeout=15.0)
+        conn = sqlite3.connect(
+            self.db_path.resolve(strict=True).as_uri() + "?mode=ro", uri=True, timeout=15.0
+        )
         conn.row_factory = sqlite3.Row
         return conn
 
@@ -711,7 +714,7 @@ class UnifiedStoreAdapter:
             return []
         # BM25 and LIMIT on the live corpus let later additions displace older hits.
         # Filter timestamps first, then group retained revisions by original node id.
-        selected: dict[str, tuple[datetime, WikiContextHit]] = {}
+        selected: dict[str, tuple[datetime, WikiContextHit | None]] = {}
         with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True)) as conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(
@@ -725,7 +728,8 @@ class UnifiedStoreAdapter:
             for row in rows:
                 try:
                     stamp = row["updated_at"]
-                    if not stamp or financial_history.shanghai_cutoff(stamp) > cutoff:
+                    updated = financial_history.shanghai_cutoff(stamp)
+                    if updated > cutoff:
                         continue
                     path = (root / row["rel_path"]).resolve(strict=True)
                     if not path.is_relative_to(root):
@@ -737,18 +741,16 @@ class UnifiedStoreAdapter:
                     meta, _ = split_frontmatter(text)
                     if meta.get("id") != row["node_id"] or meta.get("updated_at") != stamp:
                         continue
-                    visible = max(
-                        financial_history.shanghai_cutoff(str(meta[k]))
+                    if any(
+                        financial_history.shanghai_cutoff(str(meta[k])) > cutoff
                         for k in (
-                            "updated_at",
                             "created_at",
                             "available_at",
                             "source_available_at",
                             "received_at",
                         )
                         if k in meta
-                    )
-                    if visible > cutoff:
+                    ):
                         continue
                 except PermissionError:
                     raise
@@ -756,10 +758,15 @@ class UnifiedStoreAdapter:
                     log.warning("wiki_history_revision_unavailable")
                     continue
                 key = str(meta.get("revision_of") or row["node_id"])
-                if key in selected and selected[key][0] >= visible:
+                # Late delivery does not revise an opinion. Equal edit times
+                # cannot establish precedence, even with distinct node ids.
+                if key in selected and selected[key][0] >= updated:
+                    if selected[key][0] == updated:
+                        selected[key] = (updated, None)
+                        log.warning("wiki_history_ambiguous_revision")
                     continue
                 selected[key] = (
-                    visible,
+                    updated,
                     WikiContextHit(
                         node_id=row["node_id"],
                         title=row["title"],
@@ -775,7 +782,9 @@ class UnifiedStoreAdapter:
                     ),
                 )
         ordered = sorted(
-            selected.values(), key=lambda item: (item[0], item[1].node_id), reverse=True
+            ((t, hit) for t, hit in selected.values() if hit is not None),
+            key=lambda item: (item[0], item[1].node_id),
+            reverse=True,
         )
         return [hit for _, hit in ordered[:limit]]
 

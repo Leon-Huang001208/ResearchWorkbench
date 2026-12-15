@@ -870,8 +870,8 @@ def generate_earnings_comment_report(
         if visibility not in ("public", "source", "personal") or not as_of:
             raise ValueError("invalid_decision_visibility_or_cutoff")
         financial_history.shanghai_cutoff(as_of)
-        if adapter is None:
-            raise PermissionError("authorized_report_adapter_required")
+        if adapter is None or not adapter.explicit_report_stores:
+            raise PermissionError("authorized_report_stores_required")
         profile: dict[str, Any] = {}
         fin = store.read_pit_financials(canonical, as_of=as_of, visibility=visibility)
         ann = filter_important_announcements([])
@@ -918,6 +918,8 @@ def generate_earnings_comment_report(
             "target": canonical,
             "visibility": visibility,
             "financial_refs": fin.get("financial_refs", []),
+            "history_gap": fin.get("history_gap"),
+            "roe_gap": roe.get("gap"),
             "net_profit": fin.get("net_profit"),
             "net_profit_ref": fin.get("net_profit_ref"),
             "roe_definition": roe.get("definition_id"),
@@ -1174,5 +1176,8 @@ def reopen_report_skill(
         return result
     if [s.get("metrics") for s in sections] != [s["metrics"] for s in replay["sections"]]:
         return result
-    result.update(status="verified", recalculated=replay, gaps=[])
+    # A reproducible gap present on day one differs from losing a reference
+    # later. The latter has already failed the exact decision-input comparison.
+    gaps = [inputs[key] for key in ("history_gap", "roe_gap") if inputs.get(key)]
+    result.update(status="partial" if gaps else "verified", recalculated=replay, gaps=gaps)
     return result

@@ -865,6 +865,14 @@ def test_earnings_replay_retains_versions_and_rechecks_access(tmp_path: Path) ->
         conn.execute("DELETE FROM financial_records_pit WHERE net_profit=80 AND symbol='600001.SH'")
         conn.commit()
     assert reopen_report_skill("new", load_authorized=load)["status"] == "unverifiable"
+    with closing(sqlite3.connect(lake)) as conn:
+        conn.execute("DELETE FROM financial_records_pit WHERE metric_key='parent_equity'")
+        conn.commit()
+    reports["partial"] = generate(later)
+    allowed.add("partial")
+    partial = reopen_report_skill("partial", load_authorized=load)
+    assert partial["status"] == "partial" and partial["gaps"]
+    assert partial["recalculated"]["decision_inputs"]["net_profit"] == 100
     allowed.clear()
     for key in reports:
         with pytest.raises(PermissionError):
@@ -893,3 +901,33 @@ def test_wiki_history_filters_before_ranking_and_checks_content(tmp_path: Path) 
     ):
         report = generate_report_skill(skill, "600001.SH", adapter=adapter, as_of=cutoff)
         assert not report.wiki_refs and "缺少可核验的历史知识版本" in report.markdown
+
+
+def test_wiki_history_late_receipt_and_tied_revisions(tmp_path: Path) -> None:
+    adapter = UnifiedStoreAdapter(db_path=tmp_path / "none", wiki_root=tmp_path)
+    cutoff = "2026-05-08T14:30+08:00"
+    _decision_card(
+        tmp_path, "old", "2026-04-21T10:00", "迟到旧观点", received_at="2026-05-08T14:20"
+    )
+    _decision_card(tmp_path, "new", "2026-05-08T14:00", "新观点", revision_of="old")
+    rebuild_wiki_index(tmp_path)
+    hits = adapter.query_wiki_context("600001.SH", as_of=cutoff)
+    assert [hit.node_id for hit in hits] == ["new"]
+    _decision_card(tmp_path, "conflict", "2026-05-08T06:00Z", "同刻冲突", revision_of="old")
+    rebuild_wiki_index(tmp_path)
+    assert adapter.query_wiki_context("600001.SH", as_of=cutoff) == []
+
+
+def test_earnings_replay_requires_explicit_stores(tmp_path: Path) -> None:
+    for adapter in (
+        UnifiedStoreAdapter(db_path=tmp_path / "none"),
+        UnifiedStoreAdapter(wiki_root=tmp_path),
+    ):
+        with pytest.raises(PermissionError, match="authorized_report_stores_required"):
+            generate_report_skill(
+                "earnings-comment",
+                "600001.SH",
+                adapter=adapter,
+                as_of="2026-04-21",
+                visibility="personal",
+            )
