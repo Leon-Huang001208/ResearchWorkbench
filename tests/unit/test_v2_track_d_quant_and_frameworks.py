@@ -7,12 +7,14 @@ PortfolioRiskBudgeter, TradeDecisionJournal, 22 classic books & 31 SW1 industry 
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from core.roe_history import calculate_roe
 from research_engine.backtest.risk_budget import (
     PortfolioRiskBudgeter,
     PositionCandidate,
@@ -27,7 +29,7 @@ from research_engine.frameworks.strategy_miner import (
     CANDIDATE_FRAMEWORKS,
     mine_evergreen_frameworks,
 )
-from research_engine.ingest.lake_store import ensure_databases, upsert_many
+from research_engine.ingest.lake_store import RESEARCH_SCHEMA, ensure_databases, upsert_many
 from research_engine.knowledge.book_distill import CLASSIC_BOOKS, distill_and_verify_classic_books
 from research_engine.knowledge.sw31_cycles import (
     ATOMIC_INSTITUTE_SKILLS,
@@ -36,6 +38,7 @@ from research_engine.knowledge.sw31_cycles import (
 )
 from research_engine.quant.factor_engine import (
     FACTOR_REGISTRY,
+    build_pit_factor_panel_from_lake,
     evaluate_all_factors_on_lake,
     neutralize_factor_cross_section,
     optional_ml_backend_status,
@@ -728,3 +731,158 @@ def test_22_classic_books_and_31_sw1_playbooks_offline(tmp_path: Path):
     assert res["docs_written"] == 32
     assert res["wiki_files_enriched"] == 31
     assert (out_dir / "README.md").is_file()
+
+
+def _parent_metrics():
+    # 2025 Q2–Q4 profits 2, 3, 4 followed by 2026 Q1 profit 3. Q1 resets YTD.
+    return [
+        {
+            "metric_key": key,
+            "business_date": period,
+            "value_num": value,
+            "unit_scale": scale,
+            "version_id": f"v{i}",
+            "source": "synthetic",
+            "currency": "CNY",
+        }
+        for i, (key, period, value, scale) in enumerate(
+            [
+                ("parent_net_profit_ytd", "2025-03-31", 1, "yuan"),
+                ("parent_net_profit_ytd", "2025-06-30", 3, "yuan"),
+                ("parent_net_profit_ytd", "2025-09-30", 6, "yuan"),
+                ("parent_net_profit_ytd", "2025-12-31", 10, "yuan"),
+                ("parent_net_profit_ytd", "2026-03-31", 0.0003, "wan_yuan"),
+                ("parent_equity", "2025-03-31", 80, "yuan"),
+                ("parent_equity", "2026-03-31", 120, "yuan"),
+            ]
+        )
+    ]
+
+
+def test_rolling_roe_parent_quarters_and_gaps():
+    rows = _parent_metrics()
+    answer = calculate_roe(rows)
+    assert answer["ratio"] == 0.12
+    assert answer["percent"] == 12.0
+    assert answer["version_ids"] == [f"v{i}" for i in range(7)]
+    later = {"business_date": "2026-06-30", "metric_key": "summary"}
+    assert calculate_roe([*rows, {**later, "report_type": "forecast"}]) == answer
+    assert calculate_roe([*rows, {**later, "report_type": "profit"}])["ratio"] is None
+    for missing in range(5):
+        assert calculate_roe(rows[:missing] + rows[missing + 1 :])["gap"] == "missing_quarter"
+    assert calculate_roe(rows[:-1])["gap"] == "missing_equity"
+    assert (
+        calculate_roe([{"metric_key": "summary", "net_profit": 12}])["gap"]
+        == "missing_parent_metrics"
+    )
+    for changes, reason in [
+        ({"value_num": -80}, "zero_average_equity"),
+        ({"value_num": -1}, "negative_equity"),
+        ({"value_num": None}, "invalid_amount"),
+        ({"version_id": None}, "missing_version"),
+        ({"currency": "USD"}, "unsupported_amount_unit"),
+        ({"unit_scale": "pct"}, "unsupported_amount_unit"),
+    ]:
+        answer = calculate_roe([*rows[:-1], {**rows[-1], **changes}])
+        assert answer["gap"] == reason
+        assert answer["ratio"] is None and answer["percent"] is None
+
+
+def _roe_db(tmp_path: Path):
+    path = tmp_path / "synthetic.sqlite3"
+    with sqlite3.connect(path) as conn:
+        conn.executescript(RESEARCH_SCHEMA)
+        conn.executemany(
+            "INSERT INTO bars_daily_raw(symbol,trade_date,open,high,low,close,amount,available_at,source) "
+            "VALUES('600001.SH',?,1,1,1,1,1e8,?,'synthetic')",
+            [(day, day) for day in pd.bdate_range("2026-04-14", "2026-05-12").strftime("%Y-%m-%d")],
+        )
+    conn.close()
+    return path
+
+
+def test_roe_daily_close_mixed_disclosure_units_and_times(tmp_path: Path):
+    path = _roe_db(tmp_path)
+    with sqlite3.connect(path) as conn:
+        conn.executemany(
+            "INSERT INTO financial_records_pit(symbol,business_date,report_type,available_at,roe_avg,unit_scale,source) "
+            "VALUES('600001.SH','2026-03-31','profit',?,?,?,'synthetic')",
+            [
+                ("2026-04-20T18:00:00+08:00", 0.12, "yuan"),
+                ("2026-04-22T07:00:00Z", 1.2, "pct"),
+                ("2026-04-23 15:00:01", 0.15, "ratio"),
+                ("2026-04-27", 0.2, "ratio"),
+            ],
+        )
+    conn.close()
+    panel = build_pit_factor_panel_from_lake(
+        path, frequency="daily", horizon_days=1, use_duckdb_parquet=False
+    )
+    quality = panel.set_index("trade_date")["roe_pit_quality"]
+    assert pd.isna(quality["2026-04-20"])
+    assert quality["2026-04-21"] == 0.12
+    assert quality["2026-04-22"] == quality["2026-04-23"] == 0.012
+    assert quality["2026-04-24"] == quality["2026-04-27"] == 0.15
+    assert quality["2026-04-28"] == 0.2
+
+
+def test_roe_factor_panel_selected_versions(tmp_path: Path):
+    path = _roe_db(tmp_path)
+
+    def add(conn, row, disclosure, receipt, disclosed=None):
+        evidence = {
+            "version_id": row["version_id"],
+            "source_available_at": disclosure,
+            "received_at": receipt,
+        }
+        conn.execute(
+            "INSERT INTO financial_records_pit(symbol,business_date,report_type,metric_key,available_at,value_num,unit_scale,source,raw_json,roe_avg) "
+            "VALUES('600001.SH',?,?,?,?,?,?,'synthetic',?,?)",
+            (
+                row["business_date"],
+                "balance" if row["metric_key"] == "parent_equity" else "profit",
+                row["metric_key"],
+                disclosure,
+                row["value_num"],
+                row["unit_scale"],
+                json.dumps({"pit": evidence}),
+                disclosed,
+            ),
+        )
+
+    def snapshot(stamp, visibility="personal"):
+        panel = build_pit_factor_panel_from_lake(path, roe_as_of=stamp, visibility=visibility)
+        assert len(panel) == 1 and "fwd_ret" not in panel
+        return panel.iloc[0]
+
+    rows = _parent_metrics()
+    initial = ("2026-04-20T18:00:00+08:00", "2026-04-21T09:00:00+08:00")
+    with sqlite3.connect(path) as conn:
+        for row in rows:
+            add(conn, row, *initial, 0.18 if row["version_id"] == "v4" else None)
+    conn.close()
+    known = snapshot("2026-04-21T10:00:00")
+    assert known.roe_ttm == 0.12 and known.roe_ttm_pct == 12
+    assert known.roe_pit_quality == 0.18
+    # Independent 3B revision sample, same report period and denominator.
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "DELETE FROM financial_records_pit WHERE business_date='2026-03-31' AND report_type='profit'"
+        )
+        current = dict(rows[4], unit_scale="yuan")
+        add(conn, dict(current, version_id="first", value_num=100), *initial, 0.20)
+        add(
+            conn,
+            dict(current, version_id="revision", value_num=80),
+            "2026-05-08T12:00:00+08:00",
+            "2026-05-08T14:00:00+08:00",
+            0.16,
+        )
+    conn.close()
+    early = snapshot("2026-05-08T13:00:00")
+    assert early.roe_ttm == 1.09 and early.roe_pit_quality == 0.20
+    assert "first" in early.roe_ttm_version_ids and "revision" not in early.roe_ttm_version_ids
+    for later in (snapshot("2026-05-08T05:00:00Z", "public"), snapshot("2026-05-08T14:30:00")):
+        assert later.roe_ttm == 0.89 and later.roe_pit_quality == 0.16
+        assert "revision" in later.roe_ttm_version_ids and "first" not in later.roe_ttm_version_ids
+    assert snapshot("2026-04-21T10:00:00").roe_ttm == 1.09
