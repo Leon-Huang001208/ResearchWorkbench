@@ -472,6 +472,12 @@ Update this section when:
 
 ---
 
+## 个股估值试点
+
+`scripts/rwb_data_bridge.py` 领取个人估值任务后，先向网关确认任务仍然有效。只有收到 HTTP 200 且 `ok` 为 `true` 才查询本人来源。确认后断线仍可能产生费用。助手只提交一次结果或错误码，丢失回执时不重发，也不记录厂商异常原文。
+
+在仓库根目录运行 `python -B -m scripts.benchmark_valuation_gateway --rounds 3` 可复测管理员独用和 1、2、4 人共享或个人查询。脚本在临时目录中使用合成账户、模拟来源与进程内 ASGI 网关。对照管理员延迟、任务积压与来源调用次数时，需同时标注样本量。该实验不能推算生产可承载人数或真实 Wind 计费。详见[撤权与容量验证](../architecture/research-web/05-security-validation.md#估值试点的撤权与容量)。
+
 ## Required Tests
 
 - Script behavior tests when feasible
