@@ -13335,7 +13335,6 @@ Imports:
 - `pathlib`
 - `plistlib`
 - `pydantic`
-- `re`
 - `sqlite3`
 - `subprocess`
 - `typing`
@@ -15646,6 +15645,9 @@ Imports:
 - `contextlib`
 - `core`
 - `core.observability`
+- `core.pit_time`
+- `core.symbols`
+- `core.units`
 - `dataclasses`
 - `datetime`
 - `hashlib`
@@ -15665,8 +15667,6 @@ Classes:
   - methods: __init__, lake_available, wiki_available, _connect_ro, _table_exists, _table_columns, _fallback_datahub, read_asset_profile, read_adjusted_bars, read_pit_financials, read_lhb_rows, read_announcements_rows, read_macro_series, list_macro_series_ids, read_market_regime, read_holders_events, read_waves_and_patterns, read_fund_records, _historical_wiki, query_wiki_context, inspect_lake_pit_health
 
 Functions:
-- `normalize_a_share_symbol`
-  - Normalize stock/index symbol to canonical 6-digit.EX form (e.g. 600519.SH).
 - `_dynamic_adjust_bars`
   - Apply pure-stdlib PIT dynamic QFQ/HFQ adjustment on raw daily bars.
 - `_extract_active_thesis_summary`
@@ -20027,15 +20027,13 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `core.pit_time`
 - `datetime`
 - `json`
 - `sqlite3`
 - `typing`
-- `zoneinfo`
 
 Functions:
-- `shanghai_cutoff`
-  - A date is inclusive through local day end. Never infer midnight disclosure.
 - `_visible_disclosure`
 - `select_financial_rows`
   - Filter by actual visibility, then retain one revision per statement metric.
@@ -20458,6 +20456,58 @@ Classes:
   - methods: __new__, __init__, _get_current_span_id, _push_span_id, _pop_span_id, start_span, end_span, set_attribute, get_span, span
 
 
+## `core/performance.py`
+
+Module docstring:
+> Pure standard-library financial performance & drawdown primitives.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `logging`
+- `math`
+
+Functions:
+- `drawdown_series`
+  - Return point-by-point drawdown ratios (`<= 0.0`) aligned with `nav_or_prices`.
+- `max_drawdown`
+  - Return `(max_drawdown_ratio, max_underwater_periods)`.
+- `cagr`
+  - Compute compound annual growth rate from total return ratio and span in years.
+- `annualized_volatility`
+  - Compute annualized volatility of periodic returns (ratio, not percent).
+- `sharpe_ratio`
+  - Compute annualized Sharpe ratio from annualized return and volatility.
+- `calmar_ratio`
+  - Compute Calmar ratio (`ann_return / abs(max_dd)`).
+- `summarize_price_series`
+  - Compute trailing 20d/60d/250d returns, max drawdown, and annualized vol (in %).
+- `summarize_nav_series`
+  - Compute core NAV scorecard (total_return, cagr, ann_vol, sharpe, max_dd, calmar, max_uw).
+
+
+## `core/pit_time.py`
+
+Module docstring:
+> Point-in-time (PIT) timestamp parsing, ISO date validation, and row cutoff filtering.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `datetime`
+- `re`
+- `typing`
+- `zoneinfo`
+
+Functions:
+- `shanghai_cutoff`
+  - Parse an ISO date or timestamp into an Asia/Shanghai `datetime`.
+- `validate_iso_date`
+  - Validate a strict `YYYY-MM-DD` calendar date string.
+- `filter_rows_as_of`
+  - Enforce strict PIT date cutoff on dict rows when `as_of` is provided.
+
+
 ## `core/roe_history.py`
 
 Module docstring:
@@ -20466,6 +20516,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `collections.abc`
+- `core.units`
 - `datetime`
 - `decimal`
 - `logging`
@@ -20676,6 +20727,52 @@ Functions:
   - 从 SourceSpec.reliability 推导来源分级（tier_a/b/c/d 字符串）。
 - `get_fallback_groups`
   - 获取按优先级排序的多源降级组。
+
+
+## `core/symbols.py`
+
+Module docstring:
+> Canonical security symbol normalization and A-share board classification.
+
+Imports:
+- `__future__`
+- `logging`
+- `re`
+
+Functions:
+- `normalize_a_share_symbol`
+  - Normalize stock/index symbol to canonical 6-digit.EX form (e.g. 600519.SH).
+- `normalize_canonical_symbol`
+  - Strictly normalize securities into canonical Option-A lake format.
+- `normalize_pit_symbol`
+  - Normalize symbol for PIT cockpit / MCP bridge queries with optional strict check.
+- `split_symbol`
+  - Split a canonical symbol into `(code, exchange)` (empty exchange if unsuffixed).
+- `to_exchange_prefix`
+  - Convert `600519.SH` into `sh600519` (Sina) or `sh.600519` (BaoStock).
+- `classify_a_share_board`
+  - Classify an A-share canonical symbol into MAIN / ST / STAR / CHINEXT / BJ.
+
+
+## `core/units.py`
+
+Module docstring:
+> Canonical financial unit-scale normalization (pure standard library).
+
+Imports:
+- `__future__`
+- `decimal`
+- `logging`
+- `math`
+- `typing`
+
+Functions:
+- `disclosed_ratio`
+  - Convert a disclosed ratio/percent field into a decimal ratio by explicit `unit_scale`.
+- `to_percent_by_unit_scale`
+  - Convert ratio to percentage strictly by declared `unit_scale`, never by magnitude guessing.
+- `scale_amount_decimal`
+  - Scale a monetary amount to base yuan as `Decimal`, or return `None` if unsupported/invalid.
 
 
 ## `core/utils/__init__.py`
@@ -29344,6 +29441,33 @@ Functions:
 - `check_research_docs`
 - `check_governance`
 - `check_generated_index`
+- `main`
+
+
+## `scripts/check_layer_boundaries.py`
+
+Module docstring:
+> AST-based architectural layer & dependency boundary gate (Phase 7 Batch 4A).
+
+Imports:
+- `__future__`
+- `argparse`
+- `ast`
+- `json`
+- `logging`
+- `pathlib`
+- `sys`
+- `typing`
+
+Functions:
+- `_module_from_relpath`
+- `_resolve_relative_import`
+- `extract_imports`
+  - Return `(lineno, candidate_modules)` per static import or literal `import_module` call.
+- `_matches_target`
+- `_iter_rule_files`
+- `check_layer_boundaries`
+  - Run all hard-deny and ratchet layer rules against `project_root`.
 - `main`
 
 
