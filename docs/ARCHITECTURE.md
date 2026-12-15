@@ -2,7 +2,7 @@
 
 ## 多用户个股估值试点
 
-普通账户在登录网关读取获准存量，或主动请求本人的在线助手。共享授权由服务端提供，默认空集。个人估值通过既有长轮询桥返回发起请求，绕开租户 DataHub 的观察、入仓与冻结快照链路。主账户和单机仍用原资产研究入口。此例外仅限[两条估值接口](architecture/research-web/04-api.md#多用户个股估值)，不改变其他数据桥查询的保存规则。
+普通账户在登录网关读取获准存量，或主动请求本人的在线助手。共享与个人估值分别由服务端限时授权，默认均关闭。个人估值要求当前账户、令牌记录与原授权实例一致，助手调用厂商前需向网关确认一次。个人估值通过既有长轮询桥返回发起请求，绕开租户 DataHub 的观察、入仓与冻结快照链路。主账户和单机仍用原资产研究入口。此例外仅限[两条估值接口](architecture/research-web/04-api.md#多用户个股估值)，不改变其他数据桥查询的保存规则。
 
 > **2026-12-14 V3 Wave 2 · Track V3-B（多宽基防抖土壤、真 CNE6 百级因子货架、Decay↔Meta 闭环与高弹性右侧主升浪双档常胜框架 V3）**：在既有 `research_engine/` 离线实证引擎与纯标准库只读桥接边界内完成 5 项量化与框架升级：① `features/market_regime_and_fan.py` 落地 4 宽基（沪深300/中证500/中证1000/创业板指）+ 广度 + 赚钱效应 + 严格因果 3 日滞回五态土壤模型与真实 `bond_daily_raw` ERP；② `quant/{factor_catalog_v3,factor_engine,paper_reproduction}.py` 扩展至 160 候选因子、真实 Barra `cne6_risk_daily` 时序归因、华源 4,894 篇论文批量主题分诊（实证过关 51 项上架 `quant_factor_catalog`，109 项诚实入避坑库）及原生 LightGBM/sklearn Ridge 滚动多因子模型（动态 embargo `ceil((h+1)/step)` + 无三方包 NumPy 降级）；③ `ops/decay_monitor.py` 与 `frameworks/meta_scheduler.py` 落地权益进攻/债金防御分类衰减阈值与强制 0 矛盾闭环调度；④ `frameworks/strategy_miner.py` 扩充 6 套高弹性右侧主升浪框架（`fw_23..fw_28`，接入真实 `bond_daily_raw` 债金盾）并落地进攻主档 `right_side_high_beta` 与稳健对照档 `steady_balanced` 双档调度，仅对 `app/research_web/pit_cockpit_routes.py` 与 `app/research_web/mcp_facade/pit_research_bridge.py` 做纯标准库只读字段/五态标签向后兼容适配；⑤ `reporting/build_manuals.py` 刷新 5 册手册与交互式仪表盘 V3。本轮未新增 Web 服务端进程、HTTP 路由、常驻服务变更或 `requirements/web.lock` 依赖，详见 [V3 Track B 验收报告](../.ai/reports/2026-12-14-v3-track-b-alpha-rightside.md)。
 

@@ -41,7 +41,7 @@ from typing import Any
 
 log = logging.getLogger("rwb.data_bridge")
 
-BRIDGE_CLIENT_VERSION = "2.2.0"
+BRIDGE_CLIENT_VERSION = "2.3.0"
 VALUATION_FIELDS = ("close", "pe_ttm", "pb", "pb_mrq", "ps_ttm", "total_shares")
 MACOS_LAUNCHAGENT_LABEL = "com.rwb.local-data-bridge"
 MAX_ROWS = 5000
@@ -1126,6 +1126,13 @@ class BridgeHTTPClient:
             timeout=wait_seconds + 15.0,
         )
 
+    def confirm(self, *, job_id: str) -> tuple[int, dict[str, Any] | None]:
+        return self._post_json(
+            "/api/server/data-bridge/confirm",
+            {"client_id": self.client_id, "job_id": job_id},
+            timeout=5.0,
+        )
+
     def submit_result(
         self,
         *,
@@ -1186,7 +1193,15 @@ def run_once(
         raise RuntimeError(f"bridge_poll_http_{status}")
     job_id = str(payload["job_id"])
     query = payload["query"]
-    if query.get("capability") == "personal_valuation":
+    if "personal_valuation" in (query.get("capability"), query.get("task")):
+        try:
+            status, ack = client.confirm(job_id=job_id)
+        except Exception:  # noqa: BLE001 - credentials can be embedded in transport errors.
+            log.warning("personal_valuation_confirmation_failed")
+            return True
+        if status != 200 or not isinstance(ack, dict) or ack.get("ok") is not True:
+            log.warning("personal_valuation_confirmation_rejected")
+            return True
         try:
             result = _personal_valuation(query)
         except _ValuationFailure as exc:
@@ -1199,10 +1214,12 @@ def run_once(
             code = None
         try:
             if code is None:
-                client.submit_result(job_id=job_id, ok=True, result=result)
+                status, _ = client.submit_result(job_id=job_id, ok=True, result=result)
             else:
                 log.warning("personal_valuation_failed code=%s", code)
-                client.submit_result(job_id=job_id, ok=False, error_code=code)
+                status, _ = client.submit_result(job_id=job_id, ok=False, error_code=code)
+            if status != 200:
+                log.warning("personal_valuation_delivery_rejected")
         except Exception:  # noqa: BLE001 - never log a raw transport error.
             # Delivery is single-shot, even when its acknowledgement was lost.
             log.warning("personal_valuation_delivery_failed")

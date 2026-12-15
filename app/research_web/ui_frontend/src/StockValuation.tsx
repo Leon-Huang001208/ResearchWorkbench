@@ -65,9 +65,12 @@ export function StockValuation({ symbol, tabs, controller }: {
               if (event.detail <= 1) void controller.personal(symbol);
             }}>用本人 Wind 查询</Button>
         </>}>
-        <p id="valuation-cost">本机助手需在线。个人查询使用本人额度，网站不保存结果。已发出的查询即使取消仍可能扣费，再次查询可能再次扣费。</p>
+        <p id="valuation-cost">
+          请在本人电脑上运行助手并登录 Wind。<a href="#/settings/data">查看连接状态</a>。连接后仍需试点授权。
+          个人查询使用本人额度，取消或超时仍可能扣费，重试可能重复扣费。网站不保存个人结果。
+        </p>
         {!view && <StatusBanner>请刷新共享估值以验证当前会话。</StatusBanner>}
-        {view?.pending && <StatusBanner actions={<Button onClick={controller.cancel}>取消查询</Button>}>{personal ? '正在等待本机助手响应…' : '正在读取共享估值…'}</StatusBanner>}
+        {view?.pending && <StatusBanner actions={<Button onClick={controller.cancel}>取消查询</Button>}>{personal ? '正在等待本人电脑上的助手响应…' : '正在读取共享估值…'}</StatusBanner>}
         {view?.message && <StatusBanner>{view.message}</StatusBanner>}
         {result && <>
           <StatusBanner title={result.status}>

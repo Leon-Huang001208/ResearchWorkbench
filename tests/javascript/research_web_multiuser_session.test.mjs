@@ -101,8 +101,8 @@ test('server session prefixes fetch, EventSource, stylesheets, and 401 redirects
         return { ok: true, json: async () => ({ valuation_session: 'a'.repeat(64), user: { id: userId, username: 'alice', role: 'user' } }) };
       }
       sent.push(input);
-      if (url.includes('expired')) return { status: 401 };
-      return { status: 200 };
+      if (url.includes('expired')) return { status: 401, ok: false };
+      return { status: 200, ok: true };
     },
     EventSource: class { constructor(url) { this.url = url; } },
   };
@@ -159,6 +159,16 @@ test('server session prefixes fetch, EventSource, stylesheets, and 401 redirects
   };
   context.Event = Event;
   window.dispatchEvent = event => messages.push(event.type);
+  const path = '/api/server/me/mcp-tokens/example';
+  await window.fetch(path);
+  await window.fetch(`${path}-expired`, { method: 'DELETE' });
+  await window.fetch(`https://other.invalid${path}`, { method: 'DELETE' });
+  await window.fetch(new Request(`https://www.example.com${path}`, { method: 'DELETE' }), { method: 'GET' });
+  assert.deepEqual(messages, []);
+  await window.fetch(path, { method: 'DELETE' });
+  assert.deepEqual(messages.splice(0), ['rwb-session-invalidated', 'invalidate']);
+  await window.fetch(new Request(`https://www.example.com/rwb${path}`, { method: 'DELETE' }));
+  assert.deepEqual(messages.splice(0), ['rwb-session-invalidated', 'invalidate']);
   await window.fetch('/api/server/logout', { method: 'POST' });
   assert.deepEqual(messages, ['rwb-session-invalidated', 'invalidate']);
 });

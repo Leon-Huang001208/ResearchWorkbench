@@ -1340,3 +1340,88 @@ def test_personal_contract_is_minimal_and_never_substitutes_fields_or_dates():
         with pytest.raises(ValueError) as error:
             valuation.personal_valuation(SYMBOL, "wind", {**payload, **extra})
         assert "private" not in str(error.value)
+
+
+def test_valuation_pilot_binds_approval_to_account_grant_and_generation():
+    pilot = valuation.ValuationPilot()
+    now = datetime.now(UTC)
+    until = now + timedelta(minutes=5)
+    assert not pilot.has_personal("alice")
+    with pytest.raises(ValueError, match="invalid_personal_valuation_approval"):
+        pilot.allow_personal("alice", "grant", until.replace(tzinfo=None))
+    pilot.allow_personal("alice", "grant", until)
+    first = pilot.personal_binding("alice", "grant")
+    assert first is not None and pilot.personal_binding("alice", "grant") is first
+    assert pilot.has_personal("alice") and not pilot.has_personal("bob")
+    assert not pilot.permits_personal("bob", "grant")
+    assert not pilot.permits_personal("alice", "other")
+    pilot.revoke_personal("alice", "grant")
+    assert not pilot.permits_personal("alice", "grant")
+    pilot.allow_personal("alice", "grant", until)
+    assert pilot.permits_personal("alice", "grant")
+    assert pilot.personal_binding("alice", "grant") is not first
+    pilot.allow_personal("alice", "grant", now)
+    assert not pilot.has_personal("alice") and not pilot.permits_personal("alice", "grant")
+
+
+def test_shared_pilot_gateway_freezes_only_approved_fields_and_revokes_live(tmp_path):
+    import secrets
+    from unittest.mock import AsyncMock
+
+    from app.research_web.multiuser.accounts import AccountStore
+    from app.research_web.multiuser.gateway import COOKIE, create_gateway
+
+    origin = "https://rwb.tail1234.ts.net"
+    root = tmp_path / "server"
+    root.mkdir(mode=0o700)
+    accounts = AccountStore(root)
+    pilot = valuation.ValuationPilot()
+    pool = SimpleNamespace(primary_user_id="primary", backend_for=AsyncMock(), close=AsyncMock())
+    app = create_gateway(accounts, pool, origin=origin, valuation_pilot=pilot, mcp_enabled=False)
+    app.state.data_bridge.dispatch = AsyncMock()
+    with TestClient(app, base_url=origin) as client:
+
+        def page(name):
+            password = secrets.token_urlsafe(24)
+            user = accounts.create_user(name, password, role="user")
+            token, _ = accounts.login(name, password)
+            headers = {
+                "Cookie": f"{COOKIE}={token}",
+                "Origin": origin,
+                "X-RWB-Page-User": user.id,
+            }
+            me = client.get("/api/server/me", headers=headers)
+            assert me.status_code == 200
+            headers["X-RWB-Valuation-Session"] = me.json()["valuation_session"]
+            return headers
+
+        def read(headers):
+            response = client.get(
+                "/api/server/me/valuation/shared", headers=headers, params={"symbol": SYMBOL}
+            )
+            assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+            return response.json()
+
+        alice, bob = page("alice"), page("bob")
+        grant = replace(_grant(), user_id=alice["X-RWB-Page-User"])
+        denied = read(alice)
+        assert denied["status"] == "denied"
+        with pytest.raises(ValueError, match="invalid_valuation_publication"):
+            pilot.publish(replace(grant, snapshot=replace(grant.snapshot, source="wind")))
+        pilot.publish(grant)
+        with pytest.raises(ValueError, match="duplicate_valuation_publication"):
+            pilot.publish(grant)
+        grant.snapshot.values["close"] = 777
+        result = read(alice)
+        assert result["fields"]["close"] == {"status": "ok", "value": 0}
+        assert result["fields"]["pe_ttm"]["status"] == "denied" and "777" not in str(result)
+        assert read(bob) == denied
+        pilot.revoke_shared(grant.user_id, SYMBOL)
+        assert read(alice) == denied
+        pilot.publish(replace(grant, expires_at=datetime.now(UTC)))
+        assert read(alice)["status"] == "expired"
+        pilot.revoke_shared(grant.user_id, SYMBOL)
+        pilot.publish(replace(grant, snapshot=None))
+        assert read(alice)["status"] == "missing"
+        pool.backend_for.assert_not_called()
+        app.state.data_bridge.dispatch.assert_not_called()

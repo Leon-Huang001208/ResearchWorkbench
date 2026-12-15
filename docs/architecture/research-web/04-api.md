@@ -11,6 +11,8 @@
 | `GET /api/server/me/valuation/shared` | 查询参数 `symbol` | 只读获准的 `stock_valuation` 记录。按用户、证券、数据日、有效期及字段核对。默认拒绝，无记录或过期均不触发厂商刷新。 |
 | `POST /api/server/me/valuation/personal` | JSON 对象含 `symbol` 和 `source`，首期仅 `wind` | 主动使用本人助手和额度，结果随原请求返回。失败不自动再发，重新请求可能再次扣额。 |
 
+隔离试点通过 `create_gateway(valuation_pilot=pilot)` 注入进程内 `ValuationPilot`。`publish` 和 `revoke_shared` 只控制共享记录。旧 `valuation_grants` 只用于共享，不能与试点对象混用。`allow_personal` 绑定用户、个人令牌记录 ID 和带时区的到期时间，`revoke_personal` 撤回该授权。再次授权会建立新实例，旧任务不能恢复。两类授权均不能由网页或助手自行声明。
+
 ```mermaid
 sequenceDiagram
     participant P as 发起页面
@@ -23,10 +25,13 @@ sequenceDiagram
     G-->>P: 共享记录或不可用原因
     opt 本人主动查询
         P->>G: 请求个人估值
-        G->>G: 检查当前用户和绑定设备
+        G->>G: 检查本人授权、助手版本、设备与频率
         B->>G: 领取本人任务
         G-->>B: 证券、来源和限定字段
-        B->>G: 提交裁剪结果或错误类别
+        B->>G: 用原连接和任务编号申请执行确认
+        G->>G: 复核当前会话、令牌和原授权实例
+        G-->>B: 仅允许确认一次，失败即停止
+        B->>G: 确认成功后调用本人来源并提交裁剪结果或错误类别
         G->>G: 核对任务、会话、设备与结果
         G-->>P: 仅向原请求交付或返回错误
     end
@@ -35,6 +40,10 @@ sequenceDiagram
 响应以 `symbol`、`mode`、`source`、`status` 区分记录。`data_date` 表示数据日，未知时保留空值，`collected_at` 表示采集时刻。`fields` 包含 `close`、`pe_ttm`、`pb`、`pb_mrq`、`ps_ttm`、`total_shares`。每列独立报告 `status` 和 `value`，`ok` 可为零，`missing`、`unsupported`、`denied`、`expired` 不能用其他列或来源回填。`pb` 与 `pb_mrq` 分开。
 
 `symbol` 限 `6xxxxx.SH`、`00xxxx.SZ`、`30xxxx.SZ`，其中 `x` 为十进制数字。仅核对格式，不据此认定证券存在。本批共享快照只接受 `synthetic` 测试来源。个人助手使用已连接的 WindPy，读取 `close`、`pe_ttm`、`pb_lf`，`pb_lf` 映射为 `pb`。按列名匹配，支持的列缺失时标为 `missing`，保留其他有效值。重复、未知列或错行会使整笔响应无效。其余三列标为 `unsupported`。本次 WSS 查询没有可核实的交易日，`data_date` 返回 `null`。设备时钟只用于采集时间。
+
+网页个人查询未获授权时返回 `403 permission_denied`。同一用户一次只允许一个个人任务，已有任务时返回 `429 local_data_bridge_busy`。同一网关进程内每用户最近 60 秒最多成功确认 10 次，超限在入队前返回 `429 rate_limited`。确认回包丢失仍计入次数，换设备不重置，进程重启会重置。次数只用于限制新请求，实际费用取决于厂商。
+
+助手使用个人 Bearer 令牌向 `POST /api/server/data-bridge/confirm` 提交 `client_id` 与 `job_id`。仅收到 `200` 且 `ok` 为 `true` 才能执行，不自动重试。失败、迟到或重复确认不能启动新调用。提交时仍须验证原任务已确认、授权及会话有效。确认与厂商调用之间仍可能发生撤权，不能保证取消已发出的调用。
 
 个人查询不生成观察编号、下载链接或历史查询接口。会话失效、超时、取消或断开后，助手可能已调用厂商，丢弃结果不等于返还额度。网站临时交付不删除助手本机原有缓存。生产代理检查见[安装说明](../../research-web-installation.md#多用户个股估值试点)。
 
