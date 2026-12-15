@@ -12467,6 +12467,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `argparse`
+- `collections.abc`
 - `ctypes`
 - `hashlib`
 - `json`
@@ -12489,6 +12490,8 @@ Classes:
 Functions:
 - `is_model_ref`
 - `docker_backend`
+- `resolve_runtime_credential_context`
+  - Resolve `(root, backend)` for L2 AI model credential lookup without duplicating env rules.
 - `initialize_docker_store`
   - Admin-only one-time initialization; existing resources are never reset.
 - `update_or_add`
@@ -13967,8 +13970,6 @@ Imports:
 - `httpx`
 - `json`
 - `model_credentials`
-- `os`
-- `pathlib`
 - `qa_acceptance`
 
 Functions:
