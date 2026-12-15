@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "复核首页的 DataHub、能力目录和快速安装说明。类型修复未改变入口、依赖或安装参数。",
-  "reason": "本次仅调整既有 Python 模块的字段校验、错误路径及类型表达，使用者沿原入口和配置操作。"
+  "summary": "复核了首页的财经日历、DataHub 数据源、热点与事件设置及 Native 启动说明。",
+  "reason": "书签键读取、Wind 批次回退和 Hot 凭据异常处理均沿用原有用户入口、配置项及安装命令，无需调整首页操作说明。"
 }
