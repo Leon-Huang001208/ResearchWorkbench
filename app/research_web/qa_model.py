@@ -2,15 +2,13 @@
 
 import asyncio
 import json
-import os
-from pathlib import Path
 
 import httpx
 
 from core.observability import get_logger
 
 from .client import RuntimeFailure
-from .model_credentials import DockerModelStore, docker_backend, execute
+from .model_credentials import execute, resolve_runtime_credential_context
 from .qa_acceptance import reserve, settle
 
 log = get_logger(__name__)
@@ -19,18 +17,8 @@ MAX_MODEL_OUTPUT = 256 * 1024
 
 
 def _credential(root, ref):
-    backend = None
-    if os.environ.get("RWB_MODEL_BACKEND") == "docker-encrypted":
-        root = Path("/run/rwb-secrets")
-        backend = docker_backend(
-            root / "models", Path("/run/rwb-model-key"), os.environ["RWB_MODEL_INSTANCE_ID"]
-        )
-    elif os.environ.get("RWB_DSH_STAGED") == "1":
-        if os.environ.get("RESEARCH_CREDENTIAL_HOME") != "/run/rwb-secrets/private":
-            raise ValueError("model_credential_binding_invalid")
-        root = Path("/run/rwb-secrets")
-        backend = DockerModelStore("/run/rwb-secrets/private")
-    return execute(root, {"op": "resolve", "ref": ref}, backend)["value"]
+    resolved_root, backend = resolve_runtime_credential_context(root)
+    return execute(resolved_root, {"op": "resolve", "ref": ref}, backend)["value"]
 
 
 async def connection(service, row):

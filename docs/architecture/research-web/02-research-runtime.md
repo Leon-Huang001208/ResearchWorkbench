@@ -1,5 +1,7 @@
 # 研究协议、执行状态与恢复
 
+> **2026-12-16 阶段七 4C 三层职责边界与 L2 凭据解析收敛**：`model_credentials.py::resolve_runtime_credential_context` 统一收口 Native Keychain 与 Docker 加密/staged 凭据上下文解析，供 `qa_model.py` 复用；三层边界规范见 [three-layer-boundaries.md](three-layer-boundaries.md)，运行时拓扑与安全边界保持不变。
+
 ## PIT 读取的运行位置
 
 PIT 读取保留显式传入的空列表和零权重。维护门由服务在装配客户端时注入，类型声明本身不会启动维护或创建客户端。账号失败路径继续抛出账户错误。
