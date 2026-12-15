@@ -3041,6 +3041,7 @@ Classes:
   - methods: __init__, is_enabled, _call_tool, _cached, get_hot_topics, get_digest, get_story, summary
 
 Functions:
+- `_dict_or`
 - `_str`
 - `_safe_url`
 - `_parse_mcp_payload`
@@ -6319,6 +6320,8 @@ Imports:
 
 Functions:
 - `_pool_for_connections`
+- `_dict_or`
+- `_list_or_empty`
 - `_strip_html`
 - `_html_to_paragraphs`
 - `_format_timestamp`
@@ -6808,6 +6811,7 @@ Functions:
 - `us_stock_symbol`
   - Return bare US ticker when asset uses explicit ``.US`` suffix, else None.
 - `stock_identity`
+- `_default_quote_fields`
 - `_contract`
 - `_is_public_offline_source`
 - `_tool_implemented_sources`
@@ -9110,6 +9114,7 @@ Classes:
 Functions:
 - `private_model`
   - Native-only model accounting; browser action headers never authorize this route.
+- `_default_research_formats`
 - `execute_research`
 - `body`
 - `query`
@@ -14432,6 +14437,7 @@ Imports:
 - `zoneinfo`
 
 Classes:
+- `_BlockPayload`
 - `ExternalHarnessCoordinator`
   - Coordinate fixed report dispatches, MCP pull/claim, artifact ingestion, and review.
   - methods: __init__, _effective_manifest, _read_yaml_safe, _package_dir, extract_blueprint, _schedule_due_info, list_workflows, build_brief, _advance_schedule_window_locked, create_dispatched_run, dispatch_with_webhook, claim_run, update_run_status, ingest_artifact, ingest_artifact_encoded, artifact_file, verify_external_finalization, review_run, quick_create_workflow
@@ -14439,6 +14445,7 @@ Classes:
 Functions:
 - `_summarize_cell_groups`
 - `_normalize_step_channels`
+- `_config_dict`
 - `_sanitize_custom_steps`
 - `_zone`
 - `compute_next_run`
@@ -16807,7 +16814,7 @@ Imports:
 - `frameworks`
 - `hashlib`
 - `integrations`
-- ... 39 more
+- ... 38 more
 
 Classes:
 - `_SessionOwnedMCPRuntime`
@@ -21597,7 +21604,7 @@ Imports:
 Classes:
 - `WindAdapter`
   - Wind 数据适配器
-  - methods: __init__, _get_client, is_available, close, fetch_consensus_estimates, fetch_margin_trading, fetch_block_trades, fetch_daily_quotes, _dq_row_to_dict, _fetch_dq_recent_batch, fetch_market_snapshot, fetch_realtime_quotes, fetch_index_quotes, fetch_financial_statements, fetch_industry_data, fetch_fund_flow, fetch_holder_data, fetch_top10_holder_details, fetch, parse
+  - methods: __init__, _get_client, is_available, close, fetch_consensus_estimates, fetch_margin_trading, fetch_block_trades, _daily_formulas, fetch_daily_quotes, _dq_row_to_dict, _fetch_dq_recent_batch, fetch_market_snapshot, fetch_realtime_quotes, fetch_index_quotes, fetch_financial_statements, fetch_industry_data, fetch_fund_flow, fetch_holder_data, fetch_top10_holder_details, fetch, parse
 
 Functions:
 - `_safe_float_wind`
@@ -23233,6 +23240,7 @@ Imports:
 - `core.observability`
 - `data_layer.repositories.base`
 - `data_layer.repositories.models`
+- `sqlalchemy`
 - `typing`
 
 Classes:
