@@ -369,3 +369,24 @@ def test_financial_history_does_not_roll_profit_into_new_period(tmp_path: Path) 
             == after["cash_div_ps_ref"]["business_date"]
             == "2025-12-31"
         )
+
+
+def test_financial_history_equal_disclosures_are_ambiguous_after_receipt(tmp_path: Path) -> None:
+    store = _filing_store(tmp_path)
+    # Same instant as v2, spelled in UTC, with a later personal receipt.
+    pit = {
+        "version_id": "conflict",
+        "source_available_at": "2026-05-08T04:00Z",
+        "received_at": "2026-05-08T14:20",
+    }
+    with sqlite3.connect(store.db_path) as conn:
+        conn.execute(
+            "INSERT INTO financial_records_pit(available_at,raw_json,net_profit,value_num) VALUES('2026-05-08T04:00Z',?,90,90)",
+            (json.dumps({"pit": pit}),),
+        )
+    read = store.read_pit_financials
+    assert read("600001", as_of="2026-05-08T14:10", visibility="personal")["net_profit"] == 80
+    for scope, cutoff in [("public", "2026-05-08T12:00"), ("personal", "2026-05-08T14:20")]:
+        result = read("600001", as_of=cutoff, visibility=scope)
+        assert result["history_gap"] == "ambiguous_financial_revision"
+        assert result["records"] == [] and result["net_profit"] is None
