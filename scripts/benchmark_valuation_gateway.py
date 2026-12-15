@@ -368,7 +368,10 @@ def main() -> int:
         "metrics": "Nearest rank, failed waves stop immediately. RSS is process lifetime peak. Queue sampled at 1ms and claim.",
     }
     with (
-        tempfile.TemporaryDirectory(prefix="rwb-synthetic-") as temp,
+        # AccountStore requires every ancestor to be a real directory (macOS /var is a symlink).
+        tempfile.TemporaryDirectory(
+            prefix="rwb-synthetic-", dir=Path(tempfile.gettempdir()).resolve(strict=True)
+        ) as temp,
         patch.dict(
             os.environ,
             {"HOME": temp, "TMPDIR": temp, "RWB_TENANT_PRIMARY": "1", "RWB_TENANT_MODE": "1"},
