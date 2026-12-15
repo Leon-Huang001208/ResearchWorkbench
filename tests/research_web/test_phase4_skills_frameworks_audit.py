@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -28,6 +30,7 @@ from app.research_web.research_skills import (
     evaluate_with_investment_masters,
     filter_important_announcements,
 )
+from app.research_web.research_skills.unified_store_adapter import UnifiedStoreAdapter
 
 
 def test_four_vertical_skills_on_rwb_datahub_contracts() -> None:
@@ -181,3 +184,158 @@ def test_quant_r1_to_r10_audit_and_single_oos_release_gate(tmp_path: Path) -> No
 
     with pytest.raises(OosAlreadyReleasedError):
         gate.release_oos_once(valid_spec, {"annual_excess": 0.052})
+
+
+def _filing_store(tmp_path: Path) -> UnifiedStoreAdapter:
+    db = tmp_path / "synthetic.sqlite3"
+    with sqlite3.connect(db) as conn:
+        conn.execute("""CREATE TABLE financial_records_pit (
+            symbol TEXT DEFAULT '600001.SH', business_date TEXT DEFAULT '2025-12-31',
+            report_type TEXT DEFAULT 'profit', metric_key TEXT DEFAULT 'parent_net_profit_ytd',
+            source TEXT DEFAULT 'synthetic', pit_basis TEXT DEFAULT 'official_release',
+            currency TEXT DEFAULT 'CNY', unit_scale TEXT DEFAULT 'yuan',
+            available_at TEXT, raw_json TEXT, net_profit REAL, value_num REAL)""")
+        for version, amount, disclosure, receipt in [
+            ("v2", 80, "2026-05-08T12:00:00+08:00", "2026-05-08T14:00:00+08:00"),
+            ("v1", 100, "2026-04-20T18:00:00+08:00", "2026-04-21T09:00:00+08:00"),
+        ]:
+            pit = {"version_id": version, "source_available_at": disclosure, "received_at": receipt}
+            conn.execute(
+                "INSERT INTO financial_records_pit(available_at,raw_json,net_profit,value_num) VALUES(?,?,?,?)",
+                (disclosure, json.dumps({"pit": pit}), amount, amount),
+            )
+    return UnifiedStoreAdapter(
+        db_path=db,
+        datahub_executor=lambda *_: pytest.fail("historical request must not fetch a snapshot"),
+    )
+
+
+def test_financial_history_visibility_and_repeated_cutoffs(tmp_path: Path) -> None:
+    store = _filing_store(tmp_path)
+    cases = [
+        ("2026-04-20T15:00", None, None),
+        ("2026-04-20T19:00", 100, None),
+        ("2026-04-21T10:00", 100, 100),
+        ("2026-05-08T13:00", 80, 100),
+        ("2026-05-08T14:30", 80, 80),
+        ("2026-04-20T09:59:59Z", None, None),
+        ("2026-04-20T10:00Z", 100, None),
+        ("2026-04-21T01:00Z", 100, 100),
+        ("2026-05-08T04:00Z", 80, 100),
+        ("2026-05-08T06:00Z", 80, 80),
+    ]
+    for cutoff, public, personal in cases:
+        for visibility, amount in [("public", public), ("personal", personal)]:
+            result = store.read_pit_financials("600001", as_of=cutoff, visibility=visibility)
+            assert result["net_profit"] == amount
+            assert bool(result["history_gap"]) == (amount is None)
+            assert [row["version_id"] for row in result["records"]] == (
+                {None: [], 100: ["v1"], 80: ["v2"]}[amount]
+            )
+            if visibility == "public":
+                assert all(r["received_at"] is None for r in result["records"])
+
+
+def test_financial_history_source_delay_and_missing_original(tmp_path: Path) -> None:
+    store = _filing_store(tmp_path)
+    with sqlite3.connect(store.db_path) as conn:
+        conn.execute("DELETE FROM financial_records_pit WHERE net_profit = 100")
+        pit = {
+            "version_id": "v2",
+            "source_available_at": "2026-05-08T13:30",
+            "received_at": "2026-05-08T14:00",
+        }
+        conn.execute("UPDATE financial_records_pit SET raw_json=?", (json.dumps({"pit": pit}),))
+    read = store.read_pit_financials
+    assert read("600001", as_of="2026-04-21T10:00")["history_gap"]
+    assert read("600001", as_of="2026-05-08T13:00")["net_profit"] == 80
+    assert read("600001", as_of="2026-05-08T13:00", visibility="source")["net_profit"] is None
+    assert read("600001", as_of="2026-05-08T13:30", visibility="source")["net_profit"] == 80
+    with pytest.raises(ValueError):
+        read("600001", as_of="2026-04-21", visibility="unknown")
+
+
+def test_financial_history_date_only_and_legacy_evidence(tmp_path: Path) -> None:
+    store = _filing_store(tmp_path)
+    with sqlite3.connect(store.db_path) as conn:
+        conn.execute(
+            "UPDATE financial_records_pit SET available_at=substr(available_at,1,10),raw_json=NULL"
+        )
+    read = store.read_pit_financials
+    assert read("600001", as_of="2026-04-20T23:59:59")["net_profit"] is None
+    assert read("600001", as_of="2026-04-20")["net_profit"] == 100
+    assert read("600001", as_of="2026-05-08T19:00")["net_profit"] == 100
+    assert read("600001", as_of="2026-05-08T16:00Z")["net_profit"] == 80
+    for scope in ("personal", "source"):
+        result = read("600001", as_of="2026-05-09", visibility=scope)
+        assert result["history_gap"] and result["records"] == []
+
+
+def test_financial_history_roe_before_record_limit(tmp_path: Path) -> None:
+    store = _filing_store(tmp_path)
+    with sqlite3.connect(store.db_path) as conn:
+        for period, amount in [("2024-12-31", 80), ("2025-12-31", 120)]:
+            stamp = "2026-04-19T09:00"
+            pit = {"version_id": period, "source_available_at": stamp, "received_at": stamp}
+            conn.execute(
+                "INSERT INTO financial_records_pit(report_type,metric_key,business_date,available_at,raw_json,value_num) VALUES('balance','parent_equity',?,?,?,?)",
+                (period, stamp, json.dumps({"pit": pit}), amount),
+            )
+        conn.executemany(
+            "INSERT INTO financial_records_pit(metric_key,available_at,raw_json) VALUES(?, '2026-04-21T09:30', ?)",
+            [
+                (
+                    f"other-{i}",
+                    json.dumps(
+                        {
+                            "pit": {
+                                "version_id": f"aux-{i}",
+                                "source_available_at": "2026-04-21T09:30",
+                                "received_at": "2026-04-21T09:30",
+                            }
+                        }
+                    ),
+                )
+                for i in range(25)
+            ],
+        )
+    read = store.read_pit_financials
+    for cutoff, expected, version in [
+        ("2026-04-21T10:00", 1, "v1"),
+        ("2026-05-08T14:30", 0.8, "v2"),
+    ]:
+        result = read("600001", as_of=cutoff, visibility="personal")
+        assert len(result["records"]) == 20
+        assert len(result["financial_refs"]) == 28
+        assert result["roe_ttm"]["ratio"] == pytest.approx(expected)
+        assert version in result["roe_ttm"]["version_ids"]
+    with sqlite3.connect(store.db_path) as conn:
+        conn.execute(
+            "UPDATE financial_records_pit SET value_num=12,net_profit=12 WHERE net_profit=100"
+        )
+    roe = read("600001", as_of="2026-04-21T10:00", visibility="personal")["roe_ttm"]
+    assert roe["ratio"] == pytest.approx(0.12)
+    assert roe["percent"] == pytest.approx(12)
+
+
+def test_financial_history_revision_order_is_not_arrival_order(tmp_path: Path) -> None:
+    store = _filing_store(tmp_path)
+    with sqlite3.connect(store.db_path) as conn:
+        delayed = {
+            "version_id": "v1",
+            "source_available_at": "2026-04-21T09:00",
+            "received_at": "2026-05-08T14:20",
+        }
+        conn.execute(
+            "UPDATE financial_records_pit SET raw_json=? WHERE net_profit=100",
+            (json.dumps({"pit": delayed}),),
+        )
+    result = store.read_pit_financials("600001", as_of="2026-05-08T14:30", visibility="personal")
+    assert result["net_profit"] == 80
+    with sqlite3.connect(store.db_path) as conn:
+        conn.execute(
+            "UPDATE financial_records_pit SET raw_json=? WHERE net_profit=80",
+            (json.dumps({"pit": {"valid": False}}),),
+        )
+    result = store.read_pit_financials("600001", as_of="2026-05-08T14:30", visibility="personal")
+    assert result["net_profit"] == 100
