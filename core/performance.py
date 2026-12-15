@@ -18,7 +18,7 @@ def drawdown_series(nav_or_prices: Sequence[float]) -> list[float]:
     """Return point-by-point drawdown ratios (`<= 0.0`) aligned with `nav_or_prices`."""
     if not nav_or_prices:
         return []
-    peak = float(nav_or_prices[0])
+    peak = 0.0
     out: list[float] = []
     for raw in nav_or_prices:
         val = float(raw)
@@ -41,7 +41,7 @@ def max_drawdown(
     """
     if not nav_or_prices:
         return 0.0, 0
-    peak = float(nav_or_prices[0])
+    peak = 0.0
     max_dd = 0.0
     uw = 0
     max_uw = 0

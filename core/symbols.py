@@ -12,14 +12,14 @@ import re
 log = logging.getLogger(__name__)
 
 _A_SHARE_SUFFIX_RE = re.compile(r"^([0-9]{6})\.(SH|SZ|BJ)$")
-_A_SHARE_PREFIX_RE = re.compile(r"^(SH|SZ|BJ)[\.\-_]?([0-9]{6})$")
-_HK_RE = re.compile(r"^([0-9]{1,5})\.HK$")
-_US_RE = re.compile(r"^([A-Z][A-Z0-9\.\-]{0,9})\.US$")
+_A_SHARE_PREFIX_RE = re.compile(r"^(SH|SZ|BJ)[._-]?([0-9]{6})$")
+_HK_RE = re.compile(r"^0*([0-9]{1,5})\.HK$")
+_US_RE = re.compile(r"^([A-Z][A-Z0-9.\-]{0,15})\.US$")
 _SI_RE = re.compile(r"^([0-9]{6})\.SI$")
 _FUT_RE = re.compile(r"^([A-Z]{1,4}[0-9]{1,4})\.FUT$")
-_INDEX_SUFFIX_RE = re.compile(r"^([A-Z0-9]{3,12})\.(SH|SZ|CSI|WI|IDX|GI|HK|US)$")
+_INDEX_SUFFIX_RE = re.compile(r"^([0-9]{6})\.(CSI|SZI|SHI)$")
 _BARE_6_RE = re.compile(r"^([0-9]{6})$")
-_PIT_VALID_RE = re.compile(r"^[A-Z0-9][A-Z0-9._-]{0,31}$")
+_PIT_VALID_RE = re.compile(r"^[0-9A-Z][0-9A-Z._-]{1,19}$")
 _PIT_EXCHANGE_RE = re.compile(r"^(\d{6})(?:\.(SH|SZ|BJ))?$")
 
 

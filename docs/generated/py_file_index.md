@@ -13332,7 +13332,6 @@ Imports:
 - `pathlib`
 - `plistlib`
 - `pydantic`
-- `re`
 - `sqlite3`
 - `subprocess`
 - `typing`

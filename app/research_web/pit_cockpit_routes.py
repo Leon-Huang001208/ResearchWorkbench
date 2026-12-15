@@ -10,13 +10,12 @@ import fcntl
 import json
 import os
 import plistlib
-import re
 import sqlite3
 import subprocess
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -36,9 +35,6 @@ EXPECTED_WORKDISK_UUID = "2BC466D2-FD62-4395-86AC-45CFF653BC51"
 WORKDISK_MOUNT = "/Volumes/WorkDisk"
 WORKDISK_DEFAULT_ROOT = pit_lake.DEFAULT_ROOT
 WORKDISK_WIKI_DEFAULT_ROOT = Path("/Volumes/WorkDisk/Data/RWB/research-wiki")
-_SYMBOL_RE = re.compile(r"^([0-9]{6})(?:\.(SH|SZ|BJ))?$", re.IGNORECASE)
-_VALID_SYMBOL_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._-]{1,19}$")
-_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 _VALID_ACTIONS = {"buy", "sell", "hold", "skip"}
 
