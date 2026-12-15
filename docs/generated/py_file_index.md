@@ -29440,6 +29440,35 @@ Functions:
   - 检查数据库中的数据
 
 
+## `scripts/check_dependency_hygiene.py`
+
+Module docstring:
+> AST-based dependency hygiene & overlap auditor (Phase 7 Batch 4H).
+
+Imports:
+- `__future__`
+- `argparse`
+- `ast`
+- `json`
+- `logging`
+- `pathlib`
+- `re`
+- `sys`
+- `tomllib`
+- `typing`
+
+Functions:
+- `_parse_dist_name`
+- `_declared_from_pyproject`
+- `_declared_from_requirements`
+- `_scan_top_level_imports`
+  - Return `{top_level_module: set_of_importing_rel_paths}`.
+- `_module_candidates`
+- `audit_dependency_hygiene`
+  - Audit declared dependencies against actual AST imports across the repository.
+- `main`
+
+
 ## `scripts/check_doc_health.py`
 
 Module docstring:
