@@ -12468,6 +12468,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `argparse`
+- `collections.abc`
 - `ctypes`
 - `hashlib`
 - `json`
@@ -12490,6 +12491,8 @@ Classes:
 Functions:
 - `is_model_ref`
 - `docker_backend`
+- `resolve_runtime_credential_context`
+  - Resolve `(root, backend)` for L2 AI model credential lookup without duplicating env rules.
 - `initialize_docker_store`
   - Admin-only one-time initialization; existing resources are never reset.
 - `update_or_add`
@@ -13968,8 +13971,6 @@ Imports:
 - `httpx`
 - `json`
 - `model_credentials`
-- `os`
-- `pathlib`
 - `qa_acceptance`
 
 Functions:
@@ -29459,6 +29460,33 @@ Functions:
 - `check_research_docs`
 - `check_governance`
 - `check_generated_index`
+- `main`
+
+
+## `scripts/check_layer_boundaries.py`
+
+Module docstring:
+> AST-based architectural layer & dependency boundary gate (Phase 7 Batch 4A).
+
+Imports:
+- `__future__`
+- `argparse`
+- `ast`
+- `json`
+- `logging`
+- `pathlib`
+- `sys`
+- `typing`
+
+Functions:
+- `_module_from_relpath`
+- `_resolve_relative_import`
+- `extract_imports`
+  - Return `(lineno, candidate_modules)` per static import or literal `import_module` call.
+- `_matches_target`
+- `_iter_rule_files`
+- `check_layer_boundaries`
+  - Run all hard-deny and ratchet layer rules against `project_root`.
 - `main`
 
 
