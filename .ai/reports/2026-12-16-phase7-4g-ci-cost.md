@@ -29,4 +29,8 @@ Product-Progress: not-required — 纯内部 CI 选路脚本、本地快环工�
 
 以下变更涉及 `.github/workflows/`，按项目授权边界暂停，待用户明确授权后执行：
 1. 在 `.github/workflows/project-constraints.yml` 接入 `python3 scripts/check_layer_boundaries.py --project .`（预计增量 < 2s）。
-2. 在 `.github/workflows/research-web-checks.yml` 中将 4 路分片的 JUnit 耗时汇总为轻量 JSON 摘要，便于自动回填缺失的 101 个模块权重，将分片极差从 ~9 分钟压低至 ~2 分钟。
+2. 在 `.github/workflows/research-web-checks.yml` 中将 4 路分片的 JUnit 耗时汇总为轻量 JSON 摘要，便于自动回填缺失的 103 个模块权重，将分片极差从 ~9 分钟压低至 ~2 分钟。
+
+## 结构复核
+
+<!-- architecture-review {"group":"verification-workflow","structure":"unchanged","diagrams":[],"reason":"仅优化 ci_scope.py 前端源码选路与新增本地差异/权重审计脚本，未修改任何 GitHub Actions 工作流、作业拓扑或必需门禁。"} -->
