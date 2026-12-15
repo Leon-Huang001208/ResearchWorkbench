@@ -28,16 +28,23 @@ class ResearchRuntimeClient(Protocol):
 
     supports_embedded_execution: bool
 
-    async def rpc(self, method: str, payload: dict[str, Any] | None = None, **kwargs: Any) -> Any:
+    async def rpc(self, method: str, payload: dict[str, Any]) -> Any:
         """Invoke an allowlisted runtime RPC method."""
 
     async def history(self, sid: str) -> list[dict[str, Any]]:
         """Return ordered session event history for `sid`."""
 
-    async def respond(self, *args: Any, **kwargs: Any) -> Any:
+    async def respond(self, rpc_id: str, value: dict[str, Any]) -> Any:
         """Deliver an approval or user-answer response to an active runtime turn."""
 
-    async def plugin_json(self, *args: Any, **kwargs: Any) -> Any:
+    async def plugin_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, str] | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> Any:
         """Invoke an allowlisted runtime plugin JSON endpoint."""
 
     async def close(self) -> None:

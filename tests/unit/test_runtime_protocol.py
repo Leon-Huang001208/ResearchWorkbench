@@ -21,17 +21,24 @@ class _FakeMinimalRuntimeClient:
         self.supports_embedded_execution = embedded
         self.closed = False
 
-    async def rpc(self, method: str, payload: dict[str, Any] | None = None, **kwargs: Any) -> Any:
-        return {"method": method, "payload": payload or {}}
+    async def rpc(self, method: str, payload: dict[str, Any]) -> Any:
+        return {"method": method, "payload": payload}
 
     async def history(self, sid: str) -> list[dict[str, Any]]:
         return []
 
-    async def respond(self, *args: Any, **kwargs: Any) -> Any:
-        return None
+    async def respond(self, rpc_id: str, value: dict[str, Any]) -> Any:
+        return {"id": rpc_id, "value": value}
 
-    async def plugin_json(self, *args: Any, **kwargs: Any) -> Any:
-        return {}
+    async def plugin_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, str] | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> Any:
+        return {"method": method, "path": path, "params": params, "payload": payload}
 
     async def close(self) -> None:
         self.closed = True
@@ -42,6 +49,9 @@ def test_builtin_clients_and_fake_conform_to_runtime_protocol() -> None:
     assert isinstance(ext, ResearchRuntimeClient)
     assert ext.supports_embedded_execution is False
     assert DSHClient.supports_embedded_execution is True
+
+    dsh = DSHClient("http://127.0.0.1:3081", auth_cookie="test-cookie")
+    assert isinstance(dsh, ResearchRuntimeClient)
 
     fake_embedded = _FakeMinimalRuntimeClient(embedded=True)
     fake_service_only = _FakeMinimalRuntimeClient(embedded=False)
@@ -60,6 +70,13 @@ def test_research_service_honors_protocol_capability_without_dsh_subclass(tmp_pa
     store_b = Store(tmp_path / "b")
     svc_readonly = ResearchService(_FakeMinimalRuntimeClient(embedded=False), store_b)
     assert svc_readonly.service_only is True
+
+    class _LegacyDoubleWithoutCapabilityAttr:
+        pass
+
+    store_c = Store(tmp_path / "c")
+    svc_legacy = ResearchService(_LegacyDoubleWithoutCapabilityAttr(), store_c)  # type: ignore[arg-type]
+    assert svc_legacy.service_only is False
 
 
 def test_research_web_has_zero_imports_from_legacy_runtimes_dsh() -> None:
