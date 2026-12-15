@@ -82,3 +82,23 @@
   --node-id tests/research_web/test_phase4_skills_frameworks_audit.py::test_financial_history_visibility_and_repeated_cutoffs \
   --node-id tests/research_web/test_track_c_p2_skills_frameworks_models.py::test_earnings_replay_retains_versions_and_rechecks_access
 ```
+
+### 3A 隔离修复后的重测
+
+`f91e2d7304482dccd14a6737be908545ab682765` 在五个 Harness 节点显式给独立客户端注入 ASGI 或 Mock，并在这五项和指挥舱 ASGI 测试中用 `pit_offline` 拒绝真实 HTTP、解析与 socket 连接。独立复核隔离措施后重跑原 20 项和补充 4 项，耗时 12.906 和 31.715 秒，24 项均通过，零跳过，回执及 JUnit 校验通过，临时根按成功批次回收。
+
+- `tenant_offline.py` 执行 12 组场景，0.923 秒，网络尝试 0。主绑定八组中 Web、Harness 与 F9 使用同一预期库或均未开库。只有本地 L2 时三者均可读 L2，默认 D1 与 L2 同时存在时均选 D1，显式错误不回落。普通租户私库 P3 默认与显式路径均可读，外库、库链接拒绝且未打开。外部 internal 返回 403。
+- `pool_guarded.py final` 用时 16.511 秒。合成主账户及普通账户各使用真实临时受限进程。冷态 MCP 返回 `runtime_not_running`，未拉起后端。热态拒绝嵌入研究。Web、F9 和外部 internal 均为 403，网关打开数据库和 MCP 发起后端请求的次数均为零，临时进程均已回收。
+
+## 交付前核对
+
+| 项目 | 实现与复现测试 | 本机预验 |
+| --- | --- | --- |
+| 3A | `pit_lake.py`、指挥舱、租户策略、Harness 与 `pit_routes.py`。覆盖 `test_mcp_harness_pit_tools.py`、`test_multiuser_resident.py`、`test_multiuser_runtime.py`、`test_v2_lake_dq_and_readthrough.py`、`test_v3_pit_cockpit_ui.py` | 修补后通过。旧失败保留，真实部署未验 |
+| 3B | `core/financial_history.py`、研究技能适配器与 `test_phase4_skills_frameworks_audit.py` 中 `financial_history` 用例 | 合成时点、修订冲突及缺口通过。存量覆盖不可逆 |
+| 3C | `core/roe_history.py`、因子引擎与 `factor_catalog_v3.py`。`test_v2_track_d_quant_and_frameworks.py` 中 `roe` 用例 | 两路已知答案及历史版本对照通过，存量缺少具名归母数据时不可复算 |
+| 3D | 报告、知识和相关研究技能。`test_track_c_p2_skills_frameworks_models.py` 中 `earnings_replay`、`wiki_history`、`v2_3_3` 和 `v2_3_2b` 用例 | 合成授权宿主通过。没有新增持久报告服务，旧正文丢失仍不可核验 |
+
+使用说明见[历史研究回放](../../docs/research-web-history-replay.md)，许可边界见[入站 MCP](../../docs/research-web-mcp-facade.md)，依赖见[安装说明](../../docs/research-web-installation.md)。Web 使用原有 `app` 与 `core` 包，已核对依赖清单、锁文件、安装脚本和 Bootstrap 工作流，未增依赖。内部路由不计入公开 OpenAPI，静态接口索引共 608 个声明、604 个唯一操作。
+
+独立评审已检查 `e4cc91a9` 至 `f91e2d73` 的 44 文件。完整路径清单可用 `git diff --name-only e4cc91a98a89ed2203f88986978123acddec294b HEAD` 核对。完整验证选择为全量 Web 和 JS，四个 Python 分片 108、104、104、105，共 421 个唯一选择器；选择清单不代表测试已经执行。正式候选、最终独评、PR 和 CI 以同任务受管交付回执为准。以上本地预验未覆盖 Windows/Linux、正式环境或上线。
