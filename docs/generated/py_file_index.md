@@ -12777,7 +12777,7 @@ Classes:
   - methods: is_live, public_status
 - `LocalDataBridgeBroker`
   - In-memory per-user long-poll job dispatcher for local workstation DataHubs.
-  - methods: __init__, _state_unlocked, _fail_all_unlocked, status, poll, _handoff, _pop_live_job_unlocked, submit_result, disconnect, personal_binding, dispatch, call_reports_task
+  - methods: __init__, _state_unlocked, _fail_all_unlocked, status, poll, _handoff, _pop_live_job_unlocked, confirm, submit_result, disconnect, personal_binding, dispatch, call_reports_task
 
 Functions:
 - `_validate_client_id`
@@ -12902,6 +12902,7 @@ Classes:
 - `CreateMCPToken`
 - `PersonalValuationBody`
 - `DataBridgePollBody`
+- `DataBridgeConfirmBody`
 - `DataBridgeResultBody`
 - `DataBridgeDisconnectBody`
 - `DataBridgeQueryBody`
@@ -18197,11 +18198,16 @@ Imports:
 - `datetime`
 - `math`
 - `re`
+- `threading`
+- `types`
 
 Classes:
 - `SharedSnapshot`
 - `SharedGrant`
   - One server-approved publication per user/security, never built from an HTTP body.
+- `ValuationPilot`
+  - Process-local approvals. Only the embedding server can publish or revoke.
+  - methods: __init__, publish, revoke_shared, read_shared, allow_personal, revoke_personal, has_personal, personal_binding, permits_personal
 
 Functions:
 - `_check_symbol`
@@ -29002,6 +29008,45 @@ Functions:
 - `main`
 
 
+## `scripts/benchmark_valuation_gateway.py`
+
+Module docstring:
+> Small offline valuation comparison. Run with python -m scripts.benchmark_valuation_gateway.
+
+Imports:
+- `__future__`
+- `argparse`
+- `asyncio`
+- `collections`
+- `contextlib`
+- `datetime`
+- `fastapi`
+- `httpx`
+- `json`
+- `math`
+- `os`
+- `pathlib`
+- `resource`
+- `secrets`
+- `sys`
+- `tempfile`
+- `time`
+- `types`
+- `unittest.mock`
+
+Classes:
+- `InvalidSample`
+  - Only fixed diagnostic labels, never response data or request headers.
+
+Functions:
+- `require`
+- `check`
+- `latency`
+- `benchmark`
+- `scenario`
+- `main`
+
+
 ## `scripts/bootstrap_db.py`
 
 Module docstring:
@@ -30462,7 +30507,7 @@ Classes:
   - methods: __init__, reports_mount_info, detect_sources, _detect_rwb_sources, _wind_standalone_ready, _detect_standalone_sources, diagnose_sources, execute, _require_reports_root, _resolve_reports_target, execute_reports_list, execute_reports_read, _execute_rwb, _execute_standalone, _execute_tinysoft_standalone, _execute_windpy_standalone, _execute_eastmoney_fund_standalone, _execute_cls_standalone
 - `BridgeHTTPClient`
   - Pure-stdlib HTTPS long-poll client authenticated with a user's Bearer PAT.
-  - methods: __init__, _post_json, poll, submit_result, disconnect
+  - methods: __init__, _post_json, poll, confirm, submit_result, disconnect
 
 Functions:
 - `_ttl_for_capability`
