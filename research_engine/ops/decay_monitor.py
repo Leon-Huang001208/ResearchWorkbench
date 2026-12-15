@@ -135,7 +135,6 @@ def evaluate_causal_rolling_decay_states(
 ) -> dict[str, dict[str, Any]]:
     """Compute strictly causal trailing decay states from historical returns prior to decision date `t`."""
     out: dict[str, dict[str, Any]] = {}
-    sqrt_ppy = math.sqrt(max(periods_per_year, 1.0))
     arch_map = archetype_by_fid or {}
 
     for fid, arr in trailing_returns_by_fid.items():
@@ -150,14 +149,15 @@ def evaluate_causal_rolling_decay_states(
                 "action": "冷启动观察窗口（样本不足，暂维持默认绿灯预算）",
             }
             continue
+        from core.performance import annualized_volatility, max_drawdown, sharpe_ratio
+
         nav = np.cumprod(1.0 + np.clip(vals, -0.5, 1.5))
         years = max(len(vals) / periods_per_year, 1.0 / periods_per_year)
         cagr_pct = (max(float(nav[-1]), 1e-6) ** (1.0 / years) - 1.0) * 100.0
-        sd = float(np.std(vals, ddof=1))
-        ann_vol = sd * sqrt_ppy
-        sharpe = ((cagr_pct / 100.0) - 0.02) / ann_vol if ann_vol > 1e-9 else 0.0
-        run_max = np.maximum.accumulate(np.r_[1.0, nav])
-        max_dd_pct = float((np.r_[1.0, nav] / run_max - 1.0).min() * 100.0)
+        ann_vol = annualized_volatility(vals.tolist(), periods_per_year=periods_per_year, ddof=1)
+        sharpe = sharpe_ratio(cagr_pct / 100.0, ann_vol, risk_free_rate=0.02)
+        max_dd_ratio, _ = max_drawdown(np.r_[1.0, nav].tolist())
+        max_dd_pct = float(max_dd_ratio * 100.0)
         out[fid] = evaluate_framework_decay_light(
             framework_id=fid,
             explicit_archetype=arch,
