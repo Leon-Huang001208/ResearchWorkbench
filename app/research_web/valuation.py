@@ -5,8 +5,10 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
+from threading import Lock
+from types import MappingProxyType
 
 from core.observability import get_logger
 
@@ -37,6 +39,67 @@ class SharedGrant:
     fields: frozenset[str]
     expires_at: datetime
     snapshot: SharedSnapshot | None
+
+
+class ValuationPilot:
+    """Process-local approvals. Only the embedding server can publish or revoke."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._shared: dict[tuple[str, str], SharedGrant] = {}
+        self._personal: dict[tuple[str, str], tuple[datetime, object]] = {}
+
+    def publish(self, grant: SharedGrant) -> None:
+        """Freeze only approved synthetic scalars. Replacement requires explicit withdrawal."""
+        grant = replace(grant, fields=frozenset(grant.fields))
+        projection = shared_valuation(grant.user_id, grant.symbol, grants=(grant,))
+        if projection["status"] == "denied":
+            raise ValueError("invalid_valuation_publication")
+        if grant.snapshot is not None:
+            values = {field: projection["fields"][field]["value"] for field in grant.fields}
+            grant = replace(
+                grant, snapshot=replace(grant.snapshot, values=MappingProxyType(values))
+            )
+        key = (grant.user_id, grant.symbol)
+        with self._lock:
+            if key in self._shared:
+                raise ValueError("duplicate_valuation_publication")
+            self._shared[key] = grant
+
+    def revoke_shared(self, user_id: str, symbol: str) -> None:
+        with self._lock:
+            self._shared.pop((user_id, symbol), None)
+
+    def read_shared(self, user_id: str, symbol: str) -> dict:
+        with self._lock:
+            grant = self._shared.get((user_id, symbol))
+            return shared_valuation(user_id, symbol, grants=(grant,) if grant else ())
+
+    def allow_personal(self, user_id: str, grant_id: str, expires_at: datetime) -> None:
+        if not user_id or not grant_id or expires_at.utcoffset() is None:
+            raise ValueError("invalid_personal_valuation_approval")
+        with self._lock:
+            # Renewal must never reactivate work claimed under a previous approval.
+            self._personal[user_id, grant_id] = (expires_at.astimezone(UTC), object())
+
+    def revoke_personal(self, user_id: str, grant_id: str) -> None:
+        with self._lock:
+            self._personal.pop((user_id, grant_id), None)
+
+    def has_personal(self, user_id: str) -> bool:
+        with self._lock:
+            now = datetime.now(UTC)
+            return any(
+                uid == user_id and expiry > now for (uid, _), (expiry, _) in self._personal.items()
+            )
+
+    def personal_binding(self, user_id: str, grant_id: str) -> object | None:
+        with self._lock:
+            approval = self._personal.get((user_id, grant_id))
+            return approval[1] if approval and approval[0] > datetime.now(UTC) else None
+
+    def permits_personal(self, user_id: str, grant_id: str) -> bool:
+        return self.personal_binding(user_id, grant_id) is not None
 
 
 def _check_symbol(symbol: str) -> None:
@@ -110,6 +173,15 @@ def shared_valuation(user_id: str, symbol: str, *, grants: Iterable[SharedGrant]
         return denied
     snapshot = grant.snapshot
     expired = grant.expires_at <= datetime.now(UTC)
+    if snapshot is not None and (
+        snapshot.dataset != _DATASET
+        or snapshot.symbol != symbol
+        or snapshot.data_date != grant.data_date
+        or not _timestamp_valid(snapshot.collected_at)
+        or snapshot.source != "synthetic"
+    ):
+        log.warning("valuation_publication_mismatch")
+        return denied
     if expired or snapshot is None:
         status = "expired" if expired else "missing"
         return {
@@ -120,15 +192,6 @@ def shared_valuation(user_id: str, symbol: str, *, grants: Iterable[SharedGrant]
                 for field in VALUATION_FIELDS
             },
         }
-    if (
-        snapshot.dataset != _DATASET
-        or snapshot.symbol != symbol
-        or snapshot.data_date != grant.data_date
-        or not _timestamp_valid(snapshot.collected_at)
-        or snapshot.source != "synthetic"
-    ):
-        log.warning("valuation_publication_mismatch")
-        return denied
     fields = denied["fields"]
     for field in grant.fields:
         value = snapshot.values.get(field)

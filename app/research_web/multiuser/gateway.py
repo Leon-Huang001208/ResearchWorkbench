@@ -406,8 +406,11 @@ def create_gateway(
     fingpt_config: FinGPTConfig | None = None,
     security_shield: GatewaySecurityShield | None = None,
     valuation_grants: tuple[valuation.SharedGrant, ...] = (),
+    valuation_pilot: valuation.ValuationPilot | None = None,
 ) -> FastAPI:
     """Build one gateway without starting tenant processes or reading model secrets."""
+    if valuation_pilot is not None and valuation_grants:
+        raise ValueError("conflicting_valuation_approvals")
     origin = validate_origin(origin)
     authority = urlsplit(origin).netloc
     secure = origin.startswith("https:")
@@ -1358,6 +1361,8 @@ def create_gateway(
         user_id = _valuation_user(request)
         await asyncio.to_thread(_check_valuation_access, _session_token(request), user_id, None)
         try:
+            if valuation_pilot is not None:
+                return valuation_pilot.read_shared(user_id, symbol)
             return valuation.shared_valuation(user_id, symbol, grants=valuation_grants)
         except ValueError:
             return error("invalid_request", 400)
