@@ -32,6 +32,7 @@ BRIDGE_HEARTBEAT_TTL_SECONDS = 45.0
 BRIDGE_POLL_WAIT_MAX_SECONDS = 25.0
 BRIDGE_QUERY_TIMEOUT_SECONDS = 25.0
 BRIDGE_MAX_PENDING_PER_USER = 4
+PERSONAL_LIMIT_PER_MINUTE = 10
 BRIDGE_MAX_SOURCES = 128
 BRIDGE_MAX_PAYLOAD_BYTES = 24 * 1024 * 1024
 
@@ -120,6 +121,7 @@ class _PendingJob:
     future: asyncio.Future[dict[str, Any]]
     created_at: float = field(default_factory=time.monotonic)
     authorize: Callable[[], Awaitable[None]] | None = None
+    confirmed: bool = False
 
 
 def _sanitize_cache_stats(value: Any) -> dict[str, int] | None:
@@ -134,7 +136,7 @@ def _sanitize_cache_stats(value: Any) -> dict[str, int] | None:
     return out or None
 
 
-BRIDGE_LATEST_VERSION = "2.2.0"
+BRIDGE_LATEST_VERSION = "2.3.0"
 _PERSONAL_ERRORS = {
     "permission_denied": 403,
     "quota_exceeded": 429,
@@ -192,6 +194,10 @@ class _UserBridgeState:
     queue: deque[_PendingJob] = field(default_factory=deque)
     in_flight: dict[str, _PendingJob] = field(default_factory=dict)
     wakeup: asyncio.Event = field(default_factory=asyncio.Event)
+    # Per user, across device changes. Never store symbols, tokens or result data here.
+    personal_starts: deque[float] = field(
+        default_factory=lambda: deque(maxlen=PERSONAL_LIMIT_PER_MINUTE)
+    )
 
     def is_live(self, now_monotonic: float | None = None) -> bool:
         now = time.monotonic() if now_monotonic is None else now_monotonic
@@ -375,6 +381,37 @@ class LocalDataBridgeBroker:
             return job
         return None
 
+    async def confirm(self, user_id: str, *, client_id: str, grant_id: str, job_id: str) -> None:
+        """Authorize one vendor call for a claimed job, without replaying lost acks."""
+        clean_client = _validate_client_id(client_id)
+        async with self._lock:
+            state = self._users.get(user_id)
+            if state is None or state.client_id != clean_client or state.grant_id != grant_id:
+                raise DataBridgeError("bridge_job_not_found", 404)
+            job = state.in_flight.get(job_id)
+            if job is None or job.authorize is None or job.confirmed or job.future.done():
+                raise DataBridgeError("bridge_job_not_found", 404)
+            generation = state.generation
+
+        # Session and PAT checks may suspend. Cancellation and replacement must win.
+        try:
+            await job.authorize()
+        except DataBridgeError as exc:
+            if not job.future.done():
+                state.in_flight.pop(job_id, None)
+                job.future.set_exception(DataBridgeError(exc.code, exc.status))
+            raise
+        async with self._lock:
+            if (
+                state.generation is not generation
+                or state.in_flight.get(job_id) is not job
+                or job.confirmed
+                or job.future.done()
+            ):
+                raise DataBridgeError("bridge_job_not_found", 404)
+            job.confirmed = True
+            state.personal_starts.append(time.monotonic())
+
     async def submit_result(
         self,
         user_id: str,
@@ -402,11 +439,14 @@ class LocalDataBridgeBroker:
                 raise DataBridgeError("bridge_job_not_found", 404)
             state.last_seen_monotonic = time.monotonic()
             state.last_seen_epoch = time.time()
-            job = state.in_flight.pop(job_id, None)
-            if job is None:
+            job = state.in_flight.get(job_id)
+            if (
+                job is None
+                or job.future.done()
+                or (job.authorize is not None and not job.confirmed)
+            ):
                 raise DataBridgeError("bridge_job_not_found", 404)
-            if job.future.done():
-                raise DataBridgeError("bridge_job_not_found", 404)
+            del state.in_flight[job_id]
             if job.authorize is not None:
                 if not ok and result is None and error_code in _PERSONAL_ERRORS:
                     assert error_code is not None
@@ -459,7 +499,7 @@ class LocalDataBridgeBroker:
         state = self._users.get(user_id)
         if state is None or not state.is_live():
             raise DataBridgeError("local_data_bridge_offline", 503)
-        if not state.grant_id or (_version_tuple(state.client_version) or ()) < (2, 2):
+        if not state.grant_id or (_version_tuple(state.client_version) or ()) < (2, 3):
             raise DataBridgeError("bridge_upgrade_required", 409)
         if "wind" not in state.sources:
             raise DataBridgeError("source_unavailable", 503)
@@ -494,6 +534,15 @@ class LocalDataBridgeBroker:
                 raise DataBridgeError("local_data_bridge_offline", 503)
             if len(state.queue) + len(state.in_flight) >= BRIDGE_MAX_PENDING_PER_USER:
                 raise DataBridgeError("local_data_bridge_busy", 429)
+            if personal:
+                self.personal_binding(user_id)
+                if any(
+                    item.authorize is not None for item in (*state.queue, *state.in_flight.values())
+                ):
+                    raise DataBridgeError("local_data_bridge_busy", 429)
+                starts = state.personal_starts
+                if len(starts) >= PERSONAL_LIMIT_PER_MINUTE and time.monotonic() - starts[0] < 60:
+                    raise DataBridgeError("rate_limited", 429)
             job = _PendingJob(job_id=job_id, query=query, future=future, authorize=authorize)
             state.queue.append(job)
             state.wakeup.set()

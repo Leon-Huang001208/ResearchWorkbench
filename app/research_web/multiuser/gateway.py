@@ -93,6 +93,7 @@ TENANT_USER_HEADER = "X-RWB-Tenant-User"
 DATA_BRIDGE_MACHINE_PATHS = frozenset(
     {
         "/api/server/data-bridge/poll",
+        "/api/server/data-bridge/confirm",
         "/api/server/data-bridge/result",
         "/api/server/data-bridge/disconnect",
         "/api/server/internal/data-bridge/status",
@@ -334,9 +335,12 @@ class DataBridgePollBody(StrictBody):
     reports_root_name: str | None = Field(default=None, max_length=128)
 
 
-class DataBridgeResultBody(StrictBody):
+class DataBridgeConfirmBody(StrictBody):
     client_id: str = Field(min_length=4, max_length=80)
     job_id: str = Field(min_length=8, max_length=80)
+
+
+class DataBridgeResultBody(DataBridgeConfirmBody):
     ok: bool = Field(strict=True)
     result: dict[str, Any] | None = None
     error_code: str | None = Field(default=None, max_length=64)
@@ -1375,13 +1379,26 @@ def create_gateway(
         except ValueError:
             return error("invalid_request", 400)
         session = _session_token(request)
+        if valuation_pilot is None or not valuation_pilot.has_personal(user_id):
+            raise DataBridgeError("permission_denied", 403)
         binding = data_bridge.personal_binding(user_id)
+        permission = valuation_pilot.personal_binding(user_id, binding[0])
+        if permission is None:
+            raise DataBridgeError("permission_denied", 403)
+
+        # Only one coroutine may read the original browser connection at a time.
+        connection_check = asyncio.Lock()
 
         async def authorize() -> None:
             try:
                 await asyncio.to_thread(_check_valuation_access, session, user_id, binding[0])
             except AccountError:
                 raise DataBridgeError("session_revoked", 401) from None
+            async with connection_check:
+                if await request.is_disconnected():
+                    raise DataBridgeError("session_revoked", 499)
+            if valuation_pilot.personal_binding(user_id, binding[0]) is not permission:
+                raise DataBridgeError("permission_denied", 403)
             if data_bridge.personal_binding(user_id) != binding:
                 raise DataBridgeError("local_data_bridge_reconnected", 409)
 
@@ -1390,8 +1407,6 @@ def create_gateway(
         try:
             while not pending.done():
                 await asyncio.wait({pending}, timeout=0.5)
-                if await request.is_disconnected():
-                    raise DataBridgeError("session_revoked", 499)
                 if not pending.done():
                     await authorize()
             payload = pending.result()
@@ -1420,6 +1435,17 @@ def create_gateway(
         if job is None:
             return Response(status_code=204)
         return job
+
+    @app.post("/api/server/data-bridge/confirm")
+    async def data_bridge_confirm(body: DataBridgeConfirmBody, request: Request):
+        user_id = await asyncio.to_thread(_bridge_bearer_user_id, request)
+        await data_bridge.confirm(
+            user_id,
+            client_id=body.client_id,
+            job_id=body.job_id,
+            grant_id=request.state.bridge_grant_id,
+        )
+        return {"ok": True}
 
     @app.post("/api/server/data-bridge/result")
     async def data_bridge_result(body: DataBridgeResultBody, request: Request):
