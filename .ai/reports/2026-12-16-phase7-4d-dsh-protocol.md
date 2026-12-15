@@ -15,3 +15,4 @@ Product-Progress: not-required — 纯内部运行时抽象协议收敛与 DSH �
 
 <!-- architecture-review {"group":"runtime","structure":"unchanged","diagrams":[],"reason":"仅在 client.py 与 service.py 间引入 ResearchRuntimeClient 抽象协议和能力位，不改变 DSH 运行时进程、RPC 协议或双运行时拓扑。"} -->
 <!-- architecture-review {"group":"research-api","structure":"unchanged","diagrams":[],"reason":"ResearchService 公开接口、路由装配与服务生命周期保持不变。"} -->
+<!-- architecture-review {"group":"automations","structure":"unchanged","diagrams":[],"reason":"service.py 仅将 service_only 判定改为读取客户端协议能力位，Automation 调度、投递与持久化边界保持不变。"} -->
