@@ -222,11 +222,13 @@ class WindAdapter(BaseDataAdapter):
         "pct_change",
         "amplitude",
     ]
-    _DQ_FIELD_FNS = [
+    _DQ_ADJUSTED_FNS = (
         wf.daily_open,
         wf.daily_high,
         wf.daily_low,
         wf.daily_close,
+    )
+    _DQ_UNADJUSTED_FNS = (
         wf.daily_volume,
         wf.daily_amount,
         wf.daily_turnover,
@@ -234,8 +236,11 @@ class WindAdapter(BaseDataAdapter):
         wf.daily_vwap,
         wf.daily_pct_change,
         wf.daily_amplitude,
-    ]
-    _DQ_ADJ_FIELDS = {0, 1, 2, 3}  # open, high, low, close 需要 adj_type 参数
+    )
+
+    def _daily_formulas(self, code: str, date_str: str, adj_type: int) -> list[str]:
+        adjusted = [fn(code, date_str, adj_type) for fn in self._DQ_ADJUSTED_FNS]
+        return adjusted + [fn(code, date_str) for fn in self._DQ_UNADJUSTED_FNS]
 
     def fetch_daily_quotes(
         self, codes: list[str], start_date: str, end_date: str, adj_type: int = 1
@@ -327,12 +332,9 @@ class WindAdapter(BaseDataAdapter):
             formulas = []
             formula_dates = []
             for date_str in trading_dates:
-                for f_idx, fn in enumerate(self._DQ_FIELD_FNS):
-                    formula_dates.append(date_str)
-                    if f_idx in self._DQ_ADJ_FIELDS:
-                        formulas.append(fn(code, date_str, adj_type))
-                    else:
-                        formulas.append(fn(code, date_str))
+                daily = self._daily_formulas(code, date_str, adj_type)
+                formula_dates.extend([date_str] * len(daily))
+                formulas.extend(daily)
 
             # 分批执行（每批最多 200 个公式，避免 Excel 过载）
             BATCH_SIZE = 200
@@ -387,12 +389,9 @@ class WindAdapter(BaseDataAdapter):
         dates = []
         for dt in date_range:
             date_str = dt.strftime("%Y-%m-%d")
-            for f_idx, fn in enumerate(self._DQ_FIELD_FNS):
-                dates.append(date_str)
-                if f_idx in self._DQ_ADJ_FIELDS:
-                    formulas.append(fn(code, date_str, adj_type))
-                else:
-                    formulas.append(fn(code, date_str))
+            daily = self._daily_formulas(code, date_str, adj_type)
+            dates.extend([date_str] * len(daily))
+            formulas.extend(daily)
 
         raw = client.execute_batch(formulas)
 

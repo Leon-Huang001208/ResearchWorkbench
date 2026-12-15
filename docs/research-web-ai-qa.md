@@ -4,6 +4,8 @@ Research Web 的 FinGPT 使用迁入的 AlphaDesk React 问答组件及 Node 研
 
 ## 执行与资料
 
+报告工具共用标题、章节和资料缺口的字段定义。核对任一工具时仍需单独检查其来源约束。打包检查要求 wheel 路径是字符串或路径对象，缺失时中止检查。
+
 - `#/qa` 使用既有 `/api/research/sessions`。快速、深度、Agent 会话的摘要包含 `execution_engine=alphadesk`，SSE 快照附带按序 `qa_events`。
 - Host 将回合记录保存在账号会话的私有控制目录。网络断开可以重读状态，进程重启发现未终结的回合显示中断，回合不会自动重放。
 - Native 空闲检查在 FinGPT 启用时把问答回合计入活动任务。默认关闭时沿用原有 DSH 活动检查和健康响应。

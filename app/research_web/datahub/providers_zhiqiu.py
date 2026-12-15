@@ -65,6 +65,16 @@ def _pool_for_connections(connections: Any) -> ZhiQiuAccountPool:
         return pool
 
 
+def _dict_or(value: object, fallback: dict[str, object] | None = None) -> dict[str, object]:
+    if isinstance(value, dict):
+        return value
+    return fallback if fallback is not None else {}
+
+
+def _list_or_empty(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
 def _strip_html(value: Any) -> str:
     if value is None:
         return ""
@@ -431,12 +441,10 @@ def _normalize_article_rows(
 
 
 def _normalize_report_detail(doc_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    doc = payload.get("doc") if isinstance(payload.get("doc"), dict) else {}
-    report = payload.get("report") if isinstance(payload.get("report"), dict) else {}
-    attachments_raw = (
-        payload.get("attachments") if isinstance(payload.get("attachments"), list) else []
-    )
-    analysts_raw = payload.get("analysts") if isinstance(payload.get("analysts"), list) else []
+    doc = _dict_or(payload.get("doc"))
+    report = _dict_or(payload.get("report"))
+    attachments_raw = _list_or_empty(payload.get("attachments"))
+    analysts_raw = _list_or_empty(payload.get("analysts"))
     attachments = [
         {
             "attach_obj_id": str(a.get("OBJID") or a.get("objId") or a.get("id") or ""),
@@ -508,10 +516,11 @@ def _normalize_report_detail(doc_id: str, payload: dict[str, Any]) -> dict[str, 
 
 
 def _normalize_stock_expectation(stkcode: str, payload: dict[str, Any]) -> dict[str, Any]:
-    cover = payload.get("cover") if isinstance(payload.get("cover"), dict) else {}
-    recomm = payload.get("recomm") if isinstance(payload.get("recomm"), dict) else {}
-    stock = payload.get("stock") if isinstance(payload.get("stock"), dict) else {}
-    base_quote = stock.get("baseQuote") if isinstance(stock.get("baseQuote"), dict) else {}
+    cover = _dict_or(payload.get("cover"))
+    recomm = _dict_or(payload.get("recomm"))
+    target_rate = recomm.get("TARGETPRICE_RATE")
+    stock = _dict_or(payload.get("stock"))
+    base_quote = _dict_or(stock.get("baseQuote"))
     eps_by_year = {
         k[4:]: _optional_float(v)
         for k, v in cover.items()
@@ -535,9 +544,7 @@ def _normalize_stock_expectation(stkcode: str, payload: dict[str, Any]) -> dict[
         "price": _optional_float(base_quote.get("price") or cover.get("PRICE")),
         "target_price": _optional_float(recomm.get("TARGETPRICE")),
         "target_upside_pct": (
-            round(float(recomm["TARGETPRICE_RATE"]) * 100.0, 2)
-            if isinstance(recomm.get("TARGETPRICE_RATE"), (int, float))
-            else None
+            round(float(target_rate) * 100.0, 2) if isinstance(target_rate, (int, float)) else None
         ),
         "rating_score": _optional_float(recomm.get("RECOMMVALUE")),
         "rating_code": _optional_int(recomm.get("RECOMMFORECAST")),
@@ -556,10 +563,8 @@ def _normalize_stock_expectation(stkcode: str, payload: dict[str, Any]) -> dict[
 
 
 def _normalize_stock_graph(stock_name: str, payload: dict[str, Any], limit: int) -> dict[str, Any]:
-    nodes_raw = payload.get("nodes") if isinstance(payload.get("nodes"), list) else []
-    rels_raw = (
-        payload.get("relationships") if isinstance(payload.get("relationships"), list) else []
-    )
+    nodes_raw = _list_or_empty(payload.get("nodes"))
+    rels_raw = _list_or_empty(payload.get("relationships"))
     node_by_id: dict[str, dict[str, Any]] = {}
     for n in nodes_raw:
         if isinstance(n, dict) and n.get("id") is not None:
@@ -579,7 +584,7 @@ def _normalize_stock_graph(stock_name: str, payload: dict[str, Any], limit: int)
         rel_type = str(rel.get("type") or "OTHER").upper()
         bucket = rel_type if rel_type in grouped else "OTHER"
         target_node = node_by_id.get(str(rel.get("target") or ""), {})
-        props = rel.get("properties") if isinstance(rel.get("properties"), dict) else {}
+        props = _dict_or(rel.get("properties"))
         name = _strip_html(
             target_node.get("name") or props.get("companyName") or target_node.get("allName") or ""
         )
@@ -621,12 +626,12 @@ def _normalize_stock_graph(stock_name: str, payload: dict[str, Any], limit: int)
 
 
 def _normalize_product_stocks(payload: dict[str, Any], limit: int) -> list[dict[str, Any]]:
-    stocks = payload.get("STOCKS") if isinstance(payload.get("STOCKS"), list) else []
+    stocks = _list_or_empty(payload.get("STOCKS"))
     rows: list[dict[str, Any]] = []
     for item in stocks[:limit]:
         if not isinstance(item, dict):
             continue
-        quote = item.get("quote") if isinstance(item.get("quote"), dict) else {}
+        quote = _dict_or(item.get("quote"))
         rows.append(
             {
                 "stock_code": str(item.get("id") or item.get("key") or "").strip(),
@@ -642,7 +647,7 @@ def _normalize_product_stocks(payload: dict[str, Any], limit: int) -> list[dict[
 
 
 def _normalize_hot_products(payload: dict[str, Any], limit: int) -> list[dict[str, Any]]:
-    items = payload.get("searchs") if isinstance(payload.get("searchs"), list) else []
+    items = _list_or_empty(payload.get("searchs"))
     rows: list[dict[str, Any]] = []
     for item in items[:limit]:
         if not isinstance(item, dict):
@@ -665,7 +670,7 @@ def _normalize_hot_products(payload: dict[str, Any], limit: int) -> list[dict[st
 
 
 def _normalize_charts(payload: dict[str, Any], limit: int) -> list[dict[str, Any]]:
-    items = payload.get("data") if isinstance(payload.get("data"), list) else []
+    items = _list_or_empty(payload.get("data"))
     rows: list[dict[str, Any]] = []
     for item in items[:limit]:
         if not isinstance(item, dict):
@@ -701,8 +706,8 @@ def _normalize_charts(payload: dict[str, Any], limit: int) -> list[dict[str, Any
 
 
 def _normalize_morning_reports(payload: dict[str, Any], limit: int) -> list[dict[str, Any]]:
-    data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
-    items = data.get("reports") if isinstance(data.get("reports"), list) else []
+    data = _dict_or(payload.get("data"), payload)
+    items = _list_or_empty(data.get("reports"))
     rows: list[dict[str, Any]] = []
     for item in items[:limit]:
         if not isinstance(item, dict):
@@ -752,9 +757,7 @@ def _normalize_analyst_bundle(
     limit: int,
 ) -> dict[str, Any]:
     analyst_raw = (
-        stocks_payload.get("analyst")
-        if isinstance(stocks_payload, dict) and isinstance(stocks_payload.get("analyst"), dict)
-        else {}
+        _dict_or(stocks_payload.get("analyst")) if isinstance(stocks_payload, dict) else {}
     )
     stocks_list_raw: list[Any] = []
     if isinstance(stocks_payload, dict):
@@ -811,11 +814,7 @@ def _normalize_analyst_bundle(
 
     reports_raw: list[Any] = []
     if isinstance(reports_payload, dict):
-        res_obj = (
-            reports_payload.get("result")
-            if isinstance(reports_payload.get("result"), dict)
-            else reports_payload
-        )
+        res_obj = _dict_or(reports_payload.get("result"), reports_payload)
         if isinstance(res_obj.get("reports"), list):
             reports_raw = res_obj["reports"]
     covered_reports = [
@@ -845,7 +844,7 @@ def _normalize_analyst_bundle(
 
 
 def _normalize_rights(payload: dict[str, Any]) -> dict[str, Any]:
-    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    data = _dict_or(payload.get("data"))
     brokers: list[dict[str, Any]] = []
     for group in data.values():
         if not isinstance(group, list):
@@ -892,14 +891,12 @@ def _normalize_news_detail(doc_id: str, payload: dict[str, Any]) -> dict[str, An
 
 
 def _normalize_meeting_detail(doc_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    data = _dict_or(payload.get("data"), payload)
     if not isinstance(data, dict):
         raise ProviderError("vendor_schema_invalid")
-    meeting = data.get("meeting") if isinstance(data.get("meeting"), dict) else data
-    person_list = (
-        data.get("personSummaryList") if isinstance(data.get("personSummaryList"), list) else []
-    )
-    entity_list = data.get("entityList") if isinstance(data.get("entityList"), list) else []
+    meeting = _dict_or(data.get("meeting"), data)
+    person_list = _list_or_empty(data.get("personSummaryList"))
+    entity_list = _list_or_empty(data.get("entityList"))
 
     title = _strip_html(
         meeting.get("name") or meeting.get("title") or meeting.get("meetingTitle") or ""

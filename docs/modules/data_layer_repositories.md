@@ -8,6 +8,8 @@
 
 ## Design Rules
 
+Filter timestamps and JSON flags as SQL expressions. Keep `ColumnElement` on query operands and `Row` on grouped PDF and processed-item counts. The repository converts result rows to the existing public dictionaries.
+
 - Repository pattern for consistent data access
 - Keep business logic out of repositories
 - Use explicit transaction boundaries

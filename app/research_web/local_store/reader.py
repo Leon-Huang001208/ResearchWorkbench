@@ -1450,11 +1450,8 @@ class LocalDataReader:
 
         start_d = normalize_date_str(params.get("start_date")) if params.get("start_date") else None
         end_d = normalize_date_str(params.get("end_date")) if params.get("end_date") else None
-        as_of_day = (
-            parse_utc_datetime(query.as_of).astimezone(_SHANGHAI_TZ).date().isoformat()
-            if query.as_of is not None
-            else None
-        )
+        as_of_dt = parse_utc_datetime(query.as_of)
+        as_of_day = as_of_dt.astimezone(_SHANGHAI_TZ).date().isoformat() if as_of_dt else None
 
         # Asset type mapping in bars_daily_raw (unary + forces SQLite to use PRIMARY KEY (symbol, trade_date))
         if asset_type == "stock":
@@ -1695,11 +1692,8 @@ class LocalDataReader:
     ) -> LocalReadThroughPlan | None:
         cap = query.capability
         params = query.parameters
-        as_of_day = (
-            parse_utc_datetime(query.as_of).astimezone(_SHANGHAI_TZ).date().isoformat()
-            if query.as_of is not None
-            else None
-        )
+        as_of_dt = parse_utc_datetime(query.as_of)
+        as_of_day = as_of_dt.astimezone(_SHANGHAI_TZ).date().isoformat() if as_of_dt else None
 
         if cap == "trading_calendar":
             market = str(params.get("market", "CN")).strip().upper() or "CN"
@@ -1742,7 +1736,7 @@ class LocalDataReader:
                 provider_total=len(out_rows),
                 pagination_complete=True,
                 fields={"is_trading_day": {"unit": "boolean", "currency": None}},
-                as_of=max((r["date"] for r in out_rows), default=None),
+                as_of=max((str(r["trade_date"]) for r in rows_db), default=None),
                 raw_bytes=sum(len(b) for b in raw_bytes),
                 provider_id=mapped_source,
                 metadata={
@@ -1882,7 +1876,7 @@ class LocalDataReader:
                 provider_total=len(out_rows),
                 pagination_complete=True,
                 fields={},
-                as_of=max((r["report_period"] for r in out_rows), default=None),
+                as_of=max((str(r["business_date"]) for r in rows_db), default=None),
                 raw_bytes=sum(len(b) for b in raw_bytes),
                 provider_id=mapped_source,
                 metadata=metadata,

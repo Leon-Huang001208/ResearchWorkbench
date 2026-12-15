@@ -124,7 +124,8 @@ def extract_mcp_payload(response: dict[str, Any]) -> dict[str, Any]:
 
 def _extract_rows(payload: dict[str, Any]) -> tuple[list[dict[str, Any]], int | None, bool]:
     """Normalize heterogeneous GJ-Research capability responses into row lists."""
-    envelope = payload.get("result") if isinstance(payload.get("result"), dict) else payload
+    result = payload.get("result")
+    envelope = result if isinstance(result, dict) else payload
     data = envelope.get("data", envelope)
     if isinstance(data, list):
         rows = [item if isinstance(item, dict) else {"value": item} for item in data]
@@ -397,7 +398,7 @@ def _build_capability_call(query: Any) -> tuple[str, dict[str, Any], dict[str, A
             if str(series or "").lower().startswith(("us_", "global_"))
             else "cn_macro_indicator_data"
         )
-        cap_args: dict[str, Any] = {
+        cap_args = {
             "query_type": "table",
             "table": table,
             "fields": ["*"],

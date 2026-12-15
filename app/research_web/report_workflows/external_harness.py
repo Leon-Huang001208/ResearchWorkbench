@@ -18,7 +18,7 @@ import time
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -101,6 +101,18 @@ def _normalize_step_channels(raw: Any) -> list[str]:
     return seen[:8]
 
 
+class _BlockPayload(TypedDict):
+    id: str
+    title: str
+    kind: str
+    required: bool
+    source_refs: list[str]
+
+
+def _config_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _sanitize_custom_steps(steps: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     cleaned: list[dict[str, Any]] = []
     for idx, raw in enumerate(steps or [], 1):
@@ -167,7 +179,8 @@ def compute_next_run(schedule: dict[str, Any], now: datetime) -> str | None:
         return target.astimezone(UTC).isoformat()
 
     if kind == "weekly":
-        weekday = int(schedule.get("weekday") if schedule.get("weekday") is not None else 4)
+        raw_weekday = schedule.get("weekday")
+        weekday = int(raw_weekday if raw_weekday is not None else 4)
         target = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
         target += timedelta(days=(weekday - target.weekday()) % 7)
         if target <= local:
@@ -320,34 +333,34 @@ class ExternalHarnessCoordinator:
 
         policy_map: dict[str, dict[str, Any]] = {}
         workbook_policies_detail: list[dict[str, Any]] = []
-        for pol in manifest.workbook_policies:
-            providers = [p.provider.value for p in pol.providers]
+        for policy in manifest.workbook_policies:
+            providers = [p.provider.value for p in policy.providers]
             provider_labels = [_PROVIDER_CHANNEL_LABELS.get(p, p) for p in providers] or [
                 "无需插件"
             ]
-            req_cells = list(pol.required_cells or [])
+            req_cells = list(policy.required_cells or [])
             entry = {
-                "workbook": pol.workbook,
-                "name": Path(pol.workbook).name,
+                "workbook": policy.workbook,
+                "name": Path(policy.workbook).name,
                 "providers": providers,
                 "provider_labels": provider_labels,
                 "required_cell_count": len(req_cells),
                 "sheet_groups": _summarize_cell_groups(req_cells),
-                "required_date_cell": pol.required_date_cell,
-                "max_age_days": pol.max_age_days,
-                "stability_checks": pol.stability_checks,
-                "timeout_seconds": pol.timeout_seconds,
+                "required_date_cell": policy.required_date_cell,
+                "max_age_days": policy.max_age_days,
+                "stability_checks": policy.stability_checks,
+                "timeout_seconds": policy.timeout_seconds,
             }
-            policy_map[pol.workbook] = entry
+            policy_map[policy.workbook] = entry
             workbook_policies_detail.append(entry)
 
         # Parse report_config.yaml rich charts / tables / placeholders / constraints
         charts_list: list[dict[str, Any]] = []
-        raw_charts = report_cfg.get("charts") if isinstance(report_cfg.get("charts"), dict) else {}
+        raw_charts = _config_dict(report_cfg.get("charts"))
         for cid, cfg in raw_charts.items():
             if not isinstance(cfg, dict) or cfg.get("enabled") is False:
                 continue
-            src_data = cfg.get("source_data") if isinstance(cfg.get("source_data"), dict) else {}
+            src_data = _config_dict(cfg.get("source_data"))
             series_names = [
                 str(s.get("name") or s.get("column") or "").strip()
                 for s in (src_data.get("series") or [])
@@ -383,11 +396,11 @@ class ExternalHarnessCoordinator:
                     )
 
         tables_list: list[dict[str, Any]] = []
-        raw_tables = report_cfg.get("tables") if isinstance(report_cfg.get("tables"), dict) else {}
+        raw_tables = _config_dict(report_cfg.get("tables"))
         for tid, cfg in raw_tables.items():
             if not isinstance(cfg, dict) or cfg.get("enabled") is False:
                 continue
-            filt = cfg.get("filter") if isinstance(cfg.get("filter"), dict) else {}
+            filt = _config_dict(cfg.get("filter"))
             filter_summary = (
                 f"{filt.get('column')} = {filt.get('equals')}"
                 if filt.get("column") and filt.get("equals") is not None
@@ -417,24 +430,16 @@ class ExternalHarnessCoordinator:
                         }
                     )
 
-        raw_placeholders = (
-            report_cfg.get("placeholders")
-            if isinstance(report_cfg.get("placeholders"), dict)
-            else {}
-        )
+        raw_placeholders = _config_dict(report_cfg.get("placeholders"))
         narratives_list: list[dict[str, Any]] = []
         fields_list: list[dict[str, Any]] = []
         for blk in manifest.blocks:
             if blk.kind.value in {"chart", "table"}:
                 continue
-            ph = (
-                raw_placeholders.get(blk.title)
-                if isinstance(raw_placeholders.get(blk.title), dict)
-                else {}
-            )
+            ph = _config_dict(raw_placeholders.get(blk.title))
             ph_type = str(ph.get("type") or "")
             if ph_type == "field" or blk.kind.value == "workbook":
-                src = ph.get("source") if isinstance(ph.get("source"), dict) else {}
+                src = _config_dict(ph.get("source"))
                 fields_list.append(
                     {
                         "id": blk.id,
@@ -449,9 +454,9 @@ class ExternalHarnessCoordinator:
                 if mode == "data_template_plus_evidence_ai"
                 else ("证据检索写作" if mode == "evidence_ai" else "章节撰写")
             )
-            retr = ph.get("retrieval") if isinstance(ph.get("retrieval"), dict) else {}
+            retr = _config_dict(ph.get("retrieval"))
             keywords = [str(k) for k in (retr.get("keywords") or []) if str(k).strip()][:8]
-            ds = ph.get("data_source") if isinstance(ph.get("data_source"), dict) else {}
+            ds = _config_dict(ph.get("data_source"))
             narratives_list.append(
                 {
                     "id": blk.id,
@@ -466,20 +471,10 @@ class ExternalHarnessCoordinator:
                 }
             )
 
-        defaults_cfg = (
-            report_cfg.get("defaults") if isinstance(report_cfg.get("defaults"), dict) else {}
-        )
-        retr_cfg = (
-            defaults_cfg.get("retrieval") if isinstance(defaults_cfg.get("retrieval"), dict) else {}
-        )
-        rerank_cfg = (
-            defaults_cfg.get("rerank") if isinstance(defaults_cfg.get("rerank"), dict) else {}
-        )
-        validators_cfg = (
-            defaults_cfg.get("validators")
-            if isinstance(defaults_cfg.get("validators"), dict)
-            else {}
-        )
+        defaults_cfg = _config_dict(report_cfg.get("defaults"))
+        retr_cfg = _config_dict(defaults_cfg.get("retrieval"))
+        rerank_cfg = _config_dict(defaults_cfg.get("rerank"))
+        validators_cfg = _config_dict(defaults_cfg.get("validators"))
         constraints = [
             str(item).strip()
             for item in (defaults_cfg.get("generation_constraints") or [])
@@ -503,7 +498,8 @@ class ExternalHarnessCoordinator:
         )
 
         # Build rich ordered execution steps from workflow.yaml (or synthesize defaults)
-        raw_steps = workflow_doc.get("steps") if isinstance(workflow_doc.get("steps"), list) else []
+        steps_config = workflow_doc.get("steps")
+        raw_steps = steps_config if isinstance(steps_config, list) else []
         formats_upper = [fmt.value.upper() for fmt in manifest.delivery.formats]
         template_assets = [
             res.path
@@ -982,7 +978,7 @@ class ExternalHarnessCoordinator:
                             template_excerpts[res.path] = excerpt
                             budget -= len(excerpt)
 
-        blocks_payload = [
+        blocks_payload: list[_BlockPayload] = [
             {
                 "id": blk.id,
                 "title": blk.title,

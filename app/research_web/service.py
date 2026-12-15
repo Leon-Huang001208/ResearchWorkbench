@@ -13,7 +13,6 @@ import time
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
 
 from websockets.exceptions import WebSocketException
 
@@ -2502,8 +2501,8 @@ class ResearchService(ModelProfilesMixin):
             ),
         }
         if tool_name == "rwb_query_latest_cls_news":
-            cls = next((item for item in catalog["sources"] if item["id"] == "cls"), {})
-            if not cls.get("readiness", {}).get("callable"):
+            cls = next((item for item in catalog["sources"] if item["id"] == "cls"), None)
+            if cls is None or not cls.get("readiness", {}).get("callable"):
                 scope.update(status="unavailable", admitted=False)
                 scope["missing"].append({"code": "data_source_unavailable"})
         allowed_sources = self.store.session(sid).get("source_scope", ["datahub", "web", "uploads"])
@@ -2584,7 +2583,7 @@ class ResearchService(ModelProfilesMixin):
                 from .resources.research_report import required_report_formats
                 from .resources.research_report_plan import required_body_target
 
-                scope["report_context"] = {
+                report_context: dict[str, object] = {
                     "task_id": contract["task_id"],
                     "contract_sha256": contract["sha256"],
                     "as_of": contract["as_of"],
@@ -2599,10 +2598,11 @@ class ResearchService(ModelProfilesMixin):
                 calculation_policy = company_calculation_policy(self.store, sid, contract)
                 if calculation_policy is not None:
                     trusted_context(self, sid)
-                    scope["report_context"]["calculation_policy"] = calculation_policy
+                    report_context["calculation_policy"] = calculation_policy
                 body_target = required_body_target(contract)
                 if body_target is not None:
-                    cast(dict[str, object], scope["report_context"])["body_target"] = body_target
+                    report_context["body_target"] = body_target
+                scope["report_context"] = report_context
             scope["read_paths"] = [
                 f"resources/capabilities/{record['id']}/{record['version']}" for record in records
             ]

@@ -42,12 +42,47 @@ LEGACY_QA_TOOL_CAPABILITIES = {
 MAX_TOOL_CALLS = 48
 SOURCE_PAGE_CHARS = 12_000
 SOURCE_PAGE_JSON_LIMIT = 23_000
+_REPORT_TITLE = {"type": "string", "minLength": 1, "maxLength": 200}
+_REPORT_SECTION_FIELDS: dict[str, dict[str, object]] = {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,80}$"},
+    "heading": {"type": "string", "minLength": 1, "maxLength": 200},
+    "evidence_ids": {
+        "type": "array",
+        "maxItems": 40,
+        "items": {"type": "string", "minLength": 1, "maxLength": 200},
+        "description": "已观测证据 ID；无可用业务观测时使用空数组。",
+    },
+    "requirement_ids": {
+        "type": "array",
+        "minItems": 1,
+        "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,80}$"},
+    },
+    "source_ids": {
+        "type": "array",
+        "items": {
+            "type": "string",
+            "pattern": "^(?:file|web|dataset):[A-Za-z0-9_-]{1,80}$",
+        },
+        "description": "已绑定文档的准确来源 ID，系统原样呈现来源元数据。",
+    },
+    "analysis": {
+        "type": "string",
+        "maxLength": 10000,
+        "description": "可选定性正文；只有来源元数据时省略。数值须用 fact/formula 引用。",
+    },
+}
+_REPORT_MISSING = {
+    "type": "array",
+    "maxItems": 100,
+    "items": {"type": "string", "minLength": 1, "maxLength": 10000},
+    "description": "仅列未满足本轮冻结要求的资料缺口，使用定性文字，不复制日期、URL、数字或算式；范围外事项不列为缺口，无本轮缺口时使用空数组。",
+}
 REPORT_PLAN_SCHEMA = {
     "type": "object",
     "required": ["title", "sections", "missing"],
     "additionalProperties": False,
     "properties": {
-        "title": {"type": "string", "minLength": 1, "maxLength": 200},
+        "title": _REPORT_TITLE,
         "sections": {
             "type": "array",
             "minItems": 1,
@@ -56,42 +91,10 @@ REPORT_PLAN_SCHEMA = {
                 "type": "object",
                 "required": ["id", "heading", "evidence_ids", "requirement_ids"],
                 "additionalProperties": False,
-                "properties": {
-                    "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,80}$"},
-                    "heading": {"type": "string", "minLength": 1, "maxLength": 200},
-                    "evidence_ids": {
-                        "type": "array",
-                        "maxItems": 40,
-                        "items": {"type": "string", "minLength": 1, "maxLength": 200},
-                        "description": "已观测证据 ID；无可用业务观测时使用空数组。",
-                    },
-                    "requirement_ids": {
-                        "type": "array",
-                        "minItems": 1,
-                        "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,80}$"},
-                    },
-                    "source_ids": {
-                        "type": "array",
-                        "items": {
-                            "type": "string",
-                            "pattern": "^(?:file|web|dataset):[A-Za-z0-9_-]{1,80}$",
-                        },
-                        "description": "已绑定文档的准确来源 ID，系统原样呈现来源元数据。",
-                    },
-                    "analysis": {
-                        "type": "string",
-                        "maxLength": 10000,
-                        "description": "可选定性正文；只有来源元数据时省略。数值须用 fact/formula 引用。",
-                    },
-                },
+                "properties": _REPORT_SECTION_FIELDS,
             },
         },
-        "missing": {
-            "type": "array",
-            "maxItems": 100,
-            "items": {"type": "string", "minLength": 1, "maxLength": 10000},
-            "description": "仅列未满足本轮冻结要求的资料缺口，使用定性文字，不复制日期、URL、数字或算式；范围外事项不列为缺口，无本轮缺口时使用空数组。",
-        },
+        "missing": _REPORT_MISSING,
         "calculations": {
             "type": "array",
             "maxItems": 16,
@@ -193,7 +196,7 @@ METADATA_REPORT_PLAN_SCHEMA = {
     "required": ["title", "sections", "missing"],
     "additionalProperties": False,
     "properties": {
-        "title": REPORT_PLAN_SCHEMA["properties"]["title"],
+        "title": _REPORT_TITLE,
         "sections": {
             "type": "array",
             "minItems": 1,
@@ -204,15 +207,11 @@ METADATA_REPORT_PLAN_SCHEMA = {
                 "additionalProperties": False,
                 "properties": {
                     **{
-                        key: REPORT_PLAN_SCHEMA["properties"]["sections"]["items"]["properties"][
-                            key
-                        ]
+                        key: _REPORT_SECTION_FIELDS[key]
                         for key in ("id", "heading", "requirement_ids")
                     },
                     "source_ids": {
-                        **REPORT_PLAN_SCHEMA["properties"]["sections"]["items"]["properties"][
-                            "source_ids"
-                        ],
+                        **_REPORT_SECTION_FIELDS["source_ids"],
                         "minItems": 1,
                     },
                     "evidence_ids": {
@@ -224,7 +223,7 @@ METADATA_REPORT_PLAN_SCHEMA = {
                 },
             },
         },
-        "missing": REPORT_PLAN_SCHEMA["properties"]["missing"],
+        "missing": _REPORT_MISSING,
     },
 }
 METADATA_REPORT_GUIDANCE = (

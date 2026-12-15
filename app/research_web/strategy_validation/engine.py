@@ -86,6 +86,7 @@ def run_validation(dataset_dir: Path, config: dict) -> tuple[dict, Iterable[dict
     }
     summaries, event_batches = [], []
     bootstrap_by_trials = {}
+    rule: dict[str, object]
     for rule_id in rules:
         if rule_id == "volume_stall":
             trials = spec["bootstrap_trials"]

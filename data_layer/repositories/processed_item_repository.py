@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from typing import Dict, Optional
 
-from sqlalchemy import and_, func
+from sqlalchemy import ColumnElement, Row, and_, func
 from sqlalchemy.orm import Session
 
 from core.observability import get_logger
@@ -68,13 +68,14 @@ def get_processed_stats(
         query = query.filter(ProcessedItemV1DB.source_type == source_type)
 
     if since:
-        query = query.filter(ProcessedItemV1DB.first_seen_at >= since)
+        first_seen: ColumnElement[datetime] = ProcessedItemV1DB.first_seen_at
+        query = query.filter(first_seen >= since)
 
     total = query.count()
 
     # 按来源类型分组统计
     if not source_type:
-        type_stats = (
+        type_stats: list[Row[str, int]] = (
             db.query(ProcessedItemV1DB.source_type, func.count(ProcessedItemV1DB.item_id))
             .group_by(ProcessedItemV1DB.source_type)
             .all()
@@ -89,13 +90,14 @@ def get_processed_stats(
 def get_processed_stats_by_day(db: Session, source_type: str, days: int = 7) -> list[dict]:
     """按天获取处理统计"""
     since = datetime.utcnow() - timedelta(days=days)
+    first_seen: ColumnElement[datetime] = ProcessedItemV1DB.first_seen_at
 
     items = (
         db.query(ProcessedItemV1DB)
         .filter(
             and_(
                 ProcessedItemV1DB.source_type == source_type,
-                ProcessedItemV1DB.first_seen_at >= since,
+                first_seen >= since,
             )
         )
         .all()
