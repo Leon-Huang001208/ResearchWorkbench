@@ -19,6 +19,8 @@ from core.observability import get_logger
 
 from .projection import merge_event_records
 from .runtime_auth import RuntimeAuthFileError, read_runtime_auth_record
+from .runtime_protocol import ResearchRuntimeClient as ResearchRuntimeClient
+from .runtime_protocol import RuntimeCapabilities as RuntimeCapabilities
 
 if TYPE_CHECKING:
     from .maintenance import MaintenanceGate
@@ -106,6 +108,8 @@ def _runtime_metadata(path: Path, authority: str) -> dict[str, str]:
 class ExternalExecutionClient:
     """Service-only host boundary with no native transport."""
 
+    supports_embedded_execution: bool = False
+
     if TYPE_CHECKING:
         maintenance: MaintenanceGate | None
 
@@ -122,6 +126,8 @@ class ExternalExecutionClient:
 
 class DSHClient:
     """Translate the stable Workbench call surface to slash-namespaced Typert RPC."""
+
+    supports_embedded_execution: bool = True
 
     if TYPE_CHECKING:
         maintenance: MaintenanceGate | None

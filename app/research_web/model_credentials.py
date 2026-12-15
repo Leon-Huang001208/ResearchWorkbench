@@ -15,8 +15,9 @@ import os
 import re
 import secrets
 import sys
+from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from cryptography.fernet import Fernet
@@ -47,6 +48,27 @@ def docker_backend(root: Path, key_root: Path, instance: str):
     from app.research_web.credential_backend import EncryptedModelCredentialBackend
 
     return EncryptedModelCredentialBackend(root, key_root, instance)
+
+
+def resolve_runtime_credential_context(
+    default_root: Path,
+    env: Mapping[str, str] | None = None,
+) -> tuple[Path, Any]:
+    """Resolve `(root, backend)` for L2 AI model credential lookup without duplicating env rules."""
+    source = os.environ if env is None else env
+    if source.get("RWB_MODEL_BACKEND") == "docker-encrypted":
+        root = Path("/run/rwb-secrets")
+        instance_id = source.get("RWB_MODEL_INSTANCE_ID", "")
+        if not instance_id:
+            raise ValueError("model_credential_binding_invalid")
+        backend = docker_backend(root / "models", Path("/run/rwb-model-key"), instance_id)
+        return root, backend
+    if source.get("RWB_DSH_STAGED") == "1":
+        if source.get("RESEARCH_CREDENTIAL_HOME") != "/run/rwb-secrets/private":
+            raise ValueError("model_credential_binding_invalid")
+        root = Path("/run/rwb-secrets")
+        return root, DockerModelStore("/run/rwb-secrets/private")
+    return default_root, None
 
 
 def initialize_docker_store(root: Path, key_root: Path, instance: str) -> None:
