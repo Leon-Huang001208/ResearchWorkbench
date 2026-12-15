@@ -1,8 +1,8 @@
-from typing import Any, Dict, List, Optional, cast
+import builtins
+from typing import Any, cast
 
-from sqlalchemy import ColumnElement, Text
-from sqlalchemy import cast as sql_cast
-from sqlalchemy import false, func
+import sqlalchemy as sa
+from sqlalchemy import ColumnElement, Text, false, func
 
 from core.contracts import CanonicalEvent
 from core.interfaces import EventRepository
@@ -18,7 +18,7 @@ class EventRepositoryImpl(BaseRepository, EventRepository):
 
     def _to_domain(self, model: CanonicalEventModel) -> CanonicalEvent:
         """转换为领域模型"""
-        payload: Dict[str, Any] = dict(model.payload) if model.payload else {}
+        payload: dict[str, Any] = dict(model.payload) if model.payload else {}
         return CanonicalEvent(
             event_id=model.event_id,
             event_type=model.event_type,
@@ -121,12 +121,12 @@ class EventRepositoryImpl(BaseRepository, EventRepository):
         logger.debug("event saved", event_id=entity.event_id)
         return self._to_domain(model)
 
-    def get(self, id: str) -> Optional[CanonicalEvent]:
+    def get(self, id: str) -> CanonicalEvent | None:
         """根据 ID 获取事件"""
         model = self.db.query(CanonicalEventModel).filter_by(event_id=id).first()
         return self._to_domain(model) if model else None
 
-    def list(self, limit: int = 100, offset: int = 0) -> List[CanonicalEvent]:
+    def list(self, limit: int = 100, offset: int = 0) -> list[CanonicalEvent]:
         """列出事件"""
         models = self.db.query(CanonicalEventModel).limit(limit).offset(offset).all()
         return [self._to_domain(m) for m in models]
@@ -136,13 +136,13 @@ class EventRepositoryImpl(BaseRepository, EventRepository):
         count = self.db.query(CanonicalEventModel).filter_by(event_id=id).delete()
         return int(count) > 0
 
-    def get_by_entity(self, entity_id: str) -> List[CanonicalEvent]:
+    def get_by_entity(self, entity_id: str) -> builtins.list[CanonicalEvent]:
         """获取关联到某实体的事件"""
-        payload_text = sql_cast(CanonicalEventModel.payload, Text)
+        payload_text = sa.cast(CanonicalEventModel.payload, Text)
         models = self.db.query(CanonicalEventModel).filter(payload_text.contains(entity_id)).all()
         results = []
         for m in models:
-            payload: Dict[str, Any] = dict(m.payload) if m.payload else {}
+            payload: dict[str, Any] = dict(m.payload) if m.payload else {}
             entities = payload.get("entities", [])
             for e in entities:
                 if e.get("entity_id") == entity_id:
@@ -150,7 +150,7 @@ class EventRepositoryImpl(BaseRepository, EventRepository):
                     break
         return results
 
-    def get_by_time_range(self, start: str, end: str) -> List[CanonicalEvent]:
+    def get_by_time_range(self, start: str, end: str) -> builtins.list[CanonicalEvent]:
         """获取时间范围内的事件"""
         from datetime import datetime
 
@@ -172,32 +172,36 @@ class EventRepositoryImpl(BaseRepository, EventRepository):
         )
         return [self._to_domain(m) for m in models]
 
-    def get_pending_review(self) -> List[CanonicalEvent]:
+    def get_pending_review(self) -> builtins.list[CanonicalEvent]:
         """获取待审核的事件"""
         models = self.db.query(CanonicalEventModel).filter_by(reviewer_status="pending").all()
         return [self._to_domain(m) for m in models]
 
-    def list_by_status(self, status: str, limit: int = 100) -> List[CanonicalEvent]:
+    def list_by_status(self, status: str, limit: int = 100) -> builtins.list[CanonicalEvent]:
         """根据审核状态列出事件"""
         models = (
             self.db.query(CanonicalEventModel).filter_by(reviewer_status=status).limit(limit).all()
         )
         return [self._to_domain(m) for m in models]
 
-    def list_by_event_type(self, event_type: str, limit: int = 100) -> List[CanonicalEvent]:
+    def list_by_event_type(
+        self, event_type: str, limit: int = 100
+    ) -> builtins.list[CanonicalEvent]:
         """根据事件类型列出事件"""
         models = (
             self.db.query(CanonicalEventModel).filter_by(event_type=event_type).limit(limit).all()
         )
         return [self._to_domain(m) for m in models]
 
-    def list_by_impacted_symbol(self, symbol: str, limit: int = 100) -> List[CanonicalEvent]:
+    def list_by_impacted_symbol(
+        self, symbol: str, limit: int = 100
+    ) -> builtins.list[CanonicalEvent]:
         """根据影响股票列出事件"""
-        payload_text = sql_cast(CanonicalEventModel.payload, Text)
+        payload_text = sa.cast(CanonicalEventModel.payload, Text)
         models = self.db.query(CanonicalEventModel).filter(payload_text.contains(symbol)).all()
         results = []
         for m in models:
-            payload: Dict[str, Any] = dict(m.payload) if m.payload else {}
+            payload: dict[str, Any] = dict(m.payload) if m.payload else {}
             impacted_symbols = payload.get("impacted_symbols", [])
             if symbol in impacted_symbols:
                 results.append(self._to_domain(m))
@@ -205,7 +209,7 @@ class EventRepositoryImpl(BaseRepository, EventRepository):
                     break
         return results
 
-    def list_approved_pending_signal(self, limit: int = 100) -> List[CanonicalEvent]:
+    def list_approved_pending_signal(self, limit: int = 100) -> builtins.list[CanonicalEvent]:
         """列出已批准且尚未自动生成信号的事件。"""
         signal_generated: ColumnElement[bool] = CanonicalEventModel.payload[
             "signal_generated"

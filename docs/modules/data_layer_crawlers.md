@@ -318,3 +318,7 @@ When files in this module change, check:
 
 - `connectors/` — 连接器实现通过 Wrapper-first 策略委托本模块的适配器（如 `CLSDocumentConnector` → `CLSAdapter`）。当前调度和 CLI 的统一入口是 Connector；`data_layer/adapters/` 只保留为连接器内部委托层和少量 legacy 调用层。
 - `core/connectors/` — 连接器抽象基类和注册表
+
+### 知丘配置读取
+
+配置文件成功解析后才进入进程缓存。缺少 YAML 依赖时返回空配置，读取或解析失败时记录固定事件 `zhiqiu_config_read_failed`，不输出配置内容。

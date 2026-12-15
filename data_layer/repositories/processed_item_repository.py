@@ -1,7 +1,6 @@
 """Processed Item Repository — 已处理项目仓储"""
 
-from datetime import datetime, timedelta
-from typing import Dict, Optional
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import ColumnElement, Row, and_, func
 from sqlalchemy.orm import Session
@@ -48,7 +47,7 @@ def add_processed_item(db: Session, item: ProcessedItemV1DB) -> ProcessedItemV1D
 
 
 def get_recent_processed(
-    db: Session, source_type: str, source_name: Optional[str] = None, limit: int = 100
+    db: Session, source_type: str, source_name: str | None = None, limit: int = 100
 ) -> list[ProcessedItemV1DB]:
     """获取最近处理的项目"""
     query = db.query(ProcessedItemV1DB).filter(ProcessedItemV1DB.source_type == source_type)
@@ -59,7 +58,7 @@ def get_recent_processed(
 
 
 def get_processed_stats(
-    db: Session, source_type: Optional[str] = None, since: Optional[datetime] = None
+    db: Session, source_type: str | None = None, since: datetime | None = None
 ) -> dict:
     """获取处理统计"""
     query = db.query(ProcessedItemV1DB)
@@ -89,7 +88,7 @@ def get_processed_stats(
 
 def get_processed_stats_by_day(db: Session, source_type: str, days: int = 7) -> list[dict]:
     """按天获取处理统计"""
-    since = datetime.utcnow() - timedelta(days=days)
+    since = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=days)
     first_seen: ColumnElement[datetime] = ProcessedItemV1DB.first_seen_at
 
     items = (
@@ -104,7 +103,7 @@ def get_processed_stats_by_day(db: Session, source_type: str, days: int = 7) -> 
     )
 
     # 简单的按天聚合
-    stats: Dict[str, int] = {}
+    stats: dict[str, int] = {}
     for item in items:
         day = item.first_seen_at.date().isoformat()
         stats[day] = stats.get(day, 0) + 1
