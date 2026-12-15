@@ -28,6 +28,20 @@ def test_context_summary_is_compact_and_complete() -> None:
     )
     assert "AGENTS.md" in summary["coreDocSizes"]
     assert "docs/CONTEXT_INDEX.md" in summary["coreDocSizes"]
+    assert summary["deliveryStage"]["deliveryPlatform"] == "macos-native"
+
+    # Every catalog path/doc/test must actually exist in the repository
+    for sub, info in summary["subsystems"].items():
+        for rel in (*info["paths"], *info["docs"], *info["tests"]):
+            assert (REPO_ROOT / rel).exists(), f"Missing catalog path in {sub}: {rel}"
+
+
+def test_missing_or_malformed_stage_json_degrades_gracefully(tmp_path: Path) -> None:
+    (tmp_path / ".agents").mkdir(parents=True)
+    (tmp_path / ".agents/research-web-stage.json").write_text("{not valid json", encoding="utf-8")
+    summary = build_context_summary(tmp_path)
+    assert summary["deliveryStage"]["deliveryPlatform"] == "unknown"
+    assert summary["deliveryStage"]["dockerVerification"] is False
 
 
 def test_topic_query_matches_expected_subsystems_and_rejects_empty() -> None:

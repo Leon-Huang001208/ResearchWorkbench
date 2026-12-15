@@ -1,8 +1,8 @@
 """Fast, deterministic context-recovery CLI for new AI coding sessions (Phase 7 Batch 4E).
 
-Reads authoritative repository metadata (stage, doc governance, architecture map,
-layer boundaries) and emits a compact (<4 KB) structured summary or topic-scoped
-slice so new sessions do not have to load 500+ KB of append-only historical logs.
+Reads authoritative repository metadata (stage, doc governance, architecture map)
+and emits a compact (<8 KB) structured summary or topic-scoped slice so new
+sessions do not have to load 500+ KB of append-only historical logs.
 """
 
 from __future__ import annotations
@@ -19,19 +19,13 @@ log = logging.getLogger(__name__)
 SUBSYSTEM_CATALOG: dict[str, dict[str, Any]] = {
     "core": {
         "paths": [
-            "core/symbols.py",
-            "core/performance.py",
-            "core/units.py",
-            "core/pit_time.py",
             "core/financial_history.py",
             "core/roe_history.py",
+            "core/observability/",
         ],
-        "docs": [
-            "docs/research-web-history-replay.md",
-            "docs/architecture/research-web/layer-boundaries.md",
-        ],
-        "tests": ["tests/unit/test_core_financial_primitives.py"],
-        "summary": "Pure-stdlib shared domain kernel (symbols, performance, units, PIT time, financial history, ROE).",
+        "docs": ["docs/research-web-history-replay.md"],
+        "tests": ["tests/research_web/test_phase4_skills_frameworks_audit.py"],
+        "summary": "Pure-stdlib shared domain kernel (financial history, ROE, observability).",
     },
     "datahub": {
         "paths": ["app/research_web/datahub/", "app/research_web/local_store/"],
@@ -156,7 +150,6 @@ SUBSYSTEM_CATALOG: dict[str, dict[str, Any]] = {
         "paths": [
             "scripts/ci_scope.py",
             "scripts/select_ci_pytest_shard.py",
-            "scripts/update_ci_pytest_weights.py",
             "scripts/git_safety.mjs",
             ".agents/project-constraints.mjs",
         ],
@@ -190,7 +183,7 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 def build_context_summary(repo_root: Path) -> dict[str, Any]:
-    """Build a compact (<4 KB) context recovery payload for a new AI coding session."""
+    """Build a compact (<8 KB) context recovery payload for a new AI coding session."""
     root = repo_root.resolve()
     stage = _read_json(root / ".agents/research-web-stage.json")
     doc_sizes: dict[str, dict[str, int]] = {}
@@ -204,13 +197,12 @@ def build_context_summary(repo_root: Path) -> dict[str, Any]:
         "schemaVersion": 1,
         "repoRoot": str(root),
         "deliveryStage": {
-            "phase": stage.get("phase") or stage.get("currentPhase") or "web-only",
-            "reopenedPlatforms": stage.get("reopenedPlatforms") or [],
+            "deliveryPlatform": stage.get("deliveryPlatform", "unknown"),
+            "deferredPlatforms": stage.get("deferredPlatforms", []),
+            "dockerVerification": bool(stage.get("dockerVerification", False)),
         },
         "fastStartCommands": {
             "testEnv": "python3 scripts/research_web_test_env.py --check --json",
-            "localDiffScope": "python3 scripts/ci_scope.py --local-diff --base master",
-            "layerCheck": "python3 scripts/check_layer_boundaries.py --project .",
             "docGovernance": "node scripts/check_documentation_governance.mjs --project .",
             "projectConstraints": "node .agents/project-constraints.mjs --project . --base <base-sha>",
             "pyIndexCheck": "python3 scripts/generate_py_file_index.py --check",
@@ -325,8 +317,21 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.json:
         sys.stdout.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+    elif args.hotspots:
+        for item in payload["hotspots"]:
+            sys.stdout.write(f"{item['lines']:6d} lines ({item['kb']:6.1f} KB)  {item['path']}\n")
+    elif args.topic is not None:
+        names = ", ".join(payload["matchedSubsystems"].keys()) or "none"
+        sys.stdout.write(
+            f"Topic '{payload['topic']}': subsystems=[{names}], "
+            f"authorities={len(payload['matchedAuthorities'])}\n"
+        )
     else:
-        sys.stdout.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+        stage = payload["deliveryStage"]
+        sys.stdout.write(
+            f"Research Workbench context: platform={stage['deliveryPlatform']} "
+            f"subsystems={len(payload['subsystems'])} coreDocs={len(payload['coreDocSizes'])}\n"
+        )
     return 0
 
 

@@ -21,7 +21,7 @@
 
 | 子系统 | 权威源码入口 | 对应文档 | 最小定点验证 |
 | --- | --- | --- | --- |
-| **L0 公共金融内核** | `core/{symbols,performance,units,pit_time,financial_history,roe_history}.py` | [历史回放](research-web-history-replay.md) | `pytest tests/unit/test_core_financial_primitives.py` |
+| **L0 公共金融内核** | `core/{financial_history,roe_history}.py`、`core/observability/` | [历史回放](research-web-history-replay.md) | `pytest tests/research_web/test_phase4_skills_frameworks_audit.py -k financial_history` |
 | **L1 DataHub & 本地仓** | `app/research_web/datahub/`、`local_store/` | [DataHub](research-web-datahub.md) | `pytest tests/research_web/test_v2_lake_dq_and_readthrough.py` |
 | **L1 离线 PIT 实证湖 & 指挥舱** | `research_engine/`、`app/research_web/pit_lake.py`、`pit_cockpit_routes.py` | [历史回放](research-web-history-replay.md) | `pytest tests/research_web/test_v3_pit_cockpit_ui.py tests/unit/test_v3_alpha_regime_and_decay.py` |
 | **L1 多用户个股估值试点** | `app/research_web/valuation.py`、`multiuser/{gateway,data_bridge}.py`、`scripts/rwb_data_bridge.py` | [API](architecture/research-web/04-api.md)、[安全验证](architecture/research-web/05-security-validation.md) | `pytest tests/research_web/test_asset_workspace.py tests/research_web/test_local_data_bridge.py` |
@@ -34,11 +34,9 @@
 ## 3. 每次交付的本地快环命令清单
 
 1. **查找共享测试 Python**：`python3 scripts/research_web_test_env.py --check --json`
-2. **基于当前 diff 选出最小测试范围**：`python3 scripts/ci_scope.py --local-diff --base master`
-3. **架构分层与依赖门禁**：`python3 scripts/check_layer_boundaries.py --project .`
-4. **刷新 Python 文件索引（新增/删改 `.py` 后）**：`python3 scripts/generate_py_file_index.py`
-5. **文档治理与项目约束门**：
+2. **刷新 Python 文件索引（新增/删改 `.py` 后）**：`python3 scripts/generate_py_file_index.py`
+3. **文档治理与项目约束门**：
    - `node scripts/check_documentation_governance.mjs --project .`
    - `node .agents/project-constraints.mjs --project . --base <base-sha>`
-6. **受管 Git 交付（macOS）**：
+4. **受管 Git 交付（macOS）**：
    - 建议先在功能工作树完成全部 lint/测试与独立评审，再一次性执行 `--prepare` → `--publish`，避免重复触发 WorkDisk 备份校验。

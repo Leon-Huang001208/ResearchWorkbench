@@ -29467,7 +29467,7 @@ Imports:
 Functions:
 - `_read_json`
 - `build_context_summary`
-  - Build a compact (<4 KB) context recovery payload for a new AI coding session.
+  - Build a compact (<8 KB) context recovery payload for a new AI coding session.
 - `query_topic`
   - Return a focused context slice matching `topic` across subsystems and authorities.
 - `find_large_file_hotspots`
