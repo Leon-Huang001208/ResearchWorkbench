@@ -189,12 +189,14 @@ def test_quant_r1_to_r10_audit_and_single_oos_release_gate(tmp_path: Path) -> No
 def _filing_store(tmp_path: Path) -> UnifiedStoreAdapter:
     db = tmp_path / "synthetic.sqlite3"
     with sqlite3.connect(db) as conn:
-        conn.execute("""CREATE TABLE financial_records_pit (
+        conn.execute(
+            """CREATE TABLE financial_records_pit (
             symbol TEXT DEFAULT '600001.SH', business_date TEXT DEFAULT '2025-12-31',
             report_type TEXT DEFAULT 'profit', metric_key TEXT DEFAULT 'parent_net_profit_ytd',
             source TEXT DEFAULT 'synthetic', pit_basis TEXT DEFAULT 'official_release',
             currency TEXT DEFAULT 'CNY', unit_scale TEXT DEFAULT 'yuan',
-            available_at TEXT, raw_json TEXT, net_profit REAL, value_num REAL)""")
+            available_at TEXT, raw_json TEXT, net_profit REAL, value_num REAL, eps_ttm REAL, cash_div_ps REAL)"""
+        )
         for version, amount, disclosure, receipt in [
             ("v2", 80, "2026-05-08T12:00:00+08:00", "2026-05-08T14:00:00+08:00"),
             ("v1", 100, "2026-04-20T18:00:00+08:00", "2026-04-21T09:00:00+08:00"),
@@ -339,3 +341,31 @@ def test_financial_history_revision_order_is_not_arrival_order(tmp_path: Path) -
         )
     result = store.read_pit_financials("600001", as_of="2026-05-08T14:30", visibility="personal")
     assert result["net_profit"] == 100
+
+
+def test_financial_history_does_not_roll_profit_into_new_period(tmp_path: Path) -> None:
+    store = _filing_store(tmp_path)
+    with sqlite3.connect(store.db_path) as conn:
+        conn.execute("UPDATE financial_records_pit SET eps_ttm=3")
+        conn.execute(
+            "INSERT INTO financial_records_pit(report_type, available_at, cash_div_ps) VALUES ('dividend','2026-04-21',1.5)"
+        )
+        conn.execute("""INSERT INTO financial_records_pit(report_type, business_date, available_at)
+            VALUES ('forecast', '2026-06-30', '2026-04-22'),
+                   ('profit', '2026-03-31', '2026-04-23')""")
+    before = store.read_pit_financials("600001", as_of="2026-04-22")
+    assert before["latest_business_date"] == "2025-12-31"
+    assert before["latest_available_at"] == before["net_profit_ref"]["available_at"]
+    assert before["net_profit_ref"]["version_id"] == "v1"
+    assert before["net_profit"] == 100
+    for cutoff in ("2026-04-23", "2026-05-08"):
+        after = store.read_pit_financials("600001", as_of=cutoff)
+        assert after["latest_business_date"] == "2026-03-31"
+        assert after["net_profit"] is None and after["net_profit_ref"] is None
+        assert after["history_gap"] == "missing_period_net_profit"
+        assert after["eps_ttm"] == 3 and after["cash_div_ps"] == 1.5
+        assert (
+            after["eps_ttm_ref"]["business_date"]
+            == after["cash_div_ps_ref"]["business_date"]
+            == "2025-12-31"
+        )

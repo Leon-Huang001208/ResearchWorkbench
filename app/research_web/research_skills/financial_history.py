@@ -19,8 +19,6 @@ log = get_logger(__name__)
 
 
 def _apply_statement(metrics: dict[str, Any], row: dict[str, Any]) -> None:
-    metrics["latest_business_date"] = row["business_date"]
-    metrics["latest_available_at"] = row["available_at"]
     scale = row["unit_scale"]
     if row["roe_avg"] is not None:
         ratio = roe_history.disclosed_roe_ratio(row["roe_avg"], scale)
@@ -28,9 +26,6 @@ def _apply_statement(metrics: dict[str, Any], row: dict[str, Any]) -> None:
     for key in ("yoy_ni", "np_margin", "gp_margin"):
         if row[key] is not None:
             metrics[key] = _to_percent_by_unit_scale(float(row[key]), scale or "ratio")
-    for key in ("eps_ttm", "cash_div_ps", "net_profit"):
-        if row[key] is not None:
-            metrics[key] = float(row[key])
     key = str(row["metric_key"]).strip().lower()
     value = row["value_num"]
     if value is None:
@@ -41,6 +36,39 @@ def _apply_statement(metrics: dict[str, Any], row: dict[str, Any]) -> None:
         metrics["debt_to_equity"] = float(value)
     elif key in {"fcf_margin", "free_cash_flow_margin"}:
         metrics["fcf_margin"] = _to_percent_by_unit_scale(float(value), scale)
+
+
+def _statement_ref(row: dict[str, Any]) -> dict[str, Any]:
+    return {key: row[key] for key in ("source", "version_id", "business_date", "available_at")}
+
+
+def _summarize_period(metrics: dict[str, Any], rows: list[dict[str, Any]]) -> str | None:
+    """Summarize one actual reporting period, never a forecast or a mix of periods."""
+    metrics["net_profit_ref"] = None
+    # Annual EPS and dividends have independent release schedules.
+    for row in rows:
+        if row["report_type"] == "forecast":
+            continue
+        for field in ("eps_ttm", "cash_div_ps"):
+            if row[field] is not None:
+                metrics[field] = float(row[field])
+                metrics[f"{field}_ref"] = _statement_ref(row)
+    statements = [row for row in rows if row["report_type"] not in {"forecast", "dividend"}]
+    if not statements:
+        return "no_visible_statement"
+    # The selector sorts by reporting period and then disclosure time.
+    period = statements[-1]["business_date"]
+    metrics["latest_business_date"] = period
+    metrics["latest_available_at"] = statements[-1]["available_at"]
+    for row in statements:
+        if row["business_date"] != period:
+            continue
+        _apply_statement(metrics, row)
+        if row["net_profit"] is not None:
+            metrics["net_profit"] = float(row["net_profit"])
+            metrics["latest_available_at"] = row["available_at"]
+            metrics["net_profit_ref"] = _statement_ref(row)
+    return "missing_period_net_profit" if metrics["net_profit"] is None else None
 
 
 def _add_public_valuation(
@@ -100,11 +128,12 @@ def read_financials(
             rows, gap = select_financial_rows(conn, canonical, as_of=as_of, visibility=visibility)
             if visibility == "public" and store._table_exists(conn, "bars_daily_raw"):
                 _add_public_valuation(conn, metrics, as_of)
+    period_gap = _summarize_period(metrics, rows)
+    gap = gap or period_gap
     if gap:
         log.debug("financial_history_gap", reason=gap)
     refs = {}
     for row in rows:
-        _apply_statement(metrics, row)
         ref = {k: row[k] for k in ("source", "version_id", "business_date")}
         refs[tuple(ref.values())] = ref
     metrics.update(
