@@ -29594,6 +29594,31 @@ Functions:
 - `main`
 
 
+## `scripts/context_bootstrap.py`
+
+Module docstring:
+> Fast, deterministic context-recovery CLI for new AI coding sessions (Phase 7 Batch 4E).
+
+Imports:
+- `__future__`
+- `argparse`
+- `json`
+- `logging`
+- `pathlib`
+- `sys`
+- `typing`
+
+Functions:
+- `_read_json`
+- `build_context_summary`
+  - Build a compact (<8 KB) context recovery payload for a new AI coding session.
+- `query_topic`
+  - Return a focused context slice matching `topic` across subsystems and authorities.
+- `find_large_file_hotspots`
+  - List the largest non-generated source/doc files so sessions use targeted line-range reads.
+- `main`
+
+
 ## `scripts/crawl_full_data.py`
 
 Module docstring:
