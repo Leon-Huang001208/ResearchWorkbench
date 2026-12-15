@@ -21,7 +21,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.research_web import valuation
-from app.research_web.asset_workspace import AssetWorkspace
 from app.research_web.datahub import DataHub, probes, providers, providers_wind
 from app.research_web.datahub.bridge_client import bridge_execute, bridge_probe, bridge_status
 from app.research_web.datahub.catalog import build_catalog
@@ -36,7 +35,7 @@ from app.research_web.multiuser.accounts import AccountStore
 from app.research_web.multiuser.data_bridge import DataBridgeError, LocalDataBridgeBroker
 from app.research_web.multiuser.gateway import _valuation_session, create_gateway
 from app.research_web.multiuser.runtime import Backend
-from app.research_web.store import StoreError
+from app.research_web.store import Store, StoreError
 from app.research_web.tenant_policy import GATEWAY_HEADER, local_data_bridge_required
 from scripts import rwb_data_bridge as assistant
 from scripts.rwb_data_bridge import LocalExecutor, run_once
@@ -1080,7 +1079,16 @@ async def test_personal_valuation_is_delivered_once_only_to_requesting_page(
     control = 7625391841
     caplog.set_level(logging.DEBUG)
     logging.getLogger(__name__).info("synthetic control %d", control)
-    (tmp_path / "control.txt").write_text(str(control), encoding="ascii")
+    # Asset observations persist through Store.save. Exercise that exact write on a
+    # temporary store before monitoring every Store instance used by the gateway.
+    store = Store(tmp_path / "control")
+    store.data["asset_observations"]["sample"] = {"close": control}
+    save = Mock(wraps=store.save)
+    monkeypatch.setattr(Store, "save", save)
+    store.save()
+    save.assert_called_once_with()
+    save.reset_mock()
+    save.side_effect = AssertionError("unexpected observation write")
     with closing(sqlite3.connect(tmp_path / "control.sqlite")) as db:
         db.execute("CREATE TABLE sample (value INTEGER)")
         db.execute("INSERT INTO sample VALUES (?)", (control,))
@@ -1088,9 +1096,8 @@ async def test_personal_valuation_is_delivered_once_only_to_requesting_page(
     control_hits = _retention_hits(tmp_path, caplog.text, control)
     assert control_hits == {"logs", "files", "sqlite"}
 
-    writes = {}
+    writes = {"Store.save": save}
     for owner, method in (
-        (AssetWorkspace, "create_observation"),
         (WarehouseBridge, "ingest"),
         (ResearchWarehouse, "ingest"),
         (SnapshotSeries, "ingest"),
