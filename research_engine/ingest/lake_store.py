@@ -26,8 +26,14 @@ import logging
 import math
 import os
 import plistlib
-import re
 import shutil
+
+from core.symbols import (
+    classify_a_share_board as classify_a_share_board,
+)
+from core.symbols import (
+    normalize_canonical_symbol as normalize_canonical_symbol,
+)
 import sqlite3
 import subprocess
 import time
@@ -234,28 +240,6 @@ DATA_CATALOG_SEED: tuple[tuple[str, str, str, int, str], ...] = (
     ("raw_originals", "analytics_data", "governance", 0, "内容寻址不可变原始载荷哈希登记表"),
     ("dq_quarantine", "analytics_data", "governance", 0, "DQ Firewall 6项硬校验拦截的脏数据隔离表"),
 )
-
-# ---------------------------------------------------------------------------
-# Canonical Symbol Normalization
-# ---------------------------------------------------------------------------
-
-_A_SHARE_PREFIX_RE = re.compile(r"^(SH|SZ|BJ)[._-]?([0-9]{6})$", re.IGNORECASE)
-_A_SHARE_SUFFIX_RE = re.compile(r"^([0-9]{6})\.(SH|SZ|BJ)$", re.IGNORECASE)
-_BARE_6_RE = re.compile(r"^([0-9]{6})$")
-_HK_RE = re.compile(r"^0*([0-9]{1,5})\.HK$", re.IGNORECASE)
-_US_RE = re.compile(r"^([A-Z][A-Z0-9.\-]{0,15})\.US$", re.IGNORECASE)
-_SI_RE = re.compile(r"^([0-9]{6})\.SI$", re.IGNORECASE)
-_FUT_RE = re.compile(r"^([A-Z]{1,4}[0-9]{1,4})\.FUT$", re.IGNORECASE)
-_INDEX_SUFFIX_RE = re.compile(r"^([0-9]{6})\.(CSI|SZI|SHI)$", re.IGNORECASE)
-
-
-from core.symbols import (
-    classify_a_share_board as classify_a_share_board,
-)
-from core.symbols import (
-    normalize_canonical_symbol as normalize_canonical_symbol,
-)
-
 
 def validate_pit_basis(basis: str) -> str:
     text = str(basis or "").strip()

@@ -12,6 +12,7 @@ from core.performance import (
     annualized_volatility,
     cagr,
     calmar_ratio,
+    drawdown_series,
     max_drawdown,
     sharpe_ratio,
     summarize_nav_series,
@@ -40,17 +41,27 @@ def test_symbol_normalization_and_board_classification() -> None:
 
     assert normalize_canonical_symbol("sz.000001") == "000001.SZ"
     assert normalize_canonical_symbol("700.hk") == "00700.HK"
+    assert normalize_canonical_symbol("000700.HK") == "00700.HK"
+    assert normalize_canonical_symbol("000001.SHI") == "000001.SHI"
+    assert normalize_canonical_symbol("399001.SZI") == "399001.SZI"
     assert normalize_canonical_symbol("aapl.us") == "AAPL.US"
+    assert normalize_canonical_symbol("BRK.B-TEST123.US") == "BRK.B-TEST123.US"
     assert normalize_canonical_symbol("801010", asset_hint="sw1") == "801010.SI"
     assert normalize_canonical_symbol("510300", asset_hint="etf") == "510300.SH"
     with pytest.raises(ValueError, match="empty_symbol"):
         normalize_canonical_symbol("")
+    with pytest.raises(ValueError, match="unsupported_symbol_format"):
+        normalize_canonical_symbol("ABC.SH")
     with pytest.raises(ValueError, match="unsupported_symbol_format"):
         normalize_canonical_symbol("BAD SYMBOL!!")
 
     assert normalize_pit_symbol("600519", strict=True) == "600519.SH"
     assert normalize_pit_symbol("300750", strict=True) == "300750.SZ"
     assert normalize_pit_symbol("920001", strict=True) == "920001.BJ"
+    with pytest.raises(ValueError, match="invalid_symbol"):
+        normalize_pit_symbol("A", strict=True)
+    with pytest.raises(ValueError, match="invalid_symbol"):
+        normalize_pit_symbol("X" * 25, strict=True)
     with pytest.raises(ValueError, match="invalid_symbol"):
         normalize_pit_symbol("../etc/passwd", strict=True)
 
@@ -69,6 +80,14 @@ def test_performance_primitives_and_summaries() -> None:
     dd, uw = max_drawdown([1.0, 1.2, 0.9, 1.0, 1.25, 1.1])
     assert math.isclose(dd, -0.25, rel_tol=1e-9)
     assert uw == 2
+
+    # Leading NaN/Inf must not poison running peak
+    nan_dd, _ = max_drawdown([float("nan"), 100.0, 80.0])
+    inf_dd, _ = max_drawdown([float("inf"), 100.0, 80.0])
+    assert math.isclose(nan_dd, -0.20, rel_tol=1e-9)
+    assert math.isclose(inf_dd, -0.20, rel_tol=1e-9)
+    series = drawdown_series([float("nan"), 100.0, 80.0])
+    assert series[0] == 0.0 and series[1] == 0.0 and math.isclose(series[2], -0.20, rel_tol=1e-9)
 
     assert math.isclose(cagr(0.21, 2.0), 0.1, rel_tol=1e-9)
     assert cagr(-1.0, 1.0) == -1.0

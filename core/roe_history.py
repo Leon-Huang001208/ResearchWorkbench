@@ -9,12 +9,11 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from core.units import AMOUNT_SCALES, PERCENT_SCALES, disclosed_ratio
+from core.units import AMOUNT_SCALES, disclosed_ratio
 
 log = logging.getLogger(__name__)
 
 ROE_TTM_DEFINITION = "parent_net_profit_ttm_over_mean_parent_equity.v1"
-_PERCENT = PERCENT_SCALES
 _AMOUNT_SCALE = AMOUNT_SCALES
 _PROFIT = "parent_net_profit_ytd"
 _EQUITY = "parent_equity"
