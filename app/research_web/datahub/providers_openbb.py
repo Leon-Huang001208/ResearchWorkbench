@@ -321,6 +321,8 @@ def invoke(query: BusinessQuery) -> Result:
     else:
         if inputs.get("start") or inputs.get("end"):
             raise ProviderError("openbb_arguments_unsupported")
+        if dataset is None:
+            raise KeyError(dataset)
         method, statement = FUNDAMENTAL_DATASETS[dataset]
         call = getattr(obb.equity.fundamental, method)
         output = call(

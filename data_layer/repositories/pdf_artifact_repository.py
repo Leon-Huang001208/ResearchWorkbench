@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import func
+from sqlalchemy import Row, func
 from sqlalchemy.orm import Session
 
 from core.observability import get_logger
@@ -82,7 +82,7 @@ def get_conversion_stats(db: Session) -> dict:
     """获取转换统计"""
     total_pdfs = db.query(PDFArtifactV1DB).count()
 
-    status_stats = (
+    status_stats: list[Row[str, int]] = (
         db.query(PDFConversionV1DB.status, func.count(PDFConversionV1DB.conversion_id))
         .group_by(PDFConversionV1DB.status)
         .all()

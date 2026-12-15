@@ -468,10 +468,10 @@ def _sync_query_with_client(query: BusinessQuery, client, effective_token: str):
             # Chinese names live in the factor directory, not the code list.
             # Resolve them with one bounded batch call instead of rejecting the
             # query; the whole market is a single 1-2 second vendor response.
-            today = datetime.now(SHANGHAI_TZ).date().isoformat()
+            today_iso = datetime.now(SHANGHAI_TZ).date().isoformat()
             frame = cjpy.get_factor_data(
                 code=stocks,
-                date=today,
+                date=today_iso,
                 factors=["上市日期"],
                 client=client,
             )
@@ -515,7 +515,7 @@ def _sync_query_with_client(query: BusinessQuery, client, effective_token: str):
                 or needle in f"{code[2:]}.{code[:2]}".casefold()
             ]
         selected = codes
-        rows = [
+        directory_rows = [
             {
                 "asset": f"{code[2:]}.{code[:2]}",
                 "code": code[2:],
@@ -526,7 +526,7 @@ def _sync_query_with_client(query: BusinessQuery, client, effective_token: str):
             for code in selected[:50]
         ]
         result = Result(
-            rows=rows,
+            rows=directory_rows,
             raw=[json.dumps(stocks, ensure_ascii=False).encode()],
             source_url=SOURCE_URL,
             provider_id="tinysoft",
@@ -561,7 +561,7 @@ def _sync_query_with_client(query: BusinessQuery, client, effective_token: str):
         begin, finish = date.fromisoformat(start), date.fromisoformat(end)
         # The vendor returns only open sessions; the tool contract promises an
         # explicit open/closed verdict for every calendar day in the range.
-        rows = [
+        calendar_rows = [
             {
                 "date": (begin + timedelta(days=offset)).isoformat(),
                 "market": "CN",
@@ -570,11 +570,11 @@ def _sync_query_with_client(query: BusinessQuery, client, effective_token: str):
             for offset in range((finish - begin).days + 1)
         ]
         result = Result(
-            rows=rows,
+            rows=calendar_rows,
             raw=[json.dumps(trading, ensure_ascii=False).encode()],
             source_url=SOURCE_URL,
             provider_id="tinysoft",
-            provider_total=len(rows),
+            provider_total=len(calendar_rows),
             pagination_complete=True,
         )
         result.fields = {

@@ -10,6 +10,7 @@ from typing import Any, Dict, cast
 try:
     from cryptography.hazmat.primitives import serialization as _crypto_serialization
     from cryptography.hazmat.primitives.asymmetric import padding as _crypto_padding
+    from cryptography.hazmat.primitives.asymmetric import rsa as _crypto_rsa
 
     _HAS_CRYPTOGRAPHY = True
 except ImportError:
@@ -58,6 +59,13 @@ def rsa_encrypt(text: str, public_key_pem: str) -> str:
     raw = text.encode("utf-8")
     if _HAS_CRYPTOGRAPHY:
         public_key = _crypto_serialization.load_pem_public_key(public_key_pem.encode("utf-8"))
+        if not isinstance(public_key, _crypto_rsa.RSAPublicKey):
+            key_type = type(public_key)
+            raise AttributeError(
+                f"'{key_type.__module__}.{key_type.__qualname__}' object has no attribute 'encrypt'",
+                name="encrypt",
+                obj=public_key,
+            )
         encrypted = public_key.encrypt(raw, _crypto_padding.PKCS1v15())
         return base64.b64encode(encrypted).decode("utf-8")
     public_key = RSA.import_key(public_key_pem)

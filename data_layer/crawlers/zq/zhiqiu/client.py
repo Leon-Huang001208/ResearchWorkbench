@@ -120,7 +120,7 @@ class ZhiQiuClient:
     def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
         self.close()
 
-    def export_cookies(self) -> dict[str, str]:
+    def export_cookies(self) -> dict[str, str | None]:
         """Export current session cookies (for local 0600 session reuse without re-login)."""
         return requests.utils.dict_from_cookiejar(self.session.cookies)
 
