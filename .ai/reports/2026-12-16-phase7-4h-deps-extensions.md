@@ -6,7 +6,7 @@ Product-Progress: not-required — 纯依赖体检工具与扩展机制边界治
 
 ## 改造内容
 
-1. 新增纯标准库 AST 依赖体检工具 `scripts/check_dependency_hygiene.py`，自动交叉核对 `pyproject.toml`、`requirements/web.in` 与全仓实际 Python 导入，精准识别零直接导入死依赖（`python-json-logger`、`anthropic`、`urllib3`）、4 类重复技术栈与仅遗留包引用的重型基础依赖。
+1. 新增纯标准库 AST 依赖体检工具 `scripts/check_dependency_hygiene.py`，自动交叉核对 `pyproject.toml`、`requirements/web.in` 与全仓静态及动态 `importlib.import_module` 导入，精准识别零直接导入候选（`python-json-logger`、`pgvector`、`urllib3`）、4 类重复技术栈与仅遗留包引用的重型基础依赖（并排除 `pillow`/`PIL` 与动态加载的 `anthropic` 误报）。
 2. 新增扩展机制与技术选型治理权威契约 `docs/architecture/research-web/extension-governance.md`，明确数据源（`datahub/`）、能力/技能/插件（`capabilities/`）、入站/出站 MCP 与运行时的唯一现役入口，冻结 5 套遗留扩展体系。
 3. 新增单元测试 `tests/unit/test_dependency_hygiene.py`，在真实仓库与合成仓库上验证死依赖与重复依赖识别。
 4. 依赖移除与 `pyproject.toml` 分组迁移清单已记录在 `extension-governance.md`，待用户明确授权后执行并同步刷新锁文件与 macOS 干净安装验证。

@@ -25,6 +25,7 @@ log = logging.getLogger(__name__)
 # Map PyPI distribution names (lowercased) to their top-level Python import module name(s).
 DIST_TO_MODULES: dict[str, tuple[str, ...]] = {
     "beautifulsoup4": ("bs4",),
+    "pillow": ("PIL",),
     "python-docx": ("docx",),
     "python-dotenv": ("dotenv",),
     "python-json-logger": ("pythonjsonlogger",),
@@ -107,6 +108,26 @@ def _scan_top_level_imports(root: Path, scan_roots: tuple[str, ...]) -> dict[str
                 elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                     top = node.module.split(".", 1)[0]
                     importers.setdefault(top, set()).add(rel)
+                elif isinstance(node, ast.Call):
+                    func = node.func
+                    is_dyn = (isinstance(func, ast.Attribute) and func.attr == "import_module") or (
+                        isinstance(func, ast.Name) and func.id == "import_module"
+                    )
+                    if is_dyn:
+                        arg_node: ast.expr | None = node.args[0] if node.args else None
+                        if arg_node is None:
+                            for kw in node.keywords:
+                                if kw.arg == "name":
+                                    arg_node = kw.value
+                                    break
+                        if (
+                            isinstance(arg_node, ast.Constant)
+                            and isinstance(arg_node.value, str)
+                            and arg_node.value
+                            and not arg_node.value.startswith(".")
+                        ):
+                            top = arg_node.value.split(".", 1)[0]
+                            importers.setdefault(top, set()).add(rel)
     return importers
 
 
@@ -140,6 +161,7 @@ def audit_dependency_hygiene(
         "cognitive_agents",
         "workers",
         "runtimes",
+        "research_workbench_mcp_server",
         "tests",
     ),
 ) -> dict[str, Any]:
