@@ -39,6 +39,31 @@
       "purpose": "dated research and evaluation material"
     },
     {
+      "prefix": "docs/plans/",
+      "status": "historical",
+      "purpose": "dated implementation plans; active contracts live in docs/ authorities"
+    },
+    {
+      "prefix": "docs/superpowers/",
+      "status": "historical",
+      "purpose": "dated session plans and design specs retained for traceability"
+    },
+    {
+      "prefix": "docs/research_manuals/",
+      "status": "generated",
+      "purpose": "generated A-share PIT empirical manuals and SW1 industry cycle handbooks"
+    },
+    {
+      "prefix": "docs/finance-encyclopedia/",
+      "status": "package-internal",
+      "purpose": "personal finance and quant encyclopedia reference corpus"
+    },
+    {
+      "prefix": "docs/super-agent/",
+      "status": "package-internal",
+      "purpose": "Super Agent and Feishu integration operating guides"
+    },
+    {
       "prefix": "docs/generated/",
       "status": "generated",
       "purpose": "machine-generated source index"
