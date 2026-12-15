@@ -14,7 +14,7 @@
 | 首选变量指向缺失库 | 报缺失，不继续查次选或默认库 |
 | 本人后端不可用或旧后端没有内部路由 | 工具调用失败，网关不另开本机数据库 |
 
-根目录下固定读取 `lake/research.sqlite3`。默认根为 `/Volumes/WorkDisk/Data/RWB/a_share_research_lake`，本地根为项目 `data/a_share_research_lake`。读取使用 SQLite `mode=ro`。普通租户还检查目录边界、链接和 SQLite 辅助文件。缺库与无权限分开处理，错误响应不应携带真实路径。既有写入的磁盘身份和写锁要求仍然有效。
+根目录下固定读取 `lake/research.sqlite3`。默认根为 WorkDisk 下的 `Data/RWB/a_share_research_lake`，本地根为项目 `data/a_share_research_lake`。读取使用 SQLite `mode=ro`。普通租户还检查目录边界、链接和 SQLite 辅助文件。缺库与无权限分开处理，错误响应不应携带真实路径。既有写入的磁盘身份和写锁要求仍然有效。
 
 ## 财报时间与版本
 
