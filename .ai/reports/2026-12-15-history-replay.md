@@ -102,3 +102,7 @@
 使用说明见[历史研究回放](../../docs/research-web-history-replay.md)，许可边界见[入站 MCP](../../docs/research-web-mcp-facade.md)，依赖见[安装说明](../../docs/research-web-installation.md)。Web 使用原有 `app` 与 `core` 包，已核对依赖清单、锁文件、安装脚本和 Bootstrap 工作流，未增依赖。内部路由不计入公开 OpenAPI，静态接口索引共 608 个声明、604 个唯一操作。
 
 独立评审已检查 `e4cc91a9` 至 `f91e2d73` 的 44 文件。完整路径清单可用 `git diff --name-only e4cc91a98a89ed2203f88986978123acddec294b HEAD` 核对。完整验证选择为全量 Web 和 JS，四个 Python 分片 108、104、104、105，共 421 个唯一选择器；选择清单不代表测试已经执行。正式候选、最终独评、PR 和 CI 以同任务受管交付回执为准。以上本地预验未覆盖 Windows/Linux、正式环境或上线。
+
+### 首次正式候选的增量类型修正
+
+`20d885f564acf7950926d0aba237338c7256872b` 与基线对照 `python -m mypy --explicit-package-bases --cache-dir=/dev/null`。基线 13 个已有生产文件连同导入链报 43 个文件 367 错，该候选 18 个生产文件连同导入链报 44 个文件 368 错，唯一新增为 `core/financial_history.py` 将可能缺失的时间传给字符串参数。已在转换前校验类型。使用既有 DDL 的内存探针覆盖来源和接收时间的缺键、空值、数字、对象、无效字符串与正常值共 12 项，缺证据仍报 `incomplete_financial_evidence`。功能树 `43deace3` 单文件 mypy 通过，18 文件复测用时约 9 秒，仍报 43 个文件 367 错、退出码 1，未将存量错误记为通过。新候选需重新绑定独立评审与验收。
