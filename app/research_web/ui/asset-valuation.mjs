@@ -90,6 +90,7 @@ export function createValuationController({ request = (...args) => fetch(...args
         if (response.status === 403) message = personal
           ? '个人估值查询未获试点授权。请联系管理员核对账号和设备授权。'
           : errors.permission_denied;
+        if (personal && response.status >= 500 && !message.includes(billingWarning)) message += billingWarning;
         safeLog('valuation_failed', { status: response.status });
         publish({ symbol, mode, message, blocked: !personal || response.status === 401 || response.status === 403 });
       } else {

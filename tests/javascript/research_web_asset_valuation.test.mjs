@@ -401,6 +401,7 @@ test('personal failures distinguish permission, session, rate and billing risks 
     [403, 'permission_denied', /个人估值查询未获试点授权/], [403, null, /个人估值查询未获试点授权/],
     [409, 'bridge_upgrade_required', /2\.3\.0/], [429, 'rate_limited', /过于频繁/],
     [429, 'local_data_bridge_busy', /忙/], [504, 'local_data_bridge_timeout', /超时.*扣费/],
+    [502, null, /扣费情况未知.*重复扣费/], [503, 'unknown_proxy', /扣费情况未知.*重复扣费/],
     [504, 'upstream_timeout', /超时.*扣费/], [504, null, /超时.*扣费/],
   ]) {
     const { controller, calls } = fixture(() => code
