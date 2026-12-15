@@ -145,8 +145,8 @@
       "id": "core_no_upper_layers",
       "kind": "hard_deny",
       "sourcePrefixes": ["core/"],
-      "forbiddenTargets": ["app", "research_engine"],
-      "reason": "Shared kernel core/ must never reverse-import app/ or research_engine/."
+      "forbiddenTargets": ["app", "research_engine", "runtimes.dsh"],
+      "reason": "Shared kernel core/ must never reverse-import app/, research_engine/, or legacy runtimes.dsh."
     },
     {
       "id": "valuation_isolation",

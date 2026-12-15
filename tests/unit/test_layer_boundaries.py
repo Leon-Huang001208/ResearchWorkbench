@@ -65,3 +65,42 @@ def test_ratchet_blocks_new_legacy_or_cross_layer_file(tmp_path: Path) -> None:
     rule_ids = {v["rule"] for v in report["violations"]}
     assert "core_legacy_ratchet" in rule_ids
     assert "research_engine_web_ratchet" in rule_ids
+
+
+def test_dynamic_import_kwargs_relative_and_unknown_kind_fail_closed(tmp_path: Path) -> None:
+    import pytest
+
+    (tmp_path / "app/research_web/sub").mkdir(parents=True)
+    (tmp_path / "app/research_web/sub/mod.py").write_text(
+        "import importlib\n"
+        "from ...services import legacy_x\n"
+        "importlib.import_module(name='research_engine.quant')\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "app/research_web/valuation.py").write_text(
+        "import importlib\n" "importlib.import_module('.datahub', package='app.research_web')\n",
+        encoding="utf-8",
+    )
+    report = check_layer_boundaries(tmp_path, contract_path=CONTRACT_PATH)
+    rule_ids = {v["rule"] for v in report["violations"]}
+    assert "web_no_research_engine" in rule_ids
+    assert "valuation_isolation" in rule_ids
+
+    bad_contract = tmp_path / "bad.json"
+    bad_contract.write_text(
+        json.dumps(
+            {
+                "rules": [
+                    {
+                        "id": "typo_rule",
+                        "kind": "hard_denyy",
+                        "sourcePrefixes": ["app/"],
+                        "forbiddenTargets": ["research_engine"],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Unsupported layer boundary rule kind"):
+        check_layer_boundaries(tmp_path, contract_path=bad_contract)

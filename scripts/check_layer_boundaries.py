@@ -31,8 +31,8 @@ def _module_from_relpath(rel_path: str) -> str:
 def _resolve_relative_import(current_module: str, level: int, module: str | None) -> str:
     if level <= 0:
         return module or ""
-    pkg_parts = current_module.split(".")
-    # For a non-package file, drop the file module name first; __init__ was already stripped.
+    pkg_parts = [p for p in current_module.split(".") if p]
+    # `current_module` is already the enclosing package path.
     up = level - 1
     base = pkg_parts[: max(0, len(pkg_parts) - up)] if pkg_parts else []
     if module:
@@ -74,10 +74,30 @@ def extract_imports(py_path: Path, rel_path: str) -> list[tuple[int, tuple[str, 
             is_import_module = (
                 isinstance(func, ast.Attribute) and func.attr == "import_module"
             ) or (isinstance(func, ast.Name) and func.id == "import_module")
-            if is_import_module and node.args:
-                arg0 = node.args[0]
-                if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
-                    found.append((node.lineno, (arg0.value,)))
+            if is_import_module:
+                name_node: ast.expr | None = node.args[0] if node.args else None
+                pkg_node: ast.expr | None = node.args[1] if len(node.args) > 1 else None
+                for kw in node.keywords:
+                    if kw.arg == "name" and name_node is None:
+                        name_node = kw.value
+                    elif kw.arg == "package" and pkg_node is None:
+                        pkg_node = kw.value
+                if isinstance(name_node, ast.Constant) and isinstance(name_node.value, str):
+                    raw_target = name_node.value
+                    if raw_target.startswith("."):
+                        dots = len(raw_target) - len(raw_target.lstrip("."))
+                        remainder = raw_target[dots:] or None
+                        base_pkg = (
+                            pkg_node.value
+                            if isinstance(pkg_node, ast.Constant)
+                            and isinstance(pkg_node.value, str)
+                            else pkg_mod
+                        )
+                        resolved = _resolve_relative_import(base_pkg, dots, remainder)
+                        if resolved:
+                            found.append((node.lineno, (resolved,)))
+                    elif raw_target:
+                        found.append((node.lineno, (raw_target,)))
     return found
 
 
@@ -224,6 +244,9 @@ def check_layer_boundaries(
                             ),
                         }
                     )
+
+        else:
+            raise ValueError(f"Unsupported layer boundary rule kind: {kind!r} (rule={rule_id})")
 
     return {
         "schemaVersion": 1,
