@@ -13,15 +13,17 @@ const labels = {
   pb_mrq: '市净率（MRQ）', ps_ttm: '市销率（TTM）', total_shares: '总股本（股）',
 };
 const statuses = { ok: '可用', missing: '缺失', denied: '未授权', expired: '已过期', unsupported: '不支持' };
+const billingWarning = '扣费情况未知，重试可能重复扣费。';
 const errors = {
   account_changed: '账号已切换，请刷新页面。', session_revoked: '会话已失效，请重新登录。',
   permission_denied: '当前账号未获授权。', quota_exceeded: '本人可用额度不足。',
-  local_data_bridge_offline: '本机助手离线，请先连接。', local_data_bridge_busy: '本机助手忙，请稍后再试。',
-  bridge_upgrade_required: '请将本机助手升级至 2.2.0 或更高版本。',
-  local_data_bridge_reconnected: '本机助手已重新连接，原查询已失效。',
-  local_data_bridge_timeout: '本机助手响应超时。', upstream_timeout: '数据源响应超时。',
+  local_data_bridge_offline: '本人电脑上的助手离线，请先连接。', local_data_bridge_busy: '助手忙，请等待当前查询结束。',
+  bridge_upgrade_required: '请在本人电脑上将助手升级至 2.3.0 或更高版本。',
+  local_data_bridge_reconnected: '电脑助手已重新连接，原查询已失效。',
+  rate_limited: '个人查询过于频繁，请稍后再试。',
+  local_data_bridge_timeout: `电脑助手响应超时。${billingWarning}`, upstream_timeout: `数据源响应超时。${billingWarning}`,
   cache_only: '当前仅允许读取缓存。', source_unavailable: '本人 Wind 数据源不可用。',
-  invalid_bridge_result: '本机助手返回的数据无效。',
+  invalid_bridge_result: '电脑助手返回的数据无效。',
 };
 
 function readResult(data, symbol, mode) {
@@ -76,15 +78,21 @@ export function createValuationController({ request = (...args) => fetch(...args
       }
       const url = personal ? 'personal' : `shared?${new URLSearchParams({ symbol })}`;
       const response = await request(`/api/server/me/valuation/${url}`, options);
-      const data = await response.json();
+      const data = await response.json().catch(() => null);
       if (active !== controller) return;
       if (owner !== user()) return clear();
       signal.throwIfAborted();
       if (!response.ok) {
-        const code = response.status === 401 ? 'session_revoked' : data?.error?.code;
-        const message = Object.hasOwn(errors, code) ? errors[code] : '查询失败，请检查连接和权限。';
+        const code = data?.error?.code;
+        let message = Object.hasOwn(errors, code) ? errors[code] : '查询失败，请检查连接和权限。';
+        if (response.status === 401) message = code === 'account_changed' ? errors.account_changed : errors.session_revoked;
+        if (response.status === 504 && personal && code !== 'local_data_bridge_timeout') message = errors.upstream_timeout;
+        if (response.status === 403) message = personal
+          ? '个人估值查询被拒绝。请核对账号和设备的试点授权，以及本人的 Wind 权限。'
+          : errors.permission_denied;
+        if (personal && response.status >= 500 && !message.includes(billingWarning)) message += billingWarning;
         safeLog('valuation_failed', { status: response.status });
-        publish({ symbol, mode, message, blocked: !personal || response.status === 401 });
+        publish({ symbol, mode, message, blocked: !personal || response.status === 401 || response.status === 403 });
       } else {
         publish({ symbol, mode, result: readResult(data, symbol, mode) });
       }
@@ -92,7 +100,8 @@ export function createValuationController({ request = (...args) => fetch(...args
       if (active !== controller) return;
       if (owner !== user()) return clear();
       safeLog('valuation_failed', { status: signal.aborted ? 'timeout' : 'request_failed' });
-      publish({ symbol, mode, blocked: !personal, message: signal.aborted ? '查询超时。' : '无法读取估值数据。' });
+      const reason = signal.aborted ? '查询超时。' : '无法读取估值数据。';
+      publish({ symbol, mode, blocked: !personal, message: personal ? reason + billingWarning : reason });
     } finally {
       if (active === controller) active = undefined;
     }
@@ -109,7 +118,8 @@ export function createValuationController({ request = (...args) => fetch(...args
       if (!active) return;
       active.abort();
       active = undefined;
-      publish({ symbol: snapshot.symbol, mode: snapshot.mode, blocked: snapshot.mode === 'shared', message: '已取消查询。' });
+      const message = snapshot.mode === 'personal' ? `已取消等待。${billingWarning}` : '已取消查询。';
+      publish({ symbol: snapshot.symbol, mode: snapshot.mode, blocked: snapshot.mode === 'shared', message });
     },
   };
 }

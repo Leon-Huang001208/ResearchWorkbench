@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import multiprocessing
 import os
 import secrets
+import sqlite3
 import threading
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -22,11 +27,15 @@ from app.research_web.datahub.catalog import build_catalog
 from app.research_web.datahub.contracts import BusinessQuery
 from app.research_web.datahub.providers import ProviderError
 from app.research_web.datahub.providers_wind_api import WindAPIQuery, WindClientAPIProvider
+from app.research_web.datahub.research_snapshot_store import SnapshotSeries
+from app.research_web.datahub.research_warehouse import ResearchWarehouse
+from app.research_web.datahub.snapshots import Snapshots
+from app.research_web.datahub.warehouse import WarehouseBridge
 from app.research_web.multiuser.accounts import AccountStore
 from app.research_web.multiuser.data_bridge import DataBridgeError, LocalDataBridgeBroker
 from app.research_web.multiuser.gateway import _valuation_session, create_gateway
 from app.research_web.multiuser.runtime import Backend
-from app.research_web.store import StoreError
+from app.research_web.store import Store, StoreError
 from app.research_web.tenant_policy import GATEWAY_HEADER, local_data_bridge_required
 from scripts import rwb_data_bridge as assistant
 from scripts.rwb_data_bridge import LocalExecutor, run_once
@@ -646,6 +655,7 @@ async def test_bridge_version_diagnostics_clear_cache_and_autostart_bundle(tmp_p
 PERSONAL = "/api/server/me/valuation/personal"
 SHARED = "/api/server/me/valuation/shared"
 POLL = "/api/server/data-bridge/poll"
+CONFIRM = "/api/server/data-bridge/confirm"
 RESULT = "/api/server/data-bridge/result"
 QUERY = {"symbol": "600000.SH", "source": "wind"}
 DEVICE = {
@@ -656,15 +666,23 @@ DEVICE = {
 }
 
 
-async def _issue_bridge_bearer(client, page):
+def _allow(pilot, user_id, grant_id):
+    pilot.allow_personal(user_id, grant_id, datetime.now(UTC) + timedelta(minutes=10))
+
+
+async def _issue_bridge_bearer(client, page, pilot=None):
     response = await client.post(
         "/api/server/me/mcp-tokens", headers=page, json={"label": "synthetic-bridge"}
     )
     assert response.status_code == 201
+    if pilot is not None:
+        _allow(pilot, page["X-RWB-Page-User"], response.json()["item"]["id"])
     return {"Authorization": f"Bearer {response.json()['token']}"}
 
 
-async def synthetic_gateway(tmp_path, grants_factory=lambda users: ()):
+async def synthetic_gateway(tmp_path, grants_factory=lambda users: (), *, pilot=...):
+    if pilot is ...:
+        pilot = valuation.ValuationPilot()
     root = tmp_path / "server"
     root.mkdir(mode=0o700)
     accounts = AccountStore(root)
@@ -680,16 +698,20 @@ async def synthetic_gateway(tmp_path, grants_factory=lambda users: ()):
             "X-RWB-Page-User": user.id,
             "X-RWB-Valuation-Session": _valuation_session(session),
         }
+    for grant in grants_factory(users):
+        pilot.publish(grant)
     app = create_gateway(
         accounts,
         SimpleNamespace(primary_user_id=users["admin"].id),
         origin=ORIGIN,
         mcp_enabled=True,
-        valuation_grants=tuple(grants_factory(users)),
+        valuation_pilot=pilot,
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
         for name, page in headers.items():
-            bearers[name] = await _issue_bridge_bearer(client, page)
+            bearers[name] = await _issue_bridge_bearer(
+                client, page, pilot if name != "admin" else None
+            )
     return app, accounts, users, headers, bearers
 
 
@@ -706,7 +728,12 @@ def reply(job, value=0):
     }
 
 
-async def claim(client, headers, bearer):
+async def confirm_job(client, bearer, job):
+    body = {"client_id": DEVICE["client_id"], "job_id": job["job_id"]}
+    return await client.post(CONFIRM, headers=bearer, json=body)
+
+
+async def claim(client, headers, bearer, *, confirm=True):
     assert (await client.post(POLL, headers=bearer, json=DEVICE)).status_code == 204
     pending = asyncio.create_task(client.post(PERSONAL, headers=headers, json=QUERY))
     response = await client.post(POLL, headers=bearer, json={**DEVICE, "wait_seconds": 3})
@@ -714,7 +741,121 @@ async def claim(client, headers, bearer):
     assert response.headers["cache-control"] == "no-store"
     job = response.json()
     assert job["query"] == valuation.personal_query(**QUERY)
+    if confirm:
+        ack = await confirm_job(client, bearer, job)
+        assert ack.status_code == 200 and ack.json() == {"ok": True}
     return pending, job
+
+
+@pytest.mark.asyncio
+async def test_personal_pilot_is_required_even_with_a_valid_device(tmp_path):
+    app, _, _, headers, bearers = await synthetic_gateway(tmp_path, pilot=None)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+        for _ in range(2):  # First offline, then online with a valid personal token.
+            denied = await client.post(PERSONAL, headers=headers["alice"], json=QUERY)
+            assert (
+                denied.status_code == 403 and denied.json()["error"]["code"] == "permission_denied"
+            )
+            assert (
+                await client.post(POLL, headers=bearers["alice"], json=DEVICE)
+            ).status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_personal_grant_replacement_does_not_revive_existing_job(tmp_path):
+    pilot = valuation.ValuationPilot()
+    app, _, users, headers, bearers = await synthetic_gateway(tmp_path, pilot=pilot)
+    page, bearer, uid = headers["alice"], bearers["alice"], users["alice"].id
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+        other = await _issue_bridge_bearer(client, page)
+        assert (await client.post(POLL, headers=other, json=DEVICE)).status_code == 204
+        assert (await client.post(PERSONAL, headers=page, json=QUERY)).status_code == 403
+        for confirmed in (False, True):
+            pending, job = await claim(client, page, bearer, confirm=confirmed)
+            grant_id = app.state.data_bridge.personal_binding(uid)[0]
+            pilot.revoke_personal(uid, grant_id)
+            _allow(pilot, uid, grant_id)
+            if not confirmed:
+                assert (await confirm_job(client, bearer, job)).status_code in {403, 404}
+            await client.post(RESULT, headers=bearer, json=reply(job, 4853971261))
+            denied = await asyncio.wait_for(pending, 3)
+            assert denied.status_code == 403 and "4853971261" not in denied.text
+        state = app.state.data_bridge._users[uid]
+        assert not state.in_flight and not state.queue
+
+
+@pytest.mark.asyncio
+async def test_personal_disconnect_retires_claim_before_and_after_confirmation(tmp_path):
+    app, _, users, headers, bearers = await synthetic_gateway(tmp_path)
+    bearer = bearers["alice"]
+    disconnect = asyncio.Event()
+    observed = asyncio.Event()
+
+    async def gateway(scope, receive, send):
+        if scope["path"] != PERSONAL:
+            return await app(scope, receive, send)
+        body_complete = False
+
+        async def receive_page():
+            nonlocal body_complete
+            if not body_complete:
+                message = await receive()
+                body_complete = not message.get("more_body", False)
+                return message
+            # Keep the ASGI coroutine alive. Cancelling the client task skips
+            # the HTTP middleware's handling of a real disconnect message.
+            await disconnect.wait()
+            observed.set()
+            return {"type": "http.disconnect"}
+
+        await app(scope, receive_page, send)
+
+    transport = httpx.ASGITransport(app=gateway)
+    async with httpx.AsyncClient(transport=transport, base_url=ORIGIN) as client:
+        for confirmed, marker in ((False, 5426813972), (True, 6952741836)):
+            disconnect.clear()
+            observed.clear()
+            pending, job = await claim(client, headers["alice"], bearer, confirm=confirmed)
+            disconnect.set()
+            response = await asyncio.wait_for(pending, 3)
+            assert observed.is_set() and response.status_code == 499
+            state = app.state.data_bridge._users[users["alice"].id]
+            assert not state.queue and not state.in_flight
+            assert (await confirm_job(client, bearer, job)).status_code == 404
+            late = await client.post(RESULT, headers=bearer, json=reply(job, marker))
+            assert late.status_code == 404 and str(marker) not in response.text + late.text
+            assert len(state.personal_starts) == int(confirmed)
+
+
+@pytest.mark.asyncio
+async def test_only_single_use_confirmations_consume_personal_budget(tmp_path):
+    app, _, _, headers, bearers = await synthetic_gateway(tmp_path)
+    page, bearer = headers["alice"], bearers["alice"]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+        assert (await client.post(POLL, headers=bearer, json=DEVICE)).status_code == 204
+        for index in range(10):
+            pending = asyncio.create_task(client.post(PERSONAL, headers=page, json=QUERY))
+            poll = await client.post(POLL, headers=bearer, json={**DEVICE, "wait_seconds": 3})
+            assert poll.status_code == 200
+            job = poll.json()
+            if index == 0:
+                busy = await client.post(PERSONAL, headers=page, json=QUERY)
+                assert (
+                    busy.status_code == 429
+                    and busy.json()["error"]["code"] == "local_data_bridge_busy"
+                )
+                assert (await confirm_job(client, bearers["bob"], job)).status_code == 404
+                assert (
+                    await client.post(RESULT, headers=bearer, json=reply(job))
+                ).status_code == 404
+            assert (await confirm_job(client, bearer, job)).status_code == 200
+            if index == 0:
+                assert (await confirm_job(client, bearer, job)).status_code == 404
+            assert (await client.post(RESULT, headers=bearer, json=reply(job))).status_code == 200
+            assert (await asyncio.wait_for(pending, 3)).status_code == 200
+        limited = await client.post(PERSONAL, headers=page, json=QUERY)
+        assert limited.status_code == 429 and limited.json()["error"]["code"] == "rate_limited"
+        assert (await client.post(POLL, headers=bearer, json=DEVICE)).status_code == 204
 
 
 @pytest.mark.asyncio
@@ -726,9 +867,16 @@ async def test_gateway_session_and_device_revocation(tmp_path):
         uid = users["alice"].id
         response = await client.post(PERSONAL, headers=alice, json=QUERY)
         assert response.json()["error"]["code"] == "local_data_bridge_offline"
-        await client.post(POLL, headers=bearer, json={**DEVICE, "client_version": "2.1.0"})
+        await client.post(POLL, headers=bearer, json={**DEVICE, "client_version": "2.2.0"})
         response = await client.post(PERSONAL, headers=alice, json=QUERY)
         assert response.json()["error"]["code"] == "bridge_upgrade_required"
+        old = {**DEVICE, "client_version": "2.2.0", "wait_seconds": 2}
+        ordinary = asyncio.create_task(app.state.data_bridge.dispatch(uid, {"capability": "probe"}))
+        legacy = await client.post(POLL, headers=bearer, json=old)
+        assert legacy.json()["query"] == {"capability": "probe"}
+        result = {**reply(legacy.json()), "result": {"ok": True}}
+        assert (await client.post(RESULT, headers=bearer, json=result)).status_code == 200
+        assert await asyncio.wait_for(ordinary, 3) == {"ok": True}
         wrong_page = {**alice, "X-RWB-Page-User": users["bob"].id}
         assert (await client.post(PERSONAL, headers=wrong_page, json=QUERY)).status_code == 401
         pending, job = await claim(client, alice, bearer)
@@ -809,6 +957,10 @@ async def test_replacement_timeout_and_cancel_do_not_reassign_jobs():
                 await pending
         assert not broker._users["alice"].in_flight and not broker._users["alice"].queue
         with pytest.raises(DataBridgeError, match="bridge_job_not_found"):
+            await broker.confirm(
+                "alice", client_id=DEVICE["client_id"], grant_id="first", job_id=job["job_id"]
+            )
+        with pytest.raises(DataBridgeError, match="bridge_job_not_found"):
             await broker.submit_result("alice", grant_id="first", **reply(job))
 
 
@@ -869,6 +1021,17 @@ def test_standalone_minimizes_before_submit_and_never_retries(monkeypatch, caplo
     )
     client.submit_result.side_effect = RuntimeError(marker)
     executor = SimpleNamespace(mode="standalone", detect_sources=lambda: ["wind"])
+    cache_write = Mock()
+    monkeypatch.setattr(assistant.LocalQueryCache, "put", cache_write)
+    assistant.LocalQueryCache.put(marker)
+    cache_write.assert_called_once_with(marker)
+    cache_write.reset_mock()
+    client.confirm.return_value = (404, {})
+    assistant.run_once(client, executor)
+    client.confirm.assert_called_once_with(job_id="synthetic-job")
+    wind.wss.assert_not_called()
+    client.submit_result.assert_not_called()
+    client.confirm.return_value = (200, {"ok": True})
     assert assistant.run_once(client, executor)
     wind.wss.assert_called_once_with(QUERY["symbol"], "close,pe_ttm,pb_lf")
     client.submit_result.assert_called_once()
@@ -885,12 +1048,14 @@ def test_standalone_minimizes_before_submit_and_never_retries(monkeypatch, caplo
     client.submit_result.assert_called_once_with(
         job_id="synthetic-job", ok=False, error_code="source_unavailable"
     )
+    assert not cache_write.called
     assert marker not in caplog.text
 
 
 @pytest.mark.asyncio
 async def test_same_user_relogin_retires_only_replaced_session(tmp_path):
-    app, accounts, _, _, _ = await synthetic_gateway(tmp_path)
+    pilot = valuation.ValuationPilot()
+    app, accounts, _, _, _ = await synthetic_gateway(tmp_path, pilot=pilot)
     password = secrets.token_urlsafe(24)
     user = accounts.create_user("carol", password)
     other, _ = accounts.login("carol", password)
@@ -906,7 +1071,7 @@ async def test_same_user_relogin_retires_only_replaced_session(tmp_path):
         old = client.cookies["rwb_session"]
         assert old not in me.text and accounts.authenticate(first) is None
         page = {**origin, "X-RWB-Page-User": user.id}
-        bearer = await _issue_bridge_bearer(client, page)
+        bearer = await _issue_bridge_bearer(client, page, pilot)
         for invalid in (page, {**page, key: "f" * 64}, {**page, key: _valuation_session(other)}):
             assert (await client.post(PERSONAL, headers=invalid, json=QUERY)).status_code == 401
         wrong = {**credentials, "password": secrets.token_urlsafe(24)}
@@ -929,10 +1094,64 @@ async def test_same_user_relogin_retires_only_replaced_session(tmp_path):
         assert (await client.post(POLL, headers=bearer, json=DEVICE)).status_code == 204
 
 
+def _retention_hits(root, logs, marker):
+    # SQLite INTEGER values are binary on disk. Check decoded rows as well as raw files.
+    needle = str(marker)
+    hits = set()
+    if needle in logs:
+        hits.add("logs")
+    for path in root.rglob("*"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        content = path.read_bytes()
+        if needle.encode() in content:
+            hits.add("files")
+        if content.startswith(b"SQLite format 3\0"):
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                if any(needle in row for row in db.iterdump()):
+                    hits.add("sqlite")
+    return hits
+
+
 @pytest.mark.asyncio
-async def test_personal_valuation_is_delivered_once_only_to_requesting_page(tmp_path):
+async def test_personal_valuation_is_delivered_once_only_to_requesting_page(
+    tmp_path, monkeypatch, caplog
+):
     app, _, users, headers, bearers = await synthetic_gateway(tmp_path)
     markers = {"alice": 8172635492, "bob": 9138426735}
+    control = 7625391841
+    caplog.set_level(logging.DEBUG)
+    logging.getLogger(__name__).info("synthetic control %d", control)
+    # Asset observations persist through Store.save. Exercise that exact write on a
+    # temporary store before monitoring every Store instance used by the gateway.
+    store = Store(tmp_path / "control")
+    store.data["asset_observations"]["sample"] = {"close": control}
+    save = Mock(wraps=store.save)
+    monkeypatch.setattr(Store, "save", save)
+    store.save()
+    save.assert_called_once_with()
+    save.reset_mock()
+    save.side_effect = AssertionError("unexpected observation write")
+    with closing(sqlite3.connect(tmp_path / "control.sqlite")) as db:
+        db.execute("CREATE TABLE sample (value INTEGER)")
+        db.execute("INSERT INTO sample VALUES (?)", (control,))
+        db.commit()
+    control_hits = _retention_hits(tmp_path, caplog.text, control)
+    assert control_hits == {"logs", "files", "sqlite"}
+
+    writes = {"Store.save": save}
+    for owner, method in (
+        (WarehouseBridge, "ingest"),
+        (ResearchWarehouse, "ingest"),
+        (SnapshotSeries, "ingest"),
+        (Snapshots, "publish"),
+    ):
+        spy = Mock()
+        monkeypatch.setattr(owner, method, spy)
+        getattr(owner, method)(control)
+        spy.assert_called_once_with(control)
+        spy.reset_mock()
+        writes[f"{owner.__name__}.{method}"] = spy
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
         shared = await client.get(
             SHARED, params={"symbol": QUERY["symbol"]}, headers=headers["alice"]
@@ -954,3 +1173,79 @@ async def test_personal_valuation_is_delivered_once_only_to_requesting_page(tmp_
             assert (await client.post(RESULT, headers=bearers[name], json=body)).status_code == 404
             state = app.state.data_bridge._users[users[name].id]
             assert not state.queue and not state.in_flight
+    assert not [name for name, spy in writes.items() if spy.called]
+    for marker in markers.values():
+        hits = _retention_hits(tmp_path, caplog.text, marker)
+        assert not hits
+
+
+def _run_first_gateway(tmp_path, sender):
+    async def run():
+        app, _, users, headers, bearers = await synthetic_gateway(tmp_path)
+        page, bearer = headers["alice"], bearers["alice"]
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url=ORIGIN) as client:
+            pending, completed = await claim(client, page, bearer)
+            body = reply(completed, 5193782641)
+            assert (await client.post(RESULT, headers=bearer, json=body)).status_code == 200
+            delivered = await asyncio.wait_for(pending, 3)
+            assert delivered.json()["fields"]["close"]["value"] == 5193782641
+            pending, abandoned = await claim(client, page, bearer)
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+            late = reply(abandoned, 6392841752)
+            assert (await client.post(RESULT, headers=bearer, json=late)).status_code == 404
+            # Only synthetic credentials and task IDs cross the pipe, never via argv or disk.
+            grant_id = app.state.data_bridge.personal_binding(users["alice"].id)[0]
+            sender.send((users["admin"].id, page, bearer, grant_id, completed, abandoned))
+
+    with sender:
+        asyncio.run(run())
+
+
+@pytest.mark.asyncio
+async def test_personal_valuation_cannot_replay_after_process_restart(tmp_path):
+    context = multiprocessing.get_context("spawn")
+    receiver, sender = context.Pipe(duplex=False)
+    with receiver, sender:
+        process = context.Process(target=_run_first_gateway, args=(tmp_path, sender))
+        process.start()
+        sender.close()
+        try:
+            assert receiver.poll(60), "first gateway stalled"
+            admin, page, bearer, grant_id, completed, abandoned = receiver.recv()
+            process.join(15)
+            assert process.exitcode == 0
+        finally:
+            if process.is_alive():
+                process.kill()
+                process.join()
+            process.close()
+
+    pilot = valuation.ValuationPilot()
+    _allow(pilot, page["X-RWB-Page-User"], grant_id)
+    app = create_gateway(
+        AccountStore(tmp_path / "server"),
+        SimpleNamespace(primary_user_id=admin),
+        valuation_pilot=pilot,
+        origin=ORIGIN,
+        mcp_enabled=True,
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+        stale = await client.post(PERSONAL, headers=page, json=QUERY)
+        assert stale.status_code == 401 and stale.json()["error"]["code"] == "session_revoked"
+        me = await client.get("/api/server/me", headers=page)
+        assert me.status_code == 200
+        page["X-RWB-Valuation-Session"] = me.json()["valuation_session"]
+        pending, fresh = await claim(client, page, bearer)
+        for job, marker in ((completed, 5193782641), (abandoned, 6392841752)):
+            assert (await confirm_job(client, bearer, job)).status_code == 404
+            rejected = await client.post(RESULT, headers=bearer, json=reply(job, marker))
+            assert rejected.status_code == 404
+            assert rejected.json()["error"]["code"] == "bridge_job_not_found"
+            assert str(marker) not in rejected.text
+        assert (await client.post(RESULT, headers=bearer, json=reply(fresh))).status_code == 200
+        assert (await asyncio.wait_for(pending, 3)).json()["fields"]["close"]["value"] == 0
+    for marker in (5193782641, 6392841752):
+        assert not _retention_hits(tmp_path, "", marker)

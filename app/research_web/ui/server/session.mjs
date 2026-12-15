@@ -36,6 +36,10 @@ const accountStyle = document.createElement('link');
 accountStyle.rel = 'stylesheet'; accountStyle.href = withBase('/server-static/account-menu.css'); document.head.append(accountStyle);
 const workspaceStyle = document.createElement('link');
 workspaceStyle.rel = 'stylesheet'; workspaceStyle.href = withBase('/server-static/account-workspace.css'); document.head.append(workspaceStyle);
+function invalidateValuationViews() {
+  window.dispatchEvent?.(new Event('rwb-session-invalidated'));
+  notifySessionInvalidated(window, basePath, safeLog);
+}
 window.fetch = async (...args) => {
   const target = new URL(args[0] instanceof Request ? args[0].url : String(args[0]), location.href);
   const rewritten = target.origin === location.origin && needsBasePrefix(target.pathname);
@@ -43,8 +47,7 @@ window.fetch = async (...args) => {
   const local = target.origin === location.origin;
   const valuation = local && ['shared', 'personal'].some(mode => target.pathname === withBase(`/api/server/me/valuation/${mode}`));
   if (local && target.pathname === withBase('/api/server/logout')) {
-    window.dispatchEvent?.(new Event('rwb-session-invalidated'));
-    notifySessionInvalidated(window, basePath, safeLog);
+    invalidateValuationViews();
   }
   let response;
   if (valuation || (local && isResearchApiPath(target.pathname))) {
@@ -61,6 +64,10 @@ window.fetch = async (...args) => {
     const input = args[0] instanceof Request ? new Request(target.href, args[0]) : target;
     response = await originalFetch(input, args[1]);
   } else response = await originalFetch(...args);
+  if (local && response.ok && target.pathname.startsWith(withBase('/api/server/me/mcp-tokens/'))) {
+    const method = args[1]?.method ?? (args[0] instanceof Request ? args[0].method : 'GET');
+    if (method.toUpperCase() === 'DELETE') invalidateValuationViews();
+  }
   if (response.status === 401 && target.origin === location.origin && isResearchApiPath(target.pathname)) location.replace(withBase('/auth'));
   return response;
 };

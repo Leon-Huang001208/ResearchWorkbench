@@ -1112,6 +1112,7 @@
         "app/research_web/shared_watchlists.py",
         "app/research_web/tenant_policy.py",
         "app/research_web/valuation.py",
+        "scripts/benchmark_valuation_gateway.py",
         "scripts/rwb_data_bridge.py",
         "research_workbench_entrypoint/server.py",
         "research_workbench_entrypoint/knowledge_configuration.py",
@@ -7195,6 +7196,13 @@
       "path": "/api/server/data-bridge/poll",
       "source": "app/research_web/multiuser/gateway.py",
       "declaredPath": "/api/server/data-bridge/poll",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/data-bridge/confirm",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/confirm",
       "prefix": ""
     },
     {
