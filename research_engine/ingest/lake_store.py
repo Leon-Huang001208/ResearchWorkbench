@@ -27,13 +27,6 @@ import math
 import os
 import plistlib
 import shutil
-
-from core.symbols import (
-    classify_a_share_board as classify_a_share_board,
-)
-from core.symbols import (
-    normalize_canonical_symbol as normalize_canonical_symbol,
-)
 import sqlite3
 import subprocess
 import time
@@ -46,6 +39,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from core.symbols import classify_a_share_board as classify_a_share_board
+from core.symbols import normalize_canonical_symbol as normalize_canonical_symbol
 from research_engine import DB_PATH, KNOWLEDGE_DB_PATH, LAKE_ROOT
 
 log = logging.getLogger(__name__)
