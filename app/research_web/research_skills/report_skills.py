@@ -228,50 +228,12 @@ def _fmt_num(val: float | None, suffix: str = "", digits: int = 2) -> str:
 
 
 def _calc_return_and_drawdown(bars: list[dict[str, Any]]) -> dict[str, float | None]:
+    from core.performance import summarize_price_series
+
     closes = [
         float(b["close"]) for b in bars if b.get("close") is not None and float(b["close"]) > 0
     ]
-    if len(closes) < 2:
-        return {
-            "latest_close": closes[-1] if closes else None,
-            "ret_20d_pct": None,
-            "ret_60d_pct": None,
-            "ret_250d_pct": None,
-            "max_drawdown_pct": None,
-            "annualized_vol_pct": None,
-        }
-    latest = closes[-1]
-    ret_20 = (
-        (latest / closes[max(0, len(closes) - 21)] - 1.0) * 100.0 if len(closes) >= 21 else None
-    )
-    ret_60 = (
-        (latest / closes[max(0, len(closes) - 61)] - 1.0) * 100.0 if len(closes) >= 61 else None
-    )
-    ret_250 = (
-        (latest / closes[max(0, len(closes) - 251)] - 1.0) * 100.0 if len(closes) >= 251 else None
-    )
-    peak = closes[0]
-    max_dd = 0.0
-    daily_rets: list[float] = []
-    for idx, price in enumerate(closes):
-        peak = max(peak, price)
-        dd = (price / peak - 1.0) * 100.0
-        max_dd = min(max_dd, dd)
-        if idx > 0 and closes[idx - 1] > 0:
-            daily_rets.append(price / closes[idx - 1] - 1.0)
-    ann_vol: float | None = None
-    if len(daily_rets) >= 5:
-        mean_r = sum(daily_rets) / len(daily_rets)
-        var = sum((r - mean_r) ** 2 for r in daily_rets) / len(daily_rets)
-        ann_vol = math.sqrt(var) * math.sqrt(252.0) * 100.0
-    return {
-        "latest_close": round(latest, 4),
-        "ret_20d_pct": round(ret_20, 2) if ret_20 is not None else None,
-        "ret_60d_pct": round(ret_60, 2) if ret_60 is not None else None,
-        "ret_250d_pct": round(ret_250, 2) if ret_250 is not None else None,
-        "max_drawdown_pct": round(max_dd, 2),
-        "annualized_vol_pct": round(ann_vol, 2) if ann_vol is not None else None,
-    }
+    return summarize_price_series(closes, periods_per_year=252.0, min_vol_obs=5)
 
 
 def _valuation_percentile(bars: list[dict[str, Any]], key: str) -> dict[str, float | None]:
