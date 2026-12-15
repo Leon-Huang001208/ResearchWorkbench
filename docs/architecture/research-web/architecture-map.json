@@ -262,6 +262,7 @@
         "research_workbench_entrypoint/web_contract.py",
         "research_workbench_entrypoint/web_bootstrap.py",
         "app/research_web/runtime_auth.py",
+        "app/research_web/runtime_protocol.py",
         "app/research_web/client.py",
         "app/research_web/projection.py",
         "app/research_web/claw_projects.py",

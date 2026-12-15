@@ -1,5 +1,9 @@
 # 部署与模块职责
 
+> **2026-12-16 阶段七 4D DSH 运行时协议解耦**：`app/research_web/runtime_protocol.py` 引入 `ResearchRuntimeClient` Protocol，`ResearchService` 改为依据能力位判定 `service_only`，不改变双运行时进程、Automation 调度或部署拓扑。
+
+> **2026-12-16 阶段七 4B 公共金融计算收敛**：`core/{symbols,performance,units,pit_time}.py` 提供纯标准库跨层公共原语，由 `app/research_web/` 与 `research_engine/` 共用；`pit_cockpit_routes.py` 复用 `core/symbols.py` 与 `core/pit_time.py`，不改变进程拓扑、路由权限或存储边界。
+
 > **2026-12-11 通用 Harness MCP 与租户扩容**：多用户网关挂载 `/mcp/harness`（DataHub + Skills 专用）并将单机活跃租户上限由 4 放宽至 10，未新增常驻进程。
 
 > **2026-12-11 多用户登录与子路径挂载**：私网多用户网关新增可选绑定邮箱登录与严格校验的 `X-Forwarded-Prefix` 子路径挂载能力，进程拓扑与既有根路径入口保持不变。
