@@ -141,7 +141,7 @@ for (const action of ['cancel', 'switch', 'logout', 'restore', 'account']) {
     if (action !== 'account') assert.equal(calls[1].signal.aborted, true);
     assert.equal(calls.filter(req => req.method === 'POST').length, 1);
     const snapshot = controller.getSnapshot();
-    if (action === 'cancel') assert.equal(snapshot.message, '已取消查询。');
+    if (action === 'cancel') assert.match(snapshot.message, /已取消.*扣费/);
     else if (action === 'switch' || action === 'restore') {
       assert.equal(snapshot.mode, 'shared');
       assert.equal(snapshot.symbol, action === 'switch' ? '000001.SZ' : symbol);
@@ -393,4 +393,50 @@ test('watchlist F9 clicks and keys reject pilot reservations, preserve other sto
   account.primary = true;
   press();
   assert.equal(context.pendingF9Request.symbol, symbol);
+});
+
+test('personal failures distinguish permission, session, rate and billing risks without replay', async () => {
+  for (const [status, code, expected] of [
+    [401, 'account_changed', /账号已切换/], [401, 'session_revoked', /会话已失效/],
+    [403, 'permission_denied', /个人估值查询未获试点授权/], [403, null, /个人估值查询未获试点授权/],
+    [409, 'bridge_upgrade_required', /2\.3\.0/], [429, 'rate_limited', /过于频繁/],
+    [429, 'local_data_bridge_busy', /忙/], [504, 'local_data_bridge_timeout', /超时.*扣费/],
+    [504, 'upstream_timeout', /超时.*扣费/], [504, null, /超时.*扣费/],
+  ]) {
+    const { controller, calls } = fixture(() => code
+      ? Response.json({ error: { code, message: 'sensitive' } }, { status })
+      : new Response('sensitive', { status }));
+    await controller.shared(symbol);
+    await controller.personal(symbol);
+    const snapshot = controller.getSnapshot();
+    assert.match(snapshot.message, expected);
+    assert.doesNotMatch(snapshot.message, /sensitive/);
+    assert.equal(snapshot.result, undefined);
+    if (status === 401 || status === 403) {
+      assert.equal(snapshot.blocked, true);
+      assert.equal(controller.personal(symbol), undefined);
+    }
+    assert.equal(calls.length, 2);
+    await controller.shared(symbol);
+    assert.equal(calls.at(-1).method, 'GET');
+    assert.equal(calls.filter(call => call.method === 'POST').length, 1);
+  }
+});
+
+test('a browser timeout warns about possible charges without reissuing the personal request', async () => {
+  const methods = [];
+  const controller = createValuationController({ user: () => 'synthetic', timeout: 5,
+    request: async (_url, { method = 'GET', signal }) => {
+      methods.push(method);
+      if (method === 'GET') return response('shared');
+      return new Promise((resolve, reject) => {
+        const fallback = setTimeout(() => resolve(response('personal')), 100);
+        signal.addEventListener('abort', () => { clearTimeout(fallback); reject(signal.reason); }, { once: true });
+      });
+    },
+  });
+  await controller.shared(symbol);
+  await controller.personal(symbol);
+  assert.match(controller.getSnapshot().message, /超时.*扣费/);
+  assert.deepEqual(methods, ['GET', 'POST']);
 });
