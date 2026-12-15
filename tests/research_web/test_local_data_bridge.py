@@ -785,6 +785,49 @@ async def test_personal_grant_replacement_does_not_revive_existing_job(tmp_path)
 
 
 @pytest.mark.asyncio
+async def test_personal_disconnect_retires_claim_before_and_after_confirmation(tmp_path):
+    app, _, users, headers, bearers = await synthetic_gateway(tmp_path)
+    bearer = bearers["alice"]
+    disconnect = asyncio.Event()
+    observed = asyncio.Event()
+
+    async def gateway(scope, receive, send):
+        if scope["path"] != PERSONAL:
+            return await app(scope, receive, send)
+        body_complete = False
+
+        async def receive_page():
+            nonlocal body_complete
+            if not body_complete:
+                message = await receive()
+                body_complete = not message.get("more_body", False)
+                return message
+            # Keep the ASGI coroutine alive. Cancelling the client task skips
+            # the HTTP middleware's handling of a real disconnect message.
+            await disconnect.wait()
+            observed.set()
+            return {"type": "http.disconnect"}
+
+        await app(scope, receive_page, send)
+
+    transport = httpx.ASGITransport(app=gateway)
+    async with httpx.AsyncClient(transport=transport, base_url=ORIGIN) as client:
+        for confirmed, marker in ((False, 5426813972), (True, 6952741836)):
+            disconnect.clear()
+            observed.clear()
+            pending, job = await claim(client, headers["alice"], bearer, confirm=confirmed)
+            disconnect.set()
+            response = await asyncio.wait_for(pending, 3)
+            assert observed.is_set() and response.status_code == 499
+            state = app.state.data_bridge._users[users["alice"].id]
+            assert not state.queue and not state.in_flight
+            assert (await confirm_job(client, bearer, job)).status_code == 404
+            late = await client.post(RESULT, headers=bearer, json=reply(job, marker))
+            assert late.status_code == 404 and str(marker) not in response.text + late.text
+            assert len(state.personal_starts) == int(confirmed)
+
+
+@pytest.mark.asyncio
 async def test_only_single_use_confirmations_consume_personal_budget(tmp_path):
     app, _, _, headers, bearers = await synthetic_gateway(tmp_path)
     page, bearer = headers["alice"], bearers["alice"]
