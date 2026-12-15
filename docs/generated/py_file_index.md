@@ -29426,6 +29426,8 @@ Functions:
 - `classify_scope`
 - `_write_github_output`
 - `_write_selectors_from_env`
+- `local_changed_files`
+  - Return changed tracked files against `base_ref` for fast local verification planning.
 - `main`
 
 
@@ -31224,6 +31226,37 @@ Imports:
 - `fastapi.testclient`
 - `pathlib`
 - `sys`
+
+
+## `scripts/update_ci_pytest_weights.py`
+
+Module docstring:
+> Audit and refresh `scripts/ci_pytest_weights.json` from real JUnit XML durations.
+
+Imports:
+- `__future__`
+- `argparse`
+- `json`
+- `logging`
+- `pathlib`
+- `scripts.select_ci_pytest_shard`
+- `sys`
+- `typing`
+- `xml.etree.ElementTree`
+
+Functions:
+- `load_weights_document`
+  - Load the raw `scripts/ci_pytest_weights.json` document.
+- `load_weights`
+  - Return the `{selector: seconds}` mapping from `scripts/ci_pytest_weights.json`.
+- `_module_from_testcase`
+- `parse_junit_durations`
+  - Sum per-module testcase durations across one or more JUnit XML files or directories.
+- `audit_weights`
+  - Compute weight coverage statistics against `FULL_CI_SELECTORS`.
+- `merge_weights`
+  - Merge measured durations into existing weights without dropping unmeasured entries.
+- `main`
 
 
 ## `scripts/update_huaan_chart_workbook_excel.py`
