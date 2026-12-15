@@ -10,13 +10,12 @@ import fcntl
 import json
 import os
 import plistlib
-import re
 import sqlite3
 import subprocess
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -36,9 +35,6 @@ EXPECTED_WORKDISK_UUID = "2BC466D2-FD62-4395-86AC-45CFF653BC51"
 WORKDISK_MOUNT = "/Volumes/WorkDisk"
 WORKDISK_DEFAULT_ROOT = pit_lake.DEFAULT_ROOT
 WORKDISK_WIKI_DEFAULT_ROOT = Path("/Volumes/WorkDisk/Data/RWB/research-wiki")
-_SYMBOL_RE = re.compile(r"^([0-9]{6})(?:\.(SH|SZ|BJ))?$", re.IGNORECASE)
-_VALID_SYMBOL_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._-]{1,19}$")
-_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 _VALID_ACTIONS = {"buy", "sell", "hold", "skip"}
 
@@ -152,31 +148,15 @@ def _require_user_action(x_research_user_action: str | None) -> None:
 
 
 def _normalize_symbol(raw: str, *, strict: bool = False) -> str:
-    text = str(raw or "").strip().upper()
-    if strict and (not text or ".." in text or not _VALID_SYMBOL_RE.match(text)):
-        raise ValueError("invalid_symbol")
-    m = _SYMBOL_RE.match(text)
-    if not m:
-        return text
-    code, suffix = m.group(1), m.group(2)
-    if suffix:
-        return f"{code}.{suffix}"
-    if code.startswith(("92", "8", "4")):
-        return f"{code}.BJ"
-    if code.startswith(("6", "9")):
-        return f"{code}.SH"
-    return f"{code}.SZ"
+    from core.symbols import normalize_pit_symbol
+
+    return normalize_pit_symbol(raw, strict=strict)
 
 
 def _validate_iso_date(raw: str) -> str:
-    text = str(raw or "").strip()
-    if not _DATE_RE.match(text):
-        raise ValueError("invalid_date_format")
-    try:
-        date.fromisoformat(text)
-    except ValueError as exc:
-        raise ValueError("invalid_calendar_date") from exc
-    return text
+    from core.pit_time import validate_iso_date
+
+    return validate_iso_date(raw)
 
 
 def _safe_json_loads(raw: Any, default: Any) -> Any:
