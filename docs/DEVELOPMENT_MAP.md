@@ -1,5 +1,9 @@
 # Research Workbench Development Map
 
+## 历史研究回放
+
+从 `app/research_web/pit_cockpit_routes.py` 和 `app/research_web/mcp_facade/harness.py` 核查访问身份，再沿 `research_skills/unified_store_adapter.py` 到 `core/financial_history.py` 核对截止时刻。`core/roe_history.py` 供报告和 `research_engine/quant/factor_engine.py` 共用。S12 生成与重开见 `app/research_web/research_skills/report_skills.py`。排查时先查[存量缺口](research-web-history-replay.md#识别无法复原的历史)，再比较版本与单位。
+
 ## 多用户个股估值
 
 网页从 `app/research_web/ui/app.mjs` 进入 `asset-valuation.mjs`，经 `shell-bridge.mjs` 接到 `ui_frontend/src/AssetWorkspace.tsx` 中的 `StockValuation.tsx`。普通账户首开和刷新隔离回归见 `tests/javascript/research_web_asset_valuation.test.mjs`。

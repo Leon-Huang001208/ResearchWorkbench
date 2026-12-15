@@ -44,6 +44,8 @@
 | `yuan` / 0.12 | 0.12 | 0.12 |
 | 缺值 | NaN | 无 |
 
+另在同一份合成表使用 `available_at=2026-04-20T18:00:00+08:00`、`roe_avg=0.12`。执行 `build_pit_factor_panel_from_lake(db, frequency='daily', start_date='2026-02-01', use_duckdb_parquet=False)`，带时区披露时间与无时区交易日执行 `merge_asof` 时抛出 `MergeError`，退出码 1。
+
 迁入记录中的金额单位可能与披露比例共用一行。独立计算夹具使用四季归母利润 12、期初权益 80、期末权益 120，预期 12 / ((80 + 120) / 2) = 0.12，即 12%。这组输入独立于 3B 的利润修订。
 
 ### 3D · 原观点漂移
