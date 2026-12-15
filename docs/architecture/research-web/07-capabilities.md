@@ -1,5 +1,9 @@
 # 能力包、版本与原生调用
 
+## 盈利点评的历史核验
+
+`generate_report_skill` 的 S12 时点模式保存可核对的财报与知识版本。`reopen_report_skill` 由受信宿主按报告 ID 调用，宿主提供当前授权的原报告、财报库和知识根。原有缺口、引用失效和旧格式分别处理。详见[盈利点评重开示例](../../research-web-history-replay.md#重开盈利点评)。
+
 > **2026-12-13 Wave 3 · Track D（57 项原子 Skill 正式注册、31 申万行业路由升级与百级公开能力矩阵）**：在既有 `capabilities/institute.py` 与 `capabilities/seeds.py` 新增 `ATOMIC_INSTITUTE_SLUGS`（57 项，含 31 个申万一级行业周期专属 Skill、4 项国金 PPTX S09–S12 报告 Skill、12 项 F5 单指标补齐全部 15 单指标与 10 项细分形态/量化/策略/宏观资金原子 Skill），内置能力总数由 `122 → 179`（其中 Skill `165` 项、公开可用原子 Skill `143` 项、内部脚手架维持 `36` 项、默认停用 `RECEIPT_GATED_SKILLS` 维持 `9` 项）；`resolve_specialist_committee` 升级至 `bounded_specialist_committee_v2_sw31` 覆盖全部 31 申万一级行业精确路由并严守单 Agent `<= 3` 项 Skill 隔离，不改变既有版本审批、沙箱或 DSH 权限边界。
 
 > **2026-12-13 Track C Phase C2 独立子模块能力边界**：`research_skills/`、`finboard/`、`framework_evolution/`、`model_updater/` 与 `quant_audit/` 改接 Option-A 统一仓并新增 4 大透明报告引擎（`report_skills.py`）、热文件夹/Bot 摄入适配器（`intake_pipeline.py`）与 4 套标准 Excel 底稿模板（`templates/excel_models/`）；不改动能力目录审批事务、原生投影或 `capabilities/institute.py`。

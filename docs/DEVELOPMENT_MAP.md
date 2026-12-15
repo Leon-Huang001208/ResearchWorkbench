@@ -2,7 +2,7 @@
 
 ## 历史研究回放
 
-从 `app/research_web/pit_cockpit_routes.py` 和 `app/research_web/mcp_facade/harness.py` 核查访问身份，再沿 `research_skills/unified_store_adapter.py` 到 `core/financial_history.py` 核对截止时刻。`core/roe_history.py` 供报告和 `research_engine/quant/factor_engine.py` 共用。S12 生成与重开见 `app/research_web/research_skills/report_skills.py`。排查时先查[存量缺口](research-web-history-replay.md#识别无法复原的历史)，再比较版本与单位。
+从 `app/research_web/pit_cockpit_routes.py` 和 `app/research_web/mcp_facade/harness.py` 核查访问身份。后者经 `mcp_facade/pit_routes.py` 由本人后端执行，两入口共用 `pit_lake.py` 选库。报告另沿 `research_skills/unified_store_adapter.py` 到 `core/financial_history.py` 核对截止时刻。`core/roe_history.py` 供报告和 `research_engine/quant/factor_engine.py` 共用。S12 生成与重开见 `app/research_web/research_skills/report_skills.py`。排查时先查[存量缺口](research-web-history-replay.md#识别无法复原的历史)，再比较版本与单位。
 
 ## 多用户个股估值
 

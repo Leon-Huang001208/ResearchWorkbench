@@ -10495,7 +10495,7 @@ Imports:
 - `fastapi.responses`
 - `fastapi.staticfiles`
 - `frameworks.base`
-- ... 51 more
+- ... 52 more
 
 Classes:
 - `NewSession`
@@ -11268,8 +11268,9 @@ Imports:
 - `json`
 - `models`
 - `multiuser.accounts`
+- `multiuser.resident_binding`
 - `os`
-- `pit_research_bridge`
+- `pit_routes`
 - `pydantic`
 - `re`
 - `secrets`
@@ -11467,8 +11468,8 @@ Module docstring:
 Imports:
 - `__future__`
 - `core.observability`
+- `functools`
 - `json`
-- `os`
 - `pathlib`
 - `re`
 - `sqlite3`
@@ -11478,6 +11479,7 @@ Functions:
 - `resolve_lake_root`
 - `_open_ro`
 - `_lake_unavailable`
+- `_lake_read`
 - `_normalize_symbol`
 - `pit_allocate`
   - L1-L3 weekly macro regime, electric-fan rotation speed, style seesaw & 3-tier allocation guidance.
@@ -11497,6 +11499,28 @@ Functions:
   - Read curated evergreen frameworks, Kill-Switch ablation & Meta-Regime schedule from PIT lake.
 - `pit_quant_factors`
   - Read evaluated daily/weekly quant factor shelf from `quant_factor_catalog`.
+
+
+## `app/research_web/mcp_facade/pit_routes.py`
+
+Module docstring:
+> Gateway-key authenticated PIT reads executed in the caller's tenant process.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `fastapi`
+- `inspect`
+- `os`
+- `pydantic`
+- `typing`
+
+Classes:
+- `PitRead`
+
+Functions:
+- `validate_arguments`
+- `read_pit`
 
 
 ## `app/research_web/mcp_facade/read_policy.py`
@@ -13357,6 +13381,29 @@ Functions:
   - Update stop-loss, target price, close status, or post-mortem lesson on an existing journal entry.
 - `delete_pit_cockpit_journal_entry`
   - Delete a journal entry under POSIX flock and explicit user action.
+
+
+## `app/research_web/pit_lake.py`
+
+Module docstring:
+> PIT lake selection for the current Web backend, independent of research_engine.
+
+Imports:
+- `__future__`
+- `os`
+- `pathlib`
+- `sqlite3`
+- `stat`
+
+Classes:
+- `LakeDenied`
+  - The tenant has no grant for this lake.
+
+Functions:
+- `private_home`
+- `check_private_path`
+- `select_root`
+- `open_readonly`
 
 
 ## `app/research_web/plugin_routes.py`
@@ -15334,6 +15381,29 @@ Functions:
   - Read PIT Dragon-Tiger List rows from Option-A flow_margin_pit and attach wiki context.
 
 
+## `app/research_web/research_skills/financial_history.py`
+
+Module docstring:
+> Financial metrics for the read-only unified store, with explicit replay scope.
+
+Imports:
+- `__future__`
+- `core`
+- `core.financial_history`
+- `core.observability`
+- `sqlite3`
+- `typing`
+- `unified_store_adapter`
+
+Functions:
+- `_apply_statement`
+- `_statement_ref`
+- `_summarize_period`
+  - Summarize one actual reporting period, never a forecast or a mix of periods.
+- `_add_public_valuation`
+- `read_financials`
+
+
 ## `app/research_web/research_skills/intake_pipeline.py`
 
 Module docstring:
@@ -15516,10 +15586,13 @@ Module docstring:
 Imports:
 - `__future__`
 - `announcements_lhb`
+- `collections.abc`
+- `core`
 - `core.observability`
 - `dataclasses`
 - `investment_masters`
 - `math`
+- `sqlite3`
 - `typing`
 - `unified_store_adapter`
 - `wyckoff`
@@ -15547,6 +15620,9 @@ Functions:
   - S12: Transparent Earnings Comment (`earnings-comment`) on Option-A PIT financials + wiki.
 - `generate_report_skill`
   - Unified dispatcher for the 4 rewritten GJ PPTX report skills.
+- `_has_profit_evidence`
+- `reopen_report_skill`
+  - Recheck a saved S12 decision against the caller's currently authorized stores.
 
 
 ## `app/research_web/research_skills/unified_store_adapter.py`
@@ -15558,8 +15634,12 @@ Imports:
 - `__future__`
 - `bisect`
 - `collections.abc`
+- `contextlib`
+- `core`
 - `core.observability`
 - `dataclasses`
+- `datetime`
+- `hashlib`
 - `json`
 - `llm_wiki.graph_schema`
 - `llm_wiki.wiki_index`
@@ -15569,10 +15649,11 @@ Imports:
 
 Classes:
 - `WikiContextHit`
+  - methods: reference
 - `LakePitHealth`
 - `UnifiedStoreAdapter`
   - Read-only adapter unifying Option-A SQLite lake, DataHub fallback, and research-wiki.
-  - methods: __init__, lake_available, wiki_available, _connect_ro, _table_exists, _table_columns, _fallback_datahub, read_asset_profile, read_adjusted_bars, read_pit_financials, read_lhb_rows, read_announcements_rows, read_macro_series, list_macro_series_ids, read_market_regime, read_holders_events, read_waves_and_patterns, read_fund_records, query_wiki_context, inspect_lake_pit_health
+  - methods: __init__, lake_available, wiki_available, _connect_ro, _table_exists, _table_columns, _fallback_datahub, read_asset_profile, read_adjusted_bars, read_pit_financials, read_lhb_rows, read_announcements_rows, read_macro_series, list_macro_series_ids, read_market_regime, read_holders_events, read_waves_and_patterns, read_fund_records, _historical_wiki, query_wiki_context, inspect_lake_pit_health
 
 Functions:
 - `normalize_a_share_symbol`
@@ -19925,6 +20006,27 @@ Classes:
   - 推理追踪 - 记录完整的推理过程.
 
 
+## `core/financial_history.py`
+
+Module docstring:
+> Read official filings from the existing financial_records_pit schema.
+
+Imports:
+- `__future__`
+- `datetime`
+- `json`
+- `sqlite3`
+- `typing`
+- `zoneinfo`
+
+Functions:
+- `shanghai_cutoff`
+  - A date is inclusive through local day end. Never infer midnight disclosure.
+- `_visible_disclosure`
+- `select_financial_rows`
+  - Filter by actual visibility, then retain one revision per statement metric.
+
+
 ## `core/interfaces/__init__.py`
 
 Module docstring:
@@ -20340,6 +20442,27 @@ Classes:
 - `Tracer`
   - 分布式追踪器
   - methods: __new__, __init__, _get_current_span_id, _push_span_id, _pop_span_id, start_span, end_span, set_attribute, get_span, span
+
+
+## `core/roe_history.py`
+
+Module docstring:
+> ROE definitions shared by the Web reader and the offline factor engine.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `datetime`
+- `decimal`
+- `logging`
+- `math`
+- `typing`
+
+Functions:
+- `disclosed_roe_ratio`
+  - Legacy roe_avg is a ratio even when the row's amount is denominated in yuan.
+- `calculate_roe`
+  - Consume one symbol's already selected revisions. Never infer parent data from summary.
 
 
 ## `core/services/__init__.py`

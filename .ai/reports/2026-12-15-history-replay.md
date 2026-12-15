@@ -1,6 +1,6 @@
 # 历史研究回放 · 第三批验收记录
 
-本批从 `e4cc91a98a89ed2203f88986978123acddec294b` 独立开始，范围为 macOS 本机开发和适用的 GitHub 检查。只使用可重建的 SQLite、知识卡和合成账户。未连接真实来源、调用外部模型、迁移数据或变更常驻服务。
+本批从 `e4cc91a98a89ed2203f88986978123acddec294b` 独立开始，范围为 macOS 本机开发和适用的 GitHub 检查。测试使用可重建的 SQLite、知识卡和合成账户。一次测试隔离缺陷可能使合成只读请求尝试访问本机端口，见下文。未执行厂商查询、调用外部模型、迁移数据或变更常驻服务。
 
 ## 改动前复现
 
@@ -53,3 +53,32 @@
 ### 3D · 原观点漂移
 
 对 `600001.SH` 调用 `generate_report_skill('earnings-comment', …, as_of='2026-04-21T10:00:00+08:00')`。先用 4 月 21 日 09:00 的 `original` 卡重建索引，再用同一 ID 的 5 月 8 日 14:00 `revised` 卡重建。相同截止时刻的 `wiki_refs` 从 `original` 变为 `revised`。旧路径读取当前知识，没有独立的历史重开核验入口。只有当前文件且旧正文丢失时，无法通过时间筛选恢复原文。
+
+## 结构核对
+
+静态接口清单新增后端内部 POST，公开 OpenAPI 不增加调用项。图 15 描述的工具到本人运行池关系继续适用。此次把 Harness 的 PIT 调用收回到同一边界，图中的 OAuth 授权不能解释成个人令牌获得额外权限。报告重新核验由宿主提供原文和现有授权存储，不引入新的持久服务。
+
+<!-- architecture-review {"group":"inbound-mcp-readonly","structure":"unchanged","reason":"沿用图十五工具到本人后端的既有读取关系，内部 PIT 调用不增加公开 OAuth 范围或运行节点。","diagrams":[]} -->
+<!-- architecture-review {"group":"research-api","structure":"unchanged","reason":"在原 Web 进程挂载固定内部读取并共享选库函数，端点已登记，服务与持久化边界保持原状。","diagrams":[]} -->
+<!-- architecture-review {"group":"private-multiuser","structure":"unchanged","reason":"复用本人运行池和租户认证通道，受限身份继续拒绝读取，未引入独立进程或共享授权。","diagrams":[]} -->
+<!-- architecture-review {"group":"capabilities","structure":"unchanged","reason":"财报与观点按原有适配器读取，历史核验为库函数，沿用现有来源和技能调用关系。","diagrams":[]} -->
+
+## 集成预验与修补记录
+
+- `2a936da8` 的财报、因子和报告三组回归 6 + 3 + 4 项全部通过，耗时 9.911 秒。独立合成脚本 `replay.py final` 用时 0.601 秒。22 次对照含 UTC 等值与逆序截止时刻，公众和来源利润依次为空、100、100、80、80，本人为空、空、100、100、80。独立 ROE 夹具两路均为 0.12 和 12%。另一组使用 100 与 80 的报告夹具得到 1.0 与 0.8，原观点与新观点分离。
+- 复核发现旧期净利会被新期或预告错标，迟到的旧卡能替换新版，单侧显式目录可能误配默认另一侧。修后按实报期绑定净利，年度每股收益和股息独立标期。按修改时刻排序已可见知识，同刻冲突留空。S12 决策模式须显式指定两个授权来源，原有缺口重开标为 `partial`。`9d0518af` 财报及报告 7 + 6 项全部通过，耗时 10.363 秒，组合脚本 0.634 秒，删除原卡、篡改、旧格式与撤权均按预期处理，撤权未连接 SQLite。
+- 离线引擎作者使用已有环境中的 DuckDB 2.0.1、pandas 3.1.2 读取隔离 Parquet 和同源 SQLite。日频 `horizon_days=1`，4 月 20 日至 28 日的 V2、V3 和 SQLite 披露小数同为 `[空, .12, .012, .012, .15, .15, .15, .15, .2]`。该检查单独执行，常规 CI 未覆盖 DuckDB。
+- `15038312` 预验暂停。测试给 `create_gateway` 配置的模拟 `upstream` 只覆盖 Web，`Facade` 自建另一 HTTP 客户端。指向合成绑定的请求可能尝试访问本机 `127.0.0.1:8088`，返回 `data_query_unavailable`，未收到主库数据。仅凭此响应无法判定是否实际连接。未为判定影响探测目标服务，暂停相关测试并要求显式隔离两个客户端。
+- 离线核对 `15038312-lake-0` 用时 62.640 秒，20 项中 4 项失败，退出码 1，临时根按失败批次回收。三项 Harness 与一项 F9 回归共记录 10 次合成 `.local` 主机的 HTTPError，无法从日志判定是否完成解析或抵达。另有两次独立合成探针未进入预期模拟后端。请求使用合成账户、工具参数、Origin 和测试键，未转发个人令牌、Cookie 或真实凭据。这里只记录已知事实，不将这批结果作为权限验收。
+
+### 复现示例
+
+`9d0518af0cbb365fde0c6f62ab01383e8ab6c8dc` 的 `9d0518af-bd-0` 批次实际使用下列入口，完整批次逐个传入 13 个 `--node-id`。此处只列两个用例，复跑时指定当前干净候选、隔离解释器、临时根父目录、新批次及新回执。不要并发运行其他 pytest 批次。
+
+```sh
+"$RWB_TEST_PYTHON" scripts/test_artifact_retention.py run \
+  --parent "$ROOTS" --receipt "$RECEIPT" --task-id rwb-history-replay-20261215 \
+  --candidate "$C" --batch-id "$BATCH" --python "$RWB_TEST_PYTHON" \
+  --node-id tests/research_web/test_phase4_skills_frameworks_audit.py::test_financial_history_visibility_and_repeated_cutoffs \
+  --node-id tests/research_web/test_track_c_p2_skills_frameworks_models.py::test_earnings_replay_retains_versions_and_rechecks_access
+```
