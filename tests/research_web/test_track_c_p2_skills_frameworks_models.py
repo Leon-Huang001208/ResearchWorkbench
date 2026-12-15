@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import httpx
@@ -17,7 +18,12 @@ from app.research_web.framework_evolution import (
     route_frameworks_with_wiki,
 )
 from app.research_web.frameworks import LiveChartEngine
-from app.research_web.llm_wiki import audit_research_wiki, init_research_wiki
+from app.research_web.llm_wiki import (
+    audit_research_wiki,
+    dump_frontmatter,
+    init_research_wiki,
+    rebuild_wiki_index,
+)
 from app.research_web.model_updater import (
     EXCEL_TEMPLATE_REGISTRY,
     AssumptionUpdate,
@@ -48,6 +54,7 @@ from app.research_web.research_skills import (
     filter_announcements_from_unified_store,
     generate_report_skill,
     list_report_skills,
+    reopen_report_skill,
 )
 
 
@@ -720,3 +727,169 @@ def test_v2_3_7_excel_templates_relay_and_negative_balance_gates(tmp_path: Path)
     assert loop_relay_fail["relay_receipt"]["status"] == "relay_failed"
     assert loop_relay_fail["wiki_writeback"]["touched_nodes"] == []
     assert audit_research_wiki(wiki_root).passed is True
+
+
+def _decision_card(root: Path, node: str, stamp: str, thesis: str, **extra: str) -> Path:
+    path = root / "05-companies" / f"{node}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    meta = dict(id=node, title="600001.SH 业绩 财报", updated_at=stamp, **extra)
+    path.write_text(dump_frontmatter(meta) + "\n" + thesis, encoding="utf-8")
+    return path
+
+
+def test_earnings_replay_retains_versions_and_rechecks_access(tmp_path: Path) -> None:
+    lake = _create_synthetic_option_a_lake(tmp_path / "lake.sqlite")
+    root = tmp_path / "wiki"
+    first = "2026-04-21T10:00:00+08:00"
+    later = "2026-05-08T14:30:00+08:00"
+
+    def offline(*args: object) -> dict:
+        raise AssertionError("historical reports cannot fetch live data")
+
+    adapter = UnifiedStoreAdapter(db_path=lake, wiki_root=root, datahub_executor=offline)
+    with closing(sqlite3.connect(lake)) as conn:
+        conn.execute("ALTER TABLE financial_records_pit ADD COLUMN raw_json TEXT")
+        conn.execute("ALTER TABLE financial_records_pit ADD COLUMN currency TEXT DEFAULT 'CNY'")
+        conn.execute("DELETE FROM financial_records_pit WHERE symbol='600001.SH'")
+        conn.commit()
+
+    def add(
+        period: str, key: str, amount: int, version: str, published: str, received: str
+    ) -> None:
+        pit = {"version_id": version, "source_available_at": published, "received_at": received}
+        with closing(sqlite3.connect(lake)) as conn:
+            conn.execute(
+                "INSERT INTO financial_records_pit(symbol,business_date,available_at,pit_basis,"
+                "report_type,metric_key,value_num,unit_scale,net_profit,source,raw_json) "
+                "VALUES ('600001.SH',?,?,'official_release',?,?,?,'yuan',?,'fixture',?)",
+                (
+                    period,
+                    published,
+                    "balance" if key == "parent_equity" else "profit",
+                    key,
+                    amount,
+                    amount if key == "parent_net_profit_ytd" else None,
+                    json.dumps({"pit": pit, "private_query": "never serialize"}),
+                ),
+            )
+            conn.commit()
+
+    for period, amount in [("2024-12-31", 80), ("2025-12-31", 120)]:
+        add(period, "parent_equity", amount, "equity-" + period, period, period)
+    add(
+        "2025-12-31",
+        "parent_net_profit_ytd",
+        100,
+        "profit-v1",
+        "2026-04-20T18:00+08:00",
+        "2026-04-21T09:00+08:00",
+    )
+    card = _decision_card(root, "thesis", "2026-04-21T09:00+08:00", "原观点")
+    rebuild_wiki_index(root)
+
+    def generate(at: str, visibility: str = "personal") -> dict:
+        report = generate_report_skill(
+            "earnings-comment",
+            "600001.SH",
+            adapter=adapter,
+            as_of=at,
+            visibility=visibility,
+            extra_context={"consensus": {"expected_yoy_ni": 999}},
+        )
+        encoded = json.dumps(report.to_dict())
+        for private in (
+            "private_query",
+            "never serialize",
+            "received_at",
+            "source_available_at",
+            "999.00%",
+        ):
+            assert private not in encoded
+        return json.loads(encoded)
+
+    saved = generate(first)
+    old = saved["decision_inputs"]
+    assert old["net_profit"] == 100 and old["roe_ratio"] == 1.0
+    assert old["roe_definition"] == "parent_net_profit_ttm_over_mean_parent_equity.v1"
+    assert {"business_date": "2025-12-31", "source": "fixture", "version_id": "profit-v1"} in old[
+        "financial_refs"
+    ]
+    assert old["net_profit_ref"]["version_id"] == "profit-v1"
+    assert "profit-v1" in old["roe_versions"] and "原观点" in saved["markdown"]
+    assert len(saved["wiki_refs"][0]["version_id"]) == 64
+
+    add(
+        "2025-12-31",
+        "parent_net_profit_ytd",
+        80,
+        "profit-v2",
+        "2026-05-08T12:00+08:00",
+        "2026-05-08T14:00+08:00",
+    )
+    _decision_card(root, "revised", "2026-05-08T06:00Z", "修订观点", revision_of="thesis")
+    rebuild_wiki_index(root)
+    assert generate(first) == saved
+    midday = "2026-05-08T13:00+08:00"
+    assert generate(midday)["decision_inputs"]["net_profit"] == 100
+    assert generate(midday, "public")["decision_inputs"]["net_profit"] == 80
+    assert generate(midday, "source")["decision_inputs"]["net_profit"] == 80
+    assert generate("2026-04-20")["decision_inputs"]["net_profit"] is None
+    new = generate(later)
+    assert new["decision_inputs"]["net_profit"] == 80 and new["decision_inputs"]["roe_ratio"] == 0.8
+    assert "profit-v2" in new["decision_inputs"]["roe_versions"]
+    assert "修订观点" in new["markdown"] and "原观点" not in new["markdown"]
+    assert new["wiki_refs"][0]["node_id"] == "revised"
+    reports = {"old": saved, "new": new, "legacy": {"markdown": "原格式"}}
+    allowed = {"old", "new", "legacy"}
+
+    def load(report_id: str) -> tuple[dict, UnifiedStoreAdapter] | None:
+        return (reports[report_id], adapter) if report_id in allowed else None
+
+    for key in ("old", "new"):
+        result = reopen_report_skill(key, load_authorized=load)
+        assert result["status"] == "verified" and result["recalculated"] == reports[key]
+    legacy = reopen_report_skill("legacy", load_authorized=load)
+    assert (
+        legacy["status"] == "legacy" and legacy["original"] == reports["legacy"] and legacy["gaps"]
+    )
+    old["visibility"] = "public"
+    assert reopen_report_skill("old", load_authorized=load)["status"] == "unverifiable"
+    old["visibility"] = "personal"
+    card.unlink()
+    missing = reopen_report_skill("old", load_authorized=load)
+    assert (
+        missing["status"] == "unverifiable" and missing["gaps"] and missing["recalculated"] is None
+    )
+    assert missing["original"] == saved and "修订观点" not in str(missing)
+    with closing(sqlite3.connect(lake)) as conn:
+        conn.execute("DELETE FROM financial_records_pit WHERE net_profit=80 AND symbol='600001.SH'")
+        conn.commit()
+    assert reopen_report_skill("new", load_authorized=load)["status"] == "unverifiable"
+    allowed.clear()
+    for key in reports:
+        with pytest.raises(PermissionError):
+            reopen_report_skill(key, load_authorized=load)
+
+
+def test_wiki_history_filters_before_ranking_and_checks_content(tmp_path: Path) -> None:
+    adapter = UnifiedStoreAdapter(db_path=tmp_path / "none", wiki_root=tmp_path)
+    cutoff = "2026-04-21T10:00+08:00"
+    card = _decision_card(tmp_path, "old", cutoff, "原观点")
+    for i in range(9):
+        _decision_card(tmp_path, f"future{i}", "2026-04-21T10:01+08:00", "未来")
+    _decision_card(tmp_path, "late", cutoff, "迟收", received_at="2026-04-21T11:00+08:00")
+    _decision_card(tmp_path, "unknown", "", "未知")
+    rebuild_wiki_index(tmp_path)
+    hits = adapter.query_wiki_context("600001.SH", as_of=cutoff, limit=1)
+    assert [hit.node_id for hit in hits] == ["old"]
+    assert hits[0].active_thesis_excerpt == "原观点"
+    card.write_text(card.read_text(encoding="utf-8") + "覆盖内容", encoding="utf-8")
+    assert adapter.query_wiki_context("600001.SH", as_of=cutoff) == []
+    for skill in (
+        "etf-index-valuation-report",
+        "fund-six-module-analysis",
+        "stock-review",
+        "earnings-comment",
+    ):
+        report = generate_report_skill(skill, "600001.SH", adapter=adapter, as_of=cutoff)
+        assert not report.wiki_refs and "缺少可核验的历史知识版本" in report.markdown

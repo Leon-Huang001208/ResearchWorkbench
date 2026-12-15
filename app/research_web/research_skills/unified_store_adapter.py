@@ -13,13 +13,17 @@ framework evolution, model updater, and quant_audit onto:
 from __future__ import annotations
 
 import bisect
+import hashlib
 import json
 import sqlite3
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from core import financial_history
 from core.observability import get_logger
 
 from ..llm_wiki.graph_schema import (
@@ -27,7 +31,7 @@ from ..llm_wiki.graph_schema import (
     EVOLUTION_LEDGER_HEADER,
     split_frontmatter,
 )
-from ..llm_wiki.wiki_index import DEFAULT_INDEX_FILENAME, search_wiki_index
+from ..llm_wiki.wiki_index import DEFAULT_INDEX_FILENAME, build_fts_query, search_wiki_index
 
 log = get_logger(__name__)
 
@@ -179,6 +183,19 @@ class WikiContextHit:
     rel_path: str
     active_thesis_excerpt: str = ""
     snippet: str = ""
+    version_id: str = ""
+    updated_at: str = ""
+
+    def reference(self) -> dict[str, str]:
+        ref = {
+            "node_id": self.node_id,
+            "title": self.title,
+            "domain": self.domain,
+            "active_era": self.active_era,
+        }
+        if self.version_id:
+            ref.update(version_id=self.version_id, updated_at=self.updated_at)
+        return ref
 
 
 @dataclass(frozen=True)
@@ -366,139 +383,12 @@ class UnifiedStoreAdapter:
         symbol: str,
         *,
         as_of: str | None = None,
+        visibility: str = "public",
     ) -> dict[str, Any]:
-        """Read PIT-safe financial ratios and latest valuation metrics for a symbol."""
-        canonical = normalize_a_share_symbol(symbol)
-        metrics: dict[str, Any] = {
-            "symbol": canonical,
-            "roe": None,
-            "pe_ttm": None,
-            "pb": None,
-            "ps_ttm": None,
-            "rev_growth": None,
-            "yoy_ni": None,
-            "debt_to_equity": None,
-            "fcf_margin": None,
-            "np_margin": None,
-            "gp_margin": None,
-            "eps_ttm": None,
-            "cash_div_ps": None,
-            "net_profit": None,
-            "latest_business_date": None,
-            "latest_available_at": None,
-            "records": [],
-        }
+        """Read PIT financials with a caller-selected evidence boundary."""
+        from .financial_history import read_financials
 
-        if self.lake_available:
-            with self._connect_ro() as conn:
-                if self._table_exists(conn, "financial_records_pit"):
-                    f_cols = self._table_columns(conn, "financial_records_pit")
-                    unit_expr = "unit_scale" if "unit_scale" in f_cols else "NULL AS unit_scale"
-                    clauses = ["symbol = ?"]
-                    params: list[Any] = [canonical]
-                    if as_of:
-                        clauses.append("substr(available_at, 1, 10) <= ?")
-                        params.append(str(as_of)[:10])
-                    rows = [
-                        dict(r)
-                        for r in conn.execute(
-                            f"SELECT business_date, available_at, pit_basis, report_type, metric_key, "
-                            f"value_num, {unit_expr}, roe_avg, net_profit, np_margin, gp_margin, eps_ttm, "
-                            "yoy_ni, yoy_equity, cash_div_ps, forecast_type, forecast_chg_up, "
-                            "forecast_chg_down, source "
-                            f"FROM financial_records_pit WHERE {' AND '.join(clauses)} "
-                            "ORDER BY available_at ASC, business_date ASC",
-                            params,
-                        ).fetchall()
-                    ]
-                    metrics["records"] = rows[-20:]
-                    for row in rows:
-                        if row.get("business_date"):
-                            metrics["latest_business_date"] = str(row["business_date"])
-                        if row.get("available_at"):
-                            metrics["latest_available_at"] = str(row["available_at"])
-                        # BaoStock profit/growth columns (`roe_avg`, `yoy_ni`, `np_margin`, `gp_margin`)
-                        # are stored as decimal ratios unless `unit_scale` explicitly declares `pct`.
-                        raw_scale = row.get("unit_scale")
-                        ratio_scale = raw_scale if raw_scale else "ratio"
-                        if row.get("roe_avg") is not None:
-                            metrics["roe"] = _to_percent_by_unit_scale(
-                                float(row["roe_avg"]), ratio_scale
-                            )
-                        if row.get("yoy_ni") is not None:
-                            metrics["yoy_ni"] = _to_percent_by_unit_scale(
-                                float(row["yoy_ni"]), ratio_scale
-                            )
-                        if row.get("np_margin") is not None:
-                            metrics["np_margin"] = _to_percent_by_unit_scale(
-                                float(row["np_margin"]), ratio_scale
-                            )
-                        if row.get("gp_margin") is not None:
-                            metrics["gp_margin"] = _to_percent_by_unit_scale(
-                                float(row["gp_margin"]), ratio_scale
-                            )
-                        if row.get("eps_ttm") is not None:
-                            metrics["eps_ttm"] = float(row["eps_ttm"])
-                        if row.get("cash_div_ps") is not None:
-                            metrics["cash_div_ps"] = float(row["cash_div_ps"])
-                        if row.get("net_profit") is not None:
-                            metrics["net_profit"] = float(row["net_profit"])
-
-                        mkey = str(row.get("metric_key") or "").strip().lower()
-                        mval = row.get("value_num")
-                        if mval is not None:
-                            if mkey in {"rev_growth", "revenue_yoy", "yoy_rev"}:
-                                metrics["rev_growth"] = _to_percent_by_unit_scale(
-                                    float(mval), raw_scale
-                                )
-                            elif mkey in {"debt_to_equity", "debt_equity_ratio"}:
-                                metrics["debt_to_equity"] = float(mval)
-                            elif mkey in {"fcf_margin", "free_cash_flow_margin"}:
-                                metrics["fcf_margin"] = _to_percent_by_unit_scale(
-                                    float(mval), raw_scale
-                                )
-
-                # Supplement latest PIT valuation from bars_daily_raw
-                if self._table_exists(conn, "bars_daily_raw"):
-                    b_clauses = ["symbol = ?"]
-                    b_params: list[Any] = [canonical]
-                    if as_of:
-                        b_clauses.append("trade_date <= ?")
-                        b_params.append(str(as_of)[:10])
-                        b_clauses.append(
-                            "(available_at IS NULL OR substr(available_at, 1, 10) <= ?)"
-                        )
-                        b_params.append(str(as_of)[:10])
-                    latest_bar = conn.execute(
-                        "SELECT trade_date, close, pe_ttm, pb_mrq, ps_ttm "
-                        f"FROM bars_daily_raw WHERE {' AND '.join(b_clauses)} "
-                        "ORDER BY trade_date DESC LIMIT 1",
-                        b_params,
-                    ).fetchone()
-                    if latest_bar is not None:
-                        if latest_bar["pe_ttm"] is not None:
-                            metrics["pe_ttm"] = float(latest_bar["pe_ttm"])
-                        if latest_bar["pb_mrq"] is not None:
-                            metrics["pb"] = float(latest_bar["pb_mrq"])
-                        if latest_bar["ps_ttm"] is not None:
-                            metrics["ps_ttm"] = float(latest_bar["ps_ttm"])
-                        metrics["latest_trade_date"] = str(latest_bar["trade_date"])
-                        metrics["latest_close"] = (
-                            float(latest_bar["close"]) if latest_bar["close"] is not None else None
-                        )
-
-        if not metrics["records"] and self._datahub_executor is not None:
-            fb_rows = self._fallback_datahub(
-                "get_stock_financials", {"asset": canonical}, as_of=as_of
-            )
-            if fb_rows:
-                metrics["records"] = fb_rows[:20]
-                latest = fb_rows[-1]
-                for key in ("roe", "pe_ttm", "pb", "rev_growth", "debt_to_equity", "fcf_margin"):
-                    if metrics.get(key) is None and latest.get(key) is not None:
-                        metrics[key] = float(latest[key])
-
-        return metrics
+        return read_financials(self, symbol, as_of=as_of, visibility=visibility)
 
     def read_lhb_rows(
         self,
@@ -811,6 +701,84 @@ class UnifiedStoreAdapter:
                         return [dict(r) for r in rows]
         return self._fallback_datahub("get_fund_detail", {"asset": cleaned}, as_of=as_of)[:limit]
 
+    def _historical_wiki(
+        self, query: str, sw1: str | None, domain: str | None, limit: int, cutoff: datetime
+    ) -> list[WikiContextHit]:
+        """Use only retained, indexed revisions. A live snippet cannot prove an old thesis."""
+        root = self.wiki_root.resolve(strict=True)
+        index = (root / DEFAULT_INDEX_FILENAME).resolve(strict=True)
+        if not index.is_relative_to(root) or limit <= 0:
+            return []
+        # BM25 and LIMIT on the live corpus let later additions displace older hits.
+        # Filter timestamps first, then group retained revisions by original node id.
+        selected: dict[str, tuple[datetime, WikiContextHit]] = {}
+        with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                "SELECT n.node_id, n.title, n.domain, n.node_type, n.sw1, n.active_era, n.status, "
+                "n.rel_path, n.updated_at, n.content_sha256 "
+                "FROM nodes_fts JOIN nodes n ON n.node_id=nodes_fts.node_id "
+                "WHERE nodes_fts MATCH ? AND (? IS NULL OR n.sw1=?) "
+                "AND (? IS NULL OR n.domain=?) ORDER BY n.node_id",
+                (build_fts_query(query), sw1, sw1, domain, domain),
+            )
+            for row in rows:
+                try:
+                    stamp = row["updated_at"]
+                    if not stamp or financial_history.shanghai_cutoff(stamp) > cutoff:
+                        continue
+                    path = (root / row["rel_path"]).resolve(strict=True)
+                    if not path.is_relative_to(root):
+                        continue
+                    text = path.read_text(encoding="utf-8")
+                    digest = hashlib.sha256(text.encode()).hexdigest()
+                    if digest != row["content_sha256"]:
+                        continue
+                    meta, _ = split_frontmatter(text)
+                    if meta.get("id") != row["node_id"] or meta.get("updated_at") != stamp:
+                        continue
+                    visible = max(
+                        financial_history.shanghai_cutoff(str(meta[k]))
+                        for k in (
+                            "updated_at",
+                            "created_at",
+                            "available_at",
+                            "source_available_at",
+                            "received_at",
+                        )
+                        if k in meta
+                    )
+                    if visible > cutoff:
+                        continue
+                except PermissionError:
+                    raise
+                except (OSError, ValueError, TypeError, OverflowError):
+                    log.warning("wiki_history_revision_unavailable")
+                    continue
+                key = str(meta.get("revision_of") or row["node_id"])
+                if key in selected and selected[key][0] >= visible:
+                    continue
+                selected[key] = (
+                    visible,
+                    WikiContextHit(
+                        node_id=row["node_id"],
+                        title=row["title"],
+                        domain=row["domain"],
+                        node_type=row["node_type"],
+                        sw1=row["sw1"],
+                        active_era=row["active_era"],
+                        status=row["status"],
+                        rel_path=row["rel_path"],
+                        active_thesis_excerpt=_extract_active_thesis_summary(text),
+                        version_id=digest,
+                        updated_at=stamp,
+                    ),
+                )
+        ordered = sorted(
+            selected.values(), key=lambda item: (item[0], item[1].node_id), reverse=True
+        )
+        return [hit for _, hit in ordered[:limit]]
+
     def query_wiki_context(
         self,
         query: str,
@@ -818,11 +786,16 @@ class UnifiedStoreAdapter:
         sw1: str | None = None,
         domain: str | None = None,
         limit: int = 5,
+        as_of: str | None = None,
     ) -> list[WikiContextHit]:
         """Search research-wiki V2 FTS5 index and attach Current Active Thesis excerpts."""
         if not self.wiki_available:
             return []
         try:
+            if as_of is not None:
+                return self._historical_wiki(
+                    query, sw1, domain, limit, financial_history.shanghai_cutoff(as_of)
+                )
             hits = search_wiki_index(
                 self.wiki_root / DEFAULT_INDEX_FILENAME,
                 query=query,
@@ -830,8 +803,10 @@ class UnifiedStoreAdapter:
                 domain=domain,
                 limit=limit,
             )
-        except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
-            log.warning("unified_adapter_wiki_search_failed", query=query, error=str(exc))
+        except PermissionError:
+            raise
+        except (OSError, sqlite3.Error, ValueError, RuntimeError, OverflowError) as exc:
+            log.warning("unified_adapter_wiki_search_failed", error_type=type(exc).__name__)
             return []
 
         enriched: list[WikiContextHit] = []
