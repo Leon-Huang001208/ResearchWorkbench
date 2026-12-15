@@ -1,5 +1,9 @@
 # DataHub、研究资料与实际文件
 
+## 财报修订与接收证据
+
+`financial_records_pit` 保留原表结构。报告期末、公告披露、来源可取、个人收到是不同事件。现有写入可能覆盖同主键旧值，当前知识索引也无法恢复已被改写的正文。核对[历史可复原条件](../../research-web-history-replay.md#识别无法复原的历史)时先查原件与版本，再判断能否重算。
+
 **[多用户个股估值](04-api.md#多用户个股估值)** 的共享记录由服务端按授权注入，不触发采集。本人查询只允许原请求在有界等待期间持有返回值。网站不将其写入仓库、快照、会话历史、导出或共享记录。释放引用无法保证物理内存立即清零，用户电脑的授权缓存仍按本地规则管理。
 
 > **2026-12-13 WorkDisk `research-wiki` Phase C2 衍生数据与投研底稿边界**：WorkDisk `/Volumes/WorkDisk/Data/RWB/research-wiki/`（持续校验 APFS UUID `2BC466D2-FD62-4395-86AC-45CFF653BC51`、零原件 PDF 拷贝）在既有 2 层浅目录内新增：`00-intake/chart_specs/`（837 份 P0 深度研报 L0 抽取的 536 份 `chart_spec.json`、`catalog.json` 与 `l2-approval-queue.json`）、`00-intake/live_frameworks/`（Option-A 统一仓自动刷新的活图表 `.live.json`/`.live.html` 升级快照）、`00-intake/hotfolder-state.json`（热文件夹 SHA-256 幂等账本）以及 `06-methodology/xhs-audit/`（小红书 157 博主红黑榜 `xhs_red_black_ranking.md`、流派打假卡 `xhs_tactics_audit_cards.md` 与 `xhs_audit_summary.json`，强制标定 `source_tier: social` 与 20 个 `crawl_gap` 月）；仓库内新增 4 套标准化 `.xlsx` 模板于 `templates/excel_models/`，不含任何凭据或私有数据。

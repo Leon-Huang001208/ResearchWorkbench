@@ -1,5 +1,9 @@
 # Research Web 能力包与版本
 
+## 历史业绩点评
+
+`earnings-comment` 的历史核验需要保留财报修订、原始知识版本和各自的时间证据。相同股票与报告期不足以确定当时使用的资料。重开时先复核当前权限，再核对[原报告输入](research-web-history-replay.md)。未留版本的旧记录只能按已有证据解释。
+
 > **2026-12-13 Wave 3 · Track D（31 申万行业专属 Skill、百级公开原子 Skill 与国金四大报告正式合流注册）**：在 `app/research_web/skills/atomic-institute/`、`capabilities/institute.py` 与 `capabilities/seeds.py` 正式注册 57 项原子 Skill（全部 31 个申万一级行业周期专员 `sw1-cycle-*` + Track C-P2 `CAPABILITY_REGISTRATION_MANIFEST` 4 大国金 PPTX S09–S12 报告 Skill + 12 项 F5 单指标补齐全部 15 单指标 + 10 项高胜率形态/多因子/Meta-Regime/风控/宏观资金专题），内置能力包由 `122 → 179`（Skill `165` 项，其中公开可用原子 Skill 达 `143` 项，`36` 项内部脚手架与 `9` 项 `RECEIPT_GATED_SKILLS` 保持不变）；同步升级 `resolve_specialist_committee` 覆盖全部 31 申万一级行业精确路由并严格保持「单 Agent `<= 3` 项 Skill」隔离边界，文档中心 `docs/manual/skill-reference.md` 与 `outputs/research-web-architecture/reference-skills-*.html` 已同步重生成。
 
 > **2026-12-13 Track C Phase C2 四大高频报告 Skill 与投研底稿模块**：在 `app/research_web/research_skills/` 下透明重写国金 PPTX S09–S12 四大报告引擎（`etf-index-valuation-report`、`fund-six-module-analysis`、`stock-review`、`earnings-comment`）与多入口热文件夹/Bot 摄入管道（`intake_pipeline.py`），并将既有 9 个骨架模块全面改接 Option-A 统一仓与 `research-wiki`；本轮保持 Track B 独占的 `capabilities/institute.py` 零改动，通过 `report_skills.CAPABILITY_REGISTRATION_MANIFEST` 导出标准挂接清单供合流后统一注册。

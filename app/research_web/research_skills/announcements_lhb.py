@@ -130,7 +130,7 @@ def analyze_lhb_from_unified_store(
     )
     summary = analyze_lhb_rows(rows)
     wiki_hits = (
-        adapter.query_wiki_context(symbol, limit=3)
+        adapter.query_wiki_context(symbol, limit=3, as_of=as_of)
         if symbol and hasattr(adapter, "query_wiki_context")
         else []
     )

@@ -1,5 +1,9 @@
 # RWB 入站 MCP 私网只读合同
 
+## Harness 的八项 PIT 只读工具
+
+`rwb_pit_allocate`、`rwb_pit_diagnose_stock`、`rwb_pit_query_stock_waves`、`rwb_pit_pattern_probabilities`、`rwb_pit_industry_cycles`、`rwb_pit_wisdom_audit`、`rwb_pit_dynamic_frameworks` 和 `rwb_pit_quant_factors` 通过本人后端的[内部只读接口](architecture/research-web/04-api.md#本人后端的-pit-读取)执行。早期六项清单仅描述当时版本。新流程不扩大 `/mcp` 的 OAuth 范围。旧后端、受限运行模式及其他账户的数据库均不得由网关代读。详见[授权与选库](research-web-history-replay.md#web-与-mcp-用哪个库)。
+
 > **2026-12-14 V3 Wave 2 · Track V3-B（`pit_research_bridge.py` V3 五态土壤标签向后兼容）**：`app/research_web/mcp_facade/pit_research_bridge.py` 的 `pit_allocate()` 与 `_read_meta_regime_schedule_from_conn()` 同步兼容 V3 多宽基防抖五态土壤标签（`bull_main_wave`、`rebound_rotation`、`range_chop`、`bubble_overheat`、`bear_defensive`）与历史三态标签，保持纯 Python 标准库 `mode=ro` 只读与既有 `/mcp/harness` 工具签名、鉴权、限流和隔离边界不变。
 
 > **2026-12-13 Track B（M2 · `/mcp/harness` 6 项只读 PIT 工具增强与脱敏联调入口）**：`app/research_web/mcp_facade/pit_research_bridge.py` 现役挂载的 6 项只读工具（`rwb_pit_allocate`、`rwb_pit_diagnose_stock`、`rwb_pit_query_stock_waves`、`rwb_pit_pattern_probabilities`、`rwb_pit_industry_cycles`、`rwb_pit_wisdom_audit`）收紧严格 PIT `<= latest_date` 边界与空值/除零防御，并在 `rwb_pit_diagnose_stock` 只读返回体追加 `seven_dim_resonance`、`wiki_era_slot` 与 `is_st`；配套纯标准库联调核验入口 `scripts/verify_mcp_harness_pit_e2e.py` 严禁绕过 OS Keychain 或输出密文，未提供 `RWB_HARNESS_PAT` 时诚实返回 `MANUAL_REQUIRED`，不改变 `/mcp` 或 `/mcp/harness` 的鉴权、限流与只读隔离边界。

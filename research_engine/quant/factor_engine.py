@@ -34,6 +34,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from core import financial_history
+from core.roe_history import calculate_roe, disclosed_roe_ratio
 from research_engine import DB_PATH
 from research_engine.features.market_regime_and_fan import is_defensive_regime
 from research_engine.ingest.lake_store import (
@@ -50,6 +52,7 @@ from research_engine.quant.factor_catalog_v3 import (
     FactorDefinition,
     build_v3_pit_factor_panel_duckdb,
     enrich_sqlite_panel_with_v3_factors,
+    financial_panel_sql,
 )
 
 log = logging.getLogger(__name__)
@@ -1504,12 +1507,22 @@ def build_pit_factor_panel_from_lake(
     min_avg_amount_20d: float = 1e7,
     use_duckdb_parquet: bool = True,
     include_v3_factors: bool = False,
+    roe_as_of: str | None = None,
+    visibility: str = "public",
 ) -> pd.DataFrame:
     """Extract a strictly PIT cross-sectional factor panel from the Option-A lake (DuckDB/SQLite).
 
     Uses DuckDB multi-threaded SQL directly over ZSTD Parquet when available for 10x speed on
     5,584 stocks x 11 years, falling back cleanly to SQLite for isolated unit tests.
+
+    roe_as_of requests only the ROE cross-section for that Shanghai trading date.
+    Read version evidence from SQLite, independent of return horizons, market filters
+    and Parquet caches. Never expose full-day signals or forward returns in this mode.
     """
+    if roe_as_of is not None:
+        return _roe_cross_section(db_path, roe_as_of, visibility, start_date, end_date)
+    if visibility != "public":
+        raise ValueError("roe_as_of_required_for_visibility")
     lake_dir = db_path.parent
     required_pqs = (
         lake_dir / "bronze" / "bars_daily_raw.parquet",
@@ -1560,6 +1573,57 @@ def build_pit_factor_panel_from_lake(
             end_date=end_date,
         )
     return base_df
+
+
+def _roe_cross_section(
+    db_path: Path, as_of: str, visibility: str, start_date: str, end_date: str | None
+) -> pd.DataFrame:
+    trade_date = financial_history.shanghai_cutoff(as_of).date().isoformat()
+    if trade_date < start_date or (end_date and trade_date > end_date):
+        raise ValueError("roe_cutoff_outside_panel")
+    records = []
+    with connect_research(db_path=db_path, readonly=True) as conn:
+        # Use only the symbol keys of this session, never its prices or future returns.
+        symbols = conn.execute(
+            "SELECT symbol FROM bars_daily_raw WHERE asset_type = 'stock' "
+            "AND trade_date = ? ORDER BY symbol",
+            (trade_date,),
+        )
+        for (symbol,) in symbols:
+            rows, gap = financial_history.select_financial_rows(
+                conn, symbol, as_of=as_of, visibility=visibility
+            )
+            ttm = calculate_roe(rows)
+            disclosed = next(
+                (
+                    r
+                    for r in reversed(rows)
+                    if r.get("report_type") == "profit"
+                    and r.get("business_date") == ttm["business_date"]
+                    and r.get("roe_avg") is not None
+                ),
+                None,
+            )
+            records.append(
+                {
+                    "symbol": symbol,
+                    "trade_date": trade_date,
+                    "roe_pit_quality": (
+                        disclosed_roe_ratio(disclosed["roe_avg"], disclosed.get("unit_scale"))
+                        if disclosed
+                        else None
+                    ),
+                    "roe_ttm": ttm["ratio"],
+                    "roe_ttm_pct": ttm["percent"],
+                    "roe_ttm_definition_id": ttm["definition_id"],
+                    "roe_ttm_version_ids": ttm["version_ids"],
+                    "roe_ttm_gap": ttm["gap"],
+                    "history_gap": gap,
+                    "roe_business_date": ttm["business_date"],
+                }
+            )
+    log.info("roe_cross_section_built date=%s rows=%d", trade_date, len(records))
+    return pd.DataFrame.from_records(records)
 
 
 def _build_panel_duckdb(
@@ -1678,15 +1742,16 @@ def _build_panel_duckdb(
               AND e.next_one_word_up = 0
               AND e.fwd_ret IS NOT NULL
         ),
+        fin_normalized AS ({financial_panel_sql(con, fin_pq)}),
         fin_roe AS (
             SELECT symbol, available_at, roe_avg
-            FROM read_parquet('{fin_pq}')
+            FROM fin_normalized
             WHERE report_type = 'profit' AND roe_avg IS NOT NULL AND available_at IS NOT NULL
             QUALIFY ROW_NUMBER() OVER (PARTITION BY symbol, available_at ORDER BY business_date DESC) = 1
         ),
         fin_growth AS (
             SELECT symbol, available_at, yoy_ni
-            FROM read_parquet('{fin_pq}')
+            FROM fin_normalized
             WHERE report_type = 'growth' AND yoy_ni IS NOT NULL AND available_at IS NOT NULL
             QUALIFY ROW_NUMBER() OVER (PARTITION BY symbol, available_at ORDER BY business_date DESC) = 1
         ),
@@ -1707,9 +1772,9 @@ def _build_panel_duckdb(
             COALESCE(reg.fan_rotation_speed, 50.0) AS fan_rotation_speed
         FROM sampled s
         ASOF LEFT JOIN fin_roe fr
-            ON s.symbol = fr.symbol AND s.trade_date >= fr.available_at
+            ON s.symbol = fr.symbol AND (CAST(s.trade_date AS DATE) + TIME '15:00:00') >= fr.available_at
         ASOF LEFT JOIN fin_growth fg
-            ON s.symbol = fg.symbol AND s.trade_date >= fg.available_at
+            ON s.symbol = fg.symbol AND (CAST(s.trade_date AS DATE) + TIME '15:00:00') >= fg.available_at
         ASOF LEFT JOIN hld_chg hc
             ON s.symbol = hc.symbol AND s.trade_date >= hc.available_at
         LEFT JOIN read_parquet('{veto_pq}') v
@@ -1728,6 +1793,14 @@ def _build_panel_duckdb(
         return df
     finally:
         con.close()
+
+
+def _disclosure_time(value: str) -> Any:
+    try:
+        return financial_history.shanghai_cutoff(value).replace(tzinfo=None)
+    except (ValueError, TypeError, OverflowError):
+        log.warning("invalid_factor_disclosure_time")
+        return pd.NaT
 
 
 def _build_panel_sqlite(
@@ -1765,10 +1838,19 @@ def _build_panel_sqlite(
             "SELECT symbol, trade_date, is_vetoed FROM veto_flags_daily WHERE is_vetoed = 1",
             conn,
         )
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(financial_records_pit)")}
+        scale = "unit_scale" if "unit_scale" in columns else "NULL AS unit_scale"
         fin = pd.read_sql_query(
-            "SELECT symbol, available_at, report_type, roe_avg, yoy_ni FROM financial_records_pit WHERE report_type IN ('profit','growth')",
+            f"SELECT symbol, available_at, report_type, roe_avg, yoy_ni, {scale} "
+            "FROM financial_records_pit WHERE report_type IN ('profit','growth')",
             conn,
         )
+        fin["roe_avg"] = [
+            disclosed_roe_ratio(value, unit)
+            for value, unit in zip(fin["roe_avg"], fin["unit_scale"])
+        ]
+        fin["_dt"] = pd.to_datetime(fin["available_at"].map(_disclosure_time), errors="coerce")
+        fin = fin.dropna(subset=["_dt"]).sort_values("_dt")
         hld = pd.read_sql_query(
             "SELECT symbol, available_at, holder_chg_pct FROM holders_events_pit WHERE record_type = 'holder_count'",
             conn,
@@ -1826,18 +1908,16 @@ def _build_panel_sqlite(
         sub["holder_concentration_pit"] = np.nan
         sf = fin[fin["symbol"] == sym]
         if not sf.empty:
-            prof = sf[(sf["report_type"] == "profit") & sf["roe_avg"].notna()].copy()
-            if not prof.empty:
-                prof["_dt"] = pd.to_datetime(prof["available_at"])
-                prof = prof.sort_values("_dt")
-                m = pd.merge_asof(sub_dt, prof[["_dt", "roe_avg"]], on="_dt", direction="backward")
-                sub["roe_pit_quality"] = m["roe_avg"].to_numpy()
-            gr = sf[(sf["report_type"] == "growth") & sf["yoy_ni"].notna()].copy()
-            if not gr.empty:
-                gr["_dt"] = pd.to_datetime(gr["available_at"])
-                gr = gr.sort_values("_dt")
-                m = pd.merge_asof(sub_dt, gr[["_dt", "yoy_ni"]], on="_dt", direction="backward")
-                sub["earnings_growth_pit"] = m["yoy_ni"].to_numpy()
+            # Shanghai close: a date-only release is not known until day end.
+            closes = sub_dt + pd.Timedelta(hours=15)
+            for report, field, factor in (
+                ("profit", "roe_avg", "roe_pit_quality"),
+                ("growth", "yoy_ni", "earnings_growth_pit"),
+            ):
+                values = sf.loc[(sf["report_type"] == report) & sf[field].notna(), ["_dt", field]]
+                if not values.empty:
+                    m = pd.merge_asof(closes, values, on="_dt", direction="backward")
+                    sub[factor] = m[field].to_numpy()
         sh = hld[(hld["symbol"] == sym) & hld["holder_chg_pct"].notna()].copy()
         if not sh.empty:
             sh["_dt"] = pd.to_datetime(sh["available_at"])

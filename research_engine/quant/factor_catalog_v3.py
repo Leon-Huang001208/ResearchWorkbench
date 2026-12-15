@@ -1541,6 +1541,30 @@ FACTOR_SELF_EXCLUDE_CONTROLS: dict[str, set[str]] = {
 }
 
 
+def financial_panel_sql(con: Any, fin_pq: str) -> str:
+    """Normalize disclosed ratios and Shanghai availability before both ASOF joins."""
+    roe = "roe_avg"
+    if "unit_scale" in con.read_parquet(fin_pq).columns:
+        roe = (
+            "CASE WHEN lower(trim(unit_scale)) IN ('pct','percent','%') "
+            "THEN roe_avg / 100.0 ELSE roe_avg END"
+        )
+    return f"""
+        SELECT * REPLACE (
+            {roe} AS roe_avg,
+            CASE
+                WHEN length(stamp) = 10 THEN try_cast(stamp AS DATE) + TIME '23:59:59.999999'
+                WHEN regexp_matches(stamp, '([+-][0-9]{{2}}:?[0-9]{{2}}|[Zz])$')
+                    THEN timezone('Asia/Shanghai', try_cast(stamp AS TIMESTAMPTZ))
+                WHEN length(stamp) >= 16 THEN try_cast(stamp AS TIMESTAMP)
+            END AS available_at
+        ) FROM (
+            SELECT *, CAST(available_at AS VARCHAR) AS stamp FROM read_parquet('{fin_pq}')
+            WHERE report_type IN ('profit', 'growth')
+        )
+    """
+
+
 def build_v3_pit_factor_panel_duckdb(
     *,
     lake_dir: Path,
@@ -1961,6 +1985,7 @@ def build_v3_pit_factor_panel_duckdb(
               AND e.next_one_word_up = 0
               AND e.fwd_ret IS NOT NULL
         ),
+        fin_normalized AS ({financial_panel_sql(con, fin_pq)}),
         fin_profit AS (
             SELECT symbol, available_at, roe_avg, np_margin, gp_margin, eps_ttm,
                    roe_avg - LAG(roe_avg, 1) OVER (PARTITION BY symbol ORDER BY available_at, business_date) AS roe_delta,
@@ -1968,7 +1993,7 @@ def build_v3_pit_factor_panel_duckdb(
                    np_margin - LAG(np_margin, 1) OVER (PARTITION BY symbol ORDER BY available_at, business_date) AS np_delta
             FROM (
                 SELECT symbol, business_date, available_at, roe_avg, np_margin, gp_margin, eps_ttm
-                FROM read_parquet('{fin_pq}')
+                FROM fin_normalized
                 WHERE report_type = 'profit' AND available_at IS NOT NULL
                 QUALIFY ROW_NUMBER() OVER (PARTITION BY symbol, available_at ORDER BY business_date DESC) = 1
             )
@@ -1978,7 +2003,7 @@ def build_v3_pit_factor_panel_duckdb(
                    yoy_ni - LAG(yoy_ni, 1) OVER (PARTITION BY symbol ORDER BY available_at, business_date) AS yoy_ni_delta
             FROM (
                 SELECT symbol, business_date, available_at, yoy_ni
-                FROM read_parquet('{fin_pq}')
+                FROM fin_normalized
                 WHERE report_type = 'growth' AND yoy_ni IS NOT NULL AND available_at IS NOT NULL
                 QUALIFY ROW_NUMBER() OVER (PARTITION BY symbol, available_at ORDER BY business_date DESC) = 1
             )
@@ -2063,8 +2088,8 @@ def build_v3_pit_factor_panel_duckdb(
             COALESCE(reg.bubble_temp_score, 50.0) AS bubble_temp_score,
             COALESCE(reg.fan_rotation_speed, 50.0) AS fan_rotation_speed
         FROM sampled s
-        ASOF LEFT JOIN fin_profit fp ON s.symbol = fp.symbol AND s.trade_date >= fp.available_at
-        ASOF LEFT JOIN fin_growth fg ON s.symbol = fg.symbol AND s.trade_date >= fg.available_at
+        ASOF LEFT JOIN fin_profit fp ON s.symbol = fp.symbol AND (CAST(s.trade_date AS DATE) + TIME '15:00:00') >= fp.available_at
+        ASOF LEFT JOIN fin_growth fg ON s.symbol = fg.symbol AND (CAST(s.trade_date AS DATE) + TIME '15:00:00') >= fg.available_at
         ASOF LEFT JOIN fin_div fd ON s.symbol = fd.symbol AND s.trade_date >= fd.available_at
         ASOF LEFT JOIN fin_fcst ff ON s.symbol = ff.symbol AND s.trade_date >= ff.available_at
         ASOF LEFT JOIN hld_chg hc ON s.symbol = hc.symbol AND s.trade_date >= hc.available_at

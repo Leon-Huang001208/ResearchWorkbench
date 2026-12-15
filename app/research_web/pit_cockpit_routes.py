@@ -26,16 +26,16 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from core.observability import get_logger
 
+from . import pit_lake
+
 log = get_logger(__name__)
 
 router = APIRouter(prefix="/api/research/pit-cockpit", tags=["pit-cockpit"])
 
 EXPECTED_WORKDISK_UUID = "2BC466D2-FD62-4395-86AC-45CFF653BC51"
 WORKDISK_MOUNT = "/Volumes/WorkDisk"
-WORKDISK_DEFAULT_ROOT = Path("/Volumes/WorkDisk/Data/RWB/a_share_research_lake")
+WORKDISK_DEFAULT_ROOT = pit_lake.DEFAULT_ROOT
 WORKDISK_WIKI_DEFAULT_ROOT = Path("/Volumes/WorkDisk/Data/RWB/research-wiki")
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-_LOCAL_FALLBACK_ROOT = _REPO_ROOT / "data" / "a_share_research_lake"
 _SYMBOL_RE = re.compile(r"^([0-9]{6})(?:\.(SH|SZ|BJ))?$", re.IGNORECASE)
 _VALID_SYMBOL_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._-]{1,19}$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -49,15 +49,11 @@ def _utc_now_iso() -> str:
 
 def resolve_lake_root() -> Path:
     """Resolve the PIT research lake root directory without importing `research_engine`."""
-    for env_key in ("RWB_PIT_LAKE_ROOT", "RWB_RESEARCH_LAKE_ROOT"):
-        val = os.environ.get(env_key, "").strip()
-        if val:
-            return Path(val)
-    if (WORKDISK_DEFAULT_ROOT / "lake" / "research.sqlite3").is_file():
-        return WORKDISK_DEFAULT_ROOT
-    if (_LOCAL_FALLBACK_ROOT / "lake" / "research.sqlite3").is_file():
-        return _LOCAL_FALLBACK_ROOT
-    return WORKDISK_DEFAULT_ROOT
+    try:
+        return pit_lake.select_root()
+    except pit_lake.LakeDenied as exc:
+        log.warning("pit_cockpit_lake_denied")
+        raise HTTPException(status_code=403, detail="pit_lake_forbidden") from exc
 
 
 def resolve_lake_db_path() -> tuple[Path, Path]:
@@ -105,7 +101,7 @@ def _verify_workdisk_identity_if_needed(target: Path) -> None:
         info = plistlib.loads(proc.stdout)
         vol_uuid = str(info.get("VolumeUUID") or "").strip().upper()
     except (OSError, subprocess.SubprocessError, plistlib.InvalidFileException, ValueError) as exc:
-        log.warning("pit_cockpit_workdisk_probe_failed error=%s", exc)
+        log.warning("pit_cockpit_workdisk_probe_failed error_type=%s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="workdisk_identity_unverified") from exc
 
     if vol_uuid != EXPECTED_WORKDISK_UUID:
@@ -123,6 +119,10 @@ def _lake_write_lock(lake_root: Path, db_path: Path) -> Iterator[None]:
     _verify_workdisk_identity_if_needed(db_path)
     lock_dir = lake_root if lake_root.is_dir() else db_path.parent
     lock_path = lock_dir / ".lake.lock"
+    try:
+        pit_lake.check_private_path(lock_path)
+    except pit_lake.LakeDenied as exc:
+        raise HTTPException(status_code=403, detail="pit_lake_forbidden") from exc
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
     try:
@@ -136,9 +136,7 @@ def _lake_write_lock(lake_root: Path, db_path: Path) -> Iterator[None]:
 
 
 def _open_ro(db_path: Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
-    conn.row_factory = sqlite3.Row
-    return conn
+    return pit_lake.open_readonly(db_path)
 
 
 def _open_rw(db_path: Path) -> sqlite3.Connection:
@@ -384,6 +382,14 @@ def _derive_asset_allocation(
 
 
 def _read_intake_summary(lake_root: Path) -> dict[str, Any]:
+    if pit_lake.private_home() is not None:
+        # The operator's wiki and pipeline receipts are outside the tenant DB grant.
+        return {
+            "receipt_available": False,
+            "as_of_date": None,
+            "status": "not_found",
+            "chart_specs_count": 0,
+        }
     chart_specs_dir = resolve_wiki_root(lake_root) / "00-intake" / "chart_specs"
     receipt_candidates: list[Path] = [
         lake_root / "runs" / "latest_pipeline_receipt.json",
@@ -436,7 +442,6 @@ async def get_pit_cockpit_overview(
         return {
             "available": False,
             "reason": "pit_lake_not_found",
-            "lake_db_path": str(db_path),
             "profile": profile,
         }
 
@@ -659,11 +664,10 @@ async def get_pit_cockpit_overview(
                     "red": p_red,
                 }
     except sqlite3.Error as exc:
-        log.warning("pit_cockpit_overview_failed error=%s", exc)
+        log.warning("pit_cockpit_overview_failed error_type=%s", type(exc).__name__)
         return {
             "available": False,
             "reason": "pit_lake_read_error",
-            "detail": str(exc),
             "profile": profile,
         }
 
@@ -768,7 +772,7 @@ async def get_pit_cockpit_factors(
                 FROM quant_factor_catalog
                 """).fetchall()
     except sqlite3.Error as exc:
-        log.warning("pit_cockpit_factors_failed error=%s", exc)
+        log.warning("pit_cockpit_factors_failed error_type=%s", type(exc).__name__)
         return {
             "available": False,
             "reason": "pit_lake_read_error",
@@ -952,7 +956,7 @@ async def get_pit_cockpit_industries(
                         }
                     )
     except sqlite3.Error as exc:
-        log.warning("pit_cockpit_industries_failed error=%s", exc)
+        log.warning("pit_cockpit_industries_failed error_type=%s", type(exc).__name__)
         return {
             "available": False,
             "reason": "pit_lake_read_error",
@@ -1270,7 +1274,7 @@ async def list_pit_cockpit_journal(
             ).fetchall()
             entries, stats = _evaluate_journal_entries(conn, rows)
     except sqlite3.Error as exc:
-        log.warning("pit_cockpit_journal_list_failed error=%s", exc)
+        log.warning("pit_cockpit_journal_list_failed error_type=%s", type(exc).__name__)
         return {
             "available": False,
             "reason": "pit_lake_read_error",
