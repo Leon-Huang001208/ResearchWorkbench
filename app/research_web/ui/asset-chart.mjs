@@ -2411,7 +2411,14 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
           } finally {
             applying = false;
           }
+        } else if (needsFull) {
+          main?.clear?.();
         }
+        syncLabels(); rangeController?.render();
+        return;
+      }
+      if (!bars.length && metadata.chartLoading) {
+        main?.clear?.();
         syncLabels(); rangeController?.render();
         return;
       }
