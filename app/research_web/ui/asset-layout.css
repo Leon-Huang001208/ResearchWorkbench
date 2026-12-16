@@ -502,7 +502,7 @@ body.rwb-asset-pinned-on .asset-observation-page .asset-rail-meta-actions {
 .intraday-readout{grid-column:1/-1;grid-row:2;display:flex;gap:4px 14px;flex-wrap:wrap;font-size:12px;padding:4px 0 8px}
 .asset-intraday-stage{grid-column:1;grid-row:3;min-width:0}.intraday-canvas{width:100%;height:560px;background:transparent;touch-action:none}
 .intraday-readout strong{font-variant-numeric:tabular-nums}.intraday-readout .asset-price-up{color:var(--danger)}.intraday-readout .asset-price-down{color:var(--green)}
-.asset-intraday-status{font-size:12px;margin:8px 0;color:var(--muted)}.asset-intraday-status summary{cursor:pointer;min-height:32px}.asset-intraday-status p{line-height:1.6}
+.asset-intraday-status{font-size:12px;margin:8px 0;color:var(--muted)}.asset-chart-toolbar .asset-intraday-status{margin:0;line-height:1}.asset-intraday-status summary{cursor:pointer;min-height:32px}.asset-intraday-status p{line-height:1.6}
 [data-intraday-mode]{font:inherit;border:0;background:transparent;color:inherit;padding:4px 8px;cursor:pointer;min-height:32px;border-radius:4px}[data-intraday-mode].active{background:var(--hover)}
 .intraday-readout[hidden],.asset-intraday-stage[hidden]{display:none!important}@media(max-width:619px){[data-intraday-mode],[data-intraday-refresh]{min-height:44px;min-width:44px}.intraday-canvas{height:560px}.intraday-readout{gap:4px 10px}.asset-intraday-status summary{min-height:44px}}
 
@@ -2537,9 +2537,7 @@ dialog.rwb-wl-batch-dialog[open] {
 .rwb-f9-star-pop,
 .asset-star-popover,
 .asset-wl-suggest-popup,
-.asset-search-popup,
-.kline-compare-panel:not([hidden]),
-.kline-annotate-panel:not([hidden]) {
+.asset-search-popup {
   transform-origin: top center;
   animation: rwb-asset-pop-in var(--glass-motion, 200ms) var(--glass-ease) backwards;
 }

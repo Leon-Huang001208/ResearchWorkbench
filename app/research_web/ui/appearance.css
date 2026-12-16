@@ -6786,6 +6786,14 @@ a.rwb-wlp-feed-title:hover {
     visibility 0s linear 0s;
 }
 
+@media (min-width: 78rem) {
+  #app .app-shell #main .asset-market-terminal .kline-compare-trigger,
+  #app .app-shell #main .asset-market-terminal .kline-annotate-trigger {
+    min-height: 1.625rem;
+    height: 1.625rem;
+  }
+}
+
 :root[data-glass='solid'] #app .app-shell #main .asset-market-terminal .kline-annotate-panel {
   background: var(--surface);
   box-shadow: var(--shadow-md);
