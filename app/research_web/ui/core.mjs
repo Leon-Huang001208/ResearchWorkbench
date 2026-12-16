@@ -6,7 +6,7 @@ const segment = (value) => encodeURIComponent(value);
 const pages = new Set(['fingpt', 'qa', 'specialist', 'claw', 'reports', 'market', 'assets', 'simulation', 'workbench', 'frameworks', 'skills', 'history', 'operations', 'settings', 'account', 'intel', 'aihot', 'progress', 'research-bots']);
 const workbenchSections = new Set(['market', 'assets', 'funds', 'industry', 'documents', 'hot', 'etf-paper']);
 const searchSections = { news: 'market', research: 'industry', announcements: 'documents' };
-const settingsSections = new Set(['general', 'appearance', 'chart', 'account', 'model', 'data', 'knowledge', 'local', 'channels', 'docs', 'hot', 'users', 'security', 'operations', 'plugins', 'progress', 'legacy']);
+const settingsSections = new Set(['general', 'appearance', 'chart', 'account', 'model', 'data', 'knowledge', 'local', 'channels', 'hot', 'users', 'security', 'operations', 'plugins', 'progress', 'legacy']);
 const capabilityViews = new Set(['library', 'mine', 'plans', 'connections', 'market']);
 const capabilityKinds = new Set(['skill', 'connector', 'method', 'tool', 'workflow', 'data', 'plugin']);
 const frameworkTabs = new Set(['overview', 'drivers', 'supply', 'cycle', 'positioning', 'allocation', 'quantity', 'price', 'fiscal', 'plumbing', 'cross-border', 'evidence']);
@@ -38,7 +38,7 @@ export function parseRoute(hash = '') {
     route.reportStatus = ['due', 'enabled', 'needs_attention', 'draft', 'disabled'].includes(params.get('status')) ? params.get('status') : 'all';
   }
   if (page === 'market') {
-    route.marketView = ['overview', 'quotes', 'ranking', 'sectors', 'macro', 'calendar', 'workbench', 'cockpit'].includes(params.get('view')) ? params.get('view') : params.has('view') ? 'overview' : 'dashboard';
+    route.marketView = ['overview', 'quotes', 'ranking', 'sectors', 'macro', 'workbench', 'cockpit'].includes(params.get('view')) ? params.get('view') : params.has('view') ? 'overview' : 'dashboard';
     route.marketBoardId = /^BK[0-9]{4,6}$/.test(params.get('board_id') || '') ? params.get('board_id') : null;
   }
   if (page === 'aihot') {
@@ -147,6 +147,8 @@ export function legacyRouteTarget(hash = '') {
     return `#/assets?${params}`;
   }
   if (/^#\/settings\/account(?:\?|$)/.test(String(hash))) return '#/account';
+  if (/^#\/settings\/docs(?:\?|$)/.test(String(hash))) return '#/settings/general';
+  if (/^#\/market(?:\/calendar(?:\?|$)|\/?\?(?:[^#]*&)?view=calendar(?:&|$))/i.test(String(hash))) return '#/intel/timeline';
   if (/^#\/workbench(?:\/|\?|$)/.test(String(hash))) {
     const route = parseRoute(hash);
     const params = new URLSearchParams(String(hash).split('?')[1] || '');

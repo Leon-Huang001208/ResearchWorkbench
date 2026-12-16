@@ -120,7 +120,7 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
 function resolveActiveModule(page: string, links: RailLinkItem[], currentHash = ''): string {
   const h = (currentHash || '').trim();
   if (/^#\/assets(?:\?.*&|\?)view=dossiers(?:&|$)/i.test(h)) return 'frameworks';
-  if (/^#\/assets\/(?:indexes|funds|bonds)(?:[/?#]|$)/i.test(h)) return 'market';
+  if (/^#\/assets\/(?:indexes|funds|bonds)(?:[/?#]|$)/i.test(h)) return 'assets';
   const activeLink = links.find((l) => l.active);
   if (activeLink) {
     const match = MODULE_GROUPS.find((g) => activeLink.href.startsWith(g.href.split('?')[0]));

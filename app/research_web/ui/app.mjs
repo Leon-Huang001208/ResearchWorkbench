@@ -62,7 +62,6 @@ import { createScenarioController, renderScenarioPanel, scenarioLaunchContext } 
 import { createDossierController, renderDossiers, isDossierRoute } from './dossiers.mjs';
 
 import { createMarketHubAdapter } from './market-hub.mjs';
-import { createFinancialCalendarController, renderFinancialCalendar } from './market-calendar.mjs';
 import { importWorkbenchShell, isHttpBrowserSession, renderShellRecoveryView } from './shell-loader.mjs';
 import { createAihotController, renderAihot } from './aihot.mjs';
 import { createProgressWorkspace } from './progress.mjs';
@@ -490,19 +489,10 @@ const dossierController = createDossierController({ api, onChange: () => { if (i
     }
   }
 } });
-const marketController = (() => {
-  const calendar = createFinancialCalendarController({
-    api,
-    onChange: () => { if (state.route.page === 'market') render(); },
-  });
-  return { calendar, cancel: () => calendar.cancel() };
-})();
 const marketHub = createMarketHubAdapter({
   api,
-  calendarController: marketController.calendar,
   getState: () => state,
   render: () => render(),
-  renderCalendar: renderFinancialCalendar,
   getToastController: () => toastController,
   safeLog,
   dispatchHarnessOpen,
@@ -2253,7 +2243,7 @@ function render() {
   const modelPanelMount = root.querySelector(
     '[data-model-profiles-root]:not([data-model-profiles-native="true"])',
   );
-  const warehouseMount = root.querySelector('[data-research-warehouse-root]');
+  const warehouseMount = root.querySelector('[data-research-warehouse-root]:not([data-research-warehouse-root="native"])');
   if (warehouseMount) {
     if (!warehousePanel) warehousePanel = createWarehousePanel({api,logger:safeLog,onValidated:()=>loadCatalog(['connections','dataCatalog'])});
     warehouseMount.replaceWith(warehousePanel.element);
@@ -2906,7 +2896,6 @@ async function showRoute() {
   resetSettingsRequests(requestedRoute);
   dossierController.cancel();
 
-  marketController.cancel();
   marketHub.cancel();
   assetBridge.cancel();
   aihotController.cancel();

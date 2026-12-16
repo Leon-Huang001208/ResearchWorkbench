@@ -274,7 +274,7 @@ export interface FinGPTWorkspaceProps {
   onRetry?: () => void;
 }
 
-export type MarketHubView = 'dashboard' | 'ranking' | 'sectors' | 'macro' | 'calendar' | 'cockpit';
+export type MarketHubView = 'dashboard' | 'ranking' | 'sectors' | 'macro' | 'cockpit';
 
 export type MarketViewKind = MarketHubView;
 
@@ -557,7 +557,6 @@ export interface MarketHubProps {
   previewTsBySymbol?: Record<string, Record<string, any>>;
   previewList?: Array<{ symbol: string; name: string }>;
   watchedSet?: Set<string> | null;
-  calendarHtml?: string;
   cockpitLoading?: boolean;
   cockpitBusy?: boolean;
   cockpitError?: string;
@@ -593,8 +592,6 @@ export interface MarketHubProps {
   onSelectSectorPeriod?: (period: 'today' | '5d' | '10d') => void;
   onSelectBoard?: (boardId: string, boardName: string) => void;
   onCloseBoard?: () => void;
-  onCalendarClick?: (ev: MouseEvent) => void;
-  onCalendarChange?: (ev: Event) => void;
 }
 
 export interface MarketWorkspaceProps extends Partial<MarketHubProps> {

@@ -1,10 +1,10 @@
 /**
- * Market Hub — Data controller & React adapter for the 5-view Market Intelligence Workspace:
+ * Market Hub — Data controller & React adapter for the Market Intelligence Workspace:
  * 1. dashboard : 市场全景
  * 2. ranking   : 综合排名
  * 3. sectors   : 板块与情绪
  * 4. macro     : 宏观与择时
- * 5. calendar  : 财经日历
+ * 5. cockpit   : 投研指挥舱
  */
 import { safeLog } from './core.mjs';
 import { executeDataTool } from './datahub-client.mjs';
@@ -182,7 +182,7 @@ function saveCachedFlows(kind, rows, tradeDate) {
 }
 
 export function resolveHubView(rawView = 'dashboard') {
-  if (rawView === 'ranking' || rawView === 'sectors' || rawView === 'macro' || rawView === 'calendar' || rawView === 'cockpit') return rawView;
+  if (rawView === 'ranking' || rawView === 'sectors' || rawView === 'macro' || rawView === 'cockpit') return rawView;
   return 'dashboard';
 }
 
@@ -374,7 +374,6 @@ export function buildMarketRecapPrompt(state = {}, breadth = null) {
 
 export function createMarketHubController({
   api,
-  calendarController = null,
   onChange = () => {},
   getWatchlistSymbols = () => null,
   onToggleWatchlist = null,
@@ -1021,18 +1020,10 @@ export function createMarketHubController({
   }
 
   async function activate(route = {}, { refresh = false } = {}) {
-    if (route?.marketView === 'calendar') {
-      if (typeof window !== 'undefined' && window.location) window.location.hash = '#/intel/timeline';
-      return;
-    }
     const view = resolveHubView(route?.marketView);
     state.activeView = view;
     syncWatchedSet();
     startLivePolling();
-    if (view === 'calendar') {
-      await calendarController?.activate?.({ refresh });
-      return;
-    }
     if (view === 'ranking') {
       if (refresh || !state.loaded.ranking || !state.allQuotes.length) await loadRanking({ refresh });
       else onChange();
@@ -1065,7 +1056,6 @@ export function createMarketHubController({
     stopLivePolling();
     state.loading = false;
     state.macroLoading = false;
-    calendarController?.cancel?.();
   }
 
   function setPreviewTab(nextTab) {
@@ -1151,17 +1141,14 @@ export function createMarketHubController({
 
 export function createMarketHubAdapter({
   api,
-  calendarController,
   getState,
   render,
-  renderCalendar,
   getToastController,
   safeLog,
   dispatchHarnessOpen,
 }) {
   const hub = createMarketHubController({
     api,
-    calendarController,
     onChange: () => { if (getState().route.page === 'market') render(); },
     getWatchlistSymbols: () => {
       const out = new Set();
@@ -1231,8 +1218,6 @@ export function createMarketHubAdapter({
     onSelectSectorPeriod: (period) => { hub.selectSectorPeriod(period); },
     onSelectBoard: (boardId, boardName) => { hub.selectBoard(boardId, boardName); },
     onCloseBoard: () => { hub.closeBoard(); },
-    onCalendarClick: (ev) => { void calendarController.handleClick(ev); },
-    onCalendarChange: (ev) => { void calendarController.handleChange(ev); },
     onCockpitProfileChange: (profile) => { void hub.setCockpitProfile(profile); },
     onCockpitFilterFactors: (filters) => { void hub.filterCockpitFactors(filters); },
     onCockpitSortIndustries: (sortBy) => { void hub.sortCockpitIndustries(sortBy); },
@@ -1243,12 +1228,10 @@ export function createMarketHubAdapter({
 
   function buildModel(route = {}) {
     const activeView = resolveHubView(route.marketView || hub.state.activeView || 'dashboard');
-    const calendarHtml = activeView === 'calendar' ? renderCalendar(calendarController.state) : '';
     return {
       ...hub.state,
       activeView,
       legacyQuotesBanner: route.marketView === 'quotes',
-      calendarHtml,
       ...callbacks,
     };
   }

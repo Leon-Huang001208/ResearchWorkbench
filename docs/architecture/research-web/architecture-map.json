@@ -3001,7 +3001,7 @@
           "subjects": [
             "calendarPage"
           ],
-          "source": "app/research_web/ui/market-calendar.mjs"
+          "source": "app/research_web/ui/intel-bridge.mjs"
         },
         {
           "subjects": [

@@ -830,18 +830,16 @@ export function fingptWorkspaceModel({
 export function marketWorkspaceModel({
   route = {},
   hubState = null,
-  calendarHtml = '',
   callbacks = {},
 } = {}) {
   const rawView = String(route?.marketView || hubState?.activeView || 'dashboard').toLowerCase();
-  const activeView = ['dashboard', 'ranking', 'sectors', 'macro', 'calendar', 'cockpit'].includes(rawView)
+  const activeView = ['dashboard', 'ranking', 'sectors', 'macro', 'cockpit'].includes(rawView)
     ? rawView
     : 'dashboard';
   return {
     ...(hubState && typeof hubState === 'object' ? hubState : {}),
     activeView,
     legacyQuotesBanner: rawView === 'quotes',
-    calendarHtml: activeView === 'calendar' ? String(calendarHtml || '') : '',
     ...callbacks,
   };
 }

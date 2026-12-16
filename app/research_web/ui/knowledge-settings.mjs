@@ -238,7 +238,7 @@ export function createKnowledgeSettings({api, logger = () => {}, document = glob
 }
 
 export function mountKnowledgeSettings(root, panel, options) {
-  const mount = root.querySelector('[data-research-knowledge-root]');
+  const mount = root.querySelector('[data-research-knowledge-root]:not([data-research-knowledge-root="native"])');
   if (!mount) {
     if (panel && root.contains?.(panel.element)) return panel;
     panel?.dispose();
