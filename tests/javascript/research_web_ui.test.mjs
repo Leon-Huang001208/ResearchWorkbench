@@ -252,6 +252,19 @@ test('API encodes paths, includes idempotency, and exposes structured errors wit
   assert.equal(logs.some((line) => JSON.stringify(line).includes('private prompt')), false);
   const bad = core.createAPI({ fetcher: async () => new Response(JSON.stringify({ error: { code: 'runtime_unavailable', message: 'DSH 尚未连接' } }), { status: 503 }), logger() {} });
   await assert.rejects(bad.runtime(), (error) => error.message === 'DSH 尚未连接' && error.code === 'runtime_unavailable');
+  const quotaExceeded = core.createAPI({
+    fetcher: async () => new Response(JSON.stringify({
+      error: 'storage_quota_exceeded',
+      message: '个人服务端空间配额已满，请清理历史文件或联系管理员扩容。',
+    }), { status: 507 }),
+    logger() {},
+  });
+  await assert.rejects(
+    quotaExceeded.testDeliveryChannel('ch-1', 'k-1'),
+    (error) => error.message === '个人服务端空间配额已满，请清理历史文件或联系管理员扩容。'
+      && error.code === 'storage_quota_exceeded'
+      && error.status === 507,
+  );
 });
 
 test('API does not assume success for malformed responses or transport failures', async () => {
