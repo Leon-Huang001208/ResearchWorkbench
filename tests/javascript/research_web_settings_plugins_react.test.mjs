@@ -440,10 +440,14 @@ async function flush(ticks = 6) {
   }
 }
 
-async function withDomHarness(run) {
+async function withDomHarness(t, run) {
   const shellDistEntry = path.join(rootDir, 'app/research_web/ui/shell-dist/shell.js');
   if (!fs.existsSync(shellDistEntry)) {
-    throw new Error(`shell-dist/shell.js missing: ${shellDistEntry}`);
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${shellDistEntry}`);
+    }
+    t.skip('shell-dist/shell.js is not built in pre-build unit lane');
+    return;
   }
   const { documentObj, windowObj } = createDomShim();
   const keys = [
@@ -563,8 +567,8 @@ test('PluginsSettingsTab source, SettingsWorkbench wiring, CSS, and legacy guard
   assert.match(skillsTsx, /className="rwb-button"[\s\S]{0,120}href=\{sanitizeHref\('#\/settings\/plugins'\)\}/);
 });
 
-test('PluginsSettingsTab: mutually-exclusive skeleton, XSS safety, component support table, permissions, lifecycle, and GlassModal uninstall', async () => {
-  await withDomHarness(async ({ shell, container, handle }) => {
+test('PluginsSettingsTab: mutually-exclusive skeleton, XSS safety, component support table, permissions, lifecycle, and GlassModal uninstall', async (t) => {
+  await withDomHarness(t, async ({ shell, container, handle }) => {
     const digestA = 'a'.repeat(64);
     const digestB = 'b'.repeat(64);
     const requests = [];
@@ -720,8 +724,8 @@ test('PluginsSettingsTab: mutually-exclusive skeleton, XSS safety, component sup
   });
 });
 
-test('PluginsSettingsTab: filtered selection integrity targets displayed plugin, and silent reload keeps content mounted', async () => {
-  await withDomHarness(async ({ shell, container, handle }) => {
+test('PluginsSettingsTab: filtered selection integrity targets displayed plugin, and silent reload keeps content mounted', async (t) => {
+  await withDomHarness(t, async ({ shell, container, handle }) => {
     const items = [1, 2, 3, 4].map((n) => ({
       digest: String(n).repeat(64).slice(0, 64),
       name: `plugin-${n}`,
@@ -780,8 +784,8 @@ test('PluginsSettingsTab: filtered selection integrity targets displayed plugin,
   });
 });
 
-test('PluginsSettingsTab: server mode approvals, consumer RBAC, local MCP blocking, secret clearing, admin queue, and stale scope cancellation', async () => {
-  await withDomHarness(async ({ shell, container, handle }) => {
+test('PluginsSettingsTab: server mode approvals, consumer RBAC, local MCP blocking, secret clearing, admin queue, and stale scope cancellation', async (t) => {
+  await withDomHarness(t, async ({ shell, container, handle }) => {
     const sharedDigest = 'a'.repeat(64);
     const personalDigest = 'b'.repeat(64);
     const endpoint = 'https://seek-alpha.cn/mcp/rpc';
@@ -1000,8 +1004,8 @@ test('PluginsSettingsTab: server mode approvals, consumer RBAC, local MCP blocki
   });
 });
 
-test('SettingsWorkbench section="plugins" mounts native PluginsSettingsTab with preserved data-settings-plugins-group and data-plugin-workspace hooks', async () => {
-  await withDomHarness(async ({ shell, container, handle }) => {
+test('SettingsWorkbench section="plugins" mounts native PluginsSettingsTab with preserved data-settings-plugins-group and data-plugin-workspace hooks', async (t) => {
+  await withDomHarness(t, async ({ shell, container, handle }) => {
     const prevFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
     Object.defineProperty(globalThis, 'fetch', {
       configurable: true,
@@ -1052,8 +1056,8 @@ test('SettingsWorkbench section="plugins" mounts native PluginsSettingsTab with 
   });
 });
 
-test('PluginsSettingsTab: admin ZIP preview clears prior MCP context, MCP install wipes env secrets, tool classify/authorize, fixed evaluation, and admin pending queue', async () => {
-  await withDomHarness(async ({ shell, container, handle }) => {
+test('PluginsSettingsTab: admin ZIP preview clears prior MCP context, MCP install wipes env secrets, tool classify/authorize, fixed evaluation, and admin pending queue', async (t) => {
+  await withDomHarness(t, async ({ shell, container, handle }) => {
     const digestA = 'a'.repeat(64);
     const digestNew = 'c'.repeat(64);
     const endpoint = 'https://seek-alpha.cn/mcp/rpc';
