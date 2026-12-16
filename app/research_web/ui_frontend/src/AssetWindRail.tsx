@@ -71,6 +71,20 @@ function safeExternalHref(raw: string | undefined): string | null {
   return trimmed;
 }
 
+function prefersReducedMotion(): boolean {
+  try {
+    const doc = typeof document !== 'undefined' ? document : null;
+    if (doc?.documentElement?.dataset?.motion === 'reduced') return true;
+    if (doc?.documentElement?.getAttribute?.('data-motion') === 'reduced') return true;
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return Boolean(window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    }
+  } catch {
+    // Ignore in synthetic environments.
+  }
+  return false;
+}
+
 function KvGrid({ cells }: { cells?: AssetWindRailKvCell[] | null }) {
   if (!Array.isArray(cells) || cells.length === 0) return null;
   return (
@@ -918,7 +932,10 @@ export function AssetWindRail({
         setLocalTab(nextTab);
       }
       if (nextTab !== 'basic') {
-        singlePaneRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+        singlePaneRef.current?.scrollIntoView?.({
+          block: 'start',
+          behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+        });
       }
     },
     [onSelectTab],

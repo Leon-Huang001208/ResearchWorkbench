@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 
 import { buildWindRailViewModel } from '../../app/research_web/ui/asset-wind-rail.mjs';
 import { createAssetPageBridge } from '../../app/research_web/ui/asset-page-bridge.mjs';
+import { createSearchBoxEnhancer } from '../../app/research_web/ui/search-enhance.mjs';
 import { assetWorkspaceModel } from '../../app/research_web/ui/shell-bridge.mjs';
 
 const rootDir = path.resolve(new URL('../../', import.meta.url).pathname);
@@ -764,8 +765,20 @@ test('AssetWindRail mounts in React 19 with dual/single layouts, 手/额 toggle,
 
     const capitalTab = container.querySelector('[data-rwb-rail-tab="capital"]');
     assert.ok(capitalTab);
+    const scrollCalls = [];
+    const singlePane = container.querySelector('.rwb-wr-body.is-single .rwb-wr-pane');
+    singlePane.scrollIntoView = (opts) => scrollCalls.push(opts);
     getReactProps(capitalTab).onClick({ preventDefault() {} });
     assert.deepEqual(events.tabs, ['capital']);
+    assert.equal(scrollCalls.at(-1)?.behavior, 'smooth');
+
+    // Dual reduced-motion: data-motion="reduced" forces behavior: 'auto'
+    container.ownerDocument.documentElement.setAttribute('data-motion', 'reduced');
+    const newsTab = container.querySelector('[data-rwb-rail-tab="news"]');
+    assert.ok(newsTab);
+    getReactProps(newsTab).onClick({ preventDefault() {} });
+    assert.equal(scrollCalls.at(-1)?.behavior, 'auto');
+    container.ownerDocument.documentElement.removeAttribute('data-motion');
 
     // Render capital loading skeleton
     handle.render({
@@ -892,10 +905,27 @@ test('AssetSearchBox mounts in React 19 with pinyin Enter selection, Arrow navig
     const retryBtn = slot.querySelector('[data-asset-search-retry]');
     assert.ok(retryBtn);
 
-    // Escape closes popup
+    // Escape 3-stage progression: (1) close popup, (2) clear text, (3) blur input
+    // Also verify search-enhance.mjs skips [data-rwb-react-asset-search="true"] so native Escape never hijacks it.
+    const enhancer = createSearchBoxEnhancer({ doc: container.ownerDocument });
+    enhancer.scan(container);
+    assert.equal(slot.classList.contains('rwb-search-enhanced'), false, 'search-enhance must skip React AssetSearchBox');
+
+    input.focus();
     getReactProps(input).onKeyDown({ key: 'Escape', nativeEvent: { isComposing: false }, preventDefault() {} });
     await flush();
-    assert.equal(slot.querySelector('.asset-search-popup'), null);
+    assert.equal(slot.querySelector('.asset-search-popup'), null, '1st Escape closes popup');
+    assert.equal(input.value, 'err', '1st Escape keeps text for quick editing');
+
+    getReactProps(input).onKeyDown({ key: 'Escape', nativeEvent: { isComposing: false }, preventDefault() {} });
+    await flush();
+    assert.equal(input.value, '', '2nd Escape clears query');
+    assert.equal(slot.querySelector('.asset-search-popup'), null, '2nd Escape keeps popup closed');
+
+    getReactProps(input).onKeyDown({ key: 'Escape', nativeEvent: { isComposing: false }, preventDefault() {} });
+    await flush();
+    assert.notEqual(container.ownerDocument.activeElement, input, '3rd Escape blurs input');
+    enhancer.dispose();
 
     // Immediate Enter before debounce selects first matching candidate
     mode = 'ready';

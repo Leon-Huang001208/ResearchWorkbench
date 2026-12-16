@@ -627,7 +627,7 @@ export function AssetSearchBox({
         event.preventDefault();
         if (stateRef.current.open) {
           commitState((prev) => ({ ...prev, open: false }));
-        } else if (inputValue) {
+        } else if (inputRef.current?.value || inputValue) {
           cancelPending();
           setInputValue('');
           commitState(INITIAL_STATE);
