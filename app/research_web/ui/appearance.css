@@ -2166,16 +2166,16 @@ a.framework-card:hover, a.framework-card:focus-visible { border-color: var(--con
   #app .app-shell .rwb-settings-modal select:where(:not([multiple]):not([size]):not(.rwb-sr-only))::picker(select),
   dialog select:where(:not([multiple]):not([size]):not(.rwb-sr-only))::picker(select) {
     appearance: base-select;
-    margin-block-start: 0;
+    margin-block-start: var(--space-1);
     min-inline-size: anchor-size(width);
-    padding: 3px;
+    padding: var(--space-1);
     border: 0;
     border-radius: var(--radius-menu);
     background: color-mix(in srgb, var(--surface) 96%, transparent);
     -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
     backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
     color: var(--text);
-    box-shadow: var(--glass-shadow);
+    box-shadow: var(--glass-menu-shadow, var(--glass-shadow));
   }
 
   :root[data-glass='solid'] #app .app-shell select:where(:not([multiple]):not([size]):not(.rwb-sr-only))::picker(select),
@@ -3403,12 +3403,12 @@ dialog .notice.success {
 
 .rwb-ms-chevron {
   flex: none;
-  width: 0.75rem;
-  height: 0.75rem;
+  width: 0.85rem;
+  height: 0.85rem;
   background-color: var(--muted);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E") center / contain no-repeat;
-  transition: transform var(--duration-fast) ease, background-color var(--duration-fast) ease;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform 200ms var(--glass-ease), background-color 140ms ease;
 }
 
 .rwb-ms-dropdown.is-open > .rwb-ms-trigger .rwb-ms-chevron {
@@ -3424,12 +3424,12 @@ dialog .notice.success {
   max-height: 15rem;
   overflow-y: auto;
   padding: var(--space-1);
-  border: 1px solid var(--control-line);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 90%), transparent);
-  backdrop-filter: blur(1rem) saturate(1.25);
-  -webkit-backdrop-filter: blur(1rem) saturate(1.25);
-  box-shadow: var(--shadow-lg);
+  border: 0;
+  border-radius: var(--radius-menu);
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
+  -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
+  box-shadow: var(--glass-menu-shadow, var(--glass-shadow));
   z-index: var(--z-overlay);
 }
 
@@ -6123,7 +6123,21 @@ a.rwb-wlp-feed-title:hover {
   align-items: center;
 }
 
-/* K-line toolbar Tight B borderless dropdowns (multiday 1日..10日 & adjustment 前/后/不复权) */
+/* K-line toolbar right-aligned tool group (adjustment / overlay / compare / annotate) */
+#app .app-shell #main .asset-market-terminal .kline-toolbar-tools {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-0-5);
+}
+
+#app .app-shell #main .asset-market-terminal .kline-toolbar-tools .asset-overlay-controls {
+  border-left: 0;
+  padding-left: 0;
+}
+
+/* K-line toolbar Tight B borderless dropdowns (multiday 1日..10日, adjustment, overlay) */
 #app .app-shell #main .asset-market-terminal .kline-tight-dropdown {
   position: relative;
   display: inline-flex;
@@ -6156,7 +6170,11 @@ a.rwb-wlp-feed-title:hover {
   cursor: pointer;
   white-space: nowrap;
   user-select: none;
-  transition: background-color 120ms ease, color 120ms ease, transform 120ms ease;
+  opacity: 1;
+  transition:
+    opacity 150ms var(--glass-ease),
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 #app .app-shell #main .asset-market-terminal .kline-tight-dropdown[data-kline-dropdown='multiday'] .kline-tight-value {
@@ -6167,10 +6185,6 @@ a.rwb-wlp-feed-title:hover {
 #app .app-shell #main .asset-market-terminal .kline-tight-trigger:hover:not(:disabled) {
   background: var(--hover);
   color: var(--text);
-}
-
-#app .app-shell #main .asset-market-terminal .kline-tight-trigger:active:not(:disabled) {
-  transform: scale(0.96);
 }
 
 #app .app-shell #main .asset-market-terminal .kline-tight-trigger:focus-visible {
@@ -6190,8 +6204,34 @@ a.rwb-wlp-feed-title:hover {
 }
 
 #app .app-shell #main .asset-market-terminal .kline-tight-dropdown.is-open > .kline-tight-trigger {
-  visibility: hidden;
-  pointer-events: none;
+  background: var(--hover);
+  color: var(--text);
+}
+
+#app .app-shell #main .asset-market-terminal .kline-tight-dropdown.is-open > .kline-tight-trigger::after {
+  transform: rotate(180deg);
+  background-color: var(--text);
+}
+
+@keyframes rwb-select-val-roll {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 0.25rem, 0);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    filter: blur(0);
+  }
+}
+
+#app .app-shell #main .asset-market-terminal .kline-tight-value {
+  display: inline-block;
+}
+
+#app .app-shell #main .asset-market-terminal .kline-tight-value.is-rolling {
+  animation: rwb-select-val-roll 170ms var(--glass-ease) both;
 }
 
 #app .app-shell #main .asset-market-terminal .kline-tight-trigger::after {
@@ -6203,7 +6243,7 @@ a.rwb-wlp-feed-title:hover {
   background-color: var(--muted);
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
-  transition: transform 140ms ease, background-color 140ms ease;
+  transition: transform 200ms var(--glass-ease), background-color 140ms ease;
 }
 
 #app .app-shell #main .asset-market-terminal .kline-tight-trigger:hover:not(:disabled)::after,
@@ -6216,31 +6256,52 @@ a.rwb-wlp-feed-title:hover {
   z-index: var(--z-overlay, 500);
   display: grid;
   gap: 2px;
-  padding: 3px;
+  padding: var(--space-1);
   isolation: isolate;
   border: 0;
   border-radius: var(--radius-menu);
   background: color-mix(in srgb, var(--surface) 96%, transparent);
   -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
   backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
-  box-shadow: var(--glass-shadow);
+  box-shadow: var(--glass-menu-shadow, var(--glass-shadow));
   transform-origin: top left;
-  animation: kline-tight-in var(--duration-fast, 140ms) var(--glass-ease) both;
+  opacity: 0;
+  transform: translate3d(0, -0.375rem, 0) scale(0.955);
+  filter: blur(0.21875rem);
+  visibility: hidden;
+  pointer-events: none;
+  will-change: transform, opacity, filter;
+  transition:
+    opacity 130ms var(--glass-ease),
+    transform 155ms var(--glass-ease),
+    filter 130ms var(--glass-ease),
+    visibility 0s linear 155ms;
+}
+
+#app .app-shell #main .asset-market-terminal .kline-tight-menu.is-above {
+  transform-origin: bottom left;
+  transform: translate3d(0, 0.375rem, 0) scale(0.955);
+}
+
+#app .app-shell #main .asset-market-terminal .kline-tight-dropdown.is-open > .kline-tight-menu {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  filter: blur(0);
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity 190ms var(--glass-ease),
+    transform 220ms var(--glass-ease),
+    filter 180ms var(--glass-ease),
+    visibility 0s linear 0s;
 }
 
 #app .app-shell #main .asset-market-terminal .kline-tight-menu.is-grid {
-  grid-template-columns: repeat(2, minmax(2.875rem, 1fr));
+  grid-template-columns: repeat(2, minmax(2.5rem, 1fr));
 }
 
-@keyframes kline-tight-in {
-  from {
-    opacity: 0;
-    transform: scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
+#app .app-shell #main .asset-market-terminal .kline-tight-glider.is-instant {
+  transition: none !important;
 }
 
 :root[data-glass='solid'] #app .app-shell #main .asset-market-terminal .kline-tight-menu {
@@ -6253,14 +6314,14 @@ a.rwb-wlp-feed-title:hover {
 
 #app .app-shell #main .asset-market-terminal .kline-tight-glider {
   position: absolute;
-  top: 3px;
-  left: 3px;
+  top: var(--space-1);
+  left: var(--space-1);
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--text) 9%, transparent);
   pointer-events: none;
   z-index: 0;
   opacity: 0;
-  transition: transform 180ms var(--glass-ease), opacity 120ms ease;
+  transition: transform 200ms var(--glass-glider-ease, var(--glass-ease)), opacity 140ms ease;
 }
 
 #app .app-shell #main .asset-market-terminal .kline-tight-option {
@@ -6270,7 +6331,7 @@ a.rwb-wlp-feed-title:hover {
   align-items: center;
   justify-content: flex-start;
   width: 100%;
-  height: 1.75rem;
+  height: 1.625rem;
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-sm);
@@ -6282,7 +6343,11 @@ a.rwb-wlp-feed-title:hover {
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
-  transition: color 120ms ease;
+  transition: color 120ms ease, transform 120ms var(--glass-ease);
+}
+
+#app .app-shell #main .asset-market-terminal .kline-tight-option:active {
+  transform: scale(0.975);
 }
 
 #app .app-shell #main .asset-market-terminal .kline-tight-menu.is-grid .kline-tight-option {
@@ -6309,7 +6374,7 @@ a.rwb-wlp-feed-title:hover {
   #app .app-shell #main .asset-market-terminal .kline-tight-trigger {
     min-height: 1.625rem;
     height: 1.625rem;
-    padding: 0 var(--space-1-5);
+    padding: 0 var(--space-2);
   }
 }
 
@@ -6320,17 +6385,29 @@ a.rwb-wlp-feed-title:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  #app .app-shell #main .asset-market-terminal .kline-tight-trigger,
+  #app .app-shell #main .asset-market-terminal .kline-tight-value,
   #app .app-shell #main .asset-market-terminal .kline-tight-menu,
-  #app .app-shell #main .asset-market-terminal .kline-tight-glider {
+  #app .app-shell #main .asset-market-terminal .kline-tight-glider,
+  #app .app-shell #main .asset-market-terminal .kline-tight-option,
+  #app .app-shell #main .asset-market-terminal .kline-compare-panel,
+  #app .app-shell #main .asset-market-terminal .kline-annotate-panel {
     animation: none !important;
     transition: none !important;
+    filter: none !important;
   }
 }
 
+:root[data-motion='reduced'] #app .app-shell #main .asset-market-terminal .kline-tight-trigger,
+:root[data-motion='reduced'] #app .app-shell #main .asset-market-terminal .kline-tight-value,
 :root[data-motion='reduced'] #app .app-shell #main .asset-market-terminal .kline-tight-menu,
-:root[data-motion='reduced'] #app .app-shell #main .asset-market-terminal .kline-tight-glider {
+:root[data-motion='reduced'] #app .app-shell #main .asset-market-terminal .kline-tight-glider,
+:root[data-motion='reduced'] #app .app-shell #main .asset-market-terminal .kline-tight-option,
+:root[data-motion='reduced'] #app .app-shell #main .asset-market-terminal .kline-compare-panel,
+:root[data-motion='reduced'] #app .app-shell #main .asset-market-terminal .kline-annotate-panel {
   animation: none !important;
   transition: none !important;
+  filter: none !important;
 }
 
 #app .app-shell #main .asset-market-terminal .kline-compare-menu[hidden],
@@ -6398,7 +6475,8 @@ a.rwb-wlp-feed-title:hover {
 #app .app-shell #main .asset-market-terminal .kline-compare-panel {
   position: absolute;
   top: calc(100% + var(--space-1));
-  left: 0;
+  left: auto;
+  right: 0;
   z-index: 40;
   width: 16.5rem;
   padding: var(--space-2);
@@ -6407,10 +6485,35 @@ a.rwb-wlp-feed-title:hover {
   background: color-mix(in srgb, var(--surface) 96%, transparent);
   -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
   backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
-  box-shadow: var(--glass-shadow);
+  box-shadow: var(--glass-menu-shadow, var(--glass-shadow));
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  transform-origin: top right;
+  opacity: 0;
+  transform: translate3d(0, -0.375rem, 0) scale(0.955);
+  filter: blur(0.21875rem);
+  visibility: hidden;
+  pointer-events: none;
+  will-change: transform, opacity, filter;
+  transition:
+    opacity 130ms var(--glass-ease),
+    transform 155ms var(--glass-ease),
+    filter 130ms var(--glass-ease),
+    visibility 0s linear 155ms;
+}
+
+#app .app-shell #main .asset-market-terminal .kline-compare-menu.is-open > .kline-compare-panel {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  filter: blur(0);
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity 190ms var(--glass-ease),
+    transform 220ms var(--glass-ease),
+    filter 180ms var(--glass-ease),
+    visibility 0s linear 0s;
 }
 
 :root[data-glass='solid'] #app .app-shell #main .asset-market-terminal .kline-compare-panel {
@@ -6642,7 +6745,8 @@ a.rwb-wlp-feed-title:hover {
 #app .app-shell #main .asset-market-terminal .kline-annotate-panel {
   position: absolute;
   top: calc(100% + var(--space-1));
-  left: 0;
+  left: auto;
+  right: 0;
   z-index: 40;
   min-width: 13.75rem;
   padding: var(--space-1-5);
@@ -6651,10 +6755,43 @@ a.rwb-wlp-feed-title:hover {
   background: color-mix(in srgb, var(--surface) 96%, transparent);
   -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
   backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
-  box-shadow: var(--glass-shadow);
+  box-shadow: var(--glass-menu-shadow, var(--glass-shadow));
   display: flex;
   flex-direction: column;
   gap: 2px;
+  transform-origin: top right;
+  opacity: 0;
+  transform: translate3d(0, -0.375rem, 0) scale(0.955);
+  filter: blur(0.21875rem);
+  visibility: hidden;
+  pointer-events: none;
+  will-change: transform, opacity, filter;
+  transition:
+    opacity 130ms var(--glass-ease),
+    transform 155ms var(--glass-ease),
+    filter 130ms var(--glass-ease),
+    visibility 0s linear 155ms;
+}
+
+#app .app-shell #main .asset-market-terminal .kline-annotate-menu.is-open > .kline-annotate-panel {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  filter: blur(0);
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity 190ms var(--glass-ease),
+    transform 220ms var(--glass-ease),
+    filter 180ms var(--glass-ease),
+    visibility 0s linear 0s;
+}
+
+@media (min-width: 78rem) {
+  #app .app-shell #main .asset-market-terminal .kline-compare-trigger,
+  #app .app-shell #main .asset-market-terminal .kline-annotate-trigger {
+    min-height: 1.625rem;
+    height: 1.625rem;
+  }
 }
 
 :root[data-glass='solid'] #app .app-shell #main .asset-market-terminal .kline-annotate-panel {

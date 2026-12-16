@@ -156,8 +156,14 @@
   --glass-shadow:
     0 16px 36px -10px color-mix(in oklab, black 14%, transparent),
     0 2px 8px color-mix(in oklab, black 6%, transparent);
+  --glass-menu-shadow:
+    0 0 0 0.5px color-mix(in oklab, black 6.5%, transparent),
+    inset 0 0.5px 0 color-mix(in oklab, white 95%, transparent),
+    0 2px 5px -1px color-mix(in oklab, black 5.5%, transparent),
+    0 14px 34px -6px color-mix(in oklab, black 13%, transparent);
   --glass-filter: blur(var(--rwb-glass-blur, 16px)) saturate(220%) brightness(1.06);
   --glass-ease: cubic-bezier(.22, 1, .36, 1);
+  --glass-glider-ease: cubic-bezier(.22, 1.12, .36, 1);
   --glass-spring: cubic-bezier(.34, 1.45, .64, 1);
   --glass-motion-fast: 140ms;
   --glass-motion: 200ms;
@@ -199,6 +205,11 @@
   --glass-shadow:
     0 18px 42px -10px color-mix(in oklab, black 56%, transparent),
     0 3px 10px color-mix(in oklab, black 30%, transparent);
+  --glass-menu-shadow:
+    0 0 0 0.5px color-mix(in oklab, white 7.5%, transparent),
+    inset 0 0.5px 0 color-mix(in oklab, white 15%, transparent),
+    0 3px 8px -2px color-mix(in oklab, black 42%, transparent),
+    0 18px 42px -6px color-mix(in oklab, black 65%, transparent);
   --glass-filter: blur(var(--rwb-glass-blur, 16px)) saturate(220%) brightness(1.06);
 }
 
