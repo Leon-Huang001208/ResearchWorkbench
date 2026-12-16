@@ -1348,7 +1348,11 @@ export function StateView({
           <p>
             <strong>{title}</strong>
           </p>
-          {children}
+          {typeof children === 'string' || typeof children === 'number' ? (
+            <p>{children}</p>
+          ) : (
+            children
+          )}
           {action ? <div className="rwb-state-action">{action}</div> : null}
         </>
       )}

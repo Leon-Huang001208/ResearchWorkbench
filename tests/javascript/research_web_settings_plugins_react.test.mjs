@@ -1049,6 +1049,18 @@ test('SettingsWorkbench section="plugins" mounts native PluginsSettingsTab with 
       assert.ok(group.contains(ws));
       assert.ok(container.querySelector('[data-plugin-section="pending"]'));
       assert.match(container.textContent, /尚未导入扩展包/);
+      assert.match(container.textContent, /暂无待审快照/);
+      assert.equal(
+        container.querySelectorAll('.rwb-sp-plugins .rwb-state[data-variant="empty"]').length,
+        0,
+        'PluginsSettingsTab inline empty states must use compact Settings rows, not full-page StateView',
+      );
+      const emptyRows = container.querySelectorAll(
+        '.rwb-sp-plugins .rwb-sp-plugin-empty-state.is-borderless',
+      );
+      assert.equal(emptyRows.length, 2, 'Both inventory and pending empty states must render compact rows');
+      assert.ok(emptyRows[0].querySelector('.rwb-sp-row-title'));
+      assert.ok(emptyRows[0].querySelector('.rwb-sp-row-desc'));
     } finally {
       if (prevFetch) Object.defineProperty(globalThis, 'fetch', prevFetch);
       else delete globalThis.fetch;
