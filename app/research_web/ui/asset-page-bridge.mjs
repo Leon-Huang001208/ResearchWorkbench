@@ -1078,20 +1078,29 @@ export function createAssetPageBridge({
     const rail = page?.querySelector?.('.asset-cockpit-rail');
     const cockpit = page?.querySelector?.('.asset-wind-cockpit');
     if (!rail) return;
+    const isReactRail = Boolean(
+      rail.querySelector?.('[data-rwb-react-wind-rail="true"]') ||
+        page?.dataset?.rwbReactAsset === 'true' ||
+        page?.getAttribute?.('data-rwb-react-asset') === 'true',
+    );
     const dh = activeDataHubSnapshot();
     const isStock = dh?.assetType === 'stock';
-    const existingBody = rail.querySelector?.('[data-rwb-wind-rail]');
-    const existingTools = rail.querySelector?.('[data-rwb-rail-head-tools]');
-    const existingLiveStamp = rail.querySelector?.('[data-rwb-rail-live-stamp]');
-    const legacyOb = rail.querySelector?.('[data-rwb-orderbook]');
-    legacyOb?.remove?.();
+    const existingBody = isReactRail ? null : rail.querySelector?.('[data-rwb-wind-rail]');
+    const existingTools = isReactRail ? null : rail.querySelector?.('[data-rwb-rail-head-tools]');
+    const existingLiveStamp = isReactRail ? null : rail.querySelector?.('[data-rwb-rail-live-stamp]');
+    if (!isReactRail) {
+      const legacyOb = rail.querySelector?.('[data-rwb-orderbook]');
+      legacyOb?.remove?.();
+    }
 
     if (!isStock || !rail.querySelector?.('.asset-rail-hero')) {
-      existingBody?.remove?.();
-      existingTools?.remove?.();
-      existingLiveStamp?.remove?.();
-      rail.classList?.remove?.('rwb-has-wind-rail', 'is-dual', 'is-single');
-      cockpit?.classList?.remove?.('rwb-rail-dual', 'rwb-rail-single');
+      if (!isReactRail) {
+        existingBody?.remove?.();
+        existingTools?.remove?.();
+        existingLiveStamp?.remove?.();
+        rail.classList?.remove?.('rwb-has-wind-rail', 'is-dual', 'is-single');
+        cockpit?.classList?.remove?.('rwb-rail-dual', 'rwb-rail-single');
+      }
       return;
     }
 
@@ -1137,6 +1146,10 @@ export function createAssetPageBridge({
         }
         if (tasks.length) {
           void Promise.allSettled(tasks).finally(() => {
+            if (isReactRail) {
+              render();
+              return;
+            }
             const curPage = root.querySelector('[data-asset-identity]');
             if (curPage) syncWindRightRail(curPage);
           });
@@ -1145,6 +1158,8 @@ export function createAssetPageBridge({
       if (typeof globalThis.setTimeout === 'function') globalThis.setTimeout(runDualPrefetch, 200);
       else runDualPrefetch();
     }
+
+    if (isReactRail) return;
 
     rail.classList?.add?.('rwb-has-wind-rail');
     rail.classList?.toggle?.('is-dual', isDual);
@@ -1228,13 +1243,121 @@ export function createAssetPageBridge({
     }
   }
 
+  function toggleWindRailOrderBookUnit() {
+    persistRailObUnit(railObUnit === 'amount' ? 'lots' : 'amount');
+    render();
+  }
+
+  function toggleWindRailLayout() {
+    persistRailLayoutPref(railLayoutPref === 'dual' ? 'single' : 'dual');
+    render();
+    if (typeof window?.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => {
+        try {
+          window.dispatchEvent(new Event('resize'));
+        } catch {
+          // ignore
+        }
+      });
+    }
+  }
+
+  function selectWindRailTab(nextTab) {
+    if (!['basic', 'capital', 'news'].includes(nextTab)) return;
+    railActiveTab = nextTab;
+    const dh = activeDataHubSnapshot();
+    if (nextTab === 'capital' && !dh?.loadedTopics?.capital && typeof assetDataHub.loadTopic === 'function') {
+      railLoadingTab = 'capital';
+      render();
+      void Promise.resolve(assetDataHub.loadTopic('capital')).finally(() => {
+        if (railLoadingTab === 'capital') railLoadingTab = '';
+        render();
+      });
+      return;
+    }
+    if (nextTab === 'news' && typeof assetDataHub.loadTopic === 'function') {
+      const needNews = !dh?.loadedTopics?.news && !(dh?.news?.length);
+      const needAnn = !dh?.loadedTopics?.announcements && !(dh?.announcements?.length);
+      if (needNews || needAnn) {
+        railLoadingTab = 'news';
+        render();
+        const tasks = [];
+        if (needNews) tasks.push(Promise.resolve(assetDataHub.loadTopic('news')));
+        if (needAnn) tasks.push(Promise.resolve(assetDataHub.loadTopic('announcements')));
+        void Promise.allSettled(tasks).finally(() => {
+          if (railLoadingTab === 'news') railLoadingTab = '';
+          render();
+        });
+        return;
+      }
+    }
+    render();
+  }
+
+  function openWindRailF9(targetTab = 'overview') {
+    openF9View(targetTab || 'overview');
+  }
+
+  function getWindRailModel() {
+    const dh = activeDataHubSnapshot();
+    if (!dh || dh.assetType !== 'stock') return null;
+    const sym = normalizeAssetSymbol(dh.symbol || getState().route?.asset || '');
+    if (sym && sym !== railLastSymbol) {
+      railLastSymbol = sym;
+      railActiveTab = 'basic';
+      railLoadingTab = '';
+    }
+    const ext = sym ? assetDataHub.state.watchlistExtended?.[sym] || null : null;
+    const vm = buildWindRailViewModel({ dh, ext });
+    if (!vm) return null;
+    const wideViewport = isWideRailViewport();
+    lastWideViewport = wideViewport;
+    const isDual = railLayoutPref === 'dual' && wideViewport;
+    return {
+      vm,
+      layoutPref: railLayoutPref,
+      isDual,
+      wideViewport,
+      activeTab: railActiveTab,
+      loadingTab: railLoadingTab,
+      orderBookUnit: railObUnit,
+      onToggleLayout: toggleWindRailLayout,
+      onToggleOrderBookUnit: toggleWindRailOrderBookUnit,
+      onSelectTab: selectWindRailTab,
+      onOpenF9: openWindRailF9,
+    };
+  }
+
+  function getAssetSearchModel() {
+    return {
+      searchAssets: (query, options) => api.searchAssets(query, options),
+      searchLocalCatalog: (query, options) => searchMultiAssetCatalog(query, options),
+      onSelect: (item) => {
+        const sym = normalizeAssetSymbol(item?.asset || '');
+        if (!sym) return;
+        const type = item?.asset_type || detectAssetType(sym);
+        location.hash = assetHref(sym, type, getState().route?.assetView || 'overview');
+      },
+    };
+  }
+
   let resizeListenerBound = false;
   function handleRailViewportResize() {
     if (!isAssetPage()) return;
     const wide = isWideRailViewport();
     if (wide === lastWideViewport) return;
     const page = root.querySelector('[data-asset-identity]');
-    if (page) syncWindRightRail(page);
+    if (!page) return;
+    if (
+      page.querySelector?.('[data-rwb-react-wind-rail="true"]') ||
+      page.dataset?.rwbReactAsset === 'true' ||
+      page.getAttribute?.('data-rwb-react-asset') === 'true'
+    ) {
+      lastWideViewport = wide;
+      render();
+      return;
+    }
+    syncWindRightRail(page);
   }
   if (typeof window?.addEventListener === 'function' && !resizeListenerBound) {
     resizeListenerBound = true;
@@ -1301,7 +1424,13 @@ export function createAssetPageBridge({
     const route = getState().route;
     const assetSearchSlot = root.querySelector('[data-asset-search-slot]');
     const currentAsset = normalizeAssetSymbol(route.asset || assetDataHub.state.symbol || '');
-    if (!assetSearchSlot) {
+    const isReactSearch = Boolean(
+      assetSearchSlot &&
+        (assetSearchSlot.dataset?.rwbReactAssetSearch === 'true' ||
+          assetSearchSlot.getAttribute?.('data-rwb-react-asset-search') === 'true' ||
+          assetSearchSlot.closest?.('[data-rwb-react-asset="true"]')),
+    );
+    if (!assetSearchSlot || isReactSearch) {
       assetSearch?.dispose();
       assetSearch = null;
       mountedSearchSlot = null;
@@ -1387,7 +1516,12 @@ export function createAssetPageBridge({
       });
       return false;
     }
+    const isReactRailClick = Boolean(
+      event.target?.closest?.('[data-rwb-react-wind-rail="true"]') ||
+        event.target?.closest?.('.asset-cockpit-rail')?.querySelector?.('[data-rwb-react-wind-rail="true"]'),
+    );
     if (event.target.closest?.('[data-rwb-ob-unit-toggle]')) {
+      if (isReactRailClick) return false;
       event.preventDefault();
       persistRailObUnit(railObUnit === 'amount' ? 'lots' : 'amount');
       const page = root.querySelector('[data-asset-identity]');
@@ -1396,6 +1530,7 @@ export function createAssetPageBridge({
     }
     const railToggle = event.target.closest?.('[data-rwb-rail-layout-toggle]');
     if (railToggle) {
+      if (isReactRailClick) return false;
       event.preventDefault();
       persistRailLayoutPref(railLayoutPref === 'dual' ? 'single' : 'dual');
       const page = root.querySelector('[data-asset-identity]');
@@ -1413,6 +1548,7 @@ export function createAssetPageBridge({
     }
     const railTabBtn = event.target.closest?.('[data-rwb-rail-tab]');
     if (railTabBtn) {
+      if (isReactRailClick) return false;
       event.preventDefault();
       const nextTab = String(railTabBtn.getAttribute('data-rwb-rail-tab') || 'basic');
       if (['basic', 'capital', 'news'].includes(nextTab)) {
@@ -1459,6 +1595,7 @@ export function createAssetPageBridge({
     }
     const railF9Btn = event.target.closest?.('[data-rwb-rail-f9-tab]');
     if (railF9Btn) {
+      if (isReactRailClick) return false;
       event.preventDefault();
       const targetTab = String(railF9Btn.getAttribute('data-rwb-rail-f9-tab') || 'overview');
       openF9View(targetTab);
@@ -1550,6 +1687,8 @@ export function createAssetPageBridge({
     configureTerminal,
     setMetricsDrawer,
     mountIndicators,
+    getWindRailModel,
+    getAssetSearchModel,
     requestOpenF9,
     getF9Props,
     refreshTheme,

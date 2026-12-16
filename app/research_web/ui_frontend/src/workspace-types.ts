@@ -697,6 +697,160 @@ export interface AssetF9BridgeProps {
   onCloseRestore?: () => void;
 }
 
+export interface AssetWindRailKvCell {
+  k: string;
+  v: string | null;
+  tone?: string;
+  limitPair?: { up: string; down: string } | null;
+}
+
+export interface AssetWindRailOrderLevel {
+  price?: number | string | null;
+  lots?: number | string | null;
+  shares?: number | string | null;
+  amount?: number | string | null;
+}
+
+export interface AssetWindRailOrderBook {
+  yclose?: number | string | null;
+  time?: string;
+  bids?: Array<AssetWindRailOrderLevel | null>;
+  asks?: Array<AssetWindRailOrderLevel | null>;
+  maxLots?: number | null;
+  committeeRatioPct?: number | null;
+  committeeDiffLots?: number | null;
+}
+
+export interface AssetWindRailFinancialRow {
+  label: string;
+  labelShort: string;
+  values: Array<{ text: string; tone?: string } | string>;
+}
+
+export interface AssetWindRailFinancialMatrix {
+  periodsCompact: string[];
+  periodsFull: string[];
+  rows: AssetWindRailFinancialRow[];
+}
+
+export interface AssetWindRailMiniBar {
+  label: string;
+  revText: string;
+  npText: string;
+  revPct: number;
+  npPct: number;
+  npNeg?: boolean;
+}
+
+export interface AssetWindRailConsensusYear {
+  label: string;
+  eps: string;
+  profit: string;
+  pe: string;
+}
+
+export interface AssetWindRailConsensus {
+  targetPrice: string;
+  upside?: string;
+  upsideTone?: string;
+  ratingLabel?: string;
+  calcDate?: string;
+  years?: AssetWindRailConsensusYear[];
+}
+
+export interface AssetWindRailProfileRow {
+  k: string;
+  v: string;
+  mono?: boolean;
+}
+
+export interface AssetWindRailCapitalRow {
+  date: string;
+  rawVal: number | null;
+  value: string;
+  tone: string;
+  pct: number;
+}
+
+export interface AssetWindRailIntelRow {
+  tag: string;
+  title: string;
+  date: string;
+  sortKey?: string;
+  url?: string;
+}
+
+export interface AssetWindRailViewModel {
+  symbol: string;
+  quoteDate: string;
+  liveTime: string;
+  tradingStatus: string;
+  badges: string[];
+  orderBook: AssetWindRailOrderBook | null;
+  quoteCellsDual: AssetWindRailKvCell[];
+  quoteCellsSingle: AssetWindRailKvCell[];
+  techCellsDual: AssetWindRailKvCell[] | null;
+  valuationCellsDual: AssetWindRailKvCell[];
+  valuationCellsSingle: AssetWindRailKvCell[];
+  range52: { lowText: string; highText: string; pct: number } | null;
+  returnsDual: AssetWindRailKvCell[];
+  returnsSingle: AssetWindRailKvCell[];
+  financialMatrix: AssetWindRailFinancialMatrix | null;
+  latestReportTitle: string;
+  miniBars: AssetWindRailMiniBar[];
+  consensus: AssetWindRailConsensus | null;
+  profileRows: AssetWindRailProfileRow[];
+  profileDesc: string;
+  capitalKv: AssetWindRailKvCell[];
+  capitalRows: AssetWindRailCapitalRow[];
+  capitalSeriesTitle: string;
+  hasCapitalData: boolean;
+  capitalLoaded: boolean;
+  intelRows: AssetWindRailIntelRow[];
+  intelLoaded: boolean;
+}
+
+export type AssetWindRailTabId = 'basic' | 'capital' | 'news';
+export type AssetWindRailOrderBookUnit = 'amount' | 'lots';
+export type AssetWindRailLayoutPref = 'dual' | 'single';
+
+export interface AssetWindRailModel {
+  vm: AssetWindRailViewModel;
+  layoutPref: AssetWindRailLayoutPref;
+  isDual: boolean;
+  wideViewport: boolean;
+  activeTab: AssetWindRailTabId;
+  loadingTab: '' | 'capital' | 'news';
+  orderBookUnit: AssetWindRailOrderBookUnit;
+  onToggleLayout?: () => void;
+  onToggleOrderBookUnit?: () => void;
+  onSelectTab?: (tab: AssetWindRailTabId) => void;
+  onOpenF9?: (tab: string) => void;
+  onNewsClick?: (item: AssetWindRailIntelRow) => void;
+}
+
+export type AssetSearchStatus = 'idle' | 'recent' | 'loading' | 'ready' | 'stale' | 'empty' | 'error' | 'unavailable';
+
+export interface AssetSearchItem {
+  asset: string;
+  name: string;
+  exchange?: string;
+  asset_type?: string;
+  tag?: string;
+}
+
+export interface AssetSearchResponse {
+  status: 'loading' | 'ready' | 'stale' | 'error' | 'unavailable';
+  items: AssetSearchItem[];
+  total_count?: number;
+}
+
+export interface AssetSearchModel {
+  searchAssets?: (query: string, options?: { signal?: AbortSignal; limit?: number }) => Promise<AssetSearchResponse>;
+  searchLocalCatalog?: (query: string, options?: { limit?: number }) => AssetSearchItem[];
+  onSelect?: (item: AssetSearchItem) => void | Promise<void>;
+}
+
 export interface AssetWorkspaceProps {
   section: AssetSectionKind;
   accountNamespace: string;
@@ -724,6 +878,8 @@ export interface AssetWorkspaceProps {
   quoteMetrics?: WorkspaceMetric[];
   windMetrics?: WorkspaceMetric[];
   windMetricsOpen?: boolean;
+  windRail?: AssetWindRailModel | null;
+  assetSearch?: AssetSearchModel | null;
   topicTabs: AssetTopicTab[];
   topicBlocks?: AssetTopicBlock[];
   topicLoading?: boolean;

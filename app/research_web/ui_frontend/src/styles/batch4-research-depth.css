@@ -135,7 +135,7 @@
 
 .asset-subnav-search .asset-search-popup {
   z-index: 60;
-  top: calc(100% + 0.375rem);
+  top: calc(100% + var(--space-1));
   left: 0;
   right: 0;
   width: 100%;
@@ -1403,17 +1403,17 @@
 
 .asset-landing-search .asset-search-popup {
   z-index: 60;
-  top: calc(100% + 0.375rem);
+  top: calc(100% + var(--space-1));
   left: 0;
   right: 0;
   width: 100%;
   min-width: 0;
   border-radius: var(--radius-menu);
   border: 0;
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
   -webkit-backdrop-filter: var(--glass-filter, blur(1.5rem) saturate(1.7));
   backdrop-filter: var(--glass-filter, blur(1.5rem) saturate(1.7));
-  box-shadow: var(--glass-shadow, var(--shadow-lg));
+  box-shadow: var(--glass-menu-shadow, var(--glass-shadow, var(--shadow-lg)));
 }
 
 .asset-landing-links {

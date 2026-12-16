@@ -1896,6 +1896,7 @@ function render() {
               route: state.route,
               state,
               assetState: assetBridge.state,
+              assetBridge,
               valuation: valuationSymbol(state.route) ? valuation : undefined,
               f9: valuationSymbol(state.route) ? null : assetBridge.getF9Props?.(),
               assetDataHubState: valuationSymbol(state.route) ? null : assetBridge.assetDataHub.state,
