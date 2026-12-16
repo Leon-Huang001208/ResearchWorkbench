@@ -46,7 +46,66 @@ _EMAIL = re.compile(
     re.ASCII,
 )
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}\Z", re.ASCII)
+_SESSION_ID_RE = re.compile(r"[a-f0-9-]{36}\Z", re.ASCII)
+_DEVICE_TYPES = frozenset({"mobile", "tablet", "desktop", "unknown"})
 _DUMMY_SALT = b"rwb-login-dummy!!"
+
+
+def parse_user_agent_device(user_agent: str | None) -> tuple[str, str]:
+    """Derive a safe, non-sensitive display label and device type from User-Agent."""
+    if not isinstance(user_agent, str) or not user_agent.strip():
+        return "未知设备 · 浏览器", "unknown"
+    raw = "".join(ch for ch in user_agent[:512] if 32 <= ord(ch) < 127).lower()
+    if not raw:
+        return "未知设备 · 浏览器", "unknown"
+
+    if "iphone" in raw:
+        platform_label, device_type = "iPhone", "mobile"
+    elif "ipad" in raw:
+        platform_label, device_type = "iPad", "tablet"
+    elif "android" in raw:
+        if "mobile" in raw:
+            platform_label, device_type = "Android 手机", "mobile"
+        else:
+            platform_label, device_type = "Android 平板", "tablet"
+    elif "macintosh" in raw or "mac os x" in raw:
+        platform_label, device_type = "macOS", "desktop"
+    elif "windows" in raw:
+        platform_label, device_type = "Windows", "desktop"
+    elif "linux" in raw or "x11" in raw:
+        platform_label, device_type = "Linux", "desktop"
+    else:
+        platform_label, device_type = "未知设备", "unknown"
+
+    if "edg/" in raw or "edgios/" in raw or "edga/" in raw:
+        browser = "Edge"
+    elif "crios/" in raw or ("chrome/" in raw and "edg" not in raw):
+        browser = "Chrome"
+    elif "fxios/" in raw or "firefox/" in raw:
+        browser = "Firefox"
+    elif "safari/" in raw and "chrome/" not in raw and "crios/" not in raw:
+        browser = "Safari"
+    elif "curl/" in raw or "httpx" in raw or "python" in raw:
+        browser = "CLI"
+    else:
+        browser = "浏览器"
+    return f"{platform_label} · {browser}", device_type
+
+
+def _clean_device_label(value: str | None) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = "".join(ch for ch in value.strip() if ord(ch) >= 32 and ord(ch) != 127)[:64].strip()
+    return cleaned or None
+
+
+def _clean_device_type(value: str | None) -> str | None:
+    if not isinstance(value, str):
+        return None
+    low = value.strip().lower()
+    return low if low in _DEVICE_TYPES else None
+
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY,
@@ -167,6 +226,7 @@ class AccountStore:
         self._db_identity: tuple[int, int] | None = None
         self._touch_lock = threading.Lock()
         self._last_active_touched: dict[str, float] = {}
+        self._session_last_touched: dict[str, float] = {}
         try:
             self._prepare_root()
             try:
@@ -217,6 +277,40 @@ class AccountStore:
                 db.execute(
                     "CREATE UNIQUE INDEX IF NOT EXISTS accounts_email "
                     "ON accounts(email) WHERE email IS NOT NULL"
+                )
+                session_columns = {
+                    row[1] for row in db.execute("PRAGMA table_info(sessions)").fetchall()
+                }
+                session_migrations = (
+                    ("session_id", "ALTER TABLE sessions ADD COLUMN session_id TEXT DEFAULT NULL"),
+                    (
+                        "device_label",
+                        "ALTER TABLE sessions ADD COLUMN device_label TEXT DEFAULT NULL",
+                    ),
+                    (
+                        "device_type",
+                        "ALTER TABLE sessions ADD COLUMN device_type TEXT DEFAULT NULL",
+                    ),
+                    (
+                        "last_seen_at",
+                        "ALTER TABLE sessions ADD COLUMN last_seen_at REAL DEFAULT NULL",
+                    ),
+                )
+                for column_name, ddl in session_migrations:
+                    if column_name not in session_columns:
+                        db.execute(ddl)
+                legacy_rows = db.execute(
+                    "SELECT token_hash, created_at FROM sessions WHERE session_id IS NULL"
+                ).fetchall()
+                for legacy in legacy_rows:
+                    db.execute(
+                        "UPDATE sessions SET session_id=?, last_seen_at=COALESCE(last_seen_at, ?) "
+                        "WHERE token_hash=?",
+                        (str(uuid.uuid4()), legacy["created_at"], legacy["token_hash"]),
+                    )
+                db.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS sessions_session_id "
+                    "ON sessions(session_id) WHERE session_id IS NOT NULL"
                 )
                 if (
                     db.execute("PRAGMA quick_check").fetchone()[0] != "ok"
@@ -765,6 +859,120 @@ class AccountStore:
         log.info("multiuser_account_other_sessions_revoked", account_id=user_id, revoked=revoked)
         return revoked
 
+    def touch_session(
+        self, token: str, *, now: float | None = None, min_interval: float = 60.0
+    ) -> None:
+        token_hash = self._token_hash(token)
+        if token_hash is None:
+            return
+        ts = self._now() if now is None else float(now)
+        if not math.isfinite(ts):
+            return
+        with self._touch_lock:
+            prev = self._session_last_touched.get(token_hash)
+            if prev is not None and min_interval > 0 and (ts - prev) < min_interval:
+                return
+        try:
+            with self._connection() as db:
+                cur = db.execute(
+                    "UPDATE sessions SET last_seen_at=? WHERE token_hash=? AND expires_at>?",
+                    (ts, token_hash, ts),
+                )
+                if cur.rowcount:
+                    with self._touch_lock:
+                        if len(self._session_last_touched) > MAX_ACCOUNTS * MAX_SESSIONS_PER_USER:
+                            self._session_last_touched.clear()
+                        self._session_last_touched[token_hash] = ts
+        except AccountError:
+            raise
+        except (OSError, ValueError) as exc:
+            self._failed(exc)
+
+    def list_sessions(self, user_id: str, *, current_token: str = "") -> list[dict[str, Any]]:
+        current_hash = self._token_hash(current_token)
+        now = self._now()
+        try:
+            with self._connection() as db:
+                self._find(db, user_id)
+                db.execute("DELETE FROM sessions WHERE expires_at<=?", (now,))
+                rows = db.execute(
+                    "SELECT token_hash, session_id, device_label, device_type, "
+                    "created_at, last_seen_at, expires_at "
+                    "FROM sessions WHERE user_id=? AND expires_at>? "
+                    "ORDER BY COALESCE(last_seen_at, created_at) DESC, created_at DESC",
+                    (user_id, now),
+                ).fetchall()
+                items: list[dict[str, Any]] = []
+                for row in rows:
+                    sid = row["session_id"]
+                    if not sid:
+                        sid = str(uuid.uuid4())
+                        db.execute(
+                            "UPDATE sessions SET session_id=? WHERE token_hash=?",
+                            (sid, row["token_hash"]),
+                        )
+                    created = float(row["created_at"])
+                    last_seen = (
+                        float(row["last_seen_at"]) if row["last_seen_at"] is not None else created
+                    )
+                    items.append(
+                        {
+                            "session_id": str(sid),
+                            "device_label": row["device_label"] or "未知设备 · 浏览器",
+                            "device_type": row["device_type"] or "unknown",
+                            "created_at": created,
+                            "last_seen_at": last_seen,
+                            "expires_at": float(row["expires_at"]),
+                            "is_current": bool(
+                                current_hash
+                                and hmac.compare_digest(str(row["token_hash"]), current_hash)
+                            ),
+                        }
+                    )
+                return items
+        except AccountError:
+            raise
+        except (OSError, ValueError) as exc:
+            self._failed(exc)
+
+    def revoke_session(self, user_id: str, session_id: str, *, current_token: str = "") -> bool:
+        if not isinstance(session_id, str) or not _SESSION_ID_RE.fullmatch(session_id):
+            raise AccountError("session_not_found", 404)
+        current_hash = self._token_hash(current_token)
+        now = self._now()
+        removed_hash: str | None = None
+        try:
+            with self._connection() as db:
+                self._find(db, user_id)
+                db.execute("DELETE FROM sessions WHERE expires_at<=?", (now,))
+                row = db.execute(
+                    "SELECT token_hash FROM sessions WHERE user_id=? AND session_id=? AND expires_at>?",
+                    (user_id, session_id, now),
+                ).fetchone()
+                if row is None:
+                    raise AccountError("session_not_found", 404)
+                token_hash = str(row["token_hash"])
+                if current_hash and hmac.compare_digest(token_hash, current_hash):
+                    raise AccountError(
+                        "cannot_revoke_current_session",
+                        409,
+                        "当前设备请使用「退出登录」下线。",
+                    )
+                db.execute(
+                    "DELETE FROM sessions WHERE user_id=? AND session_id=?",
+                    (user_id, session_id),
+                )
+                removed_hash = token_hash
+        except AccountError:
+            raise
+        except (OSError, ValueError) as exc:
+            self._failed(exc)
+        if removed_hash is not None:
+            with self._touch_lock:
+                self._session_last_touched.pop(removed_hash, None)
+        log.info("multiuser_account_session_revoked", account_id=user_id, session_id=session_id)
+        return True
+
     def clear_login_failures(self, username: str) -> int:
         if not isinstance(username, str) or not username.strip():
             return 0
@@ -816,7 +1024,15 @@ class AccountStore:
             raise AccountError("account_store_failed", 503)
         return hmac.compare_digest(_derive(password, row["salt"]), row["password_hash"])
 
-    def login(self, username: str, password: str) -> tuple[str, Account]:
+    def login(
+        self,
+        username: str,
+        password: str,
+        *,
+        user_agent: str | None = None,
+        device_label: str | None = None,
+        device_type: str | None = None,
+    ) -> tuple[str, Account]:
         lookup_column = "username"
         if isinstance(username, str) and "@" in username:
             try:
@@ -880,9 +1096,26 @@ class AccountStore:
                         "WHERE user_id=? ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)",
                         (row["id"], MAX_SESSIONS_PER_USER - 1),
                     )
+                    parsed_label, parsed_type = parse_user_agent_device(user_agent)
+                    resolved_label = _clean_device_label(device_label) or parsed_label
+                    resolved_type = _clean_device_type(device_type) or parsed_type
+                    session_id = str(uuid.uuid4())
+                    token_hash = self._token_hash(token)
                     db.execute(
-                        "INSERT INTO sessions VALUES (?,?,?,?)",
-                        (self._token_hash(token), row["id"], now, now + SESSION_TTL_SECONDS),
+                        "INSERT INTO sessions "
+                        "(token_hash, user_id, created_at, expires_at, "
+                        "session_id, device_label, device_type, last_seen_at) "
+                        "VALUES (?,?,?,?,?,?,?,?)",
+                        (
+                            token_hash,
+                            row["id"],
+                            now,
+                            now + SESSION_TTL_SECONDS,
+                            session_id,
+                            resolved_label,
+                            resolved_type,
+                            now,
+                        ),
                     )
                     db.execute("UPDATE accounts SET last_active_at=? WHERE id=?", (now, row["id"]))
                     db.execute("DELETE FROM login_failures WHERE bucket=?", (bucket,))
@@ -890,6 +1123,8 @@ class AccountStore:
                         db.execute("DELETE FROM login_failures WHERE bucket=?", (account_bucket,))
                     with self._touch_lock:
                         self._last_active_touched[row["id"]] = now
+                        if token_hash:
+                            self._session_last_touched[token_hash] = now
                     result = (token, _account(row))
             else:
                 failure_buckets = ["global", bucket]
@@ -936,4 +1171,6 @@ class AccountStore:
             return
         with self._connection() as db:
             db.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash,))
+        with self._touch_lock:
+            self._session_last_touched.pop(token_hash, None)
         log.info("multiuser_logout")

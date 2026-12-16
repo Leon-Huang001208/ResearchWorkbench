@@ -14,7 +14,7 @@
 | 4. 用户隔离 | ✅ 通过 | 实际运行 | `tests/research_web/test_local_data_bridge.py`（双用户同名任务、缓存、撤权与跨账号拒绝全通过） | 生产代理层日志与缓存配置须上线开放前独立复核 |
 | 5. 中心或模型断联 | ✅ 通过 | 实际运行 | 新增 `tests/unit/test_q16_offline_resilience.py`（3/3 通过）：DSH 不可达时本机 `/`、release、workspaces、sessions、skills、PIT 指挥舱均 HTTP 200；`service_only` 写入 AI 会话显式返回 `403 embedded_research_disabled`；`core/*` 纯离线执行 | 无 |
 | 6. 可选远程计算 | ✅ 通过 | 实际运行 | `tests/research_web/test_local_data_bridge.py` + PR #461 126 轮合成并发对照（拒绝无上传、5xx 提示重复扣费且只发一次 POST） | 线上个人估值试点保持默认关闭，按账号授权开放 |
-| 7. 多设备协同 | 🟡 基础链路通过 | 实际运行 / 设计约定 | 单机完整运行 + 个人电脑助手 `rwb_data_bridge.py` 接入网关链路已通过 | 跨设备自动发现与多主同步在阶段六定为 P3 暂不做 |
+| 7. 多设备协同 | ✅ 通过（Mac/iOS） | 实际运行 | `test_local_data_bridge.py` / `test_multiuser_accounts.py` / `test_multiuser_gateway.py` 覆盖同用户多台桥接设备并发在线不互踢、角色与按能力路由、单台测源/清缓存/下线、访问终端明细与单台撤销及缓存时效透明 | Windows 专有数据节点（Wind/Office）待 Windows 真机验收 |
 | 8. 安装和升级 | 🟡 Mac 通过 / 异平台未测 | 实际运行 / 未执行 | PR #471 `Clean Web install (macos-15)` 15m46s 通过；Mac mini `./rwb resident deploy` 原子升级至 `29c9c5b5` 通过并保留 `e4cc91a9` 回滚槽 | Windows / Linux 原生及 Docker 产品验收为 `NOT_RUN` |
 | 9. 文档日常维护 | ✅ 通过 | 实际运行 | `check_documentation_governance.mjs`（1660 文件 0 违规）、`check_doc_health.py --enforce-ratchet`（`docs/` 下 `current` 140，0 违规）、`context_bootstrap.py --json`（6,787 B）均已接入 CI | 6 份核心文档已设字节上限棘轮，后续迭代继续受控 |
 
@@ -41,9 +41,8 @@
 | CI 选路与分片权重 | `scripts/ci_scope.py` + `scripts/ci_pytest_weights.json` | `tests/unit/test_ci_cost_optimization.py` | 每季度或新增 20+ 测试模块时用 `update_ci_pytest_weights.py` 校准 |
 | 离线/断联本地可用性 | `tests/unit/test_q16_offline_resilience.py` | `Research Web Checks` | 新增本地确定性核心页面时同步纳入断联只读断言 |
 
-## 4. 原始 20 问最终完成度（截至 `29c9c5b5` + 本批）
+## 4. 原始 20 问最终完成度（截至 Q19 多设备协同补齐）
 
-- **已完成（18 / 20）**：第 **01–16、18、20** 问（含本次补齐的第 16 问离线断联回归与阶段八总复审）。
-- **部分完成（2 / 20）**：
+- **已完成（19 / 20）**：第 **01–16、18、19、20** 问（Mac/iOS 侧已 100% 收口；第 19 问已支持同用户多节点并发、角色与按能力路由、访问终端明细与单台撤销，以及桌面/iPhone 响应式多设备视图）。
+- **待异平台真机补齐（1 / 20）**：
   - **第 17 问（跨平台安装复用）**：macOS 干净安装与 Mac mini 常驻上线均已通过；Windows / Linux 原生及 Docker 产品验收为 `NOT_RUN`，待对应真机检出 `master` 后执行。
-  - **第 19 问（同一用户多设备）**：单机运行 + 个人助手桥链路已通；跨设备自动发现与多主同步为阶段六确认的 P3 暂不做项。

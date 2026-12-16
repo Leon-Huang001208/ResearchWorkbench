@@ -941,3 +941,98 @@ def test_gateway_supports_forwarded_subpath_prefix_and_rejects_invalid_prefixes(
         )
         assert bad_auth.status_code == 200
         assert "rwb-base-path" not in bad_auth.text
+
+
+def test_q19_gateway_three_device_sessions_and_bridge_isolation(server):
+    """Q19: Mac mini + MacBook Pro + iPhone browser sessions & per-device revoke isolation."""
+    browser, store, _, _, _ = server
+    store.create_user("huangyongjia", "a safe hyj password", "user")
+
+    origin_hdr = {"Origin": "http://localhost"}
+    # Login from 3 distinct access terminals for huangyongjia (each with its own cookie jar)
+    browser.cookies.clear()
+    r_mini = browser.post(
+        "/api/server/login",
+        json={"username": "huangyongjia", "password": "a safe hyj password"},
+        headers={
+            **origin_hdr,
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/18.0 Safari/605.1.15",
+        },
+    )
+    assert r_mini.status_code == 200
+    c_mini = r_mini.cookies["rwb_session"]
+
+    browser.cookies.clear()
+    r_mbp = browser.post(
+        "/api/server/login",
+        json={"username": "huangyongjia", "password": "a safe hyj password"},
+        headers={
+            **origin_hdr,
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0.0.0 Safari/537.36",
+        },
+    )
+    assert r_mbp.status_code == 200
+    c_mbp = r_mbp.cookies["rwb_session"]
+
+    browser.cookies.clear()
+    r_iphone = browser.post(
+        "/api/server/login",
+        json={"username": "huangyongjia", "password": "a safe hyj password"},
+        headers={
+            **origin_hdr,
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Mobile/15E148 Safari/604.1",
+        },
+    )
+    assert r_iphone.status_code == 200
+    c_iphone = r_iphone.cookies["rwb_session"]
+    browser.cookies.clear()
+
+    # Note: TestClient shares cookies across calls unless overridden per request; pass explicit Cookie.
+    sess_res = browser.get("/api/server/me/sessions", headers={"Cookie": f"rwb_session={c_iphone}"})
+    assert sess_res.status_code == 200
+    body = sess_res.json()
+    assert body["active_sessions"] == 3
+    labels = {item["device_label"] for item in body["items"]}
+    assert labels == {"iPhone · Safari", "macOS · Chrome", "macOS · Safari"}
+    iphone_item = next(item for item in body["items"] if item["is_current"])
+    assert iphone_item["device_label"] == "iPhone · Safari"
+
+    # Cannot revoke current iPhone session via DELETE /api/server/me/sessions/{id}
+    self_del = browser.delete(
+        f"/api/server/me/sessions/{iphone_item['session_id']}",
+        headers={**origin_hdr, "Cookie": f"rwb_session={c_iphone}"},
+    )
+    assert self_del.status_code == 409
+
+    # iPhone revokes Mac mini session; Mac mini loses auth while MacBook Pro stays active.
+    mini_item = next(item for item in body["items"] if item["device_label"] == "macOS · Safari")
+    del_mini = browser.delete(
+        f"/api/server/me/sessions/{mini_item['session_id']}",
+        headers={**origin_hdr, "Cookie": f"rwb_session={c_iphone}"},
+    )
+    assert del_mini.status_code == 200
+    assert del_mini.json()["active_sessions"] == 2
+
+    assert (
+        browser.get("/api/server/me", headers={"Cookie": f"rwb_session={c_mini}"}).status_code
+        == 401
+    )
+    assert (
+        browser.get("/api/server/me", headers={"Cookie": f"rwb_session={c_mbp}"}).status_code == 200
+    )
+
+    # Admin account cannot see huangyongjia's sessions.
+    r_admin = browser.post(
+        "/api/server/login",
+        json={"username": "admin", "password": "a safe admin password"},
+        headers=origin_hdr,
+    )
+    assert r_admin.status_code == 200
+    c_admin = r_admin.cookies["rwb_session"]
+    admin_sess = browser.get(
+        "/api/server/me/sessions", headers={"Cookie": f"rwb_session={c_admin}"}
+    )
+    assert admin_sess.status_code == 200
+    admin_ids = {item["session_id"] for item in admin_sess.json()["items"]}
+    assert mini_item["session_id"] not in admin_ids
+    assert iphone_item["session_id"] not in admin_ids
