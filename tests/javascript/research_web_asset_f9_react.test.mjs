@@ -1042,21 +1042,75 @@ test('AssetF9View renders full stock F9 tabs, keyboard shortcuts, settings-modal
       assert.equal(createdWatchlists.length, 1);
       assert.equal(createdWatchlists[0].groupName, '消费龙头');
 
+      // Close watchlist popover before testing top-level F9 Escape/F5 shortcuts
+      getReactProps(starBtn).onClick();
+      await flush();
+      assert.equal(Boolean(container.querySelector('[data-f9-wl-create]')), false);
+
       // Refresh button triggers onRefresh
       getReactProps(container.querySelector('[data-f9-refresh]')).onClick({ preventDefault() {} });
       await flush();
       assert.equal(refreshed, 1);
 
-      // 11. Press F5 closes F9 back to F5 and invokes onCloseRestore
+      // 11. Hidden sibling [aria-modal="true"][hidden] (e.g. Topbar Cmd+K dialog) must NOT block F5 or Escape,
+      // while a visible [aria-modal="true"] DOES block F5 and Escape.
+      const hiddenCmdk = documentObj.createElement('div');
+      hiddenCmdk.setAttribute('role', 'dialog');
+      hiddenCmdk.setAttribute('aria-modal', 'true');
+      hiddenCmdk.hidden = true;
+      documentObj.body.appendChild(hiddenCmdk);
+
+      const visibleModal = documentObj.createElement('div');
+      visibleModal.setAttribute('role', 'dialog');
+      visibleModal.setAttribute('aria-modal', 'true');
+      documentObj.body.appendChild(visibleModal);
+
+      const blockedF5 = new windowObj.Event('keydown', { cancelable: true });
+      blockedF5.key = 'F5';
+      blockedF5.target = documentObj.body;
+      windowObj.dispatchEvent(blockedF5);
+      await flush();
+      assert.equal(blockedF5.defaultPrevented, false, 'Visible [aria-modal="true"] must block F5');
+      assert.equal(Boolean(container.querySelector('#rwb-asset-f9-layer')), true);
+
+      const blockedEsc = new windowObj.Event('keydown', { cancelable: true });
+      blockedEsc.key = 'Escape';
+      blockedEsc.target = documentObj.body;
+      windowObj.dispatchEvent(blockedEsc);
+      await flush();
+      assert.equal(blockedEsc.defaultPrevented, false, 'Visible [aria-modal="true"] must block Escape');
+      assert.equal(Boolean(container.querySelector('#rwb-asset-f9-layer')), true);
+
+      visibleModal.remove();
+
+      // With only hiddenCmdk in DOM, Escape closes F9 cleanly
+      const escCloseEvt = new windowObj.Event('keydown', { cancelable: true });
+      escCloseEvt.key = 'Escape';
+      escCloseEvt.target = documentObj.body;
+      windowObj.dispatchEvent(escCloseEvt);
+      await flush();
+      assert.equal(escCloseEvt.defaultPrevented, true, 'Hidden [aria-modal="true"] must not block Escape closing F9');
+      assert.equal(Boolean(container.querySelector('#rwb-asset-f9-layer')), false, 'Escape should close F9 layer');
+      assert.equal(closeRestored, 1);
+
+      // Re-open F9 and verify F5 closes it while hiddenCmdk is still in DOM
+      const reopenF9 = new windowObj.Event('keydown', { cancelable: true });
+      reopenF9.key = 'F9';
+      reopenF9.target = documentObj.body;
+      windowObj.dispatchEvent(reopenF9);
+      await flush();
+      assert.equal(Boolean(container.querySelector('#rwb-asset-f9-layer')), true, 'F9 should reopen while hiddenCmdk is present');
+
       const f5Evt = new windowObj.Event('keydown', { cancelable: true });
       f5Evt.key = 'F5';
       f5Evt.target = documentObj.body;
       windowObj.dispatchEvent(f5Evt);
       await flush();
-      assert.equal(f5Evt.defaultPrevented, true);
-      assert.equal(container.querySelector('#rwb-asset-f9-layer'), null);
+      assert.equal(f5Evt.defaultPrevented, true, 'Hidden [aria-modal="true"] must not block F5 closing F9');
+      assert.equal(Boolean(container.querySelector('#rwb-asset-f9-layer')), false, 'F5 should close F9 layer');
       assert.equal(documentObj.body.classList.contains('rwb-asset-f9-open'), false);
-      assert.equal(closeRestored, 1);
+      assert.equal(closeRestored, 2);
+      hiddenCmdk.remove();
     } finally {
       globalThis.echarts = prevEcharts;
       globalThis.fetch = prevFetch;

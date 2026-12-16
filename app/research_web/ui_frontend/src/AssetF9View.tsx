@@ -94,7 +94,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return Boolean(el.isContentEditable);
 }
 
-function modalBlocksKey(doc: Document | undefined, key: string): boolean {
+function modalBlocksKey(doc: Document | undefined): boolean {
   if (!doc) return false;
   const selector = 'dialog[open], [aria-modal="true"]';
   const nodes =
@@ -107,12 +107,15 @@ function modalBlocksKey(doc: Document | undefined, key: string): boolean {
   for (const modal of nodes) {
     const htmlEl = modal as HTMLElement & {
       open?: boolean;
+      hidden?: boolean;
       checkVisibility?: (opts?: { visibilityProperty?: boolean }) => boolean;
     };
     if (htmlEl.tagName === 'DIALOG' && !htmlEl.hasAttribute?.('open') && !htmlEl.open) {
       continue;
     }
-    if (key !== 'F9') return true;
+    if (htmlEl.hidden || htmlEl.hasAttribute?.('hidden') || htmlEl.closest?.('[hidden]')) {
+      continue;
+    }
     const visible =
       typeof htmlEl.checkVisibility === 'function'
         ? htmlEl.checkVisibility({ visibilityProperty: true })
@@ -1494,7 +1497,7 @@ export function AssetF9View({
         setResonanceOpen(false);
         return;
       }
-      if (typeof document !== 'undefined' && modalBlocksKey(document, event.key)) return;
+      if (typeof document !== 'undefined' && modalBlocksKey(document)) return;
       if (
         event.key === 'F9' &&
         (event.shiftKey ||
