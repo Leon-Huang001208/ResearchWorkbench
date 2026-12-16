@@ -1,5 +1,7 @@
 # Research Web 前端
 
+> **2026-12-16 资产 F9 深度资料工作台原生 React 迁移**：新增 `AssetF9View.tsx`、`asset-f9-model.ts` 与 `styles/asset-f9.css` 并在 `AssetWorkspace.tsx`、`asset-page-bridge.mjs`、`shell-bridge.mjs` 与 `app.mjs` 接线，原生渲染 F5/F9 固定信息顶栏、自选板块弹出菜单、多资产 F9 全部专题页签（速览/财务/资金/股东/资讯/公告/重仓股/分红/资料/研报/PIT实证）、财务报告期 `TightSelect` 筛选、财务/两融双轴 ECharts 原地主题同步、七维共振 `GlassModal` 与 PIT 实证 `AbortController` 切股竞态保护；零 `innerHTML`/`dangerouslySetInnerHTML`/内联 `<svg>`/状态圆点/裸 Token 债，保留 `.rwb-settings-modal` 打开时的 `F5`/`F9` 快捷键保护；旧版 `asset-f9-view.mjs` 在 `[data-rwb-react-f9="true"]` 挂载时自动让位并完整保留既有导出供契约单测兼容。
+
 > **2026-12-16 设置页「插件与沙箱」（`#/settings/plugins`）与能力中心插件子页（`#/skills?kind=plugin`）原生 React 统一迁移**：新增 `PluginsSettingsTab.tsx` 统一替换 `SettingsWorkbench.tsx` 与 `SkillsWorkspace.tsx` 中的原生 `innerHTML` 挂槽（修复后者旧链接 `#/settings/operations` → `#/settings/plugins`，消除双份 `[data-plugin-workspace]` DOM 冲突），完整保留 ZIP 安全预览、默认未勾选权限审核、启用/回滚/停用/弹窗确认卸载、组件兼容表、本地 MCP 沙箱阻断、固定安装计划与个人静态凭据（提交前同步清空且不入 React 状态）、固定样本评估、待审工具调用审批及服务端管理员待审队列，全面复用标准组件与 `46rem` 单栏零外框/零圆点规范并支持切范围/切版本/切组件过时响应取消；旧版 `plugins-workspace.mjs` 跳过 `[data-rwb-react-plugins]` 且保留导出供既有契约单测兼容。
 
 > **2026-12-16 资产 K 线工具栏右侧对齐与主图指标下拉收口**：`asset-chart.mjs` 与 `appearance.css` 新增 `.kline-toolbar-tools` 将 `前复权 / MA / 对比 / 标注` 整体右对齐到主图/筹码区右缘，并将 `MA / BOLL / 裸K`（净值模式 `纯走势`）收拢为统一 Tight B 无边框液态滑块下拉（保留 `data-asset-chart-action="overlay-*"` 与 `.rwb-sr-only` `<select>` 契约）；`对比` / `标注` 浮层改为右缘对齐向内展开。

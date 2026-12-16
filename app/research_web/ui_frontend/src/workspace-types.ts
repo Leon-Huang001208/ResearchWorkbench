@@ -656,6 +656,47 @@ export interface AssetTopicBlock {
   emptyText?: string;
 }
 
+export type AssetF9Mode = 'f5' | 'f9';
+
+export type AssetF9TabId =
+  | 'overview'
+  | 'financials'
+  | 'capital'
+  | 'holders'
+  | 'news'
+  | 'announcements'
+  | 'holdings'
+  | 'distributions'
+  | 'materials'
+  | 'research'
+  | 'pit';
+
+export interface AssetF9BridgeProps {
+  mode?: AssetF9Mode;
+  activeTab?: AssetF9TabId;
+  resonanceOpen?: boolean;
+  snapshot?: Record<string, any> | null;
+  watchlists?: Array<{ id: string; name: string; items?: Array<{ asset?: string; symbol?: string; name?: string }> }>;
+  onModeChange?: (mode: AssetF9Mode) => void;
+  onTabChange?: (tab: AssetF9TabId) => void;
+  onResonanceOpenChange?: (open: boolean) => void;
+  onToggleWatchlist?: (payload: {
+    watchlistId: string;
+    asset: string;
+    name: string;
+    remove: boolean;
+  }) => Promise<boolean | void> | boolean | void;
+  onCreateWatchlist?: (payload: {
+    groupName: string;
+    asset: string;
+    name: string;
+  }) => Promise<boolean | void> | boolean | void;
+  onRefresh?: () => Promise<void> | void;
+  onLoadTopic?: (topic: string, options?: { refresh?: boolean }) => Promise<unknown> | void;
+  onLoadMore?: (topic: string) => Promise<unknown> | void;
+  onCloseRestore?: () => void;
+}
+
 export interface AssetWorkspaceProps {
   section: AssetSectionKind;
   accountNamespace: string;
@@ -669,6 +710,7 @@ export interface AssetWorkspaceProps {
   activeTopic: AssetTopicKind;
   title: string;
   subtitle?: string;
+  f9?: AssetF9BridgeProps | null;
   notices?: WorkspaceNotice[];
   loading?: boolean;
   error?: string | null;

@@ -52,6 +52,7 @@ export { FinGPTWorkspace } from './FinGPTWorkspace';
 export { MarketWorkspace } from './MarketWorkspace';
 export { PitCockpitWorkspace, type PitCockpitWorkspaceProps } from './PitCockpitWorkspace';
 export { AssetWorkspace } from './AssetWorkspace';
+export { AssetF9View, type AssetF9ViewProps } from './AssetF9View';
 export { EventLabSection } from './EventLabSection';
 export { IntelWorkspace } from './IntelWorkspace';
 export {
@@ -74,6 +75,9 @@ export {
 } from './workspace-utils';
 export type {
   AccountHistoryWorkspaceProps,
+  AssetF9BridgeProps,
+  AssetF9Mode,
+  AssetF9TabId,
   AssetSectionKind,
   AssetTopicBlock,
   AssetTopicKind,

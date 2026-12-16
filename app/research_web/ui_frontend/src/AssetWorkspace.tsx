@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Badge, Button, GlassCard, GlassModal, GlassSurface, RefreshButton, StateView, StatusBanner, type Tone } from './components';
 import { StockValuation, type ValuationController } from './StockValuation';
+import { AssetF9View } from './AssetF9View';
 import { ShellIcon } from './icons';
 import { KlineOverlayToolbar, StockResonancePanel } from './StockResonancePanel';
 import type {
@@ -1253,6 +1254,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
     observationId = '',
     activeTopic,
     title,
+    f9,
     notices = [],
     loading = false,
     error = null,
@@ -3079,6 +3081,13 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
       data-asset-view={activeTopic}
       data-observation-id={observationId}
     >
+      {f9 !== null ? (
+        <AssetF9View
+          symbol={symbol}
+          assetType={assetType}
+          {...(f9 || {})}
+        />
+      ) : null}
       <form className="asset-select-form" data-asset-select="" hidden>
         <input type="hidden" name="asset" defaultValue={symbol} />
         <input type="hidden" name="asset_type" defaultValue={assetType} />

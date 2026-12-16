@@ -206,6 +206,12 @@ export function createAssetPageBridge({
   let assetSearch = null;
   let mountedSearchSlot = null;
   let pendingF9Request = null;
+  const reactF9State = {
+    mode: 'f5',
+    activeTab: 'overview',
+    resonanceOpen: false,
+  };
+  const isReactF9Mounted = () => Boolean(root?.querySelector?.('[data-rwb-react-f9="true"]'));
   let assetTopicNavigation = 0;
   let configuredAssetHistory = null;
   let configuredAssetSignature = '';
@@ -308,7 +314,7 @@ export function createAssetPageBridge({
     onChipSettingsChange: (settings) => {
       void savePreferences(personalState.preferences.panels, settings);
     },
-    onOpenF9: () => assetF9.open('overview'),
+    onOpenF9: () => openF9View('overview'),
     onBenchmarkChange: (sym, name = '') => assetDataHub.setBenchmarkOverlay?.(sym, name),
     onBenchmarkSearch: async (query) => {
       const q = String(query || '').trim();
@@ -362,7 +368,7 @@ export function createAssetPageBridge({
         window.open(url, '_blank', 'noopener,noreferrer');
         return true;
       }
-      assetF9.open('announcements');
+      openF9View('announcements');
       return true;
     },
     onAnalyzeRange: ({ selection, result, context } = {}) => {
@@ -463,7 +469,7 @@ export function createAssetPageBridge({
     onChange: () => {
       if (isAssetPage()) {
         render();
-        assetF9.sync();
+        syncF9View();
       }
     },
   });
@@ -474,6 +480,75 @@ export function createAssetPageBridge({
       isSettingsOverlayRoute(route, Boolean(globalThis.__RWB_ACCOUNT__)) &&
       Boolean(root.querySelector('[data-asset-identity]'))
     );
+  };
+
+  const handleF9ToggleWatchlist = async ({ watchlistId = '', asset = '', name = '', remove = false } = {}) => {
+    const sym = normalizeAssetSymbol(asset);
+    if (!sym) return false;
+    try {
+      if (remove && watchlistId) {
+        await api.request(
+          `/watchlists/${encodeURIComponent(watchlistId)}/items/${encodeURIComponent(sym)}`,
+          { method: 'DELETE', userAction: true },
+        );
+      } else {
+        let listId = String(watchlistId || '').trim() || personalState.watchlists?.[0]?.id || '';
+        if (!listId) {
+          const created = await api.createWatchlist({ name: '我的自选' });
+          listId = created?.id || '';
+        }
+        if (!listId) return false;
+        const resolvedType = detectAssetType(sym, getState().route.assetType || 'stock');
+        await api.addWatchlistItem(listId, { asset: sym, asset_type: resolvedType, name: cleanSecurityName(name) || sym });
+      }
+      await loadPersonal({ reload: true });
+      render();
+      syncF9View();
+      return true;
+    } catch (err) {
+      safeLog?.('asset_pinned_watchlist_toggle_failed', { status: err?.code || 'failed' });
+      return false;
+    }
+  };
+
+  const handleF9CreateWatchlist = async ({ groupName = '', asset = '', name = '' } = {}) => {
+    const clean = String(groupName || '').trim();
+    const sym = normalizeAssetSymbol(asset);
+    if (!clean || !sym) return false;
+    try {
+      const created = await api.createWatchlist({ name: clean });
+      if (created?.id) {
+        const resolvedType = detectAssetType(sym, getState().route.assetType || 'stock');
+        await api.addWatchlistItem(created.id, { asset: sym, asset_type: resolvedType, name: cleanSecurityName(name) || sym });
+      }
+      await loadPersonal({ reload: true });
+      render();
+      syncF9View();
+      return true;
+    } catch (err) {
+      safeLog?.('asset_pinned_watchlist_create_failed', { status: err?.code || 'failed' });
+      return false;
+    }
+  };
+
+  const handleF9Refresh = async () => {
+    const route = getState().route;
+    if (route?.page !== 'assets') return;
+    await assetDataHub.activate(route, { refresh: true });
+    syncF9View();
+  };
+
+  const handleF9LoadTopic = (topic, options) => assetDataHub.loadTopic?.(topic, options);
+
+  const handleF9LoadMore = (topic) => {
+    if (topic === 'announcements') return assetDataHub.loadMoreAnnouncements?.();
+    if (topic === 'margin') return assetDataHub.loadMoreMargin?.();
+    if (topic === 'research') return assetDataHub.loadMoreResearch?.();
+    return Promise.resolve(false);
+  };
+
+  const handleF9CloseRestore = () => {
+    if (isAssetPage()) mountIndicators(true);
   };
 
   const assetF9 = createAssetF9Controller({
@@ -501,70 +576,67 @@ export function createAssetPageBridge({
       );
     },
     getWatchlists: () => personalState.watchlists || [],
-    onToggleWatchlist: async ({ watchlistId = '', asset = '', name = '', remove = false } = {}) => {
-      const sym = normalizeAssetSymbol(asset);
-      if (!sym) return false;
-      try {
-        if (remove && watchlistId) {
-          await api.request(
-            `/watchlists/${encodeURIComponent(watchlistId)}/items/${encodeURIComponent(sym)}`,
-            { method: 'DELETE', userAction: true },
-          );
-        } else {
-          let listId = String(watchlistId || '').trim() || personalState.watchlists?.[0]?.id || '';
-          if (!listId) {
-            const created = await api.createWatchlist({ name: '我的自选' });
-            listId = created?.id || '';
-          }
-          if (!listId) return false;
-          const resolvedType = detectAssetType(sym, getState().route.assetType || 'stock');
-          await api.addWatchlistItem(listId, { asset: sym, asset_type: resolvedType, name: cleanSecurityName(name) || sym });
-        }
-        await loadPersonal({ reload: true });
-        render();
-        assetF9.sync();
-        return true;
-      } catch (err) {
-        safeLog?.('asset_pinned_watchlist_toggle_failed', { status: err?.code || 'failed' });
-        return false;
-      }
-    },
-    onCreateWatchlist: async ({ groupName = '', asset = '', name = '' } = {}) => {
-      const clean = String(groupName || '').trim();
-      const sym = normalizeAssetSymbol(asset);
-      if (!clean || !sym) return false;
-      try {
-        const created = await api.createWatchlist({ name: clean });
-        if (created?.id) {
-          const resolvedType = detectAssetType(sym, getState().route.assetType || 'stock');
-          await api.addWatchlistItem(created.id, { asset: sym, asset_type: resolvedType, name: cleanSecurityName(name) || sym });
-        }
-        await loadPersonal({ reload: true });
-        render();
-        assetF9.sync();
-        return true;
-      } catch (err) {
-        safeLog?.('asset_pinned_watchlist_create_failed', { status: err?.code || 'failed' });
-        return false;
-      }
-    },
-    onRefresh: async () => {
-      const route = getState().route;
-      if (route?.page !== 'assets') return;
-      await assetDataHub.activate(route, { refresh: true });
-      assetF9.sync();
-    },
-    onLoadTopic: (topic, options) => assetDataHub.loadTopic?.(topic, options),
-    onLoadMore: (topic) => {
-      if (topic === 'announcements') return assetDataHub.loadMoreAnnouncements?.();
-      if (topic === 'margin') return assetDataHub.loadMoreMargin?.();
-      if (topic === 'research') return assetDataHub.loadMoreResearch?.();
-      return Promise.resolve(false);
-    },
-    onCloseRestore: () => {
-      if (isAssetPage()) mountIndicators(true);
-    },
+    onToggleWatchlist: handleF9ToggleWatchlist,
+    onCreateWatchlist: handleF9CreateWatchlist,
+    onRefresh: handleF9Refresh,
+    onLoadTopic: handleF9LoadTopic,
+    onLoadMore: handleF9LoadMore,
+    onCloseRestore: handleF9CloseRestore,
   });
+
+  function openF9View(tab = 'overview') {
+    if (isReactF9Mounted()) {
+      reactF9State.mode = 'f9';
+      reactF9State.activeTab = tab || 'overview';
+      render();
+      return true;
+    }
+    return assetF9.open(tab);
+  }
+
+  function hideF9View() {
+    reactF9State.mode = 'f5';
+    reactF9State.resonanceOpen = false;
+    if (!isReactF9Mounted()) {
+      assetF9.hide();
+    }
+  }
+
+  function syncF9View() {
+    if (isReactF9Mounted()) return;
+    assetF9.sync();
+  }
+
+  function getF9Props() {
+    const route = getState().route;
+    const sym = normalizeAssetSymbol(route?.asset || assetDataHub.state.symbol || '');
+    if (!sym) return null;
+    return {
+      mode: reactF9State.mode,
+      activeTab: reactF9State.activeTab,
+      resonanceOpen: reactF9State.resonanceOpen,
+      snapshot: activeDataHubSnapshot(),
+      watchlists: personalState.watchlists || [],
+      onModeChange: (nextMode) => {
+        reactF9State.mode = nextMode === 'f9' ? 'f9' : 'f5';
+        render();
+      },
+      onTabChange: (nextTab) => {
+        reactF9State.activeTab = nextTab || 'overview';
+        render();
+      },
+      onResonanceOpenChange: (open) => {
+        reactF9State.resonanceOpen = Boolean(open);
+        render();
+      },
+      onToggleWatchlist: handleF9ToggleWatchlist,
+      onCreateWatchlist: handleF9CreateWatchlist,
+      onRefresh: handleF9Refresh,
+      onLoadTopic: handleF9LoadTopic,
+      onLoadMore: handleF9LoadMore,
+      onCloseRestore: handleF9CloseRestore,
+    };
+  }
 
   const refreshWatchlists = async (event) => {
     const current = String(globalThis.__RWB_USER_ID__ || 'single-user');
@@ -1172,16 +1244,16 @@ export function createAssetPageBridge({
   function mountIndicators(keepTerminal = false) {
     if (valuationSymbol(getState().route || {})) {
       pendingF9Request = null;
-      assetF9.hide();
+      hideF9View();
       return;
     }
     if (!isAssetPage()) {
-      if (!keepTerminal) assetF9.hide();
+      if (!keepTerminal) hideF9View();
       return;
     }
     const page = root.querySelector('[data-asset-identity]');
     if (!page) {
-      assetF9.hide();
+      hideF9View();
       return;
     }
     try {
@@ -1193,10 +1265,10 @@ export function createAssetPageBridge({
       if (pendingFresh && (!pendingF9Request.symbol || pendingF9Request.symbol === currentSym)) {
         const nextTab = pendingF9Request.tab || 'overview';
         pendingF9Request = null;
-        assetF9.open(nextTab);
+        openF9View(nextTab);
       } else {
         if (!pendingFresh) pendingF9Request = null;
-        assetF9.sync();
+        syncF9View();
       }
       const chartSlot = page.querySelector('[data-asset-chart-slot]');
       const slotMounted = typeof assetChart.hasSlot === 'function' ? assetChart.hasSlot(chartSlot) : Boolean(chartSlot?.childElementCount);
@@ -1219,7 +1291,7 @@ export function createAssetPageBridge({
       } else if (chartSlot && isAssetPage()) {
         assetChart.mount(chartSlot);
       }
-      assetF9.sync();
+      syncF9View();
     } catch (error) {
       safeLog?.('asset_theme_refresh_failed', { error: error?.name || 'error' });
     }
@@ -1260,7 +1332,7 @@ export function createAssetPageBridge({
 
   function disposeBeforePaint(keepAssetChartAlive) {
     if (!keepAssetChartAlive) {
-      assetF9.hide();
+      hideF9View();
       assetSearch?.dispose();
       assetSearch = null;
       mountedSearchSlot = null;
@@ -1280,7 +1352,7 @@ export function createAssetPageBridge({
     const currentSym = normalizeAssetSymbol(getState().route?.asset || assetDataHub.state.symbol || '');
     if (isAssetPage() && root.querySelector('[data-asset-identity]') && (!sym || sym === currentSym)) {
       pendingF9Request = null;
-      assetF9.open(tab || 'overview');
+      openF9View(tab || 'overview');
       return true;
     }
     pendingF9Request = { symbol: sym, tab: tab || 'overview', ts: Date.now() };
@@ -1288,7 +1360,7 @@ export function createAssetPageBridge({
   }
 
   function cancel() {
-    assetF9.hide();
+    hideF9View();
     assetChart.cancel();
     assetDataHub.cancel();
   }
@@ -1389,7 +1461,7 @@ export function createAssetPageBridge({
     if (railF9Btn) {
       event.preventDefault();
       const targetTab = String(railF9Btn.getAttribute('data-rwb-rail-f9-tab') || 'overview');
-      assetF9.open(targetTab);
+      openF9View(targetTab);
       return true;
     }
     if (event.target.closest?.('[data-asset-metrics-toggle]')) {
@@ -1479,6 +1551,7 @@ export function createAssetPageBridge({
     setMetricsDrawer,
     mountIndicators,
     requestOpenF9,
+    getF9Props,
     refreshTheme,
     mountSearchSlot,
     disposeBeforePaint,
