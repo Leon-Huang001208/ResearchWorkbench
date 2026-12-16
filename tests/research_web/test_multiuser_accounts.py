@@ -415,3 +415,63 @@ def test_email_alias_login_shares_identity_rate_limit_and_migrates_legacy_db(tmp
     migrated = AccountStore(legacy_root)
     user = migrated.create_user("legacy_user", PASSWORD, email="legacy@example.com")
     assert migrated.login("legacy@example.com", PASSWORD)[1] == user
+
+
+def test_q19_session_terminal_metadata_and_single_device_revocation(tmp_path):
+    from app.research_web.multiuser.accounts import parse_user_agent_device
+
+    assert parse_user_agent_device(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 "
+        "(KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+    ) == ("iPhone · Safari", "mobile")
+    assert parse_user_agent_device(
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ) == ("macOS · Chrome", "desktop")
+
+    now = [2000.0]
+    store = AccountStore(tmp_path / "accounts", clock=lambda: now[0])
+    hyj = store.create_user("huangyongjia", PASSWORD)
+    admin = store.create_user("admin", OTHER_PASSWORD, "admin")
+
+    tok_mini, _ = store.login(
+        "huangyongjia",
+        PASSWORD,
+        user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15",
+    )
+    now[0] += 10
+    tok_mbp, _ = store.login(
+        "huangyongjia",
+        PASSWORD,
+        user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0.0.0 Safari/537.36",
+    )
+    now[0] += 10
+    tok_iphone, _ = store.login(
+        "huangyongjia",
+        PASSWORD,
+        user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Mobile/15E148 Safari/604.1",
+    )
+    tok_admin, _ = store.login("admin", OTHER_PASSWORD)
+
+    sessions = store.list_sessions(hyj.id, current_token=tok_iphone)
+    assert len(sessions) == 3
+    labels = {item["device_label"] for item in sessions}
+    assert {"iPhone · Safari", "macOS · Chrome", "macOS · Safari"} == labels
+    current = [item for item in sessions if item["is_current"]]
+    assert len(current) == 1 and current[0]["device_label"] == "iPhone · Safari"
+
+    # Current session cannot be revoked via revoke_session.
+    with error_code("cannot_revoke_current_session", 409):
+        store.revoke_session(hyj.id, current[0]["session_id"], current_token=tok_iphone)
+
+    # Admin cannot revoke huangyongjia's session via own-session revocation.
+    mini_row = next(item for item in sessions if item["device_label"] == "macOS · Safari")
+    with error_code("session_not_found", 404):
+        store.revoke_session(admin.id, mini_row["session_id"], current_token=tok_admin)
+
+    # huangyongjia revokes only Mac mini browser session; MBP & iPhone stay logged in.
+    assert store.revoke_session(hyj.id, mini_row["session_id"], current_token=tok_iphone) is True
+    assert store.authenticate(tok_mini) is None
+    assert store.authenticate(tok_mbp) == hyj
+    assert store.authenticate(tok_iphone) == hyj
+    assert len(store.list_sessions(hyj.id, current_token=tok_iphone)) == 2

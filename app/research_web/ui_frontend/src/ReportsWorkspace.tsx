@@ -755,6 +755,11 @@ function LocalReportsSection({ onPublishedToTeam }: { onPublishedToTeam?: () => 
   const [refreshing, setRefreshing] = useState(false);
   const [rootName, setRootName] = useState('');
   const [subpath, setSubpath] = useState('');
+  const [executedDeviceName, setExecutedDeviceName] = useState('');
+  const [mountedDevices, setMountedDevices] = useState<
+    Array<{ client_id: string; device_name: string; reports_root_name?: string | null }>
+  >([]);
+  const [selectedClientId, setSelectedClientId] = useState('');
   const [entries, setEntries] = useState<LocalReportEntry[]>([]);
   const [listError, setListError] = useState<LocalReportsErrorState | null>(null);
   const [selectedEntry, setSelectedEntry] = useState<LocalReportEntry | null>(null);
@@ -831,7 +836,10 @@ function LocalReportsSection({ onPublishedToTeam }: { onPublishedToTeam?: () => 
   const startupCommand = `python scripts/rwb_data_bridge.py --url ${publicOrigin} --reports-dir ~/Documents/Reports`;
 
   const loadDirectory = useCallback(
-    async (nextSubpath: string, { silent = false }: { silent?: boolean } = {}) => {
+    async (
+      nextSubpath: string,
+      { silent = false, clientIdOverride }: { silent?: boolean; clientIdOverride?: string } = {},
+    ) => {
       if (typeof fetch !== 'function') {
         setMountStatus('offline');
         return;
@@ -845,21 +853,29 @@ function LocalReportsSection({ onPublishedToTeam }: { onPublishedToTeam?: () => 
       setListError(null);
 
       try {
-        const qs = nextSubpath ? `?subpath=${encodeURIComponent(nextSubpath)}` : '';
+        const effectiveClientId =
+          clientIdOverride !== undefined ? clientIdOverride : selectedClientId;
+        const params = new URLSearchParams();
+        if (nextSubpath) params.set('subpath', nextSubpath);
+        if (effectiveClientId) params.set('client_id', effectiveClientId);
+        const qs = params.toString() ? `?${params.toString()}` : '';
         const res = await fetch(withReportsBase(`/api/server/local-reports${qs}`), {
           credentials: 'same-origin',
           cache: 'no-store',
           ...(controller ? { signal: controller.signal } : {}),
         });
         const body = (await res.json().catch(() => null)) as
-          | (LocalReportsListResponse & { error?: { code?: string; message?: string } })
+          | (LocalReportsListResponse & {
+              executed_by?: { client_id?: string; device_name?: string; device_role?: string };
+              error?: { code?: string; message?: string };
+            })
           | null;
         if (reqId !== listReqRef.current || controller?.signal.aborted) return;
 
         if (!res.ok) {
           const errCode = body?.error?.code || '';
           const mapped = mapLocalReportsError(res.status, errCode, body?.error?.message);
-          if (mapped.code === 'local_data_bridge_offline') {
+          if (mapped.code === 'local_data_bridge_offline' || errCode === 'bridge_device_offline') {
             setMountStatus('offline');
             setEntries([]);
             setListError(null);
@@ -879,12 +895,14 @@ function LocalReportsSection({ onPublishedToTeam }: { onPublishedToTeam?: () => 
         if (!body || body.mounted === false) {
           setMountStatus('unmounted');
           setRootName(body?.root_name || '');
+          setExecutedDeviceName('');
           setEntries([]);
           return;
         }
 
         setMountStatus('mounted');
         setRootName(body.root_name || '本机研报');
+        setExecutedDeviceName(body.executed_by?.device_name || body.executed_by?.client_id || '');
         setSubpath(typeof body.subpath === 'string' ? body.subpath : nextSubpath);
         setEntries(Array.isArray(body.entries) ? body.entries : []);
       } catch (err) {
@@ -904,11 +922,36 @@ function LocalReportsSection({ onPublishedToTeam }: { onPublishedToTeam?: () => 
         }
       }
     },
-    [entries.length],
+    [entries.length, selectedClientId],
   );
 
   useEffect(() => {
     void loadDirectory('');
+    if (typeof fetch === 'function') {
+      void fetch(withReportsBase('/api/server/data-bridge/status'), {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          const devs = Array.isArray(data?.devices) ? data.devices : [];
+          const mounted = devs
+            .filter((d: { reports_mounted?: boolean; client_id?: string }) => d?.reports_mounted && d?.client_id)
+            .map(
+              (d: {
+                client_id: string;
+                device_name?: string;
+                reports_root_name?: string | null;
+              }) => ({
+                client_id: d.client_id,
+                device_name: d.device_name || d.client_id,
+                reports_root_name: d.reports_root_name,
+              }),
+            );
+          setMountedDevices(mounted);
+        })
+        .catch(() => {});
+    }
     return () => {
       listAbortRef.current?.abort();
       listAbortRef.current = null;
@@ -941,8 +984,10 @@ function LocalReportsSection({ onPublishedToTeam }: { onPublishedToTeam?: () => 
     const reqId = ++fileReqRef.current;
     setFileLoading(true);
     try {
+      const fileParams = new URLSearchParams({ path: entry.rel_path });
+      if (selectedClientId) fileParams.set('client_id', selectedClientId);
       const res = await fetch(
-        withReportsBase(`/api/server/local-reports/file?path=${encodeURIComponent(entry.rel_path)}`),
+        withReportsBase(`/api/server/local-reports/file?${fileParams.toString()}`),
         {
           credentials: 'same-origin',
           cache: 'no-store',
@@ -1007,14 +1052,14 @@ function LocalReportsSection({ onPublishedToTeam }: { onPublishedToTeam?: () => 
   const pdfRawUrl = selectedEntry
     ? sanitizeHref(
         withReportsBase(
-          `/api/server/local-reports/file?path=${encodeURIComponent(selectedEntry.rel_path)}&raw=1`,
+          `/api/server/local-reports/file?path=${encodeURIComponent(selectedEntry.rel_path)}&raw=1${selectedClientId ? `&client_id=${encodeURIComponent(selectedClientId)}` : ''}`,
         ),
       )
     : '';
 
   const statusText =
     mountStatus === 'mounted'
-      ? `已挂载 ${rootName || '本机研报'} · 只读`
+      ? `已挂载 ${rootName || '本机研报'}${executedDeviceName ? ` · 来自 ${executedDeviceName}` : ''} · 只读`
       : mountStatus === 'unmounted'
         ? '未挂载目录'
         : mountStatus === 'offline'
@@ -1033,13 +1078,36 @@ function LocalReportsSection({ onPublishedToTeam }: { onPublishedToTeam?: () => 
           />
           <span className="rwb-rep-local-status-text">{statusText}</span>
         </div>
-        <RefreshButton
-          size="sm"
-          iconOnly
-          label="刷新目录"
-          loading={refreshing}
-          onClick={() => void loadDirectory(subpath, { silent: entries.length > 0 })}
-        />
+        <div className="rwb-action-row">
+          {mountedDevices.length > 1 ? (
+            <Select
+              aria-label="选择研报来源设备"
+              value={selectedClientId}
+              onChange={(e) => {
+                const nextCid = e.currentTarget.value;
+                setSelectedClientId(nextCid);
+                setSelectedEntry(null);
+                setFileData(null);
+                void loadDirectory('', { clientIdOverride: nextCid });
+              }}
+            >
+              <option value="">自动选择设备</option>
+              {mountedDevices.map((dev) => (
+                <option key={dev.client_id} value={dev.client_id}>
+                  {dev.device_name}
+                  {dev.reports_root_name ? ` (${dev.reports_root_name})` : ''}
+                </option>
+              ))}
+            </Select>
+          ) : null}
+          <RefreshButton
+            size="sm"
+            iconOnly
+            label="刷新目录"
+            loading={refreshing}
+            onClick={() => void loadDirectory(subpath, { silent: entries.length > 0 })}
+          />
+        </div>
       </div>
 
       {mountStatus === 'offline' || mountStatus === 'unmounted' ? (

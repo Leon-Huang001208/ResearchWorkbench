@@ -326,6 +326,8 @@ class PersonalValuationBody(StrictBody):
 class DataBridgePollBody(StrictBody):
     client_id: str = Field(min_length=4, max_length=80)
     client_version: str | None = Field(default=None, max_length=32)
+    device_name: str | None = Field(default=None, max_length=64)
+    device_role: str | None = Field(default=None, max_length=16)
     host_platform: str = Field(default="darwin", min_length=3, max_length=16)
     mode: str = Field(default="standalone", min_length=3, max_length=16)
     sources: list[str] = Field(default_factory=list, max_length=128)
@@ -333,6 +335,10 @@ class DataBridgePollBody(StrictBody):
     cache_stats: dict[str, Any] | None = None
     reports_mounted: bool = False
     reports_root_name: str | None = Field(default=None, max_length=128)
+
+
+class DataBridgeTargetBody(StrictBody):
+    client_id: str | None = Field(default=None, min_length=4, max_length=80)
 
 
 class DataBridgeConfirmBody(StrictBody):
@@ -910,7 +916,14 @@ def create_gateway(
                     )
                 return error("login_required", 401)
             if user is not None and request.url.path != "/api/server/logout":
-                await asyncio.to_thread(accounts.touch_last_active, user.id)
+                session_cookie = _session_token(request)
+
+                def _touch_activity() -> None:
+                    accounts.touch_last_active(user.id)
+                    if session_cookie:
+                        accounts.touch_session(session_cookie)
+
+                await asyncio.to_thread(_touch_activity)
             news = ai_path(request.url.path)
             news_admin = request.url.path in {
                 "/api/research/ai-news/status",
@@ -1035,7 +1048,12 @@ def create_gateway(
         if not login_gate.allowed:
             return _shield_response(login_gate)
         try:
-            token, user = await asyncio.to_thread(accounts.login, body.username, body.password)
+            token, user = await asyncio.to_thread(
+                accounts.login,
+                body.username,
+                body.password,
+                user_agent=request.headers.get("user-agent"),
+            )
         except AccountError:
             shield.record_login_result(client_ip, body.username, success=False)
             raise
@@ -1173,6 +1191,32 @@ def create_gateway(
             keep_token=request.cookies.get(COOKIE, ""),
         )
         return {"ok": True, "revoked_sessions": revoked}
+
+    @app.get("/api/server/me/sessions")
+    async def list_own_sessions(request: Request):
+        if request.state.user is None:
+            return error("login_required", 401)
+        items = await asyncio.to_thread(
+            accounts.list_sessions,
+            request.state.user.id,
+            current_token=request.cookies.get(COOKIE, ""),
+        )
+        return {"items": items, "active_sessions": len(items)}
+
+    @app.delete("/api/server/me/sessions/{session_id}")
+    async def revoke_own_session(session_id: str, request: Request):
+        if request.state.user is None:
+            return error("login_required", 401)
+        await asyncio.to_thread(
+            accounts.revoke_session,
+            request.state.user.id,
+            session_id,
+            current_token=request.cookies.get(COOKIE, ""),
+        )
+        active_sessions = await asyncio.to_thread(
+            accounts.active_session_count, request.state.user.id
+        )
+        return {"ok": True, "active_sessions": active_sessions}
 
     @app.post("/api/server/me/sessions/revoke-others")
     async def revoke_other_sessions(request: Request):
@@ -1429,6 +1473,8 @@ def create_gateway(
             user_id,
             client_id=body.client_id,
             client_version=body.client_version,
+            device_name=body.device_name,
+            device_role=body.device_role,
             grant_id=request.state.bridge_grant_id,
             host_platform=body.host_platform,
             mode=body.mode,
@@ -1489,30 +1535,61 @@ def create_gateway(
         return {**status, "required": user_id != primary_user_id}
 
     @app.post("/api/server/data-bridge/clear-cache")
-    async def data_bridge_clear_cache(request: Request):
+    async def data_bridge_clear_cache(
+        request: Request,
+        client_id: str | None = None,
+        body: DataBridgeTargetBody | None = None,
+    ):
         if request.state.user is None:
             return error("login_required", 401)
-        result = await data_bridge.dispatch(
+        target = (body.client_id if body is not None else None) or client_id
+        result, executed_by = await data_bridge.dispatch_with_device(
             request.state.user.id,
             {"capability": "bridge.clear_cache", "task": "bridge.clear_cache"},
             timeout=15.0,
+            target_client_id=target,
         )
         return {
             "ok": True,
             "cleared": int(result.get("cleared", 0)) if isinstance(result, dict) else 0,
             "cache_stats": result.get("cache_stats") if isinstance(result, dict) else None,
+            "executed_by": executed_by,
         }
 
     @app.post("/api/server/data-bridge/diagnose")
-    async def data_bridge_diagnose(request: Request):
+    async def data_bridge_diagnose(
+        request: Request,
+        client_id: str | None = None,
+        body: DataBridgeTargetBody | None = None,
+    ):
         if request.state.user is None:
             return error("login_required", 401)
-        result = await data_bridge.dispatch(
+        target = (body.client_id if body is not None else None) or client_id
+        result, executed_by = await data_bridge.dispatch_with_device(
             request.state.user.id,
             {"capability": "bridge.diagnose", "task": "bridge.diagnose"},
             timeout=20.0,
+            target_client_id=target,
         )
-        return {"ok": True, **(result if isinstance(result, dict) else {})}
+        return {
+            "ok": True,
+            "executed_by": executed_by,
+            **(result if isinstance(result, dict) else {}),
+        }
+
+    @app.post("/api/server/data-bridge/devices/{client_id}/disconnect")
+    async def data_bridge_disconnect_device(client_id: str, request: Request):
+        if request.state.user is None:
+            return error("login_required", 401)
+        removed = await data_bridge.disconnect(request.state.user.id, client_id=client_id)
+        if not removed:
+            return error("bridge_device_offline", 404)
+        status = await data_bridge.status(request.state.user.id)
+        return {
+            "ok": True,
+            "disconnected": client_id,
+            "device_count": status.get("device_count", 0),
+        }
 
     @app.get("/api/server/data-bridge/client-bundle")
     async def data_bridge_client_bundle(request: Request):
@@ -1560,16 +1637,23 @@ def create_gateway(
     @app.post("/api/server/internal/data-bridge/query")
     async def internal_data_bridge_query(body: DataBridgeQueryBody, request: Request):
         user_id = _bridge_tenant_user_id(request)
-        result = await data_bridge.dispatch(user_id, body.query, timeout=body.timeout_seconds)
+        result, executed_by = await data_bridge.dispatch_with_device(
+            user_id, body.query, timeout=body.timeout_seconds
+        )
         try:
             bridge_user = await asyncio.to_thread(accounts.get_user, user_id)
             shield.record_user_call(bridge_user.username, "datahub")
         except AccountError:
             pass
-        return {"result": result}
+        return {"result": result, "executed_by": executed_by}
 
     @app.get("/api/server/local-reports")
-    async def list_local_reports(request: Request, subpath: str = "", max_entries: int = 200):
+    async def list_local_reports(
+        request: Request,
+        subpath: str = "",
+        max_entries: int = 200,
+        client_id: str | None = None,
+    ):
         user = request.state.user
         if user is None:
             return error("login_required", 401)
@@ -1579,12 +1663,18 @@ def create_gateway(
                 user.id,
                 "reports.list",
                 {"subpath": subpath, "max_entries": bounded_entries},
+                target_client_id=client_id,
             )
         except DataBridgeError as exc:
             return error(exc.code, LOCAL_REPORTS_ERROR_STATUS.get(exc.code, exc.status))
 
     @app.get("/api/server/local-reports/file")
-    async def read_local_report_file(request: Request, path: str, raw: int = 0):
+    async def read_local_report_file(
+        request: Request,
+        path: str,
+        raw: int = 0,
+        client_id: str | None = None,
+    ):
         user = request.state.user
         if user is None:
             return error("login_required", 401)
@@ -1593,6 +1683,7 @@ def create_gateway(
                 user.id,
                 "reports.read",
                 {"rel_path": path},
+                target_client_id=client_id,
             )
         except DataBridgeError as exc:
             return error(exc.code, LOCAL_REPORTS_ERROR_STATUS.get(exc.code, exc.status))
@@ -1694,6 +1785,7 @@ def create_gateway(
                     "data_bridge": {
                         "online": bridge_online,
                         "connected": bridge_online,
+                        "device_count": int(bridge_raw.get("device_count", 0)),
                         "platform": bridge_raw.get("host_platform"),
                         "sources_count": len(bridge_sources),
                         "sources": bridge_sources,

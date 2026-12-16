@@ -431,7 +431,10 @@ AI资讯自主化本轮在隔离实例接入原版API/worker与独立库，保�
 | `POST /api/server/logout` | 当前 Cookie | 撤销当前登录态并清除 Cookie |
 | `GET /api/server/me` | 已登录 | 当前账号的非秘密投影（含 `active_sessions` 活跃会话数） |
 | `POST /api/server/me/password` | 已登录，`{current_password,new_password}` | 核验当前密码并更新为新密码（最少 8 字符），撤销当前账号其他会话并保留当前会话 |
+| `GET /api/server/me/sessions` | 已登录 | 列出当前账号全部活跃访问终端（`session_id`、`device_label`、`device_type`、`created_at`、`last_seen_at`、`is_current`，不含原始令牌或 UA） |
+| `DELETE /api/server/me/sessions/{session_id}` | 已登录（同源 Origin） | 精准撤销当前账号指定非当前访问终端会话；撤销当前终端返回 409，跨账号或不存在返回 404 |
 | `POST /api/server/me/sessions/revoke-others` | 已登录 | 撤销当前账号除本次 Cookie 外的所有其他登录会话，返回 `revoked` 与 `active_sessions` |
+| `POST /api/server/data-bridge/devices/{client_id}/disconnect` | 已登录（同源 Origin） | 精准断开当前账号指定在线桥接设备，不影响该账号其他在线设备 |
 | `GET /api/server/users` | 管理员 | `items` 账号投影 |
 | `POST /api/server/users` | 管理员，`{username,password,role?}`，默认 role=user | 201 `user`；无公开注册 |
 | `PATCH /api/server/users/{user_id}` | 管理员，`{enabled:boolean}` | 账号投影；停用即时撤销登录并停止受管实例 |

@@ -1249,3 +1249,166 @@ async def test_personal_valuation_cannot_replay_after_process_restart(tmp_path):
         assert (await asyncio.wait_for(pending, 3)).json()["fields"]["close"]["value"] == 0
     for marker in (5193782641, 6392841752):
         assert not _retention_hits(tmp_path, "", marker)
+
+
+@pytest.mark.asyncio
+async def test_q19_multi_device_coexistence_capability_routing_and_disconnect(tmp_path):
+    """Q19: Same user runs Mac mini + MacBook Pro bridges concurrently without kicking each other."""
+    from app.research_web.multiuser.data_bridge import DataBridgeError, LocalDataBridgeBroker
+
+    broker = LocalDataBridgeBroker()
+    # Device 1: Mac mini (primary node, akshare + cls, no reports mounted)
+    await broker.poll(
+        "huangyongjia",
+        client_id="mac-mini-01",
+        device_name="Mac-mini",
+        device_role="primary",
+        client_version="2.4.0",
+        host_platform="darwin",
+        mode="rwb",
+        sources=["akshare", "cls"],
+        reports_mounted=False,
+        wait_seconds=0.0,
+    )
+    # Device 2: MacBook Pro (data node, eastmoney_fund + reports mounted)
+    await broker.poll(
+        "huangyongjia",
+        client_id="mbp-01",
+        device_name="MacBook-Pro",
+        device_role="data",
+        client_version="2.4.0",
+        host_platform="darwin",
+        mode="standalone",
+        sources=["eastmoney_fund", "cls"],
+        reports_mounted=True,
+        reports_root_name="MBP-Reports",
+        wait_seconds=0.0,
+    )
+
+    st = await broker.status("huangyongjia")
+    assert st["connected"] is True
+    assert st["device_count"] == 2
+    assert st["primary_client_id"] == "mac-mini-01"
+    assert st["reports_mounted"] is True
+    assert st["reports_root_name"] == "MBP-Reports"
+    assert st["sources"] == ["akshare", "cls", "eastmoney_fund"]
+    assert {d["client_id"] for d in st["devices"]} == {"mac-mini-01", "mbp-01"}
+
+    # Source routing: eastmoney_fund query must route to mbp-01, NOT mac-mini-01.
+    poll_mbp = asyncio.create_task(
+        broker.poll(
+            "huangyongjia",
+            client_id="mbp-01",
+            device_name="MacBook-Pro",
+            device_role="data",
+            client_version="2.4.0",
+            host_platform="darwin",
+            mode="standalone",
+            sources=["eastmoney_fund", "cls"],
+            reports_mounted=True,
+            reports_root_name="MBP-Reports",
+            wait_seconds=3.0,
+        )
+    )
+    await asyncio.sleep(0.02)
+    dispatch_em = asyncio.create_task(
+        broker.dispatch_with_device(
+            "huangyongjia",
+            {
+                "capability": "fund_nav",
+                "source": "eastmoney_fund",
+                "parameters": {"code": "000001"},
+            },
+            timeout=3.0,
+        )
+    )
+    job_em = await poll_mbp
+    assert job_em is not None
+    await broker.submit_result(
+        "huangyongjia",
+        client_id="mbp-01",
+        job_id=job_em["job_id"],
+        ok=True,
+        result={"rows": [{"nav": 1.23}], "status": "complete"},
+    )
+    res_em, exec_em = await dispatch_em
+    assert res_em["rows"] == [{"nav": 1.23}]
+    assert exec_em["client_id"] == "mbp-01"
+    assert exec_em["device_name"] == "MacBook-Pro"
+
+    # Reports routing: automatically targets mounted mbp-01 and attaches executed_by.
+    poll_mbp_rep = asyncio.create_task(
+        broker.poll(
+            "huangyongjia",
+            client_id="mbp-01",
+            device_name="MacBook-Pro",
+            device_role="data",
+            client_version="2.4.0",
+            host_platform="darwin",
+            mode="standalone",
+            sources=["eastmoney_fund", "cls"],
+            reports_mounted=True,
+            reports_root_name="MBP-Reports",
+            wait_seconds=3.0,
+        )
+    )
+    await asyncio.sleep(0.02)
+    rep_task = asyncio.create_task(
+        broker.call_reports_task("huangyongjia", "reports.list", {"subpath": ""}, timeout=3.0)
+    )
+    rep_job = await poll_mbp_rep
+    assert rep_job is not None
+    await broker.submit_result(
+        "huangyongjia",
+        client_id="mbp-01",
+        job_id=rep_job["job_id"],
+        ok=True,
+        result={"mounted": True, "root_name": "MBP-Reports", "subpath": "", "entries": []},
+    )
+    rep_res = await rep_task
+    assert rep_res["executed_by"]["client_id"] == "mbp-01"
+    assert rep_res["executed_by"]["device_name"] == "MacBook-Pro"
+
+    # Explicit target_client_id offline fails closed without silent fallback to another device.
+    with pytest.raises(DataBridgeError) as offline_err:
+        await broker.dispatch(
+            "huangyongjia",
+            {"capability": "bridge.diagnose"},
+            target_client_id="missing-win-01",
+        )
+    assert offline_err.value.code == "bridge_device_offline"
+
+    # Disconnect only mbp-01: mac-mini-01 remains online, reports now explicitly unmounted.
+    assert await broker.disconnect("huangyongjia", client_id="mbp-01") is True
+    st_after = await broker.status("huangyongjia")
+    assert st_after["connected"] is True
+    assert st_after["device_count"] == 1
+    assert st_after["primary_client_id"] == "mac-mini-01"
+    assert st_after["reports_mounted"] is False
+    with pytest.raises(DataBridgeError) as no_rep:
+        await broker.call_reports_task("huangyongjia", "reports.list", {})
+    assert no_rep.value.code == "reports_dir_not_mounted"
+    assert no_rep.value.status == 400
+
+
+def test_q19_bridge_client_persistent_id_and_cache_transparency(tmp_path):
+    """Q19: v2.4.0 client persists stable device-id and reports cache age/TTL metadata."""
+    from scripts.rwb_data_bridge import LocalQueryCache, _default_client_id
+
+    id_file = tmp_path / "device-id"
+    first = _default_client_id(device_id_file=id_file)
+    second = _default_client_id(device_id_file=id_file)
+    assert first == second
+    assert id_file.is_file()
+
+    cache = LocalQueryCache(tmp_path / "cache")
+    query = {"capability": "market_bars", "source": "cls", "parameters": {"limit": 5}}
+    cache.put(query, {"status": "complete", "rows": [{"id": "1"}]})
+    hit = cache.get(query)
+    assert hit is not None
+    meta = hit["metadata"]
+    assert meta["local_cache_hit"] is True
+    assert isinstance(meta["local_cache_cached_at"], float)
+    assert meta["local_cache_age_seconds"] >= 0.0
+    assert meta["local_cache_ttl_seconds"] > 0.0
+    assert meta["stale_warning"] is False

@@ -14,7 +14,11 @@ import {
   ToggleSwitch,
 } from './components';
 import { hasShellIcon, ShellIcon } from './icons';
-import { LocalDataBridgeSection, TenantLocalDataSourcesPanel } from './AccountHistoryWorkspace';
+import {
+  AccessTerminalsPanel,
+  LocalDataBridgeSection,
+  TenantLocalDataSourcesPanel,
+} from './AccountHistoryWorkspace';
 import { OperationsWorkspace } from './OperationsWorkspace';
 import { ProgressWorkspace } from './ProgressWorkspace';
 import { UsersManagementTab } from './UsersManagementTab';
@@ -1667,6 +1671,7 @@ function AccountSettingsTab({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [pwBusy, setPwBusy] = useState(false);
   const [revokeBusy, setRevokeBusy] = useState(false);
+  const [sessionsRefreshTick, setSessionsRefreshTick] = useState(0);
   const [mcpEnabled, setMcpEnabled] = useState(account.mcp_readonly_enabled === true);
   const [stats, setStats] = useState<{
     loading: boolean;
@@ -1799,6 +1804,7 @@ function AccountSettingsTab({
         ...prev,
         activeSessions: typeof data?.active_sessions === 'number' ? data.active_sessions : 1,
       }));
+      setSessionsRefreshTick((n) => n + 1);
       setActionNotice(
         revoked > 0 ? `已撤销 ${revoked} 个其他设备的登录会话。` : '当前仅有本设备在线，无需撤销其他会话。',
       );
@@ -2003,6 +2009,13 @@ function AccountSettingsTab({
           ) : null}
         </div>
       </div>
+
+      <AccessTerminalsPanel
+        refreshTick={sessionsRefreshTick}
+        onCountChange={(count) =>
+          setStats((prev) => ({ ...prev, loading: false, activeSessions: count }))
+        }
+      />
 
       <LocalDataBridgeSection
         mcpEnabled={mcpEnabled}
