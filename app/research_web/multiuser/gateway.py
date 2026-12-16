@@ -1148,6 +1148,8 @@ def create_gateway(
             "/api/research/runtime/model/test",
         }:
             return False
+        if req_path.startswith("/api/research/delivery-channels/") and req_path.endswith("/test"):
+            return False
         return not (req_path.startswith("/api/research/sessions/") and req_path.endswith("/cancel"))
 
     @app.get("/api/server/me")
@@ -2595,7 +2597,10 @@ def create_gateway(
                 403,
                 message="首次登录请先修改初始密码后再继续使用。",
             )
-        quota_gated = _is_quota_gated_proxy_request(request.method, request.url.path)
+        primary_user_id = _resolve_primary_user_id()
+        quota_gated = (
+            primary_user_id is None or user.id != primary_user_id
+        ) and _is_quota_gated_proxy_request(request.method, request.url.path)
         quota_limit = 0
         user_storage_root: Path | None = None
         reserved_bytes = 0

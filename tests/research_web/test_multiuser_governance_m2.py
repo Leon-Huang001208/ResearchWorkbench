@@ -652,3 +652,74 @@ def test_quota_tracker_atomic_reservation_and_concurrent_gateway_writes(
                 assert app.state.quota_tracker._reserved.get(alice.id, 0) == 0
 
     asyncio.run(_run_concurrent())
+
+
+def test_gateway_quota_exempts_primary_account_and_delivery_channel_test(
+    tmp_path: Path, monkeypatch, runtime_fake_processes
+):
+    monkeypatch.setenv("RWB_DEFAULT_USER_QUOTA_MB", "1")
+    root = tmp_path / "server"
+    root.mkdir(mode=0o700)
+    accounts = AccountStore(root)
+    admin = accounts.create_user("admin", ADMIN_PW, "admin", email="admin@example.com")
+    alice = accounts.create_user("alice", ALICE_PW, "user", email="alice@example.com")
+
+    cfg = _base_config(
+        tmp_path / "runtime_pool",
+        max_instances=10,
+        idle_timeout_seconds=1800.0,
+        evict_lru_on_capacity=True,
+        primary_user_id=admin.id,
+    )
+    cfg = replace(cfg, root=tmp_path / "runtime_pool")
+    pool = RuntimePool(cfg)
+
+    async def upstream(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"ok": True, "path": request.url.path})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+    app = create_gateway(accounts, pool, origin=ORIGIN, upstream=client, mcp_enabled=True)
+
+    with TestClient(app, base_url=ORIGIN) as browser:
+        admin_user_dir = cfg.root / "users" / admin.id
+        admin_user_dir.mkdir(mode=0o700, exist_ok=True)
+        admin_files = admin_user_dir / "research-web"
+        admin_files.mkdir(mode=0o700, exist_ok=True)
+        (admin_files / "system_data.bin").write_bytes(b"p" * (1200 * 1024))
+        alice_user_dir = cfg.root / "users" / alice.id
+        alice_user_dir.mkdir(mode=0o700, exist_ok=True)
+        alice_files = alice_user_dir / "research-web"
+        alice_files.mkdir(mode=0o700, exist_ok=True)
+        (alice_files / "fill.bin").write_bytes(b"a" * (1200 * 1024))
+
+        # Non-primary user over quota: mutating write still returns 507, but delivery channel test passes.
+        _login(browser, "alice", ALICE_PW)
+        blocked = browser.put(
+            "/api/research/sessions/s1",
+            json={"title": "blocked"},
+            headers={"Origin": ORIGIN},
+        )
+        assert blocked.status_code == 507
+        assert blocked.json()["error"] == "storage_quota_exceeded"
+
+        channel_test = browser.post(
+            "/api/research/delivery-channels/feishu-1/test",
+            json={},
+            headers={"Origin": ORIGIN},
+        )
+        assert channel_test.status_code == 200
+
+        # Primary account over default 1 MiB resident data dir is NOT blocked on writes or channel tests.
+        _login(browser, "admin", ADMIN_PW)
+        admin_channel_test = browser.post(
+            "/api/research/delivery-channels/feishu-1/test",
+            json={},
+            headers={"Origin": ORIGIN},
+        )
+        assert admin_channel_test.status_code == 200
+        admin_write = browser.put(
+            "/api/research/sessions/s1",
+            json={"title": "primary-ok"},
+            headers={"Origin": ORIGIN},
+        )
+        assert admin_write.status_code == 200
