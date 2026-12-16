@@ -114,7 +114,7 @@ test('opening and preparing frozen context never creates or sends a model sessio
   assert.equal(calls.length, 1); assert.equal(calls[0].expected_revision, 3);
   assert.equal(drafts.length, 1); assert.equal(drafts[0].auto_send, false);
   const app = await readFile(new URL('../../app/research_web/ui/app.mjs', import.meta.url), 'utf8');
-  const handoff = app.slice(app.indexOf('const dossierController'), app.indexOf('const marketController'));
+  const handoff = app.slice(app.indexOf('const dossierController'), app.indexOf('const marketHub'));
   assert.match(handoff, /controller\.setDossierDraft/); assert.doesNotMatch(handoff, /\.send\(|\.createSession\(|\.handoff\(/);
 });
 
@@ -232,7 +232,7 @@ async function actualDraftOpeningHarness() {
   const declaration = source.slice(source.indexOf('let dossierDraftOpening ='), source.indexOf('const dossierController ='));
   const marker = 'onDraft: async result => {';
   const start = source.indexOf(marker, source.indexOf('const dossierController =')) + marker.length;
-  const body = source.slice(start, source.indexOf('\n} });\nconst marketController', start));
+  const body = source.slice(start, source.indexOf('\n} });\nconst marketHub', start));
   const pending = [], accepted = [], state = { route: { page: 'claw', sessionId: null }, draft: '用户原草稿', error: '' };
   let harness, renders = 0;
   const create = new Function('state', 'controller', 'showRoute', 'history', 'render', 'document', 'safeLog', `${declaration}\nlet pageGeneration=0; let success=''; return { open: async result=>{${body}}, locked:()=>Boolean(dossierDraftOpening), generation:()=>pageGeneration, navigate:()=>{pageGeneration++;} };`);

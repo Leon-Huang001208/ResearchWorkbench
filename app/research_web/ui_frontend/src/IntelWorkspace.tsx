@@ -11364,7 +11364,7 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
       {activeTab === 'local' && docsData && !docsData.knowledge_status?.configured ? (
         <StatusBanner tone="info">
           当前仅展示本地研究档案；外部知识库（WeKnora）待配置，可在{' '}
-          <a href="#/settings/connections">数据源与知识库</a> 中接入。
+          <a href="#/settings/knowledge">知识库与数据仓</a> 中接入。
         </StatusBanner>
       ) : null}
 

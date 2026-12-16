@@ -14,13 +14,14 @@ import {
   resolveHubView,
 } from '../../app/research_web/ui/market-hub.mjs';
 
-test('resolveHubView maps canonical 4 views, preserves legacy calendar redirect hook, and falls back others to dashboard', () => {
+test('resolveHubView maps canonical 4 views + cockpit and falls back retired/legacy views to dashboard', () => {
   assert.equal(MARKET_HUB_VIEWS.length, 4);
   assert.equal(resolveHubView('dashboard'), 'dashboard');
   assert.equal(resolveHubView('ranking'), 'ranking');
   assert.equal(resolveHubView('sectors'), 'sectors');
   assert.equal(resolveHubView('macro'), 'macro');
-  assert.equal(resolveHubView('calendar'), 'calendar');
+  assert.equal(resolveHubView('cockpit'), 'cockpit');
+  assert.equal(resolveHubView('calendar'), 'dashboard');
   assert.equal(resolveHubView('overview'), 'dashboard');
   assert.equal(resolveHubView('quotes'), 'dashboard');
   assert.equal(resolveHubView('workbench'), 'dashboard');
@@ -176,22 +177,22 @@ test('createMarketHubController loads all views and handles React callback actio
   hub.cancel();
 });
 
-test('createMarketHubAdapter builds complete React model with calendar HTML and callbacks', () => {
+test('createMarketHubAdapter builds complete React model with callbacks and retires legacy calendar view', () => {
   const adapter = createMarketHubAdapter({
     api: { request: async () => ({ data_success: true, rows: [] }) },
-    calendarController: { state: { mode: 'week' }, handleClick: () => {}, handleChange: () => {}, cancel: () => {} },
-    getState: () => ({ route: { page: 'market', marketView: 'calendar' }, watchlists: [] }),
+    getState: () => ({ route: { page: 'market', marketView: 'cockpit' }, watchlists: [] }),
     render: () => {},
-    renderCalendar: () => '<section class="financial-calendar"><h1>财经日历</h1></section>',
     getToastController: () => ({ show: () => {} }),
     safeLog: () => {},
     dispatchHarnessOpen: () => {},
   });
-  const model = adapter.buildModel({ marketView: 'calendar' });
-  assert.equal(model.activeView, 'calendar');
-  assert.match(model.calendarHtml, /财经日历/);
+  const model = adapter.buildModel({ marketView: 'cockpit' });
+  assert.equal(model.activeView, 'cockpit');
+  assert.equal('calendarHtml' in model, false);
   assert.equal(typeof model.onOpenPreview, 'function');
   assert.equal(typeof model.onClosePreview, 'function');
+  const retiredCalendarModel = adapter.buildModel({ marketView: 'calendar' });
+  assert.equal(retiredCalendarModel.activeView, 'dashboard');
   const legacyModel = adapter.buildModel({ marketView: 'quotes' });
   assert.equal(legacyModel.activeView, 'dashboard');
   assert.equal(legacyModel.legacyQuotesBanner, true);

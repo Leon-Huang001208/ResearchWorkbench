@@ -753,7 +753,7 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     container.querySelector('.rwb-mkt-close-btn').click();
     assert.deepEqual(previewEvents, ['step:1', 'close', 'close']);
 
-    // 2. MarketWorkspace ranking & calendar subviews render cleanly
+    // 2. MarketWorkspace ranking & cockpit subviews render cleanly
     wb.paint({
       ...baseShell,
       market: {
@@ -769,12 +769,11 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     wb.paint({
       ...baseShell,
       market: {
-        activeView: 'calendar',
-        calendarHtml: '<section class="market-calendar-page"><h1>财经日历</h1></section>',
+        activeView: 'cockpit',
       },
     });
     await flush();
-    assert.equal(container.querySelector('[data-rwb-react-market="true"]')?.getAttribute('data-market-hub'), 'calendar');
+    assert.equal(container.querySelector('[data-rwb-react-market="true"]')?.getAttribute('data-market-hub'), 'cockpit');
 
     // 3. AssetWorkspace #/assets/search sticky head + watchlist drawer filter + StockResonancePanel corrupt localStorage
     wb.paint({

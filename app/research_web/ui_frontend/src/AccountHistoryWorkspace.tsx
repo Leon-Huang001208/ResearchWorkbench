@@ -990,7 +990,7 @@ export function HarnessOnboardingPanel({
               className="rwb-button"
               data-size="sm"
               data-variant="secondary"
-              href={sanitizeHref('#/settings/account')}
+              href={sanitizeHref('#/account')}
             >
               前往生成令牌
             </a>
@@ -1540,9 +1540,6 @@ function AccountSection({ props }: { props: AccountHistoryWorkspaceProps }) {
           </p>
         </section>
       )}
-
-      {/* Controlled empty leaf slot for any native account extension */}
-      <div className="rwb-account-native-slot" data-account-native-slot="" />
     </div>
   );
 }

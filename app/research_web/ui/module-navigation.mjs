@@ -51,12 +51,14 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
   } else if (key === 'intel') {
     const base = [
       ['discovery', '实时资讯', '#/intel/discovery'],
-      ['signals', '机会与风险', '#/intel/signals'],
       ['search', '研究洞察', '#/intel/search'],
       ...intelTabs.map(([id, label]) => [id, label, `#/intel/${id}`]),
     ];
     if (hotReady || route.intelTab === 'hot' || route.section === 'hot') {
       base.splice(1, 0, ['hot', '热点洞察', '#/intel/hot']);
+    }
+    if (route.intelTab === 'signals') {
+      base.push(['signals', '机会与风险', '#/intel/signals']);
     }
     if (aihotReady || route.page === 'aihot') {
       base.push(['aihot', 'AI 资讯', '#/aihot/daily']);
@@ -79,11 +81,6 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     const subviews = kind === 'skill' ? [['mine','我的技能']] : kind === 'connector' ? [['market','添加 MCP'],['connections','连接状态']] : [];
     rows.push(...subviews.map(([id,label])=>[id,label,`#/skills?kind=${kind}&view=${id}`]));
     if (subviews.some(([id])=>id===view)) selected=view;
-  } else if (key === 'aihot') {
-    rows = [['daily','日报'],['hot','热点榜'],['weekly','周报'],['monthly','月报'],['archive','更早']];
-    if (canManageNews) rows.push(['manage','采编管理']);
-    rows = rows.map(([id,label])=>[id,label,`#/aihot/${id}`]);
-    selected = ['item','story','topic'].includes(route.aihotTab) ? 'hot' : route.aihotTab || 'daily';
   } else if (key === 'history') {
     const mode = ['claw','fingpt'].includes(route.historyMode) ? `mode=${route.historyMode}&` : '';
     rows = [['active','研究',`#/history${mode?'?'+mode.slice(0,-1):''}`],['deleted','已删除',`#/history?${mode}view=deleted`]]; selected=route.historyView || 'active';

@@ -90,25 +90,27 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
       '将宏观判断与「财经日历」中的关键数据发布日交叉验证。',
     ],
   },
-  'market-calendar': {
-    id: 'market-calendar',
+  'market-cockpit': {
+    id: 'market-cockpit',
     module: '市场',
-    title: '财经日历',
-    tagline: '按时间线追踪全球重要宏观数据、央行决议、财报与政策事件，提前防范事件波动。',
+    title: '投研指挥舱',
+    tagline: '基于严格 PIT 研究湖整合市场土壤、动态常胜框架调度、因子货架、31 申万行业周期与个人交易止损账本。',
     modules: [
-      { name: '按日事件时间轴', summary: '呈现国内外核心经济数据（CPI、PMI、非农、FOMC 等）的预期值、前值与公布值。' },
-      { name: '重要性与地区筛选', summary: '按国家/地区、事件级别与日期窗口快速聚焦高影响日程。' },
-      { name: '事件影响对照', summary: '区分待公布与已公布事件，突出预期差以便盘中及时响应。' },
+      { name: '市场土壤与配置条', summary: '展示多宽基滞回五态土壤定位、股债金现配置建议及进攻/稳健双档切换。' },
+      { name: '动态框架与衰减监控', summary: '查看常胜框架三色衰减状态与 Kill-Switch 消融对照，及时识别策略失效风险。' },
+      { name: 'PIT 因子货架与行业周期', summary: '按类别与审核状态检索实证因子表现，横向对比 31 申万一级行业景气与轮动位置。' },
+      { name: '个人交易复盘与止损账本', summary: '记录持仓进出场、止损位与复盘教训，形成可审计的交易纪律闭环。' },
     ],
     steps: [
-      '使用日期和重要性筛选器，只保留本周高关注度的宏观与央行事件。',
-      '在数据公布前后对照「预期值 vs 实际值」，评估对汇率、债市与权益风格的影响。',
+      '先看顶部市场土壤状态与进攻/稳健档位配置，确认当前总仓位与风险预算基调。',
+      '排查衰减监控灯与排雷红线，再按分类或行业周期筛选目标因子与细分赛道。',
+      '在交易复盘区维护持仓止损与复盘记录，所有读写均带锁与身份校验。',
     ],
   },
   'assets-watchlist': {
     id: 'assets-watchlist',
     module: '资产',
-    title: '全市场看盘 · 自选',
+    title: '自选终端',
     tagline: '高密度实时自选股看盘台，集成分组管理、自定义指标列、同屏矩阵与右侧深度快览。',
     modules: [
       { name: '自选分组与最近浏览', summary: '左侧切换不同自选分组或最近浏览记录；点击「管理」可新建、重命名、排序和整理标的。' },
@@ -125,7 +127,7 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
   'assets-boards': {
     id: 'assets-boards',
     module: '资产',
-    title: '全市场看盘 · 预定义板块',
+    title: '自选终端 · 预定义板块',
     tagline: '按资产大类（股票 / 基金 / 债券 / 商品 / 衍生品）和指数、行业、主题快速浏览成分股与强弱排行。',
     modules: [
       { name: '多资产与板块目录', summary: '左侧按常用、指数、行业、主题分类检索全市场预定义板块，并实时显示板块均涨跌幅。' },
@@ -141,7 +143,7 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
   'assets-search': {
     id: 'assets-search',
     module: '资产',
-    title: '全市场标的检索',
+    title: '全市场看盘',
     tagline: '按代码、中文名称或拼音简拼跨品种毫秒检索股票、ETF、指数与基金并直达终端。',
     modules: [
       { name: '模糊与简拼搜索', summary: '支持输入 6 位代码、股票简称或拼音首字母（如 gzmt）实时匹配全市场标的。' },
@@ -284,6 +286,48 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
     steps: [
       '选择或配置 ETF 标的池与回测区间，设定调仓规则后启动模拟。',
       '先看最大回撤与超额收益稳定性，再逐笔复核调仓记录排查过拟合。',
+    ],
+  },
+  'simulation-strategies': {
+    id: 'simulation-strategies',
+    module: '策略',
+    title: '策略验证',
+    tagline: '面向多策略方案的样本内外对照、稳健性检验与风险收益归因工作台。',
+    modules: [
+      { name: '策略方案与参数对比', summary: '集中查看各验证策略的构建口径、换手成本假设与核心绩效指标。' },
+      { name: '样本内外与回撤检验', summary: '区分样本内与独立样本外表现，快速识别参数过拟合与 regime 切换风险。' },
+    ],
+    steps: [
+      '选择待评估策略查看完整绩效摘要与基准对比曲线。',
+      '重点核对样本外胜率、最大回撤与成本敏感性后再纳入实盘参考。',
+    ],
+  },
+  'simulation-events': {
+    id: 'simulation-events',
+    module: '策略',
+    title: '事件与日历研究',
+    tagline: '围绕宏观发布、财报、政策及日历效应统计历史事件窗口收益与胜率分布。',
+    modules: [
+      { name: '事件窗口统计', summary: '按事件前后交易日窗口汇总均值收益、中位数、胜率与极端分位表现。' },
+      { name: '样本明细与证据溯源', summary: '逐条核对参与统计的历史事件日期、原始来源与标的区间走势。' },
+    ],
+    steps: [
+      '选择目标事件类型或日历条件，设定事件前后观察窗口运行统计。',
+      '点开样本明细核查异常值与样本量充足度，避免小样本错觉。',
+    ],
+  },
+  'simulation-scores': {
+    id: 'simulation-scores',
+    module: '策略',
+    title: '六维评分',
+    tagline: '对主要宽基指数与市场状态进行六维定量打分，跟踪趋势、广度、估值与资金维度变化。',
+    modules: [
+      { name: '六维综合打分卡', summary: '分维度展示趋势、广度、量能、估值、流动性与情绪等定量得分及历史分位。' },
+      { name: '历史运行记录与资格核验', summary: '区分历史研究分与正式启用资格，明确标示缺失维度与数据截至时点。' },
+    ],
+    steps: [
+      '选择目标指数与评分配置，查看总分与六维拆分贡献。',
+      '结合历史运行记录对比不同市场阶段得分变化，识别维度背离信号。',
     ],
   },
   'skills': {
@@ -464,7 +508,7 @@ export function resolvePageGuide(
     if (view === 'ranking' || path === 'market/ranking') return PAGE_GUIDE_CATALOG['market-ranking'];
     if (view === 'sectors' || path === 'market/sectors') return PAGE_GUIDE_CATALOG['market-sectors'];
     if (view === 'macro' || path === 'market/macro') return PAGE_GUIDE_CATALOG['market-macro'];
-    if (view === 'calendar' || path === 'market/calendar') return PAGE_GUIDE_CATALOG['market-calendar'];
+    if (view === 'cockpit' || path === 'market/cockpit') return PAGE_GUIDE_CATALOG['market-cockpit'];
     return PAGE_GUIDE_CATALOG['market-dashboard'];
   }
 
@@ -490,6 +534,9 @@ export function resolvePageGuide(
   }
 
   if (path === 'simulation' || path.startsWith('simulation/')) {
+    if (path === 'simulation/strategies') return PAGE_GUIDE_CATALOG['simulation-strategies'];
+    if (path === 'simulation/events') return PAGE_GUIDE_CATALOG['simulation-events'];
+    if (path === 'simulation/scores') return PAGE_GUIDE_CATALOG['simulation-scores'];
     return PAGE_GUIDE_CATALOG['simulation-etf'];
   }
 

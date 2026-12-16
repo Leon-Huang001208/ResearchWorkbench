@@ -515,13 +515,14 @@ test('Phase 2 routing covers FinGPT/QA/Specialist/Claw, all 6 Market views, Asse
   assert.equal(parseRoute('#/specialist').page, 'specialist');
   assert.equal(parseRoute('#/claw').page, 'claw');
 
-  // All 6 marketView modes
+  // Active and legacy marketView modes (retired calendar redirects via core.mjs legacyRouteTarget)
   assert.equal(parseRoute('#/market').marketView, 'dashboard');
-  for (const view of ['overview', 'quotes', 'sectors', 'calendar', 'workbench']) {
+  for (const view of ['overview', 'quotes', 'ranking', 'sectors', 'macro', 'cockpit', 'workbench']) {
     const r = parseRoute(`#/market?view=${view}`);
     assert.equal(r.page, 'market');
     assert.equal(r.marketView, view);
   }
+  assert.notEqual(parseRoute('#/market?view=calendar').marketView, 'calendar');
   assert.equal(parseRoute('#/market?view=quotes&board_id=BK0473').marketBoardId, 'BK0473');
 
   // Assets routes
@@ -653,11 +654,10 @@ test('shell-bridge workspace models project FinGPT, Market (6 views), and Assets
 
   const mwCalendar = marketWorkspaceModel({
     route: { page: 'market', marketView: 'calendar' },
-    calendarHtml: '<section class="market-calendar-page"><h1>财经日历</h1></section>',
   });
-  assert.equal(mwCalendar.activeView, 'calendar');
+  assert.equal(mwCalendar.activeView, 'dashboard');
   assert.equal(mwCalendar.legacyQuotesBanner, false);
-  assert.ok(mwCalendar.calendarHtml.includes('财经日历'));
+  assert.equal('calendarHtml' in mwCalendar, false);
 
   const aw = assetWorkspaceModel({
     section: 'assets',
@@ -933,7 +933,7 @@ test('MarketWorkspace renders all 5 native React views, handles preview drawer a
     assert.deepEqual(actions, ['tab:timeshare', 'close']);
 
     // 2. Remaining 4 views
-    for (const view of ['ranking', 'sectors', 'macro', 'calendar']) {
+    for (const view of ['ranking', 'sectors', 'macro', 'cockpit']) {
       wb.paint({
         ...base,
         page: '',
@@ -951,7 +951,6 @@ test('MarketWorkspace renders all 5 native React views, handles preview drawer a
           macroMultiAsset: [
             { entity_key: 'CN_EQ', display_name: 'A股', category: '权益', weight: 0.35, cycle_weight: 0.3, weight_chg_1w: 0.02 },
           ],
-          calendarHtml: view === 'calendar' ? '<section class="market-calendar-page"><h1>财经日历</h1></section>' : '',
         },
       });
       await flush();

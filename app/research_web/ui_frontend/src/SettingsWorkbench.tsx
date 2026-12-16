@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Badge,
   Button,
@@ -262,9 +262,9 @@ export interface SettingsWorkbenchProps {
   onToggleConnectionConsent?: (sourceId: string, currentlyEnabled: boolean) => void;
   onSaveConnectionSilent?: (sourceId: string, payload: Record<string, unknown>) => Promise<void> | void;
   onRemoveConnection?: (sourceId: string) => void;
-  connectionsHtml: string;
-  localIntegrationsHtml: string;
-  hotHtml: string;
+  connectionsHtml?: string;
+  localIntegrationsHtml?: string;
+  hotHtml?: string;
   hotState?: {
     status?: { state?: string; model?: string } | null;
     config?: Record<string, unknown> | null;
@@ -437,49 +437,6 @@ function readAppearanceState() {
     fontScale: snap.fontScale || ds?.fontScale || 'default',
     railMode: snap.railMode || ds?.railMode || 'standard',
   };
-}
-
-function ReplaceWithIslandHost({
-  attrName,
-  tag = 'div',
-  loadingText = '',
-}: {
-  attrName: string;
-  tag?: 'div' | 'section';
-  loadingText?: string;
-}) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const host = hostRef.current;
-    if (!host) return;
-    if (host.children.length === 0) {
-      const marker = document.createElement(tag);
-      marker.setAttribute(attrName, '');
-      if (loadingText) {
-        const p = document.createElement('p');
-        p.className = 'muted';
-        p.setAttribute('role', 'status');
-        p.textContent = loadingText;
-        marker.appendChild(p);
-      }
-      host.appendChild(marker);
-    }
-  }, [attrName, tag, loadingText]);
-  return <div ref={hostRef} className="rwb-island-host" />;
-}
-
-function HtmlIslandHost({ html, className = 'rwb-html-island' }: { html: string; className?: string }) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  const lastHtml = useRef<string>('');
-  useLayoutEffect(() => {
-    const host = hostRef.current;
-    if (!host) return;
-    if (lastHtml.current !== html || host.children.length === 0) {
-      host.innerHTML = html;
-      lastHtml.current = html;
-    }
-  }, [html]);
-  return <div ref={hostRef} className={className} />;
 }
 
 const THEME_PRESET_OPTIONS = [
@@ -6895,7 +6852,7 @@ function KnowledgeAndStorageTab({
 
   return (
     <div className="rwb-settings-stack" data-settings-knowledge-group="">
-      <div className="rwb-sp-group">
+      <div className="rwb-sp-group" data-research-knowledge-root="native">
         <div className="rwb-sp-group-header">
           <h2 className="rwb-sp-group-title">研报知识库 · WeKnora</h2>
         </div>
@@ -7109,7 +7066,7 @@ function KnowledgeAndStorageTab({
         </div>
       </div>
 
-      <div className="rwb-sp-group">
+      <div className="rwb-sp-group" data-research-warehouse-root="native">
         <div className="rwb-sp-group-header">
           <h2 className="rwb-sp-group-title">数据库与研究仓</h2>
         </div>
@@ -8336,9 +8293,6 @@ export function SettingsWorkbench({
   selectedConnectionConfiguration,
   onSaveConnectionSilent,
   onRemoveConnection,
-  connectionsHtml,
-  localIntegrationsHtml,
-  hotHtml,
   hotState,
   discoveryTracking,
   onRefreshDiscoveryTracking,
@@ -8648,7 +8602,7 @@ export function SettingsWorkbench({
                     onClick={() => {
                       setRailAccountOpen(false);
                       if (globalThis.location) {
-                        globalThis.location.hash = '#/settings/account';
+                        globalThis.location.hash = '#/account';
                       }
                     }}
                   >
@@ -8815,36 +8769,7 @@ export function SettingsWorkbench({
                       onRemoveConnection={onRemoveConnection}
                     />
                   ) : (
-                    <>
-                      <HtmlIslandHost html={connectionsHtml} />
-                      <div className="rwb-sp-group">
-                        <div className="rwb-sp-group-header">
-                          <h2 className="rwb-sp-group-title">本地数据仓与知识库</h2>
-                        </div>
-                        <div className="rwb-sp-card rwb-sp-infra-card">
-                          <details className="rwb-sp-data-collapsible" data-settings-warehouse-collapsible="">
-                            <summary className="rwb-sp-data-collapsible-summary">
-                              <div className="rwb-sp-row-copy">
-                                <span className="rwb-sp-row-title">研究数据仓库</span>
-                              </div>
-                            </summary>
-                            <div className="rwb-sp-data-collapsible-body">
-                              <ReplaceWithIslandHost attrName="data-research-warehouse-root" />
-                            </div>
-                          </details>
-                          <details className="rwb-sp-data-collapsible" data-settings-knowledge-collapsible="">
-                            <summary className="rwb-sp-data-collapsible-summary">
-                              <div className="rwb-sp-row-copy">
-                                <span className="rwb-sp-row-title">研究资料知识库 · WeKnora</span>
-                              </div>
-                            </summary>
-                            <div className="rwb-sp-data-collapsible-body">
-                              <ReplaceWithIslandHost attrName="data-research-knowledge-root" />
-                            </div>
-                          </details>
-                        </div>
-                      </div>
-                    </>
+                    <StateView variant="loading" layout="cards" title="正在读取数据源连接…" />
                   )}
                 </div>
               ) : null}
@@ -8875,7 +8800,7 @@ export function SettingsWorkbench({
                   />
                 ) : (
                   <div className="rwb-settings-stack">
-                    <HtmlIslandHost html={localIntegrationsHtml} />
+                    <StateView variant="loading" layout="cards" title="正在读取本机应用诊断…" />
                     {showTabbit ? (
                       <TabbitCliCard
                         tabbit={tabbit}
@@ -8910,7 +8835,11 @@ export function SettingsWorkbench({
               ) : null}
 
               {activeId === 'hot' ? (
-                hotState ? <HotSettingsTab hotState={hotState} /> : <HtmlIslandHost html={hotHtml} />
+                hotState ? (
+                  <HotSettingsTab hotState={hotState} />
+                ) : (
+                  <StateView variant="loading" layout="cards" title="正在读取热点服务配置…" />
+                )
               ) : null}
 
               {activeId === 'operations' ? (
@@ -8985,15 +8914,10 @@ export function SettingsWorkbench({
 
                   <div className="rwb-sp-group">
                     <div className="rwb-sp-group-header">
-                      <h2 className="rwb-sp-group-title">旧版报告与自动化工作流</h2>
+                      <h2 className="rwb-sp-group-title">旧版自动化与研究机器人</h2>
                     </div>
                     <div className="rwb-sp-card">
                       {[
-                        {
-                          title: '报告生产中心（Reports）',
-                          desc: '保留历史周报与 Workflow 生产交付记录、版本与验收结果。',
-                          href: '#/reports',
-                        },
                         {
                           title: '旧版定时计划（Automations）',
                           desc: '保留历史版本锁定的定时任务定义与运行记录。',

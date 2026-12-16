@@ -147,11 +147,10 @@ test('R1 workspace source contracts, shell-bridge models, and app.mjs routing ho
 
   const mktCalModel = bridge.marketWorkspaceModel({
     route: { page: 'market', marketView: 'calendar' },
-    calendarHtml: '<section class="market-calendar-page"><h1>财经日历</h1></section>',
   });
-  assert.equal(mktCalModel.activeView, 'calendar');
+  assert.equal(mktCalModel.activeView, 'dashboard');
   assert.equal(mktCalModel.legacyQuotesBanner, false);
-  assert.ok(mktCalModel.calendarHtml.includes('财经日历'));
+  assert.equal('calendarHtml' in mktCalModel, false);
 
   const mktLegacyQuotesModel = bridge.marketWorkspaceModel({
     route: { page: 'market', marketView: 'quotes' },

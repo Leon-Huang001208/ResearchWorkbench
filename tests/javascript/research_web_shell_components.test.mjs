@@ -1668,7 +1668,7 @@ test('R1 createWorkbench mounts FinGPTWorkspace, MarketWorkspace, AssetWorkspace
     assert.ok(container.querySelector('.page-content').innerHTML.includes('fingpt-native-frame'));
 
     // 3. MarketWorkspace native React 5-view hub + preview drawer
-    for (const view of ['dashboard', 'ranking', 'sectors', 'macro', 'calendar']) {
+    for (const view of ['dashboard', 'ranking', 'sectors', 'macro', 'cockpit']) {
       wb.paint({
         ...baseShell,
         page: '',
@@ -1689,7 +1689,6 @@ test('R1 createWorkbench mounts FinGPTWorkspace, MarketWorkspace, AssetWorkspace
           upcomingEvents: [
             { occurrence_start: '2099-01-01', title: '央行报告', markets: ['CN'], source_url: 'https://example.com/event' },
           ],
-          calendarHtml: view === 'calendar' ? '<section class="market-calendar-page"><h1>财经日历</h1></section>' : '',
         },
       });
       await flush();

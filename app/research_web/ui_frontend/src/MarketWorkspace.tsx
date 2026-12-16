@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshButton } from './components';
 import { ShellIcon } from './icons';
 import { PitCockpitWorkspace } from './PitCockpitWorkspace';
@@ -3088,36 +3088,6 @@ const ForeignCdsCard = memo(function ForeignCdsCard({
   );
 });
 
-/* ── Calendar Host (preserves official verified calendar controller) ── */
-
-const CalendarHostView = memo(function CalendarHostView({
-  calendarHtml,
-  onCalendarClick,
-  onCalendarChange,
-}: {
-  calendarHtml: string;
-  onCalendarClick?: (ev: MouseEvent) => void;
-  onCalendarChange?: (ev: Event) => void;
-}) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  const lastHtmlRef = useRef<string>('');
-  useLayoutEffect(() => {
-    const node = hostRef.current;
-    if (!node || lastHtmlRef.current === calendarHtml) return;
-    node.innerHTML = calendarHtml;
-    lastHtmlRef.current = calendarHtml;
-  }, [calendarHtml]);
-
-  return (
-    <div
-      ref={hostRef}
-      className="rwb-mkt-cal-wrap"
-      onClick={(ev) => onCalendarClick?.(ev.nativeEvent)}
-      onChange={(ev) => onCalendarChange?.(ev.nativeEvent)}
-    />
-  );
-});
-
 /* ── Right Slide-Over Quick Stock Preview Drawer ── */
 
 const MarketPreviewDrawer = memo(function MarketPreviewDrawer({
@@ -3404,7 +3374,6 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
     previewTsBySymbol = {},
     previewList = [],
     watchedSet = null,
-    calendarHtml = '',
     cockpitLoading = false,
     cockpitBusy = false,
     cockpitError = '',
@@ -3435,8 +3404,6 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
     onSelectSectorPeriod = NOOP,
     onSelectBoard = NOOP,
     onCloseBoard = NOOP,
-    onCalendarClick,
-    onCalendarChange,
   } = props;
 
   // Bind keyboard shortcuts (Esc / ArrowUp / ArrowDown / s / Enter) when preview drawer is open
@@ -3467,7 +3434,7 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [previewSymbol, previewName, onClosePreview, onStepPreview, onToggleWatchlist]);
 
-  const showTopHeader = activeView !== 'ranking' && activeView !== 'calendar' && activeView !== 'cockpit';
+  const showTopHeader = activeView !== 'ranking' && activeView !== 'cockpit';
 
   return (
     <div
@@ -3615,7 +3582,7 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
               <ForeignCdsCard foreignRows={macroForeignSentiment} macroLoading={macroLoading} onRefresh={onRefresh} />
             </div>
           </>
-        ) : activeView === 'cockpit' ? (
+        ) : (
           <PitCockpitWorkspace
             loading={cockpitLoading}
             busy={cockpitBusy}
@@ -3637,12 +3604,6 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
             onCreateJournal={onCockpitCreateJournal}
             onUpdateJournal={onCockpitUpdateJournal}
             onDeleteJournal={onCockpitDeleteJournal}
-          />
-        ) : (
-          <CalendarHostView
-            calendarHtml={calendarHtml}
-            onCalendarClick={onCalendarClick}
-            onCalendarChange={onCalendarChange}
           />
         )}
       </div>

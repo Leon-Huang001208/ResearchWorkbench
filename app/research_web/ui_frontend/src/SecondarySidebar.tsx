@@ -419,8 +419,8 @@ function ModuleSecondarySidebar(props: ModuleSidebarProps) {
                   ? 'network'
                   : hrefLower.includes('view=macro')
                     ? 'globe'
-                    : hrefLower.includes('view=calendar') || hrefLower.includes('/market/calendar')
-                      ? 'calendarClock'
+                    : hrefLower.includes('view=cockpit')
+                      ? 'shield'
                       : hrefLower === '#/market' || hrefLower.includes('/market/dashboard')
                         ? 'gauge'
                         : hrefLower.includes('/assets/funds')
