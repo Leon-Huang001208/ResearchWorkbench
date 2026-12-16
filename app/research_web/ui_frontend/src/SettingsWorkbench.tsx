@@ -706,10 +706,19 @@ function SettingsSelect({
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const prevValueRef = useRef(value);
+  const [rollSeq, setRollSeq] = useState(0);
   const activeIndex = Math.max(0, options.findIndex(([optVal]) => optVal === value));
   const activeOption = options[activeIndex] || options[0];
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const gliderIndex = hoveredIndex !== null ? hoveredIndex : activeIndex;
+
+  useEffect(() => {
+    if (prevValueRef.current !== value) {
+      prevValueRef.current = value;
+      setRollSeq((seq) => seq + 1);
+    }
+  }, [value]);
 
   useEffect(() => {
     if (disabled) setOpen(false);
@@ -778,45 +787,50 @@ function SettingsSelect({
           if (!disabled) setOpen((prev) => !prev);
         }}
       >
-        <span className="rwb-sp-dropdown-value">{activeOption?.[1] || value}</span>
+        <span
+          key={rollSeq}
+          className={rollSeq > 0 ? 'rwb-sp-dropdown-value is-rolling' : 'rwb-sp-dropdown-value'}
+        >
+          {activeOption?.[1] || value}
+        </span>
         <ShellIcon name="chevron" className="rwb-sp-dropdown-chevron" />
       </button>
-      {open ? (
-        <div
-          className="rwb-sp-dropdown-menu"
-          role="listbox"
-          aria-label={label}
-          onMouseLeave={() => setHoveredIndex(null)}
-        >
-          <span
-            className="rwb-sp-dropdown-glider"
-            aria-hidden="true"
-            style={{
-              transform: `translateY(calc(${gliderIndex} * (1.75rem + 2px)))`,
-            }}
-          />
-          {options.map(([optVal, optLabel], idx) => {
-            const selected = optVal === value;
-            return (
-              <button
-                key={optVal}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                className={`rwb-sp-dropdown-option${selected ? ' is-selected' : ''}`}
-                onMouseEnter={() => setHoveredIndex(idx)}
-                onFocus={() => setHoveredIndex(idx)}
-                onClick={() => {
-                  onChange(optVal);
-                  setOpen(false);
-                }}
-              >
-                {optLabel}
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
+      <div
+        className="rwb-sp-dropdown-menu"
+        role="listbox"
+        aria-label={label}
+        aria-hidden={!open}
+        onMouseLeave={() => setHoveredIndex(null)}
+      >
+        <span
+          className="rwb-sp-dropdown-glider"
+          aria-hidden="true"
+          style={{
+            transform: `translateY(calc(${gliderIndex} * (1.75rem + 2px)))`,
+          }}
+        />
+        {options.map(([optVal, optLabel], idx) => {
+          const selected = optVal === value;
+          return (
+            <button
+              key={optVal}
+              type="button"
+              role="option"
+              tabIndex={open ? 0 : -1}
+              aria-selected={selected}
+              className={`rwb-sp-dropdown-option${selected ? ' is-selected' : ''}`}
+              onMouseEnter={() => setHoveredIndex(idx)}
+              onFocus={() => setHoveredIndex(idx)}
+              onClick={() => {
+                onChange(optVal);
+                setOpen(false);
+              }}
+            >
+              {optLabel}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

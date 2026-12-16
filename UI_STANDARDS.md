@@ -137,7 +137,7 @@
   - `--radius-xs`: `4px`（微小 `<kbd>`、内嵌角标）
   - `--radius-sm`: `6px`（Tooltip、紧凑按钮、下拉选项项、骨架条）
   - `--radius-md`: `8px`（常规按钮、输入框、分段控制、Toast、状态条）
-  - `--radius-menu`: `10px`（Tight B 紧凑下拉菜单容器，`6px + 3px ≈ 10px`）
+  - `--radius-menu`: `10px`（下拉菜单同心容器，`6px + 4px = 10px`）
   - `--radius-lg`: `12px`（卡片、确认框、GlassSurface）
   - `--radius-xl`: `16px`（标准 `GlassModal` 弹窗、GlassCard）
   - `--radius-pill`: `999px`（`ToggleSwitch`、胶囊控件）
@@ -156,7 +156,7 @@
 | **瞬时微反馈** | `--duration-fast` / `--glass-motion-fast`（`120–140ms`） | `var(--glass-ease)` (`cubic-bezier(0.22, 1, 0.36, 1)`) | 按钮 Hover/Active `scale(0.96)`、页签切态、列表行高亮、Icon Dock 弹出 |
 | **标准交互** | `--duration-base` / `--glass-motion`（`150–200ms`） | `var(--glass-ease)` 或 `var(--ease-standard)` | 搜索框展开、Tooltip、Toast 滑入、下划线/滑块滑行 |
 | **浮层进退场** | `--glass-motion-slow`（`280ms` 入场 / `165–200ms` 退场） | 入场 `var(--glass-ease)` / 退场加速 | `GlassModal` 弹窗与右侧抽屉（`@starting-style` + `data-closing="true"`）、Cmd+K |
-| **极小物理弹性** | `160–200ms` | `var(--glass-spring)` (`cubic-bezier(0.34, 1.45, 0.64, 1)`) | **仅限** `ToggleSwitch` 滑块与 `H-1a` 光刃折弯等微小元件 |
+| **极小物理弹性** | `160–200ms` | `var(--glass-spring)` / `var(--glass-glider-ease)` | **仅限** `ToggleSwitch` 滑块、`H-1a` 光刃折弯与下拉磁吸阻尼滑块（`cubic-bezier(.22, 1.12, .36, 1)`） |
 
 - **GPU 合成白名单**：位移、缩放、显隐只允许过渡 `transform`、`opacity`、`clip-path`（颜色类允许 `color`、`background-color`、`border-color`、`box-shadow`）。**严禁**对 `width`、`height`、`top`、`left`、`margin`、`padding` 做动画。页面入场动画必须设置 `animation-fill-mode: backwards` 防 `position: fixed/sticky` 偏移。
 - **双轨减弱动效（强制）**：所有 CSS 过渡/关键帧与 JS 退场定时器必须同时响应 `@media (prefers-reduced-motion: reduce)` 与 `:root[data-motion='reduced']`（`tokens.css` 自动清零时长，自定义 `@keyframes` 须显式 `animation: none !important`）。
@@ -215,10 +215,11 @@
 - **`SearchBox`（B-1 无放大镜极简展开 + `app/research_web/ui/search-enhance.mjs`）**：工具栏紧凑搜索采用无冗余放大镜设计，展开/收起使用 GPU `clip-path` 向左滑出；自动维护 `.has-value`、注入清空 `×` 并支持 `Esc` 先清空再失焦。
 - **`Input` / `Textarea`（方案 A 无框柔槽）**：常态 `4.8%` 中性柔槽底色、无描边、`--radius-md`（`8px`），单行高度 `32px`（`var(--space-8)`）；Focus 时呈现克制高亮与柔光环。
 - **`SecretInput`（`.rwb-secret-input`）**：默认 `autoComplete="off"`、`spellCheck={false}`，内置**真实状态匹配 SVG 眼图标**（密码隐藏显示 `eyeOff`，明文可见显示 `eye`）。
-- **`Select` / `MultiSelect`（Tight B 紧凑下拉 + `app/research_web/ui/multi-select.mjs`）**：
-  - 浮层采用 `padding: 3px`、`--radius-menu`（`10px`）液态玻璃容器，项内采用单层滑行高亮；
-  - **零圆点、零勾选对勾**（`option::checkmark { display: none }`），选中态纯明暗加粗标识；
-  - 超过 10 项自动开启行内无框搜索过滤；短数字/周期选项支持 2 列紧凑矩阵；`MultiSelect` 触发器保持纯明暗风格 + 基线对齐选中计数。
+- **`Select` / `MultiSelect`（下方 4px 轻浮精雕展开 · Linear / T3 Code 风格 + `app/research_web/ui/multi-select.mjs`）**：
+  - **触发器常驻 + 微滚字确认**：触发器始终常驻可见不隐藏（表单行采用方案 A 无框柔槽，工具栏内联采用透明无框），展开态显 `--hover` 微雾、右侧圆头 `chevronDown` 平滑旋转 `180deg`；切换选值瞬间触发器文字以 `170ms` 轻雾上滚（`translate3d(0, 4px, 0)` + `blur(2px)` → `0`）给出干脆的确认反馈；
+  - **光学折射边 + 同心浮层**：浮层位于触发器正下方 **`4px`（`var(--space-1)`）** 处（底部空间不足时自动上翻至上方 `4px`），采用 `padding: var(--space-1)`（`4px`）+ `--radius-menu`（`10px`，与 `6px` 内选项严格同心）、`96%` 表面混合液态玻璃与 **`--glass-menu-shadow`**（`0.5px` 顶部镜面内高光 + 空气轮廓 + 接触/环境双层影），菜单最小宽度与触发器齐平；
+  - **双向雾化聚焦入场**：`opacity: 0` + `transform: translate3d(0, -6px, 0) scale(0.955)` + `filter: blur(3.5px)` → `opacity: 1` + `scale(1)` + `blur(0)`（`190/220ms` 入场、`130/155ms` 退场，`var(--glass-ease)`，双向可打断，禁止 `display: none` 0ms 硬闪收起），双轨减弱动效下清零过渡与滤镜；
+  - **磁吸阻尼滑块 + 纯明暗零装饰**：严格**零圆点、零对勾、零色针**（`option::checkmark { display: none }`），当前选中项仅靠 `--text` + `600` 字重与单层磁吸滑块（`200ms var(--glass-glider-ease)`，点击轻压 `scale(0.975)`）区分；超过 10 项自动开启行内无框搜索过滤；短数字/周期选项支持 2 列紧凑矩阵；`MultiSelect` 保持纯明暗风格与基线对齐选中计数。
 - **`Checkbox` / `Radio`**：无边框柔槽圆角方块/圆槽，选中时仅点亮居中 `7px` `--accent` 几何内核（零打勾图标、零外描边）。
 - **`Slider`（SL-3 精细滑块）**：`4px` 柔灰轨道 + `--accent` 已滑段 + `14px` 空心 `--canvas` 居中圆芯与 `2px` `--accent` 光环 + 无框等宽百分比读数，支持双击或 `↺` 复位默认值。
 - **`Field`（`.rwb-field`）**：统一绑定 `htmlFor`、`aria-describedby`、`aria-invalid`、`aria-required` 与 `role="alert"` 报错文本。
@@ -268,7 +269,7 @@
 | --- | --- | --- | --- | --- |
 | **按钮 `Button`** | `32px` 高（`var(--space-8)`），紧凑 `sm` `24–28px`，`--radius-md`（`8px`） | **全系透明无框 + Hover 微雾**：`primary` 高亮 `--text`（`600`）；`secondary/ghost` `--muted`；`danger` 纯红字 + Hover `12%` 红雾 | 同行控件严格等高、右缘齐平；2 字动词 | 禁用刺眼实心反色块、禁用厚描边按钮、禁用“确认删除”前缀 |
 | **输入框 / 密钥框** | `32px` 高，`--radius-md`（`8px`） | 方案 A `4.8%` 无框柔槽；密钥眼匹配真实状态（`eyeOff`/`eye`） | `Field` 统一绑定错误与无障碍标签 | 禁双层重边框、禁把闭眼/睁眼状态做反 |
-| **下拉 `Select` / 多选** | `32px` 触发器，浮层 `padding: 3px`、`--radius-menu`（`10px`） | 液态玻璃 + 单层滑行高亮，**零圆点零对勾** | `>10` 项行内过滤；多选计数基线对齐 | 禁原生蓝高亮、禁加圆点或对勾 |
+| **下拉 `Select` / 多选** | `32px` 触发器（工具栏 `26–28px`），正下方 `4px` 浮层，`padding: 4px`、`--radius-menu`（`10px` 同心） | 触发器常驻微雾 + 箭头旋转 `180°` + 切值微滚字；`--glass-menu-shadow` 光学折射边 + 双向雾化聚焦 + 磁吸阻尼滑块，**纯明暗零圆点零对勾零光针** | `>10` 项行内过滤；底部空间不足自动上翻；选项按压 `scale(0.975)` | 禁原地遮挡触发器、禁 0ms 硬闪收起、禁原生蓝高亮、禁加圆点/对勾/彩针 |
 | **分段 / 页签** | `32px` 高；T2 下划线 `1.5px` `--accent` | `SegmentedControl` & 切换项**静态无框无雾纯明暗**（仅 Hover 显微雾）；T2 底部滑行线 | 工具栏必传 `hideLegend`；支持方向键 | 禁静态雾底块、禁主题色内套框、禁左侧彩色竖条 |
 | **开关 / 滑块** | SW-1 `32×18px`；SL-3 `4px` 轨 + `14px` 空心环 | 轨/环消费 `--accent`，滑块 `--on-accent` | 设置行左文右控；滑块支持双击/`↺` 复位 | 禁把开关放左侧灰框内、禁分档粗糙跳变 |
 | **标签 / 横幅 / Toast** | BG-3 纯字无框；SB-3 上下 `1px` 发丝；Toast 底部居中 | **全站零圆点**；语义色与 `--accent` 严格隔离 | 非错误 Toast 自动消失无 `×`；错误持久带 `×` | 禁实心圆点、禁给 `info` 上 `--accent` |

@@ -630,9 +630,27 @@
 }
 
 .rwb-sp-dropdown-value {
+  display: inline-block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@keyframes rwb-select-val-roll {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 0.25rem, 0);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    filter: blur(0);
+  }
+}
+
+.rwb-sp-dropdown-value.is-rolling {
+  animation: rwb-select-val-roll 170ms var(--glass-ease) both;
 }
 
 .rwb-sp-dropdown-chevron {
@@ -640,47 +658,55 @@
   block-size: 0.85rem;
   color: var(--muted);
   flex-shrink: 0;
-  transition: transform 140ms ease;
+  transition: transform 200ms var(--glass-ease), color 140ms ease;
 }
 
 .rwb-sp-dropdown.is-open .rwb-sp-dropdown-chevron {
   transform: rotate(180deg);
-}
-
-.rwb-sp-dropdown.is-open > .rwb-sp-dropdown-trigger {
-  visibility: hidden;
-  pointer-events: none;
+  color: var(--text);
 }
 
 .rwb-sp-dropdown-menu {
   position: absolute;
-  top: 0;
+  top: calc(100% + var(--space-1));
   left: 0;
   right: 0;
   z-index: 40;
   display: grid;
   gap: 2px;
-  padding: 3px;
+  padding: var(--space-1);
   isolation: isolate;
   border: 0;
   border-radius: var(--radius-menu);
   background: color-mix(in srgb, var(--surface) 96%, transparent);
   -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
   backdrop-filter: blur(var(--rwb-glass-blur, 1rem)) saturate(var(--rwb-glass-sat, 220%)) brightness(var(--rwb-glass-bright, 1.06));
-  box-shadow: var(--glass-shadow);
+  box-shadow: var(--glass-menu-shadow, var(--glass-shadow));
   transform-origin: top left;
-  animation: rwb-dropdown-tight-in var(--duration-fast, 140ms) var(--glass-ease) both;
+  opacity: 0;
+  transform: translate3d(0, -0.375rem, 0) scale(0.955);
+  filter: blur(0.21875rem);
+  visibility: hidden;
+  pointer-events: none;
+  will-change: transform, opacity, filter;
+  transition:
+    opacity 130ms var(--glass-ease),
+    transform 155ms var(--glass-ease),
+    filter 130ms var(--glass-ease),
+    visibility 0s linear 155ms;
 }
 
-@keyframes rwb-dropdown-tight-in {
-  from {
-    opacity: 0;
-    transform: scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
+.rwb-sp-dropdown.is-open > .rwb-sp-dropdown-menu {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  filter: blur(0);
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity 190ms var(--glass-ease),
+    transform 220ms var(--glass-ease),
+    filter 180ms var(--glass-ease),
+    visibility 0s linear 0s;
 }
 
 :root[data-glass='solid'] .rwb-sp-dropdown-menu {
@@ -693,15 +719,15 @@
 
 .rwb-sp-dropdown-glider {
   position: absolute;
-  top: 3px;
-  left: 3px;
-  right: 3px;
+  top: var(--space-1);
+  left: var(--space-1);
+  right: var(--space-1);
   height: 1.75rem;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--text) 9%, transparent);
   pointer-events: none;
   z-index: 0;
-  transition: transform 180ms var(--glass-ease);
+  transition: transform 200ms var(--glass-glider-ease, var(--glass-ease));
 }
 
 .rwb-sp-dropdown-option {
@@ -721,7 +747,11 @@
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
-  transition: color 120ms ease;
+  transition: color 120ms ease, transform 120ms var(--glass-ease);
+}
+
+.rwb-sp-dropdown-option:active {
+  transform: scale(0.975);
 }
 
 .rwb-sp-dropdown-option:hover,
@@ -737,17 +767,23 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .rwb-sp-dropdown-value,
   .rwb-sp-dropdown-menu,
-  .rwb-sp-dropdown-glider {
+  .rwb-sp-dropdown-glider,
+  .rwb-sp-dropdown-option {
     animation: none !important;
     transition: none !important;
+    filter: none !important;
   }
 }
 
+:root[data-motion='reduced'] .rwb-sp-dropdown-value,
 :root[data-motion='reduced'] .rwb-sp-dropdown-menu,
-:root[data-motion='reduced'] .rwb-sp-dropdown-glider {
+:root[data-motion='reduced'] .rwb-sp-dropdown-glider,
+:root[data-motion='reduced'] .rwb-sp-dropdown-option {
   animation: none !important;
   transition: none !important;
+  filter: none !important;
 }
 
 /* Settings panel SW-1 compact toggle switches (32x18px, accent track + on-accent thumb) */

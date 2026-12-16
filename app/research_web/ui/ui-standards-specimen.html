@@ -479,46 +479,167 @@
       pointer-events: auto;
     }
 
-    /* Tight B Select Dropdown */
+    /* Unified Below-4px Floating Select Dropdown (Linear / T3 Code Style) */
     .sp-select-wrap { position: relative; display: inline-block; }
+    .sp-select-trigger {
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      min-width: 10.5rem;
+      height: 2rem;
+      padding: 0 0.625rem;
+      border: 0;
+      border-radius: var(--radius-md, 8px);
+      background: color-mix(in srgb, var(--text) 4.8%, transparent);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.8125rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+    .sp-select-trigger:hover,
+    .sp-select-wrap.is-open > .sp-select-trigger {
+      background: var(--hover);
+      color: var(--text);
+    }
+    .sp-select-trigger.is-toolbar {
+      min-width: 0;
+      height: 1.75rem;
+      padding: 0 0.5rem;
+      gap: 0.25rem;
+      border-radius: var(--radius-sm, 6px);
+      background: transparent;
+      color: var(--muted);
+      font-size: 0.75rem;
+    }
+    .sp-select-trigger.is-toolbar:hover,
+    .sp-select-wrap.is-open > .sp-select-trigger.is-toolbar {
+      background: var(--hover);
+      color: var(--text);
+    }
+    .sp-select-chevron {
+      width: 0.85rem;
+      height: 0.85rem;
+      color: var(--muted);
+      flex-shrink: 0;
+      transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), color 140ms ease;
+    }
+    .sp-select-wrap.is-open > .sp-select-trigger .sp-select-chevron {
+      transform: rotate(180deg);
+      color: var(--text);
+    }
+    .sp-select-val {
+      display: inline-block;
+    }
+    @keyframes sp-val-roll {
+      from {
+        opacity: 0;
+        transform: translate3d(0, 4px, 0);
+        filter: blur(2px);
+      }
+      to {
+        opacity: 1;
+        transform: translate3d(0, 0, 0);
+        filter: blur(0);
+      }
+    }
+    .sp-select-val.is-rolling {
+      animation: sp-val-roll 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
     .sp-select-menu {
       position: absolute;
-      top: 0;
+      top: calc(100% + 4px);
       left: 0;
-      min-width: 11rem;
-      padding: 3px;
+      min-width: 100%;
+      padding: var(--space-1, 4px);
+      display: grid;
+      gap: 2px;
+      border: 0;
       border-radius: var(--radius-menu, 10px);
-      background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 42%), transparent);
-      -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 22px)) saturate(210%);
-      backdrop-filter: blur(var(--rwb-glass-blur, 22px)) saturate(210%);
-      box-shadow: var(--glass-rim), var(--glass-shadow);
+      background: color-mix(in srgb, var(--surface) 96%, transparent);
+      -webkit-backdrop-filter: blur(var(--rwb-glass-blur, 16px)) saturate(220%) brightness(1.06);
+      backdrop-filter: blur(var(--rwb-glass-blur, 16px)) saturate(220%) brightness(1.06);
+      box-shadow: var(--glass-menu-shadow, var(--glass-shadow));
       z-index: 40;
-      display: none;
+      transform-origin: top left;
+      opacity: 0;
+      transform: translate3d(0, -6px, 0) scale(0.955);
+      filter: blur(3.5px);
+      visibility: hidden;
+      pointer-events: none;
+      will-change: transform, opacity, filter;
+      transition:
+        opacity 130ms cubic-bezier(0.22, 1, 0.36, 1),
+        transform 155ms cubic-bezier(0.22, 1, 0.36, 1),
+        filter 130ms cubic-bezier(0.22, 1, 0.36, 1),
+        visibility 0s linear 155ms;
     }
     :root[data-glass='solid'] .sp-select-menu {
       background: var(--surface);
-      border: 1px solid var(--line);
+      box-shadow: var(--shadow-md);
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
     }
-    .sp-select-menu.is-open { display: block; }
+    .sp-select-wrap.is-open > .sp-select-menu {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+      filter: blur(0);
+      visibility: visible;
+      pointer-events: auto;
+      transition:
+        opacity 190ms cubic-bezier(0.22, 1, 0.36, 1),
+        transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+        filter 180ms cubic-bezier(0.22, 1, 0.36, 1),
+        visibility 0s linear 0s;
+    }
+    .sp-select-glider {
+      position: absolute;
+      top: var(--space-1, 4px);
+      left: var(--space-1, 4px);
+      border-radius: var(--radius-sm, 6px);
+      background: color-mix(in srgb, var(--text) 9%, transparent);
+      pointer-events: none;
+      z-index: 0;
+      transition: transform 200ms var(--glass-glider-ease, cubic-bezier(0.22, 1.12, 0.36, 1));
+    }
     .sp-select-item {
+      position: relative;
+      z-index: 1;
       display: flex;
       align-items: center;
-      justify-content: space-between;
+      justify-content: flex-start;
       width: 100%;
-      padding: 0.42rem 0.6rem;
+      height: 1.75rem;
+      padding: 0 0.625rem;
       border: 0;
       border-radius: var(--radius-sm, 6px);
       background: transparent;
       color: var(--muted);
       font: inherit;
-      font-size: 0.8125rem;
+      font-size: 0.75rem;
+      font-weight: 500;
       text-align: left;
+      white-space: nowrap;
       cursor: pointer;
+      transition: color 120ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
     }
-    .sp-select-item:hover { background: var(--hover); color: var(--text); }
-    .sp-select-item[aria-selected='true'] { color: var(--text); font-weight: 500; background: color-mix(in srgb, var(--text) 8%, transparent); }
+    .sp-select-item:active { transform: scale(0.975); }
+    .sp-select-item:hover { background: transparent; color: var(--text); }
+    .sp-select-item[aria-selected='true'] { color: var(--text); font-weight: 600; background: transparent; }
+    @media (prefers-reduced-motion: reduce) {
+      .sp-select-val, .sp-select-menu, .sp-select-glider, .sp-select-item, .sp-select-chevron {
+        animation: none !important; transition: none !important; filter: none !important;
+      }
+    }
+    :root[data-motion='reduced'] .sp-select-val,
+    :root[data-motion='reduced'] .sp-select-menu,
+    :root[data-motion='reduced'] .sp-select-glider,
+    :root[data-motion='reduced'] .sp-select-item,
+    :root[data-motion='reduced'] .sp-select-chevron {
+      animation: none !important; transition: none !important; filter: none !important;
+    }
 
     /* Geometric-core Checkbox & Radio */
     .sp-check-label {
@@ -1036,7 +1157,7 @@
       <section class="sp-section" id="m7">
         <div class="sp-sec-head">
           <h2 data-i18n="m7Title">模块 7 · 输入与表单（Inputs & Forms）</h2>
-          <span class="sp-sec-sub" data-i18n="m7Sub">B-1 无镜搜索 · 方案 A 柔槽 · 状态匹配眼 · Tight B 下拉 · 几何内核勾选</span>
+          <span class="sp-sec-sub" data-i18n="m7Sub">B-1 无镜搜索 · 方案 A 柔槽 · 状态匹配眼 · 下方 4px 精雕下拉 · 几何内核勾选</span>
         </div>
         <div class="sp-row" style="align-items:flex-start">
           <div class="sp-b1-search" id="b1-search">
@@ -1048,15 +1169,28 @@
             <input id="secret-demo" class="sp-soft-input" style="width:100%;padding-right:2rem" type="password" value="sk-rwb-secret-9042" />
             <button id="btn-secret-eye" type="button" aria-label="Toggle visibility" style="position:absolute;right:0.25rem;width:1.6rem;height:1.6rem;border:0;border-radius:6px;background:transparent;color:var(--muted);cursor:pointer;display:grid;place-items:center"></button>
           </div>
-          <div class="sp-select-wrap">
-            <button class="sp-soft-input" id="btn-select-demo" type="button" style="display:inline-flex;align-items:center;gap:0.5rem;cursor:pointer">
-              <span id="select-demo-label">默认 · 液态玻璃</span>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;opacity:0.65"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>
+          <div class="sp-select-wrap" data-sp-select="form">
+            <button class="sp-select-trigger" id="btn-select-demo" type="button" aria-haspopup="listbox" aria-expanded="false">
+              <span class="sp-select-val" id="select-demo-label">默认 · 液态玻璃</span>
+              <svg class="sp-select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
             </button>
-            <div class="sp-select-menu" id="select-demo-menu" role="listbox">
+            <div class="sp-select-menu" id="select-demo-menu" role="listbox" aria-hidden="true">
+              <span class="sp-select-glider" aria-hidden="true"></span>
               <button class="sp-select-item" role="option" aria-selected="true" data-val="默认 · 液态玻璃">默认 · 液态玻璃</button>
               <button class="sp-select-item" role="option" aria-selected="false" data-val="轻磨砂玻璃">轻磨砂玻璃</button>
               <button class="sp-select-item" role="option" aria-selected="false" data-val="纯粹实色">纯粹实色</button>
+            </div>
+          </div>
+          <div class="sp-select-wrap" data-sp-select="toolbar">
+            <button class="sp-select-trigger is-toolbar" id="btn-select-toolbar-demo" type="button" aria-haspopup="listbox" aria-expanded="false">
+              <span class="sp-select-val" id="select-toolbar-label">前复权</span>
+              <svg class="sp-select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="sp-select-menu" id="select-toolbar-menu" role="listbox" aria-hidden="true">
+              <span class="sp-select-glider" aria-hidden="true"></span>
+              <button class="sp-select-item" role="option" aria-selected="true" data-val="前复权">前复权</button>
+              <button class="sp-select-item" role="option" aria-selected="false" data-val="后复权">后复权</button>
+              <button class="sp-select-item" role="option" aria-selected="false" data-val="不复权">不复权</button>
             </div>
           </div>
         </div>
@@ -1231,7 +1365,7 @@
         m5Title: '模块 5 · 可用图标集（122 枚标准图标）',
         m6Title: '模块 6 · 动作触发（Actions）', m6Sub: '透明无框 + Hover 微雾 + scale(0.96) · 2 字核心动词',
         btnSave: '保存', btnExport: '导出', btnCancel: '取消', btnDelete: '删除', btnDisabled: '禁用', btnRefresh: '刷新',
-        m7Title: '模块 7 · 输入与表单（Inputs & Forms）', m7Sub: 'B-1 无镜搜索 · 方案 A 柔槽 · 状态匹配眼 · Tight B 下拉 · 几何内核勾选',
+        m7Title: '模块 7 · 输入与表单（Inputs & Forms）', m7Sub: 'B-1 无镜搜索 · 方案 A 柔槽 · 状态匹配眼 · 下方 4px 精雕下拉 · 几何内核勾选',
         searchToggle: '搜索', chk1: '静默增量刷新', chk2: '仅看核实信源', rad1: '前复权', rad2: '不复权',
         m8Title: '模块 8 · 导航与切换（Navigation & Toggles）', m8Sub: '纯明暗分段 · T2 滑行下划线 · S-B 主轨点睛 · SW-1 32×18 开关',
         segAll: '全部', segHold: '持仓', segWatch: '自选', tabOverview: '行情概览', tabNews: '核心快讯', tabReports: '机构研报', swLabel: 'SW-1 开关',
@@ -1268,7 +1402,7 @@
         m5Title: 'Module 5 · Standard Icon Library (122 Icons)',
         m6Title: 'Module 6 · Actions', m6Sub: 'Borderless + Hover Wash + scale(0.96) · Concise Verbs',
         btnSave: 'Save', btnExport: 'Export', btnCancel: 'Cancel', btnDelete: 'Delete', btnDisabled: 'Disabled', btnRefresh: 'Refresh',
-        m7Title: 'Module 7 · Inputs & Forms', m7Sub: 'B-1 Lensless Search · Soft Well · State-Matched Eye · Tight B Select · Geometric Core',
+        m7Title: 'Module 7 · Inputs & Forms', m7Sub: 'B-1 Lensless Search · Soft Well · State-Matched Eye · Below-4px Crafted Select · Geometric Core',
         searchToggle: 'Search', chk1: 'Silent incremental refresh', chk2: 'Verified sources only', rad1: 'Forward-adj', rad2: 'Unadjusted',
         m8Title: 'Module 8 · Navigation & Toggles', m8Sub: 'Pure Luminance Segmented · T2 Gliding Underline · S-B Rail · SW-1 32×18',
         segAll: 'All', segHold: 'Holdings', segWatch: 'Watchlist', tabOverview: 'Overview', tabNews: 'Newsflash', tabReports: 'Reports', swLabel: 'SW-1 Switch',
@@ -1479,18 +1613,64 @@
       syncEye();
     });
 
-    /* Tight B Select */
-    const selBtn = document.getElementById('btn-select-demo');
-    const selMenu = document.getElementById('select-demo-menu');
-    selBtn.addEventListener('click', (e) => { e.stopPropagation(); selMenu.classList.toggle('is-open'); });
-    selMenu.addEventListener('click', (e) => {
-      const opt = e.target.closest('.sp-select-item');
-      if (!opt) return;
-      document.getElementById('select-demo-label').textContent = opt.dataset.val;
-      selMenu.querySelectorAll('.sp-select-item').forEach((o) => o.setAttribute('aria-selected', String(o === opt)));
-      selMenu.classList.remove('is-open');
+    /* Unified Below-4px Floating Select (Form + Toolbar) */
+    const spSelectWraps = [...document.querySelectorAll('[data-sp-select]')];
+    function syncSpGlider(menu, opt) {
+      const glider = menu.querySelector('.sp-select-glider');
+      if (!glider || !opt) return;
+      glider.style.width = opt.offsetWidth + 'px';
+      glider.style.height = opt.offsetHeight + 'px';
+      glider.style.transform = `translate3d(${opt.offsetLeft - 4}px, ${opt.offsetTop - 4}px, 0)`;
+    }
+    spSelectWraps.forEach((wrap) => {
+      const btn = wrap.querySelector('.sp-select-trigger');
+      const menu = wrap.querySelector('.sp-select-menu');
+      const lbl = btn.querySelector('.sp-select-val') || btn.querySelector('span');
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const next = !wrap.classList.contains('is-open');
+        spSelectWraps.forEach((w) => {
+          if (w !== wrap) {
+            w.classList.remove('is-open');
+            w.querySelector('.sp-select-trigger')?.setAttribute('aria-expanded', 'false');
+            w.querySelector('.sp-select-menu')?.setAttribute('aria-hidden', 'true');
+          }
+        });
+        wrap.classList.toggle('is-open', next);
+        btn.setAttribute('aria-expanded', String(next));
+        menu.setAttribute('aria-hidden', String(!next));
+        if (next) syncSpGlider(menu, menu.querySelector('[aria-selected="true"]') || menu.querySelector('.sp-select-item'));
+      });
+      menu.addEventListener('pointerover', (e) => {
+        const opt = e.target.closest('.sp-select-item');
+        if (opt) syncSpGlider(menu, opt);
+      });
+      menu.addEventListener('mouseleave', () => {
+        syncSpGlider(menu, menu.querySelector('[aria-selected="true"]') || menu.querySelector('.sp-select-item'));
+      });
+      menu.addEventListener('click', (e) => {
+        const opt = e.target.closest('.sp-select-item');
+        if (!opt) return;
+        const changed = lbl.textContent !== opt.dataset.val;
+        lbl.textContent = opt.dataset.val;
+        if (changed) {
+          lbl.classList.remove('is-rolling');
+          void lbl.offsetWidth;
+          lbl.classList.add('is-rolling');
+        }
+        menu.querySelectorAll('.sp-select-item').forEach((o) => o.setAttribute('aria-selected', String(o === opt)));
+        wrap.classList.remove('is-open');
+        btn.setAttribute('aria-expanded', 'false');
+        menu.setAttribute('aria-hidden', 'true');
+      });
     });
-    document.addEventListener('click', () => selMenu.classList.remove('is-open'));
+    document.addEventListener('click', () => {
+      spSelectWraps.forEach((w) => {
+        w.classList.remove('is-open');
+        w.querySelector('.sp-select-trigger')?.setAttribute('aria-expanded', 'false');
+        w.querySelector('.sp-select-menu')?.setAttribute('aria-hidden', 'true');
+      });
+    });
 
     /* SegmentedControl & T2 Tabs & SW-1 */
     document.getElementById('seg-demo').addEventListener('click', (e) => {

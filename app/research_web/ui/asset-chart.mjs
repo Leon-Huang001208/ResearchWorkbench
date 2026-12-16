@@ -1215,7 +1215,7 @@ function renderAnnotateDropdown(metadata = {}, isTimeshare = false, isLineMode =
     );
     return `<label class="kline-annotate-item${checked ? ' is-checked' : ''}${unsupportedInMin ? ' is-disabled' : ''}"><input type="checkbox" data-asset-annotate-item="${item.id}"${checked ? ' checked' : ''}${unsupportedInMin ? ' disabled' : ''}><span class="kline-annotate-item-body"><span class="kline-annotate-item-lbl">${item.label}</span><span class="kline-annotate-item-hint">${unsupportedInMin ? '日/周/月K可用' : item.hint}</span></span></label>`;
   }).join('');
-  return `<div class="kline-annotate-menu" data-asset-chart-annotate${hideMenu ? ' hidden' : ''}><button type="button" class="kline-annotate-trigger${activeCount > 0 ? ' is-active' : ''}" data-asset-annotate-toggle="1" aria-haspopup="true" aria-expanded="false" aria-label="K线标注多选">${triggerLabel}</button><div class="kline-annotate-panel" data-asset-annotate-panel role="group" aria-label="K线标注多选" hidden>${itemsHtml}<div class="kline-annotate-foot"><button type="button" class="kline-annotate-foot-btn" data-asset-annotate-bulk="all">全选</button><button type="button" class="kline-annotate-foot-btn" data-asset-annotate-bulk="clear">清空</button></div></div></div>`;
+  return `<div class="kline-annotate-menu" data-asset-chart-annotate${hideMenu ? ' hidden' : ''}><button type="button" class="kline-annotate-trigger${activeCount > 0 ? ' is-active' : ''}" data-asset-annotate-toggle="1" aria-haspopup="true" aria-expanded="false" aria-label="K线标注多选">${triggerLabel}</button><div class="kline-annotate-panel" data-asset-annotate-panel role="group" aria-label="K线标注多选" aria-hidden="true">${itemsHtml}<div class="kline-annotate-foot"><button type="button" class="kline-annotate-foot-btn" data-asset-annotate-bulk="all">全选</button><button type="button" class="kline-annotate-foot-btn" data-asset-annotate-bulk="clear">清空</button></div></div></div>`;
 }
 
 function renderBenchmarkPicker(metadata = {}, hideBench = false) {
@@ -1242,7 +1242,7 @@ function renderBenchmarkPicker(metadata = {}, hideBench = false) {
         .join('')}</div></div>`
     : '';
   const clearHtml = `<div class="kline-compare-foot" data-asset-benchmark-foot${activeSym ? '' : ' hidden'}><span class="kline-compare-cur" data-asset-benchmark-cur>${activeSym ? `当前：${e(activeName)}` : ''}</span><button type="button" class="kline-annotate-foot-btn" data-asset-benchmark-clear="1">清除对比</button></div>`;
-  return `<div class="kline-compare-menu" data-asset-chart-benchmark${hideBench ? ' hidden' : ''}><button type="button" class="kline-compare-trigger${activeSym ? ' is-active' : ''}" data-asset-benchmark-toggle="1" aria-haspopup="true" aria-expanded="false" aria-label="叠加对比标的" title="叠加任意个股、指数、ETF 或可转债对比收益率">${e(triggerText)}</button><div class="kline-compare-panel" data-asset-benchmark-panel role="dialog" aria-label="选择叠加对比标的" hidden><div class="kline-compare-search-wrap"><input type="search" class="kline-compare-input" data-asset-benchmark-input placeholder="代码 / 简称 / 简拼" autocomplete="off" spellcheck="false" aria-label="搜索叠加对比标的"></div><div class="kline-compare-results" data-asset-benchmark-results hidden></div><div class="kline-compare-defaults" data-asset-benchmark-defaults><div class="kline-compare-section"><div class="kline-compare-sec-lbl">常用指数</div><div class="kline-compare-chips">${presetsHtml}</div></div>${wlHtml}</div>${clearHtml}</div></div>`;
+  return `<div class="kline-compare-menu" data-asset-chart-benchmark${hideBench ? ' hidden' : ''}><button type="button" class="kline-compare-trigger${activeSym ? ' is-active' : ''}" data-asset-benchmark-toggle="1" aria-haspopup="true" aria-expanded="false" aria-label="叠加对比标的" title="叠加任意个股、指数、ETF 或可转债对比收益率">${e(triggerText)}</button><div class="kline-compare-panel" data-asset-benchmark-panel role="dialog" aria-label="选择叠加对比标的" aria-hidden="true"><div class="kline-compare-search-wrap"><input type="search" class="kline-compare-input" data-asset-benchmark-input placeholder="代码 / 简称 / 简拼" autocomplete="off" spellcheck="false" aria-label="搜索叠加对比标的"></div><div class="kline-compare-results" data-asset-benchmark-results hidden></div><div class="kline-compare-defaults" data-asset-benchmark-defaults><div class="kline-compare-section"><div class="kline-compare-sec-lbl">常用指数</div><div class="kline-compare-chips">${presetsHtml}</div></div>${wlHtml}</div>${clearHtml}</div></div>`;
 }
 
 const KLINE_ADJUSTMENT_OPTIONS = Object.freeze([
@@ -1295,7 +1295,7 @@ function renderKlineTightDropdown({
     })
     .join('');
   const extraCls = extraClass ? ` ${extraClass}` : '';
-  return `<div class="kline-tight-dropdown${extraCls}${isGrid ? ' is-grid' : ''}${active ? ' is-active' : ''}" data-kline-dropdown="${e(kind)}"${hidden ? ' hidden' : ''}><select class="${selectClass}${active ? ' is-active' : ''} rwb-sr-only" ${selectAttr} name="${e(selectName)}" aria-label="${e(ariaLabel)}" tabindex="-1" aria-hidden="true"${hidden ? ' hidden' : ''}${disabled ? ' disabled' : ''}>${selectOpts}</select><button type="button" class="kline-tight-trigger${active ? ' is-active' : ''}" data-kline-dropdown-trigger="${e(kind)}" aria-haspopup="listbox" aria-expanded="false" aria-label="${e(ariaLabel)}"${disabled ? ' disabled' : ''}><span class="kline-tight-value" data-kline-dropdown-value>${e(label)}</span></button><div class="kline-tight-menu${isGrid ? ' is-grid' : ''}" data-kline-dropdown-menu="${e(kind)}" role="listbox" aria-label="${e(ariaLabel)}" hidden><span class="kline-tight-glider" data-kline-dropdown-glider aria-hidden="true"></span>${menuOpts}</div></div>`;
+  return `<div class="kline-tight-dropdown${extraCls}${isGrid ? ' is-grid' : ''}${active ? ' is-active' : ''}" data-kline-dropdown="${e(kind)}"${hidden ? ' hidden' : ''}><select class="${selectClass}${active ? ' is-active' : ''} rwb-sr-only" ${selectAttr} name="${e(selectName)}" aria-label="${e(ariaLabel)}" tabindex="-1" aria-hidden="true"${hidden ? ' hidden' : ''}${disabled ? ' disabled' : ''}>${selectOpts}</select><button type="button" class="kline-tight-trigger${active ? ' is-active' : ''}" data-kline-dropdown-trigger="${e(kind)}" aria-haspopup="listbox" aria-expanded="false" aria-label="${e(ariaLabel)}"${disabled ? ' disabled' : ''}><span class="kline-tight-value" data-kline-dropdown-value>${e(label)}</span></button><div class="kline-tight-menu${isGrid ? ' is-grid' : ''}" data-kline-dropdown-menu="${e(kind)}" role="listbox" aria-label="${e(ariaLabel)}" aria-hidden="true"><span class="kline-tight-glider" data-kline-dropdown-glider aria-hidden="true"></span>${menuOpts}</div></div>`;
 }
 
 function controls(state, length, metadata) {
@@ -2200,7 +2200,12 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
           trigger.disabled = disabled;
           trigger.classList?.toggle?.('is-active', active);
           const valEl = trigger.querySelector?.('[data-kline-dropdown-value]');
-          if (valEl && valEl.textContent !== label) valEl.textContent = label;
+          if (valEl && valEl.textContent !== label) {
+            valEl.textContent = label;
+            valEl.classList?.remove?.('is-rolling');
+            void valEl.offsetWidth;
+            valEl.classList?.add?.('is-rolling');
+          }
         }
         const valStr = String(value ?? '');
         for (const opt of root.querySelectorAll?.(`[data-kline-dropdown-option="${kind}"]`) || []) {
@@ -2740,18 +2745,18 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     if (!glider) return;
     const w = optionEl.offsetWidth || 0;
     const h = optionEl.offsetHeight || 0;
-    const x = (optionEl.offsetLeft || 0) - 3;
-    const y = (optionEl.offsetTop || 0) - 3;
+    const x = (optionEl.offsetLeft || 0) - 4;
+    const y = (optionEl.offsetTop || 0) - 4;
     if (!w || !h) return;
     if (instant) {
-      glider.style.transition = 'none';
+      glider.classList?.add?.('is-instant');
       glider.style.width = `${w}px`;
       glider.style.height = `${h}px`;
       glider.style.transform = `translate3d(${x}px, ${y}px, 0)`;
       glider.style.opacity = '1';
-      void glider.offsetHeight;
-      glider.style.transition = '';
+      view?.requestAnimationFrame?.(() => glider.classList?.remove?.('is-instant'));
     } else {
+      glider.classList?.remove?.('is-instant');
       glider.style.width = `${w}px`;
       glider.style.height = `${h}px`;
       glider.style.transform = `translate3d(${x}px, ${y}px, 0)`;
@@ -2764,7 +2769,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       if (exceptKind && kind === exceptKind) continue;
       root.classList?.remove?.('is-open');
       const menu = root.querySelector?.('[data-kline-dropdown-menu]');
-      if (menu) menu.hidden = true;
+      menu?.setAttribute?.('aria-hidden', 'true');
       root.querySelector?.('[data-kline-dropdown-trigger]')?.setAttribute?.('aria-expanded', 'false');
     }
   }
@@ -2779,35 +2784,37 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       closeKlineDropdowns(kind);
       setBenchmarkMenuOpen(false);
       setAnnotateMenuOpen(false);
-    }
-    root.classList?.toggle?.('is-open', next);
-    menu.hidden = !next;
-    trigger.setAttribute?.('aria-expanded', String(next));
-    if (next) {
       const rect = trigger.getBoundingClientRect?.();
+      const selected = menu.querySelector?.('.kline-tight-option.is-selected') || menu.querySelector?.('.kline-tight-option');
       if (rect && rect.width > 0) {
         const vw = view?.innerWidth || 1280;
         const vh = view?.innerHeight || 800;
-        const baseLeft = Math.round(rect.left);
-        const baseTop = Math.round(rect.top - 3);
+        const gap = 4;
         menu.style.minWidth = `${Math.ceil(rect.width)}px`;
-        menu.style.left = `${baseLeft}px`;
-        menu.style.top = `${baseTop}px`;
         const mRect = menu.getBoundingClientRect?.();
-        if (mRect) {
-          let left = baseLeft;
-          let top = baseTop;
+        let left = Math.round(rect.left);
+        let top = Math.round(rect.bottom + gap);
+        let above = false;
+        if (mRect && mRect.width > 0) {
           if (left + mRect.width > vw - 8) left = Math.max(8, Math.round(vw - mRect.width - 8));
           if (left < 8) left = 8;
-          if (top + mRect.height > vh - 8) top = Math.max(8, Math.round(vh - mRect.height - 8));
-          if (top < 8) top = 8;
-          menu.style.left = `${left}px`;
-          menu.style.top = `${top}px`;
+          if (top + mRect.height > vh - 8 && rect.top - gap - mRect.height >= 8) {
+            top = Math.round(rect.top - gap - mRect.height);
+            above = true;
+          } else if (top + mRect.height > vh - 8) {
+            top = Math.max(8, Math.round(vh - mRect.height - 8));
+          }
         }
+        menu.classList?.toggle?.('is-above', above);
+        menu.style.left = `${left}px`;
+        menu.style.top = `${top}px`;
+        menu.style.transformOrigin = above ? 'bottom left' : 'top left';
       }
-      const selected = menu.querySelector?.('.kline-tight-option.is-selected') || menu.querySelector?.('.kline-tight-option');
       if (selected) moveKlineDropdownGlider(menu, selected, true);
     }
+    root.classList?.toggle?.('is-open', next);
+    menu.setAttribute?.('aria-hidden', next ? 'false' : 'true');
+    trigger.setAttribute?.('aria-expanded', String(next));
     return true;
   }
   function setAnnotateMenuOpen(open) {
@@ -2821,7 +2828,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       setBenchmarkMenuOpen(false);
     }
     menu.classList?.toggle?.('is-open', next);
-    if (panel) panel.hidden = !next;
+    panel?.setAttribute?.('aria-hidden', next ? 'false' : 'true');
     trigger?.setAttribute?.('aria-expanded', String(next));
     return true;
   }
@@ -2836,13 +2843,12 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       const ann = find('[data-asset-chart-annotate]');
       if (ann?.classList?.contains?.('is-open')) {
         ann.classList.remove('is-open');
-        const ap = ann.querySelector?.('[data-asset-annotate-panel]');
-        if (ap) ap.hidden = true;
+        ann.querySelector?.('[data-asset-annotate-panel]')?.setAttribute?.('aria-hidden', 'true');
         ann.querySelector?.('[data-asset-annotate-toggle]')?.setAttribute?.('aria-expanded', 'false');
       }
     }
     menu.classList?.toggle?.('is-open', next);
-    if (panel) panel.hidden = !next;
+    panel?.setAttribute?.('aria-hidden', next ? 'false' : 'true');
     trigger?.setAttribute?.('aria-expanded', String(next));
     if (next) {
       const input = menu.querySelector?.('[data-asset-benchmark-input]');
@@ -3047,7 +3053,12 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
             const hiddenSel = find('[data-asset-chart-multiday]');
             if (hiddenSel) hiddenSel.value = String(days);
             const valEl = find('[data-kline-dropdown="multiday"] [data-kline-dropdown-value]');
-            if (valEl) valEl.textContent = `${days}日`;
+            if (valEl && valEl.textContent !== `${days}日`) {
+              valEl.textContent = `${days}日`;
+              valEl.classList?.remove?.('is-rolling');
+              void valEl.offsetWidth;
+              valEl.classList?.add?.('is-rolling');
+            }
             return changePeriod(`multiday-${days}`);
           }
           if (kind === 'overlay') {
@@ -3394,18 +3405,21 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       listen(slot, 'pointerover', (ev) => {
         const opt = ev.target?.closest?.('[data-kline-dropdown-option]');
         if (!opt) return;
+        const root = opt.closest?.('[data-kline-dropdown]');
         const menu = opt.closest?.('[data-kline-dropdown-menu]');
-        if (menu && !menu.hidden) moveKlineDropdownGlider(menu, opt, false);
+        if (root?.classList?.contains?.('is-open') && menu) moveKlineDropdownGlider(menu, opt, false);
       });
       listen(slot, 'focusin', (ev) => {
         const opt = ev.target?.closest?.('[data-kline-dropdown-option]');
         if (!opt) return;
+        const root = opt.closest?.('[data-kline-dropdown]');
         const menu = opt.closest?.('[data-kline-dropdown-menu]');
-        if (menu && !menu.hidden) moveKlineDropdownGlider(menu, opt, false);
+        if (root?.classList?.contains?.('is-open') && menu) moveKlineDropdownGlider(menu, opt, false);
       });
       listen(slot, 'pointerout', (ev) => {
         const menu = ev.target?.closest?.('[data-kline-dropdown-menu]');
-        if (!menu || menu.hidden) return;
+        const root = menu?.closest?.('[data-kline-dropdown]');
+        if (!menu || !root?.classList?.contains?.('is-open')) return;
         if (ev.relatedTarget && menu.contains?.(ev.relatedTarget)) return;
         const selected = menu.querySelector?.('.kline-tight-option.is-selected') || menu.querySelector?.('.kline-tight-option');
         if (selected) moveKlineDropdownGlider(menu, selected, false);
