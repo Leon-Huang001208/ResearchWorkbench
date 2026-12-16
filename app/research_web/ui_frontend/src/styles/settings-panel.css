@@ -5531,7 +5531,7 @@ svg.rwb-sp-channel-quick-icon {
   border-color: transparent;
 }
 
-.rwb-sp-plugins select {
+.rwb-sp-plugins select:not(.rwb-sr-only) {
   height: 2rem;
   min-height: 2rem;
   padding: 0 var(--space-2-5);
@@ -5850,6 +5850,308 @@ svg.rwb-sp-channel-quick-icon {
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Native React PluginsSettingsTab refinements (46rem single-column, zero-border/zero-dot standard) */
+.rwb-sp-plugins[data-rwb-react-plugins='true'] {
+  gap: var(--space-7);
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .rwb-sp-card {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .rwb-sp-plugin-inventory-card {
+  overflow: visible;
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .rwb-sp-plugin-status-region {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .rwb-sp-plugin-status-region:has(.rwb-status) {
+  padding-top: var(--space-2);
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-versions {
+  padding: var(--space-1) var(--space-3) var(--space-1) 0;
+  border-inline-end: 1px solid var(--line);
+  background: transparent;
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-version {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  width: 100%;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  padding: var(--space-2) var(--space-2-5);
+  text-align: left;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--glass-ease),
+    color var(--duration-fast) var(--glass-ease);
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-version strong {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+  max-width: 100%;
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-version:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-version.selected {
+  background: var(--hover);
+  border: 0;
+  box-shadow: none;
+  color: var(--text);
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-version.selected strong {
+  font-weight: var(--weight-semibold);
+}
+
+.rwb-sp-plugin-version-meta {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rwb-sp-plugin-version-digest {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-detail {
+  padding: var(--space-1) 0 var(--space-1) var(--space-4);
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+  min-width: 0;
+}
+
+.rwb-sp-plugin-detail-head {
+  display: grid;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.rwb-sp-plugin-detail-title-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rwb-sp-plugin-ver-muted {
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+  font-size: var(--text-xs);
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-digest {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.rwb-sp-plugin-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  min-width: 0;
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-components {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0;
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-components th {
+  padding: var(--space-2) var(--space-2) var(--space-2) 0;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-components td {
+  padding: var(--space-2-5) var(--space-2) var(--space-2-5) 0;
+  font-size: var(--text-xs);
+  color: var(--text);
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-components .is-num {
+  text-align: right;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.rwb-sp-plugin-issues {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-4);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-files {
+  margin: var(--space-2) 0 0;
+  padding-inline-start: var(--space-4);
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-files a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-files a:hover {
+  text-decoration: underline;
+}
+
+.rwb-sp-plugin-grant-list {
+  display: grid;
+  gap: var(--space-1-5);
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-grant {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-grant input[type='checkbox'] {
+  margin-top: 2px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+
+.rwb-sp-plugin-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rwb-sp-plugin-inline-control,
+.rwb-sp-plugin-inline-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] form.rwb-sp-plugin-subform {
+  display: grid;
+  gap: var(--space-2-5);
+  margin: 0;
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] form label.rwb-sp-plugin-field-label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rwb-sp-plugin-date-input {
+  height: var(--space-8);
+  padding: 0 var(--space-2-5);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--text) 4.8%, transparent);
+  color: var(--text);
+  font-size: var(--text-xs);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.rwb-sp-plugin-tool-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rwb-sp-plugin-tool-schema {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.rwb-sp-plugin-snapshot,
+.rwb-sp-plugin-eval-preview {
+  display: grid;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .rwb-sp-plugin-pre {
+  margin: var(--space-2) 0 0;
+  border: 0;
+  background: color-mix(in srgb, var(--text) 4.8%, transparent);
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .rwb-sp-plugin-lifecycle-row {
+  padding-top: var(--space-1);
+}
+
+.rwb-sp-plugin-cred-status {
+  display: inline-flex;
+  align-items: center;
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .rwb-sp-ds-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-version {
+    transition: none;
+  }
+}
+
+:root[data-motion='reduced'] .rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-version {
+  transition: none;
 }
 
 /* ==========================================================================
@@ -6673,6 +6975,14 @@ svg.rwb-sp-channel-quick-icon {
   .rwb-sp-plugins .plugin-version {
     min-width: 9.5rem;
     flex: 0 0 auto;
+  }
+
+  .rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-versions {
+    padding: 0 0 var(--space-2-5) 0;
+  }
+
+  .rwb-sp-plugins[data-rwb-react-plugins='true'] .plugin-detail {
+    padding: var(--space-3) 0 0 0;
   }
 
   .rwb-sp-ds-toolbar {

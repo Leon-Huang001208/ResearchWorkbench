@@ -19,6 +19,7 @@ import { OperationsWorkspace } from './OperationsWorkspace';
 import { ProgressWorkspace } from './ProgressWorkspace';
 import { UsersManagementTab } from './UsersManagementTab';
 import { SecurityAuditTab } from './SecurityAuditTab';
+import { PluginsSettingsTab } from './PluginsSettingsTab';
 import type {
   AccountGovernancePermissions,
   OperationsWorkspaceProps,
@@ -8350,7 +8351,6 @@ export function SettingsWorkbench({
   onSaveChartPreferences,
   operationsProps,
   progressProps,
-  onMountPluginHost,
 }: SettingsWorkbenchProps) {
   const visibleSections = sections.filter(
     (item) => item.id !== 'docs' && (!item.adminOnly || account?.role === 'admin'),
@@ -8369,7 +8369,6 @@ export function SettingsWorkbench({
   const railAccountRef = useRef<HTMLDivElement | null>(null);
   const navSearchRef = useRef<HTMLInputElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const pluginHostRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (scrollContainerRef.current) {
@@ -8377,15 +8376,6 @@ export function SettingsWorkbench({
     }
     setRailAccountOpen(false);
   }, [activeId]);
-
-  useEffect(() => {
-    if (activeId !== 'plugins') {
-      onMountPluginHost?.(null);
-      return;
-    }
-    onMountPluginHost?.(pluginHostRef.current);
-    return () => onMountPluginHost?.(null);
-  }, [activeId, onMountPluginHost]);
 
   useEffect(() => {
     if (!railAccountOpen) return;
@@ -8933,11 +8923,7 @@ export function SettingsWorkbench({
 
               {activeId === 'plugins' ? (
                 <div className="rwb-sp-plugins-host" data-settings-plugins-group="">
-                  <div
-                    ref={pluginHostRef}
-                    className="plugin-workspace"
-                    data-plugin-workspace=""
-                  />
+                  <PluginsSettingsTab currentAccount={account} />
                 </div>
               ) : null}
 

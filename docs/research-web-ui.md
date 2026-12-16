@@ -1,5 +1,7 @@
 # Research Web 前端
 
+> **2026-12-16 设置页「插件与沙箱」（`#/settings/plugins`）与能力中心插件子页（`#/skills?kind=plugin`）原生 React 统一迁移**：新增 `PluginsSettingsTab.tsx` 统一替换 `SettingsWorkbench.tsx` 与 `SkillsWorkspace.tsx` 中的原生 `innerHTML` 挂槽（修复后者旧链接 `#/settings/operations` → `#/settings/plugins`，消除双份 `[data-plugin-workspace]` DOM 冲突），完整保留 ZIP 安全预览、默认未勾选权限审核、启用/回滚/停用/弹窗确认卸载、组件兼容表、本地 MCP 沙箱阻断、固定安装计划与个人静态凭据（提交前同步清空且不入 React 状态）、固定样本评估、待审工具调用审批及服务端管理员待审队列，全面复用标准组件与 `46rem` 单栏零外框/零圆点规范并支持切范围/切版本/切组件过时响应取消；旧版 `plugins-workspace.mjs` 跳过 `[data-rwb-react-plugins]` 且保留导出供既有契约单测兼容。
+
 > **2026-12-16 资产 K 线工具栏右侧对齐与主图指标下拉收口**：`asset-chart.mjs` 与 `appearance.css` 新增 `.kline-toolbar-tools` 将 `前复权 / MA / 对比 / 标注` 整体右对齐到主图/筹码区右缘，并将 `MA / BOLL / 裸K`（净值模式 `纯走势`）收拢为统一 Tight B 无边框液态滑块下拉（保留 `data-asset-chart-action="overlay-*"` 与 `.rwb-sr-only` `<select>` 契约）；`对比` / `标注` 浮层改为右缘对齐向内展开。
 
 > **2026-12-16 资产 K 线工具栏 Tight B 下拉、浅色分时、加载骨架与外观设置保活修复**：`asset-chart.mjs` 与 `appearance.css` 将 K 线工具栏的复权方式（`前复权`/`后复权`/`不复权`）与多日分时选择（去掉「多日」占位、默认 `1日` 且按所选值直显、2 列紧凑矩阵）升级为全站统一无边框 Tight B 液态滑块下拉，并将 `1日 / 前复权 / 对比 / 标注` 统一对齐标准圆头 `chevronDown` mask 与无边框液态浮层；`CHART_THEMES` 补齐 `mode: 'light' | 'dark'` 修复浅色模式下分时价曲线与顶部读数落回深色近白问题；`asset-page-bridge.mjs` 与 `asset-chart.mjs` 为 K 线主/副图、读数与筹码区补齐 `chartLoading` 首次加载光影扫光骨架屏（复用 `.rwb-skel-bar`，避免加载中误显空态提示），并在打开设置浮层覆盖资产页时保持 `isAssetDetail()` 与 `rwb-asset-pinned-on` 顶部栏稳定不销毁；`asset-layout.css` 为单栏右栏 `.rwb-wr-left` / `.rwb-wr-pane` 补齐 `flex: 0 0 auto` 消除 `均价/量比` 与区间涨跌幅条重叠。
