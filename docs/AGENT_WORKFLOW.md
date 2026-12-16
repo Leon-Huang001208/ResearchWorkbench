@@ -1,5 +1,7 @@
 # Agent 任务路由指南
 
+> **2026-12-16 授权项 1（Project Constraints 门禁接入与分片权重回填）**：在用户明确授权下，`.github/workflows/project-constraints.yml` 接入 `check_layer_boundaries.py`、`check_doc_health.py --enforce-ratchet` 与 `check_dependency_hygiene.py` 门禁，`scripts/ci_pytest_weights.json` 回填全部 103 个缺权模块的真实 JUnit 耗时（覆盖率 322/322 = 100%）。
+
 > **2026-12-13 Track B（M2 · `/mcp/harness` 只读联调入口登记）**：新增只读脱敏联调脚本 `scripts/verify_mcp_harness_pit_e2e.py` 并映射至 `scripts/ci_scope.py`（对应回归 `tests/research_web/test_mcp_harness_pit_tools.py`）；未注入 `RWB_HARNESS_PAT` 时严格返回 `MANUAL_REQUIRED`，严禁绕过 OS Keychain 或伪造令牌，不改变既有 GitHub Actions 分片、配额或常驻部署门禁。
 
 Mac mini 本地常驻服务的发布交付统一优先走 `rwb resident {deploy,rollback,recover,status}`（`research_workbench_entrypoint/resident/deploy.py`）：在独立工作区完成验证并准备干净源仓库后，Phase 1 在不影响线上服务的情况下预构建 `<home>/releases/<sha8>-<ts>/`（`venv`、`qa-dist`、DSH 与依赖锁校验），Phase 2 持有 `supervisor.lock` 与 `admission.lock`、写入 `deploy-journal.json` 并按 `service.json` 原子切换 `<home>/current`；沙箱/回归演练使用 `--no-launchd` 与 `RESEARCH_HOME` 隔离端口，绝不触碰生产 `~/.research-workbench` 或 `8088/3081/8089`。

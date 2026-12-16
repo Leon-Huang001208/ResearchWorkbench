@@ -1,5 +1,7 @@
 # GitHub Actions 免费额度治理
 
+> **2026-12-16 授权项 1（CI 门禁接入与分片权重 100% 回填）**：在用户明确授权下，`.github/workflows/project-constraints.yml` 接入分层边界、文档健康棘轮与依赖卫生检查；`scripts/ci_pytest_weights.json` 通过真实 JUnit 耗时补齐 103 个缺权模块（覆盖率 `219/322 → 322/322`，四路预估均衡度 `< 1.5%`）。
+
 > **2026-12-16 阶段七 4G 选路与权重审计优化**：`scripts/ci_scope.py` 将 `app/research_web/ui_frontend/src/` 与 `app/research_web/qa_frontend/{entry.tsx,qa.css,components/,pages/,lib/}` 收敛至 `scoped`（单路资产/静态交付合同 + 全量 JS，`package.json`/锁文件仍强制 `full`），并新增 `--local-diff` 本地快环模式；新增 `scripts/update_ci_pytest_weights.py` 支持 JUnit 实测耗时聚合与缺权审计（实测 103/322 模块缺权）。本批未修改 `.github/workflows/`。
 
 **现行拓扑（2026-12-01 改造后）**：`Research Web Checks`（`.github/workflows/research-web-checks.yml`）在每次 PR 上由 `scripts/ci_scope.py` 输出 `mode`、`lanes`、`targeted_tests`、`unit_tests`、`run_js`、`run_editorial` 与 `fetch_fixtures`，选路为 `skip`、`docs_only`、`js_only`、`scoped`（单 `primary` 作业跑相关回归）或 `full`（四路 LPT 加权分片跑全量 `FULL_CI_SELECTORS`，显式跳过 `EXCLUDED_CI_MODULES` 中的 macOS 原生/live-Docker 模块，结合 `CapabilityCatalog` 夹具克隆提速与动态多 worker `run_ci_pytest_partitions.py`）。`contracts` 作业超时收紧为 25 分钟，pip 缓存绑定 `requirements/web.lock`、`requirements/research-test.in` 与 `pyproject.toml`，非 `master` 分支开启 `cancel-in-progress`；`checks` 汇总作业无需 checkout 始终报告状态。`Research Web Bootstrap`（`.github/workflows/research-web-bootstrap.yml`）收窄 PR `paths:` 到安装/CLI/DSH/共享运行时/投资大师打包资产表面，`master` `push`（不设 `paths:` 过滤）与安装核心链路改动经 `steps.cache-policy.outputs`（`use_cache=false` / `dsh_commit`）保持无缓存干净安装，其余 PR 启用 pip/pnpm/DSH 键控缓存以压缩昂贵的 `macos-15` 耗时。以下为历史额度与旧门演进记录（仅作审计留存，不代表当前 `*_only` 标志仍在现行工作流启用）。
