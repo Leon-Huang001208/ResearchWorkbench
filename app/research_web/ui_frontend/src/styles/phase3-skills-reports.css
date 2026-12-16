@@ -3628,14 +3628,14 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-tool-doc-param-constraint {
   white-space: pre;
 }
 
-/* Plugin subview visual parity */
+/* Plugin subview visual parity (aligned to 46rem single-column settings standard) */
 .rwb-plugin-stage {
-  max-width: 58rem;
+  max-width: 46rem;
   width: 100%;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 0.875rem;
+  gap: var(--space-5);
 }
 
 .rwb-plugin-stage-head {
@@ -3655,7 +3655,7 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-tool-doc-param-constraint {
   color: var(--text);
 }
 
-.rwb-skills-workspace .plugin-workspace {
+.rwb-skills-workspace .plugin-workspace:not([data-rwb-react-plugins='true']) {
   display: flex;
   flex-direction: column;
   gap: 0.875rem;
@@ -3704,10 +3704,10 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-tool-doc-param-constraint {
   color: var(--muted);
 }
 
-.rwb-skills-workspace .plugin-import:not(.rwb-sp-row),
-.rwb-skills-workspace .plugin-detail,
-.rwb-skills-workspace .plugin-versions,
-.rwb-skills-workspace .plugin-tool {
+.rwb-skills-workspace .plugin-workspace:not([data-rwb-react-plugins='true']) .plugin-import:not(.rwb-sp-row),
+.rwb-skills-workspace .plugin-workspace:not([data-rwb-react-plugins='true']) .plugin-detail,
+.rwb-skills-workspace .plugin-workspace:not([data-rwb-react-plugins='true']) .plugin-versions,
+.rwb-skills-workspace .plugin-workspace:not([data-rwb-react-plugins='true']) .plugin-tool {
   border: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
   border-radius: 0.6875rem;
   background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 72%), transparent);
@@ -3748,13 +3748,13 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-tool-doc-param-constraint {
   color: var(--muted);
 }
 
-.rwb-skills-workspace .plugin-import button[type='submit'] {
+.rwb-skills-workspace .plugin-workspace:not([data-rwb-react-plugins='true']) .plugin-import button[type='submit'] {
   flex: 0 0 auto;
   width: auto;
   padding: 0 0.875rem;
 }
 
-.rwb-skills-workspace .plugin-layout {
+.rwb-skills-workspace .plugin-workspace:not([data-rwb-react-plugins='true']) .plugin-layout {
   margin-top: 0;
   gap: 0.875rem;
 }
@@ -3780,17 +3780,17 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-tool-doc-param-constraint {
   color: var(--text);
 }
 
-.rwb-skills-workspace .plugin-version {
+.rwb-skills-workspace .plugin-workspace:not([data-rwb-react-plugins='true']) .plugin-version {
   border-radius: 0.5625rem;
   border: 1px solid transparent;
   transition: background-color 120ms ease, border-color 120ms ease;
 }
 
-.rwb-skills-workspace .plugin-version:hover {
+.rwb-skills-workspace .plugin-workspace:not([data-rwb-react-plugins='true']) .plugin-version:hover {
   background: color-mix(in srgb, var(--text) 4.5%, transparent);
 }
 
-.rwb-skills-workspace .plugin-version.selected {
+.rwb-skills-workspace .plugin-workspace:not([data-rwb-react-plugins='true']) .plugin-version.selected {
   background: color-mix(in srgb, var(--text) 8.5%, transparent);
   border-color: color-mix(in srgb, var(--text) 12%, transparent);
 }
@@ -3882,9 +3882,9 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-tool-doc-param-constraint {
 }
 
 :root[data-theme='light'] .rwb-skills-workspace .rwb-stack-sm:has(> .rwb-list-row),
-:root[data-theme='light'] .rwb-skills-workspace .plugin-import:not(.rwb-sp-row),
-:root[data-theme='light'] .rwb-skills-workspace .plugin-detail,
-:root[data-theme='light'] .rwb-skills-workspace .plugin-versions {
+:root[data-theme='light'] .rwb-skills-workspace .plugin-workspace:not([data-rwb-react-plugins='true']) .plugin-import:not(.rwb-sp-row),
+:root[data-theme='light'] .rwb-skills-workspace .plugin-workspace:not([data-rwb-react-plugins='true']) .plugin-detail,
+:root[data-theme='light'] .rwb-skills-workspace .plugin-workspace:not([data-rwb-react-plugins='true']) .plugin-versions {
   background: var(--surface);
   border-color: color-mix(in srgb, var(--text) 9%, var(--line));
 }

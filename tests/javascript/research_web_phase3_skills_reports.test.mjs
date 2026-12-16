@@ -412,8 +412,18 @@ test('SkillsWorkspace.tsx, ReportsWorkspace.tsx, and phase3-skills-reports.css s
   assert.match(skillsSrc, /data-rwb-react-skills="true"/);
   assert.match(
     skillsSrc,
-    /<div\s+ref=\{pluginHostRef\}\s+className="plugin-workspace"\s+data-plugin-workspace=""\s*\/>/,
-    '[data-plugin-workspace] must be an empty leaf element with 0 React children',
+    /<PluginsSettingsTab\s+currentAccount=\{currentAccount \|\| null\}\s*\/>/,
+    'SkillsWorkspace plugin view must render native React PluginsSettingsTab',
+  );
+  assert.doesNotMatch(
+    skillsSrc,
+    /pluginHostRef/,
+    'SkillsWorkspace must not retain duplicate legacy empty-leaf pluginHostRef',
+  );
+  assert.match(
+    skillsSrc,
+    /sanitizeHref\('#\/settings\/plugins'\)/,
+    'SkillsWorkspace plugin header link must target #/settings/plugins',
   );
   for (const attr of [
     'data-cap-source',

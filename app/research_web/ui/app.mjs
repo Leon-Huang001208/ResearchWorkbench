@@ -94,15 +94,15 @@ let frameworkEmbedFrame = null;
 let lastBoundFrameworkFrame = null;
 let lastBoundFrameworkSlug = '';
 let lastBoundFrameworkRevision = '';
-const REACT_WORKSPACE_SELECTOR = '[data-rwb-react-market], [data-rwb-react-intel], [data-rwb-react-simulation], [data-rwb-react-skills], [data-rwb-react-reports], [data-rwb-react-operations], [data-rwb-react-claw-views], [data-rwb-react-progress], [data-rwb-react-account-history], [data-rwb-react-overlays]';
-const inReactPhase3OwnedDom = (target) => Boolean(target?.closest?.(REACT_WORKSPACE_SELECTOR) && !target?.closest?.('[data-plugin-workspace]'));
+const REACT_WORKSPACE_SELECTOR = '[data-rwb-react-market], [data-rwb-react-intel], [data-rwb-react-simulation], [data-rwb-react-skills], [data-rwb-react-reports], [data-rwb-react-operations], [data-rwb-react-claw-views], [data-rwb-react-progress], [data-rwb-react-account-history], [data-rwb-react-overlays], [data-rwb-react-plugins]';
+const inReactPhase3OwnedDom = (target) => Boolean(target?.closest?.(REACT_WORKSPACE_SELECTOR) && !target?.closest?.('[data-plugin-workspace]:not([data-rwb-react-plugins])'));
 const isReactPhase3OwnedEvent = (event) => {
   if (inReactPhase3OwnedDom(event?.target)) return true;
   const path = typeof event?.composedPath === 'function' ? event.composedPath() : null;
   if (Array.isArray(path)) {
     let inReact = false;
     for (const node of path) {
-      if (node?.matches?.('[data-plugin-workspace]')) return false;
+      if (node?.matches?.('[data-plugin-workspace]:not([data-rwb-react-plugins])')) return false;
       if (node?.matches?.(REACT_WORKSPACE_SELECTOR)) inReact = true;
     }
     if (inReact) return true;
@@ -1432,7 +1432,6 @@ function buildSettingsModel() {
     onSaveChartPreferences: saveSettingsChartPreferences,
     operationsProps: section === 'operations' ? getPhase3Builders().buildOperationsModel('operations') : null,
     progressProps: section === 'progress' ? getPhase3Builders().buildProgressModel() : null,
-    onMountPluginHost: () => { pluginWorkspace.sync(); },
   };
 }
 

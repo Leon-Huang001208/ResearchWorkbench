@@ -137,7 +137,7 @@ export function createPluginWorkspace({ root, user = null, fetcher = globalThis.
   const mcpKey = () => mcpComponents().find(component => component.key === state.mcpKey)?.key || mcpComponents()[0]?.key;
   function resetMCP() { state.mcpKey = ''; state.mcpPreview = null; state.mcpSnapshot = null; state.mcpApprovals = []; state.approvalSessionId = ''; state.mcpCredential = null; state.mcpCandidate = null; state.mcpEvaluationPreview = null; state.mcpEvaluationCutoff = ''; state.mcpBudget = null; }
   function paint({ patchOnly = false } = {}) {
-    if (!panel?.isConnected || (typeof panel.hasAttribute === 'function' && !panel.hasAttribute('data-plugin-workspace'))) return;
+    if (!panel?.isConnected || (typeof panel.hasAttribute === 'function' && (!panel.hasAttribute('data-plugin-workspace') || panel.hasAttribute('data-rwb-react-plugins')))) return;
     state.sourcePrefix = sourcePrefix();
     const nextHtml = renderPluginWorkspace(state);
     if (patchOnly && typeof globalThis.document?.createElement === 'function' && panel.querySelector?.('[data-plugin-section="inventory"]')) {
@@ -391,5 +391,5 @@ export function createPluginWorkspace({ root, user = null, fetcher = globalThis.
       else if (tool && session) { const component = list((state.runtimeItems.find(item => item.digest === state.selected) || selected())?.components).find(item => item.key === mcpKey() && item.kind === 'mcp'); await mcp('authorize', {session_id: session, version: component.selection.server_version, tool_name: tool.name, schema_sha256: tool.schema_sha256}); state.message = '已由原生 MCP 授予此会话的固定工具权限。'; }
     });
   });
-  return { state, sync() { const next = root.querySelector('[data-plugin-workspace]'); if (!next) { if (panel) { epoch++; state.mcpPreview = null; state.mcpSnapshot = null; } panel = null; return; } if (panel !== next) { panel = next; paint(); } if (!loaded && !state.busy) void operation(load); } };
+  return { state, sync() { const candidate = root.querySelector('[data-plugin-workspace]:not([data-rwb-react-plugins])'); const next = candidate && !(typeof candidate.hasAttribute === 'function' && candidate.hasAttribute('data-rwb-react-plugins')) ? candidate : null; if (!next) { if (panel) { epoch++; state.mcpPreview = null; state.mcpSnapshot = null; } panel = null; return; } if (panel !== next) { panel = next; paint(); } if (!loaded && !state.busy) void operation(load); } };
 }
