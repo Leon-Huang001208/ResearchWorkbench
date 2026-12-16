@@ -6174,8 +6174,7 @@ a.rwb-wlp-feed-title:hover {
   transition:
     opacity 150ms var(--glass-ease),
     background-color 120ms ease,
-    color 120ms ease,
-    transform 120ms ease;
+    color 120ms ease;
 }
 
 #app .app-shell #main .asset-market-terminal .kline-tight-dropdown[data-kline-dropdown='multiday'] .kline-tight-value {
@@ -6186,10 +6185,6 @@ a.rwb-wlp-feed-title:hover {
 #app .app-shell #main .asset-market-terminal .kline-tight-trigger:hover:not(:disabled) {
   background: var(--hover);
   color: var(--text);
-}
-
-#app .app-shell #main .asset-market-terminal .kline-tight-trigger:active:not(:disabled) {
-  transform: scale(0.96);
 }
 
 #app .app-shell #main .asset-market-terminal .kline-tight-trigger:focus-visible {

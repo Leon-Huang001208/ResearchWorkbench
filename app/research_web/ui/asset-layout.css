@@ -2498,9 +2498,7 @@ body.rwb-asset-pinned-on #app .app-shell #main .asset-observation-page .asset-co
   .rwb-wlm-btn,
   .asset-recent-chip,
   .asset-quick-card,
-  .asset-market-terminal .kline-btn,
-  .asset-market-terminal .kline-compare-trigger,
-  .asset-market-terminal .kline-annotate-trigger
+  .asset-market-terminal .kline-btn
 ):active:not(:disabled) {
   transform: scale(0.985);
 }

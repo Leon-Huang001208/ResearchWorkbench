@@ -216,7 +216,7 @@
 - **`Input` / `Textarea`（方案 A 无框柔槽）**：常态 `4.8%` 中性柔槽底色、无描边、`--radius-md`（`8px`），单行高度 `32px`（`var(--space-8)`）；Focus 时呈现克制高亮与柔光环。
 - **`SecretInput`（`.rwb-secret-input`）**：默认 `autoComplete="off"`、`spellCheck={false}`，内置**真实状态匹配 SVG 眼图标**（密码隐藏显示 `eyeOff`，明文可见显示 `eye`）。
 - **`Select` / `MultiSelect`（下方 4px 轻浮精雕展开 · Linear / T3 Code 风格 + `app/research_web/ui/multi-select.mjs`）**：
-  - **触发器常驻 + 微滚字确认**：触发器始终常驻可见不隐藏（表单行采用方案 A 无框柔槽，工具栏内联采用透明无框），展开态显 `--hover` 微雾、右侧圆头 `chevronDown` 平滑旋转 `180deg`；切换选值瞬间触发器文字以 `170ms` 轻雾上滚（`translate3d(0, 4px, 0)` + `blur(2px)` → `0`）给出干脆的确认反馈；
+  - **触发器常驻 + 微滚字确认**：触发器始终常驻可见不隐藏（表单行采用方案 A 无框柔槽，工具栏内联采用透明无框），按下与展开态**禁止 `:active` 整体缩放**以保持锚点文字稳定，展开态显 `--hover` 微雾、右侧圆头 `chevronDown` 平滑旋转 `180deg`；切换选值瞬间触发器文字以 `170ms` 轻雾上滚（`translate3d(0, 4px, 0)` + `blur(2px)` → `0`）给出干脆的确认反馈；
   - **光学折射边 + 同心浮层**：浮层位于触发器正下方 **`4px`（`var(--space-1)`）** 处（底部空间不足时自动上翻至上方 `4px`），采用 `padding: var(--space-1)`（`4px`）+ `--radius-menu`（`10px`，与 `6px` 内选项严格同心）、`96%` 表面混合液态玻璃与 **`--glass-menu-shadow`**（`0.5px` 顶部镜面内高光 + 空气轮廓 + 接触/环境双层影），菜单最小宽度与触发器齐平；
   - **双向雾化聚焦入场**：`opacity: 0` + `transform: translate3d(0, -6px, 0) scale(0.955)` + `filter: blur(3.5px)` → `opacity: 1` + `scale(1)` + `blur(0)`（`190/220ms` 入场、`130/155ms` 退场，`var(--glass-ease)`，双向可打断，禁止 `display: none` 0ms 硬闪收起），双轨减弱动效下清零过渡与滤镜；
   - **磁吸阻尼滑块 + 纯明暗零装饰**：严格**零圆点、零对勾、零色针**（`option::checkmark { display: none }`），当前选中项仅靠 `--text` + `600` 字重与单层磁吸滑块（`200ms var(--glass-glider-ease)`，点击轻压 `scale(0.975)`）区分；超过 10 项自动开启行内无框搜索过滤；短数字/周期选项支持 2 列紧凑矩阵；`MultiSelect` 保持纯明暗风格与基线对齐选中计数。
