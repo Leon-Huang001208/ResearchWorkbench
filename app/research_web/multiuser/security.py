@@ -726,29 +726,15 @@ class GatewaySecurityShield:
                 )
 
     @staticmethod
-    def _bridge_bucket_key(request: Request, client_ip: str, user_id: str | None) -> str:
-        actor = user_id
-        if not actor:
-            auth = request.headers.get("authorization", "").strip()
-            if auth.lower().startswith("bearer "):
-                raw_token = auth[7:].strip()
-                if raw_token:
-                    actor = (
-                        "pat:"
-                        + hashlib.sha256(raw_token.encode("utf-8", errors="ignore")).hexdigest()[
-                            :12
-                        ]
-                    )
-        if not actor:
-            actor = client_ip
+    def _bridge_bucket_key(request: Request, user_id: str) -> str:
         raw_cid = (
             request.headers.get("x-rwb-bridge-client-id")
             or request.query_params.get("client_id")
             or ""
         ).strip()
         if raw_cid and re.fullmatch(r"[A-Za-z0-9._-]{1,48}", raw_cid):
-            return f"bridge:{actor}:{raw_cid}"
-        return f"bridge:{actor}"
+            return f"bridge:{user_id}:{raw_cid}"
+        return f"bridge:{user_id}"
 
     def check_rate_limit(
         self,
@@ -780,11 +766,20 @@ class GatewaySecurityShield:
                 ok, retry = self._consume_bucket(
                     key, self.config.static_limit_per_min, self.config.static_burst, now
                 )
-            elif is_bridge:
-                key = self._bridge_bucket_key(request, client_ip, user_id)
+            elif is_bridge and user_id is not None:
+                key = self._bridge_bucket_key(request, user_id)
                 ok, retry = self._consume_bucket(
                     key, self.config.bridge_limit_per_min, self.config.bridge_burst, now
                 )
+                if ok and key != f"bridge:{user_id}":
+                    ok_user, retry_user = self._consume_bucket(
+                        f"bridge_user:{user_id}",
+                        self.config.bridge_limit_per_min * 4,
+                        self.config.bridge_burst * 4,
+                        now,
+                    )
+                    if not ok_user:
+                        ok, retry = False, retry_user
             elif user_id is None:
                 key = f"anon:{client_ip}"
                 ok, retry = self._consume_bucket(

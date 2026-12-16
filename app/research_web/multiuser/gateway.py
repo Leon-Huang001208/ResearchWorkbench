@@ -1119,7 +1119,10 @@ def create_gateway(
     def _resolve_max_instances() -> int:
         additional = _resolve_additional_max_instances()
         if additional is not None:
-            return additional + (1 if _resolve_primary_user_id() is not None else 0)
+            has_separate_primary = _resolve_primary_user_id() is not None and not getattr(
+                pool, "service_only", False
+            )
+            return additional + (1 if has_separate_primary else 0)
         cfg = getattr(pool, "config", None)
         val = getattr(cfg, "max_instances", None)
         if isinstance(val, int) and val > 0:

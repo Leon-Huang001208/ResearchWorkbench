@@ -559,11 +559,20 @@ def test_operations_storage_cleanup_preserves_active_logs_and_user_data(api):
     baseline_json = logs_dir / "resident-baseline.json"
     baseline_json.write_text("{}", encoding="utf-8")
 
-    # Seed protected user report project
+    # Seed protected user report project, symlink inside cache, and subdir log under logs/
     report_dir = root / "report-projects" / "p1"
     report_dir.mkdir(parents=True, exist_ok=True)
     user_report = report_dir / "report.md"
     user_report.write_text("# Keep me", encoding="utf-8")
+    outside_secret = root / "keep-outside.txt"
+    outside_secret.write_text("do-not-delete", encoding="utf-8")
+    symlink_in_cache = market_cache / "escape-link.json"
+    symlink_in_cache.symlink_to(outside_secret)
+    sub_logs = logs_dir / "feishu-bot"
+    sub_logs.mkdir(parents=True, exist_ok=True)
+    nested_old_log = sub_logs / "old-nested.log"
+    nested_old_log.write_bytes(b"keep-nested")
+    os.utime(nested_old_log, (old_ts, old_ts))
 
     # Missing X-Research-User-Action header is rejected with 403.
     denied = client.post(
@@ -596,3 +605,6 @@ def test_operations_storage_cleanup_preserves_active_logs_and_user_data(api):
     assert active_log.exists()
     assert baseline_json.exists()
     assert user_report.exists()
+    assert outside_secret.exists()
+    assert symlink_in_cache.is_symlink()
+    assert nested_old_log.exists()
