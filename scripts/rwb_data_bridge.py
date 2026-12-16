@@ -41,15 +41,18 @@ from typing import Any
 
 log = logging.getLogger("rwb.data_bridge")
 
-BRIDGE_CLIENT_VERSION = "2.3.0"
+BRIDGE_CLIENT_VERSION = "2.4.0"
 VALUATION_FIELDS = ("close", "pe_ttm", "pb", "pb_mrq", "ps_ttm", "total_shares")
 MACOS_LAUNCHAGENT_LABEL = "com.rwb.local-data-bridge"
 MAX_ROWS = 5000
 POLL_WAIT_SECONDS = 25.0
 REQUEST_TIMEOUT_SECONDS = 35.0
 DEFAULT_ENV_FILE = Path.home() / ".rwb-bridge.env"
-DEFAULT_CACHE_DIR = Path.home() / ".rwb-bridge" / "cache"
+DEFAULT_STATE_DIR = Path.home() / ".rwb-bridge"
+DEFAULT_DEVICE_ID_FILE = DEFAULT_STATE_DIR / "device-id"
+DEFAULT_CACHE_DIR = DEFAULT_STATE_DIR / "cache"
 DEFAULT_CACHE_MAX_MB = 2048
+DEVICE_ROLES = ("primary", "data", "compute")
 ALLOWED_REPORT_EXTENSIONS = frozenset({".md", ".markdown", ".pdf", ".txt"})
 REPORT_MARKDOWN_MAX_BYTES = 2 * 1024 * 1024
 REPORT_PDF_MAX_BYTES = 15 * 1024 * 1024
@@ -131,8 +134,9 @@ class LocalQueryCache:
             return None
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
+            now_ts = time.time()
             expires_at = float(record.get("expires_at", 0.0))
-            if time.time() > expires_at:
+            if now_ts > expires_at:
                 path.unlink(missing_ok=True)
                 self.misses += 1
                 return None
@@ -144,7 +148,14 @@ class LocalQueryCache:
             self.hits += 1
             out = dict(result)
             meta = dict(out.get("metadata") or {})
+            cached_at = float(record.get("cached_at", now_ts))
+            ttl_sec = max(0.0, round(expires_at - cached_at, 1))
+            age_sec = max(0.0, round(now_ts - cached_at, 1))
             meta["local_cache_hit"] = True
+            meta["local_cache_cached_at"] = cached_at
+            meta["local_cache_age_seconds"] = age_sec
+            meta["local_cache_ttl_seconds"] = ttl_sec
+            meta["stale_warning"] = False
             out["metadata"] = meta
             return out
         except (OSError, ValueError, TypeError):
@@ -241,7 +252,7 @@ def load_local_env_file(path: Path = DEFAULT_ENV_FILE) -> None:
                 continue
             if candidate.stat().st_size > 65536:
                 continue
-            for raw_line in candidate.read_text(encoding="utf-8").splitlines():
+            for raw_line in candidate.read_text(encoding="utf-8-sig").splitlines():
                 line = raw_line.strip()
                 if not line or line.startswith("#") or "=" not in line:
                     continue
@@ -263,10 +274,49 @@ def _platform_name() -> str:
     return "linux"
 
 
-def _default_client_id() -> str:
+def _default_device_name() -> str:
+    raw = os.environ.get("RWB_BRIDGE_DEVICE_NAME", "").strip()
+    if raw:
+        cleaned = "".join(ch for ch in raw if ord(ch) >= 32 and ord(ch) != 127)[:64].strip()
+        if cleaned:
+            return cleaned
+    host = socket.gethostname().split(".", 1)[0].strip()
+    cleaned = "".join(ch for ch in host if ord(ch) >= 32 and ord(ch) != 127)[:64].strip()
+    return cleaned or "workstation"
+
+
+def _default_device_role() -> str:
+    raw = os.environ.get("RWB_BRIDGE_DEVICE_ROLE", "").strip().lower()
+    return raw if raw in DEVICE_ROLES else "data"
+
+
+def _default_client_id(device_id_file: Path | None = None) -> str:
+    env_id = os.environ.get("RWB_BRIDGE_CLIENT_ID", "").strip()
+    if env_id and re.fullmatch(r"[A-Za-z0-9._-]{4,80}\Z", env_id):
+        return env_id
+    id_path = device_id_file or DEFAULT_DEVICE_ID_FILE
+    try:
+        if id_path.is_file() and not id_path.is_symlink():
+            saved = id_path.read_text(encoding="utf-8").strip()
+            if re.fullmatch(r"[A-Za-z0-9._-]{4,80}\Z", saved):
+                return saved
+    except OSError:
+        pass
     host = "".join(ch if ch.isalnum() or ch in "._-" else "-" for ch in socket.gethostname())
     host = host[:32].strip(".-") or "workstation"
-    return f"{host}-{secrets.token_hex(4)}"
+    generated = f"{host}-{secrets.token_hex(4)}"
+    try:
+        id_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = id_path.parent / f".device-id-{secrets.token_hex(4)}.tmp"
+        tmp.write_text(f"{generated}\n", encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, id_path)
+    except OSError as exc:
+        log.debug("device_id_persist_skipped: %s", type(exc).__name__)
+    return generated
 
 
 def _module_available(name: str) -> bool:
@@ -358,6 +408,8 @@ class LocalExecutor:
         data_home: Path | None = None,
         cache: LocalQueryCache | None = None,
         reports_dir: Path | str | None | object = _UNSET,
+        device_name: str | None = None,
+        device_role: str | None = None,
     ):
         if mode == "auto":
             self.mode = "rwb" if _rwb_available() else "standalone"
@@ -378,6 +430,9 @@ class LocalExecutor:
             self.reports_dir = None
         else:
             self.reports_dir = Path(reports_dir).expanduser()
+        self.device_name = (device_name or "").strip() or _default_device_name()
+        role = (device_role or "").strip().lower()
+        self.device_role = role if role in DEVICE_ROLES else _default_device_role()
 
     def reports_mount_info(self) -> tuple[bool, str | None]:
         if self.reports_dir is None:
@@ -527,6 +582,8 @@ class LocalExecutor:
         return {
             "client_version": BRIDGE_CLIENT_VERSION,
             "platform": _platform_name(),
+            "device_name": self.device_name,
+            "device_role": self.device_role,
             "mode": self.mode,
             "sources": sorted(sources_ready),
             "diagnostics": details,
@@ -1060,11 +1117,16 @@ class BridgeHTTPClient:
         token: str,
         *,
         client_id: str | None = None,
+        device_name: str | None = None,
+        device_role: str | None = None,
         ssl_context: ssl.SSLContext | None = None,
     ):
         self.base_url = base_url.strip().rstrip("/")
         self.token = token.strip()
         self.client_id = client_id or _default_client_id()
+        self.device_name = (device_name or "").strip() or _default_device_name()
+        role = (device_role or "").strip().lower()
+        self.device_role = role if role in DEVICE_ROLES else _default_device_role()
         self.ssl_context = ssl_context
 
     def _post_json(
@@ -1106,9 +1168,13 @@ class BridgeHTTPClient:
         reports_mounted: bool = False,
         reports_root_name: str | None = None,
         client_version: str | None = BRIDGE_CLIENT_VERSION,
+        device_name: str | None = None,
+        device_role: str | None = None,
     ) -> tuple[int, dict[str, Any] | None]:
         body: dict[str, Any] = {
             "client_id": self.client_id,
+            "device_name": (device_name or self.device_name)[:64],
+            "device_role": (device_role or self.device_role),
             "host_platform": _platform_name(),
             "mode": mode,
             "sources": sources,
@@ -1353,8 +1419,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--client-id",
-        default="",
-        help="可选自定义本机标识（默认按主机名生成）",
+        default=os.environ.get("RWB_BRIDGE_CLIENT_ID", ""),
+        help="可选自定义本机标识（默认自动生成并持久化至 ~/.rwb-bridge/device-id）",
+    )
+    parser.add_argument(
+        "--device-name",
+        default=os.environ.get("RWB_BRIDGE_DEVICE_NAME", ""),
+        help="可选可读设备名称，例如 MacBook-Pro 或 Mac-mini（也可用环境变量 RWB_BRIDGE_DEVICE_NAME）",
+    )
+    parser.add_argument(
+        "--device-role",
+        choices=DEVICE_ROLES,
+        default=_default_device_role(),
+        help="设备角色：primary（主节点）/ data（数据节点）/ compute（计算节点），默认 data",
     )
     parser.add_argument(
         "--reports-dir",
@@ -1416,7 +1493,12 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, RuntimeError):
             log.error("--reports-dir 目录无效或存在符号链接循环: %s", raw_reports_arg)
             return 2
-    executor = LocalExecutor(mode=args.mode, reports_dir=validated_reports_dir)
+    executor = LocalExecutor(
+        mode=args.mode,
+        reports_dir=validated_reports_dir,
+        device_name=args.device_name or None,
+        device_role=args.device_role,
+    )
     if args.clear_cache:
         removed = executor.cache.clear()
         print(json.dumps({"cleared": removed, "cache_dir": str(executor.cache.cache_dir)}))
@@ -1440,6 +1522,8 @@ def main(argv: list[str] | None = None) -> int:
         args.url,
         args.token,
         client_id=args.client_id or None,
+        device_name=args.device_name or None,
+        device_role=args.device_role,
     )
     stopping = False
 
@@ -1451,10 +1535,12 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, _handle_signal)
 
     log.info(
-        "Local Data Bridge 启动: mode=%s platform=%s client_id=%s sources=%s",
+        "Local Data Bridge 启动: mode=%s platform=%s client_id=%s device_name=%s role=%s sources=%s",
         executor.mode,
         _platform_name(),
         client.client_id,
+        client.device_name,
+        client.device_role,
         sources,
     )
     backoff = 1.0

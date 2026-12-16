@@ -6880,6 +6880,20 @@
       "prefix": ""
     },
     {
+      "method": "GET",
+      "path": "/api/server/me/sessions",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/me/sessions",
+      "prefix": ""
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/server/me/sessions/{session_id}",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/me/sessions/{session_id}",
+      "prefix": ""
+    },
+    {
       "method": "POST",
       "path": "/api/server/me/sessions/revoke-others",
       "source": "app/research_web/multiuser/gateway.py",
@@ -7267,6 +7281,13 @@
       "path": "/api/server/data-bridge/diagnose",
       "source": "app/research_web/multiuser/gateway.py",
       "declaredPath": "/api/server/data-bridge/diagnose",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/data-bridge/devices/{client_id}/disconnect",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/devices/{client_id}/disconnect",
       "prefix": ""
     },
     {
