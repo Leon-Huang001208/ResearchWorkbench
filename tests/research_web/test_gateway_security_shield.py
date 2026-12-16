@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
@@ -260,3 +261,51 @@ def test_static_assets_use_dedicated_high_burst_bucket(tmp_path: Path):
         # Login page still loads cleanly right after static burst.
         auth = client.get("/auth", headers={"X-Forwarded-For": "203.0.113.50"})
         assert auth.status_code == 200
+
+
+def test_bridge_rate_limit_partitions_by_client_id_and_bearer_hash():
+    clock = _FakeClock()
+    cfg = SecurityConfig(bridge_limit_per_min=60, bridge_burst=3)
+    shield = GatewaySecurityShield(cfg, clock=clock)
+
+    def _req(path: str, *, bearer: str, cid: str):
+        return SimpleNamespace(
+            url=SimpleNamespace(path=path),
+            headers={"authorization": f"Bearer {bearer}", "x-rwb-bridge-client-id": cid},
+            query_params={},
+        )
+
+    # Device A consumes its own 3-burst budget and hits 429 on 4th call.
+    for _ in range(3):
+        assert (
+            shield.check_rate_limit(
+                _req("/api/server/data-bridge/poll", bearer="tokA", cid="mac-mini"),
+                "100.64.93.120",
+                None,
+            ).allowed
+            is True
+        )
+    assert (
+        shield.check_rate_limit(
+            _req("/api/server/data-bridge/poll", bearer="tokA", cid="mac-mini"),
+            "100.64.93.120",
+            None,
+        ).allowed
+        is False
+    )
+
+    # Device B on the SAME IP and SAME PAT still has its own independent bucket.
+    for _ in range(3):
+        assert (
+            shield.check_rate_limit(
+                _req("/api/server/data-bridge/poll", bearer="tokA", cid="macbook-pro"),
+                "100.64.93.120",
+                None,
+            ).allowed
+            is True
+        )
+
+    # Default config gives ample headroom for multi-device bursts without false 429.
+    default_cfg = SecurityConfig()
+    assert default_cfg.bridge_limit_per_min >= 600
+    assert default_cfg.bridge_burst >= 160

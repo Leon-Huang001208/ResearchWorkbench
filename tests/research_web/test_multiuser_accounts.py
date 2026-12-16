@@ -475,3 +475,33 @@ def test_q19_session_terminal_metadata_and_single_device_revocation(tmp_path):
     assert store.authenticate(tok_mbp) == hyj
     assert store.authenticate(tok_iphone) == hyj
     assert len(store.list_sessions(hyj.id, current_token=tok_iphone)) == 2
+
+
+def test_touch_session_lazily_backfills_legacy_unknown_device(tmp_path):
+    store = AccountStore(tmp_path / "server")
+    user = store.create_user("legacy_ua_user", PASSWORD, "user")
+    token, _ = store.login("legacy_ua_user", PASSWORD)  # no UA -> unknown legacy session
+
+    before = store.list_sessions(user.id, current_token=token)
+    assert len(before) == 1
+    assert before[0]["device_label"] == "未知设备 · 浏览器"
+    assert before[0]["device_type"] == "unknown"
+
+    # First touch with real Chrome on macOS UA backfills device_label/device_type even within 60s.
+    store.touch_session(
+        token,
+        user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0.0.0 Safari/537.36",
+    )
+    after = store.list_sessions(user.id, current_token=token)
+    assert after[0]["device_label"] == "macOS · Chrome"
+    assert after[0]["device_type"] == "desktop"
+
+    # Subsequent touch with a different UA must NOT overwrite an already-known label.
+    store.touch_session(
+        token,
+        min_interval=0.0,
+        user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Mobile/15E148 Safari/604.1",
+    )
+    final = store.list_sessions(user.id, current_token=token)
+    assert final[0]["device_label"] == "macOS · Chrome"
+    assert final[0]["device_type"] == "desktop"

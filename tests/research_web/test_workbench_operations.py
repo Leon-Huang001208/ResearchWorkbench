@@ -535,3 +535,64 @@ def test_unified_datahub_tools_and_queries_endpoints(api):
     )
     assert internal.status_code == 200, internal.text
     assert internal.json()["data_success"] is True
+
+
+def test_operations_storage_cleanup_preserves_active_logs_and_user_data(api):
+    client, service = api
+    root = service.store.root
+
+    # Seed regenerable caches
+    market_cache = root / "market-cache"
+    market_cache.mkdir(parents=True, exist_ok=True)
+    cache_file = market_cache / "quote.json"
+    cache_file.write_text('{"cached": true}', encoding="utf-8")
+
+    # Seed old (>24h) and active (<24h) logs plus a protected JSON baseline
+    logs_dir = root.parent / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    old_log = logs_dir / "model-upgrade.log"
+    old_log.write_bytes(b"old" * 1024)
+    old_ts = time.time() - 90000
+    os.utime(old_log, (old_ts, old_ts))
+    active_log = logs_dir / "web.log"
+    active_log.write_bytes(b"live" * 512)
+    baseline_json = logs_dir / "resident-baseline.json"
+    baseline_json.write_text("{}", encoding="utf-8")
+
+    # Seed protected user report project
+    report_dir = root / "report-projects" / "p1"
+    report_dir.mkdir(parents=True, exist_ok=True)
+    user_report = report_dir / "report.md"
+    user_report.write_text("# Keep me", encoding="utf-8")
+
+    # Missing X-Research-User-Action header is rejected with 403.
+    denied = client.post(
+        "/api/research/operations/storage/cleanup", json={"scope": "caches_and_logs"}
+    )
+    assert denied.status_code == 403
+    assert denied.json()["error"]["code"] == "explicit_user_action_required"
+
+    # Storage projection reports reclaimable estimate.
+    st_before = client.get("/api/research/operations/storage")
+    assert st_before.status_code == 200
+    cleanable = st_before.json()["cleanable"]
+    assert cleanable["reclaimable_files"] == 2
+    assert cleanable["reclaimable_bytes"] == len(b"old" * 1024) + len('{"cached": true}')
+    assert cleanable["skipped_active_logs"] == 1
+
+    # Explicit user action safely cleans only caches and >24h old .log files.
+    res = client.post(
+        "/api/research/operations/storage/cleanup",
+        json={"scope": "caches_and_logs"},
+        headers={"X-Research-User-Action": "?1"},
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["ok"] is True
+    assert body["removed_files"] == 2
+    assert body["reclaimed_bytes"] == len(b"old" * 1024) + len('{"cached": true}')
+    assert not cache_file.exists()
+    assert not old_log.exists()
+    assert active_log.exists()
+    assert baseline_json.exists()
+    assert user_report.exists()
