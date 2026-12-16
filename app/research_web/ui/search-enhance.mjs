@@ -59,7 +59,7 @@ export function createSearchBoxEnhancer({ doc = globalThis.document } = {}) {
 
   function enhanceInput(input) {
     if (!input || input.disabled) return null;
-    if (input.closest?.('.rwb-cmd-palette, #rwb-global-quick-search')) return null;
+    if (input.closest?.('.rwb-cmd-palette, #rwb-global-quick-search, [data-rwb-react-asset-search="true"]')) return null;
     const existing = bound.get(input);
     if (existing) {
       syncState(existing);

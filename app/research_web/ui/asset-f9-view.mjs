@@ -2612,8 +2612,30 @@ export function createAssetF9Controller({
     }
   };
 
+  const hasReactF9 = () => Boolean(doc?.querySelector?.('[data-rwb-react-f9="true"]'));
+
   const renderUI = () => {
     if (disposed) return;
+    if (hasReactF9()) {
+      disposeF9Chart();
+      if (barEl) {
+        barEl.removeEventListener?.('click', onControlClick);
+        barEl.removeEventListener?.('submit', onBarSubmit);
+        barEl.remove?.();
+        barEl = null;
+      }
+      if (layer) {
+        layer.removeEventListener?.('click', onControlClick);
+        layer.remove?.();
+        layer = null;
+      }
+      if (resModalEl) {
+        resModalEl.removeEventListener?.('click', onControlClick);
+        resModalEl.remove?.();
+        resModalEl = null;
+      }
+      return;
+    }
     if (!isAssetDetail()) {
       hideAll();
       return;
@@ -2961,6 +2983,7 @@ export function createAssetF9Controller({
 
   const onKeyDown = (event) => {
     if (disposed || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (hasReactF9()) return;
     if (doc?.querySelector?.('.rwb-settings-modal')) return;
     if (!isAssetDetail()) return;
     if (isEditableTarget(event.target)) return;

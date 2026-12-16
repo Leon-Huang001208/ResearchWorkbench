@@ -865,3 +865,99 @@ dialog.rwb-dialog[data-closing='true']::backdrop {
   border-color: color-mix(in srgb, var(--text) 20%, var(--line));
   background: var(--hover);
 }
+
+/* ==========================================================================
+   10. Asset Chart Terminal Native React Modals & Inline Icon Alignment
+   ========================================================================== */
+
+.rwb-chart-inline-icon {
+  width: 0.75rem;
+  height: 0.75rem;
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.rwb-chip-skel-w88 {
+  width: 88%;
+}
+
+.rwb-chip-skel-w72 {
+  width: 72%;
+}
+
+.rwb-chip-skel-w80 {
+  width: 80%;
+}
+
+.rwb-chip-skel-w64 {
+  width: 64%;
+}
+
+dialog.rwb-dialog.rwb-chart-modal {
+  border: 0;
+  border-radius: var(--radius-xl);
+  padding: 0;
+}
+
+dialog.rwb-dialog.rwb-chart-modal.asset-indicator-dialog {
+  width: min(51.25rem, calc(100vw - 2rem));
+}
+
+dialog.rwb-dialog.rwb-chart-modal.asset-indicator-parameters-dialog {
+  width: min(27rem, calc(100vw - 2rem));
+}
+
+dialog.rwb-dialog.rwb-chart-modal.asset-chip-settings {
+  width: min(28.75rem, calc(100vw - 2rem));
+}
+
+dialog.rwb-dialog.rwb-chart-modal .rwb-dialog-footer {
+  border-top: 0;
+}
+
+.rwb-indicator-search-input {
+  width: 100%;
+  margin-bottom: var(--space-3);
+}
+
+.rwb-chart-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+}
+
+.rwb-chart-modal-foot-param {
+  margin-top: var(--space-4);
+}
+
+.rwb-chart-modal-foot-right {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.asset-indicator-dialog .asset-ind-preset-add {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.asset-indicator-dialog .asset-ind-fav.is-fav .rwb-chart-inline-icon {
+  fill: currentColor;
+}
+
+.asset-market-terminal .asset-panel-tools .kline-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.asset-market-terminal .asset-indicator-strip [data-asset-chart-action='indicator-add'] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}

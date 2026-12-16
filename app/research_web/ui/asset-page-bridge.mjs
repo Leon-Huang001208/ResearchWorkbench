@@ -206,6 +206,12 @@ export function createAssetPageBridge({
   let assetSearch = null;
   let mountedSearchSlot = null;
   let pendingF9Request = null;
+  const reactF9State = {
+    mode: 'f5',
+    activeTab: 'overview',
+    resonanceOpen: false,
+  };
+  const isReactF9Mounted = () => Boolean(root?.querySelector?.('[data-rwb-react-f9="true"]'));
   let assetTopicNavigation = 0;
   let configuredAssetHistory = null;
   let configuredAssetSignature = '';
@@ -308,7 +314,7 @@ export function createAssetPageBridge({
     onChipSettingsChange: (settings) => {
       void savePreferences(personalState.preferences.panels, settings);
     },
-    onOpenF9: () => assetF9.open('overview'),
+    onOpenF9: () => openF9View('overview'),
     onBenchmarkChange: (sym, name = '') => assetDataHub.setBenchmarkOverlay?.(sym, name),
     onBenchmarkSearch: async (query) => {
       const q = String(query || '').trim();
@@ -362,7 +368,7 @@ export function createAssetPageBridge({
         window.open(url, '_blank', 'noopener,noreferrer');
         return true;
       }
-      assetF9.open('announcements');
+      openF9View('announcements');
       return true;
     },
     onAnalyzeRange: ({ selection, result, context } = {}) => {
@@ -457,13 +463,18 @@ export function createAssetPageBridge({
     },
   };
   const assetChart = createAssetChartController(assetChartOptions);
+  Object.defineProperty(personalState, 'chartController', {
+    value: assetChart,
+    enumerable: false,
+    configurable: true,
+  });
 
   const assetDataHub = createAssetDataHubController({
     api,
     onChange: () => {
       if (isAssetPage()) {
         render();
-        assetF9.sync();
+        syncF9View();
       }
     },
   });
@@ -474,6 +485,75 @@ export function createAssetPageBridge({
       isSettingsOverlayRoute(route, Boolean(globalThis.__RWB_ACCOUNT__)) &&
       Boolean(root.querySelector('[data-asset-identity]'))
     );
+  };
+
+  const handleF9ToggleWatchlist = async ({ watchlistId = '', asset = '', name = '', remove = false } = {}) => {
+    const sym = normalizeAssetSymbol(asset);
+    if (!sym) return false;
+    try {
+      if (remove && watchlistId) {
+        await api.request(
+          `/watchlists/${encodeURIComponent(watchlistId)}/items/${encodeURIComponent(sym)}`,
+          { method: 'DELETE', userAction: true },
+        );
+      } else {
+        let listId = String(watchlistId || '').trim() || personalState.watchlists?.[0]?.id || '';
+        if (!listId) {
+          const created = await api.createWatchlist({ name: '我的自选' });
+          listId = created?.id || '';
+        }
+        if (!listId) return false;
+        const resolvedType = detectAssetType(sym, getState().route.assetType || 'stock');
+        await api.addWatchlistItem(listId, { asset: sym, asset_type: resolvedType, name: cleanSecurityName(name) || sym });
+      }
+      await loadPersonal({ reload: true });
+      render();
+      syncF9View();
+      return true;
+    } catch (err) {
+      safeLog?.('asset_pinned_watchlist_toggle_failed', { status: err?.code || 'failed' });
+      return false;
+    }
+  };
+
+  const handleF9CreateWatchlist = async ({ groupName = '', asset = '', name = '' } = {}) => {
+    const clean = String(groupName || '').trim();
+    const sym = normalizeAssetSymbol(asset);
+    if (!clean || !sym) return false;
+    try {
+      const created = await api.createWatchlist({ name: clean });
+      if (created?.id) {
+        const resolvedType = detectAssetType(sym, getState().route.assetType || 'stock');
+        await api.addWatchlistItem(created.id, { asset: sym, asset_type: resolvedType, name: cleanSecurityName(name) || sym });
+      }
+      await loadPersonal({ reload: true });
+      render();
+      syncF9View();
+      return true;
+    } catch (err) {
+      safeLog?.('asset_pinned_watchlist_create_failed', { status: err?.code || 'failed' });
+      return false;
+    }
+  };
+
+  const handleF9Refresh = async () => {
+    const route = getState().route;
+    if (route?.page !== 'assets') return;
+    await assetDataHub.activate(route, { refresh: true });
+    syncF9View();
+  };
+
+  const handleF9LoadTopic = (topic, options) => assetDataHub.loadTopic?.(topic, options);
+
+  const handleF9LoadMore = (topic) => {
+    if (topic === 'announcements') return assetDataHub.loadMoreAnnouncements?.();
+    if (topic === 'margin') return assetDataHub.loadMoreMargin?.();
+    if (topic === 'research') return assetDataHub.loadMoreResearch?.();
+    return Promise.resolve(false);
+  };
+
+  const handleF9CloseRestore = () => {
+    if (isAssetPage()) mountIndicators(true);
   };
 
   const assetF9 = createAssetF9Controller({
@@ -501,70 +581,67 @@ export function createAssetPageBridge({
       );
     },
     getWatchlists: () => personalState.watchlists || [],
-    onToggleWatchlist: async ({ watchlistId = '', asset = '', name = '', remove = false } = {}) => {
-      const sym = normalizeAssetSymbol(asset);
-      if (!sym) return false;
-      try {
-        if (remove && watchlistId) {
-          await api.request(
-            `/watchlists/${encodeURIComponent(watchlistId)}/items/${encodeURIComponent(sym)}`,
-            { method: 'DELETE', userAction: true },
-          );
-        } else {
-          let listId = String(watchlistId || '').trim() || personalState.watchlists?.[0]?.id || '';
-          if (!listId) {
-            const created = await api.createWatchlist({ name: '我的自选' });
-            listId = created?.id || '';
-          }
-          if (!listId) return false;
-          const resolvedType = detectAssetType(sym, getState().route.assetType || 'stock');
-          await api.addWatchlistItem(listId, { asset: sym, asset_type: resolvedType, name: cleanSecurityName(name) || sym });
-        }
-        await loadPersonal({ reload: true });
-        render();
-        assetF9.sync();
-        return true;
-      } catch (err) {
-        safeLog?.('asset_pinned_watchlist_toggle_failed', { status: err?.code || 'failed' });
-        return false;
-      }
-    },
-    onCreateWatchlist: async ({ groupName = '', asset = '', name = '' } = {}) => {
-      const clean = String(groupName || '').trim();
-      const sym = normalizeAssetSymbol(asset);
-      if (!clean || !sym) return false;
-      try {
-        const created = await api.createWatchlist({ name: clean });
-        if (created?.id) {
-          const resolvedType = detectAssetType(sym, getState().route.assetType || 'stock');
-          await api.addWatchlistItem(created.id, { asset: sym, asset_type: resolvedType, name: cleanSecurityName(name) || sym });
-        }
-        await loadPersonal({ reload: true });
-        render();
-        assetF9.sync();
-        return true;
-      } catch (err) {
-        safeLog?.('asset_pinned_watchlist_create_failed', { status: err?.code || 'failed' });
-        return false;
-      }
-    },
-    onRefresh: async () => {
-      const route = getState().route;
-      if (route?.page !== 'assets') return;
-      await assetDataHub.activate(route, { refresh: true });
-      assetF9.sync();
-    },
-    onLoadTopic: (topic, options) => assetDataHub.loadTopic?.(topic, options),
-    onLoadMore: (topic) => {
-      if (topic === 'announcements') return assetDataHub.loadMoreAnnouncements?.();
-      if (topic === 'margin') return assetDataHub.loadMoreMargin?.();
-      if (topic === 'research') return assetDataHub.loadMoreResearch?.();
-      return Promise.resolve(false);
-    },
-    onCloseRestore: () => {
-      if (isAssetPage()) mountIndicators(true);
-    },
+    onToggleWatchlist: handleF9ToggleWatchlist,
+    onCreateWatchlist: handleF9CreateWatchlist,
+    onRefresh: handleF9Refresh,
+    onLoadTopic: handleF9LoadTopic,
+    onLoadMore: handleF9LoadMore,
+    onCloseRestore: handleF9CloseRestore,
   });
+
+  function openF9View(tab = 'overview') {
+    if (isReactF9Mounted()) {
+      reactF9State.mode = 'f9';
+      reactF9State.activeTab = tab || 'overview';
+      render();
+      return true;
+    }
+    return assetF9.open(tab);
+  }
+
+  function hideF9View() {
+    reactF9State.mode = 'f5';
+    reactF9State.resonanceOpen = false;
+    if (!isReactF9Mounted()) {
+      assetF9.hide();
+    }
+  }
+
+  function syncF9View() {
+    if (isReactF9Mounted()) return;
+    assetF9.sync();
+  }
+
+  function getF9Props() {
+    const route = getState().route;
+    const sym = normalizeAssetSymbol(route?.asset || assetDataHub.state.symbol || '');
+    if (!sym) return null;
+    return {
+      mode: reactF9State.mode,
+      activeTab: reactF9State.activeTab,
+      resonanceOpen: reactF9State.resonanceOpen,
+      snapshot: activeDataHubSnapshot(),
+      watchlists: personalState.watchlists || [],
+      onModeChange: (nextMode) => {
+        reactF9State.mode = nextMode === 'f9' ? 'f9' : 'f5';
+        render();
+      },
+      onTabChange: (nextTab) => {
+        reactF9State.activeTab = nextTab || 'overview';
+        render();
+      },
+      onResonanceOpenChange: (open) => {
+        reactF9State.resonanceOpen = Boolean(open);
+        render();
+      },
+      onToggleWatchlist: handleF9ToggleWatchlist,
+      onCreateWatchlist: handleF9CreateWatchlist,
+      onRefresh: handleF9Refresh,
+      onLoadTopic: handleF9LoadTopic,
+      onLoadMore: handleF9LoadMore,
+      onCloseRestore: handleF9CloseRestore,
+    };
+  }
 
   const refreshWatchlists = async (event) => {
     const current = String(globalThis.__RWB_USER_ID__ || 'single-user');
@@ -1006,20 +1083,29 @@ export function createAssetPageBridge({
     const rail = page?.querySelector?.('.asset-cockpit-rail');
     const cockpit = page?.querySelector?.('.asset-wind-cockpit');
     if (!rail) return;
+    const isReactRail = Boolean(
+      rail.querySelector?.('[data-rwb-react-wind-rail="true"]') ||
+        page?.dataset?.rwbReactAsset === 'true' ||
+        page?.getAttribute?.('data-rwb-react-asset') === 'true',
+    );
     const dh = activeDataHubSnapshot();
     const isStock = dh?.assetType === 'stock';
-    const existingBody = rail.querySelector?.('[data-rwb-wind-rail]');
-    const existingTools = rail.querySelector?.('[data-rwb-rail-head-tools]');
-    const existingLiveStamp = rail.querySelector?.('[data-rwb-rail-live-stamp]');
-    const legacyOb = rail.querySelector?.('[data-rwb-orderbook]');
-    legacyOb?.remove?.();
+    const existingBody = isReactRail ? null : rail.querySelector?.('[data-rwb-wind-rail]');
+    const existingTools = isReactRail ? null : rail.querySelector?.('[data-rwb-rail-head-tools]');
+    const existingLiveStamp = isReactRail ? null : rail.querySelector?.('[data-rwb-rail-live-stamp]');
+    if (!isReactRail) {
+      const legacyOb = rail.querySelector?.('[data-rwb-orderbook]');
+      legacyOb?.remove?.();
+    }
 
     if (!isStock || !rail.querySelector?.('.asset-rail-hero')) {
-      existingBody?.remove?.();
-      existingTools?.remove?.();
-      existingLiveStamp?.remove?.();
-      rail.classList?.remove?.('rwb-has-wind-rail', 'is-dual', 'is-single');
-      cockpit?.classList?.remove?.('rwb-rail-dual', 'rwb-rail-single');
+      if (!isReactRail) {
+        existingBody?.remove?.();
+        existingTools?.remove?.();
+        existingLiveStamp?.remove?.();
+        rail.classList?.remove?.('rwb-has-wind-rail', 'is-dual', 'is-single');
+        cockpit?.classList?.remove?.('rwb-rail-dual', 'rwb-rail-single');
+      }
       return;
     }
 
@@ -1065,6 +1151,10 @@ export function createAssetPageBridge({
         }
         if (tasks.length) {
           void Promise.allSettled(tasks).finally(() => {
+            if (isReactRail) {
+              render();
+              return;
+            }
             const curPage = root.querySelector('[data-asset-identity]');
             if (curPage) syncWindRightRail(curPage);
           });
@@ -1073,6 +1163,8 @@ export function createAssetPageBridge({
       if (typeof globalThis.setTimeout === 'function') globalThis.setTimeout(runDualPrefetch, 200);
       else runDualPrefetch();
     }
+
+    if (isReactRail) return;
 
     rail.classList?.add?.('rwb-has-wind-rail');
     rail.classList?.toggle?.('is-dual', isDual);
@@ -1156,13 +1248,121 @@ export function createAssetPageBridge({
     }
   }
 
+  function toggleWindRailOrderBookUnit() {
+    persistRailObUnit(railObUnit === 'amount' ? 'lots' : 'amount');
+    render();
+  }
+
+  function toggleWindRailLayout() {
+    persistRailLayoutPref(railLayoutPref === 'dual' ? 'single' : 'dual');
+    render();
+    if (typeof window?.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => {
+        try {
+          window.dispatchEvent(new Event('resize'));
+        } catch {
+          // ignore
+        }
+      });
+    }
+  }
+
+  function selectWindRailTab(nextTab) {
+    if (!['basic', 'capital', 'news'].includes(nextTab)) return;
+    railActiveTab = nextTab;
+    const dh = activeDataHubSnapshot();
+    if (nextTab === 'capital' && !dh?.loadedTopics?.capital && typeof assetDataHub.loadTopic === 'function') {
+      railLoadingTab = 'capital';
+      render();
+      void Promise.resolve(assetDataHub.loadTopic('capital')).finally(() => {
+        if (railLoadingTab === 'capital') railLoadingTab = '';
+        render();
+      });
+      return;
+    }
+    if (nextTab === 'news' && typeof assetDataHub.loadTopic === 'function') {
+      const needNews = !dh?.loadedTopics?.news && !(dh?.news?.length);
+      const needAnn = !dh?.loadedTopics?.announcements && !(dh?.announcements?.length);
+      if (needNews || needAnn) {
+        railLoadingTab = 'news';
+        render();
+        const tasks = [];
+        if (needNews) tasks.push(Promise.resolve(assetDataHub.loadTopic('news')));
+        if (needAnn) tasks.push(Promise.resolve(assetDataHub.loadTopic('announcements')));
+        void Promise.allSettled(tasks).finally(() => {
+          if (railLoadingTab === 'news') railLoadingTab = '';
+          render();
+        });
+        return;
+      }
+    }
+    render();
+  }
+
+  function openWindRailF9(targetTab = 'overview') {
+    openF9View(targetTab || 'overview');
+  }
+
+  function getWindRailModel() {
+    const dh = activeDataHubSnapshot();
+    if (!dh || dh.assetType !== 'stock') return null;
+    const sym = normalizeAssetSymbol(dh.symbol || getState().route?.asset || '');
+    if (sym && sym !== railLastSymbol) {
+      railLastSymbol = sym;
+      railActiveTab = 'basic';
+      railLoadingTab = '';
+    }
+    const ext = sym ? assetDataHub.state.watchlistExtended?.[sym] || null : null;
+    const vm = buildWindRailViewModel({ dh, ext });
+    if (!vm) return null;
+    const wideViewport = isWideRailViewport();
+    lastWideViewport = wideViewport;
+    const isDual = railLayoutPref === 'dual' && wideViewport;
+    return {
+      vm,
+      layoutPref: railLayoutPref,
+      isDual,
+      wideViewport,
+      activeTab: railActiveTab,
+      loadingTab: railLoadingTab,
+      orderBookUnit: railObUnit,
+      onToggleLayout: toggleWindRailLayout,
+      onToggleOrderBookUnit: toggleWindRailOrderBookUnit,
+      onSelectTab: selectWindRailTab,
+      onOpenF9: openWindRailF9,
+    };
+  }
+
+  function getAssetSearchModel() {
+    return {
+      searchAssets: (query, options) => api.searchAssets(query, options),
+      searchLocalCatalog: (query, options) => searchMultiAssetCatalog(query, options),
+      onSelect: (item) => {
+        const sym = normalizeAssetSymbol(item?.asset || '');
+        if (!sym) return;
+        const type = item?.asset_type || detectAssetType(sym);
+        location.hash = assetHref(sym, type, getState().route?.assetView || 'overview');
+      },
+    };
+  }
+
   let resizeListenerBound = false;
   function handleRailViewportResize() {
     if (!isAssetPage()) return;
     const wide = isWideRailViewport();
     if (wide === lastWideViewport) return;
     const page = root.querySelector('[data-asset-identity]');
-    if (page) syncWindRightRail(page);
+    if (!page) return;
+    if (
+      page.querySelector?.('[data-rwb-react-wind-rail="true"]') ||
+      page.dataset?.rwbReactAsset === 'true' ||
+      page.getAttribute?.('data-rwb-react-asset') === 'true'
+    ) {
+      lastWideViewport = wide;
+      render();
+      return;
+    }
+    syncWindRightRail(page);
   }
   if (typeof window?.addEventListener === 'function' && !resizeListenerBound) {
     resizeListenerBound = true;
@@ -1172,16 +1372,16 @@ export function createAssetPageBridge({
   function mountIndicators(keepTerminal = false) {
     if (valuationSymbol(getState().route || {})) {
       pendingF9Request = null;
-      assetF9.hide();
+      hideF9View();
       return;
     }
     if (!isAssetPage()) {
-      if (!keepTerminal) assetF9.hide();
+      if (!keepTerminal) hideF9View();
       return;
     }
     const page = root.querySelector('[data-asset-identity]');
     if (!page) {
-      assetF9.hide();
+      hideF9View();
       return;
     }
     try {
@@ -1193,15 +1393,20 @@ export function createAssetPageBridge({
       if (pendingFresh && (!pendingF9Request.symbol || pendingF9Request.symbol === currentSym)) {
         const nextTab = pendingF9Request.tab || 'overview';
         pendingF9Request = null;
-        assetF9.open(nextTab);
+        openF9View(nextTab);
       } else {
         if (!pendingFresh) pendingF9Request = null;
-        assetF9.sync();
+        syncF9View();
       }
       const chartSlot = page.querySelector('[data-asset-chart-slot]');
-      const slotMounted = typeof assetChart.hasSlot === 'function' ? assetChart.hasSlot(chartSlot) : Boolean(chartSlot?.childElementCount);
-      if (chartSlot && (!keepTerminal || !chartSlot.childElementCount || !slotMounted)) {
-        assetChart.mount(chartSlot);
+      const reactOwnedChart = Boolean(
+        chartSlot?.querySelector?.('[data-rwb-react-chart="true"]') || assetChart.isReactHosted?.(),
+      );
+      if (chartSlot && !reactOwnedChart) {
+        const slotMounted = typeof assetChart.hasSlot === 'function' ? assetChart.hasSlot(chartSlot) : Boolean(chartSlot?.childElementCount);
+        if (!keepTerminal || !chartSlot.childElementCount || !slotMounted) {
+          assetChart.mount(chartSlot);
+        }
       }
     } catch (error) {
       safeLog?.('asset_indicators_mount_failed', { error: error?.name || 'error' });
@@ -1214,12 +1419,14 @@ export function createAssetPageBridge({
     if (!page) return;
     try {
       const chartSlot = page.querySelector('[data-asset-chart-slot]');
-      if (chartSlot && typeof assetChart.hasSlot === 'function' && assetChart.hasSlot(chartSlot)) {
+      if (assetChart.isReactHosted?.()) {
         assetChart.refreshTheme?.();
-      } else if (chartSlot && isAssetPage()) {
+      } else if (chartSlot && typeof assetChart.hasSlot === 'function' && assetChart.hasSlot(chartSlot)) {
+        assetChart.refreshTheme?.();
+      } else if (chartSlot && isAssetPage() && !chartSlot.querySelector?.('[data-rwb-react-chart="true"]')) {
         assetChart.mount(chartSlot);
       }
-      assetF9.sync();
+      syncF9View();
     } catch (error) {
       safeLog?.('asset_theme_refresh_failed', { error: error?.name || 'error' });
     }
@@ -1229,7 +1436,13 @@ export function createAssetPageBridge({
     const route = getState().route;
     const assetSearchSlot = root.querySelector('[data-asset-search-slot]');
     const currentAsset = normalizeAssetSymbol(route.asset || assetDataHub.state.symbol || '');
-    if (!assetSearchSlot) {
+    const isReactSearch = Boolean(
+      assetSearchSlot &&
+        (assetSearchSlot.dataset?.rwbReactAssetSearch === 'true' ||
+          assetSearchSlot.getAttribute?.('data-rwb-react-asset-search') === 'true' ||
+          assetSearchSlot.closest?.('[data-rwb-react-asset="true"]')),
+    );
+    if (!assetSearchSlot || isReactSearch) {
       assetSearch?.dispose();
       assetSearch = null;
       mountedSearchSlot = null;
@@ -1260,11 +1473,13 @@ export function createAssetPageBridge({
 
   function disposeBeforePaint(keepAssetChartAlive) {
     if (!keepAssetChartAlive) {
-      assetF9.hide();
+      hideF9View();
       assetSearch?.dispose();
       assetSearch = null;
       mountedSearchSlot = null;
-      assetChart.dispose();
+      if (!assetChart.isReactHosted?.()) {
+        assetChart.dispose();
+      }
     }
   }
 
@@ -1280,7 +1495,7 @@ export function createAssetPageBridge({
     const currentSym = normalizeAssetSymbol(getState().route?.asset || assetDataHub.state.symbol || '');
     if (isAssetPage() && root.querySelector('[data-asset-identity]') && (!sym || sym === currentSym)) {
       pendingF9Request = null;
-      assetF9.open(tab || 'overview');
+      openF9View(tab || 'overview');
       return true;
     }
     pendingF9Request = { symbol: sym, tab: tab || 'overview', ts: Date.now() };
@@ -1288,7 +1503,7 @@ export function createAssetPageBridge({
   }
 
   function cancel() {
-    assetF9.hide();
+    hideF9View();
     assetChart.cancel();
     assetDataHub.cancel();
   }
@@ -1315,7 +1530,12 @@ export function createAssetPageBridge({
       });
       return false;
     }
+    const isReactRailClick = Boolean(
+      event.target?.closest?.('[data-rwb-react-wind-rail="true"]') ||
+        event.target?.closest?.('.asset-cockpit-rail')?.querySelector?.('[data-rwb-react-wind-rail="true"]'),
+    );
     if (event.target.closest?.('[data-rwb-ob-unit-toggle]')) {
+      if (isReactRailClick) return false;
       event.preventDefault();
       persistRailObUnit(railObUnit === 'amount' ? 'lots' : 'amount');
       const page = root.querySelector('[data-asset-identity]');
@@ -1324,6 +1544,7 @@ export function createAssetPageBridge({
     }
     const railToggle = event.target.closest?.('[data-rwb-rail-layout-toggle]');
     if (railToggle) {
+      if (isReactRailClick) return false;
       event.preventDefault();
       persistRailLayoutPref(railLayoutPref === 'dual' ? 'single' : 'dual');
       const page = root.querySelector('[data-asset-identity]');
@@ -1341,6 +1562,7 @@ export function createAssetPageBridge({
     }
     const railTabBtn = event.target.closest?.('[data-rwb-rail-tab]');
     if (railTabBtn) {
+      if (isReactRailClick) return false;
       event.preventDefault();
       const nextTab = String(railTabBtn.getAttribute('data-rwb-rail-tab') || 'basic');
       if (['basic', 'capital', 'news'].includes(nextTab)) {
@@ -1387,9 +1609,10 @@ export function createAssetPageBridge({
     }
     const railF9Btn = event.target.closest?.('[data-rwb-rail-f9-tab]');
     if (railF9Btn) {
+      if (isReactRailClick) return false;
       event.preventDefault();
       const targetTab = String(railF9Btn.getAttribute('data-rwb-rail-f9-tab') || 'overview');
-      assetF9.open(targetTab);
+      openF9View(targetTab);
       return true;
     }
     if (event.target.closest?.('[data-asset-metrics-toggle]')) {
@@ -1400,7 +1623,7 @@ export function createAssetPageBridge({
       setMetricsDrawer(false);
       return true;
     }
-    if (assetChart.handle(event)) return true;
+    if (!assetChart.isReactHosted?.() && assetChart.handle(event)) return true;
     return false;
   }
 
@@ -1428,27 +1651,29 @@ export function createAssetPageBridge({
       }
     }
     if (event.key === 'Escape') {
-      const openBench = root.querySelector('[data-asset-chart-benchmark].is-open');
-      if (openBench) {
-        event.preventDefault();
-        openBench.classList.remove('is-open');
-        const panel = openBench.querySelector('[data-asset-benchmark-panel]');
-        if (panel) panel.hidden = true;
-        const trigger = openBench.querySelector('[data-asset-benchmark-toggle]');
-        trigger?.setAttribute?.('aria-expanded', 'false');
-        trigger?.focus?.();
-        return true;
-      }
-      const openAnnotate = root.querySelector('[data-asset-chart-annotate].is-open');
-      if (openAnnotate) {
-        event.preventDefault();
-        openAnnotate.classList.remove('is-open');
-        const panel = openAnnotate.querySelector('[data-asset-annotate-panel]');
-        if (panel) panel.hidden = true;
-        const trigger = openAnnotate.querySelector('[data-asset-annotate-toggle]');
-        trigger?.setAttribute?.('aria-expanded', 'false');
-        trigger?.focus?.();
-        return true;
+      if (!assetChart.isReactHosted?.()) {
+        const openBench = root.querySelector('[data-asset-chart-benchmark].is-open');
+        if (openBench) {
+          event.preventDefault();
+          openBench.classList.remove('is-open');
+          const panel = openBench.querySelector('[data-asset-benchmark-panel]');
+          if (panel) panel.hidden = true;
+          const trigger = openBench.querySelector('[data-asset-benchmark-toggle]');
+          trigger?.setAttribute?.('aria-expanded', 'false');
+          trigger?.focus?.();
+          return true;
+        }
+        const openAnnotate = root.querySelector('[data-asset-chart-annotate].is-open');
+        if (openAnnotate) {
+          event.preventDefault();
+          openAnnotate.classList.remove('is-open');
+          const panel = openAnnotate.querySelector('[data-asset-annotate-panel]');
+          if (panel) panel.hidden = true;
+          const trigger = openAnnotate.querySelector('[data-asset-annotate-toggle]');
+          trigger?.setAttribute?.('aria-expanded', 'false');
+          trigger?.focus?.();
+          return true;
+        }
       }
       const menu = event.target.closest?.('.asset-header-actions details[open]');
       if (menu) {
@@ -1478,7 +1703,10 @@ export function createAssetPageBridge({
     configureTerminal,
     setMetricsDrawer,
     mountIndicators,
+    getWindRailModel,
+    getAssetSearchModel,
     requestOpenF9,
+    getF9Props,
     refreshTheme,
     mountSearchSlot,
     disposeBeforePaint,
