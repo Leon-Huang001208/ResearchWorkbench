@@ -2788,14 +2788,15 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       if (rect && rect.width > 0) {
         const vw = view?.innerWidth || 1280;
         const vh = view?.innerHeight || 800;
-        const minW = Math.max(Math.ceil(rect.width) + 6, kind === 'multiday' ? 104 : 84);
-        menu.style.minWidth = `${minW}px`;
-        menu.style.left = `${Math.round(rect.left - 3)}px`;
-        menu.style.top = `${Math.round(rect.top - 3)}px`;
+        const baseLeft = Math.round(rect.left);
+        const baseTop = Math.round(rect.top - 3);
+        menu.style.minWidth = `${Math.ceil(rect.width)}px`;
+        menu.style.left = `${baseLeft}px`;
+        menu.style.top = `${baseTop}px`;
         const mRect = menu.getBoundingClientRect?.();
         if (mRect) {
-          let left = Math.round(rect.left - 3);
-          let top = Math.round(rect.top - 3);
+          let left = baseLeft;
+          let top = baseTop;
           if (left + mRect.width > vw - 8) left = Math.max(8, Math.round(vw - mRect.width - 8));
           if (left < 8) left = 8;
           if (top + mRect.height > vh - 8) top = Math.max(8, Math.round(vh - mRect.height - 8));
