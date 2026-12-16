@@ -5129,13 +5129,14 @@ a.rwb-wlp-feed-title:hover {
 }
 
 #app .app-shell #main .asset-search-popup {
-  padding: var(--space-1-5);
+  top: calc(100% + var(--space-1));
+  padding: var(--space-1);
   border: 0;
   border-radius: var(--radius-menu);
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
   -webkit-backdrop-filter: blur(1.125rem) saturate(1.4);
   backdrop-filter: blur(1.125rem) saturate(1.4);
-  box-shadow: var(--glass-shadow, var(--shadow-lg));
+  box-shadow: var(--glass-menu-shadow, var(--glass-shadow, var(--shadow-lg)));
 }
 
 :root[data-glass='solid'] #app .app-shell #main .asset-search-popup {

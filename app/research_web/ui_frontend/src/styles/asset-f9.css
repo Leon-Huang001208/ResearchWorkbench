@@ -1,0 +1,204 @@
+/* Native React Asset F9 Deep Data View — strictly token-clean (0 bare px > 3px, 0 bare hex) */
+
+.asset-observation-page > .rwb-f9-react-root {
+  padding-inline: 0;
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+}
+
+.rwb-f9-react-root .rwb-asset-pinned-bar.is-inline-flow {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky, 100);
+}
+
+.rwb-f9-react-root .rwb-f9-price,
+.rwb-f9-react-root .rwb-f9-delta,
+.rwb-f9-react-root .rwb-f9-kv-v,
+.rwb-f9-react-root .rwb-f9-table .is-num,
+.rwb-f9-react-root .rwb-f9-pit-kpi > strong,
+.rwb-f9-react-root .rwb-f9-pit-cap,
+.rwb-f9-react-root .rwb-f9-pit-pat-meta,
+.rwb-f9-react-root .rwb-f9-res-score,
+.rwb-f9-react-root .rwb-f9-res-spec-val,
+.rwb-f9-react-root .rwb-f9-star-cnt,
+.rwb-f9-react-root .rwb-f9-badge {
+  font-family: var(--font-num, var(--font-sans));
+  font-variant-numeric: tabular-nums;
+}
+
+.rwb-f9-react-root .rwb-f9-table .is-num {
+  text-align: right;
+  font-weight: var(--weight-normal);
+}
+
+.rwb-f9-react-root .rwb-f9-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--line);
+}
+
+.rwb-f9-react-root .rwb-f9-table tbody tr:hover {
+  background: var(--hover);
+}
+
+.rwb-f9-react-root .rwb-f9-tab {
+  align-items: baseline;
+  border-bottom: 0;
+}
+
+.rwb-f9-react-root .rwb-f9-tab.is-active {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+/* Zero outer borders / zero left accent stripes on PIT & F9 panels (L0 canvas + L1 well) */
+.rwb-f9-react-root .rwb-f9-chart {
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+}
+
+.rwb-f9-react-root .rwb-f9-pit-card,
+.rwb-f9-react-root .rwb-f9-pit-plan,
+.rwb-f9-react-root .rwb-f9-pit-kpi,
+.rwb-f9-react-root .rwb-f9-pit-pat {
+  border: 0;
+  border-left: 0;
+  background: var(--color-well);
+}
+
+.rwb-f9-react-root .rwb-f9-pit-pat.is-warn {
+  background: var(--color-warning-bg);
+}
+
+.rwb-f9-react-root .rwb-f9-ops-item,
+.rwb-f9-react-root .rwb-f9-ops-card {
+  border: 0;
+  border-left: 0;
+  background: var(--color-well);
+}
+
+.rwb-f9-react-root .rwb-f9-star-pop {
+  border: 0;
+  border-radius: var(--radius-menu);
+  padding: var(--space-1-5);
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  box-shadow: var(--glass-menu-shadow, var(--shadow-lg));
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+}
+
+.rwb-f9-react-root .rwb-f9-star-create input {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--color-well);
+  padding: var(--space-1-5) var(--space-2);
+}
+
+.rwb-f9-react-root .rwb-f9-star-item {
+  border-radius: var(--radius-sm);
+}
+
+.rwb-f9-react-root .rwb-f9-star-chk {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+}
+
+.rwb-f9-react-root .rwb-f9-star-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.rwb-f9-react-root .rwb-f9-star-btn .rwb-icon,
+.rwb-f9-react-root .rwb-f9-deep-btn .rwb-icon,
+.rwb-f9-react-root .rwb-f9-ai-tile .rwb-icon {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex-shrink: 0;
+}
+
+/* Compact crafted TightSelect inside F9 section heads */
+.rwb-f9-react-root .rwb-f9-period-select {
+  min-width: 6.5rem;
+}
+
+.rwb-f9-react-root .rwb-f9-period-select .rwb-sp-dropdown-trigger {
+  min-height: 1.75rem;
+  padding: var(--space-0-5) var(--space-2);
+  font-size: var(--text-sm);
+  background: transparent;
+}
+
+.rwb-f9-react-root .rwb-f9-period-select .rwb-sp-dropdown-trigger:hover {
+  background: var(--hover);
+}
+
+.rwb-f9-react-root .rwb-f9-sub-head-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+/* 7D Resonance GlassModal adjustments */
+.rwb-f9-res-modal .rwb-modal-body {
+  display: grid;
+  gap: var(--space-3-5);
+}
+
+.rwb-f9-res-modal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rwb-f9-res-modal .rwb-f9-res-score.tone-up,
+.rwb-f9-res-modal .rwb-f9-res-status.tone-up {
+  color: var(--color-up);
+}
+
+.rwb-f9-res-modal .rwb-f9-res-score.tone-down,
+.rwb-f9-res-modal .rwb-f9-res-status.tone-down {
+  color: var(--color-down);
+}
+
+.rwb-f9-res-modal .rwb-f9-res-bar > i.tone-up {
+  background: var(--color-up);
+}
+
+.rwb-f9-res-modal .rwb-f9-res-bar > i.tone-down {
+  background: var(--color-down);
+}
+
+.rwb-f9-react-root .rwb-f9-chart-legend i {
+  border-radius: 2px;
+}
+
+.rwb-f9-react-root .rwb-f9-chart-legend i.is-lend,
+.rwb-f9-react-root .rwb-f9-chart-legend i.is-fin,
+.rwb-f9-react-root .rwb-f9-chart-legend i.is-roe {
+  border-radius: 2px;
+}
+
+/* Dual-track reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .rwb-f9-react-root *,
+  .rwb-f9-res-modal * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+:root[data-motion='reduced'] .rwb-f9-react-root *,
+:root[data-motion='reduced'] .rwb-f9-res-modal * {
+  animation: none !important;
+  transition: none !important;
+}

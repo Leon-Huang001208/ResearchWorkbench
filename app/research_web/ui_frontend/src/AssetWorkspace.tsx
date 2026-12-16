@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Badge, Button, GlassCard, GlassModal, GlassSurface, RefreshButton, StateView, StatusBanner, type Tone } from './components';
 import { StockValuation, type ValuationController } from './StockValuation';
+import { AssetF9View } from './AssetF9View';
 import { ShellIcon } from './icons';
 import { AssetChartTerminal } from './AssetChartTerminal';
 import { KlineOverlayToolbar, StockResonancePanel } from './StockResonancePanel';
+import { AssetWindRail, AssetWindRailHeadTools, AssetWindRailLiveStamp } from './AssetWindRail';
+import { AssetSearchBox } from './AssetSearchBox';
 import type {
   AssetTopicBlock,
   AssetWorkspaceProps,
@@ -1254,6 +1257,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
     observationId = '',
     activeTopic,
     title,
+    f9,
     notices = [],
     loading = false,
     error = null,
@@ -1268,6 +1272,8 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
     watchlistPreview = null,
     quoteMetrics = [],
     windMetrics = [],
+    windRail = null,
+    assetSearch = null,
     terminalSnapshot = null,
     topicTabs,
     topicBlocks = [],
@@ -2089,10 +2095,21 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
               <p className="asset-landing-subtitle">
                 个股 · 指数 · ETF · 基金 · 债券 · 商品，一页直达 K 线看盘与 F9 深研
               </p>
-              <div
+              <AssetSearchBox
                 className="asset-landing-search"
-                data-asset-search-slot=""
-                data-placeholder="输入代码 / 简称 / 简拼，如 600519、沪深300、510300"
+                accountNamespace={accountNamespace}
+                currentAsset={symbol}
+                multiAsset
+                placeholder="输入代码 / 简称 / 简拼，如 600519、沪深300、510300"
+                searchAssets={assetSearch?.searchAssets}
+                searchLocalCatalog={assetSearch?.searchLocalCatalog}
+                onSelect={(item) => {
+                  if (assetSearch?.onSelect) {
+                    void assetSearch.onSelect(item);
+                  } else {
+                    navigateToStock(item.asset);
+                  }
+                }}
               />
               <div className="asset-search-kbd-hint" aria-hidden="true">
                 <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
@@ -2185,10 +2202,21 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
             <a href="#/assets" className="asset-subnav-tab is-active">自选</a>
             <a href="#/assets/search" className="asset-subnav-tab">搜索</a>
           </nav>
-          <div
+          <AssetSearchBox
             className="asset-subnav-search"
-            data-asset-search-slot=""
-            data-placeholder="搜索代码 / 简称 / 简拼"
+            accountNamespace={accountNamespace}
+            currentAsset={symbol}
+            multiAsset
+            placeholder="搜索代码 / 简称 / 简拼"
+            searchAssets={assetSearch?.searchAssets}
+            searchLocalCatalog={assetSearch?.searchLocalCatalog}
+            onSelect={(item) => {
+              if (assetSearch?.onSelect) {
+                void assetSearch.onSelect(item);
+              } else {
+                navigateToStock(item.asset);
+              }
+            }}
           />
         </div>
 
@@ -3081,6 +3109,13 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
       data-asset-view={activeTopic}
       data-observation-id={observationId}
     >
+      {f9 !== null ? (
+        <AssetF9View
+          symbol={symbol}
+          assetType={assetType}
+          {...(f9 || {})}
+        />
+      ) : null}
       <form className="asset-select-form" data-asset-select="" hidden>
         <input type="hidden" name="asset" defaultValue={symbol} />
         <input type="hidden" name="asset_type" defaultValue={assetType} />
@@ -3270,16 +3305,21 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
               {error}
             </StatusBanner>
           ) : null}
-          <div className={`asset-wind-cockpit${terminalSnapshot || quoteMetrics.length > 0 || windMetrics.length > 0 ? ' has-rail' : ''}`}>
+          <div
+            className={`asset-wind-cockpit${terminalSnapshot || windRail || quoteMetrics.length > 0 || windMetrics.length > 0 ? ' has-rail' : ''}${terminalSnapshot && windRail?.vm ? (windRail.isDual ? ' rwb-rail-dual' : ' rwb-rail-single') : ''}`}
+          >
             <GlassSurface className="rwb-card asset-chart-card asset-cockpit-main">
               <KlineOverlayToolbar symbol={symbol} />
               <div className="asset-chart-slot" data-asset-chart-slot="">
-                <AssetChartTerminal controller={chartController} />
+                {chartController ? <AssetChartTerminal controller={chartController} /> : null}
               </div>
             </GlassSurface>
 
-            {terminalSnapshot || quoteMetrics.length > 0 || windMetrics.length > 0 ? (
-              <GlassSurface className="rwb-card asset-cockpit-rail" aria-label="标的报价与基本面概览">
+            {terminalSnapshot || windRail || quoteMetrics.length > 0 || windMetrics.length > 0 ? (
+              <GlassSurface
+                className={`rwb-card asset-cockpit-rail${terminalSnapshot && windRail?.vm ? ` rwb-has-wind-rail ${windRail.isDual ? 'is-dual' : 'is-single'}` : ''}`}
+                aria-label="标的报价与基本面概览"
+              >
                 {terminalSnapshot ? (
                   <>
                     <div className="asset-rail-hero">
@@ -3308,119 +3348,150 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                         <div className="asset-rail-meta-stamp">
                           {terminalSnapshot.marketStamp ? <span>{terminalSnapshot.marketStamp}</span> : null}
                           {terminalSnapshot.quoteDate ? <span>{terminalSnapshot.quoteDate}</span> : null}
+                          {windRail?.vm ? (
+                            <AssetWindRailLiveStamp
+                              liveTime={windRail.vm.liveTime}
+                              tradingStatus={windRail.vm.tradingStatus}
+                            />
+                          ) : null}
                         </div>
                         {detailActionControls}
+                        {windRail?.vm ? (
+                          <AssetWindRailHeadTools
+                            badges={windRail.vm.badges}
+                            isDual={windRail.isDual}
+                            wideViewport={windRail.wideViewport}
+                            onToggleLayout={windRail.onToggleLayout}
+                          />
+                        ) : null}
                       </div>
                     </div>
 
-                    {terminalSnapshot.returns?.length ? (
-                      <div className="asset-rail-section asset-rail-returns" aria-label="区间涨跌幅">
-                        {terminalSnapshot.returns.map((item) => (
-                          <div key={item.label} className="asset-rail-return-cell">
-                            <span className="asset-rail-k">{item.label}</span>
-                            <strong
-                              className={`asset-rail-v${item.tone && item.tone !== 'flat' ? ` tone-${item.tone}` : ''}`}
-                            >
-                              {item.value}
-                            </strong>
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
-
-                    {terminalSnapshot.quoteCells?.length ? (
-                      <div className="asset-rail-section asset-rail-kv" aria-label="盘口与行情指标">
-                        {terminalSnapshot.quoteCells.map((cell) => (
-                          <div key={cell.label} className="asset-rail-kv-row">
-                            <span className="asset-rail-k">{cell.label}</span>
-                            <strong
-                              className={`asset-rail-v${cell.tone && cell.tone !== 'flat' ? ` tone-${cell.tone}` : ''}`}
-                            >
-                              {cell.value}
-                            </strong>
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
-
-                    {terminalSnapshot.financialMatrix ? (
-                      <div className="asset-rail-section asset-rail-fin" aria-label="核心财务摘要">
-                        <div className="asset-rail-sec-head">
-                          <span>财务摘要</span>
-                          <button
-                            type="button"
-                            className="asset-rail-link"
-                            onClick={() => {
-                              if (onSelectTopic) onSelectTopic('financials');
-                              else {
-                                const finTab = topicTabs.find((t) => t.id === 'financials');
-                                if (finTab?.href && globalThis.location) globalThis.location.hash = finTab.href;
-                              }
-                            }}
-                          >
-                            明细 ↗
-                          </button>
-                        </div>
-                        <table className="asset-rail-fin-table">
-                          <thead>
-                            <tr>
-                              <th scope="col">指标</th>
-                              {terminalSnapshot.financialMatrix.periods.map((p) => (
-                                <th key={p} scope="col">{p}</th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {terminalSnapshot.financialMatrix.rows.map((row) => (
-                              <tr key={row.label}>
-                                <td>{row.label}</td>
-                                {row.values.map((val, idx) => (
-                                  <td key={`${row.label}-${idx}`}>{val}</td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-
-                        {terminalSnapshot.miniBars?.length ? (
-                          <div className="asset-rail-bars-wrap">
-                            <div className="asset-rail-bars-legend">
-                              <span className="legend-rev">营业总收入</span>
-                              <span className="legend-profit">归母净利润</span>
-                            </div>
-                            <div className="asset-rail-bars" role="img" aria-label="近六期营收与净利润趋势">
-                              {terminalSnapshot.miniBars.map((bar) => (
-                                <div
-                                  key={bar.label}
-                                  className="asset-rail-bar-col"
-                                  data-tooltip={`${bar.label}｜营收 ${bar.revenueText}｜归母净利 ${bar.profitText}`}
+                    {windRail?.vm ? (
+                      <AssetWindRail
+                        vm={windRail.vm}
+                        isDual={windRail.isDual}
+                        layoutPref={windRail.layoutPref}
+                        activeTab={windRail.activeTab}
+                        loadingTab={windRail.loadingTab}
+                        orderBookUnit={windRail.orderBookUnit}
+                        onToggleOrderBookUnit={windRail.onToggleOrderBookUnit}
+                        onSelectTab={windRail.onSelectTab}
+                        onOpenF9={windRail.onOpenF9}
+                        onNewsClick={windRail.onNewsClick}
+                      />
+                    ) : (
+                      <>
+                        {terminalSnapshot.returns?.length ? (
+                          <div className="asset-rail-section asset-rail-returns" aria-label="区间涨跌幅">
+                            {terminalSnapshot.returns.map((item) => (
+                              <div key={item.label} className="asset-rail-return-cell">
+                                <span className="asset-rail-k">{item.label}</span>
+                                <strong
+                                  className={`asset-rail-v${item.tone && item.tone !== 'flat' ? ` tone-${item.tone}` : ''}`}
                                 >
-                                  <div className="asset-rail-bar-pair">
-                                    <span className="asset-bar-rev" style={{ height: `${bar.revPct}%` }} />
-                                    <span
-                                      className={`asset-bar-profit${bar.profitNegative ? ' is-neg' : ''}`}
-                                      style={{ height: `${bar.profitPct}%` }}
-                                    />
-                                  </div>
-                                  <span className="asset-rail-bar-lbl">{bar.label}</span>
-                                </div>
-                              ))}
-                            </div>
+                                  {item.value}
+                                </strong>
+                              </div>
+                            ))}
                           </div>
                         ) : null}
-                      </div>
-                    ) : null}
 
-                    {terminalSnapshot.profileRows?.length ? (
-                      <div className="asset-rail-section asset-rail-profile" aria-label="公司概况">
-                        {terminalSnapshot.profileRows.map((row) => (
-                          <div key={row.label} className="asset-rail-profile-row">
-                            <span className="asset-rail-k">{row.label}</span>
-                            <span className="asset-rail-pv" data-tooltip={row.value}>{row.value}</span>
+                        {terminalSnapshot.quoteCells?.length ? (
+                          <div className="asset-rail-section asset-rail-kv" aria-label="盘口与行情指标">
+                            {terminalSnapshot.quoteCells.map((cell) => (
+                              <div key={cell.label} className="asset-rail-kv-row">
+                                <span className="asset-rail-k">{cell.label}</span>
+                                <strong
+                                  className={`asset-rail-v${cell.tone && cell.tone !== 'flat' ? ` tone-${cell.tone}` : ''}`}
+                                >
+                                  {cell.value}
+                                </strong>
+                              </div>
+                            ))}
                           </div>
-                        ))}
-                      </div>
-                    ) : null}
+                        ) : null}
+
+                        {terminalSnapshot.financialMatrix ? (
+                          <div className="asset-rail-section asset-rail-fin" aria-label="核心财务摘要">
+                            <div className="asset-rail-sec-head">
+                              <span>财务摘要</span>
+                              <button
+                                type="button"
+                                className="asset-rail-link"
+                                onClick={() => {
+                                  if (onSelectTopic) onSelectTopic('financials');
+                                  else {
+                                    const finTab = topicTabs.find((t) => t.id === 'financials');
+                                    if (finTab?.href && globalThis.location) globalThis.location.hash = finTab.href;
+                                  }
+                                }}
+                              >
+                                明细 ↗
+                              </button>
+                            </div>
+                            <table className="asset-rail-fin-table">
+                              <thead>
+                                <tr>
+                                  <th scope="col">指标</th>
+                                  {terminalSnapshot.financialMatrix.periods.map((p) => (
+                                    <th key={p} scope="col">{p}</th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {terminalSnapshot.financialMatrix.rows.map((row) => (
+                                  <tr key={row.label}>
+                                    <td>{row.label}</td>
+                                    {row.values.map((val, idx) => (
+                                      <td key={`${row.label}-${idx}`}>{val}</td>
+                                    ))}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+
+                            {terminalSnapshot.miniBars?.length ? (
+                              <div className="asset-rail-bars-wrap">
+                                <div className="asset-rail-bars-legend">
+                                  <span className="legend-rev">营业总收入</span>
+                                  <span className="legend-profit">归母净利润</span>
+                                </div>
+                                <div className="asset-rail-bars" role="img" aria-label="近六期营收与净利润趋势">
+                                  {terminalSnapshot.miniBars.map((bar) => (
+                                    <div
+                                      key={bar.label}
+                                      className="asset-rail-bar-col"
+                                      data-tooltip={`${bar.label}｜营收 ${bar.revenueText}｜归母净利 ${bar.profitText}`}
+                                    >
+                                      <div className="asset-rail-bar-pair">
+                                        <span className="asset-bar-rev" style={{ height: `${bar.revPct}%` }} />
+                                        <span
+                                          className={`asset-bar-profit${bar.profitNegative ? ' is-neg' : ''}`}
+                                          style={{ height: `${bar.profitPct}%` }}
+                                        />
+                                      </div>
+                                      <span className="asset-rail-bar-lbl">{bar.label}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : null}
+
+                        {terminalSnapshot.profileRows?.length ? (
+                          <div className="asset-rail-section asset-rail-profile" aria-label="公司概况">
+                            {terminalSnapshot.profileRows.map((row) => (
+                              <div key={row.label} className="asset-rail-profile-row">
+                                <span className="asset-rail-k">{row.label}</span>
+                                <span className="asset-rail-pv" data-tooltip={row.value}>{row.value}</span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
+                      </>
+                    )}
                   </>
                 ) : (
                   <div className="asset-rail-section asset-rail-kv">
