@@ -12737,9 +12737,13 @@ Classes:
   - methods: public
 - `AccountStore`
   - One server's private account database; never stores research transcripts.
-  - methods: __init__, _identity, _failed, _prepare_root, _validate_paths, _connection, _rollback, _now, _find, create_user, set_email, list_users, get_user, _governance_from_row, get_user_governance, list_governance_map, update_user_governance, touch_last_active, delete_user, _revoke_oauth, set_enabled, reset_password, change_password, active_session_count, active_session_counts, revoke_all_sessions, revoke_other_sessions, clear_login_failures, _bucket, _token_hash, _verify, login, authenticate, logout
+  - methods: __init__, _identity, _failed, _prepare_root, _validate_paths, _connection, _rollback, _now, _find, create_user, set_email, list_users, get_user, _governance_from_row, get_user_governance, list_governance_map, update_user_governance, touch_last_active, delete_user, _revoke_oauth, set_enabled, reset_password, change_password, active_session_count, active_session_counts, revoke_all_sessions, revoke_other_sessions, touch_session, list_sessions, revoke_session, clear_login_failures, _bucket, _token_hash, _verify, login, authenticate, logout
 
 Functions:
+- `parse_user_agent_device`
+  - Derive a safe, non-sensitive display label and device type from User-Agent.
+- `_clean_device_label`
+- `_clean_device_type`
 - `_username`
 - `_email`
 - `_password`
@@ -12806,17 +12810,21 @@ Classes:
   - Stable, non-secret local bridge failure.
   - methods: __init__
 - `_PendingJob`
+- `_DeviceBridgeState`
+  - methods: is_live, execution_identity, public_status
 - `_UserBridgeState`
-  - methods: is_live, public_status
+  - methods: queue, in_flight, live_devices, public_status
 - `LocalDataBridgeBroker`
-  - In-memory per-user long-poll job dispatcher for local workstation DataHubs.
-  - methods: __init__, _state_unlocked, _fail_all_unlocked, status, poll, _handoff, _pop_live_job_unlocked, confirm, submit_result, disconnect, personal_binding, dispatch, call_reports_task
+  - In-memory per-user multi-device long-poll job dispatcher for local workstation DataHubs.
+  - methods: __init__, _state_unlocked, _fail_device_unlocked, _fail_personal_jobs_unlocked, _prune_expired_unlocked, status, poll, _handoff, _pop_live_job_unlocked, confirm, submit_result, disconnect, _personal_device_unlocked, personal_binding, _select_device_unlocked, dispatch, dispatch_with_device, call_reports_task
 
 Functions:
 - `_validate_client_id`
 - `_validate_sources`
 - `_validate_platform`
 - `_validate_mode`
+- `_validate_device_name`
+- `_validate_device_role`
 - `_validate_reports_root_name`
 - `_sanitize_cache_stats`
 - `_validate_client_version`
@@ -12935,6 +12943,7 @@ Classes:
 - `CreateMCPToken`
 - `PersonalValuationBody`
 - `DataBridgePollBody`
+- `DataBridgeTargetBody`
 - `DataBridgeConfirmBody`
 - `DataBridgeResultBody`
 - `DataBridgeDisconnectBody`
@@ -30872,6 +30881,8 @@ Functions:
 - `load_local_env_file`
   - Load simple KEY=VALUE lines from user-local env and optional bundle preset.
 - `_platform_name`
+- `_default_device_name`
+- `_default_device_role`
 - `_default_client_id`
 - `_module_available`
 - `_rwb_available`

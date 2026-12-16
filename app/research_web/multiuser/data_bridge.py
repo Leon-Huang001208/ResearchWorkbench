@@ -35,13 +35,16 @@ BRIDGE_MAX_PENDING_PER_USER = 4
 PERSONAL_LIMIT_PER_MINUTE = 10
 BRIDGE_MAX_SOURCES = 128
 BRIDGE_MAX_PAYLOAD_BYTES = 24 * 1024 * 1024
+MAX_DEVICES_PER_USER = 8
 
 _CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9._-]{4,80}\Z", re.ASCII)
 _SOURCE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z", re.ASCII)
 _PLATFORM_ALLOWED = frozenset({"darwin", "windows", "linux"})
 _MODE_ALLOWED = frozenset({"rwb", "standalone"})
+_DEVICE_ROLE_ALLOWED = frozenset({"primary", "data", "compute"})
 LOCAL_REPORTS_ERROR_STATUS: dict[str, int] = {
     "local_data_bridge_offline": 409,
+    "bridge_device_offline": 409,
     "reports_dir_not_mounted": 400,
     "unsupported_extension": 400,
     "invalid_bridge_query": 400,
@@ -96,6 +99,28 @@ def _validate_mode(value: str) -> str:
     return normalized
 
 
+def _validate_device_name(value: str | None, fallback: str) -> str:
+    if value is None:
+        return fallback[:64]
+    if not isinstance(value, str):
+        raise DataBridgeError("invalid_bridge_device_name", 400)
+    cleaned = "".join(ch for ch in value.strip() if ord(ch) >= 32 and ord(ch) != 127)[:64].strip()
+    return cleaned or fallback[:64]
+
+
+def _validate_device_role(value: str | None) -> str:
+    if value is None:
+        return "data"
+    if not isinstance(value, str):
+        raise DataBridgeError("invalid_bridge_device_role", 400)
+    normalized = value.strip().lower()
+    if not normalized:
+        return "data"
+    if normalized not in _DEVICE_ROLE_ALLOWED:
+        raise DataBridgeError("invalid_bridge_device_role", 400)
+    return normalized
+
+
 def _validate_reports_root_name(value: str | None) -> str | None:
     if value is None:
         return None
@@ -136,7 +161,7 @@ def _sanitize_cache_stats(value: Any) -> dict[str, int] | None:
     return out or None
 
 
-BRIDGE_LATEST_VERSION = "2.3.0"
+BRIDGE_LATEST_VERSION = "2.4.0"
 _PERSONAL_ERRORS = {
     "permission_denied": 403,
     "quota_exceeded": 429,
@@ -176,9 +201,10 @@ def _is_update_available(client_version: str | None) -> bool:
 
 
 @dataclass
-class _UserBridgeState:
-    user_id: str
-    client_id: str = ""
+class _DeviceBridgeState:
+    client_id: str
+    device_name: str = ""
+    device_role: str = "data"
     grant_id: str = ""
     generation: object = field(default_factory=object)
     client_version: str | None = None
@@ -194,10 +220,6 @@ class _UserBridgeState:
     queue: deque[_PendingJob] = field(default_factory=deque)
     in_flight: dict[str, _PendingJob] = field(default_factory=dict)
     wakeup: asyncio.Event = field(default_factory=asyncio.Event)
-    # Per user, across device changes. Never store symbols, tokens or result data here.
-    personal_starts: deque[float] = field(
-        default_factory=lambda: deque(maxlen=PERSONAL_LIMIT_PER_MINUTE)
-    )
 
     def is_live(self, now_monotonic: float | None = None) -> bool:
         now = time.monotonic() if now_monotonic is None else now_monotonic
@@ -207,6 +229,14 @@ class _UserBridgeState:
             and (now - self.last_seen_monotonic) <= BRIDGE_HEARTBEAT_TTL_SECONDS
         )
 
+    def execution_identity(self) -> dict[str, str]:
+        return {
+            "client_id": self.client_id,
+            "device_name": self.device_name or self.client_id,
+            "device_role": self.device_role,
+            "host_platform": self.host_platform,
+        }
+
     def public_status(self, now_monotonic: float | None = None) -> dict[str, Any]:
         live = self.is_live(now_monotonic)
         mounted = bool(self.reports_mounted) if live else False
@@ -214,6 +244,8 @@ class _UserBridgeState:
         return {
             "connected": live,
             "client_id": self.client_id if live else None,
+            "device_name": (self.device_name or self.client_id) if live else None,
+            "device_role": self.device_role if live else None,
             "client_version": version,
             "latest_version": BRIDGE_LATEST_VERSION,
             "update_available": _is_update_available(version) if live else False,
@@ -224,11 +256,95 @@ class _UserBridgeState:
             "reports_mounted": mounted,
             "reports_root_name": self.reports_root_name if mounted else None,
             "last_seen_at": self.last_seen_epoch if live else None,
+            "pending_jobs": (len(self.queue) + len(self.in_flight)) if live else 0,
+        }
+
+
+@dataclass
+class _UserBridgeState:
+    user_id: str
+    devices: dict[str, _DeviceBridgeState] = field(default_factory=dict)
+    active_personal_client_id: str = ""
+    # Per user, across device changes. Never store symbols, tokens or result data here.
+    personal_starts: deque[float] = field(
+        default_factory=lambda: deque(maxlen=PERSONAL_LIMIT_PER_MINUTE)
+    )
+
+    @property
+    def queue(self) -> list[_PendingJob]:
+        items: list[_PendingJob] = []
+        for dev in self.devices.values():
+            items.extend(dev.queue)
+        return items
+
+    @property
+    def in_flight(self) -> dict[str, _PendingJob]:
+        merged: dict[str, _PendingJob] = {}
+        for dev in self.devices.values():
+            merged.update(dev.in_flight)
+        return merged
+
+    def live_devices(self, now_monotonic: float | None = None) -> list[_DeviceBridgeState]:
+        now = time.monotonic() if now_monotonic is None else now_monotonic
+        live = [dev for dev in self.devices.values() if dev.is_live(now)]
+        live.sort(
+            key=lambda d: (
+                0 if d.device_role == "primary" else 1,
+                -d.last_seen_monotonic,
+                d.client_id,
+            )
+        )
+        return live
+
+    def public_status(self, now_monotonic: float | None = None) -> dict[str, Any]:
+        now = time.monotonic() if now_monotonic is None else now_monotonic
+        live = self.live_devices(now)
+        if not live:
+            return {
+                "connected": False,
+                "device_count": 0,
+                "primary_client_id": None,
+                "client_id": None,
+                "device_name": None,
+                "device_role": None,
+                "client_version": None,
+                "latest_version": BRIDGE_LATEST_VERSION,
+                "update_available": False,
+                "host_platform": None,
+                "mode": None,
+                "sources": [],
+                "cache_stats": None,
+                "reports_mounted": False,
+                "reports_root_name": None,
+                "last_seen_at": None,
+                "devices": [],
+            }
+        primary = live[0]
+        all_sources = list(dict.fromkeys(src for dev in live for src in dev.sources))
+        reports_dev = next((dev for dev in live if dev.reports_mounted), None)
+        return {
+            "connected": True,
+            "device_count": len(live),
+            "primary_client_id": primary.client_id,
+            "client_id": primary.client_id,
+            "device_name": primary.device_name or primary.client_id,
+            "device_role": primary.device_role,
+            "client_version": primary.client_version,
+            "latest_version": BRIDGE_LATEST_VERSION,
+            "update_available": any(_is_update_available(dev.client_version) for dev in live),
+            "host_platform": primary.host_platform,
+            "mode": primary.mode,
+            "sources": all_sources,
+            "cache_stats": dict(primary.cache_stats) if primary.cache_stats else None,
+            "reports_mounted": reports_dev is not None,
+            "reports_root_name": reports_dev.reports_root_name if reports_dev else None,
+            "last_seen_at": max(dev.last_seen_epoch for dev in live),
+            "devices": [dev.public_status(now) for dev in live],
         }
 
 
 class LocalDataBridgeBroker:
-    """In-memory per-user long-poll job dispatcher for local workstation DataHubs."""
+    """In-memory per-user multi-device long-poll job dispatcher for local workstation DataHubs."""
 
     def __init__(self) -> None:
         self._users: dict[str, _UserBridgeState] = {}
@@ -241,37 +357,62 @@ class LocalDataBridgeBroker:
             self._users[user_id] = state
         return state
 
-    def _fail_all_unlocked(self, state: _UserBridgeState, code: str) -> None:
-        while state.queue:
-            job = state.queue.popleft()
+    @staticmethod
+    def _fail_device_unlocked(dev: _DeviceBridgeState, code: str) -> None:
+        while dev.queue:
+            job = dev.queue.popleft()
             if not job.future.done():
                 job.future.set_exception(DataBridgeError(code, 503))
-        for job in list(state.in_flight.values()):
+        for job in list(dev.in_flight.values()):
             if not job.future.done():
                 job.future.set_exception(DataBridgeError(code, 503))
-        state.in_flight.clear()
+        dev.in_flight.clear()
+
+    @staticmethod
+    def _fail_personal_jobs_unlocked(
+        state: _UserBridgeState, code: str, *, exclude_client_id: str | None = None
+    ) -> None:
+        for cid, dev in state.devices.items():
+            if exclude_client_id is not None and cid == exclude_client_id:
+                continue
+            remaining: deque[_PendingJob] = deque()
+            while dev.queue:
+                job = dev.queue.popleft()
+                if job.authorize is not None:
+                    if not job.future.done():
+                        job.future.set_exception(DataBridgeError(code, 503))
+                else:
+                    remaining.append(job)
+            dev.queue = remaining
+            for job_id, job in list(dev.in_flight.items()):
+                if job.authorize is not None:
+                    dev.in_flight.pop(job_id, None)
+                    if not job.future.done():
+                        job.future.set_exception(DataBridgeError(code, 503))
+
+    def _prune_expired_unlocked(
+        self, state: _UserBridgeState, now_monotonic: float | None = None
+    ) -> None:
+        now = time.monotonic() if now_monotonic is None else now_monotonic
+        for dev in list(state.devices.values()):
+            if dev.connected and not dev.is_live(now):
+                dev.connected = False
+                self._fail_device_unlocked(dev, "local_data_bridge_offline")
+                if state.active_personal_client_id == dev.client_id:
+                    state.active_personal_client_id = ""
+        if len(state.devices) > MAX_DEVICES_PER_USER * 2:
+            offline_ids = [
+                cid for cid, dev in state.devices.items() if not dev.connected and not dev.in_flight
+            ]
+            for cid in offline_ids:
+                state.devices.pop(cid, None)
 
     async def status(self, user_id: str) -> dict[str, Any]:
         async with self._lock:
             state = self._users.get(user_id)
             if state is None:
-                return {
-                    "connected": False,
-                    "client_id": None,
-                    "client_version": None,
-                    "latest_version": BRIDGE_LATEST_VERSION,
-                    "update_available": False,
-                    "host_platform": None,
-                    "mode": None,
-                    "sources": [],
-                    "cache_stats": None,
-                    "reports_mounted": False,
-                    "reports_root_name": None,
-                    "last_seen_at": None,
-                }
-            if state.connected and not state.is_live():
-                state.connected = False
-                self._fail_all_unlocked(state, "local_data_bridge_offline")
+                return _UserBridgeState(user_id=user_id).public_status()
+            self._prune_expired_unlocked(state)
             return state.public_status()
 
     async def poll(
@@ -288,6 +429,8 @@ class LocalDataBridgeBroker:
         reports_root_name: str | None = None,
         client_version: str | None = None,
         grant_id: str = "",
+        device_name: str | None = None,
+        device_role: str | None = None,
     ) -> dict[str, Any] | None:
         clean_client = _validate_client_id(client_id)
         clean_platform = _validate_platform(host_platform)
@@ -295,6 +438,8 @@ class LocalDataBridgeBroker:
         clean_sources = _validate_sources(sources)
         clean_cache = _sanitize_cache_stats(cache_stats)
         clean_version = _validate_client_version(client_version)
+        clean_name = _validate_device_name(device_name, clean_client)
+        clean_role = _validate_device_role(device_role)
         mounted_flag = bool(reports_mounted)
         clean_reports_root = (
             _validate_reports_root_name(reports_root_name) if mounted_flag else None
@@ -303,38 +448,72 @@ class LocalDataBridgeBroker:
 
         async with self._lock:
             state = self._state_unlocked(user_id)
-            if state.client_id and (
-                not state.is_live()
-                or state.client_id != clean_client
-                or state.grant_id != grant_id
-                or state.client_version != clean_version
-                or ("wind" in state.sources and "wind" not in clean_sources)
-            ):
-                self._fail_all_unlocked(state, "local_data_bridge_reconnected")
-                state.wakeup.set()
-                state.wakeup = asyncio.Event()
-                state.generation = object()
-            generation = state.generation
-            state.grant_id = grant_id
-            state.client_id = clean_client
-            state.client_version = clean_version
-            state.host_platform = clean_platform
-            state.mode = clean_mode
-            state.sources = clean_sources
-            state.reports_mounted = mounted_flag
-            state.reports_root_name = clean_reports_root
+            now_mono = time.monotonic()
+            self._prune_expired_unlocked(state, now_mono)
+            dev = state.devices.get(clean_client)
+            if dev is None:
+                live = state.live_devices(now_mono)
+                if len(live) >= MAX_DEVICES_PER_USER:
+                    raise DataBridgeError("bridge_device_limit_reached", 409)
+                dev = _DeviceBridgeState(
+                    client_id=clean_client,
+                    device_name=clean_name,
+                    device_role=clean_role,
+                )
+                state.devices[clean_client] = dev
+                # Fail closed any pending personal_valuation job on another device when
+                # another device joins for the same user, never reassigning personal jobs.
+                self._fail_personal_jobs_unlocked(
+                    state, "local_data_bridge_reconnected", exclude_client_id=clean_client
+                )
+                if "wind" in clean_sources:
+                    state.active_personal_client_id = clean_client
+            else:
+                was_live = dev.is_live(now_mono)
+                if not was_live and len(state.live_devices(now_mono)) >= MAX_DEVICES_PER_USER:
+                    raise DataBridgeError("bridge_device_limit_reached", 409)
+                if (
+                    not was_live
+                    or dev.grant_id != grant_id
+                    or dev.client_version != clean_version
+                    or ("wind" in dev.sources and "wind" not in clean_sources)
+                ):
+                    self._fail_device_unlocked(dev, "local_data_bridge_reconnected")
+                    dev.wakeup.set()
+                    dev.wakeup = asyncio.Event()
+                    dev.generation = object()
+                if "wind" in clean_sources and state.active_personal_client_id != clean_client:
+                    self._fail_personal_jobs_unlocked(
+                        state, "local_data_bridge_reconnected", exclude_client_id=clean_client
+                    )
+                    state.active_personal_client_id = clean_client
+                elif (
+                    "wind" not in clean_sources and state.active_personal_client_id == clean_client
+                ):
+                    state.active_personal_client_id = ""
+
+            generation = dev.generation
+            dev.device_name = clean_name
+            dev.device_role = clean_role
+            dev.grant_id = grant_id
+            dev.client_version = clean_version
+            dev.host_platform = clean_platform
+            dev.mode = clean_mode
+            dev.sources = clean_sources
+            dev.reports_mounted = mounted_flag
+            dev.reports_root_name = clean_reports_root
             if clean_cache is not None:
-                state.cache_stats = clean_cache
-            state.connected = True
-            state.last_seen_monotonic = time.monotonic()
-            state.last_seen_epoch = time.time()
-            job = self._pop_live_job_unlocked(state)
-            event = state.wakeup
+                dev.cache_stats = clean_cache
+            dev.connected = True
+            dev.last_seen_monotonic = now_mono
+            dev.last_seen_epoch = time.time()
+            job = self._pop_live_job_unlocked(dev)
+            event = dev.wakeup
             if job is None:
                 event.clear()
 
         if job is not None:
-            return await self._handoff(state, job)
+            return await self._handoff(dev, job)
         if bounded_wait <= 0:
             return None
         try:
@@ -342,42 +521,45 @@ class LocalDataBridgeBroker:
         except TimeoutError:
             async with self._lock:
                 state = self._users.get(user_id)
-                if state is not None and state.generation is generation and state.connected:
-                    state.last_seen_monotonic = time.monotonic()
-                    state.last_seen_epoch = time.time()
+                cur = state.devices.get(clean_client) if state is not None else None
+                if cur is not None and cur.generation is generation and cur.connected:
+                    cur.last_seen_monotonic = time.monotonic()
+                    cur.last_seen_epoch = time.time()
             return None
 
         async with self._lock:
             state = self._users.get(user_id)
-            if state is None or not state.connected or state.generation is not generation:
+            cur = state.devices.get(clean_client) if state is not None else None
+            if cur is None or not cur.connected or cur.generation is not generation:
                 return None
-            state.last_seen_monotonic = time.monotonic()
-            state.last_seen_epoch = time.time()
-            job = self._pop_live_job_unlocked(state)
+            cur.last_seen_monotonic = time.monotonic()
+            cur.last_seen_epoch = time.time()
+            job = self._pop_live_job_unlocked(cur)
             if job is None:
                 return None
-        return await self._handoff(state, job)
+        return await self._handoff(cur, job)
 
-    async def _handoff(self, state: _UserBridgeState, job: _PendingJob) -> dict[str, Any] | None:
+    async def _handoff(self, dev: _DeviceBridgeState, job: _PendingJob) -> dict[str, Any] | None:
         if job.authorize is not None:
             # Do not hold the shared broker lock during session/token database reads.
             try:
                 await job.authorize()
             except DataBridgeError as exc:
-                state.in_flight.pop(job.job_id, None)
+                dev.in_flight.pop(job.job_id, None)
                 if not job.future.done():
                     job.future.set_exception(DataBridgeError(exc.code, exc.status))
                 return None
-            if job.future.done() or state.in_flight.get(job.job_id) is not job:
+            if job.future.done() or dev.in_flight.get(job.job_id) is not job:
                 return None
         return {"job_id": job.job_id, "query": job.query}
 
-    def _pop_live_job_unlocked(self, state: _UserBridgeState) -> _PendingJob | None:
-        while state.queue:
-            job = state.queue.popleft()
+    @staticmethod
+    def _pop_live_job_unlocked(dev: _DeviceBridgeState) -> _PendingJob | None:
+        while dev.queue:
+            job = dev.queue.popleft()
             if job.future.done():
                 continue
-            state.in_flight[job.job_id] = job
+            dev.in_flight[job.job_id] = job
             return job
         return None
 
@@ -386,30 +568,32 @@ class LocalDataBridgeBroker:
         clean_client = _validate_client_id(client_id)
         async with self._lock:
             state = self._users.get(user_id)
-            if state is None or state.client_id != clean_client or state.grant_id != grant_id:
+            dev = state.devices.get(clean_client) if state is not None else None
+            if dev is None or dev.grant_id != grant_id:
                 raise DataBridgeError("bridge_job_not_found", 404)
-            job = state.in_flight.get(job_id)
+            job = dev.in_flight.get(job_id)
             if job is None or job.authorize is None or job.confirmed or job.future.done():
                 raise DataBridgeError("bridge_job_not_found", 404)
-            generation = state.generation
+            generation = dev.generation
 
         # Session and PAT checks may suspend. Cancellation and replacement must win.
         try:
             await job.authorize()
         except DataBridgeError as exc:
             if not job.future.done():
-                state.in_flight.pop(job_id, None)
+                dev.in_flight.pop(job_id, None)
                 job.future.set_exception(DataBridgeError(exc.code, exc.status))
             raise
         async with self._lock:
             if (
-                state.generation is not generation
-                or state.in_flight.get(job_id) is not job
+                dev.generation is not generation
+                or dev.in_flight.get(job_id) is not job
                 or job.confirmed
                 or job.future.done()
             ):
                 raise DataBridgeError("bridge_job_not_found", 404)
             job.confirmed = True
+            assert state is not None
             state.personal_starts.append(time.monotonic())
 
     async def submit_result(
@@ -435,18 +619,19 @@ class LocalDataBridgeBroker:
 
         async with self._lock:
             state = self._users.get(user_id)
-            if state is None or state.client_id != clean_client or state.grant_id != grant_id:
+            dev = state.devices.get(clean_client) if state is not None else None
+            if dev is None or dev.grant_id != grant_id:
                 raise DataBridgeError("bridge_job_not_found", 404)
-            state.last_seen_monotonic = time.monotonic()
-            state.last_seen_epoch = time.time()
-            job = state.in_flight.get(job_id)
+            dev.last_seen_monotonic = time.monotonic()
+            dev.last_seen_epoch = time.time()
+            job = dev.in_flight.get(job_id)
             if (
                 job is None
                 or job.future.done()
                 or (job.authorize is not None and not job.confirmed)
             ):
                 raise DataBridgeError("bridge_job_not_found", 404)
-            del state.in_flight[job_id]
+            del dev.in_flight[job_id]
             if job.authorize is not None:
                 if not ok and result is None and error_code in _PERSONAL_ERRORS:
                     assert error_code is not None
@@ -477,33 +662,101 @@ class LocalDataBridgeBroker:
                 )
                 job.future.set_exception(DataBridgeError(reason, 502))
 
-    async def disconnect(self, user_id: str, *, client_id: str | None = None) -> None:
+    async def disconnect(self, user_id: str, *, client_id: str | None = None) -> bool:
         if client_id is not None:
             client_id = _validate_client_id(client_id)
         async with self._lock:
             state = self._users.get(user_id)
             if state is None:
-                return
-            if client_id is not None and state.client_id and state.client_id != client_id:
-                return
-            state.connected = False
-            state.sources = ()
-            state.reports_mounted = False
-            state.reports_root_name = None
-            state.wakeup.set()
-            self._fail_all_unlocked(state, "local_data_bridge_offline")
-            log.info("local_data_bridge_disconnected")
+                return False
+            if client_id is not None:
+                dev = state.devices.get(client_id)
+                if dev is None:
+                    return False
+                dev.connected = False
+                dev.sources = ()
+                dev.reports_mounted = False
+                dev.reports_root_name = None
+                dev.wakeup.set()
+                self._fail_device_unlocked(dev, "local_data_bridge_offline")
+                state.devices.pop(client_id, None)
+                if state.active_personal_client_id == client_id:
+                    state.active_personal_client_id = ""
+                log.info("local_data_bridge_disconnected", client_id=client_id)
+                return True
+            disconnected_any = False
+            for dev in list(state.devices.values()):
+                disconnected_any = True
+                dev.connected = False
+                dev.sources = ()
+                dev.reports_mounted = False
+                dev.reports_root_name = None
+                dev.wakeup.set()
+                self._fail_device_unlocked(dev, "local_data_bridge_offline")
+            state.devices.clear()
+            state.active_personal_client_id = ""
+            if disconnected_any:
+                log.info("local_data_bridge_disconnected")
+            return disconnected_any
+
+    def _personal_device_unlocked(self, user_id: str) -> _DeviceBridgeState:
+        state = self._users.get(user_id)
+        if state is None:
+            raise DataBridgeError("local_data_bridge_offline", 503)
+        now = time.monotonic()
+        dev: _DeviceBridgeState | None = None
+        if state.active_personal_client_id:
+            candidate = state.devices.get(state.active_personal_client_id)
+            if candidate is not None and candidate.is_live(now):
+                dev = candidate
+        if dev is None:
+            live = state.live_devices(now)
+            if not live:
+                raise DataBridgeError("local_data_bridge_offline", 503)
+            dev = next((item for item in live if "wind" in item.sources), live[0])
+        if not dev.grant_id or (_version_tuple(dev.client_version) or ()) < (2, 3):
+            raise DataBridgeError("bridge_upgrade_required", 409)
+        if "wind" not in dev.sources:
+            raise DataBridgeError("source_unavailable", 503)
+        return dev
 
     def personal_binding(self, user_id: str) -> tuple[str, object]:
         """Read a connection identity on the broker event loop, never a bearer secret."""
-        state = self._users.get(user_id)
-        if state is None or not state.is_live():
+        dev = self._personal_device_unlocked(user_id)
+        return dev.grant_id, dev.generation
+
+    def _select_device_unlocked(
+        self,
+        state: _UserBridgeState,
+        query: dict[str, Any],
+        *,
+        target_client_id: str | None = None,
+        require_reports: bool = False,
+        now_monotonic: float | None = None,
+    ) -> _DeviceBridgeState:
+        now = time.monotonic() if now_monotonic is None else now_monotonic
+        if target_client_id is not None:
+            clean_target = _validate_client_id(target_client_id)
+            dev = state.devices.get(clean_target)
+            if dev is None or not dev.is_live(now):
+                raise DataBridgeError("bridge_device_offline", 503)
+            if require_reports and not dev.reports_mounted:
+                raise DataBridgeError("reports_dir_not_mounted", 400)
+            return dev
+        live = state.live_devices(now)
+        if not live:
             raise DataBridgeError("local_data_bridge_offline", 503)
-        if not state.grant_id or (_version_tuple(state.client_version) or ()) < (2, 3):
-            raise DataBridgeError("bridge_upgrade_required", 409)
-        if "wind" not in state.sources:
-            raise DataBridgeError("source_unavailable", 503)
-        return state.grant_id, state.generation
+        if require_reports:
+            mounted = next((dev for dev in live if dev.reports_mounted), None)
+            if mounted is None:
+                raise DataBridgeError("reports_dir_not_mounted", 400)
+            return mounted
+        source = str(query.get("source") or "").strip().lower()
+        if source and source != "auto":
+            matched = next((dev for dev in live if source in dev.sources), None)
+            if matched is not None:
+                return matched
+        return live[0]
 
     async def dispatch(
         self,
@@ -512,7 +765,26 @@ class LocalDataBridgeBroker:
         *,
         timeout: float = BRIDGE_QUERY_TIMEOUT_SECONDS,
         authorize: Callable[[], Awaitable[None]] | None = None,
+        target_client_id: str | None = None,
     ) -> dict[str, Any]:
+        result, _executed_by = await self.dispatch_with_device(
+            user_id,
+            query,
+            timeout=timeout,
+            authorize=authorize,
+            target_client_id=target_client_id,
+        )
+        return result
+
+    async def dispatch_with_device(
+        self,
+        user_id: str,
+        query: dict[str, Any],
+        *,
+        timeout: float = BRIDGE_QUERY_TIMEOUT_SECONDS,
+        authorize: Callable[[], Awaitable[None]] | None = None,
+        target_client_id: str | None = None,
+    ) -> tuple[dict[str, Any], dict[str, str]]:
         if not isinstance(query, dict) or not isinstance(query.get("capability"), str):
             raise DataBridgeError("invalid_bridge_query", 400)
         personal = "personal_valuation" in (query.get("capability"), query.get("task"))
@@ -527,42 +799,62 @@ class LocalDataBridgeBroker:
 
         async with self._lock:
             state = self._users.get(user_id)
-            if state is None or not state.is_live():
-                if state is not None and state.connected:
-                    state.connected = False
-                    self._fail_all_unlocked(state, "local_data_bridge_offline")
-                raise DataBridgeError("local_data_bridge_offline", 503)
-            if len(state.queue) + len(state.in_flight) >= BRIDGE_MAX_PENDING_PER_USER:
-                raise DataBridgeError("local_data_bridge_busy", 429)
+            if state is None:
+                raise DataBridgeError(
+                    "bridge_device_offline" if target_client_id else "local_data_bridge_offline",
+                    503,
+                )
+            now_mono = time.monotonic()
+            self._prune_expired_unlocked(state, now_mono)
+            total_pending = sum(len(d.queue) + len(d.in_flight) for d in state.devices.values())
             if personal:
-                self.personal_binding(user_id)
+                dev = self._personal_device_unlocked(user_id)
+                if total_pending >= BRIDGE_MAX_PENDING_PER_USER:
+                    raise DataBridgeError("local_data_bridge_busy", 429)
                 if any(
-                    item.authorize is not None for item in (*state.queue, *state.in_flight.values())
+                    item.authorize is not None
+                    for d in state.devices.values()
+                    for item in (*d.queue, *d.in_flight.values())
                 ):
                     raise DataBridgeError("local_data_bridge_busy", 429)
                 starts = state.personal_starts
-                if len(starts) >= PERSONAL_LIMIT_PER_MINUTE and time.monotonic() - starts[0] < 60:
+                if len(starts) >= PERSONAL_LIMIT_PER_MINUTE and now_mono - starts[0] < 60:
                     raise DataBridgeError("rate_limited", 429)
+            else:
+                require_reports = query.get("capability") in {"reports.list", "reports.read"}
+                dev = self._select_device_unlocked(
+                    state,
+                    query,
+                    target_client_id=target_client_id,
+                    require_reports=require_reports,
+                    now_monotonic=now_mono,
+                )
+                if total_pending >= BRIDGE_MAX_PENDING_PER_USER:
+                    raise DataBridgeError("local_data_bridge_busy", 429)
+            selected_client_id = dev.client_id
+            executed_by = dev.execution_identity()
             job = _PendingJob(job_id=job_id, query=query, future=future, authorize=authorize)
-            state.queue.append(job)
-            state.wakeup.set()
+            dev.queue.append(job)
+            dev.wakeup.set()
 
         try:
-            return await asyncio.wait_for(future, timeout=bounded_timeout)
+            return await asyncio.wait_for(future, timeout=bounded_timeout), executed_by
         except TimeoutError as exc:
             async with self._lock:
                 state = self._users.get(user_id)
-                if state is not None:
-                    state.in_flight.pop(job_id, None)
-                    state.queue = deque(item for item in state.queue if item.job_id != job_id)
+                cur = state.devices.get(selected_client_id) if state is not None else None
+                if cur is not None:
+                    cur.in_flight.pop(job_id, None)
+                    cur.queue = deque(item for item in cur.queue if item.job_id != job_id)
             log.warning("local_data_bridge_timeout", capability=query.get("capability"))
             raise DataBridgeError("local_data_bridge_timeout", 504) from exc
         except asyncio.CancelledError:
             async with self._lock:
                 state = self._users.get(user_id)
-                if state is not None:
-                    state.in_flight.pop(job_id, None)
-                    state.queue = deque(item for item in state.queue if item.job_id != job_id)
+                cur = state.devices.get(selected_client_id) if state is not None else None
+                if cur is not None:
+                    cur.in_flight.pop(job_id, None)
+                    cur.queue = deque(item for item in cur.queue if item.job_id != job_id)
             raise
 
     async def call_reports_task(
@@ -572,6 +864,7 @@ class LocalDataBridgeBroker:
         payload: dict[str, Any] | None = None,
         *,
         timeout: float = BRIDGE_QUERY_TIMEOUT_SECONDS,
+        target_client_id: str | None = None,
     ) -> dict[str, Any]:
         if task_kind not in {"reports.list", "reports.read"}:
             raise DataBridgeError("invalid_bridge_query", 400)
@@ -579,13 +872,24 @@ class LocalDataBridgeBroker:
             raise DataBridgeError("invalid_bridge_query", 400)
         async with self._lock:
             state = self._users.get(user_id)
-            if state is None or not state.is_live():
-                if state is not None and state.connected:
-                    state.connected = False
-                    self._fail_all_unlocked(state, "local_data_bridge_offline")
-                raise DataBridgeError("local_data_bridge_offline", 409)
-            if not state.reports_mounted:
-                raise DataBridgeError("reports_dir_not_mounted", 400)
+            if state is None:
+                raise DataBridgeError(
+                    "bridge_device_offline" if target_client_id else "local_data_bridge_offline",
+                    409,
+                )
+            now_mono = time.monotonic()
+            self._prune_expired_unlocked(state, now_mono)
+            try:
+                self._select_device_unlocked(
+                    state,
+                    {"capability": task_kind},
+                    target_client_id=target_client_id,
+                    require_reports=True,
+                    now_monotonic=now_mono,
+                )
+            except DataBridgeError as exc:
+                mapped_status = LOCAL_REPORTS_ERROR_STATUS.get(exc.code, exc.status)
+                raise DataBridgeError(exc.code, mapped_status) from exc
         query: dict[str, Any] = {
             "capability": task_kind,
             "task": task_kind,
@@ -593,7 +897,12 @@ class LocalDataBridgeBroker:
             **dict(payload or {}),
         }
         try:
-            return await self.dispatch(user_id, query, timeout=timeout)
+            result, executed_by = await self.dispatch_with_device(
+                user_id, query, timeout=timeout, target_client_id=target_client_id
+            )
+            if isinstance(result, dict):
+                return {**result, "executed_by": executed_by}
+            return result
         except DataBridgeError as exc:
             mapped_status = LOCAL_REPORTS_ERROR_STATUS.get(exc.code, exc.status)
             if mapped_status != exc.status:
@@ -863,7 +1172,7 @@ def build_client_bundle_zip(
         "   - macOS：右键「打开」start-macos.command，或直接用网页提供的一键终端命令（停止：stop-macos.command；开机自启：enable-autostart-macos.command / disable-autostart-macos.command）\n"
         "3. 首次运行会自动安装随包内置的 cjpy（天软）及公开源包 akshare / baostock，随后转入后台常驻运行（关闭终端窗口不会断线）。\n"
         "4. 行情与财报查询缓存保存在你本机 ~/.rwb-bridge/cache（默认上限 2 GB 自动淘汰），可在网页「设置 -> 数据源」一键清空或诊断各源状态。\n"
-        "5. 如需启用天软 / Tushare / 本机研报目录，在本机 ~/.rwb-bridge.env 中追加 CJ_KEY / TUSHARE_TOKEN / RWB_BRIDGE_REPORTS_DIR 后重启即可。\n"
+        "5. 如需启用天软 / Tushare / 本机研报目录或多设备角色，在本机 ~/.rwb-bridge.env 中追加 CJ_KEY / TUSHARE_TOKEN / RWB_BRIDGE_REPORTS_DIR / RWB_BRIDGE_DEVICE_NAME / RWB_BRIDGE_DEVICE_ROLE 后重启即可。\n"
     ).encode()
 
     buf = io.BytesIO()
