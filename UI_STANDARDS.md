@@ -281,8 +281,9 @@
 
 ## 1. 全状态覆盖与静默刷新铁律
 
-- **首次加载（`loading && items.length === 0`）**：使用 `<StateView variant="loading" layout="feed|cards|table|split|detail" />` 或 `.rwb-skel-bar` / `.rwb-inline-skel-rows` / `.rwb-inline-skel-chart` 光影扫光骨架屏（双轨减动效下自动静默），严禁孤立裸文字“加载中…”。
-- **静默刷新（已有数据重载 / 轮询 / 切参）**：**严禁清空现有内容闪回骨架屏**！保持当前视图稳定，仅通过 `RefreshButton` `loading` 或按钮 `pending` 表达刷新中。
+- **首次加载 / 切入尚无缓存的新视图或周期（`loading && items.length === 0`）**：使用 `<StateView variant="loading" layout="feed|cards|table|split|detail" />` 或 `.rwb-skel-bar` / `.rwb-inline-skel-rows` / `.rwb-inline-skel-chart` 光影扫光骨架屏（双轨减动效下自动静默），严禁孤立裸文字“加载中…”。
+  - **骨架与内容严格互斥（禁止硬盖遮罩）**：普通列表/卡片/表格必须与真实内容条件互斥渲染；**需保持挂载尺寸的图表容器（如 ECharts）进入骨架态时，必须同步将画布、顶部指标读数、副图标题与交互热区置为 `visibility: hidden` 并调用 `chart.clear()` 清空上一周期画面**，骨架容器 `inset: 0`、`background: transparent`，**严禁用带内边距的 `position: absolute` 实底遮罩直接盖在仍可见的旧内容或旧画布上**（避免边缘漏线或顶栏叠字）。
+- **静默刷新（同视图/同周期已有数据重载或轮询）**：**严禁清空现有内容闪回骨架屏**！保持当前视图稳定，仅通过 `RefreshButton` `loading` 或按钮 `pending` 表达刷新中。
 - **空态与错误降级**：空态给出原因与恢复动作（如“重置筛选”）；接口异常必须如实展示 `<StateView variant="error" />` 或 `<StatusBanner tone="warning|danger" />`，严禁吞错伪装无数据，无凭据数据源必须如实显示“依赖已安装但待配置”。
 
 ## 2. 全局快捷键规范
@@ -324,7 +325,7 @@ const pctText = typeof row.pct === 'number' ? `${row.pct > 0 ? '+' : ''}${row.pc
   <div className="rwb-sp-row-control"><ToggleSwitch label="" aria-label="自动静默刷新" checked={on} onChange={setOn} /></div>
 </div>
 
-// ❌ DON'T: 刷新闪骨架、写原生 alert/confirm、塞状态圆点、给卡片加左侧彩边、或用 dangerouslySetInnerHTML
+// ❌ DON'T: 同周期刷新闪骨架、用绝对定位骨架硬盖可见旧画布/旧文字、写原生 alert/confirm、塞状态圆点、给卡片加左侧彩边、或用 dangerouslySetInnerHTML
 ```
 
 ## 附录：CI 与本地验证命令
