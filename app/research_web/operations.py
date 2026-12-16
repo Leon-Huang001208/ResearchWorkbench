@@ -454,20 +454,33 @@ def _iter_safe_cleanable_files(
         base = root / rel_dir
         if not base.exists() or base.is_symlink() or not base.is_dir():
             continue
-        try:
-            for item in base.rglob("*"):
-                if item.is_symlink() or not item.is_file():
-                    continue
-                try:
-                    candidates.append((cid, item, item.stat().st_size))
-                except OSError:
-                    continue
-        except OSError as exc:
-            log.warning(
-                "operations_storage_cleanup_scan_partial",
-                category=cid,
-                error_type=type(exc).__name__,
-            )
+        stack = [base]
+        while stack:
+            current = stack.pop()
+            try:
+                with os.scandir(current) as entries:
+                    for entry in entries:
+                        try:
+                            if entry.is_symlink():
+                                continue
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(Path(entry.path))
+                            elif entry.is_file(follow_symlinks=False):
+                                candidates.append(
+                                    (
+                                        cid,
+                                        Path(entry.path),
+                                        entry.stat(follow_symlinks=False).st_size,
+                                    )
+                                )
+                        except OSError:
+                            continue
+            except OSError as exc:
+                log.warning(
+                    "operations_storage_cleanup_scan_partial",
+                    category=cid,
+                    error_type=type(exc).__name__,
+                )
 
     if scope == "caches_and_logs":
         logs_dir = root.parent / "logs"

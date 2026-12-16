@@ -1,4 +1,4 @@
-import React, { Fragment, useEffect, useState, type FormEvent } from 'react';
+import React, { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Badge,
   Button,
@@ -1496,24 +1496,38 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
     bytes: number;
     files: number;
   } | null>(null);
+  const cleanupPreviewAbortRef = useRef<AbortController | null>(null);
   const accountProp = (props as { account?: unknown }).account;
   const [personalQuota, setPersonalQuota] = useState<AccountQuotaSnapshot | null>(() =>
     readAccountQuotaFromGlobal(accountProp),
   );
 
+  useEffect(() => {
+    return () => {
+      cleanupPreviewAbortRef.current?.abort();
+      cleanupPreviewAbortRef.current = null;
+    };
+  }, []);
+
   const handleOpenCleanupConfirm = async () => {
     setCleanupFeedback(null);
     setCleanupConfirming(true);
     if (typeof fetch !== 'function') return;
+    cleanupPreviewAbortRef.current?.abort();
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    cleanupPreviewAbortRef.current = controller;
     try {
       const res = await fetch(withBaseOpsPath('/api/research/operations/storage'), {
         credentials: 'same-origin',
         cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {}),
       });
+      if (controller?.signal.aborted) return;
       if (res.ok) {
         const body = (await res.json().catch(() => null)) as {
           cleanable?: { reclaimable_bytes?: number; reclaimable_files?: number };
         } | null;
+        if (controller?.signal.aborted) return;
         if (body?.cleanable) {
           setCleanableEstimate({
             bytes: Number(body.cleanable.reclaimable_bytes || 0),
@@ -1523,6 +1537,10 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
       }
     } catch {
       // Optional preview only
+    } finally {
+      if (cleanupPreviewAbortRef.current === controller) {
+        cleanupPreviewAbortRef.current = null;
+      }
     }
   };
 
@@ -1853,7 +1871,11 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
                     size="sm"
                     variant="ghost"
                     disabled={cleanupBusy}
-                    onClick={() => setCleanupConfirming(false)}
+                    onClick={() => {
+                      cleanupPreviewAbortRef.current?.abort();
+                      cleanupPreviewAbortRef.current = null;
+                      setCleanupConfirming(false);
+                    }}
                   >
                     取消
                   </Button>
