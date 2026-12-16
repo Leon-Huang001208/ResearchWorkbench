@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { Badge, Button, GlassCard, GlassModal, GlassSurface, RefreshButton, StateView, StatusBanner, type Tone } from './components';
 import { StockValuation, type ValuationController } from './StockValuation';
 import { ShellIcon } from './icons';
+import { AssetChartTerminal } from './AssetChartTerminal';
 import { KlineOverlayToolbar, StockResonancePanel } from './StockResonancePanel';
 import type {
   AssetTopicBlock,
@@ -1283,6 +1284,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
     workbenchDatasetIds = [],
     workbenchSourceSession = '',
     workbenchResult = null,
+    chartController = null,
     onSelectSymbol,
     onSelectTopic,
     onToggleListDrawer,
@@ -3271,7 +3273,9 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
           <div className={`asset-wind-cockpit${terminalSnapshot || quoteMetrics.length > 0 || windMetrics.length > 0 ? ' has-rail' : ''}`}>
             <GlassSurface className="rwb-card asset-chart-card asset-cockpit-main">
               <KlineOverlayToolbar symbol={symbol} />
-              <div className="asset-chart-slot" data-asset-chart-slot="" />
+              <div className="asset-chart-slot" data-asset-chart-slot="">
+                <AssetChartTerminal controller={chartController} />
+              </div>
             </GlassSurface>
 
             {terminalSnapshot || quoteMetrics.length > 0 || windMetrics.length > 0 ? (

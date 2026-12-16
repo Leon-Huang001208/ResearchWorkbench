@@ -1,12 +1,12 @@
-import {INDICATOR_IDS, INDICATOR_CATALOG, DEFAULT_FAVORITES, INDICATOR_RULES, normalizeIndicatorSettings, normalizeFavorites, calculatePanelIndicators, indicatorSeries, indicatorTitle, panelField} from './asset-indicator-library.mjs';
-import {indicatorStrip, indicatorManager, indicatorParameterForm, readStoredChartPresets, writeStoredChartPresets, CHART_PRESETS_STORAGE_KEY} from './asset-panel-manager.mjs';
+import {INDICATOR_IDS, INDICATOR_CATALOG, UNAVAILABLE_INDICATORS, DEFAULT_FAVORITES, INDICATOR_RULES, normalizeIndicatorSettings, normalizeFavorites, calculatePanelIndicators, indicatorSeries, indicatorTitle, panelField} from './asset-indicator-library.mjs';
+import {indicatorStrip, indicatorManager, indicatorParameterForm, readStoredChartPresets, writeStoredChartPresets, activePresetIdFor, CHART_PRESETS_STORAGE_KEY} from './asset-panel-manager.mjs';
 import { formatAssetMagnitude, formatAssetVolume, assetPriceClass, assetChangeClass } from './asset-format.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { safeLog } from './core.mjs';
 import { createRangeController } from './asset-range-controller.mjs';
 import { MA_PERIODS, finite, enrichMarketBars, aggregateMarketBars, sourceFrequency } from './asset-indicators.mjs';
-import { estimateChips, normalizeChipSettings, unavailable } from './asset-chips.mjs';
-import { chipPanel, chipStatistics, chipSettingsForm, chipChartOption, chipPeakLines } from './asset-chip-panel.mjs';
+import { CHIP_AGES, estimateChips, normalizeChipSettings, unavailable } from './asset-chips.mjs';
+import { chipPanel, chipStatistics, chipSettingsForm, chipChartOption, chipPeakLines, chipReason } from './asset-chip-panel.mjs';
 export { enrichMarketBars } from './asset-indicators.mjs';
 
 const UP = '#ff4d4f'; const DOWN = '#00c896';
@@ -2026,15 +2026,366 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
   let slot = null; let main = null; let chips = null; let observer = null; let stageObserver = null; let frame = null; let needsFull = false; let needsResize = false; let view = null; let library = null; let applying = false; let olderAnchor = ''; let lastHistoryScope = 'all'; let lastHistoryAdjustment = null; let pointerBlocked = false; let dragging = false; let gestureStartX = null; let historyRequestSerial = 0;
   let mainResizeDrag = null; let priceScaleDrag = null;
   let lastChipMarkers = ''; let theme = chartTheme(); const chipCache = new Map();
+  let reactMode = false; let reactHost = null; let echartsMissing = false; let vmVersion = 0; let cachedViewModel = null;
+  const reactSubscribers = new Set();
   const listeners = []; const chartListeners = []; const zrListeners = [];
   const log = method => { try { logger(`asset_chart_${method}_failed`, { status: 'error', method }); } catch { /* Diagnostics must not prevent disposal. */ } };
   const guarded = (method, fn) => { try { return fn(); } catch { log(method); return false; } };
   const outside = () => bars.length > 0 && (state.activeIndex < state.start || state.activeIndex >= state.end);
   const getState = () => ({ ...state, selectedOutsideView: outside(), enabledMA: [...state.enabledMA], panels: [...state.panels], indicatorSettings: normalizeIndicatorSettings(state.indicatorSettings), favorites: [...state.favorites], chipSettings: { ...state.chipSettings, visibleAges: [...state.chipSettings.visibleAges] } });
-  const find = selector => slot?.querySelector(selector);
+  const find = selector => {
+    if (reactHost) {
+      if (selector === '[data-asset-echarts]') return reactHost.mainCanvasEl || slot?.querySelector?.(selector) || null;
+      if (selector === '[data-asset-chip-chart]') return reactHost.chipCanvasEl || slot?.querySelector?.(selector) || null;
+      if (selector === '.asset-chip-panel') return reactHost.chipPanelEl || slot?.querySelector?.(selector) || null;
+      if (selector === '.asset-kline-stage') return reactHost.stageEl || slot?.querySelector?.(selector) || null;
+      if (selector === '.asset-market-terminal') return reactHost.rootEl || slot?.querySelector?.(selector) || null;
+    }
+    return slot?.querySelector?.(selector) || null;
+  };
   const notify = reason => guarded('change', () => onChange(getState(), { reason }));
   const selectedDailyIndex = () => nearestIndex(daily, state.selectedDate);
   const currentBar = () => bars[state.activeIndex];
+  const pctFmt = v => (typeof v === 'number' && Number.isFinite(v) ? `${fmt(v * 100)}%` : '—');
+  const rangeFmt = v => (Array.isArray(v) ? `${fmt(v[0])}–${fmt(v[1])}` : '—');
+  function buildReadoutModel(tsMode, chartLoadingEmpty, tsPoint, bar, previous) {
+    if (tsMode) {
+      if (chartLoadingEmpty) return { mode: 'loading-kline', items: [] };
+      if (!tsPoint) {
+        if (metadata.intradayLoading) return { mode: 'loading-timeshare', items: [] };
+        if (metadata.intradayError) return { mode: 'error', errorText: String(metadata.intradayError), items: [] };
+        return { mode: 'empty', emptyText: '暂无分时行情数据。', items: [] };
+      }
+      const timeline = metadata.timeshareTimeline || {};
+      const base = finite(tsPoint.dayPrevClose ?? timeline.prevClose);
+      const price = finite(tsPoint.close);
+      const avg = finite(tsPoint.avg);
+      const diff = base !== null && price !== null ? price - base : null;
+      const pct = base && diff !== null ? (diff / base) * 100 : null;
+      const movement = pct === null ? '—' : `${pct > 0 ? '+' : ''}${fmt(pct)}%（${diff > 0 ? '+' : ''}${fmt(diff)}）`;
+      const volText = formatAssetVolume(tsPoint.volume, '股', metadata.assetIdentity || 'stock:000001.SZ', { compact: true });
+      const amtText = formatAssetMagnitude(tsPoint.amount, '元', '', { compact: true });
+      const stamp = timeline.multiDay ? tsPoint.time : `${tsPoint.day || ''} ${tsPoint.time || ''}`.trim();
+      return {
+        mode: 'timeshare',
+        dateText: stamp,
+        items: [
+          { label: '价', value: fmt(price), tone: assetPriceClass(price, base) },
+          { label: '涨跌', value: movement, tone: assetChangeClass(pct) },
+          { label: '均价', value: fmt(avg), tone: assetPriceClass(avg, base) },
+          { label: '量', value: volText, tone: '' },
+          { label: '额', value: amtText, tone: '' },
+        ],
+      };
+    }
+    if (!bar) {
+      if (metadata.chartLoading) return { mode: 'loading-kline', items: [] };
+      return { mode: 'empty', emptyText: '没有可绘制的有效日期历史记录。不会生成模拟行情。', items: [] };
+    }
+    const base = finite(previous?.close);
+    const change = base && finite(bar.close) !== null ? (bar.close / base - 1) * 100 : finite(bar.daily_change_pct);
+    const changeAmount = base !== null && finite(bar.close) !== null ? bar.close - base : null;
+    if (metadata.chartMode === 'line') {
+      const decimals = finite(bar.close) !== null && Math.abs(bar.close) < 20 ? 4 : 2;
+      const movement = change === null ? '—' : `${change > 0 ? '+' : ''}${fmt(change)}%${changeAmount !== null ? `（${changeAmount > 0 ? '+' : ''}${fmt(changeAmount, decimals)}）` : ''}`;
+      const isFund = metadata.assetType === 'fund' || metadata.assetType === 'etf';
+      const items = [
+        { label: isFund ? '单位净值' : '收盘', value: fmt(bar.close, decimals), tone: assetPriceClass(bar.close, base) },
+        { label: '日涨跌', value: movement, tone: assetChangeClass(change) },
+        ...(finite(bar.cumulative_nav) !== null ? [{ label: '累计净值', value: fmt(bar.cumulative_nav, decimals), tone: '' }] : []),
+        ...(bar.distribution_text ? [{ label: '分红', value: String(bar.distribution_text), tone: '' }] : []),
+      ];
+      return { mode: 'line', dateText: String(bar.date || ''), items };
+    }
+    const movement = change === null ? '—' : `${change > 0 ? '+' : ''}${fmt(change)}%（${changeAmount > 0 ? '+' : ''}${fmt(changeAmount)}）`;
+    const amplitude = base && bar.validOHLC ? (bar.high - bar.low) / base * 100 : null;
+    const volumeUnit = fieldUnit(metadata, 'volume') || '源单位';
+    const amountUnit = fieldUnit(metadata, 'amount') || fieldUnit(metadata, 'turnover') || '源单位';
+    const volumeNote = typeof metadata.assetIdentity === 'string' && /^stock:\d{6}\.(?:SH|SZ|BJ)$/i.test(metadata.assetIdentity) && /股$/.test(volumeUnit) ? '成交量（手；1手=100股，仅展示换算）' : `成交量（${volumeUnit}；不推测未知单位）`;
+    const items = [
+      { label: '收', value: fmt(bar.close), tone: assetPriceClass(bar.close, base) },
+      { label: '幅', value: movement, tone: assetChangeClass(change) },
+      { label: '开', value: fmt(bar.open), tone: assetPriceClass(bar.open, base) },
+      { label: '高', value: fmt(bar.high), tone: assetPriceClass(bar.high, base) },
+      { label: '低', value: fmt(bar.low), tone: assetPriceClass(bar.low, base) },
+      { label: '均', value: fmt(bar.vwap), tone: assetPriceClass(bar.vwap, base) },
+      { label: '量', value: formatAssetVolume(bar.volume, volumeUnit === '源单位' ? '' : volumeUnit, metadata.assetIdentity, { compact: true }), tone: '', title: volumeNote },
+      { label: '换', value: bar.turnover_rate_pct === null ? '—' : `${fmt(bar.turnover_rate_pct)}%`, tone: '' },
+      { label: '振', value: amplitude === null ? '—' : `${fmt(amplitude)}%`, tone: '' },
+      { label: '额', value: formatAssetMagnitude(bar.amount, amountUnit === '源单位' ? '' : amountUnit, '', { compact: true }), tone: '', title: `成交额（${amountUnit}）` },
+    ];
+    const barEvents = findEventsForBar(bar, metadata);
+    const eventPill = barEvents.length
+      ? {
+          label: `${barEvents.some(ev => ev.kind === 'earnings') ? '财报' : '公告'}: ${String(barEvents[0].title || '').slice(0, 22)}${barEvents[0].title?.length > 22 ? '…' : ''}${barEvents.length > 1 ? ` +${barEvents.length - 1}` : ''}`,
+          tooltip: barEvents.map(ev => `${ev.date} ${ev.title}`).join('\n'),
+        }
+      : null;
+    return {
+      mode: 'kline',
+      dateText: metadata.minute_k ? String(bar.date || '').replace('T', ' ').slice(0, 16) : String(bar.date || ''),
+      items,
+      eventPill,
+      warning: bar.validOHLC && !bar.gap ? '' : 'OHLC 缺失、间断或不一致，未绘制该蜡烛',
+    };
+  }
+  function buildOverlayItemsModel(tsMode, chartLoadingEmpty, tsPoint, bar) {
+    if (chartLoadingEmpty) return [];
+    const resolved = chartTheme(theme);
+    if (tsMode) {
+      if (!tsPoint) return [];
+      const isLight = resolved.mode === 'light';
+      const priceColor = isLight ? '#0f172a' : '#f1f5f9';
+      const avgColor = isLight ? '#d97706' : '#f59e0b';
+      const baseColor = resolved.muted || '#9ca3af';
+      const base = finite(metadata.timeshareTimeline?.prevClose);
+      return [
+        { key: 'ts-price', label: '分时价', value: fmt(tsPoint.close), color: priceColor },
+        { key: 'ts-avg', label: '均价', value: fmt(tsPoint.avg), color: avgColor },
+        ...(base !== null ? [{ key: 'ts-prev', label: '昨收', value: fmt(base), color: baseColor }] : []),
+      ];
+    }
+    if (!bar) return [];
+    const bollPalette = resolved.bollColors || CHART_THEMES.dark.bollColors;
+    const maPalette = resolved.maColors || COLORS;
+    const keys = state.overlay === 'boll'
+      ? BOLL.map(([key, label], index) => [key, label, bollPalette[index] || CHART_THEMES.dark.bollColors[index]])
+      : state.overlay === 'none'
+        ? []
+        : maEnabled(state).map(n => [`ma${n}`, `MA${n}`, maPalette[MA_PERIODS.indexOf(n)] || COLORS[MA_PERIODS.indexOf(n)]]);
+    const items = keys.map(([key, label, color]) => ({ key, label, value: fmt(bar[key]), color }));
+    if (!metadata.minute_k && metadata.benchmark?.bars?.length) {
+      const proj = computeBenchmarkProjection(bars, metadata.benchmark.bars, state.start);
+      const bRet = proj?.benchRetByIdx?.get(state.activeIndex);
+      const aRet = proj?.assetRetByIdx?.get(state.activeIndex);
+      const benchColor = resolved.mode === 'light' ? '#d97706' : '#f59e0b';
+      const bLabel = metadata.benchmark.name || metadata.benchmark.symbol;
+      if (finite(bRet) !== null) {
+        const alpha = finite(aRet) !== null ? aRet - bRet : null;
+        const bTxt = `${bRet >= 0 ? '+' : ''}${bRet.toFixed(2)}%`;
+        const alphaTxt = alpha !== null ? ` · 超额 ${alpha >= 0 ? '+' : ''}${alpha.toFixed(2)}%` : '';
+        items.push({ key: 'benchmark', label: bLabel, value: `${bTxt}${alphaTxt}`, color: benchColor });
+      } else if (metadata.benchmark.loading) {
+        items.push({ key: 'benchmark', label: bLabel, value: '加载中…', color: benchColor });
+      }
+    }
+    return items;
+  }
+  function buildChipViewModel(chip, overlayChip) {
+    const ready = chip?.status === 'ready';
+    const windowLabel = chip?.startDate
+      ? `${chip.startDate}–${chip.endDate} · 累计${chip.validBars}条有效日线`
+      : source !== 'day'
+        ? '缺少日线底稿，累计筹码不可用'
+        : '暂无有效窗口';
+    const note = `${metadata.minute_k ? '日线筹码截至所选分钟的前一交易日，未使用当日未来数据。' : ''}换手衰减估算，非实际持仓。${ready && chip.initialResidual > .01 ? `初始分布仍占 ${(chip.initialResidual * 100).toFixed(2)}%。` : ''}${state.chipSettings.overlayEnabled ? overlayChip?.status === 'ready' ? `历史叠加：${overlayChip.endDate}。` : '所选日期之前的历史不足，未绘制历史叠加。' : ''}`;
+    return {
+      status: ready ? 'ready' : 'unavailable',
+      reasonText: ready ? '' : chipReason(chip?.reason),
+      canLoadChip: canLoadChip(metadata),
+      chipLoadDisabled: busyHistory(metadata) || state.historyRequestPending || !canLoadChip(metadata),
+      chipLoadTitle: canLoadChip(metadata) ? '使用当前天软日线口径加载逐日换手率' : '当前日线来源未支持此筹码输入',
+      tab: state.chipTab === 'age' ? 'age' : 'statistics',
+      windowLabel,
+      note,
+      settings: { ...state.chipSettings, visibleAges: [...state.chipSettings.visibleAges] },
+      agesMeta: CHIP_AGES.map(a => ({ id: a.id, name: a.name, color: a.color })),
+      stats: ready
+        ? {
+            endDate: chip.endDate || '—',
+            profitFraction: pctFmt(chip.profitFraction),
+            averageCost: fmt(chip.averageCost),
+            cost90: rangeFmt(chip.cost90),
+            concentration90: pctFmt(chip.concentration90),
+            cost70: rangeFmt(chip.cost70),
+            concentration70: pctFmt(chip.concentration70),
+            atCostFraction: chip.atCostFraction > 1e-9 ? pctFmt(chip.atCostFraction) : '',
+            peak: fmt(chip.peak),
+            peakAverageCost: fmt(chip.peakAverageCost),
+            peakUpper: fmt(chip.peakUpper),
+            peakLower: fmt(chip.peakLower),
+            peakCapitalFraction: pctFmt(chip.peakCapitalFraction),
+            meanAge: `${fmt(chip.meanAge)}期`,
+            ageFractions: Array.isArray(chip.ageFractions) ? chip.ageFractions.map(v => Math.max(0, Number(v) || 0)) : [0, 0, 0, 0],
+            ageFractionLabels: Array.isArray(chip.ageFractions) ? chip.ageFractions.map(v => pctFmt(v)) : ['—', '—', '—', '—'],
+            peakMeanAge: chip.peakMeanAge === null ? '—' : `${fmt(chip.peakMeanAge)}期`,
+            peakAgeFractions: Array.isArray(chip.peakAgeFractions) ? chip.peakAgeFractions.map(v => Math.max(0, Number(v) || 0)) : [0, 0, 0, 0],
+            peakAgeFractionLabels: Array.isArray(chip.peakAgeFractions) ? chip.peakAgeFractions.map(v => pctFmt(v)) : ['—', '—', '—', '—'],
+          }
+        : null,
+    };
+  }
+  function buildViewModel(chipOverride = null, overlayChipOverride = null) {
+    const tsMode = isTimeshareMode();
+    const isLineMode = metadata.chartMode === 'line';
+    const activePeriod = metadata.activePeriod || state.period;
+    const hideIntradayControls = tsMode || activePeriod === 'timeshare' || activePeriod === 'multiday';
+    const chartLoadingEmpty = Boolean(metadata.chartLoading) && (tsMode ? !metadata.timeshareTimeline?.points?.length : !bars.length);
+    const tsPoint = tsMode ? currentTimesharePoint() : null;
+    const bar = currentBar();
+    const layout = chartLayout(state);
+    const compact = layout.panelStep > 0 && layout.panelStep < 84;
+    const pending = busyHistory(metadata) || state.historyRequestPending;
+    const jobStatus = String(jobFor(metadata).status || jobFor(metadata).state || '');
+    const presets = readStoredChartPresets();
+    const activePresetId = activePresetIdFor(state, presets);
+    const hideChipPanel = Boolean(metadata.hideChipPanel);
+    const chip = chipOverride || (hideChipPanel ? null : cumulativeChip());
+    let overlayChip = overlayChipOverride;
+    if (!overlayChip && chip?.status === 'ready' && state.chipSettings.overlayEnabled && !metadata.minute_k) {
+      const cutoff = selectedDailyIndex() - state.chipSettings.overlayDays;
+      if (cutoff >= 4) overlayChip = estimateChips(daily.slice(0, cutoff + 1), state.chipSettings, 180, { partialWindow: metadata.historyPaging === 'datahub' && !completeHistory(metadata) });
+    }
+    const periodSpecs = metadata.supportsIntraday
+      ? STOCK_PERIOD_SPECS
+      : isLineMode
+        ? [['day', '日线'], ['week', '周线'], ['month', '月线']]
+        : [['day', '日K'], ['week', '周K'], ['month', '月K']];
+    const multidayCount = Math.max(1, Math.min(10, Math.round(Number(metadata.multidayCount)) || 1));
+    const intradayStatusText = metadata.intradayLoading ? '加载中…' : metadata.intradayError || '';
+    const panelNameText = (pList = []) => {
+      const names = [...new Set((Array.isArray(pList) ? pList : []).filter(id => Object.hasOwn(PANEL_NAMES, id)))].map(id => PANEL_NAMES[id] || id);
+      return names.length ? names.join(' / ') : '无副图';
+    };
+    const benchSym = String(metadata.benchmark?.symbol || '');
+    const benchName = String(metadata.benchmark?.name || benchSym || '');
+    return {
+      version: vmVersion,
+      isTimeshare: tsMode,
+      isLineMode,
+      isMinuteK: Boolean(metadata.minute_k),
+      chartLoadingEmpty,
+      hideChipPanel,
+      supportsIntraday: Boolean(metadata.supportsIntraday),
+      sourceFrequency: source,
+      activePeriod,
+      multidayCount,
+      periodOptions: periodSpecs.map(([id, label]) => ({
+        id,
+        label,
+        active: activePeriod === id,
+        disabled: metadata.supportsIntraday ? false : source !== 'day' && source !== id,
+      })),
+      adjustment: state.adjustment,
+      adjustmentLabel: adjustmentLabel(state.adjustment),
+      adjustmentOptions: KLINE_ADJUSTMENT_OPTIONS.map(([v, l]) => [v, l]),
+      hideAdjustment: Boolean((metadata.assetType && metadata.assetType !== 'stock') || hideIntradayControls),
+      disableAdjustment: !metadata.canLoadHistory || pending,
+      overlay: state.overlay,
+      overlayLabel: overlayLabel(state.overlay, isLineMode),
+      overlayOptions: overlayOptionsFor(isLineMode),
+      enabledMA: [...state.enabledMA],
+      hideOverlay: hideIntradayControls,
+      hideBenchmark: Boolean(hideIntradayControls || metadata.minute_k),
+      hideAnnotate: Boolean(hideIntradayControls || isLineMode),
+      showF9Trigger: Boolean(metadata.showF9Trigger),
+      intradayStatusText,
+      historyStatusText: historyStatus(state, metadata),
+      showHistoryStatus: Boolean(pending || ['failed', 'error', 'interrupted', 'cancelled', 'unknown'].includes(jobStatus)),
+      historyPending: pending,
+      historyCancelling: jobStatus === 'cancelling',
+      historyRetryVisible: retryableHistory(metadata),
+      historyRetryDisabled: pending || !metadata.canLoadHistory,
+      benchmark: {
+        symbol: benchSym,
+        name: benchName,
+        loading: Boolean(metadata.benchmark?.loading),
+        error: String(metadata.benchmark?.error || ''),
+        hasBars: Boolean(metadata.benchmark?.bars?.length),
+        presets: BENCHMARK_PRESETS.map(([sym, lbl]) => ({ symbol: sym, name: lbl })),
+        watchlist: (Array.isArray(metadata.benchmarkWatchlist) ? metadata.benchmarkWatchlist : []).slice(0, 6),
+      },
+      annotations: KLINE_ANNOTATE_OPTIONS.map(item => ({
+        id: item.id,
+        label: item.label,
+        hint: item.hint,
+        checked: Boolean(metadata[item.metaKey]),
+        disabled: Boolean(metadata.minute_k && (item.id === 'platform_breakout' || item.id === 'event_markers' || item.id === 'morphology')),
+      })),
+      readout: buildReadoutModel(tsMode, chartLoadingEmpty, tsPoint, bar, bars[state.activeIndex - 1]),
+      overlayItems: buildOverlayItemsModel(tsMode, chartLoadingEmpty, tsPoint, bar),
+      layout: {
+        top: layout.top,
+        mainHeight: layout.mainHeight,
+        panelStep: layout.panelStep,
+        panelPlotOffset: layout.panelPlotOffset,
+        panelPlotHeight: layout.panelPlotHeight,
+        height: layout.height,
+        bottomReserve: layout.bottomReserve,
+        viewportLocked: layout.viewportLocked,
+        panels: [...layout.panels],
+      },
+      chartHeight: tsMode ? Math.max(320, Math.round(finite(state.stageHeight) ?? 420)) : layout.height,
+      chartDataset: {
+        visibleStart: String(state.start),
+        visibleEnd: String(state.end),
+        visibleCount: String(state.end - state.start),
+        activeIndex: String(state.activeIndex),
+        selectedDate: state.selectedDate,
+        selectedOutsideView: String(outside()),
+        period: activePeriod,
+        overlay: state.overlay,
+        enabledMa: state.enabledMA.join(','),
+        panels: state.panels.join(','),
+        adjustment: state.adjustment,
+      },
+      echartsMissing,
+      panelHeaders: tsMode || chartLoadingEmpty
+        ? []
+        : layout.panels.map((id, index) => ({
+            id,
+            name: PANEL_NAMES[id] || id,
+            title: indicatorTitle(id, state.indicatorSettings),
+            top: layout.top + layout.mainHeight + (compact ? 1 : 3) + index * layout.panelStep,
+            active: state.activePanel === id,
+            compact,
+            values: panelValues(id, bar, metadata, state).map((item, idx) => ({
+              label: item.label,
+              formatted: item.formatted,
+              color: theme.seriesColors?.[idx] || item.color,
+            })),
+          })),
+      showResizer: !tsMode && !chartLoadingEmpty && layout.panels.length > 0,
+      resizerTop: layout.top + layout.mainHeight,
+      showPriceScale: !tsMode,
+      priceScaleTop: layout.top,
+      priceScaleHeight: layout.mainHeight,
+      priceScale: finite(state.priceScale) || 1,
+      isPriceScaled: Math.abs((finite(state.priceScale) || 1) - 1) > 0.01,
+      showPanelControls: !tsMode,
+      panels: [...state.panels],
+      activePanel: state.activePanel,
+      favorites: [...state.favorites],
+      indicatorSettings: normalizeIndicatorSettings(state.indicatorSettings),
+      indicatorCatalog: INDICATOR_CATALOG.map(item => ({ ...item })),
+      unavailableIndicators: UNAVAILABLE_INDICATORS.map(item => ({ ...item })),
+      indicatorRules: INDICATOR_RULES,
+      presets: presets.map(p => ({ id: p.id, name: p.name, panelsText: panelNameText(p.config?.panels), config: p.config })),
+      activePresetId,
+      rangeSummary: tsMode
+        ? `${metadata.timeshareTimeline?.multiDay ? `${metadata.timeshareTimeline?.days || metadata.multidayCount || 5}日分时` : '当日分时'} · 共 ${metadata.timeshareTimeline?.points?.filter(Boolean).length || 0} 分钟`
+        : `第 ${bars.length ? state.start + 1 : 0}–${state.end} 条 / 共 ${bars.length} 条`,
+      chip: buildChipViewModel(chip, overlayChip),
+    };
+  }
+  function emitViewModel(chipOverride = null, overlayChipOverride = null) {
+    vmVersion += 1;
+    cachedViewModel = buildViewModel(chipOverride, overlayChipOverride);
+    for (const fn of reactSubscribers) {
+      guarded('react_subscriber', () => fn());
+    }
+  }
+  function getViewModel() {
+    if (!cachedViewModel) cachedViewModel = buildViewModel();
+    return cachedViewModel;
+  }
+  function subscribe(listener) {
+    if (typeof listener !== 'function') return () => {};
+    reactSubscribers.add(listener);
+    return () => {
+      reactSubscribers.delete(listener);
+    };
+  }
   function rangeContext() {
     const node = find('[data-asset-echarts]'); const hostRect = rangeHost?.getBoundingClientRect?.() || {left:0,top:0}; const rect = node?.getBoundingClientRect?.() || {left:0,top:0,width:800,height:420};
     if (isTimeshareMode()) {
@@ -2143,6 +2494,10 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     return tl.points[idx] || tl.points.findLast?.(Boolean) || null;
   };
   function syncLabels() {
+    if (reactMode) {
+      emitViewModel();
+      return;
+    }
     const meta = find('[data-asset-chart-metadata]'); if (meta) meta.textContent = metadataLabel(metadata);
     const tsMode = isTimeshareMode();
     const chartLoadingEmpty = Boolean(metadata.chartLoading) && (tsMode ? !metadata.timeshareTimeline?.points?.length : !bars.length);
@@ -2400,7 +2755,8 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     frame = null; if (!slot) return;
     guarded('render', () => {
       if (syncStageHeight()) { needsFull = true; needsResize = true; }
-      if (needsFull) theme = pageTheme(); syncLabels();
+      if (needsFull) theme = pageTheme();
+      if (!reactMode) syncLabels();
       if (isTimeshareMode()) {
         const tsHeight = Math.max(320, Math.round(finite(state.stageHeight) ?? 420));
         if (needsResize || needsFull) main?.resize({ height: tsHeight });
@@ -2413,13 +2769,19 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
           }
         } else if (needsFull) {
           main?.clear?.();
+          chips?.clear?.();
         }
-        syncLabels(); rangeController?.render();
+        if (reactMode) emitViewModel();
+        else syncLabels();
+        rangeController?.render();
         return;
       }
       if (!bars.length && metadata.chartLoading) {
         main?.clear?.();
-        syncLabels(); rangeController?.render();
+        chips?.clear?.();
+        if (reactMode) emitViewModel();
+        else syncLabels();
+        rangeController?.render();
         return;
       }
       if (needsResize || needsFull) main?.resize({ height: chartLayout(state).height });
@@ -2428,17 +2790,24 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       finally { applying = false; }
       lastChipMarkers = markerKey;
       alignChips(); const chipNode = find('[data-asset-chip-chart]'); chips?.resize({ height: parseFloat(chipNode?.style.height) || 300 });
-      const stats = find('[data-asset-chip-stats]'); if (stats) { const markup = chipStatistics(chip, state.chipTab); if (stats.dataset.chipMarkup !== markup) { stats.innerHTML = markup; stats.dataset.chipMarkup = markup; } }
-      const windowLabel = find('[data-asset-chip-window]'); if (windowLabel) windowLabel.textContent = chip.startDate ? `${chip.startDate}–${chip.endDate} · 累计${chip.validBars}条有效日线` : source !== 'day' ? '缺少日线底稿，累计筹码不可用' : '暂无有效窗口';
-      const tabs = find('[data-asset-chip-tabs]'); for (const button of tabs?.querySelectorAll('[aria-pressed]') || []) button.setAttribute('aria-pressed', String(button.dataset.assetChartAction === `chip-tab-${state.chipTab}`));
       let overlay = null;
       if (chip.status === 'ready' && state.chipSettings.overlayEnabled && !metadata.minute_k) {
         const cutoff = selectedDailyIndex() - state.chipSettings.overlayDays;
         if (cutoff >= 4) overlay = estimateChips(daily.slice(0, cutoff + 1), state.chipSettings, 180, { partialWindow: metadata.historyPaging === 'datahub' && !completeHistory(metadata) });
       }
+      if (!reactMode) {
+        const stats = find('[data-asset-chip-stats]'); if (stats) { const markup = chipStatistics(chip, state.chipTab); if (stats.dataset.chipMarkup !== markup) { stats.innerHTML = markup; stats.dataset.chipMarkup = markup; } }
+        const windowLabel = find('[data-asset-chip-window]'); if (windowLabel) windowLabel.textContent = chip.startDate ? `${chip.startDate}–${chip.endDate} · 累计${chip.validBars}条有效日线` : source !== 'day' ? '缺少日线底稿，累计筹码不可用' : '暂无有效窗口';
+        const tabs = find('[data-asset-chip-tabs]'); for (const button of tabs?.querySelectorAll('[aria-pressed]') || []) button.setAttribute('aria-pressed', String(button.dataset.assetChartAction === `chip-tab-${state.chipTab}`));
+      }
       chips?.setOption(buildChipChartOption(chip, domain, library, theme, state.chipTab, overlay), true);
-      const note = find('.asset-chip-note'); if (note) note.textContent = `${metadata.minute_k ? '日线筹码截至所选分钟的前一交易日，未使用当日未来数据。' : ''}换手衰减估算，非实际持仓。${chip.status === 'ready' && chip.initialResidual > .01 ? `初始分布仍占 ${(chip.initialResidual * 100).toFixed(2)}%。` : ''}${state.chipSettings.overlayEnabled ? overlay?.status === 'ready' ? `历史叠加：${overlay.endDate}。` : '所选日期之前的历史不足，未绘制历史叠加。' : ''}`;
-      syncLabels(); rangeController?.render();
+      if (!reactMode) {
+        const note = find('.asset-chip-note'); if (note) note.textContent = `${metadata.minute_k ? '日线筹码截至所选分钟的前一交易日，未使用当日未来数据。' : ''}换手衰减估算，非实际持仓。${chip.status === 'ready' && chip.initialResidual > .01 ? `初始分布仍占 ${(chip.initialResidual * 100).toFixed(2)}%。` : ''}${state.chipSettings.overlayEnabled ? overlay?.status === 'ready' ? `历史叠加：${overlay.endDate}。` : '所选日期之前的历史不足，未绘制历史叠加。' : ''}`;
+        syncLabels();
+      } else {
+        emitViewModel(chip, overlay);
+      }
+      rangeController?.render();
     });
     needsFull = needsResize = false;
   }
@@ -2448,7 +2817,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
   }
   function update(next, reason, full = false) {
     if (!Object.entries(next).some(([key, value]) => JSON.stringify(value) !== JSON.stringify(state[key]))) return false;
-    state = { ...state, ...next }; if(next.indicatorSettings) bars=calculatePanelIndicators(bars,state.indicatorSettings); schedule(full); notify(reason); return true;
+    state = { ...state, ...next }; if(next.indicatorSettings) bars=calculatePanelIndicators(bars,state.indicatorSettings); if (reactMode && !['select', 'leave', 'pan', 'zoom', 'price-scale', 'main-height'].includes(reason)) emitViewModel(); schedule(full); notify(reason); return true;
   }
   function hidePointer() {
     guarded('pointer_hide', () => { applying = true; try { main?.dispatchAction?.({ type: 'hideTip' }); main?.dispatchAction?.({ type: 'updateAxisPointer', currTrigger: 'leave' }); } finally { applying = false; } });
@@ -2474,6 +2843,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     if (stageObserver) guarded('observer_dispose', () => stageObserver.disconnect()); stageObserver = null;
     if (main) guarded('dispose', () => main.dispose()); if (chips) guarded('dispose', () => chips.dispose());
     main = chips = null; slot = null; view = null; library = null; needsFull = needsResize = false; pointerBlocked = dragging = false; mainResizeDrag = null; priceScaleDrag = null;
+    reactMode = false; reactHost = null; echartsMissing = false;
   }
   function requestHistory(action = 'load', scope = 'all', requestedAdjustment, requestedSource) {
     if (!metadata.canLoadHistory) return false;
@@ -2511,13 +2881,27 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
   function reachedLeft(previousStart) { if (state.start === 0 && previousStart > 0) requestHistory('load', 'older'); }
   function initCharts() {
     const hasDrawable = bars.length > 0 || (isTimeshareMode() && (metadata.timeshareTimeline?.points?.length || 0) > 0);
-    if (!slot || slot.isConnected === false || main || !hasDrawable) return;
+    if (!slot || slot.isConnected === false || !hasDrawable) return;
     const mainNode = find('[data-asset-echarts]'); const chipNode = find('[data-asset-chip-chart]'); if (!mainNode) return;
     library = view?.echarts || globalThis.echarts;
-    if (!library?.init) { mainNode.textContent = '图表资源未加载，历史数据仍可读取。'; log('library'); return; }
-    mainNode.textContent = ''; if (chipNode) chipNode.textContent = '';
+    if (!library?.init) {
+      echartsMissing = true;
+      if (!reactMode) mainNode.textContent = '图表资源未加载，历史数据仍可读取。';
+      else emitViewModel();
+      log('library');
+      return;
+    }
+    echartsMissing = false;
+    if (main) {
+      if (!chips && chipNode && !isTimeshareMode() && !metadata.hideChipPanel) {
+        if (!reactMode) chipNode.textContent = '';
+        chips = library.init(chipNode, null, { devicePixelRatio: view?.devicePixelRatio || 1 });
+      }
+      return;
+    }
+    if (!reactMode) { mainNode.textContent = ''; if (chipNode) chipNode.textContent = ''; }
     main = library.init(mainNode, null, { devicePixelRatio: view?.devicePixelRatio || 1 });
-    chips = chipNode ? library.init(chipNode, null, { devicePixelRatio: view?.devicePixelRatio || 1 }) : null;
+    chips = chipNode && !metadata.hideChipPanel ? library.init(chipNode, null, { devicePixelRatio: view?.devicePixelRatio || 1 }) : null;
     const on = (name, handler) => { const safe = event => guarded('interaction', () => handler(event)); main.on(name, safe); chartListeners.push([main, name, safe]); };
     on('click', params => {
       if (params?.componentType === 'markPoint' && params?.data?.eventTitles?.length && typeof onEventMarkerClick === 'function') {
@@ -2616,6 +3000,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       bars = calculatePanelIndicators(bars,state.indicatorSettings);
       if (!state.panels.includes(state.activePanel)) state.activePanel=state.panels.at(-1)||'';
       if (changedIdentity) closeIndicators(false);
+      emitViewModel();
       if (slot && slot.isConnected !== false) { initCharts(); schedule(true, true); } return getState();
     });
     if (result === false) release(); return result;
@@ -3284,6 +3669,9 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
   }
   function listen(node, name, handler, options) { node.addEventListener(name, handler, options); listeners.push([node, name, handler, options]); }
   function mount(nextSlot) {
+    if (nextSlot && (nextSlot.matches?.('[data-rwb-react-chart="true"]') || nextSlot.querySelector?.('[data-rwb-react-chart="true"]'))) {
+      return true;
+    }
     const preservedRange=nextSlot===slot?rangeController?.getState():null;
     release(); if (!nextSlot) return false; slot = nextSlot; view = slot.ownerDocument?.defaultView || (typeof window === 'undefined' ? null : window);
     const result = guarded('mount', () => {
@@ -3453,13 +3841,252 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     });
     if (result === false) release(); return result;
   }
+  function attachReactHost(host = null) {
+    const rootEl = host?.rootEl || null;
+    const preservedRange = rootEl && rootEl === slot ? rangeController?.getState() : null;
+    release();
+    if (!rootEl) return () => {};
+    reactMode = true;
+    reactHost = {
+      rootEl,
+      stageEl: host.stageEl || rootEl.querySelector?.('.asset-kline-stage') || rootEl,
+      mainCanvasEl: host.mainCanvasEl || rootEl.querySelector?.('[data-asset-echarts]') || null,
+      chipCanvasEl: host.chipCanvasEl || rootEl.querySelector?.('[data-asset-chip-chart]') || null,
+      chipPanelEl: host.chipPanelEl || rootEl.querySelector?.('.asset-chip-panel') || null,
+    };
+    slot = rootEl;
+    view = rootEl.ownerDocument?.defaultView || (typeof window === 'undefined' ? null : window);
+    guarded('mount', () => {
+      rangeHost = reactHost.stageEl || slot;
+      rangeController = createRangeController({ host: rangeHost, getContext: rangeContext, onAnalyzeRange, logger });
+      const capture = event => rangeController?.capture(event);
+      for (const name of ['pointerdown', 'mousedown', 'contextmenu', 'click', 'lostpointercapture']) listen(slot, name, capture, true);
+      for (const name of ['pointermove', 'mousemove', 'pointerup', 'mouseup', 'pointercancel', 'blur', 'contextmenu']) {
+        if (view?.addEventListener) listen(view, name, capture, true);
+      }
+      if (view?.addEventListener) {
+        listen(view, 'keydown', event => { if (event.key === 'Escape' && !modalOwnsEscape(event)) rangeController?.handle(event); }, true);
+        for (const name of ['resize', 'scroll']) listen(view, name, () => rangeController?.render(), true);
+        listen(view, 'storage', (ev) => {
+          if (!ev?.key || ev.key === CHART_PRESETS_STORAGE_KEY) emitViewModel();
+        });
+      }
+      listen(slot, 'toggle', event => { if (event.target?.matches?.('.asset-range-method')) rangeController?.render(); }, true);
+      for (const node of [reactHost.mainCanvasEl, reactHost.chipCanvasEl]) {
+        if (node) {
+          listen(node, 'mouseleave', hidePointer);
+          listen(node, 'pointerleave', hidePointer);
+        }
+      }
+      theme = pageTheme();
+      initCharts();
+      rangeController?.restore(preservedRange);
+      emitViewModel();
+      schedule(true, true);
+    });
+    return () => {
+      if (slot === rootEl) release();
+    };
+  }
+  function syncReactChipHost(chipCanvasEl = null, chipPanelEl = null) {
+    if (!reactMode || !reactHost) return;
+    const prevCanvas = reactHost.chipCanvasEl;
+    reactHost.chipCanvasEl = chipCanvasEl;
+    reactHost.chipPanelEl = chipPanelEl;
+    if (prevCanvas !== chipCanvasEl) {
+      if (chips) {
+        guarded('dispose', () => chips.dispose());
+        chips = null;
+      }
+      if (chipCanvasEl) {
+        listen(chipCanvasEl, 'mouseleave', hidePointer);
+        listen(chipCanvasEl, 'pointerleave', hidePointer);
+      }
+    }
+    if (slot && slot.isConnected !== false) {
+      initCharts();
+      schedule(true, true);
+    }
+  }
+  const actions = {
+    setPeriod: (period) => changePeriod(period),
+    setAdjustment: (val) => {
+      if (!['none', 'qfq', 'hfq'].includes(val) || !metadata.canLoadHistory || busyHistory(metadata) || state.historyRequestPending) return false;
+      if (val === state.adjustment) return true;
+      return requestHistory('load', completeHistory(metadata) ? 'all' : 'recent', val, val === 'none' ? state.historySource || metadata.historySource : 'tinysoft');
+    },
+    setOverlay: (val) => {
+      if (!['ma', 'boll', 'none'].includes(val)) return false;
+      return update({ overlay: val }, 'overlay', false);
+    },
+    toggleMA: (period) => {
+      const p = Number(period);
+      if (!MA_PERIODS.includes(p)) return false;
+      return update({ enabledMA: state.enabledMA.includes(p) ? state.enabledMA.filter(v => v !== p) : MA_PERIODS.filter(v => v === p || state.enabledMA.includes(v)) }, 'ma', false);
+    },
+    toggleAnnotation: (id, checked) => {
+      if (!id || typeof onOverlayToggle !== 'function') return false;
+      return guarded('overlay_toggle', () => onOverlayToggle(id, Boolean(checked)));
+    },
+    setAllAnnotations: (enabled) => {
+      if (typeof onOverlayToggle !== 'function') return false;
+      return guarded('overlay_toggle', () => onOverlayToggle('__all__', Boolean(enabled)));
+    },
+    selectBenchmark: (symbol, name = '') => {
+      if (typeof onBenchmarkChange !== 'function') return false;
+      return guarded('benchmark', () => onBenchmarkChange(String(symbol || ''), String(name || '')));
+    },
+    searchBenchmark: (rawQuery) => {
+      const query = String(rawQuery || '').trim();
+      if (!query) return Promise.resolve([]);
+      if (typeof onBenchmarkSearch !== 'function') {
+        const q = query.toLowerCase();
+        const hits = BENCHMARK_PRESETS
+          .filter(([sym, lbl]) => sym.toLowerCase().includes(q) || lbl.toLowerCase().includes(q))
+          .map(([symbol, name]) => ({ symbol, name, assetType: 'index' }));
+        return Promise.resolve(hits);
+      }
+      return Promise.resolve(guarded('benchmark_search', () => onBenchmarkSearch(query))).then(items => (Array.isArray(items) ? items : []));
+    },
+    openF9: () => guarded('open_f9', () => onOpenF9()),
+    cancelHistory: () => requestHistory('cancel', jobFor(metadata).scope || lastHistoryScope),
+    retryHistory: () => retryableHistory(metadata) && requestHistory('retry', jobFor(metadata).scope || lastHistoryScope),
+    togglePanel: (id) => {
+      if (!Object.hasOwn(PANEL_NAMES, id)) return false;
+      const exists = state.panels.includes(id);
+      const panels = exists ? state.panels.filter(value => value !== id) : [...state.panels, id];
+      return persistPanels({ panels, activePanel: exists ? panels.at(-1) || '' : id });
+    },
+    addPanel: (id) => {
+      if (!Object.hasOwn(PANEL_NAMES, id) || state.panels.includes(id)) return false;
+      return persistPanels({ panels: [...state.panels, id], activePanel: id });
+    },
+    removePanel: (id) => {
+      if (!Object.hasOwn(PANEL_NAMES, id) || !state.panels.includes(id)) return false;
+      const panels = state.panels.filter(value => value !== id);
+      return persistPanels({ panels, activePanel: panels.at(-1) || '' });
+    },
+    replacePanel: (anchorId, nextId, draft = null) => choosePanel(nextId, 'replace', anchorId || state.activePanel, draft),
+    saveIndicatorPreferences: ({ panels, favorites, indicatorSettings } = {}) => {
+      const next = {
+        panels: panelsFor({ panels: panels ?? state.panels }),
+        favorites: safeFavorites(favorites ?? state.favorites),
+        indicatorSettings: normalizeIndicatorSettings(indicatorSettings ?? state.indicatorSettings),
+      };
+      return persistPanels(next);
+    },
+    resetIndicatorsDefault: () => persistPanels({
+      panels: [...DEFAULT_PANELS],
+      activePanel: DEFAULT_PANELS.at(-1) || '',
+      favorites: [...DEFAULT_FAVORITES],
+      indicatorSettings: normalizeIndicatorSettings(),
+    }),
+    applyPreset: (presetId) => applyChartPreset(presetId),
+    savePreset: (rawName, draft = null) => {
+      const trimmed = String(rawName || '').trim().slice(0, 20);
+      if (!trimmed) return false;
+      const existing = readStoredChartPresets();
+      const snapshot = {
+        panels: panelsFor({ panels: draft?.panels ?? state.panels }),
+        favorites: safeFavorites(draft?.favorites ?? state.favorites),
+        indicator_settings: normalizeIndicatorSettings(draft?.indicatorSettings ?? draft?.settings ?? state.indicatorSettings),
+        chip_settings: safeChipSettings(state.chipSettings),
+      };
+      const same = existing.find(item => item.name === trimmed);
+      const nextPresets = same
+        ? existing.map(item => (item.id === same.id ? { ...item, config: snapshot } : item))
+        : [...existing, { id: `preset-${Date.now()}`, name: trimmed, config: snapshot }].slice(0, 8);
+      writeStoredChartPresets(nextPresets);
+      emitViewModel();
+      return true;
+    },
+    validateIndicatorParameters: (id, rawParams, baseSettings = null) => {
+      if (!Object.hasOwn(INDICATOR_RULES, id)) throw new Error('invalid');
+      const keys = Object.keys(INDICATOR_RULES[id]).filter(key => !(id === 'rsi' && key === 'period'));
+      const parameters = Object.fromEntries(keys.map(key => {
+        const raw = rawParams?.[key];
+        const text = String(raw ?? '').trim();
+        if (!text) throw new Error('empty');
+        return [key, Number(text)];
+      }));
+      const base = baseSettings || state.indicatorSettings;
+      if (id === 'rsi' && base?.rsi?.period) parameters.period = base.rsi.period;
+      return normalizeIndicatorSettings({ ...base, [id]: parameters });
+    },
+    setChipTab: (tab) => {
+      if (tab !== 'statistics' && tab !== 'age') return false;
+      return update({ chipTab: tab }, 'chip-tab', true);
+    },
+    saveChipSettings: (rawSettings) => {
+      const settings = normalizeChipSettings(rawSettings);
+      chipCache.clear();
+      update({ chipSettings: settings }, 'chip-settings', true);
+      guarded('chip_preferences', () => onChipSettingsChange(settings));
+      return settings;
+    },
+    defaultChipSettings: () => normalizeChipSettings(),
+    loadChipInputs: () => canLoadChip(metadata) && requestHistory('load', completeHistory(metadata) ? 'all' : 'recent', state.adjustment, 'tinysoft'),
+    setMainHeightRatio: (ratio, persist = false) => {
+      const nextRatio = clamp(Number(ratio), 0.28, 0.82);
+      if (!Number.isFinite(nextRatio)) return false;
+      if (persist) saveMainRatio(nextRatio);
+      return update({ mainHeightRatio: nextRatio }, 'resize-main', true);
+    },
+    resetMainHeightRatio: () => {
+      saveMainRatio(null);
+      return update({ mainHeightRatio: null }, 'resize-main-reset', true);
+    },
+    setPriceScale: (scale) => {
+      const nextScale = clamp(Number(scale), 0.3, 4);
+      if (!Number.isFinite(nextScale)) return false;
+      return update({ priceScale: nextScale }, 'price-scale', false);
+    },
+    resetPriceScale: () => update({ priceScale: 1 }, 'price-scale-reset', false),
+    handleChartKeydown: (key) => {
+      if (key === 'ArrowLeft') return select(state.activeIndex - 1);
+      if (key === 'ArrowRight') return select(state.activeIndex + 1);
+      if (key === 'Home') return select(0);
+      if (key === 'End') return select(bars.length - 1);
+      if (['+', '='].includes(key)) return zoom(0.75);
+      if (['-', '−', '_'].includes(key)) return zoom(1.4);
+      if (key === 'Escape') return hidePointer();
+      return false;
+    },
+    hidePointer: () => hidePointer(),
+    openRange: () => rangeController?.open() || false,
+  };
   function refreshTheme() {
     if (!slot || slot.isConnected === false) return false;
     schedule(true, false);
     return true;
   }
   function hasSlot(node) {
-    return Boolean(slot && node && slot === node && slot.isConnected !== false);
+    return Boolean(slot && node && (slot === node || node.contains?.(slot)) && slot.isConnected !== false);
   }
-  return { configure, getState, setPreferences, mount, refreshTheme, hasSlot, dispose: release, cancel, handle, select, selectDate, pan, zoom, reset, locate };
+  function isReactHosted() {
+    return Boolean(reactMode && slot && slot.isConnected !== false);
+  }
+  return {
+    configure,
+    getState,
+    setPreferences,
+    mount,
+    attachReactHost,
+    syncReactChipHost,
+    subscribe,
+    getViewModel,
+    isReactHosted,
+    actions,
+    refreshTheme,
+    hasSlot,
+    dispose: release,
+    cancel,
+    handle,
+    select,
+    selectDate,
+    pan,
+    zoom,
+    reset,
+    locate,
+  };
 }

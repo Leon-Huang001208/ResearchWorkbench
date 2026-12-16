@@ -457,6 +457,11 @@ export function createAssetPageBridge({
     },
   };
   const assetChart = createAssetChartController(assetChartOptions);
+  Object.defineProperty(personalState, 'chartController', {
+    value: assetChart,
+    enumerable: false,
+    configurable: true,
+  });
 
   const assetDataHub = createAssetDataHubController({
     api,
@@ -1199,9 +1204,14 @@ export function createAssetPageBridge({
         assetF9.sync();
       }
       const chartSlot = page.querySelector('[data-asset-chart-slot]');
-      const slotMounted = typeof assetChart.hasSlot === 'function' ? assetChart.hasSlot(chartSlot) : Boolean(chartSlot?.childElementCount);
-      if (chartSlot && (!keepTerminal || !chartSlot.childElementCount || !slotMounted)) {
-        assetChart.mount(chartSlot);
+      const reactOwnedChart = Boolean(
+        chartSlot?.querySelector?.('[data-rwb-react-chart="true"]') || assetChart.isReactHosted?.(),
+      );
+      if (chartSlot && !reactOwnedChart) {
+        const slotMounted = typeof assetChart.hasSlot === 'function' ? assetChart.hasSlot(chartSlot) : Boolean(chartSlot?.childElementCount);
+        if (!keepTerminal || !chartSlot.childElementCount || !slotMounted) {
+          assetChart.mount(chartSlot);
+        }
       }
     } catch (error) {
       safeLog?.('asset_indicators_mount_failed', { error: error?.name || 'error' });
@@ -1214,9 +1224,11 @@ export function createAssetPageBridge({
     if (!page) return;
     try {
       const chartSlot = page.querySelector('[data-asset-chart-slot]');
-      if (chartSlot && typeof assetChart.hasSlot === 'function' && assetChart.hasSlot(chartSlot)) {
+      if (assetChart.isReactHosted?.()) {
         assetChart.refreshTheme?.();
-      } else if (chartSlot && isAssetPage()) {
+      } else if (chartSlot && typeof assetChart.hasSlot === 'function' && assetChart.hasSlot(chartSlot)) {
+        assetChart.refreshTheme?.();
+      } else if (chartSlot && isAssetPage() && !chartSlot.querySelector?.('[data-rwb-react-chart="true"]')) {
         assetChart.mount(chartSlot);
       }
       assetF9.sync();
@@ -1264,7 +1276,9 @@ export function createAssetPageBridge({
       assetSearch?.dispose();
       assetSearch = null;
       mountedSearchSlot = null;
-      assetChart.dispose();
+      if (!assetChart.isReactHosted?.()) {
+        assetChart.dispose();
+      }
     }
   }
 
@@ -1400,7 +1414,7 @@ export function createAssetPageBridge({
       setMetricsDrawer(false);
       return true;
     }
-    if (assetChart.handle(event)) return true;
+    if (!assetChart.isReactHosted?.() && assetChart.handle(event)) return true;
     return false;
   }
 
@@ -1428,27 +1442,29 @@ export function createAssetPageBridge({
       }
     }
     if (event.key === 'Escape') {
-      const openBench = root.querySelector('[data-asset-chart-benchmark].is-open');
-      if (openBench) {
-        event.preventDefault();
-        openBench.classList.remove('is-open');
-        const panel = openBench.querySelector('[data-asset-benchmark-panel]');
-        if (panel) panel.hidden = true;
-        const trigger = openBench.querySelector('[data-asset-benchmark-toggle]');
-        trigger?.setAttribute?.('aria-expanded', 'false');
-        trigger?.focus?.();
-        return true;
-      }
-      const openAnnotate = root.querySelector('[data-asset-chart-annotate].is-open');
-      if (openAnnotate) {
-        event.preventDefault();
-        openAnnotate.classList.remove('is-open');
-        const panel = openAnnotate.querySelector('[data-asset-annotate-panel]');
-        if (panel) panel.hidden = true;
-        const trigger = openAnnotate.querySelector('[data-asset-annotate-toggle]');
-        trigger?.setAttribute?.('aria-expanded', 'false');
-        trigger?.focus?.();
-        return true;
+      if (!assetChart.isReactHosted?.()) {
+        const openBench = root.querySelector('[data-asset-chart-benchmark].is-open');
+        if (openBench) {
+          event.preventDefault();
+          openBench.classList.remove('is-open');
+          const panel = openBench.querySelector('[data-asset-benchmark-panel]');
+          if (panel) panel.hidden = true;
+          const trigger = openBench.querySelector('[data-asset-benchmark-toggle]');
+          trigger?.setAttribute?.('aria-expanded', 'false');
+          trigger?.focus?.();
+          return true;
+        }
+        const openAnnotate = root.querySelector('[data-asset-chart-annotate].is-open');
+        if (openAnnotate) {
+          event.preventDefault();
+          openAnnotate.classList.remove('is-open');
+          const panel = openAnnotate.querySelector('[data-asset-annotate-panel]');
+          if (panel) panel.hidden = true;
+          const trigger = openAnnotate.querySelector('[data-asset-annotate-toggle]');
+          trigger?.setAttribute?.('aria-expanded', 'false');
+          trigger?.focus?.();
+          return true;
+        }
       }
       const menu = event.target.closest?.('.asset-header-actions details[open]');
       if (menu) {

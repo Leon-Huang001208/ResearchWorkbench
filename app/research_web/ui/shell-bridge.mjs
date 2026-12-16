@@ -1850,6 +1850,7 @@ export function assetWorkspaceModel({
         }
       : null,
     ...(valuation ? { valuation } : {}),
+    ...(assetState?.chartController ? { chartController: assetState.chartController } : {}),
     onSelectTopic,
     onSelectSymbol,
     onRefresh,

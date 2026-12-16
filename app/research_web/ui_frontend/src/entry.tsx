@@ -52,6 +52,11 @@ export { FinGPTWorkspace } from './FinGPTWorkspace';
 export { MarketWorkspace } from './MarketWorkspace';
 export { PitCockpitWorkspace, type PitCockpitWorkspaceProps } from './PitCockpitWorkspace';
 export { AssetWorkspace } from './AssetWorkspace';
+export { AssetChartTerminal } from './AssetChartTerminal';
+export type { AssetChartTerminalProps } from './AssetChartTerminal';
+export { AssetChipPanel } from './AssetChipPanel';
+export type { AssetChipPanelProps } from './AssetChipPanel';
+export { ChipSettingsModal, IndicatorManagerModal, IndicatorParameterModal } from './AssetChartModals';
 export { EventLabSection } from './EventLabSection';
 export { IntelWorkspace } from './IntelWorkspace';
 export {
@@ -74,6 +79,26 @@ export {
 } from './workspace-utils';
 export type {
   AccountHistoryWorkspaceProps,
+  AssetChartActions,
+  AssetChartAnnotationItem,
+  AssetChartBenchmarkEntry,
+  AssetChartChipAgeMeta,
+  AssetChartChipModel,
+  AssetChartChipSettingsModel,
+  AssetChartChipStatsModel,
+  AssetChartControllerBridge,
+  AssetChartIndicatorCatalogItem,
+  AssetChartIndicatorRuleTuple,
+  AssetChartOverlayItem,
+  AssetChartPanelHeaderModel,
+  AssetChartPanelHeaderValue,
+  AssetChartPeriodOption,
+  AssetChartPresetItem,
+  AssetChartReactHost,
+  AssetChartReadoutItem,
+  AssetChartReadoutModel,
+  AssetChartUnavailableIndicatorItem,
+  AssetChartViewModel,
   AssetSectionKind,
   AssetTopicBlock,
   AssetTopicKind,
