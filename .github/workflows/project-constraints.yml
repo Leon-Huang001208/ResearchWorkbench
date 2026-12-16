@@ -43,6 +43,12 @@ jobs:
           node scripts/check_documentation_governance.mjs --project .
           python3 scripts/generate_py_file_index.py --check
 
+      - name: Enforce architecture, doc health, and dependency hygiene gates
+        run: |
+          python3 scripts/check_layer_boundaries.py --project .
+          python3 scripts/check_doc_health.py --project . --enforce-ratchet
+          python3 scripts/check_dependency_hygiene.py --project . > /dev/null
+
       - name: Enforce project constraints
         shell: bash
         run: |
