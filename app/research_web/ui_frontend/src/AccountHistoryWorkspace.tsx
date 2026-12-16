@@ -476,7 +476,7 @@ function buildOneLineInstallCommand(
   const safeRole = ['primary', 'data', 'compute'].includes(deviceRole) ? deviceRole : 'data';
   if (os === 'windows') {
     const extraWin = `${safeName ? `\`r\`nRWB_BRIDGE_DEVICE_NAME=${safeName}` : ''}\`r\`nRWB_BRIDGE_DEVICE_ROLE=${safeRole}`;
-    return `$d="$env:USERPROFILE\\.rwb-bridge"; New-Item -ItemType Directory -Force "$d" | Out-Null; Invoke-WebRequest -Headers @{Authorization="Bearer ${token}"} "${bundleUrl}" -OutFile "$d\\bridge.zip"; Expand-Archive -Force "$d\\bridge.zip" "$d\\client"; Set-Content -Encoding ASCII "$env:USERPROFILE\\.rwb-bridge.env" "RWB_BRIDGE_URL=${publicOrigin}\`r\`nRWB_BRIDGE_TOKEN=${token}${extraWin}"; & "$d\\client\\rwb-local-data-bridge\\start-windows.bat"`;
+    return `$d="$env:USERPROFILE\\.rwb-bridge"; New-Item -ItemType Directory -Force "$d" | Out-Null; Invoke-WebRequest -Headers @{Authorization="Bearer ${token}"} "${bundleUrl}" -OutFile "$d\\bridge.zip"; Expand-Archive -Force "$d\\bridge.zip" "$d\\client"; Set-Content -Encoding UTF8 "$env:USERPROFILE\\.rwb-bridge.env" "RWB_BRIDGE_URL=${publicOrigin}\`r\`nRWB_BRIDGE_TOKEN=${token}${extraWin}"; & "$d\\client\\rwb-local-data-bridge\\start-windows.bat"`;
   }
   const extraMac = `${safeName ? `RWB_BRIDGE_DEVICE_NAME=${safeName}\\n` : ''}RWB_BRIDGE_DEVICE_ROLE=${safeRole}\\n`;
   return `curl -fsSL -H "Authorization: Bearer ${token}" "${bundleUrl}" -o /tmp/rwb-bridge.zip && rm -rf "$HOME/.rwb-bridge/client" && mkdir -p "$HOME/.rwb-bridge" && unzip -qo /tmp/rwb-bridge.zip -d "$HOME/.rwb-bridge/client" && printf "RWB_BRIDGE_URL=%s\\nRWB_BRIDGE_TOKEN=%s\\n${extraMac}" "${publicOrigin}" "${token}" > "$HOME/.rwb-bridge.env" && chmod 600 "$HOME/.rwb-bridge.env" && bash "$HOME/.rwb-bridge/client/rwb-local-data-bridge/start-macos.command"`;
@@ -572,29 +572,60 @@ export function AccessTerminalsPanel({
   const [loading, setLoading] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: Tone; text: string } | null>(null);
+  const onCountChangeRef = useRef(onCountChange);
+  onCountChangeRef.current = onCountChange;
+  const abortRef = useRef<AbortController | null>(null);
+  const reqGenRef = useRef(0);
 
   const loadSessions = useCallback(async () => {
     if (typeof fetch !== 'function') return;
+    abortRef.current?.abort();
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    abortRef.current = controller;
+    const reqGen = ++reqGenRef.current;
     setLoading(true);
     try {
       const res = await fetch(withBase('/api/server/me/sessions'), {
         credentials: 'same-origin',
         cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {}),
       });
-      if (!res.ok) return;
+      if (reqGen !== reqGenRef.current || controller?.signal.aborted) return;
+      if (!res.ok) {
+        setFeedback({ tone: 'danger', text: '读取在线访问终端失败，请稍后重试。' });
+        return;
+      }
       const data = (await res.json()) as { items?: AccessTerminalItem[]; active_sessions?: number };
+      if (reqGen !== reqGenRef.current || controller?.signal.aborted) return;
       const list = Array.isArray(data.items) ? data.items : [];
       setSessions(list);
-      onCountChange?.(typeof data.active_sessions === 'number' ? data.active_sessions : list.length);
-    } catch {
+      onCountChangeRef.current?.(
+        typeof data.active_sessions === 'number' ? data.active_sessions : list.length,
+      );
+    } catch (err) {
+      if (
+        reqGen !== reqGenRef.current ||
+        controller?.signal.aborted ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        return;
+      }
       setFeedback({ tone: 'danger', text: '读取在线访问终端失败，请稍后重试。' });
     } finally {
-      setLoading(false);
+      if (reqGen === reqGenRef.current) {
+        abortRef.current = null;
+        setLoading(false);
+      }
     }
-  }, [onCountChange]);
+  }, []);
 
   useEffect(() => {
     void loadSessions();
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      reqGenRef.current += 1;
+    };
   }, [loadSessions, refreshTick]);
 
   const handleRevokeOne = async (sessionId: string) => {
@@ -642,11 +673,13 @@ export function AccessTerminalsPanel({
       ) : null}
       <div className="rwb-acct-card rwb-device-list">
         {sessions.length === 0 ? (
-          <div className="rwb-acct-row">
-            <div className="rwb-acct-meta">
-              {loading ? '正在读取在线访问终端…' : '暂无其他活跃终端记录。'}
+          loading ? (
+            <StateView variant="loading" title="正在读取在线访问终端…" />
+          ) : (
+            <div className="rwb-acct-row">
+              <div className="rwb-acct-meta">暂无其他活跃终端记录。</div>
             </div>
-          </div>
+          )
         ) : (
           sessions.map((item) => (
             <div

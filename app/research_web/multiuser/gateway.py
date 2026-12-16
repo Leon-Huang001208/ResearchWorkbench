@@ -1542,7 +1542,7 @@ def create_gateway(
     ):
         if request.state.user is None:
             return error("login_required", 401)
-        target = (body.client_id if body is not None else None) or client_id
+        target = ((body.client_id if body is not None else None) or client_id or "").strip() or None
         result, executed_by = await data_bridge.dispatch_with_device(
             request.state.user.id,
             {"capability": "bridge.clear_cache", "task": "bridge.clear_cache"},
@@ -1564,7 +1564,7 @@ def create_gateway(
     ):
         if request.state.user is None:
             return error("login_required", 401)
-        target = (body.client_id if body is not None else None) or client_id
+        target = ((body.client_id if body is not None else None) or client_id or "").strip() or None
         result, executed_by = await data_bridge.dispatch_with_device(
             request.state.user.id,
             {"capability": "bridge.diagnose", "task": "bridge.diagnose"},
@@ -1663,7 +1663,7 @@ def create_gateway(
                 user.id,
                 "reports.list",
                 {"subpath": subpath, "max_entries": bounded_entries},
-                target_client_id=client_id,
+                target_client_id=(client_id or "").strip() or None,
             )
         except DataBridgeError as exc:
             return error(exc.code, LOCAL_REPORTS_ERROR_STATUS.get(exc.code, exc.status))
@@ -1683,7 +1683,7 @@ def create_gateway(
                 user.id,
                 "reports.read",
                 {"rel_path": path},
-                target_client_id=client_id,
+                target_client_id=(client_id or "").strip() or None,
             )
         except DataBridgeError as exc:
             return error(exc.code, LOCAL_REPORTS_ERROR_STATUS.get(exc.code, exc.status))

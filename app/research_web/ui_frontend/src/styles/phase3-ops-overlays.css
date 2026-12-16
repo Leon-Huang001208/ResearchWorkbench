@@ -365,16 +365,11 @@
 .rwb-device-list {
   display: grid;
   gap: var(--space-1);
-  border-block-start: 1px solid var(--line);
   margin-block-start: var(--space-1);
   padding-block-start: var(--space-1);
 }
 
 .rwb-device-item {
-  border-block-end: 1px solid var(--line);
-}
-
-.rwb-device-item:last-child {
   border-block-end: 0;
 }
 

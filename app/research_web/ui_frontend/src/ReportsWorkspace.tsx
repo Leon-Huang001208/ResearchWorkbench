@@ -925,34 +925,43 @@ function LocalReportsSection({ onPublishedToTeam }: { onPublishedToTeam?: () => 
     [entries.length, selectedClientId],
   );
 
-  useEffect(() => {
-    void loadDirectory('');
-    if (typeof fetch === 'function') {
-      void fetch(withReportsBase('/api/server/data-bridge/status'), {
+  const loadMountedDevices = useCallback(async (signal?: AbortSignal) => {
+    if (typeof fetch !== 'function') return;
+    try {
+      const res = await fetch(withReportsBase('/api/server/data-bridge/status'), {
         credentials: 'same-origin',
         cache: 'no-store',
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          const devs = Array.isArray(data?.devices) ? data.devices : [];
-          const mounted = devs
-            .filter((d: { reports_mounted?: boolean; client_id?: string }) => d?.reports_mounted && d?.client_id)
-            .map(
-              (d: {
-                client_id: string;
-                device_name?: string;
-                reports_root_name?: string | null;
-              }) => ({
-                client_id: d.client_id,
-                device_name: d.device_name || d.client_id,
-                reports_root_name: d.reports_root_name,
-              }),
-            );
-          setMountedDevices(mounted);
-        })
-        .catch(() => {});
+        ...(signal ? { signal } : {}),
+      });
+      if (!res.ok || signal?.aborted) return;
+      const data = await res.json();
+      if (signal?.aborted) return;
+      const devs = Array.isArray(data?.devices) ? data.devices : [];
+      const mounted = devs
+        .filter((d: { reports_mounted?: boolean; client_id?: string }) => d?.reports_mounted && d?.client_id)
+        .map(
+          (d: {
+            client_id: string;
+            device_name?: string;
+            reports_root_name?: string | null;
+          }) => ({
+            client_id: d.client_id,
+            device_name: d.device_name || d.client_id,
+            reports_root_name: d.reports_root_name,
+          }),
+        );
+      setMountedDevices(mounted);
+    } catch {
+      // Ignore abort / network errors on auxiliary device list fetch.
     }
+  }, []);
+
+  useEffect(() => {
+    void loadDirectory('');
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    void loadMountedDevices(controller?.signal);
     return () => {
+      controller?.abort();
       listAbortRef.current?.abort();
       listAbortRef.current = null;
       listReqRef.current += 1;
@@ -1030,7 +1039,7 @@ function LocalReportsSection({ onPublishedToTeam }: { onPublishedToTeam?: () => 
         setFileLoading(false);
       }
     }
-  }, []);
+  }, [selectedClientId]);
 
   const handleSelectEntry = (entry: LocalReportEntry) => {
     if (entry.kind === 'dir') {
@@ -1105,7 +1114,10 @@ function LocalReportsSection({ onPublishedToTeam }: { onPublishedToTeam?: () => 
             iconOnly
             label="刷新目录"
             loading={refreshing}
-            onClick={() => void loadDirectory(subpath, { silent: entries.length > 0 })}
+            onClick={() => {
+              void loadMountedDevices();
+              void loadDirectory(subpath, { silent: entries.length > 0 });
+            }}
           />
         </div>
       </div>

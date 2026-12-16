@@ -252,7 +252,7 @@ def load_local_env_file(path: Path = DEFAULT_ENV_FILE) -> None:
                 continue
             if candidate.stat().st_size > 65536:
                 continue
-            for raw_line in candidate.read_text(encoding="utf-8").splitlines():
+            for raw_line in candidate.read_text(encoding="utf-8-sig").splitlines():
                 line = raw_line.strip()
                 if not line or line.startswith("#") or "=" not in line:
                     continue
@@ -408,6 +408,8 @@ class LocalExecutor:
         data_home: Path | None = None,
         cache: LocalQueryCache | None = None,
         reports_dir: Path | str | None | object = _UNSET,
+        device_name: str | None = None,
+        device_role: str | None = None,
     ):
         if mode == "auto":
             self.mode = "rwb" if _rwb_available() else "standalone"
@@ -428,6 +430,9 @@ class LocalExecutor:
             self.reports_dir = None
         else:
             self.reports_dir = Path(reports_dir).expanduser()
+        self.device_name = (device_name or "").strip() or _default_device_name()
+        role = (device_role or "").strip().lower()
+        self.device_role = role if role in DEVICE_ROLES else _default_device_role()
 
     def reports_mount_info(self) -> tuple[bool, str | None]:
         if self.reports_dir is None:
@@ -577,8 +582,8 @@ class LocalExecutor:
         return {
             "client_version": BRIDGE_CLIENT_VERSION,
             "platform": _platform_name(),
-            "device_name": _default_device_name(),
-            "device_role": _default_device_role(),
+            "device_name": self.device_name,
+            "device_role": self.device_role,
             "mode": self.mode,
             "sources": sorted(sources_ready),
             "diagnostics": details,
@@ -1488,7 +1493,12 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, RuntimeError):
             log.error("--reports-dir 目录无效或存在符号链接循环: %s", raw_reports_arg)
             return 2
-    executor = LocalExecutor(mode=args.mode, reports_dir=validated_reports_dir)
+    executor = LocalExecutor(
+        mode=args.mode,
+        reports_dir=validated_reports_dir,
+        device_name=args.device_name or None,
+        device_role=args.device_role,
+    )
     if args.clear_cache:
         removed = executor.cache.clear()
         print(json.dumps({"cleared": removed, "cache_dir": str(executor.cache.cache_dir)}))

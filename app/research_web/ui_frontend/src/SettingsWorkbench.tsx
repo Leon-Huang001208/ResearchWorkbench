@@ -1815,6 +1815,14 @@ function AccountSettingsTab({
     }
   };
 
+  const handleTerminalCountChange = useCallback((count: number) => {
+    setStats((prev) =>
+      prev.loading === false && prev.activeSessions === count
+        ? prev
+        : { ...prev, loading: false, activeSessions: count },
+    );
+  }, []);
+
   return (
     <div className="rwb-settings-stack" data-settings-account-tab="true">
       {actionError ? (
@@ -2012,9 +2020,7 @@ function AccountSettingsTab({
 
       <AccessTerminalsPanel
         refreshTick={sessionsRefreshTick}
-        onCountChange={(count) =>
-          setStats((prev) => ({ ...prev, loading: false, activeSessions: count }))
-        }
+        onCountChange={handleTerminalCountChange}
       />
 
       <LocalDataBridgeSection

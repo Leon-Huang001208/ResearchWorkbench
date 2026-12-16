@@ -469,8 +469,11 @@ class LocalDataBridgeBroker:
                 if "wind" in clean_sources:
                     state.active_personal_client_id = clean_client
             else:
+                was_live = dev.is_live(now_mono)
+                if not was_live and len(state.live_devices(now_mono)) >= MAX_DEVICES_PER_USER:
+                    raise DataBridgeError("bridge_device_limit_reached", 409)
                 if (
-                    not dev.is_live(now_mono)
+                    not was_live
                     or dev.grant_id != grant_id
                     or dev.client_version != clean_version
                     or ("wind" in dev.sources and "wind" not in clean_sources)
