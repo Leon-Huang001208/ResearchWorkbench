@@ -917,11 +917,12 @@ def create_gateway(
                 return error("login_required", 401)
             if user is not None and request.url.path != "/api/server/logout":
                 session_cookie = _session_token(request)
+                request_ua = request.headers.get("user-agent")
 
                 def _touch_activity() -> None:
                     accounts.touch_last_active(user.id)
                     if session_cookie:
-                        accounts.touch_session(session_cookie)
+                        accounts.touch_session(session_cookie, user_agent=request_ua)
 
                 await asyncio.to_thread(_touch_activity)
             news = ai_path(request.url.path)
@@ -1107,10 +1108,22 @@ def create_gateway(
             primary_id = getattr(primary_storage, "user_id", None)
         return primary_id
 
+    def _resolve_additional_max_instances() -> int | None:
+        private_pool = getattr(pool, "private_pool", None)
+        if private_pool is None:
+            return None
+        cfg = getattr(private_pool, "config", None)
+        val = getattr(cfg, "max_instances", None)
+        return val if isinstance(val, int) and val > 0 else 1
+
     def _resolve_max_instances() -> int:
-        cfg = getattr(pool, "config", None) or getattr(
-            getattr(pool, "private_pool", None), "config", None
-        )
+        additional = _resolve_additional_max_instances()
+        if additional is not None:
+            has_separate_primary = _resolve_primary_user_id() is not None and not getattr(
+                pool, "service_only", False
+            )
+            return additional + (1 if has_separate_primary else 0)
+        cfg = getattr(pool, "config", None)
         val = getattr(cfg, "max_instances", None)
         if isinstance(val, int) and val > 0:
             return val
@@ -1146,6 +1159,7 @@ def create_gateway(
             "/api/research/sessions/search",
             "/api/research/runtime/refresh",
             "/api/research/runtime/model/test",
+            "/api/research/operations/storage/cleanup",
         }:
             return False
         if method == "POST":
@@ -1820,12 +1834,16 @@ def create_gateway(
         cfg = getattr(pool, "config", None) or getattr(
             getattr(pool, "private_pool", None), "config", None
         )
+        additional_max = _resolve_additional_max_instances()
         pool_payload: dict[str, Any] = {
             "running_count": running_count,
             "hibernated_count": hibernated_count,
             "max_instances": max_instances,
             "bridge_online_count": bridge_online_count,
         }
+        if additional_max is not None:
+            pool_payload["primary_resident"] = primary_user_id is not None
+            pool_payload["additional_max_instances"] = additional_max
         if hasattr(cfg, "idle_timeout_seconds"):
             pool_payload["idle_timeout_seconds"] = getattr(cfg, "idle_timeout_seconds", None)
         if hasattr(cfg, "evict_lru_on_capacity"):

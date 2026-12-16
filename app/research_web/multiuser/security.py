@@ -215,8 +215,8 @@ class SecurityConfig:
     user_api_burst: int = 150
     user_data_limit_per_min: int = 120
     user_data_burst: int = 65
-    bridge_limit_per_min: int = 180
-    bridge_burst: int = 40
+    bridge_limit_per_min: int = 600
+    bridge_burst: int = 160
     scanner_strike_window_seconds: int = 300
     scanner_strike_threshold: int = 3
     scanner_ban_seconds: int = 900
@@ -246,8 +246,8 @@ class SecurityConfig:
             user_api_burst=_env_int("RWB_USER_API_BURST", 150),
             user_data_limit_per_min=_env_int("RWB_USER_DATA_LIMIT_PER_MIN", 120),
             user_data_burst=_env_int("RWB_USER_DATA_BURST", 65),
-            bridge_limit_per_min=_env_int("RWB_BRIDGE_LIMIT_PER_MIN", 180),
-            bridge_burst=_env_int("RWB_BRIDGE_BURST", 40),
+            bridge_limit_per_min=_env_int("RWB_BRIDGE_LIMIT_PER_MIN", 600),
+            bridge_burst=_env_int("RWB_BRIDGE_BURST", 160),
             scanner_strike_threshold=_env_int("RWB_SCANNER_STRIKE_THRESHOLD", 3),
             scanner_ban_seconds=_env_int("RWB_SCANNER_BAN_SECONDS", 900),
             high_volume_data_audit_threshold=_env_int("RWB_DATA_AUDIT_THRESHOLD", 150),
@@ -725,6 +725,17 @@ class GatewaySecurityShield:
                     ban_seconds=self.config.bearer_fail_ban_seconds,
                 )
 
+    @staticmethod
+    def _bridge_bucket_key(request: Request, user_id: str) -> str:
+        raw_cid = (
+            request.headers.get("x-rwb-bridge-client-id")
+            or request.query_params.get("client_id")
+            or ""
+        ).strip()
+        if raw_cid and re.fullmatch(r"[A-Za-z0-9._-]{1,48}", raw_cid):
+            return f"bridge:{user_id}:{raw_cid}"
+        return f"bridge:{user_id}"
+
     def check_rate_limit(
         self,
         request: Request,
@@ -755,11 +766,20 @@ class GatewaySecurityShield:
                 ok, retry = self._consume_bucket(
                     key, self.config.static_limit_per_min, self.config.static_burst, now
                 )
-            elif is_bridge:
-                key = f"bridge:{user_id or client_ip}"
+            elif is_bridge and user_id is not None:
+                key = self._bridge_bucket_key(request, user_id)
                 ok, retry = self._consume_bucket(
                     key, self.config.bridge_limit_per_min, self.config.bridge_burst, now
                 )
+                if ok and key != f"bridge:{user_id}":
+                    ok_user, retry_user = self._consume_bucket(
+                        f"bridge_user:{user_id}",
+                        self.config.bridge_limit_per_min * 4,
+                        self.config.bridge_burst * 4,
+                        now,
+                    )
+                    if not ok_user:
+                        ok, retry = False, retry_user
             elif user_id is None:
                 key = f"anon:{client_ip}"
                 ok, retry = self._consume_bucket(

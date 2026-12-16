@@ -373,6 +373,91 @@
   border-block-end: 0;
 }
 
+.rwb-terminal-head-left {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rwb-terminal-count {
+  font-size: var(--text-xs);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.rwb-terminal-list {
+  gap: var(--space-0-5);
+  margin-block-start: var(--space-1);
+  padding-block-start: 0;
+}
+
+.rwb-terminal-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2-5) var(--space-2);
+  margin-inline: calc(var(--space-2) * -1);
+  border-radius: var(--radius-md);
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.rwb-terminal-item:hover {
+  background: var(--color-well);
+}
+
+.rwb-terminal-main {
+  display: grid;
+  gap: var(--space-0-5);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.rwb-terminal-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rwb-terminal-name {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rwb-terminal-meta {
+  font-size: var(--text-xs);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.rwb-terminal-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.rwb-terminal-current-note {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.rwb-terminal-hint {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
 .rwb-device-inputs {
   display: flex;
   flex-wrap: wrap;
@@ -1064,6 +1149,33 @@
 
 .rwb-ops-quota-fill[data-tone='danger'] {
   background: var(--color-danger);
+}
+
+.rwb-sp-ops-sec-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.rwb-ops-cleanup-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2-5);
+  padding: var(--space-2-5) var(--space-3);
+  margin-block: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+}
+
+.rwb-ops-cleanup-copy {
+  font-size: var(--text-xs);
+  color: var(--text);
+  line-height: 1.5;
+  flex: 1 1 16rem;
+  min-width: 0;
 }
 
 /* Progress Workspace */

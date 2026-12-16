@@ -227,6 +227,7 @@ class AccountStore:
         self._touch_lock = threading.Lock()
         self._last_active_touched: dict[str, float] = {}
         self._session_last_touched: dict[str, float] = {}
+        self._session_device_known: set[str] = set()
         try:
             self._prepare_root()
             try:
@@ -860,7 +861,12 @@ class AccountStore:
         return revoked
 
     def touch_session(
-        self, token: str, *, now: float | None = None, min_interval: float = 60.0
+        self,
+        token: str,
+        *,
+        now: float | None = None,
+        min_interval: float = 60.0,
+        user_agent: str | None = None,
     ) -> None:
         token_hash = self._token_hash(token)
         if token_hash is None:
@@ -868,21 +874,51 @@ class AccountStore:
         ts = self._now() if now is None else float(now)
         if not math.isfinite(ts):
             return
+        parsed_label, parsed_type = (
+            parse_user_agent_device(user_agent) if user_agent else ("", "unknown")
+        )
+        has_known_ua = bool(
+            user_agent
+            and (parsed_type != "unknown" or (parsed_label and parsed_label != "未知设备 · 浏览器"))
+        )
         with self._touch_lock:
             prev = self._session_last_touched.get(token_hash)
-            if prev is not None and min_interval > 0 and (ts - prev) < min_interval:
+            needs_backfill = has_known_ua and token_hash not in self._session_device_known
+            if (
+                not needs_backfill
+                and prev is not None
+                and min_interval > 0
+                and (ts - prev) < min_interval
+            ):
                 return
         try:
             with self._connection() as db:
-                cur = db.execute(
-                    "UPDATE sessions SET last_seen_at=? WHERE token_hash=? AND expires_at>?",
-                    (ts, token_hash, ts),
-                )
+                if has_known_ua:
+                    cur = db.execute(
+                        "UPDATE sessions "
+                        "SET last_seen_at=?, "
+                        "device_label = CASE "
+                        "  WHEN device_label IS NULL OR device_label = '' OR device_label = '未知设备 · 浏览器' "
+                        "  THEN ? ELSE device_label END, "
+                        "device_type = CASE "
+                        "  WHEN device_type IS NULL OR device_type = '' OR device_type = 'unknown' "
+                        "  THEN ? ELSE device_type END "
+                        "WHERE token_hash=? AND expires_at>?",
+                        (ts, parsed_label, parsed_type, token_hash, ts),
+                    )
+                else:
+                    cur = db.execute(
+                        "UPDATE sessions SET last_seen_at=? WHERE token_hash=? AND expires_at>?",
+                        (ts, token_hash, ts),
+                    )
                 if cur.rowcount:
                     with self._touch_lock:
                         if len(self._session_last_touched) > MAX_ACCOUNTS * MAX_SESSIONS_PER_USER:
                             self._session_last_touched.clear()
+                            self._session_device_known.clear()
                         self._session_last_touched[token_hash] = ts
+                        if has_known_ua:
+                            self._session_device_known.add(token_hash)
         except AccountError:
             raise
         except (OSError, ValueError) as exc:

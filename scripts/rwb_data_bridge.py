@@ -1140,6 +1140,7 @@ class BridgeHTTPClient:
             method="POST",
             headers={
                 "Authorization": f"Bearer {self.token}",
+                "X-RWB-Bridge-Client-Id": self.client_id,
                 "Content-Type": "application/json",
                 "Accept": "application/json",
             },

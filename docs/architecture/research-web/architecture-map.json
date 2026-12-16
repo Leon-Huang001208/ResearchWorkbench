@@ -5495,6 +5495,13 @@
       "prefix": "/api/research/operations"
     },
     {
+      "method": "POST",
+      "path": "/api/research/operations/storage/cleanup",
+      "source": "app/research_web/operations.py",
+      "declaredPath": "/storage/cleanup",
+      "prefix": "/api/research/operations"
+    },
+    {
       "method": "GET",
       "path": "/api/research/operations/summary",
       "source": "app/research_web/operations.py",
