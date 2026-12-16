@@ -1551,27 +1551,34 @@ export function PluginsSettingsTab({
 
         <div className="rwb-sp-card rwb-sp-plugin-inventory-card">
           {items.length > 0 && filteredItems.length === 0 ? (
-            <StateView
-              variant="empty"
-              title={`未找到匹配「${pluginQuery.trim()}」的插件或工具`}
-              action={
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  data-plugin-action="clear-filter"
-                  disabled={busy}
-                  onClick={handleClearFilter}
-                >
-                  清空搜索
-                </Button>
-              }
-            >
-              可更换关键词或清空搜索条件查看全部已导入扩展包。
-            </StateView>
+            <div className="rwb-sp-plugin-empty-state is-borderless">
+              <div className="rwb-sp-row-copy">
+                <span className="rwb-sp-row-title">
+                  {`未找到匹配「${pluginQuery.trim()}」的插件或工具`}
+                </span>
+                <span className="rwb-sp-row-desc">
+                  可更换关键词或清空搜索条件查看全部已导入扩展包。
+                </span>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                data-plugin-action="clear-filter"
+                disabled={busy}
+                onClick={handleClearFilter}
+              >
+                清空搜索
+              </Button>
+            </div>
           ) : items.length === 0 ? (
-            <StateView variant="empty" title="尚未导入扩展包">
-              导入固定版本 ZIP 后，可逐项查看权限、SHA-256 指纹与组件支持状态。
-            </StateView>
+            <div className="rwb-sp-plugin-empty-state is-borderless">
+              <div className="rwb-sp-row-copy">
+                <span className="rwb-sp-row-title">尚未导入扩展包</span>
+                <span className="rwb-sp-row-desc">
+                  导入固定版本 ZIP 后，可逐项查看权限、SHA-256 指纹与组件支持状态。
+                </span>
+              </div>
+            </div>
           ) : (
             <div className="plugin-layout">
               <nav aria-label="插件版本" className="plugin-versions">
@@ -2374,9 +2381,14 @@ export function PluginsSettingsTab({
                 </div>
               ))
             ) : (
-              <StateView variant="empty" title="暂无待审快照">
-                用户探测组件后，由服务器生成锁定用户和安装的待审记录。
-              </StateView>
+              <div className="rwb-sp-plugin-empty-state is-borderless">
+                <div className="rwb-sp-row-copy">
+                  <span className="rwb-sp-row-title">暂无待审快照</span>
+                  <span className="rwb-sp-row-desc">
+                    用户探测组件后，由服务器生成锁定用户和安装的待审记录。
+                  </span>
+                </div>
+              </div>
             )}
           </div>
         </div>
