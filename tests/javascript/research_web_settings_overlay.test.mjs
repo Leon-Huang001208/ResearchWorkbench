@@ -123,3 +123,13 @@ test('app.mjs registers appearance MutationObserver after assetBridge and watche
   assert.match(observerBlock, /assetBridge\.refreshTheme\(\{\s*allowBackground:\s*true\s*\}\)/);
   assert.doesNotMatch(observerBlock, /mountIndicators|loadWorkbench|loadCatalog/);
 });
+
+test('asset-page-bridge preserves F5/F9 pinned detail state when settings overlay is open over an asset page', () => {
+  const bridgeSrc = readFileSync(new URL('../../app/research_web/ui/asset-page-bridge.mjs', import.meta.url), 'utf8');
+  assert.match(bridgeSrc, /import\s*\{\s*isSettingsOverlayRoute\s*\}\s*from\s*'\.\/settings-overlay-guard\.mjs'/);
+  assert.match(bridgeSrc, /const hasOverlayAssetBackground = \(\) =>/);
+  assert.match(bridgeSrc, /inAssetRoute = route\?\.page === 'assets' \|\| hasOverlayAssetBackground\(\)/);
+
+  const f9Src = readFileSync(new URL('../../app/research_web/ui/asset-f9-view.mjs', import.meta.url), 'utf8');
+  assert.match(f9Src, /if \(doc\?\.querySelector\?\.\('\.rwb-settings-modal'\)\) return;/);
+});

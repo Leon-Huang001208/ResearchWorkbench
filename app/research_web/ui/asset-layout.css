@@ -1380,6 +1380,84 @@ body.rwb-asset-pinned-on #app .app-shell #main .asset-observation-page .asset-co
   min-height: 0;
 }
 
+.rwb-wr-body.is-single .rwb-wr-left,
+.rwb-wr-body.is-single .rwb-wr-pane {
+  flex: 0 0 auto;
+}
+
+/* K-line & chip initial loading shimmer skeletons (UI_STANDARDS 3.1) */
+.asset-history-skel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--space-4);
+}
+
+.asset-history-skel .asset-skel-chip-sm {
+  inline-size: 3.5rem;
+  block-size: 0.75rem;
+}
+
+.asset-history-skel .asset-skel-chip-md {
+  inline-size: 5.5rem;
+  block-size: 0.75rem;
+}
+
+.asset-kline-loading-skel {
+  position: absolute;
+  inset: var(--space-2) var(--space-2) var(--space-9) var(--space-2);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  pointer-events: none;
+  background: var(--canvas);
+}
+
+.asset-kline-loading-skel[hidden],
+.asset-chip-loading-skel[hidden] {
+  display: none;
+}
+
+.asset-kline-skel-main {
+  flex: 3 1 0;
+  min-height: 0;
+}
+
+.asset-kline-skel-sub {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.asset-kline-skel-bar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-md);
+}
+
+.asset-market-terminal.is-chart-loading .asset-chip-panel {
+  padding-top: var(--space-7);
+}
+
+.asset-chip-loading-skel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: 0;
+}
+
+.asset-chip-skel-plot {
+  height: 18rem;
+}
+
+.asset-market-terminal.is-chart-loading .asset-chip-panel > .asset-chip-chart,
+.asset-market-terminal.is-chart-loading .asset-chip-panel > .chip-tabs,
+.asset-market-terminal.is-chart-loading .asset-chip-panel > .asset-chip-stats,
+.asset-market-terminal.is-chart-loading .asset-chip-panel > .asset-chip-note {
+  display: none;
+}
+
 .rwb-wr-body.is-dual .rwb-wr-left {
   border-right: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
   overflow-y: auto;

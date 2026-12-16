@@ -1,5 +1,7 @@
 # Research Web 前端
 
+> **2026-12-16 资产 K 线工具栏 Tight B 下拉、浅色分时、加载骨架与外观设置保活修复**：`asset-chart.mjs` 与 `appearance.css` 将 K 线工具栏的复权方式（`前复权`/`后复权`/`不复权`）与多日分时选择（去掉「多日」占位、默认 `1日` 且按所选值直显、2 列紧凑矩阵）升级为全站统一无边框 Tight B 液态滑块下拉，并将 `1日 / 前复权 / 对比 / 标注` 统一对齐标准圆头 `chevronDown` mask 与无边框液态浮层；`CHART_THEMES` 补齐 `mode: 'light' | 'dark'` 修复浅色模式下分时价曲线与顶部读数落回深色近白问题；`asset-page-bridge.mjs` 与 `asset-chart.mjs` 为 K 线主/副图、读数与筹码区补齐 `chartLoading` 首次加载光影扫光骨架屏（复用 `.rwb-skel-bar`，避免加载中误显空态提示），并在打开设置浮层覆盖资产页时保持 `isAssetDetail()` 与 `rwb-asset-pinned-on` 顶部栏稳定不销毁；`asset-layout.css` 为单栏右栏 `.rwb-wr-left` / `.rwb-wr-pane` 补齐 `flex: 0 0 auto` 消除 `均价/量比` 与区间涨跌幅条重叠。
+
 > **2026-12-14 设置「通知渠道」新增飞书自建应用单聊（`feishu_app`）外发渠道**：`SettingsWorkbench.tsx` 在「设置 → 通知渠道」新增 `feishu_app`（「飞书自建应用（单聊）」）选项与表单行（`app_id`、`receive_id` + `receive_id_type`、`App Secret` 密码框，编辑时留空沿用本机凭据库旧密），复用既有 `.rwb-sp-row` 与全局 Token，零新增 UI Token 裸值债；后端 `automation/{models,channels,transport}.py` 经既有机密凭据库与 `PinnedHTTPSTransport` 直连飞书 OpenAPI 发送单聊文本消息，不依赖飞书群 Webhook。
 
 > **2026-12-13 Track B（M2 · F9 七维共振 PIT 自动灌数、右脑 Era 逻辑插槽与 17 项实证 Skill 能力页可见）**：`StockResonancePanel.tsx` 与 `asset-f9-view.mjs` 打通 `GET /api/research/assets/pit-insights` 自动灌数联动，未手工编辑维度自动回填 PIT 实证仓分值与证据（支持一键同步与撤销），并预留右脑 `research-wiki` Era 逻辑插槽与投委会中文分组路由展示；同步补齐 `asset-f9-view.mjs` 的 `AbortController` 切股竞态保护、F9 波段表涨跌色令牌对齐与窄屏按钮防折行，零新增 UI Token 裸值债；能力中心「研究所与能力」现直接展示全部 17 项实证 Skill（支持检索与复制为草稿）。

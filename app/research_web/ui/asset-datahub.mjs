@@ -937,7 +937,7 @@ function createEmptySnapshot(symbol = '', assetType = 'stock') {
     klineAdjustment: resolvedType === 'stock' ? DEFAULT_KLINE_ADJUSTMENT : 'none',
     klineByAdjustment: {},
     activePeriod: 'day',
-    multidayCount: 5,
+    multidayCount: 1,
     intradayByPeriod: {},
     intradayLoading: false,
     intradayError: '',
@@ -3710,7 +3710,9 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     const isEtf = assetType === 'etf';
 
     if (period === 'multiday') {
-      entry.multidayCount = Math.max(2, Math.min(10, multidayDays || entry.multidayCount || 5));
+      entry.multidayCount = Math.max(2, Math.min(10, multidayDays || (entry.multidayCount >= 2 ? entry.multidayCount : 5)));
+    } else if (multiMatch && multidayDays === 1) {
+      entry.multidayCount = 1;
     }
     const resolvedDays = period === 'multiday' ? entry.multidayCount : 1;
 
@@ -3874,7 +3876,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           entry.activeTimeshareTimeline = buildIntradayTimeline(rows, {
             prevClose: prevCloseRef,
             multiDay: period === 'multiday',
-            days: entry.multidayCount || 5,
+            days: resolvedDays,
           });
         } else {
           entry.activeMinuteRows = rows;

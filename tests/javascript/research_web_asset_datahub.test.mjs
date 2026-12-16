@@ -672,11 +672,25 @@ test('normalizeMinuteBars, buildIntradayTimeline, and buildTimeshareChartOption 
   const multiOpt = buildTimeshareChartOption(multi, {}, { assetIdentity: 'stock:000858.SZ' }, 'dark');
   // 1 price series + 2 separate per-day VWAP series + 1 volume series
   assert.equal(multiOpt.series.length, 4);
+  assert.equal(multiOpt.series[0].lineStyle.color, '#f1f5f9');
+
+  const lightOpt = buildTimeshareChartOption(single, {}, { assetIdentity: 'stock:000858.SZ' }, 'light');
+  assert.equal(lightOpt.series[0].lineStyle.color, '#0f172a');
+  const lightObjOpt = buildTimeshareChartOption(single, {}, { assetIdentity: 'stock:000858.SZ' }, { mode: 'light' });
+  assert.equal(lightObjOpt.series[0].lineStyle.color, '#0f172a');
 
   const html = renderMarketTerminal([], {}, { supportsIntraday: true, activePeriod: 'timeshare', chartMode: 'timeshare', timeshareTimeline: single, assetType: 'stock', hideChipPanel: true });
-  for (const label of ['分时', '多日', '1日', '5日', '10日', '1分', '5分', '15分', '30分', '60分', '120分', '日K', '周K', '月K']) {
+  for (const label of ['分时', '1日', '5日', '10日', '1分', '5分', '15分', '30分', '60分', '120分', '日K', '周K', '月K']) {
     assert.ok(html.includes(label), `expected toolbar button ${label}`);
   }
+  assert.doesNotMatch(html, /<option value=""[^>]*>多日<\/option>/);
+
+  const loadingHtml = renderMarketTerminal([], {}, { supportsIntraday: true, activePeriod: 'day', assetType: 'stock', chartLoading: true });
+  assert.match(loadingHtml, /data-asset-chart-skel/);
+  assert.match(loadingHtml, /rwb-skel-bar/);
+  assert.doesNotMatch(loadingHtml, /没有可绘制的有效日期历史记录/);
+  const emptyHtml = renderMarketTerminal([], {}, { supportsIntraday: true, activePeriod: 'day', assetType: 'stock', chartLoading: false });
+  assert.match(emptyHtml, /没有可绘制的有效日期历史记录/);
 });
 
 test('createAssetDataHubController switchPeriod loads timeshare, multiday, and minute klines with caching', async () => {
@@ -743,24 +757,37 @@ test('createAssetDataHubController switchPeriod loads timeshare, multiday, and m
   assert.equal(controller.state.data.activeMinuteRows.length, 0);
 });
 
-test('renderMarketTerminal uses unified native select for multiday period and dispatches change events', () => {
-  const html = renderMarketTerminal(
+test('renderMarketTerminal uses Tight B dropdown for multiday (default 1日) and adjustment, preserving hidden select contracts', () => {
+  const defaultHtml = renderMarketTerminal(
+    [{ date: '2026-12-08', open: 76.0, high: 76.84, low: 75.9, close: 76.59, volume: 1200000 }],
+    { period: 'day' },
+    { supportsIntraday: true, activePeriod: 'day', frequency: 'day', assetType: 'stock' },
+  );
+  assert.match(defaultHtml, /<div class="kline-tight-dropdown is-grid" data-kline-dropdown="multiday">/);
+  assert.match(defaultHtml, /<select class="kline-multiday-select rwb-sr-only" data-asset-chart-multiday name="multiday"/);
+  assert.doesNotMatch(defaultHtml, />多日</);
+  assert.match(defaultHtml, /<option value="1" selected>1日<\/option>/);
+  assert.match(defaultHtml, /data-kline-dropdown-trigger="multiday"[^>]*><span class="kline-tight-value" data-kline-dropdown-value>1日<\/span>/);
+  assert.match(defaultHtml, /<option value="10">10日<\/option>/);
+  assert.match(defaultHtml, /<div class="kline-tight-dropdown" data-kline-dropdown="adjustment">/);
+  assert.match(defaultHtml, /data-kline-dropdown-trigger="adjustment"[^>]*><span class="kline-tight-value" data-kline-dropdown-value>前复权<\/span>/);
+
+  const selectedHtml = renderMarketTerminal(
     [{ date: '2026-12-08', open: 76.0, high: 76.84, low: 75.9, close: 76.59, volume: 1200000 }],
     { period: 'day' },
     { supportsIntraday: true, activePeriod: 'day', multidayCount: 5, frequency: 'day' },
   );
-  assert.match(html, /<select class="kline-multiday-select" data-asset-chart-multiday name="multiday"/);
-  assert.match(html, /<option value="" selected hidden>多日<\/option>/);
-  assert.match(html, /<option value="1">1日<\/option>/);
-  assert.match(html, /<option value="10">10日<\/option>/);
+  assert.match(selectedHtml, /data-kline-dropdown-trigger="multiday"[^>]*><span class="kline-tight-value" data-kline-dropdown-value>5日<\/span>/);
+  assert.match(selectedHtml, /<option value="5" selected>5日<\/option>/);
 
   const activeHtml = renderMarketTerminal(
     [{ date: '2026-12-08', open: 76.0, high: 76.84, low: 75.9, close: 76.59, volume: 1200000 }],
     { period: 'day' },
     { supportsIntraday: true, activePeriod: 'multiday', multidayCount: 7, frequency: 'day', chartMode: 'timeshare' },
   );
-  assert.match(activeHtml, /<select class="kline-multiday-select is-active" data-asset-chart-multiday/);
+  assert.match(activeHtml, /<select class="kline-multiday-select is-active rwb-sr-only" data-asset-chart-multiday/);
   assert.match(activeHtml, /<option value="7" selected>7日<\/option>/);
+  assert.match(activeHtml, /class="kline-tight-trigger is-active" data-kline-dropdown-trigger="multiday"[^>]*><span class="kline-tight-value" data-kline-dropdown-value>7日<\/span>/);
 
   const requested = [];
   const ctrl = createAssetChartController({ onPeriodRequest: (p) => requested.push(p) });
@@ -773,7 +800,20 @@ test('renderMarketTerminal uses unified native select for multiday period and di
     ctrl.handle({ type: 'change', target: { value: '4', matches: (sel) => sel === '[data-asset-chart-multiday]' } }),
     true,
   );
-  assert.deepEqual(requested, ['multiday-4']);
+  assert.equal(
+    ctrl.handle({
+      type: 'click',
+      preventDefault() {},
+      target: {
+        closest: (sel) =>
+          sel === '[data-kline-dropdown-option]'
+            ? { getAttribute: (k) => (k === 'data-kline-dropdown-option' ? 'multiday' : '1') }
+            : null,
+      },
+    }),
+    true,
+  );
+  assert.deepEqual(requested, ['multiday-4', 'multiday-1']);
 });
 
 test('createAssetDataHubController serializes Tinysoft calls, skips background polls when busy, and retries provider_busy', async () => {
