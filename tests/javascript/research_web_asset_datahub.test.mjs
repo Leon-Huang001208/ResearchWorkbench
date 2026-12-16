@@ -769,8 +769,13 @@ test('renderMarketTerminal uses Tight B dropdown for multiday (default 1日) and
   assert.match(defaultHtml, /<option value="1" selected>1日<\/option>/);
   assert.match(defaultHtml, /data-kline-dropdown-trigger="multiday"[^>]*><span class="kline-tight-value" data-kline-dropdown-value>1日<\/span>/);
   assert.match(defaultHtml, /<option value="10">10日<\/option>/);
+  assert.match(defaultHtml, /<div class="kline-toolbar-tools">/);
   assert.match(defaultHtml, /<div class="kline-tight-dropdown" data-kline-dropdown="adjustment">/);
   assert.match(defaultHtml, /data-kline-dropdown-trigger="adjustment"[^>]*><span class="kline-tight-value" data-kline-dropdown-value>前复权<\/span>/);
+  assert.match(defaultHtml, /<div class="kline-tight-dropdown asset-overlay-controls" data-kline-dropdown="overlay">/);
+  assert.match(defaultHtml, /data-kline-dropdown-trigger="overlay"[^>]*><span class="kline-tight-value" data-kline-dropdown-value>MA<\/span>/);
+  assert.match(defaultHtml, /data-kline-dropdown-option="overlay" data-value="boll" data-asset-chart-action="overlay-boll"/);
+  assert.match(defaultHtml, /data-kline-dropdown-option="overlay" data-value="none" data-asset-chart-action="overlay-none"/);
 
   const selectedHtml = renderMarketTerminal(
     [{ date: '2026-12-08', open: 76.0, high: 76.84, low: 75.9, close: 76.59, volume: 1200000 }],

@@ -6123,7 +6123,21 @@ a.rwb-wlp-feed-title:hover {
   align-items: center;
 }
 
-/* K-line toolbar Tight B borderless dropdowns (multiday 1日..10日 & adjustment 前/后/不复权) */
+/* K-line toolbar right-aligned tool group (adjustment / overlay / compare / annotate) */
+#app .app-shell #main .asset-market-terminal .kline-toolbar-tools {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-0-5);
+}
+
+#app .app-shell #main .asset-market-terminal .kline-toolbar-tools .asset-overlay-controls {
+  border-left: 0;
+  padding-left: 0;
+}
+
+/* K-line toolbar Tight B borderless dropdowns (multiday 1日..10日, adjustment, overlay) */
 #app .app-shell #main .asset-market-terminal .kline-tight-dropdown {
   position: relative;
   display: inline-flex;
@@ -6398,7 +6412,8 @@ a.rwb-wlp-feed-title:hover {
 #app .app-shell #main .asset-market-terminal .kline-compare-panel {
   position: absolute;
   top: calc(100% + var(--space-1));
-  left: 0;
+  left: auto;
+  right: 0;
   z-index: 40;
   width: 16.5rem;
   padding: var(--space-2);
@@ -6642,7 +6657,8 @@ a.rwb-wlp-feed-title:hover {
 #app .app-shell #main .asset-market-terminal .kline-annotate-panel {
   position: absolute;
   top: calc(100% + var(--space-1));
-  left: 0;
+  left: auto;
+  right: 0;
   z-index: 40;
   min-width: 13.75rem;
   padding: var(--space-1-5);
