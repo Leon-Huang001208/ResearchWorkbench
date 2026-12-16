@@ -266,8 +266,11 @@ export function createAPI({ fetcher = globalThis.fetch.bind(globalThis), EventSo
       throw new Error(`服务响应格式异常（HTTP ${response.status}），请检查后端日志。`);
     }
     if (!response.ok) {
-      const error = new Error(data?.error?.message || `请求失败（HTTP ${response.status}）`);
-      error.code = data?.error?.code || 'request_failed'; error.status = response.status;
+      const errorObj = data?.error && typeof data.error === 'object' && !Array.isArray(data.error) ? data.error : null;
+      const errorMessage = (typeof errorObj?.message === 'string' && errorObj.message) || (typeof data?.message === 'string' && data.message) || `请求失败（HTTP ${response.status}）`;
+      const errorCode = (typeof errorObj?.code === 'string' && errorObj.code) || (typeof data?.error === 'string' && data.error) || 'request_failed';
+      const error = new Error(errorMessage);
+      error.code = errorCode; error.status = response.status;
       if (method === 'POST' && ['/handoffs', '/source-selections/freeze'].includes(path) && response.status >= 400 && response.status < 500 && data?.error?.handoff_outcome === 'not_created') error.handoffOutcome = 'not_created';
       throw error;
     }
