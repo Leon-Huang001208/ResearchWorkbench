@@ -14,7 +14,7 @@ Product-Progress: not-required — 修复站内路由断链/权限守卫与导�
      - 对齐 `app/research_web/ui_frontend/src/page-guide-catalog.ts`（新增 `market-cockpit`、`simulation-strategies`、`simulation-events`、`simulation-scores`，修正资产命名，删除退役 `market-calendar`）。
      - 对齐 `app/research_web/ui/module-navigation.mjs`（仅在直接访问 `#/intel/signals` 时展示 `signals` 条目并移除不可达的 `aihot` 死分支，同时保持 `marketTabs` 与 `cockpitMarketTab` 既有合同测试）。
   2. **彻底退役旧财经日历死栈**：
-     - 删除 `app/research_web/ui/market-calendar.mjs`。
+     - 将 `app/research_web/ui/market-calendar.mjs` 收缩为 5 行退役占位 stub（仅导出 `RETIRED_MARKET_CALENDAR_REDIRECT = '#/intel/timeline'`，零 `innerHTML`、零运行时导入，同时兼容现有 Bootstrap 静态资产校验契约）。
      - 清理 `app/research_web/ui/app.mjs`（移除 `market-calendar.mjs` 导入与 `marketController`，`app.mjs` 降至 261,641 B 严格低于 256 KiB 预算）、`market-hub.mjs`、`shell-bridge.mjs`、`market-dashboard.mjs`、`MarketWorkspace.tsx`（移除 `CalendarHostView`）、`workspace-types.ts` 与 `SecondarySidebar.tsx` 死分支。
      - 更新 `tests/javascript/research_web_market_calendar.test.mjs` 及相关市场/壳层单测以验证重定向与死栈清理，并同步 `docs/research-web-ui.md`。
   3. **低风险遗留挂槽清理**：

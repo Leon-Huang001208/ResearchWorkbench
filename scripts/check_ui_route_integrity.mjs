@@ -325,8 +325,26 @@ export async function runRouteIntegrityCheck(rootDir = DEFAULT_ROOT) {
   if (!parseRoute('#/settings/docs').settingsSectionFallback) {
     problems.push('core.mjs parseRoute must not keep retired settings section "docs" in active whitelist');
   }
-  if (fs.existsSync(path.join(rootDir, 'app/research_web/ui/market-calendar.mjs'))) {
-    problems.push('app/research_web/ui/market-calendar.mjs must remain deleted');
+  const marketCalendarPath = path.join(rootDir, 'app/research_web/ui/market-calendar.mjs');
+  if (fs.existsSync(marketCalendarPath)) {
+    const stubSrc = fs.readFileSync(marketCalendarPath, 'utf8');
+    if (
+      !stubSrc.includes("RETIRED_MARKET_CALENDAR_REDIRECT = '#/intel/timeline'") ||
+      stubSrc.length >= 512 ||
+      /\.innerHTML\b|createFinancialCalendarController|renderFinancialCalendar/.test(stubSrc)
+    ) {
+      problems.push('app/research_web/ui/market-calendar.mjs must remain a minimal retired stub');
+    }
+  }
+  for (const runtimeFile of [
+    'app/research_web/ui/app.mjs',
+    'app/research_web/ui/market-hub.mjs',
+    'app/research_web/ui/market-dashboard.mjs',
+    'app/research_web/ui/index.html',
+  ]) {
+    if (readRel(rootDir, runtimeFile).includes('market-calendar.mjs')) {
+      problems.push(`${runtimeFile}: must not import retired market-calendar.mjs`);
+    }
   }
 
   // 2. Internal hash link scan across ui_frontend/src and ui
