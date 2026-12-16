@@ -3628,14 +3628,14 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-tool-doc-param-constraint {
   white-space: pre;
 }
 
-/* Plugin subview visual parity */
+/* Plugin subview visual parity (aligned to 46rem single-column settings standard) */
 .rwb-plugin-stage {
-  max-width: 58rem;
+  max-width: 46rem;
   width: 100%;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 0.875rem;
+  gap: var(--space-5);
 }
 
 .rwb-plugin-stage-head {

@@ -1076,25 +1076,21 @@ test('createWorkbench mounts and switches all Phase 3 workspaces, preserves ifra
       assert.ok(container.querySelector(selector), `${hash} must render ${selector}`);
     }
 
-    // 3. SkillsWorkspace (incl. empty leaf [data-plugin-workspace]) & ReportsWorkspace
-    let pluginHostMounted = null;
+    // 3. SkillsWorkspace (incl. native React PluginsSettingsTab) & ReportsWorkspace
     wb.paint({
       ...makeBaseShell('skills', '#/skills?kind=plugin'),
       page: '',
       skills: skillsWorkspaceModel({
         route: parseRoute('#/skills?kind=plugin'),
         catalog: { capabilities: [], tools: [], reportWorkflows: [], dataCatalog: {}, connections: {} },
-        callbacks: {
-          onMountPluginHost: (el) => { pluginHostMounted = el; },
-        },
+        callbacks: {},
       }),
     });
     await flush();
     assert.ok(container.querySelector('[data-rwb-react-skills="true"]'));
     const pluginHost = container.querySelector('[data-plugin-workspace]');
     assert.ok(pluginHost);
-    assert.equal(pluginHost.childNodes.length, 0, '[data-plugin-workspace] must be an empty leaf element');
-    assert.equal(pluginHostMounted, pluginHost);
+    assert.equal(pluginHost.getAttribute('data-rwb-react-plugins'), 'true', '[data-plugin-workspace] must be owned by native React PluginsSettingsTab');
 
     wb.paint({
       ...makeBaseShell('reports', '#/reports'),

@@ -19,6 +19,7 @@ import {
 } from './components';
 import { ShellIcon } from './icons';
 import { HarnessOnboardingPanel, formatCompactRelative } from './AccountHistoryWorkspace';
+import { PluginsSettingsTab } from './PluginsSettingsTab';
 import { SafeMarkdown, sanitizeHref } from './workspace-utils';
 import type {
   CapabilityEditorDraftModel,
@@ -3304,7 +3305,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
   const baseKind = primaryKind(props.kind);
   const subviews = SUBVIEWS[baseKind] || [];
   const kindTabRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const pluginHostRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [creationGoal, setCreationGoal] = useState(props.creationDraft?.goal || '');
   const [copyName, setCopyName] = useState(props.copyDraft?.name || '');
@@ -3798,14 +3798,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
   }, [props.formMode, props.copyDraft?.id, props.copyDraft?.name, props.copyDraft?.sourceName]);
 
   const isPluginView = baseKind === 'plugin' && !props.formMode;
-  useEffect(() => {
-    if (!isPluginView) {
-      props.onMountPluginHost?.(null);
-      return;
-    }
-    props.onMountPluginHost?.(pluginHostRef.current);
-    return () => props.onMountPluginHost?.(null);
-  }, [isPluginView, props.onMountPluginHost]);
 
   const handleKindTabKeyDown = (event: React.KeyboardEvent, idx: number) => {
     let nextIdx = -1;
@@ -4833,16 +4825,14 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
             <div className="rwb-sticky-page-head">
               <header className="rwb-plugin-stage-head">
                 <h1>插件与沙箱</h1>
-                <a className="rwb-skills-btn-secondary" href={sanitizeHref('#/settings/operations')}>
-                  返回设置
+                <a className="rwb-skills-btn-secondary" href={sanitizeHref('#/settings/plugins')}>
+                  在设置中打开
                 </a>
               </header>
             </div>
-            <div
-              ref={pluginHostRef}
-              className="plugin-workspace"
-              data-plugin-workspace=""
-            />
+            <div className="rwb-sp-plugins-host" data-settings-plugins-group="">
+              <PluginsSettingsTab currentAccount={currentAccount || null} />
+            </div>
           </div>
         ) : showConnectorInventory ? (() => {
           const allDataTools = (props.tools || []).filter(
