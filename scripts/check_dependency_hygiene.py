@@ -46,6 +46,14 @@ OVERLAP_GROUPS: dict[str, tuple[str, ...]] = {
     "db_orm": ("sqlalchemy", "alembic", "psycopg", "pymysql"),
 }
 
+# Dependencies required implicitly at build/runtime without direct repository AST imports.
+IMPLICIT_RUNTIME_OR_BUILD_DEPS: dict[str, str] = {
+    "appscript": "macOS xlwings dynamic runtime compat (app/research_web/report_workflows/workbook.py)",
+    "hatchling": "PEP 517 build-backend for --no-build-isolation installs (pyproject.toml)",
+    "python-multipart": "FastAPI runtime dependency for UploadFile/Form routes (multiuser/plugin_routes.py)",
+    "urllib3": "Explicitly asserted by TinySoft/requests install contract (scripts/setup_web.py)",
+}
+
 _DIST_NAME_RE = re.compile(r"^\s*([A-Za-z0-9_.-]+)")
 _SKIP_DIRS = {".git", ".venv", "venv", "__pycache__", "node_modules", "build", "dist", "backups"}
 
@@ -174,6 +182,7 @@ def audit_dependency_hygiene(
     importers = _scan_top_level_imports(root, scan_roots)
 
     zero_import_declared: list[str] = []
+    implicit_runtime_or_build: dict[str, str] = {}
     legacy_only_base_deps: list[str] = []
     usage_summary: dict[str, dict[str, int]] = {}
 
@@ -194,7 +203,10 @@ def audit_dependency_hygiene(
             "activeCoreWebEngineFiles": len(active_files),
         }
         if not files:
-            zero_import_declared.append(dist)
+            if dist in IMPLICIT_RUNTIME_OR_BUILD_DEPS:
+                implicit_runtime_or_build[dist] = IMPLICIT_RUNTIME_OR_BUILD_DEPS[dist]
+            else:
+                zero_import_declared.append(dist)
         elif dist in pyproject_deps and not active_files:
             legacy_only_base_deps.append(dist)
 
@@ -213,6 +225,7 @@ def audit_dependency_hygiene(
             "union": len(all_declared),
         },
         "zeroImportDeclared": zero_import_declared,
+        "implicitRuntimeOrBuildDeps": implicit_runtime_or_build,
         "legacyOnlyBaseDeps": legacy_only_base_deps,
         "overlappingCategories": overlaps,
         "usageSummary": usage_summary,
