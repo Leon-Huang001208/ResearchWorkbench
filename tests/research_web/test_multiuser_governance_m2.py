@@ -709,6 +709,13 @@ def test_gateway_quota_exempts_primary_account_and_delivery_channel_test(
         )
         assert channel_test.status_code == 200
 
+        cleanup_post = browser.post(
+            "/api/research/operations/storage/cleanup",
+            json={"scope": "caches_and_logs"},
+            headers={"Origin": ORIGIN},
+        )
+        assert cleanup_post.status_code == 200
+
         # Primary account over default 1 MiB resident data dir is NOT blocked on writes or channel tests.
         _login(browser, "admin", ADMIN_PW)
         admin_channel_test = browser.post(

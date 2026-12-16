@@ -109,6 +109,20 @@ function parseEpochSec(ts?: number | string | null): number | null {
   return Number.isFinite(parsed) && parsed > 0 ? parsed / 1000 : null;
 }
 
+function formatStorageCompact(bytes?: number | null): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
+  if (mb >= 100) return `${mb.toFixed(0)} MB`;
+  if (mb >= 1) return `${mb.toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function formatQuotaMbValue(bytes?: number | null): number {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return 500;
+  return Math.max(50, Math.min(51200, Math.round(bytes / (1024 * 1024))));
+}
+
 function formatShortRelativeTime(ts?: number | string | null, emptyText = '从未活跃'): string {
   const sec = parseEpochSec(ts);
   if (sec === null) return emptyText;
@@ -172,6 +186,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
   // Unified compact Member Management Drawer
   const [drawerUserId, setDrawerUserId] = useState<string | null>(null);
   const [drawerEmail, setDrawerEmail] = useState('');
+  const [drawerQuotaMb, setDrawerQuotaMb] = useState('500');
   const [drawerAllowMcp, setDrawerAllowMcp] = useState(true);
   const [drawerAllowCustomModels, setDrawerAllowCustomModels] = useState(true);
   const [drawerSaving, setDrawerSaving] = useState(false);
@@ -295,6 +310,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
   const openManageDrawer = (user: ServerUserItem) => {
     setDrawerUserId(user.id);
     setDrawerEmail(user.email || '');
+    setDrawerQuotaMb(String(formatQuotaMbValue(user.quota_bytes)));
     setDrawerAllowMcp(user.allow_mcp_harness !== false);
     setDrawerAllowCustomModels(user.allow_custom_models !== false);
     setDrawerError('');
@@ -404,11 +420,19 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
     if (!drawerUser || drawerSaving) return;
     setDrawerError('');
     const isPrimary = Boolean(drawerUser.primary || (primaryUserId && drawerUser.id === primaryUserId));
+    const parsedQuota = Number(drawerQuotaMb.trim());
+    if (!isPrimary) {
+      if (!Number.isInteger(parsedQuota) || parsedQuota < 50 || parsedQuota > 51200) {
+        setDrawerError(ERROR_MESSAGES.invalid_quota);
+        return;
+      }
+    }
     const govBody: Record<string, unknown> = {
       allow_custom_models: drawerAllowCustomModels,
     };
     if (!isPrimary) {
       govBody.allow_mcp_harness = drawerAllowMcp;
+      govBody.quota_mb = parsedQuota;
     }
 
     setDrawerSaving(true);
@@ -580,11 +604,18 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
         <div className="rwb-sp-group-header">
           <div className="rwb-users-title-group">
             <h2 className="rwb-sp-group-title">成员列表</h2>
-            {nearSlotLimit ? (
-              <Badge size="sm" tone="warning">
-                槽位 {runningCount} / {maxInstances}
+            <span
+              className="rwb-users-slot-pill"
+              data-tooltip={
+                poolSummary?.primary_resident && poolSummary?.additional_max_instances
+                  ? `同时在内存运行独立后端进程的活跃人数上限（主账号常驻 + ${poolSummary.additional_max_instances} 个额外成员槽位），闲置 30 分钟自动休眠释放，不限制总账号数。`
+                  : '同时在内存运行独立后端进程的活跃人数上限，闲置自动休眠释放，不限制总账号数。'
+              }
+            >
+              <Badge size="sm" tone={nearSlotLimit ? 'warning' : 'neutral'}>
+                并发槽位 {runningCount} / {maxInstances}
               </Badge>
-            ) : null}
+            </span>
           </div>
           <div className="rwb-action-row">
             <RefreshButton
@@ -683,13 +714,28 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                     ? '休眠'
                     : '未启动';
               const bridgeOnline = Boolean(user.data_bridge?.online);
+              const bridgeDevices =
+                typeof user.data_bridge?.device_count === 'number'
+                  ? user.data_bridge.device_count
+                  : bridgeOnline
+                    ? 1
+                    : 0;
+              const activeSessions = typeof user.active_sessions === 'number' ? user.active_sessions : 0;
+              const isPrimaryUser = Boolean(
+                user.primary || (primaryUserId && user.id === primaryUserId),
+              );
+              const quotaExceeded = !isPrimaryUser && user.quota_status === 'exceeded';
+              const quotaWarning = !isPrimaryUser && user.quota_status === 'warning';
+              const storageLabel = isPrimaryUser
+                ? `主存储 ${formatStorageCompact(user.storage_bytes)}`
+                : `${formatStorageCompact(user.storage_bytes)} / ${formatQuotaMbValue(user.quota_bytes)} MB`;
               const metaParts = [
                 user.email || '未绑定邮箱',
                 formatShortRelativeTime(user.last_active_at),
               ].filter(Boolean);
 
               return (
-                <div key={user.id} className="rwb-sp-row" data-user-row={user.username}>
+                <div key={user.id} className="rwb-sp-row rwb-users-member-row" data-user-row={user.username}>
                   <div className="rwb-sp-account-identity">
                     <span className="rwb-sp-account-avatar" aria-hidden="true">
                       {initial}
@@ -702,17 +748,38 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
                         ) : (
                           <Badge size="sm" tone="neutral">用户</Badge>
                         )}
+                        {isPrimaryUser ? (
+                          <Badge size="sm" tone="neutral">主账号</Badge>
+                        ) : null}
                         {user.must_change_password ? (
                           <Badge size="sm" tone="warning">待改密</Badge>
                         ) : null}
                       </span>
                       <span className="rwb-sp-row-desc">{metaParts.join(' · ')}</span>
+                      <span className="rwb-users-telemetry">
+                        <span
+                          className={`rwb-users-telemetry-item${quotaExceeded ? ' is-danger' : quotaWarning ? ' is-warning' : ''}`}
+                        >
+                          {storageLabel}
+                        </span>
+                        <span className="rwb-users-telemetry-sep" aria-hidden="true">·</span>
+                        <span className="rwb-users-telemetry-item">
+                          {activeSessions > 0 ? `${activeSessions} 台终端在线` : '无在线终端'}
+                        </span>
+                        <span className="rwb-users-telemetry-sep" aria-hidden="true">·</span>
+                        <span
+                          className={`rwb-users-telemetry-item${bridgeOnline ? ' is-online' : ''}`}
+                        >
+                          {bridgeDevices > 0
+                            ? `${bridgeDevices} 台数据节点`
+                            : '未接数据节点'}
+                        </span>
+                      </span>
                     </div>
                   </div>
                   <div className="rwb-sp-row-control">
                     <Badge size="sm" tone={online ? 'success' : 'neutral'}>
                       {statusLabel}
-                      {bridgeOnline ? ' · 数据源' : ''}
                     </Badge>
                     <Button
                       size="sm"
@@ -902,18 +969,85 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
           >
             {drawerError ? <StatusBanner tone="danger">{drawerError}</StatusBanner> : null}
 
-            <div className="rwb-sp-card">
-              <div className="rwb-sp-row">
+            <div className="rwb-users-overview-grid" data-user-drawer-overview="">
+              <div className="rwb-users-overview-cell">
+                <span className="rwb-users-overview-label">服务端存储</span>
+                <span className="rwb-users-overview-val">
+                  {formatStorageCompact(drawerUser.storage_bytes)}
+                </span>
+                <span className="rwb-users-overview-sub">
+                  {drawerIsPrimary
+                    ? '主账号 · 不限写入'
+                    : `配额 ${formatQuotaMbValue(drawerUser.quota_bytes)} MB`}
+                </span>
+              </div>
+              <div className="rwb-users-overview-cell">
+                <span className="rwb-users-overview-label">访问终端</span>
+                <span className="rwb-users-overview-val">
+                  {typeof drawerUser.active_sessions === 'number' ? drawerUser.active_sessions : 0}{' '}
+                  台
+                </span>
+                <span className="rwb-users-overview-sub">
+                  {formatShortRelativeTime(drawerUser.last_active_at)}
+                </span>
+              </div>
+              <div className="rwb-users-overview-cell">
+                <span className="rwb-users-overview-label">数据节点</span>
+                <span className="rwb-users-overview-val">
+                  {typeof drawerUser.data_bridge?.device_count === 'number'
+                    ? `${drawerUser.data_bridge.device_count} 台`
+                    : drawerUser.data_bridge?.online
+                      ? '1 台'
+                      : '离线'}
+                </span>
+                <span className="rwb-users-overview-sub">
+                  {drawerUser.data_bridge?.online
+                    ? `${drawerUser.data_bridge.sources_count || 0} 源${drawerUser.data_bridge.reports_mounted ? ' · 已挂研报' : ''}`
+                    : '未接入助手'}
+                </span>
+              </div>
+            </div>
+
+            <div className="rwb-sp-card rwb-users-drawer-group">
+              <div className="rwb-sp-row rwb-users-drawer-field-row">
                 <span className="rwb-sp-row-title">邮箱</span>
-                <div className="rwb-sp-row-control">
+                <div className="rwb-sp-row-control rwb-users-drawer-input-wrap">
                   <input
-                    className="rwb-input"
+                    className="rwb-input rwb-users-email-input"
                     type="email"
                     autoComplete="off"
                     placeholder="未绑定"
                     value={drawerEmail}
                     onChange={(e) => setDrawerEmail(e.currentTarget.value)}
                   />
+                </div>
+              </div>
+
+              <div className="rwb-sp-row rwb-users-drawer-field-row">
+                <div className="rwb-sp-row-copy">
+                  <span className="rwb-sp-row-title">空间配额</span>
+                  {drawerIsPrimary ? (
+                    <span className="rwb-sp-row-desc">宿主常驻主账号不受 507 写配额限制</span>
+                  ) : null}
+                </div>
+                <div className="rwb-sp-row-control rwb-users-quota-input-wrap">
+                  {drawerIsPrimary ? (
+                    <Badge size="sm" tone="neutral">不限写入</Badge>
+                  ) : (
+                    <>
+                      <input
+                        className="rwb-input rwb-users-quota-input"
+                        type="number"
+                        min={50}
+                        max={51200}
+                        step={50}
+                        aria-label="空间配额（MB）"
+                        value={drawerQuotaMb}
+                        onChange={(e) => setDrawerQuotaMb(e.currentTarget.value)}
+                      />
+                      <span className="rwb-users-quota-unit">MB</span>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -943,7 +1077,7 @@ export function UsersManagementTab({ currentAccount }: UsersManagementTabProps) 
               </div>
             </div>
 
-            <div className="rwb-sp-card">
+            <div className="rwb-sp-card rwb-users-drawer-group">
               <div className="rwb-sp-row">
                 <span className="rwb-sp-row-title">重置密码</span>
                 <div className="rwb-sp-row-control">

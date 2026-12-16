@@ -7,6 +7,7 @@ import {
   Select,
   StateView,
   StatusBanner,
+  notifyToast,
   type Tone,
 } from './components';
 import { ShellIcon } from './icons';
@@ -1435,12 +1436,14 @@ interface AccountQuotaSnapshot {
   usedBytes: number;
   quotaBytes: number;
   status: 'normal' | 'warning' | 'exceeded';
+  isPrimary: boolean;
 }
 
 function readAccountQuotaFromGlobal(accountOverride?: unknown): AccountQuotaSnapshot | null {
   const source = (accountOverride ??
     (globalThis as { __RWB_ACCOUNT__?: unknown }).__RWB_ACCOUNT__) as
     | {
+        primary?: unknown;
         storage_used_bytes?: unknown;
         storage_quota_bytes?: unknown;
         quota_status?: unknown;
@@ -1452,15 +1455,17 @@ function readAccountQuotaFromGlobal(accountOverride?: unknown): AccountQuotaSnap
   const quota = source.storage_quota_bytes;
   if (typeof used !== 'number' || !Number.isFinite(used) || used < 0) return null;
   if (typeof quota !== 'number' || !Number.isFinite(quota) || quota <= 0) return null;
+  const isPrimary = source.primary === true;
   const rawStatus = source.quota_status;
   const ratio = used / quota;
-  const status: 'normal' | 'warning' | 'exceeded' =
-    rawStatus === 'exceeded' || ratio >= 1
+  const status: 'normal' | 'warning' | 'exceeded' = isPrimary
+    ? 'normal'
+    : rawStatus === 'exceeded' || ratio >= 1
       ? 'exceeded'
       : rawStatus === 'warning' || ratio >= 0.8
         ? 'warning'
         : 'normal';
-  return { usedBytes: used, quotaBytes: quota, status };
+  return { usedBytes: used, quotaBytes: quota, status, isPrimary };
 }
 
 function formatQuotaMb(bytes: number): string {
@@ -1484,10 +1489,92 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
   const data = ops?.data || null;
   const [errorsExpanded, setErrorsExpanded] = useState(false);
   const [showEmptyDirs, setShowEmptyDirs] = useState(false);
+  const [cleanupConfirming, setCleanupConfirming] = useState(false);
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+  const [cleanupFeedback, setCleanupFeedback] = useState<{ tone: Tone; text: string } | null>(null);
+  const [cleanableEstimate, setCleanableEstimate] = useState<{
+    bytes: number;
+    files: number;
+  } | null>(null);
   const accountProp = (props as { account?: unknown }).account;
   const [personalQuota, setPersonalQuota] = useState<AccountQuotaSnapshot | null>(() =>
     readAccountQuotaFromGlobal(accountProp),
   );
+
+  const handleOpenCleanupConfirm = async () => {
+    setCleanupFeedback(null);
+    setCleanupConfirming(true);
+    if (typeof fetch !== 'function') return;
+    try {
+      const res = await fetch(withBaseOpsPath('/api/research/operations/storage'), {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const body = (await res.json().catch(() => null)) as {
+          cleanable?: { reclaimable_bytes?: number; reclaimable_files?: number };
+        } | null;
+        if (body?.cleanable) {
+          setCleanableEstimate({
+            bytes: Number(body.cleanable.reclaimable_bytes || 0),
+            files: Number(body.cleanable.reclaimable_files || 0),
+          });
+        }
+      }
+    } catch {
+      // Optional preview only
+    }
+  };
+
+  const handleRunStorageCleanup = async () => {
+    if (cleanupBusy || typeof fetch !== 'function') return;
+    setCleanupBusy(true);
+    setCleanupFeedback(null);
+    try {
+      const res = await fetch(withBaseOpsPath('/api/research/operations/storage/cleanup'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Research-User-Action': '?1',
+        },
+        body: JSON.stringify({ scope: 'caches_and_logs', dry_run: false }),
+      });
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        reclaimed_bytes?: number;
+        removed_files?: number;
+        error?: { message?: string } | string;
+        message?: string;
+      } | null;
+      if (!res.ok || !body?.ok) {
+        const errMsg =
+          (typeof body?.error === 'object' && body?.error?.message) ||
+          (typeof body?.message === 'string' && body.message) ||
+          `清理失败（HTTP ${res.status}）`;
+        setCleanupFeedback({ tone: 'danger', text: errMsg });
+        return;
+      }
+      const reclaimed = Number(body.reclaimed_bytes || 0);
+      const removed = Number(body.removed_files || 0);
+      const summary =
+        removed > 0
+          ? `已清理 ${removed} 个可再生缓存/历史日志文件，释放 ${formatStorageBytes(reclaimed)}。`
+          : '暂无超过 24 小时的历史日志或可再生缓存需要清理。';
+      setCleanupFeedback({ tone: 'success', text: summary });
+      notifyToast(summary, { tone: 'success' });
+      setCleanupConfirming(false);
+      setCleanableEstimate({ bytes: 0, files: 0 });
+      props.onRefresh?.();
+    } catch (err) {
+      setCleanupFeedback({
+        tone: 'danger',
+        text: err instanceof Error ? err.message : '清理请求失败，请稍后重试。',
+      });
+    } finally {
+      setCleanupBusy(false);
+    }
+  };
 
   useEffect(() => {
     const syncSnapshot = readAccountQuotaFromGlobal(accountProp);
@@ -1730,63 +1817,122 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
                   </span>
                 ) : null}
               </h2>
-              {emptyStorageCount > 0 ? (
-                <button
-                  type="button"
-                  className="rwb-sp-ds-group-toggle"
-                  onClick={() => setShowEmptyDirs((prev) => !prev)}
+              <div className="rwb-sp-ops-sec-actions">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  data-ops-storage-cleanup-trigger=""
+                  disabled={cleanupBusy}
+                  onClick={() => void handleOpenCleanupConfirm()}
                 >
-                  {showEmptyDirs ? '隐藏空目录' : `显示 ${emptyStorageCount} 个空目录`}
-                </button>
-              ) : null}
+                  清理缓存与旧日志
+                </Button>
+                {emptyStorageCount > 0 ? (
+                  <button
+                    type="button"
+                    className="rwb-sp-ds-group-toggle"
+                    onClick={() => setShowEmptyDirs((prev) => !prev)}
+                  >
+                    {showEmptyDirs ? '隐藏空目录' : `显示 ${emptyStorageCount} 个空目录`}
+                  </button>
+                ) : null}
+              </div>
             </div>
 
+            {cleanupConfirming ? (
+              <div className="rwb-ops-cleanup-bar" data-ops-storage-cleanup-confirm="">
+                <span className="rwb-ops-cleanup-copy">
+                  仅清理可再生行情/日历缓存及超过 24 小时的旧日志
+                  {cleanableEstimate
+                    ? `（预计释放 ${formatStorageBytes(cleanableEstimate.bytes)}，${cleanableEstimate.files} 个文件）`
+                    : ''}
+                  ，绝不删除研报、会话或配置。
+                </span>
+                <div className="rwb-action-row">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={cleanupBusy}
+                    onClick={() => setCleanupConfirming(false)}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    pending={cleanupBusy}
+                    data-ops-storage-cleanup-confirm-btn=""
+                    onClick={() => void handleRunStorageCleanup()}
+                  >
+                    清理
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
+            {cleanupFeedback ? (
+              <StatusBanner tone={cleanupFeedback.tone} onDismiss={() => setCleanupFeedback(null)}>
+                {cleanupFeedback.text}
+              </StatusBanner>
+            ) : null}
+
             {personalQuota ? (
-              <>
-                {personalQuota.status === 'warning' ? (
-                  <StatusBanner tone="warning">
-                    个人空间配额接近上限（已用 {formatQuotaMb(personalQuota.usedBytes)} MB / 上限{' '}
-                    {formatQuotaMb(personalQuota.quotaBytes)} MB），建议及时清理历史文件。
-                  </StatusBanner>
-                ) : personalQuota.status === 'exceeded' ? (
-                  <StatusBanner tone="danger">
-                    个人空间配额已满（已用 {formatQuotaMb(personalQuota.usedBytes)} MB / 上限{' '}
-                    {formatQuotaMb(personalQuota.quotaBytes)} MB），新文件写入将受限，请清理历史文件或联系管理员扩容。
-                  </StatusBanner>
-                ) : null}
-                <div className="rwb-ops-quota-row" data-ops-personal-quota="">
+              personalQuota.isPrimary ? (
+                <div className="rwb-ops-quota-row" data-ops-personal-quota="primary">
                   <div className="rwb-ops-quota-head">
-                    <span className="rwb-ops-quota-label">个人空间配额</span>
+                    <span className="rwb-ops-quota-label">宿主常驻存储（主账号）</span>
                     <span className="rwb-ops-quota-value">
-                      已用 {formatQuotaMb(personalQuota.usedBytes)} MB / 上限{' '}
-                      {formatQuotaMb(personalQuota.quotaBytes)} MB
+                      已用 {formatQuotaMb(personalQuota.usedBytes)} MB · 不受租户写配额限制
                     </span>
                   </div>
-                  <div className="rwb-ops-quota-track" aria-hidden="true">
-                    <div
-                      className="rwb-ops-quota-fill"
-                      data-tone={
-                        personalQuota.status === 'exceeded'
-                          ? 'danger'
-                          : personalQuota.status === 'warning'
-                            ? 'warning'
-                            : 'normal'
-                      }
-                      style={{
-                        width: `${Math.min(
-                          100,
-                          Math.max(
-                            0,
-                            Math.round(
-                              (personalQuota.usedBytes / personalQuota.quotaBytes) * 100,
-                            ),
-                          ),
-                        )}%`,
-                      }}
-                    />
-                  </div>
                 </div>
-              </>
+              ) : (
+                <>
+                  {personalQuota.status === 'warning' ? (
+                    <StatusBanner tone="warning">
+                      个人空间配额接近上限（已用 {formatQuotaMb(personalQuota.usedBytes)} MB / 上限{' '}
+                      {formatQuotaMb(personalQuota.quotaBytes)} MB），可点击上方「清理缓存与旧日志」或清理历史文件。
+                    </StatusBanner>
+                  ) : personalQuota.status === 'exceeded' ? (
+                    <StatusBanner tone="danger">
+                      个人空间配额已满（已用 {formatQuotaMb(personalQuota.usedBytes)} MB / 上限{' '}
+                      {formatQuotaMb(personalQuota.quotaBytes)} MB），新文件写入将受限，请点击「清理缓存与旧日志」或联系管理员扩容。
+                    </StatusBanner>
+                  ) : null}
+                  <div className="rwb-ops-quota-row" data-ops-personal-quota="">
+                    <div className="rwb-ops-quota-head">
+                      <span className="rwb-ops-quota-label">个人空间配额</span>
+                      <span className="rwb-ops-quota-value">
+                        已用 {formatQuotaMb(personalQuota.usedBytes)} MB / 上限{' '}
+                        {formatQuotaMb(personalQuota.quotaBytes)} MB
+                      </span>
+                    </div>
+                    <div className="rwb-ops-quota-track" aria-hidden="true">
+                      <div
+                        className="rwb-ops-quota-fill"
+                        data-tone={
+                          personalQuota.status === 'exceeded'
+                            ? 'danger'
+                            : personalQuota.status === 'warning'
+                              ? 'warning'
+                              : 'normal'
+                        }
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.max(
+                              0,
+                              Math.round(
+                                (personalQuota.usedBytes / personalQuota.quotaBytes) * 100,
+                              ),
+                            ),
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </>
+              )
             ) : null}
 
             {totalStorageBytes > 0 && nonEmptyStorage.length > 0 ? (

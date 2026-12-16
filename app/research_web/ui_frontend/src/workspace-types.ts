@@ -3515,6 +3515,8 @@ export interface AccountGovernancePermissions {
 
 export interface ServerUserDataBridge {
   online: boolean;
+  connected?: boolean;
+  device_count?: number;
   platform?: string | null;
   sources_count: number;
   sources?: string[];
@@ -3536,6 +3538,7 @@ export interface ServerUserItem {
   data_bridge?: ServerUserDataBridge | null;
   storage_bytes?: number;
   quota_bytes?: number;
+  quota_status?: 'normal' | 'warning' | 'exceeded' | string;
   allow_mcp_harness?: boolean;
   allow_custom_models?: boolean;
   expires_at?: number | null;
@@ -3564,6 +3567,8 @@ export interface ServerUserPoolSummary {
   running_count: number;
   hibernated_count?: number;
   max_instances: number;
+  primary_resident?: boolean;
+  additional_max_instances?: number;
   bridge_online_count: number;
 }
 

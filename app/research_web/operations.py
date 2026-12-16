@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Query, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 from core.observability import get_logger
 
@@ -25,9 +27,7 @@ log = get_logger(__name__)
 router = APIRouter(prefix="/api/research/operations")
 
 
-def _window(
-    value: str, start: date | None, end: date | None
-) -> tuple[float, float, dict]:
+def _window(value: str, start: date | None, end: date | None) -> tuple[float, float, dict]:
     today = datetime.now(UTC).date()
     if value == "custom":
         if start is None or end is None or start > end or (end - start).days > 366:
@@ -40,9 +40,7 @@ def _window(
         left, right = today - timedelta(days=days - 1), today
     return (
         datetime.combine(left, datetime.min.time(), tzinfo=UTC).timestamp(),
-        datetime.combine(
-            right + timedelta(days=1), datetime.min.time(), tzinfo=UTC
-        ).timestamp(),
+        datetime.combine(right + timedelta(days=1), datetime.min.time(), tzinfo=UTC).timestamp(),
         {"range": value, "start": left.isoformat(), "end": right.isoformat()},
     )
 
@@ -122,22 +120,16 @@ async def usage_projection(service, start_at, end_at, window, rows=None):
             totals["unknown_sessions"] += 1
         models[row.get("model") or "未知模型"] += 1
         statuses[view.get("status") or row.get("status") or "unknown"] += 1
-        turns += sum(
-            1 for message in view.get("messages", []) if message.get("role") == "user"
-        )
+        turns += sum(1 for message in view.get("messages", []) if message.get("role") == "user")
         if view.get("duration_ms") is not None:
             durations.append(view["duration_ms"])
     return {
         "window": window,
         "sessions": len(rows),
         "turns": turns,
-        "average_duration_ms": round(sum(durations) / len(durations))
-        if durations
-        else None,
+        "average_duration_ms": round(sum(durations) / len(durations)) if durations else None,
         "tokens": {**totals, "known": totals["known_sessions"] > 0},
-        "models": [
-            {"model": name, "sessions": count} for name, count in models.most_common()
-        ],
+        "models": [{"model": name, "sessions": count} for name, count in models.most_common()],
         "outcomes": dict(statuses),
         "cost": {"status": "not_configured", "amount": None, "currency": None},
     }
@@ -156,9 +148,7 @@ async def tools_projection(service, start_at, end_at, window, rows=None):
         if row.get("mode") == "claw":
             claw_tasks += 1
         if view.get("status") == "running":
-            running.append(
-                {"session_id": row["id"], "title": row["title"], "mode": row["mode"]}
-            )
+            running.append({"session_id": row["id"], "title": row["title"], "mode": row["mode"]})
         for item in view.get("activities", []):
             name = item.get("title") or "未知工具"
             calls[name] += 1
@@ -185,9 +175,7 @@ async def tools_projection(service, start_at, end_at, window, rows=None):
                 "calls": count,
                 "failures": failures[name],
                 "average_duration_ms": (
-                    round(sum(durations[name]) / len(durations[name]))
-                    if durations[name]
-                    else None
+                    round(sum(durations[name]) / len(durations[name])) if durations[name] else None
                 ),
             }
             for name, count in calls.most_common()
@@ -208,9 +196,7 @@ async def tools_projection(service, start_at, end_at, window, rows=None):
                 else None
             ),
             "failure_rate": (
-                round(subagents["failed"] / sum(subagents.values()) * 100, 1)
-                if subagents
-                else None
+                round(subagents["failed"] / sum(subagents.values()) * 100, 1) if subagents else None
             ),
             "average_duration_ms": (
                 round(sum(subagent_durations) / len(subagent_durations))
@@ -228,36 +214,22 @@ def datahub_projection(service, start_at, end_at, window):
         try:
             manifests.extend(service.datahub.list(row["id"]))
         except (StoreError, OSError, ValueError, KeyError, TypeError) as exc:
-            log.warning(
-                "operations_dataset_manifest_unavailable", error_type=type(exc).__name__
-            )
+            log.warning("operations_dataset_manifest_unavailable", error_type=type(exc).__name__)
     manifests = [
         item
         for item in manifests
-        if start_at
-        <= (datetime.fromisoformat(item["retrieved_at"]).timestamp())
-        < end_at
+        if start_at <= (datetime.fromisoformat(item["retrieved_at"]).timestamp()) < end_at
     ]
     outcomes = Counter(item.get("status", "unknown") for item in manifests)
-    sources = Counter(
-        item.get("provider") or item.get("source") or "unknown" for item in manifests
-    )
+    sources = Counter(item.get("provider") or item.get("source") or "unknown" for item in manifests)
     bytes_total = sum(
         int(file.get("size", 0))
         for item in manifests
         for file in item.get("files", [])
         if file.get("name") != "manifest.json"
     )
-    audit = [
-        item
-        for item in _audit(service, start_at, end_at)
-        if item.get("kind") == "datahub"
-    ]
-    durations = [
-        item["duration_ms"]
-        for item in audit
-        if isinstance(item.get("duration_ms"), int)
-    ]
+    audit = [item for item in _audit(service, start_at, end_at) if item.get("kind") == "datahub"]
+    durations = [item["duration_ms"] for item in audit if isinstance(item.get("duration_ms"), int)]
     capabilities = Counter(item.get("capability", "unknown") for item in audit)
     recent_errors = [
         {
@@ -274,12 +246,9 @@ def datahub_projection(service, start_at, end_at, window):
         "window": window,
         "calls": len(audit) if audit else len(manifests),
         "outcomes": dict(outcomes),
-        "average_duration_ms": round(sum(durations) / len(durations))
-        if durations
-        else None,
+        "average_duration_ms": round(sum(durations) / len(durations)) if durations else None,
         "sources": [
-            {"source": source, "snapshots": count}
-            for source, count in sources.most_common()
+            {"source": source, "snapshots": count} for source, count in sources.most_common()
         ],
         "capabilities": [
             {"capability": capability, "calls": count}
@@ -318,12 +287,9 @@ def reports_projection(service, start_at, end_at, window):
     rows = [*legacy_rows, *workflow_rows]
     outcomes = Counter(row.get("status", "unknown") for row in rows)
     delivery = Counter(row.get("delivery_status", "unknown") for row in rows)
-    projects = Counter(
-        row.get("workflow_id") or row.get("project_id", "unknown") for row in rows
-    )
+    projects = Counter(row.get("workflow_id") or row.get("project_id", "unknown") for row in rows)
     schedules = [
-        row.get("schedule", {})
-        for row in service.store.data.get("report_projects", {}).values()
+        row.get("schedule", {}) for row in service.store.data.get("report_projects", {}).values()
     ] + workflow_schedules
     return {
         "window": window,
@@ -342,8 +308,7 @@ def reports_projection(service, start_at, end_at, window):
             if isinstance(item, dict)
         ),
         "dataset_snapshots": sum(
-            len(row.get("dataset_ids", [])) + bool(row.get("dataset_snapshot"))
-            for row in rows
+            len(row.get("dataset_ids", [])) + bool(row.get("dataset_snapshot")) for row in rows
         ),
         "excel_refreshes": sum(len(row.get("refresh_manifests", [])) for row in rows),
         "subagents": sum(len(row.get("subagents", [])) for row in rows),
@@ -372,8 +337,7 @@ def _managed_state(root: Path, role: str, port: int) -> dict:
                 and candidate.get("role") == role
                 and candidate.get("port") == port
                 and candidate.get("data_root") == str(root.resolve())
-                and candidate.get("project_root")
-                == str(Path(__file__).parents[2].resolve())
+                and candidate.get("project_root") == str(Path(__file__).parents[2].resolve())
                 and isinstance(command, list)
                 and all(isinstance(item, str) for item in command)
                 and candidate.get("fingerprint") == fingerprint
@@ -392,9 +356,7 @@ def _managed_state(root: Path, role: str, port: int) -> dict:
                     text=True,
                     timeout=2,
                 )
-                if result.returncode == 0 and all(
-                    item in result.stdout for item in signature
-                ):
+                if result.returncode == 0 and all(item in result.stdout for item in signature):
                     state = candidate
     except (
         OSError,
@@ -413,9 +375,7 @@ def _managed_state(root: Path, role: str, port: int) -> dict:
         "pid": state.get("pid") if state else None,
         "started_at": started,
         "uptime_seconds": (
-            max(0, round(time.time() - started))
-            if isinstance(started, (int, float))
-            else None
+            max(0, round(time.time() - started)) if isinstance(started, (int, float)) else None
         ),
     }
 
@@ -439,9 +399,7 @@ async def services_projection(service):
             "connected": runtime.get("connected", False),
             "health_check_passed": runtime.get("health_check_passed", False),
             "version": runtime.get("version"),
-            "last_successful_communication_at": runtime.get(
-                "last_successful_communication_at"
-            ),
+            "last_successful_communication_at": runtime.get("last_successful_communication_at"),
         },
         "sse_connections": len(service.listeners),
         "running_research": active,
@@ -473,6 +431,116 @@ def _measure(path: Path, *, include=None, exclude=None):
     return {"files": count, "bytes": size, "last_24h_bytes": recent}
 
 
+_OLD_LOG_AGE_SECONDS = 86400.0
+_CLEANABLE_CACHE_DIRS = (
+    ("market_cache", "行情缓存", "market-cache"),
+    ("calendar_cache", "日历缓存", "calendar_cache"),
+)
+
+
+def _iter_safe_cleanable_files(
+    root: Path,
+    *,
+    scope: Literal["caches_only", "caches_and_logs"] = "caches_and_logs",
+    now: float | None = None,
+) -> tuple[list[tuple[str, Path, int]], int]:
+    """Return strictly allowlisted regenerable cache files and >24h old top-level .log files."""
+    ts = time.time() if now is None else float(now)
+    cutoff = ts - _OLD_LOG_AGE_SECONDS
+    candidates: list[tuple[str, Path, int]] = []
+    skipped_active_logs = 0
+
+    for cid, _label, rel_dir in _CLEANABLE_CACHE_DIRS:
+        base = root / rel_dir
+        if not base.exists() or base.is_symlink() or not base.is_dir():
+            continue
+        try:
+            for item in base.rglob("*"):
+                if item.is_symlink() or not item.is_file():
+                    continue
+                try:
+                    candidates.append((cid, item, item.stat().st_size))
+                except OSError:
+                    continue
+        except OSError as exc:
+            log.warning(
+                "operations_storage_cleanup_scan_partial",
+                category=cid,
+                error_type=type(exc).__name__,
+            )
+
+    if scope == "caches_and_logs":
+        logs_dir = root.parent / "logs"
+        if logs_dir.exists() and not logs_dir.is_symlink() and logs_dir.is_dir():
+            try:
+                for item in logs_dir.iterdir():
+                    if item.is_symlink() or not item.is_file() or item.suffix.lower() != ".log":
+                        continue
+                    try:
+                        st = item.stat()
+                    except OSError:
+                        continue
+                    if st.st_mtime < cutoff:
+                        candidates.append(("old_logs", item, st.st_size))
+                    else:
+                        skipped_active_logs += 1
+            except OSError as exc:
+                log.warning(
+                    "operations_storage_cleanup_logs_partial", error_type=type(exc).__name__
+                )
+
+    return candidates, skipped_active_logs
+
+
+def cleanup_storage(
+    service,
+    *,
+    scope: Literal["caches_only", "caches_and_logs"] = "caches_and_logs",
+    dry_run: bool = False,
+) -> dict:
+    root = service.store.root
+    candidates, skipped_active_logs = _iter_safe_cleanable_files(root, scope=scope)
+    reclaimed_bytes = 0
+    removed_files = 0
+    cleaned_cats: dict[str, int] = defaultdict(int)
+    for cid, path, size in candidates:
+        if dry_run:
+            reclaimed_bytes += size
+            removed_files += 1
+            cleaned_cats[cid] += size
+            continue
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+            path.unlink()
+            reclaimed_bytes += size
+            removed_files += 1
+            cleaned_cats[cid] += size
+        except OSError as exc:
+            log.warning(
+                "operations_storage_cleanup_unlink_failed",
+                category=cid,
+                error_type=type(exc).__name__,
+            )
+    log.info(
+        "operations_storage_cleanup_completed",
+        scope=scope,
+        dry_run=dry_run,
+        removed_files=removed_files,
+        reclaimed_bytes=reclaimed_bytes,
+    )
+    return {
+        "ok": True,
+        "dry_run": dry_run,
+        "scope": scope,
+        "reclaimed_bytes": reclaimed_bytes,
+        "removed_files": removed_files,
+        "skipped_active_logs": skipped_active_logs,
+        "categories_cleaned": dict(cleaned_cats),
+        "storage": storage_projection(service),
+    }
+
+
 def storage_projection(service):
     root = service.store.root
     sessions = root / "sessions"
@@ -495,12 +563,18 @@ def storage_projection(service):
         ("logs", "日志", root.parent / "logs", None),
         ("dsh_source", "DSH 源码", root.parent / "dsh-source", None),
     ]
+    cleanable_files, skipped_active_logs = _iter_safe_cleanable_files(root, scope="caches_and_logs")
     return {
         "scope": str(root),
         "categories": [
             {"id": cid, "name": name, **_measure(path, include=predicate)}
             for cid, name, path, predicate in categories
         ],
+        "cleanable": {
+            "reclaimable_bytes": sum(item[2] for item in cleanable_files),
+            "reclaimable_files": len(cleanable_files),
+            "skipped_active_logs": skipped_active_logs,
+        },
         "read_only": True,
     }
 
@@ -553,6 +627,35 @@ async def services(request: Request):
 @router.get("/storage")
 async def storage(request: Request):
     return storage_projection(request.app.state.research)
+
+
+class StorageCleanupRequest(BaseModel):
+    scope: Literal["caches_only", "caches_and_logs"] = "caches_and_logs"
+    dry_run: bool = False
+
+
+@router.post("/storage/cleanup")
+async def storage_cleanup(
+    request: Request,
+    payload: StorageCleanupRequest | None = None,
+):
+    if request.headers.get("X-Research-User-Action") != "?1":
+        return JSONResponse(
+            {
+                "error": {
+                    "code": "explicit_user_action_required",
+                    "message": "清理缓存和历史日志需要显式用户操作确认。",
+                }
+            },
+            status_code=403,
+        )
+    req = payload or StorageCleanupRequest()
+    return await asyncio.to_thread(
+        cleanup_storage,
+        request.app.state.research,
+        scope=req.scope,
+        dry_run=req.dry_run,
+    )
 
 
 @router.get("/summary")

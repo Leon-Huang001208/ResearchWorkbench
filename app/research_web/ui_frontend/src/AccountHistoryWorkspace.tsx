@@ -663,7 +663,12 @@ export function AccessTerminalsPanel({
       data-account-access-terminals=""
     >
       <div className="rwb-acct-group-head">
-        <h2 className="rwb-acct-group-title">访问终端（已登录浏览器）</h2>
+        <div className="rwb-terminal-head-left">
+          <h2 className="rwb-acct-group-title">访问终端（已登录浏览器）</h2>
+          {sessions.length > 0 ? (
+            <span className="rwb-terminal-count">{sessions.length} 台</span>
+          ) : null}
+        </div>
         <RefreshButton loading={loading} onClick={() => void loadSessions()} />
       </div>
       {feedback ? (
@@ -671,7 +676,7 @@ export function AccessTerminalsPanel({
           {feedback.text}
         </StatusBanner>
       ) : null}
-      <div className="rwb-acct-card rwb-device-list">
+      <div className="rwb-acct-card rwb-device-list rwb-terminal-list">
         {sessions.length === 0 ? (
           loading ? (
             <StateView variant="loading" title="正在读取在线访问终端…" />
@@ -684,27 +689,27 @@ export function AccessTerminalsPanel({
           sessions.map((item) => (
             <div
               key={item.session_id}
-              className="rwb-acct-row rwb-device-item"
+              className={`rwb-acct-row rwb-device-item rwb-terminal-item${item.is_current ? ' is-current' : ''}`}
               data-terminal-session={item.session_id}
             >
-              <div className="rwb-acct-row-main">
-                <div className="rwb-acct-row-title">
-                  <span>{item.device_label}</span>
-                  <Badge tone={item.is_current ? 'success' : 'neutral'}>
+              <div className="rwb-acct-row-main rwb-terminal-main">
+                <div className="rwb-acct-row-title rwb-terminal-title">
+                  <span className="rwb-terminal-name">{item.device_label}</span>
+                  <Badge size="sm" tone={item.is_current ? 'success' : 'neutral'}>
                     {item.is_current ? '当前设备' : formatDeviceType(item.device_type)}
                   </Badge>
                 </div>
                 <div
-                  className="rwb-acct-meta rwb-acct-mono"
+                  className="rwb-acct-meta rwb-terminal-meta"
                   data-tooltip={`登录：${formatFullTime(item.created_at)} · 最近活跃：${formatFullTime(item.last_seen_at)}`}
                 >
                   最近活跃 {formatRelativeTime(item.last_seen_at)} · 登录于{' '}
                   {formatRelativeTime(item.created_at)}
                 </div>
               </div>
-              <div className="rwb-acct-row-right">
+              <div className="rwb-acct-row-right rwb-terminal-actions">
                 {item.is_current ? (
-                  <span className="rwb-acct-meta">本机当前会话</span>
+                  <span className="rwb-terminal-current-note">本机当前</span>
                 ) : (
                   <button
                     type="button"
@@ -721,6 +726,11 @@ export function AccessTerminalsPanel({
           ))
         )}
       </div>
+      {sessions.some((s) => s.device_type === 'unknown') ? (
+        <p className="rwb-acct-meta rwb-terminal-hint">
+          早于升级前登录的会话在对应设备刷新一次页面后将自动补全设备与浏览器名称。
+        </p>
+      ) : null}
     </section>
   );
 }
