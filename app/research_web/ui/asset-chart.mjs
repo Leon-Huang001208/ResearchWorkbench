@@ -14,6 +14,7 @@ const COLORS = ['#ed8936', '#3182ce', '#805ad5', '#10b981', '#22d3ee', '#a3a3a3'
 const LIGHT_COLORS = ['#c2410c', '#1d4ed8', '#6d28d9', '#047857', '#0e7490', '#475569'];
 const CHART_THEMES = {
   dark: {
+    mode: 'dark',
     seriesColors: ['#d1d5db','#ed8936','#22d3ee','#a78bfa'],
     maColors: COLORS,
     bollColors: ['#facc15', '#cbd5e1', '#e879f9'],
@@ -23,6 +24,7 @@ const CHART_THEMES = {
     text: '#d1d5db', muted: '#9ca3af', grid: 'rgba(148,163,184,.18)', surface: '#11151c', selected: 'rgba(148,163,184,.18)',
   },
   light: {
+    mode: 'light',
     seriesColors: ['#242424','#a5500d','#086aa6','#7552a2'],
     maColors: LIGHT_COLORS,
     bollColors: ['#b45309', '#334155', '#a21caf'],
@@ -374,7 +376,7 @@ function timeshareReadout(point, timeline = {}, metadata = {}) {
   return `<span class="asset-history-date"><strong>${e(stamp)}</strong></span>${values.map(([label, value, tone]) => `<span>${e(label)} <strong${tone ? ` class="${tone}"` : ''}>${e(value)}</strong></span>`).join('')}`;
 }
 function timeshareOverlayReadout(point, timeline = {}, palette = CHART_THEMES.dark) {
-  const isLight = palette?.mode === 'light';
+  const isLight = palette === 'light' || palette?.mode === 'light';
   const priceColor = isLight ? '#0f172a' : '#f1f5f9';
   const avgColor = isLight ? '#d97706' : '#f59e0b';
   const baseColor = palette?.muted || '#9ca3af';
@@ -1115,7 +1117,12 @@ function buildEventMarkerPoints(bars, metadata = {}, palette = CHART_THEMES.dark
   };
 }
 function readout(bar, previous, metadata = {}) {
-  if (!bar) return '<span>没有可绘制的有效日期历史记录。不会生成模拟行情。</span>';
+  if (!bar) {
+    if (metadata.chartLoading) {
+      return '<span class="asset-history-skel" role="status" aria-label="正在加载行情历史"><span class="rwb-skel-bar asset-skel-chip-sm"></span><span class="rwb-skel-bar asset-skel-chip-md"></span><span class="rwb-skel-bar asset-skel-chip-md"></span><span class="rwb-skel-bar asset-skel-chip-sm"></span></span>';
+    }
+    return '<span>没有可绘制的有效日期历史记录。不会生成模拟行情。</span>';
+  }
   const base = finite(previous?.close); const change = base && finite(bar.close) !== null ? (bar.close / base - 1) * 100 : finite(bar.daily_change_pct);
   const changeAmount = base !== null && finite(bar.close) !== null ? bar.close - base : null;
   if (metadata.chartMode === 'line') {
@@ -1238,6 +1245,46 @@ function renderBenchmarkPicker(metadata = {}, hideBench = false) {
   return `<div class="kline-compare-menu" data-asset-chart-benchmark${hideBench ? ' hidden' : ''}><button type="button" class="kline-compare-trigger${activeSym ? ' is-active' : ''}" data-asset-benchmark-toggle="1" aria-haspopup="true" aria-expanded="false" aria-label="叠加对比标的" title="叠加任意个股、指数、ETF 或可转债对比收益率">${e(triggerText)}</button><div class="kline-compare-panel" data-asset-benchmark-panel role="dialog" aria-label="选择叠加对比标的" hidden><div class="kline-compare-search-wrap"><input type="search" class="kline-compare-input" data-asset-benchmark-input placeholder="代码 / 简称 / 简拼" autocomplete="off" spellcheck="false" aria-label="搜索叠加对比标的"></div><div class="kline-compare-results" data-asset-benchmark-results hidden></div><div class="kline-compare-defaults" data-asset-benchmark-defaults><div class="kline-compare-section"><div class="kline-compare-sec-lbl">常用指数</div><div class="kline-compare-chips">${presetsHtml}</div></div>${wlHtml}</div>${clearHtml}</div></div>`;
 }
 
+const KLINE_ADJUSTMENT_OPTIONS = Object.freeze([
+  ['qfq', '前复权'],
+  ['hfq', '后复权'],
+  ['none', '不复权'],
+]);
+const KLINE_MULTIDAY_OPTIONS = Object.freeze(
+  Array.from({ length: 10 }, (_, idx) => {
+    const d = String(idx + 1);
+    return [d, `${d}日`];
+  }),
+);
+
+function renderKlineTightDropdown({
+  kind,
+  value,
+  label,
+  options,
+  active = false,
+  hidden = false,
+  disabled = false,
+  selectClass = '',
+  selectAttr = '',
+  selectName = '',
+  ariaLabel = '',
+  columns = 1,
+}) {
+  const valStr = String(value ?? '');
+  const isGrid = columns > 1;
+  const selectOpts = options
+    .map(([optVal, optLbl]) => `<option value="${e(optVal)}"${valStr === String(optVal) ? ' selected' : ''}>${e(optLbl)}</option>`)
+    .join('');
+  const menuOpts = options
+    .map(([optVal, optLbl]) => {
+      const selected = valStr === String(optVal);
+      return `<button type="button" role="option" class="kline-tight-option${selected ? ' is-selected' : ''}" data-kline-dropdown-option="${e(kind)}" data-value="${e(optVal)}" aria-selected="${selected ? 'true' : 'false'}">${e(optLbl)}</button>`;
+    })
+    .join('');
+  return `<div class="kline-tight-dropdown${isGrid ? ' is-grid' : ''}${active ? ' is-active' : ''}" data-kline-dropdown="${e(kind)}"${hidden ? ' hidden' : ''}><select class="${selectClass}${active ? ' is-active' : ''} rwb-sr-only" ${selectAttr} name="${e(selectName)}" aria-label="${e(ariaLabel)}" tabindex="-1" aria-hidden="true"${hidden ? ' hidden' : ''}${disabled ? ' disabled' : ''}>${selectOpts}</select><button type="button" class="kline-tight-trigger${active ? ' is-active' : ''}" data-kline-dropdown-trigger="${e(kind)}" aria-haspopup="listbox" aria-expanded="false" aria-label="${e(ariaLabel)}"${disabled ? ' disabled' : ''}><span class="kline-tight-value" data-kline-dropdown-value>${e(label)}</span></button><div class="kline-tight-menu${isGrid ? ' is-grid' : ''}" data-kline-dropdown-menu="${e(kind)}" role="listbox" aria-label="${e(ariaLabel)}" hidden><span class="kline-tight-glider" data-kline-dropdown-glider aria-hidden="true"></span>${menuOpts}</div></div>`;
+}
+
 function controls(state, length, metadata) {
   const source = sourceFrequency(metadata.frequency); const pending = busyHistory(metadata) || state.historyRequestPending;
   const isLineMode = metadata.chartMode === 'line';
@@ -1250,20 +1297,24 @@ function controls(state, length, metadata) {
     : isLineMode
       ? [['day', '日线'], ['week', '周线'], ['month', '月线']]
       : [['day', '日K'], ['week', '周K'], ['month', '月K']];
-  const activeMultiday = Math.max(2, Math.min(10, Number(metadata.multidayCount) || 5));
+  const activeMultiday = Math.max(1, Math.min(10, Math.round(Number(metadata.multidayCount)) || 1));
   const periods = periodLabels
     .map(([period, label]) => {
       if (metadata.supportsIntraday && period === 'multiday') {
         const isActive = activePeriod === 'multiday';
-        const currentVal = isActive ? String(activeMultiday) : '';
-        const opts = [
-          `<option value=""${currentVal === '' ? ' selected' : ''} hidden>多日</option>`,
-          ...Array.from({ length: 10 }, (_, idx) => {
-            const d = idx + 1;
-            return `<option value="${d}"${currentVal === String(d) ? ' selected' : ''}>${d}日</option>`;
-          }),
-        ].join('');
-        return `<select class="kline-multiday-select${isActive ? ' is-active' : ''}" data-asset-chart-multiday name="multiday" aria-label="多日分时天数">${opts}</select><span class="kline-period-sep" aria-hidden="true"></span>`;
+        const dropdownHtml = renderKlineTightDropdown({
+          kind: 'multiday',
+          value: String(activeMultiday),
+          label: `${activeMultiday}日`,
+          options: KLINE_MULTIDAY_OPTIONS,
+          active: isActive,
+          selectClass: 'kline-multiday-select',
+          selectAttr: 'data-asset-chart-multiday',
+          selectName: 'multiday',
+          ariaLabel: '多日分时天数',
+          columns: 2,
+        });
+        return `${dropdownHtml}<span class="kline-period-sep" aria-hidden="true"></span>`;
       }
       const btn = button(
         `period-${period}`,
@@ -1284,7 +1335,20 @@ function controls(state, length, metadata) {
   const hideBench = isTimeshare || Boolean(metadata.minute_k);
   const benchPicker = renderBenchmarkPicker(metadata, hideBench);
   const annotateDropdown = renderAnnotateDropdown(metadata, isTimeshare, isLineMode);
-  return `<div class="asset-chart-toolbar"><div class="kline-period-group" role="group" aria-label="行情周期">${periods}</div><select class="asset-chart-adjustment" data-asset-chart-adjustment name="adjustment" aria-label="复权方式"${hideAdjustment ? ' hidden' : ''}${pending || !metadata.canLoadHistory ? ' disabled' : ''}>${[['qfq', '前复权'], ['hfq', '后复权'], ['none', '不复权']].map(([value, label]) => `<option value="${value}"${state.adjustment === value ? ' selected' : ''}>${label}</option>`).join('')}</select><span class="asset-intraday-status" data-asset-intraday-status role="status"${intradayStatusText ? '' : ' hidden'}>${e(intradayStatusText)}</span><span class="asset-history-status" data-asset-history-status role="status" hidden>${e(historyStatus(state, metadata))}</span>${button('history-cancel', '取消', false, false, pending ? '' : ' hidden')}${button('history-retry', '重试', false, pending || !metadata.canLoadHistory, failed ? '' : ' hidden')}<div class="asset-overlay-controls" role="group" aria-label="主图叠加指标"${isTimeshare ? ' hidden' : ''}>${button('overlay-ma', 'MA', state.overlay === 'ma')}${button('overlay-boll', 'BOLL', state.overlay === 'boll')}${button('overlay-none', isLineMode ? '纯走势' : '裸K', state.overlay === 'none')}</div>${benchPicker}${annotateDropdown}${f9Btn}</div>`;
+  const adjustmentDropdown = renderKlineTightDropdown({
+    kind: 'adjustment',
+    value: state.adjustment,
+    label: adjustmentLabel(state.adjustment),
+    options: KLINE_ADJUSTMENT_OPTIONS,
+    hidden: hideAdjustment,
+    disabled: pending || !metadata.canLoadHistory,
+    selectClass: 'asset-chart-adjustment',
+    selectAttr: 'data-asset-chart-adjustment',
+    selectName: 'adjustment',
+    ariaLabel: '复权方式',
+    columns: 1,
+  });
+  return `<div class="asset-chart-toolbar"><div class="kline-period-group" role="group" aria-label="行情周期">${periods}</div>${adjustmentDropdown}<span class="asset-intraday-status" data-asset-intraday-status role="status"${intradayStatusText ? '' : ' hidden'}>${e(intradayStatusText)}</span><span class="asset-history-status" data-asset-history-status role="status" hidden>${e(historyStatus(state, metadata))}</span>${button('history-cancel', '取消', false, false, pending ? '' : ' hidden')}${button('history-retry', '重试', false, pending || !metadata.canLoadHistory, failed ? '' : ' hidden')}<div class="asset-overlay-controls" role="group" aria-label="主图叠加指标"${isTimeshare ? ' hidden' : ''}>${button('overlay-ma', 'MA', state.overlay === 'ma')}${button('overlay-boll', 'BOLL', state.overlay === 'boll')}${button('overlay-none', isLineMode ? '纯走势' : '裸K', state.overlay === 'none')}</div>${benchPicker}${annotateDropdown}${f9Btn}</div>`;
 }
 function safeIndicatorSettings(settings) { try { return normalizeIndicatorSettings(settings || {}); } catch { safeLog('asset_indicator_settings_restore_failed', {status:'invalid'}); return normalizeIndicatorSettings(); } }
 function safeFavorites(favorites) { try { return normalizeFavorites(favorites); } catch { safeLog('asset_indicator_favorites_restore_failed', {status:'invalid'}); return [...DEFAULT_FAVORITES]; } }
@@ -1301,6 +1365,14 @@ function canonicalChip(daily, state, metadata) {
 }
 const volumeTick = (value, metadata) => formatAssetVolume(value, fieldUnit(metadata,'volume') || '', metadata.assetIdentity, { compact: true });
 
+function renderChartLoadingSkeleton(hidden = true) {
+  return `<div class="asset-kline-loading-skel" data-asset-chart-skel role="status" aria-label="正在加载 K 线与指标图表"${hidden ? ' hidden' : ''}><div class="asset-kline-skel-main"><span class="rwb-skel-bar asset-kline-skel-bar"></span></div><div class="asset-kline-skel-sub"><span class="rwb-skel-bar asset-kline-skel-bar"></span></div><div class="asset-kline-skel-sub"><span class="rwb-skel-bar asset-kline-skel-bar"></span></div></div>`;
+}
+
+function renderChipLoadingSkeleton(hidden = true) {
+  return `<div class="asset-chip-loading-skel" data-asset-chip-skel role="status" aria-label="正在加载筹码分布"${hidden ? ' hidden' : ''}><div class="asset-chip-skel-plot"><span class="rwb-skel-bar asset-kline-skel-bar"></span></div><div class="rwb-inline-skel-rows"><span class="rwb-skel-bar" style="width:88%"></span><span class="rwb-skel-bar" style="width:72%"></span><span class="rwb-skel-bar" style="width:80%"></span><span class="rwb-skel-bar" style="width:64%"></span></div></div>`;
+}
+
 export function renderMarketTerminal(rows = [], state = {}, metadata = {}) {
   const source = sourceFrequency(metadata.frequency); const daily = enrichMarketBars(rows, {timestamp: metadata.minute_k === true});
   const normalized = { indicatorSettings: safeIndicatorSettings(state.indicatorSettings), favorites: safeFavorites(state.favorites), activePanel: state.activePanel || panelsFor(state).at(-1) || '', overlay: 'ma', enabledMA: [...MA_PERIODS], panels: [...DEFAULT_PANELS], period: source, showAll: false, adjustment: adjustmentFor(metadata), ...state };
@@ -1310,10 +1382,18 @@ export function renderMarketTerminal(rows = [], state = {}, metadata = {}) {
   normalized.selectedDate = daily[actualDateIndex(daily, normalized.selectedDate || bars[activeIndex]?.source_end_date || bars[activeIndex]?.date)]?.date || '';
   const active = bars[activeIndex];
   const previous = bars[activeIndex - 1];
+  const isTimeshareInit = metadata.chartMode === 'timeshare';
+  const chartLoadingEmpty = Boolean(metadata.chartLoading) && (isTimeshareInit ? !metadata.timeshareTimeline?.points?.length : !bars.length);
   const chip = metadata.hideChipPanel ? null : canonicalChip(source === 'day' ? daily : [], normalized, metadata); const layout = chartLayout(normalized);
-  const resizerHtml = `<div class="asset-main-resizer" data-asset-main-resizer role="separator" aria-orientation="horizontal" aria-label="上下拖动调节主K线高度，双击恢复默认" title="上下拖动调节主K线高度，双击恢复默认"${layout.panels.length ? '' : ' hidden'} style="top:${layout.top + layout.mainHeight}px"></div>`;
+  const resizerHtml = `<div class="asset-main-resizer" data-asset-main-resizer role="separator" aria-orientation="horizontal" aria-label="上下拖动调节主K线高度，双击恢复默认" title="上下拖动调节主K线高度，双击恢复默认"${layout.panels.length && !chartLoadingEmpty ? '' : ' hidden'} style="top:${layout.top + layout.mainHeight}px"></div>`;
   const priceScaleHtml = `<div class="asset-price-scale-zone" data-asset-price-scale role="slider" aria-orientation="vertical" aria-label="上下拖动缩放主K线纵轴，双击恢复自动" title="上下拖动缩放主K线纵轴，双击恢复自动" style="top:${layout.top}px;height:${layout.mainHeight}px"></div>`;
-  return `<section class="asset-market-terminal" aria-label="行情与技术指标">${controls(normalized, bars.length, metadata)}<div class="asset-terminal-quote asset-history-readout" data-asset-history aria-live="off">${readout(active, previous, metadata)}</div><div class="kline-terminal-layout${metadata.hideChipPanel ? ' is-no-chips' : ''}"><div class="asset-kline-stage"><div class="asset-main-overlay" tabindex="0" aria-label="主图指标读数，可横向滚动" data-asset-overlay-label>${overlayReadout(bars[activeIndex], normalized)}</div><div class="asset-terminal-chart" style="height:${layout.height}px" data-asset-chart data-asset-echarts role="img" tabindex="0" aria-label="K线与自定义副图；方向键选择历史交易日"></div><div class="asset-panel-headers" data-asset-panel-headers>${panelHeaders(normalized)}</div>${resizerHtml}${priceScaleHtml}<div class="asset-panel-controls"><details class="asset-panel-legacy" hidden><summary>增加副图</summary><div data-asset-panel-choices>${Object.entries(PANEL_NAMES).map(([id,name])=>`<button type="button" data-asset-chart-action="panel-add-${id}"${normalized.panels.includes(id)?' disabled':''}>${name}</button>`).join('')}</div></details><div data-asset-indicator-strip>${indicatorStrip(normalized)}</div><span class="asset-range-summary" data-asset-range-summary>第 ${bars.length ? normalized.start + 1 : 0}–${normalized.end} 条 / 共 ${bars.length} 条</span></div></div>${metadata.hideChipPanel ? '' : chipPanel(chip, normalized.chipSettings, normalized.chipTab)}</div><dialog class="asset-indicator-dialog" data-asset-indicator-manager aria-label="指标管理"></dialog><dialog class="asset-indicator-dialog asset-indicator-parameters-dialog" data-asset-indicator-parameter-dialog aria-label="指标参数"></dialog></section>`;
+  const chipHtml = metadata.hideChipPanel
+    ? ''
+    : chipPanel(chip, normalized.chipSettings, normalized.chipTab).replace(
+        '<div class="asset-chip-chart"',
+        `${renderChipLoadingSkeleton(!chartLoadingEmpty)}<div class="asset-chip-chart"`,
+      );
+  return `<section class="asset-market-terminal${chartLoadingEmpty ? ' is-chart-loading' : ''}" aria-label="行情与技术指标">${controls(normalized, bars.length, metadata)}<div class="asset-terminal-quote asset-history-readout" data-asset-history aria-live="off">${readout(active, previous, metadata)}</div><div class="kline-terminal-layout${metadata.hideChipPanel ? ' is-no-chips' : ''}"><div class="asset-kline-stage"><div class="asset-main-overlay" tabindex="0" aria-label="主图指标读数，可横向滚动" data-asset-overlay-label>${overlayReadout(bars[activeIndex], normalized)}</div><div class="asset-terminal-chart" style="height:${layout.height}px" data-asset-chart data-asset-echarts role="img" tabindex="0" aria-label="K线与自定义副图；方向键选择历史交易日"></div>${renderChartLoadingSkeleton(!chartLoadingEmpty)}<div class="asset-panel-headers" data-asset-panel-headers${chartLoadingEmpty ? ' hidden' : ''}>${panelHeaders(normalized)}</div>${resizerHtml}${priceScaleHtml}<div class="asset-panel-controls"><details class="asset-panel-legacy" hidden><summary>增加副图</summary><div data-asset-panel-choices>${Object.entries(PANEL_NAMES).map(([id,name])=>`<button type="button" data-asset-chart-action="panel-add-${id}"${normalized.panels.includes(id)?' disabled':''}>${name}</button>`).join('')}</div></details><div data-asset-indicator-strip>${indicatorStrip(normalized)}</div><span class="asset-range-summary" data-asset-range-summary>第 ${bars.length ? normalized.start + 1 : 0}–${normalized.end} 条 / 共 ${bars.length} 条</span></div></div>${chipHtml}</div><dialog class="asset-indicator-dialog" data-asset-indicator-manager aria-label="指标管理"></dialog><dialog class="asset-indicator-dialog asset-indicator-parameters-dialog" data-asset-indicator-parameter-dialog aria-label="指标参数"></dialog></section>`;
 }
 
 export function renderChartExplanation() { return `<p class="asset-chart-help">滚轮缩放 · 拖动平移 · 底部滑块联动所有副图。点击 / 方向键选择交易日，End 回到最新，视区变化保留所选日。</p><details class="asset-indicator-method"><summary>指标计算与数据缺口</summary><p>MA5/10/20/60/120/250 使用完整窗口；BOLL20 为样本标准差 ±2σ。EMA12/26 首收盘价起算，DIF 第26条、DEA9 与 MACD×2 第34条显示。KDJ9 从首个有效 RSV 起算、α=1/3；RSI14 为14个实际涨跌的简单滚动均值。缺失或无效 OHLC 和明确间断重置预热，周/月先聚合 OHLCV 再重算全部指标。筹码始终使用同一版本日线的首日至所选日，视区和主图指标只改变显示价格轴。源字段单位缺失时不推测。</p></details>`; }
@@ -1321,7 +1401,7 @@ export function renderChartExplanation() { return `<p class="asset-chart-help">�
 /** Wind-style single-day / 5-day intraday time-sharing ECharts option with symmetric prevClose dual axes. */
 export function buildTimeshareChartOption(timeline = {}, state = {}, metadata = {}, theme) {
   const palette = chartTheme(theme);
-  const isLight = theme === 'light' || theme?.mode === 'light';
+  const isLight = theme === 'light' || palette.mode === 'light';
   const upColor = palette.up || UP;
   const downColor = palette.down || DOWN;
   const priceLineColor = isLight ? '#0f172a' : '#f1f5f9';
@@ -2037,12 +2117,23 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
   function syncLabels() {
     const meta = find('[data-asset-chart-metadata]'); if (meta) meta.textContent = metadataLabel(metadata);
     const tsMode = isTimeshareMode();
+    const chartLoadingEmpty = Boolean(metadata.chartLoading) && (tsMode ? !metadata.timeshareTimeline?.points?.length : !bars.length);
+    const terminalEl = find('.asset-market-terminal');
+    terminalEl?.classList?.toggle?.('is-chart-loading', chartLoadingEmpty);
+    const chartSkel = find('[data-asset-chart-skel]');
+    if (chartSkel) chartSkel.hidden = !chartLoadingEmpty;
+    const chipSkel = find('[data-asset-chip-skel]');
+    if (chipSkel) chipSkel.hidden = !chartLoadingEmpty;
     const activePeriod = metadata.activePeriod || state.period;
     const hideIntradayControls = tsMode || activePeriod === 'timeshare' || activePeriod === 'multiday';
     const tsPoint = tsMode ? currentTimesharePoint() : null;
     const bar = currentBar();
     const history = find('[data-asset-history]');
-    if (history) history.innerHTML = tsMode ? timeshareReadout(tsPoint, metadata.timeshareTimeline, metadata) : readout(bar, bars[state.activeIndex - 1], metadata);
+    if (history) {
+      history.innerHTML = tsMode
+        ? (chartLoadingEmpty ? readout(null, null, metadata) : timeshareReadout(tsPoint, metadata.timeshareTimeline, metadata))
+        : readout(bar, bars[state.activeIndex - 1], metadata);
+    }
     const overlay = find('[data-asset-overlay-label]');
     if (overlay) {
       let overlayHtml = tsMode ? timeshareOverlayReadout(tsPoint, metadata.timeshareTimeline, theme) : overlayReadout(bars[state.activeIndex], state, theme);
@@ -2071,14 +2162,57 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       if (date.max !== max) date.max = max;
     }
     const cue = find('[data-asset-selection-cue]'); if (cue) cue.textContent = !tsMode && outside() ? `所选日 ${state.selectedDate} 在视区外` : '';
-    const adjustment = find('[data-asset-chart-adjustment]'); if (adjustment) { adjustment.value = state.adjustment; adjustment.hidden = Boolean((metadata.assetType && metadata.assetType !== 'stock') || hideIntradayControls); adjustment.disabled = !metadata.canLoadHistory || busyHistory(metadata) || state.historyRequestPending; }
+    const syncTightDropdown = (kind, { value, label, active = false, hidden = false, disabled = false }) => {
+      const root = find(`[data-kline-dropdown="${kind}"]`);
+      if (root) {
+        root.hidden = hidden;
+        root.classList?.toggle?.('is-active', active);
+        if (hidden || disabled) setKlineDropdownOpen(kind, false);
+        const trigger = root.querySelector?.(`[data-kline-dropdown-trigger="${kind}"]`);
+        if (trigger) {
+          trigger.disabled = disabled;
+          trigger.classList?.toggle?.('is-active', active);
+          const valEl = trigger.querySelector?.('[data-kline-dropdown-value]');
+          if (valEl && valEl.textContent !== label) valEl.textContent = label;
+        }
+        const valStr = String(value ?? '');
+        for (const opt of root.querySelectorAll?.(`[data-kline-dropdown-option="${kind}"]`) || []) {
+          const sel = opt.getAttribute?.('data-value') === valStr;
+          opt.classList?.toggle?.('is-selected', sel);
+          opt.setAttribute?.('aria-selected', sel ? 'true' : 'false');
+        }
+      }
+    };
+    const hideAdjustmentNow = Boolean((metadata.assetType && metadata.assetType !== 'stock') || hideIntradayControls);
+    const disableAdjustmentNow = !metadata.canLoadHistory || busyHistory(metadata) || state.historyRequestPending;
+    const adjustment = find('[data-asset-chart-adjustment]');
+    if (adjustment) {
+      adjustment.value = state.adjustment;
+      adjustment.hidden = hideAdjustmentNow;
+      adjustment.disabled = disableAdjustmentNow;
+    }
+    syncTightDropdown('adjustment', {
+      value: state.adjustment,
+      label: adjustmentLabel(state.adjustment),
+      active: false,
+      hidden: hideAdjustmentNow,
+      disabled: disableAdjustmentNow,
+    });
     const multidaySelect = find('[data-asset-chart-multiday]');
+    const isMultiday = activePeriod === 'multiday';
+    const targetMultiday = Math.max(1, Math.min(10, Math.round(Number(metadata.multidayCount)) || 1));
+    const targetMultidayVal = String(targetMultiday);
     if (multidaySelect) {
-      const isMultiday = activePeriod === 'multiday';
-      const targetVal = isMultiday ? String(Math.max(2, Math.min(10, Number(metadata.multidayCount) || 5))) : '';
-      if (multidaySelect.value !== targetVal) multidaySelect.value = targetVal;
+      if (multidaySelect.value !== targetMultidayVal) multidaySelect.value = targetMultidayVal;
       multidaySelect.classList?.toggle?.('is-active', isMultiday);
     }
+    syncTightDropdown('multiday', {
+      value: targetMultidayVal,
+      label: `${targetMultiday}日`,
+      active: isMultiday,
+      hidden: false,
+      disabled: false,
+    });
     const benchMenu = find('[data-asset-chart-benchmark]');
     if (benchMenu) {
       const targetBench = String(metadata.benchmark?.symbol || '');
@@ -2158,16 +2292,16 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     const layout = chartLayout(state);
     const headers = find('[data-asset-panel-headers]');
     if (headers) {
-      headers.hidden = tsMode;
+      headers.hidden = tsMode || chartLoadingEmpty;
       const headerKey = JSON.stringify([state.panels,state.activePanel,state.indicatorSettings,layout.mainHeight,layout.panelStep]);
-      if (!tsMode && headers.dataset.headerKey !== headerKey) { headers.innerHTML = panelHeaders(state); headers.dataset.panels = state.panels.join(','); headers.dataset.headerKey = headerKey; }
+      if (!tsMode && !chartLoadingEmpty && headers.dataset.headerKey !== headerKey) { headers.innerHTML = panelHeaders(state); headers.dataset.panels = state.panels.join(','); headers.dataset.headerKey = headerKey; }
     }
-    if (!tsMode) {
+    if (!tsMode && !chartLoadingEmpty) {
       for (const id of state.panels) { const label = find(`[data-asset-panel-readout="${id}"]`); if (label) { label.innerHTML = panelReadout(id,bars[state.activeIndex],metadata,state,theme); } }
     }
     const resizer = find('[data-asset-main-resizer]');
     if (resizer) {
-      resizer.hidden = tsMode || !layout.panels.length;
+      resizer.hidden = tsMode || chartLoadingEmpty || !layout.panels.length;
       resizer.style.top = `${layout.top + layout.mainHeight}px`;
     }
     const priceZone = find('[data-asset-price-scale]');
@@ -2383,7 +2517,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       const rangeVersion = value => JSON.stringify([value.asset_history?.canonical_version,value.asset_history?.factor_version,value.canonicalVersion,value.factorVersion,adjustmentFor(value)]);
       const sameTimeshareStream = previousMode === 'timeshare' && (nextMetadata?.chartMode || '') === 'timeshare'
         && (metadata.activePeriod || '') === (nextMetadata?.activePeriod || '')
-        && (metadata.multidayCount || 5) === (nextMetadata?.multidayCount || 5);
+        && (metadata.multidayCount || 1) === (nextMetadata?.multidayCount || 1);
       if(changedIdentity || (!sameTimeshareStream && changedRows) || rangeVersion(metadata)!==rangeVersion(nextMetadata||{}))rangeController?.clear(false);
       rawRows = rows; identity = nextIdentity; datasetKey = key; metadata = nextMetadata || {}; source = sourceFrequency(metadata.frequency);
       daily = enrichMarketBars(rawRows, {timestamp: metadata.minute_k === true});
@@ -2555,13 +2689,91 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
   let benchmarkSearchTimer = null;
   let benchmarkSearchSeq = 0;
   let lastBenchmarkResults = [];
+  function moveKlineDropdownGlider(menu, optionEl, instant = false) {
+    if (!menu || !optionEl) return;
+    const glider = menu.querySelector?.('[data-kline-dropdown-glider]');
+    if (!glider) return;
+    const w = optionEl.offsetWidth || 0;
+    const h = optionEl.offsetHeight || 0;
+    const x = (optionEl.offsetLeft || 0) - 3;
+    const y = (optionEl.offsetTop || 0) - 3;
+    if (!w || !h) return;
+    if (instant) {
+      glider.style.transition = 'none';
+      glider.style.width = `${w}px`;
+      glider.style.height = `${h}px`;
+      glider.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      glider.style.opacity = '1';
+      void glider.offsetHeight;
+      glider.style.transition = '';
+    } else {
+      glider.style.width = `${w}px`;
+      glider.style.height = `${h}px`;
+      glider.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      glider.style.opacity = '1';
+    }
+  }
+  function closeKlineDropdowns(exceptKind = '') {
+    for (const root of slot?.querySelectorAll?.('[data-kline-dropdown].is-open') || []) {
+      const kind = root.getAttribute?.('data-kline-dropdown') || '';
+      if (exceptKind && kind === exceptKind) continue;
+      root.classList?.remove?.('is-open');
+      const menu = root.querySelector?.('[data-kline-dropdown-menu]');
+      if (menu) menu.hidden = true;
+      root.querySelector?.('[data-kline-dropdown-trigger]')?.setAttribute?.('aria-expanded', 'false');
+    }
+  }
+  function setKlineDropdownOpen(kind, open) {
+    const root = find(`[data-kline-dropdown="${kind}"]`);
+    if (!root) return false;
+    const menu = root.querySelector?.(`[data-kline-dropdown-menu="${kind}"]`);
+    const trigger = root.querySelector?.(`[data-kline-dropdown-trigger="${kind}"]`);
+    if (!menu || !trigger) return false;
+    const next = Boolean(open) && !root.hidden && !trigger.disabled;
+    if (next) {
+      closeKlineDropdowns(kind);
+      setBenchmarkMenuOpen(false);
+      setAnnotateMenuOpen(false);
+    }
+    root.classList?.toggle?.('is-open', next);
+    menu.hidden = !next;
+    trigger.setAttribute?.('aria-expanded', String(next));
+    if (next) {
+      const rect = trigger.getBoundingClientRect?.();
+      if (rect && rect.width > 0) {
+        const vw = view?.innerWidth || 1280;
+        const vh = view?.innerHeight || 800;
+        const minW = Math.max(Math.ceil(rect.width) + 6, kind === 'multiday' ? 104 : 84);
+        menu.style.minWidth = `${minW}px`;
+        menu.style.left = `${Math.round(rect.left - 3)}px`;
+        menu.style.top = `${Math.round(rect.top - 3)}px`;
+        const mRect = menu.getBoundingClientRect?.();
+        if (mRect) {
+          let left = Math.round(rect.left - 3);
+          let top = Math.round(rect.top - 3);
+          if (left + mRect.width > vw - 8) left = Math.max(8, Math.round(vw - mRect.width - 8));
+          if (left < 8) left = 8;
+          if (top + mRect.height > vh - 8) top = Math.max(8, Math.round(vh - mRect.height - 8));
+          if (top < 8) top = 8;
+          menu.style.left = `${left}px`;
+          menu.style.top = `${top}px`;
+        }
+      }
+      const selected = menu.querySelector?.('.kline-tight-option.is-selected') || menu.querySelector?.('.kline-tight-option');
+      if (selected) moveKlineDropdownGlider(menu, selected, true);
+    }
+    return true;
+  }
   function setAnnotateMenuOpen(open) {
     const menu = find('[data-asset-chart-annotate]');
     if (!menu) return false;
     const panel = menu.querySelector?.('[data-asset-annotate-panel]');
     const trigger = menu.querySelector?.('[data-asset-annotate-toggle]');
     const next = Boolean(open);
-    if (next) setBenchmarkMenuOpen(false);
+    if (next) {
+      closeKlineDropdowns();
+      setBenchmarkMenuOpen(false);
+    }
     menu.classList?.toggle?.('is-open', next);
     if (panel) panel.hidden = !next;
     trigger?.setAttribute?.('aria-expanded', String(next));
@@ -2574,6 +2786,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     const trigger = menu.querySelector?.('[data-asset-benchmark-toggle]');
     const next = Boolean(open);
     if (next) {
+      closeKlineDropdowns();
       const ann = find('[data-asset-chart-annotate]');
       if (ann?.classList?.contains?.('is-open')) {
         ann.classList.remove('is-open');
@@ -2763,6 +2976,41 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
         return true;
       }
       if (event?.type === 'click') {
+        const tightTrigger = event.target?.closest?.('[data-kline-dropdown-trigger]');
+        if (tightTrigger) {
+          event.preventDefault?.();
+          const kind = String(tightTrigger.getAttribute?.('data-kline-dropdown-trigger') || '');
+          const root = tightTrigger.closest?.('[data-kline-dropdown]');
+          setKlineDropdownOpen(kind, !root?.classList?.contains?.('is-open'));
+          return true;
+        }
+        const tightOption = event.target?.closest?.('[data-kline-dropdown-option]');
+        if (tightOption) {
+          event.preventDefault?.();
+          const kind = String(tightOption.getAttribute?.('data-kline-dropdown-option') || '');
+          const val = String(tightOption.getAttribute?.('data-value') || '');
+          closeKlineDropdowns();
+          if (kind === 'multiday') {
+            const days = Number(val);
+            if (!Number.isInteger(days) || days < 1 || days > 10) return false;
+            const hiddenSel = find('[data-asset-chart-multiday]');
+            if (hiddenSel) hiddenSel.value = String(days);
+            const valEl = find('[data-kline-dropdown="multiday"] [data-kline-dropdown-value]');
+            if (valEl) valEl.textContent = `${days}日`;
+            return changePeriod(`multiday-${days}`);
+          }
+          if (kind === 'adjustment') {
+            if (!['none', 'qfq', 'hfq'].includes(val) || !metadata.canLoadHistory || busyHistory(metadata) || state.historyRequestPending) return false;
+            if (val === state.adjustment) return true;
+            const hiddenSel = find('[data-asset-chart-adjustment]');
+            if (hiddenSel) hiddenSel.value = val;
+            return requestHistory('load', completeHistory(metadata) ? 'all' : 'recent', val, val === 'none' ? state.historySource || metadata.historySource : 'tinysoft');
+          }
+          return true;
+        }
+        if (find('[data-kline-dropdown].is-open') && !event.target?.closest?.('[data-kline-dropdown]')) {
+          closeKlineDropdowns();
+        }
         const benchmarkToggle = event.target?.closest?.('[data-asset-benchmark-toggle]');
         if (benchmarkToggle) {
           event.preventDefault?.();
@@ -2914,6 +3162,16 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
         if (action === 'pan-back') return pan(-Math.max(1, Math.round((state.end - state.start) / 4))); if (action === 'pan-forward') return pan(Math.max(1, Math.round((state.end - state.start) / 4))); return false;
       }
       if (event?.type === 'keydown' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        if (event.key === 'Escape') {
+          const openTight = find('[data-kline-dropdown].is-open');
+          if (openTight) {
+            event.preventDefault?.();
+            const trigger = openTight.querySelector?.('[data-kline-dropdown-trigger]');
+            closeKlineDropdowns();
+            trigger?.focus?.({ preventScroll: true });
+            return true;
+          }
+        }
         if (event.target?.matches?.('[data-asset-benchmark-input]')) {
           if (event.key === 'Escape') {
             event.preventDefault?.();
@@ -3065,6 +3323,9 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       }
       if (slot?.ownerDocument?.addEventListener) {
         listen(slot.ownerDocument, 'click', (ev) => {
+          if (find('[data-kline-dropdown].is-open') && !ev.target?.closest?.('[data-kline-dropdown]')) {
+            closeKlineDropdowns();
+          }
           if (find('[data-asset-chart-annotate].is-open') && !ev.target?.closest?.('[data-asset-chart-annotate]')) {
             setAnnotateMenuOpen(false);
           }
@@ -3072,6 +3333,32 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
             setBenchmarkMenuOpen(false);
           }
         });
+      }
+      listen(slot, 'pointerover', (ev) => {
+        const opt = ev.target?.closest?.('[data-kline-dropdown-option]');
+        if (!opt) return;
+        const menu = opt.closest?.('[data-kline-dropdown-menu]');
+        if (menu && !menu.hidden) moveKlineDropdownGlider(menu, opt, false);
+      });
+      listen(slot, 'focusin', (ev) => {
+        const opt = ev.target?.closest?.('[data-kline-dropdown-option]');
+        if (!opt) return;
+        const menu = opt.closest?.('[data-kline-dropdown-menu]');
+        if (menu && !menu.hidden) moveKlineDropdownGlider(menu, opt, false);
+      });
+      listen(slot, 'pointerout', (ev) => {
+        const menu = ev.target?.closest?.('[data-kline-dropdown-menu]');
+        if (!menu || menu.hidden) return;
+        if (ev.relatedTarget && menu.contains?.(ev.relatedTarget)) return;
+        const selected = menu.querySelector?.('.kline-tight-option.is-selected') || menu.querySelector?.('.kline-tight-option');
+        if (selected) moveKlineDropdownGlider(menu, selected, false);
+      });
+      if (view?.addEventListener) {
+        const closeOnViewportMove = () => {
+          if (find('[data-kline-dropdown].is-open')) closeKlineDropdowns();
+        };
+        listen(view, 'resize', closeOnViewportMove);
+        listen(view, 'scroll', closeOnViewportMove, true);
       }
       listen(slot,'toggle',event=>{if(event.target?.matches?.('.asset-range-method'))rangeController?.render();},true);
       const localHandle = event => { const handled = handle(event); if (handled) { event.assetChartHandled = true; event.stopPropagation?.(); } };

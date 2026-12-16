@@ -2961,6 +2961,7 @@ export function createAssetF9Controller({
 
   const onKeyDown = (event) => {
     if (disposed || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (doc?.querySelector?.('.rwb-settings-modal')) return;
     if (!isAssetDetail()) return;
     if (isEditableTarget(event.target)) return;
     if (event.key === 'Escape' && resonanceOpen) {

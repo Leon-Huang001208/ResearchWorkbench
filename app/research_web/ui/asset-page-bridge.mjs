@@ -12,6 +12,7 @@ import { ASSET_VIEWS, assetHref } from './asset-navigation.mjs';
 import { valuationSymbol } from './asset-valuation.mjs';
 import { mountAssetSearch } from './asset-search.mjs';
 import { buildWindRailViewModel, renderWindRailBodyHtml } from './asset-wind-rail.mjs';
+import { isSettingsOverlayRoute } from './settings-overlay-guard.mjs';
 
 const RAIL_LAYOUT_STORAGE_KEY = 'rwb.asset.railLayout.v1';
 const RAIL_OB_UNIT_STORAGE_KEY = 'rwb.asset.obUnit.v1';
@@ -467,15 +468,36 @@ export function createAssetPageBridge({
     },
   });
 
+  const hasOverlayAssetBackground = () => {
+    const route = getState().route;
+    return (
+      isSettingsOverlayRoute(route, Boolean(globalThis.__RWB_ACCOUNT__)) &&
+      Boolean(root.querySelector('[data-asset-identity]'))
+    );
+  };
+
   const assetF9 = createAssetF9Controller({
     getSnapshot: () => activeDataHubSnapshot(),
-    getRoute: () => getState().route,
+    getRoute: () => {
+      const route = getState().route;
+      if (hasOverlayAssetBackground()) {
+        const page = root.querySelector('[data-asset-identity]');
+        const idParts = String(page?.dataset?.assetIdentity || '').split(':');
+        const bgAsset = normalizeAssetSymbol(assetDataHub.state.symbol || idParts[1] || '');
+        const bgType = idParts[0] || assetDataHub.state.assetType || 'stock';
+        return { ...route, page: 'assets', section: 'assets', asset: bgAsset, assetType: bgType };
+      }
+      return route;
+    },
     isAssetDetail: () => {
       const route = getState().route;
+      const page = root.querySelector('[data-asset-identity]');
+      const inAssetRoute = route?.page === 'assets' || hasOverlayAssetBackground();
+      const bgAsset = String(page?.dataset?.assetIdentity || '').split(':')[1] || '';
       return (
-        route?.page === 'assets' &&
-        Boolean(root.querySelector('[data-asset-identity]')) &&
-        Boolean(normalizeAssetSymbol(route.asset || assetDataHub.state.symbol || ''))
+        inAssetRoute &&
+        Boolean(page) &&
+        Boolean(normalizeAssetSymbol(route?.asset || assetDataHub.state.symbol || bgAsset))
       );
     },
     getWatchlists: () => personalState.watchlists || [],
@@ -761,13 +783,19 @@ export function createAssetPageBridge({
       }
       if (benchmarkWatchlist.length >= 6) break;
     }
+    const chartLoading = isTimeshare
+      ? Boolean(dh?.intradayLoading) && !timeshareTimeline?.points?.length
+      : isMinuteK
+        ? Boolean(dh?.intradayLoading) && !bars.length
+        : Boolean((!dh?.loadedCore || assetDataHub.state.loading) && !bars.length);
     return {
       accountIdentity: String(globalThis.__RWB_USER_ID__ || 'single-user'),
       frequency: isMinuteK ? 'minute' : 'daily',
       minute_k: isMinuteK,
       supportsIntraday,
       activePeriod,
-      multidayCount: dh?.multidayCount || 5,
+      multidayCount: dh?.multidayCount || 1,
+      chartLoading,
       intradayLoading: Boolean(dh?.intradayLoading),
       intradayError: String(dh?.intradayError || ''),
       showEventMarkers,
@@ -880,7 +908,7 @@ export function createAssetPageBridge({
     const tsLastIdx = timeshareTimeline?.lastValidIndex ?? -1;
     const tsLastPt = tsLastIdx >= 0 ? timeshareTimeline?.points?.[tsLastIdx] : null;
     const key = isTimeshare
-      ? `${resolvedType}:${resolvedAsset}:ts:${activePeriod}:${dh?.multidayCount || 5}:${tsLastIdx}:${tsLastPt?.close ?? ''}`
+      ? `${resolvedType}:${resolvedAsset}:ts:${activePeriod}:${dh?.multidayCount || 1}:${tsLastIdx}:${tsLastPt?.close ?? ''}`
       : isMinuteK
         ? `${resolvedType}:${resolvedAsset}:min:${activePeriod}:${currentAdjustment}:${rows.length}:${rows.at(-1)?.date || ''}`
         : `${resolvedType}:${resolvedAsset}:${currentAdjustment}:${dh?.klineMeta?.asOf || ''}`;
@@ -889,7 +917,8 @@ export function createAssetPageBridge({
       key,
       assetType: resolvedType,
       activePeriod,
-      multidayCount: dh?.multidayCount || 5,
+      multidayCount: dh?.multidayCount || 1,
+      chartLoading: Boolean(metadata.chartLoading),
       intradayLoading: Boolean(dh?.intradayLoading),
       intradayError: dh?.intradayError || '',
       chartMode: metadata.chartMode,
