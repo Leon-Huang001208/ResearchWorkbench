@@ -52,6 +52,20 @@ export { FinGPTWorkspace } from './FinGPTWorkspace';
 export { MarketWorkspace } from './MarketWorkspace';
 export { PitCockpitWorkspace, type PitCockpitWorkspaceProps } from './PitCockpitWorkspace';
 export { AssetWorkspace } from './AssetWorkspace';
+export {
+  AssetWindRail,
+  AssetWindRailHeadTools,
+  AssetWindRailLiveStamp,
+  type AssetWindRailHeadToolsProps,
+  type AssetWindRailLiveStampProps,
+  type AssetWindRailProps,
+} from './AssetWindRail';
+export {
+  AssetSearchBox,
+  normalizeAssetSearch,
+  marketTagForSymbol,
+  type AssetSearchBoxProps,
+} from './AssetSearchBox';
 export { EventLabSection } from './EventLabSection';
 export { IntelWorkspace } from './IntelWorkspace';
 export {
@@ -74,11 +88,31 @@ export {
 } from './workspace-utils';
 export type {
   AccountHistoryWorkspaceProps,
+  AssetSearchItem,
+  AssetSearchModel,
+  AssetSearchResponse,
+  AssetSearchStatus,
   AssetSectionKind,
   AssetTopicBlock,
   AssetTopicKind,
   AssetTopicTab,
   AssetWatchlistItem,
+  AssetWindRailCapitalRow,
+  AssetWindRailConsensus,
+  AssetWindRailConsensusYear,
+  AssetWindRailFinancialMatrix,
+  AssetWindRailFinancialRow,
+  AssetWindRailIntelRow,
+  AssetWindRailKvCell,
+  AssetWindRailLayoutPref,
+  AssetWindRailMiniBar,
+  AssetWindRailModel,
+  AssetWindRailOrderBook,
+  AssetWindRailOrderBookUnit,
+  AssetWindRailOrderLevel,
+  AssetWindRailProfileRow,
+  AssetWindRailTabId,
+  AssetWindRailViewModel,
   AssetWorkspaceProps,
   AutomationPlanCard,
   AutomationRunSummary,
