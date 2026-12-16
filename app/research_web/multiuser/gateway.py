@@ -1148,8 +1148,15 @@ def create_gateway(
             "/api/research/runtime/model/test",
         }:
             return False
-        if req_path.startswith("/api/research/delivery-channels/") and req_path.endswith("/test"):
-            return False
+        if method == "POST":
+            parts = req_path.split("/")
+            if (
+                len(parts) == 6
+                and parts[:4] == ["", "api", "research", "delivery-channels"]
+                and parts[5] == "test"
+                and parts[4] not in {"", ".", ".."}
+            ):
+                return False
         return not (req_path.startswith("/api/research/sessions/") and req_path.endswith("/cancel"))
 
     @app.get("/api/server/me")
