@@ -376,6 +376,7 @@ function timeshareReadout(point, timeline = {}, metadata = {}) {
   return `<span class="asset-history-date"><strong>${e(stamp)}</strong></span>${values.map(([label, value, tone]) => `<span>${e(label)} <strong${tone ? ` class="${tone}"` : ''}>${e(value)}</strong></span>`).join('')}`;
 }
 function timeshareOverlayReadout(point, timeline = {}, palette = CHART_THEMES.dark) {
+  if (!point) return '';
   const isLight = palette === 'light' || palette?.mode === 'light';
   const priceColor = isLight ? '#0f172a' : '#f1f5f9';
   const avgColor = isLight ? '#d97706' : '#f59e0b';
@@ -1420,7 +1421,7 @@ export function renderMarketTerminal(rows = [], state = {}, metadata = {}) {
         '<div class="asset-chip-chart"',
         `${renderChipLoadingSkeleton(!chartLoadingEmpty)}<div class="asset-chip-chart"`,
       );
-  return `<section class="asset-market-terminal${chartLoadingEmpty ? ' is-chart-loading' : ''}" aria-label="行情与技术指标">${controls(normalized, bars.length, metadata)}<div class="asset-terminal-quote asset-history-readout" data-asset-history aria-live="off">${readout(active, previous, metadata)}</div><div class="kline-terminal-layout${metadata.hideChipPanel ? ' is-no-chips' : ''}"><div class="asset-kline-stage"><div class="asset-main-overlay" tabindex="0" aria-label="主图指标读数，可横向滚动" data-asset-overlay-label>${overlayReadout(bars[activeIndex], normalized)}</div><div class="asset-terminal-chart" style="height:${layout.height}px" data-asset-chart data-asset-echarts role="img" tabindex="0" aria-label="K线与自定义副图；方向键选择历史交易日"></div>${renderChartLoadingSkeleton(!chartLoadingEmpty)}<div class="asset-panel-headers" data-asset-panel-headers${chartLoadingEmpty ? ' hidden' : ''}>${panelHeaders(normalized)}</div>${resizerHtml}${priceScaleHtml}<div class="asset-panel-controls"><details class="asset-panel-legacy" hidden><summary>增加副图</summary><div data-asset-panel-choices>${Object.entries(PANEL_NAMES).map(([id,name])=>`<button type="button" data-asset-chart-action="panel-add-${id}"${normalized.panels.includes(id)?' disabled':''}>${name}</button>`).join('')}</div></details><div data-asset-indicator-strip>${indicatorStrip(normalized)}</div><span class="asset-range-summary" data-asset-range-summary>第 ${bars.length ? normalized.start + 1 : 0}–${normalized.end} 条 / 共 ${bars.length} 条</span></div></div>${chipHtml}</div><dialog class="asset-indicator-dialog" data-asset-indicator-manager aria-label="指标管理"></dialog><dialog class="asset-indicator-dialog asset-indicator-parameters-dialog" data-asset-indicator-parameter-dialog aria-label="指标参数"></dialog></section>`;
+  return `<section class="asset-market-terminal${chartLoadingEmpty ? ' is-chart-loading' : ''}" aria-label="行情与技术指标">${controls(normalized, bars.length, metadata)}<div class="asset-terminal-quote asset-history-readout" data-asset-history aria-live="off">${readout(active, previous, metadata)}</div><div class="kline-terminal-layout${metadata.hideChipPanel ? ' is-no-chips' : ''}"><div class="asset-kline-stage"><div class="asset-main-overlay" tabindex="0" aria-label="主图指标读数，可横向滚动" data-asset-overlay-label${chartLoadingEmpty ? ' hidden' : ''}>${chartLoadingEmpty ? '' : overlayReadout(bars[activeIndex], normalized)}</div><div class="asset-terminal-chart" style="height:${layout.height}px" data-asset-chart data-asset-echarts role="img" tabindex="0" aria-label="K线与自定义副图；方向键选择历史交易日"></div>${renderChartLoadingSkeleton(!chartLoadingEmpty)}<div class="asset-panel-headers" data-asset-panel-headers${chartLoadingEmpty ? ' hidden' : ''}>${panelHeaders(normalized)}</div>${resizerHtml}${priceScaleHtml}<div class="asset-panel-controls"><details class="asset-panel-legacy" hidden><summary>增加副图</summary><div data-asset-panel-choices>${Object.entries(PANEL_NAMES).map(([id,name])=>`<button type="button" data-asset-chart-action="panel-add-${id}"${normalized.panels.includes(id)?' disabled':''}>${name}</button>`).join('')}</div></details><div data-asset-indicator-strip>${indicatorStrip(normalized)}</div><span class="asset-range-summary" data-asset-range-summary>第 ${bars.length ? normalized.start + 1 : 0}–${normalized.end} 条 / 共 ${bars.length} 条</span></div></div>${chipHtml}</div><dialog class="asset-indicator-dialog" data-asset-indicator-manager aria-label="指标管理"></dialog><dialog class="asset-indicator-dialog asset-indicator-parameters-dialog" data-asset-indicator-parameter-dialog aria-label="指标参数"></dialog></section>`;
 }
 
 export function renderChartExplanation() { return `<p class="asset-chart-help">滚轮缩放 · 拖动平移 · 底部滑块联动所有副图。点击 / 方向键选择交易日，End 回到最新，视区变化保留所选日。</p><details class="asset-indicator-method"><summary>指标计算与数据缺口</summary><p>MA5/10/20/60/120/250 使用完整窗口；BOLL20 为样本标准差 ±2σ。EMA12/26 首收盘价起算，DIF 第26条、DEA9 与 MACD×2 第34条显示。KDJ9 从首个有效 RSV 起算、α=1/3；RSI14 为14个实际涨跌的简单滚动均值。缺失或无效 OHLC 和明确间断重置预热，周/月先聚合 OHLCV 再重算全部指标。筹码始终使用同一版本日线的首日至所选日，视区和主图指标只改变显示价格轴。源字段单位缺失时不推测。</p></details>`; }
@@ -2163,23 +2164,28 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     }
     const overlay = find('[data-asset-overlay-label]');
     if (overlay) {
-      let overlayHtml = tsMode ? timeshareOverlayReadout(tsPoint, metadata.timeshareTimeline, theme) : overlayReadout(bars[state.activeIndex], state, theme);
-      if (!tsMode && !metadata.minute_k && metadata.benchmark?.bars?.length) {
-        const proj = computeBenchmarkProjection(bars, metadata.benchmark.bars, state.start);
-        const bRet = proj?.benchRetByIdx?.get(state.activeIndex);
-        const aRet = proj?.assetRetByIdx?.get(state.activeIndex);
-        const benchColor = theme?.mode === 'light' ? '#d97706' : '#f59e0b';
-        const bLabel = metadata.benchmark.name || metadata.benchmark.symbol;
-        if (finite(bRet) !== null) {
-          const alpha = finite(aRet) !== null ? aRet - bRet : null;
-          const bTxt = `${bRet >= 0 ? '+' : ''}${bRet.toFixed(2)}%`;
-          const alphaTxt = alpha !== null ? ` · 超额 ${alpha >= 0 ? '+' : ''}${alpha.toFixed(2)}%` : '';
-          overlayHtml += `<span style="--asset-series-color:${benchColor}">${e(bLabel)}: ${e(bTxt)}${e(alphaTxt)}</span>`;
-        } else if (metadata.benchmark.loading) {
-          overlayHtml += `<span style="--asset-series-color:${benchColor}">${e(bLabel)}: 加载中…</span>`;
+      overlay.hidden = chartLoadingEmpty;
+      if (chartLoadingEmpty) {
+        overlay.innerHTML = '';
+      } else {
+        let overlayHtml = tsMode ? timeshareOverlayReadout(tsPoint, metadata.timeshareTimeline, theme) : overlayReadout(bars[state.activeIndex], state, theme);
+        if (!tsMode && !metadata.minute_k && metadata.benchmark?.bars?.length) {
+          const proj = computeBenchmarkProjection(bars, metadata.benchmark.bars, state.start);
+          const bRet = proj?.benchRetByIdx?.get(state.activeIndex);
+          const aRet = proj?.assetRetByIdx?.get(state.activeIndex);
+          const benchColor = theme?.mode === 'light' ? '#d97706' : '#f59e0b';
+          const bLabel = metadata.benchmark.name || metadata.benchmark.symbol;
+          if (finite(bRet) !== null) {
+            const alpha = finite(aRet) !== null ? aRet - bRet : null;
+            const bTxt = `${bRet >= 0 ? '+' : ''}${bRet.toFixed(2)}%`;
+            const alphaTxt = alpha !== null ? ` · 超额 ${alpha >= 0 ? '+' : ''}${alpha.toFixed(2)}%` : '';
+            overlayHtml += `<span style="--asset-series-color:${benchColor}">${e(bLabel)}: ${e(bTxt)}${e(alphaTxt)}</span>`;
+          } else if (metadata.benchmark.loading) {
+            overlayHtml += `<span style="--asset-series-color:${benchColor}">${e(bLabel)}: 加载中…</span>`;
+          }
         }
+        overlay.innerHTML = overlayHtml;
       }
-      overlay.innerHTML = overlayHtml;
     }
     const summary = find('[data-asset-range-summary]'); if (summary) summary.textContent = tsMode ? `${metadata.timeshareTimeline?.multiDay ? `${metadata.timeshareTimeline?.days || metadata.multidayCount || 5}日分时` : '当日分时'} · 共 ${metadata.timeshareTimeline?.points?.filter(Boolean).length || 0} 分钟` : `第 ${bars.length ? state.start + 1 : 0}–${state.end} 条 / 共 ${bars.length} 条`;
     const date = find('[data-asset-selected-date]'); if (date) {
