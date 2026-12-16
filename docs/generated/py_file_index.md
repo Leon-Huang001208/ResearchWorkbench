@@ -13252,7 +13252,7 @@ Classes:
 - `_AccountFailureState`
 - `GatewaySecurityShield`
   - In-process bounded security shield for the multiuser FastAPI gateway.
-  - methods: __init__, resolve_client_ip, _evict_if_full, _prune_window, _record_window_hit, _consume_bucket, _wall_now, _emit_event, _active_ban, _strike_scanner, check_request_preflight, check_login_allowed, record_login_result, check_bearer_allowed, record_bearer_failure, check_rate_limit, record_user_call, unban_ip, unlock_account, snapshot
+  - methods: __init__, resolve_client_ip, _evict_if_full, _prune_window, _record_window_hit, _consume_bucket, _wall_now, _emit_event, _active_ban, _strike_scanner, check_request_preflight, check_login_allowed, record_login_result, check_bearer_allowed, record_bearer_failure, _bridge_bucket_key, check_rate_limit, record_user_call, unban_ip, unlock_account, snapshot
 
 Functions:
 - `_env_int`
@@ -13295,15 +13295,20 @@ Imports:
 - `core.observability`
 - `datetime`
 - `fastapi`
+- `fastapi.responses`
 - `hashlib`
 - `json`
 - `os`
 - `pathlib`
 - `projection`
+- `pydantic`
 - `store`
 - `subprocess`
 - `time`
 - `typing`
+
+Classes:
+- `StorageCleanupRequest`
 
 Functions:
 - `_window`
@@ -13317,6 +13322,9 @@ Functions:
 - `_managed_state`
 - `services_projection`
 - `_measure`
+- `_iter_safe_cleanable_files`
+  - Return strictly allowlisted regenerable cache files and >24h old top-level .log files.
+- `cleanup_storage`
 - `storage_projection`
 - `_params`
 - `usage`
@@ -13324,6 +13332,7 @@ Functions:
 - `datahub`
 - `services`
 - `storage`
+- `storage_cleanup`
 - `summary`
 
 
