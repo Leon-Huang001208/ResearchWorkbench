@@ -405,7 +405,7 @@
 }
 
 .rwb-terminal-item:hover {
-  background: var(--hover);
+  background: var(--color-well);
 }
 
 .rwb-terminal-main {
