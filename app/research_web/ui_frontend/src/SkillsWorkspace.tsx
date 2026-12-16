@@ -4825,7 +4825,12 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
             <div className="rwb-sticky-page-head">
               <header className="rwb-plugin-stage-head">
                 <h1>插件与沙箱</h1>
-                <a className="rwb-skills-btn-secondary" href={sanitizeHref('#/settings/plugins')}>
+                <a
+                  className="rwb-button"
+                  data-variant="secondary"
+                  data-size="sm"
+                  href={sanitizeHref('#/settings/plugins')}
+                >
                   在设置中打开
                 </a>
               </header>

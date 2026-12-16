@@ -552,6 +552,15 @@ test('PluginsSettingsTab source, SettingsWorkbench wiring, CSS, and legacy guard
   const bareHex = [...css.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0]);
   assert.deepEqual(bareHex, [], `Unexpected bare hex literals: ${bareHex.join(', ')}`);
   assert.match(css, /\.rwb-sp-plugins\[data-rwb-react-plugins='true'\] \.rwb-sp-card\s*\{[^}]*border:\s*0/s);
+  assert.match(css, /\.rwb-sp-plugins\[data-rwb-react-plugins='true'\] \.rwb-sp-plugin-inventory-card\s*\{[^}]*overflow:\s*visible/s);
+  assert.match(css, /\.rwb-sp-plugins select:not\(\.rwb-sr-only\)\s*\{/);
+  assert.doesNotMatch(css, /\.rwb-sp-plugins select\s*\{/);
+
+  const skillsCss = readText('app/research_web/ui_frontend/src/styles/phase3-skills-reports.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.doesNotMatch(skillsCss, /\.rwb-skills-workspace \.plugin-detail\s*,/);
+  assert.match(skillsCss, /\.rwb-skills-workspace \.plugin-workspace:not\(\[data-rwb-react-plugins='true'\]\) \.plugin-detail/);
+  const skillsTsx = readText('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
+  assert.match(skillsTsx, /className="rwb-button"[\s\S]{0,120}href=\{sanitizeHref\('#\/settings\/plugins'\)\}/);
 });
 
 test('PluginsSettingsTab: mutually-exclusive skeleton, XSS safety, component support table, permissions, lifecycle, and GlassModal uninstall', async () => {

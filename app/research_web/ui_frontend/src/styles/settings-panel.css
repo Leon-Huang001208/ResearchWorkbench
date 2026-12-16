@@ -5531,7 +5531,7 @@ svg.rwb-sp-channel-quick-icon {
   border-color: transparent;
 }
 
-.rwb-sp-plugins select {
+.rwb-sp-plugins select:not(.rwb-sr-only) {
   height: 2rem;
   min-height: 2rem;
   padding: 0 var(--space-2-5);
@@ -5861,6 +5861,10 @@ svg.rwb-sp-channel-quick-icon {
   border: 0;
   background: transparent;
   padding: 0;
+}
+
+.rwb-sp-plugins[data-rwb-react-plugins='true'] .rwb-sp-plugin-inventory-card {
+  overflow: visible;
 }
 
 .rwb-sp-plugins[data-rwb-react-plugins='true'] .rwb-sp-plugin-status-region {
