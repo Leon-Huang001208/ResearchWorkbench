@@ -1,3 +1,4 @@
+import { canonicalSymbol, marketLabel as candidateMarketLabel, overseasIndices, rankCandidates } from './asset-candidates';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Badge, Button, GlassCard, GlassModal, GlassSurface, RefreshButton, StateView, StatusBanner, type Tone } from './components';
 import { StockValuation, type ValuationController } from './StockValuation';
@@ -315,6 +316,7 @@ interface AssetTerminalSnapshot {
 }
 
 interface RecentAssetEntry {
+  assetType?: string;
   symbol: string;
   name: string;
 }
@@ -335,7 +337,8 @@ function readRecentAssets(accountNamespace: string): RecentAssetEntry[] {
       .filter((item) => item && typeof item.symbol === 'string' && item.symbol.trim())
       .slice(0, MAX_RECENT_ASSETS)
       .map((item) => ({
-        symbol: String(item.symbol).trim(),
+        symbol: canonicalSymbol(item.symbol),
+        assetType: item.assetType || item.asset_type,
         name: String(item.name || item.symbol).trim(),
       }));
   } catch {
@@ -372,6 +375,7 @@ function reorderListByTarget(
 }
 
 interface WatchlistLiveItem {
+  quoteInfo?: string;
   symbol: string;
   name: string;
   market?: string;
@@ -519,7 +523,7 @@ type AssetWorkspaceExtendedProps = AssetWorkspaceProps & {
   onPreviewSymbol?: (symbol: string) => void;
   onSearchAssets?: (query: string, options?: { limit?: number }) => Promise<{ items?: AssetSearchCandidate[] }>;
   onCreateWatchlist?: (name: string) => Promise<{ ok?: boolean; id?: string; name?: string; error?: string } | void>;
-  onAddWatchlistSymbol?: (payload: { watchlistId?: string; asset: string; name?: string }) => Promise<{ ok?: boolean; error?: string } | void>;
+  onAddWatchlistSymbol?: (payload: { watchlistId?: string; asset: string; name?: string; asset_type?: string }) => Promise<{ ok?: boolean; error?: string } | void>;
   onRemoveWatchlistItem?: (watchlistId: string, asset: string) => Promise<{ ok?: boolean; error?: string } | void>;
   onDeleteWatchlist?: (watchlistId: string) => Promise<{ ok?: boolean; error?: string } | void>;
   onRenameWatchlist?: (watchlistId: string, name: string) => Promise<{ ok?: boolean; error?: string } | void>;
@@ -621,6 +625,7 @@ function WatchlistManagerModal({
       void queryAssetCandidates(q)
         .then((items) => {
           if (reqId !== quickReqRef.current) return;
+          setQuickError('');
           setQuickSuggestions(items);
           setQuickActiveIdx(0);
           setQuickOpen(true);
@@ -628,11 +633,15 @@ function WatchlistManagerModal({
         .catch(() => {
           if (reqId !== quickReqRef.current) return;
           setQuickSuggestions([]);
+          setQuickError('证券目录读取失败，请重试。');
           setQuickOpen(false);
         });
     }, 120);
-    return () => globalThis.clearTimeout(timer);
-  }, [open, quickQuery]);
+    return () => {
+      globalThis.clearTimeout(timer);
+      quickReqRef.current += 1;
+    };
+  }, [open, quickQuery, activeGroupId]);
 
   const activeGroup = watchlists.find((w) => w.id === activeGroupId) || watchlists[0] || null;
   const activeGroupIdx = activeGroup ? watchlists.findIndex((w) => w.id === activeGroup.id) : -1;
@@ -753,6 +762,7 @@ function WatchlistManagerModal({
       const res = await onAddWatchlistSymbol({
         watchlistId: activeGroup?.id || '',
         asset: candidate.asset,
+        asset_type: candidate.asset_type,
         name: candidate.name || candidate.asset,
       });
       if (res && res.ok === false) {
@@ -776,10 +786,10 @@ function WatchlistManagerModal({
       await commitQuickAdd(quickSuggestions[quickActiveIdx]);
       return;
     }
-    const q = quickQuery.trim();
-    if (!q) return;
-    const items = await queryAssetCandidates(q);
-    await commitQuickAdd(items[0] || { asset: q, name: q });
+    if (quickQuery.trim()) {
+      setQuickOpen(true);
+      if (!quickSuggestions.length) setQuickError('请从匹配结果中选择证券。');
+    }
   };
 
   return (
@@ -1170,6 +1180,9 @@ function WatchlistManagerModal({
                   className="asset-wl-mgr-quick-input"
                   value={quickQuery}
                   onChange={(e) => {
+                    quickReqRef.current += 1;
+                    setQuickSuggestions([]);
+                    setQuickOpen(false);
                     setQuickQuery(e.currentTarget.value);
                     if (quickError) setQuickError('');
                   }}
@@ -1180,6 +1193,7 @@ function WatchlistManagerModal({
                     globalThis.setTimeout(() => setQuickOpen(false), 120);
                   }}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent?.isComposing) return;
                     if (e.key === 'ArrowDown') {
                       if (!quickSuggestions.length) return;
                       e.preventDefault();
@@ -1221,7 +1235,7 @@ function WatchlistManagerModal({
                         >
                           <span className="asset-wl-suggest-name">{cand.name || cand.asset}</span>
                           <span className="asset-wl-suggest-code">{cand.asset}</span>
-                          {cand.exchange ? <span className="asset-wl-suggest-ex">{cand.exchange}</span> : null}
+                          <span className="asset-wl-suggest-ex">{candidateMarketLabel(cand) || cand.exchange}</span>
                         </button>
                       ))
                     ) : (
@@ -1516,25 +1530,26 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
 
   useEffect(() => {
     if (section !== 'assets' || !symbol) return;
-    const cleanSym = String(symbol).trim();
+    const cleanSym = canonicalSymbol(symbol);
     if (!cleanSym) return;
     const displayName = assetName && assetName !== '资产工作台' ? assetName : cleanSym;
     setRecentAssets((prev) => {
       const existing = prev.find((item) => item.symbol === cleanSym);
       const bestName =
         displayName !== cleanSym ? displayName : existing?.name || displayName;
-      const next = [{ symbol: cleanSym, name: bestName }, ...prev.filter((item) => item.symbol !== cleanSym)].slice(0, MAX_RECENT_ASSETS);
+      const next = [{ symbol: cleanSym, name: bestName, assetType }, ...prev.filter((item) => item.symbol !== cleanSym)].slice(0, MAX_RECENT_ASSETS);
       writeRecentAssets(accountNamespace, next);
       return next;
     });
-  }, [section, symbol, assetName, accountNamespace]);
+  }, [section, symbol, assetName, assetType, accountNamespace]);
 
-  const navigateToStock = (targetSymbol: string) => {
+  const navigateToStock = (targetSymbol: string, type?: string) => {
     if (!targetSymbol) return;
     if (onSelectSymbol) {
       onSelectSymbol(targetSymbol);
     } else if (globalThis.location) {
-      globalThis.location.hash = `#/assets?asset=${encodeURIComponent(targetSymbol)}&asset_type=stock&view=overview`;
+      const kind = type || recentAssets.find((row) => row.symbol === targetSymbol)?.assetType || 'stock';
+      globalThis.location.hash = `#/assets?asset=${encodeURIComponent(targetSymbol)}&asset_type=${encodeURIComponent(kind)}&view=overview`;
     }
   };
 
@@ -1567,19 +1582,18 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
   }, [landingActiveSymbol]);
 
   const queryAssetCandidates = async (rawQuery: string): Promise<AssetSearchCandidate[]> => {
-    const q = rawQuery.trim();
+    const q = rawQuery.normalize('NFKC').trim();
     if (!q) return [];
+    const local = assetSearch?.searchLocalCatalog?.(q, { limit: 6 }) || overseasIndices(q);
+    let items: AssetSearchCandidate[] = [];
     if (onSearchAssets) {
-      const res = await onSearchAssets(q, { limit: 8 });
-      return Array.isArray(res?.items) ? res.items : [];
+      items = (await onSearchAssets(q, { limit: 20 }))?.items || [];
+    } else if (typeof globalThis.fetch === 'function') {
+      const resp = await globalThis.fetch(`/api/research/assets/search?q=${encodeURIComponent(q)}&limit=20`);
+      if (!resp.ok) throw new Error('证券目录读取失败，请重试。');
+      items = (await resp.json())?.items || [];
     }
-    if (typeof globalThis.fetch === 'function') {
-      const resp = await globalThis.fetch(`/api/research/assets/search?q=${encodeURIComponent(q)}&limit=8`);
-      if (!resp.ok) return [];
-      const data = await resp.json();
-      return Array.isArray(data?.items) ? data.items : [];
-    }
-    return [];
+    return rankCandidates(q, [...items.map((row) => ({ ...row, name: row?.name || row?.asset })), ...local], 8);
   };
 
   useEffect(() => {
@@ -1596,6 +1610,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
       void queryAssetCandidates(q)
         .then((items) => {
           if (reqId !== addReqIdRef.current) return;
+          setAddError('');
           setAddSuggestions(items);
           setAddActiveIdx(0);
           setAddOpen(true);
@@ -1603,11 +1618,15 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
         .catch(() => {
           if (reqId !== addReqIdRef.current) return;
           setAddSuggestions([]);
+          setAddError('证券目录读取失败，请重试。');
           setAddOpen(false);
         });
     }, 120);
-    return () => globalThis.clearTimeout(timer);
-  }, [section, symbol, addQuery]);
+    return () => {
+      globalThis.clearTimeout(timer);
+      addReqIdRef.current += 1;
+    };
+  }, [section, symbol, addQuery, accountNamespace]);
 
   if (section !== 'assets') {
     return (
@@ -1982,6 +2001,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
         const res = await onAddWatchlistSymbol({
           watchlistId: targetWatchlistId,
           asset: candidate.asset,
+          asset_type: candidate.asset_type,
           name: candidate.name || candidate.asset,
         });
         if (res && res.ok === false) {
@@ -2006,33 +2026,9 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
         await commitAddCandidate(addSuggestions[addActiveIdx]);
         return;
       }
-      const q = addQuery.trim();
-      if (!q) return;
-      setAddBusy(true);
-      setAddError('');
-      try {
-        const items = await queryAssetCandidates(q);
-        const picked = items[0] || { asset: q, name: q };
-        if (onAddWatchlistSymbol) {
-          const res = await onAddWatchlistSymbol({
-            watchlistId: targetWatchlistId,
-            asset: picked.asset,
-            name: picked.name || picked.asset,
-          });
-          if (res && res.ok === false) {
-            setAddError(res.error || '加入自选失败');
-            return;
-          }
-          setAddQuery('');
-          setAddSuggestions([]);
-          setAddOpen(false);
-          setAddActiveIdx(0);
-          setSelectedWlSymbol(picked.asset);
-        }
-      } catch (err) {
-        setAddError(err instanceof Error ? err.message : '加入自选失败');
-      } finally {
-        setAddBusy(false);
+      if (addQuery.trim()) {
+        setAddOpen(true);
+        if (!addSuggestions.length) setAddError('请从匹配结果中选择证券。');
       }
     };
 
@@ -2116,14 +2112,14 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                 accountNamespace={accountNamespace}
                 currentAsset={symbol}
                 multiAsset
-                placeholder="输入代码 / 简称 / 简拼，如 600519、沪深300、510300"
+                placeholder="输入代码 / 简称 / 简拼，如 600519、09988.HK、BABA.US"
                 searchAssets={assetSearch?.searchAssets}
                 searchLocalCatalog={assetSearch?.searchLocalCatalog}
                 onSelect={(item) => {
                   if (assetSearch?.onSelect) {
                     void assetSearch.onSelect(item);
                   } else {
-                    navigateToStock(item.asset);
+                    navigateToStock(item.asset, item.asset_type);
                   }
                 }}
               />
@@ -2239,13 +2235,13 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
               if (assetSearch?.onSelect) {
                 void assetSearch.onSelect(item);
               } else {
-                navigateToStock(item.asset);
+                navigateToStock(item.asset, item.asset_type);
               }
             }}
           />
         </div>
 
-        <section className="asset-wl-terminal" aria-label="自选股实时行情终端">
+        <section className="asset-wl-terminal" aria-label="自选股行情终端">
           <aside className="asset-wl-sidebar" aria-label="自选分组">
             <div className="asset-wl-side-head">
               <span>自定义板块</span>
@@ -2478,7 +2474,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
               </div>
             </div>
 
-            <div className="asset-wl-table-wrap market-table-scroll" tabIndex={0} role="region" aria-label="自选股实时行情表">
+            <div className="asset-wl-table-wrap market-table-scroll" tabIndex={0} role="region" aria-label="自选股行情表">
               <table className="asset-wl-table">
                 <thead>
                   <tr>
@@ -2624,7 +2620,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                           <td className="col-name">
                             <span className="asset-wl-name-text">{item.name}</span>
                           </td>
-                          <td className={`col-num${toneCls}`}>{item.price || '—'}</td>
+                          <td className={`col-num${toneCls}`} title={item.quoteInfo}>{item.price || '—'}</td>
                           <td className={`col-num${toneCls}`}>{item.change || '—'}</td>
                           <td className={`col-num${toneCls}`}>{item.changePct || '—'}</td>
                           <td className="col-num">{item.amplitude || '—'}</td>
@@ -2686,6 +2682,9 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                       className="asset-wl-add-input"
                       value={addQuery}
                       onChange={(e) => {
+                        addReqIdRef.current += 1;
+                        setAddSuggestions([]);
+                        setAddOpen(false);
                         setAddQuery(e.currentTarget.value);
                         if (addError) setAddError('');
                       }}
@@ -2696,6 +2695,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                         globalThis.setTimeout(() => setAddOpen(false), 120);
                       }}
                       onKeyDown={(e) => {
+                        if (e.nativeEvent?.isComposing) return;
                         if (e.key === 'ArrowDown') {
                           if (!addSuggestions.length) return;
                           e.preventDefault();
@@ -2747,7 +2747,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                           >
                             <span className="asset-wl-suggest-name">{cand.name || cand.asset}</span>
                             <span className="asset-wl-suggest-code">{cand.asset}</span>
-                            {cand.exchange ? <span className="asset-wl-suggest-ex">{cand.exchange}</span> : null}
+                            <span className="asset-wl-suggest-ex">{candidateMarketLabel(cand) || cand.exchange}</span>
                           </button>
                         ))
                       ) : (
@@ -2767,6 +2767,11 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                   <div>
                     <strong>{activePreviewItem.name}</strong>
                     <span className="asset-recent-code">{activePreviewItem.symbol}</span>
+                    {/\.(HK|US)$/.test(activePreviewItem.symbol) ? (
+                      <span className="asset-recent-code">
+                        {activePreviewItem.symbol.endsWith('.HK') ? '港股' : '美股'} · 日线 {activePreviewBars.at(-1)?.date || '暂无日期'}
+                      </span>
+                    ) : null}
                   </div>
                   <button
                     type="button"
@@ -2805,7 +2810,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
               </>
             ) : (
               <div className="asset-wl-preview-empty">
-                点击任意标的查看实时盘口与走势，双击进入 K 线与深研页
+                点击任意标的查看行情与走势，双击进入 K 线与深研页
               </div>
             )}
           </aside>
@@ -3003,7 +3008,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
           onClick={() => {
             if (!symbol) return;
             if (!watchlists.length && onAddWatchlistSymbol) {
-              void onAddWatchlistSymbol({ watchlistId: '', asset: symbol, name: assetName || symbol });
+              void onAddWatchlistSymbol({ watchlistId: '', asset: symbol, asset_type: assetType, name: assetName || symbol });
               return;
             }
             setStarMenuOpen((v) => !v);
@@ -3035,6 +3040,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                         : onAddWatchlistSymbol?.({
                             watchlistId: wl.id,
                             asset: symbol,
+                            asset_type: assetType,
                             name: assetName || symbol,
                           });
                       void Promise.resolve(task).finally(() => setStarBusyId(''));
@@ -3064,6 +3070,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                         return onAddWatchlistSymbol({
                           watchlistId: res.id,
                           asset: symbol,
+                          asset_type: assetType,
                           name: assetName || symbol,
                         });
                       }
@@ -3256,10 +3263,11 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
               if (!watchlistItems.length) {
                 return <div className="rwb-muted">当前分组暂无标的，可上传或导入自选列表。</div>;
               }
-              const q = listFilterQuery.trim().toUpperCase();
+              const q = listFilterQuery.normalize('NFKC').trim().toUpperCase();
               const filteredItems = q
                 ? watchlistItems.filter(
                     (item) =>
+                      canonicalSymbol(item.symbol) === canonicalSymbol(q) ||
                       item.symbol.toUpperCase().includes(q) ||
                       (item.name || '').toUpperCase().includes(q),
                   )

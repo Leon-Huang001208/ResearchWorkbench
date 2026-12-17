@@ -729,7 +729,7 @@ def test_dsh_tool_manifest_has_no_drift_and_preserves_business_fields():
     generated = dsh_tool_definitions()
     assert checked_in == generated
     assert list(checked_in["tools"]) == list(TASKS)
-    assert len(checked_in["tools"]) == 47
+    assert len(checked_in["tools"]) == 48
 
     forbidden = {
         "$defs",

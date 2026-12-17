@@ -24,6 +24,7 @@ TRANSIENT_CODES = frozenset(
         "deadline",
         "provider_timeout",
         "provider_busy",
+        "datahub_busy",
         "provider_error",
         "vendor_unreachable",
         "vendor_rate_limited",

@@ -4,7 +4,7 @@ import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { ASSET_VIEWS, assetHref, assetModalBlocksKey } from '../../app/research_web/ui/asset-navigation.mjs';
 import { createSettingsOverlayGuard } from '../../app/research_web/ui/settings-overlay-guard.mjs';
-import { createAssetDataHubController, normalizeAssetSymbol } from '../../app/research_web/ui/asset-datahub.mjs';
+import { createAssetDataHubController, normalizeAssetSymbol, isCnEquitySymbol } from '../../app/research_web/ui/asset-datahub.mjs';
 import { bindValuationLifecycle, createValuationController, valuationSymbol } from '../../app/research_web/ui/asset-valuation.mjs';
 
 // Exercise the route loader without booting the shell or contacting any provider.
@@ -192,7 +192,7 @@ test('trading session ticks stop in pilot and resume on other topics', () => {
   const win = { setInterval() {} };
   const calls = [];
   const create = runInNewContext(`${source.slice(source.indexOf('function createAssetLiveRuntime('))}\ncreateAssetLiveRuntime`, {
-    window: win, document: {}, isAShareTradingSession: () => true, normalizeAssetSymbol,
+    window: win, document: {}, isAShareTradingSession: () => true, normalizeAssetSymbol, isCnEquitySymbol,
     valuationSymbol: r => valuationSymbol(r, { primary: false }), detectAssetType: () => 'stock',
   });
   create({ getState: () => ({ route }), assetBridge: { assetDataHub: {
@@ -355,7 +355,7 @@ test('watchlist F9 clicks and keys reject pilot reservations, preserve other sto
   };
   const start = bridge.indexOf('function requestOpenF9(');
   context.assetBridge = { requestOpenF9: runInNewContext(
-    `${bridge.slice(start, bridge.indexOf('function cancel()', start))}\nrequestOpenF9`, context) };
+    `${bridge.slice(start, bridge.indexOf('function cancel(', start))}\nrequestOpenF9`, context) };
   const create = runInNewContext(`${runtime.slice(runtime.indexOf('function createAssetLiveRuntime('))}\ncreateAssetLiveRuntime`, context);
   context.assetLiveRuntime = create({
     getState: context.getState, assetBridge: context.assetBridge, confirmDialog: {}, isSettingsOverlayRoute: () => false,

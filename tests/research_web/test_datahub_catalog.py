@@ -200,7 +200,7 @@ def test_catalog_contains_all_declared_sources_without_constructing_connectors(
         for item in catalog["capabilities"]
         if item["id"] in {"database_schema", "table_query"}
     } == {"database_schema": "get_database_schema", "table_query": "query_database_table"}
-    assert sum(len(item["canonical_tools"]) for item in catalog["capabilities"]) == 47
+    assert sum(len(item["canonical_tools"]) for item in catalog["capabilities"]) == 48
 
 
 def test_provider_deadlines_are_unified_below_bridge_timeout():

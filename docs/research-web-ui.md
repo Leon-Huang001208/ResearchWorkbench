@@ -1,5 +1,11 @@
 # Research Web 前端
 
+## 港美资产观察（2026-12-17）
+
+搜索可用 `00700.HK`、`AAPL.US`、`BRK.B.US` 或指数官方代码。目录加载中或仅返回部分结果时，不能据此判断资产不存在。纳斯达克综合与 Nasdaq-100 分列，只有目录身份时提示暂无已核验行情。
+
+港美个股 F5 使用交易所当地昨日及以前的不复权日线，以最近一根收盘和上一根收盘计算变动。F9 展示概览、财务和资料，财务请求最近五期年度利润表，按报告日去重。年报使用实际截止日，速览与表格展示来源金额原值。单位或币种缺失时标注待核。香港指数资料页分别加载档案与当前成分，通过[成分接口](research-web-business-tools.md#港美股票与指数)按 500 条分页，最多 3,000 条，后续页失败保留部分结果。点击已映射成分可进入个股。港美股财务明细按需读取年度、季度三表和指标，各取最近五期，保留各披露版本。美股财务请求依次执行，切换标的时取消排队请求。若数据源繁忙，可稍后收起并重新展开报表。港美股票和指数作为 F5 叠加基准时，保留源端交易日，不将自选缓存的历史收盘补作今日行情。
+
 > **2026-12-17 统一「设置 / 数据源」页与 Zero-Server-Secret 本机桥接顶栏**：新增 `LocalBridgeStatusBar.tsx`（SB-3 细线顶部状态条，0 新增 bare `px>3`/`#hex`、零圆点）并统一 `SettingsWorkbench.tsx` 的 `DataSourcesSettingsTab` 与 `DataSourceInlineEditor`，使普通用户与管理员共享同一套搜索、分组（已配置 / 可配置的数据源 / 内置公开来源 / 规划中数据源）、展开表单、保存/测源/删除体验及 Wind 卡片本机桥接指引；非主用户走 `/api/server/data-bridge/sources*`（支持单设备选择与全部在线设备同步广播，离线时阻断写/删/测源并提示启动本机数据桥），`app.mjs` 跳过非主用户的管理员连接拉取，旧 `TenantLocalDataSourcesPanel` 保留兼容导出。
 
 > **2026-12-16 第 19 问同一用户多设备协同视图（桌面 + iPhone 适配）**：升级 `AccountHistoryWorkspace.tsx`、`SettingsWorkbench.tsx`、`ReportsWorkspace.tsx` 与 `styles/phase3-ops-overlays.css`（0 新增 bare `px>3` / `#hex`、零新增状态圆点），在账号与设置页新增多设备节点清单（显示角色 `Badge`、平台、版本、数据源、研报挂载与缓存统计，支持单台测源/清缓存/断开及带 `--device-name` / `--device-role` 的一键安装命令）、新增 `AccessTerminalsPanel` 访问终端清单（区分 Mac / iPhone 等已登录浏览器并支持单台下线）与连接诊断摘要，并在本地研报页标注 `executed_by` 来源设备与多挂载设备选择器，补齐 `<= 37.5rem` 移动端单列堆叠与 `pointer: coarse` 触控目标尺寸。

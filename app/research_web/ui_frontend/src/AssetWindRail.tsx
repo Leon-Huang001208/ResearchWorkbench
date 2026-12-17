@@ -363,7 +363,7 @@ function FinancialsSection({
             </span>
             <span>
               <i className="is-np" aria-hidden="true" />
-              归母净利润
+              {/\.(HK|US)$/.test(vm.symbol) ? '净利润' : '归母净利润'}
             </span>
           </div>
           <div className="rwb-wr-bars" role="img" aria-label="近六期营收与净利润趋势">
@@ -371,7 +371,7 @@ function FinancialsSection({
               <div
                 key={`${b.label}-${idx}`}
                 className="rwb-wr-bar-col"
-                data-tooltip={`${b.label}｜营收 ${b.revText}｜归母净利 ${b.npText}`}
+                data-tooltip={`${b.label}｜营收 ${b.revText}｜${/\.(HK|US)$/.test(vm.symbol) ? '净利' : '归母净利'} ${b.npText}`}
               >
                 <div className="rwb-wr-bar-pair">
                   <span className="is-rev" style={{ height: `${b.revPct}%` }} />
@@ -911,7 +911,9 @@ export function AssetWindRail({
     }
   }, [orderBookUnit]);
 
-  const resolvedTab: AssetWindRailTabId =
+  const overseas = /\.(HK|US|HI|GI)$|^(HSI|HSCEI|HSTECH|DJI|NASDAQ|NDX|SP500)$/.test(vm.symbol);
+  const tabs = overseas ? RAIL_TABS.filter(tab => tab.id !== 'capital') : RAIL_TABS;
+  const resolvedTab: AssetWindRailTabId = overseas && (activeTab || localTab) === 'capital' ? 'basic' :
     activeTab && ['basic', 'capital', 'news'].includes(activeTab) ? activeTab : localTab;
   const resolvedUnit: AssetWindRailOrderBookUnit =
     orderBookUnit === 'amount' || orderBookUnit === 'lots' ? orderBookUnit : localUnit;
@@ -951,16 +953,16 @@ export function AssetWindRail({
   const handleTabKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
       let nextIdx = -1;
-      if (event.key === 'ArrowRight') nextIdx = (currentIndex + 1) % RAIL_TABS.length;
-      else if (event.key === 'ArrowLeft') nextIdx = (currentIndex - 1 + RAIL_TABS.length) % RAIL_TABS.length;
+      if (event.key === 'ArrowRight') nextIdx = (currentIndex + 1) % tabs.length;
+      else if (event.key === 'ArrowLeft') nextIdx = (currentIndex - 1 + tabs.length) % tabs.length;
       else if (event.key === 'Home') nextIdx = 0;
-      else if (event.key === 'End') nextIdx = RAIL_TABS.length - 1;
+      else if (event.key === 'End') nextIdx = tabs.length - 1;
       if (nextIdx >= 0) {
         event.preventDefault();
-        handleSelectTab(RAIL_TABS[nextIdx].id);
+        handleSelectTab(tabs[nextIdx].id);
       }
     },
-    [handleSelectTab],
+    [handleSelectTab, tabs],
   );
 
   return (
@@ -972,15 +974,15 @@ export function AssetWindRail({
       {isDual ? (
         <div className="rwb-wr-body is-dual">
           <div className="rwb-wr-left">
-            <OrderBookSection
+            {!overseas && <OrderBookSection
               orderBook={vm.orderBook}
               orderBookUnit={resolvedUnit}
               onToggleUnit={handleToggleUnit}
-            />
+            />}
             <KvGrid cells={vm.quoteCellsDual} />
             <KvGrid cells={vm.valuationCellsDual} />
             <DualTechSection techCells={vm.techCellsDual} />
-            <DualCapitalCard vm={vm} onOpenF9={handleOpenF9} />
+            {!overseas && <DualCapitalCard vm={vm} onOpenF9={handleOpenF9} />}
           </div>
           <div className="rwb-wr-right">
             <div className="rwb-wr-pane">
@@ -992,11 +994,11 @@ export function AssetWindRail({
         <div className="rwb-wr-body is-single">
           <div className="rwb-wr-scroll">
             <div className="rwb-wr-left">
-              <OrderBookSection
+              {!overseas && <OrderBookSection
                 orderBook={vm.orderBook}
                 orderBookUnit={resolvedUnit}
                 onToggleUnit={handleToggleUnit}
-              />
+              />}
               <KvGrid cells={vm.quoteCellsSingle} />
             </div>
             <div className="rwb-wr-pane" ref={singlePaneRef}>
@@ -1010,7 +1012,7 @@ export function AssetWindRail({
             </div>
           </div>
           <div className="rwb-wr-tabs" role="tablist" aria-label="右栏信息切换">
-            {RAIL_TABS.map((tab, idx) => {
+            {tabs.map((tab, idx) => {
               const selected = resolvedTab === tab.id;
               return (
                 <button

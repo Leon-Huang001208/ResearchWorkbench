@@ -77,12 +77,12 @@ ProviderBinding 的 capability_id、source_id、datasets、implemented 和 seman
 
 ## 数据工具四态可用性模型
 
-10 域 47 个 DataHub 规范业务工具的静态可用性状态由 `app/research_web/datahub/task_contracts.py`（`tool_availability`）与 `domains.py`（`domain_availability`）从 `IMPLEMENTED_BINDINGS`、`SOURCE_SPECS`（离线默认配置）与 `broker.DIRECT_CAPABILITY_ROUTES` 自动派生，在 HTTP `GET /api/research/data/tools`、MCP `tools/list` / `rwb_datahub_catalog`、内部 DSH 运行时工具目录及 `./rwb data domains|tools|describe|catalog` 中保持同一套 `availability` 状态：
+10 域 48 个 DataHub 规范业务工具的静态可用性状态由 `app/research_web/datahub/task_contracts.py`（`tool_availability`）与 `domains.py`（`domain_availability`）从 `IMPLEMENTED_BINDINGS`、`SOURCE_SPECS`（离线默认配置）与 `broker.DIRECT_CAPABILITY_ROUTES` 自动派生，在 HTTP `GET /api/research/data/tools`、MCP `tools/list` / `rwb_datahub_catalog`、内部 DSH 运行时工具目录及 `./rwb data domains|tools|describe|catalog` 中保持同一套 `availability` 状态：
 
 | 状态 | 派生判定规则（离线默认环境） | 工具数 | 典型说明 |
 | --- | --- | --- | --- |
 | `available` | 至少有一个免费/公开免配置数据源（如 `akshare`、`baostock`、`eastmoney_market`、`eastmoney_fund`、`global_indices`、`cls`、`bea_archive`、公开 `ext_*`）支持该工具的主结构化路径。 | 31 | 可直接调用结构化取数；具体日期/字段覆盖仍受来源语义与限流约束。 |
-| `credential_required` | 结构化执行仅由需账号/凭据或可选安装的受控源（`wind`、`tinysoft`、`ext_finance_mcp`、`mysql`、`gsdatabase`、`zhiqiu_*`、`openbb`、`ext_daole`）实现。 | 16 | 未配置对应凭据时 fail-closed 返回 `data_capability_unavailable`；`bond_data`（3 项）、`analytics_data`（3 项）与 `quant_factor_data`（5 项）整域为 `credential_required`。 |
+| `credential_required` | 结构化执行仅由需账号/凭据或可选安装的受控源（`wind`、`tinysoft`、`ext_finance_mcp`、`mysql`、`gsdatabase`、`zhiqiu_*`、`openbb`、`ext_gjresearch`、`ext_daole`）实现。 | 17 | 未配置对应凭据时 fail-closed 返回 `data_capability_unavailable`；`bond_data`（3 项）、`analytics_data`（3 项）与 `quant_factor_data`（5 项）整域为 `credential_required`。 |
 | `qa_only` | 默认结构化数据集尚未接入，仅支持 `question` 问答路由。 | 0 | 方案 A 已清理全部 `qa_only` 死桩工具。 |
 | `planned` | 结构化数据绑定与问答路由均尚未实现。 | 0 | 方案 A 已清理全部 `planned` 死桩工具。 |
 
@@ -101,9 +101,10 @@ DataHub 路由层（`app/research_web/datahub/broker.py`）通过声明式规则
 - **金融数据 MCP（`ext_finance_mcp`）**：除原始外部信封外，已提供 `market_bars / gangtise_raw_daily` 正式绑定（单只沪深 A 股、单次最多 367 自然日、日频不复权、拒绝 PIT/backtest）。
 - **OpenBB 可选适配器（`openbb`）**：通过 `RWB_OPENBB_PYTHON` 指向独立解释器执行，默认未配置；当前在 `external_data` 下提供 `equity_daily`、`equity_income`、`equity_balance`、`equity_cash`、`equity_ratios` 五个美股封闭数据集（`provider` 限 `nasdaq`/`cboe`/`tmx`），币种、金额尺度与历史 PIT 保持未认证。
 - **财联社电报（`cls`）与外部资讯源（`ext_golddata_intel`、`ext_golddata`、`ext_wallstreetcn`、`ext_official_schedule`）**：`cls`（`providers.py::cls_telegraph`）是 `search_news` 唯一默认数据源，服务 `get_financial_news`（提供 `id`、`content`、`published_at`、`source_url`、`doc_type="news_flash"`，并支持对本次最多 100 条快照做本地不区分大小写 `query` 过滤）；`ext_golddata_intel` 与 `ext_golddata` 分别通过 `get_intel_feed` 和 `get_stock_news` 直接调用，`ext_wallstreetcn` 仅作为显式 `external_data` 数据源按 `source="ext_wallstreetcn"` 传入（例如 `get_economic_data` / `DataHub.query`），两者均**不**作为 `get_financial_news` 的自动 failover 或 `search_announcements`（固定路由至 `ext_finance_mcp` / `gangtise_documents`）的数据源；`ext_official_schedule` 经 `providers_event_sources.py` 接入 `get_economic_calendar`。前端与内部模块统一经 `POST /api/research/data/tools/{tool_name}/execute` 或 `/api/research/data/system/{scope_key}/*` 访问，不再使用已下线的 `/api/research/intel/*` 或旧 `/api/research/market/*` 取数接口。
+- **国金与腾讯港美股**：`00700.HK`、`AAPL.US` 等股票按市场单独查询。国金提供授权档案、收盘快照和港股财报。两源均可查询部分个股不复权日线。美股财报经 OpenBB。`get_index_constituents` 可查国金映射的香港指数当前成分和调整记录，缺少权重和历史时点认证。
 - **腾讯全球指数（`global_indices`）**：经 `providers_global_indices.py` 并入 `index_data`（`get_index_quote` / `get_index_kline` 与 `DataHub.query_system`，固定九个境内外指数与近期日线，成交量单位保留未知）。
 - **圣路易斯联储 FRED（`ext_fred`）**：已接入 `economic_data` 域 `get_economic_series`，提供 `us_dff`（`DFF`）、`us_dgs10`（`DGS10`）、`us_cpi`（`CPIAUCSL`）、`us_unrate`（`UNRATE`）四项美国官方宏观序列（单次最多 366 天，复用原件冻结快照，不声明历史 PIT）。
-- **十域规范工具与四态边界**：10 个业务域、47 项规范工具已全部登记；其中 31 项为 `available`，16 项为 `credential_required`（含 `bond_data` 3 项、`analytics_data` 3 项、`quant_factor_data` 5 项及知丘研报/纪要/公众号/盈利预测等受控机构数据源），0 项 `qa_only`、0 项 `planned`，均保持 fail-closed 缺失声明。
+- **十域规范工具与四态边界**：10 个业务域、48 项规范工具已全部登记；其中 31 项为 `available`，17 项为 `credential_required`（含 `bond_data` 3 项、`analytics_data` 3 项、`quant_factor_data` 5 项及知丘研报/纪要/公众号/盈利预测等受控机构数据源），0 项 `qa_only`、0 项 `planned`，均保持 fail-closed 缺失声明。
 
 ## WorkDisk 本地化行情仓（local_store）与优先读链路
 
@@ -111,7 +112,7 @@ DataHub 路由层（`app/research_web/datahub/broker.py`）通过声明式规则
 
 `research_engine/ingest/` 与 `app/research_web/local_store/` 共同构成面向 Mac mini 外置 WorkDisk 的本地化研究仓体系（A 股 PIT 研究湖默认路径 `/Volumes/WorkDisk/Data/RWB/a_share_research_lake`，旧分片行情仓默认路径 `/Volumes/WorkDisk/Data/RWB/market-data`，均强制校验 APFS 与卷 UUID，与 `~/.research-workbench/research-web` 状态目录完全隔离）：
 
-- **V2 统一标准 Schema（对齐 DataHub 10 域 47 工具）**：`lake_store.py` 落地 **19 张核心标准实体表**（+6 张扩展领域表）、**6 张治理表**（`data_catalog`、`sync_runs`、`sync_watermarks`、`sync_checkpoints`、`sync_gaps`、`raw_originals`）与 **`dq_quarantine`**，并同步导出分层 ZSTD Parquet 与 DuckDB 只读视图，同时以 `LEGACY_COMPAT_VIEWS_SQL` 兼容既有 F9 API 与 `/mcp/harness` 查询。
+- **V2 统一标准 Schema（按入仓表定义核对覆盖）**：`lake_store.py` 落地 **19 张核心标准实体表**（+6 张扩展领域表）、**6 张治理表**（`data_catalog`、`sync_runs`、`sync_watermarks`、`sync_checkpoints`、`sync_gaps`、`raw_originals`）与 **`dq_quarantine`**，并同步导出分层 ZSTD Parquet 与 DuckDB 只读视图，同时以 `LEGACY_COMPAT_VIEWS_SQL` 兼容既有 F9 API 与 `/mcp/harness` 查询。
 - **强制物理分表与热缓存边界**：`bars_daily_raw` 仅保存不复权 OHLCV，复权因子独立落盘至 `adjustment_factors`（读侧动态计算 `qfq` / `hfq`，与落盘前复权误差 `<1e-8`）；`bars_minute_raw` 仅作为近窗口按需热缓存；非行情实体表强制保留 `business_date + available_at + pit_basis` 5 级 PIT 语义（`official_release` / `official_archived_release` / `vendor_native` / `first_observed` / `derived_reference`）。
 - **DQ Firewall 6 项硬校验**：`dq_firewall.py` 在写库前强制拦截 ① OHLCV 合法性（`DQ1_PRICE_VOLUME`）、② 非除权日复权因子突跳（`DQ2_ADJ_JUMP`）、③ 分板块涨跌幅越界（`DQ3_LIMIT_BREACH`，主板/双创/北交 `920xxx`/ST）、④ 财报元/万元量级突变（`>100x`）与 `available_at < business_date` 未来函数（`DQ4_FIN_SCALE_PIT`）、⑤ 月度宏观零滞后披露（`DQ5_MACRO_LAG`）以及 ⑥ 主键重复与 `trading_calendar` 缺口对账入 `sync_gaps`（`DQ6_PK_CALENDAR`）；不合格记录统一隔离写入 `dq_quarantine`。
 - **DataHub `LocalDataReader` 读穿合同**：配置 `RWB_LOCAL_DATA_READ_ENABLED=1` 或指定 `RWB_PIT_LAKE_ROOT` 后，`DataHub.query` 按 `_warehouse_read → LocalDataReader → Session Cache → Live` 读穿；历史完整窗口毫秒直读（`status="complete"`），当日或缺失区间经 `plan_read_through` 与 `_stitch_local_gaps` 按 `trading_calendar` 仅向上游补拉缺失范围并确定性拼接（`status="partial_gaps"`）；`get_stock_quote`（`market_snapshot`）实时快照与 `refresh=true` 强制绕过本地湖直连上游。
