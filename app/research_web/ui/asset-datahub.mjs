@@ -298,14 +298,16 @@ function toNum(value) {
 // Partial sessions belong to the quote only, never to the closed history.
 function indexSessionFields(symbol, row) {
   const date = String(row.quote_trade_date || row.as_of || '').slice(0, 10);
-  const bar = row.partial_daily_bar;
-  if (!overseasMarket(symbol) || !date || bar?.date !== date) return {};
+  if (!overseasMarket(symbol) || !date) return {};
+  const bar = row.partial_daily_bar?.date === date ? row.partial_daily_bar : row;
+  if (bar.date !== date) return {};
   return { open: toNum(bar.open), high: toNum(bar.high), low: toNum(bar.low), volume: toNum(bar.volume) };
 }
 
 /** Normalize get_stock_kline (history or sina_recent) rows into asset-chart OHLCV bars. */
 export function normalizeKlineRows(rawRows = [], symbol = '') {
   const out = [];
+  const preserveMissingVolume = overseasMarket(symbol) && detectAssetType(symbol) === 'index';
   for (const row of Array.isArray(rawRows) ? rawRows : []) {
     if (!row || typeof row !== 'object') continue;
     if (symbol === 'NASDAQ' || symbol === 'NDX') {
@@ -319,7 +321,7 @@ export function normalizeKlineRows(rawRows = [], symbol = '') {
     const open = toNum(row.open ?? row['开盘']) ?? close;
     const high = toNum(row.high ?? row['最高']) ?? Math.max(open, close);
     const low = toNum(row.low ?? row['最低']) ?? Math.min(open, close);
-    const volume = toNum(row.volume ?? row.vol ?? row['成交量']) ?? 0;
+    const volume = toNum(row.volume ?? row.vol ?? row['成交量']) ?? (preserveMissingVolume ? null : 0);
     const amount = toNum(row.amount ?? row.turnover ?? row['成交额']) ?? null;
     out.push({
       asset: symbol === 'NASDAQ' || symbol === 'NDX' ? symbol : row.asset || symbol,
