@@ -539,6 +539,19 @@ def dispatch(argv: list[str], project_root: Path) -> int | None:
             from .hot import dispatch as hot_dispatch
 
             return hot_dispatch(command_argv[1:], project_root)
+        if command_argv[:1] == ["bridge"]:
+            bridge_script = project_root / "scripts" / "rwb_data_bridge.py"
+            if not bridge_script.is_file() or bridge_script.is_symlink():
+                raise ControlError("bridge_client_unavailable")
+            try:
+                bridge_script.resolve().relative_to(project_root.resolve())
+            except ValueError as exc:
+                raise ControlError("bridge_client_unavailable") from exc
+            completed = subprocess.run(
+                [sys.executable, str(bridge_script), *command_argv[1:]],
+                check=False,
+            )
+            return int(completed.returncode)
         record = store.read() if command_argv[:1] in (["runtime"], ["web"]) else None
         if command_argv[:1] == ["runtime"]:
             assert record is not None

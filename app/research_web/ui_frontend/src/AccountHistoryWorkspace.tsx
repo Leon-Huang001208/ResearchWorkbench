@@ -340,6 +340,7 @@ export interface BridgeDeviceItem {
   cache_stats?: BridgeCacheStats | null;
   reports_mounted?: boolean;
   reports_root_name?: string | null;
+  disk_free_bytes?: number | null;
   last_seen_at?: number | null;
   pending_jobs?: number;
 }
@@ -360,6 +361,7 @@ export interface BridgeStatusData {
   cache_stats?: BridgeCacheStats | null;
   reports_mounted?: boolean;
   reports_root_name?: string | null;
+  disk_free_bytes?: number | null;
   last_seen_at?: number | null;
   devices?: BridgeDeviceItem[];
 }
@@ -470,25 +472,29 @@ export function buildOneLineInstallCommand(
   token: string,
   deviceName = '',
   deviceRole: 'primary' | 'data' | 'compute' = 'data',
+  installDir = '',
 ): string {
-  const bundleUrl = `${publicOrigin}/api/server/data-bridge/client-bundle?auto_token=0`;
   const safeName = deviceName.replace(/[^A-Za-z0-9._\u4e00-\u9fa5 -]/g, '').trim().slice(0, 48);
   const safeRole = ['primary', 'data', 'compute'].includes(deviceRole) ? deviceRole : 'data';
+  const safeDir = installDir.replace(/[\r\n\x00"'`$&|<>%!]/g, '').trim().slice(0, 120);
   if (os === 'windows') {
-    const extraWin = `${safeName ? `\`r\`nRWB_BRIDGE_DEVICE_NAME=${safeName}` : ''}\`r\`nRWB_BRIDGE_DEVICE_ROLE=${safeRole}`;
-    return `$d="$env:USERPROFILE\\.rwb-bridge"; New-Item -ItemType Directory -Force "$d" | Out-Null; Invoke-WebRequest -Headers @{Authorization="Bearer ${token}"} "${bundleUrl}" -OutFile "$d\\bridge.zip"; Expand-Archive -Force "$d\\bridge.zip" "$d\\client"; Set-Content -Encoding UTF8 "$env:USERPROFILE\\.rwb-bridge.env" "RWB_BRIDGE_URL=${publicOrigin}\`r\`nRWB_BRIDGE_TOKEN=${token}${extraWin}"; & "$d\\client\\rwb-local-data-bridge\\start-windows.bat"`;
+    const psQuote = (value: string) => `'${value.replace(/'/g, "''")}'`;
+    const psParts = [`$env:RWB_TOKEN=${psQuote(token)}`];
+    if (safeDir) psParts.push(`$env:RWB_HOME=${psQuote(safeDir)}`);
+    if (safeName) psParts.push(`$env:RWB_BRIDGE_DEVICE_NAME=${psQuote(safeName)}`);
+    if (safeRole !== 'data') psParts.push(`$env:RWB_BRIDGE_DEVICE_ROLE=${psQuote(safeRole)}`);
+    const scriptUrl = `${publicOrigin}/api/server/data-bridge/install.ps1`;
+    psParts.push(`irm -Headers @{Authorization="Bearer $env:RWB_TOKEN"} ${psQuote(scriptUrl)} | iex`);
+    return psParts.join('; ');
   }
   const shQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
-  const macLines = [
-    `RWB_BRIDGE_URL=${publicOrigin}`,
-    `RWB_BRIDGE_TOKEN=${token}`,
-    ...(safeName ? [`RWB_BRIDGE_DEVICE_NAME=${safeName}`] : []),
-    `RWB_BRIDGE_DEVICE_ROLE=${safeRole}`,
-  ]
-    .map(shQuote)
-    .join(' ');
-  const authHeader = shQuote(`Authorization: Bearer ${token}`);
-  return `mkdir -p "$HOME/.rwb-bridge" && chmod 700 "$HOME/.rwb-bridge" && curl -fsSL -H ${authHeader} ${shQuote(bundleUrl)} -o "$HOME/.rwb-bridge/bridge.zip" && rm -rf "$HOME/.rwb-bridge/client" && unzip -qo "$HOME/.rwb-bridge/bridge.zip" -d "$HOME/.rwb-bridge/client" && rm -f "$HOME/.rwb-bridge/bridge.zip" && (umask 077 && printf '%s\\n' ${macLines} > "$HOME/.rwb-bridge.env" && chmod 600 "$HOME/.rwb-bridge.env") && bash "$HOME/.rwb-bridge/client/rwb-local-data-bridge/start-macos.command"`;
+  const shParts = [`export RWB_TOKEN=${shQuote(token)}`];
+  if (safeDir) shParts.push(`export RWB_HOME=${shQuote(safeDir)}`);
+  if (safeName) shParts.push(`export RWB_BRIDGE_DEVICE_NAME=${shQuote(safeName)}`);
+  if (safeRole !== 'data') shParts.push(`export RWB_BRIDGE_DEVICE_ROLE=${shQuote(safeRole)}`);
+  const scriptUrl = `${publicOrigin}/api/server/data-bridge/install.sh`;
+  shParts.push(`curl -fsSL -H "Authorization: Bearer $RWB_TOKEN" ${shQuote(scriptUrl)} | bash`);
+  return `(${shParts.join('; ')})`;
 }
 
 function formatDeviceRole(role?: string | null): string {
