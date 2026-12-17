@@ -428,6 +428,10 @@ class StockConsensus(TaskArguments):
                 raise ValueError("stock_code_required_for_expect")
             if target.endswith((".SH", ".SZ")):
                 stock_identity(target)
+            elif target.endswith(".BJ") and not re.fullmatch(
+                r"(?:920|[48][0-9]{2})[0-9]{3}\.BJ", target
+            ):
+                raise ValueError("invalid_asset")
         if not (self.asset or self.query or self.analyst_id):
             raise ValueError("consensus_target_required")
         return self

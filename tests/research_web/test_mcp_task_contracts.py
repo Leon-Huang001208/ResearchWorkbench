@@ -34,13 +34,13 @@ class BusinessContractTests(unittest.TestCase):
         def consensus(**params):
             return business_query("get_stock_consensus", {"request_id": "c", **params})[1]
 
-        for asset in ("00700.HK", "AAPL.US", "600519.HK", "600519.SZ"):
+        for asset in ("00700.HK", "AAPL.US", "600519.HK", "600519.SZ", "600519.BJ"):
             with self.subTest(asset=asset), self.assertRaises(ValueError):
                 consensus(asset=asset, query="600519")
-        for text in ("AAPL.US", "00700.HK", "腾讯控股", "600519.HK"):
+        for text in ("AAPL.US", "00700.HK", "腾讯控股", "600519.HK", "000001.BJ"):
             with self.subTest(query=text), self.assertRaises(ValueError):
                 consensus(query=text)
-        for asset in ("600519.SH", "600519", "000001.SZ", "920001.BJ"):
+        for asset in ("600519.SH", "600519", "000001.SZ", "920001.BJ", "830001.BJ", "430001.BJ"):
             self.assertEqual(consensus(asset=asset).parameters["asset"], asset)
         self.assertEqual(consensus(query="600519.SH").source, "zhiqiu_reports")
         self.assertEqual(consensus(view="interaction", query="腾讯").source, "zhiqiu_wechat")
