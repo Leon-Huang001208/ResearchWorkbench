@@ -351,8 +351,13 @@ def invoke(query: BusinessQuery) -> Result:
             str(key): (value.isoformat() if hasattr(value, "isoformat") else value)
             for key, value in record.items()
         }
-        for value in observed.values():
-            if isinstance(value, float) and not math.isfinite(value):
+        for key, value in observed.items():
+            if not isinstance(value, float) or math.isfinite(value):
+                continue
+            # DataFrame uses NaN when only some periods disclose an optional field.
+            if dataset != PRICE_DATASET and key not in dataset_fields and math.isnan(value):
+                observed[key] = None
+            else:
                 raise ProviderError("vendor_schema_invalid")
         rows.append(observed)
     result = Result(

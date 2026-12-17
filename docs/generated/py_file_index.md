@@ -2587,7 +2587,7 @@ Functions:
 ## `app/cli/commands/data.py`
 
 Module docstring:
-> Unified 52-tool DataHub CLI (`rwb data domains|tools|describe|run|catalog`).
+> Unified DataHub CLI (`rwb data domains|tools|describe|run|catalog`).
 
 Imports:
 - `__future__`
@@ -2626,17 +2626,17 @@ Functions:
   - Coerce CLI --param string using Pydantic field types while preserving zero-padded codes.
 - `_parse_run_arguments`
 - `data_group`
-  - 统一 52 工具 DataHub CLI — 域目录、工具发现、Schema 说明、取数与本地就绪检查。
+  - 统一 DataHub CLI — 域目录、工具发现、Schema 说明、取数与本地就绪检查。
 - `data_domains_command`
-  - 列出 7 大 Wind 业务域及所辖工具清单。
+  - 列出 DataHub 业务域及所辖工具清单。
 - `data_tools_command`
-  - 列出并筛选 52 个规范 DataHub 业务工具（纯本地离线检查）。
+  - 列出并筛选 规范 DataHub 业务工具（纯本地离线检查）。
 - `data_describe_command`
   - 查看指定 DataHub 工具的域归属、来源就绪态与完整输入 Schema。
 - `data_run_command`
   - 进程内执行指定 DataHub 业务工具并返回有界结果行。
 - `data_catalog_command`
-  - 只读检查本地 DataHub 源配置、凭据就绪态与 52 工具可用性摘要（不触发上游探针）。
+  - 只读检查本地 DataHub 源配置、凭据就绪态与工具可用性摘要（不触发上游探针）。
 
 
 ## `app/cli/commands/ingest.py`
@@ -3162,13 +3162,80 @@ Imports:
 Classes:
 - `AssetDirectory`
   - One cache and one refresh task per authenticated user's Store root.
-  - methods: __init__, active, _directory, _restore, offline_snapshot, _persist, _refresh, search, wait, close
+  - methods: __init__, active, _directory, _restore, offline_snapshot, _persist, _refresh, snapshot, search, wait, close
 
 Functions:
 - `pinyin_abbr`
 - `_pinyin_alias_score`
   - Match initial alternatives without renaming securities or expanding cache data.
 - `_items`
+- `ranked_hits`
+  - Rank the complete selected universe before applying the consumer limit.
+
+
+## `app/research_web/asset_gj_directory.py`
+
+Module docstring:
+> Account-scoped GJ security master pages. No session, token or raw response persistence.
+
+Imports:
+- `__future__`
+- `asset_directory`
+- `asyncio`
+- `collections`
+- `core.observability`
+- `datahub`
+- `datahub.broker`
+- `datahub.contracts`
+- `datetime`
+- `hashlib`
+- `json`
+- `re`
+- `research_workbench_entrypoint.resident.admission`
+- `tenant_policy`
+
+Classes:
+- `GJDirectory`
+  - methods: __init__, validate_items, _load
+
+Functions:
+- `_query`
+- `_revision`
+- `_text`
+- `_normalize`
+- `load_pages`
+  - Require a contiguous stable total and unique upstream IDs, including excluded rows.
+
+
+## `app/research_web/asset_global_directory.py`
+
+Module docstring:
+> Shared ranking and account-owned stock/index directories for the Web and DataHub.
+
+Imports:
+- `__future__`
+- `asset_directory`
+- `asset_gj_directory`
+- `asset_official_indices`
+- `asyncio`
+- `copy`
+- `core.observability`
+- `datahub.providers`
+- `market_indices`
+- `pathlib`
+- `tenant_policy`
+
+Classes:
+- `MarketDirectory`
+  - Keep offline_snapshot strictly Tinysoft-only, including the original file format.
+  - methods: __init__, _cn_revision, _partition, search, active, wait, close
+
+Functions:
+- `_public_indices`
+- `_selected`
+- `_merge`
+- `search_gj_assets`
+  - DataHub provider entry. CN stays with the caller's existing CN broker route.
 
 
 ## `app/research_web/asset_history.py`
@@ -3311,6 +3378,34 @@ Functions:
 - `normalize_bars`
 - `project_prices`
 - `rebase_chip_reference`
+
+
+## `app/research_web/asset_official_indices.py`
+
+Module docstring:
+> Read-only public index identities. No vendor credentials, price mapping or disk cache.
+
+Imports:
+- `__future__`
+- `asset_directory`
+- `asyncio`
+- `datahub.overseas_indices`
+- `datetime`
+- `httpx`
+- `io`
+- `json`
+- `re`
+- `tenant_policy`
+- `zipfile`
+
+Classes:
+- `OfficialIndices`
+  - Reuse the account's background refresh, TTL, stale status and redacted load errors.
+  - methods: __init__, _scope, _restore, _persist, validate_items, _load
+
+Functions:
+- `_records`
+- `parse_directory`
 
 
 ## `app/research_web/asset_research.py`
@@ -3469,7 +3564,7 @@ Classes:
 - `AssetWorkspaceError`
   - methods: __init__
 - `AssetWorkspace`
-  - methods: __init__, _mark_cancelled, _track_task, public_observation, chart_preferences, set_chart_preferences, create_observation, refresh_block, _reserve_load_key, load_block, _parameters, _source, _requested_range, _run_block, _run, observation, list_observations, create_watchlist, delete_watchlist, rename_watchlist, add_watchlist_item, delete_watchlist_item, reorder_watchlists, reorder_watchlist_items, preview_watchlist_import, confirm_watchlist_import, create_note, patch_note, create_alert, patch_alert, evaluate_alerts, close
+  - methods: __init__, search_assets, search_assets_ready, _mark_cancelled, _track_task, public_observation, chart_preferences, set_chart_preferences, create_observation, refresh_block, _reserve_load_key, load_block, _parameters, _source, _requested_range, _run_block, _run, observation, list_observations, create_watchlist, delete_watchlist, rename_watchlist, add_watchlist_item, delete_watchlist_item, reorder_watchlists, reorder_watchlist_items, preview_watchlist_import, confirm_watchlist_import, create_note, patch_note, create_alert, patch_alert, evaluate_alerts, close
 
 Functions:
 - `_recent_range`
@@ -4718,6 +4813,7 @@ Imports:
 - `providers`
 - `providers_akshare`
 - `providers_baostock`
+- `providers_tencent_stock`
 - `providers_wind`
 - `providers_wind_api`
 - `store`
@@ -4858,6 +4954,7 @@ Imports:
 - `hashlib`
 - `json`
 - `pydantic`
+- `re`
 - `typing`
 - `zoneinfo`
 
@@ -4876,6 +4973,11 @@ Classes:
 - `InternalBusinessQuery`
 
 Functions:
+- `hk_stock_symbol`
+  - Recognize canonical Hong Kong equity symbols (e.g. 00700.HK).
+- `us_stock_symbol`
+  - Return bare US ticker when asset uses explicit ``.US`` suffix, else None.
+- `foreign_equity`
 - `stock_kline_query`
   - Shared completed daily-stock contract for asset pages and MCP tools.
 - `stock_quote_query`
@@ -4958,6 +5060,51 @@ Functions:
   - No provider query is fabricated: this is a stored-evidence snapshot kind.
 
 
+## `app/research_web/datahub/gjresearch_equities.py`
+
+Module docstring:
+> Read-only GJ equity joins. Keep native columns alongside standard display fields.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `core.observability`
+- `datetime`
+- `providers`
+- `re`
+- `typing`
+- `zoneinfo`
+
+Functions:
+- `_day`
+- `_key`
+- `_table`
+- `read_pages`
+- `_profile`
+- `_bars`
+- `_financials`
+- `fetch_equity`
+- `fetch_closing_quotes`
+  - Report the last observed daily close in a bounded window, never a live tick.
+
+
+## `app/research_web/datahub/gjresearch_index_data.py`
+
+Module docstring:
+> Read authorized HK index metadata and unadjusted daily observations.
+
+Imports:
+- `core.observability`
+- `datetime`
+- `gjresearch_equities`
+- `overseas_indices`
+- `providers`
+- `zoneinfo`
+
+Functions:
+- `fetch_index_data`
+
+
 ## `app/research_web/datahub/intraday_contract.py`
 
 Module docstring:
@@ -4990,6 +5137,44 @@ Imports:
 Classes:
 - `MarketReader`
   - methods: __init__, _identity, _recheck, _metadata, indices
+
+
+## `app/research_web/datahub/overseas_indices.py`
+
+Module docstring:
+> Overseas index identities, official directory reconciliation and GJ read adapters.
+
+Imports:
+- `__future__`
+- `collections`
+- `collections.abc`
+- `contracts`
+- `core.observability`
+- `datetime`
+- `json`
+- `providers`
+- `re`
+- `typing`
+
+Functions:
+- `nasdaq_classic_rows`
+  - Filter GIW ExportDirectory records. Entitlement does not imply US-only exposure.
+- `index_coverage`
+  - One publisher/series at a time. Capability sets contain local IDs with evidence.
+- `gj_index_code`
+  - Resolve a public symbol or exact native code without deriving vendor prefixes.
+- `_query`
+- `gj_index_catalog_args`
+- `_date`
+- `gj_index_daily_args`
+- `gj_index_constituents_call`
+  - Build one bounded native read. Page only after identity checks and stable sorting.
+- `normalize_index_constituents`
+  - Turn a complete set of native membership intervals into a stable business page.
+- `fetch_index_constituents`
+  - Dispatch before generic GJ fetch. All network reads reuse its data_query guards.
+- `hsi_catalog_comparison`
+  - Reproduce HK-listed candidate sets. Never promote name matches to live mappings.
 
 
 ## `app/research_web/datahub/planning.py`
@@ -5651,6 +5836,7 @@ Imports:
 - `core.observability`
 - `datetime`
 - `external_sources`
+- `gjresearch_equities`
 - `httpx`
 - `json`
 - `mcp`
@@ -6112,6 +6298,26 @@ Functions:
 - `sina_reference_dictionary`
 - `enrich_sina_reference`
   - Deterministic row metadata, bound again by the shared raw snapshot parser.
+
+
+## `app/research_web/datahub/providers_tencent_stock.py`
+
+Module docstring:
+> Tencent raw equity day bars. Never infer a US exchange from the ticker.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datetime`
+- `providers`
+- `re`
+- `zoneinfo`
+
+Functions:
+- `supports`
+- `_read`
+- `_parse`
+- `fetch_stock`
 
 
 ## `app/research_web/datahub/providers_wgc.py`
@@ -6761,6 +6967,8 @@ Classes:
   - methods: validate_index_quote
 - `IndexKline`
   - methods: validate_index_kline
+- `IndexConstituents`
+  - methods: validate_index
 - `IndexProfile`
   - methods: require_profile_target
 - `DomainNLOrStructured`
@@ -6808,11 +7016,8 @@ Functions:
 - `_single_windcode`
 - `_normalize_date`
 - `_normalize_period`
-- `hk_stock_symbol`
-  - Recognize canonical Hong Kong equity symbols (e.g. 00700.HK).
-- `us_stock_symbol`
-  - Return bare US ticker when asset uses explicit ``.US`` suffix, else None.
 - `stock_identity`
+- `_asset_market`
 - `_default_quote_fields`
 - `_contract`
 - `_is_public_offline_source`

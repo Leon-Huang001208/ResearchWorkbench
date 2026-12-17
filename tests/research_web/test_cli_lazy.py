@@ -642,14 +642,14 @@ def test_data_domains_command_json_and_human():
     payload = json.loads(json_result.stdout)
     assert payload["ok"] is True
     assert payload["domain_count"] == 10
-    assert payload["tool_count"] == 47
+    assert payload["tool_count"] == 48
     assert [dom["id"] for dom in payload["domains"]] == [dom.id for dom in DOMAINS]
-    assert sum(dom["tool_count"] for dom in payload["domains"]) == 47
+    assert sum(dom["tool_count"] for dom in payload["domains"]) == 48
 
     human_result = CliRunner().invoke(cli_module.cli, ["data", "domains"])
     assert human_result.exit_code == 0, human_result.output
     assert "stock_data" in human_result.output
-    assert "47 tools" in human_result.output
+    assert "48 tools" in human_result.output
 
 
 def test_data_tools_command_filters_and_invalid_filters():
@@ -659,7 +659,7 @@ def test_data_tools_command_filters_and_invalid_filters():
     assert all_result.exit_code == 0, all_result.output
     all_payload = json.loads(all_result.stdout)
     assert all_payload["ok"] is True
-    assert all_payload["count"] == 47
+    assert all_payload["count"] == 48
 
     filtered = CliRunner().invoke(
         cli_module.cli,
@@ -940,7 +940,7 @@ def test_data_catalog_isolated_no_probes_no_secrets(tmp_path, monkeypatch):
     payload = json.loads(res.stdout)
     assert payload["ok"] is True
     assert payload["summary"]["domains"] == 10
-    assert payload["summary"]["tools"] == 47
+    assert payload["summary"]["tools"] == 48
     assert len(payload["sources"]) > 0
     assert secret_token not in res.stdout
     assert str(tmp_path) not in res.stdout

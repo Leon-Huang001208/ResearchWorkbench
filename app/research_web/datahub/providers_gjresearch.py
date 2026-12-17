@@ -17,6 +17,7 @@ from core.observability import get_logger
 from ..store import StoreError
 from .connections import CredentialStoreError
 from .external_sources import inventory_rows
+from .gjresearch_equities import fetch_closing_quotes, fetch_equity
 from .providers import MAX_RESPONSE_BYTES, MAX_ROWS, ProviderError, Result
 
 log = get_logger(__name__)
@@ -209,11 +210,6 @@ def _build_capability_call(query: Any) -> tuple[str, dict[str, Any], dict[str, A
         if asset_type == "index" or (isinstance(asset, str) and asset.upper().endswith(".HI")):
             table = "hk_eq_idx_daily_price"
             code = str(asset).strip()
-        elif isinstance(asset, str) and (
-            asset.upper().endswith(".HK") or asset.lower().startswith("hk")
-        ):
-            table = "hk_eq_daily_price"
-            code = normalize_hk_code(asset)
         else:
             table = "cn_eq_daily_price"
             code = normalize_cn_code(asset)
@@ -241,26 +237,14 @@ def _build_capability_call(query: Any) -> tuple[str, dict[str, Any], dict[str, A
         asset = params.get("asset")
         statements = params.get("statements") or []
         stmt = statements[0] if isinstance(statements, list) and statements else "income_statement"
-        if isinstance(asset, str) and (
-            asset.upper().endswith(".HK") or asset.lower().startswith("hk")
-        ):
-            table_map = {
-                "income_statement": "hk_eq_income_statement",
-                "balance_sheet": "hk_eq_balance_sheet",
-                "cash_flow": "hk_eq_cash_flow",
-                "ratios": "hk_eq_financial_indicator",
-            }
-            table = table_map.get(str(stmt), "hk_eq_financial_indicator")
-            code = normalize_hk_code(asset)
-        else:
-            table_map = {
-                "income_statement": "cn_eq_income_statement",
-                "balance_sheet": "cn_eq_balance_sheet",
-                "cash_flow": "cn_eq_cash_flow",
-                "ratios": "cn_eq_financial_indicator",
-            }
-            table = table_map.get(str(stmt), "cn_eq_financial_indicator")
-            code = normalize_cn_code(asset)
+        table_map = {
+            "income_statement": "cn_eq_income_statement",
+            "balance_sheet": "cn_eq_balance_sheet",
+            "cash_flow": "cn_eq_cash_flow",
+            "ratios": "cn_eq_financial_indicator",
+        }
+        table = table_map.get(str(stmt), "cn_eq_financial_indicator")
+        code = normalize_cn_code(asset)
         cap_args = {"action": "query", "table": table, "code": code, "batch_size": bounded_batch}
         return (
             "capability_execute",
@@ -615,6 +599,54 @@ async def fetch(
         token = await asyncio.to_thread(connections.read_source_secret, SOURCE)
         if not isinstance(token, str) or not token.strip():
             raise ProviderError("gjresearch_credential_missing")
+
+        if query.capability == "search_assets":
+            from ..asset_global_directory import search_gj_assets
+
+            return await search_gj_assets(query, transport=transport, connections=connections)
+        if (
+            query.capability == "external_data"
+            and query.parameters.get("dataset") == "index_constituents"
+        ):
+            from .overseas_indices import fetch_index_constituents
+
+            return await fetch_index_constituents(
+                query, transport=transport, connections=connections
+            )
+
+        async def read_table(params):
+            arguments = {
+                "capability_id": "data.query",
+                "capability_version": DEFAULT_QUERY_VERSION,
+                "arguments": params,
+            }
+            response, raw = await _call_mcp(
+                token, "capability_execute", arguments, transport=transport
+            )
+            return extract_mcp_payload(response), raw
+
+        if query.capability == "index_data" or (
+            query.capability == "market_bars" and query.parameters.get("asset_type") == "index"
+        ):
+            from .gjresearch_index_data import fetch_index_data
+
+            return await fetch_index_data(query, result, read_table)
+        if query.capability == "market_snapshot":
+            return await fetch_closing_quotes(query, result, read_table, normalize_hk_code)
+
+        asset = str(query.parameters.get("asset", "")).strip().upper()
+        hk = asset.endswith(".HK") or bool(
+            _HK_CODE_PATTERN.fullmatch(asset) and asset.startswith("HK")
+        )
+        if (
+            query.capability in ("market_bars", "financials", "company_profile")
+            and query.parameters.get("asset_type", "stock") == "stock"
+            and (hk or asset.endswith(".US"))
+        ):
+
+            return await fetch_equity(
+                query, result, read_table, normalize_hk_code(asset) if hk else None
+            )
 
         tool_name, arguments, meta = _build_capability_call(query)
         response, raw = await _call_mcp(token, tool_name, arguments, transport=transport)

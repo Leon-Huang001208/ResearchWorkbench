@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Header, Query, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .schemas_responses import AssetObservation, AssetObservationList, ErrorEnvelope
@@ -251,8 +251,18 @@ async def search_assets(
     request: Request,
     q: str = Query(default="", max_length=80),
     limit: int = Query(default=20, ge=1, le=50),
+    market: Literal["ALL", "CN", "HK", "US"] = "ALL",
+    asset_type: Literal["all", "stock", "index"] = "all",
 ):
-    return request.app.state.research.asset_workspace.directory.search(q, limit)
+    directory = request.app.state.research.asset_workspace.directory
+    try:
+        if market == "ALL" and asset_type == "all":
+            return directory.search(q, limit)
+        return directory.search(q, limit, market=market, asset_type=asset_type)
+    except ValueError as exc:
+        if str(exc) not in {"asset_search_market_conflict", "asset_search_type_conflict"}:
+            raise
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/assets/observations", responses={200: {"model": AssetObservationList}})

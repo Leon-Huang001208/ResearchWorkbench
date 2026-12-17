@@ -2,7 +2,7 @@
  * Live quote polling and keyboard navigation runtime for the Asset/Watchlist hub.
  * Extracted from app.mjs to preserve the 256 KiB static health-check budget.
  */
-import { detectAssetType, isAShareTradingSession, normalizeAssetSymbol, readRecentAssetSymbols } from './asset-datahub.mjs';
+import { detectAssetType, isCnEquitySymbol, isAShareTradingSession, normalizeAssetSymbol, readRecentAssetSymbols } from './asset-datahub.mjs';
 import { valuationSymbol } from './asset-valuation.mjs';
 import { assetHref, assetModalBlocksKey } from './asset-navigation.mjs';
 
@@ -71,7 +71,7 @@ export function createAssetLiveRuntime({
     if (!liveQuotePollingEnabled || !isAShareTradingSession()) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     const sym = activeLiveStockSymbol();
-    if (!sym) return;
+    if (!isCnEquitySymbol(sym)) return;
     lastLiveSingleRefreshAt = Date.now();
     void assetBridge.assetDataHub.refreshSingleLiveQuote(sym);
   }
@@ -83,6 +83,7 @@ export function createAssetLiveRuntime({
     const route = getState()?.route;
     const watchlistBoards = getWatchlistBoards?.();
     if (route?.asset) {
+      if (/\.(HK|US)$/i.test(route.asset)) return;
       lastLiveBoardRefreshAt = Date.now();
       void assetBridge.assetDataHub.refreshActiveIntraday?.();
       return;
@@ -105,7 +106,7 @@ export function createAssetLiveRuntime({
       for (const tr of trs) {
         const sym = normalizeAssetSymbol(tr.dataset?.symbol || '');
         if (!sym) continue;
-        rows.push({ row: tr, symbol: sym, assetType: detectAssetType(sym) });
+        rows.push({ row: tr, symbol: sym, assetType: detectAssetType(sym, tr.dataset?.assetType) });
       }
       activeSymbol = normalizeAssetSymbol(watchlistBoards.getSelectedSymbol() || '');
     } else {
@@ -125,7 +126,7 @@ export function createAssetLiveRuntime({
         if (!/^[0-9A-Z._-]{4,16}$/.test(raw)) continue;
         const sym = normalizeAssetSymbol(raw);
         if (!sym) continue;
-        rows.push({ row: tr, symbol: sym, assetType: detectAssetType(sym) });
+        rows.push({ row: tr, symbol: sym, assetType: detectAssetType(sym, tr.dataset?.assetType) });
       }
       activeSymbol = normalizeAssetSymbol(watchlistPreview.getActiveSymbol() || '');
     }
@@ -234,7 +235,8 @@ export function createAssetLiveRuntime({
           if (event.key === 'F9') {
             assetBridge.requestOpenF9?.(targetSym, 'overview');
           }
-          location.hash = assetHref(targetSym, detectAssetType(targetSym), 'overview');
+          const targetType = rows.find(item => item.symbol === targetSym)?.assetType;
+          location.hash = assetHref(targetSym, detectAssetType(targetSym, targetType), 'overview');
           return;
         }
         if (isAssetPage() && route?.asset && ['PageDown', 'PageUp', ']', '['].includes(event.key)) {

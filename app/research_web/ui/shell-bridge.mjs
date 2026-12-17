@@ -884,6 +884,12 @@ function formatVolumeLots(shares) {
   return `${lots.toFixed(0)}手`;
 }
 
+function assetVolume(symbol, value, quote) {
+  if (!/\.(HK|US|HI|GI)$/.test(symbol)) return formatVolumeLots(value);
+  if (quote?.volumeUnit === '股') return formatShareQty(value);
+  return formatAmountYuan(value).replace(/元$/, '') + '（单位待核）';
+}
+
 function formatShareQty(shares) {
   const num = toFiniteNum(shares);
   if (num === null) return '--';
@@ -995,7 +1001,7 @@ function buildTerminalSnapshot({
       tone: ycloseNum !== null ? toneFromNumber(lowNum - ycloseNum) : 'flat',
     });
   }
-  if (volNum !== null) quoteCells.push({ label: '成交量', value: formatVolumeLots(volNum) });
+  if (volNum !== null) quoteCells.push({ label: '成交量', value: assetVolume(symbol, volNum, quote) });
   if (amountNum !== null) quoteCells.push({ label: '成交额', value: formatAmountYuan(amountNum) });
   if (amplitudeNum !== null) quoteCells.push({ label: '振幅', value: formatRatioPct(amplitudeNum) });
   if (avgPriceNum !== null && avgPriceNum > 0 && (refPrice === null || Math.abs(avgPriceNum - refPrice) / refPrice < 0.25)) {
@@ -1117,9 +1123,9 @@ function buildTerminalSnapshot({
       : symUpper.endsWith('.BJ')
         ? 'BSE CNY'
         : symUpper.endsWith('.HK')
-          ? 'HKEX HKD'
+          ? `HKEX ${quote?.currency || '币种待核'}`
           : symUpper.endsWith('.US')
-            ? 'US USD'
+            ? `US ${quote?.currency || '币种待核'}`
             : '';
 
   return {
@@ -1262,7 +1268,7 @@ export function assetWorkspaceModel({
     quoteMetrics.push({
       label: '成交额',
       value: formatAmountYuan(amountNum),
-      change: volNum !== null ? formatVolumeLots(volNum) : undefined,
+      change: volNum !== null ? assetVolume(symbol, volNum, quote) : undefined,
     });
   }
   if (latestFin && toFiniteNum(latestFin.WEIGHTAVG_ROE) !== null) {
@@ -1283,7 +1289,7 @@ export function assetWorkspaceModel({
   if (openNum !== null) windMetrics.push({ label: '今开', value: formatPrice(openNum) });
   if (highNum !== null) windMetrics.push({ label: '最高', value: formatPrice(highNum) });
   if (lowNum !== null) windMetrics.push({ label: '最低', value: formatPrice(lowNum) });
-  if (volNum !== null) windMetrics.push({ label: '成交量', value: formatVolumeLots(volNum) });
+  if (volNum !== null) windMetrics.push({ label: '成交量', value: assetVolume(symbol, volNum, quote) });
   if (amountNum !== null) windMetrics.push({ label: '成交额', value: formatAmountYuan(amountNum) });
   if (profile?.EM2016) windMetrics.push({ label: '东财行业', value: safeText(profile.EM2016) });
   if (profile?.INDUSTRYCSRC1) windMetrics.push({ label: '证监会行业', value: safeText(profile.INDUSTRYCSRC1) });
@@ -1705,7 +1711,10 @@ export function assetWorkspaceModel({
           : null;
       return {
         symbol: safeText(sym || w?.symbol || w?.asset),
-        name: safeText(live?.['简称'] || live?.name || w?.name || sym || w?.symbol || w?.asset),
+        name: safeText(live?.['简称'] || (live?.name !== sym && live?.name) || w?.name || sym),
+        quoteInfo: live && /\.(HK|US|HI|GI)$/.test(sym)
+          ? [live.currency || '币种待核', live.date, '日线 · 非实时', live._provider].filter(Boolean).join(' · ')
+          : undefined,
         market: safeText(w?.market),
         price: closeVal !== null ? formatPrice(closeVal) : w?.price != null ? safeText(w.price) : undefined,
         priceNum: closeVal,
@@ -1722,7 +1731,7 @@ export function assetWorkspaceModel({
         highNum: highVal,
         low: lowVal !== null ? formatPrice(lowVal) : undefined,
         lowNum: lowVal,
-        volume: volVal !== null ? formatVolumeLots(volVal) : undefined,
+        volume: volVal !== null ? assetVolume(sym, volVal, live) : undefined,
         volumeNum: volVal,
         amount: amountVal !== null ? formatAmountYuan(amountVal) : undefined,
         amountNum: amountVal,
@@ -1773,7 +1782,7 @@ export function assetWorkspaceModel({
             highNum: highVal,
             low: lowVal !== null ? formatPrice(lowVal) : undefined,
             lowNum: lowVal,
-            volume: volVal !== null ? formatVolumeLots(volVal) : undefined,
+            volume: volVal !== null ? assetVolume(sym, volVal, live) : undefined,
             volumeNum: volVal,
             amount: amountVal !== null ? formatAmountYuan(amountVal) : undefined,
             amountNum: amountVal,

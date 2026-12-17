@@ -38,3 +38,41 @@ export function assetPriceClass(value, previousClose) {
   const price = movementNumber(value); const base = movementNumber(previousClose);
   return price === null || base === null || price <= 0 || base <= 0 ? '' : assetChangeClass(price - base);
 }
+
+// DataHub supplies exchange-local trading dates. Never interpret a date-only bar
+// as a UTC timestamp or infer a live trading session from the browser clock.
+export function overseasMarket(symbol) {
+  const code = String(symbol || '').trim().toUpperCase();
+  if (code.endsWith('.HK') || code.endsWith('.HI') || ['HSI', 'HSCEI', 'HSTECH'].includes(code)) return 'HK';
+  if (code.endsWith('.US') || code.endsWith('.GI') || ['NASDAQ', 'SP500', 'DJI', 'NDX', 'IXIC'].includes(code)) return 'US';
+  return '';
+}
+
+export function overseasQuoteInfo(dh) {
+  const market = overseasMarket(dh.symbol);
+  if (!market) return null;
+  const quote = dh.quote || {};
+  const currency = quote.currency || dh.klineMeta?.currency || (dh.assetType === 'index' ? '点' : '币种待核');
+  const raw = String(quote.date || quote['时间'] || dh.klineRows?.at(-1)?.date || '').trim();
+  const timestamp = /T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? Date.parse(raw) : NaN;
+  const date = Number.isFinite(timestamp)
+    ? new Intl.DateTimeFormat('sv-SE', { timeZone: market === 'HK' ? 'Asia/Hong_Kong' : 'America/New_York' }).format(timestamp)
+    : raw.slice(0, 10);
+  const provider = dh.quoteMeta?.provider || dh.klineMeta?.provider || '';
+  const zone = market === 'HK' ? '香港时间' : '美东时间';
+  const delay = quote.delay_minutes ?? dh.quoteMeta?.delay_minutes;
+  const discontinued = dh.assetType === 'index' && (dh.profile?.discontinued === true || dh.profile?.status === 'discontinued');
+  let status = '非实时';
+  if (discontinued) status = `已停编 ${String(dh.profile.end_date || date).slice(0, 10)}`.trim();
+  else if (delay != null && delay !== '' && Number.isFinite(Number(delay)) && Number(delay) >= 0) status = `延迟 ${Number(delay)} 分钟`;
+  return { market, currency, date, provider, zone, status };
+}
+
+export function reportCurrency(row, meta) {
+  return String(row?.report_currency || row?.reporting_currency || row?.currency || meta?.currency || '').trim().toUpperCase();
+}
+
+export function hasFinancialPair(row) {
+  return [row?.TOTAL_OPERATE_INCOME ?? row?.revenue, row?.PARENT_NETPROFIT ?? row?.net_profit]
+    .every(value => value != null && String(value).trim() && Number.isFinite(Number(value)));
+}

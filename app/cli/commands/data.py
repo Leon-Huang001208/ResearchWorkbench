@@ -1,4 +1,4 @@
-"""Unified 52-tool DataHub CLI (`rwb data domains|tools|describe|run|catalog`).
+"""Unified DataHub CLI (`rwb data domains|tools|describe|run|catalog`).
 
 Executes DataHub contracts in-process via ``Store`` + ``DataHub`` without
 requiring a running Web server or legacy connector registry handlers.
@@ -280,12 +280,12 @@ def _parse_run_arguments(
 
 @click.group(name="data")
 def data_group() -> None:
-    """统一 52 工具 DataHub CLI — 域目录、工具发现、Schema 说明、取数与本地就绪检查。
+    """统一 DataHub CLI — 域目录、工具发现、Schema 说明、取数与本地就绪检查。
 
     \b
     常用命令:
-      rwb data domains [--json]                   查看 7 大 Wind 业务域目录
-      rwb data tools [--domain ...] [--json]      按域或 4 态可用性筛选 52 个工具
+      rwb data domains [--json]                   查看 DataHub 业务域目录
+      rwb data tools [--domain ...] [--json]      按域或 4 态可用性筛选 工具
       rwb data describe <tool_name> [--json]      查看工具元信息与参数 Schema
       rwb data run <tool_name> [options]          进程内直接调用 DataHub 取数
       rwb data catalog [--data-home ...] [--json] 本地数据源与工具就绪摘要（只读）
@@ -295,7 +295,7 @@ def data_group() -> None:
 @data_group.command(name="domains")
 @click.option("--json", "as_json", is_flag=True, help="以 JSON 格式输出")
 def data_domains_command(as_json: bool) -> None:
-    """列出 7 大 Wind 业务域及所辖工具清单。"""
+    """列出 DataHub 业务域及所辖工具清单。"""
     try:
         with _json_output_guard(as_json):
             from app.research_web.datahub.task_contracts import business_directory
@@ -345,7 +345,7 @@ def data_domains_command(as_json: bool) -> None:
 )
 @click.option("--json", "as_json", is_flag=True, help="以 JSON 格式输出")
 def data_tools_command(domain_id: str | None, status: str | None, as_json: bool) -> None:
-    """列出并筛选 52 个规范 DataHub 业务工具（纯本地离线检查）。"""
+    """列出并筛选 规范 DataHub 业务工具（纯本地离线检查）。"""
     try:
         with _json_output_guard(as_json):
             from app.research_web.datahub.catalog import build_catalog
@@ -591,7 +591,7 @@ def data_run_command(
 )
 @click.option("--json", "as_json", is_flag=True, help="以 JSON 格式输出")
 def data_catalog_command(data_home: Path | None, as_json: bool) -> None:
-    """只读检查本地 DataHub 源配置、凭据就绪态与 52 工具可用性摘要（不触发上游探针）。"""
+    """只读检查本地 DataHub 源配置、凭据就绪态与工具可用性摘要（不触发上游探针）。"""
     try:
         with _json_output_guard(as_json):
             from app.research_web.datahub.task_contracts import business_directory

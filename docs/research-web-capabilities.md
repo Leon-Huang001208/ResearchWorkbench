@@ -26,6 +26,8 @@
 
 投资大师分国内 9 项和国外 23 项。两类复用原内置能力注册及 DSH 发现，带版本化指令、案例库、引语库和来源资料。历史案例经会话只读资源加载。研究方法默认用文字交付，核对现状时使用本会话已获准的资料或数据来源。
 
+`portfolio-benchmark-deviation` 与 `flows-positioning-analysis` 将 `get_index_constituents` 列为必需工具。使用[港股指数成分](overseas-indices.md)时须核对有效日和分页完整性。国金只提供成员和进出区间，缺少所需历史权重时停止相关计算，不能用当前成分、等权或板块成员替代。
+
 [完整技能分类](manual/pages/reference-skills.md) · [使用示例](manual/pages/guide-skills.md)
 
 八个股市分析 Skill 可在市场、研究框架或事件与政策分类下独立选择。各自接受问题与资料，输出事前情景或盘中更新。额外行情、公告等资料沿用当前会话授权。共享观察记录和模拟用法见[股市分析 Skill 联用](manual/pages/market-analysis-workflows.md)。
@@ -321,7 +323,7 @@ Workflow 的“运行计划”由 `app/research_web/automation/` 提供通用 Au
 | GET `/capabilities/{id}/versions` | `{items:[{version,native_name,metadata,published_at,sha256,current}]}` |
 | GET `/capabilities/{id}/versions/{version}` | 原始指令、元数据、文件及步骤，`read_only:true` |
 | GET `/capabilities/{id}/versions/{version}/export` | ZIP：SKILL.md、capability.json、可选 workflow.json／method.json、资源 |
-| GET `/tools` | 来自 `guard.mjs` + `datahub-tools-schema.json` 的真实注册声明：52 个规范 Wind 七域业务数据工具（其中 `planned` 态 `get_fund_price_indicators` 标 `selectable=false`）及研究/控制工具；DataHub Broker 在调用时按最新可用 Provider 选源并保持 fail-closed |
+| GET `/tools` | 来自 `guard.mjs` + `datahub-tools-schema.json` 的真实注册声明：10 域 48 个业务数据工具及研究/控制工具；DataHub Broker 在调用时按最新可用 Provider 选源并保持 fail-closed |
 | GET `/workflows` | 同一能力目录中四项种子及用户 Workflow；没有平行目录 |
 | GET / POST `/mcp/registries` | 列出或保存官方/私有 Registry 的非敏感配置；关闭功能开关时为 404 |
 | GET / PATCH / DELETE `/mcp/registries/{registry_id}` | 读取、修改或删除单个 Registry；秘密只通过凭据引用管理 |

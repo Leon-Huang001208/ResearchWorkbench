@@ -5,6 +5,8 @@
  * financials, profile, fundFlow, margin, news, announcements).
  */
 
+import { hasFinancialPair, overseasMarket, overseasQuoteInfo, reportCurrency } from './asset-format.mjs';
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replaceAll('&', '&amp;')
@@ -143,6 +145,7 @@ export function deriveBoardBadges(symbol = '', profile = null, ext = null, margi
 
 /** Derive limit-up / limit-down prices from extended snapshot or standard A-share rules. */
 export function resolveLimitPrices(symbol = '', name = '', yclose = null, ext = null) {
+  if (overseasMarket(symbol)) return { limitUp: null, limitDown: null };
   const extUp = toNum(ext?.limit_up_price);
   const extDown = toNum(ext?.limit_down_price);
   if (extUp !== null && extDown !== null && extUp > 0 && extDown > 0) {
@@ -231,7 +234,7 @@ function computeFinancialYoYPct(row, fieldKeys, directKeys, periodMap) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
   const prevDate = `${Number(d.slice(0, 4)) - 1}${d.slice(4)}`;
   const prevRow = periodMap.get(prevDate);
-  if (!prevRow) return null;
+  if (!prevRow || reportCurrency(row) !== reportCurrency(prevRow)) return null;
   let cur = null;
   let prev = null;
   for (const k of fieldKeys) {
@@ -251,12 +254,13 @@ export function buildWindRailViewModel({
   if (!dh || dh.assetType !== 'stock') return null;
   const symbol = String(dh.symbol || '').toUpperCase();
   const quote = dh.quote || null;
-  const ob = dh.orderBook || null;
+  const market = overseasQuoteInfo(dh);
+  const ob = market ? null : dh.orderBook || null;
   const profile = dh.profile || null;
   const klineRows = Array.isArray(dh.klineRows) ? dh.klineRows : [];
   const financials = Array.isArray(dh.financials) ? dh.financials : [];
-  const fundFlow = Array.isArray(dh.fundFlow) ? dh.fundFlow : [];
-  const margin = Array.isArray(dh.margin) ? dh.margin : [];
+  const fundFlow = !market && Array.isArray(dh.fundFlow) ? dh.fundFlow : [];
+  const margin = !market && Array.isArray(dh.margin) ? dh.margin : [];
   const news = Array.isArray(dh.news) ? dh.news : [];
   const announcements = Array.isArray(dh.announcements) ? dh.announcements : [];
 
@@ -278,15 +282,15 @@ export function buildWindRailViewModel({
   const rawAvg = amount !== null && volume !== null && volume > 0 ? amount / volume : null;
   const avgPrice = rawAvg !== null && rawAvg > 0 && (refPrice === null || Math.abs(rawAvg - refPrice) / refPrice < 0.25) ? rawAvg : null;
 
-  const quoteDate = String(quote?.['时间'] || quote?.date || dh.quoteMeta?.asOf || latestBar?.date || '').slice(0, 10);
-  const liveTime = String(ob?.time || '').trim();
-  const tradingStatus = detectTradingStatus(liveTime, quoteDate, now);
+  const quoteDate = market ? market.date : String(quote?.['时间'] || quote?.date || dh.quoteMeta?.asOf || latestBar?.date || '').slice(0, 10);
+  const liveTime = market ? quoteDate : String(ob?.time || '').trim();
+  const tradingStatus = market ? `${market.currency} · 日线 · ${market.status}` : detectTradingStatus(liveTime, quoteDate, now);
   const secName = String(quote?.['简称'] || quote?.name || profile?.SECURITY_NAME_ABBR || '').trim();
-  const badges = deriveBoardBadges(symbol, profile, ext, margin);
+  const badges = market ? [market.market === 'HK' ? '港股' : '美股', market.currency] : deriveBoardBadges(symbol, profile, ext, margin);
 
   // Turnover rate: prefer extended snapshot, fallback to quote or REG_CAPITAL share basis
   let turnoverPct = toNum(ext?.turnover_rate_pct ?? quote?.['换手率'] ?? quote?.turnover_rate_pct ?? latestBar?.turnover_rate_pct);
-  if (turnoverPct === null && volume !== null && volume >= 0) {
+  if (!market && turnoverPct === null && volume !== null && volume >= 0) {
     const regCapWan = toNum(profile?.REG_CAPITAL);
     if (regCapWan !== null && regCapWan > 0) {
       turnoverPct = (volume / (regCapWan * 1e4)) * 100;
@@ -334,8 +338,11 @@ export function buildWindRailViewModel({
   if (retYtd === null) retYtd = toNum(ext?.change_ytd_pct);
 
   // Core quote KV (dual left & single top)
+  const volumeText = compact => market
+    ? (volume === null ? '--' : `${fmtAmount(volume)}${dh.quote?.volumeUnit || '（源单位）'}`)
+    : fmtVolumeLots(volume, { compact });
   const quoteCellsDual = [
-    { k: '总量', v: fmtVolumeLots(volume, { compact: true }), tone: 'flat' },
+    { k: '总量', v: volumeText(true), tone: 'flat' },
     { k: '换手', v: turnoverPct !== null ? fmtPct(turnoverPct, { signed: false }) : '--', tone: 'flat' },
     { k: '总额', v: fmtAmount(amount), tone: 'flat' },
     { k: '振幅', v: amplitude !== null ? fmtPct(amplitude, { signed: false }) : '--', tone: 'flat' },
@@ -356,7 +363,7 @@ export function buildWindRailViewModel({
     { k: '昨收', v: fmtPrice(yclose), tone: 'flat' },
     { k: '最高', v: fmtPrice(high), tone: toneVs(high, yclose) },
     { k: '最低', v: fmtPrice(low), tone: toneVs(low, yclose) },
-    { k: '总量', v: fmtVolumeLots(volume, { compact: false }), tone: 'flat' },
+    { k: '总量', v: volumeText(false), tone: 'flat' },
     { k: '换手', v: turnoverPct !== null ? fmtPct(turnoverPct, { signed: false }) : '--', tone: 'flat' },
     { k: '总额', v: fmtAmount(amount), tone: 'flat' },
     { k: '振幅', v: amplitude !== null ? fmtPct(amplitude, { signed: false }) : '--', tone: 'flat' },
@@ -370,7 +377,7 @@ export function buildWindRailViewModel({
   ];
 
   // Valuation KV
-  const pe = toNum(ext?.pe_dynamic ?? quote?.['市盈率'] ?? quote?.pe_ttm);
+  const pe = market ? toNum(quote?.pe_ttm ?? ext?.pe_ttm) : toNum(ext?.pe_dynamic ?? quote?.['市盈率'] ?? quote?.pe_ttm);
   const pb = toNum(ext?.pb ?? quote?.['市净率'] ?? quote?.pb);
   const totalCap = toNum(ext?.total_market_cap ?? quote?.['总市值'] ?? quote?.market_cap);
   const floatCap = toNum(ext?.float_market_cap ?? quote?.['流通市值'] ?? quote?.float_market_cap);
@@ -378,7 +385,7 @@ export function buildWindRailViewModel({
   const valuationCellsDual = [];
   if (pe !== null || totalCap !== null || pb !== null || floatCap !== null || volumeRatio !== null) {
     valuationCellsDual.push(
-      { k: 'PE(动)', v: fmtRatio(pe), tone: 'flat' },
+      { k: market ? 'PE(TTM)' : 'PE(动)', v: fmtRatio(pe), tone: 'flat' },
       { k: '总市值', v: fmtAmount(totalCap), tone: 'flat' },
       { k: 'PB', v: fmtRatio(pb), tone: 'flat' },
       { k: floatCap !== null ? '流通值' : '量比', v: floatCap !== null ? fmtAmount(floatCap) : fmtRatio(volumeRatio), tone: 'flat' },
@@ -388,7 +395,7 @@ export function buildWindRailViewModel({
   const valuationCellsSingle = [];
   if (pe !== null || totalCap !== null || pb !== null || floatCap !== null || limitUp !== null || limitDown !== null) {
     valuationCellsSingle.push(
-      { k: 'PE(动)', v: fmtRatio(pe), tone: 'flat' },
+      { k: market ? 'PE(TTM)' : 'PE(动)', v: fmtRatio(pe), tone: 'flat' },
       { k: '总市值', v: fmtAmount(totalCap), tone: 'flat' },
       { k: 'PB', v: fmtRatio(pb), tone: 'flat' },
       { k: '流通值', v: fmtAmount(floatCap), tone: 'flat' },
@@ -397,6 +404,9 @@ export function buildWindRailViewModel({
     );
   }
 
+  const applicableCells = cells => market
+    ? cells.filter(cell => !['涨停', '跌停', '涨跌停'].includes(cell.k))
+    : cells;
   const range52 =
     high52 !== null && low52 !== null && high52 > low52 && refPrice !== null
       ? {
@@ -459,8 +469,8 @@ export function buildWindRailViewModel({
     });
   }
   financialRows.push({
-    label: '归母净利',
-    labelShort: '归母净利',
+    label: market ? '净利润' : '归母净利',
+    labelShort: market ? '净利润' : '归母净利',
     values: recentThree.map((r) => ({ text: fmtAmount(r?.PARENT_NETPROFIT ?? r?.net_profit), tone: 'flat' })),
   });
   if (hasNpYoy) {
@@ -482,24 +492,36 @@ export function buildWindRailViewModel({
       }),
     },
     {
-      label: '加权ROE',
-      labelShort: '加权ROE',
+      label: market ? 'ROE' : '加权ROE',
+      labelShort: market ? 'ROE' : '加权ROE',
       values: recentThree.map((r) => ({
         text: fmtPct(r?.WEIGHTAVG_ROE ?? r?.roe, { signed: false }),
         tone: 'flat',
       })),
     },
   );
+  const periodLabel = (r, compact) => {
+    const date = String(r?.REPORTDATE || r?.report_date || '').slice(0, 10);
+    if (!market) return fmtPeriodShort(date, compact);
+    return (compact ? date.slice(2) : date) || '--';
+  };
+  if (market) {
+    financialRows.unshift({ label: '财报币种', labelShort: '币种', values: recentThree.map(r => ({
+      text: reportCurrency(r, dh.financialsMeta) || '--', tone: 'flat',
+    })) });
+  }
   const financialMatrix = recentThree.length
     ? {
-        periodsCompact: recentThree.map((r) => fmtPeriodShort(r?.REPORTDATE || r?.report_date, true)),
-        periodsFull: recentThree.map((r) => fmtPeriodShort(r?.REPORTDATE || r?.report_date, false)),
+        periodsCompact: recentThree.map((r) => periodLabel(r, true)),
+        periodsFull: recentThree.map((r) => periodLabel(r, false)),
         rows: financialRows,
       }
     : null;
 
   // Mini 6-period revenue & net profit bar chart
-  const recentSix = [...financials.slice(0, 6)].reverse();
+  const currency = reportCurrency(financials[0], dh.financialsMeta);
+  const recentSix = financials.slice(0, 6).filter(row => hasFinancialPair(row)
+    && (!market || (currency && reportCurrency(row, dh.financialsMeta) === currency))).reverse();
   const maxFin = recentSix.reduce((acc, r) => {
     const rev = Math.abs(toNum(r?.TOTAL_OPERATE_INCOME ?? r?.revenue) ?? 0);
     const np = Math.abs(toNum(r?.PARENT_NETPROFIT ?? r?.net_profit) ?? 0);
@@ -511,7 +533,7 @@ export function buildWindRailViewModel({
           const rev = toNum(r?.TOTAL_OPERATE_INCOME ?? r?.revenue) ?? 0;
           const np = toNum(r?.PARENT_NETPROFIT ?? r?.net_profit) ?? 0;
           return {
-            label: fmtPeriodShort(r?.REPORTDATE || r?.report_date, true),
+            label: periodLabel(r, true),
             revText: fmtAmount(rev),
             npText: fmtAmount(np),
             revPct: Math.max(6, Math.round((Math.abs(rev) / maxFin) * 100)),
@@ -522,17 +544,23 @@ export function buildWindRailViewModel({
       : [];
 
   // Profile rows
-  const latestReportTitle =
-    recentThree[0]?.REPORTDATE || recentThree[0]?.report_date
-      ? fmtReportTitle(recentThree[0]?.REPORTDATE || recentThree[0]?.report_date)
-      : '';
+  const latestReportDate = recentThree[0]?.REPORTDATE || recentThree[0]?.report_date;
+  const latestReportTitle = latestReportDate ? (market ? periodLabel(recentThree[0], false) : fmtReportTitle(latestReportDate)) : '';
   const profileRows = [];
+  if (market) {
+    profileRows.push({ k: '交易币种', v: market.currency }, { k: '交易日', v: `${quoteDate || '--'} · ${market.zone}` });
+    const adjustment = dh.klineMeta?.adjustment || 'none';
+    profileRows.push({ k: '日线口径', v: ({ none: '不复权', qfq: '前复权', hfq: '后复权' })[adjustment] || adjustment });
+    if (market.provider) profileRows.push({ k: '行情来源', v: market.provider });
+    if (dh.financialsMeta?.provider) profileRows.push({ k: '财报来源', v: dh.financialsMeta.provider });
+    if (profile?.industry) profileRows.push({ k: '所属行业', v: String(profile.industry) });
+  }
   if (latestReportTitle) {
     profileRows.push({ k: '最新财报', v: latestReportTitle, mono: true });
   }
   if (profile?.EM2016) profileRows.push({ k: '所属行业', v: String(profile.EM2016).trim() });
   if (profile?.INDUSTRYCSRC1) profileRows.push({ k: '证监会', v: String(profile.INDUSTRYCSRC1).trim() });
-  if (profile?.REG_CAPITAL != null) {
+  if (!market && profile?.REG_CAPITAL != null) {
     const cap = toNum(profile.REG_CAPITAL);
     if (cap !== null && cap > 0) profileRows.push({ k: '注册资本', v: fmtAmount(cap * 1e4), mono: true });
   }
@@ -545,7 +573,7 @@ export function buildWindRailViewModel({
       profileRows.push({ k: '员工人数', v: `${emp.toLocaleString('zh-CN')}人`, mono: true });
     }
   }
-  const profileDesc = String(profile?.ORG_PROFILE || '').replace(/\s+/g, ' ').trim();
+  const profileDesc = String(profile?.ORG_PROFILE || profile?.description || '').replace(/\s+/g, ' ').trim();
 
   // Capital view model (prefer real fundFlow; gracefully fallback to real margin daily series when fundFlow is empty)
   const latestFlow = fundFlow[0] || null;
@@ -633,7 +661,7 @@ export function buildWindRailViewModel({
   // Sell-side consensus expectation (from get_stock_consensus view=expect)
   const consRaw = dh?.consensusExpect && typeof dh.consensusExpect === 'object' ? dh.consensusExpect : null;
   let consensus = null;
-  if (consRaw) {
+  if (!market && consRaw) {
     const epsMap = consRaw.eps_consensus && typeof consRaw.eps_consensus === 'object' ? consRaw.eps_consensus : {};
     const profMap = consRaw.profit_consensus && typeof consRaw.profit_consensus === 'object' ? consRaw.profit_consensus : {};
     const years = [...new Set([...Object.keys(epsMap), ...Object.keys(profMap)])]
@@ -684,11 +712,11 @@ export function buildWindRailViewModel({
     tradingStatus,
     badges,
     orderBook: ob && (ob.bids?.length || ob.asks?.length) ? ob : null,
-    quoteCellsDual,
-    quoteCellsSingle,
+    quoteCellsDual: applicableCells(quoteCellsDual),
+    quoteCellsSingle: applicableCells(quoteCellsSingle),
     techCellsDual,
-    valuationCellsDual,
-    valuationCellsSingle,
+    valuationCellsDual: applicableCells(valuationCellsDual),
+    valuationCellsSingle: applicableCells(valuationCellsSingle),
     range52,
     returnsDual,
     returnsSingle,
@@ -702,7 +730,7 @@ export function buildWindRailViewModel({
     capitalRows,
     capitalSeriesTitle,
     hasCapitalData: Boolean(fundFlow.length || margin.length),
-    capitalLoaded: Boolean(dh.loadedTopics?.capital),
+    capitalLoaded: Boolean(market || dh.loadedTopics?.capital),
     intelRows: mergedIntel.filter((x) => x.title).slice(0, 7),
     intelLoaded: Boolean(dh.loadedTopics?.news || dh.loadedTopics?.announcements),
   };
@@ -808,7 +836,7 @@ function renderFinancialsHtml(vm, isDual) {
     .join('')}</tbody>`;
 
   const barsHtml = vm.miniBars.length
-    ? `<div class="rwb-wr-bars-wrap"><div class="rwb-wr-bars-legend"><span><i class="is-rev"></i>营业总收入</span><span><i class="is-np"></i>归母净利润</span></div><div class="rwb-wr-bars" role="img" aria-label="近六期营收与净利润趋势">${vm.miniBars
+    ? `<div class="rwb-wr-bars-wrap"><div class="rwb-wr-bars-legend"><span><i class="is-rev"></i>营业总收入</span><span><i class="is-np"></i>${overseasMarket(vm.symbol) ? '净利润' : '归母净利润'}</span></div><div class="rwb-wr-bars" role="img" aria-label="近六期营收与净利润趋势">${vm.miniBars
         .map(
           (b) =>
             `<div class="rwb-wr-bar-col" data-tooltip="${escapeHtml(`${b.label}｜营收 ${b.revText}｜归母净利 ${b.npText}`)}"><div class="rwb-wr-bar-pair"><span class="is-rev" style="height:${b.revPct}%"></span><span class="is-np${b.npNeg ? ' is-neg' : ''}" style="height:${b.npPct}%"></span></div><span class="rwb-wr-bar-lbl">${escapeHtml(b.label)}</span></div>`,
@@ -962,12 +990,14 @@ function renderNewsPaneHtml(vm, loadingTab) {
 /** Render the inner body of the Wind-style F5 right rail (dual or single column). */
 export function renderWindRailBodyHtml(vm, { activeTab = 'basic', isDual = true, loadingTab = '', orderBookUnit = 'amount' } = {}) {
   if (!vm) return '';
+  const overseas = overseasMarket(vm.symbol);
+  const orderBook = overseas ? '' : renderOrderBookHtml(vm.orderBook, orderBookUnit);
   if (isDual) {
-    const leftHtml = `${renderOrderBookHtml(vm.orderBook, orderBookUnit)}${renderKvHtml(vm.quoteCellsDual)}${renderKvHtml(vm.valuationCellsDual)}${renderDualTechHtml(vm.techCellsDual)}${renderDualCapitalCardHtml(vm)}`;
+    const leftHtml = `${orderBook}${renderKvHtml(vm.quoteCellsDual)}${renderKvHtml(vm.valuationCellsDual)}${renderDualTechHtml(vm.techCellsDual)}${overseas ? '' : renderDualCapitalCardHtml(vm)}`;
     const rightHtml = renderBasicPaneHtml(vm, true);
     return `<div class="rwb-wr-body is-dual"><div class="rwb-wr-left">${leftHtml}</div><div class="rwb-wr-right"><div class="rwb-wr-pane">${rightHtml}</div></div></div>`;
   }
-  const tab = ['basic', 'capital', 'news'].includes(activeTab) ? activeTab : 'basic';
+  const tab = ['basic', 'capital', 'news'].includes(activeTab) && !(overseas && activeTab === 'capital') ? activeTab : 'basic';
   const paneHtml =
     tab === 'capital'
       ? renderCapitalPaneHtml(vm, loadingTab)
@@ -977,7 +1007,7 @@ export function renderWindRailBodyHtml(vm, { activeTab = 'basic', isDual = true,
 
   const tabsHtml = `<div class="rwb-wr-tabs" role="tablist" aria-label="右栏信息切换">${[
     { id: 'basic', label: '基本' },
-    { id: 'capital', label: '资金' },
+    ...(overseas ? [] : [{ id: 'capital', label: '资金' }]),
     { id: 'news', label: '快讯' },
   ]
     .map(
@@ -986,6 +1016,6 @@ export function renderWindRailBodyHtml(vm, { activeTab = 'basic', isDual = true,
     )
     .join('')}</div>`;
 
-  const topHtml = `${renderOrderBookHtml(vm.orderBook, orderBookUnit)}${renderKvHtml(vm.quoteCellsSingle)}`;
+  const topHtml = `${orderBook}${renderKvHtml(vm.quoteCellsSingle)}`;
   return `<div class="rwb-wr-body is-single"><div class="rwb-wr-scroll"><div class="rwb-wr-left">${topHtml}</div><div class="rwb-wr-pane">${paneHtml}</div></div>${tabsHtml}</div>`;
 }
