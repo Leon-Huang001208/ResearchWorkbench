@@ -1389,8 +1389,12 @@ async def services(request: Request):
 @router.get("/storage")
 async def storage(
     request: Request,
-    include_items: bool = Query(False),
-    min_log_age_hours: int = Query(24),
+    include_items: bool = Query(
+        False, description="是否返回可清理分组下的逐条候选明细（默认 false）"
+    ),
+    min_log_age_hours: int = Query(
+        24, description="历史日志清理的最小保留时长（小时，支持 24、168、720，默认 24）"
+    ),
 ):
     if min_log_age_hours not in _ALLOWED_LOG_AGE_HOURS:
         raise StoreError("日志保留阈值仅支持 24、168 或 720 小时")
