@@ -7306,6 +7306,41 @@
     },
     {
       "method": "GET",
+      "path": "/api/server/data-bridge/sources",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/sources",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/data-bridge/sources/{source_id}/configuration",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/sources/{source_id}/configuration",
+      "prefix": ""
+    },
+    {
+      "method": "PUT",
+      "path": "/api/server/data-bridge/sources/{source_id}/configuration",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/sources/{source_id}/configuration",
+      "prefix": ""
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/server/data-bridge/sources/{source_id}/configuration",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/sources/{source_id}/configuration",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/data-bridge/sources/{source_id}/probe",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/sources/{source_id}/probe",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
       "path": "/api/server/local-reports",
       "source": "app/research_web/multiuser/gateway.py",
       "declaredPath": "/api/server/local-reports",

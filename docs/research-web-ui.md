@@ -6,6 +6,8 @@
 
 港美个股 F5 使用交易所当地昨日及以前的不复权日线，以最近一根收盘和上一根收盘计算变动。F9 展示概览、财务和资料，财务请求最近五期年度利润表，按报告日去重。年报使用实际截止日，速览与表格展示来源金额原值。单位或币种缺失时标注待核。香港指数资料页分别加载档案与当前成分，通过[成分接口](research-web-business-tools.md#港美股票与指数)按 500 条分页，最多 3,000 条，后续页失败保留部分结果。点击已映射成分可进入个股。港美股财务明细按需读取年度、季度三表和指标，各取最近五期，保留各披露版本。美股财务请求依次执行，切换标的时取消排队请求。若数据源繁忙，可稍后收起并重新展开报表。港美股票和指数作为 F5 叠加基准时，保留源端交易日，不将自选缓存的历史收盘补作今日行情。
 
+> **2026-12-17 统一「设置 / 数据源」页与 Zero-Server-Secret 本机桥接顶栏**：新增 `LocalBridgeStatusBar.tsx`（SB-3 细线顶部状态条，0 新增 bare `px>3`/`#hex`、零圆点）并统一 `SettingsWorkbench.tsx` 的 `DataSourcesSettingsTab` 与 `DataSourceInlineEditor`，使普通用户与管理员共享同一套搜索、分组（已配置 / 可配置的数据源 / 内置公开来源 / 规划中数据源）、展开表单、保存/测源/删除体验及 Wind 卡片本机桥接指引；非主用户走 `/api/server/data-bridge/sources*`（支持单设备选择与全部在线设备同步广播，离线时阻断写/删/测源并提示启动本机数据桥），`app.mjs` 跳过非主用户的管理员连接拉取，旧 `TenantLocalDataSourcesPanel` 保留兼容导出。
+
 > **2026-12-16 第 19 问同一用户多设备协同视图（桌面 + iPhone 适配）**：升级 `AccountHistoryWorkspace.tsx`、`SettingsWorkbench.tsx`、`ReportsWorkspace.tsx` 与 `styles/phase3-ops-overlays.css`（0 新增 bare `px>3` / `#hex`、零新增状态圆点），在账号与设置页新增多设备节点清单（显示角色 `Badge`、平台、版本、数据源、研报挂载与缓存统计，支持单台测源/清缓存/断开及带 `--device-name` / `--device-role` 的一键安装命令）、新增 `AccessTerminalsPanel` 访问终端清单（区分 Mac / iPhone 等已登录浏览器并支持单台下线）与连接诊断摘要，并在本地研报页标注 `executed_by` 来源设备与多挂载设备选择器，补齐 `<= 37.5rem` 移动端单列堆叠与 `pointer: coarse` 触控目标尺寸。
 
 > **2026-12-16 资产 K 线 / 分时 / 筹码终端壳层原生 React 迁移**：新增 `AssetChartTerminal.tsx`、`AssetChipPanel.tsx` 与 `AssetChartModals.tsx` 挂载于 `AssetWorkspace.tsx`（`[data-rwb-react-chart="true"]`），将顶部 `34px` K 线工具栏、下方 4px 精雕下拉（`1日..10日` 2 列矩阵、`前复权/后复权/不复权`、`MA/BOLL/裸K`）、`对比`/`标注` 浮层、历史/分时读数条、与画布/读数严格互斥的加载骨架屏、副图标题与底栏开关条、筹码统计/筹码龄面板以及指标管理/指标参数/筹码设置三套 `<GlassModal>` 弹窗全部迁入原生 React（零 `innerHTML`、零 `dangerouslySetInnerHTML`、零内联 `<svg>`）；`asset-chart.mjs` 保留全部纯计算、ECharts 选项构建与旧版 `renderMarketTerminal`/`createAssetChartController` 导出，ECharts 仅独占 `[data-asset-echarts]` 与 `[data-asset-chip-chart]` 画布。
@@ -1127,3 +1129,5 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 <!-- sync-note 2026-12-16-admin-ux-ops: 重设计「用户管理」列表与管理抽屉（恢复空间已用/配额、在线终端数、数据节点数概览与配额编辑，修宽邮箱输入，清晰标注并发槽位含主账号+额外成员）、「访问终端」紧凑对齐列表及「运行与用量」主账号存储提示与可再生缓存/旧日志安全清理入口（`POST /api/research/operations/storage/cleanup`）。 -->
 
 <!-- sync-note 2026-12-17-selective-cleanup-asset-ux: 升级「运行与用量」存储清理为两段分组分类勾选 + 展开逐条勾选与图标操作栏（支持 24h/7d/30d 日志保留阈值、占比微条与白名单精确清理），为 DataHub 最近失败记录补齐时间戳与真实脱敏错误码；收敛左侧栏「资产」为单入口直达全市场看盘，首帧静态渲染 6 项资产分类页签并恢复 `#main` `scrollbar-gutter: stable` 消除进页滚动条闪现位移。 -->
+
+<!-- architecture-review {"group":"ui","structure":"unchanged","reason":"统一普通用户与管理员的「设置 / 数据源」React 面板并新增 LocalBridgeStatusBar.tsx 顶栏组件，沿用既有设置中心路由与 Shell 令牌体系，不改变前端模块拓扑或主导航结构。","diagrams":[]} -->
