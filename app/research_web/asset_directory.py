@@ -152,6 +152,10 @@ def _items(value: dict) -> list[dict]:
 class AssetDirectory:
     """One cache and one refresh task per authenticated user's Store root."""
 
+    provider = "tinysoft"
+    validate_items = staticmethod(_items)
+    max_bytes = MAX_BYTES
+
     def __init__(self, root: Path, *, loader, fingerprint, clock=time.time):
         self.root = Path(root) / "asset-directory"
         self.loader, self.fingerprint, self.clock = loader, fingerprint, clock
@@ -180,21 +184,21 @@ class AssetDirectory:
             fd = os.open("index.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
             with os.fdopen(fd, "rb") as stream:
                 info = os.fstat(stream.fileno())
-                if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES:
+                if not stat.S_ISREG(info.st_mode) or info.st_size > self.max_bytes:
                     raise ValueError("directory_cache_invalid")
-                raw = stream.read(MAX_BYTES + 1)
-            if len(raw) > MAX_BYTES:
+                raw = stream.read(self.max_bytes + 1)
+            if len(raw) > self.max_bytes:
                 raise ValueError("directory_cache_invalid")
             record = json.loads(raw)
             if not isinstance(record, dict):
                 raise TypeError("directory_cache_invalid")
             if (
                 record.get("fingerprint") == revision
-                and record.get("provider") == "tinysoft"
+                and record.get("provider") == self.provider
                 and type(record.get("loaded_at")) in (int, float)
                 and math.isfinite(record["loaded_at"])
             ):
-                record["items"] = _items(record)
+                record["items"] = self.validate_items(record)
                 self.record = record
         finally:
             os.close(parent)
@@ -245,7 +249,7 @@ class AssetDirectory:
 
     def _persist(self, record):
         payload = json.dumps(record, ensure_ascii=False, allow_nan=False).encode()
-        if len(payload) > MAX_BYTES:
+        if len(payload) > self.max_bytes:
             raise ValueError("directory_cache_size_limit")
         parent = self._directory(create=True)
         name = ".pending.json"
@@ -283,19 +287,21 @@ class AssetDirectory:
     async def _refresh(self, revision):
         try:
             value = await self.loader()
-            items = _items(value)
-            if self.closed or self.fingerprint() != revision:
+            items = self.validate_items(value)
+            if self.closed or self.revision != revision or self.fingerprint() != revision:
                 raise ValueError("directory_authorization_changed")
             record = {
                 "items": items,
                 "total_count": len(items),
-                "provider": "tinysoft",
+                "provider": self.provider,
                 "as_of": str(value.get("as_of") or "")[:80],
                 "retrieved_at": str(value.get("retrieved_at") or "")[:80],
                 "limitations": [str(item)[:256] for item in value.get("limitations", [])[:32]],
                 "fingerprint": revision,
                 "loaded_at": self.clock(),
             }
+            if "coverage" in value:
+                record["coverage"] = value["coverage"]
             self._persist(record)
             self.record = record
             self.failure = None
@@ -305,29 +311,30 @@ class AssetDirectory:
         except Exception as exc:  # noqa: BLE001 - settle and redact provider failure
             if self.revision != revision:
                 return
-            self.failure = "asset_directory_load_failed"
+            if isinstance(exc, PermissionError):
+                self.record = None
+                self.failure = "asset_directory_unauthorized"
+            else:
+                self.failure = "asset_directory_load_failed"
             self.retry_at = self.clock() + 30
             log.warning("asset_directory_load_failed", error_type=type(exc).__name__)
 
-    def search(self, query: str, limit: int = 20) -> dict:
-        if (
-            not isinstance(query, str)
-            or len(query) > 80
-            or type(limit) is not int
-            or not 1 <= limit <= 50
-        ):
-            raise ValueError("asset_search_parameters_invalid")
+    def snapshot(self, *, refresh=True) -> dict:
+        """Internal authorized view. Only ranked, detached hits may leave this account."""
+        active = self.task is not None and not self.task.done()
         try:
+            if self.closed:
+                raise ValueError("asset_directory_closed")
             revision = self.fingerprint()
         except Exception as exc:  # noqa: BLE001 - any authorization failure hides the cache
-            self.record = None
+            self.record = self.revision = None
             log.warning("asset_directory_authorization_failed", error_type=type(exc).__name__)
             return {
                 "items": [],
                 "status": "unavailable",
                 "total_count": 0,
                 "failure_code": "asset_directory_unauthorized",
-                "provider": "tinysoft",
+                "provider": self.provider,
                 "limitations": [],
             }
         if revision != self.revision:
@@ -340,50 +347,47 @@ class AssetDirectory:
             except (OSError, ValueError, TypeError) as exc:
                 log.warning("asset_directory_cache_read_failed", error_type=type(exc).__name__)
         fresh = self.record is not None and 0 <= self.clock() - self.record["loaded_at"] < TTL
-        if not fresh and not self.closed and not self.active and self.clock() >= self.retry_at:
+        if (
+            refresh
+            and not fresh
+            and not self.closed
+            and not active
+            and self.clock() >= self.retry_at
+        ):
             self.task = asyncio.create_task(self._refresh(revision), name="asset-directory-load")
         record: dict[str, Any] = self.record or {}
-        needle = query.strip().casefold()
-
-        def score(item):
-            fields = (
-                item["code"].casefold(),
-                item["asset"].casefold(),
-                item["name"].casefold(),
-                item["pinyin_abbr"],
-            )
-            scores = [
-                (
-                    300 - index * 10
-                    if needle == field
-                    else (
-                        200 - index * 10
-                        if field.startswith(needle)
-                        else 100 - index * 10 if needle in field else -1
-                    )
-                )
-                for index, field in enumerate(fields)
-            ]
-            return max(*scores, _pinyin_alias_score(item["name"], needle)) if needle else 0
-
-        matches = [(score(item), item) for item in record.get("items", [])]
-        matches = [(rank, item) for rank, item in matches if rank >= 0]
-        matches.sort(key=lambda pair: (-pair[0], pair[1]["asset"]))
         return {
-            "items": [dict(item) for _, item in matches[:limit]],
+            "items": record.get("items", []),
             "status": (
                 "ready"
                 if fresh
-                else "stale" if self.record else "loading" if self.active else "error"
+                else (
+                    "stale"
+                    if self.record
+                    else "loading" if self.task and not self.task.done() else "error"
+                )
             ),
             "total_count": record.get("total_count", 0),
-            "matched_count": len(matches),
-            "provider": "tinysoft",
+            "coverage": record.get("coverage"),
+            "provider": self.provider,
             "as_of": record.get("as_of"),
             "retrieved_at": record.get("retrieved_at"),
             "limitations": list(record.get("limitations", [])),
             "failure_code": self.failure,
         }
+
+    def search(self, query: str, limit: int = 20) -> dict:
+        if (
+            not isinstance(query, str)
+            or len(query) > 80
+            or type(limit) is not int
+            or not 1 <= limit <= 50
+        ):
+            raise ValueError("asset_search_parameters_invalid")
+        result = self.snapshot()
+        hits = ranked_hits(result["items"], query)
+        result.update(items=[dict(item) for _, item in hits[:limit]], matched_count=len(hits))
+        return result
 
     async def wait(self):
         if self.task:
@@ -394,3 +398,43 @@ class AssetDirectory:
         # Provider cancellation must not turn a real SDK Future into apparent idle.
         if self.task:
             await asyncio.gather(self.task, return_exceptions=True)
+
+
+def ranked_hits(items, query):
+    """Rank the complete selected universe before applying the consumer limit."""
+    needle = query.strip().casefold()
+    hk = re.fullmatch(r"(?:hk)?([0-9]{1,5})(?:\.hk)?", needle)
+    hk_code = hk[1].zfill(5) if hk else None
+    matches = []
+    for item in items:
+        code = item["code"].casefold()
+        asset = item["asset"].casefold()
+        if not needle:
+            score = 0
+        elif needle in (asset, code):
+            score = 320 if needle == asset else 300
+        elif item.get("market") == "HK" and item["asset_type"] == "stock" and code == hk_code:
+            score = 299
+        else:
+            fields = (
+                code,
+                asset,
+                item["name"].casefold(),
+                item["pinyin_abbr"],
+                *(alias.casefold() for alias in item.get("aliases", ())),
+            )
+            score = max(
+                (
+                    (300 if needle == field else 200 if field.startswith(needle) else 100)
+                    - min(index, 4) * 10
+                    for index, field in enumerate(fields)
+                    if needle in field
+                ),
+                default=-1,
+            )
+            if score < 270:
+                score = max(score, _pinyin_alias_score(item["name"], needle))
+        if score >= 0:
+            matches.append((score, item))
+    matches.sort(key=lambda pair: (-pair[0], pair[1]["asset"]))
+    return matches

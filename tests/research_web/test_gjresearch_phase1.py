@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import pytest
 
+from app.research_web.datahub import providers_gjresearch as gj
 from app.research_web.datahub import summarize_large_result
 from app.research_web.datahub.catalog import build_catalog
 from app.research_web.datahub.connections import (
@@ -122,6 +124,7 @@ def test_eighth_domain_and_read_research_report_contracts() -> None:
         "get_stock_kline",
         {
             "request_id": "req-hk-1",
+            "price_source": SOURCE,
             "asset": "00700.HK",
             "start_date": "2026-11-01",
             "end_date": "2026-11-30",
@@ -190,3 +193,213 @@ def test_guard_mjs_includes_missing_datahub_tools() -> None:
         "search_assets",
     ):
         assert tool_name in manifest["tools"]
+
+
+# Offline checks for the standard stock capabilities over GJ data.query.
+HK = {"STOCK_CODE": "hk0700", "COMP_CODE": "company", "SYMBOL_NAME": "腾讯控股"}
+US = {
+    "SecuCode": "BABA",
+    "InnerCode": "123",
+    "CompanyCode": "987",
+    "ListedState": "1",
+    "SecuCategory": "75",
+    "DelistingDate": "0000-00-00",
+    "EngName": "Alibaba",
+}
+DATES = {"start_date": "2026-12-10", "end_date": "2026-12-16"}
+
+
+def _query(cap, asset, pages, **params):
+    if cap != "market_snapshot":
+        params["asset"] = asset
+    query = BusinessQuery(capability=cap, source=gj.SOURCE, parameters=params)
+    calls = []
+    connections = Mock()
+    connections.read_source_secret.return_value = "fixture"
+
+    async def upstream(_token, tool, arguments, *, transport):
+        assert tool == "capability_execute"
+        assert arguments["capability_id"] == "data.query"
+        args = arguments["arguments"]
+        assert args["query_type"] == "table" and "action" not in args
+        assert args["fields"] and "*" not in args["fields"]
+        assert len(args["fields"]) == len(set(args["fields"]))
+        page = pages[len(calls)]
+        calls.append(args)
+        body = {"data": page} if isinstance(page, list) else page
+        return {"structuredContent": {"result": body}}, b"{}"
+
+    with patch.object(gj, "_call_mcp", upstream):
+        result = asyncio.run(gj.fetch(query, connections=connections))
+    return result, calls
+
+
+def test_hk_bars_read_all_pages_sort_and_scale():
+    bar = {
+        "STOCK_CODE": "hk0700",
+        "TRADE_DATE": "20261216",
+        "CLOSE": "342.4",
+        "AMOUNT": "1.2",
+        "CURRENCY_CODE": "HKD",
+        "VOLUME": "13",
+    }
+    first = {
+        "data": [bar],
+        "meta": {"total_rows": 2, "has_more": True},
+        "execution": {"complete": False, "stop_reason": "batch_limit", "continuation": "next"},
+    }
+    result, calls = _query(
+        "market_bars", "00700.HK", [first, [{**bar, "TRADE_DATE": "20261210"}]], **DATES
+    )
+    assert result.status == "snapshot" and result.pagination_complete
+    assert result.pages_fetched == 2 and result.raw_bytes == 4
+    assert calls[0]["table"] == "hk_eq_daily_price"
+    assert calls[0]["filters"] == [
+        {"field": "STOCK_CODE", "operator": "eq", "value": "hk0700"},
+        {"field": "TRADE_DATE", "operator": "between", "value": ["20261210", "20261216"]},
+    ]
+    assert calls[1] == {**calls[0], "continuation": "next"}
+    assert [r["date"] for r in result.rows] == ["2026-12-10", "2026-12-16"]
+    assert result.rows[0]["amount"] == 1200 and result.rows[0]["volume"] == 13
+    assert result.rows[0]["currency"] == "HKD" and result.rows[0]["close"] == 342.4
+
+
+def test_us_adr_and_concepts_use_security_key():
+    master = [{**US, "ListedState": "5", "InnerCode": "old"}, US]
+    bar = {"InnerCode": 123, "TradingDay": "2026-12-15", "TurnoverValue": "1.25", "Close": "82.90"}
+    result, calls = _query("market_bars", "BABA.US", [master, [bar]], **DATES)
+    assert [c["table"] for c in calls] == ["us_secu_main", "us_daily_quote"]
+    assert calls[0]["filters"][0]["value"] == "BABA"
+    assert calls[1]["filters"][0] == {"field": "InnerCode", "operator": "eq", "value": "123"}
+    assert result.rows[0]["amount"] == 12500 and result.rows[0]["currency"] is None
+    assert "volume_unit_unverified" in result.limitations
+    concept = {
+        "InnerCode": "123",
+        "ConceptCode": "10",
+        "InDate": "2014-09-19",
+        "OutDate": "0000-00-00",
+    }
+    result, calls = _query("company_profile", "BABA.US", [master, [concept]], dataset="concepts")
+    assert calls[1]["table"] == "us_concept_component"
+    assert calls[1]["filters"][0]["value"] == "123"
+    assert result.rows[0]["concept_code"] == "10" and result.rows[0]["out_date"] is None
+    assert result.rows[0]["OutDate"] == "0000-00-00"
+
+
+def test_profiles_keep_company_and_security_identifiers_distinct():
+    result, _ = _query("company_profile", "BABA.US", [[US]])
+    assert result.rows[0]["company_code"] == "987" and result.rows[0]["name"] == "Alibaba"
+    assert "us_company_info_requires_id" in result.limitations
+    result, _ = _query("company_profile", "700.HK", [[HK]])
+    assert result.rows[0]["asset"] == "00700.HK" and result.rows[0]["name"] == "腾讯控股"
+
+
+def test_financials_sort_distinct_periods_keep_report_variants():
+    old = {"COMP_CODE": "company", "END_DATE": "20251231"}
+    recent = {**old, "END_DATE": "20260930", "ANNOUNCE_DATE": "20261118", "CURRENCY_CODE": "CNY"}
+    pages = [
+        [HK],
+        [old, recent, {**recent, "STATEMENT_TYPE": "other"}],
+        [{"COMP_CODE": "company", "PERIOD_END": "20260930"}],
+        [recent],
+        [recent],
+    ]
+    result, calls = _query(
+        "financials",
+        "00700.HK",
+        pages,
+        statements=["income_statement", "balance_sheet", "cash_flow", "ratios"],
+        periods=1,
+    )
+    assert [c["table"] for c in calls] == [
+        "hk_eq_description",
+        "hk_eq_income_stmt",
+        "hk_eq_balance_sheet",
+        "hk_eq_cashflow",
+        "hk_eq_financial_indicator",
+    ]
+    assert all(
+        c["filters"] == [{"field": "COMP_CODE", "operator": "eq", "value": "company"}]
+        for c in calls[1:]
+    )
+    assert len(result.rows) == 5 and all(r["report_period"] == "2026-09-30" for r in result.rows)
+    assert result.rows[0]["announcement_date"] == "2026-11-18"
+    result, _ = _query(
+        "financials",
+        "00700.HK",
+        [[HK], [recent, old]],
+        statements=["indicators"],
+        periods=["2025-12-31", "2024-12-31"],
+    )
+    assert result.status == "partial" and result.missing == ["indicators:2024-12-31"]
+    assert result.rows[0]["report_period"] == "2025-12-31"
+
+
+@pytest.mark.parametrize(
+    ("asset", "pages", "error"),
+    [
+        ("BABA.US", [[US, US]], "security_ambiguous"),
+        ("BABA.US", [[{**US, "ListedState": "5"}]], "security_inactive_or_unsupported"),
+        ("BABA.US", [[US], [{"InnerCode": "987"}]], "identity_mismatch"),
+        ("00700.HK", [[{"STOCK_CODE": "hk0700", "TRADE_DATE": "20261217"}]], "trade_date_mismatch"),
+        ("00700.HK", [{"data": [], "meta": {"has_more": True}}], "incomplete_page"),
+    ],
+)
+def test_invalid_equity_response_fails_closed(asset, pages, error):
+    result, _ = _query("market_bars", asset, pages, **DATES)
+    assert result.status == "failed" and not result.rows
+    assert f"gjresearch_{error}" in result.limitations
+
+
+def test_reject_unsupported_requests_and_preserve_empty():
+    result, _ = _query("financials", "AAPL.US", [])
+    assert "gjresearch_us_financials_unsupported" in result.limitations
+    result, _ = _query("market_bars", "00700.HK", [], adjustment="qfq", **DATES)
+    assert "gjresearch_daily_unadjusted_only" in result.limitations
+    result, _ = _query("market_bars", "BABA.US", [[]], **DATES)
+    assert result.status == "empty" and result.pagination_complete
+
+
+def test_filter_reporting_period_before_limiting_distinct_periods():
+    annual = {"COMP_CODE": "company", "END_DATE": "20251231", "REPORT_TYPE": "419007000"}
+    quarter = {**annual, "END_DATE": "20260331", "REPORT_TYPE": "419009000"}
+    pages = [[HK], [quarter, annual, {**annual, "REPORT_TYPE": "419005000"}]]
+    for frequency, expected in (("quarter", quarter), ("annual", annual)):
+        result, _ = _query("financials", "00700.HK", pages, period=frequency, periods=1)
+        assert [r["REPORT_TYPE"] for r in result.rows] == [expected["REPORT_TYPE"]]
+
+
+def test_index_daily_dispatch_checks_native_identity():
+    row = {
+        "INDEX_CODE": "hiHSCI",
+        "TRADE_DATE": "20261216",
+        "OPEN": 20,
+        "HIGH": 22,
+        "LOW": 18,
+        "CLOSE": 21,
+    }
+    result, calls = _query("market_bars", "HSCI.HI", [[row]], asset_type="index", **DATES)
+    assert result.rows[0]["close"] == 21
+    assert calls[0]["filters"][0]["value"] == "hiHSCI"
+    result, _ = _query(
+        "market_bars", "HSCI.HI", [[{**row, "INDEX_CODE": "hiHSI"}]], asset_type="index", **DATES
+    )
+    assert result.status == "failed" and not result.rows
+
+
+def test_snapshot_reports_close_and_missing_fields():
+    from datetime import date, timedelta
+
+    stamp = (date.today() - timedelta(days=3)).isoformat()
+    row = {"STOCK_CODE": "hk0700", "TRADE_DATE": stamp, "CLOSE": "22", "PRE_CLOSE": "20"}
+    result, _ = _query(
+        "market_snapshot",
+        "00700.HK",
+        [[row]],
+        assets=["00700.HK"],
+        fields=["price", "change_pct", "pe_ttm"],
+    )
+    assert result.status == "partial" and result.missing == ["00700.HK:pe_ttm"]
+    assert result.rows[0]["price"] == 22 and result.rows[0]["trade_date"] == stamp
+    assert result.rows[0]["change_pct"] == pytest.approx(10)
+    assert result.metadata["realtime"] is False

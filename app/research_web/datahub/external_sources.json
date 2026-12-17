@@ -1345,7 +1345,7 @@
       "id": "gjresearch",
       "name": "国金金工 GJ-Research MCP",
       "category": "金融数据",
-      "purpose": "通过 Streamable HTTP MCP 访问港股、中债与可转债、期货与期权衍生品、财联社历史新闻、国内研报全文及外资研报摘要。",
+      "purpose": "通过 Streamable HTTP MCP 访问港美股证券目录与日线、港股财报及指数、中债与可转债、期货与期权衍生品、财联社历史新闻、国内研报全文及外资研报摘要。",
       "endpoints": [
         {
           "id": "capability_browse",

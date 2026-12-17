@@ -34,10 +34,11 @@ async function fixture(options = {}) {
     approvalReads(){return approvalReads;},approvalRequests(){return approvalRequests;}};
 }
 
-test('all 47 canonical business tools and only the fixed owned CLS wrapper are registered',async()=>{
+test('all 48 canonical business tools and only the fixed owned CLS wrapper are registered',async()=>{
   const f=await fixture();
-  assert.equal(BUSINESS_TOOL_IDS.length,47);
-  assert.equal(f.tools.size,48);
+  assert.equal(BUSINESS_TOOL_IDS.length,48);
+  assert.equal(f.tools.size,49);
+  assert.ok(f.tools.has('get_index_constituents'));
   assert.deepEqual([...f.tools.keys()].sort(),[...BUSINESS_TOOL_IDS,'rwb_query_latest_cls_news'].sort());
   assert.ok(f.tools.has('get_stock_kline'));
   assert.ok(!f.tools.has('research_public_data'));
@@ -370,7 +371,7 @@ test('bridge rejects upstream-shaped data failed HTTP and oversized BFF response
   finally{globalThis.fetch=original;}
 });
 
-test('all 52 business tool schemas conform to pinned DSH',{skip:!process.env.DSH_SOURCE_ROOT},async()=>{
+test('all registered business tool schemas conform to pinned DSH',{skip:!process.env.DSH_SOURCE_ROOT},async()=>{
   const {assertObjectJsonSchema,assertSupportedJsonSchema,validateJsonSchemaValue}=await import(pathToFileURL(join(process.env.DSH_SOURCE_ROOT,'packages/core/tools/lib/index.js')));
   const f=await fixture();
   for (const toolName of BUSINESS_TOOL_IDS) {
@@ -381,9 +382,12 @@ test('all 52 business tool schemas conform to pinned DSH',{skip:!process.env.DSH
   }
   assert.deepEqual(validateJsonSchemaValue(f.tool.parameters,{dataset:'nav',code:'000001',start_date:'2025-01-01',end_date:'2025-12-31'}),[]);
   assert.deepEqual(validateJsonSchemaValue(f.tool.parameters,{dataset:'holdings',code:'000001',year:2025}),[]);
-  assert.deepEqual(validateJsonSchemaValue(f.tools.get('get_economic_data').parameters,{source:'bea_archive',dataset:'nipa',arguments_json:{params:{table:'T10101'}},datahub_source:'bea_archive'}),[]);
-  assert.deepEqual(validateJsonSchemaValue(f.tools.get('get_financial_data').parameters,{database:'factor_db',table:'daily_factor',columns:['code'],filters:[{column:'bp',operator:'gte',value:0.1}],order_by:[{column:'bp',direction:'desc'}],source:'ext_finance_mcp',datahub_source:'mysql'}),[]);
-  assert.deepEqual(validateJsonSchemaValue(f.tools.get('get_stock_price_indicators').parameters,{assets:['600519.SH'],refresh:true}),[]);
+  assert.deepEqual(validateJsonSchemaValue(f.tools.get('get_economic_series').parameters,{source:'bea_archive',dataset:'nipa',arguments_json:{params:{table:'T10101'}},datahub_source:'bea_archive'}),[]);
+  assert.deepEqual(validateJsonSchemaValue(f.tools.get('query_database_table').parameters,{database:'factor_db',table:'daily_factor',columns:['code'],filters:[{column:'bp',operator:'gte',value:0.1}],order_by:[{column:'bp',direction:'desc'}],source:'mysql'}),[]);
+  assert.deepEqual(validateJsonSchemaValue(f.tools.get('get_stock_quote').parameters,{assets:['600519.SH'],refresh:true}),[]);
+  const constituents = f.tools.get('get_index_constituents').parameters;
+  assert.deepEqual(validateJsonSchemaValue(constituents,{index:'HSCI.HI',page:1,page_size:500}),[]);
+  assert.ok(validateJsonSchemaValue(constituents,{page:1}).length > 0);
 });
 
 test('non-2xx DataHub responses expose only allowlisted stable codes within a small JSON envelope', async () => {

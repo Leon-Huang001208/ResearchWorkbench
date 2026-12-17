@@ -24,6 +24,8 @@
 
 投资大师分国内 9 项和国外 23 项。两类复用原内置能力注册及 DSH 发现，带版本化指令、案例库、引语库和来源资料。历史案例经会话只读资源加载。研究方法默认用文字交付，核对现状时使用本会话已获准的资料或数据来源。
 
+`portfolio-benchmark-deviation` 与 `flows-positioning-analysis` 将 `get_index_constituents` 列为必需工具。使用[港股指数成分](overseas-indices.md)时须核对有效日和分页完整性。国金只提供成员和进出区间，缺少所需历史权重时停止相关计算，不能用当前成分、等权或板块成员替代。
+
 [完整技能分类](manual/pages/reference-skills.md) · [使用示例](manual/pages/guide-skills.md)
 
 八个股市分析 Skill 可在市场、研究框架或事件与政策分类下独立选择。各自接受问题与资料，输出事前情景或盘中更新。额外行情、公告等资料沿用当前会话授权。共享观察记录和模拟用法见[股市分析 Skill 联用](manual/pages/market-analysis-workflows.md)。

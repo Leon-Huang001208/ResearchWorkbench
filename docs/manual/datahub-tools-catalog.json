@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "source_revision": "b58b3c1db2016731da834e0c147b9bde8f63cea6",
+  "source_revision": "77516053fef532f76ee461a06e88d50788927e70",
   "summary": {
     "domains": 10,
-    "tools": 47
+    "tools": 48
   },
   "domains": [
     {
@@ -66,6 +66,7 @@
           "implemented_sources": [
             "akshare",
             "eastmoney_market",
+            "ext_gjresearch",
             "ext_sina",
             "tinysoft",
             "wind"
@@ -76,6 +77,7 @@
             "ext_sina"
           ],
           "credential_sources": [
+            "ext_gjresearch",
             "tinysoft",
             "wind"
           ],
@@ -93,6 +95,7 @@
             "ext_gjresearch",
             "ext_sina",
             "ext_tencent",
+            "global_indices",
             "openbb",
             "tinysoft",
             "wind"
@@ -101,7 +104,8 @@
             "akshare",
             "baostock",
             "ext_sina",
-            "ext_tencent"
+            "ext_tencent",
+            "global_indices"
           ],
           "credential_sources": [
             "ext_finance_mcp",
@@ -118,12 +122,15 @@
           "availability": "available",
           "badge_label": "公开可用",
           "implemented_sources": [
-            "ext_eastmoney"
+            "ext_eastmoney",
+            "ext_gjresearch"
           ],
           "public_sources": [
             "ext_eastmoney"
           ],
-          "credential_sources": [],
+          "credential_sources": [
+            "ext_gjresearch"
+          ],
           "supports_qa": false
         },
         {
@@ -274,20 +281,16 @@
             "baostock",
             "eastmoney_fund",
             "ext_finance_mcp",
-            "ext_gjresearch",
-            "global_indices",
             "tinysoft",
             "wind"
           ],
           "public_sources": [
             "akshare",
             "baostock",
-            "eastmoney_fund",
-            "global_indices"
+            "eastmoney_fund"
           ],
           "credential_sources": [
             "ext_finance_mcp",
-            "ext_gjresearch",
             "tinysoft",
             "wind"
           ],
@@ -313,7 +316,7 @@
       "id": "index_data",
       "name": "指数与板块数据",
       "status": "available",
-      "tool_count": 4,
+      "tool_count": 5,
       "tools": [
         {
           "name": "get_index_quote",
@@ -322,6 +325,7 @@
           "badge_label": "公开可用",
           "implemented_sources": [
             "eastmoney_market",
+            "ext_gjresearch",
             "global_indices",
             "tinysoft",
             "wind"
@@ -331,6 +335,7 @@
             "global_indices"
           ],
           "credential_sources": [
+            "ext_gjresearch",
             "tinysoft",
             "wind"
           ],
@@ -369,12 +374,29 @@
           "availability": "available",
           "badge_label": "公开可用",
           "implemented_sources": [
-            "eastmoney_market"
+            "eastmoney_market",
+            "ext_gjresearch"
           ],
           "public_sources": [
             "eastmoney_market"
           ],
-          "credential_sources": [],
+          "credential_sources": [
+            "ext_gjresearch"
+          ],
+          "supports_qa": false
+        },
+        {
+          "name": "get_index_constituents",
+          "capability": "external_data",
+          "availability": "credential_required",
+          "badge_label": "需配置凭据",
+          "implemented_sources": [
+            "ext_gjresearch"
+          ],
+          "public_sources": [],
+          "credential_sources": [
+            "ext_gjresearch"
+          ],
           "supports_qa": false
         },
         {

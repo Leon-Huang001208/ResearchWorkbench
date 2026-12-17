@@ -4,8 +4,9 @@
  * all market/fundamental/intel data flows through `asset-datahub.mjs`.
  */
 import { createAssetChartController } from './asset-chart.mjs';
-import { createAssetF9Controller } from './asset-f9-view.mjs';
-import { cleanSecurityName, createAssetDataHubController, detectAssetType, lookupCatalogAsset, normalizeAssetSymbol, searchMultiAssetCatalog } from './asset-datahub.mjs';
+import { createAssetF9Controller, tabsForAssetType } from './asset-f9-view.mjs';
+import { overseasMarket } from './asset-format.mjs';
+import { cleanSecurityName, isCnEquitySymbol, createAssetDataHubController, detectAssetType, lookupCatalogAsset, normalizeAssetSymbol, searchMultiAssetCatalog } from './asset-datahub.mjs';
 import { normalizeChipSettings } from './asset-chips.mjs';
 import { normalizeFavorites, normalizeIndicatorSettings, validIndicatorIds } from './asset-indicator-library.mjs';
 import { ASSET_VIEWS, assetHref } from './asset-navigation.mjs';
@@ -124,6 +125,17 @@ function enrichBarsForChips(bars, { profile, holdersSummary, asset = '' } = {}) 
       ...(turnoverRatePct !== null ? { turnover_rate_pct: turnoverRatePct } : {}),
     };
   });
+}
+
+function chartAdjustment(dh, symbol, type) {
+  if (type !== 'stock') return 'none';
+  if (overseasMarket(symbol)) return dh?.klineMeta?.adjustment || 'none';
+  return dh?.klineAdjustment || dh?.klineMeta?.adjustment || 'qfq';
+}
+
+function supportsMinuteBars(type, symbol) {
+  return (['stock', 'index'].includes(type) && isCnEquitySymbol(symbol))
+    || (type === 'etf' && /^(?:5[168][0-9]{4}\.SH|159[0-9]{3}\.SZ)$/i.test(symbol));
 }
 
 function buildTerminalQuote(quote, bars = []) {
@@ -331,7 +343,7 @@ export function createAssetPageBridge({
         out.push({ symbol: sym, name: cleanSecurityName(rawName) || sym, assetType });
       };
       for (const hit of searchMultiAssetCatalog(q, { limit: 6 }) || []) {
-        pushHit(hit.symbol || hit.code, hit.name, hit.assetType || hit.asset_type);
+        pushHit(hit.asset || hit.symbol || hit.code, hit.name, hit.assetType || hit.asset_type);
       }
       if (typeof api.searchAssets === 'function') {
         try {
@@ -452,7 +464,8 @@ export function createAssetPageBridge({
       const dh = activeDataHubSnapshot();
       if (!dh?.symbol) return false;
       const assetType = getState().route.assetType || 'stock';
-      const currentAdj = dh.klineAdjustment || 'qfq';
+      const currentAdj = chartAdjustment(dh, dh.symbol, assetType);
+      if (overseasMarket(dh.symbol) && adjustment && adjustment !== currentAdj) return false;
       if (adjustment && adjustment !== currentAdj && typeof assetDataHub.switchKlineAdjustment === 'function') {
         return assetDataHub.switchKlineAdjustment(dh.symbol, adjustment, { assetType });
       }
@@ -543,7 +556,12 @@ export function createAssetPageBridge({
     syncF9View();
   };
 
-  const handleF9LoadTopic = (topic, options) => assetDataHub.loadTopic?.(topic, options);
+  const handleF9LoadTopic = (topic, options) => {
+    const dh = activeDataHubSnapshot();
+    if (dh?.assetType === 'stock' && overseasMarket(dh.symbol)
+      && ['capital', 'holders', 'pit'].includes(topic)) return Promise.resolve(false);
+    return assetDataHub.loadTopic?.(topic, options);
+  };
 
   const handleF9LoadMore = (topic) => {
     if (topic === 'announcements') return assetDataHub.loadMoreAnnouncements?.();
@@ -616,11 +634,16 @@ export function createAssetPageBridge({
     const route = getState().route;
     const sym = normalizeAssetSymbol(route?.asset || assetDataHub.state.symbol || '');
     if (!sym) return null;
+    const snapshot = activeDataHubSnapshot();
+    const overseas = overseasMarket(sym);
+    const validTabs = tabsForAssetType(snapshot?.assetType || route?.assetType || 'stock', sym);
+    if (overseas && !validTabs.some(tab => tab.id === reactF9State.activeTab)) reactF9State.activeTab = 'overview';
+    if (overseas) reactF9State.resonanceOpen = false;
     return {
       mode: reactF9State.mode,
       activeTab: reactF9State.activeTab,
       resonanceOpen: reactF9State.resonanceOpen,
-      snapshot: activeDataHubSnapshot(),
+      snapshot,
       watchlists: personalState.watchlists || [],
       onModeChange: (nextMode) => {
         reactF9State.mode = nextMode === 'f9' ? 'f9' : 'f5';
@@ -790,7 +813,8 @@ export function createAssetPageBridge({
       : isMinuteK
         ? 'kline'
         : dh?.chartMode || (['fund', 'etf', 'bond', 'commodity'].includes(assetType) ? 'line' : 'kline');
-    const hideChipPanel = assetType !== 'stock' || isTimeshare || isMinuteK;
+    const overseas = overseasMarket(resolvedAsset);
+    const hideChipPanel = !isCnEquitySymbol(resolvedAsset) || assetType !== 'stock' || isTimeshare || isMinuteK;
     const dhQuote = dh?.quote || null;
     const bars = Array.isArray(enrichedRows) ? enrichedRows : dh?.klineRows || emptyAssetHistory;
     let firstDate = null;
@@ -812,14 +836,9 @@ export function createAssetPageBridge({
         chipInputsComplete = false;
       }
     }
-    const upper = resolvedAsset.toUpperCase();
     const currency =
-      dhQuote?.currency ||
-      (upper.endsWith('.HK') || ['HSI', 'HSTECH', 'HSCEI'].includes(upper)
-        ? 'HKD'
-        : upper.endsWith('.US') || ['DJI', 'NASDAQ', 'SP500'].includes(upper)
-          ? 'USD'
-          : 'CNY');
+      dhQuote?.currency || dh?.klineMeta?.currency ||
+      (overseas ? '' : 'CNY');
     const priceField =
       assetType === 'index'
         ? { unit: '点', currency }
@@ -834,12 +853,9 @@ export function createAssetPageBridge({
     const scannedRanges = firstDate && lastDate
       ? [{ start_date: firstDate, end_date: lastDate }]
       : [];
-    const currentAdjustment = assetType === 'stock' ? (dh?.klineAdjustment || dh?.klineMeta?.adjustment || 'qfq') : 'none';
+    const currentAdjustment = chartAdjustment(dh, resolvedAsset, assetType);
     const canonicalVersion = `datahub-${isTimeshare ? 'ts' : isMinuteK ? activePeriod : 'daily'}-v1:${assetType}:${currentAdjustment}`;
-    const supportsIntraday =
-      assetType === 'stock'
-      || (assetType === 'index' && /\.(SH|SZ|BJ)$/i.test(resolvedAsset))
-      || (assetType === 'etf' && /^(?:5[168][0-9]{4}\.SH|159[0-9]{3}\.SZ)$/i.test(resolvedAsset));
+    const supportsIntraday = supportsMinuteBars(assetType, resolvedAsset);
     const showEventMarkers = klineOverlays.event_markers && !isTimeshare && !isMinuteK;
     const showVolumeAnomaly = klineOverlays.volume_anomaly && !isTimeshare;
     const showPlatformBreakout = klineOverlays.platform_breakout && !isTimeshare && !isMinuteK;
@@ -870,7 +886,8 @@ export function createAssetPageBridge({
       frequency: isMinuteK ? 'minute' : 'daily',
       minute_k: isMinuteK,
       supportsIntraday,
-      activePeriod,
+      supportsAdjustment: !overseas,
+      activePeriod: overseas ? '' : activePeriod,
       multidayCount: dh?.multidayCount || 1,
       chartLoading,
       intradayLoading: Boolean(dh?.intradayLoading),
@@ -903,7 +920,7 @@ export function createAssetPageBridge({
       canLoadHistory: !isTimeshare && Boolean(bars.length || dh?.klineRows?.length),
       historyPaging: isMinuteK || isTimeshare ? 'none' : 'datahub',
       defaultVisibleBars: isMinuteK ? 120 : computeEightMonthVisibleBars(bars),
-      floatShares: deriveShareBasis(dh?.profile, dh?.holdersSummary) || null,
+      floatShares: overseas ? null : deriveShareBasis(dh?.profile, dh?.holdersSummary) || null,
       lockPriceDomainToCandles: true,
       resetToLatestOnLeave: true,
       showF9Trigger: false,
@@ -943,7 +960,7 @@ export function createAssetPageBridge({
         low: priceField,
         close: priceField,
         vwap: priceField,
-        volume: { unit: '股' },
+        volume: { unit: overseas ? dhQuote?.volumeUnit || '' : '股' },
         amount: amountField,
         ...(hasTurnover ? { turnover_rate_pct: { unit: '%' } } : {}),
       },
@@ -955,11 +972,8 @@ export function createAssetPageBridge({
     const dh = activeDataHubSnapshot();
     const resolvedAsset = normalizeAssetSymbol(route.asset || dh?.symbol || assetDataHub.state.symbol || '');
     const resolvedType = detectAssetType(resolvedAsset, dh?.assetType || route.assetType || 'stock');
-    const currentAdjustment = dh?.klineAdjustment || dh?.klineMeta?.adjustment || 'qfq';
-    const supportsIntraday =
-      resolvedType === 'stock'
-      || (resolvedType === 'index' && /\.(SH|SZ|BJ)$/i.test(resolvedAsset))
-      || (resolvedType === 'etf' && /^(?:5[168][0-9]{4}\.SH|159[0-9]{3}\.SZ)$/i.test(resolvedAsset));
+    const currentAdjustment = chartAdjustment(dh, resolvedAsset, resolvedType);
+    const supportsIntraday = supportsMinuteBars(resolvedType, resolvedAsset);
     const activePeriod = supportsIntraday ? (dh?.activePeriod || 'day') : 'day';
     const isTimeshare = supportsIntraday && (activePeriod === 'timeshare' || activePeriod === 'multiday');
     const isMinuteK = supportsIntraday && ['1m', '5m', '15m', '30m', '60m', '120m'].includes(activePeriod);
@@ -973,6 +987,9 @@ export function createAssetPageBridge({
       timeshareTimeline = dh?.activeTimeshareTimeline || null;
     } else if (isMinuteK) {
       rawRows = Array.isArray(dh?.activeMinuteRows) && dh.activeMinuteRows.length ? dh.activeMinuteRows : emptyAssetHistory;
+      rows = rawRows;
+    } else if (overseasMarket(resolvedAsset)) {
+      // Preserve the source daily series without an A-share live or chip overlay.
       rows = rawRows;
     } else {
       const mergedRawRows = rawRows.length ? appendLiveQuoteBar(rawRows, dh?.quote, resolvedAsset, currentAdjustment) : emptyAssetHistory;
@@ -1020,6 +1037,7 @@ export function createAssetPageBridge({
       benchmarkBars: metadata.benchmark?.bars?.length || 0,
       benchmarkLoading: Boolean(metadata.benchmark?.loading),
       benchmarkError: metadata.benchmark?.error || '',
+      currency: metadata.currency,
       accountIdentity: metadata.accountIdentity,
       historySource: metadata.historySource,
       panels: personalState.preferences?.panels,
@@ -1066,9 +1084,9 @@ export function createAssetPageBridge({
         : upper.endsWith('.BJ')
           ? 'BSE CNY'
           : upper.endsWith('.HK')
-            ? 'HKEX HKD'
+            ? 'HKEX'
             : upper.endsWith('.US')
-              ? 'US USD'
+              ? 'US'
               : '';
     if (titleText) stamp.dataset.railName = titleText;
     else delete stamp.dataset.railName;
@@ -1117,7 +1135,7 @@ export function createAssetPageBridge({
     }
 
     const ext = sym ? assetDataHub.state.watchlistExtended?.[sym] || null : null;
-    if (sym && !ext?.total_market_cap && !extendedRequestedSymbols.has(sym) && typeof assetDataHub.loadWatchlistExtendedMetrics === 'function') {
+    if (isCnEquitySymbol(sym) && !ext?.total_market_cap && !extendedRequestedSymbols.has(sym) && typeof assetDataHub.loadWatchlistExtendedMetrics === 'function') {
       extendedRequestedSymbols.add(sym);
       void assetDataHub.loadWatchlistExtendedMetrics([sym], {
         needMarketSnapshot: true,
@@ -1135,7 +1153,7 @@ export function createAssetPageBridge({
     const isDual = railLayoutPref === 'dual' && wide;
 
     // Dual mode shows capital + news/announcements inline; prefetch silently once per symbol (non-TinySoft endpoints).
-    if (isDual && sym && !dualPrefetchedSymbols.has(sym) && typeof assetDataHub.loadTopic === 'function') {
+    if (isDual && isCnEquitySymbol(sym) && !dualPrefetchedSymbols.has(sym) && typeof assetDataHub.loadTopic === 'function') {
       dualPrefetchedSymbols.add(sym);
       const runDualPrefetch = () => {
         if (!isAssetPage()) return;
@@ -1271,7 +1289,7 @@ export function createAssetPageBridge({
     if (!['basic', 'capital', 'news'].includes(nextTab)) return;
     railActiveTab = nextTab;
     const dh = activeDataHubSnapshot();
-    if (nextTab === 'capital' && !dh?.loadedTopics?.capital && typeof assetDataHub.loadTopic === 'function') {
+    if (nextTab === 'capital' && isCnEquitySymbol(dh?.symbol) && !dh?.loadedTopics?.capital && typeof assetDataHub.loadTopic === 'function') {
       railLoadingTab = 'capital';
       render();
       void Promise.resolve(assetDataHub.loadTopic('capital')).finally(() => {
@@ -1502,7 +1520,14 @@ export function createAssetPageBridge({
     return true;
   }
 
-  function cancel() {
+  function cancel(nextRoute) {
+    const current = getState().route;
+    const nextSymbol = normalizeAssetSymbol(nextRoute?.asset || '');
+    if (reactF9State.mode === 'f9' && current?.page === 'assets' && current.asset &&
+        nextRoute?.page === 'assets' && nextSymbol && nextSymbol !== normalizeAssetSymbol(current.asset) &&
+        !valuationSymbol(nextRoute) && !pendingF9Request) {
+      pendingF9Request = { symbol: nextSymbol, tab: reactF9State.activeTab, ts: Date.now() };
+    }
     hideF9View();
     assetChart.cancel();
     assetDataHub.cancel();
@@ -1576,7 +1601,7 @@ export function createAssetPageBridge({
             page.querySelector?.('.rwb-wr-body.is-single .rwb-wr-pane')?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
           }
         };
-        if (nextTab === 'capital' && !dh?.loadedTopics?.capital && typeof assetDataHub.loadTopic === 'function') {
+        if (nextTab === 'capital' && isCnEquitySymbol(dh?.symbol) && !dh?.loadedTopics?.capital && typeof assetDataHub.loadTopic === 'function') {
           railLoadingTab = 'capital';
           syncAndRevealTab();
           void Promise.resolve(assetDataHub.loadTopic('capital')).finally(() => {

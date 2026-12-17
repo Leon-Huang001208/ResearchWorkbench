@@ -1,27 +1,27 @@
-**数据工具（DataHub Tools）**是 Research Workbench 的统一金融数据契约底座：**HTTP API**（`GET /api/research/data/tools`、`POST /api/research/data/tools/{tool_name}/execute`）、**入站 MCP**（`/mcp`）、**内部 DSH Agent**（`runtime/public-data.mjs` + `datahub-tools-schema.json`）与 **`./rwb data` CLI**（`app/cli/commands/data.py`）四条通道共用同一套 **10 个业务域共 47 个业务工具**契约（`rwb.business_directory.v1`）；另有 **10 个 `rwb_*` MCP 协议配套工具**用于入站 MCP 的只读材料发现、目录浏览、按需 Schema 查询、工具执行、快照读取、状态查询与取消。
+**数据工具（DataHub Tools）**是 Research Workbench 的统一金融数据契约底座：**HTTP API**（`GET /api/research/data/tools`、`POST /api/research/data/tools/{tool_name}/execute`）、**入站 MCP**（`/mcp`）、**内部 DSH Agent**（`runtime/public-data.mjs` + `datahub-tools-schema.json`）与 **`./rwb data` CLI**（`app/cli/commands/data.py`）四条通道共用同一套 **10 个业务域共 48 个业务工具**契约（`rwb.business_directory.v1`）；另有 **10 个 `rwb_*` MCP 协议配套工具**用于入站 MCP 的只读材料发现、目录浏览、按需 Schema 查询、工具执行、快照读取、状态查询与取消。
 
 按任务选择入口：
 
 - **读取已授权冻结材料（MCP `rwb.read`）**。持有基础只读权限时，使用 `rwb_capabilities_list`、`rwb_datasets_list`、`rwb_dataset_read`、`rwb_source_read` 读取批准共享的数据行、清单或原文（不触发外部数据源调用）。操作见[连接 MCP 客户端并读取已授权资料](../../../outputs/research-web-architecture/guide-mcp.html)。
-- **发起新的数据查询（四通道统一 47 工具）**。按 10 个业务域（Wind 核心 7 域 + 3 个扩展域）选择对应工具：
+- **发起新的数据查询（四通道统一 48 工具）**。按 10 个业务域（Wind 核心 7 域 + 3 个扩展域）选择对应工具：
   - **HTTP API**：调用 `POST /api/research/data/tools/{tool_name}/execute` 直接提交并取得冻结结果与 `rows`。
   - **MCP `/mcp`**：提交业务工具后保存返回的查询 `id`，再调用 `rwb_datahub_status(query_id=id)` 读取状态、分页与冻结快照，或用 `rwb_datahub_catalog` / `rwb_datahub_browse_domains` 查看当前账号可调用来源与可用性，用 `rwb_datahub_cancel(query_id=id)` 取消在途查询。
-  - **内部 DSH Agent（研究会话 / QA）**：研究运行时直接通过 `app/research_web/runtime/datahub-tools-schema.json`（由 `task_contracts.py::dsh_schema_document` 导出且不含 `$defs`/`anyOf`）注册全部 47 个规范工具并经 `POST /api/research/internal/data/business-query` 执行；带业务 `source` 字段的工具自动通过 `datahub_source` 区分目录路由覆盖。
+  - **内部 DSH Agent（研究会话 / QA）**：研究运行时直接通过 `app/research_web/runtime/datahub-tools-schema.json`（由 `task_contracts.py::dsh_schema_document` 导出且不含 `$defs`/`anyOf`）注册全部 48 个规范工具并经 `POST /api/research/internal/data/business-query` 执行；带业务 `source` 字段的工具自动通过 `datahub_source` 区分目录路由覆盖。
   - **`./rwb data` CLI**：无需启动 Web 服务，在终端通过 `./rwb data domains|tools|describe|run|catalog` 进程内直接执行（快照写入隔离 `datahub_system/cli/` 作用域）。
 
-所有历史重复壳工具、`qa_only`/`planned` 空壳工具及厂商前缀工具均已统一收口。每个业务工具的静态可用性（`available` 31 项、`credential_required` 16 项、`qa_only` 0 项、`planned` 0 项）由源码 `app/research_web/datahub/task_contracts.py` 与 `catalog.py` 自动派生，当前实例实际权限仍以 `tools/list`、`GET /api/research/data/tools` 与 `./rwb data catalog --json` 返回为准。
+所有历史重复壳工具、`qa_only`/`planned` 空壳工具及厂商前缀工具均已统一收口。每个业务工具的静态可用性（`available` 31 项、`credential_required` 17 项、`qa_only` 0 项、`planned` 0 项）由源码 `app/research_web/datahub/task_contracts.py` 与 `catalog.py` 自动派生，当前实例实际权限仍以 `tools/list`、`GET /api/research/data/tools` 与 `./rwb data catalog --json` 返回为准。
 
 ## `stock_data` · 股票数据
 
-状态：`available` · 跨资产代码检索、交易日历及 A 股/港美股行情快照、日/分/复权 K 线、公司档案、财务、股东事件、资金两融、涨停龙虎榜、卖方一致预期与风险度量。（9 项 `available`，2 项 `credential_required`）。
+状态：`available` · 按市场检索股票，查询港美股不复权日线和授权财报。分钟、复权、两融和龙虎榜等能力按具体工具与市场区分。（9 项 `available`，2 项 `credential_required`）。
 
 | 工具 | 一句话用途 |
 | --- | --- |
-| `search_assets` | 按名称、代码、交易所或板块检索沪深京股票身份与股票池，或按 asset_type='futures'/'options' 搜索期货与期权合约。 |
-| `get_trading_calendar` | 查询权威已发布的开市与休市日期，未知日历不能推断。 |
-| `get_stock_quote` | 获取沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。 |
+| `search_assets` | 按名称或代码检索沪深京、港美股票及指数，交易所与板块筛选仅限境内股票池，或按 asset_type='futures'/'options' 搜索期货与期权合约。 |
+| `get_trading_calendar` | 查询境内已发布的交易日历。港美交易日历尚未核验。 |
+| `get_stock_quote` | 获取港美股最近可得的收盘快照或沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。 |
 | `get_stock_kline` | 获取沪深 A 股（支持 none/qfq/hfq）、港股或美股历史日 K 线，及新浪/腾讯近端日线样本。 |
-| `get_stock_profile` | 获取上市公司基本档案、上市板块与东财 F10 概况及经营要点。 |
+| `get_stock_profile` | 获取境内及港美上市公司档案，经营要点仅限境内。 |
 | `get_stock_financials` | 获取 A 股、港股或美股财务报表、多期指标及东财沪深 A 股主要财务指标分页。 |
 | `get_stock_holders_events` | 获取股东户数及历史变化、最新/历史前十大股东，以及停复牌、分红送转等公司事件。 |
 | `get_stock_flow_margin` | 获取沪深个股资金流向（fund_flow）与融资融券（margin_trading），窗口少于 60 天。 |
@@ -35,8 +35,8 @@
 search_assets(
     request_id: str,
     query: str | None = None,
-    asset_type: Literal['stock', 'futures', 'options', 'all'] = 'stock',
-    market: Literal['CN'] = 'CN',
+    asset_type: Literal['stock', 'index', 'futures', 'options', 'all'] = 'stock',
+    market: Literal['CN', 'HK', 'US', 'ALL'] = 'CN',
     exchange: str | None = None,
     board: Optional[Literal['all', 'main', 'chinext', 'star', 'bse']] = None,
     underlying: str | None = None,
@@ -44,7 +44,7 @@ search_assets(
 ) -> dict
 ```
 
-按名称、代码、交易所或板块检索沪深京股票身份与股票池，或按 asset_type='futures'/'options' 搜索期货与期权合约。 具体数据源与凭据约束见下方「底层已接入数据源」。
+按名称或代码检索沪深京、港美股票及指数，交易所与板块筛选仅限境内股票池，或按 asset_type='futures'/'options' 搜索期货与期权合约。 具体数据源与凭据约束见下方「底层已接入数据源」。
 
 #### 输入参数（search_assets）
 
@@ -52,8 +52,8 @@ search_assets(
 | --- | --- | --- | --- | --- |
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
 | `query` | `string \| null` | 可选，默认 `None` | `str \| None` | 证券代码或名称关键字。 |
-| `asset_type` | `string` | 可选，默认 `'stock'` | `Literal['stock', 'futures', 'options', 'all']` | 资产类别：stock（沪深京A股）、futures（期货合约）、options（期权合约）或 all。 |
-| `market` | `string` | 可选，默认 `'CN'` | `Literal['CN']` | `market` 查询参数。 |
+| `asset_type` | `string` | 可选，默认 `'stock'` | `Literal['stock', 'index', 'futures', 'options', 'all']` | 资产类别：stock（股票）、index（指数）、futures（期货合约）、options（期权合约）或 all。 |
+| `market` | `string` | 可选，默认 `'CN'` | `Literal['CN', 'HK', 'US', 'ALL']` | 默认 CN，港股 HK、美股 US，跨市场搜索传 ALL。 |
 | `exchange` | `string \| null` | 可选，默认 `None` | `str \| None` | 交易所筛选：股票支持 ALL/SH/SZ/BJ，衍生品支持 CFFEX/SHFE/DCE/CZCE/INE/GFEX。 |
 | `board` | `string` | 可选，默认 `None` | `Optional[Literal['all', 'main', 'chinext', 'star', 'bse']]` | 股票板块筛选（all/main/chinext/star/bse）。 |
 | `underlying` | `string \| null` | 可选，默认 `None` | `str \| None` | 衍生品标的品种代码。 |
@@ -88,7 +88,7 @@ search_assets(
 | 1 | `akshare` | 免凭据（`available`） | 公开聚合库；上游口径与可用性可能变化。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 2 | `baostock` | 免凭据（`available`） | 原始日线、目录/日历及季度末盈利能力快照；不推定单季流量、归母口径或历史修订完整。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 3 | `eastmoney_market` | 免凭据（`available`） | 沪深北 A 股全市场报价、行业/概念板块、成分股、板块资金流与交易日历公开适配器。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
-| 4 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 通过 Streamable HTTP MCP 访问港股、中债与可转债、期货与期权衍生品、财联社历史新闻、国内研报全文及外资研报摘要。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 4 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 港美证券与指数目录，按市场和资产类型筛选 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 | 5 | `ext_global_commodity` | 免凭据（`available`） | 免密钥读取世界银行大宗商品价格、EIA/OPEC/USDA/CFTC 公开库存与供需指标。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 6 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 
@@ -99,20 +99,20 @@ search_assets(
 ```python
 get_trading_calendar(
     request_id: str,
-    market: Literal['CN'] = 'CN',
+    market: Literal['CN', 'HK', 'US'] = 'CN',
     start_date: str,
     end_date: str,
 ) -> dict
 ```
 
-查询权威已发布的开市与休市日期，未知日历不能推断。 具体数据源与凭据约束见下方「底层已接入数据源」。
+查询境内已发布的交易日历。港美交易日历尚未核验。 具体数据源与凭据约束见下方「底层已接入数据源」。
 
 #### 输入参数（get_trading_calendar）
 
 | 参数名 | 类型 | 必填 / 默认值 | 输入格式与约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
-| `market` | `string` | 可选，默认 `'CN'` | `Literal['CN']` | `market` 查询参数。 |
+| `market` | `string` | 可选，默认 `'CN'` | `Literal['CN', 'HK', 'US']` | HK、US 目前返回 `overseas_calendar_unverified`（422）。 |
 | `start_date` | `string` | 必填 | `str` | `start_date` 查询参数。 |
 | `end_date` | `string` | 必填 | `str` | `end_date` 查询参数。 |
 
@@ -169,14 +169,14 @@ get_stock_quote(
 ) -> dict
 ```
 
-获取沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。 具体数据源与凭据约束见下方「底层已接入数据源」。
+获取港美股最近可得的收盘快照或沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。 具体数据源与凭据约束见下方「底层已接入数据源」。
 
 #### 输入参数（get_stock_quote）
 
 | 参数名 | 类型 | 必填 / 默认值 | 输入格式与约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
-| `assets` | `array` | 可选，默认 `None` | `list[str] \| None` | 最多 20 只沪深股票代码。 |
+| `assets` | `array` | 可选，默认 `None` | `list[str] \| None` | 最多 20 只同市场股票。港美股限 snapshot，逐只核对 trade_date，realtime 为 false。 |
 | `windcode` | `string \| null` | 可选，默认 `None` | `str \| None` | `windcode` 查询参数。 |
 | `indexes` | `array` | 可选，默认 `None` | `str \| list[str] \| None` | 截面指标列表（与 fields 等效）。 |
 | `begin` | `string \| null` | 可选，默认 `None` | `str \| None` | 分时起始时间（传 begin/end 取分钟线）。 |
@@ -221,9 +221,10 @@ get_stock_quote(
 | --- | --- | --- | --- | --- | --- |
 | 1 | `akshare` | 免凭据（`available`） | 公开聚合库；上游口径与可用性可能变化。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 2 | `eastmoney_market` | 免凭据（`available`） | 沪深北 A 股全市场报价、行业/概念板块、成分股、板块资金流与交易日历公开适配器。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
-| 3 | `ext_sina` | 免凭据（`available`） | 股票期货现货行情、黄金K线、基金估值、热点新闻 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
-| 4 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 5 | `wind` | 需配置凭据（`credential_required`，`terminal`） | 专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 3 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 港美个股最近可得收盘，非实时行情 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 4 | `ext_sina` | 免凭据（`available`） | 股票期货现货行情、黄金K线、基金估值、热点新闻 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
+| 5 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 6 | `wind` | 需配置凭据（`credential_required`，`terminal`） | 专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 
 ---
 
@@ -241,6 +242,7 @@ get_stock_kline(
     frequency: Literal['daily'] = 'daily',
     period: str | None = None,
     adjustment: Literal['none', 'qfq', 'hfq'] = 'none',
+    price_source: Literal['auto', 'ext_gjresearch', 'global_indices', 'nasdaq', 'cboe'] = 'auto',
     aftime: Optional[Literal['0', '1']] = None,
     issusp: Optional[Literal['0', '1']] = None,
     afdate: str | None = None,
@@ -264,6 +266,7 @@ get_stock_kline(
 | `frequency` | `string` | 可选，默认 `'daily'` | `Literal['daily']` | `frequency` 查询参数。 |
 | `period` | `string \| null` | 可选，默认 `None` | `str \| None` | 周期代码，如 1/3/5/6/7/10/11/12。 |
 | `adjustment` | `string` | 可选，默认 `'none'` | `Literal['none', 'qfq', 'hfq']` | 仅 history 使用：none 不复权 / qfq 前复权 / hfq 后复权。 |
+| `price_source` | `string` | 可选，默认 `'auto'` | `Literal['auto', 'ext_gjresearch', 'global_indices', 'nasdaq', 'cboe']` | 港美股仅支持 history 不复权日线。自动按国金、腾讯顺序选源。指定来源不回退，nasdaq 和 cboe 仅限美股，经 OpenBB。 |
 | `aftime` | `string` | 可选，默认 `None` | `Optional[Literal['0', '1']]` | `aftime` 查询参数。 |
 | `issusp` | `string` | 可选，默认 `None` | `Optional[Literal['0', '1']]` | `issusp` 查询参数。 |
 | `afdate` | `string \| null` | 可选，默认 `None` | `str \| None` | `afdate` 查询参数。 |
@@ -300,12 +303,13 @@ get_stock_kline(
 | 1 | `akshare` | 免凭据（`available`） | 公开聚合库；上游口径与可用性可能变化。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 2 | `baostock` | 免凭据（`available`） | 原始日线、目录/日历及季度末盈利能力快照；不推定单季流量、归母口径或历史修订完整。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 3 | `ext_finance_mcp` | 需配置凭据（`credential_required`，`api_key`） | 复用一份客户端令牌访问 Alpha派、岗底斯、DM、iFinD、财汇、携宁知丘、进门财经和通联；先查来源和原生工具参数，再查询数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 4 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 通过 Streamable HTTP MCP 访问港股、中债与可转债、期货与期权衍生品、财联社历史新闻、国内研报全文及外资研报摘要。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 4 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 港美股不复权日线 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 | 5 | `ext_sina` | 免凭据（`available`） | 股票期货现货行情、黄金K线、基金估值、热点新闻 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 6 | `ext_tencent` | 免凭据（`available`） | 股票、指数快照、分时、复权K线 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
-| 7 | `openbb` | 需配置凭据（`credential_required`，`none`） | 可选 SDK，独立解释器子进程执行；当前仅固定美股日线，经第三方 provider 转发。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 8 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 9 | `wind` | 需配置凭据（`credential_required`，`terminal`） | 专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 7 | `global_indices` | 免凭据 | 腾讯港美个股不复权日线 | 开高低收及成交量 | 报价延迟，成交量单位待核。 |
+| 8 | `openbb` | 需配置独立解释器 | 可选 SDK，独立解释器子进程执行；提供美股日线、三表及财务比率。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 9 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 10 | `wind` | 需配置凭据（`credential_required`，`terminal`） | 专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 
 ---
 
@@ -320,7 +324,7 @@ get_stock_profile(
 ) -> dict
 ```
 
-获取上市公司基本档案、上市板块与东财 F10 概况及经营要点。 具体数据源与凭据约束见下方「底层已接入数据源」。
+获取境内及港美上市公司档案，经营要点仅限境内。 具体数据源与凭据约束见下方「底层已接入数据源」。
 
 #### 输入参数（get_stock_profile）
 
@@ -329,7 +333,7 @@ get_stock_profile(
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
 | `asset` | `string \| null` | 可选，默认 `None` | `str \| None` | `asset` 查询参数。 |
 | `windcode` | `string \| null` | 可选，默认 `None` | `str \| None` | `windcode` 查询参数。 |
-| `dataset` | `string` | 可选，默认 `'profile'` | `Literal['profile', 'operations']` | profile=东财 F10 公司概况；operations=经营要点。 |
+| `dataset` | `string` | 可选，默认 `'profile'` | `Literal['profile', 'operations']` | 港美股仅支持 profile，走国金。境内可选东财 F10 概况与经营要点。 |
 
 #### 返回字段（get_stock_profile）
 
@@ -358,6 +362,7 @@ get_stock_profile(
 | 优先级 | 来源 ID | 凭据 / 依赖 | 覆盖范围 | 实际提供的字段 | 已知限制 |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `ext_eastmoney` | 免凭据（`available`） | 基金估值净值持仓、行情、财报、宏观发布、快讯、研报 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
+| 2 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 港美上市公司基本资料 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 
 ---
 
@@ -386,9 +391,9 @@ get_stock_financials(
 | `asset` | `string \| null` | 可选，默认 `None` | `str \| None` | `asset` 查询参数。 |
 | `windcode` | `string \| null` | 可选，默认 `None` | `str \| None` | `windcode` 查询参数。 |
 | `dataset` | `string` | 可选，默认 `'summary'` | `Literal['summary', 'income_statement', 'balance_sheet', 'profitability', 'cash_flow', 'ratios', 'financial_highlights', 'indicators']` | financial_highlights 为东财沪深 A 股主要指标原生分页；indicators 为多期财务指标。 |
-| `periods` | `integer \| null` | 可选，默认 `None` | `list[str] \| int \| None` | financial_highlights 禁传。 |
+| `periods` | `array \| integer \| null` | 可选，默认 `None` | `list[str] \| int \| None` | 港美股传 1 至 20 的整数，financial_highlights 禁传。 |
 | `period` | `string` | 可选，默认 `'annual'` | `Literal['annual', 'quarter']` | financial_highlights 禁传；美股默认 annual。 |
-| `statements` | `array` | 可选，默认 `None` | `list[str] \| None` | 可选显式财务报表列表。 |
+| `statements` | `array` | 可选，默认 `None` | `list[str] \| None` | 港美股每次限一张表，仅 dataset=summary 时可显式传入。港股走国金，美股经 OpenBB 的 Nasdaq，建议明确指定 income_statement、balance_sheet、cash_flow 或 ratios。 |
 | `page` | `integer \| null` | 可选，默认 `None` | `int \| None` | 仅 financial_highlights 可传，默认 1。 |
 
 #### 返回字段（get_stock_financials）
@@ -421,9 +426,9 @@ get_stock_financials(
 | 1 | `akshare` | 免凭据（`available`） | 公开聚合库；上游口径与可用性可能变化。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 2 | `baostock` | 免凭据（`available`） | 原始日线、目录/日历及季度末盈利能力快照；不推定单季流量、归母口径或历史修订完整。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 3 | `ext_eastmoney` | 免凭据（`available`） | 基金估值净值持仓、行情、财报、宏观发布、快讯、研报 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
-| 4 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 通过 Streamable HTTP MCP 访问港股、中债与可转债、期货与期权衍生品、财联社历史新闻、国内研报全文及外资研报摘要。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 4 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 港股三表和财务指标 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 | 5 | `ext_sec_edgar` | 免凭据（`available`） | 免密钥读取美国上市公司 10-K/10-Q/8-K 申报列表、XBRL 公司财务事实及 13F 机构持仓。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
-| 6 | `openbb` | 需配置凭据（`credential_required`，`none`） | 可选 SDK，独立解释器子进程执行；当前仅固定美股日线，经第三方 provider 转发。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 6 | `openbb` | 需配置独立解释器 | 可选 SDK，独立解释器子进程执行；提供美股日线、三表及财务比率。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 | 7 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 | 8 | `wind` | 需配置凭据（`credential_required`，`terminal`） | 专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 
@@ -858,10 +863,8 @@ get_fund_kline(
 | 2 | `baostock` | 免凭据（`available`） | 原始日线、目录/日历及季度末盈利能力快照；不推定单季流量、归母口径或历史修订完整。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 3 | `eastmoney_fund` | 免凭据（`available`） | 净值、基本资料、分红与已披露持仓已完成按需适配。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 4 | `ext_finance_mcp` | 需配置凭据（`credential_required`，`api_key`） | 复用一份客户端令牌访问 Alpha派、岗底斯、DM、iFinD、财汇、携宁知丘、进门财经和通联；先查来源和原生工具参数，再查询数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 5 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 通过 Streamable HTTP MCP 访问港股、中债与可转债、期货与期权衍生品、财联社历史新闻、国内研报全文及外资研报摘要。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 6 | `global_indices` | 免凭据（`available`） | 腾讯财经公开九大全球市场价格指数报价与不复权日线适配器。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
-| 7 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 8 | `wind` | 需配置凭据（`credential_required`，`terminal`） | 专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 5 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 6 | `wind` | 需配置凭据（`credential_required`，`terminal`） | 专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 
 ---
 
@@ -929,13 +932,14 @@ get_fund_detail(
 
 ## `index_data` · 指数与板块数据
 
-状态：`available` · 沪深及全球指数最新快照/集合看板/分时、历史日 K 线、行业/概念板块列表与成分/资金流，以及沪深行业分类映射。（4 项 `available`，0 项 `credential_required`）。
+状态：`available` · 境内指数、板块、行业分类及部分境外指数行情。可映射港指支持国金成分和调整区间，暂无权重。仅有目录身份的指数不保证提供行情。（4 项 `available`，1 项 `credential_required`）。
 
 | 工具 | 一句话用途 |
 | --- | --- |
 | `get_index_quote` | 获取沪深/全球单个指数最新快照、沪深指数分时（begin/end），或 core-v1/terminal-v2/global-v1 指数看板集合。 |
 | `get_index_kline` | 获取单个沪深指数或全球指数不复权历史日 K 线。 |
 | `get_index_profile` | 获取指数档案、东财行业/概念板块列表（boards）、板块成分股（members）及板块资金流向（flows）。 |
+| `get_index_constituents` | 分页查询获授权的指数成分，按来源标示生效区间与权重缺口。 |
 | `get_industry_classification` | 获取采用新浪分类的沪深行业分组原生列表。 |
 
 ### get_index_quote
@@ -962,7 +966,7 @@ get_index_quote(
 | 参数名 | 类型 | 必填 / 默认值 | 输入格式与约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
-| `index` | `string \| null` | 可选，默认 `None` | `str \| None` | 沪深指数（000/93.SH、399.SZ）或全球指数代码（SSE/SP500/HSI/HSTECH）。 |
+| `index` | `string \| null` | 可选，默认 `None` | `str \| None` | 沪深指数或全球代码（如 HSI、SP500）。目录代码 .HI/.GI 按单个指数提交，受来源实际映射及授权限制。 |
 | `windcode` | `string \| null` | 可选，默认 `None` | `str \| None` | `windcode` 查询参数。 |
 | `assets` | `array` | 可选，默认 `None` | `list[str] \| None` | `assets` 查询参数。 |
 | `index_set` | `string` | 可选，默认 `None` | `Optional[Literal['core-v1', 'terminal-v2', 'global-v1']]` | 批量指数看板集合（core-v1/terminal-v2/global-v1）。 |
@@ -998,9 +1002,10 @@ get_index_quote(
 | 优先级 | 来源 ID | 凭据 / 依赖 | 覆盖范围 | 实际提供的字段 | 已知限制 |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `eastmoney_market` | 免凭据（`available`） | 沪深北 A 股全市场报价、行业/概念板块、成分股、板块资金流与交易日历公开适配器。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
-| 2 | `global_indices` | 免凭据（`available`） | 腾讯财经公开九大全球市场价格指数报价与不复权日线适配器。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
-| 3 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 4 | `wind` | 需配置凭据（`credential_required`，`terminal`） | 专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 2 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 香港指数报价，按映射核实日期 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 3 | `global_indices` | 免凭据（`available`） | 腾讯财经公开九大全球市场价格指数报价与不复权日线适配器。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
+| 4 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 5 | `wind` | 需配置凭据（`credential_required`，`terminal`） | 专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 
 ---
 
@@ -1031,7 +1036,7 @@ get_index_kline(
 | 参数名 | 类型 | 必填 / 默认值 | 输入格式与约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
-| `index` | `string \| null` | 可选，默认 `None` | `str \| None` | 沪深指数或全球指数代码，如 000300.SH / SP500 / HSI。 |
+| `index` | `string \| null` | 可选，默认 `None` | `str \| None` | 沪深指数或全球代码（如 HSI、SP500）。目录代码 .HI/.GI 按单个指数提交，受来源实际映射及授权限制。 |
 | `windcode` | `string \| null` | 可选，默认 `None` | `str \| None` | `windcode` 查询参数。 |
 | `start_date` | `string \| null` | 可选，默认 `None` | `str \| None` | `start_date` 查询参数。 |
 | `begin_date` | `string \| null` | 可选，默认 `None` | `str \| None` | `begin_date` 查询参数。 |
@@ -1074,7 +1079,7 @@ get_index_kline(
 | 1 | `akshare` | 免凭据（`available`） | 公开聚合库；上游口径与可用性可能变化。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 2 | `baostock` | 免凭据（`available`） | 原始日线、目录/日历及季度末盈利能力快照；不推定单季流量、归母口径或历史修订完整。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 3 | `ext_finance_mcp` | 需配置凭据（`credential_required`，`api_key`） | 复用一份客户端令牌访问 Alpha派、岗底斯、DM、iFinD、财汇、携宁知丘、进门财经和通联；先查来源和原生工具参数，再查询数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 4 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 通过 Streamable HTTP MCP 访问港股、中债与可转债、期货与期权衍生品、财联社历史新闻、国内研报全文及外资研报摘要。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 4 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 香港指数日线，受代码映射限制 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 | 5 | `global_indices` | 免凭据（`available`） | 腾讯财经公开九大全球市场价格指数报价与不复权日线适配器。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 6 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 | 7 | `wind` | 需配置凭据（`credential_required`，`terminal`） | 专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
@@ -1103,7 +1108,7 @@ get_index_profile(
 | --- | --- | --- | --- | --- |
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
 | `dataset` | `string` | 可选，默认 `None` | `Optional[Literal['boards', 'members', 'flows', 'basicinfo', 'technicals']]` | boards=行业/概念板块列表；members=板块成分股；flows=板块资金流；basicinfo=指数档案；technicals=指数技术指标。 |
-| `index` | `string \| null` | 可选，默认 `None` | `str \| None` | `index` 查询参数。 |
+| `index` | `string \| null` | 可选，默认 `None` | `str \| None` | 沪深指数或全球代码（如 HSI、SP500）。目录代码 .HI/.GI 按单个指数提交，受来源实际映射及授权限制。 |
 | `windcode` | `string \| null` | 可选，默认 `None` | `str \| None` | `windcode` 查询参数。 |
 | `kind` | `string` | 可选，默认 `None` | `Optional[Literal['industry', 'concept']]` | `kind` 查询参数。 |
 | `period` | `string` | 可选，默认 `None` | `Optional[Literal['today', '5d', '10d']]` | `period` 查询参数。 |
@@ -1136,6 +1141,48 @@ get_index_profile(
 | 优先级 | 来源 ID | 凭据 / 依赖 | 覆盖范围 | 实际提供的字段 | 已知限制 |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `eastmoney_market` | 免凭据（`available`） | 沪深北 A 股全市场报价、行业/概念板块、成分股、板块资金流与交易日历公开适配器。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
+| 2 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 香港指数档案，受目录覆盖限制 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+
+---
+
+### get_index_constituents
+
+```python
+get_index_constituents(request_id: str, index: str, as_of: str | None = None, view: Literal['members', 'weights', 'changes'] = 'members', page: int = 1, page_size: int = 100) -> dict
+```
+
+按指数身份分页查成分。东财板块继续使用 `get_index_profile(dataset="members", board_id=...)`。成分生效日不能证明当时已经公开。
+
+#### 输入参数（get_index_constituents）
+
+| 参数名 | 类型 | 必填 / 默认值 | 输入格式与约束 | 说明 |
+| --- | --- | --- | --- | --- |
+| `request_id` | `string` | 必填 | 同键同参 | 请求标识 |
+| `index` | `string` | 必填 | 指数代码 | 例如 HSI |
+| `as_of` | `string` | 可选 | YYYY-MM-DD | 成分有效日，国金当前拒绝该参数 |
+| `page` | `integer` | 1 | 1–9999 | 国金页码上限 5000 |
+| `page_size` | `integer` | 100 | 1–500 | 每页行数 |
+| `view` | `string` | 默认 `'members'` | `members`、`changes`、`weights` | 当前成分或调整记录。国金拒绝 weights |
+
+#### 返回字段（get_index_constituents）
+
+| 字段 | 类型 | 单位 | 说明 |
+| --- | --- | --- | --- |
+| `rows` | `array` | 来源单位 | 成分标识、纳入与退出日期、当前状态。weight 为空，禁止推算。 |
+| `pagination_complete` | `boolean` | 无 | 核对剩余分页后再计算覆盖率。 |
+| `limitations` | `array` | 无 | 数据范围、历史时点及权限限制。 |
+
+#### 调用示例（get_index_constituents）
+
+```json
+{"name":"get_index_constituents","arguments":{"request_id":"hsi-members-1","index":"HSI","page":1,"page_size":20}}
+```
+
+#### 底层已接入数据源（get_index_constituents）
+
+| 优先级 | 来源 ID | 凭据 / 依赖 | 覆盖范围 | 实际提供的字段 | 已知限制 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `ext_gjresearch` | 国金授权 | 香港指数 | `hk_eq_idx_index_constituent` | 不保证历史权重及 PIT，未覆盖指数保留缺口。 |
 
 ---
 
@@ -3094,7 +3141,7 @@ search_quant_papers(
 
 ## CLI 调用入口（./rwb data）
 
-终端无需启动 Web 服务，即可直接复用同一套 10 域 47 工具 DataHub 契约（快照隔离写入 `datahub_system/cli/`）：
+终端无需启动 Web 服务，即可直接复用同一套 10 域 48 工具 DataHub 契约（快照隔离写入 `datahub_system/cli/`）：
 
 ```bash
 ./rwb data domains                              # 查看 10 个业务域概览
@@ -3152,7 +3199,7 @@ rwb_dataset_read(
 
 ## 后续工具与数据源接入规划（Roadmap）
 
-当前 DataHub 业务工具体系已完成 **方案 A + 1A** 统一收敛（10 个业务域、47 个规范工具；`available: 31`、`credential_required: 16`、`qa_only: 0`、`planned: 0`），并实现厂商无关多源聚合（华源金工 MySQL 量化数仓、国盛金工 GSDatabase、知丘 31 项卖方研报/纪要/公众号/盈利预测/产业链数据集全面接线）。
+当前 DataHub 业务工具体系已完成 **方案 A + 1A** 统一收敛（10 个业务域、48 个规范工具；`available: 31`、`credential_required: 17`、`qa_only: 0`、`planned: 0`），并实现厂商无关多源聚合（华源金工 MySQL 量化数仓、国盛金工 GSDatabase、知丘 31 项卖方研报/纪要/公众号/盈利预测/产业链数据集全面接线）。
 
 | 阶段 | 状态 | 范围与里程碑 |
 | --- | --- | --- |

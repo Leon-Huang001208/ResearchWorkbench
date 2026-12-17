@@ -14,7 +14,7 @@
 Research Workbench 查数据时先看本页。**2026-11-22** 在 `92ae4ae` 基线上增补了 FRED／BLS 的本次观测；其他条目保留 2026-11-15 按 `0ca0f4c0` 实现与已有记录核对的范围。表中状态描述具体入口的接入和验证范围；当前账号是否能取、能取到哪天，以请求当时的权限、响应和覆盖为准。
 
 公开维护主表是本页。机器可执行入口见 [DataHub 外部来源登记](../app/research_web/datahub/external_sources.json)，
-十域 73 工具契约与四态可用性明细见[数据工具（DataHub Tools）](manual/pages/reference-datahub-tools.md)及[业务工具合同](research-web-business-tools.md#七域工具缺口)，
+十域 48 工具契约与四态可用性明细见[数据工具（DataHub Tools）](manual/pages/reference-datahub-tools.md)及[业务工具合同](research-web-business-tools.md#七域工具缺口)，
 账号级连接检查步骤见[确认当前账号能用哪些数据](manual/pages/guide-data.md)（文档中心交互目录页为 `reference-data-sources.html`）。
 AlphaDesk 的逐端点证据另在本机私有补充 `~/.research-workbench/source-catalog/AlphaDesk.md` 中维护。
 
@@ -41,7 +41,7 @@ AlphaDesk 的逐端点证据另在本机私有补充 `~/.research-workbench/sour
 | WorkDisk A 股 PIT 研究湖 V2（Option-A 统一湖）· DataHub `LocalDataReader` / `research_engine` | A 股 5,584 股不复权日线（1,771.5 万行，`1990-12-19`..`2026-12-11`）、独立复权因子（28.9 万条，支持动态 `qfq`/`hfq`）、全市场 PIT 财报/业绩预告/分红（5,584 股 / 54.9 万行，含北交 358 股）、全市场股东户数与十大流通股东（5,570 股 / 33.7 万行，含国家队/社保/北向/公募/私募/险资打标）、112 条宏观流动性/抽血/产业高频序列（19.4 万行 + 5.8 万行现货 + 4.6 万行产业链另类，含 SEC EDGAR 北美云厂 CapEx 与 FRED 半导体 PPI）、31 申万一级 5,222 股成分、11.8 万条重大事件轴、全市场排雷一票否决（`veto_flags_daily` 5,584 股 / 131.2 万行）、龙虎榜（20.4 万行）、51.2 万段四维联合归因 2.0 与 1,136 组无前视同赛道分化事件 | 2026-12-13 Mac mini WorkDisk 实测完成 M1 无损迁移读穿 + M3 全市场四维补全（APFS UUID 校验、19 张标准实体表 + 6 张治理表 + `dq_quarantine`、ZSTD Parquet + DuckDB 兼容视图）。DataHub 历史窗口平均 `4.21 ms` 本地直读，`get_stock_quote` 与 `refresh=True` 强制直连上游；全部非行情表强制 5 级 `pit_basis`、DQ4/DQ5 0 违规并通过 PIT 截断不变性检验；商业域（一致预期/CNE6/可转债/国盛轮动）经 `/mcp/harness` 受管 PAT 适配，无 PAT 诚实标 `MANUAL_REQUIRED`、早年标 `证据缺失`。见 [本地数据仓设计](research-web-local-data-store.md)、[M1 验收报告](../.ai/reports/2026-12-13-v2-track-a-m1.md)与 [M3 验收报告](../.ai/reports/2026-12-13-v2-track-a-m3.md)。 |
 | 东方财富基金 · DataHub `eastmoney_fund` | 基金净值及历史净值、当前档案、分红、披露持仓 | 已适配，部分历史净值有样例。按请求日期、实际分页和持仓披露范围使用。报告期和披露日分开记录，使用总回报时需另核复权口径。见 [DataHub 基金查询](research-web-datahub.md#查询与来源)。 |
 | 东方财富访客行情 · `eastmoney_market` | 沪深北股票池及行情、涨跌宽度及成交额、指数报价和分时、行业和概念排行、沪深大盘资金 | 已并入 DataHub `market_snapshot`、`market_intraday`、`index_data` 与 `market_activity` 能力（对应七域工具 `get_stock_market_snapshot`、`get_stock_fund_flow`、`get_index_quote`、`get_industry_classification_snapshot` 与 `DataHub.query_system`）。沪深大盘资金排除北交所；新浪有限指数历史可用于专项对账。见 [市场数据合同](research-web-datahub.md#无会话全市场数据)和 [缺口实测](../.ai/reports/2026-10-22-market-gaps.md)。 |
-| 腾讯行情 · `global_indices` | 固定九个境内外指数的报价和近期开收高低日线 | 已并入 DataHub `index_data`（`get_index_quote` / `get_index_kline` 与 `DataHub.query_system`）。已有九指数报价和每指数 100 条日线样例。成交量单位保留未知，扩展指数或日期须单独核验。见 [九指数验收](../.ai/reports/2026-11-06-global-market-indices-backend.md)。 |
+| 腾讯行情 · `global_indices` | 固定九个境内外指数的报价和近期开收高低日线，以及港美个股不复权日线 | 已并入 DataHub `index_data`（`get_index_quote` / `get_index_kline` 与 `DataHub.query_system`）。已有九指数报价和每指数 100 条日线样例。成交量单位保留未知，扩展指数或日期须单独核验。见 [九指数验收](../.ai/reports/2026-11-06-global-market-indices-backend.md)。 |
 | 中证指数／国证指数 · 指数结构采集 | 各自官网公布的指数成分及权重 | 独立指数数据库采集；用成分文件所属日期和覆盖。中证指数估值属另一个外部端点。见 [指数结构存储](DATA_STORAGE.md)与[外部入口目录](../app/research_web/datahub/external_sources.json)。 |
 | 同花顺 iFinD QuantAPI · DataHub `ext_ths` | 已登记历史行情、实时报价、基础数据、智能选股等 HTTP 端点 | 需配置并核实字段、市场和额度。历史行情及个别资金流字段有受限真实样例。旧 iFinD SDK 为其他入口，按设备与账户独立核验。见 [外部数据合同](research-web-datahub.md#已整理外部数据源2026-10-13)、[历史样例](../.ai/reports/2026-10-23-datahub-source-verification.json)和[资金流样例](../.ai/reports/2026-10-23-remaining57-actual-validation.md)。 |
 | 纽约联储 · `ext_nyfed/rates` | SOFR 等参考利率，SOFRAI 的 30／90／180 日复合均值与指数 | 有原生快照合同与有限样例。利率、无量纲指数及发布时间分别记录。见 [SOFRAI 合同](research-web-datahub.md#2026-10-25nyfed-sofrai-专用v3)。 |
@@ -127,6 +127,17 @@ provider 转发，**OpenBB 不是原始来源**，币种未声明、PIT 与历�
 `https://www.huaanifd.com/finance-data/mcp` 连接八家金融厂商。
 本轮鉴权、五工具发现、八家目录通过；岗底斯 A 股 `600519.SH`、2026-11-16 至 19
 日 K 线实际取得 4 行。行情与投研文本按原工具分别查询，复用本账号客户端令牌。
+
+### 港美股交叉核验（2026-12-17，macOS）
+
+`search_assets` 可按 `HK`、`US` 或 `ALL` 检索。Web 搜索另用匿名公开目录，按账号在内存缓存 24 小时，不计作国金工具返回。恒生香港组 560 项、Nasdaq U.S. Classic 权益组 437 项均已核对目录排序，分母和逐项比对方法见[指数核对](overseas-indices.md)。这两组不代表全部港美指数。国金成分只支持可映射港指的当前成员和调整区间，缺权重与历史时点。财报单位、失败样本及外部交叉核验见[补源审计](overseas-source-audit.md)。
+
+- 国金 `ext_gjresearch` 通过已授权 `data_query` 读取 `hk_eq_description` 和 `hk_eq_daily_price`。`00700.HK` 对应 `hk0700`，财报改用 `COMP_CODE`。利润、资产负债、现金流、指标分别查 `hk_eq_income_stmt`、`hk_eq_balance_sheet`、`hk_eq_cashflow`、`hk_eq_financial_indicator`。报告期与对外披露日期分别使用。
+- `us_secu_main` 按 `SecuCode` 解析 `InnerCode` 后查 `us_daily_quote`、`us_concept_component`。AAPL、NVDA、BABA 三只股票区间样本合计 12 行日线，不能假定同步到同一日。`us_company_info` 通过 ID 范围可读，四张表不提供完整三表。
+- 腾讯 `global_indices` 的个股路径使用同一公开 `kline/kline` 端点的 `day`。2026-12-10 至 16 日工作树适配器对 09988.HK、00700.HK、AAPL.US、BABA.US、NVDA.US、BRK.B.US 各返回 5 行。美股先从报价解析交易所后缀，再指定区间。报价标记延迟，成交量单位未知，仅作个人参考。`us.NDX` 的报价身份与请求不符，`hkHSCI` 近端末条为 2011-01-21，不能用于当前行情。
+- 国金目录实测港股 2,810 行纳入 2,793，排除退市 2 和临时代码 15。美股 141 页 70,201 行纳入 21,600，另有非活跃等 48,596 行、歧义 4 行、无效 1 行。`89988.HK` 为 CNY 柜台，美股目录未给出币种，不能从后缀推断。
+- 国金 `hk_eq_idx_description` 230 行含不同版本和退市项。恒生、恒生国企、恒生科技、恒生综合在该表未匹配，另按明确代码实得 12 月 16 日日线，当前成分分别为 95、50、50、582 行。该表不能作为全部港股指数的分母。
+- OpenBB 测试进程使用已有独立解释器，Nasdaq 苹果上述区间 5 行、年报利润表 2 行，Cboe 返回 `vendor_unreachable`。SEC `submissions` CIK `0000320193` 可读。上述样本不代表常驻配置或历史 PIT 认证。
 
 ### 国金金工 GJ-Research MCP（2026-12-03 Phase 1）
 

@@ -69,6 +69,7 @@ export const GLOBAL_INDEX_IDS = Object.freeze([
   'HSCEI',
   'DJI',
   'NASDAQ',
+  'NDX',
   'SP500',
 ]);
 const GLOBAL_INDEX_SET = new Set(GLOBAL_INDEX_IDS);
@@ -85,11 +86,12 @@ export const MULTI_ASSET_CATALOG = Object.freeze([
   { asset: '000016.SH', name: '上证50', asset_type: 'index', exchange: 'SH', tag: '指数', aliases: 'sz50 sse50' },
   { asset: '899050.BJ', name: '北证50', asset_type: 'index', exchange: 'BJ', tag: '指数', aliases: 'bz50 bj899050' },
   { asset: 'HSI', name: '恒生指数', asset_type: 'index', exchange: 'HK', tag: '港指', aliases: 'hz hszs 恒指 hang seng' },
-  { asset: 'HSTECH', name: '恒生科技', asset_type: 'index', exchange: 'HK', tag: '港指', aliases: 'hk hskj 恒科' },
-  { asset: 'HSCEI', name: '恒生国企', asset_type: 'index', exchange: 'HK', tag: '港指', aliases: 'gq hsgq 国企指数' },
-  { asset: 'DJI', name: '道琼斯工业', asset_type: 'index', exchange: 'US', tag: '美指', aliases: 'dz dqs 道指 dow' },
-  { asset: 'NASDAQ', name: '纳斯达克', asset_type: 'index', exchange: 'US', tag: '美指', aliases: 'nz nsdk 纳指 ndx' },
-  { asset: 'SP500', name: '标普500', asset_type: 'index', exchange: 'US', tag: '美指', aliases: 'bp bp500 spx 标普' },
+  { asset: 'HSTECH', name: '恒生科技', asset_type: 'index', exchange: 'HK', tag: '港指', aliases: 'hk hskj 恒科 恒生科技指数' },
+  { asset: 'HSCEI', name: '恒生国企', asset_type: 'index', exchange: 'HK', tag: '港指', aliases: 'gq hsgq 国企指数 恒生国企指数' },
+  { asset: 'DJI', name: '道琼斯工业平均指数', asset_type: 'index', exchange: 'US', tag: '美指', aliases: 'dz dqs 道指 dow djia' },
+  { asset: 'NASDAQ', name: '纳斯达克综合指数', asset_type: 'index', exchange: 'US', tag: '美指', aliases: 'nz nsdk 纳指 ixic us.ixic nasdaqcomposite' },
+  { asset: 'NDX', name: '纳斯达克100指数', asset_type: 'index', exchange: 'US', tag: '美指', aliases: '纳指100 nasdaq100 us.ndx' },
+  { asset: 'SP500', name: '标普500', asset_type: 'index', exchange: 'US', tag: '美指', aliases: 'bp bp500 spx 标普 标普500指数 s&p500' },
   // Popular ETFs
   { asset: '510300.SH', name: '沪深300ETF', asset_type: 'etf', exchange: 'SH', tag: 'ETF', aliases: 'hs300etf 华泰柏瑞沪深300' },
   { asset: '510500.SH', name: '中证500ETF', asset_type: 'etf', exchange: 'SH', tag: 'ETF', aliases: 'zz500etf 南方中证500' },
@@ -120,13 +122,12 @@ export const MULTI_ASSET_CATALOG = Object.freeze([
 const CATALOG_BY_ASSET = new Map(MULTI_ASSET_CATALOG.map((item) => [item.asset, item]));
 
 export function lookupCatalogAsset(symbol) {
-  const upper = String(symbol || '').trim().toUpperCase();
-  return CATALOG_BY_ASSET.get(upper) || null;
+  return CATALOG_BY_ASSET.get(normalizeAssetSymbol(symbol)) || null;
 }
 
 /** Search curated indices, ETFs, funds, bonds & futures + synthesize direct 6-digit multi-asset candidates. */
 export function searchMultiAssetCatalog(rawQuery, { limit = 6 } = {}) {
-  const q = String(rawQuery || '').normalize('NFKC').trim().toLowerCase();
+  const q = String(rawQuery || '').normalize('NFKC').trim().toLowerCase().replace(/\s/g, '');
   if (!q) return [];
   const scored = [];
   const seen = new Set();
@@ -173,8 +174,12 @@ export function searchMultiAssetCatalog(rawQuery, { limit = 6 } = {}) {
 }
 
 export function normalizeAssetSymbol(raw) {
-  const text = String(raw || '').trim().toUpperCase();
+  const text = String(raw || '').normalize('NFKC').trim().toUpperCase();
   if (!text) return '';
+  if (text === 'IXIC' || text === 'US.IXIC') return 'NASDAQ';
+  if (text === 'US.NDX' || text === 'NDX.GI') return 'NDX';
+  const hk = /^(\d{1,5})(?:\.HK)?$/.exec(text);
+  if (hk) return `${hk[1].padStart(5, '0')}.HK`;
   if (GLOBAL_INDEX_SET.has(text)) return text;
   if (/^[0-9]{6}\.(SH|SZ|BJ|OF|IB)$/.test(text)) return text;
   const prefixed = text.match(/^(SH|SZ|BJ|OF)([0-9]{6})$/);
@@ -185,6 +190,10 @@ export function normalizeAssetSymbol(raw) {
     return `${text}.SZ`;
   }
   return text;
+}
+
+export function isOverseasEquitySymbol(symbol) {
+  return /^(?:(?!00000)\d{5}\.HK|(?=[A-Z0-9.-]{1,16}\.US$)[A-Z][A-Z0-9]*(?:[.-][A-Z0-9]+)*\.US)$/.test(symbol);
 }
 
 export function isCnEquitySymbol(symbol) {
@@ -214,11 +223,14 @@ function normalizeQuoteRecord(row) {
 }
 
 /** Detect canonical asset type from symbol & optional explicit hint. */
+const isDirectoryIndex = (symbol) => /^[A-Z0-9_-]{1,48}\.(HI|GI)$/.test(symbol);
+
 export function detectAssetType(symbol, explicitType = '') {
   const upper = String(symbol || '').trim().toUpperCase();
   const explicit = String(explicitType || '').trim().toLowerCase();
   if (!upper) return explicit || 'stock';
-  if (GLOBAL_INDEX_SET.has(upper)) return 'index';
+  if (isDirectoryIndex(upper) || GLOBAL_INDEX_SET.has(normalizeAssetSymbol(upper))) return 'index';
+  if (isOverseasEquitySymbol(upper) && (!explicit || explicit === 'stock')) return 'stock';
   if (['index', 'etf', 'fund', 'bond', 'futures', 'commodity'].includes(explicit)) return explicit;
   if (/^[0-9]{6}\.OF$/.test(upper)) return 'fund';
   if (/^(000\d{3}\.SH|399\d{3}\.SZ|899\d{3}\.BJ)$/.test(upper)) return 'index';
@@ -233,8 +245,9 @@ export function isSupportedAssetSymbol(symbol, assetType = 'stock') {
   const upper = String(symbol || '').trim().toUpperCase();
   if (!upper) return false;
   const resolved = detectAssetType(upper, assetType);
+  if (isOverseasEquitySymbol(upper)) return resolved === 'stock';
   if (resolved === 'stock') return isCnEquitySymbol(upper);
-  if (resolved === 'index') return GLOBAL_INDEX_SET.has(upper) || /^[0-9]{6}\.(SH|SZ|BJ)$/.test(upper);
+  if (resolved === 'index') return isDirectoryIndex(upper) || GLOBAL_INDEX_SET.has(normalizeAssetSymbol(upper)) || /^[0-9]{6}\.(SH|SZ|BJ)$/.test(upper);
   if (resolved === 'etf' || resolved === 'fund') return /^[0-9]{6}(?:\.(SH|SZ|BJ|OF))?$/.test(upper);
   if (resolved === 'bond') return /^[0-9]{6}(?:\.(SH|SZ|IB))?$/.test(upper);
   if (resolved === 'futures' || resolved === 'commodity') return /^[A-Z0-9._-]{2,20}$/.test(upper);
@@ -285,6 +298,10 @@ export function normalizeKlineRows(rawRows = [], symbol = '') {
   const out = [];
   for (const row of Array.isArray(rawRows) ? rawRows : []) {
     if (!row || typeof row !== 'object') continue;
+    if (symbol === 'NASDAQ' || symbol === 'NDX') {
+      const ids = [row.index_id, row.asset, row.code, row.symbol].map(normalizeAssetSymbol);
+      if (ids.includes(symbol === 'NDX' ? 'NASDAQ' : 'NDX')) continue;
+    }
     const rawDate = row.date || row.day || row['时间'] || row['日期'] || '';
     const date = String(rawDate).slice(0, 10);
     const close = toNum(row.close ?? row['收盘']);
@@ -295,13 +312,14 @@ export function normalizeKlineRows(rawRows = [], symbol = '') {
     const volume = toNum(row.volume ?? row.vol ?? row['成交量']) ?? 0;
     const amount = toNum(row.amount ?? row.turnover ?? row['成交额']) ?? null;
     out.push({
-      asset: row.asset || symbol,
+      asset: symbol === 'NASDAQ' || symbol === 'NDX' ? symbol : row.asset || symbol,
       date,
       open,
       high,
       low,
       close,
       volume,
+      ...(row.currency ? { currency: row.currency } : {}),
       ...(amount !== null ? { amount, turnover: amount } : {}),
       ...(row.turnover_rate_pct != null ? { turnover_rate_pct: toNum(row.turnover_rate_pct) } : {}),
     });
@@ -934,7 +952,7 @@ function createEmptySnapshot(symbol = '', assetType = 'stock') {
     orderBook: null,
     klineRows: [],
     klineMeta: null,
-    klineAdjustment: resolvedType === 'stock' ? DEFAULT_KLINE_ADJUSTMENT : 'none',
+    klineAdjustment: resolvedType === 'stock' && !isOverseasEquitySymbol(symbol) ? DEFAULT_KLINE_ADJUSTMENT : 'none',
     klineByAdjustment: {},
     activePeriod: 'day',
     multidayCount: 1,
@@ -1139,6 +1157,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
   }
 
   function syncSnapshot(entry) {
+    if (entry.symbol !== state.symbol || entry.assetType !== state.assetType) return;
     state.data = { ...entry, loadedTopics: { ...entry.loadedTopics }, errors: { ...entry.errors } };
     onChange();
   }
@@ -1293,6 +1312,26 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
   async function loadIndexCore(entry, { refresh = false, signal, ticket }) {
     const symbol = entry.symbol;
     const today = daysAgoYmd(0);
+    const identityOnly = symbol === 'NDX' || symbol.endsWith('.GI') || /^HSI\d{5}V\d{2}\.HI$/.test(symbol);
+    if (identityOnly || isDirectoryIndex(symbol)) {
+      try {
+        const directory = await api?.searchAssets?.(symbol === 'NDX' ? 'NDX.GI' : symbol, { limit: 8, signal });
+        if (ticket !== generation || signal?.aborted) return;
+        const match = directory?.items?.find((item) => normalizeAssetSymbol(item.asset) === symbol && item.asset_type === 'index');
+        if (match) entry.profile = { ...entry.profile, SECURITY_NAME_ABBR: match.name, TRADE_MARKET: match.market, official_code: match.official_code };
+      } catch (err) {
+        if (ticket !== generation || signal?.aborted) return;
+        safeLog('asset_index_directory_failed', { status: err?.code || 'failed' });
+      }
+      if (identityOnly) {
+        entry.quote = { name: entry.profile?.SECURITY_NAME_ABBR || lookupCatalogAsset(symbol)?.name || symbol };
+        entry.errors.kline = entry.errors.quote = '仅有指数目录，暂无已核验的行情';
+        entry.loadedCore = true;
+        entry.klineDegraded = true;
+        syncSnapshot(entry);
+        return;
+      }
+    }
     const isGlobal = GLOBAL_INDEX_SET.has(symbol);
     const startHistory = daysAgoYmd(isGlobal ? 180 : HISTORY_CHUNK_DAYS);
     const isCurrent = () => ticket === generation && !signal?.aborted;
@@ -1321,7 +1360,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           if (!isCurrent()) return;
           if (bars.length) {
             const firstBar = res.rows?.[0] || {};
-            if (!entry.quote && firstBar['简称']) {
+            if (!entry.quote && !entry.profile?.SECURITY_NAME_ABBR && firstBar['简称']) {
               entry.profile = { ...(entry.profile || {}), SECURITY_NAME_ABBR: cleanSecurityName(firstBar['简称']) };
             }
             const meta = {
@@ -1352,14 +1391,15 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       })(),
       (async () => {
         try {
-          const indexSet = isGlobal ? 'global-v1' : 'core-v1';
-          let res = await callTool('get_index_quote', { index_set: indexSet }, { scope: 'market', refresh, signal });
+          const quoteArgs = isDirectoryIndex(symbol) ? { index: symbol } : { index_set: isGlobal ? 'global-v1' : 'core-v1' };
+          let res = await callTool('get_index_quote', quoteArgs, { scope: 'market', refresh, signal });
           if ((!res.ok || !res.rows.length) && isCurrent()) {
-            res = await callTool('get_index_quote', { index_set: indexSet }, { scope: 'market', refresh: true, signal });
+            res = await callTool('get_index_quote', quoteArgs, { scope: 'market', refresh: true, signal });
           }
           if (!isCurrent()) return;
           const match = (res.rows || []).find((r) => {
-            const keys = [r?.index_id, r?.asset, r?.code].map((k) => String(k || '').trim().toUpperCase());
+            const keys = [r?.index_id, r?.asset, r?.code].map((k) => normalizeAssetSymbol(k));
+            if (keys.includes('NASDAQ') && keys.includes('NDX')) return false;
             return keys.includes(symbol);
           });
           if (match) {
@@ -1368,7 +1408,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             }
             if (toNum(match.price) !== null) {
               entry.quote = {
-                name: match.name || catalogHit?.name || symbol,
+                name: entry.profile?.SECURITY_NAME_ABBR || catalogHit?.name || match.name || symbol,
                 close: match.price,
                 price: match.price,
                 yclose: match.previous_close ?? (toNum(match.price) !== null && toNum(match.change) !== null ? toNum(match.price) - toNum(match.change) : null),
@@ -1376,7 +1416,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
                 change_pct: match.change_pct,
                 date: String(match.quote_trade_date || match.as_of || '').slice(0, 10),
                 market: match.market || catalogHit?.exchange || '',
-                currency: match.currency || 'CNY',
+                currency: match.currency || (isDirectoryIndex(symbol) ? null : catalogHit?.exchange === 'US' ? 'USD' : catalogHit?.exchange === 'HK' ? 'HKD' : 'CNY'),
                 publisher: match.publisher || '',
               };
               entry.quoteMeta = { provider: res.provider, asOf: match.as_of || res.asOf, status: res.status };
@@ -1654,7 +1694,84 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     syncSnapshot(entry);
   }
 
+  // Overseas listings have daily history only. Keep the trading date separate
+  // from retrieval time and never retry through mainland-only quote providers.
+  function overseasDailyArgs(asset, start_date) {
+    const timeZone = asset.endsWith('.HK') ? 'Asia/Hong_Kong' : 'America/New_York';
+    const now = new Date();
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone }).format(now);
+    // The history contract excludes the current exchange-local day, even after close.
+    return { asset, view: 'history', start_date, end_date: shiftYmd(today, -1), frequency: 'daily', adjustment: 'none' };
+  }
+
+  async function readOverseasDaily(sym, start, options) {
+    const res = await callTool('get_stock_kline', overseasDailyArgs(sym, start), options);
+    const bars = res.ok ? normalizeKlineRows(res.rows, sym) : [];
+    const last = bars.at(-1);
+    if (!last) return { res, bars, quote: null };
+    const prev = bars.at(-2);
+    const market = sym.endsWith('.HK') ? 'HK' : 'US';
+    const row = res.rows.find((item) => item?.name || item?.['简称']);
+    const quote = {
+      ...last, asset: sym, market, currency: last.currency || null,
+      volumeUnit: market === 'HK' && res.provider === 'ext_gjresearch' ? '股' : null,
+      name: row?.name || row?.['简称'] || state.watchlistQuotes[sym]?.name || '',
+      price: last.close, yclose: prev?.close ?? null,
+      change: prev ? last.close - prev.close : null,
+      change_pct: prev?.close ? ((last.close - prev.close) / prev.close) * 100 : null,
+      _provider: res.provider, frequency: 'daily',
+    };
+    return { res, bars, quote };
+  }
+
+  async function loadOverseasCore(entry, { refresh, signal, ticket }) {
+    const start = daysAgoYmd(HISTORY_CHUNK_DAYS);
+    const sym = entry.symbol;
+    entry.profile = { ...entry.profile, TRADE_MARKET: sym.endsWith('.HK') ? '港股 · 日线' : '美股 · 日线' };
+    const loadName = async () => {
+      if (typeof api?.searchAssets !== 'function' || entry.profile.SECURITY_NAME_ABBR) return;
+      try {
+        const directory = await api.searchAssets(sym, { limit: 8, signal });
+        if (ticket !== generation || signal.aborted) return;
+        const hit = directory?.items?.find((item) => item.asset === sym && item.asset_type === 'stock');
+        if (hit?.name) {
+          entry.profile.SECURITY_NAME_ABBR = cleanSecurityName(hit.name);
+          syncSnapshot(entry);
+        }
+      } catch (err) {
+        if (ticket !== generation || signal.aborted) return;
+        safeLog('asset_directory_lookup_failed', { status: err?.code || 'failed' });
+      }
+    };
+    const nameTask = loadName();
+    try {
+      const { res, bars, quote } = await readOverseasDaily(entry.symbol, start, { refresh, signal });
+      if (ticket !== generation || signal.aborted) return;
+      if (quote) {
+        entry.quote = quote;
+        entry.profile.TRADE_MARKET = `${quote.market === 'HK' ? '港股' : '美股'} · ${quote.currency || '币种待核'} · 日线`;
+        entry.quoteMeta = { provider: res.provider, asOf: quote.date, status: res.status, frequency: 'daily' };
+        entry.klineRows = bars;
+        entry.klineMeta = { ...entry.quoteMeta, rowCount: bars.length, adjustment: 'none', loadedStartDate: start, olderLoading: false };
+        entry.klineDegraded = false;
+        delete entry.errors.kline;
+      } else {
+        entry.klineDegraded = true;
+        entry.errors.kline = res.limitation || '暂无该证券日线行情';
+      }
+    } catch (err) {
+      if (ticket !== generation || signal.aborted) return;
+      entry.klineDegraded = true;
+      entry.errors.kline = err?.message || '日线读取失败';
+      safeLog('asset_datahub_tool_failed', { tool: 'get_stock_kline', status: err?.code || 'failed' });
+    }
+    entry.loadedCore = true;
+    syncSnapshot(entry);
+    await nameTask;
+  }
+
   async function loadCore(entry, { refresh = false, signal, ticket }) {
+    if (isOverseasEquitySymbol(entry.symbol)) return loadOverseasCore(entry, { refresh, signal, ticket });
     if (entry.assetType === 'index') return loadIndexCore(entry, { refresh, signal, ticket });
     if (entry.assetType === 'etf' || entry.assetType === 'fund') return loadFundCore(entry, { refresh, signal, ticket });
     if (['bond', 'futures', 'commodity'].includes(entry.assetType)) {
@@ -1956,6 +2073,45 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       return;
     }
 
+    if (topic === 'materials' && entry.assetType === 'index' && ((symbol.endsWith('.HI') && !/^HSI\d{5}V\d{2}\.HI$/.test(symbol)) || ['HSI','HSTECH','HSCEI'].includes(symbol))) {
+      const options = { scope: 'market', refresh, signal };
+      const [profile, members] = await Promise.allSettled([
+        callTool('get_index_profile', { index: symbol, dataset: 'basicinfo' }, options),
+        callTool('get_index_constituents', { index: symbol, page: 1, page_size: 500 }, options),
+      ]);
+      if (!isCurrent()) return;
+      if (profile.status === 'fulfilled' && profile.value.ok) entry.profile = { ...entry.profile, ...profile.value.rows[0] };
+      entry.indexMembers = members.status === 'fulfilled' && members.value.ok ? members.value.rows : [];
+      if (entry.indexMembers.length) delete entry.errors.indexMembers;
+      else entry.errors.indexMembers = '当前来源未提供可核验的成分';
+      // The provider bounds the complete result at 3,000 constituents.
+      const seen = new Set(entry.indexMembers.map(row => row.source_asset));
+      const hasMore = result => {
+        const raw = result.raw?.result ?? result.raw;
+        return raw?.metadata?.has_more ?? (raw?.pagination_complete === undefined
+          ? result.rows.length === 500 : !raw.pagination_complete);
+      };
+      let more = members.status === 'fulfilled' && members.value.ok && hasMore(members.value);
+      for (let page = 2; page <= 6 && more; page++) {
+        try {
+          const next = await callTool('get_index_constituents', { index: symbol, page, page_size: 500 }, options);
+          if (!isCurrent()) return;
+          if (!next.ok || !next.rows.length) throw new Error('index_page_inconsistent');
+          for (const row of next.rows) {
+            if (seen.has(row.source_asset)) throw new Error('index_page_inconsistent');
+            seen.add(row.source_asset);
+          }
+          more = hasMore(next);
+          if (page === 6 && more) entry.errors.indexMembers = '成分超过查询上限，以下为部分结果';
+          entry.indexMembers = entry.indexMembers.concat(next.rows);
+        } catch (err) {
+          if (!isCurrent()) return;
+          entry.errors.indexMembers = '后续成分页未能核实，以下为部分结果';
+          safeLog('asset_index_members_failed', { page, status: err?.code || 'failed' });
+          break;
+        }
+      }
+    }
     if (entry.assetType !== 'stock') {
       entry.loadedTopics[topic] = true;
       syncSnapshot(entry);
@@ -1967,12 +2123,17 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       try {
         const res = await callTool(
           'get_stock_financials',
-          { asset: symbol, dataset: 'financial_highlights' },
+          isOverseasEquitySymbol(symbol) ? { asset: symbol, dataset: 'income_statement', period: 'annual', periods: 5 } : { asset: symbol, dataset: 'financial_highlights' },
           { scope: 'market', refresh, signal },
         );
         if (!isCurrent()) return;
         if (res.ok && res.rows.length) {
-          entry.financials = res.rows;
+          entry.financials = isOverseasEquitySymbol(symbol) ? res.rows.map((r) => ({
+            overseasAnnual: true,
+            ...r, report_date: r.report_date || r.report_period || r.period_ending || r.date,
+            revenue: r.revenue ?? r.TOT_OPER_REV ?? r.total_revenue,
+            net_profit: r.net_profit ?? r.NP_BELONGTO_COMMONSH ?? r.net_income,
+          })).filter((row, index, all) => !row.report_date || all.findIndex((other) => other.report_date === row.report_date) === index) : res.rows;
           entry.financialsMeta = { provider: res.provider, asOf: res.asOf, status: res.status };
           delete entry.errors.financials;
         } else {
@@ -1984,6 +2145,43 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         safeLog('asset_datahub_tool_failed', { tool: 'get_stock_financials', status: err?.code || 'failed' });
       }
     };
+
+    if (isOverseasEquitySymbol(symbol)) {
+      if (topic.startsWith('statement:')) {
+        const [, dataset, period] = topic.split(':');
+        entry.statements ||= {};
+        delete entry.errors[topic];
+        try {
+          const res = await callTool('get_stock_financials', { asset: symbol, dataset, period, periods: 5 }, { scope: 'market', refresh, signal });
+          if (!isCurrent()) return;
+          if (res.ok && res.rows.length) entry.statements[topic] = { rows: res.rows, provider: res.provider };
+          else entry.errors[topic] = res.limitation || '来源没有提供该报表';
+        } catch (err) {
+          if (!isCurrent()) return;
+          entry.errors[topic] = err?.message || '报表加载失败';
+          safeLog('asset_datahub_tool_failed', { tool: 'get_stock_financials', dataset, status: err?.code || 'failed' });
+        }
+      } else if (topic === 'overview' || topic === 'financials') await loadFinancials();
+      else if (topic === 'materials') {
+        try {
+          const res = await callTool('get_stock_profile', { asset: symbol }, { scope: 'market', refresh, signal });
+          if (!isCurrent()) return;
+          const row = res.ok && res.rows[0];
+          if (row && row.asset === symbol) {
+            entry.profile = { ...entry.profile, ...row, ORG_NAME: row.FULL_NAME || row.EngName || row.name, LISTING_DATE: row.listed_date };
+            delete entry.errors.profile;
+          } else entry.errors.profile = '暂无公司档案';
+        } catch (err) {
+          if (!isCurrent()) return;
+          entry.errors.profile = '公司档案读取失败';
+          safeLog('asset_datahub_tool_failed', { tool: 'get_stock_profile', status: err?.code || 'failed' });
+        }
+      } else entry.errors[topic] = '该市场暂未接入此专题。';
+      if (!isCurrent()) return;
+      entry.loadedTopics[topic] = true;
+      syncSnapshot(entry);
+      return;
+    }
 
     const tasks = [];
     let transientBusy = false;
@@ -2331,6 +2529,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     const symbol = normalizeAssetSymbol(rawSymbol);
     const assetType = detectAssetType(symbol, route?.assetType || 'stock');
     const topic = String(route?.assetView || 'overview');
+    // Cached and invalid targets must also retire the previous activation.
+    cancel();
 
     if (!symbol || !isSupportedAssetSymbol(symbol, assetType)) {
       state.symbol = symbol;
@@ -2338,7 +2538,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       state.activeTopic = topic;
       state.loading = false;
       state.topicLoading = false;
-      state.error = null;
+      state.error = '证券代码无效或暂不支持该资产类型。';
       state.topicError = null;
       state.data = createEmptySnapshot(symbol, assetType);
       onChange();
@@ -2363,7 +2563,6 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       return state.data;
     }
 
-    cancel();
     const ticket = generation;
     abortController = new AbortController();
     const signal = abortController.signal;
@@ -2871,8 +3070,9 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             const res = await callTool('get_index_quote', { index_set: indexSet }, { scope: 'market', refresh, signal: controller.signal });
             if (res.ok) {
               for (const r of res.rows) {
-                for (const k of [r?.index_id, r?.asset, r?.code]) {
-                  const key = String(k || '').trim().toUpperCase();
+                const keys = [r?.index_id, r?.asset, r?.code].map(normalizeAssetSymbol);
+                if (keys.includes('NASDAQ') && keys.includes('NDX')) continue;
+                for (const key of keys) {
                   if (key && !indexMap.has(key)) indexMap.set(key, { row: r, provider: res.provider });
                 }
               }
@@ -2886,11 +3086,18 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         if (ticket !== watchlistGen || controller.signal.aborted) return;
         try {
           if (type === 'index') {
-            const hit = indexMap.get(sym);
+            let hit = indexMap.get(sym);
+            if (!hit && isDirectoryIndex(sym)) {
+              const res = await callTool('get_index_quote', { index: sym }, { scope: 'market', refresh, signal: controller.signal });
+              if (ticket !== watchlistGen || controller.signal.aborted) return;
+              const row = res.ok && res.rows.find((r) => r.asset === sym);
+              if (row) hit = { row, provider: res.provider };
+            }
             if (hit?.row) {
               const r = hit.row;
               const row = {
-                name: r.name || sym,
+                name: lookupCatalogAsset(sym)?.name || (r.name !== sym ? r.name : null),
+                currency: r.currency || null,
                 close: r.price,
                 price: r.price,
                 yclose: r.previous_close ?? (toNum(r.price) !== null && toNum(r.change) !== null ? toNum(r.price) - toNum(r.change) : null),
@@ -2934,6 +3141,16 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             continue;
           }
           if (type !== 'stock') continue;
+          if (isOverseasEquitySymbol(sym)) {
+            const { quote, res } = await readOverseasDaily(sym, daysAgoYmd(30), { refresh, signal: controller.signal });
+            if (ticket !== watchlistGen || controller.signal.aborted) return;
+            if (quote) {
+              watchlistQuoteCache.set(sym, { row: quote, provider: res.provider, ts: Date.now() });
+              state.watchlistQuotes = { ...state.watchlistQuotes, [sym]: quote };
+              onChange();
+            }
+            continue;
+          }
           const res = await callTool(
             'get_stock_quote',
             { assets: [sym] },
@@ -2986,7 +3203,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       const type = detectAssetType(sym);
       seen.add(sym);
       symbols.push({ sym, type });
-      if (type === 'stock') stocks.push(sym);
+      if (type === 'stock' && isCnEquitySymbol(sym)) stocks.push(sym);
     }
     if (!symbols.length) return state.watchlistExtended;
 
@@ -3074,6 +3291,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
                 { scope: 'market', refresh: false },
               );
               bars = res.ok ? normalizeNavRows(res.rows, sym) : [];
+            } else if (isOverseasEquitySymbol(sym)) {
+              ({ bars } = await readOverseasDaily(sym, daysAgoYmd(60), { refresh: false }));
             } else if (type === 'stock') {
               const args = {
                 asset: sym,
@@ -3209,7 +3428,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
   async function loadWatchlistPreviewIntel(rawSymbol, tab = 'news', { refresh = false } = {}) {
     const sym = normalizeAssetSymbol(rawSymbol);
     const type = detectAssetType(sym);
-    if (!sym || type !== 'stock') return null;
+    if (!isCnEquitySymbol(sym) || type !== 'stock') return null;
 
     const mode = ['news', 'announcements', 'fundFlow'].includes(tab) ? tab : 'news';
     const cacheKey = `${sym}:${mode}`;
@@ -3317,7 +3536,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       state.watchlistQuotes[targetSym] || marketSnapshotMap?.get(targetSym) || null;
     const cachedPreview = previewKlineCache.get(sym);
     if (cachedPreview?.length) {
-      const mergedCached = type === 'stock' ? appendLivePreviewBar(cachedPreview, liveQuoteFor(sym), sym) : cachedPreview;
+      const mergedCached = type === 'stock' && isCnEquitySymbol(sym) ? appendLivePreviewBar(cachedPreview, liveQuoteFor(sym), sym) : cachedPreview;
       if (mergedCached !== cachedPreview) previewKlineCache.set(sym, mergedCached);
       if (state.previewSymbol !== sym || state.previewBars !== mergedCached) {
         state.previewSymbol = sym;
@@ -3329,7 +3548,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     const cachedEntry = cache.get(`${type}:${sym}`);
     if (cachedEntry?.klineRows?.length) {
       const baseRecent = cachedEntry.klineRows.slice(-60);
-      const recent = type === 'stock' ? appendLivePreviewBar(baseRecent, liveQuoteFor(sym), sym) : baseRecent;
+      const recent = type === 'stock' && isCnEquitySymbol(sym) ? appendLivePreviewBar(baseRecent, liveQuoteFor(sym), sym) : baseRecent;
       previewKlineCache.set(sym, recent);
       if (state.previewSymbol !== sym || state.previewBars !== recent) {
         state.previewSymbol = sym;
@@ -3362,6 +3581,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         } else if (type === 'etf' || type === 'fund') {
           res = await callTool('get_fund_detail', { code: sym.split('.')[0], dataset: 'nav', start_date: startPreview, end_date: today }, { scope: 'market', refresh: false });
           bars = res.ok ? normalizeNavRows(res.rows, sym) : [];
+        } else if (isOverseasEquitySymbol(sym)) {
+          ({ bars } = await readOverseasDaily(sym, startPreview, { refresh: false }));
         } else if (type === 'stock') {
           const previewArgs = {
             asset: sym,
@@ -3400,7 +3621,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         }
         if (bars.length) {
           const baseRecent = bars.slice(-60);
-          const recent = type === 'stock' ? appendLivePreviewBar(baseRecent, liveQuoteFor(sym), sym) : baseRecent;
+          const recent = type === 'stock' && isCnEquitySymbol(sym) ? appendLivePreviewBar(baseRecent, liveQuoteFor(sym), sym) : baseRecent;
           previewKlineCache.set(sym, recent);
           const sparkPoints = recent.map((b) => toNum(b?.close)).filter((v) => v !== null).slice(-20);
           if (sparkPoints.length >= 2) {
@@ -3607,7 +3828,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
   async function switchKlineAdjustment(rawSymbol, nextAdjustment, { assetType = state.assetType || 'stock' } = {}) {
     const sym = normalizeAssetSymbol(rawSymbol || state.symbol);
     const adj = VALID_ADJUSTMENTS.has(nextAdjustment) ? nextAdjustment : null;
-    if (!sym || !adj) return false;
+    if (!sym || !adj || (isOverseasEquitySymbol(sym) && adj !== 'none')) return false;
     const entry = cache.get(`${assetType}:${sym}`);
     if (!entry) return false;
     if (entry.klineAdjustment === adj && entry.klineRows.length) return true;
@@ -3908,6 +4129,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
   }
 
   const SUPPORTED_TOPICS = new Set([
+    ...['income_statement', 'balance_sheet', 'cash_flow', 'indicators'].flatMap(dataset =>
+      ['annual', 'quarter'].map(period => `statement:${dataset}:${period}`)),
     'overview',
     'financials',
     'capital',
@@ -3928,6 +4151,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     const type = detectAssetType(sym, assetType || state.assetType || 'stock');
     if (!sym || !isSupportedAssetSymbol(sym, type)) return state.data;
 
+    if (topicName.startsWith('statement:') && !isOverseasEquitySymbol(sym)) return state.data;
     const entry = getOrCreateCache(sym, type);
     if (!refresh && entry.loadedTopics[topicName]) {
       return state.data;
@@ -4098,7 +4322,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
   /** Silently refresh a single A-share stock quote (used by 5s live intraday polling). */
   async function refreshSingleLiveQuote(rawSymbol) {
     const sym = normalizeAssetSymbol(rawSymbol);
-    if (!sym || detectAssetType(sym) !== 'stock') return null;
+    if (!isCnEquitySymbol(sym) || detectAssetType(sym) !== 'stock') return null;
     if (singleQuoteInflight.has(sym)) return null;
     singleQuoteInflight.add(sym);
     try {
@@ -4295,6 +4519,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         );
       } else if (assetType === 'bond') {
         bars = await runFetch('get_bond_market_data', { asset: sym, start_date: start, end_date: today });
+      } else if (isOverseasEquitySymbol(sym)) {
+        bars = await runFetch('get_stock_kline', overseasDailyArgs(sym, start));
       } else {
         // Stock history view requires end_date <= yesterday (StockKline schema rejects today).
         bars = await runFetch('get_stock_kline', {

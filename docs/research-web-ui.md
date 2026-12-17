@@ -1,5 +1,11 @@
 # Research Web 前端
 
+## 港美资产观察（2026-12-17）
+
+搜索可用 `00700.HK`、`AAPL.US`、`BRK.B.US` 或指数官方代码。目录加载中或仅返回部分结果时，不能据此判断资产不存在。纳斯达克综合与 Nasdaq-100 分列，只有目录身份时提示暂无已核验行情。
+
+港美个股 F5 使用交易所当地昨日及以前的不复权日线，以最近一根收盘和上一根收盘计算变动。F9 展示概览、财务和资料，财务请求最近五期年度利润表，按报告日去重。币种缺失时标注待核。香港指数资料页分别加载档案与当前成分，通过[成分接口](research-web-business-tools.md#港美股票与指数)按 500 条分页，最多 3,000 条，后续页失败保留部分结果。点击已映射成分可进入个股。港美股财务明细按需读取年度、季度三表和指标，各取最近五期，保留各披露版本。
+
 > **2026-12-16 第 19 问同一用户多设备协同视图（桌面 + iPhone 适配）**：升级 `AccountHistoryWorkspace.tsx`、`SettingsWorkbench.tsx`、`ReportsWorkspace.tsx` 与 `styles/phase3-ops-overlays.css`（0 新增 bare `px>3` / `#hex`、零新增状态圆点），在账号与设置页新增多设备节点清单（显示角色 `Badge`、平台、版本、数据源、研报挂载与缓存统计，支持单台测源/清缓存/断开及带 `--device-name` / `--device-role` 的一键安装命令）、新增 `AccessTerminalsPanel` 访问终端清单（区分 Mac / iPhone 等已登录浏览器并支持单台下线）与连接诊断摘要，并在本地研报页标注 `executed_by` 来源设备与多挂载设备选择器，补齐 `<= 37.5rem` 移动端单列堆叠与 `pointer: coarse` 触控目标尺寸。
 
 > **2026-12-16 资产 K 线 / 分时 / 筹码终端壳层原生 React 迁移**：新增 `AssetChartTerminal.tsx`、`AssetChipPanel.tsx` 与 `AssetChartModals.tsx` 挂载于 `AssetWorkspace.tsx`（`[data-rwb-react-chart="true"]`），将顶部 `34px` K 线工具栏、下方 4px 精雕下拉（`1日..10日` 2 列矩阵、`前复权/后复权/不复权`、`MA/BOLL/裸K`）、`对比`/`标注` 浮层、历史/分时读数条、与画布/读数严格互斥的加载骨架屏、副图标题与底栏开关条、筹码统计/筹码龄面板以及指标管理/指标参数/筹码设置三套 `<GlassModal>` 弹窗全部迁入原生 React（零 `innerHTML`、零 `dangerouslySetInnerHTML`、零内联 `<svg>`）；`asset-chart.mjs` 保留全部纯计算、ECharts 选项构建与旧版 `renderMarketTerminal`/`createAssetChartController` 导出，ECharts 仅独占 `[data-asset-echarts]` 与 `[data-asset-chip-chart]` 画布。
