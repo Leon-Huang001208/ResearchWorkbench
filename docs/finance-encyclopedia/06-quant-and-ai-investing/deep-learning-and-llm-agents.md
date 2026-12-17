@@ -93,5 +93,5 @@ flowchart TD
   - `get_quant_portfolios_signals` / `get_quant_factor_values`（`quant_factor_data` 域）：已实机对接华源量化 `deeplearning` 数据库（原生提供 **8 张深度学习 A 股/港股 AI Alpha 预测打分与指数择时表**：`pred_alpha`、`score_version5`、`score_v4_new`、`score_1d`、`score_hk`、`scores`、`score_v4`、`indextiming`，需账号配置华源 MySQL 凭据）。
   - `search_quant_papers`（`quant_factor_data` 域）：检索华源 `quant_paper` 4,190+ 篇前沿量化与 AI 投研论文及概念知识图谱。
 - **RWB 多 Agent 投研与只读工具编排**：
-  - RWB 内部 DSH Agent 运行时（`app/research_web/runtime/`）与外部 `/mcp/harness` 6 项只读 `rwb_pit_*` 工具、DataHub 47 项业务工具共同构成「工具取证 + 冻结快照 + 零编造」的受控多 Agent 投研闭环；
+  - RWB 内部 DSH Agent 运行时（`app/research_web/runtime/`）与外部 `/mcp/harness` 6 项只读 `rwb_pit_*` 工具、DataHub 48 项业务工具共同构成「工具取证 + 冻结快照 + 零编造」的受控多 Agent 投研闭环；
   - 结合 F9「7 维共振」（`StockResonancePanel.tsx`）将左脑数值仓与右脑知识文档汇总到同一决策面板。
