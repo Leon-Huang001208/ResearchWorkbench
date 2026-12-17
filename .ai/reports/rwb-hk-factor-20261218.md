@@ -11,3 +11,7 @@ Mac mini 功能开发。2026-12-18 登录开发 Web 查询 2026-09-23，0700.HK 
 <!-- architecture-review {"group":"workbench","structure":"unchanged","reason":"沿用资产控制器、日线归一化和图表读数，来源前收只随国金港股日线传递，不改变接口与安装。","diagrams":[]} -->
 
 同步主线后约束检查提示工作台模块缺少说明，已补充行情与研究用途边界。
+
+复查提示界面分组也需单独说明，已补充主题和框架边界。
+
+<!-- architecture-review {"group":"ui","structure":"unchanged","reason":"日线图提示与终端涨跌颜色读取同一根日线的比较基准，继续复用既有图表、主题和周期聚合逻辑。","diagrams":[]} -->
