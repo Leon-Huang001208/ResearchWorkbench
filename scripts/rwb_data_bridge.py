@@ -29,6 +29,7 @@ import secrets
 import signal
 import socket
 import ssl
+import stat
 import subprocess
 import sys
 import time
@@ -41,7 +42,7 @@ from typing import Any
 
 log = logging.getLogger("rwb.data_bridge")
 
-BRIDGE_CLIENT_VERSION = "2.4.0"
+BRIDGE_CLIENT_VERSION = "2.5.0"
 VALUATION_FIELDS = ("close", "pe_ttm", "pb", "pb_mrq", "ps_ttm", "total_shares")
 MACOS_LAUNCHAGENT_LABEL = "com.rwb.local-data-bridge"
 MAX_ROWS = 5000
@@ -51,6 +52,7 @@ DEFAULT_ENV_FILE = Path.home() / ".rwb-bridge.env"
 DEFAULT_STATE_DIR = Path.home() / ".rwb-bridge"
 DEFAULT_DEVICE_ID_FILE = DEFAULT_STATE_DIR / "device-id"
 DEFAULT_CACHE_DIR = DEFAULT_STATE_DIR / "cache"
+DEFAULT_CONNECTIONS_DIR = DEFAULT_STATE_DIR / "connections"
 DEFAULT_CACHE_MAX_MB = 2048
 DEVICE_ROLES = ("primary", "data", "compute")
 ALLOWED_REPORT_EXTENSIONS = frozenset({".md", ".markdown", ".pdf", ".txt"})
@@ -59,6 +61,45 @@ REPORT_PDF_MAX_BYTES = 15 * 1024 * 1024
 REPORT_MAX_ENTRIES_DEFAULT = 200
 REPORT_MAX_ENTRIES_CAP = 500
 _UNSET = object()
+
+CONFIG_SOURCE_ALIASES: dict[str, str] = {
+    "zhiqiu_reports": "zhiqiu",
+    "zhiqiu_wechat": "zhiqiu",
+    "zhiqiu_transcript": "zhiqiu",
+}
+CONFIG_SINGLE_SECRET_FIELDS: dict[str, str] = {
+    "tinysoft": "token",
+    "tushare": "token",
+    "ext_ths": "api_key",
+    "ext_finance_mcp": "api_key",
+    "ext_gjresearch": "api_key",
+    "ext_daole": "api_key",
+    "ext_tikhub": "api_key",
+    "ext_cicc": "api_key",
+    "tavily": "api_key",
+    "bing": "api_key",
+}
+CONFIG_ACCOUNT_SOURCES = frozenset({"zhiqiu", "gsdatabase", "ifind"})
+SUPPORTED_CONFIG_SOURCES = frozenset(
+    {"wind", "mysql", *CONFIG_ACCOUNT_SOURCES, *CONFIG_SINGLE_SECRET_FIELDS}
+)
+CONFIG_ENV_FALLBACKS: dict[str, str] = {
+    "tinysoft": "CJ_KEY",
+    "tushare": "TUSHARE_TOKEN",
+    "tavily": "TAVILY_API_KEY",
+    "bing": "BING_API_KEY",
+}
+_CONFIG_SOURCE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z", re.ASCII)
+_ACCOUNT_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}\Z", re.ASCII)
+_HOST_RE = re.compile(r"^[A-Za-z0-9._:-]{1,253}\Z", re.ASCII)
+_CONTROL_TASK_KINDS = frozenset({"config.list", "config.save", "config.delete", "source.probe"})
+_FINANCE_MCP_ENDPOINT = "https://www.huaanifd.com/finance-data/mcp"
+_GJRESEARCH_MCP_ENDPOINT = "https://gjquant.com.cn/gjresearch/mcp"
+_GSDATABASE_BASE_URL = "https://gsdatabase.net:21985/api"
+_THS_TOKEN_ENDPOINT = "https://quantapi.51ifind.com/api/v1/get_access_token"
+_THS_LIMIT_ENDPOINT = "https://quantapi.51ifind.com/ds_service_basic/api/v1/get_limit_policy"
+_CICC_TOKEN_ENDPOINT = "https://www.research.cicc.com/api/oauth2.0/accessToken"
+_ZHIQIU_HOME_URL = "https://www.kanzhiqiu.com"
 
 _SHORT_TTL_CAPABILITIES = frozenset(
     {
@@ -398,6 +439,642 @@ def _personal_valuation(query: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _canonical_config_source(source_id: Any) -> str:
+    if not isinstance(source_id, str):
+        raise RuntimeError("invalid_source_id")  # noqa: TRY004
+    cleaned = source_id.strip().lower()
+    if not cleaned or not _CONFIG_SOURCE_ID_RE.fullmatch(cleaned):
+        raise RuntimeError("invalid_source_id")
+    canonical = CONFIG_SOURCE_ALIASES.get(cleaned, cleaned)
+    if canonical not in SUPPORTED_CONFIG_SOURCES:
+        raise RuntimeError("unsupported_configuration_source")
+    return canonical
+
+
+def _clean_text_field(value: Any, *, max_len: int = 256) -> str:
+    if not isinstance(value, str):
+        raise RuntimeError("invalid_configuration_payload")  # noqa: TRY004
+    cleaned = value.strip()
+    if (
+        not cleaned
+        or len(cleaned) > max_len
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned)
+    ):
+        raise RuntimeError("invalid_configuration_payload")
+    return cleaned
+
+
+def _clean_secret_field(value: Any, *, max_len: int = 4096) -> str:
+    if not isinstance(value, str):
+        raise RuntimeError("invalid_configuration_payload")  # noqa: TRY004
+    cleaned = value.strip()
+    if (
+        not cleaned
+        or len(cleaned) > max_len
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned)
+    ):
+        raise RuntimeError("invalid_configuration_payload")
+    return cleaned
+
+
+def _protect_windows_bridge_path(path: Path, *, is_dir: bool) -> None:
+    """Apply fail-closed protected NTFS DACL (current user, SYSTEM, Administrators) via stdlib ctypes."""
+    if os.name != "nt":
+        return
+    try:
+        from research_workbench_entrypoint._win_acl import protect_windows_private_path
+
+        protect_windows_private_path(path, is_dir=is_dir)
+        return
+    except ImportError:
+        pass
+    import _winapi
+    import ctypes
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.CloseHandle.restype = ctypes.c_int
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    advapi32.OpenProcessToken.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    advapi32.OpenProcessToken.restype = ctypes.c_int
+    advapi32.GetTokenInformation.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_uint32),
+    ]
+    advapi32.GetTokenInformation.restype = ctypes.c_int
+    advapi32.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    advapi32.ConvertSidToStringSidW.restype = ctypes.c_int
+    advapi32.ConvertStringSidToSidW.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_void_p)]
+    advapi32.ConvertStringSidToSidW.restype = ctypes.c_int
+    advapi32.GetLengthSid.argtypes = [ctypes.c_void_p]
+    advapi32.GetLengthSid.restype = ctypes.c_uint32
+    advapi32.InitializeAcl.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32]
+    advapi32.InitializeAcl.restype = ctypes.c_int
+    advapi32.AddAccessAllowedAceEx.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+    ]
+    advapi32.AddAccessAllowedAceEx.restype = ctypes.c_int
+    advapi32.SetSecurityInfo.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+    ]
+    advapi32.SetSecurityInfo.restype = ctypes.c_uint32
+
+    st = path.lstat()
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    if stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & reparse_flag):
+        raise RuntimeError("local_config_storage_unsafe")
+    token = ctypes.c_void_p()
+    if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
+        raise RuntimeError("local_config_acl_failed")
+    try:
+        needed = ctypes.c_uint32(0)
+        advapi32.GetTokenInformation(token, 1, None, 0, ctypes.byref(needed))
+        if needed.value < ctypes.sizeof(ctypes.c_void_p):
+            raise RuntimeError("local_config_acl_failed")
+        buf = ctypes.create_string_buffer(needed.value)
+        if not advapi32.GetTokenInformation(token, 1, buf, needed.value, ctypes.byref(needed)):
+            raise RuntimeError("local_config_acl_failed")
+        psid = ctypes.c_void_p.from_buffer(buf).value
+        raw_str = ctypes.c_void_p()
+        if not advapi32.ConvertSidToStringSidW(psid, ctypes.byref(raw_str)) or not raw_str.value:
+            raise RuntimeError("local_config_acl_failed")
+        try:
+            user_sid = ctypes.wstring_at(raw_str.value)
+        finally:
+            kernel32.LocalFree(raw_str)
+    finally:
+        if token.value:
+            kernel32.CloseHandle(token)
+
+    sid_ptrs: list[ctypes.c_void_p] = []
+    try:
+        acl_bytes = 8
+        for sid_str in tuple(dict.fromkeys((user_sid, "S-1-5-18", "S-1-5-32-544"))):
+            ptr = ctypes.c_void_p()
+            if not advapi32.ConvertStringSidToSidW(sid_str, ctypes.byref(ptr)) or not ptr.value:
+                raise RuntimeError("local_config_acl_failed")
+            sid_ptrs.append(ptr)
+            acl_bytes += 8 + int(advapi32.GetLengthSid(ptr))
+        acl_size = ((acl_bytes + 3) // 4) * 4
+        acl_buf = ctypes.create_string_buffer(acl_size)
+        if not advapi32.InitializeAcl(acl_buf, acl_size, 2):
+            raise RuntimeError("local_config_acl_failed")
+        ace_flags = 0x3 if is_dir else 0
+        for ptr in sid_ptrs:
+            if not advapi32.AddAccessAllowedAceEx(acl_buf, 2, ace_flags, 0x001F01FF, ptr):
+                raise RuntimeError("local_config_acl_failed")
+        flags = 0x00200000 | (0x02000000 if is_dir else 0)
+        handle = _winapi.CreateFile(
+            str(path), 0x00040000 | 0x00020000 | 0x00000080, 0x7, 0, 3, flags, 0
+        )
+        try:
+            status = advapi32.SetSecurityInfo(
+                ctypes.c_void_p(handle), 1, 0x80000004, None, None, acl_buf, None
+            )
+            if status != 0:
+                raise RuntimeError("local_config_acl_failed")
+        finally:
+            _winapi.CloseHandle(handle)
+    finally:
+        for ptr in sid_ptrs:
+            if ptr.value:
+                kernel32.LocalFree(ptr)
+
+
+class LocalConnectionConfigStore:
+    """Zero-server-secret per-source local credential store under ~/.rwb-bridge/connections/."""
+
+    def __init__(self, connections_dir: Path | None = None) -> None:
+        raw_dir = os.environ.get("RWB_BRIDGE_CONNECTIONS_DIR", "").strip()
+        self.connections_dir = (
+            connections_dir
+            if connections_dir is not None
+            else (Path(raw_dir).expanduser() if raw_dir else DEFAULT_CONNECTIONS_DIR)
+        )
+
+    def _check_dir_safe(self) -> Path:
+        root = self.connections_dir
+        if root.parent.is_symlink() or root.is_symlink():
+            raise RuntimeError("local_config_storage_unsafe")
+        return root
+
+    def _ensure_dir(self) -> Path:
+        root = self._check_dir_safe()
+        root.mkdir(parents=True, exist_ok=True)
+        st = root.lstat()
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            raise RuntimeError("local_config_storage_unsafe")
+        if os.name == "nt":
+            _protect_windows_bridge_path(root, is_dir=True)
+        else:
+            os.chmod(root, 0o700)
+        return root
+
+    def _path_for(self, canonical: str) -> Path:
+        return self.connections_dir / f"{canonical}.json"
+
+    def _read_raw(self, canonical: str) -> dict[str, Any] | None:
+        self._check_dir_safe()
+        path = self._path_for(canonical)
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            fd = os.open(path, flags)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            if path.is_symlink():
+                raise RuntimeError("local_config_storage_unsafe") from exc
+            raise RuntimeError("local_config_read_failed") from exc
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise RuntimeError("local_config_storage_unsafe")
+            if os.name != "nt" and (st.st_mode & 0o077):
+                raise RuntimeError("local_config_storage_unsafe")
+            with os.fdopen(fd, "r", encoding="utf-8") as handle:
+                fd = -1
+                raw_text = handle.read()
+        except RuntimeError:
+            if fd >= 0:
+                os.close(fd)
+            raise
+        except OSError as exc:
+            if fd >= 0:
+                os.close(fd)
+            raise RuntimeError("local_config_corrupt") from exc
+        try:
+            parsed = json.loads(raw_text)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("local_config_corrupt") from exc
+        if not isinstance(parsed, dict):
+            raise RuntimeError("local_config_corrupt")  # noqa: TRY004
+        return parsed
+
+    def _write_raw(self, canonical: str, record: dict[str, Any]) -> None:
+        root = self._ensure_dir()
+        target = root / f"{canonical}.json"
+        if target.exists() or target.is_symlink():
+            st = target.lstat()
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                raise RuntimeError("local_config_storage_unsafe")
+        tmp = root / f".{canonical}.{secrets.token_hex(8)}.tmp"
+        serialized = (json.dumps(record, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        try:
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            if os.name != "nt":
+                flags |= getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(tmp, flags, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(serialized)
+                handle.flush()
+                os.fsync(handle.fileno())
+            if os.name == "nt":
+                _protect_windows_bridge_path(tmp, is_dir=False)
+            os.replace(tmp, target)
+            if os.name == "nt":
+                _protect_windows_bridge_path(target, is_dir=False)
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _redact_record(self, canonical: str, record: dict[str, Any] | None) -> dict[str, Any]:
+        env_var = CONFIG_ENV_FALLBACKS.get(canonical)
+        env_present = bool(env_var and os.environ.get(env_var, "").strip())
+        if canonical == "wind":
+            adapter = str((record or {}).get("preferred_adapter") or "auto")
+            if adapter not in {"auto", "client_api", "excel"}:
+                adapter = "auto"
+            return {
+                "source_id": "wind",
+                "configured": record is not None,
+                "secret_configured": False,
+                "preferred_adapter": adapter,
+                "updated_at": (record or {}).get("updated_at"),
+                "storage": "local_bridge",
+            }
+        if canonical in CONFIG_SINGLE_SECRET_FIELDS:
+            field_name = CONFIG_SINGLE_SECRET_FIELDS[canonical]
+            has_secret = bool(
+                isinstance((record or {}).get(field_name), str)
+                and (record or {}).get(field_name, "").strip()
+            )
+            configured = has_secret or env_present
+            return {
+                "source_id": canonical,
+                "configured": configured,
+                "secret_configured": configured,
+                "updated_at": (record or {}).get("updated_at"),
+                "storage": (
+                    "local_bridge"
+                    if has_secret
+                    else ("local_env" if env_present else "local_bridge")
+                ),
+            }
+        if canonical == "mysql":
+            has_pw = bool(
+                isinstance((record or {}).get("password"), str)
+                and (record or {}).get("password", "").strip()
+            )
+            configured = bool(record and record.get("host") and record.get("user") and has_pw)
+            summary: dict[str, Any] = {
+                "source_id": "mysql",
+                "configured": configured,
+                "secret_configured": has_pw,
+                "updated_at": (record or {}).get("updated_at"),
+                "storage": "local_bridge",
+            }
+            if record:
+                for key in ("label", "host", "port", "user", "charset", "tls_mode"):
+                    if key in record:
+                        summary[key] = record[key]
+            return summary
+        if canonical in CONFIG_ACCOUNT_SOURCES:
+            raw_accounts = (record or {}).get("accounts")
+            accounts_out: list[dict[str, Any]] = []
+            if isinstance(raw_accounts, list):
+                for item in raw_accounts:
+                    if not isinstance(item, dict):
+                        continue
+                    acc_id = str(item.get("id") or "").strip()
+                    username = str(item.get("username") or "").strip()
+                    has_pw = bool(
+                        isinstance(item.get("password"), str) and item.get("password", "").strip()
+                    )
+                    if acc_id and username:
+                        accounts_out.append(
+                            {
+                                "id": acc_id,
+                                "username": username,
+                                "secret_configured": has_pw,
+                            }
+                        )
+            configured = any(bool(a.get("secret_configured")) for a in accounts_out)
+            return {
+                "source_id": canonical,
+                "configured": configured,
+                "secret_configured": configured,
+                "accounts": accounts_out,
+                "updated_at": (record or {}).get("updated_at"),
+                "storage": "local_bridge",
+            }
+        return {
+            "source_id": canonical,
+            "configured": False,
+            "secret_configured": False,
+            "storage": "local_bridge",
+        }
+
+    def get_summary(self, source_id: str) -> dict[str, Any]:
+        canonical = _canonical_config_source(source_id)
+        return self._redact_record(canonical, self._read_raw(canonical))
+
+    def list_summaries(self, *, source_id: str | None = None) -> dict[str, dict[str, Any]]:
+        if source_id is not None:
+            canonical = _canonical_config_source(source_id)
+            return {canonical: self.get_summary(canonical)}
+        result: dict[str, dict[str, Any]] = {}
+        for canonical in sorted(SUPPORTED_CONFIG_SOURCES):
+            try:
+                summary = self.get_summary(canonical)
+            except RuntimeError:
+                summary = {
+                    "source_id": canonical,
+                    "configured": False,
+                    "secret_configured": False,
+                    "error_code": "local_config_corrupt",
+                    "storage": "local_bridge",
+                }
+            result[canonical] = summary
+        return result
+
+    def read_secret_record(self, source_id: str) -> dict[str, Any] | None:
+        canonical = _canonical_config_source(source_id)
+        try:
+            return self._read_raw(canonical)
+        except RuntimeError:
+            return None
+
+    def read_single_secret(self, source_id: str) -> str | None:
+        canonical = _canonical_config_source(source_id)
+        field_name = CONFIG_SINGLE_SECRET_FIELDS.get(canonical)
+        if not field_name:
+            return None
+        record = self.read_secret_record(canonical)
+        if record and isinstance(record.get(field_name), str) and record[field_name].strip():
+            return record[field_name].strip()
+        env_var = CONFIG_ENV_FALLBACKS.get(canonical)
+        if env_var:
+            val = os.environ.get(env_var, "").strip()
+            if val:
+                return val
+        return None
+
+    def save(self, source_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        canonical = _canonical_config_source(source_id)
+        if not isinstance(payload, dict):
+            raise RuntimeError("invalid_configuration_payload")  # noqa: TRY004
+        existing = self.read_secret_record(canonical) or {}
+        now_iso = datetime.now(timezone.utc).isoformat()  # noqa: UP017
+
+        if canonical == "wind":
+            adapter = str(payload.get("preferred_adapter") or "auto").strip()
+            if adapter not in {"auto", "client_api", "excel"}:
+                raise RuntimeError("invalid_configuration_payload")
+            record: dict[str, Any] = {
+                "schema_version": 1,
+                "source_id": "wind",
+                "preferred_adapter": adapter,
+                "updated_at": now_iso,
+            }
+            self._write_raw("wind", record)
+            return self._redact_record("wind", record)
+
+        if canonical in CONFIG_SINGLE_SECRET_FIELDS:
+            field_name = CONFIG_SINGLE_SECRET_FIELDS[canonical]
+            clear_secret = bool(payload.get("clear_secret") is True)
+            raw_val = payload.get(field_name)
+            if raw_val is None and field_name == "token":
+                raw_val = payload.get("api_key")
+            if raw_val is None and field_name == "api_key":
+                raw_val = payload.get("token")
+            if raw_val is None and canonical == "ext_ths":
+                raw_val = payload.get("refresh_token")
+            if clear_secret:
+                secret_val = ""
+            elif raw_val is not None and str(raw_val).strip():
+                secret_val = _clean_secret_field(raw_val)
+            else:
+                secret_val = str(existing.get(field_name) or "").strip()
+            if not secret_val and not clear_secret:
+                raise RuntimeError("secret_required")
+            if clear_secret:
+                self.delete(canonical)
+                return self._redact_record(canonical, None)
+            record = {
+                "schema_version": 1,
+                "source_id": canonical,
+                field_name: secret_val,
+                "updated_at": now_iso,
+            }
+            self._write_raw(canonical, record)
+            return self._redact_record(canonical, record)
+
+        if canonical == "mysql":
+            label = _clean_text_field(
+                payload.get("label") or existing.get("label") or "MySQL", max_len=80
+            )
+            host = _clean_text_field(payload.get("host"), max_len=253)
+            if not _HOST_RE.fullmatch(host) or ".." in host:
+                raise RuntimeError("invalid_configuration_payload")
+            raw_port = payload.get("port", 3306)
+            if isinstance(raw_port, bool):
+                raise RuntimeError("invalid_configuration_payload")
+            try:
+                port = int(raw_port)
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError("invalid_configuration_payload") from exc
+            if port < 1 or port > 65535:
+                raise RuntimeError("invalid_configuration_payload")
+            user = _clean_text_field(payload.get("user"), max_len=128)
+            charset = str(payload.get("charset") or "utf8mb4").strip()
+            if charset not in {"utf8mb4", "utf8", "gbk"}:
+                raise RuntimeError("invalid_configuration_payload")
+            tls_mode = str(payload.get("tls_mode") or "required_no_verify").strip()
+            if tls_mode != "required_no_verify":
+                raise RuntimeError("invalid_configuration_payload")
+            raw_pw = payload.get("password")
+            if raw_pw is not None and str(raw_pw).strip():
+                password = _clean_secret_field(raw_pw)
+            else:
+                password = str(existing.get("password") or "").strip()
+            if not password:
+                raise RuntimeError("secret_required")
+            record = {
+                "schema_version": 1,
+                "source_id": "mysql",
+                "label": label,
+                "host": host,
+                "port": port,
+                "user": user,
+                "charset": charset,
+                "tls_mode": tls_mode,
+                "password": password,
+                "updated_at": now_iso,
+            }
+            self._write_raw("mysql", record)
+            return self._redact_record("mysql", record)
+
+        if canonical in CONFIG_ACCOUNT_SOURCES:
+            raw_accounts = payload.get("accounts")
+            if not isinstance(raw_accounts, list) or not raw_accounts or len(raw_accounts) > 20:
+                raise RuntimeError("invalid_configuration_payload")
+            existing_map: dict[str, str] = {}
+            for old in existing.get("accounts") or []:
+                if isinstance(old, dict) and old.get("id") and old.get("password"):
+                    existing_map[str(old["id"])] = str(old["password"])
+            cleaned_accounts: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            for idx, item in enumerate(raw_accounts):
+                if not isinstance(item, dict):
+                    raise RuntimeError("invalid_configuration_payload")  # noqa: TRY004
+                acc_id = str(item.get("id") or f"account-{idx + 1}").strip()
+                if not _ACCOUNT_ID_RE.fullmatch(acc_id) or acc_id in seen_ids:
+                    raise RuntimeError("invalid_configuration_payload")
+                seen_ids.add(acc_id)
+                username = _clean_text_field(item.get("username"), max_len=256)
+                clear_pw = bool(item.get("clear_password") is True)
+                raw_pw = item.get("password")
+                if clear_pw:
+                    pw = ""
+                elif raw_pw is not None and str(raw_pw).strip():
+                    pw = _clean_secret_field(raw_pw)
+                else:
+                    pw = existing_map.get(acc_id, "")
+                if not pw and not clear_pw:
+                    raise RuntimeError("secret_required")
+                cleaned_accounts.append({"id": acc_id, "username": username, "password": pw})
+            record = {
+                "schema_version": 1,
+                "source_id": canonical,
+                "accounts": cleaned_accounts,
+                "updated_at": now_iso,
+            }
+            self._write_raw(canonical, record)
+            return self._redact_record(canonical, record)
+
+        raise RuntimeError("unsupported_configuration_source")
+
+    def delete(self, source_id: str) -> bool:
+        self._check_dir_safe()
+        canonical = _canonical_config_source(source_id)
+        path = self._path_for(canonical)
+        try:
+            st = path.lstat()
+        except FileNotFoundError:
+            return False
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            raise RuntimeError("local_config_storage_unsafe")
+        path.unlink(missing_ok=True)
+        return True
+
+
+def _http_json_request(
+    url: str,
+    *,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    body: dict[str, Any] | bytes | None = None,
+    timeout: float = 10.0,
+) -> tuple[int, dict[str, str], bytes]:
+    data: bytes | None = None
+    req_headers = {"User-Agent": f"rwb-data-bridge/{BRIDGE_CLIENT_VERSION}"}
+    if headers:
+        req_headers.update(headers)
+    if isinstance(body, dict):
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        req_headers.setdefault("Content-Type", "application/json")
+    elif isinstance(body, bytes):
+        data = body
+    req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+            return int(resp.status), resp_headers, resp.read(2 * 1024 * 1024)
+    except urllib.error.HTTPError as exc:
+        err_body = b""
+        try:
+            err_body = exc.read(64 * 1024)
+        except OSError:
+            pass
+        return (
+            int(exc.code),
+            {k.lower(): v for k, v in (exc.headers.items() if exc.headers else [])},
+            err_body,
+        )
+
+
+def _parse_mcp_json_payload(raw: bytes) -> dict[str, Any] | None:
+    text = raw.decode("utf-8", errors="replace").strip()
+    if not text:
+        return None
+    if text.startswith("{"):
+        try:
+            parsed = json.loads(text)
+            return parsed if isinstance(parsed, dict) else None
+        except json.JSONDecodeError:
+            return None
+    for line in text.splitlines():
+        if line.startswith("data:"):
+            candidate = line[5:].strip()
+            if candidate.startswith("{"):
+                try:
+                    parsed = json.loads(candidate)
+                    if isinstance(parsed, dict):
+                        return parsed
+                except json.JSONDecodeError:
+                    continue
+    return None
+
+
+class _LocalBridgeConnectionAdapter:
+    """In-memory connection store adapter letting rwb-mode providers read local bridge secrets."""
+
+    def __init__(self, store: LocalConnectionConfigStore, fallback: Any = None) -> None:
+        self._store = store
+        self._fallback = fallback
+
+    def read_source_secret(self, source_id: str) -> str | None:
+        secret = self._store.read_single_secret(source_id)
+        if secret:
+            return secret
+        if self._fallback is not None and hasattr(self._fallback, "read_source_secret"):
+            return self._fallback.read_source_secret(source_id)
+        return None
+
+    def read_mysql_connection(self) -> dict[str, Any] | None:
+        record = self._store.read_secret_record("mysql")
+        if record and record.get("host") and record.get("user") and record.get("password"):
+            return dict(record)
+        if self._fallback is not None and hasattr(self._fallback, "read_mysql_connection"):
+            return self._fallback.read_mysql_connection()
+        return None
+
+    def read_accounts(self, source_id: str) -> list[dict[str, Any]]:
+        record = self._store.read_secret_record(source_id)
+        if record and isinstance(record.get("accounts"), list):
+            return [dict(item) for item in record["accounts"] if isinstance(item, dict)]
+        if self._fallback is not None and hasattr(self._fallback, "read_accounts"):
+            return self._fallback.read_accounts(source_id)
+        return []
+
+    def __getattr__(self, name: str) -> Any:
+        if self._fallback is not None:
+            return getattr(self._fallback, name)
+        raise AttributeError(name)
+
+
 class LocalExecutor:
     """Executes DataHub BusinessQuery payloads and read-only reports tasks locally."""
 
@@ -410,6 +1087,7 @@ class LocalExecutor:
         reports_dir: Path | str | None | object = _UNSET,
         device_name: str | None = None,
         device_role: str | None = None,
+        config_store: LocalConnectionConfigStore | None = None,
     ):
         if mode == "auto":
             self.mode = "rwb" if _rwb_available() else "standalone"
@@ -423,6 +1101,9 @@ class LocalExecutor:
             )
         )
         self.cache = cache if cache is not None else LocalQueryCache()
+        self.config_store = (
+            config_store if config_store is not None else LocalConnectionConfigStore()
+        )
         if reports_dir is _UNSET:
             raw_reports = os.environ.get("RWB_BRIDGE_REPORTS_DIR", "").strip()
             self.reports_dir: Path | None = Path(raw_reports).expanduser() if raw_reports else None
@@ -476,6 +1157,21 @@ class LocalExecutor:
         # Also detect WindPy directly when logged in on this workstation.
         if "wind" not in ready and self._wind_standalone_ready():
             ready.append("wind")
+        for canonical, summary in self.config_store.list_summaries().items():
+            if not summary.get("configured"):
+                continue
+            if canonical == "tinysoft" and not _module_available("cjpy"):
+                continue
+            if canonical == "tushare" and not _module_available("tushare"):
+                continue
+            if canonical == "mysql" and not _module_available("pymysql"):
+                continue
+            if canonical == "wind":
+                continue
+            if canonical == "zhiqiu":
+                ready.append("zhiqiu_reports")
+            else:
+                ready.append(canonical)
         return sorted(set(ready))
 
     def _wind_standalone_ready(self) -> bool:
@@ -499,10 +1195,26 @@ class LocalExecutor:
             sources.append("akshare")
         if _module_available("baostock"):
             sources.append("baostock")
-        if _module_available("tushare") and os.environ.get("TUSHARE_TOKEN"):
+        if _module_available("tushare") and self.config_store.read_single_secret("tushare"):
             sources.append("tushare")
-        if _module_available("cjpy") and os.environ.get("CJ_KEY"):
+        if _module_available("cjpy") and self.config_store.read_single_secret("tinysoft"):
             sources.append("tinysoft")
+        summaries = self.config_store.list_summaries()
+        for src_id in (
+            "ext_ths",
+            "ext_finance_mcp",
+            "ext_gjresearch",
+            "ext_daole",
+            "ext_tikhub",
+            "ext_cicc",
+            "gsdatabase",
+        ):
+            if summaries.get(src_id, {}).get("configured"):
+                sources.append(src_id)
+        if summaries.get("zhiqiu", {}).get("configured"):
+            sources.append("zhiqiu_reports")
+        if summaries.get("mysql", {}).get("configured") and _module_available("pymysql"):
+            sources.append("mysql")
         return sorted(set(sources))
 
     def diagnose_sources(self) -> dict[str, Any]:
@@ -615,6 +1327,14 @@ class LocalExecutor:
             return {"ok": True, "cleared": cleared, "cache_stats": self.cache.stats()}
         if task_kind == "bridge.diagnose":
             return {"ok": True, **self.diagnose_sources()}
+        if task_kind == "config.list":
+            return self.execute_config_list(query_payload)
+        if task_kind == "config.save":
+            return self.execute_config_save(query_payload)
+        if task_kind == "config.delete":
+            return self.execute_config_delete(query_payload)
+        if task_kind == "source.probe":
+            return self.execute_source_probe(query_payload)
         cached = self.cache.get(query_payload)
         if cached is not None:
             return cached
@@ -625,6 +1345,663 @@ class LocalExecutor:
         )
         self.cache.put(query_payload, result)
         return result
+
+    def execute_config_list(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        raw_source = query_payload.get("source_id")
+        source_id = (
+            str(raw_source).strip() if isinstance(raw_source, str) and raw_source.strip() else None
+        )
+        summaries = self.config_store.list_summaries(source_id=source_id)
+        return {
+            "ok": True,
+            "client_version": BRIDGE_CLIENT_VERSION,
+            "sources": summaries,
+            "ready_sources": self.detect_sources(),
+        }
+
+    def execute_config_save(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        source_id = query_payload.get("source_id")
+        payload = query_payload.get("payload")
+        if not isinstance(payload, dict):
+            raise RuntimeError("invalid_configuration_payload")  # noqa: TRY004
+        canonical = _canonical_config_source(source_id)
+        summary = self.config_store.save(canonical, payload)
+        return {
+            "ok": True,
+            "source_id": canonical,
+            "configuration": summary,
+            "sources": self.config_store.list_summaries(),
+            "ready_sources": self.detect_sources(),
+        }
+
+    def execute_config_delete(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        canonical = _canonical_config_source(query_payload.get("source_id"))
+        deleted = self.config_store.delete(canonical)
+        return {
+            "ok": True,
+            "deleted": deleted,
+            "source_id": canonical,
+            "sources": self.config_store.list_summaries(),
+            "ready_sources": self.detect_sources(),
+        }
+
+    def _probe_mcp_endpoint(self, endpoint: str, token: str, source_id: str) -> dict[str, Any]:
+        started = time.perf_counter()
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json, text/event-stream",
+        }
+        init_body = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "rwb-data-bridge", "version": BRIDGE_CLIENT_VERSION},
+            },
+        }
+        try:
+            status_code, resp_headers, raw = _http_json_request(
+                endpoint, method="POST", headers=headers, body=init_body, timeout=10.0
+            )
+        except (urllib.error.URLError, TimeoutError, OSError):
+            return {
+                "ok": True,
+                "source_id": source_id,
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "upstream_unreachable",
+                "message": "本机无法连接远程 MCP 端点，请检查网络与代理设置",
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+            }
+        if status_code in {401, 403}:
+            return {
+                "ok": True,
+                "source_id": source_id,
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "auth_rejected",
+                "message": "API Key 鉴权未通过，请核对本机配置的密钥",
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+            }
+        if status_code >= 400:
+            return {
+                "ok": True,
+                "source_id": source_id,
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": f"upstream_http_{status_code}",
+                "message": f"远程 MCP 返回 HTTP {status_code}",
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+            }
+        parsed = _parse_mcp_json_payload(raw)
+        if not parsed or "error" in parsed:
+            return {
+                "ok": True,
+                "source_id": source_id,
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "mcp_handshake_failed",
+                "message": "MCP 握手响应异常",
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+            }
+        session_id = resp_headers.get("mcp-session-id")
+        list_headers = dict(headers)
+        if session_id:
+            list_headers["Mcp-Session-Id"] = session_id
+        tool_count = 0
+        try:
+            l_status, _, l_raw = _http_json_request(
+                endpoint,
+                method="POST",
+                headers=list_headers,
+                body={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+                timeout=10.0,
+            )
+            if l_status < 400:
+                l_parsed = _parse_mcp_json_payload(l_raw) or {}
+                tools = ((l_parsed.get("result") or {}).get("tools")) or []
+                if isinstance(tools, list):
+                    tool_count = len(tools)
+        except (urllib.error.URLError, TimeoutError, OSError):
+            pass
+        duration_ms = round((time.perf_counter() - started) * 1000, 1)
+        return {
+            "ok": True,
+            "source_id": source_id,
+            "status": "ok",
+            "health": "healthy",
+            "failure_code": None,
+            "message": (
+                f"本机 MCP 握手通过（发现 {tool_count} 个工具）"
+                if tool_count
+                else "本机 MCP 握手通过"
+            ),
+            "duration_ms": duration_ms,
+            "authorization_check": {
+                "status": "verified",
+                "tool_count": tool_count,
+                "checked_at": datetime.now(timezone.utc).isoformat(),  # noqa: UP017
+            },
+        }
+
+    def _probe_ths(self, secret: str) -> dict[str, Any]:
+        started = time.perf_counter()
+        access_token = ""
+        refresh_token = ""
+        raw = secret.strip()
+        if raw.startswith("{"):
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    access_token = str(parsed.get("access_token") or "").strip()
+                    refresh_token = str(parsed.get("refresh_token") or "").strip()
+            except json.JSONDecodeError:
+                refresh_token = raw
+        else:
+            refresh_token = raw
+        try:
+            if access_token:
+                status_code, _, body = _http_json_request(
+                    _THS_LIMIT_ENDPOINT,
+                    method="GET",
+                    headers={"access_token": access_token},
+                    timeout=10.0,
+                )
+            elif refresh_token:
+                status_code, _, body = _http_json_request(
+                    _THS_TOKEN_ENDPOINT,
+                    method="POST",
+                    headers={"refresh_token": refresh_token},
+                    body={},
+                    timeout=10.0,
+                )
+            else:
+                return {
+                    "ok": True,
+                    "source_id": "ext_ths",
+                    "status": "failed",
+                    "health": "unavailable",
+                    "failure_code": "credential_missing",
+                    "message": "尚未配置同花顺 Refresh Token",
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                }
+        except (urllib.error.URLError, TimeoutError, OSError):
+            return {
+                "ok": True,
+                "source_id": "ext_ths",
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "upstream_unreachable",
+                "message": "本机无法连接同花顺 QuantAPI 接口",
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+            }
+        duration_ms = round((time.perf_counter() - started) * 1000, 1)
+        payload = {}
+        try:
+            parsed_resp = json.loads(body.decode("utf-8", errors="replace"))
+            if isinstance(parsed_resp, dict):
+                payload = parsed_resp
+        except json.JSONDecodeError:
+            pass
+        errcode = payload.get("errorcode")
+        ok_resp = status_code == 200 and (errcode in {None, 0, "0"})
+        if not ok_resp:
+            return {
+                "ok": True,
+                "source_id": "ext_ths",
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": (
+                    "auth_rejected"
+                    if status_code in {401, 403} or errcode
+                    else f"upstream_http_{status_code}"
+                ),
+                "message": "同花顺凭证校验未通过，请检查 Refresh Token 是否有效",
+                "duration_ms": duration_ms,
+            }
+        return {
+            "ok": True,
+            "source_id": "ext_ths",
+            "status": "ok",
+            "health": "healthy",
+            "failure_code": None,
+            "message": "同花顺 QuantAPI 本机验权通过",
+            "duration_ms": duration_ms,
+            "authorization_check": {
+                "status": "verified",
+                "checked_at": datetime.now(timezone.utc).isoformat(),  # noqa: UP017
+            },
+        }
+
+    def _probe_gsdatabase(self, record: dict[str, Any]) -> dict[str, Any]:
+        started = time.perf_counter()
+        accounts = [
+            a
+            for a in (record.get("accounts") or [])
+            if isinstance(a, dict) and a.get("username") and a.get("password")
+        ]
+        if not accounts:
+            return {
+                "ok": True,
+                "source_id": "gsdatabase",
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "credential_missing",
+                "message": "尚未配置国盛金工账号与密码",
+                "duration_ms": 0.0,
+            }
+        acc = accounts[0]
+        try:
+            status_code, _, _body = _http_json_request(
+                f"{_GSDATABASE_BASE_URL}/auth/login",
+                method="POST",
+                body={"username": acc["username"], "password": acc["password"]},
+                timeout=10.0,
+            )
+        except (urllib.error.URLError, TimeoutError, OSError):
+            return {
+                "ok": True,
+                "source_id": "gsdatabase",
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "upstream_unreachable",
+                "message": "本机无法连接国盛金工 GSDatabase 服务",
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+            }
+        duration_ms = round((time.perf_counter() - started) * 1000, 1)
+        if status_code in {401, 403}:
+            return {
+                "ok": True,
+                "source_id": "gsdatabase",
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "auth_rejected",
+                "message": "国盛金工账号或密码校验失败",
+                "duration_ms": duration_ms,
+            }
+        if status_code >= 400:
+            return {
+                "ok": True,
+                "source_id": "gsdatabase",
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": f"upstream_http_{status_code}",
+                "message": f"国盛金工接口返回 HTTP {status_code}",
+                "duration_ms": duration_ms,
+            }
+        return {
+            "ok": True,
+            "source_id": "gsdatabase",
+            "status": "ok",
+            "health": "healthy",
+            "failure_code": None,
+            "message": "国盛金工 GSDatabase 本机登录验证通过",
+            "duration_ms": duration_ms,
+        }
+
+    def _probe_mysql(self, record: dict[str, Any]) -> dict[str, Any]:
+        started = time.perf_counter()
+        if (
+            not record
+            or not record.get("host")
+            or not record.get("user")
+            or not record.get("password")
+        ):
+            return {
+                "ok": True,
+                "source_id": "mysql",
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "credential_missing",
+                "message": "尚未配置 MySQL 连接参数与密码",
+                "duration_ms": 0.0,
+            }
+        if not _module_available("pymysql"):
+            return {
+                "ok": True,
+                "source_id": "mysql",
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "mysql_dependency_missing",
+                "message": "本机桥接环境未安装 pymysql（请运行 pip install pymysql）",
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+            }
+        pymysql = importlib.import_module("pymysql")
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        conn = None
+        try:
+            conn = pymysql.connect(
+                host=str(record["host"]),
+                port=int(record.get("port") or 3306),
+                user=str(record["user"]),
+                password=str(record["password"]),
+                charset=str(record.get("charset") or "utf8mb4"),
+                connect_timeout=8,
+                read_timeout=8,
+                write_timeout=8,
+                ssl=ctx,
+            )
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+                cur.fetchone()
+        except Exception:  # noqa: BLE001 - never leak DB password or raw DSN
+            return {
+                "ok": True,
+                "source_id": "mysql",
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "mysql_connect_failed",
+                "message": "本机连接 MySQL 失败，请核对地址、端口、账号与白名单",
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+            }
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:  # noqa: BLE001
+                    log.debug("mysql_probe_close_ignored")
+        return {
+            "ok": True,
+            "source_id": "mysql",
+            "status": "ok",
+            "health": "healthy",
+            "failure_code": None,
+            "message": "MySQL 本机只读连通性检测通过",
+            "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+        }
+
+    def execute_source_probe(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        raw_source = str(query_payload.get("source_id") or "").strip().lower()
+        started = time.perf_counter()
+        if not raw_source or not _CONFIG_SOURCE_ID_RE.fullmatch(raw_source):
+            raise RuntimeError("invalid_source_id")
+        canonical = CONFIG_SOURCE_ALIASES.get(raw_source, raw_source)
+
+        if canonical == "wind":
+            if self._wind_standalone_ready():
+                return {
+                    "ok": True,
+                    "source_id": "wind",
+                    "status": "ok",
+                    "health": "healthy",
+                    "failure_code": None,
+                    "message": "WindPy 终端已连接",
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                }
+            if _module_available("WindPy"):
+                return {
+                    "ok": True,
+                    "source_id": "wind",
+                    "status": "failed",
+                    "health": "unavailable",
+                    "failure_code": "wind_not_logged_in",
+                    "message": "已检测到 WindPy，但未连通 Wind 终端；请先打开并登录 Wind 终端",
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                }
+            return {
+                "ok": True,
+                "source_id": "wind",
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "wind_dependency_missing",
+                "message": "本机 Python 未检测到 WindPy",
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+            }
+
+        if canonical == "tinysoft":
+            token = self.config_store.read_single_secret("tinysoft")
+            if not token:
+                return {
+                    "ok": True,
+                    "source_id": "tinysoft",
+                    "status": "failed",
+                    "health": "unavailable",
+                    "failure_code": "credential_missing",
+                    "message": "尚未配置天软 CJ_KEY",
+                    "duration_ms": 0.0,
+                }
+            if not _module_available("cjpy"):
+                return {
+                    "ok": True,
+                    "source_id": "tinysoft",
+                    "status": "failed",
+                    "health": "unavailable",
+                    "failure_code": "tinysoft_dependency_missing",
+                    "message": "本机未安装 cjpy 驱动",
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                }
+            try:
+                cjpy = importlib.import_module("cjpy")
+                client = cjpy.Client(token) if hasattr(cjpy, "Client") else None
+                if client is None:
+                    raise RuntimeError("tinysoft_client_unavailable")
+                return {
+                    "ok": True,
+                    "source_id": "tinysoft",
+                    "status": "ok",
+                    "health": "healthy",
+                    "failure_code": None,
+                    "message": "天软 cjpy 与本机密钥已就绪",
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                }
+            except Exception:  # noqa: BLE001
+                return {
+                    "ok": True,
+                    "source_id": "tinysoft",
+                    "status": "failed",
+                    "health": "unavailable",
+                    "failure_code": "tinysoft_probe_failed",
+                    "message": "天软客户端初始化失败，请检查密钥与网络",
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                }
+
+        if canonical == "ext_finance_mcp":
+            token = self.config_store.read_single_secret("ext_finance_mcp")
+            if not token:
+                return {
+                    "ok": True,
+                    "source_id": "ext_finance_mcp",
+                    "status": "failed",
+                    "health": "unavailable",
+                    "failure_code": "credential_missing",
+                    "message": "尚未配置华安基金 MCP API Key",
+                    "duration_ms": 0.0,
+                }
+            return self._probe_mcp_endpoint(_FINANCE_MCP_ENDPOINT, token, "ext_finance_mcp")
+
+        if canonical == "ext_gjresearch":
+            token = self.config_store.read_single_secret("ext_gjresearch")
+            if not token:
+                return {
+                    "ok": True,
+                    "source_id": "ext_gjresearch",
+                    "status": "failed",
+                    "health": "unavailable",
+                    "failure_code": "credential_missing",
+                    "message": "尚未配置国金证券 MCP API Key",
+                    "duration_ms": 0.0,
+                }
+            return self._probe_mcp_endpoint(_GJRESEARCH_MCP_ENDPOINT, token, "ext_gjresearch")
+
+        if canonical == "ext_ths":
+            secret = self.config_store.read_single_secret("ext_ths")
+            if not secret:
+                return {
+                    "ok": True,
+                    "source_id": "ext_ths",
+                    "status": "failed",
+                    "health": "unavailable",
+                    "failure_code": "credential_missing",
+                    "message": "尚未配置同花顺 Refresh Token",
+                    "duration_ms": 0.0,
+                }
+            return self._probe_ths(secret)
+
+        if canonical == "gsdatabase":
+            return self._probe_gsdatabase(self.config_store.read_secret_record("gsdatabase") or {})
+
+        if canonical == "mysql":
+            return self._probe_mysql(self.config_store.read_secret_record("mysql") or {})
+
+        if canonical == "zhiqiu":
+            record = self.config_store.read_secret_record("zhiqiu") or {}
+            accounts = [
+                a
+                for a in (record.get("accounts") or [])
+                if isinstance(a, dict) and a.get("username") and a.get("password")
+            ]
+            if not accounts:
+                return {
+                    "ok": True,
+                    "source_id": raw_source,
+                    "status": "failed",
+                    "health": "unavailable",
+                    "failure_code": "credential_missing",
+                    "message": "尚未配置知丘账号池",
+                    "duration_ms": 0.0,
+                }
+            try:
+                status_code, _, _ = _http_json_request(_ZHIQIU_HOME_URL, method="GET", timeout=8.0)
+                reachable = 200 <= status_code < 400
+            except (urllib.error.URLError, TimeoutError, OSError):
+                reachable = False
+            duration_ms = round((time.perf_counter() - started) * 1000, 1)
+            if not reachable:
+                return {
+                    "ok": True,
+                    "source_id": raw_source,
+                    "status": "degraded",
+                    "health": "degraded",
+                    "failure_code": "upstream_unreachable",
+                    "message": f"已保存 {len(accounts)} 个知丘账号，但当前网络暂未连通 kanzhiqiu.com",
+                    "duration_ms": duration_ms,
+                }
+            return {
+                "ok": True,
+                "source_id": raw_source,
+                "status": "ok",
+                "health": "healthy",
+                "failure_code": None,
+                "message": f"知丘本机账号池已就绪（{len(accounts)} 个账号，网络连通）",
+                "duration_ms": duration_ms,
+            }
+
+        if canonical == "ext_cicc":
+            secret = self.config_store.read_single_secret("ext_cicc")
+            if not secret:
+                return {
+                    "ok": True,
+                    "source_id": "ext_cicc",
+                    "status": "failed",
+                    "health": "unavailable",
+                    "failure_code": "credential_missing",
+                    "message": "尚未配置中金点睛密钥",
+                    "duration_ms": 0.0,
+                }
+            app_id = ""
+            app_secret = ""
+            if secret.startswith("{"):
+                try:
+                    parsed = json.loads(secret)
+                    if isinstance(parsed, dict):
+                        app_id = str(parsed.get("app_id") or "").strip()
+                        app_secret = str(parsed.get("app_secret") or "").strip()
+                except json.JSONDecodeError:
+                    pass
+            if app_id and app_secret:
+                try:
+                    form = urllib.parse.urlencode(
+                        {
+                            "grant_type": "client_credentials",
+                            "client_id": app_id,
+                            "client_secret": app_secret,
+                        }
+                    ).encode("utf-8")
+                    status_code, _, _ = _http_json_request(
+                        _CICC_TOKEN_ENDPOINT,
+                        method="POST",
+                        headers={"Content-Type": "application/x-www-form-urlencoded"},
+                        body=form,
+                        timeout=10.0,
+                    )
+                    if status_code == 200:
+                        return {
+                            "ok": True,
+                            "source_id": "ext_cicc",
+                            "status": "ok",
+                            "health": "healthy",
+                            "failure_code": None,
+                            "message": "中金点睛 OAuth2 本机验权通过",
+                            "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                        }
+                    if status_code in {401, 403}:
+                        return {
+                            "ok": True,
+                            "source_id": "ext_cicc",
+                            "status": "failed",
+                            "health": "unavailable",
+                            "failure_code": "auth_rejected",
+                            "message": "中金点睛 AppID/Secret 鉴权未通过",
+                            "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                        }
+                except (urllib.error.URLError, TimeoutError, OSError):
+                    pass
+            return {
+                "ok": True,
+                "source_id": "ext_cicc",
+                "status": "degraded",
+                "health": "degraded",
+                "failure_code": "not_live_verified",
+                "message": "中金点睛密钥已保存在本机（未完成实时令牌交换）",
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+            }
+
+        if canonical in {"ext_daole", "ext_tikhub", "tushare", "tavily", "bing"}:
+            secret = self.config_store.read_single_secret(canonical)
+            if not secret:
+                return {
+                    "ok": True,
+                    "source_id": canonical,
+                    "status": "failed",
+                    "health": "unavailable",
+                    "failure_code": "credential_missing",
+                    "message": "尚未在本机配置该数据源密钥",
+                    "duration_ms": 0.0,
+                }
+            return {
+                "ok": True,
+                "source_id": canonical,
+                "status": "degraded",
+                "health": "degraded",
+                "failure_code": "not_live_verified",
+                "message": "密钥已保存在本机，将在首次查询时由本机直连验证",
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+            }
+
+        ready = set(self.detect_sources())
+        if raw_source in ready:
+            return {
+                "ok": True,
+                "source_id": raw_source,
+                "status": "ok",
+                "health": "healthy",
+                "failure_code": None,
+                "message": "本机数据源已就绪",
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+            }
+        return {
+            "ok": True,
+            "source_id": raw_source,
+            "status": "degraded",
+            "health": "degraded",
+            "failure_code": "source_not_ready_locally",
+            "message": "该公开源将按需由本机桥接执行（二期全量迁移中）",
+            "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+        }
 
     def _require_reports_root(self) -> Path:
         if self.reports_dir is None:
@@ -860,7 +2237,8 @@ class LocalExecutor:
         from app.research_web.datahub.contracts import BusinessQuery
 
         query = BusinessQuery.model_validate(query_payload)
-        connections = MySQLConnectionStore(self.data_home) if self.data_home.exists() else None
+        base_connections = MySQLConnectionStore(self.data_home) if self.data_home.exists() else None
+        connections = _LocalBridgeConnectionAdapter(self.config_store, base_connections)
         # Ensure local execution never loops back to bridge mode.
         prev_tenant = os.environ.pop("RWB_TENANT_MODE", None)
         try:
@@ -886,7 +2264,7 @@ class LocalExecutor:
         }
 
     def _execute_standalone(self, query_payload: dict[str, Any]) -> dict[str, Any]:
-        source = str(query_payload.get("source") or "auto")
+        source = str(query_payload.get("source") or "auto").strip().lower()
         if source == "wind":
             return self._execute_windpy_standalone(query_payload)
         if source == "tinysoft":
@@ -895,12 +2273,277 @@ class LocalExecutor:
             return self._execute_eastmoney_fund_standalone(query_payload)
         if source == "cls":
             return self._execute_cls_standalone(query_payload)
+        if source == "mysql":
+            return self._execute_mysql_standalone(query_payload)
+        if source in {"ext_finance_mcp", "ext_gjresearch"}:
+            return self._execute_mcp_standalone(source, query_payload)
+        if source == "gsdatabase":
+            return self._execute_gsdatabase_standalone(query_payload)
+        if source == "ext_ths":
+            return self._execute_ths_standalone(query_payload)
+        if source in {"zhiqiu", "zhiqiu_reports", "zhiqiu_wechat", "zhiqiu_transcript"}:
+            return self._execute_zhiqiu_standalone(query_payload)
+        if source in {"ext_daole", "ext_tikhub", "ext_cicc"}:
+            return self._execute_commercial_http_standalone(source, query_payload)
+        if source == "akshare":
+            return self._execute_akshare_standalone(query_payload)
+        if source == "baostock":
+            return self._execute_baostock_standalone(query_payload)
         raise RuntimeError(f"standalone_source_unsupported:{source}")
+
+    def _execute_mysql_standalone(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        record = self.config_store.read_secret_record("mysql") or {}
+        if not record.get("host") or not record.get("user") or not record.get("password"):
+            raise RuntimeError("mysql_not_configured")
+        if not _module_available("pymysql"):
+            raise RuntimeError("mysql_dependency_missing")
+        pymysql = importlib.import_module("pymysql")
+        params = query_payload.get("parameters") or {}
+        capability = str(query_payload.get("capability") or "")
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        conn = pymysql.connect(
+            host=str(record["host"]),
+            port=int(record.get("port") or 3306),
+            user=str(record["user"]),
+            password=str(record["password"]),
+            charset=str(record.get("charset") or "utf8mb4"),
+            connect_timeout=10,
+            read_timeout=20,
+            write_timeout=10,
+            ssl=ctx,
+            cursorclass=pymysql.cursors.DictCursor,
+        )
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SET SESSION TRANSACTION READ ONLY")
+                if capability == "database_schema":
+                    cur.execute("SHOW DATABASES")
+                    rows = list(cur.fetchall() or [])[:MAX_ROWS]
+                elif capability == "sql_query":
+                    sql = str(params.get("sql") or "").strip()
+                    low = sql.lower().lstrip("(")
+                    if not sql or not low.startswith(("select ", "show ", "describe ", "explain ")):
+                        raise RuntimeError("mysql_readonly_only")
+                    cur.execute(sql)
+                    rows = list(cur.fetchmany(MAX_ROWS) or [])
+                else:
+                    raise RuntimeError("mysql_capability_unsupported")
+        finally:
+            conn.close()
+        return {
+            "rows": rows,
+            "source_url": f"mysql://{record['host']}:{record.get('port', 3306)}",
+            "status": "complete" if rows else "empty",
+            "pages_fetched": 1,
+            "provider_total": len(rows),
+            "pagination_complete": True,
+            "limitations": [],
+            "missing": [],
+            "fields": {},
+            "as_of": None,
+            "provider_id": "mysql",
+            "metadata": {"adapter": "pymysql_standalone"},
+        }
+
+    def _execute_mcp_standalone(
+        self, source_id: str, query_payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        token = self.config_store.read_single_secret(source_id)
+        if not token:
+            raise RuntimeError(f"{source_id}_not_configured")
+        endpoint = (
+            _FINANCE_MCP_ENDPOINT if source_id == "ext_finance_mcp" else _GJRESEARCH_MCP_ENDPOINT
+        )
+        params = query_payload.get("parameters") or {}
+        tool_name = str(params.get("tool") or params.get("tool_name") or "").strip()
+        tool_args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json, text/event-stream",
+        }
+        init_status, resp_headers, _ = _http_json_request(
+            endpoint,
+            method="POST",
+            headers=headers,
+            body={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": {"name": "rwb-data-bridge", "version": BRIDGE_CLIENT_VERSION},
+                },
+            },
+            timeout=10.0,
+        )
+        if init_status >= 400:
+            raise RuntimeError(f"{source_id}_auth_failed")
+        if resp_headers.get("mcp-session-id"):
+            headers["Mcp-Session-Id"] = resp_headers["mcp-session-id"]
+        rpc_method = "tools/call" if tool_name else "tools/list"
+        rpc_params: dict[str, Any] = (
+            {"name": tool_name, "arguments": tool_args} if tool_name else {}
+        )
+        call_status, _, raw = _http_json_request(
+            endpoint,
+            method="POST",
+            headers=headers,
+            body={"jsonrpc": "2.0", "id": 2, "method": rpc_method, "params": rpc_params},
+            timeout=25.0,
+        )
+        if call_status >= 400:
+            raise RuntimeError(f"{source_id}_request_failed")
+        parsed = _parse_mcp_json_payload(raw) or {}
+        res_obj = parsed.get("result") or {}
+        rows = res_obj.get("tools") if rpc_method == "tools/list" else [res_obj]
+        rows_list = rows[:MAX_ROWS] if isinstance(rows, list) else []
+        return {
+            "rows": rows_list,
+            "source_url": endpoint,
+            "status": "complete" if rows_list else "empty",
+            "pages_fetched": 1,
+            "provider_total": len(rows_list),
+            "pagination_complete": True,
+            "limitations": [],
+            "missing": [],
+            "fields": {},
+            "as_of": None,
+            "provider_id": source_id,
+            "metadata": {"adapter": "mcp_standalone"},
+        }
+
+    def _execute_gsdatabase_standalone(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        record = self.config_store.read_secret_record("gsdatabase") or {}
+        accounts = [
+            a
+            for a in (record.get("accounts") or [])
+            if isinstance(a, dict) and a.get("username") and a.get("password")
+        ]
+        if not accounts:
+            raise RuntimeError("gsdatabase_not_configured")
+        acc = accounts[0]
+        login_status, _, login_raw = _http_json_request(
+            f"{_GSDATABASE_BASE_URL}/auth/login",
+            method="POST",
+            body={"username": acc["username"], "password": acc["password"]},
+            timeout=10.0,
+        )
+        if login_status >= 400:
+            raise RuntimeError("gsdatabase_auth_failed")
+        login_data = json.loads(login_raw.decode("utf-8", errors="replace") or "{}")
+        access = str(
+            login_data.get("access_token")
+            or (login_data.get("data") or {}).get("access_token")
+            or ""
+        )
+        if not access:
+            raise RuntimeError("gsdatabase_auth_failed")
+        params = query_payload.get("parameters") or {}
+        endpoint_path = str(params.get("path") or "/v1/catalog").strip()
+        if not endpoint_path.startswith("/"):
+            endpoint_path = "/" + endpoint_path
+        if (
+            ".." in endpoint_path
+            or "//" in endpoint_path
+            or not re.fullmatch(r"/[A-Za-z0-9._~:@!$&'()*+,;=?%/-]{1,256}", endpoint_path)
+        ):
+            raise RuntimeError("gsdatabase_invalid_path")
+        status_code, _, body = _http_json_request(
+            f"{_GSDATABASE_BASE_URL}{endpoint_path}",
+            method="GET",
+            headers={"Authorization": f"Bearer {access}"},
+            timeout=20.0,
+        )
+        if status_code >= 400:
+            raise RuntimeError("gsdatabase_request_failed")
+        parsed = json.loads(body.decode("utf-8", errors="replace") or "{}")
+        data_node = parsed.get("data") if isinstance(parsed, dict) else parsed
+        rows = (
+            data_node
+            if isinstance(data_node, list)
+            else ([data_node] if data_node is not None else [])
+        )
+        return {
+            "rows": rows[:MAX_ROWS],
+            "source_url": f"{_GSDATABASE_BASE_URL}{endpoint_path}",
+            "status": "complete" if rows else "empty",
+            "pages_fetched": 1,
+            "provider_total": len(rows),
+            "pagination_complete": True,
+            "limitations": [],
+            "missing": [],
+            "fields": {},
+            "as_of": None,
+            "provider_id": "gsdatabase",
+            "metadata": {"adapter": "gsdatabase_standalone"},
+        }
+
+    def _execute_ths_standalone(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        secret = self.config_store.read_single_secret("ext_ths")
+        if not secret:
+            raise RuntimeError("ext_ths_not_configured")
+        probe = self._probe_ths(secret)
+        if probe.get("status") != "ok":
+            raise RuntimeError(str(probe.get("failure_code") or "ext_ths_auth_failed"))
+        return {
+            "rows": [probe],
+            "source_url": _THS_TOKEN_ENDPOINT,
+            "status": "complete",
+            "pages_fetched": 1,
+            "provider_total": 1,
+            "pagination_complete": True,
+            "limitations": [],
+            "missing": [],
+            "fields": {},
+            "as_of": None,
+            "provider_id": "ext_ths",
+            "metadata": {"adapter": "ths_standalone"},
+        }
+
+    def _execute_zhiqiu_standalone(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        record = self.config_store.read_secret_record("zhiqiu") or {}
+        accounts = [
+            a
+            for a in (record.get("accounts") or [])
+            if isinstance(a, dict) and a.get("username") and a.get("password")
+        ]
+        if not accounts:
+            raise RuntimeError("zhiqiu_not_configured")
+        if _rwb_available():
+            return self._execute_rwb(query_payload)
+        raise RuntimeError("zhiqiu_requires_rwb_runtime")
+
+    def _execute_commercial_http_standalone(
+        self, source_id: str, query_payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        secret = self.config_store.read_single_secret(source_id)
+        if not secret:
+            raise RuntimeError(f"{source_id}_not_configured")
+        if _rwb_available():
+            return self._execute_rwb(query_payload)
+        raise RuntimeError(f"{source_id}_requires_rwb_runtime")
+
+    def _execute_akshare_standalone(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        if not _module_available("akshare"):
+            raise RuntimeError("akshare_dependency_missing")
+        if _rwb_available():
+            return self._execute_rwb(query_payload)
+        raise RuntimeError("akshare_standalone_capability_unsupported")
+
+    def _execute_baostock_standalone(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        if not _module_available("baostock"):
+            raise RuntimeError("baostock_dependency_missing")
+        if _rwb_available():
+            return self._execute_rwb(query_payload)
+        raise RuntimeError("baostock_standalone_capability_unsupported")
 
     def _execute_tinysoft_standalone(self, query_payload: dict[str, Any]) -> dict[str, Any]:
         if not _module_available("cjpy"):
             raise RuntimeError("tinysoft_dependency_missing")
-        token = os.environ.get("CJ_KEY", "").strip()
+        token = self.config_store.read_single_secret("tinysoft") or ""
         if not token:
             raise RuntimeError("tinysoft_not_configured")
         cjpy = importlib.import_module("cjpy")
@@ -1295,9 +2938,33 @@ def run_once(
         result = executor.execute(query)
         client.submit_result(job_id=job_id, ok=True, result=result)
     except Exception as exc:  # noqa: BLE001
+        task_kind = str(query.get("task") or query.get("capability") or "")
         raw_code = str(exc).split(":", 1)[0].strip().lower()
-        code = raw_code if raw_code.isidentifier() else "local_data_bridge_error"
-        log.warning("bridge_job_failed job_id=%s code=%s", job_id, code)
+        if task_kind in _CONTROL_TASK_KINDS:
+            allowed_control_codes = {
+                "invalid_source_id",
+                "invalid_configuration_payload",
+                "unsupported_configuration_source",
+                "secret_required",
+                "local_config_storage_unsafe",
+                "local_config_read_failed",
+                "local_config_corrupt",
+                "local_config_error",
+                "windows_acl_protection_failed",
+                "mysql_host_required",
+                "mysql_user_required",
+                "mysql_port_invalid",
+                "mysql_tls_mode_invalid",
+            }
+            code = raw_code if raw_code in allowed_control_codes else "local_config_error"
+            log.warning("bridge_control_failed task=%s code=%s", task_kind, code)
+        else:
+            code = (
+                raw_code
+                if raw_code.isidentifier() and len(raw_code) <= 64
+                else "local_data_bridge_error"
+            )
+            log.warning("bridge_job_failed job_id=%s code=%s", job_id, code)
         client.submit_result(job_id=job_id, ok=False, error_code=code)
     return True
 
@@ -1555,7 +3222,7 @@ def main(argv: list[str] | None = None) -> int:
                 if processed:
                     continue
             except Exception as exc:  # noqa: BLE001
-                log.warning("Bridge 轮询异常（%.1fs 后重试）: %s", backoff, exc)
+                log.warning("Bridge 轮询异常（%.1fs 后重试）: %s", backoff, type(exc).__name__)
                 if args.once:
                     return 1
                 time.sleep(backoff)

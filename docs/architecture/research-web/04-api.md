@@ -435,6 +435,11 @@ AI资讯自主化本轮在隔离实例接入原版API/worker与独立库，保�
 | `DELETE /api/server/me/sessions/{session_id}` | 已登录（同源 Origin） | 精准撤销当前账号指定非当前访问终端会话；撤销当前终端返回 409，跨账号或不存在返回 404 |
 | `POST /api/server/me/sessions/revoke-others` | 已登录 | 撤销当前账号除本次 Cookie 外的所有其他登录会话，返回 `revoked` 与 `active_sessions` |
 | `POST /api/server/data-bridge/devices/{client_id}/disconnect` | 已登录（同源 Origin） | 精准断开当前账号指定在线桥接设备，不影响该账号其他在线设备 |
+| `GET /api/server/data-bridge/sources` | 已登录 | 统一返回非主用户的全量数据源目录投影（11 个商业数据源 + 52 个内置公开来源，Zero-Server-Secret，不继承管理员状态；离线时仍可浏览目录且商业源全部标为未配置） |
+| `GET /api/server/data-bridge/sources/{source_id}/configuration` | 已登录 | 获取指定数据源的脱敏配置与表单结构；在线时通过用户本人桥接读取 `~/.rwb-bridge/connections/<canonical>.json` 脱敏摘要，离线时返回空结构与离线提示，不返回明文密钥 |
+| `PUT /api/server/data-bridge/sources/{source_id}/configuration` | 已登录（同源 Origin），`{config,target_client_id?,broadcast?}` | 瞬时转发（`ephemeral_secret=True`）保存商业数据源配置到用户本机受保护存储，服务端不落盘、不入库、不进日志；桥接离线返回 `409 local_data_bridge_offline`，旧客户端返回 `409 bridge_upgrade_required` |
+| `DELETE /api/server/data-bridge/sources/{source_id}/configuration` | 已登录（同源 Origin），可选 `client_id` / `broadcast` | 通过用户本人在线桥接删除本机商业数据源配置文件；离线返回 `409 local_data_bridge_offline` |
+| `POST /api/server/data-bridge/sources/{source_id}/probe` | 已登录（同源 Origin），可选 `{client_id?,broadcast?}` | 在用户本机桥接执行指定商业/公开数据源实时连通性自检并返回脱敏探测结果；离线返回 `409 local_data_bridge_offline` |
 | `GET /api/server/users` | 管理员 | `items` 账号投影 |
 | `POST /api/server/users` | 管理员，`{username,password,role?}`，默认 role=user | 201 `user`；无公开注册 |
 | `PATCH /api/server/users/{user_id}` | 管理员，`{enabled:boolean}` | 账号投影；停用即时撤销登录并停止受管实例 |
@@ -1138,3 +1143,7 @@ service.send新增显式specialist分支，模型调度仍由DSH执行；Automat
 > **2026-12-14（V3 Track C：RWB Web 投研指挥舱）：新增独立路由模块 `app/research_web/pit_cockpit_routes.py`（零 `research_engine` 导入、纯标准库 `sqlite3 mode=ro` 只读与 POSIX `fcntl.flock` + WorkDisk APFS UUID 写锁）并挂载至 `main.py`，提供 7 条 `/api/research/pit-cockpit/*` 端点：`GET /overview`、`GET /factors`、`GET /industries`、`GET /journal`、`POST /journal`、`PATCH /journal/{entry_id}` 与 `DELETE /journal/{entry_id}`；全部写端点强制校验 `X-Research-User-Action: ?1`（缺头 `403 explicit_user_action_required`、无库 `503 pit_lake_not_found`、缺条目 `404 journal_entry_not_found`），读端点在无本地湖时降级返回 HTTP 200 `{available: false, reason: "pit_lake_not_found"}`。已同步登记至 `architecture-map.json` 与 `api-reference.json`。**
 
 > **2026-12-16（主账号与通知渠道测试接口 507 配额豁免）：`multiuser/gateway.py` 豁免宿主主账号 `primary_user_id` 的 500 MiB 普通租户写配额门禁，并将非写入单段路径 `POST /api/research/delivery-channels/{channel_id}/test` 纳入 `_is_quota_gated_proxy_request` 豁免清单；非主租户的写入请求仍严格执行 `507 storage_quota_exceeded`。**
+
+> **2026-12-17（统一数据源配置与 Zero-Server-Secret 本机桥接路由）：新增 `GET /api/server/data-bridge/sources`、`GET/PUT/DELETE /api/server/data-bridge/sources/{source_id}/configuration` 与 `POST /api/server/data-bridge/sources/{source_id}/probe`（`multiuser/gateway.py` + `multiuser/data_bridge.py` + `scripts/rwb_data_bridge.py` v2.5.0）。非主用户与管理员共用同一套数据源目录投影与操作流，商业数据源凭据仅在网关内存瞬时转发并立刻清零（`ephemeral_secret=True`），写入用户本机 `~/.rwb-bridge/connections/<canonical>.json` 受保护存储；离线写/删/测源一律 fail-closed 返回 `409 local_data_bridge_offline`。**
+
+<!-- architecture-review {"group":"private-multiuser","structure":"unchanged","reason":"沿用既有 multiuser 网关与 LocalDataBridgeHub 内存长轮询通道新增 5 条 /api/server/data-bridge/sources* 路由及本机受保护配置命令，不新增独立进程、数据库表或服务端秘密存储，系统架构图拓扑保持不变。","diagrams":[]} -->
