@@ -2,7 +2,17 @@
 
 from __future__ import annotations
 
-import fcntl
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - native Windows
+    fcntl = None  # type: ignore[assignment]
+
+try:
+    import msvcrt
+except ImportError:  # pragma: no cover - POSIX
+    msvcrt = None  # type: ignore[assignment]
+
+import errno
 import os
 import plistlib
 import shutil
@@ -315,10 +325,18 @@ class WorkDiskLock:
         except OSError as exc:
             raise LocalStoreError("aborted_workdisk", f"lock_root_unverified:{exc}") from exc
 
+        if self.lock_path.is_symlink():
+            raise LocalStoreError(
+                "aborted_workdisk",
+                f"symlink_not_allowed:{self.lock_path}",
+                details={"lock_path": str(self.lock_path)},
+            )
+
+        open_flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
         try:
             fd = os.open(
                 self.lock_path,
-                os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW,
+                open_flags,
                 0o600,
             )
         except OSError as exc:
@@ -329,23 +347,57 @@ class WorkDiskLock:
             ) from exc
 
         try:
-            if self.timeout_seconds is None:
-                fcntl.flock(fd, fcntl.LOCK_EX)
-            else:
-                deadline = time.monotonic() + max(0.0, float(self.timeout_seconds))
+            if fcntl is not None:
+                if self.timeout_seconds is None:
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                else:
+                    deadline = time.monotonic() + max(0.0, float(self.timeout_seconds))
+                    while True:
+                        try:
+                            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            break
+                        except BlockingIOError:
+                            if time.monotonic() >= deadline:
+                                raise LocalStoreError(
+                                    "aborted_workdisk",
+                                    "workdisk_lock_timeout",
+                                    details={"lock_path": str(self.lock_path)},
+                                ) from None
+                            time.sleep(0.02)
+            elif msvcrt is not None:
+                deadline = (
+                    None
+                    if self.timeout_seconds is None
+                    else time.monotonic() + max(0.0, float(self.timeout_seconds))
+                )
                 while True:
                     try:
-                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                        if os.fstat(fd).st_size == 0:
+                            os.write(fd, b"0")
                         break
-                    except BlockingIOError:
-                        if time.monotonic() >= deadline:
+                    except OSError as exc:
+                        if exc.errno == errno.EBADF:
+                            raise LocalStoreError(
+                                "aborted_workdisk",
+                                f"workdisk_lock_failed:{exc}",
+                                details={"lock_path": str(self.lock_path)},
+                            ) from exc
+                        if deadline is not None and time.monotonic() >= deadline:
                             raise LocalStoreError(
                                 "aborted_workdisk",
                                 "workdisk_lock_timeout",
                                 details={"lock_path": str(self.lock_path)},
                             ) from None
                         time.sleep(0.02)
-        except Exception:
+            else:
+                raise LocalStoreError(
+                    "aborted_workdisk",
+                    "file_lock_unavailable",
+                    details={"lock_path": str(self.lock_path)},
+                )
+        except BaseException:
             os.close(fd)
             raise
 
@@ -358,7 +410,11 @@ class WorkDiskLock:
             return
         self._fd = None
         try:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            elif msvcrt is not None:
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
         finally:
             os.close(fd)
 

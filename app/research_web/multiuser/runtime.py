@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import hmac
 import http.client
 import json
@@ -21,6 +20,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - native Windows
+    fcntl = None  # type: ignore[assignment]
 
 import httpx
 
@@ -300,6 +304,8 @@ class RuntimePool:
         self._closed = False
         self._closing = False
         self._lock_fd = None
+        if fcntl is None or not hasattr(os, "getuid"):
+            raise RuntimeErrorSafe("runtime_platform_unsupported")
         _directory(config.root)
         for folder in ("users", "run", "logs"):
             _directory(config.root / folder)
@@ -312,7 +318,9 @@ class RuntimePool:
         }
         try:
             descriptor = os.open(
-                config.root / "run/runtime-pool.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600
+                config.root / "run/runtime-pool.lock",
+                os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
             )
             self._lock_fd = descriptor
             item = os.fstat(descriptor)
@@ -1290,9 +1298,7 @@ class RuntimePool:
                 }
             if self._request_tickets.get(user):
                 raise RuntimeErrorSafe("runtime_busy", 409)
-            await self._hibernate_entry_locked(
-                user, entry, event="multiuser_runtime_hibernated"
-            )
+            await self._hibernate_entry_locked(user, entry, event="multiuser_runtime_hibernated")
             return {
                 "ok": True,
                 "user_id": user,
