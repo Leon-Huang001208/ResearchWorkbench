@@ -19,8 +19,11 @@ from .contracts import (
     BusinessQuery,
     TableFilter,
     TableOrder,
+    foreign_equity,
+    hk_stock_symbol,
     stock_kline_query,
     stock_quote_query,
+    us_stock_symbol,
 )
 from .domains import (
     DOMAINS,
@@ -136,24 +139,6 @@ OPENBB_FINANCIAL_DATASETS: dict[str, str] = {
     "cash_flow": "equity_cash",
     "ratios": "equity_ratios",
 }
-_US_STOCK_ASSET = re.compile(r"^([A-Z][A-Z0-9.\-]{0,15})\.US$")
-_HK_STOCK_ASSET = re.compile(r"^0*([0-9]{1,5})\.HK$", re.IGNORECASE)
-
-
-def hk_stock_symbol(value: str) -> str | None:
-    """Recognize canonical Hong Kong equity symbols (e.g. 00700.HK)."""
-    match = _HK_STOCK_ASSET.fullmatch(value.strip()) if isinstance(value, str) else None
-    if match is None:
-        return None
-    return f"{match.group(1).zfill(5)}.HK"
-
-
-def us_stock_symbol(value: str) -> str | None:
-    """Return bare US ticker when asset uses explicit ``.US`` suffix, else None."""
-    if not isinstance(value, str):
-        return None
-    match = _US_STOCK_ASSET.fullmatch(value)
-    return match.group(1) if match else None
 
 
 def stock_identity(value: str) -> None:
@@ -174,13 +159,28 @@ class TaskArguments(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+_OVERSEAS_INDEX = re.compile(r"^[A-Z0-9][A-Z0-9._-]{0,30}\.(?:HI|GI)$")
+
+
+def _asset_market(symbol: str) -> str | None:
+    if symbol in {"HSI", "HSTECH", "HSCEI"} or symbol.endswith((".HK", ".HI")):
+        return "HK"
+    if symbol in {"SP500", "NASDAQ", "DJI"} or symbol.endswith((".US", ".GI")):
+        return "US"
+    if symbol in {"SSE", "CSI300", "CHINEXT"} or symbol.endswith((".SH", ".SZ", ".BJ")):
+        return "CN"
+    return None
+
+
 class SearchAssets(TaskArguments):
     query: str | None = Field(default=None, max_length=128, description="证券代码或名称关键字。")
-    asset_type: Literal["stock", "futures", "options", "all"] = Field(
+    asset_type: Literal["stock", "index", "futures", "options", "all"] = Field(
         default="stock",
-        description="资产类别：stock（沪深京A股）、futures（期货合约）、options（期权合约）或 all。",
+        description="资产类别：stock（沪深京、港美股）、index（指数）、futures（期货合约）、options（期权合约）或 all。",
     )
-    market: Literal["CN"] = "CN"
+    market: Literal["CN", "HK", "US", "ALL"] = Field(
+        default="CN", description="默认境内。HK、US 和 ALL 查询境外目录，ALL 同查港美。"
+    )
     exchange: str | None = Field(
         default=None,
         max_length=32,
@@ -196,9 +196,16 @@ class SearchAssets(TaskArguments):
     def require_search_target(self):
         is_deriv = self.asset_type in {"futures", "options"} or self.underlying is not None
         if is_deriv:
+            if self.market not in {"CN", "ALL"} or self.asset_type == "index":
+                raise ValueError("invalid_derivatives_market")
             return self
         has_q = isinstance(self.query, str) and bool(self.query.strip())
         has_pool = self.exchange is not None or self.board is not None
+        if has_pool and (self.market not in {"CN", "ALL"} or self.asset_type == "index"):
+            raise ValueError("invalid_stock_pool")
+        market = _asset_market((self.query or "").strip().upper())
+        if market and (self.market not in {market, "ALL"} or (has_pool and market != "CN")):
+            raise ValueError("asset_market_mismatch")
         if not has_q and not has_pool:
             raise ValueError("search_target_required")
         if self.exchange is not None and self.exchange not in {"ALL", "SH", "SZ", "BJ"}:
@@ -207,7 +214,7 @@ class SearchAssets(TaskArguments):
 
 
 class TradingCalendar(TaskArguments):
-    market: Literal["CN"] = "CN"
+    market: Literal["CN", "HK", "US"] = "CN"
     start_date: str
     end_date: str
 
@@ -221,7 +228,10 @@ def _default_quote_fields() -> list[_QuoteField]:
 
 class StockQuote(TaskArguments):
     assets: list[str] | None = Field(
-        default=None, min_length=1, max_length=20, description="最多 20 只沪深股票代码。"
+        default=None,
+        min_length=1,
+        max_length=20,
+        description="最多 20 只同市场股票，如 600519.SH、00700.HK 或 AAPL.US。",
     )
     windcode: str | None = Field(default=None, max_length=64)
     indexes: str | list[str] | None = Field(
@@ -254,6 +264,9 @@ class StockQuote(TaskArguments):
 
 
 class StockKline(TaskArguments):
+    price_source: Literal["auto", "ext_gjresearch", "global_indices", "nasdaq", "cboe"] = Field(
+        default="auto", description="港美股不复权日线来源，Nasdaq/Cboe 仅美股。指定来源不回退。"
+    )
     asset: str | None = None
     windcode: str | None = None
     view: Literal["history", "sina_recent", "tencent_qfq_recent"] = Field(
@@ -286,7 +299,7 @@ class StockProfile(TaskArguments):
     asset: str | None = None
     windcode: str | None = None
     dataset: Literal["profile", "operations"] = Field(
-        default="profile", description="profile=东财 F10 公司概况；operations=经营要点。"
+        default="profile", description="profile=公司概况，operations=境内经营要点。"
     )
 
     @model_validator(mode="after")
@@ -314,11 +327,15 @@ class StockFinancials(TaskArguments):
         default="summary",
         description="financial_highlights 为东财沪深 A 股主要指标原生分页；indicators 为多期财务指标。",
     )
-    periods: list[str] | int | None = Field(default=None, description="financial_highlights 禁传。")
+    periods: list[str] | int | None = Field(
+        default=None, description="港美股可传 1 至 20 期。financial_highlights 禁传。"
+    )
     period: Literal["annual", "quarter"] = Field(
         default="annual", description="financial_highlights 禁传；美股默认 annual。"
     )
-    statements: list[str] | None = Field(default=None, description="可选显式财务报表列表。")
+    statements: list[str] | None = Field(
+        default=None, description="可选显式财务报表列表。港美股每次限一张表。"
+    )
     page: int | None = Field(
         default=None, ge=1, le=9999, description="仅 financial_highlights 可传，默认 1。"
     )
@@ -490,14 +507,14 @@ class FundDetail(TaskArguments):
 
 
 # ---------------------------------------------------------------------------
-# 3. index_data (4 tools)
+# 3. index_data (5 tools)
 # ---------------------------------------------------------------------------
 
 
 class IndexQuote(TaskArguments):
     index: str | None = Field(
         default=None,
-        description="沪深指数（000/93.SH、399.SZ）或全球指数代码（SSE/SP500/HSI/HSTECH）。",
+        description="沪深指数（000/93.SH、399.SZ）、全球指数代码（SSE/SP500/HSI/HSTECH）或目录中的 .HI/.GI 指数。",
     )
     windcode: str | None = None
     assets: list[str] | None = Field(default=None, min_length=1, max_length=20)
@@ -518,9 +535,17 @@ class IndexQuote(TaskArguments):
         has_batch = bool(self.index_set or self.assets)
         if not has_single and not has_batch:
             raise ValueError("index_quote_target_required")
+        if (has_batch and has_single) or (self.assets and self.index_set):
+            raise ValueError("conflicting_index_targets")
+        if any(
+            _OVERSEAS_INDEX.fullmatch(item) or item in _GLOBAL_INDEX_IDS
+            for item in self.assets or []
+        ):
+            raise ValueError("global_index_single_or_set_required")
         if (
             self.index is not None
             and not _CN_INDEX_QUOTE_PATTERN.fullmatch(self.index)
+            and not _OVERSEAS_INDEX.fullmatch(self.index)
             and self.index not in _GLOBAL_INDEX_IDS
         ):
             raise ValueError("invalid_index_identity")
@@ -528,6 +553,7 @@ class IndexQuote(TaskArguments):
             self.windcode is not None
             and not self.indexes
             and not _CN_INDEX_QUOTE_PATTERN.fullmatch(self.windcode)
+            and not _OVERSEAS_INDEX.fullmatch(self.windcode)
             and self.windcode not in _GLOBAL_INDEX_IDS
         ):
             raise ValueError("invalid_index_identity")
@@ -540,7 +566,8 @@ class IndexQuote(TaskArguments):
 
 class IndexKline(TaskArguments):
     index: str | None = Field(
-        default=None, description="沪深指数或全球指数代码，如 000300.SH / SP500 / HSI。"
+        default=None,
+        description="沪深指数、全球指数代码或目录中的 .HI/.GI 指数，如 000300.SH / SP500 / HSI。",
     )
     windcode: str | None = None
     start_date: str | None = None
@@ -564,7 +591,28 @@ class IndexKline(TaskArguments):
         if (
             self.index is not None
             and not _CN_INDEX_PATTERN.fullmatch(self.index)
+            and not _OVERSEAS_INDEX.fullmatch(self.index)
             and self.index not in _GLOBAL_INDEX_IDS
+        ):
+            raise ValueError("invalid_index_identity")
+        return self
+
+
+class IndexConstituents(TaskArguments):
+    index: str = Field(description="指数代码，如 HSI、SP500 或目录中的 .HI/.GI 指数。")
+    as_of: str | None = Field(
+        default=None, description="成分有效日，非信息可得时点。缺历史时拒绝替代。"
+    )
+    view: Literal["members", "weights", "changes"] = "members"
+    page: int = Field(default=1, ge=1, le=9999)
+    page_size: int = Field(default=100, ge=1, le=500)
+
+    @model_validator(mode="after")
+    def validate_index(self):
+        if not (
+            self.index in _GLOBAL_INDEX_IDS
+            or _OVERSEAS_INDEX.fullmatch(self.index)
+            or _CN_INDEX_PATTERN.fullmatch(self.index)
         ):
             raise ValueError("invalid_index_identity")
         return self
@@ -1230,19 +1278,19 @@ TASKS = {
             "search_assets",
             "search_assets",
             SearchAssets,
-            "按名称、代码、交易所或板块检索沪深京股票身份与股票池，或按 asset_type='futures'/'options' 搜索期货与期权合约。",
+            "按名称、代码跨市场检索沪深京和港美股票及指数，按交易所或板块检索境内股票池，或按 asset_type='futures'/'options' 搜索期货与期权合约。",
         ),
         (
             "get_trading_calendar",
             "trading_calendar",
             TradingCalendar,
-            "查询权威已发布的开市与休市日期，未知日历不能推断。",
+            "按 CN、HK 或 US 查询来源已发布的开市与休市日期，未知日历不能推断。",
         ),
         (
             "get_stock_quote",
             "market_snapshot",
             StockQuote,
-            "获取沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。",
+            "按来源覆盖查询港美股快照，获取沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。",
         ),
         (
             "get_stock_kline",
@@ -1254,7 +1302,7 @@ TASKS = {
             "get_stock_profile",
             "company_profile",
             StockProfile,
-            "获取上市公司基本档案、上市板块与东财 F10 概况及经营要点。",
+            "查询沪深及港美上市公司基本档案、上市板块与东财 F10 概况及经营要点。",
         ),
         (
             "get_stock_financials",
@@ -1311,7 +1359,7 @@ TASKS = {
             FundDetail,
             "获取公募基金基本档案/管理人/费率（profile）、历史净值（nav）、分红拆分（distributions）及定期重仓持仓（holdings）。",
         ),
-        # 3. index_data (4 tools)
+        # 3. index_data (5 tools)
         (
             "get_index_quote",
             "index_data",
@@ -1329,6 +1377,12 @@ TASKS = {
             "index_data",
             IndexProfile,
             "获取指数档案、东财行业/概念板块列表（boards）、板块成分股（members）及板块资金流向（flows）。",
+        ),
+        (
+            "get_index_constituents",
+            "external_data",
+            IndexConstituents,
+            "按指数和有效日期分页查询成分、权重或调整记录，实际覆盖以来源为准。",
         ),
         (
             "get_industry_classification",
@@ -1548,7 +1602,8 @@ _BADGE_LABELS: dict[AvailabilityStatus, str] = {
 
 _DIRECT_EXTERNAL_TOOL_SOURCES: dict[str, tuple[str, ...]] = {
     "get_stock_board": ("ext_eastmoney",),
-    "get_stock_profile": ("ext_eastmoney",),
+    "get_stock_profile": ("ext_eastmoney", "ext_gjresearch"),
+    "get_index_constituents": ("ext_gjresearch",),
     "get_stock_consensus": ("zhiqiu_reports", "zhiqiu_wechat", "zhiqiu_transcript"),
     "get_industry_classification": ("ext_sina",),
     "search_announcements": ("ext_eastmoney", "zhiqiu_reports", "ext_finance_mcp"),
@@ -1666,7 +1721,7 @@ def _tool_implemented_sources(tool_name: str, static_catalog: dict) -> list[str]
         return sorted(capability_sources("search_assets") | capability_sources("derivatives_data"))
 
     if tool_name == "get_stock_kline":
-        candidates = (capability_sources("market_bars") - {"global_indices"}) | {
+        candidates = capability_sources("market_bars") | {
             _STOCK_SAMPLE_ROUTES["daily_sample"][0],
             _STOCK_SAMPLE_ROUTES["tencent_daily"][0],
             "openbb",
@@ -1715,7 +1770,7 @@ def _tool_implemented_sources(tool_name: str, static_catalog: dict) -> list[str]
         if tool_name == "get_fund_quote":
             candidates |= capability_sources("market_intraday")
         elif tool_name == "get_fund_kline":
-            candidates |= capability_sources("market_bars")
+            candidates |= capability_sources("market_bars") - {"ext_gjresearch", "global_indices"}
         return sorted(candidates)
 
     if task.capability == "index_data":
@@ -2221,6 +2276,19 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
     if start and end and start > end:
         raise ValueError("invalid_date_range")
 
+    # Reject ambiguous identities before selecting a market-specific route.
+    if name in {
+        "get_stock_kline",
+        "get_stock_profile",
+        "get_stock_financials",
+        "get_index_quote",
+        "get_index_kline",
+        "get_index_profile",
+    }:
+        symbol = values.get("asset") or values.get("index")
+        if symbol and values.get("windcode", symbol) != symbol:
+            raise ValueError("conflicting_asset_identity")
+
     # 1. stock_data
     if name == "search_assets":
         is_deriv = values.get("asset_type") in {"futures", "options"} or "underlying" in values
@@ -2248,17 +2316,26 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
             )
         return request_id, BusinessQuery(
             capability="search_assets",
-            source="auto",
-            parameters={
-                "query": values["query"],
-                "asset_type": "stock",
-                "market": values.get("market", "CN"),
-            },
+            source="auto" if values["market"] == "CN" else "ext_gjresearch",
+            parameters=values,
+        )
+
+    if name == "get_trading_calendar" and values["market"] != "CN":
+        return request_id, BusinessQuery(
+            capability="trading_calendar", source="ext_gjresearch", parameters=values
         )
 
     if name == "get_stock_profile":
         target = values.get("asset") or values.get("windcode")
         assert target is not None
+        if foreign := foreign_equity(target):
+            if values["dataset"] != "profile":
+                raise ValueError("unsupported_overseas_profile_dataset")
+            return request_id, BusinessQuery(
+                capability="company_profile",
+                source="ext_gjresearch",
+                parameters={"asset": foreign, "dataset": "profile"},
+            )
         return request_id, _stock_external_query(
             name, values.get("dataset", "profile"), {"asset": target}
         )
@@ -2342,6 +2419,20 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
     if name == "get_industry_classification":
         return request_id, _stock_external_query(name, "industry_classification", values)
 
+    if name == "get_index_constituents":
+        if "as_of" in values:
+            values["as_of"] = _normalize_date(values["as_of"])
+        log.info("datahub_index_constituents_query", view=values["view"], page=values["page"])
+        return request_id, BusinessQuery(
+            capability="external_data",
+            source="ext_gjresearch",
+            parameters={
+                "dataset": "index_constituents",
+                "arguments_json": json.dumps(values),
+                "limit": values["page_size"],
+            },
+        )
+
     if name == "get_index_kline":
         target = values.get("index") or values.get("windcode")
         start_val = values.get("start_date") or values.get("begin_date")
@@ -2361,6 +2452,12 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
             if extra_key in values:
                 params[extra_key] = values[extra_key]
         source = "global_indices" if target in _GLOBAL_INDEX_IDS else "auto"
+        if _OVERSEAS_INDEX.fullmatch(target):
+            source = "ext_gjresearch"
+        if source == "ext_gjresearch" and (
+            freq != "daily" or {"aftime", "issusp", "afdate", "count"} & values.keys()
+        ):
+            raise ValueError("global_index_daily_only")
         return request_id, BusinessQuery(capability="market_bars", source=source, parameters=params)
 
     if name == "get_index_quote":
@@ -2385,6 +2482,16 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
             )
         target = values.get("index") or values.get("windcode")
         assert target is not None
+        if _OVERSEAS_INDEX.fullmatch(target):
+            if values.get("begin") or values.get("end"):
+                raise ValueError("global_index_intraday_unsupported")
+            params = {"dataset": "quotes", "index": target}
+            fields = values.get("fields") or _indexes_list(values.get("indexes"))
+            if fields:
+                params["fields"] = fields
+            return request_id, BusinessQuery(
+                capability="index_data", source="ext_gjresearch", parameters=params
+            )
         if values.get("indexes") or values.get("fields"):
             params = {"dataset": "price_indicators", "index": target}
             fields = values.get("fields") or _indexes_list(values.get("indexes"))
@@ -2422,6 +2529,12 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
 
     if name == "get_index_profile":
         ds = values.get("dataset")
+        if (values.get("index") or values.get("windcode")) and (
+            {"board_id", "kind", "period"} & values.keys() or ds in {"boards", "flows"}
+        ):
+            raise ValueError("conflicting_index_targets")
+        if ds == "members" and not values.get("board_id"):
+            raise ValueError("board_id_required")
         if values.get("board_id") or ds == "members":
             return request_id, BusinessQuery(
                 capability="index_data",
@@ -2452,6 +2565,12 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
         params = {"dataset": ds or "basicinfo"}
         if target:
             params["index"] = target
+            if _OVERSEAS_INDEX.fullmatch(target) or (
+                target in _GLOBAL_INDEX_IDS and _asset_market(target) != "CN"
+            ):
+                return request_id, BusinessQuery(
+                    capability="index_data", source="ext_gjresearch", parameters=params
+                )
         return request_id, BusinessQuery(capability="index_data", source="auto", parameters=params)
 
     # 2. fund_data
@@ -3209,12 +3328,18 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
     # Stock kline (market_bars)
     if capability == "market_bars":
         view = values.pop("view")
+        price_source = values.pop("price_source")
         target = values.get("asset") or values.get("windcode")
         if not target:
             raise ValueError("asset_or_windcode_required")
         values["asset"] = target
         values.pop("windcode", None)
+        overseas = foreign_equity(target)
+        if price_source != "auto" and not overseas:
+            raise ValueError("invalid_price_source")
         if view != "history":
+            if overseas:
+                raise ValueError("unsupported_overseas_view")
             if (
                 "adjustment" in arguments
                 or {"start_date", "begin_date", "end_date"} & values.keys()
@@ -3229,44 +3354,31 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
         end_val = values.get("end_date")
         if not start_val or not end_val:
             raise ValueError("stock_tool_parameter_mismatch")
-        us_ticker = us_stock_symbol(target)
-        if us_ticker is not None:
-            if start_val > end_val:
-                raise ValueError("invalid_date_range")
+        if overseas:
+            if _normalize_period(values.get("period")) != "daily" or (
+                {"aftime", "issusp", "afdate", "count"} & values.keys()
+            ):
+                raise ValueError("overseas_stock_daily_only")
+            daily = stock_kline_query(
+                overseas, start_val, end_val, adjustment=values["adjustment"], source=price_source
+            )
+            if price_source not in {"cboe", "nasdaq"}:
+                return request_id, daily
+            us_ticker = us_stock_symbol(overseas)
+            if not us_ticker:
+                raise ValueError("invalid_price_source")
             return request_id, BusinessQuery(
                 capability="external_data",
                 source="openbb",
-                allow_fallback=False,
                 parameters={
                     "dataset": "equity_daily",
                     "arguments_json": json.dumps(
                         {
-                            "params": {"symbol": us_ticker, "provider": "cboe"},
+                            "params": {"symbol": us_ticker, "provider": price_source},
                             "query": {"start_date": start_val, "end_date": end_val},
                         }
                     ),
                 },
-                purpose="research",
-                quality="strict",
-            )
-        hk_ticker = hk_stock_symbol(target)
-        if hk_ticker is not None:
-            if start_val > end_val:
-                raise ValueError("invalid_date_range")
-            return request_id, BusinessQuery(
-                capability="market_bars",
-                source="ext_gjresearch",
-                allow_fallback=False,
-                parameters={
-                    "asset": hk_ticker,
-                    "asset_type": "stock",
-                    "start_date": start_val,
-                    "end_date": end_val,
-                    "frequency": "daily",
-                    "adjustment": "none",
-                },
-                purpose="research",
-                quality="strict",
             )
         adj = values.get("adjustment", "none")
         freq = _normalize_period(values.get("period"))
@@ -3295,6 +3407,19 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
 
     # Stock quote (market_snapshot)
     if capability == "market_snapshot":
+        targets = list(values.get("assets", []))
+        if values.get("windcode"):
+            targets.append(values["windcode"])
+        if any(foreign_equity(asset) for asset in targets):
+            if (
+                values["view"] != "snapshot"
+                or {"begin", "end", "exchange", "board", "page"} & values.keys()
+                or (values.get("windcode") and values.get("assets"))
+                or (values.get("indexes") and "fields" in arguments)
+            ):
+                raise ValueError("unsupported_overseas_quote")
+            fields = _indexes_list(values.get("indexes")) or values["fields"]
+            return request_id, stock_quote_query(targets, fields, refresh=values["refresh"])
         if values.get("view") == "sina_market_page":
             return request_id, _stock_external_query(
                 name, "market_page", {"page": values.get("page", 1)}
@@ -3352,10 +3477,49 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
         values["asset"] = target
         values.pop("windcode", None)
         dataset = values.get("dataset", "summary")
+        if overseas := foreign_equity(target):
+            if "page" in values or ("statements" in values and dataset != "summary"):
+                raise ValueError("stock_tool_parameter_mismatch")
+            statements = values.get("statements", [dataset])
+            if len(statements) != 1:
+                raise ValueError("single_financial_statement_required")
+            statement = statements[0]
+            if statement == "summary" and hk_stock_symbol(overseas):
+                statement = "income_statement"
+            if statement == "indicators":
+                statement = "ratios"
+            if statement not in OPENBB_FINANCIAL_DATASETS:
+                raise ValueError("unsupported_overseas_financial_dataset")
+            periods = values.get("periods", 4)
+            if type(periods) is not int or not 1 <= periods <= 20:
+                raise ValueError("financial_period_limit")
+            if us_ticker := us_stock_symbol(overseas):
+                params = {
+                    "symbol": us_ticker,
+                    "provider": "nasdaq",
+                    "period": values["period"],
+                    "limit": periods,
+                }
+                return request_id, BusinessQuery(
+                    capability="external_data",
+                    source="openbb",
+                    parameters={
+                        "dataset": OPENBB_FINANCIAL_DATASETS[statement],
+                        "arguments_json": json.dumps({"params": params}),
+                    },
+                )
+            fin_params: dict[str, Any] = {"asset": overseas, "statements": [statement]}
+            if "periods" in values:
+                fin_params["periods"] = periods
+            if "period" in arguments:
+                fin_params["period"] = values["period"]
+            return request_id, BusinessQuery(
+                capability="financials", source="ext_gjresearch", parameters=fin_params
+            )
         if dataset == "indicators" or values.get("statements"):
             if "." in target:
                 stock_identity(target)
-            fin_params: dict[str, Any] = {"asset": target}
+            fin_params = {"asset": target}
             if values.get("periods"):
                 fin_params["periods"] = values["periods"]
             fin_params["statements"] = values.get("statements") or ["indicators"]
@@ -3370,47 +3534,6 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
             return request_id, _stock_external_query(name, "financial_highlights", values)
         if "page" in values:
             raise ValueError("stock_tool_parameter_mismatch")
-        us_ticker = us_stock_symbol(target)
-        if us_ticker is not None:
-            openbb_dataset = OPENBB_FINANCIAL_DATASETS.get(dataset)
-            if openbb_dataset is None:
-                raise ValueError("unsupported_us_financial_dataset")
-            periods = values.get("periods")
-            limit = 4 if periods is None else periods
-            if type(limit) is not int or not 1 <= limit <= 20:
-                raise ValueError("financial_period_limit")
-            period = values.get("period", "annual")
-            return request_id, BusinessQuery(
-                capability="external_data",
-                source="openbb",
-                allow_fallback=False,
-                parameters={
-                    "dataset": openbb_dataset,
-                    "arguments_json": json.dumps(
-                        {
-                            "params": {
-                                "symbol": us_ticker,
-                                "provider": "nasdaq",
-                                "period": period,
-                                "limit": limit,
-                            }
-                        }
-                    ),
-                },
-                purpose="research",
-                quality="strict",
-            )
-        hk_ticker = hk_stock_symbol(target)
-        if hk_ticker is not None:
-            stmt_list = [dataset] if dataset != "summary" else ["income_statement"]
-            return request_id, BusinessQuery(
-                capability="financials",
-                source="ext_gjresearch",
-                allow_fallback=False,
-                parameters={"asset": hk_ticker, "statements": stmt_list},
-                purpose="research",
-                quality="strict",
-            )
         stock_identity(target)
         values.pop("dataset", None)
         values.pop("period", None)

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "summary": "全量数据源业务目录（覆盖代码库登记的全部核心源、多端点外部源、金融 MCP 八厂商、日历/事件线、AI/知识库/私有库及停用/纯参考项，共涵盖 123 项独立登记来源）。",
+  "summary": "全量数据源业务目录（覆盖代码库登记的全部核心源、多端点外部源、金融 MCP 八厂商、日历/事件线、AI/知识库/私有库及停用/纯参考项，共涵盖 121 项独立登记来源）。",
   "statuses": [
     {
       "id": "all",
@@ -164,15 +164,27 @@
     },
     {
       "id": "global-indices",
-      "name": "腾讯财经公开全球九大指数（global_indices）",
+      "name": "腾讯全球指数与港美股日线（global_indices）",
       "section": "market",
       "category": "stock_fin",
       "category_label": "股票行情与财务",
       "status": "ready",
       "status_label": "直接可用",
-      "provides": "固定九大全球核心指数最新报价（现价/昨收/涨跌/报价时间）及近期不复权日线：上证、沪深300、创业板指、标普500、纳斯达克、道琼斯、恒生、恒生国企、恒生科技。",
-      "coverage": "A股/港股/美股固定 9 只核心指数；每只默认最多 100 条日线（上限 160 条），成交量单位未认证。",
-      "details": "免费免密，9 只指数报价与日线均已实测通过。出处：catalog.py / providers_global_indices.py。"
+      "provides": "固定九大全球核心指数最新报价（现价/昨收/涨跌/报价时间）及近期不复权日线：上证、沪深300、创业板指、标普500、纳斯达克、道琼斯、恒生、恒生国企、恒生科技。另可按代码读取港美个股不复权日线。",
+      "coverage": "固定九个指数及来源可识别的港美股票。美股先核对报价中的交易所后缀。",
+      "details": "公开报价存在延迟，成交量单位未认证。指数和股票分别由 providers_global_indices.py 和 providers_tencent_stock.py 读取。"
+    },
+    {
+      "id": "ext-gjresearch",
+      "name": "国金金工 GJ-Research（ext_gjresearch）",
+      "section": "market",
+      "category": "stock_fin",
+      "category_label": "股票行情与财务",
+      "status": "cred",
+      "status_label": "需配置凭据",
+      "provides": "港美个股档案、不复权日线、收盘快照、港股报表及香港指数成分。另有债券、衍生品、新闻、研报和因子等授权数据。",
+      "coverage": "按账号和具体表授权。美股三表使用独立 OpenBB 路径。",
+      "details": "香港指数成分只提供现有成员和调整记录，权重与历史时点不可用。见 providers_gjresearch.py。"
     },
     {
       "id": "ext-em-limit-up",

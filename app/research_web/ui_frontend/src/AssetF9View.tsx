@@ -20,6 +20,7 @@ import {
   computeSevenDimensionResonance,
   filterFinancialRows,
   fmtAmount,
+  fmtReportAmount,
   fmtDate,
   fmtPct,
   fmtPitNum,
@@ -708,7 +709,7 @@ function F9OverviewTab({
   }
 
   const feedItems = feedTab === 'announcements' ? model.recentAnnouncements : model.recentNews;
-  const isFeedLoading = feedTab === 'announcements' ? loadingAnn : loadingNews;
+  const isFeedLoading = !/\.(HK|US)$/.test(model.symbol) && (feedTab === 'announcements' ? loadingAnn : loadingNews);
 
   return (
     <div className="rwb-f9-grid">
@@ -818,7 +819,7 @@ function F9OverviewTab({
               <StateView variant="loading" layout="feed" title="正在同步实时动态" />
             ) : (
               <div className="rwb-f9-empty">
-                {feedTab === 'announcements' ? '近 30 日暂无公司公告' : '暂无相关个股资讯'}
+                {/\.(HK|US)$/.test(model.symbol) ? '该市场暂未接入此专题' : feedTab === 'announcements' ? '近 30 日暂无公司公告' : '暂无相关个股资讯'}
               </div>
             )}
           </div>
@@ -857,7 +858,7 @@ function F9OverviewTab({
                 </span>
                 <span>
                   <i className="is-np" />
-                  归母净利润
+                  {/\.(HK|US)$/.test(model.symbol) ? '净利润' : '归母净利润'}
                 </span>
               </div>
               <div className="rwb-f9-mini-chart" role="img" aria-label="营收与归母净利润趋势">
@@ -1242,7 +1243,7 @@ export function AssetF9View({
   }, [snapshot, symbol, assetType]);
 
   const model = useMemo(() => buildF9ViewModel(dh, symbol), [dh, symbol]);
-  const activeTabs = useMemo(() => tabsForAssetType(model.assetType), [model.assetType]);
+  const activeTabs = useMemo(() => tabsForAssetType(model.assetType, model.symbol), [model.assetType, model.symbol]);
 
   const rawTab: F9TabId = controlledTab ?? internalTab;
   const effectiveTab: F9TabId = activeTabs.some((t) => t.id === rawTab) ? rawTab : 'overview';
@@ -1442,7 +1443,9 @@ export function AssetF9View({
       }
       return;
     }
+    if (type === 'index' && effectiveTab === 'materials' && !dh.loadedTopics?.materials) safeLoadTopic('materials');
     if (type !== 'stock') return;
+    if (/\.(HK|US)$/.test(model.symbol) && effectiveTab === 'overview') return;
     if (effectiveTab === 'overview') {
       if (lastPrefetchSymbolRef.current !== model.symbol) {
         lastPrefetchSymbolRef.current = model.symbol;
@@ -1697,15 +1700,16 @@ export function AssetF9View({
     }
 
     if (effectiveTab === 'financials') {
-      const filtered = filterFinancialRows(dh.financials, finPeriod).slice(0, 20);
+      const annualOnly = /\.(HK|US)$/.test(model.symbol);
+      const filtered = filterFinancialRows(dh.financials, annualOnly ? 'all' : finPeriod).slice(0, 20);
       const rows = filtered.map((r) => {
         const rev = toNum(r?.TOTAL_OPERATE_INCOME ?? r?.revenue);
         const np = toNum(r?.PARENT_NETPROFIT ?? r?.net_profit);
         const npm = rev && np !== null ? `${((np / rev) * 100).toFixed(2)}%` : '--';
         return {
           reportDate: fmtDate(r?.REPORTDATE || r?.report_date),
-          revenue: fmtAmount(rev),
-          netProfit: fmtAmount(np),
+          revenue: fmtReportAmount(rev, annualOnly),
+          netProfit: fmtReportAmount(np, annualOnly),
           netMargin: npm,
           roe: fmtPct(r?.WEIGHTAVG_ROE ?? r?.roe),
         };
@@ -1713,8 +1717,8 @@ export function AssetF9View({
       return (
         <section className="rwb-f9-sub">
           <div className="rwb-f9-sec-head">
-            <h3>核心财务指标</h3>
-            <div className="rwb-f9-sub-head-tools">
+            <h3>核心财务指标{/\.(HK|US)$/.test(model.symbol) ? ` · 年报 · ${filtered[0]?.currency || '币种待核'} · 同截止日取来源排序首条，金额单位待核` : ''}</h3>
+            {!annualOnly && <div className="rwb-f9-sub-head-tools">
               <TightSelect
                 label="财务报告期筛选"
                 value={finPeriod}
@@ -1723,7 +1727,7 @@ export function AssetF9View({
                 selectDataAttr={{ 'data-f9-fin-period-select': 'true' }}
                 onChange={(val) => setFinPeriod((val as F9FinPeriodId) || 'all')}
               />
-            </div>
+            </div>}
           </div>
           {filtered.length ? (
             <>
@@ -1734,7 +1738,7 @@ export function AssetF9View({
                 </span>
                 <span>
                   <i className="is-np" />
-                  归母净利润(左轴)
+                  {annualOnly ? '净利润' : '归母净利润'}(左轴)
                 </span>
                 <span>
                   <i className="is-roe" />
@@ -1744,7 +1748,7 @@ export function AssetF9View({
               <F9EChartsCanvas
                 kind="financials"
                 rows={Array.isArray(dh.financials) ? dh.financials : []}
-                periodFilter={finPeriod}
+                periodFilter={annualOnly ? 'all' : finPeriod}
                 ariaLabel="核心财务指标趋势图"
               />
             </>
@@ -1757,7 +1761,7 @@ export function AssetF9View({
               columns={[
                 { key: 'reportDate', label: '报告期' },
                 { key: 'revenue', label: '营业总收入', align: 'right' },
-                { key: 'netProfit', label: '归母净利润', align: 'right' },
+                { key: 'netProfit', label: annualOnly ? '净利润' : '归母净利润', align: 'right' },
                 { key: 'netMargin', label: '净利率', align: 'right' },
                 { key: 'roe', label: '加权 ROE', align: 'right' },
               ]}
@@ -1765,6 +1769,34 @@ export function AssetF9View({
               emptyText="暂无财务指标数据"
             />
           )}
+          {annualOnly && <section key={model.symbol}>
+            <h3>财务报表与指标</h3>
+            <p>保留来源字段和各披露版本，金额单位待核。季度披露可能不完整。</p>
+            {Object.entries({ annual: '年度', quarter: '季度' }).map(([period, label]) => (
+              <div key={period}>
+                {Object.entries({ income_statement: '利润表', balance_sheet: '资产负债表', cash_flow: '现金流量表', indicators: '财务指标' }).map(([dataset, title]) => {
+                  const topic = `statement:${dataset}:${period}`;
+                  const statement = dh.statements?.[topic];
+                  return <details key={topic} onToggle={event => {
+                    if (event.currentTarget.open && !statement) safeLoadTopic(topic, { refresh: Boolean(errors[topic]) });
+                  }}>
+                    <summary>{label} · {title}</summary>
+                    {errors[topic] ? <StatusBanner tone="warning">{errors[topic]}，收起再展开可重试</StatusBanner> : !statement ? <p role="status">正在读取报表…</p> : <>
+                      <p>{statement.provider} · {statement.rows.length} 条记录</p>
+                      {statement.rows.map((row, i) => <details key={i}>
+                        <summary>{String(row.report_period || row.period_ending || row.date || '报告期待核')} · {String(row.currency || '币种待核')} · {String(row.announcement_date || row.fiscal_period || `记录 ${i + 1}`)}</summary>
+                        <div className="rwb-f9-kv-grid is-materials">
+                          {Object.entries(row).filter(([, v]) => v != null && typeof v !== 'object' && v !== '').map(([field, value]) => (
+                            <div className="rwb-f9-kv-row" key={field}><span className="rwb-f9-kv-k" title={field}>{field}</span><strong className="rwb-f9-kv-v">{String(value)}</strong></div>
+                          ))}
+                        </div>
+                      </details>)}
+                    </>}
+                  </details>;
+                })}
+              </div>
+            ))}
+          </section>}
         </section>
       );
     }
@@ -2204,13 +2236,29 @@ export function AssetF9View({
           ...Object.entries(b)
             .filter(([k, val]) => val != null && String(val).trim() && !['SECURITY_NAME_ABBR'].includes(k))
             .slice(0, 12)
-            .map(([k, val]) => ({ label: k, value: String(val) })),
+            .map(([k, val]) => ({
+              label: k === 'official_code' ? '官方代码' : k === 'TRADE_MARKET' ? '所属市场' : k,
+              value: String(val),
+            })),
         ].filter((item): item is { label: string; value: string } => Boolean(item));
         return (
           <section className="rwb-f9-sub">
             <div className="rwb-f9-sec-head">
               <h3>品种基础档案</h3>
             </div>
+            {type === 'index' && errors.kline && <p>{errors.kline}</p>}
+            {dh.indexMembers && type === 'index' && (
+              <details>
+                <summary>当前成分 · {dh.indexMembers.length} 项 · 国金未提供权重</summary>
+                {errors.indexMembers && <p>{errors.indexMembers}</p>}
+                {dh.indexMembers.map((member) => (
+                  <div className="rwb-f9-kv-row" key={member.source_asset}>
+                    {member.asset ? <a href={`#/assets?view=overview&asset=${encodeURIComponent(member.asset)}&asset_type=stock`}>{member.asset}</a> : <span>{member.source_asset}</span>}
+                    <strong>{member.effective_from} 纳入</strong>
+                  </div>
+                ))}
+              </details>
+            )}
             {rows.length ? (
               <div className="rwb-f9-kv-grid is-materials">
                 {rows.map((r) => (
@@ -2612,7 +2660,7 @@ export function AssetF9View({
             </button>
           </div>
 
-          {!model.assetType || model.assetType === 'stock' ? (
+          {(!model.assetType || model.assetType === 'stock') && !/\.(HK|US)$/.test(model.symbol) ? (
             <button
               type="button"
               className={`rwb-f9-star-btn${effectiveResonanceOpen ? ' is-res-active' : ''}`}

@@ -1,3 +1,5 @@
+import { marketLabel, overseasIndices, rankCandidates } from './asset-candidates';
+import type { AssetSearchItem } from './workspace-types';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Button, Field, GlassModal, SecretInput, StatusBanner, notifyToast } from './components';
 import { ShellIcon } from './icons';
@@ -115,14 +117,6 @@ interface RecentVisitEntry {
   href: string;
   label: string;
   group: string;
-}
-
-interface AssetSearchHit {
-  asset: string;
-  code: string;
-  name: string;
-  asset_type?: string;
-  exchange?: string;
 }
 
 function readRecentVisits(): RecentVisitEntry[] {
@@ -316,7 +310,7 @@ function buildAssetOverviewHref(asset: string, assetType = 'stock'): string {
   const params = new URLSearchParams({
     view: 'overview',
     asset: asset.trim().toUpperCase(),
-    asset_type: ['stock', 'etf', 'index', 'fund', 'theme'].includes(assetType) ? assetType : 'stock',
+    asset_type: ['stock', 'etf', 'index', 'fund', 'theme', 'bond', 'futures', 'commodity'].includes(assetType) ? assetType : 'stock',
   });
   return `#/assets?${params.toString()}`;
 }
@@ -326,9 +320,6 @@ function detectDirectSymbolQuery(raw: string): { symbol: string; assetType: stri
   if (/^\d{6}(\.(SH|SZ|BJ))?$/.test(clean)) {
     const isEtf = /^(51|56|58|15|16)/.test(clean);
     return { symbol: clean, assetType: isEtf ? 'etf' : 'stock' };
-  }
-  if (/^[A-Z]{2,5}(\.[A-Z]{1,3})?$/.test(clean)) {
-    return { symbol: clean, assetType: 'stock' };
   }
   return null;
 }
@@ -392,7 +383,7 @@ export function Topbar({
   const [recentVisits, setRecentVisits] = useState<RecentVisitEntry[]>(() =>
     typeof window !== 'undefined' ? readRecentVisits() : [],
   );
-  const [assetHits, setAssetHits] = useState<AssetSearchHit[]>([]);
+  const [assetHits, setAssetHits] = useState<AssetSearchItem[]>([]);
   const [assetSearching, setAssetSearching] = useState(false);
   const [hasLocalQuery, setHasLocalQuery] = useState(() => Boolean(searchQuery));
   const [currentHash, setCurrentHash] = useState(() =>
@@ -466,16 +457,18 @@ export function Topbar({
   }, [breadcrumb?.moduleLabel, breadcrumb?.sectionLabel]);
 
   useEffect(() => {
-    const q = searchQuery.trim();
+    const q = searchQuery.normalize('NFKC').trim();
     if (!searchOpen || q.length < 1) {
       setAssetHits([]);
       setAssetSearching(false);
       return;
     }
+    const local = overseasIndices(q);
+    setAssetHits(rankCandidates(q, local, 6));
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setAssetSearching(true);
-      fetch(`/api/research/assets/search?q=${encodeURIComponent(q)}&limit=6`, {
+      fetch(`/api/research/assets/search?q=${encodeURIComponent(q)}&limit=20`, {
         credentials: 'same-origin',
         signal: controller.signal,
       })
@@ -483,16 +476,10 @@ export function Topbar({
         .then((data) => {
           if (controller.signal.aborted) return;
           const items = Array.isArray(data?.items) ? data.items : [];
-          setAssetHits(
-            items
-              .filter((item: unknown): item is AssetSearchHit =>
-                Boolean(item && typeof item === 'object' && 'asset' in item && 'name' in item),
-              )
-              .slice(0, 6),
-          );
+          setAssetHits(rankCandidates(q, [...items, ...local], 6));
         })
         .catch(() => {
-          if (!controller.signal.aborted) setAssetHits([]);
+          if (!controller.signal.aborted) setAssetHits(rankCandidates(q, local, 6));
         })
         .finally(() => {
           if (!controller.signal.aborted) setAssetSearching(false);
@@ -577,7 +564,7 @@ export function Topbar({
       !assetHits.some(
         (hit) =>
           hit.asset.toUpperCase() === directSymbol.symbol ||
-          hit.code.toUpperCase() === directSymbol.symbol,
+          hit.asset.split('.')[0].toUpperCase() === directSymbol.symbol,
       ),
   );
   const matchedCommands = trimmedQuery
@@ -816,7 +803,7 @@ export function Topbar({
                         <strong>{hit.name}</strong>
                         <span className="rwb-cmdk-item-desc">{hit.asset}</span>
                       </span>
-                      <span className="rwb-cmdk-item-tag">{assetTypeLabel(hit.asset_type)}</span>
+                      <span className="rwb-cmdk-item-tag">{marketLabel(hit) || assetTypeLabel(hit.asset_type)}</span>
                     </a>
                   );
                 })}

@@ -1,5 +1,9 @@
 # Research Workbench 架构总览
 
+## 港美资产目录与数据边界（2026-12-17）
+
+`asset_global_directory.py` 合并境内目录、按账号隔离的国金证券资料、固定指数与恒生及 Nasdaq 公开目录。官方目录只提供身份。DataHub 分别校验行情、财报与成分的权限、代码映射和日期，目录命中不授予数据权限。港美股票日线自动选源限国金与腾讯，美股显式 Nasdaq 或 Cboe 请求经 OpenBB。指数成分复用国金只读查询，缺少权重或时点数据时拒绝替代。详见[数据源清单](DATA_SOURCES.md)与[指数核对](overseas-indices.md)。
+
 ## 历史研究回放
 
 指挥舱和入站 MCP 从本人获准的研究库取数。报告与离线因子在 `core` 共享财报时点筛选和归母 ROE 计算，Web 安装包无需加载离线引擎。选取修订、区分披露和接收、重新核对观点的边界见[历史研究回放](research-web-history-replay.md)。

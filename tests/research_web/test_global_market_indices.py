@@ -1,10 +1,15 @@
 """Global price indices use source-native bars and isolated cache identities."""
 
+import asyncio
 import json
 from datetime import datetime, timedelta
 
 import httpx
 import pytest
+
+from app.research_web.datahub import broker, providers, reliability
+from app.research_web.datahub.contracts import BusinessQuery
+from app.research_web.datahub.providers_global_indices import fetch
 
 
 def chart(symbol="^GSPC"):
@@ -265,3 +270,89 @@ async def test_one_malformed_source_retains_other_eight_native_indices(bad_paylo
     failed = next(row for row in result["rows"] if row["index_id"] == "HSTECH")
     assert failed["price"] is None and not failed["daily_bars"]
     assert failed["gaps"][0]["code"] == "invalid_tencent_schema"
+
+
+# Overseas stock routing and unadjusted Tencent series invariants.
+def query(source="auto", **kwargs):
+    params = {
+        "asset": "BRK.B.US",
+        "asset_type": "stock",
+        "frequency": "daily",
+        "adjustment": "none",
+        "start_date": "2024-01-02",
+        "end_date": "2024-01-04",
+    }
+    return BusinessQuery(capability="market_bars", source=source, parameters={**params, **kwargs})
+
+
+def transport(ticker="BRK.B.N", currency="USD", bars=None):
+    def respond(request):
+        symbol = request.url.params["param"].split(",")[0]
+        assert symbol in ("usBRK.B", "usBRK.B.N", "hk00700")
+        qt = [""] * 76
+        qt[0], qt[2], qt[35], qt[75] = "delay", ticker, currency, currency
+        day = [["2024-01-03", "10", "11", "12", "9", "500"]] if bars is None else bars
+        return httpx.Response(
+            200, json={"code": 0, "data": {symbol: {"qt": {symbol: qt}, "day": day}}}
+        )
+
+    return httpx.MockTransport(respond)
+
+
+@pytest.mark.parametrize(
+    "asset,ticker,currency,pages",
+    [("BRK.B.US", "BRK.B.N", "USD", 2), ("00700.HK", "00700", "HKD", 1)],
+)
+def test_identity_and_units(asset, ticker, currency, pages):
+    result = asyncio.run(
+        fetch(query("global_indices", asset=asset), transport=transport(ticker, currency))
+    )
+    assert result.status == "complete" and result.pages_fetched == pages
+    assert result.rows[0]["asset"] == asset and result.rows[0]["currency"] == currency
+    assert result.rows[0]["volume"] == 500 and result.rows[0]["close"] == 11
+    assert result.metadata["volume_unit"] is None
+    assert result.metadata["source_symbol"].endswith(ticker)
+
+
+@pytest.mark.parametrize(
+    "kwargs,error",
+    [
+        ({"ticker": "BRK.N"}, "stock_identity_mismatch"),
+        ({"currency": "HKD"}, "currency_mismatch"),
+        ({"bars": [["2024-01-03", 10, 11, 9, 8, 1]]}, "invalid_ohlcv"),
+        ({"bars": [["2024-01-03", 10, 11, 12, 9, 1]] * 2}, "invalid_series_dates"),
+    ],
+)
+def test_reject_unrelated_or_corrupt_data(kwargs, error):
+    result = asyncio.run(fetch(query("global_indices"), transport=transport(**kwargs)))
+    assert result.status == "failed" and result.limitations == [error] and not result.rows
+
+
+def test_authorized_fallback(monkeypatch):
+    catalog = broker.build_catalog(environ={}, connection_statuses={})
+    for source in catalog["sources"]:
+        if source["id"] == "ext_gjresearch":
+            source["readiness"].update(
+                configured=True,
+                allowed=True,
+                dependency_ready=True,
+                integration_completed=True,
+                health="healthy",
+            )
+    monkeypatch.setattr(broker, "build_catalog", lambda **kw: catalog)
+
+    async def read(candidate):
+        if candidate.provider_id == "ext_gjresearch":
+            return providers.Result(status="failed", limitations=["vendor_unreachable"])
+        return await fetch(candidate.query, transport=transport())
+
+    result, selected = asyncio.run(
+        reliability.execute(
+            resolve=lambda excluded: broker.resolve(query(), excluded_sources=excluded),
+            fetch=read,
+            source_id=lambda candidate: candidate.provider_id,
+        )
+    )
+    assert selected.provider_id == "global_indices" and result.status == "complete"
+    assert result.attempted_sources[0]["failure_code"] == "vendor_unreachable"
+    assert broker.resolve(query("global_indices")).provider_id == "global_indices"

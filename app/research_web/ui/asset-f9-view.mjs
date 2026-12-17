@@ -4,8 +4,9 @@
  * with 4 focused FinGPT quick-research launches via `rwb:harness-open`.
  */
 
-import { assetModalBlocksKey } from './asset-navigation.mjs';
+import { assetHref, assetModalBlocksKey } from './asset-navigation.mjs';
 import { safeLog } from './core.mjs';
+import { hasFinancialPair, overseasMarket, overseasQuoteInfo, reportCurrency } from './asset-format.mjs';
 import { cleanSecurityName } from './asset-datahub.mjs';
 
 const SAFE_HTTP_RE = /^https?:\/\//i;
@@ -524,7 +525,10 @@ const ASSET_TYPE_BADGES = Object.freeze({
   commodity: '商品',
 });
 
-export function tabsForAssetType(assetType = 'stock') {
+export function tabsForAssetType(assetType = 'stock', symbol = '') {
+  if (assetType === 'stock' && overseasMarket(symbol)) {
+    return F9_TABS.filter(tab => !['capital', 'holders', 'pit'].includes(tab.id));
+  }
   return F9_TABS_BY_TYPE[String(assetType || 'stock').toLowerCase()] || F9_TABS;
 }
 
@@ -587,6 +591,7 @@ function isEditableTarget(target) {
 export function buildF9ViewModel(dh = {}, symbolFallback = '') {
   const symbol = String(dh?.symbol || symbolFallback || '').trim();
   const assetType = String(dh?.assetType || 'stock').toLowerCase();
+  const market = overseasQuoteInfo({ ...dh, symbol });
   const isFundLike = assetType === 'fund' || assetType === 'etf';
   const quote = dh?.quote && typeof dh.quote === 'object' ? dh.quote : null;
   const profile = dh?.profile && typeof dh.profile === 'object' ? dh.profile : null;
@@ -616,9 +621,9 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
         : toNum(quote?.['涨跌幅'] ?? quote?.change_pct);
 
   const name = cleanSecurityName(
-    quote?.['简称'] || quote?.name || profile?.SECURITY_NAME_ABBR || profile?.ORG_NAME || symbol || (ASSET_TYPE_BADGES[assetType] || '个股'),
+    quote?.['简称'] || quote?.name || profile?.SECURITY_NAME_ABBR || profile?.ORG_NAME || profile?.name || profile?.company_name || symbol || (ASSET_TYPE_BADGES[assetType] || '个股'),
   );
-  const quoteDate = fmtDate(quote?.['时间'] || quote?.date || dh?.quoteMeta?.asOf || latestBar?.date);
+  const quoteDate = market ? market.date : fmtDate(quote?.['时间'] || quote?.date || dh?.quoteMeta?.asOf || latestBar?.date);
   const tone = changePctNum === null ? 'flat' : changePctNum > 0 ? 'up' : changePctNum < 0 ? 'down' : 'flat';
   const priceDecimals = isFundLike && closeNum !== null && Math.abs(closeNum) < 20 ? 4 : 2;
   const fmtAssetPrice = (v) => {
@@ -655,7 +660,11 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
   }
 
   const latestFin = financials[0] || null;
-  const latestFinPeriod = latestFin ? fmtPeriodLabel(latestFin.REPORTDATE || latestFin.report_date) : '';
+  const currency = reportCurrency(latestFin, dh?.financialsMeta);
+  const periodLabel = market ? fmtDate : fmtPeriodLabel;
+  const latestFinPeriod = latestFin
+    ? [periodLabel(latestFin.REPORTDATE || latestFin.report_date), market && (currency || '财报币种未提供')].filter(Boolean).join(' · ')
+    : '';
 
   const keyStats = [];
   const pushStat = (label, value, statTone = 'flat') => {
@@ -677,8 +686,8 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
   } else if (assetType === 'stock') {
     if (latestFin) {
       pushStat('营业总收入', fmtAmount(latestFin.TOTAL_OPERATE_INCOME ?? latestFin.revenue));
-      pushStat('归母净利润', fmtAmount(latestFin.PARENT_NETPROFIT ?? latestFin.net_profit));
-      pushStat('加权 ROE', fmtPct(latestFin.WEIGHTAVG_ROE ?? latestFin.roe));
+      pushStat(market ? '净利润' : '归母净利润', fmtAmount(latestFin.PARENT_NETPROFIT ?? latestFin.net_profit));
+      pushStat(market ? 'ROE' : '加权 ROE', fmtPct(latestFin.WEIGHTAVG_ROE ?? latestFin.roe));
       if (toNum(latestFin.GROSS_PROFIT_MARGIN ?? latestFin.gross_margin) !== null) {
         pushStat('毛利率', fmtPct(latestFin.GROSS_PROFIT_MARGIN ?? latestFin.gross_margin));
       }
@@ -711,7 +720,8 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
     if (low52 !== null) pushStat('52周低', fmtAssetPrice(low52));
   }
 
-  const miniSource = financials.slice(0, 5).reverse();
+  const miniSource = financials.slice(0, 5).filter(row => hasFinancialPair(row)
+    && (!market || (currency && reportCurrency(row, dh?.financialsMeta) === currency))).reverse();
   const maxRev = Math.max(
     1,
     ...miniSource.map((r) => Math.abs(toNum(r?.TOTAL_OPERATE_INCOME ?? r?.revenue) || 0)),
@@ -720,7 +730,7 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
     const rev = toNum(r?.TOTAL_OPERATE_INCOME ?? r?.revenue) || 0;
     const np = toNum(r?.PARENT_NETPROFIT ?? r?.net_profit) || 0;
     return {
-      label: fmtPeriodLabel(r?.REPORTDATE || r?.report_date),
+      label: periodLabel(r?.REPORTDATE || r?.report_date),
       revPct: Math.max(8, Math.round((Math.abs(rev) / maxRev) * 100)),
       npPct: Math.max(6, Math.round((Math.abs(np) / maxRev) * 100)),
       revText: fmtAmount(rev),
@@ -729,6 +739,16 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
   });
 
   const profileRows = [];
+  if (market) {
+    if (assetType === 'stock') {
+      profileRows.push({ label: '交易币种', value: market.currency }, { label: '财报币种', value: currency || '未提供' });
+      if (profile?.company_name) profileRows.push({ label: '公司名称', value: profile.company_name });
+      if (profile?.industry) profileRows.push({ label: '行业', value: profile.industry });
+      if (dh?.financialsMeta?.provider) profileRows.push({ label: '财报来源', value: dh.financialsMeta.provider });
+    }
+    if (market.provider) profileRows.push({ label: '行情来源', value: market.provider });
+    if (market.date) profileRows.push({ label: '行情日期', value: `${market.date} · ${market.zone}` });
+  }
   if (isFundLike) {
     const wanted = ['基金类型', '基金管理人', '基金经理人', '基金经理', '成立日期/规模', '资产规模', '管理费率', '托管费率', '跟踪标的'];
     const seenLabels = new Set();
@@ -744,7 +764,11 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
     if (quote?.market) profileRows.push({ label: '所属市场', value: String(quote.market) });
     if (quote?.currency) profileRows.push({ label: '计价币种', value: String(quote.currency) });
     if (quote?.publisher) profileRows.push({ label: '发布机构', value: String(quote.publisher) });
-    if (dh?.klineMeta?.provider) profileRows.push({ label: '行情来源', value: String(dh.klineMeta.provider) });
+    for (const [key, label] of [['publisher', '发布机构'], ['base_date', '基日'], ['base_point', '基点'], ['methodology', '编制方法'], ['end_date', '截止日期']]) {
+      const value = profile?.[key];
+      if (value != null && value !== '' && !(key === 'publisher' && quote?.publisher)) profileRows.push({ label, value: String(value) });
+    }
+    if (!market && dh?.klineMeta?.provider) profileRows.push({ label: '行情来源', value: String(dh.klineMeta.provider) });
     if (klineRows.length) profileRows.push({ label: '已加载区间', value: `${klineRows[0].date} ~ ${klineRows.at(-1).date}（${klineRows.length} 交易日）` });
   } else if (assetType === 'stock') {
     if (profile?.EM2016) profileRows.push({ label: '所属行业', value: String(profile.EM2016) });
@@ -754,7 +778,7 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
       const emp = toNum(profile.EMP_NUM);
       profileRows.push({ label: '员工人数', value: emp !== null ? `${emp.toLocaleString('zh-CN')}人` : String(profile.EMP_NUM) });
     }
-    if (profile?.REG_CAPITAL != null) {
+    if (!market && profile?.REG_CAPITAL != null) {
       const cap = toNum(profile.REG_CAPITAL);
       profileRows.push({ label: '注册资本', value: cap !== null ? fmtAmount(cap * 1e4) : String(profile.REG_CAPITAL) });
     }
@@ -781,11 +805,12 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
       };
     });
 
+  const indexGap = assetType === 'index' && !klineRows.length ? dh?.errors?.kline : '';
   const introRaw = isFundLike
     ? [profile?.ORG_NAME, profile?.['业绩比较基准'] ? `业绩比较基准：${profile['业绩比较基准']}` : ''].filter(Boolean).join(' · ')
     : assetType === 'index'
-      ? `${name}（${symbol}）核心指数行情驾驶舱：支持 K 线技术分析、区间回撤统计与 AI 宏观/估值深研。`
-      : String(profile?.ORG_PROFILE || '').replace(/\s+/g, ' ').trim();
+      ? `${name}（${symbol}） · ${indexGap || (klineRows.length ? '可查看历史走势和区间回撤。' : '暂无已核验的历史行情。')}`
+      : String(profile?.ORG_PROFILE || profile?.description || '').replace(/\s+/g, ' ').trim();
   const intro = introRaw.length > 260 ? `${introRaw.slice(0, 260).trimEnd()}…` : introRaw;
 
   const recentNews = news.slice(0, 6).map((row, idx) => ({
@@ -910,7 +935,7 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
     change: changeNum !== null ? `${changeNum > 0 ? '+' : ''}${changeNum.toFixed(priceDecimals)}` : '',
     changePct: fmtSigned(changePctNum, '%'),
     tone,
-    marketStamp: marketStampFor(symbol, assetType),
+    marketStamp: market ? `${market.market === 'HK' ? 'HKEX' : 'US'} ${market.currency} · ${market.status}` : marketStampFor(symbol, assetType),
     quoteDate: quoteDate !== '--' ? quoteDate : '',
     intro,
     operationsHighlights,
@@ -929,7 +954,7 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
       holdings: fundTopHoldings.length || null,
       distributions: fundDistributions.length || null,
     },
-    aiPrompts,
+    aiPrompts: indexGap ? [] : aiPrompts,
   };
 }
 
@@ -1048,7 +1073,7 @@ export function renderF9OverviewMarkup(model, { feedTab = 'news', loadingNews = 
       : `<div class="rwb-f9-empty">${feedTab === 'announcements' ? '近 30 日暂无公司公告' : '暂无相关个股资讯'}</div>`;
 
   const barsHtml = model.miniBars.length
-    ? `<div class="rwb-f9-mini-legend" aria-hidden="true"><span><i class="is-rev"></i>营业总收入</span><span><i class="is-np"></i>归母净利润</span></div><div class="rwb-f9-mini-chart" role="img" aria-label="营收与归母净利润趋势">${model.miniBars
+    ? `<div class="rwb-f9-mini-legend" aria-hidden="true"><span><i class="is-rev"></i>营业总收入</span><span><i class="is-np"></i>${overseasMarket(model.symbol) ? '净利润' : '归母净利润'}</span></div><div class="rwb-f9-mini-chart" role="img" aria-label="营收与归母净利润趋势">${model.miniBars
         .map(
           (b) =>
             `<div class="rwb-f9-bar-col" data-tooltip="${escapeHtml(`${b.label}｜营收 ${b.revText}｜归母净利 ${b.npText}`)}"><div class="rwb-f9-bar-pair"><span class="rwb-f9-bar-rev" style="height:${b.revPct}%"></span><span class="rwb-f9-bar-np" style="height:${b.npPct}%"></span></div><span class="rwb-f9-bar-lbl">${escapeHtml(b.label)}</span></div>`,
@@ -1282,14 +1307,17 @@ export function buildF9FinancialsChartOption(rawRows = [], palette = {}, periodF
   const p = { text: '#d1d5db', muted: '#9ca3af', line: 'rgba(148,163,184,0.18)', surface: '#18141a', accent: '#f472b6', up: '#ff4d4f', cyan: '#22d3ee', ...palette };
   const filtered = filterFinancialRows(rawRows, periodFilter).slice(0, 20);
   const sorted = [...filtered].reverse();
-  const labels = sorted.map((r) => shortPeriodLabel(r?.REPORTDATE || r?.report_date));
+  const currencies = new Set(sorted.map(row => reportCurrency(row)));
+  const currency = reportCurrency(sorted[0]);
+  const labels = sorted.map((r) => (currency ? fmtDate : shortPeriodLabel)(r?.REPORTDATE || r?.report_date));
   const revs = sorted.map((r) => toNum(r?.TOTAL_OPERATE_INCOME ?? r?.revenue));
   const nps = sorted.map((r) => toNum(r?.PARENT_NETPROFIT ?? r?.net_profit));
   const roes = sorted.map((r) => toNum(r?.WEIGHTAVG_ROE ?? r?.roe));
   const maxMoney = Math.max(0, ...revs.map((v) => Math.abs(v || 0)), ...nps.map((v) => Math.abs(v || 0)));
   const useYi = maxMoney >= 1e8;
   const div = useYi ? 1e8 : 1e4;
-  const unit = useYi ? '亿元' : '万元';
+  const unit = currencies.size > 1 ? '币种不一致' : `${useYi ? '亿' : '万'}${currency || '元'}`;
+  const moneyData = values => values.map(value => currencies.size === 1 && value !== null ? Number((value / div).toFixed(2)) : null);
 
   return {
     backgroundColor: 'transparent',
@@ -1310,11 +1338,11 @@ export function buildF9FinancialsChartOption(rawRows = [], palette = {}, periodF
         const roe = toNum(row?.WEIGHTAVG_ROE ?? row?.roe);
         const margin = rev && np !== null ? `${((np / rev) * 100).toFixed(2)}%` : '--';
         return [
-          `<strong>${escapeHtml(fmtDate(row?.REPORTDATE || row?.report_date))}</strong>`,
+          `<strong>${escapeHtml([fmtDate(row?.REPORTDATE || row?.report_date), reportCurrency(row)].filter(Boolean).join(' · '))}</strong>`,
           `<span style="color:${p.accent}">■</span> 营业总收入：${escapeHtml(fmtAmount(rev))}`,
-          `<span style="color:${p.up}">■</span> 归母净利润：${escapeHtml(fmtAmount(np))}`,
+          `<span style="color:${p.up}">■</span> ${currency ? '净利润' : '归母净利润'}：${escapeHtml(fmtAmount(np))}`,
           `净利率：${margin}`,
-          `<span style="color:${p.cyan}">●</span> 加权 ROE：${escapeHtml(fmtPct(roe))}`,
+          `<span style="color:${p.cyan}">●</span> ${currency ? 'ROE' : '加权 ROE'}：${escapeHtml(fmtPct(roe))}`,
         ].join('<br>');
       },
     },
@@ -1356,18 +1384,18 @@ export function buildF9FinancialsChartOption(rawRows = [], palette = {}, periodF
         yAxisIndex: 0,
         barMaxWidth: 16,
         itemStyle: { color: p.accent, borderRadius: [2, 2, 0, 0] },
-        data: revs.map((v) => (v !== null ? Number((v / div).toFixed(2)) : null)),
+        data: moneyData(revs),
       },
       {
-        name: '归母净利润',
+        name: currency ? '净利润' : '归母净利润',
         type: 'bar',
         yAxisIndex: 0,
         barMaxWidth: 16,
         itemStyle: { color: p.up, borderRadius: [2, 2, 0, 0] },
-        data: nps.map((v) => (v !== null ? Number((v / div).toFixed(2)) : null)),
+        data: moneyData(nps),
       },
       {
-        name: '加权 ROE',
+        name: currency ? 'ROE' : '加权 ROE',
         type: 'line',
         yAxisIndex: 1,
         smooth: false,
@@ -1389,32 +1417,43 @@ export function renderF9SubTabMarkup(tabId, dh = {}, { finPeriod = 'all' } = {})
   }
 
   if (tabId === 'financials') {
-    const filtered = filterFinancialRows(dh?.financials, finPeriod).slice(0, 20);
+    const overseas = overseasMarket(dh.symbol);
+    const filtered = filterFinancialRows(dh?.financials, overseas ? 'all' : finPeriod).slice(0, 20);
     const rows = filtered.map((r) => {
       const rev = toNum(r?.TOTAL_OPERATE_INCOME ?? r?.revenue);
       const np = toNum(r?.PARENT_NETPROFIT ?? r?.net_profit);
       const npm = rev && np !== null ? `${((np / rev) * 100).toFixed(2)}%` : '--';
       return {
         reportDate: fmtDate(r?.REPORTDATE || r?.report_date),
+        currency: reportCurrency(r, dh.financialsMeta) || '--',
+        assets: fmtAmount(r?.total_assets),
+        liabilities: fmtAmount(r?.total_liabilities),
+        cashflow: fmtAmount(r?.operating_cash_flow ?? r?.operating_cashflow),
         revenue: fmtAmount(rev),
         netProfit: fmtAmount(np),
         netMargin: npm,
         roe: fmtPct(r?.WEIGHTAVG_ROE ?? r?.roe),
       };
     });
-    const filterHtml = `<div class="rwb-f9-pill-group" role="group" aria-label="财务报告期筛选">${FIN_PERIOD_FILTERS.map(
+    const filterHtml = overseas ? '' : `<div class="rwb-f9-pill-group" role="group" aria-label="财务报告期筛选">${FIN_PERIOD_FILTERS.map(
       (f) => `<button type="button" class="rwb-f9-pill-btn${finPeriod === f.id ? ' is-active' : ''}" data-f9-fin-period="${f.id}" aria-pressed="${finPeriod === f.id}">${f.label}</button>`,
     ).join('')}</div>`;
     const chartHtml = filtered.length
-      ? `<div class="rwb-f9-chart-legend"><span><i class="is-rev"></i>营业总收入(左轴)</span><span><i class="is-np"></i>归母净利润(左轴)</span><span><i class="is-roe"></i>加权 ROE(右轴)</span></div><div class="rwb-f9-chart" data-f9-chart="financials" role="img" aria-label="核心财务指标趋势图"></div>`
+      ? `<div class="rwb-f9-chart-legend"><span><i class="is-rev"></i>营业总收入(左轴)</span><span><i class="is-np"></i>${overseas ? '净利润' : '归母净利润'}(左轴)</span><span><i class="is-roe"></i>${overseas ? 'ROE' : '加权 ROE'}(右轴)</span></div><div class="rwb-f9-chart" data-f9-chart="financials" role="img" aria-label="核心财务指标趋势图"></div>`
       : '';
     return `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>核心财务指标</h3>${filterHtml}</div>${chartHtml}${renderSubTable(
       [
         { key: 'reportDate', label: '报告期' },
+        ...(overseas ? [{ key: 'currency', label: '财报币种' }] : []),
         { key: 'revenue', label: '营业总收入', align: 'right' },
-        { key: 'netProfit', label: '归母净利润', align: 'right' },
+        { key: 'netProfit', label: overseas ? '净利润' : '归母净利润', align: 'right' },
         { key: 'netMargin', label: '净利率', align: 'right' },
-        { key: 'roe', label: '加权 ROE', align: 'right' },
+        { key: 'roe', label: overseas ? 'ROE' : '加权 ROE', align: 'right' },
+        ...(overseas ? [
+          { key: 'assets', label: '总资产', align: 'right' },
+          { key: 'liabilities', label: '总负债', align: 'right' },
+          { key: 'cashflow', label: '经营现金流', align: 'right' },
+        ] : []),
       ],
       rows,
       errors.financials || '暂无财务指标数据',
@@ -1639,6 +1678,23 @@ export function renderF9SubTabMarkup(tabId, dh = {}, { finPeriod = 'all' } = {})
         : `<div class="rwb-f9-empty">${escapeHtml(errors.profile || '暂无基金档案')}</div>`;
       return `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>基金完整档案</h3></div>${kvHtml}</section>`;
     }
+    if (assetType === 'index' && overseasMarket(dh.symbol)) {
+      const model = buildF9ViewModel(dh);
+      const details = renderSubTable([{ key: 'label', label: '项目' }, { key: 'value', label: '资料' }], [
+        { label: '指数代码', value: model.symbol }, { label: '指数名称', value: model.name }, ...model.profileRows,
+      ], '暂无指数资料');
+      const members = dh.indexMembers ?? dh.profile?.members;
+      const items = (Array.isArray(members) ? members : []).map(row => {
+        const code = String(row?.asset || row?.symbol || '').toUpperCase();
+        const stock = /^(?:\d{5}\.HK|[A-Z][A-Z0-9.-]*\.US)$/.test(code);
+        return {
+          title: [code, row?.name].filter(Boolean).join(' ') || '--',
+          href: stock ? assetHref(code, 'stock') : '',
+          meta: [row?.date, row?.provider, row?.weight_pct != null && `权重 ${fmtPct(row.weight_pct)}`].filter(Boolean).join(' · '),
+        };
+      });
+      return `<section class="rwb-f9-sub"><h3>指数资料</h3>${details}<h3>指数成分与权重</h3>${renderSubItems(items, errors.indexMembers || errors.profile || '暂无指数成分与权重资料')}</section>`;
+    }
     if (assetType !== 'stock') {
       const q = dh?.quote || {};
       const b = dh?.bondInfo || dh?.profile || {};
@@ -1654,7 +1710,7 @@ export function renderF9SubTabMarkup(tabId, dh = {}, { finPeriod = 'all' } = {})
         ...Object.entries(b)
           .filter(([k, v]) => v != null && String(v).trim() && !['SECURITY_NAME_ABBR'].includes(k))
           .slice(0, 12)
-          .map(([k, v]) => ({ label: k, value: String(v) })),
+          .map(([k, v]) => ({ label: k === 'official_code' ? '官方代码' : k === 'TRADE_MARKET' ? '所属市场' : k, value: String(v) })),
       ].filter(Boolean);
       const kvHtml = rows.length
         ? `<div class="rwb-f9-kv-grid is-materials">${rows
@@ -1664,6 +1720,11 @@ export function renderF9SubTabMarkup(tabId, dh = {}, { finPeriod = 'all' } = {})
       return `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>品种基础档案</h3></div>${kvHtml}</section>`;
     }
     const p = dh?.profile || {};
+    if (overseasMarket(dh.symbol)) {
+      const model = buildF9ViewModel(dh);
+      const rows = [{ label: '证券代码', value: model.symbol }, { label: '名称', value: model.name }, ...model.profileRows];
+      return `<section class="rwb-f9-sub"><h3>公司档案</h3>${renderSubTable([{ key: 'label', label: '项目' }, { key: 'value', label: '资料' }], rows, '')}<p class="rwb-f9-intro">${escapeHtml(model.intro || errors.profile || '暂无公司介绍')}</p></section>`;
+    }
     const rows = [
       p.ORG_NAME && { label: '公司全称', value: p.ORG_NAME },
       (p.SECUCODE || dh?.symbol) && { label: '证券代码', value: p.SECUCODE || dh.symbol },
@@ -2314,6 +2375,12 @@ export function createAssetF9Controller({
       return;
     }
     if (type !== 'stock') return;
+    if (overseasMarket(dh.symbol)) {
+      const topic = tabId === 'overview' ? 'financials' : tabId;
+      if (topic === 'financials' && dh.financials?.length) return;
+      if (tabsForAssetType(type, dh.symbol).some(t => t.id === topic) && !dh.loadedTopics?.[topic]) safeLoadTopic(topic);
+      return;
+    }
     if (tabId === 'overview') {
       if (lastPrefetchSymbol !== dh.symbol) {
         lastPrefetchSymbol = dh.symbol;
@@ -2499,7 +2566,7 @@ export function createAssetF9Controller({
     const typeBadgeHtml = model.assetTypeBadge
       ? `<span class="rwb-f9-type-pill">${escapeHtml(model.assetTypeBadge)}</span>`
       : '';
-    const resonanceBtnHtml = !model.assetType || model.assetType === 'stock'
+    const resonanceBtnHtml = !overseasMarket(model.symbol) && (!model.assetType || model.assetType === 'stock')
       ? `<button type="button" class="rwb-f9-star-btn${resonanceOpen ? ' is-res-active' : ''}" data-f9-resonance-open aria-expanded="${resonanceOpen}" aria-haspopup="dialog" title="查看七维共振量化评估">七维共振</button>`
       : '';
     const hasDelta = Boolean(model.change || model.changePct);
@@ -2644,6 +2711,7 @@ export function createAssetF9Controller({
     const route = getRoute() || {};
     const model = buildF9ViewModel(dh, route.asset || '');
     renderBar(model);
+    if (overseasMarket(model.symbol)) resonanceOpen = false;
     renderResonanceModal(model);
 
     if (mode !== 'f9') {
@@ -2663,7 +2731,7 @@ export function createAssetF9Controller({
     const host = ensureLayer();
     if (!host) return;
 
-    const activeTabs = tabsForAssetType(model.assetType);
+    const activeTabs = tabsForAssetType(model.assetType, model.symbol);
     if (!activeTabs.some((t) => t.id === activeTab)) {
       activeTab = 'overview';
     }
@@ -2766,7 +2834,7 @@ export function createAssetF9Controller({
     if (disposed || !isAssetDetail()) return false;
     mode = 'f9';
     const dh = getSnapshot() || {};
-    const validTabs = tabsForAssetType(dh?.assetType || getRoute()?.assetType || 'stock');
+    const validTabs = tabsForAssetType(dh?.assetType || getRoute()?.assetType || 'stock', dh.symbol || getRoute()?.asset);
     if (validTabs.some((t) => t.id === tabId)) activeTab = tabId;
     else activeTab = 'overview';
     renderUI();
@@ -2928,7 +2996,7 @@ export function createAssetF9Controller({
     if (tabBtn) {
       const next = tabBtn.getAttribute('data-f9-tab');
       const dh = getSnapshot() || {};
-      const validTabs = tabsForAssetType(dh?.assetType || getRoute()?.assetType || 'stock');
+      const validTabs = tabsForAssetType(dh?.assetType || getRoute()?.assetType || 'stock', dh.symbol || getRoute()?.asset);
       if (validTabs.some((t) => t.id === next)) {
         activeTab = next;
         renderUI();

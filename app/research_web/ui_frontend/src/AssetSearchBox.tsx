@@ -1,3 +1,4 @@
+import { canonicalSymbol, isStockCode, marketLabel, overseasIndices, rankCandidates } from './asset-candidates';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from './components';
 import type {
@@ -6,7 +7,6 @@ import type {
   AssetSearchStatus,
 } from './workspace-types';
 
-const VALID_STOCK_RE = /^\d{6}\.(SH|SZ|BJ)$/;
 const VALID_MULTI_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$/;
 const MULTI_ASSET_TYPES = new Set(['stock', 'index', 'etf', 'fund', 'bond', 'futures', 'commodity']);
 const VALID_RESPONSE_STATUSES = new Set(['loading', 'ready', 'stale', 'error', 'unavailable']);
@@ -20,7 +20,7 @@ export function normalizeAssetSearch(value: unknown): string {
 function detectAssetTypeFallback(symbol: string): string {
   const upper = String(symbol || '').trim().toUpperCase();
   if (!upper) return 'stock';
-  if (['HSI', 'HSTECH', 'HSCEI', 'DJI', 'NASDAQ', 'SP500', 'SSE', 'CSI300', 'CHINEXT'].includes(upper)) {
+  if (['HSI', 'HSTECH', 'HSCEI', 'DJI', 'NASDAQ', 'NDX', 'SP500', 'SSE', 'CSI300', 'CHINEXT'].includes(upper)) {
     return 'index';
   }
   if (/^(?:000001|000300|000688|000905|000852)\.SH$|^(?:399001|399006|399300)\.SZ$|^899050\.BJ$/.test(upper)) {
@@ -35,7 +35,7 @@ export function marketTagForSymbol(symbol = '', fallback = '', assetType = ''): 
   const type = String(assetType || '').trim().toLowerCase() || (upper ? detectAssetTypeFallback(upper) : '');
   if (type === 'index') {
     if (['HSI', 'HSTECH', 'HSCEI'].includes(upper)) return '港指';
-    if (['DJI', 'NASDAQ', 'SP500'].includes(upper)) return '美指';
+    if (['DJI', 'NASDAQ', 'NDX', 'SP500'].includes(upper)) return '美指';
     return '指数';
   }
   if (type === 'etf') return 'ETF';
@@ -46,8 +46,8 @@ export function marketTagForSymbol(symbol = '', fallback = '', assetType = ''): 
   if (upper.endsWith('.SH')) return '沪A';
   if (upper.endsWith('.SZ')) return '深A';
   if (upper.endsWith('.BJ')) return '北A';
-  if (upper.endsWith('.HK')) return '港';
-  if (upper.endsWith('.US')) return '美';
+  if (upper.endsWith('.HK')) return '港股';
+  if (upper.endsWith('.US')) return '美股';
   return String(fallback || upper.split('.')[1] || '').trim();
 }
 
@@ -55,7 +55,8 @@ function validStockItem(item: AssetSearchItem | null | undefined): item is Asset
   return Boolean(
     item &&
       item.asset_type === 'stock' &&
-      VALID_STOCK_RE.test(item.asset) &&
+      typeof item.asset === 'string' &&
+      isStockCode(canonicalSymbol(item.asset)) &&
       typeof item.name === 'string' &&
       item.name.trim(),
   );
@@ -65,7 +66,9 @@ function validMultiItem(item: AssetSearchItem | null | undefined): item is Asset
   return Boolean(
     item &&
       item.asset_type &&
+      typeof item.asset === 'string' &&
       MULTI_ASSET_TYPES.has(item.asset_type) &&
+      (item.asset_type !== 'stock' || isStockCode(canonicalSymbol(item.asset))) &&
       VALID_MULTI_RE.test(item.asset) &&
       typeof item.name === 'string' &&
       item.name.trim(),
@@ -97,7 +100,7 @@ function readRecentHistory(
     const out: AssetSearchItem[] = [];
     const seen = new Set<string>();
     for (const row of parsed) {
-      const sym = String(row?.symbol || row?.asset || '').trim().toUpperCase();
+      const sym = canonicalSymbol(String(row?.symbol || row?.asset || ''));
       if (!sym || seen.has(sym)) continue;
       seen.add(sym);
       const name = String(row?.name || sym).trim();
@@ -106,7 +109,7 @@ function readRecentHistory(
         asset: sym,
         name,
         asset_type: assetType,
-        exchange: sym.split('.')[1] || '',
+        exchange: sym.split('.').at(-1),
         tag: marketTagForSymbol(sym, '', assetType),
       });
       if (out.length >= limit) break;
@@ -350,7 +353,7 @@ export function AssetSearchBox({
         const localHits =
           multiAsset && typeof searchLocalRef.current === 'function'
             ? (searchLocalRef.current(query, { limit: 6 }) || []).filter(validItem)
-            : [];
+            : multiAsset ? overseasIndices(query) : [];
         const fetcher = searchAssetsRef.current || defaultFetchSearchAssets;
         let data: AssetSearchResponse | null = null;
         try {
@@ -364,41 +367,8 @@ export function AssetSearchBox({
         if (!data || !Array.isArray(data.items) || !VALID_RESPONSE_STATUSES.has(data.status)) {
           throw new Error('证券目录响应格式异常，请重试。');
         }
-        const remoteItems: AssetSearchItem[] = data.items
-          .filter(validItem)
-          .slice(0, 20)
-          .map((item) => ({
-            ...item,
-            name: item.name.slice(0, 120),
-            exchange: item.exchange || item.asset.split('.')[1] || '',
-            tag: item.tag || marketTagForSymbol(item.asset, item.exchange, item.asset_type),
-          }));
-
-        let finalItems: AssetSearchItem[];
-        if (multiAsset && localHits.length) {
-          const merged: AssetSearchItem[] = [];
-          const seen = new Set<string>();
-          const qUpper = query.toUpperCase();
-          const exactLocal = localHits.filter(
-            (h) =>
-              h.asset === qUpper ||
-              h.asset.split('.')[0] === qUpper ||
-              h.name.toLowerCase() === query,
-          );
-          const restLocal = localHits.filter((h) => !exactLocal.includes(h));
-          for (const cand of [...exactLocal, ...remoteItems, ...restLocal]) {
-            if (!cand?.asset || seen.has(cand.asset)) continue;
-            seen.add(cand.asset);
-            merged.push({
-              ...cand,
-              tag: cand.tag || marketTagForSymbol(cand.asset, cand.exchange, cand.asset_type),
-            });
-            if (merged.length >= 20) break;
-          }
-          finalItems = merged;
-        } else {
-          finalItems = remoteItems;
-        }
+        const finalItems = rankCandidates(query, [...data.items.filter(validItem), ...localHits], 20)
+          .map((item) => ({ ...item, tag: marketLabel(item) || item.tag || marketTagForSymbol(item.asset, item.exchange, item.asset_type) }));
 
         const totalCount = Number.isSafeInteger(data.total_count) ? Number(data.total_count) : 0;
         let nextStatus: AssetSearchStatus =
@@ -419,7 +389,8 @@ export function AssetSearchBox({
           }
         }
 
-        const prevSelected = stateRef.current.selected;
+        const previous = stateRef.current.items[stateRef.current.selected];
+        const prevSelected = finalItems.findIndex((item) => item.asset === previous?.asset && item.asset_type === previous.asset_type);
         const nextSelected = finalItems.length
           ? Math.min(Math.max(0, prevSelected), finalItems.length - 1)
           : -1;
@@ -701,7 +672,7 @@ export function AssetSearchBox({
     >
       <div className="asset-code-search">
         <label className="sr-only" htmlFor={inputId}>
-          搜索A股：代码、名称或拼音首字母
+          搜索证券：代码、名称或拼音首字母
         </label>
         <input
           ref={inputRef}

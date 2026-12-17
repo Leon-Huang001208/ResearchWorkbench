@@ -86,6 +86,7 @@ MCP_SUBPAGES = (
     "get-index-quote",
     "get-index-kline",
     "get-index-profile",
+    "get-index-constituents",
     "get-industry-classification",
     "get-bond-market-data",
     "get-bond-basicinfo",
@@ -250,7 +251,7 @@ def test_rewritten_guides_keep_published_heading_fragments():
 
 def test_mcp_pages_publish_complete_tool_contracts():
     all_tools = MCP_SUBPAGES[10:]
-    assert len(all_tools) == 47
+    assert len(all_tools) == 48
     for slug in all_tools:
         content = (ARTIFACTS / f"reference-datahub-tools-{slug}.html").read_text()
         for section in ("输入参数", "返回字段", "调用示例", "底层已接入数据源"):
@@ -644,7 +645,7 @@ def test_mcp_reference_all_52_json_examples_validate_against_business_query():
         if (match := re.match(r"^### ([a-z0-9_]+)\s*\n(.*)", sec, re.DOTALL))
     }
     tools = [tool for domain in DOMAINS for tool in domain.tools]
-    assert len(tools) == 47
+    assert len(tools) == 48
     for tool_name in tools:
         assert tool_name in tool_sections, tool_name
         example_block = tool_sections[tool_name].split("#### 调用示例", 1)[1].split("#### ", 1)[0]
@@ -673,7 +674,7 @@ def test_datahub_tools_catalog_and_mcp_docs_match_live_availability_and_sources(
     )
 
     catalog = json.loads((ROOT / "docs/manual/datahub-tools-catalog.json").read_text())
-    assert catalog["summary"] == {"domains": 10, "tools": 47}
+    assert catalog["summary"] == {"domains": 10, "tools": 48}
     assert [item["id"] for item in catalog["domains"]] == [item.id for item in DOMAINS]
 
     badge_classes = {

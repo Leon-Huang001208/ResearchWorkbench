@@ -1304,7 +1304,7 @@ function controls(state, length, metadata) {
   const isLineMode = metadata.chartMode === 'line';
   const activePeriod = metadata.activePeriod || state.period;
   const isTimeshare = metadata.chartMode === 'timeshare' || activePeriod === 'timeshare' || activePeriod === 'multiday';
-  const hideAdjustment = Boolean((metadata.assetType && metadata.assetType !== 'stock') || isTimeshare);
+  const hideAdjustment = Boolean(metadata.supportsAdjustment === false || (metadata.assetType && metadata.assetType !== 'stock') || isTimeshare);
   const button = (action, label, active = false, disabled = false, extra = '') => `<button type="button" class="kline-btn${active ? ' active' : ''}" data-asset-chart-action="${action}" aria-pressed="${active}"${disabled ? ' disabled' : ''}${extra}>${label}</button>`;
   const periodLabels = metadata.supportsIntraday
     ? STOCK_PERIOD_SPECS
@@ -2269,7 +2269,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       adjustment: state.adjustment,
       adjustmentLabel: adjustmentLabel(state.adjustment),
       adjustmentOptions: KLINE_ADJUSTMENT_OPTIONS.map(([v, l]) => [v, l]),
-      hideAdjustment: Boolean((metadata.assetType && metadata.assetType !== 'stock') || hideIntradayControls),
+      hideAdjustment: Boolean(metadata.supportsAdjustment === false || (metadata.assetType && metadata.assetType !== 'stock') || hideIntradayControls),
       disableAdjustment: !metadata.canLoadHistory || pending,
       overlay: state.overlay,
       overlayLabel: overlayLabel(state.overlay, isLineMode),
@@ -2576,7 +2576,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
         }
       }
     };
-    const hideAdjustmentNow = Boolean((metadata.assetType && metadata.assetType !== 'stock') || hideIntradayControls);
+    const hideAdjustmentNow = Boolean(metadata.supportsAdjustment === false || (metadata.assetType && metadata.assetType !== 'stock') || hideIntradayControls);
     const disableAdjustmentNow = !metadata.canLoadHistory || busyHistory(metadata) || state.historyRequestPending;
     const adjustment = find('[data-asset-chart-adjustment]');
     if (adjustment) {
@@ -3043,6 +3043,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
   }
   function changePeriod(period) {
     if (INTRADAY_PERIOD_SET.has(period) || /^multiday-\d+$/.test(period)) {
+      if (metadata.supportsIntraday === false) return false;
       if (typeof onPeriodRequest === 'function') {
         guarded('period_request', () => onPeriodRequest(period));
         return true;
@@ -3911,6 +3912,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
   const actions = {
     setPeriod: (period) => changePeriod(period),
     setAdjustment: (val) => {
+      if (metadata.supportsAdjustment === false) return false;
       if (!['none', 'qfq', 'hfq'].includes(val) || !metadata.canLoadHistory || busyHistory(metadata) || state.historyRequestPending) return false;
       if (val === state.adjustment) return true;
       return requestHistory('load', completeHistory(metadata) ? 'all' : 'recent', val, val === 'none' ? state.historySource || metadata.historySource : 'tinysoft');

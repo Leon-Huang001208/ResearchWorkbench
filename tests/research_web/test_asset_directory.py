@@ -1,12 +1,22 @@
 """Account-scoped directory loading, authorization and bounded cache regressions."""
 
 import asyncio
+import json
 import threading
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
-from app.research_web.asset_directory import AssetDirectory
+from app.research_web import asset_gj_directory as gj
+from app.research_web.asset_directory import TTL, AssetDirectory
+from app.research_web.asset_global_directory import MarketDirectory, search_gj_assets
+from app.research_web.asset_official_indices import OfficialIndices, parse_directory
+from app.research_web.asset_routes import router
+from app.research_web.datahub.contracts import BusinessQuery
+from app.research_web.datahub.providers import Result
 
 
 def test_polyphonic_combinations_keep_original_initial_alongside_alternatives():
@@ -386,3 +396,316 @@ async def test_directory_rejects_symlink_cache_and_revalidates_auth_after_await(
     assert index.search("")["items"] == []
     assert not list(outside.iterdir())
     await index.close()
+
+
+# Cross-market search, pagination and account-isolation contracts, without live credentials.
+HK = {
+    "UID": "a",
+    "STOCK_CODE": "hk9988",
+    "SYMBOL_NAME": "阿里巴巴-W",
+    "STATUS": "101001000",
+    "SECURITYTYPE": "ORD",
+    "CURRENCY_CODE": "HKD",
+}
+US = {
+    "ID": "a",
+    "SecuCode": "BABA",
+    "SecuAbbr": "阿里巴巴",
+    "EngName": "Alibaba Group",
+    "SecuMarket": 78,
+    "ListedState": 1,
+    "SecuCategory": 75,
+    "InnerCode": "42",
+}
+INDEX = {
+    "UID": "idx",
+    "INDEX_CODE": "csih20437",
+    "SYMBOL_CODE": "h20437",
+    "SYMBOL_NAME": "历史指数",
+    "EXPIRE_DATE": "20250430",
+}
+
+
+def page(table, rows, **changes):
+    meta = {
+        "total_rows": len(rows),
+        "row_count": len(rows),
+        "has_more": False,
+        "next_offset": None,
+        **changes,
+    }
+    payload = {"structuredContent": {"result": {"table": table, "meta": meta, "data": rows}}}
+    return Result(rows=rows, raw=[json.dumps(payload).encode()], status="snapshot")
+
+
+@pytest.fixture
+def account(tmp_path, monkeypatch):
+    async def public_load(part):
+        return {"items": parse_directory(part.market, _official_sample(part.market))}
+
+    monkeypatch.setattr(OfficialIndices, "_load", public_load)
+    conn = SimpleNamespace(
+        root=tmp_path,
+        credential_service="one",
+        configured=True,
+        configuration_revision=lambda source: [1],
+    )
+    conn.source_status = lambda source: {
+        "configured": conn.configured,
+        "secret_configured": conn.configured,
+    }
+    conn.statuses = lambda: {gj.SOURCE: conn.source_status(gj.SOURCE)}
+
+    async def fetch(query, **kwargs):
+        args = json.loads(query.parameters["arguments_json"])
+        assert query.source == gj.SOURCE and args["batch_size"] == 500 and "limit" not in args
+        table = args["table"]
+        rows = {
+            "hk_eq_description": [
+                HK,
+                dict(HK, UID="b", STOCK_CODE="hk0700", SYMBOL_NAME="腾讯控股"),
+                dict(HK, UID="c", ISTEMPORARYSYMBOL="1"),
+            ],
+            "us_secu_main": [
+                US,
+                dict(US, ID="b", SecuCode="AAPL", SecuAbbr="苹果", EngName="Apple Inc."),
+                dict(
+                    US,
+                    ID="f",
+                    SecuCode="AAPI",
+                    SecuAbbr="Apple iSports Group Inc",
+                    EngName="Apple iSports Group Inc",
+                    InnerCode="43",
+                ),
+                dict(US, ID="c", SecuCode="BRK.B", SecuAbbr="伯克希尔", EngName="Berkshire"),
+                dict(US, ID="d", ListedState=5),
+                dict(US, ID="e", SecuCategory=62),
+            ],
+            "hk_eq_idx_description": [INDEX],
+        }[table]
+        return page(table, rows)
+
+    monkeypatch.setattr(gj.providers, "fetch", fetch)
+
+    async def domestic():
+        return {
+            "items": [
+                {
+                    "asset": "600519.SH",
+                    "code": "600519",
+                    "name": "贵州茅台",
+                    "asset_type": "stock",
+                    "exchange": "SH",
+                }
+            ]
+        }
+
+    hub = SimpleNamespace(
+        connections=conn,
+        closed=False,
+        transport=None,
+        directory_tasks=set(),
+        _latest_probes=dict,
+        directory_fingerprint=lambda: "cn",
+        asset_directory=domestic,
+    )
+    return MarketDirectory(tmp_path, SimpleNamespace(datahub=hub)), conn
+
+
+@pytest.mark.asyncio
+async def test_shared_rank_and_account_scope(account, monkeypatch):
+    directory, conn = account
+    assert directory.search("albb")["status"] == "loading"
+    await directory.wait()
+    assert not directory.active
+    for text in ("阿里巴巴", "albb"):
+        result = directory.search(text)
+        assert {r["asset"] for r in result["items"]} == {"09988.HK", "BABA.US"}
+    for text, asset in [
+        ("gzmt", "600519.SH"),
+        ("9988", "09988.HK"),
+        ("0700.HK", "00700.HK"),
+        ("腾讯", "00700.HK"),
+        ("Apple", "AAPL.US"),
+        ("brk.b", "BRK.B.US"),
+        ("baba.us", "BABA.US"),
+        ("道琼斯工业平均指数", "DJI"),
+        ("IXIC", "NASDAQ"),
+        ("NDX", "NDX.GI"),
+        ("恒指", "HSI"),
+        ("HSCI", "HSCI.HI"),
+    ]:
+        assert directory.search(text, 1)["items"][0]["asset"] == asset
+    assert directory.search("00011.00")["items"][0]["official_code"] == "00011.00"
+    entry = directory.search("历史指数")["items"][0]
+    assert (entry["asset"], entry["provider_code"], entry["expire_date"]) == (
+        "H20437.HI",
+        "csih20437",
+        "20250430",
+    )
+    assert directory.search("阿里巴巴", market="US")["items"][0]["security_type"] == "ADR"
+    assert directory.search("BABA", market="HK", asset_type="stock")["items"] == []
+    assert len(directory.offline_snapshot()["items"]) == 1
+    conn.configured = False
+    assert directory.search("阿里巴巴")["items"] == []
+    assert directory.search("gzmt")["items"][0]["market"] == "CN"
+    conn.configured = True
+    conn.credential_service = "two"
+    assert directory.search("阿里巴巴")["items"] == []
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    monkeypatch.setenv("RWB_TENANT_PRIMARY", "0")
+    await directory.wait()
+    assert directory.search("阿里巴巴")["items"] == []
+    assert not directory.offline_snapshot()["items"]
+    await directory.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("issue", ["duplicate", "empty", "gap", "changed_total"])
+async def test_page_integrity(issue):
+    async def fetch(query):
+        offset = json.loads(query.parameters["arguments_json"])["offset"]
+        if not offset:
+            return page(
+                "hk_eq_description",
+                [HK],
+                total_rows=2,
+                has_more=True,
+                next_offset=2 if issue == "gap" else 1,
+            )
+        rows = [] if issue == "empty" else [dict(HK, UID="a" if issue == "duplicate" else "b")]
+        return page("hk_eq_description", rows, total_rows=3 if issue == "changed_total" else 2)
+
+    with pytest.raises(ValueError, match="directory_page"):
+        await gj.load_pages("HK.stock", fetch)
+
+
+@pytest.mark.asyncio
+async def test_provider_reuses_complete_cache_and_stale_scope(account, monkeypatch):
+    directory, conn = account
+    directory.search("BABA.US")
+    await directory.wait()
+    query = BusinessQuery(
+        capability="search_assets",
+        source=gj.SOURCE,
+        parameters={"market": "US", "asset_type": "stock", "query": "阿里"},
+    )
+    result = await search_gj_assets(query, connections=conn)
+    assert (
+        result.status == "snapshot"
+        and result.rows[0]["asset"] == "BABA.US"
+        and not result.pages_fetched
+    )
+    part = directory.partitions["US.stock"]
+    cached = dict(part.record, items=[dict(row, currency="USD") for row in part.record["items"]])
+    assert all(row["currency"] is None for row in part.validate_items(cached))
+    part.clock = lambda: part.record["loaded_at"] + TTL + 1
+
+    async def failure():
+        raise ValueError("directory_page_gap")
+
+    monkeypatch.setattr(part, "loader", failure)
+    assert directory.search("BABA.US")["status"] == "stale"
+    await directory.wait()
+    result = directory.search("BABA.US", asset_type="stock")
+    assert (
+        result["items"][0]["asset"] == "BABA.US"
+        and result["failure_code"] == "asset_directory_load_failed"
+    )
+    conn.configured = False
+    assert not (await search_gj_assets(query, connections=conn)).rows
+    await directory.close()
+
+
+def test_route_market_filter_and_conflict(account):
+    directory, _ = account
+    app = FastAPI()
+    app.include_router(router)
+    app.state.research = SimpleNamespace(asset_workspace=SimpleNamespace(directory=directory))
+    with TestClient(app) as client:
+        url = "/api/research/assets/search"
+        assert client.get(url, params={"q": "BABA.US", "market": "HK"}).status_code == 422
+        assert client.get(url, params={"market": "XX"}).status_code == 422
+        resp = client.get(url, params={"market": "US", "asset_type": "index", "q": "标普 500"})
+        assert resp.json()["items"][0]["asset"] == "SP500"
+
+
+def _official_sample(market):
+    if market == "HK":
+        rows = [
+            {
+                "indexCode": code,
+                "indexName": "Demo " + code,
+                "indexType": "PI",
+                "regionId": "hongkong",
+            }
+            for code in ("00001.00", "00011.00", "00014.00", "02083.00", "00001.01")
+        ]
+        rows.append(dict(rows[0], regionId="crossmarket"))
+        return json.dumps({"code": "0", "data": rows}).encode()
+    from openpyxl import Workbook
+
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Index Directory"
+    sheet.append(["Symbol", "Name", "Asset Type", "Entitlement", "Currency"])
+    for code in ("COMP", "NDX", "ABAQ"):
+        sheet.append([code, "Demo " + code, "EQ", "U.S. Classic (NASDAQ / PHLX)", "USD"])
+    sheet.append(["OTHER", "Other", "EQ", "other", "USD"])
+    out = BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_official_search_identity_and_aliases(account):
+    directory, _ = account
+    directory.search("Demo", asset_type="index")
+    await directory.wait()
+    result = directory.search("Demo", asset_type="index")
+    assert result["directories"]["HK.official"]["total_count"] == 5
+    assert result["directories"]["US.official"]["total_count"] == 3
+    hits = {item["asset"]: item for item in result["items"]}
+    assert len(hits) == len(result["items"]) == 8
+    assert hits["HSI"]["official_code"] == "00001.00"
+    assert hits["NASDAQ"]["official_code"] == "COMP"
+    assert hits["NDX.GI"]["directory_only"]
+    for text, asset in [("00001.01", "HSI00001V01.HI"), ("ABAQ", "ABAQ.GI")]:
+        item = directory.search(text, 1, asset_type="index")["items"][0]
+        assert item["asset"] == asset and item["directory_only"]
+        assert "provider_code" not in item and "source_symbol" not in item
+    await directory.close()
+
+
+@pytest.mark.asyncio
+async def test_business_official_index_search_matches_web(account, monkeypatch):
+    directory, conn = account
+    for market, code in (("US", "ABAQ.GI"), ("HK", "HSI00001V01.HI")):
+        params = {"market": market, "asset_type": "index", "query": code}
+        query = BusinessQuery(capability="search_assets", source=gj.SOURCE, parameters=params)
+        directory.search(**params)
+        await directory.wait()
+        result = await search_gj_assets(query, connections=conn)
+        assert result.rows == directory.search(**params)["items"]
+        assert result.rows[0]["asset"] == code and result.rows[0]["directory_only"]
+        assert result.rows[0]["provider"] in ("hang_seng_indexes", "nasdaq_directory")
+        assert result.pagination_complete and not result.limitations
+    await directory.close()
+
+    async def unavailable(part):
+        raise TimeoutError()
+
+    monkeypatch.setattr(OfficialIndices, "_load", unavailable)
+    result = await search_gj_assets(query, connections=conn)
+    assert not result.pagination_complete
+    assert any(code.startswith("HK.official:") for code in result.limitations)
+
+
+def test_official_directory_rejects_ambiguous_or_partial_data():
+    payload = json.loads(_official_sample("HK"))
+    payload["data"].append(payload["data"][0])
+    with pytest.raises(ValueError, match="invalid_official_directory"):
+        parse_directory("HK", json.dumps(payload))
+    payload["data"] = payload["data"][:1]
+    with pytest.raises(ValueError, match="incomplete_official_directory"):
+        parse_directory("HK", json.dumps(payload))

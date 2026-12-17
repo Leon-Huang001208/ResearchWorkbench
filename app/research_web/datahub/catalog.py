@@ -413,7 +413,7 @@ SOURCE_SPECS: tuple[SourceSpec, ...] = (
         [],
         ["A股", "港股", "美股", "全球"],
         "free",
-        "腾讯财经公开九大全球市场价格指数报价与不复权日线适配器。",
+        "腾讯财经九个固定指数及港美个股不复权日线，成交量单位未核实。",
     ),
     (
         "tavily",
@@ -735,7 +735,7 @@ BINDING_SPECS = {
         ("ifind", ["quotes"]),
         ("akshare", ["stock_daily", "index_daily"]),
         ("baostock", ["stock_daily"]),
-        ("global_indices", ["global_index_daily"]),
+        ("global_indices", ["global_index_daily", "overseas_stock_daily"]),
         ("tushare", ["daily"]),
         ("yahoo", ["stock_daily"]),
         ("chinastock", ["quotes"]),
@@ -1331,6 +1331,37 @@ def build_catalog(
                     ),
                 )
     sources.extend(external_sources)
+    for binding in external_bindings:
+        if binding["source_id"] == "ext_gjresearch" and binding["capability_id"] == "external_data":
+            binding["datasets"].append("index_constituents")
+    for capability, datasets, assets, markets in (
+        (
+            "search_assets",
+            ["hk_eq_description", "us_secu_main", "hk_eq_idx_description"],
+            ["股票", "指数"],
+            ["港股", "美股"],
+        ),
+        ("company_profile", ["hk_eq_description", "us_secu_main"], ["股票"], ["港股", "美股"]),
+        ("market_snapshot", ["hk_eq_daily_price", "us_daily_quote"], ["股票"], ["港股", "美股"]),
+        (
+            "index_data",
+            ["quotes", "basicinfo", "hk_eq_idx_description", "hk_eq_idx_daily_price"],
+            ["指数"],
+            ["港股"],
+        ),
+    ):
+        bindings.append(
+            ProviderBinding(
+                capability_id=capability,
+                source_id="ext_gjresearch",
+                datasets=datasets,
+                priority=10,
+                implemented=True,
+                markets=markets,
+                assets=assets,
+                coverage="国金授权目录和日频数据，非实时、非 PIT。",
+            ).model_dump(mode="json")
+        )
     bindings.extend(external_bindings)
     by_source.update({source["id"]: source for source in external_sources})
     bindings.append(
@@ -1420,12 +1451,17 @@ def build_catalog(
         ProviderBinding(
             capability_id="market_bars",
             source_id="ext_gjresearch",
-            datasets=["hk_eq_daily_price", "hk_eq_idx_daily_price", "cn_eq_daily_price"],
+            datasets=[
+                "hk_eq_daily_price",
+                "us_daily_quote",
+                "hk_eq_idx_daily_price",
+                "cn_eq_daily_price",
+            ],
             priority=4,
             implemented=True,
-            markets=["港股", "沪深A股"],
+            markets=["港股", "美股", "沪深A股"],
             assets=["股票", "指数"],
-            coverage="国金金工 GJ-Research MCP 港股个股与指数日线（空白域主源）及 A 股日线兜底（非 PIT）。",
+            coverage="国金金工 GJ-Research MCP 港美个股与港股指数日线及 A 股日线兜底（非 PIT）。",
         ).model_dump(mode="json")
     )
     bindings.append(

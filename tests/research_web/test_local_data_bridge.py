@@ -377,6 +377,37 @@ def test_catalog_and_providers_enforce_full_isolation_for_non_primary_tenant(mon
     assert api_exc.value.args[0] == "local_data_bridge_required"
 
 
+def test_gj_bridge_rejects_standalone_discovery_as_business_rows():
+    from app.research_web.datahub.bridge_client import _decode_result
+    from app.research_web.datahub.task_contracts import business_query
+
+    for name, arguments in (
+        ("get_index_constituents", {"index": "HSCI.HI"}),
+        ("search_assets", {"market": "HK", "query": "腾讯"}),
+        (
+            "get_stock_kline",
+            {
+                "asset": "09988.HK",
+                "adjustment": "none",
+                "start_date": "20261210",
+                "end_date": "20261216",
+            },
+        ),
+    ):
+        _, query = business_query(name, {"request_id": "bridge-check", **arguments})
+        payload = {
+            "provider_id": "ext_gjresearch",
+            "metadata": {"adapter": "mcp_standalone"},
+            "status": "complete",
+            "rows": [{"name": "data_query", "inputSchema": {}}],
+        }
+        with pytest.raises(ProviderError, match="local_data_bridge_invalid_response"):
+            _decode_result(payload, query)
+
+    normalized = {"provider_id": "ext_gjresearch", "rows": [{"asset": "09988.HK"}]}
+    assert _decode_result(normalized, query).rows == normalized["rows"]
+
+
 def test_bridge_client_decodes_result_and_sets_metadata(tmp_path: Path, monkeypatch):
     key_file = tmp_path / "gateway.key"
     key_file.write_text("x" * 40, encoding="ascii")

@@ -167,6 +167,107 @@ class BusinessContractTests(unittest.TestCase):
                 },
             )
 
+    def test_search_markets_preserve_cn_default_and_validate_filters(self):
+        base = {"request_id": "search", "query": "阿里巴巴"}
+        _, cn = business_query("search_assets", base)
+        self.assertEqual((cn.source, cn.parameters["market"]), ("auto", "CN"))
+        for market, kind in (("ALL", "all"), ("HK", "index"), ("US", "stock")):
+            args = {**base, "market": market, "asset_type": kind, "limit": 10}
+            _, q = business_query("search_assets", args)
+            self.assertEqual(q.source, "ext_gjresearch")
+            self.assertEqual(q.parameters, {k: v for k, v in args.items() if k != "request_id"})
+        for params in ({"market": "US", "query": "09988.HK"}, {"market": "HK", "board": "star"}):
+            with self.assertRaises(ValueError):
+                business_query("search_assets", {**base, **params})
+
+    def test_overseas_history_auto_and_fixed_routes(self):
+        base = {"request_id": "bars", "start_date": "20250102", "end_date": "20250110"}
+        for symbol in ("BRK.B.US", "09988.HK"):
+            for source in ("auto", "ext_gjresearch", "global_indices"):
+                _, q = business_query(
+                    "get_stock_kline", {**base, "asset": symbol, "price_source": source}
+                )
+                self.assertEqual((q.capability, q.source), ("market_bars", source))
+                self.assertEqual(q.parameters["asset"], symbol)
+                self.assertEqual(q.allow_fallback, source == "auto")
+                self.assertIsNone(q.required_semantics)
+        _, q = business_query(
+            "get_stock_kline", {**base, "asset": "BABA.US", "price_source": "nasdaq"}
+        )
+        self.assertFalse(q.allow_fallback)
+        self.assertEqual(json.loads(q.parameters["arguments_json"])["params"]["provider"], "nasdaq")
+        for params in (
+            {"price_source": "cboe"},
+            {"adjustment": "qfq"},
+            {"period": "1m"},
+            {"windcode": "BABA.US"},
+        ):
+            with self.assertRaises(ValueError):
+                business_query("get_stock_kline", {**base, "asset": "09988.HK", **params})
+
+    def test_overseas_snapshot_profile_financials_and_calendar(self):
+        base = {"request_id": "hk"}
+        _, quote = business_query(
+            "get_stock_quote", {**base, "assets": ["700.HK"], "refresh": True}
+        )
+        self.assertEqual(quote.parameters["assets"], ["00700.HK"])
+        self.assertTrue(quote.refresh)
+        for assets in (["700.HK", "00700.HK"], ["09988.HK", "BABA.US"]):
+            with self.assertRaises(ValueError):
+                business_query("get_stock_quote", {**base, "assets": assets})
+        _, profile = business_query("get_stock_profile", {**base, "windcode": "BABA.US"})
+        self.assertEqual(
+            (profile.capability, profile.source), ("company_profile", "ext_gjresearch")
+        )
+        for market in ("HK", "US"):
+            _, calendar = business_query(
+                "get_trading_calendar",
+                {**base, "market": market, "start_date": "20250101", "end_date": "20250107"},
+            )
+            self.assertEqual(
+                (calendar.source, calendar.parameters["market"]), ("ext_gjresearch", market)
+            )
+        _, fin = business_query(
+            "get_stock_financials",
+            {**base, "asset": "700.HK", "dataset": "indicators", "period": "quarter", "periods": 3},
+        )
+        self.assertEqual(
+            fin.parameters,
+            {"asset": "00700.HK", "statements": ["ratios"], "period": "quarter", "periods": 3},
+        )
+
+    def test_overseas_index_contracts_and_constituent_pagination(self):
+        base = {"request_id": "idx"}
+        for symbol in ("TEST.HI", "TEST.GI"):
+            for tool in ("get_index_quote", "get_index_profile", "get_index_kline"):
+                dates = (
+                    {"start_date": "20250102", "end_date": "20250107"}
+                    if tool == "get_index_kline"
+                    else {}
+                )
+                _, q = business_query(tool, {**base, "index": symbol, **dates})
+                self.assertEqual(q.source, "ext_gjresearch")
+                self.assertEqual(q.parameters.get("index", q.parameters.get("asset")), symbol)
+        args = {"index": "HSI", "view": "changes", "page": 2, "page_size": 25, "as_of": "20250102"}
+        _, q = business_query("get_index_constituents", {**base, **args})
+        self.assertEqual(domain_of("get_index_constituents"), "index_data")
+        self.assertEqual((q.capability, q.source), ("external_data", "ext_gjresearch"))
+        self.assertEqual(q.parameters["dataset"], "index_constituents")
+        self.assertEqual(
+            json.loads(q.parameters["arguments_json"]), {**args, "as_of": "2025-01-02"}
+        )
+        self.assertIsNone(q.as_of)
+        for params in (
+            {"index": "AAPL.US"},
+            {"page": 0},
+            {"page_size": 501},
+            {"as_of": "20250230"},
+        ):
+            with self.assertRaises(ValueError):
+                business_query("get_index_constituents", {**base, **args, **params})
+        with self.assertRaisesRegex(ValueError, "board_id_required"):
+            business_query("get_index_profile", {**base, "index": "HSI", "dataset": "members"})
+
     def test_openbb_us_stock_kline_and_financials_routing(self):
         import json
 
@@ -174,6 +275,7 @@ class BusinessContractTests(unittest.TestCase):
             "get_stock_kline",
             {
                 "request_id": "us-kline-1",
+                "price_source": "cboe",
                 "asset": "AAPL.US",
                 "start_date": "2025-01-02",
                 "end_date": "2025-01-10",
@@ -475,7 +577,7 @@ class BusinessDomainTests(unittest.TestCase):
     def test_all_seven_domains_are_active_and_non_empty(self):
         from app.research_web.datahub.domains import domain_availability
 
-        self.assertEqual(len(TASKS), 47)
+        self.assertEqual(len(TASKS), 48)
         for item in domains():
             expected_status = (
                 "credential_required"
@@ -1287,7 +1389,7 @@ class DatahubContractOwnershipAndFixesTests(unittest.TestCase):
         counts = Counter(tool_availability(name) for name in TASKS)
         self.assertEqual(
             dict(counts),
-            {"available": 31, "credential_required": 16},
+            {"available": 31, "credential_required": 17},
         )
         self.assertEqual({name for name in TASKS if tool_availability(name) == "qa_only"}, set())
         self.assertEqual({name for name in TASKS if tool_availability(name) == "planned"}, set())
