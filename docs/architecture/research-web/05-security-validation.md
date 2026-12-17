@@ -1,5 +1,7 @@
 # 安全边界与验证方法
 
+> **2026-12-17 安装镜像安全校验**：`scripts/setup_web.py` 的 `--pip-index-url` 强制校验无凭据/无 query/无 fragment 的 `https://` URL，失败关闭返回 `pip_index_url_invalid`，且始终强制 `--require-hashes` 锁文件 SHA256 校验，拒绝 `http://`、`file://` 及 Docker 模式传参。
+
 ## 历史回放的授权检查
 
 以两名合成账户、两座标记不同的临时库检查 Web 和 Harness。除业务标记外，核对实际打开位置与只读模式。缺库、目录越界、异常链接、后端失效和 `service_only` 拒绝场景须确认未改读主库。重开报告时另查原报告与所有来源的当前授权，撤权后不得展示原文或读取数据库。

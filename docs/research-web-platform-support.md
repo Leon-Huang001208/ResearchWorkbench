@@ -1,5 +1,7 @@
 # Research Web 能力与平台证据
 
+> **2026-12-17 Native 安装镜像参数**：`scripts/setup_web.py` 新增 `--pip-index-url` 以支持国内网络环境下的 Windows/macOS Native 干净安装（默认仍为 `https://pypi.org/simple` 且强制 `--require-hashes`）；Windows 真机实测待合入后在 `WIN11-AI-0085` 复跑取证。
+
 > **CI 门禁与平台归属对齐（2026-12-01）**：`research-web-checks.yml` 通过 `scripts/ci_scope.py`（输出 `mode`、`lanes`、`targeted_tests`、`unit_tests`、`run_js`、`run_editorial`、`fetch_fixtures`）对 PR 分层执行，并在 `scripts/select_ci_pytest_shard.py` 的 `EXCLUDED_CI_MODULES` 中把 macOS 原生与 live-Docker 测试排除出 Ubuntu Linux 门；其中内置 macOS 原生能力及 32 份 `skills/investor-perspectives` 构建轮校验仍在 `research-web-bootstrap.yml`（`macos-15`）执行，通用 Ubuntu 检查不替代 macOS/Windows/Linux 原生或 Docker 验收。
 
 G2B 的源码集成和离线检查由当前 Mac 开发任务完成；其 Docker 镜像封存、stage 与晋级回退需同候选现场结果。此前 #140 构建只证明构建队列，不认证新 release 路径；Windows/Linux 原生验收不由 Mac 合同检查替代。
