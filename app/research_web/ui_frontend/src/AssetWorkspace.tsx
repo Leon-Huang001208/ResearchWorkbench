@@ -1330,6 +1330,10 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
   const listFilterInputRef = useRef<HTMLInputElement | null>(null);
   const listDrawerAsideRef = useRef<HTMLElement | null>(null);
   const [selectedListFilter, setSelectedListFilter] = useState<string>('');
+  const [memberQuery, setMemberQuery] = useState('');
+  useEffect(() => {
+    setMemberQuery('');
+  }, [accountNamespace, selectedListFilter]);
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [renamingGroupId, setRenamingGroupId] = useState('');
@@ -1553,25 +1557,9 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
     }
   };
 
-  // Auto-load mini daily chart whenever the highlighted watchlist symbol changes on the landing hub.
-  const landingActiveSymbol = (() => {
-    if (section !== 'assets' || symbol) return '';
-    const live = watchlistItems as WatchlistLiveItem[];
-    const activeWl =
-      selectedListFilter === '__recent__'
-        ? null
-        : watchlists.find((w) => w.id === selectedListFilter) || watchlists[0] || null;
-    const list =
-      selectedListFilter === '__recent__'
-        ? recentAssets.map((r) => r.symbol)
-        : activeWl
-          ? live
-              .filter((i) => (i.listId ? i.listId === activeWl.id : i.listName === activeWl.name))
-              .map((i) => i.symbol)
-          : [];
-    if (!list.length) return '';
-    return list.includes(selectedWlSymbol) ? selectedWlSymbol : list[0];
-  })();
+  // The chart request and the highlighted row must use the same visible selection.
+  const landing = section === 'assets' && !symbol ? getLandingWatchlist() : null;
+  const landingActiveSymbol = landing?.activePreviewItem?.symbol || '';
 
   const onPreviewSymbolRef = useRef(onPreviewSymbol);
   onPreviewSymbolRef.current = onPreviewSymbol;
@@ -1908,7 +1896,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
     );
   }
 
-  if (!symbol) {
+  function getLandingWatchlist() {
     const liveWatchlist = watchlistItems as WatchlistLiveItem[];
     const liveBySymbol = new Map<string, WatchlistLiveItem>();
     for (const item of liveWatchlist) {
@@ -1925,7 +1913,10 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
       : watchlists.find((w) => w.id === selectedListFilter) || watchlists[0] || null;
     const recentLiveItems: WatchlistLiveItem[] = recentAssets.map((r) => {
       const matched = liveBySymbol.get(r.symbol) || watchlistQuotesBySymbol[r.symbol];
-      return matched ? { ...matched, name: matched.name || r.name, listName: '最近浏览' } : { symbol: r.symbol, name: r.name, listName: '最近浏览' };
+      // A quote without a short name uses its symbol as a placeholder.
+      const quoteName = matched?.name?.trim();
+      const name = quoteName && quoteName !== r.symbol ? quoteName : r.name;
+      return { ...matched, symbol: r.symbol, name, listName: '最近浏览' };
     });
     const filteredBase = isRecentTab
       ? recentLiveItems
@@ -1941,13 +1932,19 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
       seenSym.add(item.symbol);
       dedupedWatchlist.push(item);
     }
+    const memberTerm = memberQuery.normalize('NFKC').trim().toUpperCase();
+    const matchingMembers = memberTerm
+      ? dedupedWatchlist.filter(({ symbol, name }) =>
+          [symbol, name].some((value) => value?.normalize('NFKC').toUpperCase().includes(memberTerm)),
+        )
+      : dedupedWatchlist;
     const sortKey = sortBy.key;
     const sortedWatchlist =
       sortKey === 'index'
         ? sortBy.dir === 'desc'
-          ? [...dedupedWatchlist].reverse()
-          : dedupedWatchlist
-        : [...dedupedWatchlist].sort((a, b) => {
+          ? [...matchingMembers].reverse()
+          : matchingMembers
+        : [...matchingMembers].sort((a, b) => {
             if (sortKey === 'symbol') {
               const av = a.symbol || '';
               const bv = b.symbol || '';
@@ -1967,6 +1964,17 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
           });
     const activePreviewItem =
       sortedWatchlist.find((item) => item.symbol === selectedWlSymbol) || sortedWatchlist[0] || null;
+    return {
+      liveWatchlist, groupCounts, isRecentTab, activeWatchlist, dedupedWatchlist,
+      memberTerm, matchingMembers, sortedWatchlist, activePreviewItem,
+    };
+  }
+
+  if (landing) {
+    const {
+      liveWatchlist, groupCounts, isRecentTab, activeWatchlist, dedupedWatchlist,
+      memberTerm, matchingMembers, sortedWatchlist, activePreviewItem,
+    } = landing;
     const activePreviewBars =
       activePreviewItem && watchlistPreview?.symbol === activePreviewItem.symbol
         ? watchlistPreview.bars || []
@@ -2464,7 +2472,9 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
             <div className="asset-wl-toolbar">
               <div className="asset-wl-toolbar-title">
                 <strong>{activeGroupTitle}</strong>
-                <span className="asset-count-pill">{sortedWatchlist.length}</span>
+                <span className="asset-count-pill" aria-live="polite">
+                  {memberTerm ? `${matchingMembers.length}/${dedupedWatchlist.length}` : dedupedWatchlist.length}
+                </span>
                 {watchlistLoading ? (
                   <span className="asset-wl-syncing" role="status" aria-live="polite">
                     <i className="asset-wl-sync-dot" aria-hidden="true" />
@@ -2472,6 +2482,27 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                   </span>
                 ) : null}
               </div>
+              <input
+                type="text"
+                role="searchbox"
+                className="rwb-input asset-wl-member-query"
+                data-watchlist-member-query=""
+                aria-label="筛选当前列表成员"
+                placeholder="筛选代码或名称"
+                autoComplete="off"
+                value={memberQuery}
+                onChange={(event) => setMemberQuery(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Escape') return;
+                  if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+                    event.stopPropagation();
+                    return;
+                  }
+                  if (!memberQuery) return;
+                  event.stopPropagation();
+                  setMemberQuery('');
+                }}
+              />
             </div>
 
             <div className="asset-wl-table-wrap market-table-scroll" tabIndex={0} role="region" aria-label="自选股行情表">
@@ -2548,7 +2579,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                     sortedWatchlist.map((item, idx) => {
                       const isSelected = activePreviewItem?.symbol === item.symbol;
                       const toneCls = item.tone && item.tone !== 'flat' ? ` tone-${item.tone}` : '';
-                      const canDragRow = !isRecentTab && Boolean(onReorderWatchlistItems) && sortedWatchlist.length > 1;
+                      const canDragRow = !memberTerm && !isRecentTab && Boolean(onReorderWatchlistItems) && sortedWatchlist.length > 1;
                       const rowDropCls =
                         dragOverRow?.symbol === item.symbol && dragRowSymbol && dragRowSymbol !== item.symbol
                           ? ` is-drop-${dragOverRow.pos}`
@@ -2652,9 +2683,11 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                   ) : (
                     <tr className="asset-wl-empty-row">
                       <td colSpan={!isRecentTab && onRemoveWatchlistItem ? 13 : 12} className="asset-wl-empty-cell">
-                        {isRecentTab
-                          ? '暂无浏览记录'
-                          : '当前板块暂无自选，下方输入代码或简拼回车加入'}
+                        {memberTerm
+                          ? '当前列表未匹配到标的，请修改或清空筛选'
+                          : isRecentTab
+                            ? '暂无浏览记录'
+                            : '当前板块暂无自选，下方输入代码或简拼回车加入'}
                       </td>
                     </tr>
                   )}
