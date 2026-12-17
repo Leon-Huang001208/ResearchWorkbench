@@ -3542,7 +3542,14 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     const type = detectAssetType(sym, explicitType);
     if (!sym || !isSupportedAssetSymbol(sym, type)) return;
     if (previewInflightSym === sym && previewInflightPromise) {
-      return previewInflightPromise;
+      // A cached selection can change the target while this request is pending.
+      const pending = previewInflightPromise;
+      if (state.previewSymbol !== sym) {
+        state.previewSymbol = sym;
+        state.previewBars = [];
+        onChange();
+      }
+      return pending;
     }
     const liveQuoteFor = (targetSym) =>
       state.watchlistQuotes[targetSym] || marketSnapshotMap?.get(targetSym) || null;
