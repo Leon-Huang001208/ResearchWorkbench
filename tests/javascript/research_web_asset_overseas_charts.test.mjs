@@ -1,5 +1,6 @@
 import test from 'node:test';
-import { renderMarketTerminal } from '../../app/research_web/ui/asset-chart.mjs';
+import { aggregateMarketBars, enrichMarketBars } from '../../app/research_web/ui/asset-indicators.mjs';
+import { createAssetChartController, renderMarketTerminal } from '../../app/research_web/ui/asset-chart.mjs';
 import { createAssetDataHubController } from '../../app/research_web/ui/asset-datahub.mjs';
 import assert from 'node:assert/strict';
 import { createAssetPageBridge } from '../../app/research_web/ui/asset-page-bridge.mjs';
@@ -188,7 +189,8 @@ test('US statements serialize across failures and discard cancelled queued reque
 test('HK daily quote uses the session reference close without rewriting split history', async () => {
   const asset = '00700.HK';
   const rows = [
-    { asset, date: '2014-05-15', close: 108.8, pre_close: 102.8 },
+    { asset: '09988.HK', name: '其他证券', date: '2014-05-15', close: 30, pre_close: 29 },
+    { asset, name: '腾讯控股', date: '2014-05-15', close: 108.8, pre_close: 102.8 },
     { asset, date: '2014-05-14', close: 514, pre_close: 507.5 },
   ];
   const hub = createAssetDataHubController({ api: { request: async () => ({ rows, provider: 'ext_gjresearch' }) } });
@@ -197,7 +199,16 @@ test('HK daily quote uses the session reference close without rewriting split hi
   assert.deepEqual(hub.state.data.klineRows.map(bar => bar.close), [514, 108.8]);
   const html = renderMarketTerminal(hub.state.data.klineRows, { period: 'day' }, { frequency: 'daily' });
   assert.ok(html.includes('+5.84%（+6.00）'));
+  const chart = createAssetChartController();
+  chart.configure(hub.state.data.klineRows, asset, { frequency: 'daily' });
+  const movement = chart.getViewModel().readout.items.find(item => item.label === '幅');
+  assert.equal(movement.value, '+5.84%（+6.00）');
+  for (const period of ['week', 'month']) {
+    const bars = aggregateMarketBars(enrichMarketBars(hub.state.data.klineRows), period);
+    assert.equal(bars[0].sessionReferenceClose, undefined);
+  }
   for (const quote of [hub.state.data.quote, hub.state.watchlistQuotes[asset]]) {
+    assert.equal(quote.name, '腾讯控股');
     assert.equal(quote.yclose, 102.8);
     assert.equal(quote.change, 6);
     assert.ok(Math.abs(quote.change_pct - 5.836576) < 1e-6);

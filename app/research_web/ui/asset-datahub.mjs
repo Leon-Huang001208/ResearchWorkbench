@@ -1728,7 +1728,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     if (!last) return { res, bars, quote: null };
     const yclose = last.sessionReferenceClose ?? bars.at(-2)?.close ?? null;
     const market = sym.endsWith('.HK') ? 'HK' : 'US';
-    const row = res.rows.find((item) => item?.name || item?.['简称']);
+    const row = res.rows.find((item) => (!item?.asset || item.asset === sym) && (item?.name || item?.['简称']));
     const quote = {
       ...last, asset: sym, market, currency: last.currency || null,
       volumeUnit: market === 'HK' && res.provider === 'ext_gjresearch' ? '股' : null,
