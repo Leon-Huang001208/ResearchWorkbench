@@ -243,6 +243,7 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_api_parameter_docs.py",
         "tests/research_web/test_documentation.py",
         "tests/research_web/test_documentation_center.py",
+        "tests/research_web/test_windows_fcntl_compat.py",
     ),
     "app/research_web/watchlist_import.py": (
         "tests/research_web/test_asset_workspace.py",
@@ -385,6 +386,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_v2_lake_dq_and_readthrough.py",
             "test_api_parameter_docs.py",
             "test_documentation.py",
+            "test_windows_fcntl_compat.py",
         ),
     ),
     (
