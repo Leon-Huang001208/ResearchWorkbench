@@ -2,6 +2,8 @@
 
 知丘盈利预测拒绝港美股代码时，工具返回参数错误。此结果不会启动浏览器或授予页面读取权限。
 
+工具目录新增的还原与基金参考视图只扩展 DataHub 参数，不改变 Tabbit 授权，也不接受任意外部链接。
+
 > **2026-12-08 DataHub 运行时工具清单同步核对**：`runtime/datahub-tools-schema.json` 同步 `get_stock_kline.adjustment` 复权选项定义，不涉及 Tabbit Profile、页面授权、claim、一次性正文 token 或浏览器审批边界。
 
 股市分析 Skill 可使用用户提供的材料。需要打开外部公告或网页时，适用现有浏览器和来源审批。

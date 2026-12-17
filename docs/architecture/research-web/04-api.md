@@ -2,6 +2,8 @@
 
 `get_stock_kline` 的国金港股不复权日线沿用 `pre_close` 字段。浏览器按同一证券当日有效前收计算日涨跌，缺失时回退上一根收盘。未增加请求参数或接口。
 
+`POST /api/research/data/tools/get_index_constituents/execute` 的 `arguments.view` 新增 `retrospective` 和 `etf_reference`。两种视图都禁止正式回测。
+
 ## 本人后端的 PIT 读取
 
 `POST /api/research/internal/pit/read` 只供网关向本人后端发起只读调用，不进入公开 OpenAPI。请求只接受 `user_id`、`name`、`arguments`，账户来自已验证身份。参数须符合对应工具签名，条数参数为 1 至 100 的整数。网关和后端均验证工具与参数，租户后端还验证网关凭据、账户和运行模式。网关只接受含布尔 `available` 的工具结果。旧后端不支持时停止，不把内部调用转为网关直接读库。

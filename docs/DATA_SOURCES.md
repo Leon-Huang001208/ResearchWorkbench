@@ -130,6 +130,8 @@ provider 转发，**OpenBB 不是原始来源**，币种未声明、PIT 与历�
 
 ### 港美股交叉核验（2026-12-17，macOS）
 
+2026-12-18 开发 Web 补核腾讯及阿里港股各 5 日国金原表，腾讯年报资产负债表及指标匹配全部样本，利润表及现金流受首批 200 行限制。见[原表对照](overseas-source-audit.md#开发-web-国金原表对照2026-12-18)。
+
 `search_assets` 可按 `HK`、`US` 或 `ALL` 检索。Web 搜索和已授权的港美指数业务查询均合并公开目录，Web 按账号在内存缓存 24 小时。实查 `ABAQ.GI` 和 `HSI22238V00.HI` 分别由 Nasdaq 和恒生目录标识，仅提供身份，不计作国金行情。恒生香港组 560 项、Nasdaq U.S. Classic 权益组 437 项均已核对目录排序，分母和逐项比对方法见[指数核对](overseas-indices.md)。这两组不代表全部港美指数。国金成分只支持可映射港指的当前成员和调整区间，缺权重与历史时点。财报单位、失败样本及外部交叉核验见[补源审计](overseas-source-audit.md)。
 
 - 国金 `ext_gjresearch` 通过已授权 `data_query` 读取 `hk_eq_description` 和 `hk_eq_daily_price`。`00700.HK` 对应 `hk0700`，财报改用 `COMP_CODE`。利润、资产负债、现金流、指标分别查 `hk_eq_income_stmt`、`hk_eq_balance_sheet`、`hk_eq_cashflow`、`hk_eq_financial_indicator`。报告期与对外披露日期分别使用。
@@ -198,3 +200,12 @@ provider 转发，**OpenBB 不是原始来源**，币种未声明、PIT 与历�
 - 已收录渠道发生字段、权限、费用、接入路径或稳定性变化时，更新原行及对应证据。确认停售、停用或被替换时记下状态、日期和已核实的替代渠道，便于追溯旧研究。
 - 新增或更新一行时填写 **来源和入口（含已有 ID）、数据与覆盖、条件与限制、核验日期和样例证据**。行情注明适用市场、频率、单位／复权及历史限制，文本注明正文或索引、原始发布者、发布时间与访问范围。记录文档、公开原件或经过脱敏的回执链接，账号和凭据由原系统管理。
 - [DataHub 业务目录](../app/research_web/datahub/catalog.py)、[外部入口目录](../app/research_web/datahub/external_sources.json)、[Hot 机器目录](../app/research_web/datahub/hot_public_sources.json)维护可执行声明；本页维护选源与已核实范围。新增或变更 Provider 时同步更新本页、对应合同文档及测试。历史兼容 API、采集器及 Connector 的维护从[旧 Connector 归档](archive/legacy/data-sources-connectors.md)查起。
+
+### 海外指数与基金持仓复核（2026-12-18，Mac）
+
+- 国金本次可见 321 张表中，香港成分表有进出日期，无权重字段。按表名和说明未找到对应的美股指数成分及海外权重表。`us_concept_component` 仅表示概念。见[还原实测](overseas-indices.md)。
+- 恒生 2026-11-30 [恒指](https://www.hsi.com.hk/static/uploads/contents/en/dl_centre/factsheets/hsie.pdf)月报只列前 50/95，[国企](https://www.hsi.com.hk/static/uploads/contents/en/dl_centre/factsheets/hsceie.pdf)和[科技](https://www.hsi.com.hk/static/uploads/contents/en/dl_centre/factsheets/hsteche.pdf)分别列 50/50 和 30/30。仅人工对照，无批量再分发授权证据。[Nasdaq NDX](https://indexes.nasdaqomx.com/Index/Weighting/NDX) 要求登录，标普和 FMP 文档请求返回 403。[FTSE Russell](https://www.lseg.com/en/ftse-russell/index-resources/constituent-weights) 有发布滞后，[条款](https://www.lseg.com/en/policies/website-terms-of-use)限制自动访问。
+- Wind MCP 智能查询 2026-12-18 当日样本，HSI、HSTECH 分别 95、50 行，权重合计 100.02%、100%，尚未收盘。指定 2024-06-28 分别返回 82、30 行并带权重，未证明当时可得。HSCI、SPX 首次仅 100 行，DJI 30 行权重空，裸 NDX 错配 IXIC，指定纳斯达克 100 后权重仍空。历史 SP500 错回当前日期。该权限不等同于 Web 账号的 WindPy 授权。
+- [盈富基金](https://www.trahk.com.hk/en-hk/trahk-fund/fund-information/) 12-17 文件 98 行含 3 项现金。12-16 发行人文件 SPY 505 行、DIA 31 行、IVV 512 行、IWM 1994 行。未确认产品使用或分发许可，不镜像发行人文件。03033 页面 403，VOO 涉及条款，QQQ 下载返回网页。
+- OpenBB Nasdaq `openbb/etf_top_holdings` 经 `get_index_constituents` 的 `etf_reference` 视图查询。2026-12-18 在有权限的开发 Web 会话逐只刷新，SPY、QQQ、VOO、DIA 各 10 项，IVV、IWM 各 9 项。此前有超时和繁忙记录。仅供参考，日期未知，不代表完整组合或正式指数权重。见[查询限制与样例](overseas-indices.md)。
+- [华安金融网关](research-web-finance-mcp.md) `finance_sources` 返回八家。通联 `index-info` 可列 `getIdx`、`getIdxConsInfo`、`getIdxCloseWeight`，实际查三项均为 402 `INSUFFICIENT_CREDITS`。同花顺 `index/index_data` 询问 2026-11-30 道指、纳指 100、标普 500 和恒指时，返回的清单表格只有板块名、证券代码及简称，未确认生效日或权重。纳指 100 和标普 500 分别提示 101、503 条且仅展示部分，不能直接用于完整成分查询。

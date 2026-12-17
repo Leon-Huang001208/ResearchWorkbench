@@ -209,7 +209,7 @@ SOURCE_SPECS: tuple[SourceSpec, ...] = (
         ["openbb"],
         ["美股"],
         "free",
-        "可选 SDK，独立解释器子进程执行；当前仅固定美股日线，经第三方 provider 转发。",
+        "可选 SDK，独立解释器子进程执行；固定美股日线、报表与 ETF 持仓参考，经第三方 provider 转发。",
     ),
     (
         "tushare",
@@ -1374,13 +1374,14 @@ def build_catalog(
                 "equity_balance",
                 "equity_cash",
                 "equity_ratios",
+                "etf_top_holdings",
             ],
             priority=1,
             implemented=True,
             markets=["美股"],
-            assets=["股票"],
+            assets=["股票", "ETF"],
             coverage=(
-                "固定美股日线与四类基本面报表；经 OpenBB 第三方 provider 转发，"
+                "固定美股日线、四类基本面报表与 ETF 前十持仓参考；经 OpenBB 第三方 provider 转发，"
                 "非原始来源、非 PIT。"
             ),
         ).model_dump(mode="json")

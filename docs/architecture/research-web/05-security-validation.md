@@ -2,6 +2,8 @@
 
 用 `test_consensus_expect_requires_a_resolvable_stock_code` 核对港美股拒绝、代码与后缀冲突、显式证券和关键词冲突。通过参数校验仍需验证来源授权。
 
+指数查询沿用账户授权，不能用本机 Wind MCP 替代用户授权。OpenBB 仅接受固定指数与基金的配对，不允许传网址或凭据。
+
 > **2026-12-17 资产搜索**　资产搜索的 `market` 和 `asset_type` 不授予数据源权限。用 `tests/research_web/test_api_parameter_docs.py` 核对搜索和事件路由各自的市场枚举、参数说明完整性及重复生成的稳定性。行情和财务权限另行核验。
 
 > **2026-12-17 场景二 Windows 原生启动安全边界**：`research_workbench_entrypoint/_win_acl.py`（纯 stdlib `ctypes`）在 Windows 上对私有目录/文件实施 fail-closed NTFS ACL 校验与保护：以 `FILE_FLAG_OPEN_REPARSE_POINT` 句柄配合 `GetFileInformationByHandle` 核对类型、非重解析点、普通文件硬链接数 `== 1` 及 `(st_dev, st_ino)` 身份防 TOCTOU，核验 Owner SID 属于当前进程 `{TokenUser, TokenOwner}`，拒绝 NULL DACL、未知 ACE 类型及 `{TokenUser, SYSTEM, Administrators}` 之外的非 inherit-only 受托人，并在调用 `SetSecurityInfo(..., PROTECTED_DACL_SECURITY_INFORMATION, ...)` 前先校验 Owner。`runtime_mode.py`、`runtime_endpoints.py`、`control_origin.py`、`datahub/security.py`、`service_manager.py` 与 `setup_web.py` 接入该原生校验（非 POSIX/nt 平台仍 fail-closed）；`launch_runtime.py`、`model-credentials.mjs` 与 `research-tools.mjs` 在 Windows 上使用最小化白名单 OS 环境变量（零环境秘密透传）；`public-data.mjs`、`hot-model.mjs`、`plugins.mjs` 仅在非 `win32` 执行 POSIX `getuid`/mode 位检查且保持 Windows 目录/文件私有化与符号链接拒绝；Windows `model_system_storage`（`model_credential_backend_unavailable`）、研究沙箱（`research_sandbox_unsupported`）与 Windows Docker（`docker_credentials_acl_unverified`）边界维持不变。`multiuser/data_bridge.py` 修复 `start-windows.bat` 批处理括号块与 PowerShell `Start-Process` 传参，未改变 PAT 鉴权或单用户桥接隔离边界。

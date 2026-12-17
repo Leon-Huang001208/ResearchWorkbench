@@ -939,7 +939,7 @@ get_fund_detail(
 | `get_index_quote` | 获取沪深/全球单个指数最新快照、沪深指数分时（begin/end），或 core-v1/terminal-v2/global-v1 指数看板集合。 |
 | `get_index_kline` | 获取单个沪深指数或全球指数不复权历史日 K 线。 |
 | `get_index_profile` | 获取指数档案、东财行业/概念板块列表（boards）、板块成分股（members）及板块资金流向（flows）。 |
-| `get_index_constituents` | 分页查询获授权的指数成分，按来源标示生效区间与权重缺口。 |
+| `get_index_constituents` | 分页查询指数成分、事后还原或单独的 ETF 持仓参考。 |
 | `get_industry_classification` | 获取采用新浪分类的沪深行业分组原生列表。 |
 
 ### get_index_quote
@@ -1148,7 +1148,7 @@ get_index_profile(
 ### get_index_constituents
 
 ```python
-get_index_constituents(request_id: str, index: str, as_of: str | None = None, view: Literal['members', 'weights', 'changes'] = 'members', page: int = 1, page_size: int = 100) -> dict
+get_index_constituents(request_id: str, index: str, as_of: str | None = None, view: Literal['members', 'weights', 'changes', 'retrospective', 'etf_reference'] = 'members', fund: Literal['SPY', 'IVV', 'VOO', 'QQQ', 'DIA', 'IWM'] | None = None, page: int = 1, page_size: int = 100) -> dict
 ```
 
 按指数身份分页查成分。东财板块继续使用 `get_index_profile(dataset="members", board_id=...)`。成分生效日不能证明当时已经公开。
@@ -1159,16 +1159,17 @@ get_index_constituents(request_id: str, index: str, as_of: str | None = None, vi
 | --- | --- | --- | --- | --- |
 | `request_id` | `string` | 必填 | 同键同参 | 请求标识 |
 | `index` | `string` | 必填 | 指数代码 | 例如 HSI |
-| `as_of` | `string` | 可选 | YYYY-MM-DD | 成分有效日，国金当前拒绝该参数 |
+| `as_of` | `string` | 可选 | YYYY-MM-DD | 仅 retrospective 必填，2024-12-06 至香港昨日。禁止回测 |
 | `page` | `integer` | 1 | 1–9999 | 国金页码上限 5000 |
 | `page_size` | `integer` | 100 | 1–500 | 每页行数 |
-| `view` | `string` | 默认 `'members'` | `members`、`changes`、`weights` | 当前成分或调整记录。国金拒绝 weights |
+| `view` | `string` | 默认 `'members'` | `members`、`changes`、`weights`、`retrospective`、`etf_reference` | 当前成分、调整区间、事后还原或基金参考。国金拒绝 weights |
+| `fund` | `string` | 可选 | SPY、IVV、VOO、QQQ、DIA、IWM | 仅 etf_reference 必填。SP500 或 SPX.GI 配前三只之一，NDX.GI 配 QQQ，DJI 或 DJI.GI 配 DIA，RUT.GI 配 IWM |
 
 #### 返回字段（get_index_constituents）
 
 | 字段 | 类型 | 单位 | 说明 |
 | --- | --- | --- | --- |
-| `rows` | `array` | 来源单位 | 成分标识、纳入与退出日期、当前状态。weight 为空，禁止推算。 |
+| `rows` | `array` | 来源单位 | 成分标识、纳入与退出日期、当前状态。weight 为空，禁止推算。基金参考仅列前十项，fund_weight 为小数比例，持仓日未知。 |
 | `pagination_complete` | `boolean` | 无 | 核对剩余分页后再计算覆盖率。 |
 | `limitations` | `array` | 无 | 数据范围、历史时点及权限限制。 |
 
@@ -1183,6 +1184,7 @@ get_index_constituents(request_id: str, index: str, as_of: str | None = None, vi
 | 优先级 | 来源 ID | 凭据 / 依赖 | 覆盖范围 | 实际提供的字段 | 已知限制 |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `ext_gjresearch` | 国金授权 | 香港指数 | `hk_eq_idx_index_constituent` | 不保证历史权重及 PIT，未覆盖指数保留缺口。 |
+| 1 | `openbb` | 独立 SDK | 美股 ETF 参考 | `holding_symbol`、`holding_name`、`fund_weight` | Nasdaq 前十持仓，无指数权重或自动替代。 |
 
 ---
 
