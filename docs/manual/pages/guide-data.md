@@ -20,6 +20,14 @@
 
 来源状态随账号、配置和依赖变化。完整字段与工具四态模型见[数据字段与口径](../../../outputs/research-web-architecture/reference-data.html)，具体取数参数见[数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-datahub-tools.html)。
 
+## 查港美股与指数
+
+在顶栏或资产页输入“阿里巴巴”，按市场选 `09988.HK` 或 `BABA.US`。`89988.HK` 是人民币柜台。自选按完整代码区分，`AAPL.US` 可与两地阿里同时保存。F5 查看最近收盘日期和不复权日线。F9 的财务页可展开年度或季度三表与指标，报告币种和交易币种分开看。金额单位待核时不要跨源换算。
+
+查恒生综合可输入 `HSCI.HI`，在 F9 资料展开成分并点击已映射的个股。纳斯达克综合 `IXIC` 和纳斯达克 100 `NDX` 分开检索。仅有目录的标的不展示替代行情。行情和成分覆盖以来源与授权为准。
+
+命令行先用 `./rwb data describe get_index_constituents --json` 查看参数。已配置国金时可用 `./rwb data run get_index_constituents --param index=HSCI.HI --param page_size=50 --json` 查看第一页。查询股票日线时先核对当地日期，结束日最晚取当地昨天。
+
 ## 从目录走向查询与快照
 
 按所需数据集和口径选好来源，再提交查询。研究台异步查询会返回 `id`，请保留它以便查询进度。看到 `completed` 后，再检查结果里的 `actual_range`、`missing`、`limitations`、单位和来源。若请求一个月只返回其中两周，记录实际日期和缺口原因。结果会保存为[冻结快照](../../../outputs/research-web-architecture/glossary.html#产物档案与数据层高频术语)，便于后来复查。
@@ -45,7 +53,7 @@ console.table(catalog.sources.map(source => ({
 
 ## 用 `./rwb data` CLI 离线核对目录与工具
 
-无需启动 Web 服务，也可以在终端用 `./rwb data` 命令读取同一份本地目录与 52 工具可用性摘要（不会触发上游网络探测或泄露凭据）：
+无需启动 Web 服务，也可以在终端用 `./rwb data` 命令读取同一份本地目录与 48 工具可用性摘要（不会触发上游网络探测或泄露凭据）：
 
 ```bash
 ./rwb data catalog --json

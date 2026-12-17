@@ -47,7 +47,7 @@ DOMAINS: tuple[BusinessDomain, ...] = (
     BusinessDomain(
         id="stock_data",
         name="股票数据",
-        description="跨资产代码检索、交易日历及 A 股/港美股行情快照、日/分/复权 K 线、公司档案、财务、股东事件、资金两融、涨停龙虎榜、卖方一致预期与风险度量。",
+        description="跨资产检索、股票档案与财务。港美股支持收盘快照和不复权日线。交易日历、分钟线、复权、股东事件、资金两融、涨停龙虎榜、一致预期及风险度量限境内适用标的。",
         tools=(
             "search_assets",
             "get_trading_calendar",
@@ -77,11 +77,12 @@ DOMAINS: tuple[BusinessDomain, ...] = (
     BusinessDomain(
         id="index_data",
         name="指数与板块数据",
-        description="沪深及全球指数最新快照/集合看板/分时、历史日 K 线、行业/概念板块列表与成分/资金流，以及沪深行业分类映射。",
+        description="境内指数、板块、行业分类及部分境外指数行情。可映射港指支持国金成分和调整区间，暂无权重。仅有目录身份的指数不保证提供行情。",
         tools=(
             "get_index_quote",
             "get_index_kline",
             "get_index_profile",
+            "get_index_constituents",
             "get_industry_classification",
         ),
         status="available",

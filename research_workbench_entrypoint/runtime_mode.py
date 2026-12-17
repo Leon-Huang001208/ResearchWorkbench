@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any, Literal, NoReturn
 from uuid import uuid4
 
+from . import _win_acl
+
 RuntimeMode = Literal["native", "docker"]
 
 MAX_RUNTIME_MODE_BYTES = 16 * 1024
@@ -49,6 +51,13 @@ def _fail(suffix: str) -> NoReturn:
 
 
 def _identity(value: os.stat_result) -> tuple[int, ...]:
+    # CPython 3.12+ Windows (gh-157671): lstat().st_ctime_ns returns CreationTime
+    # while fstat().st_ctime_ns returns ChangeTime; st_birthtime_ns agrees on both.
+    ctime_ns = (
+        getattr(value, "st_birthtime_ns", value.st_ctime_ns)
+        if os.name == "nt"
+        else value.st_ctime_ns
+    )
     return (
         value.st_dev,
         value.st_ino,
@@ -56,7 +65,7 @@ def _identity(value: os.stat_result) -> tuple[int, ...]:
         value.st_nlink,
         value.st_size,
         value.st_mtime_ns,
-        value.st_ctime_ns,
+        ctime_ns,
     )
 
 
@@ -90,6 +99,69 @@ def _validate_posix_private_file(identity: os.stat_result) -> None:
         _fail("unsafe_path")
 
 
+def _validate_windows_private_directory(path: Path, identity: os.stat_result) -> None:
+    if (
+        not stat.S_ISDIR(identity.st_mode)
+        or stat.S_ISLNK(identity.st_mode)
+        or _is_reparse(identity)
+    ):
+        log.warning("runtime_mode_windows_dir_unsafe reason=stat_kind")
+        _fail("unsafe_path")
+    try:
+        _win_acl.validate_windows_private_path(path, is_dir=True)
+    except _win_acl.WindowsAclError as exc:
+        log.warning("runtime_mode_windows_dir_acl_failed acl_code=%s", exc.code)
+        _fail("unsafe_path")
+
+
+def _validate_windows_private_file(path: Path, identity: os.stat_result) -> None:
+    if (
+        not stat.S_ISREG(identity.st_mode)
+        or stat.S_ISLNK(identity.st_mode)
+        or _is_reparse(identity)
+        or identity.st_nlink != 1
+    ):
+        log.warning("runtime_mode_windows_file_unsafe reason=stat_kind")
+        _fail("unsafe_path")
+    try:
+        _win_acl.validate_windows_private_path(path, is_dir=False)
+    except _win_acl.WindowsAclError as exc:
+        log.warning("runtime_mode_windows_file_acl_failed acl_code=%s", exc.code)
+        _fail("unsafe_path")
+
+
+def _validate_windows_owner(path: Path, identity: os.stat_result, *, is_dir: bool) -> None:
+    if (
+        stat.S_ISLNK(identity.st_mode)
+        or _is_reparse(identity)
+        or (not stat.S_ISDIR(identity.st_mode) if is_dir else not stat.S_ISREG(identity.st_mode))
+    ):
+        log.warning("runtime_mode_windows_owner_unsafe reason=stat_kind")
+        _fail("unsafe_path")
+    try:
+        _win_acl.validate_windows_owner(path, is_dir=is_dir)
+    except _win_acl.WindowsAclError as exc:
+        log.warning("runtime_mode_windows_owner_acl_failed acl_code=%s", exc.code)
+        _fail("unsafe_path")
+
+
+def _protect_windows_private_path(path: Path, *, is_dir: bool) -> None:
+    try:
+        _win_acl.protect_windows_private_path(path, is_dir=is_dir)
+    except _win_acl.WindowsAclError as exc:
+        log.warning("runtime_mode_windows_protect_failed acl_code=%s", exc.code)
+        _fail("unsafe_path")
+
+
+def _validate_private_directory(path: Path, identity: os.stat_result) -> None:
+    if os.name == "posix":
+        _validate_posix_private_directory(identity)
+    elif os.name == "nt":
+        _validate_windows_private_directory(path, identity)
+    else:
+        _fail("unsafe_path")
+
+
 def _path_identity(path: Path) -> os.stat_result:
     """Validate every component without resolving aliases and return the leaf identity."""
     leaf: os.stat_result | None = None
@@ -102,13 +174,18 @@ def _path_identity(path: Path) -> os.stat_result:
                 _fail("unsafe_path")
             if os.name == "posix":
                 _validate_posix_private_file(identity)
+            elif os.name == "nt":
+                _validate_windows_private_file(component, identity)
             if identity.st_size > MAX_RUNTIME_MODE_BYTES:
                 _fail("too_large")
             leaf = identity
         elif not stat.S_ISDIR(identity.st_mode):
             _fail("unsafe_path")
-        elif os.name == "posix" and component == path.parent:
-            _validate_posix_private_directory(identity)
+        elif component == path.parent:
+            if os.name == "posix":
+                _validate_posix_private_directory(identity)
+            elif os.name == "nt":
+                _validate_windows_private_directory(component, identity)
     if leaf is None:
         _fail("unsafe_path")
     return leaf
@@ -127,20 +204,32 @@ def _validate_directory_chain(path: Path) -> None:
 
 def _validate_existing_prefix(path: Path, *, allow_private_repair: bool = False) -> None:
     """Reject aliases in existing ancestors even when the leaf is absent."""
-    for component in (*reversed(path.parents), path):
+    for depth, component in enumerate((*reversed(path.parents), path)):
         try:
             identity = component.lstat()
         except FileNotFoundError:
             break
         if stat.S_ISLNK(identity.st_mode) or _is_reparse(identity):
+            log.warning(
+                "runtime_mode_prefix_unsafe reason=%s depth=%d",
+                "symlink" if stat.S_ISLNK(identity.st_mode) else "reparse",
+                depth,
+            )
             _fail("unsafe_path")
         if component != path and not stat.S_ISDIR(identity.st_mode):
+            log.warning("runtime_mode_prefix_unsafe reason=not_dir depth=%d", depth)
             _fail("unsafe_path")
-        if os.name == "posix" and component == path.parent:
-            if identity.st_uid != os.getuid():
-                _fail("unsafe_path")
-            if not allow_private_repair:
-                _validate_posix_private_directory(identity)
+        if component == path.parent:
+            if os.name == "posix":
+                if identity.st_uid != os.getuid():
+                    _fail("unsafe_path")
+                if not allow_private_repair:
+                    _validate_posix_private_directory(identity)
+            elif os.name == "nt":
+                if not allow_private_repair:
+                    _validate_windows_private_directory(component, identity)
+                else:
+                    _validate_windows_owner(component, identity, is_dir=True)
 
 
 @contextmanager
@@ -457,9 +546,19 @@ def _atomic_write_posix(
                 pass
 
 
-def _atomic_write_windows(path: Path, raw: bytes, expected: os.stat_result | None) -> None:
+def _atomic_write_windows(
+    path: Path, raw: bytes, expected: os.stat_result | None, *, strict_parent: bool = False
+) -> os.stat_result:
     temporary = path.parent / f".runtime.json.{secrets.token_hex(16)}.tmp"
     with _pin_windows_parents(path, node_only=True):
+        parent_identity = path.parent.lstat()
+        if strict_parent:
+            _validate_windows_private_directory(path.parent, parent_identity)
+        else:
+            try:
+                _validate_windows_private_directory(path.parent, parent_identity)
+            except RuntimeModeError:
+                _protect_windows_private_path(path.parent, is_dir=True)
         if not _same_identity(_leaf_identity(path), expected):
             _fail("changed")
         descriptor: int | None = None
@@ -469,13 +568,30 @@ def _atomic_write_windows(path: Path, raw: bytes, expected: os.stat_result | Non
                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0),
                 0o600,
             )
+            _protect_windows_private_path(temporary, is_dir=False)
             _write_all(descriptor, raw)
             os.fsync(descriptor)
             os.close(descriptor)
             descriptor = None
+            staged = temporary.lstat()
+            _validate_windows_private_file(temporary, staged)
             if not _same_identity(_leaf_identity(path), expected):
                 _fail("changed")
             os.replace(temporary, path)
+            published = _path_identity(path)
+            if (
+                published.st_dev,
+                published.st_ino,
+                published.st_size,
+                published.st_mtime_ns,
+            ) != (
+                staged.st_dev,
+                staged.st_ino,
+                staged.st_size,
+                staged.st_mtime_ns,
+            ):
+                _fail("changed")
+            return published
         finally:
             if descriptor is not None:
                 os.close(descriptor)
@@ -508,13 +624,38 @@ class RuntimeModeStore:
         self._installation_id = record.installation_id
         return record, identity
 
-    def _ensure_windows_directories(self) -> None:
+    def _ensure_windows_directories(self, *, strict_parent: bool = False) -> None:
         with _pin_windows_parents(self.home, node_only=True):
-            self.home.mkdir(mode=0o700, exist_ok=True)
+            created_home = False
+            try:
+                self.home.mkdir(mode=0o700)
+                created_home = True
+            except FileExistsError:
+                pass
             _validate_directory_chain(self.home)
+            if created_home:
+                _protect_windows_private_path(self.home, is_dir=True)
+            elif strict_parent:
+                _validate_windows_private_directory(self.home, self.home.lstat())
+            else:
+                _validate_windows_owner(self.home, self.home.lstat(), is_dir=True)
         with _pin_windows_parents(self.path.parent, node_only=True):
-            self.path.parent.mkdir(mode=0o700, exist_ok=True)
+            created_parent = False
+            try:
+                self.path.parent.mkdir(mode=0o700)
+                created_parent = True
+            except FileExistsError:
+                pass
             _validate_directory_chain(self.path.parent)
+            if created_parent:
+                _protect_windows_private_path(self.path.parent, is_dir=True)
+            elif strict_parent:
+                _validate_windows_private_directory(self.path.parent, self.path.parent.lstat())
+            else:
+                try:
+                    _validate_windows_private_directory(self.path.parent, self.path.parent.lstat())
+                except RuntimeModeError:
+                    _protect_windows_private_path(self.path.parent, is_dir=True)
 
     @contextmanager
     def _write_lock(self, *, strict_parent: bool = False) -> Iterator[None]:
@@ -524,7 +665,7 @@ class RuntimeModeStore:
         a byte lock on a no-reparse handle opened without delete sharing, so the
         locked file cannot be replaced while any writer retains its handle.
         Read-only operations never enter this context or create a lock file.
-        strict_parent keeps existing POSIX parent permissions unchanged.
+        strict_parent keeps existing parent permissions unchanged.
         """
         lock_path = self.path.with_name("runtime.lock")
         with ExitStack() as stack:
@@ -532,11 +673,23 @@ class RuntimeModeStore:
                 import _winapi
                 import msvcrt
 
-                self._ensure_windows_directories()
+                self._ensure_windows_directories(strict_parent=strict_parent)
                 stack.enter_context(_pin_windows_parents(lock_path, node_only=True))
                 # GENERIC_READ | GENERIC_WRITE, share read/write but not delete,
-                # OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT.
-                handle = _winapi.CreateFile(str(lock_path), 0xC0000000, 3, 0, 4, 0x00200000, 0)
+                # FILE_FLAG_OPEN_REPARSE_POINT. Use CREATE_NEW (1) first so only a
+                # freshly created lock receives DACL initialization; existing locks
+                # open with OPEN_EXISTING (3) and must already pass ACL validation.
+                created_lock = False
+                try:
+                    handle = _winapi.CreateFile(str(lock_path), 0xC0000000, 3, 0, 1, 0x00200000, 0)
+                    created_lock = True
+                except (FileExistsError, OSError) as exc:
+                    if (
+                        not isinstance(exc, FileExistsError)
+                        and getattr(exc, "winerror", None) != 80
+                    ):
+                        raise
+                    handle = _winapi.CreateFile(str(lock_path), 0xC0000000, 3, 0, 3, 0x00200000, 0)
                 try:
                     descriptor = msvcrt.open_osfhandle(
                         handle, os.O_RDWR | getattr(os, "O_BINARY", 0)
@@ -545,6 +698,8 @@ class RuntimeModeStore:
                     _winapi.CloseHandle(handle)
                     raise
                 stack.callback(os.close, descriptor)
+                if created_lock:
+                    _protect_windows_private_path(lock_path, is_dir=False)
 
                 def acquire() -> None:
                     os.lseek(descriptor, 0, os.SEEK_SET)

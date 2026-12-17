@@ -13,10 +13,10 @@ const ID = /^[A-Za-z0-9_-]{1,128}$/u;
 function readIndex(root) {
   if (typeof root !== 'string' || !isAbsolute(root) || resolve(root) !== root) throw new Error('plugin_index_identity_invalid');
   for (const path of [root, join(root, 'plugins')]) if (lstatSync(path).isSymbolicLink() || !lstatSync(path).isDirectory()) throw new Error('plugin_index_unsafe');
-  const fd = openSync(join(root, 'plugins/index.json'), constants.O_RDONLY | constants.O_NOFOLLOW);
+  const fd = openSync(join(root, 'plugins/index.json'), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 8 * 1024 * 1024 || (stat.mode & 0o077) || (process.getuid && stat.uid !== process.getuid())) throw new Error('plugin_index_unsafe');
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 8 * 1024 * 1024 || (process.platform !== 'win32' && (stat.mode & 0o077)) || (typeof process.getuid === 'function' && stat.uid !== process.getuid())) throw new Error('plugin_index_unsafe');
     return JSON.parse(readFileSync(fd, 'utf8'));
   } finally { closeSync(fd); }
 }
@@ -42,10 +42,10 @@ export function readSnapshot(root, session) {
     const entry = lstatSync(path);
     if (!entry.isDirectory() || entry.isSymbolicLink()) throw new Error('plugin_snapshot_unsafe');
   }
-  const fd = openSync(join(folder, `${session}.json`), constants.O_RDONLY | constants.O_NOFOLLOW);
+  const fd = openSync(join(folder, `${session}.json`), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const entry = fstatSync(fd);
-    if (!entry.isFile() || entry.nlink !== 1 || entry.size > 4 * 1024 * 1024 || (process.getuid && entry.uid !== process.getuid()) || (entry.mode & 0o077)) throw new Error('plugin_snapshot_unsafe');
+    if (!entry.isFile() || entry.nlink !== 1 || entry.size > 4 * 1024 * 1024 || (typeof process.getuid === 'function' && entry.uid !== process.getuid()) || (process.platform !== 'win32' && (entry.mode & 0o077))) throw new Error('plugin_snapshot_unsafe');
     const result = JSON.parse(readFileSync(fd, 'utf8'));
     if (!Array.isArray(result.plugins)) throw new Error('plugin_snapshot_invalid');
     return result;

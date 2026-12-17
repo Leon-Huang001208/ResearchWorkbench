@@ -1,5 +1,7 @@
 # Research Web 能力包与版本
 
+> **2026-12-17 Windows Python 3.12 组合包依赖校验兼容（CPython gh-157671）**：`capabilities/pack_dependencies.py::_read_dependency` 与 `capabilities/pack_native.py::read_regular` 在 Windows（`os.name == "nt"`）上改用 `lstat`/`fstat` 一致的 `st_birthtime_ns`（规避 CPython 3.12+ Windows `lstat().st_ctime_ns` 返回 CreationTime 而 `fstat().st_ctime_ns` 返回 ChangeTime 的已知分歧）并补充 `O_BINARY`；POSIX 行为与全部安全校验保持不变。
+
 ## 历史业绩点评
 
 `earnings-comment` 的历史核验需要保留财报修订、原始知识版本和各自的时间证据。相同股票与报告期不足以确定当时使用的资料。重开时先复核当前权限，再核对[原报告输入](research-web-history-replay.md)。未留版本的旧记录只能按已有证据解释。
@@ -23,6 +25,8 @@
 从「能力中心 → 技能」按分类浏览已登记的内置 Skill、通用 Workflow 与推理方法。再选「状态 → 当前可用」查看适合在研究页直接选择的版本。数据源、模型工具、关联版本和场景要求会影响就绪状态。受限技能的快览列出需省略的章节，场景专用能力回到对应研究入口。当前可用表示目录通过预检，真正提交时仍核对会话、已选版本与原生发现。
 
 投资大师分国内 9 项和国外 23 项。两类复用原内置能力注册及 DSH 发现，带版本化指令、案例库、引语库和来源资料。历史案例经会话只读资源加载。研究方法默认用文字交付，核对现状时使用本会话已获准的资料或数据来源。
+
+`portfolio-benchmark-deviation` 与 `flows-positioning-analysis` 将 `get_index_constituents` 列为必需工具。使用[港股指数成分](overseas-indices.md)时须核对有效日和分页完整性。国金只提供成员和进出区间，缺少所需历史权重时停止相关计算，不能用当前成分、等权或板块成员替代。
 
 [完整技能分类](manual/pages/reference-skills.md) · [使用示例](manual/pages/guide-skills.md)
 
@@ -319,7 +323,7 @@ Workflow 的“运行计划”由 `app/research_web/automation/` 提供通用 Au
 | GET `/capabilities/{id}/versions` | `{items:[{version,native_name,metadata,published_at,sha256,current}]}` |
 | GET `/capabilities/{id}/versions/{version}` | 原始指令、元数据、文件及步骤，`read_only:true` |
 | GET `/capabilities/{id}/versions/{version}/export` | ZIP：SKILL.md、capability.json、可选 workflow.json／method.json、资源 |
-| GET `/tools` | 来自 `guard.mjs` + `datahub-tools-schema.json` 的真实注册声明：52 个规范 Wind 七域业务数据工具（其中 `planned` 态 `get_fund_price_indicators` 标 `selectable=false`）及研究/控制工具；DataHub Broker 在调用时按最新可用 Provider 选源并保持 fail-closed |
+| GET `/tools` | 来自 `guard.mjs` + `datahub-tools-schema.json` 的真实注册声明：10 域 48 个业务数据工具及研究/控制工具；DataHub Broker 在调用时按最新可用 Provider 选源并保持 fail-closed |
 | GET `/workflows` | 同一能力目录中四项种子及用户 Workflow；没有平行目录 |
 | GET / POST `/mcp/registries` | 列出或保存官方/私有 Registry 的非敏感配置；关闭功能开关时为 404 |
 | GET / PATCH / DELETE `/mcp/registries/{registry_id}` | 读取、修改或删除单个 Registry；秘密只通过凭据引用管理 |

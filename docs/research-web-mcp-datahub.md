@@ -1,6 +1,6 @@
 # WeKnora 的 DataHub 入站工具
 
-> **2026-12-11 Harness MCP 通道接入**：`/mcp/harness` 复用既有 DataHub 7 域任务契约与公开技能查询，仅向持有有效个人 PAT 的外部 Harness Agent 暴露 DataHub 与 Skills 工具。
+> **2026-12-11 Harness MCP 通道接入**：`/mcp/harness` 复用既有 DataHub 业务任务契约与公开技能查询，仅向持有有效个人 PAT 的外部 Harness Agent 暴露 DataHub 与 Skills 工具。
 
 get_stock_kline 的规范原始日线请求构造下沉至 DataHub contracts，供 MCP 与资产观察
 已覆盖的历史区块共用；MCP公共参数、原scope/grant、提交id和status读取保持不变。
@@ -10,14 +10,26 @@ get_stock_kline 的规范原始日线请求构造下沉至 DataHub contracts，�
 每次按页取得原生资料，单独返回报告期和披露时间，暂未认证 PIT。
 [输入与覆盖](research-web-business-tools.md#股东户数历史)
 
+## 港美市场查询（2026-12-17）
+
+先通过 `rwb_datahub_catalog` 核对当前账号可用来源。`search_assets` 默认查询境内，港股和美股分别指定 `market="HK"` 和 `market="US"`。用完整证券代码（如 `00700.HK`、`AAPL.US`）提交请求，保存返回的 `id`，通过 `rwb_datahub_status(query_id=id)` 读取冻结结果。港美股快照按最近可得收盘日解释，历史日线要求 `adjustment="none"`。
+
+例如查询恒生指数当前成分，传入以下业务工具参数。
+
+```json
+{"name":"get_index_constituents","arguments":{"request_id":"hsi-members-1","index":"HSI","view":"members","page":1,"page_size":100}}
+```
+
+检查 `pagination_complete`，还有后续页时更换 `request_id` 并递增 `page`。国金支持 `changes` 调整记录，拒绝 `weights` 和 `as_of`。当前成分不能代替历史样本。详见[数据源与覆盖范围](research-web-datahub.md)。
+
 ## 当前账号已配置数据源
 
-入站 MCP 现使用两级主 OAuth scope：`rwb.read`（4 个只读冻结工具）与 `rwb.data.configured`（全部 52 个七域业务工具及 `rwb_datahub_catalog` / `status` / `cancel`，仅供已登记的 `rwb-weknora` 客户端申请；不再要求或主动广告旧 `rwb.data.query`）。为保持已有授权兼容，服务端仍接受旧 `rwb.data.query` 别名用于 `rwb_datahub_status` / `rwb_datahub_cancel`，但旧 `rwb.data.query` 令牌不会因版本升级或刷新静默获得 `rwb.data.configured`。
+入站 MCP 现使用两级主 OAuth scope：`rwb.read`（4 个只读冻结工具）与 `rwb.data.configured`（10 域 48 个业务工具及目录浏览、Schema 查询、执行、状态与取消工具，仅供已登记的 `rwb-weknora` 客户端申请；不再要求或主动广告旧 `rwb.data.query`）。为保持已有授权兼容，服务端仍接受旧 `rwb.data.query` 别名用于 `rwb_datahub_status` / `rwb_datahub_cancel`，但旧 `rwb.data.query` 令牌不会因版本升级或刷新静默获得 `rwb.data.configured`。
 同意页说明复用账号的厂商配置、权限及可能计费的原额度，不返回凭据。
 
 - `rwb_datahub_catalog` 返回当前账号 callable 且 allowed 的来源、已实现绑定和业务参数；不取源。
-  同一响应的 `business_domains` 按 Wind 七域列出当前可见业务工具（含代码级四态 `availability`）；它是目录元数据，不是权限授予。
-- 七域工具是使用者和 Agent 的正式取数入口（权威契约位于 `app/research_web/datahub/{domains,task_contracts,public_data}.py`）。A 股工具按行情、交易事件、股东、公司资料及公告等用途查找。
+  同一响应的 `business_domains` 按 10 个业务域列出当前可见业务工具（含代码级四态 `availability`）；它是目录元数据，不是权限授予。
+- 十域工具是使用者和 Agent 的正式取数入口（权威契约位于 `app/research_web/datahub/{domains,task_contracts,public_data}.py`）。A 股工具按行情、交易事件、股东、公司资料及公告等用途查找。
   正式工具及参数见 [数据工具（DataHub Tools）](manual/pages/reference-datahub-tools.md)，旧调用的参数转换见 [A 股工具迁移表](research-web-mcp-facade.md#a-股工具迁移)。
 - 返回查询继续使用原 status/cancel 和 grant 上下文，保留原件、快照及质量含义。
 

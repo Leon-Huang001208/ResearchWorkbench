@@ -102,7 +102,7 @@ Host 新增事件、研究与市场评分三组 API，以及账户绑定的事�
 
 ## 可选入站 MCP
 
-原私网 HTTPS 网关的授权服务与 `/mcp` 资源服务共用进程和规范 Origin；账户及授权同库，不增加代理、身份服务或研究内核。入站 OAuth 主发现范围为两级：`rwb.read`（4 项只读冻结工具，不调用 Provider）与 `rwb.data.configured`（52 项七域业务工具及 `rwb_datahub_catalog` / `status` / `cancel`，从已存活的账号 Host 创建 grant 绑定的 Store-only 数据上下文，沿原 DataHub／Provider 查询；旧 `rwb.data.query` 仅保留作为历史授予兼容别名用于 `status`/`cancel`，不会静默升权）。该上下文不创建 DSH 研究会话；凭据、来源、冻结证据与金融质量仍由 RWB 负责。入口默认关闭，隔离验证不等于常驻接管。见[原只读合同](../../research-web-mcp-facade.md)、[查询合同](../../research-web-mcp-datahub.md)和[访问图](../../../outputs/research-web-architecture/15-inbound-mcp.html)。
+原私网 HTTPS 网关的授权服务与 `/mcp` 资源服务共用进程和规范 Origin；账户及授权同库，不增加代理、身份服务或研究内核。入站 OAuth 主发现范围为两级：`rwb.read`（4 项只读冻结工具，不调用 Provider）与 `rwb.data.configured`（10 域 48 项业务工具及 `rwb_datahub_catalog` / `status` / `cancel`，从已存活的账号 Host 创建 grant 绑定的 Store-only 数据上下文，沿原 DataHub／Provider 查询；旧 `rwb.data.query` 仅保留作为历史授予兼容别名用于 `status`/`cancel`，不会静默升权）。该上下文不创建 DSH 研究会话；凭据、来源、冻结证据与金融质量仍由 RWB 负责。入口默认关闭，隔离验证不等于常驻接管。见[原只读合同](../../research-web-mcp-facade.md)、[查询合同](../../research-web-mcp-datahub.md)和[访问图](../../../outputs/research-web-architecture/15-inbound-mcp.html)。
 
 ## 交付证据与临时资源职责（2026-10-31）
 
@@ -591,7 +591,7 @@ Stage 2 六包输出 schema 的 parameters、dataset refs 与 provenance 现与 
 公共契约；event-review 回归在同一计算节点先对齐共同交易日，再计算相邻共同日的配对收益。该修正
 不新增 API、状态、执行器或数据源，也不改变能力默认 disabled 与 receipt 门禁。
 
-Research Runtime 从 `datahub-tools-schema.json` 注册全部 52 个规范七域业务工具（取代旧 15 个 `datahub_*` 工具，保留 `rwb_query_latest_cls_news`）。DataHub Broker 在每次调用时读取最新的
+Research Runtime 从 `datahub-tools-schema.json` 注册全部 10 域 48 个规范业务工具（取代旧 15 个 `datahub_*` 工具，保留 `rwb_query_latest_cls_news`）。DataHub Broker 在每次调用时读取最新的
 配置、授权、探测与 Provider 状态，因此来源可用性变化无需重启 Runtime；没有可调用来源时明确失败，
 显式指定来源且禁止回退时不会静默换源。AKShare、天软等同步 Provider 的单次截止时间为 15 秒，
 低于桥接层 22 秒；超时保存 `failed` 数据集，并以单线程门闩把仍未返回的第三方调用隔离为

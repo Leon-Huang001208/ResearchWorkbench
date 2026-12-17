@@ -1,0 +1,185 @@
+import test from 'node:test';
+import { createAssetDataHubController } from '../../app/research_web/ui/asset-datahub.mjs';
+import assert from 'node:assert/strict';
+import { createAssetPageBridge } from '../../app/research_web/ui/asset-page-bridge.mjs';
+import { buildWindRailViewModel, renderWindRailBodyHtml, resolveLimitPrices } from '../../app/research_web/ui/asset-wind-rail.mjs';
+import { buildF9ViewModel, buildF9FinancialsChartOption, renderF9SubTabMarkup, tabsForAssetType } from '../../app/research_web/ui/asset-f9-view.mjs';
+
+function snapshot(symbol) {
+  return {
+    symbol, assetType: 'stock', activePeriod: '5m', loadedCore: true,
+    klineMeta: { provider: 'daily', adjustment: 'none' },
+    klineRows: ['2026-12-11', '2026-12-14', '2026-12-15'].map((date, i) => ({
+      date, open: 100, close: 100 + i, high: 103, low: 99, volume: 12345,
+    })),
+    financials: [
+      { report_date: '2026-03-31', currency: 'CNY', revenue: 5e8, net_profit: 1e8, total_assets: 4e9 },
+      { report_date: '2025-03-31', currency: 'USD', revenue: 2e8, net_profit: null },
+    ],
+  };
+}
+
+for (const [symbol, currency] of [['09988.HK', 'HKD'], ['BABA.US', 'USD'], ['AAPL.US', 'USD'], ['BRK.B.US', 'USD']]) {
+  test(`${symbol} rail and F9 preserve shares, trading dates and separate report currency`, () => {
+    const dh = snapshot(symbol);
+    dh.quote = { currency, volumeUnit: '股' };
+    const vm = buildWindRailViewModel({ dh });
+    assert.equal(vm.liveTime, '2026-12-15');
+    assert.ok(vm.tradingStatus.includes(currency));
+    assert.match(vm.tradingStatus, /非实时/);
+    for (const cells of [vm.quoteCellsDual, vm.quoteCellsSingle]) {
+      assert.equal(cells.find(c => c.k === '总量').v, '1.23万股');
+      assert.ok(!cells.some(c => c.k.includes('停')));
+    }
+    assert.equal(resolveLimitPrices(symbol, '', 100).limitUp, null);
+    assert.equal(vm.financialMatrix.rows[0].values[0].text, 'CNY');
+    assert.ok(!vm.financialMatrix.rows.some(row => row.label === '营收同比'));
+    for (const isDual of [true, false]) assert.doesNotMatch(renderWindRailBodyHtml(vm, { isDual }), /涨停|跌停|两融|挂单手数/);
+    const model = buildF9ViewModel(dh);
+    assert.equal(model.symbol, symbol);
+    assert.ok(model.marketStamp.includes(currency));
+    assert.equal(model.latestFinPeriod, '2026-03-31 · CNY');
+    assert.equal(model.miniBars.length, 1);
+    assert.ok(!tabsForAssetType('stock', symbol).some(t => t.id === 'pit'));
+    assert.match(renderF9SubTabMarkup('financials', dh), /40\.00亿/);
+    assert.match(renderF9SubTabMarkup('materials', dh), /交易币种/);
+  });
+}
+
+test('mixed currencies do not share a monetary axis and missing profit remains absent', () => {
+  const { financials } = snapshot('BABA.US');
+  const mixed = buildF9FinancialsChartOption(financials);
+  assert.deepEqual(mixed.series[0].data, [null, null]);
+  financials[1].currency = 'CNY';
+  const same = buildF9FinancialsChartOption(financials);
+  assert.equal(same.yAxis[0].name, '亿CNY');
+  assert.deepEqual(same.series[1].data, [null, 1]);
+});
+
+test('F5 falls back to daily, retains local aggregation across F9, and isolates snapshots by listing', () => {
+  const route = { page: 'assets', asset: '09988.HK', assetType: 'stock' };
+  const bridge = createAssetPageBridge({ api: {}, root: { querySelector: () => null }, getState: () => ({ route }), render() {}, safeLog() {} });
+  const chart = bridge.assetChart;
+  const state = bridge.assetDataHub.state;
+  state.data = snapshot(route.asset);
+  bridge.configureTerminal();
+  const vm = chart.getViewModel();
+  assert.equal(vm.activePeriod, 'day');
+  assert.equal(vm.supportsIntraday, false);
+  assert.equal(vm.hideChipPanel, true);
+  assert.equal(vm.hideAdjustment, true);
+  assert.equal(vm.adjustment, 'none');
+  assert.equal(chart.actions.setPeriod('5m'), false);
+  assert.equal(chart.actions.setAdjustment('qfq'), false);
+  chart.actions.setPeriod('week');
+  bridge.getF9Props().onModeChange('f9');
+  state.data = snapshot(route.asset);
+  bridge.getF9Props().onModeChange('f5');
+  bridge.configureTerminal();
+  assert.equal(chart.getViewModel().activePeriod, 'week');
+  route.asset = 'BABA.US';
+  assert.equal(bridge.getWindRailModel(), null);
+  assert.equal(bridge.getF9Props().snapshot, null);
+  state.data = snapshot(route.asset);
+  bridge.configureTerminal();
+  assert.equal(chart.getViewModel().activePeriod, 'day');
+  assert.equal(bridge.getWindRailModel().vm.symbol, 'BABA.US');
+  route.asset = '600519.SH';
+  state.data = { ...snapshot(route.asset), activePeriod: 'day' };
+  bridge.configureTerminal();
+  assert.equal(chart.getViewModel().supportsIntraday, true);
+  assert.equal(chart.getViewModel().hideAdjustment, false);
+  assert.ok(tabsForAssetType('stock', route.asset).some(t => t.id === 'pit'));
+});
+
+test('index profile keeps canonical constituents and a zero weight without inventing missing weights', () => {
+  const dh = { symbol: 'HSI', assetType: 'index', profile: { publisher: 'Index Co', base_date: '2000-01-01' },
+    indexMembers: [{ symbol: '09988.HK', name: 'A & B', weight_pct: 0 }, { symbol: 'BABA.US' }] };
+  const html = renderF9SubTabMarkup('materials', dh);
+  assert.match(html, /Index Co/);
+  assert.match(html, /asset=09988.HK/);
+  assert.match(html, /A &amp; B/);
+  assert.equal(html.match(/权重 0\.00%/g)?.length, 1);
+  assert.match(html, /asset=BABA.US/);
+});
+
+test('exchange timestamps respect New York daylight saving while date-only bars keep the session date', () => {
+  const dh = snapshot('BABA.US');
+  for (const [date, expected] of [['2026-06-16T04:30:00Z', '2026-06-16'], ['2026-12-16T04:30:00Z', '2026-12-15'], ['2026-12-16', '2026-12-16']]) {
+    dh.quote = { date };
+    assert.equal(buildF9ViewModel(dh).quoteDate, expected);
+  }
+});
+
+test('F9 follows a new listing but does not reopen after leaving the asset page', () => {
+  const route = { page: 'assets', section: 'assets', asset: '09988.HK', assetType: 'stock' };
+  const root = { querySelector: () => ({ querySelector: () => null, dataset: {} }) };
+  const bridge = createAssetPageBridge({ api: {}, root, getState: () => ({ route }), render() {}, safeLog() {} });
+  bridge.getF9Props().onModeChange('f9');
+  bridge.cancel({ ...route, asset: 'BABA.US' });
+  route.asset = 'BABA.US';
+  bridge.mountIndicators();
+  assert.equal(bridge.getF9Props().mode, 'f9');
+  bridge.cancel({ page: 'market' });
+  bridge.mountIndicators();
+  assert.equal(bridge.getF9Props().mode, 'f5');
+});
+
+test('watchlist quote preserves index names, currency and original overseas volume', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const model = assetWorkspaceModel({ assetState: { watchlistItems: [
+    { symbol: 'HSCI.HI', name: '恒生综合指数' }, { symbol: '09988.HK' }, { symbol: 'BABA.US' },
+  ] }, assetDataHubState: { watchlistQuotes: {
+    'HSCI.HI': { name: 'HSCI.HI', price: 3200 },
+    '09988.HK': { volume: 12345, volumeUnit: '股', currency: 'HKD', date: '2026-12-16' },
+    'BABA.US': { volume: 12345 },
+  } } });
+  assert.equal(model.watchlistItems[0].name, '恒生综合指数');
+  assert.equal(model.watchlistItems[1].volume, '1.23万股');
+  assert.match(model.watchlistItems[1].quoteInfo, /HKD · 2026-12-16/);
+  assert.match(model.watchlistItems[2].volume, /1.23万（单位待核）/);
+});
+
+test('directory-only indices show the coverage gap on the F9 overview', () => {
+  const gap = '仅有指数目录，暂无已核验的行情';
+  const model = buildF9ViewModel({ symbol: 'NDX', assetType: 'index', errors: { kline: gap } });
+  assert.ok(model.intro.includes(gap));
+  assert.deepEqual(model.aiPrompts, []);
+});
+
+
+test('overseas benchmark keeps all historical bars and never dates a cached close today', async () => {
+  for (const symbol of ['AAPL.US', '00700.HK', 'HSCI.HI', 'HSI']) {
+    const rows = Array.from({ length: 82 }, (_, i) => ({
+      date: new Date(Date.UTC(2025, 0, i + 1)).toISOString().slice(0, 10),
+      open: 100, high: 110, low: 90, close: 101, volume: 15,
+    }));
+    const hub = createAssetDataHubController({ api: { request: async () => ({ rows }) } });
+    hub.state.watchlistQuotes[symbol] = { date: rows.at(-1).date, close: 105, price: 105 };
+    assert.ok(await hub.setBenchmarkOverlay(symbol));
+    assert.deepEqual(hub.state.benchmarkBars.map(row => row.date), rows.map(row => row.date));
+    assert.equal(hub.state.benchmarkBars.at(-1).close, 101);
+  }
+});
+
+test('US statements serialize across failures and discard cancelled queued requests', async () => {
+  const calls = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const hub = createAssetDataHubController({ api: { request: async (_, { body }) => {
+    calls.push(body.arguments.dataset);
+    if (calls.length === 1) { await gate; throw new Error('busy'); }
+    return { rows: [{ revenue: 42 }] };
+  } } });
+  const load = dataset => hub.loadTopic(`statement:${dataset}:annual`, { symbol: 'AAPL.US', assetType: 'stock' });
+  const jobs = [load('income_statement'), load('balance_sheet')];
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['income_statement']);
+  release();
+  await Promise.all(jobs);
+  assert.deepEqual(calls, ['income_statement', 'balance_sheet']);
+  const cancelled = load('cash_flow');
+  hub.cancel();
+  await cancelled;
+  assert.equal(calls.length, 2);
+});

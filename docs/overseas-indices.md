@@ -1,0 +1,60 @@
+# 港美股指数目录与国金接口核对
+
+2026-12-17，macOS，基线 `77516053`。以下按读取日记录，官方在线目录没有固定发布日期或不可变版本号。公开网页仅核对身份和口径，未确认行情许可、批量分发权或生产可用性。国金使用现有账户授权，经 DataHub `ext_gjresearch` 只读查询。全市场覆盖仍为未知。
+
+## 官方分母和差集
+
+[恒生 All Indexes](https://www.hsi.com.hk/eng/indexes/all-indexes) 的[公开目录 v2](https://www.hsi.com.hk/api/wsit-hsi-ddoc-ea-public-website-proxy/v1/product-data/pub/indexes/metadata/v2?data=allIndexes&language=eng) 返回 `code=0`，`data` 中有 776 个唯一 `indexCode`。英文参数为 `eng`，用 `en` 和省略语言均返回 400。`regionId=hongkong` 有 560 个，价格 234、全收益 163、净收益 163。跨市场组 107 个（41、33、33）需另核实港股敞口，其余为内地 106、海外 3。保留官方代码的前导零及小数位。
+
+| 香港上市组 | 官方数 | 国金英文全名唯一相等候选 | 未命中全名 |
+| --- | ---: | ---: | ---: |
+| 市场 | 135 | 3 | 132 |
+| 行业 | 207 | 11 | 196 |
+| 因子 | 105 | 7 | 98 |
+| 策略 | 71 | 5 | 66 |
+| 可持续 | 42 | 3 | 39 |
+| 合计 | 560 | 29 | 531 |
+
+`hsi_catalog_comparison(官方 data, 国金基本资料行, 当日日线 INDEX_CODE 集合)` 现场复跑。`exact_name_candidates` 限恒生指数有限公司、无 `EXPIRE_DATE`，按 `INDEX_NAME_EN == indexName` 比对。29 个候选中 25 个有 12 月 16 日日线，缺 `22238.00/hiHSSEHDEN`、`22223.00/hiHSITIN`、`22288.00/hiHSCEISCN`、`22289.00/hiHSTECHSCN`。名称相同的记录仍需核对币种、收益口径和版本。`verified` 只纳入下表四个明确对应的恒生价格指数，日线命中 4，尚未核实 556。两组证据独立，均可从返回值 `missing.mapped`、`missing.daily` 取逐项官方代码。不能将 531 解释为国金无行情。
+
+[Nasdaq GIW](https://indexes.nasdaqomx.com/Index/Directory) 的[官方导出](https://indexes.nasdaqomx.com/Index/ExportDirectory) 当日 `Index Directory` 工作表共 10,602 个唯一 Symbol，含 10,270 个 EQ。`nasdaq_classic_rows` 筛选 `Asset Type=EQ` 且 `Entitlement=U.S. Classic (NASDAQ / PHLX)` 得 437 个，Series 分为 NDQ 313、CLE 6、`-` 118。该授权组有跨市场指数，无法作为全部美股分母。以基线腾讯固定映射比较，唯一对应 `COMP → NASDAQ → us.IXIC`，该组其余 436 个未对应。`NDX` 为 Nasdaq-100，`NDXT` 为其科技行业指数，`XCMP` 和 `XNDX` 分别为综合与 100 的全收益版本。四者缺已核实的国金行情和成分。复算用 `index_coverage((r['Symbol'] for r in nasdaq_classic_rows(rows)), {'COMP': 'NASDAQ'})`，其中 `rows` 是按表头读入的字典行。
+
+按机构和系列分别传入 `index_coverage(official, mapped, search=..., daily=..., f5=..., f9=...)`。能力集合只传已验本地标识，未验项省略，未知分母传 `None`，重复代码或多个版本映到同一身份会列入 `conflicts`。此次源端核对未覆盖页面。未将供应商整表复制入库。
+
+| 其他官方入口 | 读取结果及下一步 |
+| --- | --- |
+| [港交所](https://www.hkex.com.hk/Products/Indices?sc_lang=en) | 此路径 404，需核对新版指数目录与币种版本 |
+| [S&P DJI](https://www.spglobal.com/spdji/en/index-finder/) | 403，需获准的目录导出 |
+| [MSCI](https://www.msci.com/indexes/index-resources/index-finder) | Challenge Validation，已停止访问，需人工取得授权目录 |
+| [FTSE Russell](https://www.lseg.com/en/ftse-russell/indices/russell-us)、[NYSE](https://www.nyse.com/market-data/indices)、[Cboe](https://www.cboe.com/us/indices/) | 介绍页 200，未取得可界定版本的全表。Cboe 旧 `market_statistics/index_directory/` 路径 404。需逐家核实授权导出与停编记录 |
+
+## 工作树目录与行情复核
+
+`OfficialIndices` 读取上述两组公开目录，分别与固定标识合并。对每项以业务标识、名称、官方代码逐一调用 `ranked_hits`，检查前八项是否含目标业务标识。香港组三种查询各命中 560/560，Nasdaq 组各命中 437/437。合并后美国分区有 439 项，额外两项不计入 Nasdaq 分母。此检查只覆盖内存目录排序，未逐项验证浏览器、行情或成分。
+
+`COMP` 沿用 `NASDAQ`，`NDX.GI` 单列。未映射的恒生版本用 `HSI` 加将小数点换为 `V` 的官方代码，再加 `.HI`。2026-12-10 至 16 日经 `get_index_kline` 构造、Broker 选源和 Provider 读取，`HSI`、`HSCEI`、`HSTECH`、`NASDAQ`、`SP500`、`DJI` 在 `global_indices` 各返回 5 行。裸 `NDX` 参数校验失败，不能套用综合指数行情。
+
+## 国金实测
+
+`data.catalog(kind=table,limit=500)` 返回 321 表，命中下述三张港指表，未发现 `us_eq_idx` 对应表。经 `data.table_detail` 查字段和索引。`data.query` 用 `query_type=table`、显式 `fields`、`filters`（field/operator/value）、`batch_size` 和 `limit`。通用 Provider 对星号仅展开前 15 列，会遗漏退市日与机构。日线无筛选读取失败，改用索引条件成功。
+
+- `hk_eq_idx_description` 由 `gj_index_catalog_args()` 指定 `INDEX_CODE SYMBOL_CODE SYMBOL_NAME COMP_NAME INDEX_NAME_EN LIST_DATE EXPIRE_DATE PUBLISHER INDEX_BASEPER INDEX_BASEPT WEIGHT_TYPE INCOME_PROCESSING_METHOD UPDATE_TIME`。230 个不同源代码，44 个有到期日且名称含退市，186 个无到期日。`UPDATE_STATUS` 不能代替退市判断。`h20437` 对应 `csih20437`，禁止统一拼 `hi`。保留退市历史和收益方式原值。
+- `hk_eq_idx_daily_price` 按 `INDEX_CODE` 和 `TRADE_DATE`（YYYYMMDD，gte/lte）取 `CURRENCY_CODE PRE_CLOSE OPEN HIGH LOW CLOSE PRICE_CHANGE PRICE_PCTCHANGE VOLUME AMOUNT UPDATE_TIME`。金额、成交量单位未验证。单独过滤 `TRADE_DATE eq 20261216`，上限 3000，实得 558 个不同代码。基本资料交集 55（恒生 37，港交所 18），日线独有 503。无到期日却缺当日日线 131（万得 67、中证 51、恒生 9、国金 2、工银国际和中信各 1）。港交所独有日线含 `hkHKEXT100` 及相关版本，暂不据此推断名称。仅用 `INDEX_CODE` 做集合差，单日缺行不等于停编。
+- `hk_eq_idx_index_constituent` 按 `INDEX_CODE` 取 `CON_STOCK_CODE CON_IN_DATE CON_OUT_DATE CSIGN UPDATE_TIME`。另有 `UID UPDATE_STATUS`，没有权重或证券名称列。当前成分加 `CSIGN eq "1"`，保留已公告的未来退出日，如 `hiHSCI` 中 `hk1788` 的 `20270106`。调整视图返回原始进出区间，未验证历史时点可见性。
+
+| 官方标识 | 业务标识 | 国金代码 | 12 月 16 日收盘 | 当前成分行数 |
+| --- | --- | --- | ---: | ---: |
+| 00001.00 | HSI | hiHSI | 21956.81 | 95 |
+| 00014.00 | HSCEI | hiHSCEI | 7487.92 | 50 |
+| 02083.00 | HSTECH | hiHSTECH | 3556.93 | 50 |
+| 00011.00 | HSCI.HI | hiHSCI | 3159.35 | 582 |
+| 待核 | HKEXAI.HI | hkHKEXAI | 5068.87 | 空 |
+| 待核 | HKEXSEMI.HI | hkHKEXSEMI | 10097.43 | 空 |
+
+前四个代码在基本资料定向查询也缺失，12 月 10 至 16 日各有五条日线。`hiHSTECHT` 和 `hiHSTECHSC` 同期各有五条，分别为股息累计和港股通版本。后两项国金成分空，无法据此断定没有成分。
+
+## 指数成分接口
+
+`get_index_constituents` 由 `business_query` 固定路由到 `ext_gjresearch`。在 `providers_gjresearch.fetch` 的 `external_data` 分支仅对 `dataset=index_constituents` 调用 `await fetch_index_constituents(query, transport=transport, connections=connections)`。其余由原 Provider 处理。内部复用 `data_query`，不新增凭据路径或跨账户缓存。`arguments_json` 示例为 `{"index":"HSCI.HI","page":1,"page_size":100,"view":"members"}`，外层 `limit=100`。`changes` 按入选日期降序返回区间。拒绝 `weights`、`as_of`、正式回测和 `.GI`。`gj_index_daily_args` 可传 `catalog=` 解析非固定代码。目录与行情、成分的可用性独立判定。
+
+成分查询一次最多读取 3000 行，达到上限或收到不完整页即拒绝。每次请求独立读取、稳定排序再分页，跨请求数据可能更新。`data_date` 是行更新时间，`effective_from/to` 是生效区间。名称和权重缺失返回空值，无法确认的成分保留 `source_asset` 并标明限制。现场调用新入口验证 HSCI 第 6 页返回 82/582、HSI 调整记录第 1 页 100/200、动态解析 HSHYLV.HI 返回 50、HKEXAI.HI 空结果有缺口标记。上述为模块级授权抽样，未执行 pytest 或页面验收。

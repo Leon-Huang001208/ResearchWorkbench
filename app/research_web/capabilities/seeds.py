@@ -633,6 +633,7 @@ SKILL_SPECS = (
         "default_formats": [],
         "required_tools": [
             "research_run_script",
+            "get_index_constituents",
             "get_index_profile",
             "get_stock_quote",
             "get_stock_financials",
@@ -1393,6 +1394,7 @@ MARKET_ANALYSIS_SPECS = (
         "required_tools": [
             "research_run_script",
             "get_stock_flow_margin",
+            "get_index_constituents",
             "get_index_profile",
             "get_global_fund_flows",
             "get_futures_positions",

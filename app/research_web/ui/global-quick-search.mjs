@@ -6,9 +6,9 @@
  */
 
 import { safeLog } from './core.mjs';
-import { detectAssetType, searchMultiAssetCatalog } from './asset-datahub.mjs';
+import { detectAssetType, isSupportedAssetSymbol, normalizeAssetSymbol, searchMultiAssetCatalog } from './asset-datahub.mjs';
 
-const VALID_STOCK_RE = /^\d{6}\.(SH|SZ|BJ)$/;
+
 const SAFE_HTTP_RE = /^https?:\/\//i;
 const DEFAULT_REFRESH_MS = 60_000;
 const DEFAULT_INDEX_REFRESH_MS = 10_000;
@@ -24,8 +24,8 @@ export function marketTagForSymbol(symbol = '', fallback = '', assetType = '') {
   const upper = String(symbol || '').trim().toUpperCase();
   const type = String(assetType || '').trim().toLowerCase() || (upper ? detectAssetType(upper) : '');
   if (type === 'index') {
-    if (['HSI', 'HSTECH', 'HSCEI'].includes(upper)) return '港指';
-    if (['DJI', 'NASDAQ', 'SP500'].includes(upper)) return '美指';
+    if (upper.endsWith('.HI') || ['HSI', 'HSTECH', 'HSCEI'].includes(upper)) return '港指';
+    if (upper.endsWith('.GI') || ['DJI', 'NASDAQ', 'NDX', 'SP500'].includes(upper)) return '美指';
     return '指数';
   }
   if (type === 'etf') return 'ETF';
@@ -651,6 +651,9 @@ export function mountGlobalQuickSearch({
 
   const closePopup = (immediate = false) => {
     open = false;
+    clearTimeout(timer);
+    abort?.abort();
+    reqId += 1;
     clearTimeout(closeAnimTimer);
     popup.classList.remove('is-open');
     if (immediate) {
@@ -718,7 +721,7 @@ export function mountGlobalQuickSearch({
     renderPopup();
   };
 
-  const queryNow = async (raw) => {
+  const queryNow = async (raw, retries = 0) => {
     const q = String(raw || '').normalize('NFKC').trim();
     if (!q || disposed) {
       openRecentPopup();
@@ -739,14 +742,14 @@ export function mountGlobalQuickSearch({
       }
       if (disposed || id !== reqId) return [];
       const stockHits = (Array.isArray(data?.items) ? data.items : [])
-        .filter((item) => item && item.asset_type === 'stock' && VALID_STOCK_RE.test(item.asset) && item.name)
+        .filter((item) => item && ['stock', 'index'].includes(item.asset_type) && isSupportedAssetSymbol(item.asset, item.asset_type) && item.name)
         .slice(0, 8)
         .map((item) => ({
-          asset: item.asset,
+          asset: normalizeAssetSymbol(item.asset),
           name: String(item.name).trim(),
-          asset_type: 'stock',
+          asset_type: item.asset_type,
           exchange: item.exchange || item.asset.split('.')[1] || '',
-          tag: marketTagForSymbol(item.asset, item.exchange, 'stock'),
+          tag: marketTagForSymbol(item.asset, item.exchange, item.asset_type),
         }));
       const merged = [];
       const seen = new Set();
@@ -763,7 +766,14 @@ export function mountGlobalQuickSearch({
       items = merged;
       activeIdx = 0;
       open = true;
-      renderPopup(data?.status === 'loading' && !merged.length ? '正在加载证券目录…' : '未找到匹配标的');
+      const loading = data?.status === 'loading';
+      if (loading && retries < 12) {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          if (!disposed && open && id === reqId && !signal.aborted) void queryNow(q, retries + 1);
+        }, Math.min(250 * (retries + 1), 2000));
+      }
+      renderPopup(loading && retries < 12 ? '正在加载证券目录…' : data?.complete === false ? '证券目录尚未完整加载，请稍后重试' : '未找到匹配标的');
       return merged;
     } catch (err) {
       if (disposed || id !== reqId || err?.name === 'AbortError') return [];
@@ -788,6 +798,9 @@ export function mountGlobalQuickSearch({
 
   const onInput = () => {
     clearTimeout(timer);
+    abort?.abort();
+    reqId += 1;
+    items = [];
     const q = input.value.trim();
     if (!q) {
       abort?.abort();

@@ -234,11 +234,13 @@ export async function privateControl(root) {
   const canonical = await realpath(root);
   const dir = join(canonical,'.control');
   const parent = await lstat(dir);
-  if (!parent.isDirectory() || parent.isSymbolicLink() || parent.mode & 0o077 || parent.uid !== process.getuid()) throw Error('Private DataHub directory is unsafe');
-  const handle = await open(join(dir,'datahub.json'),constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const checkPosix = process.platform !== 'win32';
+  const checkUid = typeof process.getuid === 'function';
+  if (!parent.isDirectory() || parent.isSymbolicLink() || (checkPosix && (parent.mode & 0o077)) || (checkUid && parent.uid !== process.getuid())) throw Error('Private DataHub directory is unsafe');
+  const handle = await open(join(dir,'datahub.json'),constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const info = await handle.stat();
-    if (!info.isFile() || info.nlink !== 1 || info.mode & 0o077 || info.uid !== process.getuid() || info.size > 4096) throw Error('Private DataHub file is unsafe');
+    if (!info.isFile() || info.nlink !== 1 || (checkPosix && (info.mode & 0o077)) || (checkUid && info.uid !== process.getuid()) || info.size > 4096) throw Error('Private DataHub file is unsafe');
     const after = await lstat(dir);
     if (after.ino !== parent.ino || after.dev !== parent.dev || after.isSymbolicLink()) throw Error('Private DataHub directory changed');
     const buffer = Buffer.alloc(4097); const {bytesRead} = await handle.read(buffer,0,buffer.length,0);

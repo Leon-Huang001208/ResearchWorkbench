@@ -2901,7 +2901,7 @@ async function showRoute() {
   dossierController.cancel();
 
   marketHub.cancel();
-  assetBridge.cancel();
+  assetBridge.cancel(requestedRoute);
   aihotController.cancel();
   quickCategory = '';
   if(!(requestedRoute.page==='intel'&&requestedRoute.intelTab==='hot'||requestedRoute.page==='settings'&&requestedRoute.settingsSection==='hot'))hotController.deactivate();

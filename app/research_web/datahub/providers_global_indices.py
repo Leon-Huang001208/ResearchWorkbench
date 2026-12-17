@@ -439,6 +439,13 @@ async def fetch(query, *, transport: httpx.AsyncBaseTransport | None = None):
                 follow_redirects=False,
                 trust_env=False,
             ) as client:
+                if (
+                    query.capability == "market_bars"
+                    and query.parameters.get("asset_type") == "stock"
+                ):
+                    from .providers_tencent_stock import fetch_stock
+
+                    return await fetch_stock(client, result, query, TENCENT_BASE)
                 payload = await fetch_global_indices(client, asyncio.Semaphore(3))
         rows = payload["rows"]
         if query.capability == "market_bars":

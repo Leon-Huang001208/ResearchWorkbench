@@ -1018,7 +1018,7 @@ def test_office_interrupted_run_registration_survives_restart_without_reexecutio
     assert result["diagnostics"]["run_id"] == run_id
     assert not restored.verification_tasks
     restored.snapshot()
-    persisted = json.loads(restored.state_path.read_text())
+    persisted = json.loads(restored.state_path.read_text(encoding="utf-8"))
     assert (
         persisted["verification_runs"][verification_id]["diagnostics"]["artifact_name"]
         == f"research-workbench-{run_id}.docx"
@@ -2086,7 +2086,7 @@ def test_native_powerpoint_document_uses_owned_payload_and_closes_only_its_docum
 
     def command(script, *arguments):
         captured.append((script, arguments))
-        payload = json.loads(Path(arguments[3]).read_text())
+        payload = json.loads(Path(arguments[3]).read_text(encoding="utf-8"))
         assert payload["targets"][2]["value"] == "结论版本 B"
         assert payload["targets"][0]["value"] == "研究概览"
         assert "结论版本 B" not in script
@@ -2190,7 +2190,7 @@ def test_native_word_generation_uses_app_creation_and_private_payload(tmp_path, 
 
     def command(script, *arguments):
         captured.append(script)
-        payload = json.loads(Path(arguments[3]).read_text())
+        payload = json.loads(Path(arguments[3]).read_text(encoding="utf-8"))
         assert payload["paragraphs"] == ["Word 验收报告", "这段内容保持不变。", "报告版本 A"]
         assert payload["tables"] == [[["项目", "数值"], ["样本", "2"]]]
         assert "Word 验收报告" not in script
@@ -2267,7 +2267,7 @@ def test_native_word_only_writes_requested_targets_and_rejects_mixed_target(
 
     def command(script, *arguments):
         assert not mixed_target, "mixed target reached Office boundary"
-        payload = json.loads(Path(arguments[3]).read_text())
+        payload = json.loads(Path(arguments[3]).read_text(encoding="utf-8"))
         assert payload["writes"] == [
             {"kind": "cell", "table": 1, "row": 2, "column": 2, "text": "3"}
         ]
@@ -2359,7 +2359,7 @@ def test_native_word_positions_include_table_row_end_paragraphs(tmp_path, monkey
     captured = []
 
     def command(script, *arguments):
-        payload = json.loads(Path(arguments[3]).read_text())
+        payload = json.loads(Path(arguments[3]).read_text(encoding="utf-8"))
         captured.append(payload)
         assert payload["positions"] == [1, 2, 3, 10]
         assert payload["writes"] == [{"kind": "paragraph", "position": 10, "text": "新尾段"}]
@@ -2609,6 +2609,10 @@ def test_office_legacy_success_without_cleanup_is_unknown_not_callable(tmp_path)
     assert manager.automatic_verification_state("word")["evidence_current"] is False
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="POSIX dir_fd and symlink directory-replacement TOCTOU test",
+)
 def test_archive_directory_replacement_keeps_sandbox_source(tmp_path, monkeypatch):
     documents, foreign = tmp_path / "Documents", tmp_path / "foreign"
     documents.mkdir()

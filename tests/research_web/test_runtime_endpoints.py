@@ -378,3 +378,209 @@ def test_runtime_refresh_diagnostics_and_tenant_blocking(tmp_path, monkeypatch):
     from app.research_web.tenant_policy import custom_model_providers_restricted
 
     assert custom_model_providers_restricted() is False
+
+
+def test_windows_acl_snapshot_accepts_private_standard_and_elevated_owners():
+    from research_workbench_entrypoint._win_acl import (
+        ACCESS_ALLOWED_ACE_TYPE,
+        ACCESS_DENIED_ACE_TYPE,
+        ADMINISTRATORS_SID,
+        CREATOR_OWNER_SID,
+        FILE_ALL_ACCESS,
+        INHERIT_ONLY_ACE,
+        SYSTEM_SID,
+        WindowsAceFact,
+        WindowsAclSnapshot,
+        validate_acl_snapshot,
+    )
+
+    user_sid = "S-1-5-21-1000-2000-3000-1001"
+    validate_acl_snapshot(
+        WindowsAclSnapshot(
+            owner_sid=user_sid,
+            dacl_aces=(
+                WindowsAceFact(ACCESS_ALLOWED_ACE_TYPE, user_sid, FILE_ALL_ACCESS),
+                WindowsAceFact(ACCESS_ALLOWED_ACE_TYPE, SYSTEM_SID, FILE_ALL_ACCESS),
+                WindowsAceFact(ACCESS_ALLOWED_ACE_TYPE, ADMINISTRATORS_SID, FILE_ALL_ACCESS),
+                WindowsAceFact(
+                    ACCESS_ALLOWED_ACE_TYPE,
+                    CREATOR_OWNER_SID,
+                    FILE_ALL_ACCESS,
+                    INHERIT_ONLY_ACE,
+                ),
+                WindowsAceFact(ACCESS_DENIED_ACE_TYPE, "S-1-5-32-545", FILE_ALL_ACCESS),
+            ),
+        ),
+        current_user_sid=user_sid,
+        current_owner_sid=user_sid,
+    )
+    validate_acl_snapshot(
+        WindowsAclSnapshot(
+            owner_sid=ADMINISTRATORS_SID,
+            dacl_aces=(
+                WindowsAceFact(ACCESS_ALLOWED_ACE_TYPE, SYSTEM_SID, FILE_ALL_ACCESS),
+                WindowsAceFact(ACCESS_ALLOWED_ACE_TYPE, ADMINISTRATORS_SID, FILE_ALL_ACCESS),
+                WindowsAceFact(ACCESS_ALLOWED_ACE_TYPE, user_sid, FILE_ALL_ACCESS),
+            ),
+        ),
+        current_user_sid=user_sid,
+        current_owner_sid=ADMINISTRATORS_SID,
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_code"),
+    [
+        ("foreign_owner", "windows_acl_owner_mismatch"),
+        ("null_dacl", "windows_acl_null_dacl"),
+        ("everyone", "windows_acl_broad_trustee"),
+        ("builtin_users", "windows_acl_broad_trustee"),
+        ("authenticated_users", "windows_acl_broad_trustee"),
+        ("creator_owner_effective", "windows_acl_broad_trustee"),
+        ("unsupported_ace", "windows_acl_unsupported_ace"),
+        ("missing_owner_allow", "windows_acl_owner_access_missing"),
+    ],
+)
+def test_windows_acl_snapshot_fails_closed_on_unsafe_acls(case, expected_code):
+    from research_workbench_entrypoint._win_acl import (
+        ACCESS_ALLOWED_ACE_TYPE,
+        ADMINISTRATORS_SID,
+        CREATOR_OWNER_SID,
+        FILE_ALL_ACCESS,
+        INHERIT_ONLY_ACE,
+        SYSTEM_SID,
+        WindowsAceFact,
+        WindowsAclError,
+        WindowsAclSnapshot,
+        validate_acl_snapshot,
+    )
+
+    user_sid = "S-1-5-21-1000-2000-3000-1001"
+    base_aces = (
+        WindowsAceFact(ACCESS_ALLOWED_ACE_TYPE, user_sid, FILE_ALL_ACCESS),
+        WindowsAceFact(ACCESS_ALLOWED_ACE_TYPE, SYSTEM_SID, FILE_ALL_ACCESS),
+        WindowsAceFact(ACCESS_ALLOWED_ACE_TYPE, ADMINISTRATORS_SID, FILE_ALL_ACCESS),
+    )
+    if case == "foreign_owner":
+        snap = WindowsAclSnapshot("S-1-5-21-1000-2000-3000-9999", base_aces)
+    elif case == "null_dacl":
+        snap = WindowsAclSnapshot(user_sid, None)
+    elif case == "everyone":
+        snap = WindowsAclSnapshot(
+            user_sid, (*base_aces, WindowsAceFact(ACCESS_ALLOWED_ACE_TYPE, "S-1-1-0", 0x120089))
+        )
+    elif case == "builtin_users":
+        snap = WindowsAclSnapshot(
+            user_sid,
+            (*base_aces, WindowsAceFact(ACCESS_ALLOWED_ACE_TYPE, "S-1-5-32-545", 0x120089)),
+        )
+    elif case == "authenticated_users":
+        snap = WindowsAclSnapshot(
+            user_sid, (*base_aces, WindowsAceFact(ACCESS_ALLOWED_ACE_TYPE, "S-1-5-11", 0x120089))
+        )
+    elif case == "creator_owner_effective":
+        snap = WindowsAclSnapshot(
+            user_sid,
+            (*base_aces, WindowsAceFact(ACCESS_ALLOWED_ACE_TYPE, CREATOR_OWNER_SID, 0x120089, 0)),
+        )
+    elif case == "unsupported_ace":
+        snap = WindowsAclSnapshot(user_sid, (*base_aces, WindowsAceFact(9, user_sid, 0)))
+    else:
+        snap = WindowsAclSnapshot(
+            user_sid,
+            (
+                WindowsAceFact(ACCESS_ALLOWED_ACE_TYPE, SYSTEM_SID, FILE_ALL_ACCESS),
+                WindowsAceFact(
+                    ACCESS_ALLOWED_ACE_TYPE, user_sid, FILE_ALL_ACCESS, INHERIT_ONLY_ACE
+                ),
+            ),
+        )
+    with pytest.raises(WindowsAclError, match=f"^{expected_code}$"):
+        validate_acl_snapshot(snap, current_user_sid=user_sid, current_owner_sid=user_sid)
+
+
+def test_endpoint_store_windows_round_trip_and_acl_fail_closed(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from research_workbench_entrypoint import runtime_endpoints, runtime_mode
+    from research_workbench_entrypoint._win_acl import WindowsAclError
+
+    home = tmp_path / "win-home"
+    home.mkdir(mode=0o755)
+    opened: list[int] = []
+    closed: list[int] = []
+    lock_descriptors: dict[int, int] = {}
+
+    def create_file(_path, access, sharing, security, disposition, flags, template):
+        if access == 0xC0000000:
+            open_flags = os.O_RDWR | os.O_CREAT | os.O_EXCL if disposition == 1 else os.O_RDWR
+            fd = os.open(str(_path), open_flags, 0o600)
+            handle = len(opened) + 1
+            opened.append(handle)
+            lock_descriptors[handle] = fd
+            return handle
+        handle = len(opened) + 1
+        opened.append(handle)
+        return handle
+
+    def transfer_handle(handle, _flags):
+        closed.append(handle)
+        return lock_descriptors.pop(handle)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "_winapi",
+        SimpleNamespace(CreateFile=create_file, CloseHandle=closed.append),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "msvcrt",
+        SimpleNamespace(
+            open_osfhandle=transfer_handle,
+            LK_NBLCK=1,
+            LK_UNLCK=0,
+            locking=lambda *_args: None,
+        ),
+    )
+    acl_state = {"fail": False}
+    protected: list[tuple[object, bool]] = []
+
+    def fake_validate(path, *, is_dir):
+        if acl_state["fail"]:
+            raise WindowsAclError("windows_acl_broad_trustee")
+
+    def fake_protect(path, *, is_dir):
+        if acl_state["fail"]:
+            raise WindowsAclError("windows_acl_set_failed")
+        protected.append((path, is_dir))
+
+    store = EndpointStore(home)
+    monkeypatch.setattr(runtime_mode._win_acl, "validate_windows_private_path", fake_validate)
+    monkeypatch.setattr(runtime_mode._win_acl, "validate_windows_owner", fake_validate)
+    monkeypatch.setattr(runtime_mode._win_acl, "protect_windows_private_path", fake_protect)
+    monkeypatch.setattr(runtime_mode.os, "name", "nt")
+    monkeypatch.setattr(runtime_endpoints.os, "name", "nt")
+
+    assert store.read("native") is None
+    first = store.publish("native", web_port=18088, runtime_port=13081, expected=None)
+    assert store.read("native") == first
+    second = store.publish("native", web_port=18090, runtime_port=13082, expected=first)
+    assert store.read("native") == second
+    restored = store.restore("native", first, expected=second)
+    assert restored is not None and (restored.web_port, restored.runtime_port) == (18088, 13081)
+    assert store.restore("native", None, expected=restored) is None
+    assert store.read("native") is None
+    assert any(is_dir for _, is_dir in protected)
+    assert any(not is_dir for _, is_dir in protected)
+    assert sorted(closed) == sorted(opened)
+
+    acl_state["fail"] = True
+    with pytest.raises(EndpointError, match="endpoint_unsafe_path"):
+        store.read("native")
+    with pytest.raises(EndpointError, match="endpoint_unsafe_path"):
+        store.publish("native", web_port=18088, runtime_port=13081, expected=None)
+
+    monkeypatch.setattr(runtime_endpoints.os, "name", "java")
+    with pytest.raises(EndpointError, match="endpoint_platform_unverified"):
+        store.read("native")

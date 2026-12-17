@@ -80,6 +80,24 @@ def test_fixed_arguments_accept_the_reviewed_contract():
     }
 
 
+def test_optional_statement_gaps_preserve_periods_but_reject_infinite_or_invalid_keys():
+    record = {"symbol": "AAPL", "period_ending": "2026-09-26", "intangible_assets": float("nan")}
+    frame = SimpleNamespace(to_csv=lambda **kw: "", to_dict=lambda **kw: [record])
+    output = SimpleNamespace(to_dataframe=lambda: SimpleNamespace(reset_index=lambda: frame))
+    equity = SimpleNamespace(fundamental=SimpleNamespace(balance=lambda *args, **kw: output))
+    sdk = SimpleNamespace(obb=SimpleNamespace(equity=equity))
+    request = query(dataset="equity_balance", arguments_json=arguments(query={}))
+    with patch.dict("sys.modules", {"openbb": sdk}):
+        result = providers_openbb.invoke(request)
+        assert result.rows == [dict(record, intangible_assets=None)]
+        record["intangible_assets"] = float("inf")
+        with pytest.raises(ProviderError, match="vendor_schema_invalid"):
+            providers_openbb.invoke(request)
+        record.update(intangible_assets=0, fiscal_year=float("nan"))
+        with pytest.raises(ProviderError, match="vendor_schema_invalid"):
+            providers_openbb.invoke(request)
+
+
 def test_fundamental_arguments_use_fixed_period_and_limit():
     value = json.dumps({"params": {"symbol": "AAPL", "provider": "nasdaq"}})
     assert providers_openbb._arguments(value) == {

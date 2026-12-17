@@ -413,7 +413,7 @@ def test_mcp_public_query_reuses_datahub_and_preserves_frozen_evidence(gateway):
     assert len(mcp(env, query_only_token)["tools"]) == 6
     token = grant(env.store, env.user, SCOPES).access_token
     tools = mcp(env, token)["tools"]
-    assert len(tools) == 65
+    assert len(tools) == 66
     assert not next(t for t in tools if t["name"] == "get_economic_series")["annotations"][
         "readOnlyHint"
     ]
@@ -807,7 +807,7 @@ def test_configured_catalog_reuses_account_readiness_without_fetch(gateway):
 
     env = gateway
     token = grant(env.store, env.user, SCOPES).access_token
-    assert len(mcp(env, token)["tools"]) == 65
+    assert len(mcp(env, token)["tools"]) == 66
     raw_response = env.client.post(
         "/mcp",
         json={
@@ -858,7 +858,7 @@ def test_business_tools_list_is_grouped_by_domain_without_scope_changes(gateway)
     token = grant(env.store, env.user, SCOPES).access_token
     listed = mcp(env, token)
     tools = {tool["name"]: tool for tool in listed["tools"]}
-    assert len(tools) == 65
+    assert len(tools) == 66
     assert set(tools).isdisjoint(RETIRED_STOCK_TOOLS)
     assert "rwb_datahub_query" not in tools
     assert "rwb_datahub_business_query" not in tools
@@ -889,6 +889,7 @@ def test_business_tools_list_is_grouped_by_domain_without_scope_changes(gateway)
     assert set(grouped) == set(TASKS)
     assert grouped["get_stock_board"] == "stock_data"
     assert grouped["get_stock_profile"] == "stock_data"
+    assert grouped["get_index_constituents"] == "index_data"
     assert grouped["get_industry_classification"] == "index_data"
     assert grouped["search_announcements"] == "financial_docs"
     assert grouped["get_intel_feed"] == "financial_docs"

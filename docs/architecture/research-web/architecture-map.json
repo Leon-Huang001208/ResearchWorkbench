@@ -382,6 +382,8 @@
         "15-inbound-mcp"
       ],
       "tests": [
+        "tests/research_web/test_gjresearch_phase1.py",
+        "tests/research_web/test_global_market_indices.py",
         "tests/research_web/test_datahub.py",
         "tests/research_web/test_datahub_catalog.py",
         "tests/research_web/test_external_sources.py",
@@ -714,6 +716,9 @@
         "app/research_web/asset_history.py",
         "app/research_web/asset_history_jobs.py",
         "app/research_web/asset_directory.py",
+        "app/research_web/asset_gj_directory.py",
+        "app/research_web/asset_global_directory.py",
+        "app/research_web/asset_official_indices.py",
         "app/research_web/ui/asset-search.mjs",
         "app/research_web/asset_chip_inputs.py",
         "app/research_web/asset_indicator_preferences.py",
@@ -776,6 +781,8 @@
         "tests/research_web/test_asset_history.py",
         "tests/javascript/research_web_wind_workspace.test.mjs",
         "tests/research_web/test_asset_directory.py",
+        "tests/javascript/research_web_asset_overseas_charts.test.mjs",
+        "app/research_web/ui_frontend/tests/overseas-assets.test.mjs",
         "tests/research_web/test_asset_loading.py",
         "tests/javascript/research_web_asset_loading.test.mjs",
         "tests/javascript/research_web_asset_search.test.mjs",

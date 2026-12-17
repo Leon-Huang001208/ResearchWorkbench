@@ -32,12 +32,20 @@ def read_regular(path, limit):
     before = path.lstat()
     if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > limit:
         raise ValueError("pack_file_unsafe")
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0))
     with os.fdopen(fd, "rb") as stream:
         opened = os.fstat(stream.fileno())
         raw = stream.read(limit + 1)
         after = os.fstat(stream.fileno())
-    identity = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns, s.st_nlink)
+    # CPython 3.12+ Windows (gh-157671): lstat/fstat disagree on st_ctime_ns.
+    identity = lambda s: (
+        s.st_dev,
+        s.st_ino,
+        s.st_size,
+        s.st_mtime_ns,
+        getattr(s, "st_birthtime_ns", s.st_ctime_ns) if os.name == "nt" else s.st_ctime_ns,
+        s.st_nlink,
+    )
     if (
         identity(before) != identity(opened)
         or identity(opened) != identity(after)

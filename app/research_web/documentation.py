@@ -77,6 +77,7 @@ DOCUMENT_NAMES = frozenset(
         "reference-datahub-tools-get-index-quote",
         "reference-datahub-tools-get-index-kline",
         "reference-datahub-tools-get-index-profile",
+        "reference-datahub-tools-get-index-constituents",
         "reference-datahub-tools-get-industry-classification",
         "reference-datahub-tools-get-bond-market-data",
         "reference-datahub-tools-get-bond-basicinfo",

@@ -72,3 +72,67 @@ def test_actual_wheel_contains_lock_and_builds_packs_without_a_checkout(tmp_path
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["packs"] == 9
+
+
+def test_windows_read_dependency_uses_birthtime_across_lstat_fstat(tmp_path, monkeypatch):
+    """Regression for CPython 3.12+ Windows gh-157671: lstat/fstat disagree on st_ctime_ns."""
+    from types import SimpleNamespace
+
+    from app.research_web.capabilities import pack_dependencies
+
+    sample = tmp_path / "dep.py"
+    sample.write_bytes(b"print('ok')\n")
+    real_stat = sample.lstat()
+
+    def _stat_with(*, ctime_ns: int, birthtime_ns: int) -> SimpleNamespace:
+        return SimpleNamespace(
+            st_mode=real_stat.st_mode,
+            st_dev=real_stat.st_dev,
+            st_ino=real_stat.st_ino,
+            st_size=real_stat.st_size,
+            st_mtime_ns=real_stat.st_mtime_ns,
+            st_ctime_ns=ctime_ns,
+            st_birthtime_ns=birthtime_ns,
+            st_nlink=real_stat.st_nlink,
+        )
+
+    lstat_fake = _stat_with(ctime_ns=1_000, birthtime_ns=1_000)
+    fstat_fake = _stat_with(ctime_ns=2_000, birthtime_ns=1_000)
+    monkeypatch.setattr(pack_dependencies.os, "name", "nt")
+    monkeypatch.setattr(Path, "lstat", lambda self: lstat_fake if self == sample else real_stat)
+    monkeypatch.setattr(pack_dependencies.os, "fstat", lambda _fd: fstat_fake)
+    assert pack_dependencies._read_dependency(sample) == b"print('ok')\n"
+
+    # Genuine replacement (birthtime_ns mismatch) must still fail closed on Windows.
+    fstat_replaced = _stat_with(ctime_ns=2_000, birthtime_ns=9_999)
+    monkeypatch.setattr(pack_dependencies.os, "fstat", lambda _fd: fstat_replaced)
+    with pytest.raises(ValueError, match="dependency file changed"):
+        pack_dependencies._read_dependency(sample)
+
+
+def test_stdlib_origin_accepts_windows_dlls_and_rejects_site_packages(tmp_path, monkeypatch):
+    """Windows stdlib C-extension .pyd modules live in <base_prefix>/DLLs."""
+    from types import SimpleNamespace
+
+    from app.research_web.capabilities import pack_import_policy
+
+    base = tmp_path / "Python312"
+    lib_dir = base / "Lib"
+    dlls_dir = base / "DLLs"
+    site_dir = lib_dir / "site-packages"
+    lib_dir.mkdir(parents=True)
+    dlls_dir.mkdir(parents=True)
+    site_dir.mkdir(parents=True)
+    pyd_file = dlls_dir / "unicodedata.pyd"
+    pyd_file.write_bytes(b"pyd")
+    site_file = site_dir / "evil.py"
+    site_file.write_bytes(b"x = 1\n")
+
+    monkeypatch.setattr(pack_import_policy.sys, "base_prefix", str(base))
+    monkeypatch.setattr(
+        pack_import_policy.sysconfig,
+        "get_path",
+        lambda key: str(lib_dir) if key in {"stdlib", "platstdlib"} else None,
+    )
+    assert pack_import_policy._stdlib_origin(SimpleNamespace(origin=str(pyd_file))) is True
+    assert pack_import_policy._stdlib_origin(SimpleNamespace(origin=str(site_file))) is False

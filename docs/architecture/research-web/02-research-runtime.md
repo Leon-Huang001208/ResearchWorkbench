@@ -1,5 +1,7 @@
 # 研究协议、执行状态与恢复
 
+> **2026-12-17 资产搜索**　资产搜索 `GET /api/research/assets/search` 默认跨市场、跨类型查询。`market` 和 `asset_type` 只筛选账户目录，OpenAPI 词表按路由描述参数，搜索不启动研究会话或 DSH 任务。
+
 > **2026-12-17 安装引导说明**：`scripts/setup_web.py` 的 `--pip-index-url` 仅作用于 Native 依赖下载阶段（仍强制 `--require-hashes`），不改变 DSH 运行时协议、会话状态机或恢复边界。
 
 > **2026-12-16 阶段七 4D DSH 运行时协议解耦与评估**：新增 `app/research_web/runtime_protocol.py`（`ResearchRuntimeClient` Protocol 与 `RuntimeCapabilities`），`DSHClient`/`ExternalExecutionClient` 显式声明 `supports_embedded_execution` 并解耦 `ResearchService` 的具体类判断；实测职责与退出成本评估见 [dsh-assessment.md](dsh-assessment.md)。
