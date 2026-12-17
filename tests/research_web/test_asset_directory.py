@@ -469,6 +469,14 @@ def account(tmp_path, monkeypatch):
             "us_secu_main": [
                 US,
                 dict(US, ID="b", SecuCode="AAPL", SecuAbbr="苹果", EngName="Apple Inc."),
+                dict(
+                    US,
+                    ID="f",
+                    SecuCode="AAPI",
+                    SecuAbbr="Apple iSports Group Inc",
+                    EngName="Apple iSports Group Inc",
+                    InnerCode="43",
+                ),
                 dict(US, ID="c", SecuCode="BRK.B", SecuAbbr="伯克希尔", EngName="Berkshire"),
                 dict(US, ID="d", ListedState=5),
                 dict(US, ID="e", SecuCategory=62),

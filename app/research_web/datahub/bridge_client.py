@@ -180,6 +180,13 @@ def _decode_result(payload: dict[str, Any], query: BusinessQuery) -> Result:
     clean_missing = [str(item) for item in missing[:32]] if isinstance(missing, list) else []
     metadata = payload.get("metadata")
     clean_metadata = dict(metadata) if isinstance(metadata, dict) else {}
+    # Standalone GJ forwards MCP discovery or a raw RPC envelope, never normalized rows.
+    if clean_metadata.get("adapter") == "mcp_standalone" and "ext_gjresearch" in (
+        query.source,
+        provider_id,
+    ):
+        log.warning("data_bridge_gjresearch_unsupported", capability=query.capability)
+        raise ProviderError("local_data_bridge_invalid_response")
     clean_metadata["via_local_data_bridge"] = True
 
     as_of = payload.get("as_of")

@@ -432,6 +432,18 @@ def ranked_hits(items, query):
                 ),
                 default=-1,
             )
+            # An issuer stem beats longer prefixes, but never an exact ticker or name.
+            if (
+                0 <= score < 259
+                and item.get("market") == "US"
+                and item["asset_type"] == "stock"
+                and any(
+                    field.startswith(needle)
+                    and field[len(needle) :] in (" inc.", " inc", ", inc.", ", inc", " corporation")
+                    for field in (fields[2], *fields[4:])
+                )
+            ):
+                score = 259
             if score < 270:
                 score = max(score, _pinyin_alias_score(item["name"], needle))
         if score >= 0:
