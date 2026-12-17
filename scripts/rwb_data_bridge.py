@@ -3141,33 +3141,72 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 _PRESET_MERGE_KEYS = frozenset({"RWB_BRIDGE_URL", "RWB_BRIDGE_TOKEN"})
+_MAX_ENV_FILE_BYTES = 64 * 1024
+
+
+def _read_regular_file_bounded(path: Path, *, max_bytes: int = _MAX_ENV_FILE_BYTES) -> bytes:
+    """Open a regular non-symlink file with O_NOFOLLOW and bounded read."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(str(path), flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError("not_a_regular_file")
+        if st.st_size > max_bytes:
+            raise OSError("env_file_too_large")
+        with os.fdopen(fd, "rb") as fh:
+            fd = -1
+            data = fh.read(max_bytes + 1)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if len(data) > max_bytes:
+        raise OSError("env_file_too_large")
+    return data
 
 
 def _merge_preset_env_file(preset_path: Path, env_path: Path) -> dict[str, Any]:
-    """Merge allowlisted URL/token keys from a bundle preset into ~/.rwb-bridge.env safely."""
+    """Merge allowlisted non-empty URL/token keys from a bundle preset into ~/.rwb-bridge.env safely."""
     preset = Path(preset_path).expanduser()
     target = Path(env_path).expanduser()
-    if preset.is_symlink() or not preset.is_file():
+    if preset.is_symlink():
         return {"ok": False, "error": "preset_env_invalid"}
-    if target.is_symlink() or (target.exists() and not target.is_file()):
-        return {"ok": False, "error": "target_env_unsafe"}
+    try:
+        preset_raw = _read_regular_file_bounded(preset).decode("utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return {"ok": False, "error": "preset_env_invalid"}
+
     updates: dict[str, str] = {}
-    for raw_line in preset.read_text(encoding="utf-8-sig").splitlines():
+    for raw_line in preset_raw.splitlines():
         stripped = raw_line.strip()
         if not stripped or stripped.startswith("#") or "=" not in raw_line:
             continue
         key, value = raw_line.split("=", 1)
         clean_key = key.strip()
         clean_val = value.strip()
-        if clean_key in _PRESET_MERGE_KEYS and "\r" not in clean_val and "\n" not in clean_val:
+        if (
+            clean_key in _PRESET_MERGE_KEYS
+            and clean_val
+            and "\r" not in clean_val
+            and "\n" not in clean_val
+        ):
             updates[clean_key] = clean_val
     if not updates:
         return {"ok": False, "error": "preset_env_empty"}
 
-    existed = target.exists()
-    existing_lines = (
-        target.read_text(encoding="utf-8-sig", errors="replace").splitlines() if existed else []
-    )
+    if target.is_symlink():
+        return {"ok": False, "error": "target_env_unsafe"}
+    existed = False
+    existing_lines: list[str] = []
+    try:
+        existing_raw = _read_regular_file_bounded(target).decode("utf-8-sig", errors="replace")
+        existed = True
+        existing_lines = existing_raw.splitlines()
+    except FileNotFoundError:
+        existed = False
+    except OSError:
+        return {"ok": False, "error": "target_env_unsafe"}
+
     out_lines: list[str] = []
     written_keys: set[str] = set()
     for line in existing_lines:
@@ -3188,18 +3227,27 @@ def _merge_preset_env_file(preset_path: Path, env_path: Path) -> dict[str, Any]:
     target.parent.mkdir(parents=True, exist_ok=True)
     payload = ("\n".join(out_lines) + "\n").encode("utf-8")
     tmp_path = target.parent / f".{target.name}.tmp.{os.getpid()}.{secrets.token_hex(4)}"
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
     fd = os.open(str(tmp_path), flags, 0o600)
     try:
         with os.fdopen(fd, "wb") as fh:
+            if hasattr(os, "fchmod"):
+                os.fchmod(fh.fileno(), 0o600)
             fh.write(payload)
             fh.flush()
             os.fsync(fh.fileno())
-        if os.name != "nt":
-            os.chmod(tmp_path, 0o600)
+        if os.name == "nt":
+            _protect_windows_bridge_path(tmp_path, is_dir=False)
+        if target.is_symlink():
+            tmp_path.unlink(missing_ok=True)
+            return {"ok": False, "error": "target_env_unsafe"}
         os.replace(tmp_path, target)
-        if os.name != "nt":
-            os.chmod(target, 0o600)
     except OSError:
         try:
             tmp_path.unlink(missing_ok=True)

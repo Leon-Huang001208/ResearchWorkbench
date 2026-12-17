@@ -1141,18 +1141,13 @@ def build_client_bundle_zip(
         "endlocal\r\n"
         "goto env_ready\r\n"
         ":apply_preset_env\r\n"
-        'if exist "%ENV_FILE%" (\r\n'
-        '  %BASE_PY% "%BRIDGE_SCRIPT%" --merge-preset-env "%PRESET_ENV%" "%ENV_FILE%" >nul\r\n'
-        "  if errorlevel 1 (\r\n"
-        '    echo [错误] 同步预设连接配置失败，请检查 "%ENV_FILE%" 权限后重试。\r\n'
-        "    pause\r\n"
-        "    exit /b 1\r\n"
-        "  )\r\n"
-        '  echo [配置] 已同步最新连接地址与令牌（保留本机已有数据源配置）: "%ENV_FILE%"\r\n'
-        ") else (\r\n"
-        '  copy /y "%PRESET_ENV%" "%ENV_FILE%" >nul\r\n'
-        '  echo [配置] 已自动写入本机专属连接配置: "%ENV_FILE%"\r\n'
+        '%BASE_PY% "%BRIDGE_SCRIPT%" --merge-preset-env "%PRESET_ENV%" "%ENV_FILE%" >nul\r\n'
+        "if errorlevel 1 (\r\n"
+        '  echo [错误] 同步预设连接配置失败，请检查 "%ENV_FILE%" 权限或链接状态后重试。\r\n'
+        "  pause\r\n"
+        "  exit /b 1\r\n"
         ")\r\n"
+        'echo [配置] 已安全写入/同步连接地址与令牌（保留本机已有数据源配置）: "%ENV_FILE%"\r\n'
         ":env_ready\r\n"
         'if not exist "%VENV_DIR%\\Scripts\\python.exe" (\r\n'
         "  echo [初始化] 创建独立虚拟环境（保留本机 WindPy）...\r\n"
@@ -1232,7 +1227,7 @@ def build_client_bundle_zip(
         '    "$(command -v python3.11 2>/dev/null || true)" \\\n'
         '    "$(command -v python3.10 2>/dev/null || true)" \\\n'
         '    "$(command -v python3 2>/dev/null || true)"; do\n'
-        '    [ -n "$cand" ] && [ -x "$cand" ] || continue\n'
+        '    [ -n "$cand" ] && [ -f "$cand" ] && [ -x "$cand" ] || continue\n'
         '    if [ "$cand" = "/usr/bin/python3" ] && ! xcode-select -p >/dev/null 2>&1; then\n'
         "      continue\n"
         "    fi\n"
@@ -1269,16 +1264,12 @@ def build_client_bundle_zip(
         "  exit 1\n"
         "fi\n"
         'if [ -f "$PRESET_ENV" ]; then\n'
-        '  if [ -f "$ENV_FILE" ]; then\n'
-        '    "$PY_BIN" "$(pwd)/rwb_data_bridge.py" --merge-preset-env "$PRESET_ENV" "$ENV_FILE" >/dev/null\n'
-        '    echo "[配置] 已同步最新连接地址与令牌（保留本机已有数据源配置）: $ENV_FILE"\n'
-        "  else\n"
-        "    umask 077\n"
-        '    cp "$PRESET_ENV" "$ENV_FILE"\n'
-        '    chmod 600 "$ENV_FILE"\n'
-        '    echo "[配置] 已自动写入本机专属连接配置: $ENV_FILE"\n'
+        '  if ! "$PY_BIN" "$(pwd)/rwb_data_bridge.py" --merge-preset-env "$PRESET_ENV" "$ENV_FILE" >/dev/null; then\n'
+        '    echo "[错误] 同步预设连接配置失败，请检查 $ENV_FILE 权限或是否存在异常符号链接。"\n'
+        "    exit 1\n"
         "  fi\n"
-        'elif [ ! -f "$ENV_FILE" ]; then\n'
+        '  echo "[配置] 已安全写入/同步连接地址与令牌（保留本机已有数据源配置）: $ENV_FILE"\n'
+        'elif [ ! -e "$ENV_FILE" ] && [ ! -L "$ENV_FILE" ]; then\n'
         '  echo ""\n'
         '  echo "[首次配置] 凭据仅保存在你本机 $ENV_FILE (权限 600)，不会上传服务器。"\n'
         '  read -r -p "1. 粘贴你在网页账号页生成的个人令牌 (rwb_pat_...): " INPUT_TOKEN\n'

@@ -31157,8 +31157,10 @@ Functions:
   - Install OS-native login autostart for macOS LaunchAgent or Windows Startup folder.
 - `_uninstall_autostart`
 - `build_parser`
+- `_read_regular_file_bounded`
+  - Open a regular non-symlink file with O_NOFOLLOW and bounded read.
 - `_merge_preset_env_file`
-  - Merge allowlisted URL/token keys from a bundle preset into ~/.rwb-bridge.env safely.
+  - Merge allowlisted non-empty URL/token keys from a bundle preset into ~/.rwb-bridge.env safely.
 - `main`
 
 
