@@ -484,7 +484,7 @@ async def _run_query(
             status="failed",
             completed_at=time.time(),
             duration_ms=round((time.monotonic() - started) * 1000),
-            failure_code=err_code,
+            failure_code="query_failed",
         )
         req_source = _requested_source(body)
         audit_kwargs: dict[str, Any] = {
