@@ -1662,6 +1662,7 @@ def test_repository_exposes_mac_windows_and_cross_platform_setup_entrypoints() -
     assert "exit /b %errorlevel%" not in windows
     assert windows.count("if errorlevel 1 exit /b 1") == 2
     assert "/vendor/dsh-tabbit/0.3.4/** -text" in attributes
+    assert "*.lock text eol=lf" in attributes
 
 
 def test_private_corepack_shim_is_added_to_the_child_build_path(
