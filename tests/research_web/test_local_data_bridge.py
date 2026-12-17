@@ -1866,6 +1866,7 @@ def test_macos_bridge_starter_scripts_are_bash_valid_executable_and_prefer_pytho
                 assert checked.returncode == 0, f"{name} bash -n failed: {checked.stderr}"
 
         preset_info = zf.getinfo("rwb-local-data-bridge/.rwb-bridge.preset.env")
+        assert preset_info.create_system == 3
         assert (preset_info.external_attr >> 16) & 0o777 == 0o600
 
         mac_start = zf.read("rwb-local-data-bridge/start-macos.command").decode("utf-8")
@@ -1880,12 +1881,17 @@ def test_macos_bridge_starter_scripts_are_bash_valid_executable_and_prefer_pytho
         assert "[错误]" in text
     assert "--merge-preset-env" in mac_start
     assert "--merge-preset-env" in win_start
+    # Never fall back to raw cp/copy onto a potentially dangling symlink target
+    assert 'cp "$PRESET_ENV"' not in mac_start
+    assert 'copy /y "%PRESET_ENV%"' not in win_start
 
 
 def test_merge_preset_env_updates_url_and_token_while_preserving_user_keys(tmp_path):
-    """--merge-preset-env updates only URL/token, preserves user keys/comments, and refuses symlinks."""
+    """--merge-preset-env updates only non-empty URL/token, preserves user keys, and refuses symlinks."""
+    import io
     import os
     import stat
+    from contextlib import redirect_stdout
 
     from scripts.rwb_data_bridge import _merge_preset_env_file
     from scripts.rwb_data_bridge import main as bridge_main
@@ -1897,10 +1903,24 @@ def test_merge_preset_env_updates_url_and_token_while_preserving_user_keys(tmp_p
         "IGNORED_KEY=should_not_be_copied\n",
         encoding="utf-8",
     )
+    # 1. Creating a brand-new target env file works with 0o600 permissions and no secret echo
+    fresh_env = tmp_path / "fresh.env"
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        assert bridge_main(["--merge-preset-env", str(preset), str(fresh_env)]) == 0
+    fresh_out = buf.getvalue()
+    assert "rwb_pat_new_secret_token_999" not in fresh_out
+    assert json.loads(fresh_out)["preserved_existing"] is False
+    assert "RWB_BRIDGE_TOKEN=rwb_pat_new_secret_token_999" in fresh_env.read_text(encoding="utf-8")
+    if os.name != "nt":
+        assert stat.S_IMODE(fresh_env.stat().st_mode) == 0o600
+
+    # 2. Updating an existing env file preserves user keys/comments and deduplicates keys
     env_file = tmp_path / ".rwb-bridge.env"
     env_file.write_text(
         "# user custom settings\n"
         "RWB_BRIDGE_URL=https://old.example.com\n"
+        "RWB_BRIDGE_URL=https://dup.example.com\n"
         "CJ_KEY=keep_my_tinysoft_key\n"
         "RWB_BRIDGE_TOKEN=rwb_pat_old_token_000\n"
         "TUSHARE_TOKEN=keep_my_tushare_token\n"
@@ -1908,9 +1928,16 @@ def test_merge_preset_env_updates_url_and_token_while_preserving_user_keys(tmp_p
         encoding="utf-8",
     )
 
-    rc = bridge_main(["--merge-preset-env", str(preset), str(env_file)])
+    buf2 = io.StringIO()
+    with redirect_stdout(buf2):
+        rc = bridge_main(["--merge-preset-env", str(preset), str(env_file)])
     assert rc == 0
+    stdout_text = buf2.getvalue()
+    assert "rwb_pat_new_secret_token_999" not in stdout_text
+    assert "rwb_pat_old_token_000" not in stdout_text
+    assert json.loads(stdout_text)["preserved_existing"] is True
     merged = env_file.read_text(encoding="utf-8")
+    assert merged.count("RWB_BRIDGE_URL=") == 1
     assert "RWB_BRIDGE_URL=https://new.example.com/rwb" in merged
     assert "RWB_BRIDGE_TOKEN=rwb_pat_new_secret_token_999" in merged
     assert "rwb_pat_old_token_000" not in merged
@@ -1922,7 +1949,15 @@ def test_merge_preset_env_updates_url_and_token_while_preserving_user_keys(tmp_p
     if os.name != "nt":
         assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
 
-    # Refuse symlink target
+    # 3. Empty preset values must not overwrite existing valid token
+    empty_preset = tmp_path / ".rwb-bridge.empty.env"
+    empty_preset.write_text("RWB_BRIDGE_URL=\nRWB_BRIDGE_TOKEN=\n", encoding="utf-8")
+    empty_res = _merge_preset_env_file(empty_preset, env_file)
+    assert empty_res["ok"] is False
+    assert empty_res["error"] == "preset_env_empty"
+    assert "RWB_BRIDGE_TOKEN=rwb_pat_new_secret_token_999" in env_file.read_text(encoding="utf-8")
+
+    # 4. Refuse existing symlink target, dangling symlink target, and symlink preset
     if os.name != "nt":
         outside = tmp_path / "outside.env"
         outside.write_text("KEEP=1\n", encoding="utf-8")
@@ -1932,3 +1967,17 @@ def test_merge_preset_env_updates_url_and_token_while_preserving_user_keys(tmp_p
         assert denied["ok"] is False
         assert denied["error"] == "target_env_unsafe"
         assert outside.read_text(encoding="utf-8") == "KEEP=1\n"
+
+        dangling_target = tmp_path / "missing_outside.env"
+        dangling_link = tmp_path / "dangling.env"
+        dangling_link.symlink_to(dangling_target)
+        denied_dangling = _merge_preset_env_file(preset, dangling_link)
+        assert denied_dangling["ok"] is False
+        assert denied_dangling["error"] == "target_env_unsafe"
+        assert not dangling_target.exists()
+
+        preset_link = tmp_path / "preset_link.env"
+        preset_link.symlink_to(preset)
+        denied_preset = _merge_preset_env_file(preset_link, fresh_env)
+        assert denied_preset["ok"] is False
+        assert denied_preset["error"] == "preset_env_invalid"
