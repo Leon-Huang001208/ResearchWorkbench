@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { renderMarketTerminal } from '../../app/research_web/ui/asset-chart.mjs';
 import { createAssetDataHubController } from '../../app/research_web/ui/asset-datahub.mjs';
 import assert from 'node:assert/strict';
 import { createAssetPageBridge } from '../../app/research_web/ui/asset-page-bridge.mjs';
@@ -182,4 +183,42 @@ test('US statements serialize across failures and discard cancelled queued reque
   hub.cancel();
   await cancelled;
   assert.equal(calls.length, 2);
+});
+
+test('HK daily quote uses the session reference close without rewriting split history', async () => {
+  const asset = '00700.HK';
+  const rows = [
+    { asset, date: '2014-05-15', close: 108.8, pre_close: 102.8 },
+    { asset, date: '2014-05-14', close: 514, pre_close: 507.5 },
+  ];
+  const hub = createAssetDataHubController({ api: { request: async () => ({ rows, provider: 'ext_gjresearch' }) } });
+  await hub.activate({ asset });
+  await hub.loadWatchlistQuotes([asset], { refresh: true });
+  assert.deepEqual(hub.state.data.klineRows.map(bar => bar.close), [514, 108.8]);
+  const html = renderMarketTerminal(hub.state.data.klineRows, { period: 'day' }, { frequency: 'daily' });
+  assert.ok(html.includes('+5.84%（+6.00）'));
+  for (const quote of [hub.state.data.quote, hub.state.watchlistQuotes[asset]]) {
+    assert.equal(quote.yclose, 102.8);
+    assert.equal(quote.change, 6);
+    assert.ok(Math.abs(quote.change_pct - 5.836576) < 1e-6);
+  }
+});
+
+test('daily reference is scoped to Guojin HK and falls back for unusable values', async () => {
+  const hk = '00700.HK';
+  const gj = 'ext_gjresearch';
+  for (const [asset, provider, pre_close, previous, expected] of [
+    [hk, gj, '102.8', false, 102.8], [hk, gj, null, false, null],
+    ...[undefined, 0, -1, 'invalid', Infinity, true].map(value => [hk, gj, value, true, 99]),
+    ['AAPL.US', gj, 90, true, 99], [hk, 'other', 90, true, 99],
+  ]) {
+    const rows = [{ asset, date: '2026-12-16', close: 105, pre_close }];
+    if (previous) rows.push({ asset, date: '2026-12-15', close: 99 });
+    const hub = createAssetDataHubController({ api: { request: async () => ({ rows, provider }) } });
+    await hub.loadWatchlistQuotes([asset]);
+    const quote = hub.state.watchlistQuotes[asset];
+    assert.equal(quote.yclose, expected);
+    assert.equal(quote.change, expected === null ? null : 105 - expected);
+    if (expected === null) assert.equal(quote.change_pct, null);
+  }
 });

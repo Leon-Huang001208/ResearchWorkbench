@@ -86,3 +86,11 @@ Apple 10-Q 单季收入 `RevenueFromContractWithCustomerExcludingAssessedTax` �
 - **纪要**　按[公开纪要路由](../app/research_web/datahub/providers_public_phase2.py) 去掉市场后缀并转小写。[AAPL 列表](https://stockanalysis.com/stocks/aapl/transcripts/) 返回 Apple 标题与 `702819-q4-2026` 链接，详情 HTTP 403。BABA 列表 HTTP 404，09988 列表 HTTP 403。仅证明苹果有目录，未取得正文，不能从美股路径推断港股覆盖。12 月 18 日 02:37 在开发 Web 用 `source=zhiqiu`、`view=meeting` 查询「阿里巴巴 业绩」，静默时段原返回 500，修复后返回 `503 quiet_hours`。未获取会议编号，全文待核验。
 - **财报排期**　按[财经日历](../app/research_web/calendar_sources.py) 的 [百度接口](https://finance.pae.baidu.com/api/financecalendar?start_date=2026-12-10&end_date=2026-12-16&market=us&cate=report_time) 传 `cate=report_time`、`market=us` 或 `hk`，2026-12-10 至 16 日均返回 7 个日期块，含空列表。美股 12-10 有 COST 开市客“美东时间发布2027年一季报”，港股 12-11 有 02245 力勤资源。日期块数不能作公司数，排期不能作实际发布时间。Nasdaq 12-16 earnings 日历请求 15 秒超时。[Trading Economics](https://tradingeconomics.com/calendar) 返回 Economic Calendar 标题，仅验证页面可达。宏观日历、财报预计日、交易日及正式申报日应分开保存。
 - 同日 18:22 单独复测 BABA 年度利润表、年度指标和季度现金流，均返回 `openbb snapshot` 两期。保留首轮三次超时记录，单次复测不证明持续可用。
+
+## 不复权日线与前收
+
+2026-12-18 在 macOS 开发 Web 以已登录用户刷新 `get_stock_kline`，`history / daily / none` 自动选中 `ext_gjresearch`。日期为当地交易日。
+
+- 00700.HK 在 2014-05-14 收 514，15 日前收 102.8、收 108.8。按当日前收涨 5.84%，历史 514 保留。AAPL.US 在 2020-08-28 收 499.23，31 日前收仍为 499.23、收 129.04。两个样本说明前收处理有差异。不可据跳价推导复权因子，未复权差值不能代表投资收益。
+- 2025-12-23 至 29 日，00700.HK、09988.HK、89988.HK 仅返回 23、24、29 日。24 日阿里两个柜台分别收 146 HKD 和 132 CNY，成交 28,967,695 股与 13,300 股。2026-11-25 至 30 日 AAPL.US 返回 25、27、30 日，收 355.58、358.54、354，币种和成交量单位未核。日线不能证明具体收市时刻。
+- 00017.HK 在 2024-09-26 成交量为零，同日腾讯成交 50,254,878 股。单凭零量无法判定正式停牌。
