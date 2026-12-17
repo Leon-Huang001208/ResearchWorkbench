@@ -252,3 +252,47 @@ def test_mismatches_and_truncation_fail_closed():
     for result in [wrong, partial, sample("hk0700", "hk00700")]:
         with pytest.raises(ProviderError):
             oi.normalize_index_constituents(result, meta)
+
+
+async def test_retrospective_filters_full_intervals_before_paging(monkeypatch):
+    async def fake(query, **kwargs):
+        args = json.loads(query.parameters["arguments_json"])
+        assert [f["field"] for f in args["filters"]] == ["INDEX_CODE"]
+        result = sample("hk0017", "hk9901", "hk1024", "hk0700")
+        result.raw = [b"future exits"]
+        result.rows[0].update(CSIGN="0", CON_OUT_DATE="20241209")
+        for item in result.rows[1:3]:
+            item["CON_IN_DATE"] = "20241209"
+        return result
+
+    monkeypatch.setattr(oi.gj, "fetch", fake)
+    old = await oi.fetch_index_constituents(request(view="retrospective", as_of="20241206"))
+    assert old.provider_total == 2 and old.rows[0]["asset"] == "00017.HK"
+    result = await oi.fetch_index_constituents(
+        request(view="retrospective", as_of="2024-12-09", page=2)
+    )
+    assert result.provider_total == 3 and result.rows[0]["asset"] == "01024.HK"
+    assert result.metadata["revision_after_effective_date"] == 3
+    assert not result.raw and result.rows[0]["effective_to"] is None
+    assert result.rows[0]["current"] is None and not result.metadata["formal_backtest_eligible"]
+    assert not result.metadata["historical_point_in_time"] and result.metadata["has_more"]
+
+
+def test_retrospective_rejects_unsupported_dates_and_ambiguous_members():
+    args = {"view": "retrospective", "index": "HSCI.HI", "as_of": "20241209"}
+    for override in (
+        {"as_of": None},
+        {"as_of": "20241205"},
+        {"as_of": "20991231"},
+        {"index": "HKEXAI.HI"},
+    ):
+        with pytest.raises(ProviderError):
+            oi.gj_index_constituents_call({**args, **override})
+    _, _, meta = oi.gj_index_constituents_call(args)
+    ambiguous = sample("hk0700")
+    ambiguous.rows[0].update(CSIGN="0", CON_OUT_DATE=None)
+    with pytest.raises(ProviderError, match="gjresearch_index_interval_invalid"):
+        oi.normalize_index_constituents(ambiguous, meta)
+    for result in (sample(), sample("retired"), sample("hk0700", "hk00700")):
+        with pytest.raises(ProviderError):
+            oi.normalize_index_constituents(result, meta)

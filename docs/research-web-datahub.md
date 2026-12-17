@@ -13,7 +13,7 @@
 | 证券身份和日历 | `search_assets` 以 `market` 区分 CN、HK、US 和 ALL，指数传 `asset_type=index`。`get_trading_calendar` 当前只提供境内日历，HK、US 返回 `overseas_calendar_unverified`（422）。 |
 | 行情和档案 | `get_stock_profile` 境外仅用 `profile`。`get_stock_quote` 每批最多 20 只同市场股票，国金返回最近可得日收盘，逐行核对交易日。`get_stock_kline` 限不复权日线，自动候选依次为国金和腾讯。显式 `price_source` 不回退，Nasdaq/Cboe 仅供 OpenBB 美股路径。 |
 | 报表 | `get_stock_financials` 每次一张表，`periods` 为 1 至 20 的整数。港股按国金公司代码读取，区分报告期与披露日。美股经 OpenBB 转 Nasdaq。 |
-| 指数 | 腾讯固定九个指数的报价和日线与国金目录独立。`.HI`、`.GI` 是业务参数可接受的后缀，实际覆盖需核实身份和数据集。`get_index_constituents` 查询香港指数当前成分或调整记录，缺失权重、历史时点及未映射证券不得用于正式回测。 |
+| 指数 | 腾讯固定九个指数的报价和日线与国金目录独立。`.HI`、`.GI` 是业务参数可接受的后缀，实际覆盖需核实身份和数据集。`get_index_constituents` 查询香港指数当前成分、调整记录或显式事后还原，也可单独查询美股 ETF 前十持仓参考，缺失权重、历史时点及未映射证券不得用于正式回测。 |
 
 港美指数检索经账户授权后合并固定标识、国金香港指数和所选市场的公开目录。`market=ALL` 在此业务入口同查港美，Web 搜索默认还包含境内。行内 `provider` 标识实际来源，`directory_only` 仅证明身份。`metadata.directories` 分开报告目录状态，公开目录失败时查看 `limitations`，此时 `pagination_complete=false`。分页完整只针对所选目录与关键词。`pages_fetched` 只累计国金分页。
 
@@ -336,8 +336,8 @@ Wind 的日线、资金流与融资融券入口在 adapter 初始化前验证 IS
 
 ### OpenBB 固定美股日线与基本面（2026-11-27）
 
-`openbb` 是首类 SDK 来源，不是 `external_sources.json` 的固定端点。它登记五个封闭数据集：
-`equity_daily`、`equity_income`、`equity_balance`、`equity_cash`、`equity_ratios`。
+`openbb` 是首类 SDK 来源，不是 `external_sources.json` 的固定端点。它登记六个封闭数据集：
+`equity_daily`、`equity_income`、`equity_balance`、`equity_cash`、`equity_ratios`、`etf_top_holdings`。后者仅接受 `params` 中匹配的 `index` 与 `fund` 及 `page`、`page_size`。详见[指数核对](overseas-indices.md)。
 日线参数为 `params.symbol`、`params.provider`（`nasdaq`／`cboe`／`tmx`）与
 `query.start_date`／`end_date`；基本面参数为 `params.symbol`、`params.provider`、
 `params.period`（`annual`／`quarter`）、`params.limit`（1–20），不接受日期。

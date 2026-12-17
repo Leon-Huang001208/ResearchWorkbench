@@ -6179,6 +6179,8 @@ Functions:
   - Fixed business inputs only; no endpoint, header, credential or module.
 - `fetch`
 - `probe`
+- `_etf_arguments`
+- `_etf_reference`
 - `invoke`
   - Child-side execution; only fixed calls, no caller-provided expressions.
 - `main`

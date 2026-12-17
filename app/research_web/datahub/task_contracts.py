@@ -603,12 +603,24 @@ class IndexConstituents(TaskArguments):
     as_of: str | None = Field(
         default=None, description="成分有效日，非信息可得时点。缺历史时拒绝替代。"
     )
-    view: Literal["members", "weights", "changes"] = "members"
+    view: Literal["members", "weights", "changes", "retrospective", "etf_reference"] = "members"
+    fund: Literal["SPY", "IVV", "VOO", "QQQ", "DIA", "IWM"] | None = Field(
+        default=None, description="仅 etf_reference 必填。基金前十持仓参考，非指数成分或权重。"
+    )
     page: int = Field(default=1, ge=1, le=9999)
     page_size: int = Field(default=100, ge=1, le=500)
 
     @model_validator(mode="after")
     def validate_index(self):
+        if self.view == "etf_reference":
+            from .providers_openbb import ETF_REFERENCES
+
+            if self.as_of is not None or self.fund not in ETF_REFERENCES.get(self.index, ()):
+                raise ValueError("invalid_etf_reference")
+        elif self.fund is not None:
+            raise ValueError("unexpected_fund")
+        if self.view == "retrospective" and not self.as_of:
+            raise ValueError("effective_date_required")
         if not (
             self.index in _GLOBAL_INDEX_IDS
             or _OVERSEAS_INDEX.fullmatch(self.index)
@@ -1382,7 +1394,7 @@ TASKS = {
             "get_index_constituents",
             "external_data",
             IndexConstituents,
-            "按指数和有效日期分页查询成分、权重或调整记录，实际覆盖以来源为准。",
+            "查询港股指数成分、调整或事后还原，另可显式查美股 ETF 前十持仓参考。无正式权重或 PIT。",
         ),
         (
             "get_industry_classification",
@@ -1603,7 +1615,7 @@ _BADGE_LABELS: dict[AvailabilityStatus, str] = {
 _DIRECT_EXTERNAL_TOOL_SOURCES: dict[str, tuple[str, ...]] = {
     "get_stock_board": ("ext_eastmoney",),
     "get_stock_profile": ("ext_eastmoney", "ext_gjresearch"),
-    "get_index_constituents": ("ext_gjresearch",),
+    "get_index_constituents": ("ext_gjresearch", "openbb"),
     "get_stock_consensus": ("zhiqiu_reports", "zhiqiu_wechat", "zhiqiu_transcript"),
     "get_industry_classification": ("ext_sina",),
     "search_announcements": ("ext_eastmoney", "zhiqiu_reports", "ext_finance_mcp"),
@@ -2420,6 +2432,17 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
         return request_id, _stock_external_query(name, "industry_classification", values)
 
     if name == "get_index_constituents":
+        if values["view"] == "etf_reference":
+            values.pop("view")
+            log.info("datahub_etf_reference_query", fund=values["fund"])
+            return request_id, BusinessQuery(
+                capability="external_data",
+                source="openbb",
+                parameters={
+                    "dataset": "etf_top_holdings",
+                    "arguments_json": json.dumps({"params": values}),
+                },
+            )
         if "as_of" in values:
             values["as_of"] = _normalize_date(values["as_of"])
         log.info("datahub_index_constituents_query", view=values["view"], page=values["page"])

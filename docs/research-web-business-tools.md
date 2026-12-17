@@ -20,7 +20,7 @@
 | `get_stock_kline` | `00700.HK`、`AAPL.US` 等使用不复权历史日线。`price_source=auto` 按国金、腾讯顺序选择可用来源。可指定 `ext_gjresearch`、`global_indices`，美股另可指定 `nasdaq`、`cboe`。指定来源时不回退。 |
 | `get_stock_financials` | 港股经国金，美股经 OpenBB Nasdaq。每次指定一张表，如 `dataset=income_statement`，`periods` 为 1–20 的整数。报表金额和币种按来源核对。 |
 | `get_index_profile`、`get_index_quote`、`get_index_kline` | 固定指数集 `global-v1` 保留。目录中的 `.HI`、`.GI` 代码可作为单个身份请求，实际数据受来源映射限制。 |
-| `get_index_constituents` | 需国金凭据。例 `{"index":"HSCI.HI","view":"members","page":1,"page_size":100}`。每页最多 500 行，`changes` 返回进出区间。当前不支持权重、历史时点和美股成分。详见[指数核对](overseas-indices.md)。 |
+| `get_index_constituents` | 国金 `members` 与 `changes` 分别返回当前成分和进出区间。`{"index":"HSI","view":"retrospective","as_of":"2024-12-09"}` 按生效日事后还原。`{"index":"NDX.GI","view":"etf_reference","fund":"QQQ"}` 仅请求 OpenBB 基金持仓参考。每页最多 500 行。无正式权重、历史可得时点和美股指数成分。详见[指数核对](overseas-indices.md)。 |
 
 MCP `rwb.read` 用于读取已授权材料，`rwb.data.configured` 用于已配置的数据查询。10 个 `rwb_*` 协议工具与 48 个业务工具分别计数。实际可见入口以 `tools/list` 为准。提交后用 `rwb_datahub_status(query_id=id)` 读取结果，实际来源看 `result.manifest.provider`。
 
