@@ -135,6 +135,7 @@ provider 转发，**OpenBB 不是原始来源**，币种未声明、PIT 与历�
 - 国金 `ext_gjresearch` 通过已授权 `data_query` 读取 `hk_eq_description` 和 `hk_eq_daily_price`。`00700.HK` 对应 `hk0700`，财报改用 `COMP_CODE`。利润、资产负债、现金流、指标分别查 `hk_eq_income_stmt`、`hk_eq_balance_sheet`、`hk_eq_cashflow`、`hk_eq_financial_indicator`。报告期与对外披露日期分别使用。
 - `us_secu_main` 按 `SecuCode` 解析 `InnerCode` 后查 `us_daily_quote`、`us_concept_component`。AAPL、NVDA、BABA 三只股票区间样本合计 12 行日线，不能假定同步到同一日。`us_company_info` 通过 ID 范围可读，四张表不提供完整三表。
 - 腾讯 `global_indices` 的个股路径使用同一公开 `kline/kline` 端点的 `day`。2026-12-10 至 16 日工作树适配器对 09988.HK、00700.HK、AAPL.US、BABA.US、NVDA.US、BRK.B.US 各返回 5 行。美股先从报价解析交易所后缀，再指定区间。报价标记延迟，成交量单位未知，仅作个人参考。`us.NDX` 的报价身份与请求不符，`hkHSCI` 近端末条为 2011-01-21，不能用于当前行情。
+- 港交所披露易按证券代码核实 `stockId`，再按交易日期查交易所停复牌通知。已核对新世界发展 2024-09-26 停牌、次日复牌及国金日线，见[停复牌样本与原件](overseas-source-audit.md#不复权日线与前收)。
 - 国金 `get_stock_kline` 不复权日线的 `pre_close` 在腾讯与苹果拆股日口径不同，见[日线样本和使用边界](overseas-source-audit.md#不复权日线与前收)。
 - 国金目录实测港股 2,810 行纳入 2,793，排除退市 2 和临时代码 15。美股 141 页 70,201 行纳入 21,600，另有非活跃等 48,596 行、歧义 4 行、无效 1 行。`89988.HK` 为 CNY 柜台，美股目录未给出币种，不能从后缀推断。
 - 国金 `hk_eq_idx_description` 230 行含不同版本和退市项。恒生、恒生国企、恒生科技、恒生综合在该表未匹配，另按明确代码实得 12 月 16 日日线，当前成分分别为 95、50、50、582 行。该表不能作为全部港股指数的分母。
