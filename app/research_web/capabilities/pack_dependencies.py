@@ -59,16 +59,22 @@ def _read_dependency(path):
         or before.st_size > 32 * 1024 * 1024
     ):
         raise ValueError("unsafe dependency file")
-    with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb") as stream:
+    with os.fdopen(
+        os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)),
+        "rb",
+    ) as stream:
         opened = os.fstat(stream.fileno())
         raw = stream.read(32 * 1024 * 1024 + 1)
         after = os.fstat(stream.fileno())
+    # CPython 3.12+ on Windows (gh-157671): lstat().st_ctime_ns returns NTFS
+    # CreationTime while fstat().st_ctime_ns returns NTFS ChangeTime; use
+    # st_birthtime_ns on Windows where both lstat and fstat agree.
     identity = lambda info: (
         info.st_dev,
         info.st_ino,
         info.st_size,
         info.st_mtime_ns,
-        info.st_ctime_ns,
+        getattr(info, "st_birthtime_ns", info.st_ctime_ns) if os.name == "nt" else info.st_ctime_ns,
         info.st_nlink,
     )
     if (

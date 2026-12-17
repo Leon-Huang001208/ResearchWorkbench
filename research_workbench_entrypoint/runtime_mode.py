@@ -51,6 +51,13 @@ def _fail(suffix: str) -> NoReturn:
 
 
 def _identity(value: os.stat_result) -> tuple[int, ...]:
+    # CPython 3.12+ Windows (gh-157671): lstat().st_ctime_ns returns CreationTime
+    # while fstat().st_ctime_ns returns ChangeTime; st_birthtime_ns agrees on both.
+    ctime_ns = (
+        getattr(value, "st_birthtime_ns", value.st_ctime_ns)
+        if os.name == "nt"
+        else value.st_ctime_ns
+    )
     return (
         value.st_dev,
         value.st_ino,
@@ -58,7 +65,7 @@ def _identity(value: os.stat_result) -> tuple[int, ...]:
         value.st_nlink,
         value.st_size,
         value.st_mtime_ns,
-        value.st_ctime_ns,
+        ctime_ns,
     )
 
 
