@@ -4,6 +4,8 @@
 
 当前 10 域共 48 个业务工具。31 个工具存在公开路径，17 个需要凭据或独立环境。工具的公开状态不保证其每个市场都能直接查询。
 
+非主账号的独立桥接能探测国金连接，但 `mcp_standalone` 只返回工具目录或原始协议响应，无法提供规范化业务行。服务端返回 `local_data_bridge_invalid_response`，不将其计为搜索、日线或成分结果，也不借用宿主账号。
+
 | 需求 | 入口与口径 |
 | --- | --- |
 | 证券身份和日历 | `search_assets` 以 `market` 区分 CN、HK、US 和 ALL，指数传 `asset_type=index`。`get_trading_calendar` 当前只提供境内日历，HK、US 返回 `overseas_calendar_unverified`（422）。 |
