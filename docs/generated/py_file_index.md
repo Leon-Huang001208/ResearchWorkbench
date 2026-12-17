@@ -31172,15 +31172,16 @@ Classes:
 
 Functions:
 - `_version_tuple`
+- `_is_symlink_or_reparse`
 - `_pointer_file`
 - `_validate_install_dir`
-  - Ensure an RWB home directory is never a symlink, filesystem root, or bare $HOME.
+  - Ensure an RWB home directory is never a symlink/reparse point, root, or bare $HOME.
 - `resolve_rwb_home`
   - Resolve unified <RWB_HOME> with pointer validation and legacy ~/.rwb-bridge fallback.
 - `resolve_config_env_file`
   - Resolve active env file: <RWB_HOME>/config.env, falling back to legacy ~/.rwb-bridge.env.
 - `_write_rwb_home_pointer`
-  - Persist non-default <RWB_HOME> to ~/.rwb-home safely (rejecting symlinks).
+  - Persist non-default <RWB_HOME> to ~/.rwb-home safely (rejecting symlinks/reparse).
 - `get_disk_free_bytes`
   - Return free bytes on the filesystem containing path (or nearest existing ancestor).
 - `recommend_install_dir`
@@ -31229,9 +31230,9 @@ Functions:
 - `_smoke_check_script`
 - `_sync_venv_dependencies`
 - `_switch_current_slot`
-  - Atomically switch <home>/current to slot_dir, returning previous slot name if any.
+  - Atomically switch <home>/current to slot_dir (relative symlink on POSIX), returning prev slot.
 - `perform_self_update`
-  - Download manifest + script, verify SHA-256, stage immutable slot, smoke-check, atomic switch.
+  - Download manifest + script, verify SHA-256, stage in isolated dir, smoke-check, atomic switch.
 - `perform_rollback`
   - Atomically roll back <RWB_HOME>/current to the previous validated release slot.
 - `_install_autostart`
@@ -31241,8 +31242,11 @@ Functions:
   - Export a strictly sanitized diagnostic ZIP (no secrets/tokens/passwords).
 - `run_doctor`
   - Run sanitized one-screen diagnostics covering Python, disk, network, auth, and sources.
+- `_update_windows_user_path`
+- `_read_head_bytes`
 - `run_move`
   - Atomically relocate <RWB_HOME> (credentials, cache, releases, pointer, shims, autostart).
+- `_has_rwb_home_marker`
 - `run_uninstall`
   - Stop daemon, remove autostart, shims, pointer, and optionally purge <RWB_HOME>.
 - `_print_result`
