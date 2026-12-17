@@ -416,6 +416,7 @@
     "tests/research_web/test_wgc_warehouse_integration.py": 0.031,
     "tests/research_web/test_wind_cleanup_recovery.py": 0.246,
     "tests/research_web/test_wind_recovery_activity.py": 5.564,
+    "tests/research_web/test_windows_fcntl_compat.py": 2.0,
     "tests/research_web/test_workbench_operations.py": 6.58,
     "tests/research_web/test_zhiqiu_provider.py": 0.5
   }

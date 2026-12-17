@@ -1,5 +1,7 @@
 # GitHub Actions 免费额度治理
 
+> **2026-12-17 Windows `fcntl` 兼容回归登记**：向 `scripts/select_ci_pytest_shard.py`、`scripts/ci_pytest_weights.json`（2.0s）与 `scripts/ci_scope.py` 登记新增离线测试 `tests/research_web/test_windows_fcntl_compat.py`（全量模块数 `322 → 323`），不新增 job、runner 或依赖。
+
 > **2026-12-16 授权项 1（CI 门禁接入与分片权重 100% 回填）**：在用户明确授权下，`.github/workflows/project-constraints.yml` 接入分层边界、文档健康棘轮与依赖卫生检查；`scripts/ci_pytest_weights.json` 通过真实 JUnit 耗时补齐 103 个缺权模块（覆盖率 `219/322 → 322/322`，四路预估均衡度 `< 1.5%`）。
 
 > **2026-12-16 阶段七 4G 选路与权重审计优化**：`scripts/ci_scope.py` 将 `app/research_web/ui_frontend/src/` 与 `app/research_web/qa_frontend/{entry.tsx,qa.css,components/,pages/,lib/}` 收敛至 `scoped`（单路资产/静态交付合同 + 全量 JS，`package.json`/锁文件仍强制 `full`），并新增 `--local-diff` 本地快环模式；新增 `scripts/update_ci_pytest_weights.py` 支持 JUnit 实测耗时聚合与缺权审计（实测 103/322 模块缺权）。本批未修改 `.github/workflows/`。
