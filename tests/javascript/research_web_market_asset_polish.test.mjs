@@ -79,6 +79,7 @@ function installM2DomHarness(initialStorage = {}) {
       this.currentTarget = null;
       this.key = opts.key || '';
       this.shiftKey = Boolean(opts.shiftKey);
+      this.isComposing = Boolean(opts.isComposing);
       this._propagationStopped = false;
     }
     preventDefault() {
@@ -775,6 +776,9 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     await flush();
     assert.equal(container.querySelector('[data-rwb-react-market="true"]')?.getAttribute('data-market-hub'), 'cockpit');
 
+    env.storage.setItem('rwb.asset.recent.v1:u1', JSON.stringify([
+      { symbol: '00700.HK', name: '腾讯控股' }, { symbol: 'AAPL.US', name: '苹果' },
+    ]));
     // 3. AssetWorkspace #/assets/search sticky head + watchlist drawer filter + StockResonancePanel corrupt localStorage
     wb.paint({
       ...baseShell,
@@ -807,6 +811,10 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
           { listId: 'main', symbol: 'BABA.US', name: '阿里巴巴' },
           { listId: 'other', symbol: '89988.HK', name: '阿里巴巴-WR' },
         ],
+        watchlistQuotesBySymbol: {
+          '00700.HK': { symbol: '00700.HK', name: '00700.HK' },
+          'AAPL.US': { symbol: 'AAPL.US', name: 'Apple Inc.' },
+        },
         onReorderWatchlistItems: () => assert.fail('filtering must not reorder members'),
       },
     });
@@ -833,6 +841,12 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     await flush();
     const visibleCodes = () => Array.from(container.querySelectorAll('[data-watchlist-symbol]'), row => row.getAttribute('data-watchlist-symbol'));
     assert.deepEqual(visibleCodes(), ['BABA.US', '09988.HK']);
+    const composingEscape = new env.FakeEvent('keydown', { key: 'Escape', bubbles: true, isComposing: true });
+    memberQuery.dispatchEvent(composingEscape);
+    await flush();
+    assert.equal(memberQuery.value, '阿里');
+    assert.equal(composingEscape._propagationStopped, true);
+    assert.equal(composingEscape.defaultPrevented, false);
     memberQuery.dispatchEvent(new env.FakeEvent('keydown', { key: 'Escape', bubbles: true }));
     await flush();
     assert.equal(memberQuery.value, '');
@@ -842,6 +856,10 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     await flush();
     assert.equal(memberQuery.value, '');
     assert.deepEqual(visibleCodes(), ['89988.HK']);
+    container.querySelector('.asset-wl-group-recent').click();
+    await flush();
+    assert.deepEqual(await filterMembers('腾讯'), ['00700.HK']);
+    assert.deepEqual(await filterMembers('apple'), ['AAPL.US']);
 
     // Detail view with listDrawerOpen + corrupt localStorage on 600519.SH
     wb.paint({

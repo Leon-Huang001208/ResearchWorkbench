@@ -1929,7 +1929,10 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
       : watchlists.find((w) => w.id === selectedListFilter) || watchlists[0] || null;
     const recentLiveItems: WatchlistLiveItem[] = recentAssets.map((r) => {
       const matched = liveBySymbol.get(r.symbol) || watchlistQuotesBySymbol[r.symbol];
-      return matched ? { ...matched, name: matched.name || r.name, listName: '最近浏览' } : { symbol: r.symbol, name: r.name, listName: '最近浏览' };
+      // A quote without a short name uses its symbol as a placeholder.
+      const quoteName = matched?.name?.trim();
+      const name = quoteName && quoteName !== r.symbol ? quoteName : r.name;
+      return { ...matched, symbol: r.symbol, name, listName: '最近浏览' };
     });
     const filteredBase = isRecentTab
       ? recentLiveItems
@@ -2485,7 +2488,8 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                 ) : null}
               </div>
               <input
-                type="search"
+                type="text"
+                role="searchbox"
                 className="rwb-input asset-wl-member-query"
                 data-watchlist-member-query=""
                 aria-label="筛选当前列表成员"
@@ -2494,10 +2498,14 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                 value={memberQuery}
                 onChange={(event) => setMemberQuery(event.currentTarget.value)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Escape' && !event.nativeEvent.isComposing && memberQuery) {
+                  if (event.key !== 'Escape') return;
+                  if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
                     event.stopPropagation();
-                    setMemberQuery('');
+                    return;
                   }
+                  if (!memberQuery) return;
+                  event.stopPropagation();
+                  setMemberQuery('');
                 }}
               />
             </div>
