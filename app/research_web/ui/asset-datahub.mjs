@@ -6,6 +6,7 @@
  */
 
 import { overseasMarket } from './asset-format.mjs';
+import { finite } from './asset-indicators.mjs';
 import { executeDataTool } from './datahub-client.mjs';
 import { safeLog } from './core.mjs';
 
@@ -305,7 +306,8 @@ function indexSessionFields(symbol, row) {
 }
 
 /** Normalize get_stock_kline (history or sina_recent) rows into asset-chart OHLCV bars. */
-export function normalizeKlineRows(rawRows = [], symbol = '') {
+export function normalizeKlineRows(rawRows = [], symbol = '', provider = null) {
+  const guojinHK = provider === 'ext_gjresearch' && symbol.endsWith('.HK');
   const out = [];
   const preserveMissingVolume = overseasMarket(symbol) && detectAssetType(symbol) === 'index';
   for (const row of Array.isArray(rawRows) ? rawRows : []) {
@@ -314,6 +316,7 @@ export function normalizeKlineRows(rawRows = [], symbol = '') {
       const ids = [row.index_id, row.asset, row.code, row.symbol].map(normalizeAssetSymbol);
       if (ids.includes(symbol === 'NDX' ? 'NASDAQ' : 'NDX')) continue;
     }
+    if (guojinHK && row.asset && row.asset !== symbol) continue;
     const rawDate = row.date || row.day || row['时间'] || row['日期'] || '';
     const date = String(rawDate).slice(0, 10);
     const close = toNum(row.close ?? row['收盘']);
@@ -322,6 +325,7 @@ export function normalizeKlineRows(rawRows = [], symbol = '') {
     const high = toNum(row.high ?? row['最高']) ?? Math.max(open, close);
     const low = toNum(row.low ?? row['最低']) ?? Math.min(open, close);
     const volume = toNum(row.volume ?? row.vol ?? row['成交量']) ?? (preserveMissingVolume ? null : 0);
+    const reference = guojinHK ? finite(row.pre_close) : null;
     const amount = toNum(row.amount ?? row.turnover ?? row['成交额']) ?? null;
     out.push({
       asset: symbol === 'NASDAQ' || symbol === 'NDX' ? symbol : row.asset || symbol,
@@ -331,6 +335,7 @@ export function normalizeKlineRows(rawRows = [], symbol = '') {
       low,
       close,
       volume,
+      ...(reference > 0 ? { sessionReferenceClose: reference } : {}),
       ...(row.currency ? { currency: row.currency } : {}),
       ...(amount !== null ? { amount, turnover: amount } : {}),
       ...(row.turnover_rate_pct != null ? { turnover_rate_pct: toNum(row.turnover_rate_pct) } : {}),
@@ -1730,19 +1735,19 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
 
   async function readOverseasDaily(sym, start, options) {
     const res = await callTool('get_stock_kline', overseasDailyArgs(sym, start), options);
-    const bars = res.ok ? normalizeKlineRows(res.rows, sym) : [];
+    const bars = res.ok ? normalizeKlineRows(res.rows, sym, res.provider) : [];
     const last = bars.at(-1);
     if (!last) return { res, bars, quote: null };
-    const prev = bars.at(-2);
+    const yclose = last.sessionReferenceClose ?? bars.at(-2)?.close ?? null;
     const market = sym.endsWith('.HK') ? 'HK' : 'US';
-    const row = res.rows.find((item) => item?.name || item?.['简称']);
+    const row = res.rows.find((item) => (!item?.asset || item.asset === sym) && (item?.name || item?.['简称']));
     const quote = {
       ...last, asset: sym, market, currency: last.currency || null,
       volumeUnit: market === 'HK' && res.provider === 'ext_gjresearch' ? '股' : null,
       name: row?.name || row?.['简称'] || state.watchlistQuotes[sym]?.name || '',
-      price: last.close, yclose: prev?.close ?? null,
-      change: prev ? last.close - prev.close : null,
-      change_pct: prev?.close ? ((last.close - prev.close) / prev.close) * 100 : null,
+      price: last.close, yclose,
+      change: yclose !== null ? last.close - yclose : null,
+      change_pct: yclose ? ((last.close - yclose) / yclose) * 100 : null,
       _provider: res.provider, frequency: 'daily',
     };
     return { res, bars, quote };
@@ -3834,7 +3839,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         if ((!res.ok || !res.rows.length) && ticket === generation && !signal?.aborted) {
           res = await callTool('get_stock_kline', olderArgs, { scope: 'market', refresh: true, signal });
         }
-        incoming = res.ok ? normalizeKlineRows(res.rows, sym) : [];
+        incoming = res.ok ? normalizeKlineRows(res.rows, sym, res.provider) : [];
       }
       if (ticket !== generation || signal?.aborted) {
         entry.klineMeta = { ...(entry.klineMeta || {}), olderLoading: false };
@@ -3900,14 +3905,14 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       let bars = [];
       try {
         res = await callTool('get_stock_kline', historyArgs, { scope: 'market', refresh: false, signal });
-        bars = res.ok ? normalizeKlineRows(res.rows, sym) : [];
+        bars = res.ok ? normalizeKlineRows(res.rows, sym, res.provider) : [];
       } catch (firstErr) {
         if (signal?.aborted) throw firstErr;
         bars = [];
       }
       if (!bars.length && ticket === generation && !signal?.aborted) {
         res = await callTool('get_stock_kline', historyArgs, { scope: 'market', refresh: true, signal });
-        bars = res.ok ? normalizeKlineRows(res.rows, sym) : [];
+        bars = res.ok ? normalizeKlineRows(res.rows, sym, res.provider) : [];
       }
       if (ticket !== generation || signal?.aborted || !bars.length) return false;
       const meta = {

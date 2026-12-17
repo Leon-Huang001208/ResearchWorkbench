@@ -6268,6 +6268,7 @@ Functions:
 - `_query_factor_values`
 - `_query_cne6_risk`
 - `_query_ai_scores`
+- `_read_ai_scores`
 - `_query_gold_timing`
 - `_query_quant_papers`
 - `_execute_quant_sync`

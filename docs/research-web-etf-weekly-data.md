@@ -1,5 +1,7 @@
 # 华安 ETF 周报数据合同
 
+`score_hk` 的 `TRADE_DT` 是评分交易日，不能作为 ETF 持仓披露日，也不能用该评分补指数权重。
+
 `etf_reference` 的 `fund_weight` 为基金内比例，不映射为周报的指数成分权重或完整持仓。
 
 单轮知识 grant 只把认证用户批准的原件／截止／时间证据绑定到新研究首轮；会话命中继续返回 `historical_eligible=false` 与 `source_time_unknown`，不据 grant 自动认可历史可知或正式报告。周报仍核对自己的来源证据、冻结输入、供应商口径和质量门，不从普通 current 或新的单轮回执推定材料已获准采用。见[单轮资料合同](research-web-weknora.md#host-批准范围的单轮研究)。

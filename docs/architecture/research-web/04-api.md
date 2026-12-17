@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+`get_stock_kline` 的国金港股不复权日线沿用 `pre_close` 字段。浏览器按同一证券当日有效前收计算日涨跌，缺失时回退上一根收盘。未增加请求参数或接口。
+
 `POST /api/research/data/tools/get_index_constituents/execute` 的 `arguments.view` 新增 `retrospective` 和 `etf_reference`。两种视图都禁止正式回测。
 
 ## 本人后端的 PIT 读取

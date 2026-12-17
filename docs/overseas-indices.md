@@ -65,4 +65,8 @@
 
 国金实测恒指 2024-12-06 为 82 项，12-09 为 83 项。2024-12-31 国企 50 项、恒生综合 519 项，分别有 12、114 行后来修订。恒生科技 2026-11-30 的 30 项与当月官方月报数量相同，不能拿该月报证明 12 月的权重。
 
-`view=etf_reference` 必须显式指定基金。SP500 或 SPX.GI 对应 SPY、IVV、VOO，NDX.GI 对应 QQQ，DJI 或 DJI.GI 对应 DIA，RUT.GI 对应 IWM。OpenBB 的 Nasdaq 模型仅提供最多十项，`fund_weight` 为小数比例，`holdings_date` 未知。`pagination_complete` 仅表示这一小组记录已经读完，`complete_portfolio=false`。不填指数权重，不承诺全量或时效。首次 QQQ、SPY 产品子进程均超时。
+`view=etf_reference` 必须显式指定基金。SP500 或 SPX.GI 对应 SPY、IVV、VOO，NDX.GI 对应 QQQ，DJI 或 DJI.GI 对应 DIA，RUT.GI 对应 IWM。OpenBB 的 Nasdaq 模型仅提供最多十项，`fund_weight` 为小数比例，`holdings_date` 未知。`pagination_complete` 仅表示这一小组记录已经读完，`complete_portfolio=false`。不填指数权重，不承诺全量或时效。
+
+2026-12-18，Mac 开发预览 `94302a6b` 登录会话通过 HTTP `get_index_constituents` 复核。恒指 2024-12-06 分页 50+32，12-09 分页 50+33，去重后数量不变。12-09 有 2 行后修订。早于范围的 12-05 和正式权重查询均返回 `data_success=false`。
+
+首次 QQQ、SPY 产品子进程均超时。后续逐只强制刷新，SPY、QQQ、VOO、DIA 各返回 10 项，IVV、IWM 各 9 项。批量验证曾遇到 `datahub_busy` 和浏览器操作超时，单次成功不能保证持续可用。

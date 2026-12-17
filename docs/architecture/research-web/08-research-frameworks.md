@@ -1,5 +1,7 @@
 # 研究框架
 
+资产页国金港股的当日前收仅用于单日行情展示。研究框架需要跨期可比序列时，应另行验证公司行动和复权数据，不能把日线展示口径推广到周月收益。
+
 Goldar 读取管理基金多空持仓时要求对应字段存在。活图表规格缺失时保留异常路径，调用方应区分规格缺失和有效的空列表。
 
 > **2026-12-13 Track C Phase C2 逻辑模块活图表升级**：新增 `app/research_web/frameworks/live_charts.py` 并在 `FrameworkService` 提供非侵入式 `live_charts()` / `refresh_live_charts()`，将从 837 份 P0 深度研报抽取并验真的 `chart_spec.json` 绑定 Option-A 统一仓自动刷新，由 `finboard` 输出遵循 `UI_STANDARDS.md` Token 的自包含活图表看板；既有 11 项 `catalog()`/`data()` 契约、HTTP 路由与 `embeds/` 静态资产 SHA-256 清单保持 100% 不变。

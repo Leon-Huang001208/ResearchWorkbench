@@ -1,5 +1,7 @@
 # 研究协议、执行状态与恢复
 
+`get_stock_consensus` 的 `expect` 视图在提交前校验单个六位代码。参数错误应修正标的，静默时段则待数据源恢复后重试。
+
 DSH 仍有 48 个工具。`get_index_constituents` 的 `retrospective` 要求有效日期，`etf_reference` 要求匹配基金，执行端再次校验。
 
 > **2026-12-17 资产搜索**　资产搜索 `GET /api/research/assets/search` 默认跨市场、跨类型查询。`market` 和 `asset_type` 只筛选账户目录，OpenAPI 词表按路由描述参数，搜索不启动研究会话或 DSH 任务。
