@@ -451,6 +451,9 @@ async def _run_query(
             duration_ms=round((time.monotonic() - started) * 1000),
         )
         outcome = result.get("status", "unknown")
+        audit_source = result.get("provider") or result.get("source")
+        if outcome == "failed" and (not audit_source or audit_source == "auto"):
+            audit_source = _requested_source(body) or audit_source
         audit_extra: dict[str, Any] = {}
         if outcome == "failed":
             audit_extra["failure_code"] = _extract_audit_failure_code(result)
@@ -458,7 +461,7 @@ async def _run_query(
             "datahub",
             outcome,
             session_id=record["session_id"],
-            source=result.get("provider") or result.get("source"),
+            source=audit_source,
             capability=capability,
             duration_ms=record["duration_ms"],
             rows=result.get("row_count", 0),

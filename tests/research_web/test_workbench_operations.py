@@ -766,3 +766,110 @@ def test_workbench_audit_extracts_failure_code_from_limitations_and_attempts():
         )
         == "provider_error"
     )
+
+
+def test_operations_storage_cleanup_blocks_intermediate_symlinks_and_fails_closed(api, tmp_path):
+    client, service = api
+    root = service.store.root
+
+    # 1. Intermediate symlink escape: sessions/<sid>/inputs -> external_dir/datasets/victim
+    ext_dir = tmp_path.parent / f"external-victim-{int(time.time() * 1000)}"
+    victim_file = ext_dir / "datasets" / "ds-victim" / "secret.json"
+    victim_file.parent.mkdir(parents=True, exist_ok=True)
+    victim_file.write_text('{"keep": true}', encoding="utf-8")
+
+    sid = client.post("/api/research/sessions", json={"title": "链接测试"}).json()["id"]
+    sess_dir = root / "sessions" / sid
+    inputs_path = sess_dir / "inputs"
+    if inputs_path.exists():
+        import shutil
+
+        shutil.rmtree(inputs_path)
+    inputs_path.symlink_to(ext_dir)
+
+    # 2. Protected dsh-source & workflow catalog.json + active workflow run + corrupt catalog fail-closed
+    dsh_file = root.parent / "dsh-source" / "index.js"
+    dsh_file.parent.mkdir(parents=True, exist_ok=True)
+    dsh_file.write_text("console.log('keep');", encoding="utf-8")
+
+    wf_root = root / "report-workflows"
+    run_active = wf_root / "runs" / "run-active-1" / "draft.pdf"
+    run_active.parent.mkdir(parents=True, exist_ok=True)
+    run_active.write_bytes(b"running-pdf")
+    run_done = wf_root / "runs" / "run-done-2" / "done.pdf"
+    run_done.parent.mkdir(parents=True, exist_ok=True)
+    run_done.write_bytes(b"done-pdf")
+
+    # Mark run-active-1 as running in report_workflows catalog
+    manager = service.report_workflows
+    with manager.catalog._exclusive():
+        manager.catalog.data.setdefault("runs", {})["run-active-1"] = {
+            "id": "run-active-1",
+            "workflow_id": "weekly",
+            "status": "running",
+        }
+        manager.catalog.data["runs"]["run-done-2"] = {
+            "id": "run-done-2",
+            "workflow_id": "weekly",
+            "status": "completed",
+        }
+        manager.catalog._save()
+
+    # Invalid min_log_age_hours rejected cleanly (400)
+    bad_age = client.get("/api/research/operations/storage?include_items=true&min_log_age_hours=99")
+    assert bad_age.status_code == 400
+
+    # Intermediate symlink dataset must NOT appear; active run must NOT appear; completed run DOES appear
+    res = client.get("/api/research/operations/storage?include_items=true")
+    assert res.status_code == 200, res.text
+    groups = {g["id"]: g for g in res.json()["cleanup_groups"]}
+    assert all("ds-victim" not in item["id"] for item in groups["datasets"]["items"])
+    wf_ids = {item["id"] for item in groups["report_workflow_history"]["items"]}
+    assert "report_workflow_history:run:run-active-1" not in wf_ids
+    assert "report_workflow_history:run:run-done-2" in wf_ids
+
+    # dry_run=True reports reclaimable bytes without deleting anything
+    dry = client.post(
+        "/api/research/operations/storage/cleanup",
+        json={"categories": ["report_workflow_history"], "dry_run": True},
+        headers={"X-Research-User-Action": "?1"},
+    )
+    assert dry.status_code == 200, dry.text
+    assert dry.json()["dry_run"] is True
+    assert dry.json()["removed_files"] == 1
+    assert run_done.exists()
+
+    # Corrupt workflow catalog.json -> fail-closed: neither active nor done runs are listed or deleted
+    catalog_json = wf_root / "catalog.json"
+    catalog_json.write_text("{corrupt json", encoding="utf-8")
+    res_corrupt = client.get("/api/research/operations/storage?include_items=true")
+    assert res_corrupt.status_code == 200, res_corrupt.text
+    corrupt_wf_ids = {
+        item["id"]
+        for item in {g["id"]: g for g in res_corrupt.json()["cleanup_groups"]}[
+            "report_workflow_history"
+        ]["items"]
+    }
+    assert "report_workflow_history:run:run-active-1" not in corrupt_wf_ids
+    assert "report_workflow_history:run:run-done-2" not in corrupt_wf_ids
+
+    # Attempt cleanup while catalog is corrupt and against victim symlink
+    clean_corrupt = client.post(
+        "/api/research/operations/storage/cleanup",
+        json={
+            "categories": ["datasets", "report_workflow_history"],
+            "item_ids": [
+                f"datasets:{sid}:ds-victim",
+                "report_workflow_history:run:run-active-1",
+                "report_workflow_history:run:run-done-2",
+            ],
+        },
+        headers={"X-Research-User-Action": "?1"},
+    )
+    assert clean_corrupt.status_code == 200, clean_corrupt.text
+    assert clean_corrupt.json()["removed_files"] == 0
+    assert victim_file.exists()
+    assert run_active.exists()
+    assert run_done.exists()
+    assert dsh_file.exists()
+    assert catalog_json.exists()

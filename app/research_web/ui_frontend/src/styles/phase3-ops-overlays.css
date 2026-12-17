@@ -1700,8 +1700,14 @@
   cursor: not-allowed;
 }
 
+@keyframes rwb-ops-cleanup-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .rwb-ops-cleanup-spin {
-  animation: rwb-spin 850ms linear infinite;
+  animation: rwb-ops-cleanup-rotate 850ms linear infinite;
 }
 
 /* Progress Workspace */

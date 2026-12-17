@@ -1629,8 +1629,16 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
       const groups = Array.isArray(body?.cleanup_groups) ? body.cleanup_groups : [];
       setCleanupGroups(groups);
       if (options?.preserveNonLogSelection) {
+        const validIdsByGroup = new Map(
+          groups.map((g) => [g.id, new Set(g.items.map((entry) => entry.id))]),
+        );
         setSelectedCategories((prev) => {
           const next = { ...prev };
+          for (const g of groups) {
+            if (g.item_count <= 0) {
+              next[g.id] = false;
+            }
+          }
           const oldLogsGroup = groups.find((g) => g.id === 'old_logs');
           if (oldLogsGroup) {
             next.old_logs = Boolean(oldLogsGroup.default_selected && oldLogsGroup.item_count > 0);
@@ -1638,8 +1646,21 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
           return next;
         });
         setSelectedItemsByGroup((prev) => {
-          const next = { ...prev };
-          delete next.old_logs;
+          const next: Record<string, Record<string, boolean>> = {};
+          for (const [gid, pickedMap] of Object.entries(prev)) {
+            if (gid === 'old_logs') continue;
+            const validIds = validIdsByGroup.get(gid as CleanableCategoryId);
+            if (!validIds) continue;
+            const pruned: Record<string, boolean> = {};
+            for (const [itemId, checked] of Object.entries(pickedMap)) {
+              if (checked && validIds.has(itemId)) {
+                pruned[itemId] = true;
+              }
+            }
+            if (Object.keys(pruned).length > 0) {
+              next[gid] = pruned;
+            }
+          }
           return next;
         });
       } else {
@@ -1668,6 +1689,7 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
     if (cleanupConfirming) {
       cleanupPreviewAbortRef.current?.abort();
       cleanupPreviewAbortRef.current = null;
+      setCleanupLoading(false);
       setCleanupConfirming(false);
       return;
     }
@@ -1740,22 +1762,23 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
       setSelectedItemsByGroup((prev) => ({ ...prev, [group.id]: nextMap }));
       return;
     }
-    setSelectedItemsByGroup((prev) => {
-      const current = { ...(prev[group.id] || {}) };
-      if (current[itemId]) {
-        delete current[itemId];
-      } else {
-        current[itemId] = true;
-      }
-      const checkedCount = group.items.filter((entry) => current[entry.id]).length;
-      if (checkedCount === group.items.length && group.truncated_count === 0) {
-        setSelectedCategories((cats) => ({ ...cats, [group.id]: true }));
+    const current = { ...(selectedItemsByGroup[group.id] || {}) };
+    if (current[itemId]) {
+      delete current[itemId];
+    } else {
+      current[itemId] = true;
+    }
+    const checkedCount = group.items.filter((entry) => current[entry.id]).length;
+    if (checkedCount === group.items.length && group.truncated_count === 0) {
+      setSelectedCategories((cats) => ({ ...cats, [group.id]: true }));
+      setSelectedItemsByGroup((prev) => {
         const cleaned = { ...prev };
         delete cleaned[group.id];
         return cleaned;
-      }
-      return { ...prev, [group.id]: current };
-    });
+      });
+      return;
+    }
+    setSelectedItemsByGroup((prev) => ({ ...prev, [group.id]: current }));
   };
 
   const selectionSummary = cleanupGroups.reduce(
@@ -1797,8 +1820,8 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
         categoriesToClean.push(group.id);
       } else {
         const picked = selectedItemsByGroup[group.id] || {};
-        for (const [id, checked] of Object.entries(picked)) {
-          if (checked) itemIdsToClean.push(id);
+        for (const entry of group.items) {
+          if (picked[entry.id]) itemIdsToClean.push(entry.id);
         }
       }
     }
@@ -2570,6 +2593,7 @@ function OperationsSection({ props }: { props: OperationsWorkspaceProps }) {
                       onClick={() => {
                         cleanupPreviewAbortRef.current?.abort();
                         cleanupPreviewAbortRef.current = null;
+                        setCleanupLoading(false);
                         setCleanupConfirming(false);
                       }}
                     >

@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import time
 from collections import Counter, defaultdict
@@ -21,6 +22,7 @@ from core.observability import get_logger
 
 from .client import RuntimeFailure
 from .projection import project
+from .report_workflows.models import WorkflowError
 from .store import StoreError
 
 log = get_logger(__name__)
@@ -493,16 +495,34 @@ _CLEANABLE_CATEGORY_SPECS: tuple[tuple[str, str, str, str, bool], ...] = (
 _SAFE_DEFAULT_CATEGORIES = frozenset({"old_logs", "market_cache", "calendar_cache"})
 
 
+def _has_symlink_between(anchor: Path, target: Path) -> bool:
+    """Return True if anchor, target, or any intermediate path component is a symlink."""
+    if anchor.is_symlink() or target.is_symlink():
+        return True
+    try:
+        rel = target.relative_to(anchor)
+    except ValueError:
+        return True
+    current = anchor
+    for part in rel.parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
 def _measure_entry_no_symlinks(path: Path) -> tuple[int, int, float]:
     """Measure non-symlink regular files under path without ever traversing symlinks."""
-    if path.is_symlink():
-        return 0, 0, 0.0
     try:
-        st = path.stat()
+        st = path.lstat()
     except OSError:
         return 0, 0, 0.0
-    if not path.is_dir():
+    if stat.S_ISLNK(st.st_mode):
+        return 0, 0, 0.0
+    if stat.S_ISREG(st.st_mode):
         return 1, st.st_size, st.st_mtime
+    if not stat.S_ISDIR(st.st_mode):
+        return 0, 0, 0.0
     files = 0
     total_bytes = 0
     latest_mtime = st.st_mtime
@@ -519,6 +539,8 @@ def _measure_entry_no_symlinks(path: Path) -> tuple[int, int, float]:
                             stack.append(Path(entry.path))
                         elif entry.is_file(follow_symlinks=False):
                             est = entry.stat(follow_symlinks=False)
+                            if not stat.S_ISREG(est.st_mode):
+                                continue
                             files += 1
                             total_bytes += est.st_size
                             latest_mtime = max(latest_mtime, est.st_mtime)
@@ -555,11 +577,19 @@ def _read_dataset_manifest_meta(dataset_dir: Path) -> tuple[str | None, str | No
         return None, None
 
 
+def _snapshot_active_session_ids(service) -> frozenset[str]:
+    running_map = getattr(service, "running", None)
+    if not isinstance(running_map, dict):
+        return frozenset()
+    return frozenset(sid for sid, is_running in list(running_map.items()) if is_running is True)
+
+
 def _collect_cleanable_catalog(
     service,
     *,
     min_log_age_hours: int = 24,
     include_caution: bool = True,
+    active_session_ids: frozenset[str] | None = None,
     now: float | None = None,
 ) -> tuple[dict[str, dict], dict[str, list[dict]], int]:
     """Enumerate strictly allowlisted cleanable items across 6 categories without symlinks."""
@@ -669,9 +699,13 @@ def _collect_cleanable_catalog(
 
     # 4. Historical DataHub dataset snapshots under non-running sessions
     sessions_dir = root / "sessions"
-    running_map = getattr(service, "running", None) or {}
-    active_sids = {sid for sid, is_running in running_map.items() if is_running is True}
-    sessions_index = (getattr(service.store, "data", None) or {}).get("sessions", {})
+    active_sids = (
+        active_session_ids
+        if active_session_ids is not None
+        else _snapshot_active_session_ids(service)
+    )
+    raw_sessions = (getattr(service.store, "data", None) or {}).get("sessions", {})
+    sessions_index = dict(list(raw_sessions.items())) if isinstance(raw_sessions, dict) else {}
     if sessions_dir.exists() and not sessions_dir.is_symlink() and sessions_dir.is_dir():
         try:
             with os.scandir(sessions_dir) as s_entries:
@@ -682,8 +716,20 @@ def _collect_cleanable_catalog(
                         sid = s_entry.name
                         if sid in active_sids:
                             continue
-                        ds_root = Path(s_entry.path) / "inputs" / "datasets"
-                        if not ds_root.exists() or ds_root.is_symlink() or not ds_root.is_dir():
+                        inputs_dir = Path(s_entry.path) / "inputs"
+                        if (
+                            not inputs_dir.exists()
+                            or inputs_dir.is_symlink()
+                            or not inputs_dir.is_dir()
+                        ):
+                            continue
+                        ds_root = inputs_dir / "datasets"
+                        if (
+                            not ds_root.exists()
+                            or ds_root.is_symlink()
+                            or not ds_root.is_dir()
+                            or _has_symlink_between(root, ds_root)
+                        ):
                             continue
                         session_row = (
                             sessions_index.get(sid) if isinstance(sessions_index, dict) else None
@@ -703,6 +749,8 @@ def _collect_cleanable_catalog(
                                         continue
                                     did = d_entry.name
                                     d_path = Path(d_entry.path)
+                                    if _has_symlink_between(root, d_path):
+                                        continue
                                     files, size, mtime = _measure_entry_no_symlinks(d_path)
                                     if files <= 0:
                                         continue
@@ -720,6 +768,7 @@ def _collect_cleanable_catalog(
                                         {
                                             "id": f"datasets:{sid}:{did}",
                                             "category": "datasets",
+                                            "session_id": sid,
                                             "label": label,
                                             "meta": " · ".join(meta_parts),
                                             "bytes": size,
@@ -727,6 +776,7 @@ def _collect_cleanable_catalog(
                                             "modified_at": mtime,
                                             "path": d_path,
                                             "allowed_root": ds_root,
+                                            "anchor_root": root,
                                             "is_dir": True,
                                         }
                                     )
@@ -746,11 +796,12 @@ def _collect_cleanable_catalog(
     if wf_root.exists() and not wf_root.is_symlink() and wf_root.is_dir():
         active_run_ids: set[str] = set()
         run_wf_names: dict[str, str] = {}
+        workflow_runs_safe = True
         manager = getattr(service, "report_workflows", None)
         if manager is not None:
             try:
                 with manager.catalog._exclusive():
-                    for rid, row in (manager.catalog.data.get("runs") or {}).items():
+                    for rid, row in list((manager.catalog.data.get("runs") or {}).items()):
                         if not isinstance(row, dict):
                             continue
                         if row.get("status") in {
@@ -763,11 +814,18 @@ def _collect_cleanable_catalog(
                         wf_id = str(row.get("workflow_id") or "").strip()
                         if wf_id:
                             run_wf_names[str(rid)] = wf_id
-            except (OSError, ValueError, TypeError, AttributeError):
+            except (StoreError, WorkflowError, OSError, ValueError, TypeError, AttributeError):
+                workflow_runs_safe = False
                 log.warning("operations_storage_workflow_catalog_unavailable")
 
         runs_dir = wf_root / "runs"
-        if runs_dir.exists() and not runs_dir.is_symlink() and runs_dir.is_dir():
+        if (
+            workflow_runs_safe
+            and runs_dir.exists()
+            and not runs_dir.is_symlink()
+            and runs_dir.is_dir()
+            and not _has_symlink_between(root, runs_dir)
+        ):
             try:
                 with os.scandir(runs_dir) as r_entries:
                     for r_entry in r_entries:
@@ -913,38 +971,91 @@ def _collect_cleanable_catalog(
     return items_by_id, grouped, skipped_active_logs
 
 
-def _safe_delete_entry(path: Path, allowed_root: Path, *, is_dir: bool) -> tuple[int, int]:
-    """Delete a verified non-symlink file or directory strictly inside allowed_root."""
-    if allowed_root.is_symlink() or not allowed_root.exists() or path.is_symlink():
-        return 0, 0
-    try:
-        resolved_root = allowed_root.resolve()
-        resolved_path = path.resolve()
-    except OSError:
-        return 0, 0
-    if resolved_path == resolved_root or not resolved_path.is_relative_to(resolved_root):
-        return 0, 0
-
-    if not is_dir:
-        try:
-            if path.is_symlink() or not path.is_file():
-                return 0, 0
-            size = path.stat().st_size
-            path.unlink()
-            return 1, size
-        except OSError as exc:
-            log.warning("operations_storage_cleanup_unlink_failed", error_type=type(exc).__name__)
-            return 0, 0
-
-    if not path.is_dir():
-        return 0, 0
+def _unlink_tree_no_follow(dir_path: Path) -> tuple[int, int]:
+    """Delete regular non-symlink files inside dir_path using O_NOFOLLOW + dir_fd where available."""
+    o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+    o_directory = getattr(os, "O_DIRECTORY", 0)
     removed_files = 0
     reclaimed_bytes = 0
+
+    def _walk_fd(dir_fd: int) -> None:
+        nonlocal removed_files, reclaimed_bytes
+        entries_list: list[tuple[str, bool]] = []
+        with os.scandir(dir_fd) as entries:
+            for entry in entries:
+                try:
+                    if entry.is_symlink():
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        entries_list.append((entry.name, True))
+                    elif entry.is_file(follow_symlinks=False):
+                        est = os.stat(entry.name, dir_fd=dir_fd, follow_symlinks=False)
+                        if not stat.S_ISREG(est.st_mode):
+                            continue
+                        os.unlink(entry.name, dir_fd=dir_fd)
+                        removed_files += 1
+                        reclaimed_bytes += est.st_size
+                except OSError as exc:
+                    log.warning(
+                        "operations_storage_cleanup_unlink_failed",
+                        error_type=type(exc).__name__,
+                    )
+        for name, _is_sub in entries_list:
+            sub_fd = None
+            try:
+                sub_fd = os.open(name, os.O_RDONLY | o_directory | o_nofollow, dir_fd=dir_fd)
+                _walk_fd(sub_fd)
+            except OSError as exc:
+                log.warning(
+                    "operations_storage_cleanup_scan_partial",
+                    error_type=type(exc).__name__,
+                )
+            finally:
+                if sub_fd is not None:
+                    os.close(sub_fd)
+            try:
+                os.rmdir(name, dir_fd=dir_fd)
+            except OSError:
+                continue
+
+    if (
+        o_nofollow
+        and o_directory
+        and hasattr(os, "supports_dir_fd")
+        and os.open in os.supports_dir_fd
+    ):
+        root_fd = None
+        try:
+            root_fd = os.open(str(dir_path), os.O_RDONLY | o_directory | o_nofollow)
+            _walk_fd(root_fd)
+        except OSError as exc:
+            log.warning(
+                "operations_storage_cleanup_scan_partial",
+                error_type=type(exc).__name__,
+            )
+            return removed_files, reclaimed_bytes
+        finally:
+            if root_fd is not None:
+                os.close(root_fd)
+        try:
+            if not dir_path.is_symlink() and dir_path.is_dir():
+                dir_path.rmdir()
+        except OSError:
+            pass
+        return removed_files, reclaimed_bytes
+
+    # Portable fallback (e.g., Windows without O_NOFOLLOW/dir_fd)
     dirs_to_remove: list[Path] = []
-    stack = [path]
+    stack = [dir_path]
+    resolved_base = dir_path.resolve()
     while stack:
         current = stack.pop()
         if current.is_symlink():
+            continue
+        try:
+            if not current.resolve().is_relative_to(resolved_base):
+                continue
+        except OSError:
             continue
         dirs_to_remove.append(current)
         try:
@@ -957,10 +1068,12 @@ def _safe_delete_entry(path: Path, allowed_root: Path, *, is_dir: bool) -> tuple
                         if entry.is_dir(follow_symlinks=False):
                             stack.append(ep)
                         elif entry.is_file(follow_symlinks=False):
-                            size = entry.stat(follow_symlinks=False).st_size
+                            est = entry.stat(follow_symlinks=False)
+                            if not stat.S_ISREG(est.st_mode):
+                                continue
                             ep.unlink()
                             removed_files += 1
-                            reclaimed_bytes += size
+                            reclaimed_bytes += est.st_size
                     except OSError as exc:
                         log.warning(
                             "operations_storage_cleanup_unlink_failed",
@@ -968,7 +1081,6 @@ def _safe_delete_entry(path: Path, allowed_root: Path, *, is_dir: bool) -> tuple
                         )
         except OSError as exc:
             log.warning("operations_storage_cleanup_scan_partial", error_type=type(exc).__name__)
-
     for directory in reversed(dirs_to_remove):
         try:
             if not directory.is_symlink() and directory.is_dir():
@@ -978,6 +1090,56 @@ def _safe_delete_entry(path: Path, allowed_root: Path, *, is_dir: bool) -> tuple
     return removed_files, reclaimed_bytes
 
 
+def _safe_delete_entry(
+    path: Path,
+    allowed_root: Path,
+    *,
+    anchor_root: Path | None = None,
+    is_dir: bool,
+) -> tuple[int, int]:
+    """Delete a verified non-symlink file or directory strictly inside allowed_root and anchor."""
+    anchor = anchor_root or allowed_root
+    if (
+        anchor.is_symlink()
+        or not anchor.exists()
+        or allowed_root.is_symlink()
+        or not allowed_root.exists()
+        or path.is_symlink()
+        or _has_symlink_between(anchor, allowed_root)
+        or _has_symlink_between(anchor, path)
+    ):
+        return 0, 0
+    try:
+        resolved_anchor = anchor.resolve()
+        resolved_root = allowed_root.resolve()
+        resolved_path = path.resolve()
+    except OSError:
+        return 0, 0
+    if not resolved_root.is_relative_to(resolved_anchor):
+        return 0, 0
+    if resolved_path == resolved_root or not resolved_path.is_relative_to(resolved_root):
+        return 0, 0
+
+    if not is_dir:
+        try:
+            st = path.lstat()
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                return 0, 0
+            path.unlink()
+            return 1, st.st_size
+        except OSError as exc:
+            log.warning("operations_storage_cleanup_unlink_failed", error_type=type(exc).__name__)
+            return 0, 0
+
+    try:
+        st = path.lstat()
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            return 0, 0
+    except OSError:
+        return 0, 0
+    return _unlink_tree_no_follow(path)
+
+
 def cleanup_storage(
     service,
     *,
@@ -985,12 +1147,14 @@ def cleanup_storage(
     categories: list[CleanableCategoryId] | None = None,
     item_ids: list[str] | None = None,
     min_log_age_hours: int = 24,
+    active_session_ids: frozenset[str] | None = None,
     dry_run: bool = False,
 ) -> dict:
     items_by_id, grouped, skipped_active_logs = _collect_cleanable_catalog(
         service,
         min_log_age_hours=min_log_age_hours,
         include_caution=categories is not None or item_ids is not None,
+        active_session_ids=active_session_ids,
     )
 
     selected_ids: list[str] = []
@@ -1028,17 +1192,28 @@ def cleanup_storage(
     removed_files = 0
     removed_items = 0
     cleaned_cats: dict[str, int] = defaultdict(int)
+    root = service.store.root
+    logs_anchor = root.parent / "logs"
     for eid in selected_ids:
         entry = items_by_id[eid]
         cid = entry["category"]
+        if cid == "datasets":
+            sid = entry.get("session_id")
+            if sid and (getattr(service, "running", None) or {}).get(sid) is True:
+                rejected_item_ids_count += 1
+                continue
         if dry_run:
             reclaimed_bytes += entry["bytes"]
             removed_files += entry["files"]
             removed_items += 1
             cleaned_cats[cid] += entry["bytes"]
             continue
+        anchor = entry.get("anchor_root") or (logs_anchor if cid == "old_logs" else root)
         cnt, size = _safe_delete_entry(
-            entry["path"], entry["allowed_root"], is_dir=bool(entry["is_dir"])
+            entry["path"],
+            entry["allowed_root"],
+            anchor_root=anchor,
+            is_dir=bool(entry["is_dir"]),
         )
         if cnt > 0:
             removed_files += cnt
@@ -1069,7 +1244,11 @@ def cleanup_storage(
         "skipped_active_logs": skipped_active_logs,
         "rejected_item_ids_count": rejected_item_ids_count,
         "categories_cleaned": dict(cleaned_cats),
-        "storage": storage_projection(service, min_log_age_hours=min_log_age_hours),
+        "storage": storage_projection(
+            service,
+            min_log_age_hours=min_log_age_hours,
+            active_session_ids=active_session_ids,
+        ),
     }
 
 
@@ -1113,6 +1292,7 @@ def storage_projection(
     *,
     include_items: bool = False,
     min_log_age_hours: int = 24,
+    active_session_ids: frozenset[str] | None = None,
 ):
     root = service.store.root
     sessions = root / "sessions"
@@ -1139,6 +1319,7 @@ def storage_projection(
         service,
         min_log_age_hours=min_log_age_hours,
         include_caution=include_items,
+        active_session_ids=active_session_ids,
     )
     safe_entries = [item for cid in _SAFE_DEFAULT_CATEGORIES for item in grouped.get(cid, [])]
     result = {
@@ -1213,11 +1394,14 @@ async def storage(
 ):
     if min_log_age_hours not in _ALLOWED_LOG_AGE_HOURS:
         raise StoreError("日志保留阈值仅支持 24、168 或 720 小时")
+    service = request.app.state.research
+    active_sids = _snapshot_active_session_ids(service)
     return await asyncio.to_thread(
         storage_projection,
-        request.app.state.research,
+        service,
         include_items=include_items,
         min_log_age_hours=min_log_age_hours,
+        active_session_ids=active_sids,
     )
 
 
@@ -1245,13 +1429,16 @@ async def storage_cleanup(
             status_code=403,
         )
     req = payload or StorageCleanupRequest()
+    service = request.app.state.research
+    active_sids = _snapshot_active_session_ids(service)
     return await asyncio.to_thread(
         cleanup_storage,
-        request.app.state.research,
+        service,
         scope=req.scope,
         categories=req.categories,
         item_ids=req.item_ids,
         min_log_age_hours=req.min_log_age_hours,
+        active_session_ids=active_sids,
         dry_run=req.dry_run,
     )
 
