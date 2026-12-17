@@ -436,6 +436,28 @@ test('createAssetDataHubController fetches watchlist quotes strictly sequentiall
   assert.equal(Object.keys(controller.state.watchlistQuotes).length, 3);
 });
 
+test('returning to an in-flight preview after a cached selection restores the requested chart', async () => {
+  const pending = Promise.withResolvers();
+  let calls = 0;
+  const quote = (close) => ({
+    data_success: true, status: 'complete', provider: 'tinysoft',
+    rows: [{ date: '2026-12-04', open: close, high: close, low: close, close, volume: 1000 }],
+  });
+  const controller = createAssetDataHubController({
+    api: { request: async () => ++calls === 1 ? quote(10) : pending.promise },
+    onChange: () => {},
+  });
+  await controller.loadPreviewKline('600000.SH');
+  const first = controller.loadPreviewKline('600519.SH');
+  await controller.loadPreviewKline('600000.SH');
+  const back = controller.loadPreviewKline('600519.SH');
+  pending.resolve(quote(1525));
+  await Promise.all([first, back]);
+  assert.equal(calls, 2);
+  assert.equal(controller.state.previewSymbol, '600519.SH');
+  assert.equal(controller.state.previewBars[0].close, 1525);
+});
+
 test('createAssetDataHubController deduplicates concurrent loadPreviewKline calls and prevents render loops', async () => {
   let klineCalls = 0;
   let changeEvents = 0;
