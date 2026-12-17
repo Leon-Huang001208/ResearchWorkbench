@@ -1369,3 +1369,47 @@ test('stock core & research load F10 operations and sell-side consensus views, p
   const html = renderWindRailBodyHtml(vm, { isDual: true });
   assert.ok(html.includes('一致预期') && html.includes('98.50') && html.includes('26E') && html.includes('291亿'));
 });
+
+test('overseas annual income detail recovers a busy summary without losing statement revisions', async () => {
+  const rows = [
+    { period_ending: '2026-09-26', total_revenue: 0, net_income: 12 },
+    { period_ending: '2026-09-26', total_revenue: 90 },
+  ];
+  let calls = 0;
+  const api = { async request(path) {
+    if (!path.includes('/get_stock_financials/')) return { rows: [] };
+    if (++calls === 1) throw new Error('busy');
+    return { rows, provider: 'openbb', as_of: '2026-12-16', status: 'complete' };
+  } };
+  const hub = createAssetDataHubController({ api, onChange() {} });
+  await hub.activate({ asset: 'AAPL.US', assetType: 'stock', assetView: 'overview' });
+  assert.equal(hub.state.data.errors.financials, 'busy');
+  await hub.loadTopic('statement:income_statement:quarter');
+  await hub.loadTopic('statement:balance_sheet:annual');
+  assert.equal(hub.state.data.errors.financials, 'busy');
+  assert.equal(hub.state.data.financials.length, 0);
+  const topic = 'statement:income_statement:annual';
+  await hub.loadTopic(topic);
+  const dh = hub.state.data;
+  assert.equal(dh.errors.financials, undefined);
+  assert.deepEqual(dh.statements[topic].rows, rows);
+  assert.deepEqual(dh.financials, [{ ...rows[0], overseasAnnual: true, report_date: '2026-09-26', revenue: 0, net_profit: 12 }]);
+  assert.deepEqual(dh.financialsMeta, { provider: 'openbb', asOf: '2026-12-16', status: 'complete' });
+  assert.equal(calls, 4);
+});
+
+test('late Hong Kong overview failure cannot overwrite recovered annual income', async () => {
+  let rejectOverview;
+  const api = { async request(path) {
+    if (!path.includes('/get_stock_financials/')) return { rows: [] };
+    if (!rejectOverview) return new Promise((_, reject) => { rejectOverview = reject; });
+    return { rows: [{ report_period: '2026-03-31', TOT_OPER_REV: 23, NP_BELONGTO_COMMONSH: 1 }] };
+  } };
+  const hub = createAssetDataHubController({ api, onChange() {} });
+  const overview = hub.activate({ asset: '09988.HK', assetType: 'stock', assetView: 'overview' });
+  await hub.loadTopic('statement:income_statement:annual');
+  rejectOverview(new Error('late timeout'));
+  await overview;
+  assert.equal(hub.state.data.errors.financials, undefined);
+  assert.equal(hub.state.data.financials[0].revenue, 23);
+});
