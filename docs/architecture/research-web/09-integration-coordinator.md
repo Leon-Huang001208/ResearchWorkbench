@@ -1,5 +1,7 @@
 # 统一集成协调器
 
+国金港股资料与财报由来源适配器统一校验证券状态。直接输入代码也执行校验，历史日线仍按证券代码与日期查询。
+
 四个入口共用 `get_quant_portfolios_signals`。仅 `ai_scores` 的 `score_hk` 在绑定 SQL 参数时转换港股补位零，协调器继续按账号选择授权连接。
 
 `get_index_constituents` 由视图决定来源。仅 `etf_reference` 路由到 OpenBB，指数请求失败不触发基金查询。

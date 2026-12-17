@@ -101,3 +101,7 @@ Apple 10-Q 单季收入 `RevenueFromContractWithCustomerExcludingAssessedTax` �
 `query_external_dataset` 查询 `hk_eq_daily_price`，按 `STOCK_CODE` 和 `TRADE_DATE` 对照 `get_stock_kline` 显式国金不复权日线。2026-12-10 至 16 日，腾讯 `hk0700`、阿里 `hk9988` 各 5 日。开高低收、前收、股数、币种、成交额（原值乘 1000）十行均一致。两条路径共用国金，仅验证转换。
 
 腾讯 `COMP_CODE=08R9CCC31E` 单条件读取，按公司、期末、公告日、报告类型、报表类型、币种和所列字段对照最近两个年度。资产负债表原表 144 行，`TOT_ASSETS` 覆盖 10/10 行。指标原表 114 行，`CURRENT_RATIO` 覆盖 2/2 行。利润表和现金流原表各截至 200 行且提示 `remaining_provider_pages`，`TOT_OPER_REV` 和 `NET_CASH_FLOWS_OPER_ACT` 各匹配 3/5 行。其余未核，金额单位未独立验证。追加报告类型条件或利润表期末条件返回 `gjresearch_tool_failed`，工具顶层 `limit` 返回 HTTP 400。不能由此推断记录缺失或权限被撤销。
+
+后续保留公司代码条件，加 `ANNOUNCE_DATE >= 20250101`，批量 100。利润表 32 行、现金流量表 24 行，均无剩余分页提示，按上述键分别匹配 5/5。四组合计 22/22，仅证明同源转换一致，未独立核实金额单位及历史可见性。
+
+开发页直达 `99999.HK` 曾误显示财务摘要。国金 `hk99999` 名称为非现金分派，`STATUS` 为空，虽有 `COMP_CODE` 也应排除。`hk0700`、`hk9988` 均为 `ORD`、状态 `101001000`、临时标志 `0`，无退市日期。
