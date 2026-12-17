@@ -1,5 +1,7 @@
 # Research Web Native / Docker 安装与运行
 
+> **2026-12-18 统一 `rwb` 本地数据桥客户端与单目录收口（v2.6.0）**：普通用户电脑上的轻量数据桥统一使用 `rwb` 命令与单目录 `<RWB_HOME>`（默认 `~/.rwb`，Windows 系统盘余量 `< 5 GB` 自动推荐 `D:\rwb`，兼容老路径 `~/.rwb-bridge` 与 `~/.rwb-bridge.env`），支持一行鉴权安装（`GET /api/server/data-bridge/install.sh` / `install.ps1`）、SHA-256 不可变版本槽位升级与自动回滚（`rwb update` / `rwb rollback`）、`.deps-fingerprint` 增量补包、脱敏诊断导出（`rwb doctor --export`）、目录迁移（`rwb move`）、`rwb config` 本机空间偏好与完整卸载（`rwb uninstall`）；完整本地仓库版 `./rwb` 新增 `rwb bridge <子命令>` 透传且安装脚本自动避让完整版 `rwb`（保留 `rwb-bridge` 别名）。本次不新增产品 Python/Node 依赖，`requirements/web.in`、`requirements/web.lock`、`scripts/setup_web.py` 与三公开 Web 安装入口保持不变。
+
 > **2026-12-17 显式 HTTPS PyPI 镜像支持（`--pip-index-url`）**：Native 安装入口 `./setup-web.sh`、`setup-web.cmd` 与 `scripts/setup_web.py` 支持显式传入 `--pip-index-url <https-url>`（例如 `--pip-index-url https://pypi.tuna.tsinghua.edu.cn/simple`）以缓解国内直连 PyPI 超时；仅接受无内嵌凭据、无 query/fragment 的 `https://` 地址，且始终强制 `requirements/web.lock` 的 `--require-hashes` SHA256 校验与离线 `cjpy` `--no-index` 安装，不改变默认 `https://pypi.org/simple` 或 Docker 安装路径（Docker 模式显式拒绝该参数）。
 
 ## 历史研究的安装边界
