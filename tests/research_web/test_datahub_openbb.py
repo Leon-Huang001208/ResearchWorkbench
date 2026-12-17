@@ -363,6 +363,40 @@ def test_etf_reference_is_explicit_and_has_no_index_weights():
             business_query("get_index_constituents", {**args, **override})
     with pytest.raises(ProviderError):
         providers_openbb.validate(q.model_copy(update={"purpose": "backtest"}))
+    output.results[1].weight = 0.95
+    with pytest.raises(ProviderError, match="vendor_schema_invalid"):
+        providers_openbb._etf_reference(params, output)
+    output.results[1].weight = None
     output.results[0].weight = 8
     with pytest.raises(ProviderError):
         providers_openbb._etf_reference(params, output)
+
+
+@pytest.mark.asyncio
+async def test_etf_reference_broker_snapshot_is_scoped_to_session(tmp_path, monkeypatch):
+    from app.research_web.datahub.task_contracts import business_query
+
+    interpreter = tmp_path / "python"
+    interpreter.write_text("#!/bin/sh\n")
+    interpreter.chmod(0o755)
+    monkeypatch.setenv(providers_openbb.PYTHON_ENV, str(interpreter))
+    rid, request = business_query(
+        "get_index_constituents",
+        {"request_id": "ref", "index": "NDX.GI", "fund": "QQQ", "view": "etf_reference"},
+    )
+    store = Store(tmp_path / "store")
+    sid = store.create("claw", "test")["id"]
+    other = store.create("claw", "other")["id"]
+    hub = DataHub(store)
+    output = SimpleNamespace(results=[SimpleNamespace(symbol="AAPL", name="Apple", weight=0.08)])
+    try:
+        with patch("app.research_web.datahub.providers_openbb._invoke") as invoke:
+            invoke.return_value = providers_openbb._etf_reference(
+                providers_openbb._etf_arguments(request), output
+            )
+            result = await hub.query(sid, rid, request)
+        assert result["data_success"] and result["status"] == "snapshot"
+        assert hub.list(sid)[0]["provider"] == "openbb"
+        assert not hub.list(other)
+    finally:
+        await hub.close()

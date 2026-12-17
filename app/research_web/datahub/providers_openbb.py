@@ -347,6 +347,8 @@ def _etf_reference(params: dict, output) -> Result:
                 "view": "etf_reference",
             }
         )
+    if sum(row["fund_weight"] or 0 for row in rows) > 1.00000001:
+        raise ProviderError("vendor_schema_invalid")
     size = params["page_size"]
     offset = (params["page"] - 1) * size
     page = rows[offset : offset + size]

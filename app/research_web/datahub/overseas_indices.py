@@ -233,6 +233,8 @@ def normalize_index_constituents(result: Result, meta: Row, *, bound: int = 3000
         if effective:
             if start.isoformat() > effective or (end and end.isoformat() <= effective):
                 continue
+            if sign == "0" and end is None:
+                raise ProviderError("gjresearch_index_interval_invalid")
             if not asset or asset == "00000.HK":
                 raise ProviderError("gjresearch_unmapped_constituents")
         key = (asset or stock, None if members or effective else start)
@@ -275,6 +277,7 @@ def normalize_index_constituents(result: Result, meta: Row, *, bound: int = 3000
         result.limitations.append("retrospective_membership_not_point_in_time")
         # The native payload includes future exits and unrelated historical intervals.
         result.raw = []
+        result.metadata.pop("raw_format", None)
     result.rows = rows[offset : offset + size]
     result.provider_total = len(rows)
     result.pagination_complete = offset + size >= len(rows)
