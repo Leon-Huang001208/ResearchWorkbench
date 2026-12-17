@@ -203,7 +203,7 @@ if [ -z "$RWB_CLI_DIR" ] && [ -z "${{RWB_HOME:-}}" ] && [ "$RWB_YES" != "1" ] &&
   fi
   read -r -p "安装目录 [默认: $TARGET_DIR] (回车确认，或输入新路径): " INPUT_DIR < /dev/tty || true
   if [ -n "${{INPUT_DIR:-}}" ]; then
-    TARGET_DIR="${{INPUT_DIR/#\\~/$HOME}}"
+    TARGET_DIR="$INPUT_DIR"
   fi
 fi
 
