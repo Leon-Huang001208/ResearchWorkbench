@@ -1125,3 +1125,5 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 <!-- sync-note 2026-12-17-selective-cleanup-asset-ux: 升级「运行与用量」存储清理为两段分组分类勾选 + 展开逐条勾选与图标操作栏（支持 24h/7d/30d 日志保留阈值、占比微条与白名单精确清理），为 DataHub 最近失败记录补齐时间戳与真实脱敏错误码；收敛左侧栏「资产」为单入口直达全市场看盘，首帧静态渲染 6 项资产分类页签并恢复 `#main` `scrollbar-gutter: stable` 消除进页滚动条闪现位移。 -->
 
 <!-- architecture-review {"group":"ui","structure":"unchanged","reason":"统一普通用户与管理员的「设置 / 数据源」React 面板并新增 LocalBridgeStatusBar.tsx 顶栏组件，沿用既有设置中心路由与 Shell 令牌体系，不改变前端模块拓扑或主导航结构。","diagrams":[]} -->
+
+<!-- sync-note 2026-12-18-macos-bridge-cmd: `AccountHistoryWorkspace.tsx` 的 `buildOneLineInstallCommand('macos', ...)` 将临时压缩包改存至 `$HOME/.rwb-bridge/bridge.zip`（`chmod 700`）并在解压后立即清理，改用 `umask 077 && printf '%s\n'` 参数化写入 `.rwb-bridge.env`；视觉样式与布局零改动。 -->

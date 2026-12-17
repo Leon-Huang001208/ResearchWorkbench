@@ -3127,6 +3127,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="取消当前系统开机自启",
     )
     parser.add_argument(
+        "--merge-preset-env",
+        nargs=2,
+        metavar=("PRESET_FILE", "ENV_FILE"),
+        help="将启动包预设的连接地址与令牌无损合并到本机 .rwb-bridge.env（保留其他自定义配置）",
+    )
+    parser.add_argument(
         "--once",
         action="store_true",
         help="只执行一轮轮询（便于调试）",
@@ -3134,13 +3140,98 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+_PRESET_MERGE_KEYS = frozenset({"RWB_BRIDGE_URL", "RWB_BRIDGE_TOKEN"})
+
+
+def _merge_preset_env_file(preset_path: Path, env_path: Path) -> dict[str, Any]:
+    """Merge allowlisted URL/token keys from a bundle preset into ~/.rwb-bridge.env safely."""
+    preset = Path(preset_path).expanduser()
+    target = Path(env_path).expanduser()
+    if preset.is_symlink() or not preset.is_file():
+        return {"ok": False, "error": "preset_env_invalid"}
+    if target.is_symlink() or (target.exists() and not target.is_file()):
+        return {"ok": False, "error": "target_env_unsafe"}
+    updates: dict[str, str] = {}
+    for raw_line in preset.read_text(encoding="utf-8-sig").splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in raw_line:
+            continue
+        key, value = raw_line.split("=", 1)
+        clean_key = key.strip()
+        clean_val = value.strip()
+        if clean_key in _PRESET_MERGE_KEYS and "\r" not in clean_val and "\n" not in clean_val:
+            updates[clean_key] = clean_val
+    if not updates:
+        return {"ok": False, "error": "preset_env_empty"}
+
+    existed = target.exists()
+    existing_lines = (
+        target.read_text(encoding="utf-8-sig", errors="replace").splitlines() if existed else []
+    )
+    out_lines: list[str] = []
+    written_keys: set[str] = set()
+    for line in existing_lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and "=" in line:
+            key = line.split("=", 1)[0].strip()
+            if key in updates:
+                if key not in written_keys:
+                    out_lines.append(f"{key}={updates[key]}")
+                    written_keys.add(key)
+                continue
+        out_lines.append(line)
+    for key in ("RWB_BRIDGE_URL", "RWB_BRIDGE_TOKEN"):
+        if key in updates and key not in written_keys:
+            out_lines.append(f"{key}={updates[key]}")
+            written_keys.add(key)
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = ("\n".join(out_lines) + "\n").encode("utf-8")
+    tmp_path = target.parent / f".{target.name}.tmp.{os.getpid()}.{secrets.token_hex(4)}"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(tmp_path), flags, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if os.name != "nt":
+            os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, target)
+        if os.name != "nt":
+            os.chmod(target, 0o600)
+    except OSError:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return {
+        "ok": True,
+        "updated_keys": sorted(written_keys),
+        "preserved_existing": existed,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(message)s",
     )
-    load_local_env_file()
     args = build_parser().parse_args(argv)
+    if args.merge_preset_env:
+        try:
+            res = _merge_preset_env_file(
+                Path(args.merge_preset_env[0]),
+                Path(args.merge_preset_env[1]),
+            )
+        except OSError as exc:
+            log.error("merge_preset_env_failed: %s", type(exc).__name__)
+            print(json.dumps({"ok": False, "error": "merge_preset_env_failed"}, ensure_ascii=False))
+            return 1
+        print(json.dumps(res, ensure_ascii=False))
+        return 0 if res.get("ok") else 1
+    load_local_env_file()
     if args.install_autostart:
         res = _install_autostart(Path(__file__))
         print(json.dumps(res, ensure_ascii=False))
