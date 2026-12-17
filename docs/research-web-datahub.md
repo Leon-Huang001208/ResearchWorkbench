@@ -1,5 +1,9 @@
 # Research Web DataHub
 
+查询华源港股评分时，`get_quant_portfolios_signals` 接受 `view=ai_scores`、`model=score_hk` 和 `asset=00700.HK`。返回的 `S_INFO_WINDCODE` 为 `0700.HK`。评分查询遇到 MySQL 缺列或缺表时，检查 `data_success=false` 和 `limitations` 中的 `vendor_schema_invalid`，不能当作零分或无记录。未传日期时取表内最新交易日，详见[实测记录](overseas-source-audit.md#华源业绩会与财经日历)。
+
+`get_earnings_transcript` 显式使用 `source=zhiqiu` 查询业绩会时，来源处于静默时段会返回 HTTP 503 和 `quiet_hours`。此时无法判断有无纪要，请在开放时段再查。
+
 ## 港美股票与指数（2026-12-17）
 
 美股英文搜索将 `Apple Inc.` 的简称 `Apple` 排在 `Apple iSports Group Inc` 等较长前缀之前。精确证券代码仍优先。

@@ -81,7 +81,16 @@ Apple 10-Q 单季收入 `RevenueFromContractWithCustomerExcludingAssessedTax` �
 
 ## 华源、业绩会与财经日历
 
-- **华源仅核合同**　[当前工具路由](../app/research_web/datahub/task_contracts.py) 使用 `quant_factor_data.get_quant_portfolios_signals`，传 `{"view":"ai_scores","model":"score_hk","limit":2}`，固定 MySQL 且禁止回退。旧清单的 `get_ai_alpha_scores` 名称与该基线有差异。[查询实现](../app/research_web/datahub/providers_quant_mysql.py) 未指定日期时先取 `MAX(TRADE_DT)`，按 `FACTOR_VALUE` 排序，证券字段为 `S_INFO_WINDCODE`。本会话没有可直接调用的已授权量化工具，未接触数据库凭据，实表 NOT_RUN。代码位数、最新日、覆盖、入库时间及美股模型均未证实。不可把预测分值当行情或当日已知信号。
-- **纪要**　按[公开纪要路由](../app/research_web/datahub/providers_public_phase2.py) 去掉市场后缀并转小写。[AAPL 列表](https://stockanalysis.com/stocks/aapl/transcripts/) 返回 Apple 标题与 `702819-q4-2026` 链接，详情 HTTP 403。BABA 列表 HTTP 404，09988 列表 HTTP 403。仅证明苹果有目录，未取得正文，不能从美股路径推断港股覆盖。
+- **华源港股因子**　2026-12-18，登录开发 Web 调用 `get_quant_portfolios_signals`，传 `{"view":"ai_scores","model":"score_hk","limit":3}`，固定只读 MySQL。未指定日期时 `MAX(TRADE_DT)` 为 2026-09-23，样本为 8239.HK、2586.HK、2314.HK。指定当天的 0700.HK 和 9988.HK 各有一行，12-17 的 0700.HK 返回空。修复前同日 00700.HK 也返回空。[查询实现](../app/research_web/datahub/providers_quant_mysql.py) 仅在 `score_hk` 将 00700.HK、09988.HK 转为 0700.HK、9988.HK，保留 89988.HK 和原始返回字段 `S_INFO_WINDCODE`。修复后在开发端强制刷新，9 月 23 日腾讯、阿里的五位与四位查询分别同分且各一行，12 月 17 日 00700.HK 仍为空。连接提示 `tls_certificate_unverified`。未验证入库时点、全市场覆盖或美股模型，不可把预测分值当行情或当日已知信号。
+- **华源美股因子**　2026-12-18 通过同一开发 Web 的 `ai_scores` 强制刷新。`score_version5` 最新日 2026-12-16，AAPL.US 和 BABA.US 各返回 0 行。`pred_alpha`、`score_version5`、`score_v4_new` 各取首行，均为沪市代码，`score_1d` 首行无交易所后缀。当前模型白名单没有专用美股模型。这些样本不足以证明库中不存在美股。`scores` 读取 `FACTOR_VALUE` 时发生 MySQL 1054，不能推测其他列代表同一评分。`score_v4` 报 1146 缺表。`indextiming` 首行为沪市代码，最新日 12 月 17 日。8 个模型中 6 个返回样本，缺列或缺表按 `vendor_schema_invalid` 处理。
+- **纪要**　按[公开纪要路由](../app/research_web/datahub/providers_public_phase2.py) 去掉市场后缀并转小写。[AAPL 列表](https://stockanalysis.com/stocks/aapl/transcripts/) 返回 Apple 标题与 `702819-q4-2026` 链接，详情 HTTP 403。BABA 列表 HTTP 404，09988 列表 HTTP 403。仅证明苹果有目录，未取得正文，不能从美股路径推断港股覆盖。12 月 18 日 02:37 在开发 Web 用 `source=zhiqiu`、`view=meeting` 查询「阿里巴巴 业绩」，静默时段原返回 500，修复后返回 `503 quiet_hours`。未获取会议编号，全文待核验。
 - **财报排期**　按[财经日历](../app/research_web/calendar_sources.py) 的 [百度接口](https://finance.pae.baidu.com/api/financecalendar?start_date=2026-12-10&end_date=2026-12-16&market=us&cate=report_time) 传 `cate=report_time`、`market=us` 或 `hk`，2026-12-10 至 16 日均返回 7 个日期块，含空列表。美股 12-10 有 COST 开市客“美东时间发布2027年一季报”，港股 12-11 有 02245 力勤资源。日期块数不能作公司数，排期不能作实际发布时间。Nasdaq 12-16 earnings 日历请求 15 秒超时。[Trading Economics](https://tradingeconomics.com/calendar) 返回 Economic Calendar 标题，仅验证页面可达。宏观日历、财报预计日、交易日及正式申报日应分开保存。
 - 同日 18:22 单独复测 BABA 年度利润表、年度指标和季度现金流，均返回 `openbb snapshot` 两期。保留首轮三次超时记录，单次复测不证明持续可用。
+
+## 不复权日线与前收
+
+2026-12-18 在 macOS 开发 Web 以已登录用户刷新 `get_stock_kline`，`history / daily / none` 自动选中 `ext_gjresearch`。日期为当地交易日。
+
+- 00700.HK 在 2014-05-14 收 514，15 日前收 102.8、收 108.8。按当日前收涨 5.84%，历史 514 保留。AAPL.US 在 2020-08-28 收 499.23，31 日前收仍为 499.23、收 129.04。两个样本说明前收处理有差异。不可据跳价推导复权因子，未复权差值不能代表投资收益。
+- 2025-12-23 至 29 日，00700.HK、09988.HK、89988.HK 仅返回 23、24、29 日。24 日阿里两个柜台分别收 146 HKD 和 132 CNY，成交 28,967,695 股与 13,300 股。2026-11-25 至 30 日 AAPL.US 返回 25、27、30 日，收 355.58、358.54、354，币种和成交量单位未核。日线不能证明具体收市时刻。
+- 00017.HK 在 2024-09-26 成交量为零，同日腾讯成交 50,254,878 股。单凭零量无法判定正式停牌。

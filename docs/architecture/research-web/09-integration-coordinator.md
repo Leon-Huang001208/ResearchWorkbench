@@ -1,5 +1,7 @@
 # 统一集成协调器
 
+四个入口共用 `get_quant_portfolios_signals`。仅 `ai_scores` 的 `score_hk` 在绑定 SQL 参数时转换港股补位零，协调器继续按账号选择授权连接。
+
 > **2026-12-03 Phase 2 四通道与策略覆盖非冲突边界**：HTTP API、入站 MCP、内部 DSH Agent 与 `./rwb data` CLI 统一按 `datahub/task_contracts.py` 与 `catalog.py` 派生来源可调用性与四态可用性，仍由协调器独立核验配置、授权与健康；`dsh_schema_document` 对声明业务 `source` 字段的 `get_economic_data` / `get_financial_data` 通过 `datahub_source` 隔离 DataHub 路由覆盖，不放宽供应商凭据与 fail-closed 准入。
 
 知识 query／hit_id 由原 Host 根据持久会话选择普通 current 或显式批准的单轮 scope，正式分支复核原生根 caller、首 turn 和 requestId，失败不回退 current。该授权不经过金融 Provider 或增加跨服务协调器，也不把配置就绪等同于真实服务、报告或供应商资格。见[单轮资料合同](../../research-web-weknora.md#host-批准范围的单轮研究)。
