@@ -1453,6 +1453,9 @@ class DataHub:
                 budget=remaining,
             )
         except providers.ProviderError as exc:
+            if str(exc) == "quiet_hours":
+                log.info("datahub_source_quiet_hours", capability=query.capability)
+                raise StoreError("数据源处于静默时段，请稍后再试", "quiet_hours", 503) from None
             if str(exc) != "data_no_authorized_candidate":
                 raise
             log.warning("datahub_execution_sources_unavailable", capability=query.capability)

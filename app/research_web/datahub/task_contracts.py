@@ -406,7 +406,10 @@ class StockBoard(TaskArguments):
 class StockConsensus(TaskArguments):
     view: Literal["expect", "rating", "analyst", "interaction", "investor"] = Field(
         default="expect",
-        description="expect=卖方一致预期/盈利预测；rating=评级与目标价变动；analyst=分析师档案；interaction=互动易问答；investor=调研纪要。",
+        description=(
+            "expect=卖方一致预期/盈利预测（asset 或未传 asset 时的 query 须为单个六位代码，可带 .SH、.SZ 或 .BJ，不支持港美股）"
+            "；rating=评级与目标价变动；analyst=分析师档案；interaction=互动易问答；investor=调研纪要。"
+        ),
     )
     asset: str | None = Field(default=None, description="股票代码（如 600519.SH 或 600519）。")
     query: str | None = Field(default=None, max_length=256, description="搜索关键字或分析师姓名。")
@@ -418,8 +421,17 @@ class StockConsensus(TaskArguments):
 
     @model_validator(mode="after")
     def require_consensus_target(self):
-        if self.view == "expect" and not (self.asset or self.query):
-            raise ValueError("stock_code_required_for_expect")
+        if self.view == "expect":
+            # The provider sends one six-digit code. Never substitute a keyword for an asset.
+            target = (self.asset if self.asset is not None else self.query or "").strip().upper()
+            if not re.fullmatch(r"[0-9]{6}(?:\.(?:SH|SZ|BJ))?", target):
+                raise ValueError("stock_code_required_for_expect")
+            if target.endswith((".SH", ".SZ")):
+                stock_identity(target)
+            elif target.endswith(".BJ") and not re.fullmatch(
+                r"(?:920|[48][0-9]{2})[0-9]{3}\.BJ", target
+            ):
+                raise ValueError("invalid_asset")
         if not (self.asset or self.query or self.analyst_id):
             raise ValueError("consensus_target_required")
         return self

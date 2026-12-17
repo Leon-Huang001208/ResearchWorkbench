@@ -1,5 +1,7 @@
 # 统一集成协调器
 
+四个入口共用 `get_quant_portfolios_signals`。仅 `ai_scores` 的 `score_hk` 在绑定 SQL 参数时转换港股补位零，协调器继续按账号选择授权连接。
+
 `get_index_constituents` 由视图决定来源。仅 `etf_reference` 路由到 OpenBB，指数请求失败不触发基金查询。
 
 > **2026-12-03 Phase 2 四通道与策略覆盖非冲突边界**：HTTP API、入站 MCP、内部 DSH Agent 与 `./rwb data` CLI 统一按 `datahub/task_contracts.py` 与 `catalog.py` 派生来源可调用性与四态可用性，仍由协调器独立核验配置、授权与健康；`dsh_schema_document` 对声明业务 `source` 字段的 `get_economic_data` / `get_financial_data` 通过 `datahub_source` 隔离 DataHub 路由覆盖，不放宽供应商凭据与 fail-closed 准入。

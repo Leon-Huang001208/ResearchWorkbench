@@ -632,7 +632,7 @@ get_stock_consensus(
 | 参数名 | 类型 | 必填 / 默认值 | 输入格式与约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
-| `view` | `string` | 可选，默认 `'expect'` | `Literal['expect', 'rating', 'analyst', 'interaction', 'investor']` | expect=卖方一致预期/盈利预测；rating=评级与目标价变动；analyst=分析师档案；interaction=互动易问答；investor=调研纪要。 |
+| `view` | `string` | 可选，默认 `'expect'` | `Literal['expect', 'rating', 'analyst', 'interaction', 'investor']` | expect=卖方一致预期/盈利预测（asset 或未传 asset 时的 query 须为单个六位代码，可带 .SH、.SZ 或 .BJ，不支持港美股）；rating=评级与目标价变动；analyst=分析师档案；interaction=互动易问答；investor=调研纪要。 |
 | `asset` | `string \| null` | 可选，默认 `None` | `str \| None` | 股票代码（如 600519.SH 或 600519）。 |
 | `query` | `string \| null` | 可选，默认 `None` | `str \| None` | 搜索关键字或分析师姓名。 |
 | `brokers` | `string \| null` | 可选，默认 `None` | `str \| None` | 券商名称筛选。 |

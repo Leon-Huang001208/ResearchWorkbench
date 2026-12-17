@@ -75,6 +75,8 @@ export function enrichMarketBars(rows = [], {timestamp = false} = {}) {
     const date = parseDate([row.date, row.trade_date, row.datetime, row.time, row['时间']].find(v => v !== null && v !== undefined && String(v).trim()), timestamp);
     if (!date) { diagnostics.invalidDates++; continue; }
     const bar = { ...date, asset: row.asset, open: read(row, ['open', '开盘'], true), high: read(row, ['high', '最高'], true), low: read(row, ['low', '最低'], true), close: read(row, ['close', '收盘', 'price', 'last'], true), volume: read(row, ['volume', 'vol', '成交量']), amount: read(row, ['amount', 'turnover', '成交额']), turnover_rate_pct: read(row, ['turnover_rate_pct', 'turnover_rate', '换手率']), vwap: read(row, ['vwap', 'avg_price', 'average_price'], true), gap: row.gap === true || row.missing === true };
+    const reference = read(row, ['sessionReferenceClose'], true);
+    if (reference !== null) bar.sessionReferenceClose = reference;
     bar.validOHLC = validOHLC(bar);
     if (dated.has(bar.date)) diagnostics.duplicates++;
     dated.set(bar.date, bar);

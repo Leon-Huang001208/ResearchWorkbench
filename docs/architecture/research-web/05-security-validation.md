@@ -1,5 +1,7 @@
 # 安全边界与验证方法
 
+用 `test_consensus_expect_requires_a_resolvable_stock_code` 核对港美股拒绝、代码与后缀冲突、显式证券和关键词冲突。通过参数校验仍需验证来源授权。
+
 指数查询沿用账户授权，不能用本机 Wind MCP 替代用户授权。OpenBB 仅接受固定指数与基金的配对，不允许传网址或凭据。
 
 > **2026-12-17 资产搜索**　资产搜索的 `market` 和 `asset_type` 不授予数据源权限。用 `tests/research_web/test_api_parameter_docs.py` 核对搜索和事件路由各自的市场枚举、参数说明完整性及重复生成的稳定性。行情和财务权限另行核验。
