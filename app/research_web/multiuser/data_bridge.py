@@ -25,6 +25,10 @@ from typing import Any
 from core.observability import get_logger
 
 from .. import valuation
+from .data_bridge_installer import (
+    BRIDGE_LATEST_VERSION,
+    BRIDGE_MIN_SUPPORTED_VERSION,
+)
 
 log = get_logger(__name__)
 
@@ -166,10 +170,13 @@ def _sanitize_cache_stats(value: Any) -> dict[str, int] | None:
     return out or None
 
 
-BRIDGE_LATEST_VERSION = "2.5.0"
 BRIDGE_CONFIG_MIN_VERSION = (2, 5)
+BRIDGE_UPGRADE_MIN_VERSION = (2, 6)
 BRIDGE_CONFIG_CAPABILITIES = frozenset(
     {"config.list", "config.save", "config.delete", "source.probe"}
+)
+BRIDGE_UPGRADE_CAPABILITIES = frozenset(
+    {"bridge.self_update", "bridge.prefs.get", "bridge.prefs.set"}
 )
 _PERSONAL_ERRORS = {
     "permission_denied": 403,
@@ -223,6 +230,7 @@ class _DeviceBridgeState:
     cache_stats: dict[str, int] | None = None
     reports_mounted: bool = False
     reports_root_name: str | None = None
+    disk_free_bytes: int | None = None
     last_seen_monotonic: float = 0.0
     last_seen_epoch: float = 0.0
     connected: bool = False
@@ -257,6 +265,7 @@ class _DeviceBridgeState:
             "device_role": self.device_role if live else None,
             "client_version": version,
             "latest_version": BRIDGE_LATEST_VERSION,
+            "min_supported_version": BRIDGE_MIN_SUPPORTED_VERSION,
             "update_available": _is_update_available(version) if live else False,
             "host_platform": self.host_platform if live else None,
             "mode": self.mode if live else None,
@@ -264,6 +273,7 @@ class _DeviceBridgeState:
             "cache_stats": dict(self.cache_stats) if live and self.cache_stats else None,
             "reports_mounted": mounted,
             "reports_root_name": self.reports_root_name if mounted else None,
+            "disk_free_bytes": self.disk_free_bytes if live else None,
             "last_seen_at": self.last_seen_epoch if live else None,
             "pending_jobs": (len(self.queue) + len(self.in_flight)) if live else 0,
         }
@@ -318,6 +328,7 @@ class _UserBridgeState:
                 "device_role": None,
                 "client_version": None,
                 "latest_version": BRIDGE_LATEST_VERSION,
+                "min_supported_version": BRIDGE_MIN_SUPPORTED_VERSION,
                 "update_available": False,
                 "host_platform": None,
                 "mode": None,
@@ -325,6 +336,7 @@ class _UserBridgeState:
                 "cache_stats": None,
                 "reports_mounted": False,
                 "reports_root_name": None,
+                "disk_free_bytes": None,
                 "last_seen_at": None,
                 "devices": [],
             }
@@ -340,6 +352,7 @@ class _UserBridgeState:
             "device_role": primary.device_role,
             "client_version": primary.client_version,
             "latest_version": BRIDGE_LATEST_VERSION,
+            "min_supported_version": BRIDGE_MIN_SUPPORTED_VERSION,
             "update_available": any(_is_update_available(dev.client_version) for dev in live),
             "host_platform": primary.host_platform,
             "mode": primary.mode,
@@ -347,6 +360,7 @@ class _UserBridgeState:
             "cache_stats": dict(primary.cache_stats) if primary.cache_stats else None,
             "reports_mounted": reports_dev is not None,
             "reports_root_name": reports_dev.reports_root_name if reports_dev else None,
+            "disk_free_bytes": primary.disk_free_bytes,
             "last_seen_at": max(dev.last_seen_epoch for dev in live),
             "devices": [dev.public_status(now) for dev in live],
         }
@@ -442,6 +456,7 @@ class LocalDataBridgeBroker:
         grant_id: str = "",
         device_name: str | None = None,
         device_role: str | None = None,
+        disk_free_bytes: int | None = None,
     ) -> dict[str, Any] | None:
         clean_client = _validate_client_id(client_id)
         clean_platform = _validate_platform(host_platform)
@@ -451,6 +466,11 @@ class LocalDataBridgeBroker:
         clean_version = _validate_client_version(client_version)
         clean_name = _validate_device_name(device_name, clean_client)
         clean_role = _validate_device_role(device_role)
+        clean_disk_free = (
+            max(0, int(disk_free_bytes))
+            if isinstance(disk_free_bytes, int) and not isinstance(disk_free_bytes, bool)
+            else None
+        )
         mounted_flag = bool(reports_mounted)
         clean_reports_root = (
             _validate_reports_root_name(reports_root_name) if mounted_flag else None
@@ -513,6 +533,8 @@ class LocalDataBridgeBroker:
             dev.sources = clean_sources
             dev.reports_mounted = mounted_flag
             dev.reports_root_name = clean_reports_root
+            if clean_disk_free is not None:
+                dev.disk_free_bytes = clean_disk_free
             if clean_cache is not None:
                 dev.cache_stats = clean_cache
             dev.connected = True
@@ -805,6 +827,8 @@ class LocalDataBridgeBroker:
             raise DataBridgeError("invalid_bridge_query", 400)
         capability = str(query.get("capability") or "")
         is_config_task = capability in BRIDGE_CONFIG_CAPABILITIES
+        is_upgrade_task = capability in BRIDGE_UPGRADE_CAPABILITIES
+        is_control_task = is_config_task or is_upgrade_task
         personal = "personal_valuation" in (query.get("capability"), query.get("task"))
         if personal != (authorize is not None):
             raise DataBridgeError("permission_denied", 403)
@@ -822,7 +846,7 @@ class LocalDataBridgeBroker:
                 job_query.clear()
                 raise DataBridgeError(
                     "bridge_device_offline" if target_client_id else "local_data_bridge_offline",
-                    409 if is_config_task else 503,
+                    409 if is_control_task else 503,
                 )
             now_mono = time.monotonic()
             self._prune_expired_unlocked(state, now_mono)
@@ -855,7 +879,7 @@ class LocalDataBridgeBroker:
                     )
                 except DataBridgeError as exc:
                     job_query.clear()
-                    if is_config_task and exc.code in {
+                    if is_control_task and exc.code in {
                         "local_data_bridge_offline",
                         "bridge_device_offline",
                     }:
@@ -864,6 +888,12 @@ class LocalDataBridgeBroker:
                 if (
                     is_config_task
                     and (_version_tuple(dev.client_version) or ()) < BRIDGE_CONFIG_MIN_VERSION
+                ):
+                    job_query.clear()
+                    raise DataBridgeError("bridge_upgrade_required", 409)
+                if (
+                    is_upgrade_task
+                    and (_version_tuple(dev.client_version) or ()) < BRIDGE_UPGRADE_MIN_VERSION
                 ):
                     job_query.clear()
                     raise DataBridgeError("bridge_upgrade_required", 409)

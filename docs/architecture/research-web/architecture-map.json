@@ -7341,6 +7341,55 @@
     },
     {
       "method": "GET",
+      "path": "/api/server/data-bridge/manifest",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/manifest",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/data-bridge/script",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/script",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/data-bridge/install.sh",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/install.sh",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/data-bridge/install.ps1",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/install.ps1",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/data-bridge/self-update",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/self-update",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/data-bridge/preferences",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/preferences",
+      "prefix": ""
+    },
+    {
+      "method": "PUT",
+      "path": "/api/server/data-bridge/preferences",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/preferences",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
       "path": "/api/server/local-reports",
       "source": "app/research_web/multiuser/gateway.py",
       "declaredPath": "/api/server/local-reports",

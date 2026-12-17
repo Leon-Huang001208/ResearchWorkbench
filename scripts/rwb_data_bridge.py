@@ -18,14 +18,18 @@ import base64
 import hashlib
 import importlib
 import importlib.util
+import ipaddress
 import json
 import logging
+import logging.handlers
 import math
 import os
 import platform
 import plistlib
 import re
 import secrets
+import shlex
+import shutil
 import signal
 import socket
 import ssl
@@ -36,18 +40,38 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import webbrowser
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 log = logging.getLogger("rwb.data_bridge")
 
-BRIDGE_CLIENT_VERSION = "2.5.0"
+BRIDGE_CLIENT_VERSION = "2.6.0"
+EXIT_OK = 0
+EXIT_ERROR = 1
+EXIT_CONFIG_MISSING = 2
+EXIT_AUTH_FAILED = 3
+EXIT_NETWORK_UNREACHABLE = 4
+EXIT_INTEGRITY_FAILED = 5
+
 VALUATION_FIELDS = ("close", "pe_ttm", "pb", "pb_mrq", "ps_ttm", "total_shares")
 MACOS_LAUNCHAGENT_LABEL = "com.rwb.local-data-bridge"
+WINDOWS_TASK_NAME = "ResearchWorkbenchDataBridge"
 MAX_ROWS = 5000
 POLL_WAIT_SECONDS = 25.0
 REQUEST_TIMEOUT_SECONDS = 35.0
+LOG_MAX_BYTES = 5 * 1024 * 1024
+LOG_BACKUP_COUNT = 2
+GRACEFUL_DRAIN_SECONDS = 10.0
+CONSECUTIVE_401_LIMIT = 3
+LOW_DISK_THRESHOLD_BYTES = 5 * 1024 * 1024 * 1024
+PIP_MIRRORS: tuple[str, ...] = (
+    "https://pypi.tuna.tsinghua.edu.cn/simple",
+    "https://mirrors.aliyun.com/pypi/simple",
+    "https://pypi.org/simple",
+)
 DEFAULT_ENV_FILE = Path.home() / ".rwb-bridge.env"
 DEFAULT_STATE_DIR = Path.home() / ".rwb-bridge"
 DEFAULT_DEVICE_ID_FILE = DEFAULT_STATE_DIR / "device-id"
@@ -61,6 +85,203 @@ REPORT_PDF_MAX_BYTES = 15 * 1024 * 1024
 REPORT_MAX_ENTRIES_DEFAULT = 200
 REPORT_MAX_ENTRIES_CAP = 500
 _UNSET = object()
+_VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){1,2}\Z", re.ASCII)
+_SECRET_LINE_RE = re.compile(
+    r"(rwb_pat_[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._-]{8,}|"
+    r"(?:TOKEN|SECRET|PASSWORD|API_KEY|CJ_KEY)\s*=\s*[^\s]+)",
+    re.IGNORECASE,
+)
+
+
+def _version_tuple(value: str | None) -> tuple[int, ...] | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not cleaned or not _VERSION_RE.fullmatch(cleaned):
+        return None
+    return tuple(int(part) for part in cleaned.split("."))
+
+
+def _pointer_file() -> Path:
+    return Path.home() / ".rwb-home"
+
+
+def _validate_install_dir(candidate: Path) -> Path:
+    """Ensure an RWB home directory is never a symlink, filesystem root, or bare $HOME."""
+    expanded = Path(candidate).expanduser()
+    if expanded.is_symlink():
+        raise RuntimeError("rwb_home_unsafe")
+    resolved = expanded.resolve()
+    home_resolved = Path.home().resolve()
+    if resolved == home_resolved or resolved == resolved.parent:
+        raise RuntimeError("rwb_home_unsafe")
+    return resolved
+
+
+def resolve_rwb_home(explicit_dir: str | Path | None = None) -> Path:
+    """Resolve unified <RWB_HOME> with pointer validation and legacy ~/.rwb-bridge fallback."""
+    if explicit_dir:
+        return _validate_install_dir(Path(explicit_dir))
+    for env_key in ("RWB_HOME", "RWB_BRIDGE_HOME"):
+        raw = os.environ.get(env_key, "").strip()
+        if raw:
+            return _validate_install_dir(Path(raw))
+    pointer = _pointer_file()
+    if pointer.is_symlink():
+        raise RuntimeError("rwb_home_pointer_unsafe")
+    if pointer.is_file():
+        try:
+            raw_ptr = _read_regular_file_bounded(pointer, max_bytes=4096).decode(
+                "utf-8-sig", errors="strict"
+            )
+            first_line = raw_ptr.splitlines()[0].strip() if raw_ptr.splitlines() else ""
+            if first_line:
+                return _validate_install_dir(Path(first_line))
+        except (OSError, UnicodeDecodeError) as exc:
+            raise RuntimeError("rwb_home_pointer_unsafe") from exc
+    modern = Path.home() / ".rwb"
+    legacy = Path.home() / ".rwb-bridge"
+    if modern.exists() and not modern.is_symlink():
+        return modern
+    if legacy.exists() and not legacy.is_symlink():
+        return legacy
+    return modern
+
+
+def resolve_config_env_file(home: Path | None = None) -> Path:
+    """Resolve active env file: <RWB_HOME>/config.env, falling back to legacy ~/.rwb-bridge.env."""
+    root = home or resolve_rwb_home()
+    modern_env = root / "config.env"
+    if modern_env.exists() and not modern_env.is_symlink():
+        return modern_env
+    legacy_env = Path.home() / ".rwb-bridge.env"
+    if root.resolve() == (Path.home() / ".rwb-bridge").resolve() and legacy_env.exists():
+        return legacy_env
+    return modern_env
+
+
+def _write_rwb_home_pointer(target_dir: Path) -> None:
+    """Persist non-default <RWB_HOME> to ~/.rwb-home safely (rejecting symlinks)."""
+    default_modern = (Path.home() / ".rwb").resolve()
+    pointer = _pointer_file()
+    if pointer.is_symlink():
+        raise RuntimeError("rwb_home_pointer_unsafe")
+    if target_dir.resolve() == default_modern:
+        pointer.unlink(missing_ok=True)
+        return
+    tmp = pointer.parent / f".rwb-home.tmp.{os.getpid()}.{secrets.token_hex(4)}"
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    fd = os.open(str(tmp), flags, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            if hasattr(os, "fchmod"):
+                os.fchmod(fh.fileno(), 0o600)
+            fh.write((str(target_dir.resolve()) + "\n").encode("utf-8"))
+            fh.flush()
+        if os.name == "nt":
+            _protect_windows_bridge_path(tmp, is_dir=False)
+        if pointer.is_symlink():
+            raise RuntimeError("rwb_home_pointer_unsafe")
+        os.replace(tmp, pointer)
+    except (OSError, RuntimeError):
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def get_disk_free_bytes(path: Path) -> int | None:
+    """Return free bytes on the filesystem containing path (or nearest existing ancestor)."""
+    cur = path
+    for _ in range(12):
+        if cur.exists():
+            try:
+                return int(shutil.disk_usage(cur).free)
+            except OSError:
+                return None
+        if cur == cur.parent:
+            break
+        cur = cur.parent
+    return None
+
+
+def recommend_install_dir(default_home: Path | None = None) -> tuple[Path, str | None]:
+    """Recommend an install dir, auto-preferring D:\\rwb on Windows if C: has < 5 GiB free."""
+    base = default_home or (Path.home() / ".rwb")
+    free_bytes = get_disk_free_bytes(base)
+    if free_bytes is not None and free_bytes < LOW_DISK_THRESHOLD_BYTES:
+        if _platform_name() == "windows":
+            base_drive = base.drive.rstrip(":").upper()
+            for letter in ("D", "E", "F", "G"):
+                if letter == base_drive:
+                    continue
+                alt_root = Path(f"{letter}:\\")
+                alt_free = get_disk_free_bytes(alt_root)
+                if alt_free is not None and alt_free >= LOW_DISK_THRESHOLD_BYTES:
+                    return Path(f"{letter}:\\rwb"), "low_disk_space_recommended"
+        return base, "low_disk_space_warning"
+    return base, None
+
+
+def _build_ssl_context() -> ssl.SSLContext | None:
+    """Build TLS context supporting RWB_CA_BUNDLE and optional OS truststore."""
+    ca_bundle = os.environ.get("RWB_CA_BUNDLE", "").strip()
+    if ca_bundle:
+        ca_path = Path(ca_bundle).expanduser()
+        if ca_path.is_file() and not ca_path.is_symlink():
+            return ssl.create_default_context(cafile=str(ca_path))
+    try:
+        truststore_mod = importlib.import_module("truststore")
+        return truststore_mod.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    except Exception:  # noqa: BLE001 - optional enterprise TLS dependency
+        return None
+
+
+def _should_bypass_proxy(url: str) -> bool:
+    """Bypass corporate HTTP proxies for loopback, Tailscale (.ts.net), and private LAN hosts."""
+    if os.environ.get("RWB_RESPECT_PROXY_FOR_LAN", "").strip() == "1":
+        return False
+    try:
+        host = (urllib.parse.urlsplit(url).hostname or "").strip().lower()
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if host in {"localhost", "127.0.0.1", "::1"} or host.endswith((".ts.net", ".local")):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_loopback or ip.is_private or ip.is_link_local
+    except ValueError:
+        return False
+
+
+def _urlopen_with_policy(
+    req: urllib.request.Request,
+    *,
+    timeout: float,
+    ssl_context: ssl.SSLContext | None = None,
+):
+    ctx = ssl_context or _build_ssl_context()
+    if _should_bypass_proxy(req.full_url):
+        handlers: list[Any] = [urllib.request.ProxyHandler({})]
+        if ctx is not None:
+            handlers.append(urllib.request.HTTPSHandler(context=ctx))
+        opener = urllib.request.build_opener(*handlers)
+        return opener.open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout, context=ctx)
+
+
+def _redact_log_line(line: str) -> str:
+    return _SECRET_LINE_RE.sub("[REDACTED]", line)
+
 
 CONFIG_SOURCE_ALIASES: dict[str, str] = {
     "zhiqiu_reports": "zhiqiu",
@@ -92,7 +313,17 @@ CONFIG_ENV_FALLBACKS: dict[str, str] = {
 _CONFIG_SOURCE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z", re.ASCII)
 _ACCOUNT_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}\Z", re.ASCII)
 _HOST_RE = re.compile(r"^[A-Za-z0-9._:-]{1,253}\Z", re.ASCII)
-_CONTROL_TASK_KINDS = frozenset({"config.list", "config.save", "config.delete", "source.probe"})
+_CONTROL_TASK_KINDS = frozenset(
+    {
+        "config.list",
+        "config.save",
+        "config.delete",
+        "source.probe",
+        "bridge.prefs.get",
+        "bridge.prefs.set",
+        "bridge.self_update",
+    }
+)
 _FINANCE_MCP_ENDPOINT = "https://www.huaanifd.com/finance-data/mcp"
 _GJRESEARCH_MCP_ENDPOINT = "https://gjquant.com.cn/gjresearch/mcp"
 _GSDATABASE_BASE_URL = "https://gsdatabase.net:21985/api"
@@ -139,9 +370,20 @@ class LocalQueryCache:
         cache_dir: Path | None = None,
         *,
         max_bytes: int | None = None,
+        rwb_home: Path | None = None,
     ) -> None:
         raw_dir = os.environ.get("RWB_BRIDGE_CACHE_DIR", "").strip()
-        self.cache_dir = cache_dir or (Path(raw_dir).expanduser() if raw_dir else DEFAULT_CACHE_DIR)
+        if cache_dir is not None:
+            self.cache_dir = cache_dir
+        elif raw_dir:
+            self.cache_dir = Path(raw_dir).expanduser()
+        elif rwb_home is not None:
+            self.cache_dir = rwb_home / "cache"
+        else:
+            try:
+                self.cache_dir = resolve_rwb_home() / "cache"
+            except RuntimeError:
+                self.cache_dir = DEFAULT_CACHE_DIR
         if max_bytes is None:
             try:
                 mb = max(32, int(os.environ.get("RWB_BRIDGE_CACHE_MAX_MB", DEFAULT_CACHE_MAX_MB)))
@@ -284,10 +526,25 @@ class LocalQueryCache:
         }
 
 
-def load_local_env_file(path: Path = DEFAULT_ENV_FILE) -> None:
-    """Load simple KEY=VALUE lines from user-local env and optional bundle preset."""
-    candidates = [path, Path(__file__).resolve().parent / ".rwb-bridge.preset.env"]
+def load_local_env_file(path: Path | None = None, *, rwb_home: Path | None = None) -> None:
+    """Load simple KEY=VALUE lines from <RWB_HOME>/config.env, legacy ~/.rwb-bridge.env, and preset."""
+    candidates: list[Path] = []
+    if path is not None:
+        candidates.append(path)
+    else:
+        try:
+            home = rwb_home or resolve_rwb_home()
+            candidates.append(home / "config.env")
+        except RuntimeError:
+            pass
+        candidates.append(DEFAULT_ENV_FILE)
+    candidates.append(Path(__file__).resolve().parent / ".rwb-bridge.preset.env")
+    seen_paths: set[str] = set()
     for candidate in candidates:
+        key_path = str(candidate)
+        if key_path in seen_paths:
+            continue
+        seen_paths.add(key_path)
         try:
             if not candidate.exists() or candidate.is_symlink() or not candidate.is_file():
                 continue
@@ -331,11 +588,19 @@ def _default_device_role() -> str:
     return raw if raw in DEVICE_ROLES else "data"
 
 
-def _default_client_id(device_id_file: Path | None = None) -> str:
+def _default_client_id(device_id_file: Path | None = None, *, rwb_home: Path | None = None) -> str:
     env_id = os.environ.get("RWB_BRIDGE_CLIENT_ID", "").strip()
     if env_id and re.fullmatch(r"[A-Za-z0-9._-]{4,80}\Z", env_id):
         return env_id
-    id_path = device_id_file or DEFAULT_DEVICE_ID_FILE
+    if device_id_file is not None:
+        id_path = device_id_file
+    elif rwb_home is not None:
+        id_path = rwb_home / "device-id"
+    else:
+        try:
+            id_path = resolve_rwb_home() / "device-id"
+        except RuntimeError:
+            id_path = DEFAULT_DEVICE_ID_FILE
     try:
         if id_path.is_file() and not id_path.is_symlink():
             saved = id_path.read_text(encoding="utf-8").strip()
@@ -604,13 +869,21 @@ def _protect_windows_bridge_path(path: Path, *, is_dir: bool) -> None:
 class LocalConnectionConfigStore:
     """Zero-server-secret per-source local credential store under ~/.rwb-bridge/connections/."""
 
-    def __init__(self, connections_dir: Path | None = None) -> None:
+    def __init__(
+        self, connections_dir: Path | None = None, *, rwb_home: Path | None = None
+    ) -> None:
         raw_dir = os.environ.get("RWB_BRIDGE_CONNECTIONS_DIR", "").strip()
-        self.connections_dir = (
-            connections_dir
-            if connections_dir is not None
-            else (Path(raw_dir).expanduser() if raw_dir else DEFAULT_CONNECTIONS_DIR)
-        )
+        if connections_dir is not None:
+            self.connections_dir = connections_dir
+        elif raw_dir:
+            self.connections_dir = Path(raw_dir).expanduser()
+        elif rwb_home is not None:
+            self.connections_dir = rwb_home / "connections"
+        else:
+            try:
+                self.connections_dir = resolve_rwb_home() / "connections"
+            except RuntimeError:
+                self.connections_dir = DEFAULT_CONNECTIONS_DIR
 
     def _check_dir_safe(self) -> Path:
         root = self.connections_dir
@@ -1088,6 +1361,9 @@ class LocalExecutor:
         device_name: str | None = None,
         device_role: str | None = None,
         config_store: LocalConnectionConfigStore | None = None,
+        rwb_home: Path | None = None,
+        bridge_url: str = "",
+        bridge_token: str = "",
     ):
         if mode == "auto":
             self.mode = "rwb" if _rwb_available() else "standalone"
@@ -1095,14 +1371,20 @@ class LocalExecutor:
             self.mode = mode
         else:
             raise ValueError(f"Unsupported mode: {mode}")
+        self.rwb_home = rwb_home or resolve_rwb_home()
+        self.bridge_url = bridge_url.strip().rstrip("/")
+        self.bridge_token = bridge_token.strip()
+        self.pending_restart = False
         self.data_home = data_home or Path(
             os.environ.get(
                 "RESEARCH_DATA_HOME", str(Path.home() / ".research-workbench/research-web")
             )
         )
-        self.cache = cache if cache is not None else LocalQueryCache()
+        self.cache = cache if cache is not None else LocalQueryCache(rwb_home=self.rwb_home)
         self.config_store = (
-            config_store if config_store is not None else LocalConnectionConfigStore()
+            config_store
+            if config_store is not None
+            else LocalConnectionConfigStore(rwb_home=self.rwb_home)
         )
         if reports_dir is _UNSET:
             raw_reports = os.environ.get("RWB_BRIDGE_REPORTS_DIR", "").strip()
@@ -1327,6 +1609,12 @@ class LocalExecutor:
             return {"ok": True, "cleared": cleared, "cache_stats": self.cache.stats()}
         if task_kind == "bridge.diagnose":
             return {"ok": True, **self.diagnose_sources()}
+        if task_kind == "bridge.prefs.get":
+            return self.execute_prefs_get()
+        if task_kind == "bridge.prefs.set":
+            return self.execute_prefs_set(query_payload)
+        if task_kind == "bridge.self_update":
+            return self.execute_self_update()
         if task_kind == "config.list":
             return self.execute_config_list(query_payload)
         if task_kind == "config.save":
@@ -1345,6 +1633,83 @@ class LocalExecutor:
         )
         self.cache.put(query_payload, result)
         return result
+
+    def execute_prefs_get(self) -> dict[str, Any]:
+        cache_max_mb = max(64, int(self.cache.max_bytes // (1024 * 1024)))
+        return {
+            "ok": True,
+            "home_dir": str(self.rwb_home),
+            "cache_max_mb": cache_max_mb,
+            "reports_dir": str(self.reports_dir) if self.reports_dir is not None else "",
+            "disk_free_bytes": get_disk_free_bytes(self.rwb_home),
+            "cache_stats": self.cache.stats(),
+        }
+
+    def execute_prefs_set(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        payload = query_payload.get("payload")
+        if not isinstance(payload, dict):
+            raise RuntimeError("invalid_bridge_preferences")  # noqa: TRY004
+        updates: dict[str, str | None] = {}
+        if "cache_max_mb" in payload and payload["cache_max_mb"] is not None:
+            raw_mb = payload["cache_max_mb"]
+            if (
+                isinstance(raw_mb, bool)
+                or not isinstance(raw_mb, int)
+                or not 64 <= raw_mb <= 102400
+            ):
+                raise RuntimeError("invalid_cache_max_mb")
+            updates["RWB_BRIDGE_CACHE_MAX_MB"] = str(raw_mb)
+        if "reports_dir" in payload and payload["reports_dir"] is not None:
+            raw_dir = payload["reports_dir"]
+            if (
+                not isinstance(raw_dir, str)
+                or len(raw_dir) > 512
+                or any(ord(c) < 32 for c in raw_dir)
+            ):
+                raise RuntimeError("invalid_reports_dir")
+            cleaned = raw_dir.strip()
+            if not cleaned:
+                updates["RWB_BRIDGE_REPORTS_DIR"] = None
+            else:
+                cand = Path(cleaned).expanduser()
+                if cand.is_symlink() or not cand.exists() or not cand.is_dir():
+                    raise RuntimeError("invalid_reports_dir")
+                updates["RWB_BRIDGE_REPORTS_DIR"] = str(cand.resolve())
+        if not updates:
+            raise RuntimeError("invalid_bridge_preferences")
+        env_file = resolve_config_env_file(self.rwb_home)
+        _update_env_keys(env_file, updates)
+        if updates.get("RWB_BRIDGE_CACHE_MAX_MB"):
+            mb = int(updates["RWB_BRIDGE_CACHE_MAX_MB"])
+            self.cache.max_bytes = mb * 1024 * 1024
+            os.environ["RWB_BRIDGE_CACHE_MAX_MB"] = str(mb)
+            self.cache._evict_if_needed()
+        if "RWB_BRIDGE_REPORTS_DIR" in updates:
+            new_rep = updates["RWB_BRIDGE_REPORTS_DIR"]
+            if new_rep:
+                self.reports_dir = Path(new_rep)
+                os.environ["RWB_BRIDGE_REPORTS_DIR"] = new_rep
+            else:
+                self.reports_dir = None
+                os.environ.pop("RWB_BRIDGE_REPORTS_DIR", None)
+        return self.execute_prefs_get()
+
+    def execute_self_update(self) -> dict[str, Any]:
+        base_url = self.bridge_url or os.environ.get("RWB_BRIDGE_URL", "").strip()
+        token = self.bridge_token or os.environ.get("RWB_BRIDGE_TOKEN", "").strip()
+        if not base_url or not token:
+            raise RuntimeError("bridge_config_missing")
+        res = perform_self_update(
+            self.rwb_home,
+            base_url,
+            token,
+            restart_daemon=False,
+        )
+        if not res.get("ok"):
+            raise RuntimeError(str(res.get("error") or "self_update_failed"))
+        if res.get("updated"):
+            self.pending_restart = True
+        return res
 
     def execute_config_list(self, query_payload: dict[str, Any]) -> dict[str, Any]:
         raw_source = query_payload.get("source_id")
@@ -2771,6 +3136,47 @@ class BridgeHTTPClient:
         role = (device_role or "").strip().lower()
         self.device_role = role if role in DEVICE_ROLES else _default_device_role()
         self.ssl_context = ssl_context
+        self.last_headers: dict[str, str] = {}
+        self.last_http_status: int | None = None
+        self.server_latest_version: str | None = None
+        self.server_min_version: str | None = None
+
+    def _get(
+        self, path: str, *, timeout: float = REQUEST_TIMEOUT_SECONDS
+    ) -> tuple[int, bytes, dict[str, str]]:
+        url = path if path.startswith(("http://", "https://")) else f"{self.base_url}{path}"
+        req = urllib.request.Request(
+            url,
+            method="GET",
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "X-RWB-Bridge-Client-Id": self.client_id,
+                "Accept": "*/*",
+            },
+        )
+        try:
+            with _urlopen_with_policy(req, timeout=timeout, ssl_context=self.ssl_context) as resp:
+                hdrs = {k.lower(): v for k, v in resp.headers.items()}
+                self.last_headers = hdrs
+                self.last_http_status = int(resp.status)
+                return int(resp.status), resp.read(), hdrs
+        except urllib.error.HTTPError as exc:
+            hdrs = {k.lower(): v for k, v in exc.headers.items()} if exc.headers else {}
+            self.last_headers = hdrs
+            self.last_http_status = int(exc.code)
+            return int(exc.code), exc.read(), hdrs
+
+    def get_json(
+        self, path: str, *, timeout: float = REQUEST_TIMEOUT_SECONDS
+    ) -> tuple[int, dict[str, Any] | None]:
+        status, data, _ = self._get(path, timeout=timeout)
+        if not data:
+            return status, None
+        try:
+            parsed = json.loads(data.decode("utf-8"))
+            return status, parsed if isinstance(parsed, dict) else None
+        except (ValueError, UnicodeDecodeError):
+            return status, None
 
     def _post_json(
         self, path: str, body: dict[str, Any], *, timeout: float = REQUEST_TIMEOUT_SECONDS
@@ -2789,18 +3195,26 @@ class BridgeHTTPClient:
             },
         )
         try:
-            with urllib.request.urlopen(req, timeout=timeout, context=self.ssl_context) as resp:
-                status = resp.status
+            with _urlopen_with_policy(req, timeout=timeout, ssl_context=self.ssl_context) as resp:
+                status = int(resp.status)
+                hdrs = {k.lower(): v for k, v in resp.headers.items()}
+                self.last_headers = hdrs
+                self.last_http_status = status
+                if hdrs.get("x-rwb-bridge-latest-version"):
+                    self.server_latest_version = hdrs["x-rwb-bridge-latest-version"].strip()
+                if hdrs.get("x-rwb-bridge-min-version"):
+                    self.server_min_version = hdrs["x-rwb-bridge-min-version"].strip()
                 data = resp.read()
                 if status == 204 or not data:
                     return status, None
                 return status, json.loads(data.decode("utf-8"))
         except urllib.error.HTTPError as exc:
+            self.last_http_status = int(exc.code)
             try:
                 err_body = json.loads(exc.read().decode("utf-8"))
             except Exception:  # noqa: BLE001
                 err_body = None
-            return exc.code, err_body
+            return int(exc.code), err_body
 
     def poll(
         self,
@@ -2814,6 +3228,7 @@ class BridgeHTTPClient:
         client_version: str | None = BRIDGE_CLIENT_VERSION,
         device_name: str | None = None,
         device_role: str | None = None,
+        disk_free_bytes: int | None = None,
     ) -> tuple[int, dict[str, Any] | None]:
         body: dict[str, Any] = {
             "client_id": self.client_id,
@@ -2830,6 +3245,8 @@ class BridgeHTTPClient:
             body["client_version"] = client_version
         if cache_stats is not None:
             body["cache_stats"] = cache_stats
+        if disk_free_bytes is not None:
+            body["disk_free_bytes"] = max(0, int(disk_free_bytes))
         return self._post_json(
             "/api/server/data-bridge/poll",
             body,
@@ -2896,7 +3313,19 @@ def run_once(
             mounted, root_name = mount_info_fn()
             poll_kwargs["reports_mounted"] = bool(mounted)
             poll_kwargs["reports_root_name"] = root_name
+        home_attr = getattr(executor, "rwb_home", None)
+        if isinstance(home_attr, Path):
+            free_bytes = get_disk_free_bytes(home_attr)
+            if free_bytes is not None:
+                poll_kwargs["disk_free_bytes"] = free_bytes
     status, payload = client.poll(**poll_kwargs)
+    if status == 401:
+        raise RuntimeError("bridge_auth_failed_401")
+    if isinstance(client, BridgeHTTPClient) and client.server_min_version:
+        cur_v = _version_tuple(BRIDGE_CLIENT_VERSION)
+        min_v = _version_tuple(client.server_min_version)
+        if cur_v and min_v and cur_v < min_v:
+            raise RuntimeError("bridge_protocol_upgrade_required")
     if status == 204 or payload is None:
         return False
     if status != 200:
@@ -2955,6 +3384,13 @@ def run_once(
                 "mysql_user_required",
                 "mysql_port_invalid",
                 "mysql_tls_mode_invalid",
+                "invalid_bridge_preferences",
+                "invalid_cache_max_mb",
+                "invalid_reports_dir",
+                "bridge_config_missing",
+                "integrity_check_failed",
+                "smoke_check_failed",
+                "self_update_failed",
             }
             code = raw_code if raw_code in allowed_control_codes else "local_config_error"
             log.warning("bridge_control_failed task=%s code=%s", task_kind, code)
@@ -2969,14 +3405,791 @@ def run_once(
     return True
 
 
-def _install_autostart(script_path: Path, *, python_exe: Path | None = None) -> dict[str, Any]:
-    """Install OS-native login autostart for macOS LaunchAgent or Windows Startup folder."""
-    py_bin = (python_exe or Path(sys.executable)).resolve()
+_PRESET_MERGE_KEYS = frozenset(
+    {
+        "RWB_BRIDGE_URL",
+        "RWB_BRIDGE_TOKEN",
+        "RWB_BRIDGE_DEVICE_NAME",
+        "RWB_BRIDGE_DEVICE_ROLE",
+    }
+)
+_MAX_ENV_FILE_BYTES = 64 * 1024
+_SUBCOMMANDS = frozenset(
+    {
+        "install",
+        "update",
+        "rollback",
+        "start",
+        "stop",
+        "status",
+        "doctor",
+        "diagnose",
+        "config",
+        "move",
+        "login",
+        "uninstall",
+    }
+)
+
+
+def _read_regular_file_bounded(path: Path, *, max_bytes: int = _MAX_ENV_FILE_BYTES) -> bytes:
+    """Open a regular non-symlink file with O_NOFOLLOW and bounded read."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(str(path), flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError("not_a_regular_file")
+        if st.st_size > max_bytes:
+            raise OSError("env_file_too_large")
+        with os.fdopen(fd, "rb") as fh:
+            fd = -1
+            data = fh.read(max_bytes + 1)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if len(data) > max_bytes:
+        raise OSError("env_file_too_large")
+    return data
+
+
+def _update_env_keys(env_path: Path, updates: dict[str, str | None]) -> dict[str, Any]:
+    """Atomically update or remove keys in an env file with O_NOFOLLOW and 0600/ACL protection."""
+    target = Path(env_path).expanduser()
+    if target.is_symlink():
+        raise RuntimeError("target_env_unsafe")
+    existed = False
+    existing_lines: list[str] = []
+    try:
+        existing_raw = _read_regular_file_bounded(target).decode("utf-8-sig", errors="replace")
+        existed = True
+        existing_lines = existing_raw.splitlines()
+    except FileNotFoundError:
+        existed = False
+    except OSError as exc:
+        raise RuntimeError("target_env_unsafe") from exc
+
+    sanitized: dict[str, str | None] = {}
+    for key, val in updates.items():
+        if not key or not key.isidentifier():
+            continue
+        if val is None:
+            sanitized[key] = None
+        else:
+            clean = str(val).strip()
+            if "\r" in clean or "\n" in clean:
+                raise RuntimeError("invalid_env_value")
+            sanitized[key] = clean
+
+    out_lines: list[str] = []
+    written_keys: set[str] = set()
+    for line in existing_lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and "=" in line:
+            key = line.split("=", 1)[0].strip()
+            if key in sanitized:
+                new_val = sanitized[key]
+                if new_val is not None and key not in written_keys:
+                    out_lines.append(f"{key}={new_val}")
+                    written_keys.add(key)
+                continue
+        out_lines.append(line)
+    for key, new_val in sanitized.items():
+        if new_val is not None and key not in written_keys:
+            out_lines.append(f"{key}={new_val}")
+            written_keys.add(key)
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = ("\n".join(out_lines) + "\n").encode("utf-8") if out_lines else b""
+    tmp_path = target.parent / f".{target.name}.tmp.{os.getpid()}.{secrets.token_hex(4)}"
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    fd = os.open(str(tmp_path), flags, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            if hasattr(os, "fchmod"):
+                os.fchmod(fh.fileno(), 0o600)
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if os.name == "nt":
+            _protect_windows_bridge_path(tmp_path, is_dir=False)
+        if target.is_symlink():
+            tmp_path.unlink(missing_ok=True)
+            raise RuntimeError("target_env_unsafe")
+        os.replace(tmp_path, target)
+    except (OSError, RuntimeError):
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return {
+        "ok": True,
+        "updated_keys": sorted(written_keys),
+        "preserved_existing": existed,
+    }
+
+
+def _merge_preset_env_file(preset_path: Path, env_path: Path) -> dict[str, Any]:
+    """Merge allowlisted non-empty preset keys into config.env / .rwb-bridge.env safely."""
+    preset = Path(preset_path).expanduser()
+    target = Path(env_path).expanduser()
+    if preset.is_symlink():
+        return {"ok": False, "error": "preset_env_invalid"}
+    try:
+        preset_raw = _read_regular_file_bounded(preset).decode("utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return {"ok": False, "error": "preset_env_invalid"}
+
+    updates: dict[str, str | None] = {}
+    for raw_line in preset_raw.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in raw_line:
+            continue
+        key, value = raw_line.split("=", 1)
+        clean_key = key.strip()
+        clean_val = value.strip()
+        if (
+            clean_key not in _PRESET_MERGE_KEYS
+            or not clean_val
+            or "\r" in clean_val
+            or "\n" in clean_val
+        ):
+            continue
+        if clean_key == "RWB_BRIDGE_DEVICE_ROLE":
+            low_role = clean_val.lower()
+            if low_role not in DEVICE_ROLES:
+                continue
+            clean_val = low_role
+        elif clean_key == "RWB_BRIDGE_DEVICE_NAME":
+            clean_val = "".join(c for c in clean_val if ord(c) >= 32 and ord(c) != 127)[:64].strip()
+            if not clean_val:
+                continue
+        updates[clean_key] = clean_val
+    if not updates:
+        return {"ok": False, "error": "preset_env_empty"}
+    try:
+        return _update_env_keys(target, updates)
+    except RuntimeError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def _configure_logging(logs_dir: Path | None = None, *, to_file: bool = False) -> None:
+    root_logger = logging.getLogger()
+    root_logger.setLevel(logging.INFO)
+    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
+    if not root_logger.handlers:
+        stream_handler = logging.StreamHandler()
+        stream_handler.setFormatter(fmt)
+        root_logger.addHandler(stream_handler)
+    if to_file and logs_dir is not None:
+        try:
+            logs_dir.mkdir(parents=True, exist_ok=True)
+            log_path = logs_dir / "bridge.log"
+            already = any(
+                isinstance(h, logging.handlers.RotatingFileHandler)
+                and Path(getattr(h, "baseFilename", "")) == log_path.resolve()
+                for h in root_logger.handlers
+            )
+            if not already:
+                file_handler = logging.handlers.RotatingFileHandler(
+                    str(log_path),
+                    maxBytes=LOG_MAX_BYTES,
+                    backupCount=LOG_BACKUP_COUNT,
+                    encoding="utf-8",
+                )
+                file_handler.setFormatter(fmt)
+                root_logger.addHandler(file_handler)
+        except OSError:
+            pass
+
+
+class BridgeInstanceLock:
+    """Cross-platform exclusive non-blocking process lock guaranteeing single instance per home."""
+
+    def __init__(self, lock_path: Path) -> None:
+        self.lock_path = lock_path
+        self._fh: Any = None
+
+    def acquire(self) -> bool:
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        fh = open(self.lock_path, "a+", encoding="utf-8")  # noqa: SIM115
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self._fh = fh
+            return True
+        except OSError:
+            fh.close()
+            return False
+
+    def release(self) -> None:
+        fh = self._fh
+        self._fh = None
+        if fh is None:
+            return
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        try:
+            fh.close()
+        except OSError:
+            pass
+
+
+def _pid_file_for_home(home: Path) -> Path:
+    modern = home / "logs" / "bridge.pid"
+    legacy = home / "bridge.pid"
+    if modern.exists() or not legacy.exists():
+        return modern
+    return legacy
+
+
+def _write_pid_record(
+    pid_file: Path, *, script_path: Path, version: str = BRIDGE_CLIENT_VERSION
+) -> None:
+    pid_file.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "pid": os.getpid(),
+        "started_at": time.time(),
+        "script_path": str(script_path.resolve()),
+        "version": version,
+    }
+    tmp = pid_file.parent / f".bridge.pid.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+    tmp.write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, pid_file)
+
+
+def _read_pid_record(pid_file: Path) -> dict[str, Any] | None:
+    if not pid_file.is_file() or pid_file.is_symlink():
+        return None
+    try:
+        raw = pid_file.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+    if not raw:
+        return None
+    if raw.isdigit():
+        return {"pid": int(raw), "started_at": None, "script_path": None, "version": None}
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict) and isinstance(parsed.get("pid"), int):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+    return None
+
+
+def _pid_is_bridge_process(pid: int, expected_script: str | None = None) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        proc = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        out = (proc.stdout or "").lower()
+        return f'"{pid}"' in out and ("python" in out or "rwb" in out)
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    proc = subprocess.run(
+        ["ps", "-p", str(pid), "-o", "command="],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    cmdline = (proc.stdout or "").strip()
+    if not cmdline:
+        return False
+    if "rwb_data_bridge" in cmdline:
+        return True
+    return bool(expected_script and Path(expected_script).name in cmdline)
+
+
+def _active_script_path(home: Path) -> Path:
+    current_link = home / "current" / "rwb_data_bridge.py"
+    if current_link.is_file():
+        return current_link
+    return Path(__file__).resolve()
+
+
+def _active_python_path(home: Path) -> Path:
+    if os.name == "nt":
+        cand = home / "venv" / "Scripts" / "python.exe"
+    else:
+        cand = home / "venv" / "bin" / "python"
+    if cand.is_file():
+        return cand
+    return Path(sys.executable).resolve()
+
+
+def _stop_bridge_daemon(
+    home: Path, *, drain_seconds: float = GRACEFUL_DRAIN_SECONDS
+) -> dict[str, Any]:
+    candidates = [home / "logs" / "bridge.pid", home / "bridge.pid"]
+    stopped_pids: list[int] = []
+    stale_cleaned = False
+    for pid_file in candidates:
+        rec = _read_pid_record(pid_file)
+        if rec is None:
+            continue
+        pid = int(rec["pid"])
+        expected_script = rec.get("script_path")
+        if pid == os.getpid():
+            continue
+        if not _pid_is_bridge_process(pid, expected_script):
+            pid_file.unlink(missing_ok=True)
+            stale_cleaned = True
+            continue
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/PID", str(pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+        else:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+        deadline = time.monotonic() + max(0.5, float(drain_seconds))
+        while time.monotonic() < deadline:
+            if not _pid_is_bridge_process(pid, expected_script):
+                break
+            time.sleep(0.2)
+        if _pid_is_bridge_process(pid, expected_script):
+            if os.name == "nt":
+                subprocess.run(
+                    ["taskkill", "/PID", str(pid), "/F"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+            else:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+        pid_file.unlink(missing_ok=True)
+        stopped_pids.append(pid)
+    return {
+        "ok": True,
+        "stopped": bool(stopped_pids),
+        "pids": stopped_pids,
+        "stale_cleaned": stale_cleaned,
+    }
+
+
+def _bridge_daemon_status(home: Path) -> dict[str, Any]:
+    pid_file = _pid_file_for_home(home)
+    rec = _read_pid_record(pid_file)
+    running = False
+    pid = None
+    version = BRIDGE_CLIENT_VERSION
+    if rec is not None:
+        cand_pid = int(rec["pid"])
+        if _pid_is_bridge_process(cand_pid, rec.get("script_path")):
+            running = True
+            pid = cand_pid
+            version = str(rec.get("version") or BRIDGE_CLIENT_VERSION)
+    plat = _platform_name()
+    autostart_installed = False
+    if plat == "darwin":
+        autostart_installed = (
+            Path.home() / "Library" / "LaunchAgents" / f"{MACOS_LAUNCHAGENT_LABEL}.plist"
+        ).is_file()
+    elif plat == "windows":
+        q = subprocess.run(
+            ["schtasks", "/Query", "/TN", WINDOWS_TASK_NAME],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        appdata = os.environ.get("APPDATA", "")
+        vbs_dir = (
+            Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+            if appdata
+            else Path.home() / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup"
+        )
+        autostart_installed = q.returncode == 0 or (vbs_dir / "rwb-local-data-bridge.vbs").is_file()
+    cache = LocalQueryCache(rwb_home=home)
+    return {
+        "ok": True,
+        "running": running,
+        "pid": pid,
+        "version": version,
+        "home_dir": str(home),
+        "config_file": str(resolve_config_env_file(home)),
+        "disk_free_bytes": get_disk_free_bytes(home),
+        "autostart_installed": autostart_installed,
+        "cache_stats": cache.stats(),
+    }
+
+
+def _start_bridge_daemon(home: Path, *, url: str = "", token: str = "") -> dict[str, Any]:
+    status = _bridge_daemon_status(home)
+    if status["running"]:
+        return {
+            "ok": True,
+            "already_running": True,
+            "pid": status["pid"],
+            "home_dir": str(home),
+        }
+    py_exe = _active_python_path(home)
+    script = _active_script_path(home)
+    logs_dir = home / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    log_path = logs_dir / "bridge.log"
+    env = dict(os.environ)
+    env["RWB_HOME"] = str(home)
+    if url:
+        env["RWB_BRIDGE_URL"] = url
+    if token:
+        env["RWB_BRIDGE_TOKEN"] = token
+    cmd = [str(py_exe), str(script)]
+    if url:
+        cmd.extend(["--url", url])
+    if os.name == "nt":
+        pyw = py_exe.with_name("pythonw.exe")
+        if pyw.is_file():
+            cmd[0] = str(pyw)
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
+            subprocess, "DETACHED_PROCESS", 0
+        )
+        with open(log_path, "a", encoding="utf-8") as log_fh:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=log_fh,
+                stderr=log_fh,
+                env=env,
+                creationflags=creationflags,
+                close_fds=True,
+            )
+    else:
+        with open(log_path, "a", encoding="utf-8") as log_fh:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=log_fh,
+                stderr=log_fh,
+                env=env,
+                start_new_session=True,
+                close_fds=True,
+            )
+    time.sleep(1.2)
+    if proc.poll() is not None:
+        return {
+            "ok": False,
+            "error": "daemon_exited_early",
+            "exit_code": proc.returncode,
+            "log_file": str(log_path),
+        }
+    return {
+        "ok": True,
+        "already_running": False,
+        "pid": proc.pid,
+        "home_dir": str(home),
+        "log_file": str(log_path),
+    }
+
+
+def _smoke_check_script(script_path: Path, python_exe: Path) -> bool:
+    if not script_path.is_file() or script_path.is_symlink():
+        return False
+    try:
+        res = subprocess.run(
+            [str(python_exe), str(script_path), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=10.0,
+            check=False,
+        )
+        return res.returncode == 0 and bool((res.stdout or "").strip())
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _sync_venv_dependencies(
+    home: Path,
+    manifest: dict[str, Any],
+    python_exe: Path,
+) -> dict[str, Any]:
+    venv_dir = home / "venv"
+    if not venv_dir.is_dir():
+        return {"synced": False, "skipped": True, "reason": "no_venv"}
+    remote_fp = str(manifest.get("deps_fingerprint") or "").strip()
+    if not remote_fp:
+        return {"synced": False, "skipped": True, "reason": "no_fingerprint"}
+    fp_file = venv_dir / ".deps-fingerprint"
+    cur_fp = fp_file.read_text(encoding="utf-8").strip() if fp_file.is_file() else ""
+    if cur_fp == remote_fp:
+        return {"synced": False, "skipped": True, "reason": "up_to_date"}
+    wheelhouse = home / "wheelhouse"
+    wheelhouse.mkdir(parents=True, exist_ok=True)
+    req_pkgs = [
+        str(p) for p in (manifest.get("required_packages") or []) if isinstance(p, str) and p
+    ]
+    opt_pkgs = [
+        str(p) for p in (manifest.get("optional_packages") or []) if isinstance(p, str) and p
+    ]
+    if req_pkgs:
+        req_ok = False
+        for mirror in PIP_MIRRORS:
+            res = subprocess.run(
+                [
+                    str(python_exe),
+                    "-m",
+                    "pip",
+                    "install",
+                    "-q",
+                    "-U",
+                    "--timeout",
+                    "15",
+                    "--cache-dir",
+                    str(wheelhouse),
+                    "-i",
+                    mirror,
+                    *req_pkgs,
+                ],
+                capture_output=True,
+                check=False,
+            )
+            if res.returncode == 0:
+                req_ok = True
+                break
+        if not req_ok:
+            return {"synced": False, "skipped": False, "error": "pip_required_install_failed"}
+    if opt_pkgs:
+        for mirror in PIP_MIRRORS:
+            res = subprocess.run(
+                [
+                    str(python_exe),
+                    "-m",
+                    "pip",
+                    "install",
+                    "-q",
+                    "-U",
+                    "--timeout",
+                    "15",
+                    "--cache-dir",
+                    str(wheelhouse),
+                    "-i",
+                    mirror,
+                    *opt_pkgs,
+                ],
+                capture_output=True,
+                check=False,
+            )
+            if res.returncode == 0:
+                break
+    fp_file.write_text(remote_fp + "\n", encoding="utf-8")
+    return {"synced": True, "skipped": False, "deps_fingerprint": remote_fp}
+
+
+def _switch_current_slot(home: Path, slot_dir: Path, slot_name: str) -> str | None:
+    """Atomically switch <home>/current to slot_dir, returning previous slot name if any."""
+    current_path = home / "current"
+    current_txt = home / "current.txt"
+    prev_slot: str | None = None
+    if current_path.is_symlink():
+        try:
+            prev_slot = Path(os.readlink(current_path)).name
+        except OSError:
+            prev_slot = None
+    elif current_txt.is_file():
+        prev_slot = current_txt.read_text(encoding="utf-8").strip() or None
+
+    if os.name == "nt":
+        current_path.mkdir(parents=True, exist_ok=True)
+        src_script = slot_dir / "rwb_data_bridge.py"
+        dst_script = current_path / "rwb_data_bridge.py"
+        tmp_script = current_path / f".rwb_data_bridge.{secrets.token_hex(4)}.tmp"
+        shutil.copy2(src_script, tmp_script)
+        os.replace(tmp_script, dst_script)
+        current_txt.write_text(slot_name + "\n", encoding="utf-8")
+    else:
+        tmp_link = home / f".current.{secrets.token_hex(4)}.tmp"
+        os.symlink(slot_dir, tmp_link)
+        os.replace(tmp_link, current_path)
+        current_txt.write_text(slot_name + "\n", encoding="utf-8")
+
+    if prev_slot and prev_slot != slot_name:
+        (home / "previous.txt").write_text(prev_slot + "\n", encoding="utf-8")
+    return prev_slot
+
+
+def perform_self_update(
+    home: Path,
+    base_url: str,
+    token: str,
+    *,
+    restart_daemon: bool = False,
+    ssl_context: ssl.SSLContext | None = None,
+    python_exe: Path | None = None,
+) -> dict[str, Any]:
+    """Download manifest + script, verify SHA-256, stage immutable slot, smoke-check, atomic switch."""
+    client = BridgeHTTPClient(base_url, token, ssl_context=ssl_context)
+    status, manifest = client.get_json("/api/server/data-bridge/manifest", timeout=15.0)
+    if status == 401:
+        return {"ok": False, "error": "auth_failed", "exit_code": EXIT_AUTH_FAILED}
+    if status != 200 or not isinstance(manifest, dict):
+        return {
+            "ok": False,
+            "error": f"manifest_http_{status}",
+            "exit_code": EXIT_NETWORK_UNREACHABLE,
+        }
+    expected_sha = str(manifest.get("script_sha256") or "").strip().lower()
+    remote_ver = str(manifest.get("latest_version") or "").strip()
+    if not expected_sha or not _VERSION_RE.fullmatch(remote_ver):
+        return {"ok": False, "error": "manifest_invalid", "exit_code": EXIT_INTEGRITY_FAILED}
+
+    script_status, script_bytes, _ = client._get("/api/server/data-bridge/script", timeout=30.0)
+    if script_status == 401:
+        return {"ok": False, "error": "auth_failed", "exit_code": EXIT_AUTH_FAILED}
+    if script_status != 200 or not script_bytes:
+        return {
+            "ok": False,
+            "error": f"script_http_{script_status}",
+            "exit_code": EXIT_NETWORK_UNREACHABLE,
+        }
+    actual_sha = hashlib.sha256(script_bytes).hexdigest().lower()
+    if actual_sha != expected_sha:
+        return {
+            "ok": False,
+            "error": "integrity_check_failed",
+            "exit_code": EXIT_INTEGRITY_FAILED,
+        }
+
+    releases_dir = home / "releases"
+    releases_dir.mkdir(parents=True, exist_ok=True)
+    slot_name = f"v{remote_ver}"
+    slot_dir = releases_dir / slot_name
+    slot_dir.mkdir(parents=True, exist_ok=True)
+    staged = slot_dir / f".rwb_data_bridge.{secrets.token_hex(4)}.tmp"
+    slot_script = slot_dir / "rwb_data_bridge.py"
+    staged.write_bytes(script_bytes)
+    try:
+        os.chmod(staged, 0o755)
+    except OSError:
+        pass
+    os.replace(staged, slot_script)
+
+    py_bin = python_exe or _active_python_path(home)
+    if not _smoke_check_script(slot_script, py_bin):
+        shutil.rmtree(slot_dir, ignore_errors=True)
+        return {
+            "ok": False,
+            "error": "smoke_check_failed",
+            "rolled_back": True,
+            "exit_code": EXIT_INTEGRITY_FAILED,
+        }
+
+    prev_slot = _switch_current_slot(home, slot_dir, slot_name)
+    deps_info = _sync_venv_dependencies(home, manifest, py_bin)
+    restarted = False
+    if restart_daemon:
+        was_running = _bridge_daemon_status(home).get("running", False)
+        if was_running:
+            _stop_bridge_daemon(home)
+            start_res = _start_bridge_daemon(home)
+            restarted = bool(start_res.get("ok"))
+    return {
+        "ok": True,
+        "updated": True,
+        "version": remote_ver,
+        "previous_slot": prev_slot,
+        "slot": slot_name,
+        "script_sha256": actual_sha,
+        "deps": deps_info,
+        "restarted": restarted,
+    }
+
+
+def perform_rollback(home: Path, *, python_exe: Path | None = None) -> dict[str, Any]:
+    """Atomically roll back <RWB_HOME>/current to the previous validated release slot."""
+    releases_dir = home / "releases"
+    prev_file = home / "previous.txt"
+    target_slot: str | None = None
+    if prev_file.is_file() and not prev_file.is_symlink():
+        cand = prev_file.read_text(encoding="utf-8").strip()
+        if cand and (releases_dir / cand / "rwb_data_bridge.py").is_file():
+            target_slot = cand
+    if target_slot is None and releases_dir.is_dir():
+        cur_txt = home / "current.txt"
+        cur_slot = cur_txt.read_text(encoding="utf-8").strip() if cur_txt.is_file() else ""
+        slots = sorted(
+            [
+                d.name
+                for d in releases_dir.iterdir()
+                if d.is_dir() and not d.is_symlink() and (d / "rwb_data_bridge.py").is_file()
+            ],
+            reverse=True,
+        )
+        target_slot = next((s for s in slots if s != cur_slot), None)
+    if not target_slot:
+        return {"ok": False, "error": "no_previous_release_slot", "exit_code": EXIT_CONFIG_MISSING}
+    slot_dir = releases_dir / target_slot
+    py_bin = python_exe or _active_python_path(home)
+    if not _smoke_check_script(slot_dir / "rwb_data_bridge.py", py_bin):
+        return {"ok": False, "error": "rollback_slot_unhealthy", "exit_code": EXIT_INTEGRITY_FAILED}
+    prev_active = _switch_current_slot(home, slot_dir, target_slot)
+    was_running = _bridge_daemon_status(home).get("running", False)
+    if was_running:
+        _stop_bridge_daemon(home)
+        _start_bridge_daemon(home)
+    return {
+        "ok": True,
+        "rolled_back_to": target_slot,
+        "previous_slot": prev_active,
+    }
+
+
+def _install_autostart(
+    script_path: Path,
+    *,
+    python_exe: Path | None = None,
+    rwb_home: Path | None = None,
+) -> dict[str, Any]:
+    """Install OS-native login autostart (macOS LaunchAgent / Windows Scheduled Task with VBS fallback)."""
+    home = rwb_home or resolve_rwb_home()
+    py_bin = (python_exe or _active_python_path(home)).resolve()
     script_abs = script_path.resolve()
     plat = _platform_name()
-    state_dir = Path.home() / ".rwb-bridge"
-    state_dir.mkdir(parents=True, exist_ok=True)
-    log_file = state_dir / "bridge.log"
+    logs_dir = home / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    log_file = logs_dir / "bridge.log"
     if plat == "darwin":
         agents_dir = Path.home() / "Library" / "LaunchAgents"
         agents_dir.mkdir(parents=True, exist_ok=True)
@@ -2984,11 +4197,12 @@ def _install_autostart(script_path: Path, *, python_exe: Path | None = None) -> 
         plist_data = {
             "Label": MACOS_LAUNCHAGENT_LABEL,
             "ProgramArguments": [str(py_bin), str(script_abs)],
+            "EnvironmentVariables": {"RWB_HOME": str(home)},
             "RunAtLoad": True,
             "KeepAlive": True,
             "StandardOutPath": str(log_file),
             "StandardErrorPath": str(log_file),
-            "WorkingDirectory": str(script_abs.parent),
+            "WorkingDirectory": str(home),
         }
         plist_path.write_bytes(plistlib.dumps(plist_data))
         subprocess.run(
@@ -3003,8 +4217,36 @@ def _install_autostart(script_path: Path, *, python_exe: Path | None = None) -> 
             stderr=subprocess.DEVNULL,
             check=False,
         )
-        return {"ok": True, "platform": "darwin", "path": str(plist_path)}
+        return {"ok": True, "platform": "darwin", "method": "launchd", "path": str(plist_path)}
     if plat == "windows":
+        py_bg = py_bin.with_name("pythonw.exe")
+        runner = str(py_bg if py_bg.is_file() else py_bin)
+        tr_cmd = f'"{runner}" "{script_abs}"'
+        sch = subprocess.run(
+            [
+                "schtasks",
+                "/Create",
+                "/TN",
+                WINDOWS_TASK_NAME,
+                "/SC",
+                "ONLOGON",
+                "/RL",
+                "LIMITED",
+                "/TR",
+                tr_cmd,
+                "/F",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if sch.returncode == 0:
+            return {
+                "ok": True,
+                "platform": "windows",
+                "method": "schtasks",
+                "task_name": WINDOWS_TASK_NAME,
+            }
         appdata = os.environ.get("APPDATA", "")
         startup_dir = (
             Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
@@ -3020,12 +4262,11 @@ def _install_autostart(script_path: Path, *, python_exe: Path | None = None) -> 
         )
         startup_dir.mkdir(parents=True, exist_ok=True)
         vbs_path = startup_dir / "rwb-local-data-bridge.vbs"
-        py_bg = py_bin.with_name("pythonw.exe")
-        runner = str(py_bg if py_bg.is_file() else py_bin).replace('"', '""')
-        target = str(script_abs).replace('"', '""')
-        vbs = f'CreateObject("WScript.Shell").Run """{runner}"" ""{target}""", 0, False\r\n'
+        runner_vbs = runner.replace('"', '""')
+        target_vbs = str(script_abs).replace('"', '""')
+        vbs = f'CreateObject("WScript.Shell").Run """{runner_vbs}"" ""{target_vbs}""", 0, False\r\n'
         vbs_path.write_text(vbs, encoding="utf-8")
-        return {"ok": True, "platform": "windows", "path": str(vbs_path)}
+        return {"ok": True, "platform": "windows", "method": "startup_vbs", "path": str(vbs_path)}
     return {"ok": False, "platform": plat, "error": "unsupported_platform"}
 
 
@@ -3044,6 +4285,15 @@ def _uninstall_autostart() -> dict[str, Any]:
             return {"ok": True, "platform": "darwin", "removed": str(plist_path)}
         return {"ok": True, "platform": "darwin", "removed": None}
     if plat == "windows":
+        removed: list[str] = []
+        sch = subprocess.run(
+            ["schtasks", "/Delete", "/TN", WINDOWS_TASK_NAME, "/F"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if sch.returncode == 0:
+            removed.append(f"schtasks:{WINDOWS_TASK_NAME}")
         appdata = os.environ.get("APPDATA", "")
         startup_dir = (
             Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
@@ -3060,14 +4310,445 @@ def _uninstall_autostart() -> dict[str, Any]:
         vbs_path = startup_dir / "rwb-local-data-bridge.vbs"
         if vbs_path.exists():
             vbs_path.unlink(missing_ok=True)
-            return {"ok": True, "platform": "windows", "removed": str(vbs_path)}
-        return {"ok": True, "platform": "windows", "removed": None}
+            removed.append(str(vbs_path))
+        return {"ok": True, "platform": "windows", "removed": removed or None}
     return {"ok": False, "platform": plat, "error": "unsupported_platform"}
+
+
+def _export_doctor_bundle(report: dict[str, Any], home: Path, export_path: Path) -> Path:
+    """Export a strictly sanitized diagnostic ZIP (no secrets/tokens/passwords)."""
+    out = Path(export_path).expanduser()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    log_candidates = [home / "logs" / "bridge.log", home / "bridge.log"]
+    tail_lines: list[str] = []
+    for cand in log_candidates:
+        if cand.is_file() and not cand.is_symlink():
+            try:
+                raw_lines = cand.read_text(encoding="utf-8", errors="replace").splitlines()[-200:]
+                tail_lines = [_redact_log_line(line) for line in raw_lines]
+                break
+            except OSError:
+                continue
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "doctor.json",
+            (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+        )
+        zf.writestr(
+            "bridge-log-tail-redacted.txt",
+            ("\n".join(tail_lines) + ("\n" if tail_lines else "")).encode("utf-8"),
+        )
+    return out
+
+
+def run_doctor(
+    home: Path,
+    *,
+    url: str = "",
+    token: str = "",
+    export_zip: str | None = None,
+    ssl_context: ssl.SSLContext | None = None,
+) -> tuple[dict[str, Any], int]:
+    """Run sanitized one-screen diagnostics covering Python, disk, network, auth, and sources."""
+    executor = LocalExecutor(mode="auto", rwb_home=home)
+    diag = executor.diagnose_sources()
+    daemon = _bridge_daemon_status(home)
+    disk_free = get_disk_free_bytes(home)
+    server_check: dict[str, Any] = {
+        "configured": bool(url and token),
+        "reachable": False,
+        "auth_ok": False,
+        "latency_ms": None,
+        "status_code": None,
+        "latest_version": None,
+    }
+    exit_code = EXIT_OK
+    if not url or not token:
+        exit_code = EXIT_CONFIG_MISSING
+    else:
+        started = time.perf_counter()
+        client = BridgeHTTPClient(url, token, ssl_context=ssl_context)
+        try:
+            st, body = client.get_json("/api/server/data-bridge/status", timeout=10.0)
+            latency = round((time.perf_counter() - started) * 1000, 1)
+            server_check["status_code"] = st
+            server_check["latency_ms"] = latency
+            server_check["reachable"] = st > 0
+            if st == 200 and isinstance(body, dict):
+                server_check["auth_ok"] = True
+                server_check["latest_version"] = body.get("latest_version")
+                server_check["connected_devices"] = body.get("device_count", 0)
+            elif st == 401:
+                exit_code = EXIT_AUTH_FAILED
+            else:
+                exit_code = EXIT_NETWORK_UNREACHABLE
+        except (urllib.error.URLError, TimeoutError, OSError):
+            server_check["latency_ms"] = round((time.perf_counter() - started) * 1000, 1)
+            exit_code = EXIT_NETWORK_UNREACHABLE
+
+    report: dict[str, Any] = {
+        "ok": exit_code == EXIT_OK,
+        "client_version": BRIDGE_CLIENT_VERSION,
+        "python_version": platform.python_version(),
+        "platform": _platform_name(),
+        "home_dir": str(home),
+        "config_file": str(resolve_config_env_file(home)),
+        "disk_free_bytes": disk_free,
+        "daemon": {
+            "running": daemon["running"],
+            "pid": daemon["pid"],
+            "autostart_installed": daemon["autostart_installed"],
+        },
+        "server": server_check,
+        "sources_ready": diag.get("sources", []),
+        "diagnostics": diag.get("diagnostics", {}),
+        "cache_stats": diag.get("cache_stats"),
+        "reports": diag.get("reports"),
+    }
+    if export_zip:
+        exported = _export_doctor_bundle(report, home, Path(export_zip))
+        report["exported_zip"] = str(exported)
+    return report, exit_code
+
+
+def run_move(home: Path, new_dir: str | Path) -> tuple[dict[str, Any], int]:
+    """Atomically relocate <RWB_HOME> (credentials, cache, releases, pointer, shims, autostart)."""
+    try:
+        src = _validate_install_dir(home)
+        dst = _validate_install_dir(Path(new_dir))
+    except RuntimeError as exc:
+        return {"ok": False, "error": str(exc)}, EXIT_INTEGRITY_FAILED
+    if src == dst:
+        return {"ok": True, "moved": False, "home_dir": str(dst)}, EXIT_OK
+    try:
+        dst.relative_to(src)
+        return {"ok": False, "error": "target_inside_source"}, EXIT_INTEGRITY_FAILED
+    except ValueError:
+        pass
+    if dst.exists() and any(dst.iterdir()):
+        return {"ok": False, "error": "target_dir_not_empty"}, EXIT_ERROR
+
+    was_running = _bridge_daemon_status(src).get("running", False)
+    was_autostart = _bridge_daemon_status(src).get("autostart_installed", False)
+    if was_running:
+        _stop_bridge_daemon(src)
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if src.exists():
+        shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)
+    else:
+        dst.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        try:
+            os.chmod(dst, 0o700)
+            if (dst / "connections").is_dir():
+                os.chmod(dst / "connections", 0o700)
+        except OSError:
+            pass
+    _write_rwb_home_pointer(dst)
+
+    # Refresh bin shims inside dst/bin if present.
+    bin_dir = dst / "bin"
+    if bin_dir.is_dir():
+        py_bin = _active_python_path(dst)
+        scr = _active_script_path(dst)
+        if os.name == "nt":
+            body = (
+                f'@echo off\r\nREM RWB-BRIDGE-SHIM\r\nset "RWB_HOME={dst}"\r\n'
+                f'"{py_bin}" "{scr}" %*\r\n'
+            )
+            for name in ("rwb.cmd", "rwb-bridge.cmd"):
+                p = bin_dir / name
+                if p.exists():
+                    p.write_text(body, encoding="ascii")
+        else:
+            body = (
+                "#!/bin/bash\n# RWB-BRIDGE-SHIM\n"
+                f"export RWB_HOME={shlex.quote(str(dst))}\n"
+                f'exec {shlex.quote(str(py_bin))} {shlex.quote(str(scr))} "$@"\n'
+            )
+            for name in ("rwb", "rwb-bridge"):
+                p = bin_dir / name
+                if p.exists():
+                    p.write_text(body, encoding="utf-8")
+                    os.chmod(p, 0o755)
+            local_bin = Path.home() / ".local" / "bin"
+            for name in ("rwb", "rwb-bridge"):
+                link = local_bin / name
+                if link.is_symlink():
+                    try:
+                        if Path(os.readlink(link)).resolve().is_relative_to(src):
+                            os.unlink(link)
+                            os.symlink(bin_dir / name, link)
+                    except OSError:
+                        pass
+
+    if was_autostart:
+        _install_autostart(_active_script_path(dst), rwb_home=dst)
+    if src.exists():
+        shutil.rmtree(src, ignore_errors=True)
+    if was_running:
+        _start_bridge_daemon(dst)
+    return {
+        "ok": True,
+        "moved": True,
+        "previous_home": str(src),
+        "home_dir": str(dst),
+        "restarted": was_running,
+    }, EXIT_OK
+
+
+def run_uninstall(home: Path, *, purge: bool = False) -> tuple[dict[str, Any], int]:
+    """Stop daemon, remove autostart, shims, pointer, and optionally purge <RWB_HOME>."""
+    try:
+        target_home = _validate_install_dir(home)
+    except RuntimeError as exc:
+        return {"ok": False, "error": str(exc)}, EXIT_INTEGRITY_FAILED
+    stop_res = _stop_bridge_daemon(target_home)
+    auto_res = _uninstall_autostart()
+    removed_shims: list[str] = []
+    if os.name != "nt":
+        local_bin = Path.home() / ".local" / "bin"
+        for name in ("rwb", "rwb-bridge"):
+            cand = local_bin / name
+            if not cand.exists() and not cand.is_symlink():
+                continue
+            try:
+                content = cand.read_text(encoding="utf-8", errors="ignore")[:256]
+            except OSError:
+                content = ""
+            if "RWB-BRIDGE-SHIM" in content or name == "rwb-bridge":
+                cand.unlink(missing_ok=True)
+                removed_shims.append(str(cand))
+    pointer = _pointer_file()
+    pointer_removed = False
+    if pointer.is_file() and not pointer.is_symlink():
+        pointer.unlink(missing_ok=True)
+        pointer_removed = True
+    purged = False
+    if purge and target_home.exists():
+        shutil.rmtree(target_home, ignore_errors=True)
+        purged = not target_home.exists()
+    return {
+        "ok": True,
+        "stopped": stop_res.get("stopped", False),
+        "autostart": auto_res,
+        "removed_shims": removed_shims,
+        "pointer_removed": pointer_removed,
+        "purged": purged,
+        "home_dir": str(target_home),
+    }, EXIT_OK
+
+
+def _print_result(data: dict[str, Any], *, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return
+    for key, val in data.items():
+        if isinstance(val, (dict, list)):
+            print(f"{key}: {json.dumps(val, ensure_ascii=False)}")
+        else:
+            print(f"{key}: {val}")
+
+
+def _dispatch_subcommand(subcmd: str, rest: list[str]) -> int:
+    sub_parser = argparse.ArgumentParser(prog=f"rwb {subcmd}")
+    sub_parser.add_argument("--dir", default="", help="指定安装/运行目录（覆盖 RWB_HOME）")
+    sub_parser.add_argument("--json", dest="as_json", action="store_true", help="输出结构化 JSON")
+    sub_parser.add_argument("--yes", "-y", action="store_true", help="非交互自动确认")
+    if subcmd in {"install", "login"}:
+        sub_parser.add_argument("--url", default="", help="服务器地址")
+        sub_parser.add_argument("--token", default="", help="个人令牌 (rwb_pat_...)")
+    if subcmd == "install":
+        sub_parser.add_argument("--no-autostart", action="store_true", help="跳过开机自启")
+    if subcmd == "login":
+        sub_parser.add_argument("--open", action="store_true", help="打开浏览器授权页")
+    if subcmd == "doctor":
+        sub_parser.add_argument("--export", default="", help="导出脱敏诊断压缩包路径")
+    if subcmd == "config":
+        sub_parser.add_argument("--cache-max-mb", type=int, default=None, help="本机缓存上限 (MB)")
+        sub_parser.add_argument(
+            "--reports-dir", default=None, help="本机只读研报目录（空字符串清除）"
+        )
+        sub_parser.add_argument("--show", action="store_true", help="仅展示当前本机配置")
+    if subcmd == "move":
+        sub_parser.add_argument("target_dir", help="新安装目录路径")
+    if subcmd == "uninstall":
+        sub_parser.add_argument("--purge", action="store_true", help="同时删除凭据与缓存目录")
+
+    sargs = sub_parser.parse_args(rest)
+    try:
+        home = resolve_rwb_home(sargs.dir or None)
+    except RuntimeError as exc:
+        _print_result({"ok": False, "error": str(exc)}, as_json=sargs.as_json)
+        return EXIT_INTEGRITY_FAILED
+    load_local_env_file(rwb_home=home)
+    url = os.environ.get("RWB_BRIDGE_URL", "").strip()
+    token = os.environ.get("RWB_BRIDGE_TOKEN", "").strip()
+
+    if subcmd == "status":
+        res = _bridge_daemon_status(home)
+        _print_result(res, as_json=sargs.as_json)
+        return EXIT_OK
+    if subcmd == "start":
+        res = _start_bridge_daemon(home, url=url, token=token)
+        _print_result(res, as_json=sargs.as_json)
+        return EXIT_OK if res.get("ok") else EXIT_ERROR
+    if subcmd == "stop":
+        res = _stop_bridge_daemon(home)
+        _print_result(res, as_json=sargs.as_json)
+        return EXIT_OK
+    if subcmd == "diagnose":
+        executor = LocalExecutor(mode="auto", rwb_home=home)
+        res = executor.diagnose_sources()
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return EXIT_OK
+    if subcmd == "doctor":
+        report, code = run_doctor(
+            home,
+            url=url,
+            token=token,
+            export_zip=sargs.export or None,
+        )
+        if sargs.as_json:
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        else:
+            free_gb = (
+                f"{report['disk_free_bytes'] / (1024**3):.1f} GB"
+                if isinstance(report.get("disk_free_bytes"), int)
+                else "未知"
+            )
+            srv = report["server"]
+            print("======================================================")
+            print(f"  Research Workbench Doctor (rwb v{report['client_version']})")
+            print("======================================================")
+            print(f"  Python / 系统 : {report['python_version']} ({report['platform']})")
+            print(f"  安装目录      : {report['home_dir']} (剩余空间 {free_gb})")
+            print(
+                f"  后台守护      : {'运行中 (PID ' + str(report['daemon']['pid']) + ')' if report['daemon']['running'] else '未运行'}"
+                f" | 开机自启: {'已开启' if report['daemon']['autostart_installed'] else '未开启'}"
+            )
+            print(
+                f"  服务器连通    : {'正常' if srv['auth_ok'] else ('鉴权失效 (401)' if srv['status_code'] == 401 else '未连通')}"
+                f"{' · ' + str(srv['latency_ms']) + ' ms' if srv['latency_ms'] is not None else ''}"
+            )
+            print(f"  就绪数据源    : {', '.join(report['sources_ready']) or '无'}")
+            if report.get("exported_zip"):
+                print(f"  诊断包已导出  : {report['exported_zip']}")
+        return code
+    if subcmd == "update":
+        if not url or not token:
+            _print_result(
+                {"ok": False, "error": "bridge_config_missing"},
+                as_json=sargs.as_json,
+            )
+            return EXIT_CONFIG_MISSING
+        res = perform_self_update(home, url, token, restart_daemon=True)
+        _print_result(res, as_json=sargs.as_json)
+        return EXIT_OK if res.get("ok") else int(res.get("exit_code") or EXIT_ERROR)
+    if subcmd == "rollback":
+        res = perform_rollback(home)
+        _print_result(res, as_json=sargs.as_json)
+        return EXIT_OK if res.get("ok") else int(res.get("exit_code") or EXIT_ERROR)
+    if subcmd == "config":
+        executor = LocalExecutor(mode="auto", rwb_home=home)
+        if sargs.cache_max_mb is None and sargs.reports_dir is None:
+            res = executor.execute_prefs_get()
+            _print_result(res, as_json=sargs.as_json)
+            return EXIT_OK
+        payload: dict[str, Any] = {}
+        if sargs.cache_max_mb is not None:
+            payload["cache_max_mb"] = sargs.cache_max_mb
+        if sargs.reports_dir is not None:
+            payload["reports_dir"] = sargs.reports_dir
+        try:
+            res = executor.execute_prefs_set({"payload": payload})
+        except RuntimeError as exc:
+            _print_result({"ok": False, "error": str(exc)}, as_json=sargs.as_json)
+            return EXIT_ERROR
+        _print_result(res, as_json=sargs.as_json)
+        return EXIT_OK
+    if subcmd == "move":
+        res, code = run_move(home, sargs.target_dir)
+        _print_result(res, as_json=sargs.as_json)
+        return code
+    if subcmd == "login":
+        target_url = (sargs.url or url).strip().rstrip("/")
+        target_token = (sargs.token or "").strip()
+        if sargs.open and target_url:
+            webbrowser.open(f"{target_url}/#/settings/data")
+        if not target_token and not sargs.yes and sys.stdin.isatty():
+            target_token = input("请粘贴新的个人令牌 (rwb_pat_...): ").strip()
+        if not target_url or not target_token:
+            _print_result(
+                {"ok": False, "error": "url_and_token_required"},
+                as_json=sargs.as_json,
+            )
+            return EXIT_CONFIG_MISSING
+        client = BridgeHTTPClient(target_url, target_token)
+        try:
+            st, _ = client.get_json("/api/server/data-bridge/status", timeout=10.0)
+        except (urllib.error.URLError, TimeoutError, OSError):
+            _print_result({"ok": False, "error": "network_unreachable"}, as_json=sargs.as_json)
+            return EXIT_NETWORK_UNREACHABLE
+        if st == 401:
+            _print_result({"ok": False, "error": "auth_failed"}, as_json=sargs.as_json)
+            return EXIT_AUTH_FAILED
+        if st != 200:
+            _print_result({"ok": False, "error": f"status_http_{st}"}, as_json=sargs.as_json)
+            return EXIT_NETWORK_UNREACHABLE
+        env_file = resolve_config_env_file(home)
+        _update_env_keys(env_file, {"RWB_BRIDGE_URL": target_url, "RWB_BRIDGE_TOKEN": target_token})
+        res = {"ok": True, "home_dir": str(home), "config_file": str(env_file)}
+        _print_result(res, as_json=sargs.as_json)
+        return EXIT_OK
+    if subcmd == "install":
+        target_url = (sargs.url or url).strip().rstrip("/")
+        target_token = (sargs.token or token).strip()
+        if not sargs.dir and not os.environ.get("RWB_HOME"):
+            rec_dir, reason = recommend_install_dir(home)
+            home = rec_dir
+            if reason == "low_disk_space_recommended" and not sargs.as_json:
+                print(f"[提示] 系统盘空间不足 5 GB，已自动推荐安装目录: {home}")
+        home.mkdir(parents=True, exist_ok=True)
+        for sub in ("bin", "releases", "cache", "connections", "logs", "wheelhouse"):
+            (home / sub).mkdir(parents=True, exist_ok=True)
+        _write_rwb_home_pointer(home)
+        if target_url and target_token:
+            _update_env_keys(
+                home / "config.env",
+                {"RWB_BRIDGE_URL": target_url, "RWB_BRIDGE_TOKEN": target_token},
+            )
+        slot_dir = home / "releases" / f"v{BRIDGE_CLIENT_VERSION}"
+        slot_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(Path(__file__).resolve(), slot_dir / "rwb_data_bridge.py")
+        _switch_current_slot(home, slot_dir, f"v{BRIDGE_CLIENT_VERSION}")
+        auto_res = None
+        if not sargs.no_autostart:
+            auto_res = _install_autostart(_active_script_path(home), rwb_home=home)
+        res = {
+            "ok": True,
+            "home_dir": str(home),
+            "version": BRIDGE_CLIENT_VERSION,
+            "autostart": auto_res,
+        }
+        _print_result(res, as_json=sargs.as_json)
+        return EXIT_OK
+    if subcmd == "uninstall":
+        res, code = run_uninstall(home, purge=bool(sargs.purge))
+        _print_result(res, as_json=sargs.as_json)
+        return code
+    return EXIT_ERROR
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Research Workbench 本机全数据源桥接客户端（所有数据源均在用户本机执行）"
+    )
+    parser.add_argument(
+        "--version",
+        action="store_true",
+        help="打印当前客户端版本号后退出",
     )
     parser.add_argument(
         "--url",
@@ -3088,7 +4769,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--client-id",
         default=os.environ.get("RWB_BRIDGE_CLIENT_ID", ""),
-        help="可选自定义本机标识（默认自动生成并持久化至 ~/.rwb-bridge/device-id）",
+        help="可选自定义本机标识（默认自动生成并持久化至 <RWB_HOME>/device-id）",
     )
     parser.add_argument(
         "--device-name",
@@ -3114,7 +4795,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--clear-cache",
         action="store_true",
-        help="清空本机查询缓存（~/.rwb-bridge/cache）后退出",
+        help="清空本机查询缓存（<RWB_HOME>/cache）后退出",
     )
     parser.add_argument(
         "--install-autostart",
@@ -3127,6 +4808,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="取消当前系统开机自启",
     )
     parser.add_argument(
+        "--merge-preset-env",
+        nargs=2,
+        metavar=("PRESET_FILE", "ENV_FILE"),
+        help="将启动包预设的连接地址与令牌无损合并到本机配置（保留其他自定义配置）",
+    )
+    parser.add_argument(
         "--once",
         action="store_true",
         help="只执行一轮轮询（便于调试）",
@@ -3135,20 +4822,45 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(message)s",
-    )
-    load_local_env_file()
-    args = build_parser().parse_args(argv)
-    if args.install_autostart:
-        res = _install_autostart(Path(__file__))
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] in _SUBCOMMANDS:
+        _configure_logging()
+        return _dispatch_subcommand(raw_argv[0], raw_argv[1:])
+    if "--version" in raw_argv:
+        print(BRIDGE_CLIENT_VERSION)
+        return EXIT_OK
+    if "--merge-preset-env" in raw_argv:
+        _configure_logging()
+        args = build_parser().parse_args(raw_argv)
+        try:
+            res = _merge_preset_env_file(
+                Path(args.merge_preset_env[0]),
+                Path(args.merge_preset_env[1]),
+            )
+        except (OSError, RuntimeError) as exc:
+            log.error("merge_preset_env_failed: %s", type(exc).__name__)
+            print(json.dumps({"ok": False, "error": "merge_preset_env_failed"}, ensure_ascii=False))
+            return EXIT_ERROR
         print(json.dumps(res, ensure_ascii=False))
-        return 0 if res.get("ok") else 1
+        return EXIT_OK if res.get("ok") else EXIT_ERROR
+
+    _configure_logging()
+    load_local_env_file()
+    args = build_parser().parse_args(raw_argv)
+
+    try:
+        rwb_home = resolve_rwb_home()
+    except RuntimeError as exc:
+        log.error("rwb_home_invalid: %s", exc)
+        return EXIT_INTEGRITY_FAILED
+    if args.install_autostart:
+        res = _install_autostart(_active_script_path(rwb_home), rwb_home=rwb_home)
+        print(json.dumps(res, ensure_ascii=False))
+        return EXIT_OK if res.get("ok") else EXIT_ERROR
     if args.uninstall_autostart:
         res = _uninstall_autostart()
         print(json.dumps(res, ensure_ascii=False))
-        return 0 if res.get("ok") else 1
+        return EXIT_OK if res.get("ok") else EXIT_ERROR
     validated_reports_dir: Path | None = None
     raw_reports_arg = (args.reports_dir or "").strip()
     if raw_reports_arg:
@@ -3156,21 +4868,24 @@ def main(argv: list[str] | None = None) -> int:
             candidate_dir = Path(raw_reports_arg).expanduser()
             if not candidate_dir.exists() or not candidate_dir.is_dir():
                 log.error("--reports-dir 目录不存在或不是有效目录: %s", raw_reports_arg)
-                return 2
+                return EXIT_CONFIG_MISSING
             validated_reports_dir = candidate_dir.resolve()
         except (OSError, RuntimeError):
             log.error("--reports-dir 目录无效或存在符号链接循环: %s", raw_reports_arg)
-            return 2
+            return EXIT_CONFIG_MISSING
     executor = LocalExecutor(
         mode=args.mode,
         reports_dir=validated_reports_dir,
         device_name=args.device_name or None,
         device_role=args.device_role,
+        rwb_home=rwb_home,
+        bridge_url=args.url or "",
+        bridge_token=args.token or "",
     )
     if args.clear_cache:
         removed = executor.cache.clear()
         print(json.dumps({"cleared": removed, "cache_dir": str(executor.cache.cache_dir)}))
-        return 0
+        return EXIT_OK
     sources = executor.detect_sources()
     if args.check:
         print(
@@ -3180,11 +4895,21 @@ def main(argv: list[str] | None = None) -> int:
                 indent=2,
             )
         )
-        return 0
+        return EXIT_OK
 
     if not args.url or not args.token:
         log.error("必须提供 --url（或 RWB_BRIDGE_URL）与 --token（或 RWB_BRIDGE_TOKEN）")
-        return 2
+        return EXIT_CONFIG_MISSING
+
+    logs_dir = rwb_home / "logs"
+    _configure_logging(logs_dir, to_file=True)
+    instance_lock = BridgeInstanceLock(logs_dir / "bridge.lock")
+    if not args.once and not instance_lock.acquire():
+        log.warning("同目录已有运行中的 RWB 本地数据桥实例（锁文件被占用），跳过重复启动。")
+        return EXIT_OK
+    pid_file = logs_dir / "bridge.pid"
+    if not args.once:
+        _write_pid_record(pid_file, script_path=Path(__file__), version=BRIDGE_CLIENT_VERSION)
 
     client = BridgeHTTPClient(
         args.url,
@@ -3203,7 +4928,9 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, _handle_signal)
 
     log.info(
-        "Local Data Bridge 启动: mode=%s platform=%s client_id=%s device_name=%s role=%s sources=%s",
+        "Local Data Bridge v%s 启动: home=%s mode=%s platform=%s client_id=%s device_name=%s role=%s sources=%s",
+        BRIDGE_CLIENT_VERSION,
+        rwb_home,
         executor.mode,
         _platform_name(),
         client.client_id,
@@ -3212,25 +4939,63 @@ def main(argv: list[str] | None = None) -> int:
         sources,
     )
     backoff = 1.0
+    consecutive_401 = 0
+    exit_code = EXIT_OK
     try:
         while not stopping:
             try:
                 processed = run_once(client, executor)
                 backoff = 1.0
+                consecutive_401 = 0
+                if executor.pending_restart:
+                    log.info("客户端更新已就绪，正在平滑重启至新版本槽位...")
+                    break
                 if args.once:
                     break
                 if processed:
                     continue
             except Exception as exc:  # noqa: BLE001
-                log.warning("Bridge 轮询异常（%.1fs 后重试）: %s", backoff, type(exc).__name__)
-                if args.once:
-                    return 1
+                err_name = str(exc)
+                if err_name == "bridge_auth_failed_401":
+                    consecutive_401 += 1
+                    log.error(
+                        "个人令牌认证失败 (401, 第 %d/%d 次)，请检查令牌是否过期或执行 rwb login 重新绑定。",
+                        consecutive_401,
+                        CONSECUTIVE_401_LIMIT,
+                    )
+                    if args.once or consecutive_401 >= CONSECUTIVE_401_LIMIT:
+                        exit_code = EXIT_AUTH_FAILED
+                        break
+                elif err_name == "bridge_protocol_upgrade_required":
+                    log.error(
+                        "当前客户端版本 v%s 低于服务端最低要求 v%s，已暂停轮询；请执行 rwb update 升级。",
+                        BRIDGE_CLIENT_VERSION,
+                        client.server_min_version or "",
+                    )
+                    exit_code = EXIT_INTEGRITY_FAILED
+                    break
+                else:
+                    log.warning("Bridge 轮询异常（%.1fs 后重试）: %s", backoff, type(exc).__name__)
+                    if args.once:
+                        exit_code = EXIT_NETWORK_UNREACHABLE
+                        break
                 time.sleep(backoff)
                 backoff = min(backoff * 2.0, 30.0)
     finally:
         client.disconnect()
+        if not args.once:
+            pid_file.unlink(missing_ok=True)
+            instance_lock.release()
         log.info("Local Data Bridge 已断开")
-    return 0
+
+    if executor.pending_restart and not args.once:
+        next_script = _active_script_path(rwb_home)
+        next_py = _active_python_path(rwb_home)
+        if os.name == "nt":
+            _start_bridge_daemon(rwb_home, url=args.url, token=args.token)
+            return EXIT_OK
+        os.execv(str(next_py), [str(next_py), str(next_script), "--url", args.url])
+    return exit_code
 
 
 if __name__ == "__main__":
