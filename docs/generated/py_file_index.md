@@ -4078,6 +4078,7 @@ Functions:
   - Cache only bounded syntax facts keyed by freshly read complete bytes.
 - `build_policy`
   - Bind module-time optional imports; block unbound lazy/dynamic imports.
+- `_stdlib_roots`
 - `_stdlib_origin`
 - `_standard_check`
 - `_bound_module`
