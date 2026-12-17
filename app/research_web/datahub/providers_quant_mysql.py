@@ -373,6 +373,20 @@ def _query_cne6_risk(
 def _query_ai_scores(
     cursor: Any, params: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], str, dict[str, Any]]:
+    from pymysql.err import OperationalError, ProgrammingError
+
+    try:
+        return _read_ai_scores(cursor, params)
+    except (OperationalError, ProgrammingError) as exc:
+        if not exc.args or exc.args[0] not in (1054, 1146):
+            raise
+        log.warning("datahub_ai_scores_schema_invalid", mysql_code=exc.args[0])
+        raise ProviderError("vendor_schema_invalid") from None
+
+
+def _read_ai_scores(
+    cursor: Any, params: dict[str, Any]
+) -> tuple[list[dict[str, Any]], str, dict[str, Any]]:
     model = str(params.get("model") or "pred_alpha").strip().lower()
     if model not in _DEEPLEARNING_MODELS:
         raise ProviderError("unsupported_model")

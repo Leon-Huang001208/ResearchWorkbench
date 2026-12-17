@@ -340,3 +340,33 @@ def test_score_hk_binds_wind_code_only_for_padded_hk_assets():
         sql, params = cursor.executed[0]
         assert "S_INFO_WINDCODE = %s" in sql
         assert params[:2] == ["2026-09-23", expected]
+
+
+def test_scores_missing_column_is_a_schema_failure():
+    from pymysql.err import OperationalError
+
+    def missing_column(sql, params):
+        if "MAX(TRADE_DT)" in sql:
+            return [{"max_dt": "2026-12-16"}]
+        raise OperationalError(1054, "Unknown column 'FACTOR_VALUE'")
+
+    with pytest.raises(ProviderError, match="^vendor_schema_invalid$"):
+        _query_ai_scores(_FakeCursor(missing_column), {"model": "scores"})
+
+    def unrelated_error(sql, params):
+        raise OperationalError(2013, "connection lost")
+
+    with pytest.raises(OperationalError, match="connection lost"):
+        _query_ai_scores(
+            _FakeCursor(unrelated_error), {"model": "scores", "trade_date": "20261216"}
+        )
+
+
+def test_scores_missing_table_is_a_schema_failure():
+    from pymysql.err import ProgrammingError
+
+    def missing_table(sql, params):
+        raise ProgrammingError(1146, "Table does not exist")
+
+    with pytest.raises(ProviderError, match="^vendor_schema_invalid$"):
+        _query_ai_scores(_FakeCursor(missing_table), {"model": "score_v4"})
