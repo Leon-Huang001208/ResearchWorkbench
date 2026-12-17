@@ -2,5 +2,5 @@
   "schemaVersion": 1,
   "disposition": "unchanged",
   "summary": "复核了首页的财经日历、DataHub 数据源、热点与事件设置及 Native 启动说明。复核根目录 README.md 的资产工作区、设置中心、快速安装与多用户安装链接。个股估值试点沿用现有导航和启动命令，未增加默认可用的数据源。",
-  "reason": "第 19 问多设备协同、507 配额修复、管理台 UX/限流/槽位重设计、运行与用量选择清理升级、18088 开发预览约定，以及本次 Windows 跨平台 fcntl 条件导入修复与第 17 问实测证据补录均沿用既有网页入口、安装命令与默认数据源边界，首页 README.md 保持不变。"
+  "reason": "第 19 问多设备协同、507 配额修复、管理台 UX/限流/槽位重设计、运行与用量选择清理升级、18088 开发预览约定、Windows 跨平台 fcntl 与 npm-cli 修复，以及本次场景二 Windows 原生启动闭环（NTFS ACL、ESM file:// URI、直接 Node 启动与数据桥 start-windows.bat 修复）均沿用既有网页入口、安装命令与默认数据源边界，首页 README.md 保持不变。"
 }

@@ -1412,3 +1412,73 @@ def test_q19_bridge_client_persistent_id_and_cache_transparency(tmp_path):
     assert meta["local_cache_age_seconds"] >= 0.0
     assert meta["local_cache_ttl_seconds"] > 0.0
     assert meta["stale_warning"] is False
+
+
+def test_windows_bridge_starter_batch_is_cmd_and_powershell_safe():
+    """start-windows.bat must not contain unescaped ')' inside cmd blocks or broken PS quoting."""
+    import io
+    import re
+    import zipfile
+
+    from app.research_web.multiuser.data_bridge import build_client_bundle_zip
+
+    project_root = Path(__file__).resolve().parents[2]
+    zip_bytes = build_client_bundle_zip("https://example.com/rwb", project_root)
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+        bat = zf.read("rwb-local-data-bridge/start-windows.bat").decode("utf-8")
+        autostart_on = zf.read("rwb-local-data-bridge/enable-autostart-windows.bat").decode("utf-8")
+        autostart_off = zf.read("rwb-local-data-bridge/disable-autostart-windows.bat").decode(
+            "utf-8"
+        )
+
+    # No broken Start-Process trailing empty argument or cmd-broken backslash-quote escaping
+    assert ", ''" not in bat
+    assert '\\"' not in bat
+    # Probes usable python and falls back to py -3 instead of blind `where python`
+    assert "where python" not in bat
+    assert "py -3 -c" in bat
+    assert "%BASE_PY% -m venv" in bat
+    assert "py -3" in autostart_on and "py -3" in autostart_off
+    # Deletes stale PID file, stops on PS errors, avoids stdin-sensitive timeout /t, verifies alive
+    assert 'del /f /q "%PID_FILE%"' in bat
+    assert "$ErrorActionPreference = 'Stop'" in bat
+    assert "Start-Sleep -Seconds 2" in bat
+    assert "timeout /t" not in bat
+    assert "Get-Process -Id" in bat
+    assert ":start_failed" in bat
+    assert "bridge.err.log" in bat
+
+    # Walk parenthesized cmd.exe blocks and verify no unescaped ')' appears inside echo/commands
+    depth = 0
+    for lineno, raw_line in enumerate(bat.splitlines(), start=1):
+        stripped = raw_line.strip()
+        if stripped.startswith(")"):
+            assert depth > 0, f"Unmatched closing ')' on line {lineno}: {raw_line}"
+            depth -= 1
+            if stripped.endswith("("):
+                depth += 1
+            continue
+        if depth > 0 and stripped.endswith("("):
+            inner = stripped[:-1]
+            assert ")" not in inner, f"Unescaped ')' inside cmd block line {lineno}: {raw_line}"
+            depth += 1
+            continue
+        if depth > 0:
+            # Remove double-quoted segments (cmd.exe treats ')' inside quotes safely on non-echo)
+            # and strictly forbid any unescaped ')' in echo lines.
+            if stripped.lower().startswith("echo"):
+                assert (
+                    ")" not in stripped
+                ), f"Unescaped ')' in echo inside cmd block line {lineno}: {raw_line}"
+            else:
+                outside_quotes = re.sub(r'"[^"]*"', "", stripped)
+                if re.match(r"^for\b.*\bin\s*\([^)]*\)\s+do\b", outside_quotes, re.IGNORECASE):
+                    outside_quotes = re.sub(
+                        r"\bin\s*\([^)]*\)\s+do\b", "in do", outside_quotes, flags=re.IGNORECASE
+                    )
+                assert (
+                    ")" not in outside_quotes
+                ), f"Unescaped ')' inside cmd block line {lineno}: {raw_line}"
+        elif stripped.endswith("("):
+            depth += 1
+    assert depth == 0, f"Unclosed cmd.exe '(' block (remaining depth={depth})"

@@ -1,5 +1,7 @@
 # DataHub、研究资料与实际文件
 
+> **2026-12-17 场景二 Windows 私有文件原子写入与客户端数据桥打包边界**：`runtime_mode.py`、`runtime_endpoints.py`、`control_origin.py`、`datahub/security.py` 与 `setup_web.py` 在 Windows 上保持既有状态文件、endpoint 记录、control origin journal 与 DataHub 私有目录路径不变，改为先施加受保护 NTFS DACL 再执行临时文件落盘与发布后 `(st_dev, st_ino, st_size, st_mtime_ns)` 身份复核；`multiuser/data_bridge.py::build_client_bundle_zip()` 保持原有客户端 ZIP 目录布局，仅修复 `start-windows.bat` 括号块语法、`py -3` 回退与 PowerShell 后台拉起脚本，不改变数据桥持久化或同步文件格式。
+
 > **2026-12-17 安装源与跨平台文件锁边界**：`scripts/setup_web.py` 新增 `--pip-index-url` 仅限 Native Python 依赖下载（强制 `--require-hashes`），离线 `cjpy` wheel 继续保持 `--no-index`；`local_store/workdisk.py` 与 `pit_cockpit_routes.py` 的锁实现改为 POSIX `fcntl` / Windows `msvcrt` 条件导入且双缺时 fail-closed，不改变 DataHub 数据源或文件存储布局。
 
 ## 聚合数据的缺失与空结果
