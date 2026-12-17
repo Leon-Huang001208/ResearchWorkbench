@@ -772,8 +772,8 @@ MCP staging、安装 payload、清单与确认令牌目录的 Windows mode 修�
 | GET | `/api/research/operations/tools` | `app/research_web/operations.py` |
 | GET | `/api/research/operations/datahub` | `app/research_web/operations.py` |
 | GET | `/api/research/operations/services` | `app/research_web/operations.py` |
-| GET | `/api/research/operations/storage` | `app/research_web/operations.py` |
-| POST | `/api/research/operations/storage/cleanup` | `app/research_web/operations.py` |
+| GET | `/api/research/operations/storage` | `app/research_web/operations.py`（支持 `include_items`、`min_log_age_hours`） |
+| POST | `/api/research/operations/storage/cleanup` | `app/research_web/operations.py`（白名单按 `categories` / `item_ids` / `scope` 清理） |
 | GET | `/api/research/local-integrations` | `app/research_web/local_integrations/routes.py` |
 | POST | `/api/research/local-integrations/probes` | `app/research_web/local_integrations/routes.py` |
 | GET | `/api/research/local-integrations/probes/{probe_id}` | `app/research_web/local_integrations/routes.py` |

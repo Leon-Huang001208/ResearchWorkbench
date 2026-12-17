@@ -463,6 +463,7 @@ function buildOperationsModel(operationsData = {}, operationsRange = '7d') {
               capability: safeText(item?.capability),
               failureCode: safeText(item?.failure_code),
               source: item?.source ? safeText(item.source) : undefined,
+              at: typeof item?.at === 'number' && Number.isFinite(item.at) ? item.at : undefined,
             })),
           },
           services: asArray(services.services).map((item) => ({
