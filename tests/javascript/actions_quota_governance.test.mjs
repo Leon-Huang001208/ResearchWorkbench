@@ -608,7 +608,7 @@ test('Windows verification executes the public installer and launcher contract',
   assert.match(workflows.windows, /expected_sha:[\s\S]*required: true/);
   assert.match(workflows.windows, /GITHUB_SHA[\s\S]*EXPECTED_SHA/);
   assert.match(workflows.windows, /python-version: "3\.12"/);
-  assert.match(workflows.windows, /node-version: "22\.19\.0"/);
+  assert.match(workflows.windows, /node-version: "24\.19\.0"/);
   assert.match(workflows.windows, /shell: cmd[\s\S]*setup-web\.cmd --no-start/);
   assert.match(workflows.windows, /rwb\.cmd web start --no-open/);
   assert.match(workflows.windows, /rwb\.cmd web doctor --json > doctor\.json/);
