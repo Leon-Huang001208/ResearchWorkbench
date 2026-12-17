@@ -4,6 +4,8 @@
 
 `get_earnings_transcript` 显式使用 `source=zhiqiu` 查询业绩会时，来源处于静默时段会返回 HTTP 503 和 `quiet_hours`。此时无法判断有无纪要，请在开放时段再查。
 
+知丘 `get_stock_consensus` 的 `expect` 只接收单个六位证券代码，例如 `600519.SH` 或 `600519`。省略 `asset` 时可用 `query` 提供代码。明确传入的证券不会被关键词替换。港美股代码返回 HTTP 400 `invalid_data_query`。互动问答和调研支持关键词检索，命中时仍需核对发行人。
+
 ## 港美股票与指数（2026-12-17）
 
 美股英文搜索将 `Apple Inc.` 的简称 `Apple` 排在 `Apple iSports Group Inc` 等较长前缀之前。精确证券代码仍优先。

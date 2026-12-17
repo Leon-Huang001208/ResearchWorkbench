@@ -30,6 +30,21 @@ from app.research_web.mcp_facade.tools import TASK_TOOL_ARGUMENTS, register_tool
 
 
 class BusinessContractTests(unittest.TestCase):
+    def test_consensus_expect_requires_a_resolvable_stock_code(self):
+        def consensus(**params):
+            return business_query("get_stock_consensus", {"request_id": "c", **params})[1]
+
+        for asset in ("00700.HK", "AAPL.US", "600519.HK", "600519.SZ"):
+            with self.subTest(asset=asset), self.assertRaises(ValueError):
+                consensus(asset=asset, query="600519")
+        for text in ("AAPL.US", "00700.HK", "腾讯控股", "600519.HK"):
+            with self.subTest(query=text), self.assertRaises(ValueError):
+                consensus(query=text)
+        for asset in ("600519.SH", "600519", "000001.SZ", "920001.BJ"):
+            self.assertEqual(consensus(asset=asset).parameters["asset"], asset)
+        self.assertEqual(consensus(query="600519.SH").source, "zhiqiu_reports")
+        self.assertEqual(consensus(view="interaction", query="腾讯").source, "zhiqiu_wechat")
+
     def test_current_day_is_not_claimed_as_final_history(self):
         today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
         with self.assertRaises(ValueError):

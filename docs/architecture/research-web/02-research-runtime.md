@@ -1,5 +1,7 @@
 # 研究协议、执行状态与恢复
 
+`get_stock_consensus` 的 `expect` 视图在提交前校验单个六位代码。参数错误应修正标的，静默时段则待数据源恢复后重试。
+
 > **2026-12-17 资产搜索**　资产搜索 `GET /api/research/assets/search` 默认跨市场、跨类型查询。`market` 和 `asset_type` 只筛选账户目录，OpenAPI 词表按路由描述参数，搜索不启动研究会话或 DSH 任务。
 
 > **2026-12-17 安装引导说明**：`scripts/setup_web.py` 的 `--pip-index-url` 仅作用于 Native 依赖下载阶段（仍强制 `--require-hashes`），不改变 DSH 运行时协议、会话状态机或恢复边界。

@@ -17,3 +17,9 @@ Mac mini 功能开发。2026-12-18 登录开发 Web 查询 2026-09-23，0700.HK 
 <!-- architecture-review {"group":"ui","structure":"unchanged","reason":"日线图提示与终端涨跌颜色读取同一根日线的比较基准，继续复用既有图表、主题和周期聚合逻辑。","diagrams":[]} -->
 
 独立复审指出上游混入其他证券时的简称风险。混合响应先复现错误名称，按资产代码筛选名称后通过，另核对图表控制器读数及周月聚合不继承日参考价。
+
+知丘一致预期只提取六位代码。腾讯和苹果请求触发 `invalid_stock_code` 后外泄为 HTTP 500。八个无效输入先复现，再由共享参数模型拒绝。18088 登录复测 `expect` 两只均为 400 `invalid_data_query`，茅台为 503 `quiet_hours`。三只的 `interaction`、`investor` 同为 503，未核实正文或授权。
+
+首次生成检查提示运行时说明与手册页面需同步，已补充代码范围并重新生成。
+
+<!-- architecture-review {"group":"runtime","structure":"unchanged","reason":"知丘盈利预测的六位代码约束在现有业务模型执行。运行时沿用原工具注册、请求协议和权限校验，仅同步参数说明。","diagrams":[]} -->

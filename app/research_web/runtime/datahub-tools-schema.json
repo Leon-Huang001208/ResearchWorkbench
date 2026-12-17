@@ -1257,7 +1257,7 @@
           },
           "view": {
             "default": "expect",
-            "description": "expect=卖方一致预期/盈利预测；rating=评级与目标价变动；analyst=分析师档案；interaction=互动易问答；investor=调研纪要。",
+            "description": "expect=卖方一致预期/盈利预测（asset 或未传 asset 时的 query 须为单个六位代码，可带 .SH、.SZ 或 .BJ，不支持港美股）；rating=评级与目标价变动；analyst=分析师档案；interaction=互动易问答；investor=调研纪要。",
             "enum": [
               "expect",
               "rating",
