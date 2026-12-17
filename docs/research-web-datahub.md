@@ -1,5 +1,7 @@
 # Research Web DataHub
 
+查询华源港股评分时，`get_quant_portfolios_signals` 接受 `view=ai_scores`、`model=score_hk` 和 `asset=00700.HK`。返回的 `S_INFO_WINDCODE` 为 `0700.HK`。未传日期时取表内最新交易日，详见[实测记录](overseas-source-audit.md#华源业绩会与财经日历)。
+
 ## 港美股票与指数（2026-12-17）
 
 美股英文搜索将 `Apple Inc.` 的简称 `Apple` 排在 `Apple iSports Group Inc` 等较长前缀之前。精确证券代码仍优先。

@@ -14,7 +14,7 @@ from app.research_web.datahub.connections import MySQLConfiguration
 from app.research_web.datahub.contracts import BusinessQuery
 from app.research_web.datahub.domains import DOMAINS, domain
 from app.research_web.datahub.providers import ProviderError
-from app.research_web.datahub.providers_quant_mysql import fetch
+from app.research_web.datahub.providers_quant_mysql import _query_ai_scores, fetch
 from app.research_web.datahub.task_contracts import (
     TASKS,
     browse_business_domains,
@@ -324,3 +324,19 @@ async def test_quant_mysql_provider_all_six_datasets_and_index_guards(monkeypatc
             cfg,
             "pw",
         )
+
+
+def test_score_hk_binds_wind_code_only_for_padded_hk_assets():
+    for model, asset, expected in (
+        ("score_hk", "00700.HK", "0700.HK"),
+        ("score_hk", "09988.hk", "9988.HK"),
+        ("score_hk", "0700.HK", "0700.HK"),
+        ("score_hk", "89988.HK", "89988.HK"),
+        ("score_version5", "00700.HK", "00700.HK"),
+        ("score_version5", "000001.SZ", "000001.SZ"),
+    ):
+        cursor = _FakeCursor(lambda sql, params: [])
+        _query_ai_scores(cursor, {"model": model, "asset": asset, "trade_date": "20260923"})
+        sql, params = cursor.executed[0]
+        assert "S_INFO_WINDCODE = %s" in sql
+        assert params[:2] == ["2026-09-23", expected]

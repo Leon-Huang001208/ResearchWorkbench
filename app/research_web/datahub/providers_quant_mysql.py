@@ -385,6 +385,11 @@ def _query_ai_scores(
     if sort_order not in {"asc", "desc"}:
         raise ProviderError("invalid_sort_order")
 
+    # Wind stores Hong Kong tickers with a minimum width of four digits.
+    if model == "score_hk" and asset and re.fullmatch(r"0[0-9]{4}\.HK", asset):
+        asset = asset[1:]
+        log.debug("datahub_score_hk_normalized_asset")
+
     if not trade_date and not start_date and not end_date:
         cursor.execute(f"SELECT MAX(TRADE_DT) AS max_dt FROM `deeplearning`.`{model}`")
         top = cursor.fetchone()
