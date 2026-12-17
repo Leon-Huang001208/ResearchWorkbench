@@ -193,6 +193,27 @@ def build_policy(dependencies, *, _source_facts=None):
     }
 
 
+def _stdlib_roots():
+    roots = []
+    for key in ("stdlib", "platstdlib"):
+        raw = sysconfig.get_path(key)
+        if not raw:
+            continue
+        candidate = Path(raw)
+        if candidate.is_dir():
+            resolved = candidate.resolve(strict=True)
+            if resolved not in roots:
+                roots.append(resolved)
+    # On Windows, stdlib C-extension .pyd modules (e.g. unicodedata, _socket)
+    # reside in <base_prefix>/DLLs, a sibling of <base_prefix>/Lib.
+    dlls = Path(sys.base_prefix) / "DLLs"
+    if dlls.is_dir() and not dlls.is_symlink():
+        resolved_dlls = dlls.resolve(strict=True)
+        if resolved_dlls not in roots:
+            roots.append(resolved_dlls)
+    return tuple(roots)
+
+
 def _stdlib_origin(spec):
     if spec is None:
         return False
@@ -201,10 +222,10 @@ def _stdlib_origin(spec):
     if not spec.origin:
         return False
     path = Path(spec.origin).resolve(strict=True)
-    stdlib = Path(sysconfig.get_path("stdlib")).resolve(strict=True)
-    return path.is_relative_to(stdlib) and not {"site-packages", "dist-packages"}.intersection(
-        path.parts
-    )
+    return any(path.is_relative_to(root) for root in _stdlib_roots()) and not {
+        "site-packages",
+        "dist-packages",
+    }.intersection(path.parts)
 
 
 def _standard_check(names):
