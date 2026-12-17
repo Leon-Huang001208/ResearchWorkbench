@@ -273,14 +273,42 @@ class SetupWebInstaller:
 
     @staticmethod
     def _atomic_json(path: Path, value: dict[str, object]) -> None:
+        parent_existed = path.parent.exists() or path.parent.is_symlink()
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if os.name == "nt" and not parent_existed:
+            from research_workbench_entrypoint._win_acl import (
+                WindowsAclError,
+                protect_windows_private_path,
+            )
+
+            try:
+                protect_windows_private_path(path.parent, is_dir=True)
+            except WindowsAclError as exc:
+                logging.getLogger("research_workbench.setup_web").warning(
+                    "windows_atomic_parent_acl_failed acl_code=%s", exc.code
+                )
+                raise RuntimeError("runtime_build_lock_unsafe") from exc
         temporary = path.parent / f".{path.name}.{uuid4().hex}.tmp"
         try:
             temporary.write_text(
                 json.dumps(value, ensure_ascii=False, indent=2) + "\n",
                 encoding="utf-8",
             )
-            os.chmod(temporary, 0o600)
+            if os.name == "nt":
+                from research_workbench_entrypoint._win_acl import (
+                    WindowsAclError,
+                    protect_windows_private_path,
+                )
+
+                try:
+                    protect_windows_private_path(temporary, is_dir=False)
+                except WindowsAclError as exc:
+                    logging.getLogger("research_workbench.setup_web").warning(
+                        "windows_atomic_file_acl_failed acl_code=%s", exc.code
+                    )
+                    raise RuntimeError("runtime_build_lock_unsafe") from exc
+            else:
+                os.chmod(temporary, 0o600)
             temporary.replace(path)
         finally:
             temporary.unlink(missing_ok=True)

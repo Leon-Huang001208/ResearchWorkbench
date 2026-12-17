@@ -98,10 +98,12 @@ def _validate_windows_private_directory(path: Path, identity: os.stat_result) ->
         or stat.S_ISLNK(identity.st_mode)
         or _is_reparse(identity)
     ):
+        log.warning("runtime_mode_windows_dir_unsafe reason=stat_kind")
         _fail("unsafe_path")
     try:
         _win_acl.validate_windows_private_path(path, is_dir=True)
-    except _win_acl.WindowsAclError:
+    except _win_acl.WindowsAclError as exc:
+        log.warning("runtime_mode_windows_dir_acl_failed acl_code=%s", exc.code)
         _fail("unsafe_path")
 
 
@@ -112,10 +114,12 @@ def _validate_windows_private_file(path: Path, identity: os.stat_result) -> None
         or _is_reparse(identity)
         or identity.st_nlink != 1
     ):
+        log.warning("runtime_mode_windows_file_unsafe reason=stat_kind")
         _fail("unsafe_path")
     try:
         _win_acl.validate_windows_private_path(path, is_dir=False)
-    except _win_acl.WindowsAclError:
+    except _win_acl.WindowsAclError as exc:
+        log.warning("runtime_mode_windows_file_acl_failed acl_code=%s", exc.code)
         _fail("unsafe_path")
 
 
@@ -125,17 +129,20 @@ def _validate_windows_owner(path: Path, identity: os.stat_result, *, is_dir: boo
         or _is_reparse(identity)
         or (not stat.S_ISDIR(identity.st_mode) if is_dir else not stat.S_ISREG(identity.st_mode))
     ):
+        log.warning("runtime_mode_windows_owner_unsafe reason=stat_kind")
         _fail("unsafe_path")
     try:
         _win_acl.validate_windows_owner(path, is_dir=is_dir)
-    except _win_acl.WindowsAclError:
+    except _win_acl.WindowsAclError as exc:
+        log.warning("runtime_mode_windows_owner_acl_failed acl_code=%s", exc.code)
         _fail("unsafe_path")
 
 
 def _protect_windows_private_path(path: Path, *, is_dir: bool) -> None:
     try:
         _win_acl.protect_windows_private_path(path, is_dir=is_dir)
-    except _win_acl.WindowsAclError:
+    except _win_acl.WindowsAclError as exc:
+        log.warning("runtime_mode_windows_protect_failed acl_code=%s", exc.code)
         _fail("unsafe_path")
 
 
@@ -190,14 +197,20 @@ def _validate_directory_chain(path: Path) -> None:
 
 def _validate_existing_prefix(path: Path, *, allow_private_repair: bool = False) -> None:
     """Reject aliases in existing ancestors even when the leaf is absent."""
-    for component in (*reversed(path.parents), path):
+    for depth, component in enumerate((*reversed(path.parents), path)):
         try:
             identity = component.lstat()
         except FileNotFoundError:
             break
         if stat.S_ISLNK(identity.st_mode) or _is_reparse(identity):
+            log.warning(
+                "runtime_mode_prefix_unsafe reason=%s depth=%d",
+                "symlink" if stat.S_ISLNK(identity.st_mode) else "reparse",
+                depth,
+            )
             _fail("unsafe_path")
         if component != path and not stat.S_ISDIR(identity.st_mode):
+            log.warning("runtime_mode_prefix_unsafe reason=not_dir depth=%d", depth)
             _fail("unsafe_path")
         if component == path.parent:
             if os.name == "posix":
