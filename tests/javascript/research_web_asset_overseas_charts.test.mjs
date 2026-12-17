@@ -234,3 +234,23 @@ test('overseas index snapshot uses only its own trading day without appending a 
     assert.equal(cells['昨收'], '93.00');
   }
 });
+
+for (const [scenario, raw, expected] of [['missing', null, undefined], ['zero', 0, '0.00（单位待核）'], ['quote only', 12345, '1.23万（单位待核）']]) {
+  test(`HK index ${scenario} volume survives controller normalization and watchlist`, async () => {
+    const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+    const symbol = 'HSCI.HI';
+    const bar = { asset: symbol, date: '2026-12-17', open: 100, high: 105, low: 98, close: 101, volume: raw };
+    const quote = { ...bar, quote_trade_date: bar.date, price: bar.close };
+    const hub = createAssetDataHubController({ api: { request: async path => ({
+      provider: 'ext_gjresearch', status: 'complete', data_success: true,
+      rows: path.includes('get_index_quote') ? [quote] : scenario === 'quote only' ? [] : [bar],
+    }) } });
+    await hub.activate({ asset: symbol, assetType: 'index' });
+    await hub.loadWatchlistQuotes([symbol]);
+    const model = assetWorkspaceModel({ section: 'assets', route: { asset: symbol, assetType: 'index' },
+      assetState: { watchlistItems: [{ symbol }] }, assetDataHubState: hub.state });
+    assert.equal(model.terminalSnapshot.quoteCells.find(c => c.label === '成交量')?.value, expected);
+    assert.equal(model.watchlistItems[0].volume, expected);
+    assert.equal(hub.state.data.quote.high, 105);
+  });
+}
