@@ -2130,35 +2130,42 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       return;
     }
 
+    const overseas = isOverseasEquitySymbol(symbol);
+    const applyFinancials = (res) => {
+      entry.financials = overseas ? res.rows.map((r) => ({
+        overseasAnnual: true,
+        ...r, report_date: r.report_date || r.report_period || r.period_ending || r.date,
+        revenue: r.revenue ?? r.TOT_OPER_REV ?? r.total_revenue,
+        net_profit: r.net_profit ?? r.NP_BELONGTO_COMMONSH ?? r.net_income,
+      })).filter((row, index, all) => !row.report_date || all.findIndex((other) => other.report_date === row.report_date) === index) : res.rows;
+      entry.financialsMeta = { provider: res.provider, asOf: res.asOf, status: res.status };
+      delete entry.errors.financials;
+    };
+
     const loadFinancials = async () => {
       if (!refresh && entry.financials.length) return;
+      // A successful annual detail may replace the summary while this request is pending.
+      const previous = entry.financials;
       try {
         const res = await callTool(
           'get_stock_financials',
-          isOverseasEquitySymbol(symbol) ? { asset: symbol, dataset: 'income_statement', period: 'annual', periods: 5 } : { asset: symbol, dataset: 'financial_highlights' },
+          overseas ? { asset: symbol, dataset: 'income_statement', period: 'annual', periods: 5 } : { asset: symbol, dataset: 'financial_highlights' },
           { scope: 'market', refresh, signal },
         );
-        if (!isCurrent()) return;
+        if (!isCurrent() || (overseas && previous !== entry.financials)) return;
         if (res.ok && res.rows.length) {
-          entry.financials = isOverseasEquitySymbol(symbol) ? res.rows.map((r) => ({
-            overseasAnnual: true,
-            ...r, report_date: r.report_date || r.report_period || r.period_ending || r.date,
-            revenue: r.revenue ?? r.TOT_OPER_REV ?? r.total_revenue,
-            net_profit: r.net_profit ?? r.NP_BELONGTO_COMMONSH ?? r.net_income,
-          })).filter((row, index, all) => !row.report_date || all.findIndex((other) => other.report_date === row.report_date) === index) : res.rows;
-          entry.financialsMeta = { provider: res.provider, asOf: res.asOf, status: res.status };
-          delete entry.errors.financials;
+          applyFinancials(res);
         } else {
           entry.errors.financials = res.limitation || '暂无财务指标';
         }
       } catch (err) {
-        if (!isCurrent()) return;
+        if (!isCurrent() || (overseas && previous !== entry.financials)) return;
         entry.errors.financials = err?.message || '财务指标读取失败';
         safeLog('asset_datahub_tool_failed', { tool: 'get_stock_financials', status: err?.code || 'failed' });
       }
     };
 
-    if (isOverseasEquitySymbol(symbol)) {
+    if (overseas) {
       if (topic.startsWith('statement:')) {
         const [, dataset, period] = topic.split(':');
         entry.statements ||= {};
@@ -2166,8 +2173,10 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         try {
           const res = await callTool('get_stock_financials', { asset: symbol, dataset, period, periods: 5 }, { scope: 'market', refresh, signal });
           if (!isCurrent()) return;
-          if (res.ok && res.rows.length) entry.statements[topic] = { rows: res.rows, provider: res.provider };
-          else entry.errors[topic] = res.limitation || '来源没有提供该报表';
+          if (res.ok && res.rows.length) {
+            entry.statements[topic] = { rows: res.rows, provider: res.provider };
+            if (topic === 'statement:income_statement:annual') applyFinancials(res);
+          } else entry.errors[topic] = res.limitation || '来源没有提供该报表';
         } catch (err) {
           if (!isCurrent()) return;
           entry.errors[topic] = err?.message || '报表加载失败';
