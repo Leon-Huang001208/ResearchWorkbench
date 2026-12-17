@@ -1,6 +1,8 @@
 # Research Web 能力与平台证据
 
-> **2026-12-17 Native 安装镜像参数**：`scripts/setup_web.py` 新增 `--pip-index-url` 以支持国内网络环境下的 Windows/macOS Native 干净安装（默认仍为 `https://pypi.org/simple` 且强制 `--require-hashes`）；Windows 真机实测待合入后在 `WIN11-AI-0085` 复跑取证。
+> **2026-12-17 Windows 实测与 `fcntl` 兼容修复**：
+> - `scripts/setup_web.py` 已支持 `--pip-index-url`（默认 `https://pypi.org/simple`，强制 HTTPS 与 `--require-hashes`）。在公司 Windows 11 VDI（`WIN11-AI-0085`，检出 `681fafe0`，隔离到 `D:` 执行）实测确认：前后端构建与 90 个锁依赖镜像哈希安装全部通过，但该 VDI 虚拟 CPU 为 `AMD Phenom 9550`（缺 `x86-64-v2` / SSE4.2），导致官方 `numpy==2.5.3` win_amd64 wheel 导入报 `X86_V2` 硬件不兼容；同机测试轻量化独立数据桥 `scripts/rwb_data_bridge.py --mode standalone --check`（系统 `py -3.12` 与 `.venv` 均退出码 0、`numpy_imported=False`、`LocalQueryCache` 命中正常），证明非 `x86-64-v2` 办公 VDI 可通过独立数据桥接入；验证完毕后已清理 `D:\ResearchWorkbench`、`D:\rwb-home`、`D:\rwb-tmp`（释放 +1.42 GB）。
+> - GitHub `windows-2022` CI（[run 49977329825](https://github.com/Leon-Huang001208/ResearchWorkbench/actions/runs/49977329825)，`681fafe0`）在现代 CPU 上完成全部 90 个锁依赖与 `numpy`/`cjpy` 导入，暴露出 `app/research_web/local_store/workdisk.py`（及同源 `pit_cockpit_routes.py`、`multiuser/runtime.py`）顶层无条件 `import fcntl` 导致 Windows 报 `ModuleNotFoundError`。三处均已改为跨平台条件导入 + fail-closed（`workdisk.py` 与 `pit_cockpit_routes.py` 在 Windows 走 `msvcrt.locking`，`multiuser/runtime.py` 显式返回 `runtime_platform_unsupported`）；待合入后对新 SHA 重新授权触发 `windows-2022` CI 复验。
 
 > **CI 门禁与平台归属对齐（2026-12-01）**：`research-web-checks.yml` 通过 `scripts/ci_scope.py`（输出 `mode`、`lanes`、`targeted_tests`、`unit_tests`、`run_js`、`run_editorial`、`fetch_fixtures`）对 PR 分层执行，并在 `scripts/select_ci_pytest_shard.py` 的 `EXCLUDED_CI_MODULES` 中把 macOS 原生与 live-Docker 测试排除出 Ubuntu Linux 门；其中内置 macOS 原生能力及 32 份 `skills/investor-perspectives` 构建轮校验仍在 `research-web-bootstrap.yml`（`macos-15`）执行，通用 Ubuntu 检查不替代 macOS/Windows/Linux 原生或 Docker 验收。
 
