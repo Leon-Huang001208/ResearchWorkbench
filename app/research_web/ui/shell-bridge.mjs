@@ -1,3 +1,4 @@
+import { overseasMarket } from './asset-format.mjs';
 import { detectAssetType, lookupCatalogAsset, normalizeAssetSymbol } from './asset-datahub.mjs';
 import {
   completionStamp,
@@ -885,7 +886,7 @@ function formatVolumeLots(shares) {
 }
 
 function assetVolume(symbol, value, quote) {
-  if (!/\.(HK|US|HI|GI)$/.test(symbol)) return formatVolumeLots(value);
+  if (!overseasMarket(symbol)) return formatVolumeLots(value);
   if (quote?.volumeUnit === '股') return formatShareQty(value);
   return formatAmountYuan(value).replace(/元$/, '') + '（单位待核）';
 }
@@ -1202,8 +1203,10 @@ export function assetWorkspaceModel({
   const quote = dh?.quote || null;
   const profile = dh?.profile || null;
   const klineRows = asArray(dh?.klineRows);
-  const latestBar = klineRows.length ? klineRows[klineRows.length - 1] : null;
-  const prevBar = klineRows.length > 1 ? klineRows[klineRows.length - 2] : null;
+  const indexQuote = assetType === 'index' && overseasMarket(symbol) && quote;
+  const sessionDate = indexQuote && String(quote.date || '').slice(0, 10);
+  const latestBar = indexQuote ? klineRows.findLast(bar => bar.date === sessionDate) : klineRows.at(-1);
+  const prevBar = indexQuote ? klineRows.findLast(bar => bar.date < sessionDate) : klineRows.at(-2);
   const financials = asArray(dh?.financials);
   const latestFin = financials[0] || null;
   const marginRows = asArray(dh?.margin);
@@ -1692,6 +1695,8 @@ export function assetWorkspaceModel({
     watchlistItems: rawWatchlistItems.map((w) => {
       const sym = normalizeAssetSymbol(w?.symbol || w?.asset);
       const live = sym ? assetDataHubState?.watchlistQuotes?.[sym] || null : null;
+      const overseas = overseasMarket(sym);
+      const overseasIndex = overseas && detectAssetType(sym) === 'index';
       const closeVal = toFiniteNum(live?.close ?? live?.price ?? w?.price);
       const ycloseVal = toFiniteNum(live?.yclose ?? live?.prev_close);
       const openVal = toFiniteNum(live?.open);
@@ -1712,8 +1717,14 @@ export function assetWorkspaceModel({
       return {
         symbol: safeText(sym || w?.symbol || w?.asset),
         name: safeText(live?.['简称'] || (live?.name !== sym && live?.name) || w?.name || sym),
-        quoteInfo: live && /\.(HK|US|HI|GI)$/.test(sym)
-          ? [live.currency || '币种待核', live.date, '日线 · 非实时', live._provider].filter(Boolean).join(' · ')
+        quoteInfo: live && overseas
+          ? [
+              overseasIndex ? '点' : null,
+              live.currency || (overseasIndex ? null : '币种待核'),
+              live.date,
+              overseasIndex ? '指数快照' : '日线 · 非实时',
+              live._provider,
+            ].filter(Boolean).join(' · ')
           : undefined,
         market: safeText(w?.market),
         price: closeVal !== null ? formatPrice(closeVal) : w?.price != null ? safeText(w.price) : undefined,

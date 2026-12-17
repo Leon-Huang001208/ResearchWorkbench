@@ -132,11 +132,12 @@ test('watchlist quote preserves index names, currency and original overseas volu
   const model = assetWorkspaceModel({ assetState: { watchlistItems: [
     { symbol: 'HSCI.HI', name: '恒生综合指数' }, { symbol: '09988.HK' }, { symbol: 'BABA.US' },
   ] }, assetDataHubState: { watchlistQuotes: {
-    'HSCI.HI': { name: 'HSCI.HI', price: 3200 },
+    'HSCI.HI': { name: 'HSCI.HI', price: 3200, currency: 'HKD' },
     '09988.HK': { volume: 12345, volumeUnit: '股', currency: 'HKD', date: '2026-12-16' },
     'BABA.US': { volume: 12345 },
   } } });
   assert.equal(model.watchlistItems[0].name, '恒生综合指数');
+  assert.equal(model.watchlistItems[0].quoteInfo, '点 · HKD · 指数快照');
   assert.equal(model.watchlistItems[1].volume, '1.23万股');
   assert.match(model.watchlistItems[1].quoteInfo, /HKD · 2026-12-16/);
   assert.match(model.watchlistItems[2].volume, /1.23万（单位待核）/);
@@ -185,6 +186,76 @@ test('US statements serialize across failures and discard cancelled queued reque
   await cancelled;
   assert.equal(calls.length, 2);
 });
+
+test('workspace and watchlist preserve index volume without assuming lots', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const indices = ['DJI', 'NASDAQ', 'SP500', 'NDX', 'IXIC', 'HSI', 'HSCEI', 'HSTECH', 'HSCI.HI', 'NDX.GI'];
+  for (const [symbol, volume, expected] of [
+    ...indices.map(code => [code, 736260000, '7.36亿（单位待核）']),
+    ['DJI', 0, '0.00（单位待核）'],
+    ['HSI', undefined, undefined],
+    ['600519.SH', 12300, '123手'],
+  ]) {
+    const assetType = symbol === '600519.SH' ? 'stock' : 'index';
+    const quote = { price: 100, date: '2026-12-17' };
+    const cacheKey = ({ IXIC: 'NASDAQ', 'NDX.GI': 'NDX' })[symbol] || symbol;
+    const model = assetWorkspaceModel({
+      section: 'assets', route: { asset: symbol, assetType, assetView: 'overview' },
+      assetState: { watchlistItems: [{ symbol, assetType }] },
+      assetDataHubState: {
+        symbol, assetType, data: { symbol, assetType, quote, klineRows: [{ date: quote.date, close: 100, volume }] },
+        watchlistQuotes: { [cacheKey]: { ...quote, volume } },
+      },
+    });
+    for (const cells of [model.terminalSnapshot.quoteCells, model.windMetrics]) {
+      assert.equal(cells.find(cell => cell.label === '成交量')?.value, expected, symbol);
+    }
+    assert.equal(model.watchlistItems[0].volume, expected, symbol);
+    if (assetType === 'index') assert.equal(model.watchlistItems[0].quoteInfo, '点 · 2026-12-17 · 指数快照');
+  }
+});
+
+test('overseas index snapshot uses only its own trading day without appending a partial bar', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const closed = { date: '2026-12-16', open: 91, high: 95, low: 89, close: 93, volume: 700 };
+  for (const date of ['2026-12-17', '2026-12-16', null]) {
+    const partial = date && { date, open: 98, high: 103, low: 97, close: 100, volume: 12345 };
+    const hub = createAssetDataHubController({ api: { request: async path => ({
+      provider: 'global_indices', data_success: true, status: 'complete',
+      rows: path.includes('get_index_quote') ? [{
+        index_id: 'SP500', price: 100, quote_trade_date: '2026-12-17', partial_daily_bar: partial,
+      }] : [closed],
+    }) } });
+    await hub.activate({ asset: 'SP500', assetType: 'index' });
+    assert.deepEqual(hub.state.data.klineRows.map(row => row.date), [closed.date]);
+    const model = assetWorkspaceModel({ section: 'assets', route: { asset: 'SP500', assetType: 'index' }, assetDataHubState: hub.state });
+    const cells = Object.fromEntries(model.terminalSnapshot.quoteCells.map(cell => [cell.label, cell.value]));
+    const sameDay = date === '2026-12-17';
+    assert.equal(cells['最高'], sameDay ? '103.00' : undefined);
+    assert.equal(cells['成交量'], sameDay ? '1.23万（单位待核）' : undefined);
+    assert.equal(cells['昨收'], '93.00');
+  }
+});
+
+for (const [scenario, raw, expected] of [['missing', null, undefined], ['zero', 0, '0.00（单位待核）'], ['quote only', 12345, '1.23万（单位待核）']]) {
+  test(`HK index ${scenario} volume survives controller normalization and watchlist`, async () => {
+    const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+    const symbol = 'HSCI.HI';
+    const bar = { asset: symbol, date: '2026-12-17', open: 100, high: 105, low: 98, close: 101, volume: raw };
+    const quote = { ...bar, quote_trade_date: bar.date, price: bar.close };
+    const hub = createAssetDataHubController({ api: { request: async path => ({
+      provider: 'ext_gjresearch', status: 'complete', data_success: true,
+      rows: path.includes('get_index_quote') ? [quote] : scenario === 'quote only' ? [] : [bar],
+    }) } });
+    await hub.activate({ asset: symbol, assetType: 'index' });
+    await hub.loadWatchlistQuotes([symbol]);
+    const model = assetWorkspaceModel({ section: 'assets', route: { asset: symbol, assetType: 'index' },
+      assetState: { watchlistItems: [{ symbol }] }, assetDataHubState: hub.state });
+    assert.equal(model.terminalSnapshot.quoteCells.find(c => c.label === '成交量')?.value, expected);
+    assert.equal(model.watchlistItems[0].volume, expected);
+    assert.equal(hub.state.data.quote.high, 105);
+  });
+}
 
 test('HK daily quote uses the session reference close without rewriting split history', async () => {
   const asset = '00700.HK';

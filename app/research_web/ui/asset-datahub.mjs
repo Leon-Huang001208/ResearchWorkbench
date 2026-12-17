@@ -5,6 +5,7 @@
  * `/api/research/data/tools/{tool}/execute` via `datahub-client.mjs`.
  */
 
+import { overseasMarket } from './asset-format.mjs';
 import { finite } from './asset-indicators.mjs';
 import { executeDataTool } from './datahub-client.mjs';
 import { safeLog } from './core.mjs';
@@ -295,10 +296,20 @@ function toNum(value) {
   return Number.isFinite(num) ? num : null;
 }
 
+// Partial sessions belong to the quote only, never to the closed history.
+function indexSessionFields(symbol, row) {
+  const date = String(row.quote_trade_date || row.as_of || '').slice(0, 10);
+  if (!overseasMarket(symbol) || !date) return {};
+  const bar = row.partial_daily_bar?.date === date ? row.partial_daily_bar : row;
+  if (bar.date !== date) return {};
+  return { open: toNum(bar.open), high: toNum(bar.high), low: toNum(bar.low), volume: toNum(bar.volume) };
+}
+
 /** Normalize get_stock_kline (history or sina_recent) rows into asset-chart OHLCV bars. */
 export function normalizeKlineRows(rawRows = [], symbol = '', provider = null) {
   const guojinHK = provider === 'ext_gjresearch' && symbol.endsWith('.HK');
   const out = [];
+  const preserveMissingVolume = overseasMarket(symbol) && detectAssetType(symbol) === 'index';
   for (const row of Array.isArray(rawRows) ? rawRows : []) {
     if (!row || typeof row !== 'object') continue;
     if (symbol === 'NASDAQ' || symbol === 'NDX') {
@@ -313,7 +324,7 @@ export function normalizeKlineRows(rawRows = [], symbol = '', provider = null) {
     const open = toNum(row.open ?? row['开盘']) ?? close;
     const high = toNum(row.high ?? row['最高']) ?? Math.max(open, close);
     const low = toNum(row.low ?? row['最低']) ?? Math.min(open, close);
-    const volume = toNum(row.volume ?? row.vol ?? row['成交量']) ?? 0;
+    const volume = toNum(row.volume ?? row.vol ?? row['成交量']) ?? (preserveMissingVolume ? null : 0);
     const reference = guojinHK ? finite(row.pre_close) : null;
     const amount = toNum(row.amount ?? row.turnover ?? row['成交额']) ?? null;
     out.push({
@@ -1426,6 +1437,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             if (toNum(match.price) !== null) {
               entry.quote = {
                 name: entry.profile?.SECURITY_NAME_ABBR || catalogHit?.name || match.name || symbol,
+                ...indexSessionFields(symbol, match),
                 close: match.price,
                 price: match.price,
                 yclose: match.previous_close ?? (toNum(match.price) !== null && toNum(match.change) !== null ? toNum(match.price) - toNum(match.change) : null),
@@ -3124,6 +3136,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               const row = {
                 name: lookupCatalogAsset(sym)?.name || (r.name !== sym ? r.name : null),
                 currency: r.currency || null,
+                ...indexSessionFields(sym, r),
                 close: r.price,
                 price: r.price,
                 yclose: r.previous_close ?? (toNum(r.price) !== null && toNum(r.change) !== null ? toNum(r.price) - toNum(r.change) : null),
