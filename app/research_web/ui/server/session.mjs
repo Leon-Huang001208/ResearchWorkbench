@@ -46,11 +46,15 @@ window.fetch = async (...args) => {
   if (rewritten) target.pathname = `${basePath}${target.pathname}`;
   const local = target.origin === location.origin;
   const valuation = local && ['shared', 'personal'].some(mode => target.pathname === withBase(`/api/server/me/valuation/${mode}`));
+  const bridgeSources = local && (
+    target.pathname === withBase('/api/server/data-bridge/sources') ||
+    target.pathname.startsWith(withBase('/api/server/data-bridge/sources/'))
+  );
   if (local && target.pathname === withBase('/api/server/logout')) {
     invalidateValuationViews();
   }
   let response;
-  if (valuation || (local && isResearchApiPath(target.pathname))) {
+  if (valuation || bridgeSources || (local && isResearchApiPath(target.pathname))) {
     const input = args[0] instanceof Request ? (rewritten ? new Request(target.href, args[0]) : args[0]) : target;
     const request = new Request(input, args[1]);
     request.headers.set('X-RWB-Page-User', user.id);
