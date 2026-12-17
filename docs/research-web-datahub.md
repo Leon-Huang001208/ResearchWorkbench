@@ -11,6 +11,8 @@
 | 报表 | `get_stock_financials` 每次一张表，`periods` 为 1 至 20 的整数。港股按国金公司代码读取，区分报告期与披露日。美股经 OpenBB 转 Nasdaq。 |
 | 指数 | 腾讯固定九个指数的报价和日线与国金目录独立。`.HI`、`.GI` 是业务参数可接受的后缀，实际覆盖需核实身份和数据集。`get_index_constituents` 查询香港指数当前成分或调整记录，缺失权重、历史时点及未映射证券不得用于正式回测。 |
 
+港美指数检索经账户授权后合并固定标识、国金香港指数和所选市场的公开目录。`market=ALL` 在此业务入口同查港美，Web 搜索默认还包含境内。行内 `provider` 标识实际来源，`directory_only` 仅证明身份。`metadata.directories` 分开报告目录状态，公开目录失败时查看 `limitations`，此时 `pagination_complete=false`。分页完整只针对所选目录与关键词。`pages_fetched` 只累计国金分页。
+
 参见[港美股来源核验](DATA_SOURCES.md#港美股交叉核验2026-12-17macos)和[指数目录核对](overseas-indices.md)。
 
 ## 多用户个股估值的临时响应

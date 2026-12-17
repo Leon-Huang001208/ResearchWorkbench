@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createAssetDataHubController } from '../../app/research_web/ui/asset-datahub.mjs';
 import assert from 'node:assert/strict';
 import { createAssetPageBridge } from '../../app/research_web/ui/asset-page-bridge.mjs';
 import { buildWindRailViewModel, renderWindRailBodyHtml, resolveLimitPrices } from '../../app/research_web/ui/asset-wind-rail.mjs';
@@ -144,4 +145,41 @@ test('directory-only indices show the coverage gap on the F9 overview', () => {
   const model = buildF9ViewModel({ symbol: 'NDX', assetType: 'index', errors: { kline: gap } });
   assert.ok(model.intro.includes(gap));
   assert.deepEqual(model.aiPrompts, []);
+});
+
+
+test('overseas benchmark keeps all historical bars and never dates a cached close today', async () => {
+  for (const symbol of ['AAPL.US', '00700.HK', 'HSCI.HI', 'HSI']) {
+    const rows = Array.from({ length: 82 }, (_, i) => ({
+      date: new Date(Date.UTC(2025, 0, i + 1)).toISOString().slice(0, 10),
+      open: 100, high: 110, low: 90, close: 101, volume: 15,
+    }));
+    const hub = createAssetDataHubController({ api: { request: async () => ({ rows }) } });
+    hub.state.watchlistQuotes[symbol] = { date: rows.at(-1).date, close: 105, price: 105 };
+    assert.ok(await hub.setBenchmarkOverlay(symbol));
+    assert.deepEqual(hub.state.benchmarkBars.map(row => row.date), rows.map(row => row.date));
+    assert.equal(hub.state.benchmarkBars.at(-1).close, 101);
+  }
+});
+
+test('US statements serialize across failures and discard cancelled queued requests', async () => {
+  const calls = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const hub = createAssetDataHubController({ api: { request: async (_, { body }) => {
+    calls.push(body.arguments.dataset);
+    if (calls.length === 1) { await gate; throw new Error('busy'); }
+    return { rows: [{ revenue: 42 }] };
+  } } });
+  const load = dataset => hub.loadTopic(`statement:${dataset}:annual`, { symbol: 'AAPL.US', assetType: 'stock' });
+  const jobs = [load('income_statement'), load('balance_sheet')];
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['income_statement']);
+  release();
+  await Promise.all(jobs);
+  assert.deepEqual(calls, ['income_statement', 'balance_sheet']);
+  const cancelled = load('cash_flow');
+  hub.cancel();
+  await cancelled;
+  assert.equal(calls.length, 2);
 });

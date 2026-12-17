@@ -669,6 +669,30 @@ async def test_official_search_identity_and_aliases(account):
     await directory.close()
 
 
+@pytest.mark.asyncio
+async def test_business_official_index_search_matches_web(account, monkeypatch):
+    directory, conn = account
+    for market, code in (("US", "ABAQ.GI"), ("HK", "HSI00001V01.HI")):
+        params = {"market": market, "asset_type": "index", "query": code}
+        query = BusinessQuery(capability="search_assets", source=gj.SOURCE, parameters=params)
+        directory.search(**params)
+        await directory.wait()
+        result = await search_gj_assets(query, connections=conn)
+        assert result.rows == directory.search(**params)["items"]
+        assert result.rows[0]["asset"] == code and result.rows[0]["directory_only"]
+        assert result.rows[0]["provider"] in ("hang_seng_indexes", "nasdaq_directory")
+        assert result.pagination_complete and not result.limitations
+    await directory.close()
+
+    async def unavailable(part):
+        raise TimeoutError()
+
+    monkeypatch.setattr(OfficialIndices, "_load", unavailable)
+    result = await search_gj_assets(query, connections=conn)
+    assert not result.pagination_complete
+    assert any(code.startswith("HK.official:") for code in result.limitations)
+
+
 def test_official_directory_rejects_ambiguous_or_partial_data():
     payload = json.loads(_official_sample("HK"))
     payload["data"].append(payload["data"][0])

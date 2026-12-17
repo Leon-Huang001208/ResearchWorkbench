@@ -20,6 +20,7 @@ import {
   computeSevenDimensionResonance,
   filterFinancialRows,
   fmtAmount,
+  fmtReportAmount,
   fmtDate,
   fmtPct,
   fmtPitNum,
@@ -1707,8 +1708,8 @@ export function AssetF9View({
         const npm = rev && np !== null ? `${((np / rev) * 100).toFixed(2)}%` : '--';
         return {
           reportDate: fmtDate(r?.REPORTDATE || r?.report_date),
-          revenue: fmtAmount(rev),
-          netProfit: fmtAmount(np),
+          revenue: fmtReportAmount(rev, annualOnly),
+          netProfit: fmtReportAmount(np, annualOnly),
           netMargin: npm,
           roe: fmtPct(r?.WEIGHTAVG_ROE ?? r?.roe),
         };

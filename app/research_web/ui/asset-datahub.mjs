@@ -278,6 +278,7 @@ function extractRows(result) {
 function extractLimitation(result) {
   if (!result || typeof result !== 'object') return '';
   if (Array.isArray(result.limitations) && result.limitations.length) {
+    if (result.limitations.includes('datahub_busy')) return '数据源繁忙，请稍后重试';
     return String(result.limitations[0]);
   }
   if (result.error?.message) return String(result.error.message);
@@ -1077,6 +1078,8 @@ const delayMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export function createAssetDataHubController({ api, onChange = () => {}, retryDelaysMs = [350, 750, 1300] } = {}) {
   const cache = new Map();
   const topicInflight = new Map();
+  // OpenBB accepts one request at a time, including the F9 overview.
+  let usFinancialQueue = Promise.resolve();
   const watchlistQuoteCache = new Map();
   const previewKlineCache = new Map();
   const previewAttemptTs = new Map();
@@ -1278,6 +1281,15 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
   }
 
   async function callTool(toolName, args, { scope = 'market', refresh = false, signal, priority = 'high', skipIfBusy = false, retries = null } = {}) {
+    if (toolName === 'get_stock_financials' && args.asset?.endsWith('.US')) {
+      const pending = usFinancialQueue.then(() => {
+        signal?.throwIfAborted();
+        return callToolOnce(toolName, args, { scope, refresh, signal });
+      });
+      // Each caller handles its own errors. A rejection must not poison the queue.
+      usFinancialQueue = pending.then(() => undefined, () => undefined);
+      return pending;
+    }
     if (!isTinysoftMarketCall(toolName, args)) {
       return callToolOnce(toolName, args, { scope, refresh, signal });
     }
@@ -4541,7 +4553,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       if (ticket !== benchmarkGen) return false;
       if (bars.length) {
         const liveHit = marketSnapshotMap.get(sym) || state.watchlistQuotes[sym];
-        if (liveHit) {
+        // Overseas watchlist quotes may be prior closes, never intraday ticks.
+        if (liveHit && !isOverseasEquitySymbol(sym) && !isDirectoryIndex(sym) && !GLOBAL_INDEX_SET.has(sym)) {
           bars = appendLivePreviewBar(
             bars,
             normalizeLiveQuotePatch({ ...liveHit, date: today, '时间': today }, state.watchlistQuotes[sym] || {}),

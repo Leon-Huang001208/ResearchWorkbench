@@ -404,6 +404,12 @@ export function fmtSigned(v: unknown, suffix = ''): string {
   return `${n > 0 ? '+' : ''}${n.toFixed(2)}${suffix}`;
 }
 
+export function fmtReportAmount(value: unknown, overseas: boolean): string {
+  if (!overseas) return fmtAmount(value);
+  const number = toNum(value);
+  return number === null ? '--' : number.toLocaleString('zh-CN', { maximumSignificantDigits: 15 });
+}
+
 export function fmtAmount(v: unknown, signed = false): string {
   const n = toNum(v);
   if (n === null) return '--';
@@ -927,7 +933,9 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
   }
 
   const latestFin = financials[0] || null;
-  const latestFinPeriod = latestFin ? fmtPeriodLabel(latestFin.REPORTDATE || latestFin.report_date) : '';
+  const latestFinPeriod = latestFin?.overseasAnnual
+    ? `年报 · ${fmtDate(latestFin.report_date)} · ${latestFin.currency || '币种待核'} · 原值单位待核`
+    : latestFin ? fmtPeriodLabel(latestFin.REPORTDATE || latestFin.report_date) : '';
 
   const keyStats: F9KeyStat[] = [];
   const pushStat = (label: string, value: string, statTone: F9Tone = 'flat') => {
@@ -948,8 +956,8 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
     }
   } else if (assetType === 'stock') {
     if (latestFin) {
-      pushStat('营业总收入', fmtAmount(latestFin.TOTAL_OPERATE_INCOME ?? latestFin.revenue));
-      pushStat(latestFin.overseasAnnual ? '净利润' : '归母净利润', fmtAmount(latestFin.PARENT_NETPROFIT ?? latestFin.net_profit));
+      pushStat('营业总收入', fmtReportAmount(latestFin.TOTAL_OPERATE_INCOME ?? latestFin.revenue, Boolean(latestFin.overseasAnnual)));
+      pushStat(latestFin.overseasAnnual ? '净利润' : '归母净利润', fmtReportAmount(latestFin.PARENT_NETPROFIT ?? latestFin.net_profit, Boolean(latestFin.overseasAnnual)));
       pushStat('加权 ROE', fmtPct(latestFin.WEIGHTAVG_ROE ?? latestFin.roe));
       if (toNum(latestFin.GROSS_PROFIT_MARGIN ?? latestFin.gross_margin) !== null) {
         pushStat('毛利率', fmtPct(latestFin.GROSS_PROFIT_MARGIN ?? latestFin.gross_margin));
@@ -992,11 +1000,11 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
     const rev = toNum(r?.TOTAL_OPERATE_INCOME ?? r?.revenue) || 0;
     const np = toNum(r?.PARENT_NETPROFIT ?? r?.net_profit) || 0;
     return {
-      label: fmtPeriodLabel(r?.REPORTDATE || r?.report_date),
-      revPct: Math.max(8, Math.round((Math.abs(rev) / maxRev) * 100)),
-      npPct: Math.max(6, Math.round((Math.abs(np) / maxRev) * 100)),
-      revText: fmtAmount(rev),
-      npText: fmtAmount(np),
+      label: r.overseasAnnual ? fmtDate(r.report_date) : fmtPeriodLabel(r?.REPORTDATE || r?.report_date),
+      revPct: rev === 0 ? 0 : Math.max(8, Math.round((Math.abs(rev) / maxRev) * 100)),
+      npPct: np === 0 ? 0 : Math.max(6, Math.round((Math.abs(np) / maxRev) * 100)),
+      revText: fmtReportAmount(r?.TOTAL_OPERATE_INCOME ?? r?.revenue, Boolean(r.overseasAnnual)),
+      npText: fmtReportAmount(r?.PARENT_NETPROFIT ?? r?.net_profit, Boolean(r.overseasAnnual)),
     };
   });
 
@@ -1391,8 +1399,8 @@ export function buildF9FinancialsChartOption(
         const margin = rev && np !== null ? `${((np / rev) * 100).toFixed(2)}%` : '--';
         return [
           `<strong>${escapeTooltipText(fmtDate(row?.REPORTDATE || row?.report_date))}</strong>`,
-          `营业总收入：${escapeTooltipText(fmtAmount(rev))}`,
-          `${profitLabel}：${escapeTooltipText(fmtAmount(np))}`,
+          `营业总收入：${escapeTooltipText(fmtReportAmount(rev, overseas))}`,
+          `${profitLabel}：${escapeTooltipText(fmtReportAmount(np, overseas))}`,
           `净利率：${margin}`,
           `加权 ROE：${escapeTooltipText(fmtPct(roe))}`,
         ].join('<br>');
