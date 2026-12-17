@@ -116,6 +116,18 @@ class ExecutionHealthTests(unittest.IsolatedAsyncioTestCase):
                 self.sid, "call", request, Resolution(request.source, request, [])
             )
 
+    async def test_transcript_quiet_hours_is_unavailable(self):
+        query = BusinessQuery(
+            capability="search_research",
+            source="zhiqiu_transcript",
+            parameters={"dataset": "meeting", "query": "阿里巴巴"},
+            allow_fallback=False,
+        )
+        with self.assertRaises(StoreError) as caught:
+            await self.fetch(query=query, error=ProviderError("quiet_hours"))
+        self.assertEqual((caught.exception.code, caught.exception.status), ("quiet_hours", 503))
+        self.assertIn("静默", str(caught.exception))
+
     async def test_success_is_capability_scoped_and_never_becomes_a_probe(self):
         await self.fetch()
         evidence = self.hub._latest_execution_health()["akshare"]
