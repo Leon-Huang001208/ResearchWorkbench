@@ -1316,6 +1316,10 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
   const listFilterInputRef = useRef<HTMLInputElement | null>(null);
   const listDrawerAsideRef = useRef<HTMLElement | null>(null);
   const [selectedListFilter, setSelectedListFilter] = useState<string>('');
+  const [memberQuery, setMemberQuery] = useState('');
+  useEffect(() => {
+    setMemberQuery('');
+  }, [accountNamespace, selectedListFilter]);
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [renamingGroupId, setRenamingGroupId] = useState('');
@@ -1922,13 +1926,19 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
       seenSym.add(item.symbol);
       dedupedWatchlist.push(item);
     }
+    const memberTerm = memberQuery.normalize('NFKC').trim().toUpperCase();
+    const matchingMembers = memberTerm
+      ? dedupedWatchlist.filter(({ symbol, name }) =>
+          [symbol, name].some((value) => value?.normalize('NFKC').toUpperCase().includes(memberTerm)),
+        )
+      : dedupedWatchlist;
     const sortKey = sortBy.key;
     const sortedWatchlist =
       sortKey === 'index'
         ? sortBy.dir === 'desc'
-          ? [...dedupedWatchlist].reverse()
-          : dedupedWatchlist
-        : [...dedupedWatchlist].sort((a, b) => {
+          ? [...matchingMembers].reverse()
+          : matchingMembers
+        : [...matchingMembers].sort((a, b) => {
             if (sortKey === 'symbol') {
               const av = a.symbol || '';
               const bv = b.symbol || '';
@@ -2468,7 +2478,9 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
             <div className="asset-wl-toolbar">
               <div className="asset-wl-toolbar-title">
                 <strong>{activeGroupTitle}</strong>
-                <span className="asset-count-pill">{sortedWatchlist.length}</span>
+                <span className="asset-count-pill" aria-live="polite">
+                  {memberTerm ? `${matchingMembers.length}/${dedupedWatchlist.length}` : dedupedWatchlist.length}
+                </span>
                 {watchlistLoading ? (
                   <span className="asset-wl-syncing" role="status" aria-live="polite">
                     <i className="asset-wl-sync-dot" aria-hidden="true" />
@@ -2476,6 +2488,22 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                   </span>
                 ) : null}
               </div>
+              <input
+                type="search"
+                className="rwb-input asset-wl-member-query"
+                data-watchlist-member-query=""
+                aria-label="筛选当前列表成员"
+                placeholder="筛选代码或名称"
+                autoComplete="off"
+                value={memberQuery}
+                onChange={(event) => setMemberQuery(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape' && !event.nativeEvent.isComposing && memberQuery) {
+                    event.stopPropagation();
+                    setMemberQuery('');
+                  }
+                }}
+              />
             </div>
 
             <div className="asset-wl-table-wrap market-table-scroll" tabIndex={0} role="region" aria-label="自选股实时行情表">
@@ -2552,7 +2580,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                     sortedWatchlist.map((item, idx) => {
                       const isSelected = activePreviewItem?.symbol === item.symbol;
                       const toneCls = item.tone && item.tone !== 'flat' ? ` tone-${item.tone}` : '';
-                      const canDragRow = !isRecentTab && Boolean(onReorderWatchlistItems) && sortedWatchlist.length > 1;
+                      const canDragRow = !memberTerm && !isRecentTab && Boolean(onReorderWatchlistItems) && sortedWatchlist.length > 1;
                       const rowDropCls =
                         dragOverRow?.symbol === item.symbol && dragRowSymbol && dragRowSymbol !== item.symbol
                           ? ` is-drop-${dragOverRow.pos}`
@@ -2656,9 +2684,11 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                   ) : (
                     <tr className="asset-wl-empty-row">
                       <td colSpan={!isRecentTab && onRemoveWatchlistItem ? 13 : 12} className="asset-wl-empty-cell">
-                        {isRecentTab
-                          ? '暂无浏览记录'
-                          : '当前板块暂无自选，下方输入代码或简拼回车加入'}
+                        {memberTerm
+                          ? '当前列表未匹配到标的，请修改或清空筛选'
+                          : isRecentTab
+                            ? '暂无浏览记录'
+                            : '当前板块暂无自选，下方输入代码或简拼回车加入'}
                       </td>
                     </tr>
                   )}

@@ -468,6 +468,19 @@
   border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
 }
 
+.asset-wl-toolbar:has(.asset-wl-member-query) {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 2.5rem;
+  padding-block: var(--space-1);
+}
+
+.asset-wl-toolbar .asset-wl-member-query {
+  flex: 0 1 10rem;
+  min-width: 7rem;
+  height: var(--space-8);
+}
+
 .asset-wl-toolbar-title {
   display: inline-flex;
   align-items: center;
