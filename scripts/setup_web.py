@@ -74,6 +74,37 @@ DSH_CLOSURE_FILES = RUNTIME_CONTRACT.dsh_closure_files
 DSH_MARKER = ".rwb-dsh-source.json"
 COREPACK_VERSION = "0.34.0"
 PYPI_INDEX = "https://pypi.org/simple"
+
+
+def _validate_pip_index_url(raw: str | None) -> str:
+    """Validate an optional explicit HTTPS PyPI mirror URL (never disabling hashes)."""
+    if raw is None:
+        return PYPI_INDEX
+    if type(raw) is not str:
+        raise RuntimeError("pip_index_url_invalid")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        raise RuntimeError("pip_index_url_invalid")
+    cleaned = raw.strip()
+    if not cleaned or any(ch.isspace() for ch in cleaned) or "?" in cleaned or "#" in cleaned:
+        raise RuntimeError("pip_index_url_invalid")
+    try:
+        parsed = urlsplit(cleaned)
+        port = parsed.port
+    except ValueError as exc:
+        raise RuntimeError("pip_index_url_invalid") from exc
+    if (
+        parsed.scheme.lower() != "https"
+        or not parsed.hostname
+        or port == 0
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise RuntimeError("pip_index_url_invalid")
+    return cleaned
+
+
 NPM_REGISTRY = "https://registry.npmjs.org"
 
 
@@ -108,10 +139,12 @@ class SetupWebInstaller:
         platform_name: str | None = None,
         web_port: int | None = None,
         runtime_port: int | None = None,
+        pip_index_url: str | None = None,
     ) -> None:
         self.project_root = Path(project_root).resolve()
         self.web_port = web_port
         self.runtime_port = runtime_port
+        self.pip_index_url = _validate_pip_index_url(pip_index_url)
         configured_data_home = Path(data_home or Path.home() / ".research-workbench").expanduser()
         self.data_home = Path(os.path.abspath(configured_data_home))
         self.venv = self.project_root / ".venv"
@@ -601,7 +634,7 @@ class SetupWebInstaller:
                 "pip",
                 "install",
                 "--index-url",
-                PYPI_INDEX,
+                self.pip_index_url,
                 "--require-hashes",
                 "-r",
                 str(self.project_root / "requirements" / "web.lock"),
@@ -1453,6 +1486,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-start", action="store_true", help="安装完成后不启动服务")
     parser.add_argument("--web-port", type=int, default=None, help="显式 Web 回环端口")
     parser.add_argument("--runtime-port", type=int, default=None, help="仅 Native 的 DSH 回环端口")
+    parser.add_argument(
+        "--pip-index-url",
+        default=None,
+        help="显式 HTTPS PyPI 镜像地址（仅 Native，仍强制 --require-hashes 校验）",
+    )
     return parser
 
 
@@ -1723,10 +1761,20 @@ class DockerRuntime(_DockerRuntimeController):
 
 
 class _NativePortOptions(TypedDict, total=False):
-    """Only explicitly supplied ports are forwarded to the Native installer."""
+    """Only explicitly supplied Native options are forwarded to the installer."""
 
     web_port: int
     runtime_port: int
+    pip_index_url: str
+
+
+def _validated_pip_index_url(arguments: argparse.Namespace) -> str | None:
+    raw = getattr(arguments, "pip_index_url", None)
+    if raw is None:
+        return None
+    if arguments.runtime == "docker":
+        raise RuntimeError("docker_pip_index_url_unsupported")
+    return _validate_pip_index_url(raw)
 
 
 def _validated_setup_ports(arguments: argparse.Namespace) -> tuple[int | None, int | None]:
@@ -1747,6 +1795,7 @@ def install_selected_runtime(
 ) -> dict[str, object]:
     data_home = Path.home() / ".research-workbench"
     web_port, runtime_port = _validated_setup_ports(arguments)
+    pip_index_url = _validated_pip_index_url(arguments)
     if arguments.runtime == "docker":
         controller = DockerRuntime(project_root, data_home)
         if web_port is not None:
@@ -1759,7 +1808,11 @@ def install_selected_runtime(
         _NativePortOptions,
         {
             key: value
-            for key, value in (("web_port", web_port), ("runtime_port", runtime_port))
+            for key, value in (
+                ("web_port", web_port),
+                ("runtime_port", runtime_port),
+                ("pip_index_url", pip_index_url),
+            )
             if value is not None
         },
     )
@@ -1826,6 +1879,7 @@ def main(argv: list[str] | None = None) -> int:
         _configure_logging(project_root)
     try:
         _validated_setup_ports(arguments)
+        _validated_pip_index_url(arguments)
         reexecuted = _maybe_reexec_native(arguments, project_root, original_arguments)
         if reexecuted is not None:
             return reexecuted

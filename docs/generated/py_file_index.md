@@ -31092,9 +31092,11 @@ Classes:
   - Public installer adapter around the stdlib Docker lifecycle controller.
   - methods: _verify_selection_safe, install, _publish_selection
 - `_NativePortOptions`
-  - Only explicitly supplied ports are forwarded to the Native installer.
+  - Only explicitly supplied Native options are forwarded to the installer.
 
 Functions:
+- `_validate_pip_index_url`
+  - Validate an optional explicit HTTPS PyPI mirror URL (never disabling hashes).
 - `_command_version`
 - `_configure_logging`
 - `build_parser`
@@ -31104,6 +31106,7 @@ Functions:
   - Record public build facts, never command output or host file paths.
 - `_write_docker_manifest`
   - Publish only into the private install directory owned by mode store.
+- `_validated_pip_index_url`
 - `_validated_setup_ports`
 - `install_selected_runtime`
 - `_maybe_reexec_native`
