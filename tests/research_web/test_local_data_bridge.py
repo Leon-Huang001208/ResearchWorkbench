@@ -1412,3 +1412,319 @@ def test_q19_bridge_client_persistent_id_and_cache_transparency(tmp_path):
     assert meta["local_cache_age_seconds"] >= 0.0
     assert meta["local_cache_ttl_seconds"] > 0.0
     assert meta["stale_warning"] is False
+
+
+def test_local_connection_config_store_all_11_commercial_sources_and_zero_plaintext(tmp_path):
+    """LocalConnectionConfigStore persists all 11 commercial sources privately and redacts summaries."""
+    import stat
+
+    from scripts.rwb_data_bridge import LocalConnectionConfigStore, LocalExecutor
+
+    conn_dir = tmp_path / "connections"
+    store = LocalConnectionConfigStore(conn_dir)
+    executor = LocalExecutor(mode="standalone", cache=None, reports_dir=None, config_store=store)
+
+    # 1. Wind
+    wind_summary = executor.execute(
+        {
+            "capability": "config.save",
+            "task": "config.save",
+            "source_id": "wind",
+            "payload": {"preferred_adapter": "client_api"},
+        }
+    )["configuration"]
+    assert wind_summary["configured"] is True
+    assert wind_summary["preferred_adapter"] == "client_api"
+
+    # 2. Single-secret commercial sources (tinysoft, ext_ths, ext_finance_mcp, ext_gjresearch, ext_daole, ext_tikhub, ext_cicc)
+    for src, field_name, secret_val in (
+        ("tinysoft", "token", "cj-secret-123"),
+        ("ext_ths", "api_key", "ths-refresh-456"),
+        ("ext_finance_mcp", "api_key", "huaan-mcp-789"),
+        ("ext_gjresearch", "api_key", "gj-mcp-012"),
+        ("ext_daole", "api_key", "daole-key-345"),
+        ("ext_tikhub", "api_key", "tikhub-key-678"),
+        ("ext_cicc", "api_key", '{"app_id":"a1","app_secret":"s1"}'),
+    ):
+        saved = executor.execute(
+            {
+                "capability": "config.save",
+                "task": "config.save",
+                "source_id": src,
+                "payload": {field_name: secret_val},
+            }
+        )
+        assert saved["ok"] is True
+        cfg = saved["configuration"]
+        assert cfg["configured"] is True
+        assert cfg["secret_configured"] is True
+        assert secret_val not in json.dumps(saved)
+        assert store.read_single_secret(src) == secret_val
+
+    # 3. MySQL
+    mysql_saved = executor.execute(
+        {
+            "capability": "config.save",
+            "task": "config.save",
+            "source_id": "mysql",
+            "payload": {
+                "label": "华源金工",
+                "host": "db.example.com",
+                "port": 3306,
+                "user": "reader",
+                "password": "mysql-secret-value",
+                "charset": "utf8mb4",
+                "tls_mode": "required_no_verify",
+            },
+        }
+    )
+    assert mysql_saved["configuration"]["configured"] is True
+    assert mysql_saved["configuration"]["host"] == "db.example.com"
+    assert "mysql-secret-value" not in json.dumps(mysql_saved)
+
+    # 4. GSDatabase & Zhiqiu (with alias zhiqiu_reports -> zhiqiu and password preservation)
+    gs_saved = executor.execute(
+        {
+            "capability": "config.save",
+            "task": "config.save",
+            "source_id": "gsdatabase",
+            "payload": {
+                "accounts": [
+                    {"id": "default", "username": "gs_user", "password": "gs-secret-value"}
+                ]
+            },
+        }
+    )
+    assert gs_saved["configuration"]["configured"] is True
+    assert "gs-secret-value" not in json.dumps(gs_saved)
+
+    zq_saved = executor.execute(
+        {
+            "capability": "config.save",
+            "task": "config.save",
+            "source_id": "zhiqiu_reports",
+            "payload": {
+                "accounts": [{"id": "acc1", "username": "zq_u1", "password": "zq-secret-value"}]
+            },
+        }
+    )
+    assert zq_saved["source_id"] == "zhiqiu"
+    assert zq_saved["configuration"]["configured"] is True
+    assert "zq-secret-value" not in json.dumps(zq_saved)
+
+    # Update username without resending password -> existing local password preserved
+    zq_updated = executor.execute(
+        {
+            "capability": "config.save",
+            "task": "config.save",
+            "source_id": "zhiqiu_reports",
+            "payload": {"accounts": [{"id": "acc1", "username": "zq_u1_new"}]},
+        }
+    )
+    assert zq_updated["configuration"]["accounts"][0]["secret_configured"] is True
+    assert store.read_secret_record("zhiqiu")["accounts"][0]["password"] == "zq-secret-value"
+
+    # POSIX file & dir permissions enforced (0700 / 0600)
+    if os.name == "posix":
+        assert stat.S_IMODE(conn_dir.lstat().st_mode) == 0o700
+        assert stat.S_IMODE((conn_dir / "tinysoft.json").lstat().st_mode) == 0o600
+
+    # Update ext_ths using UI field name refresh_token (regression check)
+    ths_refresh_saved = executor.execute(
+        {
+            "capability": "config.save",
+            "task": "config.save",
+            "source_id": "ext_ths",
+            "payload": {"refresh_token": "ths-refresh-updated-789"},
+        }
+    )
+    assert ths_refresh_saved["configuration"]["configured"] is True
+    assert "ths-refresh-updated-789" not in json.dumps(ths_refresh_saved)
+    assert store.read_single_secret("ext_ths") == "ths-refresh-updated-789"
+
+    # List summaries never leak any secret
+    listed = executor.execute({"capability": "config.list", "task": "config.list"})
+    serialized_list = json.dumps(listed)
+    for leaked in (
+        "cj-secret-123",
+        "ths-refresh-456",
+        "ths-refresh-updated-789",
+        "mysql-secret-value",
+        "gs-secret-value",
+        "zq-secret-value",
+    ):
+        assert leaked not in serialized_list
+
+    # Delete removes local credential
+    deleted = executor.execute(
+        {"capability": "config.delete", "task": "config.delete", "source_id": "tinysoft"}
+    )
+    assert deleted["deleted"] is True
+    assert store.get_summary("tinysoft")["configured"] is False
+
+
+@pytest.mark.asyncio
+async def test_gateway_zero_server_secret_unified_sources_offline_online_and_broadcast(tmp_path):
+    """Unified /api/server/data-bridge/sources* enforces Zero-Server-Secret, offline block, and multi-device broadcast."""
+    from app.research_web.multiuser.data_bridge import build_unified_bridge_catalog
+    from scripts.rwb_data_bridge import LocalConnectionConfigStore, LocalExecutor
+
+    # 1. Offline catalog exposes full 11 commercial + built-in public catalog with zero admin inheritance
+    offline_status = {"connected": False, "device_count": 0, "devices": [], "sources": []}
+    offline_catalog = build_unified_bridge_catalog(offline_status)
+    assert offline_catalog["zero_server_secret"] is True
+    assert offline_catalog["platform"]["execution_mode"] == "local_bridge"
+    assert offline_catalog["platform"]["os"] == "offline"
+    ids = {src["id"] for src in offline_catalog["sources"]}
+    for required_commercial in (
+        "wind",
+        "tinysoft",
+        "zhiqiu_reports",
+        "gsdatabase",
+        "mysql",
+        "ext_ths",
+        "ext_finance_mcp",
+        "ext_gjresearch",
+        "ext_daole",
+        "ext_tikhub",
+        "ext_cicc",
+    ):
+        assert required_commercial in ids
+    for src in offline_catalog["sources"]:
+        assert src.get("warnings") == []
+        assert src["callable"] is False
+        if src["auth_kind"] != "none":
+            assert src["configured"] is False
+            assert src["secret_configured"] is False
+        elif src.get("integration_completed") is not False and src.get("bucket") != "not_delivered":
+            assert src["probe_status"] == "unavailable"
+            assert src["error_code"] == "local_data_bridge_offline"
+
+    # 2. Broker enforces 409 offline on config.save and wipes ephemeral secrets after handoff
+    broker = LocalDataBridgeBroker()
+    with pytest.raises(DataBridgeError) as off_exc:
+        await broker.dispatch_to_devices(
+            "bob",
+            {
+                "capability": "config.save",
+                "task": "config.save",
+                "source_id": "ext_ths",
+                "payload": {"api_key": "ephemeral-top-secret"},
+            },
+            ephemeral_secret=True,
+        )
+    assert off_exc.value.code == "local_data_bridge_offline"
+    assert off_exc.value.status == 409
+
+    # 3. Old client (<2.5.0) rejected cleanly with bridge_upgrade_required (409)
+    await broker.poll(
+        "bob",
+        client_id="old-win-01",
+        client_version="2.4.0",
+        device_name="Old-Win",
+        host_platform="windows",
+        mode="standalone",
+        sources=["eastmoney_fund"],
+        wait_seconds=0.0,
+    )
+    with pytest.raises(DataBridgeError) as old_exc:
+        await broker.dispatch_to_devices(
+            "bob",
+            {
+                "capability": "config.save",
+                "task": "config.save",
+                "source_id": "ext_ths",
+                "payload": {"api_key": "k1"},
+            },
+            target_client_id="old-win-01",
+            ephemeral_secret=True,
+        )
+    assert old_exc.value.code == "bridge_upgrade_required"
+    assert old_exc.value.status == 409
+    await broker.disconnect("bob", client_id="old-win-01")
+
+    # 4. Two v2.5.0 devices online -> broadcast syncs both and wipes server memory immediately on handoff
+    exec_a = LocalExecutor(
+        mode="standalone", config_store=LocalConnectionConfigStore(tmp_path / "dev_a")
+    )
+    exec_b = LocalExecutor(
+        mode="standalone", config_store=LocalConnectionConfigStore(tmp_path / "dev_b")
+    )
+    await broker.poll(
+        "bob",
+        client_id="mac-pro-01",
+        client_version="2.5.0",
+        device_name="MacBook-Pro",
+        device_role="primary",
+        host_platform="darwin",
+        mode="standalone",
+        sources=["eastmoney_fund"],
+        wait_seconds=0.0,
+    )
+    await broker.poll(
+        "bob",
+        client_id="win-vdi-02",
+        client_version="2.5.0",
+        device_name="Office-Win11",
+        device_role="data",
+        host_platform="windows",
+        mode="standalone",
+        sources=["eastmoney_fund"],
+        wait_seconds=0.0,
+    )
+
+    secret_marker = "never-persist-on-server-secret-xyz"
+    save_task = asyncio.create_task(
+        broker.dispatch_to_devices(
+            "bob",
+            {
+                "capability": "config.save",
+                "task": "config.save",
+                "source_id": "ext_finance_mcp",
+                "payload": {"api_key": secret_marker},
+            },
+            broadcast=True,
+            ephemeral_secret=True,
+        )
+    )
+    job_a, job_b = await asyncio.gather(
+        broker.poll(
+            "bob",
+            client_id="mac-pro-01",
+            client_version="2.5.0",
+            host_platform="darwin",
+            mode="standalone",
+            sources=["eastmoney_fund"],
+            wait_seconds=2.0,
+        ),
+        broker.poll(
+            "bob",
+            client_id="win-vdi-02",
+            client_version="2.5.0",
+            host_platform="windows",
+            mode="standalone",
+            sources=["eastmoney_fund"],
+            wait_seconds=2.0,
+        ),
+    )
+    assert job_a is not None and job_b is not None
+    # Immediately after handoff, in-flight job query dict in broker RAM must be wiped!
+    for dev_state in broker._users["bob"].devices.values():
+        for pending in dev_state.in_flight.values():
+            assert pending.query == {}
+
+    res_a = exec_a.execute(job_a["query"])
+    res_b = exec_b.execute(job_b["query"])
+    await broker.submit_result(
+        "bob", client_id="mac-pro-01", job_id=job_a["job_id"], ok=True, result=res_a
+    )
+    await broker.submit_result(
+        "bob", client_id="win-vdi-02", job_id=job_b["job_id"], ok=True, result=res_b
+    )
+
+    outcome = await save_task
+    assert len(outcome["synced_devices"]) == 2
+    assert outcome["failed_devices"] == []
+    assert secret_marker not in json.dumps(outcome)
+    assert exec_a.config_store.read_single_secret("ext_finance_mcp") == secret_marker
+    assert exec_b.config_store.read_single_secret("ext_finance_mcp") == secret_marker
