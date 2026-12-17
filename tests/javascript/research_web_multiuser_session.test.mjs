@@ -149,6 +149,14 @@ test('server session prefixes fetch, EventSource, stylesheets, and 401 redirects
     assert.equal(sent.at(-1).headers.get('X-RWB-Valuation-Session'), 'a'.repeat(64));
     assert.equal(sent.at(-1).headers.get('X-RWB-Page-User'), userId);
   }
+  for (const [bridgePath, method] of [
+    ['/api/server/data-bridge/self-update', 'POST'],
+    ['/rwb/api/server/data-bridge/preferences', 'PUT'],
+  ]) {
+    await window.fetch(bridgePath, { method });
+    assert.equal(sent.at(-1).headers.get('X-RWB-Page-User'), userId);
+    assert.equal(sent.at(-1).headers.has('X-RWB-Valuation-Session'), false);
+  }
   assert.equal(JSON.stringify(context.__RWB_ACCOUNT__).includes('a'.repeat(64)), false);
   const messages = [];
   context.notifySessionInvalidated = notifySessionInvalidated;

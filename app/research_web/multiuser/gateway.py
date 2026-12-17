@@ -6,6 +6,7 @@ import asyncio
 import base64
 import binascii
 import csv
+import hashlib
 import hmac
 import io
 import json
@@ -57,6 +58,14 @@ from .data_bridge import (
     LocalDataBridgeBroker,
     build_client_bundle_zip,
     build_unified_bridge_catalog,
+)
+from .data_bridge_installer import (
+    BRIDGE_LATEST_VERSION,
+    BRIDGE_MIN_SUPPORTED_VERSION,
+    build_client_manifest,
+    build_macos_install_script,
+    build_windows_install_script,
+    read_bridge_script_bytes,
 )
 from .fingpt import MACHINE as FINGPT_MACHINE
 from .fingpt import FinGPTConfig, FinGPTIdentity
@@ -336,10 +345,22 @@ class DataBridgePollBody(StrictBody):
     cache_stats: dict[str, Any] | None = None
     reports_mounted: bool = False
     reports_root_name: str | None = Field(default=None, max_length=128)
+    disk_free_bytes: int | None = Field(default=None, ge=0)
 
 
 class DataBridgeTargetBody(StrictBody):
     client_id: str | None = Field(default=None, min_length=4, max_length=80)
+
+
+class DataBridgeSelfUpdateBody(StrictBody):
+    client_id: str | None = Field(default=None, min_length=4, max_length=80)
+    all_devices: bool = False
+
+
+class DataBridgePreferencesBody(StrictBody):
+    client_id: str | None = Field(default=None, min_length=4, max_length=80)
+    cache_max_mb: int | None = Field(default=None, ge=64, le=102400)
+    reports_dir: str | None = Field(default=None, max_length=512)
 
 
 class DataBridgeSourceConfigBody(StrictBody):
@@ -837,6 +858,10 @@ def create_gateway(
         bearer_bridge_read = request.url.path in {
             "/api/server/data-bridge/status",
             "/api/server/data-bridge/client-bundle",
+            "/api/server/data-bridge/manifest",
+            "/api/server/data-bridge/script",
+            "/api/server/data-bridge/install.sh",
+            "/api/server/data-bridge/install.ps1",
         } and request.headers.get("authorization", "").lower().startswith("bearer ")
         machine = (
             (facade is not None and request.url.path in MACHINE_PATHS)
@@ -1523,10 +1548,16 @@ def create_gateway(
             cache_stats=body.cache_stats,
             reports_mounted=body.reports_mounted,
             reports_root_name=body.reports_root_name,
+            disk_free_bytes=body.disk_free_bytes,
         )
+        protocol_headers = {
+            "X-RWB-Bridge-Latest-Version": BRIDGE_LATEST_VERSION,
+            "X-RWB-Bridge-Min-Version": BRIDGE_MIN_SUPPORTED_VERSION,
+            "Cache-Control": "no-store",
+        }
         if job is None:
-            return Response(status_code=204)
-        return job
+            return Response(status_code=204, headers=protocol_headers)
+        return JSONResponse(job, headers=protocol_headers)
 
     @app.post("/api/server/data-bridge/confirm")
     async def data_bridge_confirm(body: DataBridgeConfirmBody, request: Request):
@@ -1667,6 +1698,181 @@ def create_gateway(
                 "Content-Disposition": 'attachment; filename="rwb-local-data-bridge.zip"',
                 "Cache-Control": "no-store",
             },
+        )
+
+    def _request_trusted_public_base(request: Request) -> str:
+        """Derive installer/manifest base URL strictly from validated gateway origin + prefix."""
+        return f"{origin}{_forwarded_prefix(request)}"
+
+    @app.get("/api/server/data-bridge/manifest")
+    async def data_bridge_manifest(request: Request):
+        if request.headers.get("authorization", "").lower().startswith("bearer "):
+            await asyncio.to_thread(_bridge_bearer_user_id, request)
+        elif request.state.user is None:
+            return error("login_required", 401)
+        public_base = _request_trusted_public_base(request)
+        project_root = Path(__file__).resolve().parents[3]
+        try:
+            manifest = await asyncio.to_thread(build_client_manifest, public_base, project_root)
+        except ValueError as exc:
+            return error(str(exc), 400)
+        except FileNotFoundError as exc:
+            return error(str(exc), 503)
+        return JSONResponse(
+            manifest,
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @app.get("/api/server/data-bridge/script")
+    async def data_bridge_script(request: Request):
+        if request.headers.get("authorization", "").lower().startswith("bearer "):
+            await asyncio.to_thread(_bridge_bearer_user_id, request)
+        elif request.state.user is None:
+            return error("login_required", 401)
+        project_root = Path(__file__).resolve().parents[3]
+        script_bytes = await asyncio.to_thread(read_bridge_script_bytes, project_root)
+        if script_bytes is None:
+            return error("bridge_bundle_unavailable", 503)
+        digest = hashlib.sha256(script_bytes).hexdigest()
+        return Response(
+            content=script_bytes,
+            media_type="text/x-python; charset=utf-8",
+            headers={
+                "X-RWB-Script-SHA256": digest,
+                "X-RWB-Bridge-Latest-Version": BRIDGE_LATEST_VERSION,
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @app.get("/api/server/data-bridge/install.sh")
+    async def data_bridge_install_sh(request: Request):
+        if request.headers.get("authorization", "").lower().startswith("bearer "):
+            await asyncio.to_thread(_bridge_bearer_user_id, request)
+        elif request.state.user is None:
+            return error("login_required", 401)
+        public_base = _request_trusted_public_base(request)
+        try:
+            script_text = build_macos_install_script(public_base)
+        except ValueError as exc:
+            return error(str(exc), 400)
+        return Response(
+            content=script_text.encode("utf-8"),
+            media_type="text/x-shellscript; charset=utf-8",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @app.get("/api/server/data-bridge/install.ps1")
+    async def data_bridge_install_ps1(request: Request):
+        if request.headers.get("authorization", "").lower().startswith("bearer "):
+            await asyncio.to_thread(_bridge_bearer_user_id, request)
+        elif request.state.user is None:
+            return error("login_required", 401)
+        public_base = _request_trusted_public_base(request)
+        try:
+            script_text = build_windows_install_script(public_base)
+        except ValueError as exc:
+            return error(str(exc), 400)
+        return Response(
+            content=script_text.encode("utf-8"),
+            media_type="text/plain; charset=utf-8",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @app.post("/api/server/data-bridge/self-update")
+    async def data_bridge_self_update(
+        request: Request,
+        client_id: str | None = None,
+        body: DataBridgeSelfUpdateBody | None = None,
+    ):
+        if request.state.user is None:
+            return error("login_required", 401)
+        if not page_matches(request, request.state.user):
+            return error("account_changed", 401)
+        target = ((body.client_id if body is not None else None) or client_id or "").strip() or None
+        broadcast = bool(body.all_devices) if body is not None and not target else False
+        outcome = await data_bridge.dispatch_to_devices(
+            request.state.user.id,
+            {"capability": "bridge.self_update", "task": "bridge.self_update"},
+            target_client_id=target,
+            broadcast=broadcast,
+            timeout=45.0,
+        )
+        return JSONResponse(
+            {
+                "ok": True,
+                "executed_by": outcome["executed_by"],
+                "synced_devices": outcome["synced_devices"],
+                "failed_devices": outcome["failed_devices"],
+                **(outcome["result"] if isinstance(outcome.get("result"), dict) else {}),
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/server/data-bridge/preferences")
+    async def data_bridge_get_preferences(request: Request, client_id: str | None = None):
+        if request.state.user is None:
+            return error("login_required", 401)
+        target = (client_id or "").strip() or None
+        result, executed_by = await data_bridge.dispatch_with_device(
+            request.state.user.id,
+            {"capability": "bridge.prefs.get", "task": "bridge.prefs.get"},
+            timeout=15.0,
+            target_client_id=target,
+        )
+        return JSONResponse(
+            {
+                "ok": True,
+                "executed_by": executed_by,
+                "zero_server_secret": True,
+                **(result if isinstance(result, dict) else {}),
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.put("/api/server/data-bridge/preferences")
+    async def data_bridge_set_preferences(
+        body: DataBridgePreferencesBody,
+        request: Request,
+    ):
+        if request.state.user is None:
+            return error("login_required", 401)
+        if not page_matches(request, request.state.user):
+            return error("account_changed", 401)
+        payload: dict[str, Any] = {}
+        if body.cache_max_mb is not None:
+            payload["cache_max_mb"] = body.cache_max_mb
+        if body.reports_dir is not None:
+            payload["reports_dir"] = body.reports_dir.strip()
+        if not payload:
+            return error("invalid_bridge_preferences", 400)
+        result, executed_by = await data_bridge.dispatch_with_device(
+            request.state.user.id,
+            {
+                "capability": "bridge.prefs.set",
+                "task": "bridge.prefs.set",
+                "payload": payload,
+            },
+            timeout=15.0,
+            target_client_id=(body.client_id or "").strip() or None,
+        )
+        return JSONResponse(
+            {
+                "ok": True,
+                "executed_by": executed_by,
+                "zero_server_secret": True,
+                **(result if isinstance(result, dict) else {}),
+            },
+            headers={"Cache-Control": "no-store"},
         )
 
     @app.get("/api/server/data-bridge/sources")
