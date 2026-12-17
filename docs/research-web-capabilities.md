@@ -321,7 +321,7 @@ Workflow 的“运行计划”由 `app/research_web/automation/` 提供通用 Au
 | GET `/capabilities/{id}/versions` | `{items:[{version,native_name,metadata,published_at,sha256,current}]}` |
 | GET `/capabilities/{id}/versions/{version}` | 原始指令、元数据、文件及步骤，`read_only:true` |
 | GET `/capabilities/{id}/versions/{version}/export` | ZIP：SKILL.md、capability.json、可选 workflow.json／method.json、资源 |
-| GET `/tools` | 来自 `guard.mjs` + `datahub-tools-schema.json` 的真实注册声明：52 个规范 Wind 七域业务数据工具（其中 `planned` 态 `get_fund_price_indicators` 标 `selectable=false`）及研究/控制工具；DataHub Broker 在调用时按最新可用 Provider 选源并保持 fail-closed |
+| GET `/tools` | 来自 `guard.mjs` + `datahub-tools-schema.json` 的真实注册声明：10 域 48 个业务数据工具及研究/控制工具；DataHub Broker 在调用时按最新可用 Provider 选源并保持 fail-closed |
 | GET `/workflows` | 同一能力目录中四项种子及用户 Workflow；没有平行目录 |
 | GET / POST `/mcp/registries` | 列出或保存官方/私有 Registry 的非敏感配置；关闭功能开关时为 404 |
 | GET / PATCH / DELETE `/mcp/registries/{registry_id}` | 读取、修改或删除单个 Registry；秘密只通过凭据引用管理 |

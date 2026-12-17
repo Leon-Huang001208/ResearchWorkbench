@@ -115,7 +115,7 @@ Fed RSS 预览入口为 `POST /api/research/discovery/registered-feeds/fed`，�
 
 新增两条既有 Host API：`POST /api/research/data/contexts` 接收 Facade 注入的 `grant_id` 与可选 `create`，为本账号授权创建或复用无 DSH 的 Store 上下文；`POST /api/research/data/queries/{query_id}/cancel` 取消准确查询，已完成结果不删、不重发。查询提交、状态和冻结下载继续复用原 `/data/queries` 与 `/sessions/{sid}/datasets/{did}`。HTTP 保留原账号、同源及租户鉴权；MCP 调用额外在 Facade 绑定实际 bearer/grant，不接受模型自选账号根、URL、凭据或原生会话。
 
-旧 `rwb.read` 只暴露四项批准冻结读取；显式登记的 WeKnora 另经本人同意申请 `rwb.data.configured`（主发现范围收敛为 `["rwb.read", "rwb.data.configured"]`，旧 `rwb.data.query` 仅保留作为历史授予兼容别名用于 `status`/`cancel`），提供 7 个 `rwb_*` 协议配套工具与 52 个七域业务工具。原授权与刷新不会增权，`status=completed` 与 `data_success` 分开；原字段、缺失、source/as_of/原件摘要与 PIT 限制保留。`workbench.py` 与 `datahub/routes.py` 现直接从 `datahub/task_contracts.py` 导入七域契约。路径 inventory 沿原生成器收录至 Atlas；SDK八条条件路由保持，未新增模型、脚本或专业源代理。[完整契约](../../research-web-mcp-datahub.md)
+旧 `rwb.read` 只暴露四项批准冻结读取；显式登记的 WeKnora 另经本人同意申请 `rwb.data.configured`（主发现范围收敛为 `["rwb.read", "rwb.data.configured"]`，旧 `rwb.data.query` 仅保留作为历史授予兼容别名用于 `status`/`cancel`），提供 7 个 `rwb_*` 协议配套工具与 10 域 48 个业务工具。原授权与刷新不会增权，`status=completed` 与 `data_success` 分开；原字段、缺失、source/as_of/原件摘要与 PIT 限制保留。`workbench.py` 与 `datahub/routes.py` 现直接从 `datahub/task_contracts.py` 导入业务工具契约。路径 inventory 沿原生成器收录至 Atlas；SDK八条条件路由保持，未新增模型、脚本或专业源代理。[完整契约](../../research-web-mcp-datahub.md)
 
 附接 MCP 保全的围栏内复核只调整现有本机操作员 `operate` 的 forward／限定 preparing
 恢复顺序，不新增 CLI 模式、业务 HTTP 方法、路径、请求字段或权限。前版健康由原
