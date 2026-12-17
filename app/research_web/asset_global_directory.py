@@ -299,12 +299,15 @@ async def search_gj_assets(query, *, connections, transport=None):
         log.warning("gj_search_unauthorized", error_type=type(exc).__name__)
         result.limitations = ["asset_directory_unauthorized"]
         return result
-    partitions = {
+    partitions: dict[str, AssetDirectory] = {
         k: GJDirectory(Path(connections.root), k, connections, transport=transport)
         for k in keys
         if k in TABLES
     }
     try:
+        for key in keys:
+            if key in ("HK.index", "US.index"):
+                partitions[key[:2] + ".official"] = OfficialIndices(Path(connections.root), key[:2])
         us = partitions.get("US.stock")
         if us and text and not us.snapshot(refresh=False)["items"]:
             partitions["US.priority"] = GJDirectory(
@@ -337,7 +340,9 @@ async def search_gj_assets(query, *, connections, transport=None):
         result.limitations = merged["limitations"]
         result.provider_total = merged["matched_count"]
         result.metadata = {"directories": merged["directories"], "historical_point_in_time": False}
-        result.pages_fetched = sum(part.pages_fetched for part in partitions.values())
+        result.pages_fetched = sum(
+            part.pages_fetched for part in partitions.values() if isinstance(part, GJDirectory)
+        )
         result.pagination_complete = (
             not result.limitations and len(result.rows) == result.provider_total
         )

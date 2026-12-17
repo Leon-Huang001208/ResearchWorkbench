@@ -38,6 +38,20 @@ class QueryPolicyTests(unittest.TestCase):
 
 
 class ExecutionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_openbb_capacity_is_a_structured_failure(self):
+        from app.research_web.datahub.reliability import execute
+
+        async def fetch(source):
+            raise ProviderError("datahub_busy")
+
+        result, source = await execute(
+            resolve=lambda excluded: "openbb", fetch=fetch, source_id=str, allow_fallback=False
+        )
+        self.assertEqual(source, "openbb")
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.limitations, ["datahub_busy"])
+        self.assertEqual(len(result.attempted_sources), 1)
+
     async def test_repeated_close_cancellation_waits_before_draining_other_owners(self):
         from types import SimpleNamespace
 
