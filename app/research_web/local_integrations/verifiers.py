@@ -33,6 +33,15 @@ MAX_VERIFICATION_RUNS = 16
 MAX_VERIFICATION_STORAGE_BYTES = 512 * 1024 * 1024
 VERIFICATION_RUN_RETENTION_SECONDS = 24 * 60 * 60
 SAFE_RUN_NAME = re.compile(r"^[0-9a-f]{32}$")
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+_O_BINARY = getattr(os, "O_BINARY", 0)
+
+
+def _same_owner(metadata: os.stat_result) -> bool:
+    return True if os.name == "nt" else metadata.st_uid == os.getuid()
+
+
 OFFICE_PHASES = frozenset(
     {
         "prepared",
@@ -58,16 +67,19 @@ def _record_office_phase(target: str, run_root: Path, stage: str, phase: str) ->
         or phase not in {"started", "completed"}
     ):
         raise ValueError("invalid Office phase")
+    phase_path = run_root / f"{target}-phases.jsonl"
+    if phase_path.is_symlink():
+        raise OSError("unsafe Office phase record")
     descriptor = os.open(
-        run_root / f"{target}-phases.jsonl",
-        os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK,
+        phase_path,
+        os.O_WRONLY | os.O_CREAT | os.O_APPEND | _O_NOFOLLOW | _O_NONBLOCK,
         0o600,
     )
-    with os.fdopen(descriptor, "a") as stream:
+    with os.fdopen(descriptor, "a", encoding="utf-8") as stream:
         metadata = os.fstat(stream.fileno())
         if (
             not stat.S_ISREG(metadata.st_mode)
-            or metadata.st_uid != os.getuid()
+            or not _same_owner(metadata)
             or metadata.st_nlink != 1
             or metadata.st_size > 16384
         ):
@@ -77,15 +89,16 @@ def _record_office_phase(target: str, run_root: Path, stage: str, phase: str) ->
 
 def _read_office_phases(target: str, run_root: Path) -> list[dict]:
     observations: list[dict] = []
+    phase_path = run_root / f"{target}-phases.jsonl"
     try:
-        descriptor = os.open(
-            run_root / f"{target}-phases.jsonl", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-        )
-        with os.fdopen(descriptor) as stream:
+        if phase_path.is_symlink():
+            return []
+        descriptor = os.open(phase_path, os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK)
+        with os.fdopen(descriptor, encoding="utf-8") as stream:
             metadata = os.fstat(stream.fileno())
             if (
                 not stat.S_ISREG(metadata.st_mode)
-                or metadata.st_uid != os.getuid()
+                or not _same_owner(metadata)
                 or metadata.st_nlink != 1
                 or metadata.st_size > 16384
             ):
@@ -371,8 +384,8 @@ def _remove_office_artifact(target: str, run_root: Path) -> bool:
         if (
             run_root.is_symlink()
             or not stat.S_ISDIR(root_metadata.st_mode)
-            or root_metadata.st_uid != os.getuid()
-            or metadata.st_uid != os.getuid()
+            or not _same_owner(root_metadata)
+            or not _same_owner(metadata)
             or metadata.st_nlink != 1
             or metadata.st_size > 30 * 1024 * 1024
         ):
@@ -380,25 +393,37 @@ def _remove_office_artifact(target: str, run_root: Path) -> bool:
         # Preserve only the closed, registered synthetic document in the existing
         # private run store before cleaning its sandbox copy.
         with ExitStack() as stack:
-            root_fd = os.open(run_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            stack.callback(os.close, root_fd)
-            opened_root = os.fstat(root_fd)
-            if (opened_root.st_dev, opened_root.st_ino) != (
-                root_metadata.st_dev,
-                root_metadata.st_ino,
-            ):
-                raise OSError("archive directory changed before open")
-            source = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            root_fd: int | None = None
+            archive_path = run_root / path.name
+            if os.name != "nt":
+                root_fd = os.open(run_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                stack.callback(os.close, root_fd)
+                opened_root = os.fstat(root_fd)
+                if (opened_root.st_dev, opened_root.st_ino) != (
+                    root_metadata.st_dev,
+                    root_metadata.st_ino,
+                ):
+                    raise OSError("archive directory changed before open")
+            source = os.open(path, os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK | _O_BINARY)
             with os.fdopen(source, "rb") as reader:
                 identity = os.fstat(reader.fileno())
                 if (identity.st_dev, identity.st_ino) != (metadata.st_dev, metadata.st_ino):
                     raise OSError("Office artifact changed before archive")
-                destination = os.open(
-                    path.name,
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                    0o600,
-                    dir_fd=root_fd,
-                )
+                if root_fd is not None:
+                    destination = os.open(
+                        path.name,
+                        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                        0o600,
+                        dir_fd=root_fd,
+                    )
+                else:
+                    if archive_path.is_symlink():
+                        raise OSError("unsafe registered Office artifact")
+                    destination = os.open(
+                        archive_path,
+                        os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_BINARY,
+                        0o600,
+                    )
                 with os.fdopen(destination, "wb") as writer:
                     remaining = metadata.st_size
                     while remaining:
@@ -410,10 +435,14 @@ def _remove_office_artifact(target: str, run_root: Path) -> bool:
                     writer.flush()
                     os.fsync(writer.fileno())
                     saved = os.fstat(writer.fileno())
-                    visible = os.stat(path.name, dir_fd=root_fd, follow_symlinks=False)
+                    visible = (
+                        os.stat(path.name, dir_fd=root_fd, follow_symlinks=False)
+                        if root_fd is not None
+                        else archive_path.lstat()
+                    )
                     if (
                         not stat.S_ISREG(saved.st_mode)
-                        or saved.st_uid != os.getuid()
+                        or not _same_owner(saved)
                         or saved.st_nlink != 1
                         or saved.st_size != metadata.st_size
                         or (saved.st_dev, saved.st_ino) != (visible.st_dev, visible.st_ino)
@@ -634,12 +663,13 @@ def _office_diagnostics(
     try:
         metadata = progress.lstat()
         if (
-            stat.S_ISREG(metadata.st_mode)
-            and metadata.st_uid == os.getuid()
+            not progress.is_symlink()
+            and stat.S_ISREG(metadata.st_mode)
+            and _same_owner(metadata)
             and metadata.st_size <= 64
         ):
-            descriptor = os.open(progress, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            with os.fdopen(descriptor, "r") as stream:
+            descriptor = os.open(progress, os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK)
+            with os.fdopen(descriptor, "r", encoding="utf-8") as stream:
                 opened = os.fstat(stream.fileno())
                 if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (
                     metadata.st_dev,
@@ -1055,7 +1085,7 @@ def _launch_excel_document_pid(path: Path, baseline: set[int]) -> int:
         or path.name != f"research-workbench-{path.parent.name}.xlsx"
         or not stat.S_ISREG(metadata.st_mode)
         or path.is_symlink()
-        or metadata.st_uid != os.getuid()
+        or not _same_owner(metadata)
         or metadata.st_nlink != 1
     ):
         raise ValueError("native_document_input_invalid")
@@ -2344,12 +2374,14 @@ def verify_target(
         if document is not None and outcome.get("outcome") == "available":
             suffix = {"word": "docx", "excel": "xlsx", "powerpoint": "pptx"}[target]
             path = run_root / f"research-workbench-{run_root.name}.{suffix}"
-            descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            if path.is_symlink():
+                raise OSError("unsafe native document output")
+            descriptor = os.open(path, os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK | _O_BINARY)
             with os.fdopen(descriptor, "rb") as stream:
                 metadata = os.fstat(stream.fileno())
                 if (
                     not stat.S_ISREG(metadata.st_mode)
-                    or metadata.st_uid != os.getuid()
+                    or not _same_owner(metadata)
                     or metadata.st_nlink != 1
                     or metadata.st_size > 30 * 1024 * 1024
                 ):

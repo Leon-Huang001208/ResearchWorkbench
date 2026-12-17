@@ -1018,7 +1018,7 @@ def test_office_interrupted_run_registration_survives_restart_without_reexecutio
     assert result["diagnostics"]["run_id"] == run_id
     assert not restored.verification_tasks
     restored.snapshot()
-    persisted = json.loads(restored.state_path.read_text())
+    persisted = json.loads(restored.state_path.read_text(encoding="utf-8"))
     assert (
         persisted["verification_runs"][verification_id]["diagnostics"]["artifact_name"]
         == f"research-workbench-{run_id}.docx"

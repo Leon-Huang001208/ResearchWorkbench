@@ -10025,6 +10025,7 @@ Imports:
 - `uuid`
 
 Functions:
+- `_same_owner`
 - `_record_office_phase`
 - `_read_office_phases`
 - `_office_phase_timeout`
