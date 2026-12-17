@@ -157,6 +157,16 @@ export function LocalBridgeStatusBar({
       ? `${window.location.origin}${readBasePath()}`
       : '';
 
+  useEffect(() => {
+    setInstallCmd(null);
+  }, [osTab]);
+
+  useEffect(() => {
+    setPrefsHomeDir('');
+    setCacheMaxMbInput('2048');
+    setReportsDirInput('');
+  }, [activeClientId]);
+
   const triggerRefresh = () => {
     if (onRefresh) onRefresh();
     else void loadSelfStatus();
@@ -679,7 +689,7 @@ export function LocalBridgeStatusBar({
                   type="number"
                   min={64}
                   max={102400}
-                  className="rwb-sp-input rwb-sp-bridge-prefs-num"
+                  className="rwb-sp-input rwb-sp-bridge-input rwb-sp-bridge-prefs-num"
                   value={cacheMaxMbInput}
                   onChange={(e) => setCacheMaxMbInput(e.target.value)}
                   placeholder="缓存上限 MB"

@@ -1700,13 +1700,17 @@ def create_gateway(
             },
         )
 
+    def _request_trusted_public_base(request: Request) -> str:
+        """Derive installer/manifest base URL strictly from validated gateway origin + prefix."""
+        return f"{origin}{_forwarded_prefix(request)}"
+
     @app.get("/api/server/data-bridge/manifest")
     async def data_bridge_manifest(request: Request):
         if request.headers.get("authorization", "").lower().startswith("bearer "):
             await asyncio.to_thread(_bridge_bearer_user_id, request)
         elif request.state.user is None:
             return error("login_required", 401)
-        public_base = _request_public_base(request)
+        public_base = _request_trusted_public_base(request)
         project_root = Path(__file__).resolve().parents[3]
         try:
             manifest = await asyncio.to_thread(build_client_manifest, public_base, project_root)
@@ -1714,7 +1718,13 @@ def create_gateway(
             return error(str(exc), 400)
         except FileNotFoundError as exc:
             return error(str(exc), 503)
-        return JSONResponse(manifest, headers={"Cache-Control": "no-store"})
+        return JSONResponse(
+            manifest,
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @app.get("/api/server/data-bridge/script")
     async def data_bridge_script(request: Request):
@@ -1734,6 +1744,7 @@ def create_gateway(
                 "X-RWB-Script-SHA256": digest,
                 "X-RWB-Bridge-Latest-Version": BRIDGE_LATEST_VERSION,
                 "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
             },
         )
 
@@ -1743,7 +1754,7 @@ def create_gateway(
             await asyncio.to_thread(_bridge_bearer_user_id, request)
         elif request.state.user is None:
             return error("login_required", 401)
-        public_base = _request_public_base(request)
+        public_base = _request_trusted_public_base(request)
         try:
             script_text = build_macos_install_script(public_base)
         except ValueError as exc:
@@ -1751,7 +1762,10 @@ def create_gateway(
         return Response(
             content=script_text.encode("utf-8"),
             media_type="text/x-shellscript; charset=utf-8",
-            headers={"Cache-Control": "no-store"},
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
         )
 
     @app.get("/api/server/data-bridge/install.ps1")
@@ -1760,7 +1774,7 @@ def create_gateway(
             await asyncio.to_thread(_bridge_bearer_user_id, request)
         elif request.state.user is None:
             return error("login_required", 401)
-        public_base = _request_public_base(request)
+        public_base = _request_trusted_public_base(request)
         try:
             script_text = build_windows_install_script(public_base)
         except ValueError as exc:
@@ -1768,7 +1782,10 @@ def create_gateway(
         return Response(
             content=script_text.encode("utf-8"),
             media_type="text/plain; charset=utf-8",
-            headers={"Cache-Control": "no-store"},
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
         )
 
     @app.post("/api/server/data-bridge/self-update")
@@ -1779,6 +1796,8 @@ def create_gateway(
     ):
         if request.state.user is None:
             return error("login_required", 401)
+        if not page_matches(request, request.state.user):
+            return error("account_changed", 401)
         target = ((body.client_id if body is not None else None) or client_id or "").strip() or None
         broadcast = bool(body.all_devices) if body is not None and not target else False
         outcome = await data_bridge.dispatch_to_devices(
@@ -1827,6 +1846,8 @@ def create_gateway(
     ):
         if request.state.user is None:
             return error("login_required", 401)
+        if not page_matches(request, request.state.user):
+            return error("account_changed", 401)
         payload: dict[str, Any] = {}
         if body.cache_max_mb is not None:
             payload["cache_max_mb"] = body.cache_max_mb

@@ -207,10 +207,24 @@ if [ -z "$RWB_CLI_DIR" ] && [ -z "${{RWB_HOME:-}}" ] && [ "$RWB_YES" != "1" ] &&
   fi
 fi
 
-if [ -L "$TARGET_DIR" ] || [ -z "$TARGET_DIR" ] || [ "$TARGET_DIR" = "/" ] || [ "$TARGET_DIR" = "$HOME" ]; then
-  echo "[错误] 安装目录不安全（不能为根目录、主目录本身或符号链接）: $TARGET_DIR"
-  exit 5
-fi
+TARGET_DIR="$("$PY_BIN" - "$TARGET_DIR" <<'PYEOF'
+import os, sys
+from pathlib import Path
+raw = sys.argv[1].strip()
+if not raw or any(ord(c) < 32 or ord(c) == 127 for c in raw):
+    raise SystemExit(5)
+if raw == "~" or raw.startswith("~/"):
+    raw = os.path.expanduser(raw)
+p = Path(os.path.abspath(raw))
+if p.is_symlink():
+    raise SystemExit(5)
+home = Path.home().resolve()
+resolved = p.resolve()
+if resolved == home or resolved == resolved.parent:
+    raise SystemExit(5)
+print(str(resolved))
+PYEOF
+)"
 
 mkdir -p "$TARGET_DIR/bin" "$TARGET_DIR/releases" "$TARGET_DIR/cache" "$TARGET_DIR/connections" "$TARGET_DIR/logs" "$TARGET_DIR/wheelhouse"
 chmod 700 "$TARGET_DIR" "$TARGET_DIR/connections" 2>/dev/null || true
@@ -219,6 +233,8 @@ if [ "$TARGET_DIR" != "$HOME/.rwb" ]; then
   umask 077
   printf "%s\\n" "$TARGET_DIR" > "$POINTER_FILE"
   chmod 600 "$POINTER_FILE"
+else
+  rm -f "$POINTER_FILE"
 fi
 
 TMP_DIR="$(mktemp -d "${{TMPDIR:-/tmp}}/rwb-install.XXXXXX")"
@@ -229,14 +245,18 @@ curl -fsSL -H "Authorization: Bearer $TOKEN" "$RWB_SERVER_URL/api/server/data-br
 curl -fsSL -H "Authorization: Bearer $TOKEN" "$RWB_SERVER_URL/api/server/data-bridge/script" -o "$TMP_DIR/rwb_data_bridge.py"
 
 VER_AND_CHECK="$("$PY_BIN" - "$TMP_DIR/manifest.json" "$TMP_DIR/rwb_data_bridge.py" <<'PYEOF'
-import hashlib, json, sys
+import hashlib, json, re, sys
 manifest = json.loads(open(sys.argv[1], encoding="utf-8").read())
 expected = str(manifest.get("script_sha256") or "").strip().lower()
 actual = hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest().lower()
 if not expected or expected != actual:
     print("SHA_MISMATCH", file=sys.stderr)
     raise SystemExit(5)
-print(str(manifest.get("latest_version") or "2.6.0"))
+ver = str(manifest.get("latest_version") or "").strip()
+if not re.fullmatch(r"[0-9]+(?:\\.[0-9]+){{1,2}}", ver):
+    print("INVALID_VERSION", file=sys.stderr)
+    raise SystemExit(5)
+print(ver)
 print(str(manifest.get("deps_fingerprint") or ""))
 PYEOF
 )"
@@ -249,7 +269,8 @@ SLOT_DIR="$TARGET_DIR/releases/v$REMOTE_VER"
 mkdir -p "$SLOT_DIR"
 cp "$TMP_DIR/rwb_data_bridge.py" "$SLOT_DIR/rwb_data_bridge.py"
 chmod 755 "$SLOT_DIR/rwb_data_bridge.py"
-ln -sfn "$SLOT_DIR" "$TARGET_DIR/current"
+ln -sfn "releases/v$REMOTE_VER" "$TARGET_DIR/current"
+printf "v%s\\n" "$REMOTE_VER" > "$TARGET_DIR/current.txt"
 
 ENV_FILE="$TARGET_DIR/config.env"
 PRESET_TMP="$TMP_DIR/preset.env"
@@ -319,11 +340,18 @@ fi
 case ":$PATH:" in
   *":$LOCAL_BIN:"*) ;;
   *)
+    RC_WRITTEN="0"
     for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
-      if [ -f "$rc" ] && ! grep -q "$LOCAL_BIN" "$rc" 2>/dev/null; then
-        printf '\\nexport PATH="%s:$PATH"\\n' "$LOCAL_BIN" >> "$rc"
+      if [ -f "$rc" ]; then
+        if ! grep -qF "$LOCAL_BIN" "$rc" 2>/dev/null; then
+          printf '\\nexport PATH="%s:$PATH"\\n' "$LOCAL_BIN" >> "$rc"
+        fi
+        RC_WRITTEN="1"
       fi
     done
+    if [ "$RC_WRITTEN" = "0" ]; then
+      printf '\\nexport PATH="%s:$PATH"\\n' "$LOCAL_BIN" >> "$HOME/.zshrc"
+    fi
     export PATH="$LOCAL_BIN:$PATH"
     ;;
 esac
@@ -391,8 +419,7 @@ function Find-RwbPython {{
 
 $PyCmd = Find-RwbPython
 if (-not $PyCmd) {{
-  Write-Error '[错误] 未找到可用的 Python 3.10+，请先从 python.org 安装 Python 3.10+ 并勾选 Add to PATH。'
-  exit 2
+  throw '[错误] 未找到可用的 Python 3.10+，请先从 python.org 安装 Python 3.10+ 并勾选 Add to PATH。'
 }}
 
 $Token = if ($env:RWB_TOKEN) {{ $env:RWB_TOKEN }} elseif ($env:RWB_BRIDGE_TOKEN) {{ $env:RWB_BRIDGE_TOKEN }} else {{ '' }}
@@ -401,16 +428,14 @@ if (-not $Token) {{
 }}
 $Token = $Token.Trim()
 if (-not $Token) {{
-  Write-Error '[错误] 缺少个人令牌（请设置 $env:RWB_TOKEN 或在交互提示中输入）。'
-  exit 2
+  throw '[错误] 缺少个人令牌（请设置 $env:RWB_TOKEN 或在交互提示中输入）。'
 }}
 
 $PointerFile = Join-Path $env:USERPROFILE '.rwb-home'
 if (Test-Path -LiteralPath $PointerFile) {{
   $ptrItem = Get-Item -LiteralPath $PointerFile -Force
   if ($ptrItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {{
-    Write-Error "[错误] 检测到不安全的符号链接指针 $PointerFile，已拒绝继续。"
-    exit 5
+    throw "[错误] 检测到不安全的符号链接指针 $PointerFile，已拒绝继续。"
   }}
 }}
 
@@ -454,26 +479,35 @@ if (-not $env:RWB_HOME -and -not $NonInteractive) {{
   }}
 }}
 
-if (-not $TargetDir -or $TargetDir -eq $env:USERPROFILE -or $TargetDir -match '^[A-Za-z]:\\\\?$' -or $TargetDir -match '["&|<>%!]') {{
-  Write-Error "[错误] 安装目录不安全（不能为盘符根目录、用户主目录本身或含特殊符号）: $TargetDir"
-  exit 5
+if ($TargetDir -eq '~' -or $TargetDir.StartsWith('~/') -or $TargetDir.StartsWith('~\\')) {{
+  $TargetDir = Join-Path $env:USERPROFILE $TargetDir.Substring(1).TrimStart('/', '\\')
+}}
+if (-not $TargetDir -or $TargetDir -match '[\\r\\n\\x00"&|<>%!^]') {{
+  throw "[错误] 安装目录不安全（含非法控制或脚本元字符）: $TargetDir"
+}}
+$TargetDir = [System.IO.Path]::GetFullPath($TargetDir).TrimEnd('\\', '/')
+$UserHomeFull = [System.IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\\', '/')
+if ($TargetDir -ieq $UserHomeFull -or $TargetDir -match '^[A-Za-z]:$') {{
+  throw "[错误] 安装目录不安全（不能为盘符根目录或用户主目录本身）: $TargetDir"
 }}
 if (Test-Path -LiteralPath $TargetDir) {{
   $dirItem = Get-Item -LiteralPath $TargetDir -Force
   if ($dirItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {{
-    Write-Error "[错误] 安装目录不能是符号链接/重解析点: $TargetDir"
-    exit 5
+    throw "[错误] 安装目录不能是符号链接/重解析点: $TargetDir"
   }}
 }}
 
+$Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 foreach ($sub in @('', 'bin', 'releases', 'cache', 'connections', 'logs', 'wheelhouse')) {{
   $p = if ($sub) {{ Join-Path $TargetDir $sub }} else {{ $TargetDir }}
   New-Item -ItemType Directory -Force -Path $p | Out-Null
 }}
 
-$DefaultHome = Join-Path $env:USERPROFILE '.rwb'
-if ($TargetDir -ne $DefaultHome) {{
-  Set-Content -Encoding UTF8 -LiteralPath $PointerFile -Value $TargetDir
+$DefaultHome = [System.IO.Path]::GetFullPath((Join-Path $env:USERPROFILE '.rwb')).TrimEnd('\\', '/')
+if ($TargetDir -ine $DefaultHome) {{
+  [System.IO.File]::WriteAllText($PointerFile, "$TargetDir`n", $Utf8NoBom)
+}} elseif (Test-Path -LiteralPath $PointerFile) {{
+  Remove-Item -Force -LiteralPath $PointerFile -ErrorAction SilentlyContinue
 }}
 
 $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("rwb-install-" + [Guid]::NewGuid().ToString('N').Substring(0,8))
@@ -483,14 +517,16 @@ try {{
   $Headers = @{{ Authorization = "Bearer $Token" }}
   $Manifest = Invoke-RestMethod -Uri "$ServerUrl/api/server/data-bridge/manifest" -Headers $Headers -Method Get
   $TmpScript = Join-Path $TmpDir 'rwb_data_bridge.py'
-  Invoke-WebRequest -Uri "$ServerUrl/api/server/data-bridge/script" -Headers $Headers -OutFile $TmpScript
+  Invoke-WebRequest -UseBasicParsing -Uri "$ServerUrl/api/server/data-bridge/script" -Headers $Headers -OutFile $TmpScript
   $ActualHash = (Get-FileHash -LiteralPath $TmpScript -Algorithm SHA256).Hash.ToLowerInvariant()
   $ExpectedHash = [string]$Manifest.script_sha256
   if (-not $ExpectedHash -or $ActualHash -ne $ExpectedHash.ToLowerInvariant()) {{
-    Write-Error '[错误] 客户端脚本 SHA-256 完整性校验失败，已中止安装。'
-    exit 5
+    throw '[错误] 客户端脚本 SHA-256 完整性校验失败，已中止安装。'
   }}
   $RemoteVer = if ($Manifest.latest_version) {{ [string]$Manifest.latest_version }} else {{ $LatestVersion }}
+  if ($RemoteVer -notmatch '^[0-9]+(\\.[0-9]+){{1,2}}$') {{
+    throw "[错误] 版本清单中的版本号格式异常: $RemoteVer"
+  }}
   $RemoteFp = if ($Manifest.deps_fingerprint) {{ [string]$Manifest.deps_fingerprint }} else {{ $DefaultDepsFp }}
 
   $SlotDir = Join-Path (Join-Path $TargetDir 'releases') "v$RemoteVer"
@@ -500,25 +536,25 @@ try {{
   $CurrentDir = Join-Path $TargetDir 'current'
   New-Item -ItemType Directory -Force -Path $CurrentDir | Out-Null
   Copy-Item -Force -LiteralPath $SlotScript -Destination (Join-Path $CurrentDir 'rwb_data_bridge.py')
-  Set-Content -Encoding UTF8 -LiteralPath (Join-Path $TargetDir 'current.txt') -Value "v$RemoteVer"
+  [System.IO.File]::WriteAllText((Join-Path $TargetDir 'current.txt'), "v$RemoteVer`n", $Utf8NoBom)
 
   $PresetEnv = Join-Path $TmpDir 'preset.env'
   $EnvFile = Join-Path $TargetDir 'config.env'
   $PresetLines = @("RWB_BRIDGE_URL=$ServerUrl", "RWB_BRIDGE_TOKEN=$Token")
   if ($env:RWB_BRIDGE_DEVICE_NAME) {{ $PresetLines += "RWB_BRIDGE_DEVICE_NAME=$($env:RWB_BRIDGE_DEVICE_NAME.Trim())" }}
   if ($env:RWB_BRIDGE_DEVICE_ROLE) {{ $PresetLines += "RWB_BRIDGE_DEVICE_ROLE=$($env:RWB_BRIDGE_DEVICE_ROLE.Trim())" }}
-  Set-Content -Encoding UTF8 -LiteralPath $PresetEnv -Value ($PresetLines -join "`r`n")
+  [System.IO.File]::WriteAllText($PresetEnv, ($PresetLines -join "`r`n") + "`r`n", $Utf8NoBom)
   $PyExe = $PyCmd[0]
   $PyPrefix = if ($PyCmd.Length -gt 1) {{ $PyCmd[1..($PyCmd.Length - 1)] }} else {{ @() }}
   & $PyExe @PyPrefix (Join-Path $CurrentDir 'rwb_data_bridge.py') --merge-preset-env $PresetEnv $EnvFile | Out-Null
-  if ($LASTEXITCODE -ne 0) {{ exit 1 }}
+  if ($LASTEXITCODE -ne 0) {{ throw '[错误] 写入本机配置文件失败。' }}
 
   $VenvDir = Join-Path $TargetDir 'venv'
   $VenvPy = Join-Path $VenvDir 'Scripts\\python.exe'
   if (-not (Test-Path -LiteralPath $VenvPy)) {{
     Write-Host '[初始化] 创建独立虚拟环境（保留本机 WindPy）...'
     & $PyExe @PyPrefix -m venv --system-site-packages $VenvDir
-    if ($LASTEXITCODE -ne 0) {{ exit 1 }}
+    if ($LASTEXITCODE -ne 0) {{ throw '[错误] 创建虚拟环境失败。' }}
   }}
 
   $FpFile = Join-Path $VenvDir '.deps-fingerprint'
@@ -534,29 +570,29 @@ try {{
       & $VenvPy -m pip install -q --timeout 15 --cache-dir $Wheelhouse -i $m @ReqPkgs
       if ($LASTEXITCODE -eq 0) {{ $reqOk = $true; break }}
     }}
-    if (-not $reqOk) {{ Write-Error '[错误] 核心依赖安装失败，请检查网络连接。'; exit 4 }}
+    if (-not $reqOk) {{ throw '[错误] 核心依赖安装失败，请检查网络连接。' }}
     foreach ($m in $Mirrors) {{
       & $VenvPy -m pip install -q --timeout 15 --cache-dir $Wheelhouse -i $m @OptPkgs
       if ($LASTEXITCODE -eq 0) {{ break }}
     }}
-    Set-Content -Encoding ASCII -LiteralPath $FpFile -Value $RemoteFp
+    [System.IO.File]::WriteAllText($FpFile, "$RemoteFp`n", $Utf8NoBom)
   }}
 
   $BinDir = Join-Path $TargetDir 'bin'
-  $CmdBody = "@echo off`r`nREM RWB-BRIDGE-SHIM`r`nset `"RWB_HOME=$TargetDir`"`r`n`"$VenvPy`" `"$TargetDir\\current\\rwb_data_bridge.py`" %*`r`n"
-  Set-Content -Encoding ASCII -LiteralPath (Join-Path $BinDir 'rwb-bridge.cmd') -Value $CmdBody
+  $CmdBody = "@echo off`r`nchcp 65001 >nul`r`nREM RWB-BRIDGE-SHIM`r`nset `"RWB_HOME=$TargetDir`"`r`n`"$VenvPy`" `"$TargetDir\\current\\rwb_data_bridge.py`" %*`r`n"
+  [System.IO.File]::WriteAllText((Join-Path $BinDir 'rwb-bridge.cmd'), $CmdBody, $Utf8NoBom)
   $existingRwb = Get-Command rwb -ErrorAction SilentlyContinue
   $CliCmd = 'rwb'
   if ($existingRwb -and $existingRwb.Source -and ($existingRwb.Source -ne (Join-Path $BinDir 'rwb.cmd'))) {{
-    $existingContent = try {{ Get-Content -LiteralPath $existingRwb.Source -TotalCount 3 -ErrorAction SilentlyContinue | Out-String }} catch {{ '' }}
+    $existingContent = try {{ Get-Content -LiteralPath $existingRwb.Source -TotalCount 4 -ErrorAction SilentlyContinue | Out-String }} catch {{ '' }}
     if ($existingContent -notmatch 'RWB-BRIDGE-SHIM') {{
       Write-Host "[提示] 检测到本机已存在其他 rwb 命令 ($($existingRwb.Source))，已自动避让并注册 rwb-bridge。"
       $CliCmd = 'rwb-bridge'
     }} else {{
-      Set-Content -Encoding ASCII -LiteralPath (Join-Path $BinDir 'rwb.cmd') -Value $CmdBody
+      [System.IO.File]::WriteAllText((Join-Path $BinDir 'rwb.cmd'), $CmdBody, $Utf8NoBom)
     }}
   }} else {{
-    Set-Content -Encoding ASCII -LiteralPath (Join-Path $BinDir 'rwb.cmd') -Value $CmdBody
+    [System.IO.File]::WriteAllText((Join-Path $BinDir 'rwb.cmd'), $CmdBody, $Utf8NoBom)
   }}
 
   $UserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -606,11 +642,18 @@ def build_update_scripts(mac_py_probe: str) -> tuple[bytes, bytes]:
         "if command -v rwb-bridge >/dev/null 2>&1; then\n"
         "  exec rwb-bridge update\n"
         "fi\n"
-        'PY_BIN="$HOME/.rwb/venv/bin/python"\n'
-        'if [ ! -x "$PY_BIN" ]; then\n'
-        '  PY_BIN="$HOME/.rwb-bridge/venv/bin/python"\n'
+        'RWB_PTR=""\n'
+        'if [ -f "$HOME/.rwb-home" ] && [ ! -L "$HOME/.rwb-home" ]; then\n'
+        '  RWB_PTR="$(head -n 1 "$HOME/.rwb-home" | tr -d \'\\r\\n\')"\n'
         "fi\n"
-        'if [ ! -x "$PY_BIN" ]; then\n'
+        'PY_BIN=""\n'
+        'if [ -n "$RWB_PTR" ] && [ -x "$RWB_PTR/venv/bin/python" ]; then\n'
+        '  PY_BIN="$RWB_PTR/venv/bin/python"\n'
+        'elif [ -x "$HOME/.rwb/venv/bin/python" ]; then\n'
+        '  PY_BIN="$HOME/.rwb/venv/bin/python"\n'
+        'elif [ -x "$HOME/.rwb-bridge/venv/bin/python" ]; then\n'
+        '  PY_BIN="$HOME/.rwb-bridge/venv/bin/python"\n'
+        "else\n"
         '  PY_BIN="$(find_rwb_python || true)"\n'
         "fi\n"
         'if [ -z "$PY_BIN" ]; then\n'
@@ -625,6 +668,14 @@ def build_update_scripts(mac_py_probe: str) -> tuple[bytes, bytes]:
         b"chcp 65001 >nul\r\n"
         b"setlocal\r\n"
         b'cd /d "%~dp0"\r\n'
+        b'set "PY_BIN="\r\n'
+        b'if exist "%USERPROFILE%\\.rwb-home" (\r\n'
+        b'  set /p RWB_PTR=<"%USERPROFILE%\\.rwb-home"\r\n'
+        b")\r\n"
+        b'if defined RWB_PTR if exist "%RWB_PTR%\\venv\\Scripts\\python.exe" (\r\n'
+        b'  set "PY_BIN=%RWB_PTR%\\venv\\Scripts\\python.exe"\r\n'
+        b"  goto run_update\r\n"
+        b")\r\n"
         b'set "PY_BIN=%USERPROFILE%\\.rwb\\venv\\Scripts\\python.exe"\r\n'
         b'if exist "%PY_BIN%" goto run_update\r\n'
         b'set "PY_BIN=%USERPROFILE%\\.rwb-bridge\\venv\\Scripts\\python.exe"\r\n'

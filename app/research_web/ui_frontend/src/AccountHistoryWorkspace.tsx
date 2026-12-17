@@ -494,7 +494,7 @@ export function buildOneLineInstallCommand(
   if (safeRole !== 'data') shParts.push(`export RWB_BRIDGE_DEVICE_ROLE=${shQuote(safeRole)}`);
   const scriptUrl = `${publicOrigin}/api/server/data-bridge/install.sh`;
   shParts.push(`curl -fsSL -H "Authorization: Bearer $RWB_TOKEN" ${shQuote(scriptUrl)} | bash`);
-  return shParts.join('; ');
+  return `(${shParts.join('; ')})`;
 }
 
 function formatDeviceRole(role?: string | null): string {

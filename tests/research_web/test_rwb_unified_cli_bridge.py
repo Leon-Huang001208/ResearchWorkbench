@@ -100,6 +100,8 @@ def test_installer_scripts_syntax_and_security_contracts() -> None:
     assert "RWB-BRIDGE-SHIM" in sh
     assert "xcode-select -p" in sh
     assert 'if [ -L "$POINTER_FILE" ]' in sh
+    assert 'ln -sfn "releases/v$REMOTE_VER" "$TARGET_DIR/current"' in sh
+    assert "grep -qF" in sh
 
     assert 'Authorization = "Bearer $Token"' in ps
     assert "?token=" not in ps
@@ -107,11 +109,34 @@ def test_installer_scripts_syntax_and_security_contracts() -> None:
     assert "ReparsePoint" in ps
     assert "5GB" in ps
     assert "RWB-BRIDGE-SHIM" in ps
+    assert "-UseBasicParsing" in ps
+    assert "chcp 65001" in ps
+    assert "UTF8Encoding" in ps
+    assert "throw " in ps
 
     # Windows update batch file must not contain unescaped ')' inside if (...) blocks.
     win_text = win_upd.decode("utf-8")
     assert "update" in win_text
     assert ", ''" not in win_text
+
+    # Starter ZIP includes both update-macos.command (0755, create_system=3) and update-windows.bat.
+    from app.research_web.multiuser.data_bridge import build_client_bundle_zip
+
+    raw_zip = build_client_bundle_zip(ORIGIN, PROJECT_ROOT)
+    with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zf:
+        names = set(zf.namelist())
+        assert "rwb-local-data-bridge/update-macos.command" in names
+        assert "rwb-local-data-bridge/update-windows.bat" in names
+        info = zf.getinfo("rwb-local-data-bridge/update-macos.command")
+        assert info.create_system == 3
+        assert (info.external_attr >> 16) & 0o777 == 0o755
+        upd_mac_text = zf.read("rwb-local-data-bridge/update-macos.command").decode("utf-8")
+        assert (
+            subprocess.run(
+                ["bash", "-n"], input=upd_mac_text, text=True, capture_output=True, check=False
+            ).returncode
+            == 0
+        )
 
 
 @pytest.mark.asyncio
@@ -144,11 +169,19 @@ async def test_manifest_script_and_installers_http_endpoints(tmp_path: Path) -> 
         pat = pat_res.json()["token"]
 
     async with httpx.AsyncClient(transport=transport, base_url=ORIGIN) as bearer:
-        headers = {"Authorization": f"Bearer {pat}"}
+        # Spoofed X-Forwarded-Host / X-Forwarded-Proto MUST NOT poison manifest or installers!
+        headers = {
+            "Authorization": f"Bearer {pat}",
+            "X-Forwarded-Host": "evil.attacker.example",
+            "X-Forwarded-Proto": "http",
+        }
         m_resp = await bearer.get("/api/server/data-bridge/manifest", headers=headers)
         assert m_resp.status_code == 200
         assert m_resp.headers.get("cache-control") == "no-store"
+        assert m_resp.headers.get("x-content-type-options") == "nosniff"
         manifest = m_resp.json()
+        assert manifest["script_url"].startswith(ORIGIN)
+        assert "evil.attacker.example" not in manifest["script_url"]
         assert manifest["latest_version"] == dbi.BRIDGE_LATEST_VERSION
         assert manifest["min_supported_version"] == dbi.BRIDGE_MIN_SUPPORTED_VERSION
         assert manifest["deps_fingerprint"] == dbi.BRIDGE_DEPS_FINGERPRINT
@@ -156,16 +189,23 @@ async def test_manifest_script_and_installers_http_endpoints(tmp_path: Path) -> 
 
         s_resp = await bearer.get("/api/server/data-bridge/script", headers=headers)
         assert s_resp.status_code == 200
+        assert s_resp.headers.get("x-content-type-options") == "nosniff"
         assert s_resp.headers.get("x-rwb-script-sha256") == manifest["script_sha256"]
         assert hashlib.sha256(s_resp.content).hexdigest() == manifest["script_sha256"]
 
         sh_resp = await bearer.get("/api/server/data-bridge/install.sh", headers=headers)
         assert sh_resp.status_code == 200
+        assert sh_resp.headers.get("x-content-type-options") == "nosniff"
         assert "#!/bin/bash" in sh_resp.text
+        assert f'RWB_SERVER_URL="{ORIGIN}"' in sh_resp.text
+        assert "evil.attacker.example" not in sh_resp.text
 
         ps_resp = await bearer.get("/api/server/data-bridge/install.ps1", headers=headers)
         assert ps_resp.status_code == 200
+        assert ps_resp.headers.get("x-content-type-options") == "nosniff"
         assert "Invoke-RestMethod" in ps_resp.text
+        assert f"$ServerUrl = '{ORIGIN}'" in ps_resp.text
+        assert "evil.attacker.example" not in ps_resp.text
 
 
 @pytest.mark.asyncio
@@ -287,13 +327,33 @@ async def test_poll_protocol_headers_disk_free_self_update_and_preferences_isola
         )
         assert reg.status_code == 204
 
+        # CSRF & page_matches checks on PUT /preferences and POST /self-update.
+        csrf_bad = await alice_web.put(
+            "/api/server/data-bridge/preferences",
+            json={"client_id": "alice-v26-01", "cache_max_mb": 1024},
+        )
+        assert csrf_bad.status_code == 403
+        page_bad = await alice_web.put(
+            "/api/server/data-bridge/preferences",
+            headers={"Origin": ORIGIN, "X-RWB-Page-User": _user_b.id},
+            json={"client_id": "alice-v26-01", "cache_max_mb": 1024},
+        )
+        assert page_bad.status_code == 401
+        upd_old = await alice_web.post(
+            "/api/server/data-bridge/self-update",
+            headers={"Origin": ORIGIN, "X-RWB-Page-User": _user_a.id},
+            json={"client_id": "alice-old-01"},
+        )
+        assert upd_old.status_code == 409
+        assert upd_old.json()["error"]["code"] == "bridge_upgrade_required"
+
         import asyncio
 
         worker = asyncio.create_task(_bridge_worker())
         await asyncio.sleep(0.05)
         put_resp = await alice_web.put(
             "/api/server/data-bridge/preferences",
-            headers={"Origin": ORIGIN},
+            headers={"Origin": ORIGIN, "X-RWB-Page-User": _user_a.id},
             json={
                 "client_id": "alice-v26-01",
                 "cache_max_mb": 1024,
@@ -348,13 +408,17 @@ def test_rwb_home_resolution_pointer_safety_and_legacy_fallback(
         bridge_cli.resolve_rwb_home()
     pointer.unlink()
 
-    # 5. Bare $HOME or symlink target directory MUST be rejected.
+    # 5. Bare $HOME, symlink ~/.rwb, or symlink target directory MUST be rejected.
     with pytest.raises(RuntimeError, match="rwb_home_unsafe"):
         bridge_cli._validate_install_dir(fake_home)
     sym_target = tmp_path / "sym_dir"
     sym_target.symlink_to(custom)
     with pytest.raises(RuntimeError, match="rwb_home_unsafe"):
         bridge_cli._validate_install_dir(sym_target)
+    (fake_home / ".rwb").symlink_to(custom)
+    with pytest.raises(RuntimeError, match="rwb_home_unsafe"):
+        bridge_cli.resolve_rwb_home()
+    (fake_home / ".rwb").unlink()
 
     # 6. Windows low-disk auto-recommendation prefers D:\rwb when C: < 5 GB.
     monkeypatch.setattr(bridge_cli, "_platform_name", lambda: "windows")
@@ -452,6 +516,29 @@ def test_self_update_sha256_tamper_auto_rollback_and_manual_rollback(tmp_path: P
         assert not (home / "releases" / "v2.6.2").exists()
         assert (home / "current.txt").read_text(encoding="utf-8").strip() == "v2.6.0"
 
+        # 2b. Same-version broken re-publish MUST NOT delete active live slot!
+        state["version"] = "2.6.0"
+        state["sha"] = broken_sha
+        state["script"] = broken_script
+        res_same_broken = bridge_cli.perform_self_update(
+            home, base_url, "rwb_pat_test_1234567890", python_exe=py_exe
+        )
+        assert res_same_broken["ok"] is False
+        assert res_same_broken["error"] == "smoke_check_failed"
+        assert (home / "releases" / "v2.6.0" / "rwb_data_bridge.py").is_file()
+        assert (home / "current" / "rwb_data_bridge.py").read_bytes() == v0_script
+
+        # 2c. Same version + matching SHA-256 short-circuits cleanly (updated=False).
+        state["version"] = "2.6.0"
+        state["sha"] = hashlib.sha256(v0_script).hexdigest()
+        state["script"] = v0_script
+        res_noop = bridge_cli.perform_self_update(
+            home, base_url, "rwb_pat_test_1234567890", python_exe=py_exe
+        )
+        assert res_noop["ok"] is True
+        assert res_noop["updated"] is False
+        assert res_noop["reason"] == "already_up_to_date"
+
         # 3. Valid v2.6.1 script -> atomic switch + deps fingerprint synced + previous.txt saved.
         venv_dir = home / "venv"
         venv_dir.mkdir()
@@ -475,7 +562,12 @@ def test_self_update_sha256_tamper_auto_rollback_and_manual_rollback(tmp_path: P
         assert sync_again["skipped"] is True
         assert sync_again["reason"] == "up_to_date"
 
-        # 5. Manual rollback restores v2.6.0 cleanly.
+        # 5. Path-traversal previous.txt + UTF-8 BOM current.txt handled safely by rollback!
+        evil_dir = tmp_path / "evil"
+        evil_dir.mkdir()
+        (evil_dir / "rwb_data_bridge.py").write_bytes(b'print("PWNED")\n')
+        (home / "previous.txt").write_text("../../evil\n", encoding="utf-8")
+        (home / "current.txt").write_bytes(b"\xef\xbb\xbfv2.6.1\n")
         rb = bridge_cli.perform_rollback(home, python_exe=py_exe)
         assert rb["ok"] is True
         assert rb["rolled_back_to"] == "v2.6.0"
@@ -522,20 +614,31 @@ def test_instance_lock_pid_verification_proxy_bypass_and_doctor_redaction(
     (logs_dir / "bridge.log").write_text(
         f"2026-12-18 [INFO] start\n"
         f"2026-12-18 [WARN] Authorization: Bearer {secret_pat}\n"
-        f"2026-12-18 [WARN] CJ_KEY=my_secret_cj_key_xyz\n",
+        f"2026-12-18 [WARN] CJ_KEY=my_secret_cj_key_xyz\n"
+        f'2026-12-18 [WARN] {{"api_key": "json_secret_999", "password": "pw_secret_888"}}\n'
+        f"2026-12-18 [WARN] https://alice:urlpass123@example.com/api Cookie: rwb_session=sess_abc\n",
         encoding="utf-8",
     )
     export_zip = tmp_path / "diag.zip"
     _report, code = bridge_cli.run_doctor(home, export_zip=str(export_zip))
     assert code == bridge_cli.EXIT_CONFIG_MISSING
     assert export_zip.is_file()
+    if os.name != "nt":
+        assert stat.S_IMODE(export_zip.stat().st_mode) == 0o600
     with zipfile.ZipFile(export_zip, "r") as zf:
         log_tail = zf.read("bridge-log-tail-redacted.txt").decode("utf-8")
         doc_json = zf.read("doctor.json").decode("utf-8")
-        assert secret_pat not in log_tail
-        assert "my_secret_cj_key_xyz" not in log_tail
+        for leaked in (
+            secret_pat,
+            "my_secret_cj_key_xyz",
+            "json_secret_999",
+            "pw_secret_888",
+            "urlpass123",
+            "sess_abc",
+        ):
+            assert leaked not in log_tail
+            assert leaked not in doc_json
         assert "[REDACTED]" in log_tail
-        assert secret_pat not in doc_json
 
 
 def test_cli_config_move_uninstall_and_bootstrap_bridge_passthrough(
@@ -585,7 +688,7 @@ def test_cli_config_move_uninstall_and_bootstrap_bridge_passthrough(
     assert "RWB_BRIDGE_TOKEN=rwb_pat_install_test_123456" in env_text
     assert "RWB_BRIDGE_CACHE_MAX_MB=512" in env_text
 
-    # 3. rwb move relocates entire <RWB_HOME> including credentials and updates ~/.rwb-home.
+    # 3. rwb move relocates entire <RWB_HOME> including credentials, relative current symlink, and updates ~/.rwb-home.
     (src_dir / "connections" / "tinysoft.json").write_text('{"token":"secret"}', encoding="utf-8")
     dst_dir = tmp_path / "rwb-dst"
     buf3 = io.StringIO()
@@ -594,7 +697,19 @@ def test_cli_config_move_uninstall_and_bootstrap_bridge_passthrough(
     assert rc3 == bridge_cli.EXIT_OK
     assert not src_dir.exists()
     assert (dst_dir / "connections" / "tinysoft.json").is_file()
+    assert (dst_dir / "current" / "rwb_data_bridge.py").is_file()
+    if os.name != "nt" and (dst_dir / "current").is_symlink():
+        assert not Path(os.readlink(dst_dir / "current")).is_absolute()
     assert (fake_home / ".rwb-home").read_text(encoding="utf-8").strip() == str(dst_dir.resolve())
+
+    # 3b. rwb uninstall --purge refuses non-RWB directories and requires --yes in non-tty!
+    non_rwb_dir = tmp_path / "unrelated-folder"
+    non_rwb_dir.mkdir()
+    (non_rwb_dir / "important.txt").write_text("keep me", encoding="utf-8")
+    res_refuse, rc_refuse = bridge_cli.run_uninstall(non_rwb_dir, purge=True, yes=True)
+    assert rc_refuse == bridge_cli.EXIT_INTEGRITY_FAILED
+    assert res_refuse["error"] == "not_an_rwb_home"
+    assert (non_rwb_dir / "important.txt").is_file()
 
     # 4. rwb uninstall preserves non-bridge ~/.local/bin/rwb, removes rwb-bridge & pointer.
     local_bin = fake_home / ".local" / "bin"

@@ -28,6 +28,7 @@ from .. import valuation
 from .data_bridge_installer import (
     BRIDGE_LATEST_VERSION,
     BRIDGE_MIN_SUPPORTED_VERSION,
+    build_update_scripts,
 )
 
 log = get_logger(__name__)
@@ -203,7 +204,10 @@ def _validate_client_version(value: str | None) -> str | None:
 def _version_tuple(value: str | None) -> tuple[int, ...] | None:
     if not value or not _VERSION_RE.fullmatch(value):
         return None
-    return tuple(int(part) for part in value.split("."))
+    parts = [int(part) for part in value.split(".")]
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts[:3])
 
 
 def _is_update_available(client_version: str | None) -> bool:
@@ -1397,20 +1401,41 @@ def build_client_bundle_zip(
         "5. 如需启用天软 / Tushare / 本机研报目录或多设备角色，在本机 ~/.rwb-bridge.env 中追加 CJ_KEY / TUSHARE_TOKEN / RWB_BRIDGE_REPORTS_DIR / RWB_BRIDGE_DEVICE_NAME / RWB_BRIDGE_DEVICE_ROLE 后重启即可。\n"
     ).encode()
 
+    mac_py_probe_for_update = (
+        "find_rwb_python() {\n"
+        "  local cand\n"
+        "  for cand in /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.11 "
+        "/opt/homebrew/bin/python3.10 /opt/homebrew/bin/python3 "
+        "/usr/local/bin/python3.12 /usr/local/bin/python3.11 /usr/local/bin/python3.10 "
+        '/usr/local/bin/python3 "$(command -v python3 2>/dev/null || true)"; do\n'
+        '    [ -n "$cand" ] && [ -f "$cand" ] && [ -x "$cand" ] || continue\n'
+        '    if [ "$cand" = "/usr/bin/python3" ] && ! xcode-select -p >/dev/null 2>&1; then continue; fi\n'
+        '    if "$cand" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" >/dev/null 2>&1; then\n'
+        '      printf "%s\\n" "$cand"; return 0\n'
+        "    fi\n"
+        "  done\n"
+        "  return 1\n"
+        "}\n"
+    )
+    mac_update, win_update = build_update_scripts(mac_py_probe_for_update)
+
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("rwb-local-data-bridge/rwb_data_bridge.py", script_bytes)
         zf.writestr("rwb-local-data-bridge/start-windows.bat", win_bat)
         zf.writestr("rwb-local-data-bridge/stop-windows.bat", win_stop)
+        zf.writestr("rwb-local-data-bridge/update-windows.bat", win_update)
         zf.writestr("rwb-local-data-bridge/enable-autostart-windows.bat", win_autostart_on)
         zf.writestr("rwb-local-data-bridge/disable-autostart-windows.bat", win_autostart_off)
         for name, content in (
             ("rwb-local-data-bridge/start-macos.command", mac_cmd),
             ("rwb-local-data-bridge/stop-macos.command", mac_stop),
+            ("rwb-local-data-bridge/update-macos.command", mac_update),
             ("rwb-local-data-bridge/enable-autostart-macos.command", mac_autostart_on),
             ("rwb-local-data-bridge/disable-autostart-macos.command", mac_autostart_off),
         ):
             info_mac = zipfile.ZipInfo(name)
+            info_mac.create_system = 3
             info_mac.external_attr = 0o100755 << 16
             zf.writestr(info_mac, content)
         zf.writestr("rwb-local-data-bridge/README.txt", readme)
