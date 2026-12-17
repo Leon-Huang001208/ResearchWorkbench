@@ -289,6 +289,10 @@ def test_retrospective_rejects_unsupported_dates_and_ambiguous_members():
         with pytest.raises(ProviderError):
             oi.gj_index_constituents_call({**args, **override})
     _, _, meta = oi.gj_index_constituents_call(args)
+    ambiguous = sample("hk0700")
+    ambiguous.rows[0].update(CSIGN="0", CON_OUT_DATE=None)
+    with pytest.raises(ProviderError, match="gjresearch_index_interval_invalid"):
+        oi.normalize_index_constituents(ambiguous, meta)
     for result in (sample(), sample("retired"), sample("hk0700", "hk00700")):
         with pytest.raises(ProviderError):
             oi.normalize_index_constituents(result, meta)
