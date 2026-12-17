@@ -2950,7 +2950,6 @@ dialog.rwb-wl-batch-dialog[open] {
   padding-bottom: var(--space-10);
   display: grid;
   gap: var(--space-3-5);
-  animation: rwb-asset-fade-rise var(--glass-motion-slow, 280ms) var(--glass-ease) backwards;
 }
 
 .asset-quick-groups {

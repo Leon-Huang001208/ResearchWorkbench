@@ -7,6 +7,7 @@
 - 修改已有文件前，先阅读该文件及其模块文档。
 - 修改源代码前，阅读 `docs/ARCHITECTURE.md` 和 `docs/DEVELOPMENT_MAP.md`。
 - 修改任何前端 UI（`app/research_web/ui_frontend/` 或 `app/research_web/ui/`）前，必须先阅读 `UI_STANDARDS.md`（尤其是第 1.4 节「常用组件视觉与排版硬标准」），严格遵循全站统一组件尺寸、圆角、边框、对齐、主题色与极简原则。
+- **18088 开发预览实时验收（mandatory）**：凡涉及前端 UI、页面交互或需用户先看效果再提交的 Mac mini 开发任务，在独立工作树改完并跑 `python scripts/dev_preview.py build-ui` 后，**必须立刻把 `18088` 开发端切到当前活动工作树**（在工作树内执行 `python scripts/dev_preview.py restart --home /Users/leon/.research-workbench-dev --private-origin https://mac-mini.tail947973.ts.net:18088 --python <共享python> --no-build-ui --json`），确保用户强刷 `18088` 就能实时看到改动并验收，禁止改完停在未挂载工作树而让 `18088` 继续跑旧代码；合入 `master` 清理工作树前，再把 `18088` 切回同步后的主仓库 `/Users/leon/Developer/ResearchWorkbench-main`。
 - 用 `docs/AGENT_WORKFLOW.md` 选择本地快环、后台/远程执行通道及所需的 worktree 隔离。
 - 查询行情、财务、宏观、公告、新闻和研究资料前，先查 [数据源清单](docs/DATA_SOURCES.md)，按覆盖、口径及当前权限选源。发现新的可用来源或已有来源变化时，按清单维护规则在本次任务中更新入口、覆盖和核验证据。
 

@@ -58,8 +58,7 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     href: '#/assets/search',
     icon: 'navAssets',
     items: [
-      { id: 'search', label: '全市场看盘', href: '#/assets/search', icon: 'search' },
-      { id: 'assets', label: '自选终端', href: '#/assets', icon: 'candles' },
+      { id: 'search', label: '全市场看盘', href: '#/assets/search', icon: 'candles' },
     ],
   },
   {

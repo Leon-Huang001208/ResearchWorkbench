@@ -13322,9 +13322,16 @@ Functions:
 - `_managed_state`
 - `services_projection`
 - `_measure`
-- `_iter_safe_cleanable_files`
-  - Return strictly allowlisted regenerable cache files and >24h old top-level .log files.
+- `_measure_entry_no_symlinks`
+  - Measure non-symlink regular files under path without ever traversing symlinks.
+- `_read_dataset_manifest_meta`
+  - Read only non-sensitive metadata fields (capability, provider) from manifest.json.
+- `_collect_cleanable_catalog`
+  - Enumerate strictly allowlisted cleanable items across 6 categories without symlinks.
+- `_safe_delete_entry`
+  - Delete a verified non-symlink file or directory strictly inside allowed_root.
 - `cleanup_storage`
+- `_serialize_cleanup_groups`
 - `storage_projection`
 - `_params`
 - `usage`
@@ -18470,6 +18477,9 @@ Functions:
   - Caller holds the original creation lock; any persisted intent bars this proof.
 - `_public_query`
 - `_validate_context`
+- `_extract_audit_failure_code`
+  - Return a sanitized snake_case failure_code for failed DataHub query audits.
+- `_requested_source`
 - `_run_query`
 - `data_context`
   - An account-local public-data workspace; never create a DSH session.

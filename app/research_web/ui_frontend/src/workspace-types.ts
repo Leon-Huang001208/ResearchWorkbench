@@ -3167,7 +3167,7 @@ export interface OperationsMetricsData {
     snapshotRows: string;
     snapshotBytes: string;
     sources: Array<{ source: string; snapshots: string }>;
-    recentErrors: Array<{ capability: string; failureCode: string; source?: string }>;
+    recentErrors: Array<{ capability: string; failureCode: string; source?: string; at?: number }>;
   };
   services: Array<{
     id: string;

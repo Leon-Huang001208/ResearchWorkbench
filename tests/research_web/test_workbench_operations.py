@@ -608,3 +608,161 @@ def test_operations_storage_cleanup_preserves_active_logs_and_user_data(api):
     assert outside_secret.exists()
     assert symlink_in_cache.is_symlink()
     assert nested_old_log.exists()
+
+
+def test_operations_storage_selective_cleanup_by_category_and_item(api):
+    client, service = api
+    root = service.store.root
+
+    # 1. Logs: 2 old (>24h, one >7d) + 1 active (<24h)
+    logs_dir = root.parent / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    log_3d = logs_dir / "medium-old.log"
+    log_3d.write_bytes(b"a" * 2048)
+    ts_3d = time.time() - 3 * 86400
+    os.utime(log_3d, (ts_3d, ts_3d))
+
+    log_10d = logs_dir / "very-old.log"
+    log_10d.write_bytes(b"b" * 4096)
+    ts_10d = time.time() - 10 * 86400
+    os.utime(log_10d, (ts_10d, ts_10d))
+
+    active_log = logs_dir / "web.log"
+    active_log.write_bytes(b"live" * 128)
+
+    # 2. Historical report workflow runs & history/ vs protected draft/ & versions/ & active run
+    wf_root = root / "report-workflows"
+    draft_file = wf_root / "weekly" / "draft" / "workflow.yaml"
+    draft_file.parent.mkdir(parents=True, exist_ok=True)
+    draft_file.write_text("name: weekly\n", encoding="utf-8")
+    ver_file = wf_root / "weekly" / "versions" / "1" / "workflow.yaml"
+    ver_file.parent.mkdir(parents=True, exist_ok=True)
+    ver_file.write_text("version: 1\n", encoding="utf-8")
+    hist_a = wf_root / "weekly" / "history" / "page-001.png"
+    hist_a.parent.mkdir(parents=True, exist_ok=True)
+    hist_a.write_bytes(b"pngA" * 512)
+    hist_b = wf_root / "weekly" / "history" / "page-002.png"
+    hist_b.write_bytes(b"pngB" * 256)
+    old_run_file = wf_root / "runs" / "run-done-1" / "output.pdf"
+    old_run_file.parent.mkdir(parents=True, exist_ok=True)
+    old_run_file.write_bytes(b"pdf" * 1024)
+
+    # 3. Historical dataset snapshot under idle session vs running session
+    idle_sid = client.post("/api/research/sessions", json={"title": "旧研究"}).json()["id"]
+    running_sid = client.post("/api/research/sessions", json={"title": "运行中"}).json()["id"]
+    service.running[running_sid] = True
+
+    idle_ds = root / "sessions" / idle_sid / "inputs" / "datasets" / "ds-idle-0001"
+    idle_ds.mkdir(parents=True, exist_ok=True)
+    (idle_ds / "manifest.json").write_text(
+        json.dumps({"capability": "get_stock_kline", "provider": "baostock"}), encoding="utf-8"
+    )
+    (idle_ds / "rows.json").write_text("[1,2,3]", encoding="utf-8")
+
+    run_ds = root / "sessions" / running_sid / "inputs" / "datasets" / "ds-active-0001"
+    run_ds.mkdir(parents=True, exist_ok=True)
+    (run_ds / "rows.json").write_text("[4,5,6]", encoding="utf-8")
+
+    # 4. Legacy report project history/ vs protected versions/
+    proj_ver = root / "report-projects" / "p1" / "versions" / "1" / "template.docx"
+    proj_ver.parent.mkdir(parents=True, exist_ok=True)
+    proj_ver.write_bytes(b"tpl")
+    proj_hist = root / "report-projects" / "p1" / "history" / "old.pdf"
+    proj_hist.parent.mkdir(parents=True, exist_ok=True)
+    proj_hist.write_bytes(b"oldpdf" * 300)
+
+    # Fetch 7-day retention catalog: only log_10d appears in old_logs; log_3d & active_log skipped.
+    res_7d = client.get("/api/research/operations/storage?include_items=true&min_log_age_hours=168")
+    assert res_7d.status_code == 200, res_7d.text
+    groups_7d = {g["id"]: g for g in res_7d.json()["cleanup_groups"]}
+    assert [i["label"] for i in groups_7d["old_logs"]["items"]] == ["very-old.log"]
+    assert groups_7d["old_logs"]["skipped_active_logs"] == 2
+    assert groups_7d["datasets"]["default_selected"] is False
+    assert [i["id"] for i in groups_7d["datasets"]["items"]] == [
+        f"datasets:{idle_sid}:ds-idle-0001"
+    ]
+    assert len(groups_7d["report_workflow_history"]["items"]) == 3
+    assert [i["id"] for i in groups_7d["report_project_history"]["items"]] == [
+        "report_project_history:p1:old.pdf"
+    ]
+
+    # Pick only 1 specific log file + 1 specific workflow history file + forged traversal ID.
+    res_pick = client.post(
+        "/api/research/operations/storage/cleanup",
+        json={
+            "categories": ["report_project_history"],
+            "item_ids": [
+                "old_logs:very-old.log",
+                "report_workflow_history:history:weekly:page-001.png",
+                "old_logs:../research-web/index.json",
+                f"datasets:{running_sid}:ds-active-0001",
+            ],
+            "min_log_age_hours": 168,
+            "dry_run": False,
+        },
+        headers={"X-Research-User-Action": "?1"},
+    )
+    assert res_pick.status_code == 200, res_pick.text
+    body = res_pick.json()
+    assert body["ok"] is True
+    assert body["removed_items"] == 3
+    assert body["removed_files"] == 3
+    assert body["rejected_item_ids_count"] == 2
+    assert not log_10d.exists()
+    assert log_3d.exists()
+    assert active_log.exists()
+    assert not hist_a.exists()
+    assert hist_b.exists()
+    assert old_run_file.exists()
+    assert not proj_hist.exists()
+    # Protected templates, versions, running session dataset remain untouched.
+    assert draft_file.exists()
+    assert ver_file.exists()
+    assert proj_ver.exists()
+    assert run_ds.exists()
+    assert idle_ds.exists()
+
+    # Now clean idle dataset snapshot explicitly by item_id.
+    res_ds = client.post(
+        "/api/research/operations/storage/cleanup",
+        json={"item_ids": [f"datasets:{idle_sid}:ds-idle-0001"]},
+        headers={"X-Research-User-Action": "?1"},
+    )
+    assert res_ds.status_code == 200, res_ds.text
+    assert res_ds.json()["removed_files"] == 2
+    assert not idle_ds.exists()
+    assert run_ds.exists()
+
+
+def test_workbench_audit_extracts_failure_code_from_limitations_and_attempts():
+    from app.research_web.workbench import _extract_audit_failure_code
+
+    assert (
+        _extract_audit_failure_code(
+            {
+                "status": "failed",
+                "provider_metadata": {"execution_attempts": [{"failure_code": None}]},
+                "limitations": ["gjresearch_tool_failed", "CSV公式样式文本前置单引号"],
+            }
+        )
+        == "gjresearch_tool_failed"
+    )
+    assert (
+        _extract_audit_failure_code(
+            {
+                "status": "failed",
+                "provider_metadata": {"execution_attempts": [{"failure_code": "upstream_timeout"}]},
+                "limitations": ["gjresearch_tool_failed"],
+            }
+        )
+        == "upstream_timeout"
+    )
+    assert (
+        _extract_audit_failure_code(
+            {
+                "status": "failed",
+                "limitations": ["Contains secret=123 or spaces"],
+            }
+        )
+        == "provider_error"
+    )

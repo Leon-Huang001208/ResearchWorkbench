@@ -479,7 +479,7 @@ p { text-wrap: pretty; }
 
 /* v2 fidelity: layout follows the approved sample, real state remains in components. */
 body { line-height: 1.5; }
-#main { scrollbar-gutter: auto; }
+#main { scrollbar-gutter: stable; }
 [hidden] { display: none !important; }
 .ui-icon { width: 20px; height: 20px; display: inline-block; vertical-align: middle; flex: 0 0 auto; }
 .navigation-column { border: 0; padding-bottom: 130px; }
@@ -4763,6 +4763,7 @@ dialog.rwb-wl-col-dialog .rwb-wl-col-foot .button:not(.primary):hover {
 /* Lock Watchlist terminal cleanly to #main height (accounting for bottom dock) so only inner panels scroll */
 #app .app-shell #main:has(.asset-landing-page.is-watchlist-mode) {
   overflow-y: hidden;
+  scrollbar-gutter: auto;
 }
 
 #app .app-shell #main .page-content:has(.asset-landing-page.is-watchlist-mode) {
@@ -4771,7 +4772,7 @@ dialog.rwb-wl-col-dialog .rwb-wl-col-foot .button:not(.primary):hover {
 }
 
 #app .app-shell #main .asset-landing-page {
-  min-height: calc(100dvh - 3.25rem - var(--rwb-dock-height, 0rem));
+  min-height: 100%;
 }
 
 #app .app-shell #main .asset-landing-page.is-watchlist-mode {

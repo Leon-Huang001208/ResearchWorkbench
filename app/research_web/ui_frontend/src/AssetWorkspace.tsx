@@ -1654,7 +1654,6 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
 
           <nav className="asset-topic-tabs" aria-label="资产工作台子视图">
             <a href="#/assets" className="asset-topic-tab">自选</a>
-            <a href="#/assets/search" className="asset-topic-tab">搜索</a>
             <a href="#/assets/indexes" className={`asset-topic-tab${section === 'indexes' ? ' is-active' : ''}`}>指数</a>
             <a href="#/assets/funds" className={`asset-topic-tab${section === 'funds' ? ' is-active' : ''}`}>基金</a>
             <a href="#/assets/bonds" className={`asset-topic-tab${section === 'bonds' ? ' is-active' : ''}`}>债券</a>
@@ -2043,6 +2042,14 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
       if (lid) await onRemoveWatchlistItem(lid, item.symbol);
     };
 
+    const ASSET_CLASS_SUBNAV_TABS = [
+      { id: 'stocks', label: '股票', href: '#/assets?tab=stocks' },
+      { id: 'funds', label: '基金', href: '#/assets?tab=funds' },
+      { id: 'bonds', label: '债券', href: '#/assets?tab=bonds' },
+      { id: 'commodities', label: '商品', href: '#/assets?tab=commodities' },
+      { id: 'derivatives', label: '衍生品', href: '#/assets?tab=derivatives' },
+    ] as const;
+
     if (landingMode === 'search') {
       const quickJumpGroups = [
         {
@@ -2084,7 +2091,16 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
             <div className="asset-subnav-bar">
               <nav className="asset-subnav-links" aria-label="资产子页面">
                 <a href="#/assets" className="asset-subnav-tab">自选</a>
-                <a href="#/assets/search" className="asset-subnav-tab is-active">搜索</a>
+                {ASSET_CLASS_SUBNAV_TABS.map((tab) => (
+                  <a
+                    key={tab.id}
+                    href={tab.href}
+                    className="asset-subnav-tab"
+                    data-wlb-nav-tab={tab.id}
+                  >
+                    {tab.label}
+                  </a>
+                ))}
               </nav>
             </div>
           </div>
@@ -2158,7 +2174,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
             <section className="asset-landing-quick-section" aria-label="热门标的直达">
               <div className="asset-landing-sec-head">
                 <span className="asset-landing-sec-title">热门标的直达</span>
-                <a href="#/assets" className="asset-landing-action-btn">返回自选终端 →</a>
+                <a href="#/assets" className="asset-landing-action-btn">进入自选 →</a>
               </div>
               <div className="asset-quick-groups">
                 {quickJumpGroups.map((group) => (
@@ -2200,7 +2216,16 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
         <div className="asset-subnav-bar">
           <nav className="asset-subnav-links" aria-label="资产子页面">
             <a href="#/assets" className="asset-subnav-tab is-active">自选</a>
-            <a href="#/assets/search" className="asset-subnav-tab">搜索</a>
+            {ASSET_CLASS_SUBNAV_TABS.map((tab) => (
+              <a
+                key={tab.id}
+                href={tab.href}
+                className="asset-subnav-tab"
+                data-wlb-nav-tab={tab.id}
+              >
+                {tab.label}
+              </a>
+            ))}
           </nav>
           <AssetSearchBox
             className="asset-subnav-search"
