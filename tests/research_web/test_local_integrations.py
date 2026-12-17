@@ -358,7 +358,7 @@ def test_windows_conditional_workflow_retains_native_contracts_and_loopback_prob
     assert "required: true" in trigger_block
     assert "runs-on: windows-2022" in workflow
     assert 'python-version: "3.12"' in workflow
-    assert 'node-version: "22.19.0"' in workflow
+    assert 'node-version: "24.19.0"' in workflow
     assert '- "app/research_web/**"' not in workflow
     assert "tests/research_web/test_local_integrations.py" in workflow
     assert "tests/research_web/test_runtime_auth.py" in workflow

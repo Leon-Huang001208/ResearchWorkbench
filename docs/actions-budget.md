@@ -1,5 +1,7 @@
 # GitHub Actions 免费额度治理
 
+> **2026-12-17 Windows Verify CI 对齐 Node `24.19.0`**：经用户明确授权，将 `.github/workflows/research-web-windows-verify.yml` 的 `node-version` 由 `22.19.0` 对齐至与 `research-web-bootstrap.yml` / `research-web-checks.yml` 一致的 `24.19.0`（满足 `services/hot/package.json` `>=24.11 <25` 要求），保留原 `workflow_dispatch` 手动触发、单 `windows-2022` job 与 60 分钟时限。
+
 > **2026-12-17 Windows `fcntl` 兼容回归登记**：向 `scripts/select_ci_pytest_shard.py`、`scripts/ci_pytest_weights.json`（2.0s）与 `scripts/ci_scope.py` 登记新增离线测试 `tests/research_web/test_windows_fcntl_compat.py`（全量模块数 `322 → 323`），不新增 job、runner 或依赖。
 
 > **2026-12-16 授权项 1（CI 门禁接入与分片权重 100% 回填）**：在用户明确授权下，`.github/workflows/project-constraints.yml` 接入分层边界、文档健康棘轮与依赖卫生检查；`scripts/ci_pytest_weights.json` 通过真实 JUnit 耗时补齐 103 个缺权模块（覆盖率 `219/322 → 322/322`，四路预估均衡度 `< 1.5%`）。
