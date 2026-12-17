@@ -390,10 +390,10 @@ def test_external_module_inventory_tracks_real_dist_info_record_changes(tmp_path
     monkeypatch.setattr(sys, "path", [str(site)])
 
     requested = {"shared"}
-    assert CapabilityCatalog._project_installed_module_distributions(requested) == {
-        "shared": ["declared-dist", "inferred-dist"]
-    }
-    assert CapabilityCatalog._project_installed_module_distributions(requested) == {
+    projected = CapabilityCatalog._project_installed_module_distributions(requested)
+    assert set(projected) == {"shared"}
+    assert sorted(projected["shared"]) == ["declared-dist", "inferred-dist"]
+    assert projected == {
         module: values
         for module, values in importlib.metadata.packages_distributions().items()
         if module in requested
