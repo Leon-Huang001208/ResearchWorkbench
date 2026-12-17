@@ -478,8 +478,15 @@ export function buildOneLineInstallCommand(
     const extraWin = `${safeName ? `\`r\`nRWB_BRIDGE_DEVICE_NAME=${safeName}` : ''}\`r\`nRWB_BRIDGE_DEVICE_ROLE=${safeRole}`;
     return `$d="$env:USERPROFILE\\.rwb-bridge"; New-Item -ItemType Directory -Force "$d" | Out-Null; Invoke-WebRequest -Headers @{Authorization="Bearer ${token}"} "${bundleUrl}" -OutFile "$d\\bridge.zip"; Expand-Archive -Force "$d\\bridge.zip" "$d\\client"; Set-Content -Encoding UTF8 "$env:USERPROFILE\\.rwb-bridge.env" "RWB_BRIDGE_URL=${publicOrigin}\`r\`nRWB_BRIDGE_TOKEN=${token}${extraWin}"; & "$d\\client\\rwb-local-data-bridge\\start-windows.bat"`;
   }
-  const extraMac = `${safeName ? `RWB_BRIDGE_DEVICE_NAME=${safeName}\\n` : ''}RWB_BRIDGE_DEVICE_ROLE=${safeRole}\\n`;
-  return `curl -fsSL -H "Authorization: Bearer ${token}" "${bundleUrl}" -o /tmp/rwb-bridge.zip && rm -rf "$HOME/.rwb-bridge/client" && mkdir -p "$HOME/.rwb-bridge" && unzip -qo /tmp/rwb-bridge.zip -d "$HOME/.rwb-bridge/client" && printf "RWB_BRIDGE_URL=%s\\nRWB_BRIDGE_TOKEN=%s\\n${extraMac}" "${publicOrigin}" "${token}" > "$HOME/.rwb-bridge.env" && chmod 600 "$HOME/.rwb-bridge.env" && bash "$HOME/.rwb-bridge/client/rwb-local-data-bridge/start-macos.command"`;
+  const macLines = [
+    `RWB_BRIDGE_URL=${publicOrigin}`,
+    `RWB_BRIDGE_TOKEN=${token}`,
+    ...(safeName ? [`RWB_BRIDGE_DEVICE_NAME=${safeName}`] : []),
+    `RWB_BRIDGE_DEVICE_ROLE=${safeRole}`,
+  ]
+    .map((line) => `"${line}"`)
+    .join(' ');
+  return `mkdir -p "$HOME/.rwb-bridge" && chmod 700 "$HOME/.rwb-bridge" && curl -fsSL -H "Authorization: Bearer ${token}" "${bundleUrl}" -o "$HOME/.rwb-bridge/bridge.zip" && rm -rf "$HOME/.rwb-bridge/client" && unzip -qo "$HOME/.rwb-bridge/bridge.zip" -d "$HOME/.rwb-bridge/client" && rm -f "$HOME/.rwb-bridge/bridge.zip" && (umask 077 && printf '%s\\n' ${macLines} > "$HOME/.rwb-bridge.env" && chmod 600 "$HOME/.rwb-bridge.env") && bash "$HOME/.rwb-bridge/client/rwb-local-data-bridge/start-macos.command"`;
 }
 
 function formatDeviceRole(role?: string | null): string {

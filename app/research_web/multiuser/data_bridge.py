@@ -1128,12 +1128,8 @@ def build_client_bundle_zip(
         "pause\r\n"
         "exit /b 1\r\n"
         ":have_python\r\n"
+        'if exist "%PRESET_ENV%" goto apply_preset_env\r\n'
         'if exist "%ENV_FILE%" goto env_ready\r\n'
-        'if exist "%PRESET_ENV%" (\r\n'
-        '  copy /y "%PRESET_ENV%" "%ENV_FILE%" >nul\r\n'
-        '  echo [配置] 已自动写入本机专属连接配置: "%ENV_FILE%"\r\n'
-        "  goto env_ready\r\n"
-        ")\r\n"
         "echo.\r\n"
         'echo [首次配置] 凭据仅保存在你本机 "%ENV_FILE%"，不会上传服务器。\r\n'
         "setlocal enabledelayedexpansion\r\n"
@@ -1143,6 +1139,20 @@ def build_client_bundle_zip(
         "  echo RWB_BRIDGE_TOKEN=!INPUT_TOKEN!\r\n"
         ') > "%ENV_FILE%"\r\n'
         "endlocal\r\n"
+        "goto env_ready\r\n"
+        ":apply_preset_env\r\n"
+        'if exist "%ENV_FILE%" (\r\n'
+        '  %BASE_PY% "%BRIDGE_SCRIPT%" --merge-preset-env "%PRESET_ENV%" "%ENV_FILE%" >nul\r\n'
+        "  if errorlevel 1 (\r\n"
+        '    echo [错误] 同步预设连接配置失败，请检查 "%ENV_FILE%" 权限后重试。\r\n'
+        "    pause\r\n"
+        "    exit /b 1\r\n"
+        "  )\r\n"
+        '  echo [配置] 已同步最新连接地址与令牌（保留本机已有数据源配置）: "%ENV_FILE%"\r\n'
+        ") else (\r\n"
+        '  copy /y "%PRESET_ENV%" "%ENV_FILE%" >nul\r\n'
+        '  echo [配置] 已自动写入本机专属连接配置: "%ENV_FILE%"\r\n'
+        ")\r\n"
         ":env_ready\r\n"
         'if not exist "%VENV_DIR%\\Scripts\\python.exe" (\r\n'
         "  echo [初始化] 创建独立虚拟环境（保留本机 WindPy）...\r\n"
@@ -1206,6 +1216,35 @@ def build_client_bundle_zip(
         "pause\r\n"
     ).encode()
 
+    mac_py_probe = (
+        "find_rwb_python() {\n"
+        "  local cand\n"
+        "  for cand in \\\n"
+        "    /opt/homebrew/bin/python3.12 \\\n"
+        "    /opt/homebrew/bin/python3.11 \\\n"
+        "    /opt/homebrew/bin/python3.10 \\\n"
+        "    /opt/homebrew/bin/python3 \\\n"
+        "    /usr/local/bin/python3.12 \\\n"
+        "    /usr/local/bin/python3.11 \\\n"
+        "    /usr/local/bin/python3.10 \\\n"
+        "    /usr/local/bin/python3 \\\n"
+        '    "$(command -v python3.12 2>/dev/null || true)" \\\n'
+        '    "$(command -v python3.11 2>/dev/null || true)" \\\n'
+        '    "$(command -v python3.10 2>/dev/null || true)" \\\n'
+        '    "$(command -v python3 2>/dev/null || true)"; do\n'
+        '    [ -n "$cand" ] && [ -x "$cand" ] || continue\n'
+        '    if [ "$cand" = "/usr/bin/python3" ] && ! xcode-select -p >/dev/null 2>&1; then\n'
+        "      continue\n"
+        "    fi\n"
+        '    if "$cand" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" >/dev/null 2>&1; then\n'
+        '      printf "%s\\n" "$cand"\n'
+        "      return 0\n"
+        "    fi\n"
+        "  done\n"
+        "  return 1\n"
+        "}\n"
+    )
+
     mac_cmd = (
         "#!/bin/bash\n"
         "set -euo pipefail\n"
@@ -1218,31 +1257,37 @@ def build_client_bundle_zip(
         'LOG_FILE="$STATE_DIR/bridge.log"\n'
         'VENV_DIR="$STATE_DIR/venv"\n'
         'mkdir -p "$STATE_DIR"\n'
+        'chmod 700 "$STATE_DIR" 2>/dev/null || true\n'
         'echo "======================================================"\n'
         'echo "  Research Workbench 本机数据源桥接客户端 (macOS)"\n'
         'echo "======================================================"\n'
-        'PY_BIN="$(command -v python3 || true)"\n'
+        f"{mac_py_probe}"
+        'PY_BIN="$(find_rwb_python || true)"\n'
         'if [ -z "$PY_BIN" ]; then\n'
-        '  echo "[错误] 未找到 python3，请先安装 Python 3.10+。"\n'
+        '  echo "[错误] 未找到可用的 Python 3.10+（macOS 自带 /usr/bin/python3 通常为 3.9 或未安装命令行工具）。"\n'
+        '  echo "       请通过 Homebrew (brew install python@3.12) 或 python.org 安装 Python 3.10+ 后重试。"\n'
         "  exit 1\n"
         "fi\n"
-        'if [ ! -f "$ENV_FILE" ]; then\n'
-        '  if [ -f "$PRESET_ENV" ]; then\n'
+        'if [ -f "$PRESET_ENV" ]; then\n'
+        '  if [ -f "$ENV_FILE" ]; then\n'
+        '    "$PY_BIN" "$(pwd)/rwb_data_bridge.py" --merge-preset-env "$PRESET_ENV" "$ENV_FILE" >/dev/null\n'
+        '    echo "[配置] 已同步最新连接地址与令牌（保留本机已有数据源配置）: $ENV_FILE"\n'
+        "  else\n"
         "    umask 077\n"
         '    cp "$PRESET_ENV" "$ENV_FILE"\n'
         '    chmod 600 "$ENV_FILE"\n'
         '    echo "[配置] 已自动写入本机专属连接配置: $ENV_FILE"\n'
-        "  else\n"
-        '    echo ""\n'
-        '    echo "[首次配置] 凭据仅保存在你本机 $ENV_FILE (权限 600)，不会上传服务器。"\n'
-        '    read -r -p "1. 粘贴你在网页账号页生成的个人令牌 (rwb_pat_...): " INPUT_TOKEN\n'
-        "    umask 077\n"
-        "    {\n"
-        '      printf "RWB_BRIDGE_URL=%s\\n" "$RWB_DEFAULT_URL"\n'
-        '      printf "RWB_BRIDGE_TOKEN=%s\\n" "$INPUT_TOKEN"\n'
-        '    } > "$ENV_FILE"\n'
-        '    chmod 600 "$ENV_FILE"\n'
         "  fi\n"
+        'elif [ ! -f "$ENV_FILE" ]; then\n'
+        '  echo ""\n'
+        '  echo "[首次配置] 凭据仅保存在你本机 $ENV_FILE (权限 600)，不会上传服务器。"\n'
+        '  read -r -p "1. 粘贴你在网页账号页生成的个人令牌 (rwb_pat_...): " INPUT_TOKEN\n'
+        "  umask 077\n"
+        "  {\n"
+        '    printf "RWB_BRIDGE_URL=%s\\n" "$RWB_DEFAULT_URL"\n'
+        '    printf "RWB_BRIDGE_TOKEN=%s\\n" "$INPUT_TOKEN"\n'
+        '  } > "$ENV_FILE"\n'
+        '  chmod 600 "$ENV_FILE"\n'
         "fi\n"
         'if [ ! -x "$VENV_DIR/bin/python" ]; then\n'
         '  echo "[初始化] 创建独立虚拟环境 (保留本机 WindPy)..."\n'
@@ -1337,8 +1382,15 @@ def build_client_bundle_zip(
         "#!/bin/bash\n"
         "set -euo pipefail\n"
         'cd "$(dirname "$0")"\n'
+        f"{mac_py_probe}"
         'PY_BIN="$HOME/.rwb-bridge/venv/bin/python"\n'
-        '[ -x "$PY_BIN" ] || PY_BIN="$(command -v python3)"\n'
+        'if [ ! -x "$PY_BIN" ]; then\n'
+        '  PY_BIN="$(find_rwb_python || true)"\n'
+        "fi\n"
+        'if [ -z "$PY_BIN" ]; then\n'
+        '  echo "[错误] 未找到可用的 Python 3.10+，请先运行 start-macos.command 或通过 Homebrew 安装 Python 3.10+。"\n'
+        "  exit 1\n"
+        "fi\n"
         '"$PY_BIN" "$(pwd)/rwb_data_bridge.py" --install-autostart\n'
         'echo "[完成] 已开启 macOS 开机自启 (LaunchAgent)，重启电脑后自动静默连接。"\n'
     ).encode()
@@ -1347,8 +1399,15 @@ def build_client_bundle_zip(
         "#!/bin/bash\n"
         "set -euo pipefail\n"
         'cd "$(dirname "$0")"\n'
+        f"{mac_py_probe}"
         'PY_BIN="$HOME/.rwb-bridge/venv/bin/python"\n'
-        '[ -x "$PY_BIN" ] || PY_BIN="$(command -v python3)"\n'
+        'if [ ! -x "$PY_BIN" ]; then\n'
+        '  PY_BIN="$(find_rwb_python || true)"\n'
+        "fi\n"
+        'if [ -z "$PY_BIN" ]; then\n'
+        '  echo "[错误] 未找到可用的 Python 3.10+，无法执行取消自启脚本。"\n'
+        "  exit 1\n"
+        "fi\n"
         '"$PY_BIN" "$(pwd)/rwb_data_bridge.py" --uninstall-autostart\n'
         'echo "[完成] 已取消 macOS 开机自启。"\n'
     ).encode()
@@ -1381,6 +1440,7 @@ def build_client_bundle_zip(
             ("rwb-local-data-bridge/disable-autostart-macos.command", mac_autostart_off),
         ):
             info_mac = zipfile.ZipInfo(name)
+            info_mac.create_system = 3
             info_mac.external_attr = 0o100755 << 16
             zf.writestr(info_mac, content)
         zf.writestr("rwb-local-data-bridge/README.txt", readme)
@@ -1389,6 +1449,7 @@ def build_client_bundle_zip(
                 f"RWB_BRIDGE_URL={clean_url}\nRWB_BRIDGE_TOKEN={clean_token}\n"
             ).encode()
             info_env = zipfile.ZipInfo("rwb-local-data-bridge/.rwb-bridge.preset.env")
+            info_env.create_system = 3
             info_env.external_attr = 0o100600 << 16
             zf.writestr(info_env, preset_bytes)
         if cjpy_bytes is not None:
