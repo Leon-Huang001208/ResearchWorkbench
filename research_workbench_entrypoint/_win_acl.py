@@ -364,6 +364,7 @@ def inspect_windows_acl(path: Path, *, is_dir: bool) -> WindowsAclSnapshot:
             ctypes.byref(sd),
         )
         if status != 0:
+            log.warning("windows_acl_query_failed status=%s", int(status))
             raise WindowsAclError("windows_acl_query_failed")
         owner_sid = _sid_to_string(advapi32, kernel32, owner_sid_ptr.value)
         if not dacl_ptr.value:
@@ -479,7 +480,7 @@ def protect_windows_private_path(path: Path, *, is_dir: bool) -> None:
                     acl_buf, ACL_REVISION, ace_flags, FILE_ALL_ACCESS, ptr
                 ):
                     raise WindowsAclError("windows_acl_add_ace_failed")
-            handle = _open_no_reparse_handle(path, access=WRITE_DAC, is_dir=is_dir)
+            handle = _open_no_reparse_handle(path, access=WRITE_DAC | READ_CONTROL, is_dir=is_dir)
             try:
                 status = advapi32.SetSecurityInfo(
                     ctypes.c_void_p(handle),
@@ -491,6 +492,7 @@ def protect_windows_private_path(path: Path, *, is_dir: bool) -> None:
                     None,
                 )
                 if status != 0:
+                    log.warning("windows_acl_set_failed status=%s", int(status))
                     raise WindowsAclError("windows_acl_set_failed")
             finally:
                 _winapi.CloseHandle(handle)

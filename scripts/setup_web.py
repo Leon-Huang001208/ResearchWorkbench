@@ -310,6 +310,7 @@ class SetupWebInstaller:
                 else:
                     validate_windows_private_path(self.data_home, is_dir=True)
             except WindowsAclError as exc:
+                self.log.warning("windows_data_home_acl_failed acl_code=%s", exc.code)
                 raise RuntimeError("runtime_build_lock_unsafe") from exc
 
     def _runtime_lock_directory(self) -> int | Path:
@@ -343,6 +344,7 @@ class SetupWebInstaller:
                         else:
                             validate_windows_private_path(directory, is_dir=True)
                     except WindowsAclError as exc:
+                        self.log.warning("windows_runtime_dir_acl_failed acl_code=%s", exc.code)
                         raise RuntimeError("runtime_build_lock_unsafe") from exc
             return directory
 
