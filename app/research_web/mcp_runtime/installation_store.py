@@ -399,6 +399,16 @@ class InstallationStore:
             path.mkdir(parents=True, mode=0o700)
         except OSError as exc:
             raise InstallationStoreError("installation_storage_unavailable") from exc
+        if private and os.name == "nt":
+            from research_workbench_entrypoint._win_acl import (
+                WindowsAclError,
+                protect_windows_private_path,
+            )
+
+            try:
+                protect_windows_private_path(path, is_dir=True)
+            except WindowsAclError as exc:
+                raise InstallationStoreError("installation_directory_not_private") from exc
         info = path.lstat()
         if path.is_symlink() or not path.is_dir():
             raise InstallationStoreError("unsafe_installation_directory")
