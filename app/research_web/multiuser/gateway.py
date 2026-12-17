@@ -56,6 +56,7 @@ from .data_bridge import (
     DataBridgeError,
     LocalDataBridgeBroker,
     build_client_bundle_zip,
+    build_unified_bridge_catalog,
 )
 from .fingpt import MACHINE as FINGPT_MACHINE
 from .fingpt import FinGPTConfig, FinGPTIdentity
@@ -339,6 +340,22 @@ class DataBridgePollBody(StrictBody):
 
 class DataBridgeTargetBody(StrictBody):
     client_id: str | None = Field(default=None, min_length=4, max_length=80)
+
+
+class DataBridgeSourceConfigBody(StrictBody):
+    client_id: str | None = Field(default=None, min_length=4, max_length=80)
+    broadcast: bool = False
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class DataBridgeSourceDeleteBody(StrictBody):
+    client_id: str | None = Field(default=None, min_length=4, max_length=80)
+    broadcast: bool = False
+
+
+class DataBridgeSourceProbeBody(StrictBody):
+    client_id: str | None = Field(default=None, min_length=4, max_length=80)
+    mode: Literal["probe", "verify"] = "probe"
 
 
 class DataBridgeConfirmBody(StrictBody):
@@ -1650,6 +1667,245 @@ def create_gateway(
                 "Content-Disposition": 'attachment; filename="rwb-local-data-bridge.zip"',
                 "Cache-Control": "no-store",
             },
+        )
+
+    @app.get("/api/server/data-bridge/sources")
+    async def data_bridge_sources(request: Request, client_id: str | None = None):
+        if request.state.user is None:
+            return error("login_required", 401)
+        user_id = request.state.user.id
+        target = (client_id or "").strip() or None
+        bridge_status = await data_bridge.status(user_id)
+        remote_configs: dict[str, dict[str, Any]] = {}
+        upgrade_required = False
+        if bridge_status.get("connected"):
+            try:
+                res, _exec_by = await data_bridge.dispatch_with_device(
+                    user_id,
+                    {"capability": "config.list", "task": "config.list"},
+                    timeout=12.0,
+                    target_client_id=target,
+                )
+                if isinstance(res, dict) and isinstance(res.get("sources"), dict):
+                    remote_configs = res["sources"]
+            except DataBridgeError as exc:
+                if exc.code == "bridge_upgrade_required":
+                    upgrade_required = True
+                elif exc.code in {"local_data_bridge_offline", "bridge_device_offline"}:
+                    bridge_status = await data_bridge.status(user_id)
+                else:
+                    log.warning("data_bridge_sources_list_degraded", code=exc.code)
+        catalog = await asyncio.to_thread(
+            build_unified_bridge_catalog,
+            bridge_status,
+            remote_configs=remote_configs,
+            active_client_id=target,
+            upgrade_required=upgrade_required,
+        )
+        return JSONResponse(catalog, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/server/data-bridge/sources/{source_id}/configuration")
+    async def data_bridge_source_configuration(
+        source_id: str, request: Request, client_id: str | None = None
+    ):
+        if request.state.user is None:
+            return error("login_required", 401)
+        clean_source = source_id.strip().lower()
+        if (
+            not clean_source
+            or len(clean_source) > 64
+            or not re.fullmatch(r"[a-z][a-z0-9_]*", clean_source)
+        ):
+            return error("invalid_source_id", 400)
+        user_id = request.state.user.id
+        target = (client_id or "").strip() or None
+        bridge_status = await data_bridge.status(user_id)
+        if not bridge_status.get("connected"):
+            return JSONResponse(
+                {
+                    "source_id": clean_source,
+                    "configured": False,
+                    "secret_configured": False,
+                    "bridge_connected": False,
+                    "storage": "local_bridge",
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+        try:
+            res, executed_by = await data_bridge.dispatch_with_device(
+                user_id,
+                {"capability": "config.list", "task": "config.list", "source_id": clean_source},
+                timeout=12.0,
+                target_client_id=target,
+            )
+        except DataBridgeError as exc:
+            if exc.code == "bridge_upgrade_required":
+                return JSONResponse(
+                    {
+                        "source_id": clean_source,
+                        "configured": False,
+                        "secret_configured": False,
+                        "bridge_connected": True,
+                        "upgrade_required": True,
+                        "storage": "local_bridge",
+                    },
+                    headers={"Cache-Control": "no-store"},
+                )
+            raise
+        sources_map = (
+            res.get("sources")
+            if isinstance(res, dict) and isinstance(res.get("sources"), dict)
+            else {}
+        )
+        summary = next(iter(sources_map.values()), None) if sources_map else None
+        payload = (
+            dict(summary)
+            if isinstance(summary, dict)
+            else {
+                "source_id": clean_source,
+                "configured": False,
+                "secret_configured": False,
+                "storage": "local_bridge",
+            }
+        )
+        payload["bridge_connected"] = True
+        payload["executed_by"] = executed_by
+        return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+
+    @app.put("/api/server/data-bridge/sources/{source_id}/configuration")
+    async def data_bridge_save_source_configuration(
+        source_id: str,
+        body: DataBridgeSourceConfigBody,
+        request: Request,
+    ):
+        if request.state.user is None:
+            return error("login_required", 401)
+        if not page_matches(request, request.state.user):
+            return error("account_changed", 401)
+        clean_source = source_id.strip().lower()
+        if (
+            not clean_source
+            or len(clean_source) > 64
+            or not re.fullmatch(r"[a-z][a-z0-9_]*", clean_source)
+        ):
+            return error("invalid_source_id", 400)
+        user_id = request.state.user.id
+        target = (body.client_id or "").strip() or None
+        ephemeral_payload = dict(body.payload)
+        try:
+            outcome = await data_bridge.dispatch_to_devices(
+                user_id,
+                {
+                    "capability": "config.save",
+                    "task": "config.save",
+                    "source_id": clean_source,
+                    "payload": ephemeral_payload,
+                },
+                target_client_id=target,
+                broadcast=bool(body.broadcast and not target),
+                timeout=20.0,
+                ephemeral_secret=True,
+            )
+        finally:
+            ephemeral_payload.clear()
+            body.payload.clear()
+        res = outcome.get("result") if isinstance(outcome.get("result"), dict) else {}
+        return JSONResponse(
+            {
+                "ok": True,
+                "source_id": res.get("source_id") or clean_source,
+                "configuration": res.get("configuration") or {},
+                "executed_by": outcome.get("executed_by"),
+                "synced_devices": outcome.get("synced_devices") or [],
+                "failed_devices": outcome.get("failed_devices") or [],
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.delete("/api/server/data-bridge/sources/{source_id}/configuration")
+    async def data_bridge_delete_source_configuration(
+        source_id: str,
+        request: Request,
+        client_id: str | None = None,
+        broadcast: bool = False,
+        body: DataBridgeSourceDeleteBody | None = None,
+    ):
+        if request.state.user is None:
+            return error("login_required", 401)
+        if not page_matches(request, request.state.user):
+            return error("account_changed", 401)
+        clean_source = source_id.strip().lower()
+        if (
+            not clean_source
+            or len(clean_source) > 64
+            or not re.fullmatch(r"[a-z][a-z0-9_]*", clean_source)
+        ):
+            return error("invalid_source_id", 400)
+        user_id = request.state.user.id
+        target = ((body.client_id if body is not None else None) or client_id or "").strip() or None
+        do_broadcast = bool((body.broadcast if body is not None else broadcast) and not target)
+        outcome = await data_bridge.dispatch_to_devices(
+            user_id,
+            {
+                "capability": "config.delete",
+                "task": "config.delete",
+                "source_id": clean_source,
+            },
+            target_client_id=target,
+            broadcast=do_broadcast,
+            timeout=15.0,
+        )
+        res = outcome.get("result") if isinstance(outcome.get("result"), dict) else {}
+        return JSONResponse(
+            {
+                "ok": True,
+                "deleted": bool(res.get("deleted")),
+                "source_id": res.get("source_id") or clean_source,
+                "executed_by": outcome.get("executed_by"),
+                "synced_devices": outcome.get("synced_devices") or [],
+                "failed_devices": outcome.get("failed_devices") or [],
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/server/data-bridge/sources/{source_id}/probe")
+    async def data_bridge_probe_source(
+        source_id: str,
+        request: Request,
+        body: DataBridgeSourceProbeBody | None = None,
+    ):
+        if request.state.user is None:
+            return error("login_required", 401)
+        if not page_matches(request, request.state.user):
+            return error("account_changed", 401)
+        clean_source = source_id.strip().lower()
+        if (
+            not clean_source
+            or len(clean_source) > 64
+            or not re.fullmatch(r"[a-z][a-z0-9_]*", clean_source)
+        ):
+            return error("invalid_source_id", 400)
+        user_id = request.state.user.id
+        target = (body.client_id if body is not None else None) or None
+        mode = body.mode if body is not None else "probe"
+        res, executed_by = await data_bridge.dispatch_with_device(
+            user_id,
+            {
+                "capability": "source.probe",
+                "task": "source.probe",
+                "source_id": clean_source,
+                "mode": mode,
+            },
+            timeout=25.0,
+            target_client_id=target,
+        )
+        return JSONResponse(
+            {
+                "ok": True,
+                "executed_by": executed_by,
+                **(res if isinstance(res, dict) else {}),
+            },
+            headers={"Cache-Control": "no-store"},
         )
 
     @app.get("/api/server/internal/data-bridge/status")

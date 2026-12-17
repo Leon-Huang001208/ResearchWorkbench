@@ -299,19 +299,19 @@ function HistorySection({ props }: { props: AccountHistoryWorkspaceProps }) {
   );
 }
 
-function readBasePath(): string {
+export function readBasePath(): string {
   const fromGlobal = (globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__;
   if (typeof fromGlobal === 'string' && /^(\/[a-z0-9][a-z0-9_-]{0,31}){1,4}$/.test(fromGlobal)) {
     return fromGlobal;
   }
   const meta =
-    typeof document !== 'undefined'
+    typeof document !== 'undefined' && typeof document.querySelector === 'function'
       ? document.querySelector('meta[name="rwb-base-path"]')?.getAttribute('content') || ''
       : '';
   return /^(\/[a-z0-9][a-z0-9_-]{0,31}){1,4}$/.test(meta) ? meta : '';
 }
 
-function withBase(path: string): string {
+export function withBase(path: string): string {
   const base = readBasePath();
   if (!base || !path.startsWith('/') || path.startsWith('//')) return path;
   if (path === base || path.startsWith(`${base}/`)) return path;
@@ -326,7 +326,7 @@ interface BridgeCacheStats {
   max_bytes?: number;
 }
 
-interface BridgeDeviceItem {
+export interface BridgeDeviceItem {
   connected: boolean;
   client_id?: string | null;
   device_name?: string | null;
@@ -344,7 +344,7 @@ interface BridgeDeviceItem {
   pending_jobs?: number;
 }
 
-interface BridgeStatusData {
+export interface BridgeStatusData {
   connected: boolean;
   device_count?: number;
   primary_client_id?: string | null;
@@ -380,7 +380,7 @@ interface BridgeSourceDiagItem {
   detail: string;
 }
 
-interface BridgeDiagnoseData {
+export interface BridgeDiagnoseData {
   client_version?: string;
   device_name?: string;
   device_role?: string;
@@ -458,13 +458,13 @@ function formatBridgeBytes(bytes?: number | null): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-function detectClientOs(): 'macos' | 'windows' {
+export function detectClientOs(): 'macos' | 'windows' {
   if (typeof navigator === 'undefined') return 'macos';
   const ua = `${navigator.platform || ''} ${navigator.userAgent || ''}`.toLowerCase();
   return ua.includes('win') ? 'windows' : 'macos';
 }
 
-function buildOneLineInstallCommand(
+export function buildOneLineInstallCommand(
   os: 'macos' | 'windows',
   publicOrigin: string,
   token: string,
@@ -497,7 +497,7 @@ function formatDeviceType(type?: string | null): string {
   return '终端';
 }
 
-function resolveBridgeDevices(bridge: BridgeStatusData | null): BridgeDeviceItem[] {
+export function resolveBridgeDevices(bridge: BridgeStatusData | null): BridgeDeviceItem[] {
   if (!bridge) return [];
   if (Array.isArray(bridge.devices) && bridge.devices.length > 0) {
     return bridge.devices;
@@ -539,7 +539,7 @@ const LOCAL_BRIDGE_SOURCE_CATALOG: ReadonlyArray<{
   { id: 'tushare', name: 'Tushare Pro', hint: '按需在 ~/.rwb-bridge.env 添加 TUSHARE_TOKEN 后启用' },
 ];
 
-function formatPlatform(platform?: string | null): string {
+export function formatPlatform(platform?: string | null): string {
   if (!platform) return '';
   const low = platform.toLowerCase();
   if (low === 'windows' || low === 'win32') return 'Windows';

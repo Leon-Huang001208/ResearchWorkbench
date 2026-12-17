@@ -12816,13 +12816,19 @@ Classes:
   - Stable, non-secret local bridge failure.
   - methods: __init__
 - `_PendingJob`
+  - methods: wipe_secret
 - `_DeviceBridgeState`
   - methods: is_live, execution_identity, public_status
 - `_UserBridgeState`
   - methods: queue, in_flight, live_devices, public_status
 - `LocalDataBridgeBroker`
   - In-memory per-user multi-device long-poll job dispatcher for local workstation DataHubs.
-  - methods: __init__, _state_unlocked, _fail_device_unlocked, _fail_personal_jobs_unlocked, _prune_expired_unlocked, status, poll, _handoff, _pop_live_job_unlocked, confirm, submit_result, disconnect, _personal_device_unlocked, personal_binding, _select_device_unlocked, dispatch, dispatch_with_device, call_reports_task
+  - methods: __init__, _state_unlocked, _fail_device_unlocked, _fail_personal_jobs_unlocked, _prune_expired_unlocked, status, poll, _handoff, _pop_live_job_unlocked, confirm, submit_result, disconnect, _personal_device_unlocked, personal_binding, _select_device_unlocked, dispatch, dispatch_with_device, dispatch_to_devices, call_reports_task
+- `_NullExistsPath`
+  - methods: __init__, exists
+- `_RemoteBridgeConnectionView`
+  - In-memory connection status view backed ONLY by a user's own online bridge.
+  - methods: __init__, statuses, _path, migration_preview
 
 Functions:
 - `_validate_client_id`
@@ -12839,6 +12845,8 @@ Functions:
 - `_safe_repo_bytes`
 - `build_client_bundle_zip`
   - Build a self-contained Windows/macOS local data bridge starter zip.
+- `build_unified_bridge_catalog`
+  - Project the full 11-commercial + 52-public catalog strictly from a user's local bridge.
 
 
 ## `app/research_web/multiuser/fingpt.py`
@@ -12950,6 +12958,9 @@ Classes:
 - `PersonalValuationBody`
 - `DataBridgePollBody`
 - `DataBridgeTargetBody`
+- `DataBridgeSourceConfigBody`
+- `DataBridgeSourceDeleteBody`
+- `DataBridgeSourceProbeBody`
 - `DataBridgeConfirmBody`
 - `DataBridgeResultBody`
 - `DataBridgeDisconnectBody`
@@ -30887,6 +30898,7 @@ Imports:
 - `signal`
 - `socket`
 - `ssl`
+- `stat`
 - `subprocess`
 - `sys`
 - `time`
@@ -30901,9 +30913,15 @@ Classes:
   - methods: __init__, _key_for, get, put, _evict_if_needed, clear, stats
 - `_ValuationFailure`
   - Only fixed local error categories may cross the personal bridge.
+- `LocalConnectionConfigStore`
+  - Zero-server-secret per-source local credential store under ~/.rwb-bridge/connections/.
+  - methods: __init__, _check_dir_safe, _ensure_dir, _path_for, _read_raw, _write_raw, _redact_record, get_summary, list_summaries, read_secret_record, read_single_secret, save, delete
+- `_LocalBridgeConnectionAdapter`
+  - In-memory connection store adapter letting rwb-mode providers read local bridge secrets.
+  - methods: __init__, read_source_secret, read_mysql_connection, read_accounts, __getattr__
 - `LocalExecutor`
   - Executes DataHub BusinessQuery payloads and read-only reports tasks locally.
-  - methods: __init__, reports_mount_info, detect_sources, _detect_rwb_sources, _wind_standalone_ready, _detect_standalone_sources, diagnose_sources, execute, _require_reports_root, _resolve_reports_target, execute_reports_list, execute_reports_read, _execute_rwb, _execute_standalone, _execute_tinysoft_standalone, _execute_windpy_standalone, _execute_eastmoney_fund_standalone, _execute_cls_standalone
+  - methods: __init__, reports_mount_info, detect_sources, _detect_rwb_sources, _wind_standalone_ready, _detect_standalone_sources, diagnose_sources, execute, execute_config_list, execute_config_save, execute_config_delete, _probe_mcp_endpoint, _probe_ths, _probe_gsdatabase, _probe_mysql, execute_source_probe, _require_reports_root, _resolve_reports_target, execute_reports_list, execute_reports_read, _execute_rwb, _execute_standalone, _execute_mysql_standalone, _execute_mcp_standalone, _execute_gsdatabase_standalone, _execute_ths_standalone, _execute_zhiqiu_standalone, _execute_commercial_http_standalone, _execute_akshare_standalone, _execute_baostock_standalone, _execute_tinysoft_standalone, _execute_windpy_standalone, _execute_eastmoney_fund_standalone, _execute_cls_standalone
 - `BridgeHTTPClient`
   - Pure-stdlib HTTPS long-poll client authenticated with a user's Bearer PAT.
   - methods: __init__, _post_json, poll, confirm, submit_result, disconnect
@@ -30919,6 +30937,13 @@ Functions:
 - `_module_available`
 - `_rwb_available`
 - `_personal_valuation`
+- `_canonical_config_source`
+- `_clean_text_field`
+- `_clean_secret_field`
+- `_protect_windows_bridge_path`
+  - Apply fail-closed protected NTFS DACL (current user, SYSTEM, Administrators) via stdlib ctypes.
+- `_http_json_request`
+- `_parse_mcp_json_payload`
 - `run_once`
   - Execute one poll cycle. Returns True if a job was processed.
 - `_install_autostart`

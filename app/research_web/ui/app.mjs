@@ -2745,20 +2745,23 @@ async function loadSettingsSection(isCurrent) {
   selectedConnectionConfiguration = null;
   delete catalog.errors.connectionConfiguration;
   let section = currentSettingsSection();
-  const catalogs = (section === 'channels' || section === 'chart') ? [] : settingsRefreshCatalogs(section);
+  const pageAccount = globalThis.__RWB_ACCOUNT__ || null;
+  const isTenantDataSection = section === 'data' && Boolean(pageAccount && !pageAccount.primary);
+  const catalogs = (section === 'channels' || section === 'chart' || isTenantDataSection) ? [] : settingsRefreshCatalogs(section);
   if (catalogs.length) await loadCatalog(catalogs);
   if (!isCurrent()) return;
   const resolvedSection = currentSettingsSection();
   if (resolvedSection !== section) {
     section = resolvedSection;
-    const resolvedCatalogs = (section === 'channels' || section === 'chart') ? [] : settingsRefreshCatalogs(section);
+    const isResolvedTenantData = section === 'data' && Boolean(pageAccount && !pageAccount.primary);
+    const resolvedCatalogs = (section === 'channels' || section === 'chart' || isResolvedTenantData) ? [] : settingsRefreshCatalogs(section);
     if (resolvedCatalogs.length) await loadCatalog(resolvedCatalogs);
     if (!isCurrent()) return;
   }
   if (section === 'general') void loadDiscoveryTrackingStatus();
   if (section === 'channels') void loadSettingsDeliveryChannels();
   if (section === 'chart') void loadSettingsChartPreferences();
-  if (section === 'data') {
+  if (section === 'data' && !(pageAccount && !pageAccount.primary)) {
     const selectedId = currentSettingsConnectionId();
     if (selectedId) await loadConnectionConfiguration(selectedId);
   }

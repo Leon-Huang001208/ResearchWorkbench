@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   Badge,
   Button,
@@ -17,8 +17,11 @@ import { hasShellIcon, ShellIcon } from './icons';
 import {
   AccessTerminalsPanel,
   LocalDataBridgeSection,
-  TenantLocalDataSourcesPanel,
+  resolveBridgeDevices,
+  withBase,
+  type BridgeStatusData,
 } from './AccountHistoryWorkspace';
+import { LocalBridgeStatusBar } from './LocalBridgeStatusBar';
 import { OperationsWorkspace } from './OperationsWorkspace';
 import { ProgressWorkspace } from './ProgressWorkspace';
 import { UsersManagementTab } from './UsersManagementTab';
@@ -5317,6 +5320,9 @@ interface DataSourceRecord {
   callable?: boolean;
   integration_completed?: boolean;
   bucket?: string;
+  probe_status?: string;
+  execution_mode?: string;
+  storage?: string;
   error_code?: string;
   failure_code?: string;
   auto_probe_consent_required?: boolean;
@@ -5522,6 +5528,15 @@ function dataSourceStatusMeta(source: DataSourceRecord): { label: string; tone: 
     return { label: '计划接入', tone: 'muted' };
   }
   if (!dataSourceNeedsAuth(source)) {
+    if (
+      source.probe_status === 'unavailable' ||
+      source.error_code === 'local_data_bridge_offline'
+    ) {
+      return { label: '本机离线', tone: 'muted' };
+    }
+    if (source.execution_mode === 'local_bridge' && source.callable === false) {
+      return { label: '未就绪', tone: 'warning' };
+    }
     return { label: '可用', tone: 'live' };
   }
   if (source.bucket === 'available') return { label: '已连接', tone: 'live' };
@@ -5608,12 +5623,22 @@ function DataSourceInlineEditor({
   busy,
   onSaveConnectionSilent,
   onRemoveConnection,
+  bridgeMode = false,
+  bridgeConnected = true,
+  onBridgeSave,
+  onBridgeProbe,
+  onOpenBridgeSetup,
 }: {
   source: DataSourceRecord;
   configuration: Record<string, unknown> | null;
   busy: boolean;
   onSaveConnectionSilent?: (sourceId: string, payload: Record<string, unknown>) => Promise<void> | void;
   onRemoveConnection?: (sourceId: string) => void;
+  bridgeMode?: boolean;
+  bridgeConnected?: boolean;
+  onBridgeSave?: (sourceId: string, payload: Record<string, unknown>) => Promise<void> | void;
+  onBridgeProbe?: (sourceId: string, mode: 'probe' | 'verify') => Promise<void> | void;
+  onOpenBridgeSetup?: () => void;
 }) {
   const cfg = configuration || {};
   const isConfigLoading = configuration === null;
@@ -5642,6 +5667,7 @@ function DataSourceInlineEditor({
   const [gsSecretConfigured, setGsSecretConfigured] = useState(Boolean(firstGsAccount?.secret_configured));
   const [gsDirty, setGsDirty] = useState(false);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const [bridgeInlineNotice, setBridgeInlineNotice] = useState('');
 
   useEffect(() => {
     if (configuration) {
@@ -5668,6 +5694,7 @@ function DataSourceInlineEditor({
     setMysqlPassword('');
     setMysqlDirty(false);
     setConfirmingRemove(false);
+    setBridgeInlineNotice('');
   }, [source.id, configuration]);
 
   const tokenMeta = DATA_TOKEN_FIELDS[source.id];
@@ -5686,31 +5713,60 @@ function DataSourceInlineEditor({
   const renderFormRows = () => {
     if (source.id === 'wind') {
       return (
-        <div className="rwb-sp-row">
-          <div className="rwb-sp-row-copy">
-            <span className="rwb-sp-row-title">接入偏好</span>
-            <span className="rwb-sp-row-desc">复用本机已登录 Wind 会话，选择后自动保存。</span>
-          </div>
-          <div className="rwb-sp-row-control">
-            {isConfigLoading && !windAdapter ? (
-              <span className="rwb-sp-select-skeleton" aria-busy="true">
-                读取中…
+        <>
+          <div className="rwb-sp-row">
+            <div className="rwb-sp-row-copy">
+              <span className="rwb-sp-row-title">接入偏好</span>
+              <span className="rwb-sp-row-desc">
+                {bridgeMode
+                  ? '复用你本机已登录的 Wind 终端会话（需保持本机数据桥在线）。'
+                  : '复用本机已登录 Wind 会话，选择后自动保存。'}
               </span>
-            ) : (
-              <SettingsSelect
-                id="wind-adapter-select"
-                name="preferred_adapter_ui"
-                label="接入偏好"
-                value={windAdapter || 'auto'}
-                options={WIND_ADAPTER_OPTIONS}
-                onChange={(nextValue) => {
-                  setWindAdapter(nextValue);
-                  void onSaveConnectionSilent?.('wind', { preferred_adapter: nextValue });
-                }}
-              />
-            )}
+            </div>
+            <div className="rwb-sp-row-control">
+              {isConfigLoading && !windAdapter ? (
+                <span className="rwb-sp-select-skeleton" aria-busy="true">
+                  读取中…
+                </span>
+              ) : (
+                <SettingsSelect
+                  id="wind-adapter-select"
+                  name="preferred_adapter_ui"
+                  label="接入偏好"
+                  value={windAdapter || 'auto'}
+                  options={WIND_ADAPTER_OPTIONS}
+                  onChange={(nextValue) => {
+                    if (bridgeMode && !bridgeConnected) {
+                      setBridgeInlineNotice('请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。');
+                      return;
+                    }
+                    setWindAdapter(nextValue);
+                    if (bridgeMode && onBridgeSave) {
+                      void onBridgeSave('wind', { preferred_adapter: nextValue });
+                    } else {
+                      void onSaveConnectionSilent?.('wind', { preferred_adapter: nextValue });
+                    }
+                  }}
+                />
+              )}
+            </div>
           </div>
-        </div>
+          {onOpenBridgeSetup ? (
+            <div className="rwb-sp-row">
+              <div className="rwb-sp-row-copy">
+                <span className="rwb-sp-row-title">本机终端与数据桥</span>
+                <span className="rwb-sp-row-desc">
+                  在装有 Wind 终端的 Windows / macOS 电脑上运行数据桥即可接入个人 WindPy 额度。
+                </span>
+              </div>
+              <div className="rwb-sp-row-control">
+                <Button variant="secondary" size="sm" onClick={onOpenBridgeSetup}>
+                  接入指引
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </>
       );
     }
 
@@ -5722,7 +5778,13 @@ function DataSourceInlineEditor({
               {tokenMeta.label}
             </label>
             <span className="rwb-sp-row-desc">
-              {secretConfigured ? '已保存在系统凭据库，输入新密钥后点击保存覆盖。' : '仅写入本机凭据库，不进入聊天或日志。'}
+              {bridgeMode
+                ? secretConfigured
+                  ? '已保存在本机私有目录，输入新密钥后点击保存覆盖。'
+                  : '仅加密写入你的本机私有目录，服务器零留存。'
+                : secretConfigured
+                  ? '已保存在系统凭据库，输入新密钥后点击保存覆盖。'
+                  : '仅写入本机凭据库，不进入聊天或日志。'}
             </span>
           </div>
           <div className="rwb-sp-row-control">
@@ -6046,13 +6108,73 @@ function DataSourceInlineEditor({
           ? gsDirty && gsValid
           : false;
 
+  const buildBridgePayload = (): Record<string, unknown> | null => {
+    if (tokenMeta) {
+      const trimmed = secretDraft.trim();
+      if (!trimmed) return null;
+      return source.id === 'ext_ths'
+        ? { api_key: trimmed, refresh_token: trimmed }
+        : { [tokenMeta.field]: trimmed };
+    }
+    if (source.id === 'mysql') {
+      const payload: Record<string, unknown> = {
+        label: mysqlLabel.trim(),
+        host: mysqlHost.trim(),
+        port: Number.parseInt(mysqlPort, 10) || 3306,
+        user: mysqlUser.trim(),
+        charset: mysqlCharset,
+        tls_mode: mysqlTls,
+      };
+      if (mysqlPassword.trim()) payload.password = mysqlPassword.trim();
+      return payload;
+    }
+    if (isGsDatabaseSource) {
+      const acc: Record<string, unknown> = {
+        id: gsAccountId.trim() || 'default',
+        username: gsUsername.trim(),
+      };
+      if (gsPassword.trim()) acc.password = gsPassword.trim();
+      return { accounts: [acc] };
+    }
+    if (isZhiqiuSource) {
+      return {
+        accounts: zhiqiuAccounts.map((acct, index) => {
+          const item: Record<string, unknown> = {
+            id: acct.id.trim() || `account-${index + 1}`,
+            username: acct.username.trim(),
+          };
+          if (acct.password.trim()) item.password = acct.password.trim();
+          return item;
+        }),
+      };
+    }
+    return null;
+  };
+
   return (
     <div className="rwb-sp-subpanel" id="connection-detail" data-connection-drawer="">
       <h2 id="connection-title" className="rwb-sr-only" tabIndex={-1}>
         {dataSourceDisplayName(source)}
       </h2>
 
-      {failureCode ? (
+      {bridgeMode ? (
+        <div
+          className={`rwb-sp-bridge-inline-note${!bridgeConnected ? ' is-warning' : ''}`}
+          role={!bridgeConnected ? 'alert' : 'note'}
+        >
+          {!bridgeConnected
+            ? '本机数据桥未连接：请先在本机启动数据桥客户端（凭据仅保存于你的电脑，绝不暂存服务器）。'
+            : '凭据仅加密下发并保存至你的本机私有目录（~/.rwb-bridge/connections/），服务器零留存。'}
+        </div>
+      ) : null}
+
+      {bridgeInlineNotice ? (
+        <div className="rwb-sp-bridge-inline-note is-warning" role="alert">
+          {bridgeInlineNotice}
+        </div>
+      ) : null}
+
+      {failureCode && failureCode !== 'local_data_bridge_offline' ? (
         <div className="rwb-sp-substatus is-danger" data-source-failure={failureCode}>
           <span className="rwb-sp-dot is-danger" aria-hidden="true" />
           <span>上次连接异常（{failureCode}），可点击「测试连接」重试。</span>
@@ -6076,9 +6198,22 @@ function DataSourceInlineEditor({
 
       <form
         className="rwb-sp-subform"
-        data-connection-config={hasExplicitSaveForm ? source.id : undefined}
+        data-connection-config={!bridgeMode && hasExplicitSaveForm ? source.id : undefined}
         autoComplete="off"
         onSubmit={(event) => {
+          if (bridgeMode) {
+            event.preventDefault();
+            if (!bridgeConnected) {
+              setBridgeInlineNotice('请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。');
+              return;
+            }
+            const payload = buildBridgePayload();
+            if (payload && onBridgeSave) {
+              setBridgeInlineNotice('');
+              void onBridgeSave(source.id, payload);
+            }
+            return;
+          }
           if (!hasExplicitSaveForm) event.preventDefault();
         }}
       >
@@ -6093,6 +6228,11 @@ function DataSourceInlineEditor({
                 className="rwb-sp-btn is-danger-solid"
                 disabled={busy}
                 onClick={() => {
+                  if (bridgeMode && !bridgeConnected) {
+                    setBridgeInlineNotice('请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。');
+                    setConfirmingRemove(false);
+                    return;
+                  }
                   setConfirmingRemove(false);
                   onRemoveConnection?.(source.id);
                 }}
@@ -6121,7 +6261,13 @@ function DataSourceInlineEditor({
                     data-tooltip="移除"
                     data-connection-remove-trigger={source.id}
                     disabled={busy}
-                    onClick={() => setConfirmingRemove(true)}
+                    onClick={() => {
+                      if (bridgeMode && !bridgeConnected) {
+                        setBridgeInlineNotice('请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。');
+                        return;
+                      }
+                      setConfirmingRemove(true);
+                    }}
                   >
                     <ShellIcon name="trash" />
                   </button>
@@ -6134,9 +6280,21 @@ function DataSourceInlineEditor({
                     className="rwb-sp-btn is-icon"
                     aria-label={busy ? '测试中…' : '测试连接'}
                     data-tooltip={busy ? '测试中…' : '测试连接'}
-                    data-verify-source-auth={isVerifyAuthSource ? source.id : undefined}
-                    data-connection-probe={!isVerifyAuthSource ? source.id : undefined}
+                    data-verify-source-auth={!bridgeMode && isVerifyAuthSource ? source.id : undefined}
+                    data-connection-probe={!bridgeMode && !isVerifyAuthSource ? source.id : undefined}
                     disabled={busy}
+                    onClick={
+                      bridgeMode
+                        ? () => {
+                            if (!bridgeConnected) {
+                              setBridgeInlineNotice('请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。');
+                              return;
+                            }
+                            setBridgeInlineNotice('');
+                            void onBridgeProbe?.(source.id, isVerifyAuthSource ? 'verify' : 'probe');
+                          }
+                        : undefined
+                    }
                   >
                     <ShellIcon name={busy ? 'spinner' : 'share'} />
                   </button>
@@ -6146,7 +6304,7 @@ function DataSourceInlineEditor({
                     type="submit"
                     className="rwb-sp-btn is-icon is-primary"
                     aria-label="保存"
-                    data-tooltip="保存"
+                    data-tooltip={bridgeMode && !bridgeConnected ? '请先启动本机数据桥' : '保存'}
                     disabled={busy || !canSave}
                   >
                     <ShellIcon name="save" />
@@ -6206,6 +6364,14 @@ function DataSourcesSettingsTab({
   busy,
   onSaveConnectionSilent,
   onRemoveConnection,
+  topSlot,
+  onRefreshAll,
+  onSelectSource,
+  bridgeMode = false,
+  bridgeConnected = true,
+  onBridgeSave,
+  onBridgeProbe,
+  onOpenBridgeSetup,
 }: {
   connections: NonNullable<SettingsWorkbenchProps['connections']>;
   selectedConnectionId?: string;
@@ -6214,6 +6380,14 @@ function DataSourcesSettingsTab({
   busy: boolean;
   onSaveConnectionSilent?: (sourceId: string, payload: Record<string, unknown>) => Promise<void> | void;
   onRemoveConnection?: (sourceId: string) => void;
+  topSlot?: ReactNode;
+  onRefreshAll?: () => void;
+  onSelectSource?: (sourceId: string) => void;
+  bridgeMode?: boolean;
+  bridgeConnected?: boolean;
+  onBridgeSave?: (sourceId: string, payload: Record<string, unknown>) => Promise<void> | void;
+  onBridgeProbe?: (sourceId: string, mode: 'probe' | 'verify') => Promise<void> | void;
+  onOpenBridgeSetup?: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [showPlanned, setShowPlanned] = useState(false);
@@ -6289,7 +6463,9 @@ function DataSourcesSettingsTab({
         <button
           type="button"
           className={`rwb-sp-row rwb-sp-ds-row${options?.planned ? ' is-subtle' : ''}`}
-          data-connection-select={source.id}
+          data-connection-select={onSelectSource ? undefined : source.id}
+          data-bridge-source-select={onSelectSource ? source.id : undefined}
+          onClick={onSelectSource ? () => onSelectSource(source.id) : undefined}
           aria-pressed={selected}
           aria-expanded={expanded}
         >
@@ -6334,6 +6510,11 @@ function DataSourcesSettingsTab({
             busy={busy}
             onSaveConnectionSilent={onSaveConnectionSilent}
             onRemoveConnection={onRemoveConnection}
+            bridgeMode={bridgeMode}
+            bridgeConnected={bridgeConnected}
+            onBridgeSave={onBridgeSave}
+            onBridgeProbe={onBridgeProbe}
+            onOpenBridgeSetup={onOpenBridgeSetup}
           />
         ) : null}
       </div>
@@ -6350,7 +6531,9 @@ function DataSourcesSettingsTab({
         <button
           type="button"
           className="rwb-sp-ds-public-tile"
-          data-connection-select={source.id}
+          data-connection-select={onSelectSource ? undefined : source.id}
+          data-bridge-source-select={onSelectSource ? source.id : undefined}
+          onClick={onSelectSource ? () => onSelectSource(source.id) : undefined}
           aria-pressed={selected}
           aria-expanded={expanded}
           title={`${dataSourceDisplayName(source)} — ${visual.summary}`}
@@ -6387,6 +6570,11 @@ function DataSourcesSettingsTab({
             busy={busy}
             onSaveConnectionSilent={onSaveConnectionSilent}
             onRemoveConnection={onRemoveConnection}
+            bridgeMode={bridgeMode}
+            bridgeConnected={bridgeConnected}
+            onBridgeSave={onBridgeSave}
+            onBridgeProbe={onBridgeProbe}
+            onOpenBridgeSetup={onOpenBridgeSetup}
           />
         ) : null}
       </div>
@@ -6416,6 +6604,7 @@ function DataSourcesSettingsTab({
 
   return (
     <div className="rwb-settings-stack" data-connection-scope="data" data-selected-connection={selectedConnectionId || ''}>
+      {topSlot}
       <div className="rwb-sp-ds-toolbar">
         <div className="rwb-sp-ds-search">
           <ShellIcon name="search" className="rwb-sp-ds-search-icon" />
@@ -6447,7 +6636,8 @@ function DataSourcesSettingsTab({
           loadingLabel="检测中…"
           loading={Boolean(busy)}
           disabled={busy}
-          data-refresh=""
+          data-refresh={onRefreshAll ? undefined : ''}
+          onClick={onRefreshAll}
         />
       </div>
 
@@ -6566,6 +6756,376 @@ function DataSourcesSettingsTab({
         </>
       )}
     </div>
+  );
+}
+
+function UnifiedBridgeDataSourcesView({
+  mcpEnabled,
+}: {
+  mcpEnabled: boolean;
+}) {
+  const [catalog, setCatalog] = useState<
+    (NonNullable<SettingsWorkbenchProps['connections']> & {
+      bridge?: BridgeStatusData | null;
+      active_client_id?: string | null;
+      upgrade_required?: boolean;
+    }) | null
+  >(null);
+  const [loading, setLoading] = useState(false);
+  const [mutating, setMutating] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [selectedSourceId, setSelectedSourceId] = useState('');
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [selectedConfig, setSelectedConfig] = useState<Record<string, unknown> | null>(null);
+  const [selectedTarget, setSelectedTarget] = useState<string>('__auto__');
+  const [setupOpen, setSetupOpen] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const reqGenRef = useRef(0);
+  const configAbortRef = useRef<AbortController | null>(null);
+  const configGenRef = useRef(0);
+
+  const notify = (msg: string, tone: 'success' | 'info' | 'warning' | 'error' = 'info') => {
+    const fn =
+      typeof window !== 'undefined'
+        ? (window as unknown as { __rwbToast?: (m: string, t?: string) => void }).__rwbToast
+        : undefined;
+    if (typeof fn === 'function') fn(msg, tone);
+  };
+
+  const loadSources = useCallback(async (targetOverride?: string) => {
+    if (typeof fetch !== 'function') return;
+    abortRef.current?.abort();
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    abortRef.current = ctrl;
+    const gen = ++reqGenRef.current;
+    setLoading(true);
+    setErrorMessage('');
+    const effectiveTarget = targetOverride ?? selectedTarget;
+    const qs =
+      effectiveTarget && effectiveTarget !== '__auto__' && effectiveTarget !== '__all__'
+        ? `?client_id=${encodeURIComponent(effectiveTarget)}`
+        : '';
+    try {
+      const res = await fetch(withBase(`/api/server/data-bridge/sources${qs}`), {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        ...(ctrl ? { signal: ctrl.signal } : {}),
+      });
+      if (gen !== reqGenRef.current || ctrl?.signal.aborted) return;
+      if (!res.ok) {
+        setErrorMessage('读取数据源目录失败，请稍后重试。');
+        return;
+      }
+      const data = (await res.json()) as NonNullable<typeof catalog>;
+      if (gen !== reqGenRef.current || ctrl?.signal.aborted) return;
+      setCatalog(data);
+    } catch (err) {
+      if (gen !== reqGenRef.current || ctrl?.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        return;
+      }
+      setErrorMessage('读取数据源目录失败，请检查网络连接。');
+    } finally {
+      if (gen === reqGenRef.current) setLoading(false);
+    }
+  }, [selectedTarget]);
+
+  useEffect(() => {
+    void loadSources();
+    return () => {
+      abortRef.current?.abort();
+      reqGenRef.current += 1;
+    };
+  }, [loadSources]);
+
+  const bridge = catalog?.bridge || null;
+  const devices = resolveBridgeDevices(bridge);
+  const bridgeConnected = Boolean(bridge?.connected) && devices.length > 0;
+  const selectedDeviceStillOnline =
+    selectedTarget === '__auto__' ||
+    selectedTarget === '__all__' ||
+    devices.some((device) => device.client_id === selectedTarget);
+  const effectiveSelectedTarget = selectedDeviceStillOnline ? selectedTarget : '__auto__';
+  const targetClientId =
+    effectiveSelectedTarget !== '__auto__' && effectiveSelectedTarget !== '__all__'
+      ? effectiveSelectedTarget
+      : devices[0]?.client_id || null;
+  const broadcastAll = effectiveSelectedTarget === '__all__' && devices.length > 1;
+
+  useEffect(() => {
+    if (!selectedDeviceStillOnline) {
+      setSelectedTarget('__auto__');
+    }
+  }, [selectedDeviceStillOnline]);
+
+  const loadSourceConfig = useCallback(
+    async (sourceId: string) => {
+      if (!sourceId || typeof fetch !== 'function') return;
+      configAbortRef.current?.abort();
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      configAbortRef.current = ctrl;
+      const gen = ++configGenRef.current;
+      setSelectedConfig(null);
+      const qs = targetClientId ? `?client_id=${encodeURIComponent(targetClientId)}` : '';
+      try {
+        const res = await fetch(
+          withBase(`/api/server/data-bridge/sources/${encodeURIComponent(sourceId)}/configuration${qs}`),
+          {
+            credentials: 'same-origin',
+            cache: 'no-store',
+            ...(ctrl ? { signal: ctrl.signal } : {}),
+          },
+        );
+        if (gen !== configGenRef.current || ctrl?.signal.aborted) return;
+        if (res.ok) {
+          const data = (await res.json()) as Record<string, unknown>;
+          if (gen !== configGenRef.current || ctrl?.signal.aborted) return;
+          setSelectedConfig(data);
+        } else {
+          setSelectedConfig({});
+        }
+      } catch (err) {
+        if (gen !== configGenRef.current || ctrl?.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          return;
+        }
+        setSelectedConfig({});
+      }
+    },
+    [targetClientId],
+  );
+
+  useEffect(() => {
+    if (detailOpen && selectedSourceId) {
+      void loadSourceConfig(selectedSourceId);
+    }
+    return () => {
+      configAbortRef.current?.abort();
+      configGenRef.current += 1;
+    };
+  }, [detailOpen, selectedSourceId, loadSourceConfig]);
+
+  const handleSelectSource = (sourceId: string) => {
+    if (selectedSourceId === sourceId && detailOpen) {
+      setDetailOpen(false);
+      return;
+    }
+    setSelectedSourceId(sourceId);
+    setDetailOpen(true);
+  };
+
+  const handleBridgeSave = async (sourceId: string, payload: Record<string, unknown>) => {
+    if (!bridgeConnected) {
+      notify('请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。', 'warning');
+      setSetupOpen(true);
+      return;
+    }
+    setMutating(true);
+    try {
+      const res = await fetch(
+        withBase(`/api/server/data-bridge/sources/${encodeURIComponent(sourceId)}/configuration`),
+        {
+          method: 'PUT',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            client_id: broadcastAll ? null : targetClientId,
+            broadcast: broadcastAll,
+            payload,
+          }),
+        },
+      );
+      const body = (await res.json().catch(() => ({}))) as {
+        configuration?: Record<string, unknown>;
+        synced_devices?: Array<{ device_name?: string }>;
+        failed_devices?: Array<{ device_name?: string; client_id?: string; error?: string }>;
+        error?: { code?: string; message?: string };
+      };
+      if (!res.ok) {
+        const code = body.error?.code || '';
+        const text =
+          code === 'local_data_bridge_offline' || code === 'bridge_device_offline'
+            ? '请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。'
+            : code === 'bridge_upgrade_required'
+              ? '当前本机数据桥版本过旧，请点击顶部「下载」或「接入」升级至最新版。'
+              : body.error?.message || '本机保存配置失败，请重试。';
+        notify(text, 'error');
+        return;
+      }
+      if (body.configuration) setSelectedConfig(body.configuration);
+      const syncedCount = body.synced_devices?.length || 1;
+      const failedCount = body.failed_devices?.length || 0;
+      if (failedCount > 0) {
+        notify(
+          `已同步保存到 ${syncedCount} 台设备，另有 ${failedCount} 台同步失败（请检查客户端是否在线或需升级至 v2.5.0）。`,
+          'warning',
+        );
+      } else {
+        notify(
+          syncedCount > 1 ? `已同步保存到 ${syncedCount} 台在线设备本机。` : '已加密保存到你的本机配置。',
+          'success',
+        );
+      }
+      await loadSources();
+    } catch {
+      notify('保存失败，请检查网络连接。', 'error');
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  const handleBridgeRemove = async (sourceId: string) => {
+    if (!bridgeConnected) {
+      notify('请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。', 'warning');
+      setSetupOpen(true);
+      return;
+    }
+    setMutating(true);
+    try {
+      const res = await fetch(
+        withBase(`/api/server/data-bridge/sources/${encodeURIComponent(sourceId)}/configuration`),
+        {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            client_id: broadcastAll ? null : targetClientId,
+            broadcast: broadcastAll,
+          }),
+        },
+      );
+      const body = (await res.json().catch(() => ({}))) as {
+        synced_devices?: Array<{ device_name?: string }>;
+        failed_devices?: Array<{ device_name?: string; client_id?: string; error?: string }>;
+        error?: { code?: string; message?: string };
+      };
+      if (!res.ok) {
+        notify(body.error?.message || '清除本机配置失败，请确认数据桥在线。', 'error');
+        return;
+      }
+      setSelectedConfig({ source_id: sourceId, configured: false, secret_configured: false });
+      const syncedCount = body.synced_devices?.length || 1;
+      const failedCount = body.failed_devices?.length || 0;
+      if (failedCount > 0) {
+        notify(
+          `已清除 ${syncedCount} 台设备的本机凭据，另有 ${failedCount} 台清除失败。`,
+          'warning',
+        );
+      } else {
+        notify(
+          syncedCount > 1 ? `已清除 ${syncedCount} 台在线设备的该数据源凭据。` : '已清除本机保存的该数据源凭据。',
+          'success',
+        );
+      }
+      await loadSources();
+    } catch {
+      notify('清除本机配置失败，请检查网络。', 'error');
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  const handleBridgeProbe = async (sourceId: string, mode: 'probe' | 'verify') => {
+    if (!bridgeConnected) {
+      notify('请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。', 'warning');
+      setSetupOpen(true);
+      return;
+    }
+    setMutating(true);
+    try {
+      const res = await fetch(
+        withBase(`/api/server/data-bridge/sources/${encodeURIComponent(sourceId)}/probe`),
+        {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ client_id: targetClientId, mode }),
+        },
+      );
+      const body = (await res.json().catch(() => ({}))) as {
+        status?: string;
+        message?: string;
+        authorization_check?: Record<string, unknown>;
+        error?: { code?: string; message?: string };
+      };
+      if (!res.ok) {
+        const code = body.error?.code || '';
+        notify(
+          code === 'bridge_upgrade_required'
+            ? '当前本机数据桥版本过旧，请升级至 v2.5.0 后重试。'
+            : body.error?.message || '本机连接测试失败。',
+          'error',
+        );
+        return;
+      }
+      if (body.authorization_check) {
+        setSelectedConfig((prev) => ({ ...(prev || {}), authorization_check: body.authorization_check }));
+      }
+      notify(body.message || (body.status === 'ok' ? '本机连接测试通过。' : '本机测试未通过，请检查配置。'), body.status === 'ok' ? 'success' : 'warning');
+      await loadSources();
+    } catch {
+      notify('本机测试失败，请检查网络。', 'error');
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  const handleRefreshAll = () => {
+    if (!bridgeConnected) {
+      notify('请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。', 'warning');
+    }
+    void loadSources();
+  };
+
+  if (!catalog && loading) {
+    return <StateView variant="loading" layout="cards" title="正在读取数据源目录…" />;
+  }
+  if (!catalog && errorMessage) {
+    return (
+      <StateView
+        variant="error"
+        title="无法加载数据源目录"
+        action={
+          <Button variant="primary" size="sm" onClick={() => void loadSources()}>
+            重试
+          </Button>
+        }
+      >
+        {errorMessage}
+      </StateView>
+    );
+  }
+  if (!catalog?.sources) {
+    return <StateView variant="loading" layout="cards" title="正在读取数据源目录…" />;
+  }
+
+  return (
+    <DataSourcesSettingsTab
+      connections={catalog}
+      selectedConnectionId={selectedSourceId}
+      connectionDetailOpen={detailOpen}
+      selectedConnectionConfiguration={selectedConfig}
+      busy={loading || mutating}
+      onRemoveConnection={(id) => void handleBridgeRemove(id)}
+      onSelectSource={handleSelectSource}
+      onRefreshAll={handleRefreshAll}
+      bridgeMode
+      bridgeConnected={bridgeConnected}
+      onBridgeSave={handleBridgeSave}
+      onBridgeProbe={handleBridgeProbe}
+      onOpenBridgeSetup={() => setSetupOpen(true)}
+      topSlot={
+        <LocalBridgeStatusBar
+          required
+          mcpEnabled={mcpEnabled}
+          bridge={bridge}
+          loading={loading}
+          selectedTarget={effectiveSelectedTarget}
+          onSelectTarget={setSelectedTarget}
+          onRefresh={() => void loadSources()}
+          setupOpen={setupOpen}
+          onSetupOpenChange={setSetupOpen}
+        />
+      }
+    />
   );
 }
 
@@ -8362,6 +8922,7 @@ export function SettingsWorkbench({
   }, [railAccountOpen]);
 
   const [railLogoutError, setRailLogoutError] = useState('');
+  const [adminBridgeSetupOpen, setAdminBridgeSetupOpen] = useState(false);
 
   const handleRailLogout = async () => {
     if (railSigningOut) return;
@@ -8774,7 +9335,8 @@ export function SettingsWorkbench({
               {activeId === 'data' ? (
                 <div className="rwb-settings-stack" data-settings-data-group="">
                   {account && !account.primary ? (
-                    <TenantLocalDataSourcesPanel
+                    <UnifiedBridgeDataSourcesView
+                      key={account.username || 'tenant'}
                       mcpEnabled={account.mcp_readonly_enabled !== false}
                     />
                   ) : connections?.sources ? (
@@ -8786,6 +9348,18 @@ export function SettingsWorkbench({
                       busy={busy}
                       onSaveConnectionSilent={onSaveConnectionSilent}
                       onRemoveConnection={onRemoveConnection}
+                      onOpenBridgeSetup={account ? () => setAdminBridgeSetupOpen(true) : undefined}
+                      topSlot={
+                        account ? (
+                          <LocalBridgeStatusBar
+                            key={account.username || 'admin'}
+                            required={false}
+                            mcpEnabled={account.mcp_readonly_enabled !== false}
+                            setupOpen={adminBridgeSetupOpen}
+                            onSetupOpenChange={setAdminBridgeSetupOpen}
+                          />
+                        ) : undefined
+                      }
                     />
                   ) : (
                     <StateView variant="loading" layout="cards" title="正在读取数据源连接…" />
