@@ -1,5 +1,9 @@
 # 部署与模块职责
 
+知丘盈利预测的代码校验由 DataHub 共享业务模型负责，DSH 从运行时清单读取相同的参数说明。
+
+指数成分复用国金账户连接，显式基金参考复用 OpenBB 独立解释器。两条路径没有共享凭据或新增服务。
+
 > **2026-12-17 Native 安装显式 PyPI 镜像参数**：`scripts/setup_web.py` 新增 `--pip-index-url`（仅接受无凭据 `https://` 地址并强制 `--require-hashes`），不改变默认源、双运行时拓扑或安装产物布局。
 
 > **2026-12-16 阶段七 4D DSH 运行时协议解耦**：`app/research_web/runtime_protocol.py` 引入 `ResearchRuntimeClient` Protocol，`ResearchService` 改为依据能力位判定 `service_only`，不改变双运行时进程、Automation 调度或部署拓扑。

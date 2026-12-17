@@ -1257,7 +1257,7 @@
           },
           "view": {
             "default": "expect",
-            "description": "expect=卖方一致预期/盈利预测；rating=评级与目标价变动；analyst=分析师档案；interaction=互动易问答；investor=调研纪要。",
+            "description": "expect=卖方一致预期/盈利预测（asset 或未传 asset 时的 query 须为单个六位代码，可带 .SH、.SZ 或 .BJ，不支持港美股）；rating=评级与目标价变动；analyst=分析师档案；interaction=互动易问答；investor=调研纪要。",
             "enum": [
               "expect",
               "rating",
@@ -2468,11 +2468,12 @@
     "get_index_constituents": {
       "domain": "index_data",
       "capability": "external_data",
-      "description": "按指数和有效日期分页查询成分、权重或调整记录，实际覆盖以来源为准。",
+      "description": "查询港股指数成分、调整或事后还原，另可显式查美股 ETF 前十持仓参考。无正式权重或 PIT。",
       "business_fields": [
         "index",
         "as_of",
         "view",
+        "fund",
         "page",
         "page_size"
       ],
@@ -2507,10 +2508,33 @@
             "enum": [
               "members",
               "weights",
-              "changes"
+              "changes",
+              "retrospective",
+              "etf_reference"
             ],
             "title": "View",
             "type": "string"
+          },
+          "fund": {
+            "oneOf": [
+              {
+                "enum": [
+                  "SPY",
+                  "IVV",
+                  "VOO",
+                  "QQQ",
+                  "DIA",
+                  "IWM"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "仅 etf_reference 必填。基金前十持仓参考，非指数成分或权重。",
+            "title": "Fund",
+            "default": null
           },
           "page": {
             "default": 1,

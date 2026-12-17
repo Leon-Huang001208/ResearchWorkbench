@@ -92,5 +92,12 @@ Apple 10-Q 单季收入 `RevenueFromContractWithCustomerExcludingAssessedTax` �
 2026-12-18 在 macOS 开发 Web 以已登录用户刷新 `get_stock_kline`，`history / daily / none` 自动选中 `ext_gjresearch`。日期为当地交易日。
 
 - 00700.HK 在 2014-05-14 收 514，15 日前收 102.8、收 108.8。按当日前收涨 5.84%，历史 514 保留。AAPL.US 在 2020-08-28 收 499.23，31 日前收仍为 499.23、收 129.04。两个样本说明前收处理有差异。不可据跳价推导复权因子，未复权差值不能代表投资收益。
+- 2026-12-18 核对[港交所日历](https://www.hkex.com.hk/news/hkex-calendar?sc_lang=en)的证券市场记录，2025-12-24 为半日市，下午休市，25、26 日香港市场全天休市。与下列三只证券的日线日期相符。
 - 2025-12-23 至 29 日，00700.HK、09988.HK、89988.HK 仅返回 23、24、29 日。24 日阿里两个柜台分别收 146 HKD 和 132 CNY，成交 28,967,695 股与 13,300 股。2026-11-25 至 30 日 AAPL.US 返回 25、27、30 日，收 355.58、358.54、354，币种和成交量单位未核。日线不能证明具体收市时刻。
-- 00017.HK 在 2024-09-26 成交量为零，同日腾讯成交 50,254,878 股。单凭零量无法判定正式停牌。
+- 新世界发展 `00017.HK` 的[港交所证券搜索](https://www1.hkexnews.hk/search/prefix.do?callback=callback&lang=EN&type=A&name=00017&market=SEHK)返回 `stockId=27`。2026-12-18 核对交易所[停牌通知](https://www1.hkexnews.hk/listedco/listconews/sehk/2024/0926/2024092600169.htm)及[复牌通知](https://www1.hkexnews.hk/listedco/listconews/sehk/2024/0927/2024092700215.htm)，股份于香港时间 2024-09-26 09:00 停牌，次日 09:00 复牌。国金 25、26、27 日成交量依次为 31,986,901、0、95,653,987 股。26 日开高低收均为 8.19 HKD，成交额为零，同日腾讯成交 50,254,878 股。停牌日仍有日线，单凭零量或平价不能判断其他证券停牌。
+
+## 开发 Web 国金原表对照（2026-12-18）
+
+`query_external_dataset` 查询 `hk_eq_daily_price`，按 `STOCK_CODE` 和 `TRADE_DATE` 对照 `get_stock_kline` 显式国金不复权日线。2026-12-10 至 16 日，腾讯 `hk0700`、阿里 `hk9988` 各 5 日。开高低收、前收、股数、币种、成交额（原值乘 1000）十行均一致。两条路径共用国金，仅验证转换。
+
+腾讯 `COMP_CODE=08R9CCC31E` 单条件读取，按公司、期末、公告日、报告类型、报表类型、币种和所列字段对照最近两个年度。资产负债表原表 144 行，`TOT_ASSETS` 覆盖 10/10 行。指标原表 114 行，`CURRENT_RATIO` 覆盖 2/2 行。利润表和现金流原表各截至 200 行且提示 `remaining_provider_pages`，`TOT_OPER_REV` 和 `NET_CASH_FLOWS_OPER_ACT` 各匹配 3/5 行。其余未核，金额单位未独立验证。追加报告类型条件或利润表期末条件返回 `gjresearch_tool_failed`，工具顶层 `limit` 返回 HTTP 400。不能由此推断记录缺失或权限被撤销。

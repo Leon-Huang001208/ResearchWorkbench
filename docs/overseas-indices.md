@@ -55,6 +55,18 @@
 
 ## 指数成分接口
 
-`get_index_constituents` 由 `business_query` 固定路由到 `ext_gjresearch`。在 `providers_gjresearch.fetch` 的 `external_data` 分支仅对 `dataset=index_constituents` 调用 `await fetch_index_constituents(query, transport=transport, connections=connections)`。其余由原 Provider 处理。内部复用 `data_query`，不新增凭据路径或跨账户缓存。`arguments_json` 示例为 `{"index":"HSCI.HI","page":1,"page_size":100,"view":"members"}`，外层 `limit=100`。`changes` 按入选日期降序返回区间。拒绝 `weights`、`as_of`、正式回测和 `.GI`。`gj_index_daily_args` 可传 `catalog=` 解析非固定代码。目录与行情、成分的可用性独立判定。
+`get_index_constituents` 的香港成分查询由 `business_query` 路由到 `ext_gjresearch`。在 `providers_gjresearch.fetch` 的 `external_data` 分支仅对 `dataset=index_constituents` 调用 `await fetch_index_constituents(query, transport=transport, connections=connections)`。其余由原 Provider 处理。内部复用 `data_query`，不新增凭据路径或跨账户缓存。`arguments_json` 示例为 `{"index":"HSCI.HI","page":1,"page_size":100,"view":"members"}`，外层 `limit=100`。`changes` 按入选日期降序返回区间。国金拒绝 `weights`、非还原视图的 `as_of`、正式回测和 `.GI`。`gj_index_daily_args` 可传 `catalog=` 解析非固定代码。目录与行情、成分的可用性独立判定。
 
 成分查询一次最多读取 3000 行，达到上限或收到不完整页即拒绝。每次请求独立读取、稳定排序再分页，跨请求数据可能更新。`data_date` 是行更新时间，`effective_from/to` 是生效区间。名称和权重缺失返回空值，无法确认的成分保留 `source_asset` 并标明限制。现场调用新入口验证 HSCI 第 6 页返回 82/582、HSI 调整记录第 1 页 100/200、动态解析 HSHYLV.HI 返回 50、HKEXAI.HI 空结果有缺口标记。上述为模块级授权抽样，未执行 pytest 或页面验收。
+
+## 按生效日事后还原与基金参考（2026-12-18）
+
+`view=retrospective` 要求 `as_of`。范围从已抽查的 2024-12-06 到香港昨日，仅支持 HSI、HSCEI、HSTECH、HSCI.HI 对应的国金代码。按纳入日含、退出日不含筛选，再按原证券代码稳定排序分页。已纳入且标记退出却缺失退出日、重叠命中、选中未映射证券、空集合或读取不全均拒绝。范围内未逐日认证，交易日以外也按日历日计算。`effective_to` 和 `current` 隐去，`data_date` 仍为修订日。`revision_after_effective_date` 与 `missing_revision_dates` 统计全体命中行。正式回测和要求当时可得信息的请求继续拒绝。
+
+国金实测恒指 2024-12-06 为 82 项，12-09 为 83 项。2024-12-31 国企 50 项、恒生综合 519 项，分别有 12、114 行后来修订。恒生科技 2026-11-30 的 30 项与当月官方月报数量相同，不能拿该月报证明 12 月的权重。
+
+`view=etf_reference` 必须显式指定基金。SP500 或 SPX.GI 对应 SPY、IVV、VOO，NDX.GI 对应 QQQ，DJI 或 DJI.GI 对应 DIA，RUT.GI 对应 IWM。OpenBB 的 Nasdaq 模型仅提供最多十项，`fund_weight` 为小数比例，`holdings_date` 未知。`pagination_complete` 仅表示这一小组记录已经读完，`complete_portfolio=false`。不填指数权重，不承诺全量或时效。
+
+2026-12-18，Mac 开发预览 `94302a6b` 登录会话通过 HTTP `get_index_constituents` 复核。恒指 2024-12-06 分页 50+32，12-09 分页 50+33，去重后数量不变。12-09 有 2 行后修订。早于范围的 12-05 和正式权重查询均返回 `data_success=false`。
+
+首次 QQQ、SPY 产品子进程均超时。后续逐只强制刷新，SPY、QQQ、VOO、DIA 各返回 10 项，IVV、IWM 各 9 项。批量验证曾遇到 `datahub_busy` 和浏览器操作超时，单次成功不能保证持续可用。

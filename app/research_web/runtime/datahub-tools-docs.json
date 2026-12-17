@@ -1161,7 +1161,7 @@
           "type": "string",
           "required": "可选，默认 'expect'",
           "constraint": "Literal['expect', 'rating', 'analyst', 'interaction', 'investor']",
-          "description": "expect=卖方一致预期/盈利预测；rating=评级与目标价变动；analyst=分析师档案；interaction=互动易问答；investor=调研纪要。"
+          "description": "expect=卖方一致预期/盈利预测（asset 或未传 asset 时的 query 须为单个六位代码，可带 .SH、.SZ 或 .BJ，不支持港美股）；rating=评级与目标价变动；analyst=分析师档案；interaction=互动易问答；investor=调研纪要。"
         },
         {
           "name": "asset",
@@ -2139,7 +2139,7 @@
       "example": "{\n  \"name\": \"get_index_profile\",\n  \"arguments\": {\n    \"request_id\": \"index-profile-001\",\n    \"dataset\": \"boards\",\n    \"kind\": \"industry\"\n  }\n}"
     },
     "get_index_constituents": {
-      "summary": "分页查询获授权的指数成分，按来源标示生效区间与权重缺口。",
+      "summary": "分页查询指数成分、事后还原或单独的 ETF 持仓参考。",
       "overview": "按指数身份分页查成分。东财板块继续使用 get_index_profile(dataset=\"members\", board_id=...)。成分生效日不能证明当时已经公开。",
       "parameters": [
         {
@@ -2161,7 +2161,7 @@
           "type": "string",
           "required": "可选",
           "constraint": "YYYY-MM-DD",
-          "description": "成分有效日，国金当前拒绝该参数"
+          "description": "仅 retrospective 必填，2024-12-06 至香港昨日。禁止回测"
         },
         {
           "name": "page",
@@ -2181,8 +2181,15 @@
           "name": "view",
           "type": "string",
           "required": "默认 'members'",
-          "constraint": "members、changes、weights",
-          "description": "当前成分或调整记录。国金拒绝 weights"
+          "constraint": "members、changes、weights、retrospective、etf_reference",
+          "description": "当前成分、调整区间、事后还原或基金参考。国金拒绝 weights"
+        },
+        {
+          "name": "fund",
+          "type": "string",
+          "required": "可选",
+          "constraint": "SPY、IVV、VOO、QQQ、DIA、IWM",
+          "description": "仅 etf_reference 必填。SP500 或 SPX.GI 配前三只之一，NDX.GI 配 QQQ，DJI 或 DJI.GI 配 DIA，RUT.GI 配 IWM"
         }
       ],
       "returns": [
@@ -2190,7 +2197,7 @@
           "name": "rows",
           "type": "array",
           "unit": "来源单位",
-          "description": "成分标识、纳入与退出日期、当前状态。weight 为空，禁止推算。"
+          "description": "成分标识、纳入与退出日期、当前状态。weight 为空，禁止推算。基金参考仅列前十项，fund_weight 为小数比例，持仓日未知。"
         },
         {
           "name": "pagination_complete",
@@ -2213,6 +2220,14 @@
           "coverage": "香港指数",
           "fields": "hk_eq_idx_index_constituent",
           "limitations": "不保证历史权重及 PIT，未覆盖指数保留缺口。"
+        },
+        {
+          "priority": "1",
+          "source_id": "openbb",
+          "credential": "独立 SDK",
+          "coverage": "美股 ETF 参考",
+          "fields": "holding_symbol、holding_name、fund_weight",
+          "limitations": "Nasdaq 前十持仓，无指数权重或自动替代。"
         }
       ],
       "example": "{\"name\":\"get_index_constituents\",\"arguments\":{\"request_id\":\"hsi-members-1\",\"index\":\"HSI\",\"page\":1,\"page_size\":20}}"

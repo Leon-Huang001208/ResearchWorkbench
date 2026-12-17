@@ -406,7 +406,10 @@ class StockBoard(TaskArguments):
 class StockConsensus(TaskArguments):
     view: Literal["expect", "rating", "analyst", "interaction", "investor"] = Field(
         default="expect",
-        description="expect=卖方一致预期/盈利预测；rating=评级与目标价变动；analyst=分析师档案；interaction=互动易问答；investor=调研纪要。",
+        description=(
+            "expect=卖方一致预期/盈利预测（asset 或未传 asset 时的 query 须为单个六位代码，可带 .SH、.SZ 或 .BJ，不支持港美股）"
+            "；rating=评级与目标价变动；analyst=分析师档案；interaction=互动易问答；investor=调研纪要。"
+        ),
     )
     asset: str | None = Field(default=None, description="股票代码（如 600519.SH 或 600519）。")
     query: str | None = Field(default=None, max_length=256, description="搜索关键字或分析师姓名。")
@@ -418,8 +421,17 @@ class StockConsensus(TaskArguments):
 
     @model_validator(mode="after")
     def require_consensus_target(self):
-        if self.view == "expect" and not (self.asset or self.query):
-            raise ValueError("stock_code_required_for_expect")
+        if self.view == "expect":
+            # The provider sends one six-digit code. Never substitute a keyword for an asset.
+            target = (self.asset if self.asset is not None else self.query or "").strip().upper()
+            if not re.fullmatch(r"[0-9]{6}(?:\.(?:SH|SZ|BJ))?", target):
+                raise ValueError("stock_code_required_for_expect")
+            if target.endswith((".SH", ".SZ")):
+                stock_identity(target)
+            elif target.endswith(".BJ") and not re.fullmatch(
+                r"(?:920|[48][0-9]{2})[0-9]{3}\.BJ", target
+            ):
+                raise ValueError("invalid_asset")
         if not (self.asset or self.query or self.analyst_id):
             raise ValueError("consensus_target_required")
         return self
@@ -603,12 +615,24 @@ class IndexConstituents(TaskArguments):
     as_of: str | None = Field(
         default=None, description="成分有效日，非信息可得时点。缺历史时拒绝替代。"
     )
-    view: Literal["members", "weights", "changes"] = "members"
+    view: Literal["members", "weights", "changes", "retrospective", "etf_reference"] = "members"
+    fund: Literal["SPY", "IVV", "VOO", "QQQ", "DIA", "IWM"] | None = Field(
+        default=None, description="仅 etf_reference 必填。基金前十持仓参考，非指数成分或权重。"
+    )
     page: int = Field(default=1, ge=1, le=9999)
     page_size: int = Field(default=100, ge=1, le=500)
 
     @model_validator(mode="after")
     def validate_index(self):
+        if self.view == "etf_reference":
+            from .providers_openbb import ETF_REFERENCES
+
+            if self.as_of is not None or self.fund not in ETF_REFERENCES.get(self.index, ()):
+                raise ValueError("invalid_etf_reference")
+        elif self.fund is not None:
+            raise ValueError("unexpected_fund")
+        if self.view == "retrospective" and not self.as_of:
+            raise ValueError("effective_date_required")
         if not (
             self.index in _GLOBAL_INDEX_IDS
             or _OVERSEAS_INDEX.fullmatch(self.index)
@@ -1382,7 +1406,7 @@ TASKS = {
             "get_index_constituents",
             "external_data",
             IndexConstituents,
-            "按指数和有效日期分页查询成分、权重或调整记录，实际覆盖以来源为准。",
+            "查询港股指数成分、调整或事后还原，另可显式查美股 ETF 前十持仓参考。无正式权重或 PIT。",
         ),
         (
             "get_industry_classification",
@@ -1603,7 +1627,7 @@ _BADGE_LABELS: dict[AvailabilityStatus, str] = {
 _DIRECT_EXTERNAL_TOOL_SOURCES: dict[str, tuple[str, ...]] = {
     "get_stock_board": ("ext_eastmoney",),
     "get_stock_profile": ("ext_eastmoney", "ext_gjresearch"),
-    "get_index_constituents": ("ext_gjresearch",),
+    "get_index_constituents": ("ext_gjresearch", "openbb"),
     "get_stock_consensus": ("zhiqiu_reports", "zhiqiu_wechat", "zhiqiu_transcript"),
     "get_industry_classification": ("ext_sina",),
     "search_announcements": ("ext_eastmoney", "zhiqiu_reports", "ext_finance_mcp"),
@@ -2420,6 +2444,17 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
         return request_id, _stock_external_query(name, "industry_classification", values)
 
     if name == "get_index_constituents":
+        if values["view"] == "etf_reference":
+            values.pop("view")
+            log.info("datahub_etf_reference_query", fund=values["fund"])
+            return request_id, BusinessQuery(
+                capability="external_data",
+                source="openbb",
+                parameters={
+                    "dataset": "etf_top_holdings",
+                    "arguments_json": json.dumps({"params": values}),
+                },
+            )
         if "as_of" in values:
             values["as_of"] = _normalize_date(values["as_of"])
         log.info("datahub_index_constituents_query", view=values["view"], page=values["page"])

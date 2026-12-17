@@ -6,7 +6,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from core.observability import get_logger
@@ -144,12 +144,18 @@ def gj_index_constituents_call(
     keys = {"index", "asset", "index_code", "index_id", "symbol"} & arguments.keys()
     if len(keys) != 1 or arguments.keys() - keys - {"view", "as_of", "page", "page_size"}:
         raise ProviderError("gjresearch_arguments_invalid")
-    if arguments.get("as_of") is not None:
-        raise ProviderError("gjresearch_historical_semantics_unverified")
     view = arguments.get("view", "members")
+    effective = None
+    if view == "retrospective":
+        effective = _date(arguments.get("as_of", ""))
+        today = datetime.now(timezone(timedelta(hours=8))).date()
+        if not date(2024, 12, 6) <= effective < today:
+            raise ProviderError("gjresearch_index_date_out_of_scope")
+    elif arguments.get("as_of") is not None:
+        raise ProviderError("gjresearch_historical_semantics_unverified")
     if view == "weights":
         raise ProviderError("gjresearch_index_weights_unavailable")
-    if view not in ("members", "changes"):
+    if view not in ("members", "changes", "retrospective"):
         raise ProviderError("gjresearch_index_view_invalid")
     page, size = arguments.get("page", 1), arguments.get("page_size", limit)
     if (
@@ -162,6 +168,8 @@ def gj_index_constituents_call(
         raise ProviderError("gjresearch_index_page_invalid")
     symbol = arguments[keys.pop()]
     code = gj_index_code(symbol, catalog)
+    if effective and code not in {"hiHSI", "hiHSCEI", "hiHSTECH", "hiHSCI"}:
+        raise ProviderError("gjresearch_index_history_unverified")
     filters = [("INDEX_CODE", "eq", code)]
     if view == "members":
         filters.append(("CSIGN", "eq", "1"))
@@ -185,6 +193,7 @@ def gj_index_constituents_call(
             "index": symbol,
             "index_code": code,
             "view": view,
+            **({"as_of": effective.isoformat()} if effective else {}),
             "page": page,
             "page_size": size,
         },
@@ -203,6 +212,7 @@ def normalize_index_constituents(result: Result, meta: Row, *, bound: int = 3000
     ):
         raise ProviderError("gjresearch_index_incomplete")
     members = meta["view"] == "members"
+    effective = meta.get("as_of")
     rows: list[Row] = []
     seen = set()
     for item in result.rows:
@@ -216,11 +226,18 @@ def normalize_index_constituents(result: Result, meta: Row, *, bound: int = 3000
             raise ProviderError("gjresearch_index_member_invalid")
         start = _date(item.get("CON_IN_DATE", ""))
         end = _date(item["CON_OUT_DATE"]) if item.get("CON_OUT_DATE") else None
-        if end and end < start:
+        if end and (end < start or (effective and end == start)):
             raise ProviderError("gjresearch_index_interval_invalid")
         hk = re.fullmatch(r"hk([0-9]{1,5})", stock)
         asset = hk[1].zfill(5) + ".HK" if hk else None
-        key = (asset or stock, None if members else start)
+        if effective:
+            if start.isoformat() > effective or (end and end.isoformat() <= effective):
+                continue
+            if sign == "0" and end is None:
+                raise ProviderError("gjresearch_index_interval_invalid")
+            if not asset or asset == "00000.HK":
+                raise ProviderError("gjresearch_unmapped_constituents")
+        key = (asset or stock, None if members or effective else start)
         if key in seen:
             raise ProviderError("gjresearch_index_duplicate_member")
         seen.add(key)
@@ -234,8 +251,8 @@ def normalize_index_constituents(result: Result, meta: Row, *, bound: int = 3000
                 "weight": None,
                 "weight_unit": None,
                 "effective_from": start.isoformat(),
-                "effective_to": end.isoformat() if end else None,
-                "current": sign == "1",
+                "effective_to": end.isoformat() if end and not effective else None,
+                "current": None if effective else sign == "1",
                 "data_date": (
                     _date(item["UPDATE_TIME"]).isoformat() if item.get("UPDATE_TIME") else None
                 ),
@@ -243,10 +260,24 @@ def normalize_index_constituents(result: Result, meta: Row, *, bound: int = 3000
             }
         )
     rows.sort(key=lambda row: row["source_asset"])
-    if not members:
+    if effective and not rows:
+        raise ProviderError("gjresearch_index_history_gap")
+    if not members and not effective:
         rows.sort(key=lambda row: row["effective_from"], reverse=True)
     size = meta["page_size"]
     offset = (meta["page"] - 1) * size
+    if effective:
+        result.metadata.update(
+            interval="[entry,exit)",
+            revision_after_effective_date=sum(
+                bool(r["data_date"] and r["data_date"] > effective) for r in rows
+            ),
+            missing_revision_dates=sum(r["data_date"] is None for r in rows),
+        )
+        result.limitations.append("retrospective_membership_not_point_in_time")
+        # The native payload includes future exits and unrelated historical intervals.
+        result.raw = []
+        result.metadata.pop("raw_format", None)
     result.rows = rows[offset : offset + size]
     result.provider_total = len(rows)
     result.pagination_complete = offset + size >= len(rows)
@@ -257,7 +288,7 @@ def normalize_index_constituents(result: Result, meta: Row, *, bound: int = 3000
         weights_available=False,
         historical_point_in_time=False,
         formal_backtest_eligible=False,
-        date_basis="row_update_time",
+        date_basis="effective_membership" if effective else "row_update_time",
         has_more=not result.pagination_complete,
         total=len(rows),
     )
