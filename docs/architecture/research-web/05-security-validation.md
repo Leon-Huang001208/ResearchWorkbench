@@ -1,6 +1,6 @@
 # 安全边界与验证方法
 
-> **2026-12-17 安装镜像安全校验**：`scripts/setup_web.py` 的 `--pip-index-url` 强制校验无凭据/无 query/无 fragment 的 `https://` URL，失败关闭返回 `pip_index_url_invalid`，且始终强制 `--require-hashes` 锁文件 SHA256 校验，拒绝 `http://`、`file://` 及 Docker 模式传参。
+> **2026-12-17 安装镜像与跨平台锁安全校验**：`scripts/setup_web.py` 的 `--pip-index-url` 强制校验无凭据/无 query/无 fragment 的 `https://` URL，失败关闭返回 `pip_index_url_invalid`，且始终强制 `--require-hashes` 锁文件 SHA256 校验，拒绝 `http://`、`file://` 及 Docker 模式传参；`workdisk.py` 与 `pit_cockpit_routes.py` 跨平台文件锁均在打开前拒绝 symlink 并传递 `getattr(os, "O_NOFOLLOW", 0)`，`multiuser/runtime.py` 在非 POSIX 平台显式返回 `runtime_platform_unsupported`。
 
 ## 历史回放的授权检查
 
