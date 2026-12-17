@@ -13009,6 +13009,7 @@ Imports:
 - `collections`
 - `collections.abc`
 - `core.observability`
+- `data_bridge_installer`
 - `dataclasses`
 - `io`
 - `json`
@@ -13055,6 +13056,34 @@ Functions:
   - Build a self-contained Windows/macOS local data bridge starter zip.
 - `build_unified_bridge_catalog`
   - Project the full 11-commercial + 52-public catalog strictly from a user's local bridge.
+
+
+## `app/research_web/multiuser/data_bridge_installer.py`
+
+Module docstring:
+> Client manifest, one-line installers (install.sh / install.ps1), and update scripts.
+
+Imports:
+- `__future__`
+- `hashlib`
+- `json`
+- `pathlib`
+- `re`
+- `typing`
+
+Functions:
+- `validate_bridge_base_url`
+  - Validate and normalize a bridge server base URL (safe for script interpolation).
+- `read_bridge_script_bytes`
+  - Safely read scripts/rwb_data_bridge.py without following symlinks or escaping root.
+- `build_client_manifest`
+  - Build the authenticated client version & integrity manifest.
+- `build_macos_install_script`
+  - Build the macOS/Linux one-line installer served at GET /api/server/data-bridge/install.sh.
+- `build_windows_install_script`
+  - Build the Windows PowerShell installer served at GET /api/server/data-bridge/install.ps1.
+- `build_update_scripts`
+  - Build fallback update-macos.command and update-windows.bat for the starter ZIP.
 
 
 ## `app/research_web/multiuser/fingpt.py`
@@ -13126,6 +13155,7 @@ Imports:
 - `core.observability`
 - `csv`
 - `data_bridge`
+- `data_bridge_installer`
 - `datetime`
 - `documentation`
 - `fastapi`
@@ -13133,6 +13163,7 @@ Imports:
 - `fastapi.responses`
 - `fastapi.staticfiles`
 - `fingpt`
+- `hashlib`
 - `hmac`
 - `httpx`
 - `io`
@@ -13141,9 +13172,7 @@ Imports:
 - `mcp_facade.config`
 - `origin`
 - `os`
-- `pathlib`
-- `plugin_routes`
-- ... 14 more
+- ... 16 more
 
 Classes:
 - `StrictBody`
@@ -13166,6 +13195,8 @@ Classes:
 - `PersonalValuationBody`
 - `DataBridgePollBody`
 - `DataBridgeTargetBody`
+- `DataBridgeSelfUpdateBody`
+- `DataBridgePreferencesBody`
 - `DataBridgeSourceConfigBody`
 - `DataBridgeSourceDeleteBody`
 - `DataBridgeSourceProbeBody`
@@ -31094,8 +31125,10 @@ Imports:
 - `hashlib`
 - `importlib`
 - `importlib.util`
+- `ipaddress`
 - `json`
 - `logging`
+- `logging.handlers`
 - `math`
 - `os`
 - `pathlib`
@@ -31103,6 +31136,8 @@ Imports:
 - `plistlib`
 - `re`
 - `secrets`
+- `shlex`
+- `shutil`
 - `signal`
 - `socket`
 - `ssl`
@@ -31112,8 +31147,7 @@ Imports:
 - `time`
 - `typing`
 - `urllib.error`
-- `urllib.parse`
-- `urllib.request`
+- ... 4 more
 
 Classes:
 - `LocalQueryCache`
@@ -31129,15 +31163,39 @@ Classes:
   - methods: __init__, read_source_secret, read_mysql_connection, read_accounts, __getattr__
 - `LocalExecutor`
   - Executes DataHub BusinessQuery payloads and read-only reports tasks locally.
-  - methods: __init__, reports_mount_info, detect_sources, _detect_rwb_sources, _wind_standalone_ready, _detect_standalone_sources, diagnose_sources, execute, execute_config_list, execute_config_save, execute_config_delete, _probe_mcp_endpoint, _probe_ths, _probe_gsdatabase, _probe_mysql, execute_source_probe, _require_reports_root, _resolve_reports_target, execute_reports_list, execute_reports_read, _execute_rwb, _execute_standalone, _execute_mysql_standalone, _execute_mcp_standalone, _execute_gsdatabase_standalone, _execute_ths_standalone, _execute_zhiqiu_standalone, _execute_commercial_http_standalone, _execute_akshare_standalone, _execute_baostock_standalone, _execute_tinysoft_standalone, _execute_windpy_standalone, _execute_eastmoney_fund_standalone, _execute_cls_standalone
+  - methods: __init__, reports_mount_info, detect_sources, _detect_rwb_sources, _wind_standalone_ready, _detect_standalone_sources, diagnose_sources, execute, execute_prefs_get, execute_prefs_set, execute_self_update, execute_config_list, execute_config_save, execute_config_delete, _probe_mcp_endpoint, _probe_ths, _probe_gsdatabase, _probe_mysql, execute_source_probe, _require_reports_root, _resolve_reports_target, execute_reports_list, execute_reports_read, _execute_rwb, _execute_standalone, _execute_mysql_standalone, _execute_mcp_standalone, _execute_gsdatabase_standalone, _execute_ths_standalone, _execute_zhiqiu_standalone, _execute_commercial_http_standalone, _execute_akshare_standalone, _execute_baostock_standalone, _execute_tinysoft_standalone, _execute_windpy_standalone, _execute_eastmoney_fund_standalone, _execute_cls_standalone
 - `BridgeHTTPClient`
   - Pure-stdlib HTTPS long-poll client authenticated with a user's Bearer PAT.
-  - methods: __init__, _post_json, poll, confirm, submit_result, disconnect
+  - methods: __init__, _get, get_json, _post_json, poll, confirm, submit_result, disconnect
+- `BridgeInstanceLock`
+  - Cross-platform exclusive non-blocking process lock guaranteeing single instance per home.
+  - methods: __init__, acquire, release
 
 Functions:
+- `_version_tuple`
+- `_is_symlink_or_reparse`
+- `_pointer_file`
+- `_validate_install_dir`
+  - Ensure an RWB home directory is never a symlink/reparse point, root, or bare $HOME.
+- `resolve_rwb_home`
+  - Resolve unified <RWB_HOME> with pointer validation and legacy ~/.rwb-bridge fallback.
+- `resolve_config_env_file`
+  - Resolve active env file: <RWB_HOME>/config.env, falling back to legacy ~/.rwb-bridge.env.
+- `_write_rwb_home_pointer`
+  - Persist non-default <RWB_HOME> to ~/.rwb-home safely (rejecting symlinks/reparse).
+- `get_disk_free_bytes`
+  - Return free bytes on the filesystem containing path (or nearest existing ancestor).
+- `recommend_install_dir`
+  - Recommend an install dir, auto-preferring D:\rwb on Windows if C: has < 5 GiB free.
+- `_build_ssl_context`
+  - Build TLS context supporting RWB_CA_BUNDLE and optional OS truststore.
+- `_should_bypass_proxy`
+  - Bypass corporate HTTP proxies for loopback, Tailscale (.ts.net), and private LAN hosts.
+- `_urlopen_with_policy`
+- `_redact_log_line`
 - `_ttl_for_capability`
 - `load_local_env_file`
-  - Load simple KEY=VALUE lines from user-local env and optional bundle preset.
+  - Load simple KEY=VALUE lines from <RWB_HOME>/config.env, legacy ~/.rwb-bridge.env, and preset.
 - `_platform_name`
 - `_default_device_name`
 - `_default_device_role`
@@ -31154,14 +31212,47 @@ Functions:
 - `_parse_mcp_json_payload`
 - `run_once`
   - Execute one poll cycle. Returns True if a job was processed.
-- `_install_autostart`
-  - Install OS-native login autostart for macOS LaunchAgent or Windows Startup folder.
-- `_uninstall_autostart`
-- `build_parser`
 - `_read_regular_file_bounded`
   - Open a regular non-symlink file with O_NOFOLLOW and bounded read.
+- `_update_env_keys`
+  - Atomically update or remove keys in an env file with O_NOFOLLOW and 0600/ACL protection.
 - `_merge_preset_env_file`
-  - Merge allowlisted non-empty URL/token keys from a bundle preset into ~/.rwb-bridge.env safely.
+  - Merge allowlisted non-empty preset keys into config.env / .rwb-bridge.env safely.
+- `_configure_logging`
+- `_pid_file_for_home`
+- `_write_pid_record`
+- `_read_pid_record`
+- `_pid_is_bridge_process`
+- `_active_script_path`
+- `_active_python_path`
+- `_stop_bridge_daemon`
+- `_bridge_daemon_status`
+- `_start_bridge_daemon`
+- `_smoke_check_script`
+- `_sync_venv_dependencies`
+- `_switch_current_slot`
+  - Atomically switch <home>/current to slot_dir (relative symlink on POSIX), returning prev slot.
+- `perform_self_update`
+  - Download manifest + script, verify SHA-256, stage in isolated dir, smoke-check, atomic switch.
+- `perform_rollback`
+  - Atomically roll back <RWB_HOME>/current to the previous validated release slot.
+- `_install_autostart`
+  - Install OS-native login autostart (macOS LaunchAgent / Windows Scheduled Task with VBS fallback).
+- `_uninstall_autostart`
+- `_export_doctor_bundle`
+  - Export a strictly sanitized diagnostic ZIP (no secrets/tokens/passwords).
+- `run_doctor`
+  - Run sanitized one-screen diagnostics covering Python, disk, network, auth, and sources.
+- `_update_windows_user_path`
+- `_read_head_bytes`
+- `run_move`
+  - Atomically relocate <RWB_HOME> (credentials, cache, releases, pointer, shims, autostart).
+- `_has_rwb_home_marker`
+- `run_uninstall`
+  - Stop daemon, remove autostart, shims, pointer, and optionally purge <RWB_HOME>.
+- `_print_result`
+- `_dispatch_subcommand`
+- `build_parser`
 - `main`
 
 
