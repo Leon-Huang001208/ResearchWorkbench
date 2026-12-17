@@ -994,6 +994,7 @@ def _temporary_launcher_checkout(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     for name in (
         "__init__.py",
         "__main__.py",
+        "_win_acl.py",
         "web_contract.py",
         "web_bootstrap.py",
         "bootstrap.py",

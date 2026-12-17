@@ -1098,7 +1098,7 @@ def build_client_bundle_zip(
     win_bat = (
         "@echo off\r\n"
         "chcp 65001 >nul\r\n"
-        "setlocal enabledelayedexpansion\r\n"
+        "setlocal\r\n"
         'cd /d "%~dp0"\r\n'
         f'set "RWB_DEFAULT_URL={clean_url}"\r\n'
         'set "STATE_DIR=%USERPROFILE%\\.rwb-bridge"\r\n'
@@ -1106,56 +1106,90 @@ def build_client_bundle_zip(
         'set "PRESET_ENV=%~dp0.rwb-bridge.preset.env"\r\n'
         'set "PID_FILE=%STATE_DIR%\\bridge.pid"\r\n'
         'set "LOG_FILE=%STATE_DIR%\\bridge.log"\r\n'
+        'set "ERR_LOG_FILE=%STATE_DIR%\\bridge.err.log"\r\n'
+        'set "BRIDGE_SCRIPT=%~dp0rwb_data_bridge.py"\r\n'
         'set "VENV_DIR=%STATE_DIR%\\venv"\r\n'
         'if not exist "%STATE_DIR%" mkdir "%STATE_DIR%"\r\n'
         "echo ======================================================\r\n"
-        "echo   Research Workbench 本机数据源桥接客户端 (Windows)\r\n"
+        "echo   Research Workbench 本机数据源桥接客户端（Windows）\r\n"
         "echo ======================================================\r\n"
-        "where python >nul 2>&1 || (\r\n"
-        "  echo [错误] 未找到 python，请先安装 Python 3.10+ 并勾选 Add to PATH。\r\n"
-        "  pause\r\n"
-        "  exit /b 1\r\n"
+        'set "BASE_PY="\r\n'
+        'python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>&1\r\n'
+        "if not errorlevel 1 (\r\n"
+        '  set "BASE_PY=python"\r\n'
+        "  goto have_python\r\n"
         ")\r\n"
-        'if not exist "%ENV_FILE%" (\r\n'
-        '  if exist "%PRESET_ENV%" (\r\n'
-        '    copy /y "%PRESET_ENV%" "%ENV_FILE%" >nul\r\n'
-        "    echo [配置] 已自动写入本机专属连接配置: %ENV_FILE%\r\n"
-        "  ) else (\r\n"
-        "    echo.\r\n"
-        "    echo [首次配置] 凭据仅保存在你本机 %ENV_FILE%，不会上传服务器。\r\n"
-        '    set /p INPUT_TOKEN="1. 粘贴你在网页账号页生成的个人令牌 (rwb_pat_...): "\r\n'
-        "    (\r\n"
-        "      echo RWB_BRIDGE_URL=%RWB_DEFAULT_URL%\r\n"
-        "      echo RWB_BRIDGE_TOKEN=!INPUT_TOKEN!\r\n"
-        '    ) > "%ENV_FILE%"\r\n'
-        "  )\r\n"
+        'py -3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>&1\r\n'
+        "if not errorlevel 1 (\r\n"
+        '  set "BASE_PY=py -3"\r\n'
+        "  goto have_python\r\n"
         ")\r\n"
+        "echo [错误] 未找到可用的 Python 3.10+，请先安装 Python 并勾选 Add to PATH。\r\n"
+        "pause\r\n"
+        "exit /b 1\r\n"
+        ":have_python\r\n"
+        'if exist "%ENV_FILE%" goto env_ready\r\n'
+        'if exist "%PRESET_ENV%" (\r\n'
+        '  copy /y "%PRESET_ENV%" "%ENV_FILE%" >nul\r\n'
+        '  echo [配置] 已自动写入本机专属连接配置: "%ENV_FILE%"\r\n'
+        "  goto env_ready\r\n"
+        ")\r\n"
+        "echo.\r\n"
+        'echo [首次配置] 凭据仅保存在你本机 "%ENV_FILE%"，不会上传服务器。\r\n'
+        "setlocal enabledelayedexpansion\r\n"
+        'set /p INPUT_TOKEN="1. 粘贴你在网页账号页生成的个人令牌（rwb_pat_...）: "\r\n'
+        "(\r\n"
+        "  echo RWB_BRIDGE_URL=%RWB_DEFAULT_URL%\r\n"
+        "  echo RWB_BRIDGE_TOKEN=!INPUT_TOKEN!\r\n"
+        ') > "%ENV_FILE%"\r\n'
+        "endlocal\r\n"
+        ":env_ready\r\n"
         'if not exist "%VENV_DIR%\\Scripts\\python.exe" (\r\n'
-        "  echo [初始化] 创建独立虚拟环境 (保留本机 WindPy)...\r\n"
-        '  python -m venv --system-site-packages "%VENV_DIR%"\r\n'
-        "  echo [初始化] 自动安装依赖 (requests / cjpy / akshare / baostock)...\r\n"
+        "  echo [初始化] 创建独立虚拟环境（保留本机 WindPy）...\r\n"
+        '  %BASE_PY% -m venv --system-site-packages "%VENV_DIR%"\r\n'
+        "  if errorlevel 1 (\r\n"
+        "    echo [错误] 创建虚拟环境失败，请检查 Python 安装与磁盘空间。\r\n"
+        "    pause\r\n"
+        "    exit /b 1\r\n"
+        "  )\r\n"
+        "  echo [初始化] 自动安装依赖（requests / cjpy / akshare / baostock）...\r\n"
         '  if exist "%~dp0wheels\\cjpy-0.5.2-py3-none-any.whl" (\r\n'
         f'    "%VENV_DIR%\\Scripts\\python.exe" -m pip install -q -i {pip_mirror} requests "%~dp0wheels\\cjpy-0.5.2-py3-none-any.whl" || "%VENV_DIR%\\Scripts\\python.exe" -m pip install -q requests "%~dp0wheels\\cjpy-0.5.2-py3-none-any.whl"\r\n'
         "  ) else (\r\n"
         f'    "%VENV_DIR%\\Scripts\\python.exe" -m pip install -q -i {pip_mirror} requests || "%VENV_DIR%\\Scripts\\python.exe" -m pip install -q requests\r\n'
         "  )\r\n"
-        f'  "%VENV_DIR%\\Scripts\\python.exe" -m pip install -q -i {pip_mirror} akshare baostock || "%VENV_DIR%\\Scripts\\python.exe" -m pip install -q akshare baostock\r\n'
+        f'  "%VENV_DIR%\\Scripts\\python.exe" -m pip install -q -i {pip_mirror} akshare baostock || "%VENV_DIR%\\Scripts\\python.exe" -m pip install -q akshare baostock || echo [提示] 公开源扩展包安装未完全成功，不影响本机 Wind/天软桥接。\r\n'
         ")\r\n"
         'if exist "%PID_FILE%" (\r\n'
         '  for /f "usebackq delims=" %%P in ("%PID_FILE%") do taskkill /PID %%P /F >nul 2>&1\r\n'
+        '  del /f /q "%PID_FILE%" >nul 2>&1\r\n'
         ")\r\n"
         'set "PY_BG=%VENV_DIR%\\Scripts\\pythonw.exe"\r\n'
         'if not exist "%PY_BG%" set "PY_BG=%VENV_DIR%\\Scripts\\python.exe"\r\n'
         "echo [启动] 正在后台启动本机数据源并连接 %RWB_DEFAULT_URL% ...\r\n"
-        "powershell -NoProfile -Command \"$p = Start-Process -FilePath '%PY_BG%' -ArgumentList '\"%~dp0rwb_data_bridge.py\" --url \"%RWB_DEFAULT_URL%\"', '' -WindowStyle Hidden -RedirectStandardOutput '%LOG_FILE%' -RedirectStandardError '%STATE_DIR%\\bridge.err.log' -PassThru; Set-Content -Encoding ASCII '%PID_FILE%' $p.Id\"\r\n"
-        "timeout /t 2 /nobreak >nul\r\n"
-        "echo [完成] 本机数据源已在后台常驻运行！(关闭此窗口不会断线)\r\n"
-        "echo        缓存目录: %STATE_DIR%\\cache\r\n"
-        "echo        日志文件: %LOG_FILE%\r\n"
+        "powershell -NoProfile -NonInteractive -Command \"$ErrorActionPreference = 'Stop'; $q = [char]34; $p = Start-Process -FilePath $env:PY_BG -ArgumentList @($q + $env:BRIDGE_SCRIPT + $q, '--url', $q + $env:RWB_DEFAULT_URL + $q) -WindowStyle Hidden -RedirectStandardOutput $env:LOG_FILE -RedirectStandardError $env:ERR_LOG_FILE -PassThru; Set-Content -Encoding ASCII -LiteralPath $env:PID_FILE -Value $p.Id; Start-Sleep -Seconds 2; if (-not (Get-Process -Id $p.Id -ErrorAction SilentlyContinue)) { exit 1 }\"\r\n"
+        "if errorlevel 1 goto start_failed\r\n"
+        "echo [完成] 本机数据源已在后台常驻运行！（关闭此窗口不会断线）\r\n"
+        'echo        缓存目录: "%STATE_DIR%\\cache"\r\n'
+        'echo        日志文件: "%LOG_FILE%"\r\n'
         "echo        如需停止: 双击同目录 stop-windows.bat\r\n"
-        "echo        如需配置天软/Tushare: 编辑 %ENV_FILE% 添加 CJ_KEY 或 TUSHARE_TOKEN 后重新运行。\r\n"
+        'echo        如需配置天软/Tushare: 编辑 "%ENV_FILE%" 添加 CJ_KEY 或 TUSHARE_TOKEN 后重新运行。\r\n'
         "echo.\r\n"
         "pause\r\n"
+        "exit /b 0\r\n"
+        ":start_failed\r\n"
+        "echo [错误] 本机数据源启动失败或已退出，最近日志如下：\r\n"
+        'if exist "%ERR_LOG_FILE%" (\r\n'
+        "  echo --- bridge.err.log ---\r\n"
+        '  powershell -NoProfile -NonInteractive -Command "Get-Content -LiteralPath $env:ERR_LOG_FILE -Tail 20 -ErrorAction SilentlyContinue"\r\n'
+        ")\r\n"
+        'if exist "%LOG_FILE%" (\r\n'
+        "  echo --- bridge.log ---\r\n"
+        '  powershell -NoProfile -NonInteractive -Command "Get-Content -LiteralPath $env:LOG_FILE -Tail 20 -ErrorAction SilentlyContinue"\r\n'
+        ")\r\n"
+        "echo.\r\n"
+        "pause\r\n"
+        "exit /b 1\r\n"
     ).encode()
 
     win_stop = (
@@ -1267,8 +1301,16 @@ def build_client_bundle_zip(
         "@echo off\r\n"
         "chcp 65001 >nul\r\n"
         'set "PY_BIN=%USERPROFILE%\\.rwb-bridge\\venv\\Scripts\\python.exe"\r\n'
-        'if not exist "%PY_BIN%" set "PY_BIN=python"\r\n'
-        '"%PY_BIN%" "%~dp0rwb_data_bridge.py" --install-autostart\r\n'
+        'if exist "%PY_BIN%" (\r\n'
+        '  "%PY_BIN%" "%~dp0rwb_data_bridge.py" --install-autostart\r\n'
+        "  goto autostart_on_done\r\n"
+        ")\r\n"
+        'python -c "import sys" >nul 2>&1 && (\r\n'
+        '  python "%~dp0rwb_data_bridge.py" --install-autostart\r\n'
+        "  goto autostart_on_done\r\n"
+        ")\r\n"
+        'py -3 "%~dp0rwb_data_bridge.py" --install-autostart\r\n'
+        ":autostart_on_done\r\n"
         "echo [完成] 已开启 Windows 开机自启（无需再手动点击启动）。\r\n"
         "pause\r\n"
     ).encode()
@@ -1277,8 +1319,16 @@ def build_client_bundle_zip(
         "@echo off\r\n"
         "chcp 65001 >nul\r\n"
         'set "PY_BIN=%USERPROFILE%\\.rwb-bridge\\venv\\Scripts\\python.exe"\r\n'
-        'if not exist "%PY_BIN%" set "PY_BIN=python"\r\n'
-        '"%PY_BIN%" "%~dp0rwb_data_bridge.py" --uninstall-autostart\r\n'
+        'if exist "%PY_BIN%" (\r\n'
+        '  "%PY_BIN%" "%~dp0rwb_data_bridge.py" --uninstall-autostart\r\n'
+        "  goto autostart_off_done\r\n"
+        ")\r\n"
+        'python -c "import sys" >nul 2>&1 && (\r\n'
+        '  python "%~dp0rwb_data_bridge.py" --uninstall-autostart\r\n'
+        "  goto autostart_off_done\r\n"
+        ")\r\n"
+        'py -3 "%~dp0rwb_data_bridge.py" --uninstall-autostart\r\n'
+        ":autostart_off_done\r\n"
         "echo [完成] 已取消 Windows 开机自启。\r\n"
         "pause\r\n"
     ).encode()

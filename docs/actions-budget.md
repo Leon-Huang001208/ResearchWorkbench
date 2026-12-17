@@ -1,6 +1,6 @@
 # GitHub Actions 免费额度治理
 
-> **2026-12-17 Windows Verify CI 对齐 Node `24.19.0`**：经用户明确授权，将 `.github/workflows/research-web-windows-verify.yml` 的 `node-version` 由 `22.19.0` 对齐至与 `research-web-bootstrap.yml` / `research-web-checks.yml` 一致的 `24.19.0`（满足 `services/hot/package.json` `>=24.11 <25` 要求），保留原 `workflow_dispatch` 手动触发、单 `windows-2022` job 与 60 分钟时限。
+> **2026-12-17 Windows Verify CI 对齐 Node `24.19.0` 与锁定测试依赖**：经用户明确授权，将 `.github/workflows/research-web-windows-verify.yml` 的 `node-version` 对齐至 `24.19.0`，并将 Step 6 测试环境安装由未锁定的 `pip install -e ".[dev]"` 改为按 `requirements/web.lock` + `requirements/research-test.in`（并由 `pack-runtime-lock.json` 约束版本）安装，保留原 `workflow_dispatch` 手动触发、单 `windows-2022` job 与 60 分钟时限。
 
 > **2026-12-17 Windows `fcntl` 兼容回归登记**：向 `scripts/select_ci_pytest_shard.py`、`scripts/ci_pytest_weights.json`（2.0s）与 `scripts/ci_scope.py` 登记新增离线测试 `tests/research_web/test_windows_fcntl_compat.py`（全量模块数 `322 → 323`），不新增 job、runner 或依赖。
 

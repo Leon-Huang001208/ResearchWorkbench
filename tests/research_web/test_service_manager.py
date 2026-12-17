@@ -2568,7 +2568,12 @@ def manager(tmp_path: Path) -> WebServiceManager:
     node = tmp_path / "node"
     python.touch()
     node.touch()
-    (tmp_path / "data").mkdir(mode=0o700)
+    data_home = tmp_path / "data"
+    data_home.mkdir(mode=0o700)
+    if os.name == "nt":
+        from research_workbench_entrypoint._win_acl import protect_windows_private_path
+
+        protect_windows_private_path(data_home, is_dir=True)
     return WebServiceManager(
         project_root=tmp_path,
         data_root=tmp_path / "data" / "research-web",
@@ -5459,6 +5464,10 @@ def test_windows_runtime_auth_reader_does_not_apply_posix_group_mode_bits(manage
     manager._prepare_private_directories()
     auth_path = manager._runtime_auth_path()
     auth_path.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        from research_workbench_entrypoint._win_acl import protect_windows_private_path
+
+        protect_windows_private_path(auth_path.parent, is_dir=True)
     auth_path.write_text(
         json.dumps(
             {

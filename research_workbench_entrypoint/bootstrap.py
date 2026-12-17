@@ -621,6 +621,12 @@ def dispatch(argv: list[str], project_root: Path) -> int | None:
             os.environ.update(native_environment(project_root))
             return None
         log.debug("runtime_delegate mode=native")
+        if os.name == "nt":
+            return subprocess.call(
+                [str(python), "-m", "research_workbench_entrypoint", *argv],
+                cwd=project_root,
+                env=native_environment(project_root),
+            )
         os.chdir(project_root)
         os.execve(
             str(python),

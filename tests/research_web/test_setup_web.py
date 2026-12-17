@@ -50,9 +50,29 @@ def no_live_docker_process_in_setup_tests(monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", guarded)
 
 
+def _mkdir_private(path: Path, *, parents: bool = False) -> Path:
+    """Create a test private directory with explicit Windows NTFS ACL protection."""
+    to_protect: list[Path] = []
+    if parents:
+        for ancestor in (*reversed(path.parents), path):
+            if not (ancestor.exists() or ancestor.is_symlink()):
+                to_protect.append(ancestor)
+    elif not (path.exists() or path.is_symlink()):
+        to_protect.append(path)
+    path.mkdir(parents=parents, exist_ok=True, mode=0o700)
+    if os.name == "nt":
+        from research_workbench_entrypoint._win_acl import protect_windows_private_path
+
+        for directory in to_protect:
+            protect_windows_private_path(directory, is_dir=True)
+    return path
+
+
 @pytest.fixture
 def fresh_docker_owned_bridge(tmp_path, monkeypatch):
     """Validated owned-classification fixture, real Native bridge and OS facts."""
+    if os.name == "nt":
+        pytest.skip("Docker Desktop runtime selection and POSIX bridge fixture require POSIX")
     from test_docker_runtime import RecordingRunner, owned
 
     from research_workbench_entrypoint import bootstrap
@@ -399,6 +419,10 @@ def test_setup_public_explicit_port_options():
     assert options.no_start is True
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="Docker Desktop runtime selection requires POSIX (fail-closed on Windows)",
+)
 def test_public_docker_setup_preserves_safe_cli_proxy_at_real_popen_boundary(tmp_path, monkeypatch):
     import io
 
@@ -515,6 +539,10 @@ def test_runtime_parser_defaults_to_native_and_accepts_explicit_selection() -> N
     assert docker.no_start is True
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="Docker Desktop runtime selection requires POSIX (fail-closed on Windows)",
+)
 def test_docker_install_writes_summary_and_mode_only_after_verified_build(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -635,6 +663,10 @@ def test_docker_check_only_is_read_only_and_outputs_safe_json(
     assert not (project / "logs").exists()
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="Docker Desktop runtime selection requires POSIX (fail-closed on Windows)",
+)
 @pytest.mark.parametrize("native_running", [False, True])
 def test_docker_no_start_rejects_live_native_but_does_not_allocate_host_ports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, native_running: bool
@@ -743,6 +775,10 @@ def test_docker_check_only_keeps_stable_codes_and_strips_unsafe_fields(
     assert str(tmp_path) not in output
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="Docker Desktop runtime selection requires POSIX (fail-closed on Windows)",
+)
 def test_docker_start_failure_preserves_native_selection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -902,6 +938,10 @@ def test_docker_success_main_prints_only_public_summary(
     assert str(tmp_path) not in captured.getvalue()
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="Docker Desktop runtime selection requires POSIX (fail-closed on Windows)",
+)
 @pytest.mark.parametrize("failure", ["publish", "mode", "unhealthy", "old_container"])
 def test_candidate_install_failure_preserves_accepted_image(tmp_path, monkeypatch, failure):
     from research_workbench_entrypoint.runtime_mode import RuntimeModeStore
@@ -1024,8 +1064,8 @@ def test_fix5_public_entry_reexecs_only_exact_owned_native_environment(tmp_path,
     script = project / "scripts/setup_web.py"
     script.write_text("# fixture")
     environment = project / ".venv"
-    (environment / "bin").mkdir(parents=True)
-    python = environment / "bin/python"
+    python = SetupWebInstaller._environment_python(environment)
+    python.parent.mkdir(parents=True)
     python.touch()
     python.chmod(0o700)
     marker = {
@@ -1123,7 +1163,8 @@ def test_fix5_public_native_install_retains_real_creation_scope(tmp_path, monkey
     (installer.project_root / "requirements/web.lock").write_text("locked")
     data_root = installer.data_home / "research-web"
     if change in {"existing", "old-native"}:
-        data_root.mkdir(parents=True, mode=0o700)
+        _mkdir_private(installer.data_home, parents=True)
+        _mkdir_private(data_root, parents=True)
     managers = []
     provisioned = []
     mutable = {"changed": False}
@@ -1146,7 +1187,7 @@ def test_fix5_public_native_install_retains_real_creation_scope(tmp_path, monkey
             assert manager._fresh_root_proven() is (change not in {"existing", "old-native"})
             if change == "root":
                 data_root.rename(data_root.with_name("retained-root"))
-                data_root.mkdir(mode=0o700)
+                _mkdir_private(data_root)
             if change == "listener":
                 mutable["changed"] = True
         installer.dsh_source.mkdir(parents=True, mode=0o700)
@@ -1662,6 +1703,7 @@ def test_repository_exposes_mac_windows_and_cross_platform_setup_entrypoints() -
     assert "exit /b %errorlevel%" not in windows
     assert windows.count("if errorlevel 1 exit /b 1") == 2
     assert "/vendor/dsh-tabbit/0.3.4/** -text" in attributes
+    assert "*.lock text eol=lf" in attributes
 
 
 def test_private_corepack_shim_is_added_to_the_child_build_path(
@@ -2026,7 +2068,8 @@ def test_install_invalidates_a_stale_manifest_before_web_import_failure(
         version_reader=lambda _path: "3.12.13",
         node_version_reader=lambda _path: "v24.8.0",
     )
-    installer.install_manifest.parent.mkdir(parents=True)
+    _mkdir_private(installer.data_home, parents=True)
+    _mkdir_private(installer.install_manifest.parent, parents=True)
     installer.install_manifest.write_text(
         json.dumps({"schema_version": 1, "status": "installed", "sentinel": "stale"}),
         encoding="utf-8",
@@ -2108,7 +2151,8 @@ def test_install_refreshes_runtime_build_lock_from_verified_dsh_state(
     monkeypatch.setattr(installer, "verify_web_import", web_imports.append)
     monkeypatch.setattr(installer, "provision_dsh", lambda repair=False: dsh_state)
     runtime_lock = installer.data_home / "research-web/runtime/build-lock.json"
-    runtime_lock.parent.mkdir(parents=True)
+    _mkdir_private(installer.data_home, parents=True)
+    _mkdir_private(runtime_lock.parent, parents=True)
     runtime_lock.write_text('{"closure_sha256":"stale"}', encoding="utf-8")
     runtime_lock.chmod(0o600)
 
