@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "source_revision": "77516053fef532f76ee461a06e88d50788927e70",
+  "source_revision": "494715def3bc8ebd28f15a9268d4baf88d0cbb7e",
   "summary": {
     "domains": 10,
     "tools": 48
@@ -391,11 +391,13 @@
           "availability": "credential_required",
           "badge_label": "需配置凭据",
           "implemented_sources": [
-            "ext_gjresearch"
+            "ext_gjresearch",
+            "openbb"
           ],
           "public_sources": [],
           "credential_sources": [
-            "ext_gjresearch"
+            "ext_gjresearch",
+            "openbb"
           ],
           "supports_qa": false
         },

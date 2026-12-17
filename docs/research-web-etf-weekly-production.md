@@ -1,5 +1,7 @@
 # 华安 ETF 周报自动生产
 
+周报生产不自动使用 `etf_reference`。该视图只返回部分持仓，无法核对周报截止日或组合总权重。
+
 > **2026-12-17 资产搜索**　资产搜索中的 `asset_type` 可选 `all`、`stock`、`index`。周报仍使用既有 ETF 生产名单，不能用股票或指数搜索结果替换 ETF 样本。
 
 > **2026-12-11 Harness MCP 与租户容量复核**：`/mcp/harness` 仅开放 DataHub 与 Skills，不改变 ETF 周度生产工作流。

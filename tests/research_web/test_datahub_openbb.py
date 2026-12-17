@@ -244,6 +244,7 @@ def test_catalog_exposes_openbb_only_when_the_interpreter_is_configured(monkeypa
         "equity_balance",
         "equity_cash",
         "equity_ratios",
+        "etf_top_holdings",
     ]
 
     monkeypatch.setattr(providers_openbb, "interpreter", lambda: "/opt/openbb/python")
@@ -263,6 +264,7 @@ def test_catalog_exposes_openbb_only_when_the_interpreter_is_configured(monkeypa
         "equity_balance",
         "equity_cash",
         "equity_ratios",
+        "etf_top_holdings",
     ]
     assert external[0]["implemented"] is True
 
@@ -321,3 +323,46 @@ async def test_broker_rejects_dataset_outside_the_fixed_contract(monkeypatch, tm
             )
     finally:
         await hub.close()
+
+
+def test_etf_reference_is_explicit_and_has_no_index_weights():
+    from app.research_web.datahub.task_contracts import business_query
+
+    args = {
+        "request_id": "ref",
+        "index": "NDX.GI",
+        "fund": "QQQ",
+        "view": "etf_reference",
+        "page_size": 1,
+    }
+    _, q = business_query("get_index_constituents", args)
+    assert q.source == "openbb" and q.parameters["dataset"] == "etf_top_holdings"
+    providers_openbb.validate(q)
+    params = providers_openbb._etf_arguments(q)
+    output = SimpleNamespace(
+        results=[
+            SimpleNamespace(symbol="AAPL", name="Apple", weight=0.08),
+            SimpleNamespace(symbol=None, name="Cash", weight=None),
+        ]
+    )
+    result = providers_openbb._etf_reference(params, output)
+    assert result.rows[0]["fund_weight"] == 0.08 and "weight" not in result.rows[0]
+    assert result.metadata["has_more"] and not result.metadata["complete_portfolio"]
+    assert not result.metadata["formal_backtest_eligible"]
+    assert (
+        providers_openbb._etf_reference({**params, "page": 2}, output).rows[0]["holding_name"]
+        == "Cash"
+    )
+    for override in (
+        {"index": "NASDAQ"},
+        {"fund": "SPY"},
+        {"as_of": "20241209"},
+        {"view": "weights"},
+    ):
+        with pytest.raises(ValueError):
+            business_query("get_index_constituents", {**args, **override})
+    with pytest.raises(ProviderError):
+        providers_openbb.validate(q.model_copy(update={"purpose": "backtest"}))
+    output.results[0].weight = 8
+    with pytest.raises(ProviderError):
+        providers_openbb._etf_reference(params, output)

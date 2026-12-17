@@ -41,7 +41,16 @@ FUNDAMENTAL_DATASETS = {
     "equity_cash": ("cash", "cash_flow"),
     "equity_ratios": ("ratios", "ratios"),
 }
-DATASETS = frozenset({PRICE_DATASET, *FUNDAMENTAL_DATASETS})
+ETF_DATASET = "etf_top_holdings"
+ETF_REFERENCES = {
+    "SP500": ("SPY", "IVV", "VOO"),
+    "SPX.GI": ("SPY", "IVV", "VOO"),
+    "NDX.GI": ("QQQ",),
+    "DJI": ("DIA",),
+    "DJI.GI": ("DIA",),
+    "RUT.GI": ("IWM",),
+}
+DATASETS = frozenset({PRICE_DATASET, ETF_DATASET, *FUNDAMENTAL_DATASETS})
 PERIODS = frozenset({"annual", "quarter"})
 PROVIDERS = frozenset({"nasdaq", "cboe", "tmx"})
 SAFE_CODES = frozenset(
@@ -184,7 +193,10 @@ def validate(query: BusinessQuery) -> None:
     dataset = query.parameters.get("dataset")
     if dataset not in DATASETS:
         raise ProviderError("data_operation_unsupported")
-    _arguments(query.parameters.get("arguments_json"))
+    if dataset == ETF_DATASET:
+        _etf_arguments(query)
+    else:
+        _arguments(query.parameters.get("arguments_json"))
     if query.parameters.get("limit") not in (None, MAX_ROWS):
         raise ProviderError("openbb_arguments_unsupported")
     if query.required_semantics is not None or query.as_of is not None:
@@ -294,10 +306,83 @@ async def probe() -> dict:
     }
 
 
+def _etf_arguments(query: BusinessQuery) -> dict:
+    from .providers_external import arguments
+
+    data = arguments(query.parameters.get("arguments_json"))
+    params = data.get("params", {})
+    if (
+        set(data) != {"params"}
+        or set(params) != {"index", "fund", "page", "page_size"}
+        or not isinstance(params["index"], str)
+        or params["fund"] not in ETF_REFERENCES.get(params["index"], ())
+        or type(params["page"]) is not int
+        or not 1 <= params["page"] <= 9999
+        or type(params["page_size"]) is not int
+        or not 1 <= params["page_size"] <= 500
+    ):
+        raise ProviderError("openbb_arguments_unsupported")
+    return params
+
+
+def _etf_reference(params: dict, output) -> Result:
+    rows = []
+    if not isinstance(output.results, list) or len(output.results) > 10:
+        raise ProviderError("vendor_schema_invalid")
+    for holding in output.results:
+        weight = holding.weight
+        if (not holding.name and not holding.symbol) or (
+            weight is not None and (type(weight) not in (int, float) or not 0 <= weight <= 1)
+        ):
+            raise ProviderError("vendor_schema_invalid")
+        rows.append(
+            {
+                "fund": params["fund"],
+                "holding_symbol": holding.symbol,
+                "holding_name": holding.name,
+                "fund_weight": weight,
+                "weight_unit": "fraction",
+                "holdings_date": None,
+                "source": "nasdaq",
+                "view": "etf_reference",
+            }
+        )
+    size = params["page_size"]
+    offset = (params["page"] - 1) * size
+    page = rows[offset : offset + size]
+    return Result(
+        provider_id="openbb",
+        source_url="https://docs.openbb.co/python/reference/etf/holdings",
+        rows=page,
+        raw=[json.dumps(rows).encode()],
+        status="snapshot" if page else "empty",
+        pages_fetched=1,
+        provider_total=len(rows),
+        pagination_complete=offset + size >= len(rows),
+        fields={"fund_weight": {"type": "number", "unit": "fraction"}},
+        limitations=["ETF 持仓参考，最多十项，非指数成分或权重。持仓日期未知，禁止用于回测。"],
+        metadata={
+            **params,
+            "schema_version": "etf-reference-v1",
+            "openbb_provider": "nasdaq",
+            "openbb_dataset": ETF_DATASET,
+            "view": "etf_reference",
+            "complete_portfolio": False,
+            "historical_point_in_time": False,
+            "formal_backtest_eligible": False,
+            "has_more": offset + size < len(rows),
+            "total": len(rows),
+        },
+    )
+
+
 def invoke(query: BusinessQuery) -> Result:
     """Child-side execution; only fixed calls, no caller-provided expressions."""
     from openbb import obb
 
+    if query.parameters.get("dataset") == ETF_DATASET:
+        params = _etf_arguments(query)
+        return _etf_reference(params, obb.etf.holdings(params["fund"], provider="nasdaq"))
     inputs = _arguments(query.parameters.get("arguments_json"))
     symbol = inputs["symbol"]
     provider = inputs["provider"]
