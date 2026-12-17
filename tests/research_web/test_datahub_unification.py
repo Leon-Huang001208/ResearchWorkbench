@@ -473,7 +473,7 @@ def test_acceptance_all_7_domains_52_tools_and_fail_closed_execute(tmp_path):
         }
         assert {item["id"]: item["status"] for item in domains} == expected_domain_statuses
         all_tools = [tool["name"] for item in domains for tool in item["tools"]]
-        assert len(all_tools) == 47
+        assert len(all_tools) == 48
 
         for domain_id, tool_name in sample_by_domain.items():
             detail = client.get(f"/api/research/data/tools/{tool_name}")

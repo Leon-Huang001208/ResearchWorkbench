@@ -166,6 +166,14 @@ Research Bot 的请求模型和专用 HTTP 路由位于 `research_bot_models.py`
 九指数真实报价与原生 OHLCV，MarketService 保留独立缓存；评分和事件仍由原领域核验。
 模块边界与验收见[综合总览合同](research-web-market-dashboard.md)。
 
+## 港美资产检索、F5 与 F9（2026-12-17）
+
+以下路径相对 `app/research_web/`。
+
+- 搜索从 `asset_routes.py`、`asset_global_directory.py` 查市场分区和排序。国金证券分页见 `asset_gj_directory.py`，官方指数版本见 `asset_official_indices.py`。
+- 选源查 `datahub/task_contracts.py` 与 `datahub/broker.py`。个股档案、收盘、财报及腾讯日线查 `datahub/gjresearch_equities.py`、`datahub/providers_tencent_stock.py`。港指行情与成员分别查 `datahub/gjresearch_index_data.py`、`datahub/overseas_indices.py`。
+- 搜索候选、图表加载、财务投影分别查 `ui_frontend/src/asset-candidates.ts`、`ui/asset-datahub.mjs`、`ui_frontend/src/asset-f9-model.ts`。验证入口见 `tests/research_web/` 下的 `test_asset_directory.py`、`test_gjresearch_phase1.py`、`test_market_indices.py`、`test_global_market_indices.py` 及 `tests/javascript/research_web_asset_overseas_charts.test.mjs`（相对仓库根）。
+
 ## WeKnora 资料适配（2026-11-06）
 
 Host批准知识scope、原生query/read运行合同及0004可选源码资产分别显式路由L4；离线formal/current/API/store、runtime Node与补丁文本catalog分开，保留Constraints/Checks/MacBootstrap及Windows/Linux交接，未认证真实KB/模型或上游应用。
@@ -996,9 +1004,9 @@ Schema、工厂和消费者边界见 `docs/research-web-maintenance-job-identity
 
 身份桥在 `multiuser/fingpt.py`，壳接线在 `ui/fingpt-workspace.mjs`；WeKnora 原生事件和页面直接使用，Claw 不切内核。代理配置适配沿既有 `integrations/weknora/`，历史精确删除沿 `fingpt_retirement.py` 和原 `apply-reviewed` 停止阶段。新增三个 focused Python 模块、原账号/知识库/MCP及相关升级入口回归，未知混入变更仍走完整 CI；同候选 Mac 安装检查两项新静态资源，真实部署另验。详见[登录、Cookie与清理](research-web-fingpt-workspace.md)。
 
-## DataHub 七域目录
+## DataHub 十域目录
 
-业务工具的域归属与四态可用性权威由 `app/research_web/datahub/domains.py` 与 `app/research_web/datahub/task_contracts.py` 持有（`mcp_facade/{domains,task_contracts}.py` 仅作兼容重导出）：七域为有序不可变对象，各自显式列出全量 52 个工具清单（含 `bond_data` 4 项与 `analytics_data` 1 项，`credential_required` 域状态由代码派生核验）。`task_contracts.py` 从该目录派生合同的域身份并校验工具归属唯一，`tools.py` 与 `server.py` 的 discovery 输出按域分组；`public_data.py` 持有公开宏观查询构建 helper。CI 选择器
+业务工具的域归属与四态可用性权威由 `app/research_web/datahub/domains.py` 与 `app/research_web/datahub/task_contracts.py` 持有（`mcp_facade/{domains,task_contracts}.py` 仅作兼容重导出）：十域共 48 个工具（含 `index_data` 5 项，`credential_required` 域状态由代码派生核验）。`task_contracts.py` 从该目录派生合同的域身份并校验工具归属唯一，`tools.py` 与 `server.py` 的 discovery 输出按域分组；`public_data.py` 持有公开宏观查询构建 helper。CI 选择器
 `scripts/mcp_datahub_ci.py` 只承载精确路径判断，分片入口与证据暂存保持原样。
 
 ## 壳层前端构建与第一阶段磨砂工作台（2026-11-30 至 2026-12-02，M1–M5）

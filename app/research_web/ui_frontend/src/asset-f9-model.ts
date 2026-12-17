@@ -242,6 +242,8 @@ export interface F9DataHubSnapshot {
   klineMeta?: { provider?: string; asOf?: string } | null;
   profile?: Record<string, any> | null;
   bondInfo?: Record<string, any> | null;
+  statements?: Record<string, { provider: string; rows: Array<Record<string, unknown>> }>;
+  indexMembers?: Array<Record<string, any>>;
   financials?: Array<Record<string, any>>;
   klineRows?: Array<Record<string, any>>;
   margin?: Array<Record<string, any>>;
@@ -363,7 +365,10 @@ export const RESONANCE_DIMS: readonly F9ResonanceDimDef[] = Object.freeze([
   { index: '07', id: 'macro_risk', title: '系统性风险', tag: '风险底线', factors: '60日最大回撤、20日年化波动与高位风险约束' },
 ]);
 
-export function tabsForAssetType(assetType = 'stock'): readonly F9TabDef[] {
+export function tabsForAssetType(assetType = 'stock', symbol = ''): readonly F9TabDef[] {
+  if (assetType === 'stock' && /\.(HK|US)$/.test(symbol)) {
+    return F9_TABS.filter((tab) => ['overview', 'financials', 'materials'].includes(tab.id));
+  }
   return F9_TABS_BY_TYPE[String(assetType || 'stock').toLowerCase()] || F9_TABS;
 }
 
@@ -512,8 +517,10 @@ export function filterFinancialRows(
 function marketStampFor(symbol: string, assetType = 'stock'): string {
   const upper = String(symbol || '').toUpperCase();
   if (assetType === 'index') {
+    if (upper.endsWith('.HI')) return 'HK INDEX';
+    if (upper.endsWith('.GI')) return 'US INDEX';
     if (['HSI', 'HSTECH', 'HSCEI'].includes(upper)) return 'HKEX HKD';
-    if (['DJI', 'NASDAQ', 'SP500'].includes(upper)) return 'US USD';
+    if (['DJI', 'NASDAQ', 'NDX', 'SP500'].includes(upper)) return 'US USD';
     if (upper.endsWith('.SH') || upper === 'SSE' || upper === 'CSI300') return 'SSE INDEX';
     if (upper.endsWith('.SZ') || upper === 'CHINEXT') return 'SZSE INDEX';
     if (upper.endsWith('.BJ')) return 'BSE INDEX';
@@ -527,8 +534,8 @@ function marketStampFor(symbol: string, assetType = 'stock'): string {
   if (upper.endsWith('.SH')) return 'SSE CNY';
   if (upper.endsWith('.SZ')) return 'SZSE CNY';
   if (upper.endsWith('.BJ')) return 'BSE CNY';
-  if (upper.endsWith('.HK')) return 'HKEX HKD';
-  if (upper.endsWith('.US')) return 'US USD';
+  if (upper.endsWith('.HK')) return 'HKEX';
+  if (upper.endsWith('.US')) return 'US';
   return '';
 }
 
@@ -942,7 +949,7 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
   } else if (assetType === 'stock') {
     if (latestFin) {
       pushStat('营业总收入', fmtAmount(latestFin.TOTAL_OPERATE_INCOME ?? latestFin.revenue));
-      pushStat('归母净利润', fmtAmount(latestFin.PARENT_NETPROFIT ?? latestFin.net_profit));
+      pushStat(latestFin.overseasAnnual ? '净利润' : '归母净利润', fmtAmount(latestFin.PARENT_NETPROFIT ?? latestFin.net_profit));
       pushStat('加权 ROE', fmtPct(latestFin.WEIGHTAVG_ROE ?? latestFin.roe));
       if (toNum(latestFin.GROSS_PROFIT_MARGIN ?? latestFin.gross_margin) !== null) {
         pushStat('毛利率', fmtPct(latestFin.GROSS_PROFIT_MARGIN ?? latestFin.gross_margin));
@@ -1046,10 +1053,11 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
       };
     });
 
+  const indexGap = assetType === 'index' && !klineRows.length ? dh?.errors?.kline : '';
   const introRaw = isFundLike
     ? [profile?.ORG_NAME, profile?.['业绩比较基准'] ? `业绩比较基准：${profile['业绩比较基准']}` : ''].filter(Boolean).join(' · ')
     : assetType === 'index'
-      ? `${name}（${symbol}）核心指数行情驾驶舱：支持 K 线技术分析、区间回撤统计与 AI 宏观/估值深研。`
+      ? `${name}（${symbol}） · ${indexGap || (klineRows.length ? '可查看历史走势和区间回撤。' : '暂无已核验的历史行情。')}`
       : String(profile?.ORG_PROFILE || '').replace(/\s+/g, ' ').trim();
   const intro = introRaw.length > 260 ? `${introRaw.slice(0, 260).trimEnd()}…` : introRaw;
 
@@ -1175,7 +1183,7 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
     change: changeNum !== null ? `${changeNum > 0 ? '+' : ''}${changeNum.toFixed(priceDecimals)}` : '',
     changePct: fmtSigned(changePctNum, '%'),
     tone,
-    marketStamp: marketStampFor(symbol, assetType),
+    marketStamp: /\.(HK|US)$/.test(symbol) ? `${marketStampFor(symbol, assetType)} ${quote?.currency || '币种待核'}` : marketStampFor(symbol, assetType),
     quoteDate: quoteDate !== '--' ? quoteDate : '',
     intro,
     operationsHighlights,
@@ -1194,7 +1202,7 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
       holdings: fundTopHoldings.length || null,
       distributions: fundDistributions.length || null,
     },
-    aiPrompts,
+    aiPrompts: indexGap ? [] : aiPrompts,
   };
 }
 
@@ -1352,14 +1360,16 @@ export function buildF9FinancialsChartOption(
   const p = { ...readF9ChartPalette(null), ...palette };
   const filtered = filterFinancialRows(rawRows, periodFilter).slice(0, 20);
   const sorted = [...filtered].reverse();
-  const labels = sorted.map((r) => shortPeriodLabel(r?.REPORTDATE || r?.report_date));
+  const labels = sorted.map((r) => r.overseasAnnual ? fmtDate(r.report_date) : shortPeriodLabel(r?.REPORTDATE || r?.report_date));
   const revs = sorted.map((r) => toNum(r?.TOTAL_OPERATE_INCOME ?? r?.revenue));
   const nps = sorted.map((r) => toNum(r?.PARENT_NETPROFIT ?? r?.net_profit));
   const roes = sorted.map((r) => toNum(r?.WEIGHTAVG_ROE ?? r?.roe));
   const maxMoney = Math.max(0, ...revs.map((v) => Math.abs(v || 0)), ...nps.map((v) => Math.abs(v || 0)));
   const useYi = maxMoney >= 1e8;
   const div = useYi ? 1e8 : 1e4;
-  const unit = useYi ? '亿元' : '万元';
+  const overseas = sorted.some((r) => r.overseasAnnual);
+  const profitLabel = overseas ? '净利润' : '归母净利润';
+  const unit = overseas ? (useYi ? '亿（原值）' : '万（原值）') : useYi ? '亿元' : '万元';
 
   return {
     backgroundColor: 'transparent',
@@ -1382,7 +1392,7 @@ export function buildF9FinancialsChartOption(
         return [
           `<strong>${escapeTooltipText(fmtDate(row?.REPORTDATE || row?.report_date))}</strong>`,
           `营业总收入：${escapeTooltipText(fmtAmount(rev))}`,
-          `归母净利润：${escapeTooltipText(fmtAmount(np))}`,
+          `${profitLabel}：${escapeTooltipText(fmtAmount(np))}`,
           `净利率：${margin}`,
           `加权 ROE：${escapeTooltipText(fmtPct(roe))}`,
         ].join('<br>');
@@ -1429,7 +1439,7 @@ export function buildF9FinancialsChartOption(
         data: revs.map((v) => (v !== null ? Number((v / div).toFixed(2)) : null)),
       },
       {
-        name: '归母净利润',
+        name: profitLabel,
         type: 'bar',
         yAxisIndex: 0,
         barMaxWidth: 16,

@@ -7,14 +7,14 @@
 | `mcp_registry` | `app/research_web/mcp_registry/`：只读维护第三方 MCP 市场与目录元数据（ETag、游标与非秘密缓存），**不安装进程**、**不持有运行态**、**不执行工具**。 |
 | `mcp_runtime` | `app/research_web/mcp_runtime/`：管理出站第三方 MCP 服务器的本机安装、沙箱化运行、会话级上游审批与工具执行（RWB 作为客户端调用外部 MCP 工具）。 |
 | `mcp_facade` | `app/research_web/mcp_facade/`：RWB 作为服务端的**入站 MCP（`/mcp`）协议外壳**，负责 OAuth 2.1/PKCE 鉴权与 `rwb_*` / DataHub 业务工具投影；数据工具契约权威位于 `app/research_web/datahub/`。 |
-| DataHub | `app/research_web/datahub/`：统一的数据能力目录（`catalog.py`）、7 域 52 工具契约（`domains.py` / `task_contracts.py`）、声明式选源路由（`broker.py`）与冻结快照执行层，为 HTTP API、入站 MCP、内部 DSH Agent 与 `./rwb data` CLI 四通道提供同一套业务契约。 |
+| DataHub | `app/research_web/datahub/`：统一的数据能力目录（`catalog.py`）、10 域 48 工具契约（`domains.py` / `task_contracts.py`）、声明式选源路由（`broker.py`）与冻结快照执行层，为 HTTP API、入站 MCP、内部 DSH Agent 与 `./rwb data` CLI 四通道提供同一套业务契约。 |
 | 上游金融 MCP（`ext_finance_mcp`） | RWB 作为客户端通过 `datahub/providers_finance_mcp.py` 调用的外部商业金融数据源，依赖账号级 Bearer 凭据，未配置时 fail-closed。 |
 
 ## 三套授权机制对比
 
 | 授权机制 | 作用对象与控制边界 | 典型载体 / 接口 |
 | --- | --- | --- |
-| **入站 MCP OAuth** | 约束外部客户端（如 Codex、WeKnora）经 `/mcp` 访问本账号的权限边界：主分级为 `rwb.read`（只读 4 项冻结材料工具）与 `rwb.data.configured`（全部 52 项 DataHub 业务工具 + `rwb_datahub_catalog` / `status` / `cancel`）；旧别名 `rwb.data.query` 仅保留已有授权兼容，不会静默升级为 `rwb.data.configured`。 | `/.well-known/oauth-*`、OAuth 同意页、`AuthorizationStore` |
+| **入站 MCP OAuth** | 约束外部客户端（如 Codex、WeKnora）经 `/mcp` 访问本账号的权限边界：主分级为 `rwb.read`（只读 4 项冻结材料工具）与 `rwb.data.configured`（全部 48 项 DataHub 业务工具 + `rwb_datahub_catalog` / `status` / `cancel`）；旧别名 `rwb.data.query` 仅保留已有授权兼容，不会静默升级为 `rwb.data.configured`。 | `/.well-known/oauth-*`、OAuth 同意页、`AuthorizationStore` |
 | **会话上游授权** | 约束单个研究会话内 Agent 对已安装的出站 MCP 工具或批准材料的会话级调用审批，由研究台用户在会话内显式批准或撤销。 | `POST /api/research/sessions/{sid}/mcp-authorizations` |
 | **DataHub 数据源凭据与就绪状态** | 约束本账号对各类外部数据供应商（`wind`、`tinysoft`、`ext_finance_mcp`、`mysql`、`openbb` 等）的配置、依赖与调用资格；通过 `callable` / `allowed` 与工具四态可用性（`available` / `credential_required` / `qa_only` / `planned`）反映。 | 设置 → 数据源、`GET /api/research/data/catalog`、系统凭据库 |
 
@@ -26,7 +26,7 @@
 | **Skill / 技能** | 产品内置 **85 项**研究方法包（含 **33 位**投资大师视角），规定任务输入、工具依赖与输出约定；**不同于**仓库 `.agents/skills/` 下的开发/Agent 工程技能。 |
 | **Workflow / 工作流** | 能力中心内置 **4 项**有序研究步骤模板（`kind="workflow"`），定义推荐阶段与关联 Skill，模板本身不代表步骤已执行。 |
 | **Method / 推理方法** | 能力中心内置 **10 项**结构化推理程序规范（`kind="method"`），由研究过程或策略政策显式绑定，可复制为普通 Skill 草稿。 |
-| **Tool / 数据工具** | 对外统一暴露的 **52 项** DataHub 七域业务工具契约（HTTP `/api/research/data/tools/*`、入站 MCP `/mcp`、内部 DSH Agent `runtime/public-data.mjs` 与 `./rwb data` CLI 四通道共用同一契约），以及仅面向入站 MCP 协议的 **7 项** `rwb_*` 配套工具（含 4 项 `rwb.read` 冻结读取与 3 项 `rwb_datahub_*` 控制工具）。 |
+| **Tool / 数据工具** | 对外统一暴露的 **48 项** DataHub 十域业务工具契约（HTTP `/api/research/data/tools/*`、入站 MCP `/mcp`、内部 DSH Agent `runtime/public-data.mjs` 与 `./rwb data` CLI 四通道共用同一契约），以及仅面向入站 MCP 协议的 **10 项** `rwb_*` 配套工具（含 4 项 `rwb.read` 冻结读取与 6 项 `rwb_datahub_*` 控制工具）。 |
 
 ## 产物、档案与数据层高频术语
 

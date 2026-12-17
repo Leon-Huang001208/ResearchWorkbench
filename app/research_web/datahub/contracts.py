@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from datetime import UTC, date, datetime
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
@@ -158,7 +159,7 @@ CAPABILITY_PARAMETERS = {
         "fields",
         "assets",
     },
-    "financials": {"asset", "statements", "periods", "question", "lang"},
+    "financials": {"asset", "statements", "period", "periods", "question", "lang"},
     "market_activity": {
         "asset",
         "dataset",
@@ -517,6 +518,30 @@ class InternalBusinessQuery(BaseModel):
     query: BusinessQuery
 
 
+_US_STOCK_ASSET = re.compile(r"^((?=[A-Z0-9.\-]{1,16}\.US$)[A-Z][A-Z0-9]*(?:[.\-][A-Z0-9]+)*)\.US$")
+_HK_STOCK_ASSET = re.compile(r"^([0-9]{1,5})\.HK$", re.IGNORECASE)
+
+
+def hk_stock_symbol(value: str) -> str | None:
+    """Recognize canonical Hong Kong equity symbols (e.g. 00700.HK)."""
+    match = _HK_STOCK_ASSET.fullmatch(value.strip()) if isinstance(value, str) else None
+    if match is None or not int(match.group(1)):
+        return None
+    return f"{match.group(1).zfill(5)}.HK"
+
+
+def us_stock_symbol(value: str) -> str | None:
+    """Return bare US ticker when asset uses explicit ``.US`` suffix, else None."""
+    if not isinstance(value, str):
+        return None
+    match = _US_STOCK_ASSET.fullmatch(value)
+    return match.group(1) if match else None
+
+
+def foreign_equity(target: str) -> str | None:
+    return hk_stock_symbol(target) or (target if us_stock_symbol(target) else None)
+
+
 def stock_kline_query(
     asset: str,
     start_date: str,
@@ -532,12 +557,20 @@ def stock_kline_query(
     try:
         if adjustment not in {"none", "qfq", "hfq"}:
             raise ValueError("invalid_adjustment")
-        if cn_stock_identity(asset) != asset:
+        foreign = foreign_equity(asset)
+        if foreign:
+            if adjustment != "none":
+                raise ValueError("unsupported_overseas_adjustment")
+            asset = foreign
+        elif cn_stock_identity(asset) != asset:
             raise ValueError("invalid_asset")
         start, end = date.fromisoformat(start_date), date.fromisoformat(end_date)
         if start.isoformat() != start_date or end.isoformat() != end_date or start > end:
             raise ValueError("invalid_date_range")
-        today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        zone = "Asia/Shanghai"
+        if foreign:
+            zone = "Asia/Hong_Kong" if asset.endswith(".HK") else "America/New_York"
+        today = datetime.now(ZoneInfo(zone)).date()
         if end > today:
             raise ValueError("future_provider_date")
         if end == today:
@@ -554,7 +587,8 @@ def stock_kline_query(
         capability="market_bars",
         source=source,
         refresh=refresh,
-        required_semantics=RAW_STOCK_SEMANTICS if adjustment == "none" else None,
+        allow_fallback=bool(foreign and source == "auto"),
+        required_semantics=RAW_STOCK_SEMANTICS if not foreign and adjustment == "none" else None,
         parameters={
             "asset": asset,
             "asset_type": "stock",
@@ -590,10 +624,20 @@ def stock_quote_query(
         if len(set(requested)) != len(requested):
             raise ValueError("invalid_asset")
         identities = []
+        markets = set()
         for asset in requested:
-            if not isinstance(asset, str) or cn_stock_identity(asset) != asset:
-                raise ValueError("invalid_asset")
-            identities.append(asset)
+            if overseas := foreign_equity(asset):
+                identities.append(overseas)
+                markets.add(overseas[-2:])
+            else:
+                if not isinstance(asset, str) or cn_stock_identity(asset) != asset:
+                    raise ValueError("invalid_asset")
+                identities.append(asset)
+                markets.add("CN")
+        if len(markets) != 1 or len(set(identities)) != len(identities):
+            raise ValueError("invalid_asset")
+        if source == "auto" and "CN" not in markets:
+            source = "ext_gjresearch"
         selected = list(fields) if fields is not None else ["price"]
         if not selected or any(field not in STOCK_QUOTE_FIELDS for field in selected):
             raise ValueError("invalid_quote_field")

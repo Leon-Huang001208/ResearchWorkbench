@@ -190,17 +190,21 @@ test('same-asset tab route is handled before full-page reset and never scrolls a
 
 async function buildBridgeSandbox({ assetDataHub, personalState, getState, assetChart }) {
   const bridge = await readFile(new URL('../../app/research_web/ui/asset-page-bridge.mjs', import.meta.url), 'utf8');
-  const functions = bridge.slice(bridge.indexOf('function activeDataHubSnapshot()'), bridge.indexOf('function setMetricsDrawer('));
-  const { cleanSecurityName = (v) => String(v ?? '').trim(), normalizeAssetSymbol, detectAssetType, lookupCatalogAsset } = await import('../../app/research_web/ui/asset-datahub.mjs');
+  const { overseasMarket } = await import('../../app/research_web/ui/asset-format.mjs');
+  const helpers = bridge.slice(bridge.indexOf('function chartAdjustment('), bridge.indexOf('function buildTerminalQuote('));
+  const functions = helpers + bridge.slice(bridge.indexOf('function activeDataHubSnapshot()'), bridge.indexOf('function setMetricsDrawer('));
+  const { cleanSecurityName = (v) => String(v ?? '').trim(), normalizeAssetSymbol, detectAssetType, lookupCatalogAsset, isCnEquitySymbol } = await import('../../app/research_web/ui/asset-datahub.mjs');
   const toNum = (v) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
   return new Function(
-    'assetDataHub', 'personalState', 'getState', 'assetChart', 'cleanSecurityName', 'normalizeAssetSymbol', 'detectAssetType', 'lookupCatalogAsset', 'appendLiveQuoteBar', 'toNum', 'computeEightMonthVisibleBars', 'enrichBarsForChips', 'deriveShareBasis', 'buildTerminalQuote',
+    'assetDataHub', 'personalState', 'getState', 'assetChart', 'overseasMarket', 'isCnEquitySymbol', 'cleanSecurityName', 'normalizeAssetSymbol', 'detectAssetType', 'lookupCatalogAsset', 'appendLiveQuoteBar', 'toNum', 'computeEightMonthVisibleBars', 'enrichBarsForChips', 'deriveShareBasis', 'buildTerminalQuote',
     `const emptyAssetHistory = Object.freeze([]); let configuredAssetHistory = null; let configuredAssetSignature = ''; let eventMarkersEnabled = false; const klineOverlays = { volume_anomaly: false, platform_breakout: false, chanlun_stroke: false, morphology: false, event_markers: false }; ${functions}; return { metadata: terminalMetadata, configure: configureTerminal };`,
   )(
     assetDataHub,
     personalState,
     getState,
     assetChart,
+    overseasMarket,
+    isCnEquitySymbol,
     cleanSecurityName,
     normalizeAssetSymbol,
     detectAssetType,

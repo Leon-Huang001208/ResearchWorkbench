@@ -15,6 +15,7 @@ from .contracts import BusinessQuery
 from .providers import ProviderError, cn_stock_identity
 from .providers_akshare import validate_supported_query
 from .providers_baostock import validate_supported_query as validate_baostock_query
+from .providers_tencent_stock import supports as overseas_daily
 from .providers_wind import SNAPSHOT_INPUT_FIELDS
 from .providers_wind import validate_supported_query as validate_wind_query
 from .providers_wind_api import WindAPIQuery
@@ -69,6 +70,9 @@ DIRECT_CAPABILITY_ROUTES: dict[str, frozenset[str]] = {
     "ext_finance_mcp": frozenset({"market_bars", "risk_metrics", "bond_data"}),
     "ext_gjresearch": frozenset(
         {
+            "search_assets",
+            "market_snapshot",
+            "company_profile",
             "market_bars",
             "index_data",
             "financials",
@@ -260,7 +264,17 @@ def resolve(
     bindings = [
         binding for binding in catalog["bindings"] if binding["capability_id"] == query.capability
     ]
-    if query.capability == "financials":
+    if query.capability == "trading_calendar" and query.parameters.get("market") in {"HK", "US"}:
+        raise StoreError(
+            "港美交易所日历尚未核验，不能套用境内交易日", "overseas_calendar_unverified", 422
+        )
+    asset = query.parameters.get("asset")
+    hk_financials = (
+        query.capability == "financials" and isinstance(asset, str) and asset.endswith(".HK")
+    )
+    if hk_financials:
+        bindings = [b for b in bindings if b["source_id"] == "ext_gjresearch"]
+    elif query.capability == "financials":
         statements = query.parameters.get("statements")
         if isinstance(statements, list) and len(statements) == 1:
             required_dataset = FINANCIAL_DATASET_FILTERS.get(statements[0])
@@ -295,7 +309,13 @@ def resolve(
             raise StoreError("指定来源不属于外部数据源目录")
         readiness = sources[selected]["readiness"]
         if (
-            selected == "ext_finance_mcp"
+            (
+                selected == "ext_finance_mcp"
+                or (
+                    selected == "ext_gjresearch"
+                    and query.parameters.get("dataset") == "index_constituents"
+                )
+            )
             and not storage_read
             and (
                 not readiness["configured"]
@@ -340,6 +360,16 @@ def resolve(
         ):
             ordered = [sid for sid in ordered if sid != "wind"] + ["wind"]
 
+    overseas = query.capability == "market_bars" and overseas_daily(query.parameters)
+    if overseas and query.source == "auto":
+        ordered = [sid for sid in ("ext_gjresearch", "global_indices") if sid in ordered]
+    elif overseas:
+        ordered = [query.source]
+    if (
+        query.capability in {"company_profile", "search_assets", "market_snapshot", "index_data"}
+        and query.source != "ext_gjresearch"
+    ):
+        ordered = [sid for sid in ordered if sid != "ext_gjresearch"]
     attempts = []
     selected = None
     unsupported_code: str | None = None
@@ -381,7 +411,10 @@ def resolve(
             # a canonical merge proof exists, runtime failover is raw daily stock
             # data only; historical adjusted blocks use the warehouse contract.
             reviewed_raw_bars = (
-                source_id in RAW_DAILY_BAR_EQUIVALENT_SOURCES
+                (
+                    source_id in RAW_DAILY_BAR_EQUIVALENT_SOURCES
+                    or (overseas and source_id in {"global_indices", "ext_gjresearch"})
+                )
                 and query.capability == "market_bars"
                 and query.parameters.get("asset_type") == "stock"
                 and query.parameters.get("adjustment") == "none"
@@ -501,6 +534,7 @@ def resolve(
                     dataset
                     in {"price_indicators", "basicinfo", "technicals", "boards", "flows", "members"}
                     and source_id not in {"eastmoney_market", "wind"}
+                    and not (source_id == "ext_gjresearch" and dataset == "basicinfo")
                 )
                 or (
                     source_id == "eastmoney_market"
@@ -515,6 +549,7 @@ def resolve(
             and query.capability == "market_bars"
             and source_id == "global_indices"
             and query.parameters.get("asset_type") != "index"
+            and not overseas
         ):
             reason = "data_not_equivalent"
         if (

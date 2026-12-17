@@ -1,0 +1,81 @@
+# 港美股补源审计
+
+2026-12-17 约 17:42–17:48（北京时间）在 macOS、RWB `77516053` 抽样。核对范围为独立 Wind MCP、已有 OpenBB SDK、公开 HTTP 响应和项目查询合同。未验收常驻实例、DataHub 标准路由、页面、全市场覆盖或再分发权。查询入口见[数据源清单](DATA_SOURCES.md)和[数据中心说明](research-web-datahub.md)。
+
+**接入建议**　行情按市场、证券和交易所当地日期核对。Wind 财务曾命中错误发行人，Yahoo 重查失败，OpenBB 与 SEC 的金额量级不同。返回非空、代码相似或末价一致均不足以判断数据可直接替换。显式指定来源时保留该源错误，自动选择时记录实际来源、截止日、复权口径和切换原因。
+
+## 工作树 DataHub 补测（2026-12-17）
+
+以下复核经过 `business_query`、`broker.resolve` 和 `providers.fetch`，与前述独立工具抽样分开记录。未覆盖常驻账号、HTTP 或浏览器全流程。
+
+- 12 月 10 至 16 日不复权日线，国金 `00700.HK`、`09988.HK`、`89988.HK` 各 5 行，`AAPL.US`、`NVDA.US`、`BABA.US` 各 4 行。国金非空结果仍可能落后，需检查最后交易日。同期腾讯六只样本见[数据源清单](DATA_SOURCES.md#港美股交叉核验2026-12-17macos)。
+- 腾讯控股 `00700.HK` 在国金取最近两期年度利润表、资产负债表、现金流量表、指标，分别返回 5、10、5、2 行，币种 CNY。`periods` 限报告期数，同期可有多个记录，不能将行数当作年度数。
+- 苹果年、季利润表首次调用均出现 `ProviderError`。随后使用 OpenBB Nasdaq 分别取年度、季度的 `income_statement`、`balance_sheet`、`cash_flow`、`indicators` 各两期，苹果 8 组均返回 2 行。`BABA.US` 有 5 组返回 2 行，年度利润表、年度指标与季度现金流量表出现 `deadline`。缺项保留，不能用零补齐。金额与比率仍按下文原值限制解释。
+
+## Wind MCP
+
+使用 `stock_data` 专项工具。港股输入 `00700.HK`，美股输入 `AAPL.O`。结果仅证明当次工具权限，不能推断 Wind Excel、实时等级或其他账号可用。
+
+| 查询 | 港股 | 美股 |
+| --- | --- | --- |
+| `search_stocks` 各市场市值排名第一 | `1398.HK` 工商银行，市值币种 HKD | `AAPL.O` 苹果，USD |
+| `get_stock_price_indicators` 最新成交价 | `0700.HK` 342.000 港币 | `AAPL.O` 326.570 美元 |
+| `get_stock_kline` 20261216，`period=1,count=2` | 2 行，09:30、09:31（+08:00），MATCH 均为 340.600 | 2 行，09:30、09:31（−05:00），MATCH 为 325.085、324.660 |
+| 同工具 20261210 至 20261216，`period=10` | 5 行，首末 MATCH 为 349.400、342.400 | 5 行，首末 MATCH 为 341.430、326.570 |
+| `get_stock_fundamentals` 2025 财年净利润 | `港股腾讯控股（0700.HK）2025财年净利润` 返回腾讯控股 2248.42 亿元 | `AAPL.O 2025财年净利润` 返回苹果 1120.1 亿元 |
+
+- **反例**　`00700.HK 2025财年净利润` 返回 `H00700.HK` 富元控股、值为 null，工具未报错。不得去除字母前缀后强行匹配。应校验市场、返回代码和发行人，错配拒收。两份财务响应只标“亿元”，未凭上市地推断币种。
+- 快照未附成交时间。K 线提供 TIME、OPEN、MATCH、HIGH、LOW、TURNOVER、VOLUME、CHANGEHANDRATE、AVPRICE，价格等为字符串。合约默认前复权，未验证除权日、全日分钟覆盖或盘前盘后。筛选仅验证返回结构与单条样本。
+
+## 日线复核与交易日
+
+[Yahoo Chart](https://query1.finance.yahoo.com/v8/finance/chart/AAPL?range=1mo&interval=1d) 使用 `range=1mo&interval=1d`，按 `meta.exchangeTimezoneName` 换算时间戳，抽取 `indicators.quote.close` 并四舍五入。2026-12-10 至 16 日两地对拍日期为 10、11、14、15、16 日，12、13 日为周末。
+
+| Yahoo 代码 | 时区与币种 | 按上述日期排列的收盘值 | 本次近端末日 |
+| --- | --- | --- | --- |
+| 0700.HK | Asia/Hong_Kong，HKD | 349.4、347.2、351.2、345.4、342.4 | 12-17，342.0 |
+| 9988.HK | Asia/Hong_Kong，HKD | 85.3、84.4、85.2、83.75、82.1 | 12-17，82.0 |
+| AAPL | America/New_York，USD | 341.43、338.65、332.67、327.68、326.57 | 12-16，326.57 |
+| BABA | America/New_York，USD | 85.29、87.22、85.35、82.9、82.92 | 12-16，82.92 |
+
+首轮四只均有五日数据，重查四只均遇 HTTPError，另测 NVDA 遇 URLError，未取得可核对序列。未验证 Yahoo 基本面、长期稳定性、复权算法及使用许可。港股五位内部代码与上表四位代码需逐源映射。
+
+- [香港交易所日历](https://www.hkex.com.hk/news/hkex-calendar?sc_lang=en) 明列 2026-12-24 半日市、下午休市。日历中另有互联互通、衍生品事件，不能仅按日期合并。全天事件的 23:59 不能用作交易收市时间。
+- [NYSE 交易安排](https://www.nyse.com/trade/hours-calendars) 明列 2026-11-26 感恩节休市，11-27 股票 13:00 提前收市，北京时间 11-28 02:00，交易日仍为 11-27。期权另有时间。
+- 用 Python `zoneinfo` 将纽约常规 16:00 转为上海时间。2026-03-06、03-09、10-30、11-02 分别落在次日 05:00、04:00、04:00、05:00。此为夏令时换算样本，未验证临时停市或证券停牌。抽样时香港已收市，纽约常规时段尚未开市。
+
+## 发行人、披露与 ADS
+
+[港交所证券搜索](https://www1.hkexnews.hk/search/prefix.do?callback=callback&lang=EN&type=A&name=09988&market=SEHK) 返回 `09988`、`BABA-W`、stockId `1000015694`。以此 ID 查标题得到 2019-11-15 GLOBAL OFFERING 和 [2026-05-20 海外监管公告](https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0520/2026052001340.pdf)（后者仅核目录）。[招股书](https://www1.hkexnews.hk/listedco/listconews/sehk/2019/1115/2019111500039.pdf) 封面及检索词 `Effective on July 30, 2019` 对应附注明确 NYSE 代码 BABA，2019-07-30 普通股一拆八，同时调整为 **1 ADS 对应 8 股普通股**。不向此前回填该比例。`BABA.US` 和 `09988.HK` 关联同一发行人，分别保留证券、报价币种、交易日和每股分母。同期间同币种下由每普通股收益换算每 ADS 收益乘 8，已按 ADS 披露的数值不得再次换算。未核验此后完整公司行动链。
+
+SEC `submissions` 首轮两家 HTTP 403，按项目公开请求合同复核后两家均返回申报索引。以下按 accession 与 `companyfacts` 的 `us-gaap.Assets.units.USD` 核对。三份 Archives 主文档请求均为 HTTP 403，仅确认索引及结构化事实。
+
+| 发行人及事实入口 | 表单及 accession | 期末 | 申报日 | 资产 USD |
+| --- | --- | --- | --- | ---: |
+| [Apple](https://data.sec.gov/api/xbrl/companyfacts/CIK0000320193.json) | 10-K `0000320193-26-000026` | 2026-09-26 | 2026-11-03 | 404548000000 |
+| Apple | 10-Q `0000320193-26-000020` | 2026-06-27 | 2026-07-31 | 383266000000 |
+| [Alibaba](https://data.sec.gov/api/xbrl/companyfacts/CIK0001577552.json) | 20-F `0001193125-26-231755` | 2026-03-31 | 2026-05-20 | 276830000000 |
+
+Apple 10-Q 单季收入 `RevenueFromContractWithCustomerExcludingAssessedTax` 为 109417000000 USD（03-29 至 06-27）。Alibaba 同标签的 20-F USD 过滤为空，不能填零。财务去重需保留 CIK、表单、accession、期间、单位和申报时点。历史查询只纳入当时已公开版本，不能按期末预见申报或重述。
+
+## OpenBB 与 SEC 对拍
+
+使用已有独立解释器，按[项目固定调用](../app/research_web/datahub/providers_openbb.py)直接调用 SDK。当前 shell 未设置 `RWB_OPENBB_PYTHON`，未检查常驻服务环境。AAPL `equity.price.historical` 指定 2026-12-10 至 16 日，Nasdaq 五行日期与上表一致，首日 OHLC 为 348.20、351.78、340.87、341.43，量 40289250，末收 326.57。Cboe 同参抛 `OpenBBError`，本次未定位 HTTP 状态。未做隐式切源。
+
+首轮串行调用在返回年度利润表后长时间未完成，已停止。其余七组分别以独立进程复测成功。Nasdaq `equity.fundamental` 指定 AAPL、`limit=2`，四项 `annual` 均返回 2026-09-26 和 2025-09-27，`quarter` 均返回 2026-09-26 和 2026-06-27。以下为最新一期 SDK 原值。
+
+| 方法 | 字段 | 年度 | 季度 |
+| --- | --- | ---: | ---: |
+| income | revenue | 478834000 | 114477000 |
+| balance | cash_and_cash_equivalents | 36305000 | 36305000 |
+| cash | net_income | 132175000 | 30711000 |
+| ratios | current_ratio | 102.31998 | 102.31998 |
+
+苹果同年度 SEC 收入 478834000000 USD、净利润 132175000000 USD，均为表中对应原值的 1000 倍。此倍数只核对了两个字段。不能统一乘 1000 或将比率直接标百分比。SDK 未明确声明币种、金额单位与公告时点。季度末 09-26 对应财年末，不能据此生成独立 10-Q。未核实衍生季度算法及重述历史，暂不用于时点回测。
+
+## 华源、业绩会与财经日历
+
+- **华源仅核合同**　[当前工具路由](../app/research_web/datahub/task_contracts.py) 使用 `quant_factor_data.get_quant_portfolios_signals`，传 `{"view":"ai_scores","model":"score_hk","limit":2}`，固定 MySQL 且禁止回退。旧清单的 `get_ai_alpha_scores` 名称与该基线有差异。[查询实现](../app/research_web/datahub/providers_quant_mysql.py) 未指定日期时先取 `MAX(TRADE_DT)`，按 `FACTOR_VALUE` 排序，证券字段为 `S_INFO_WINDCODE`。本会话没有可直接调用的已授权量化工具，未接触数据库凭据，实表 NOT_RUN。代码位数、最新日、覆盖、入库时间及美股模型均未证实。不可把预测分值当行情或当日已知信号。
+- **纪要**　按[公开纪要路由](../app/research_web/datahub/providers_public_phase2.py) 去掉市场后缀并转小写。[AAPL 列表](https://stockanalysis.com/stocks/aapl/transcripts/) 返回 Apple 标题与 `702819-q4-2026` 链接，详情 HTTP 403。BABA 列表 HTTP 404，09988 列表 HTTP 403。仅证明苹果有目录，未取得正文，不能从美股路径推断港股覆盖。
+- **财报排期**　按[财经日历](../app/research_web/calendar_sources.py) 的 [百度接口](https://finance.pae.baidu.com/api/financecalendar?start_date=2026-12-10&end_date=2026-12-16&market=us&cate=report_time) 传 `cate=report_time`、`market=us` 或 `hk`，2026-12-10 至 16 日均返回 7 个日期块，含空列表。美股 12-10 有 COST 开市客“美东时间发布2027年一季报”，港股 12-11 有 02245 力勤资源。日期块数不能作公司数，排期不能作实际发布时间。Nasdaq 12-16 earnings 日历请求 15 秒超时。[Trading Economics](https://tradingeconomics.com/calendar) 返回 Economic Calendar 标题，仅验证页面可达。宏观日历、财报预计日、交易日及正式申报日应分开保存。
+- 同日 18:22 单独复测 BABA 年度利润表、年度指标和季度现金流，均返回 `openbb snapshot` 两期。保留首轮三次超时记录，单次复测不证明持续可用。

@@ -1,10 +1,14 @@
 """Index-set versioning must not contaminate the legacy fixed12 cache contract."""
 
 import asyncio
+import json
 
 import httpx
 import pytest
 
+from app.research_web.datahub import overseas_indices as oi
+from app.research_web.datahub.contracts import BusinessQuery
+from app.research_web.datahub.providers import ProviderError, Result
 from app.research_web.datahub.providers_market import (
     MarketProvider,
     MarketProviderError,
@@ -98,3 +102,153 @@ async def test_daily_source_success_and_cross_vendor_mismatch(previous, accepted
     else:
         assert row["daily_history_status"] == "unavailable"
         assert "daily_source" not in row
+
+
+# Offline checks for official denominators and the GJ external_data adapter.
+def test_official_denominators_are_not_provider_counts():
+    assert oi.index_coverage(None, {})["status"] == "unknown"
+    rows = [
+        {"Symbol": s, "Asset Type": "EQ", "Entitlement": "U.S. Classic (NASDAQ / PHLX)"}
+        for s in ["COMP", "NDX", "XNDX"]
+    ]
+    selected = oi.nasdaq_classic_rows([*rows, {**rows[0], "Asset Type": "FI"}])
+    report = oi.index_coverage(
+        [r["Symbol"] for r in selected], {"COMP": "NASDAQ"}, daily=["NASDAQ"]
+    )
+    assert report["baseline"] == 3
+    assert report["missing"]["daily"] == ["NDX", "XNDX"]
+    conflict = oi.index_coverage(["COMP", "NDX"], {"COMP": "NASDAQ", "NDX": "NASDAQ"})
+    assert conflict["conflicts"] == ["COMP", "NDX"]
+    assert not conflict["counts"]["mapped"]
+
+
+def test_hsi_names_are_candidates_not_evidence():
+    row = {
+        "regionId": "hongkong",
+        "indexCode": "00011.00",
+        "indexName": "Composite",
+        "indexType": "PI",
+    }
+    tri = dict(row, indexCode="12000.00", indexName="Total", indexType="TRI_Grs")
+    native = {
+        "PUBLISHER": "恒生指数有限公司",
+        "EXPIRE_DATE": None,
+        "INDEX_NAME_EN": "Total",
+        "INDEX_CODE": "x",
+    }
+    report = oi.hsi_catalog_comparison(
+        [row, tri, dict(row, regionId="cross")], [native], ["hiHSCI"]
+    )
+    assert report["verified"]["missing"]["mapped"] == ["12000.00"]
+    assert report["candidate_codes"] == {"12000.00": "x"}
+    assert report["exact_name_candidates"]["counts"]["daily"] == 0
+
+
+def test_index_identity_and_current_query_protocol():
+    assert oi.gj_index_code("HKEXAI.HI") == "hkHKEXAI"
+    assert oi.gj_index_code("HSTECHT.HI") != oi.gj_index_code("HSTECH")
+    assert "EXPIRE_DATE" in oi.gj_index_catalog_args()["fields"]
+    args = oi.gj_index_daily_args("HSCI.HI", "2026-12-10", "20261216")
+    assert args["table"] == "hk_eq_idx_daily_price" and "action" not in args
+    assert [x["value"] for x in args["filters"]] == ["hiHSCI", "20261210", "20261216"]
+    assert "CURRENCY_CODE" in args["fields"]
+    for invalid in ("NDX.GI", "IXIC", "AAPL.US", "HSI.HK", "hiFAKE"):
+        with pytest.raises(ProviderError):
+            oi.gj_index_code(invalid)
+    with pytest.raises(ProviderError, match="ambiguous"):
+        oi.gj_index_code("HSCI.HI", [{"SYMBOL_CODE": "hsci", "INDEX_CODE": "other"}])
+    with pytest.raises(ProviderError, match="date_invalid"):
+        oi.gj_index_daily_args("HSI", "20260230", "20261216")
+
+
+def request(**args):
+    return BusinessQuery(
+        capability="external_data",
+        source="ext_gjresearch",
+        parameters={
+            "dataset": "index_constituents",
+            "arguments_json": json.dumps({"index": "HSCI.HI", **args}),
+            "limit": 1,
+        },
+    )
+
+
+def sample(*stocks):
+    rows = [
+        {
+            "INDEX_CODE": "hiHSCI",
+            "CON_STOCK_CODE": s,
+            "CON_IN_DATE": "20110307",
+            "CON_OUT_DATE": "20270106",
+            "CSIGN": "1",
+            "UPDATE_TIME": "2026-11-24",
+        }
+        for s in stocks
+    ]
+    return Result(rows=rows, pagination_complete=True, status="snapshot", provider_total=len(rows))
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"page": True},
+        {"page_size": 2},
+        {"view": "weights"},
+        {"as_of": "20261216"},
+        {"index": "NDX.GI"},
+        {"table": "other"},
+    ],
+)
+async def test_rejects_unsupported_requests_before_read(monkeypatch, args):
+    monkeypatch.setattr(oi.gj, "fetch", lambda *a, **kw: pytest.fail("unexpected read"))
+    result = await oi.fetch_index_constituents(request(**args))
+    assert result.status == "failed" and not result.rows and result.limitations
+
+
+async def test_current_members_page_keeps_scheduled_exit(monkeypatch):
+    async def fake(query, **kwargs):
+        assert query.parameters["dataset"] == "data_query"
+        args = json.loads(query.parameters["arguments_json"])
+        assert args["table"] == "hk_eq_idx_index_constituent"
+        assert args["filters"][-1] == {"field": "CSIGN", "operator": "eq", "value": "1"}
+        return sample("hk1788", "hk0700")
+
+    monkeypatch.setattr(oi.gj, "fetch", fake)
+    first = await oi.fetch_index_constituents(request(page=1))
+    second = await oi.fetch_index_constituents(request(page=2))
+    assert first.rows[0]["asset"] == "00700.HK" and first.metadata["has_more"]
+    assert second.pagination_complete and second.provider_total == 2
+    row = second.rows[0]
+    assert row["asset"] == "01788.HK" and row["weight"] is None and row["current"]
+    assert row["effective_to"] == "2027-01-06" and row["data_date"] == "2026-11-24"
+
+
+async def test_catalog_lookup_and_interval_history(monkeypatch):
+    async def fake(query, **kwargs):
+        args = json.loads(query.parameters["arguments_json"])
+        if args["table"] == "hk_eq_idx_description":
+            return Result(
+                status="snapshot",
+                pagination_complete=True,
+                rows=[{"SYMBOL_CODE": "h20437", "INDEX_CODE": "csih20437"}],
+            )
+        assert args["filters"] == [{"field": "INDEX_CODE", "operator": "eq", "value": "csih20437"}]
+        result = sample("sh600000")
+        result.rows[0].update(INDEX_CODE="csih20437", CSIGN="0", CON_OUT_DATE="20200101")
+        return result
+
+    monkeypatch.setattr(oi.gj, "fetch", fake)
+    result = await oi.fetch_index_constituents(request(index="H20437.HI", view="changes"))
+    assert result.rows[0]["source_asset"] == "sh600000" and result.rows[0]["asset"] is None
+    assert not result.rows[0]["current"]
+
+
+def test_mismatches_and_truncation_fail_closed():
+    _, _, meta = oi.gj_index_constituents_call({"index": "HSCI.HI"})
+    wrong = sample("hk0700")
+    wrong.rows[0]["INDEX_CODE"] = "hiHSI"
+    partial = sample("hk1788")
+    partial.pagination_complete = False
+    for result in [wrong, partial, sample("hk0700", "hk00700")]:
+        with pytest.raises(ProviderError):
+            oi.normalize_index_constituents(result, meta)

@@ -171,17 +171,13 @@ class AssetWorkspace:
         self.block_lock = asyncio.Lock()
         self.closed = False
         self.watchlist_lock = self.store.write_lock
-        from .asset_directory import AssetDirectory
+        from .asset_global_directory import MarketDirectory
         from .asset_history_jobs import HistoryJobs
         from .asset_intraday import Intraday
         from .asset_minute_k import MinuteK
         from .watchlist_import import WatchlistImports
 
-        self.directory = AssetDirectory(
-            self.store.root,
-            loader=lambda: self.service.datahub.asset_directory(),
-            fingerprint=lambda: self.service.datahub.directory_fingerprint(),
-        )
+        self.directory = MarketDirectory(self.store.root, service)
         self.watchlist_imports = WatchlistImports(self)
         self.history_jobs = HistoryJobs(self)
         self.intraday = Intraday(self)
@@ -204,6 +200,16 @@ class AssetWorkspace:
         if interrupted:
             self.store.save()
             log.warning("asset_observation_interrupted_recovered")
+
+    def search_assets(self, q, limit=20, *, market="ALL", asset_type=None):
+        return self.directory.search(q, limit, market=market, asset_type=asset_type)
+
+    async def search_assets_ready(self, q, limit=20, *, market="ALL", asset_type=None):
+        result = self.search_assets(q, limit, market=market, asset_type=asset_type)
+        if result["status"] == "loading":
+            await self.directory.wait()
+            result = self.search_assets(q, limit, market=market, asset_type=asset_type)
+        return result
 
     def _mark_cancelled(self, row: dict) -> None:
         for block in row["blocks"].values():

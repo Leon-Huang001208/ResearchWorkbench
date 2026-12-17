@@ -8,7 +8,7 @@ export const MCP_SUBPAGES = [
   'stock','fund','index','bond','docs','economic','analytics','derivatives','industry-alt','quant-factor',
   'search-assets','get-trading-calendar','get-stock-quote','get-stock-kline','get-stock-profile','get-stock-financials','get-stock-holders-events','get-stock-flow-margin','get-stock-board','get-stock-consensus','get-stock-risk-metrics',
   'get-fund-quote','get-fund-kline','get-fund-detail',
-  'get-index-quote','get-index-kline','get-index-profile','get-industry-classification',
+  'get-index-quote','get-index-kline','get-index-profile','get-index-constituents','get-industry-classification',
   'get-bond-market-data','get-bond-basicinfo','get-bond-issuer-financials',
   'search-announcements','get-financial-news','get-intel-feed','search-research-reports','read-research-report','get-earnings-transcript','search-wechat-articles',
   'get-economic-series','get-economic-calendar','get-macro-allocation-signals',

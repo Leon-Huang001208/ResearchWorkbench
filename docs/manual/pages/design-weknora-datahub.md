@@ -1,8 +1,8 @@
-按需要查工具、选来源或理解执行链。本页聚焦当前统一 DataHub（HTTP API、MCP `/mcp`、内部 DSH Agent 与 `./rwb data` CLI 四通道共用七域 52 个 Wind 工具契约）与 `datahub-client.mjs` 前端数据客户端；判断当前实例可用性时，先核对账号授权和来源配置，再看实际工具发现或取数结果。
+按需要查工具、选来源或理解执行链。本页聚焦当前统一 DataHub（HTTP API、MCP `/mcp`、内部 DSH Agent 与 `./rwb data` CLI 四通道共用十域 48 个业务 工具契约）与 `datahub-client.mjs` 前端数据客户端；判断当前实例可用性时，先核对账号授权和来源配置，再看实际工具发现或取数结果。
 
 ## 工具目录与技能
 
-- [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-datahub-tools.html)按七个 Wind 业务域（`stock_data` 19、`fund_data` 11、`index_data` 7、`bond_data` 4、`financial_docs` 7、`economic_data` 3、`analytics_data` 1，共 52 个工具）组织，列出已发布工具的输入、返回、四态可用性、HTTP/MCP/DSH/`./rwb data` CLI 调用样例；跨域 MCP 协议配套工具 `rwb_*` 共 7 个（含 4 项只读材料读取与 3 项目录/状态/取消控制）。
+- [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-datahub-tools.html)按 10 个业务域组织 48 个工具，列出输入、返回、可用性与四通道调用样例。另有 10 个 `rwb_*` 协议工具，包含 4 项冻结读取和 6 项目录、执行与查询控制。
 - [连接 MCP 并发现已授权工具](../../../outputs/research-web-architecture/guide-mcp.html#发现当前授权的工具)说明如何取得当前令牌可见的目录。
 - [Skills（研究技能）](../../../outputs/research-web-architecture/reference-skills.html)和[使用技能](../../../outputs/research-web-architecture/guide-skills.html)说明工作流如何选用工具及需要哪些输入。
 

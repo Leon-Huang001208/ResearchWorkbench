@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "source": "docs/manual/pages/reference-datahub-tools.md",
-  "tool_count": 47,
+  "tool_count": 48,
   "tools": {
     "search_assets": {
-      "summary": "按名称、代码、交易所或板块检索沪深京股票身份与股票池，或按 asset_type='futures'/'options' 搜索期货与期权合约。",
-      "overview": "按名称、代码、交易所或板块检索沪深京股票身份与股票池，或按 asset_type='futures'/'options' 搜索期货与期权合约。",
+      "summary": "按名称或代码检索沪深京、港美股票及指数，交易所与板块筛选仅限境内股票池，或按 asset_type='futures'/'options' 搜索期货与期权合约。",
+      "overview": "按名称或代码检索沪深京、港美股票及指数，交易所与板块筛选仅限境内股票池，或按 asset_type='futures'/'options' 搜索期货与期权合约。",
       "parameters": [
         {
           "name": "request_id",
@@ -25,15 +25,15 @@
           "name": "asset_type",
           "type": "string",
           "required": "可选，默认 'stock'",
-          "constraint": "Literal['stock', 'futures', 'options', 'all']",
-          "description": "资产类别：stock（沪深京A股）、futures（期货合约）、options（期权合约）或 all。"
+          "constraint": "Literal['stock', 'index', 'futures', 'options', 'all']",
+          "description": "资产类别：stock（股票）、index（指数）、futures（期货合约）、options（期权合约）或 all。"
         },
         {
           "name": "market",
           "type": "string",
           "required": "可选，默认 'CN'",
-          "constraint": "Literal['CN']",
-          "description": "market 查询参数。"
+          "constraint": "Literal['CN', 'HK', 'US', 'ALL']",
+          "description": "默认 CN，港股 HK、美股 US，跨市场搜索传 ALL。"
         },
         {
           "name": "exchange",
@@ -119,7 +119,7 @@
           "priority": "4",
           "source_id": "ext_gjresearch",
           "credential": "需配置凭据（credential_required，api_key）",
-          "coverage": "通过 Streamable HTTP MCP 访问港股、中债与可转债、期货与期权衍生品、财联社历史新闻、国内研报全文及外资研报摘要。",
+          "coverage": "港美证券与指数目录，按市场和资产类型筛选",
           "fields": "见冻结快照 manifest.fields",
           "limitations": "未配置凭据时保持 fail-closed。"
         },
@@ -143,8 +143,8 @@
       "example": "{\n  \"name\": \"search_assets\",\n  \"arguments\": {\n    \"request_id\": \"search-assets-001\",\n    \"query\": \"贵州茅台\",\n    \"asset_type\": \"stock\"\n  }\n}"
     },
     "get_trading_calendar": {
-      "summary": "查询权威已发布的开市与休市日期，未知日历不能推断。",
-      "overview": "查询权威已发布的开市与休市日期，未知日历不能推断。",
+      "summary": "查询境内已发布的交易日历。港美交易日历尚未核验。",
+      "overview": "查询境内已发布的交易日历。港美交易日历尚未核验。",
       "parameters": [
         {
           "name": "request_id",
@@ -157,8 +157,8 @@
           "name": "market",
           "type": "string",
           "required": "可选，默认 'CN'",
-          "constraint": "Literal['CN']",
-          "description": "market 查询参数。"
+          "constraint": "Literal['CN', 'HK', 'US']",
+          "description": "HK、US 目前返回 overseas_calendar_unverified（422）。"
         },
         {
           "name": "start_date",
@@ -238,8 +238,8 @@
       "example": "{\n  \"name\": \"get_trading_calendar\",\n  \"arguments\": {\n    \"request_id\": \"trading-cal-001\",\n    \"market\": \"CN\",\n    \"start_date\": \"2026-01-01\",\n    \"end_date\": \"2026-01-31\"\n  }\n}"
     },
     "get_stock_quote": {
-      "summary": "获取沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。",
-      "overview": "获取沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。",
+      "summary": "获取港美股最近可得的收盘快照或沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。",
+      "overview": "获取港美股最近可得的收盘快照或沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。",
       "parameters": [
         {
           "name": "request_id",
@@ -253,7 +253,7 @@
           "type": "array",
           "required": "可选，默认 None",
           "constraint": "list[str] | None",
-          "description": "最多 20 只沪深股票代码。"
+          "description": "最多 20 只同市场股票。港美股限 snapshot，逐只核对 trade_date，realtime 为 false。"
         },
         {
           "name": "windcode",
@@ -371,6 +371,14 @@
         },
         {
           "priority": "3",
+          "source_id": "ext_gjresearch",
+          "credential": "需配置凭据（credential_required，api_key）",
+          "coverage": "港美个股最近可得收盘，非实时行情",
+          "fields": "见冻结快照 manifest.fields",
+          "limitations": "未配置凭据时保持 fail-closed。"
+        },
+        {
+          "priority": "4",
           "source_id": "ext_sina",
           "credential": "免凭据（available）",
           "coverage": "股票期货现货行情、黄金K线、基金估值、热点新闻",
@@ -378,7 +386,7 @@
           "limitations": "受上游公开源限频与口径约束。"
         },
         {
-          "priority": "4",
+          "priority": "5",
           "source_id": "tinysoft",
           "credential": "需配置凭据（credential_required，terminal）",
           "coverage": "已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。",
@@ -386,7 +394,7 @@
           "limitations": "未配置凭据时保持 fail-closed。"
         },
         {
-          "priority": "5",
+          "priority": "6",
           "source_id": "wind",
           "credential": "需配置凭据（credential_required，terminal）",
           "coverage": "专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。",
@@ -469,6 +477,13 @@
           "required": "可选，默认 'none'",
           "constraint": "Literal['none', 'qfq', 'hfq']",
           "description": "仅 history 使用：none 不复权 / qfq 前复权 / hfq 后复权。"
+        },
+        {
+          "name": "price_source",
+          "type": "string",
+          "required": "可选，默认 'auto'",
+          "constraint": "Literal['auto', 'ext_gjresearch', 'global_indices', 'nasdaq', 'cboe']",
+          "description": "港美股仅支持 history 不复权日线。自动按国金、腾讯顺序选源。指定来源不回退，nasdaq 和 cboe 仅限美股，经 OpenBB。"
         },
         {
           "name": "aftime",
@@ -554,7 +569,7 @@
           "priority": "4",
           "source_id": "ext_gjresearch",
           "credential": "需配置凭据（credential_required，api_key）",
-          "coverage": "通过 Streamable HTTP MCP 访问港股、中债与可转债、期货与期权衍生品、财联社历史新闻、国内研报全文及外资研报摘要。",
+          "coverage": "港美股不复权日线",
           "fields": "见冻结快照 manifest.fields",
           "limitations": "未配置凭据时保持 fail-closed。"
         },
@@ -576,14 +591,22 @@
         },
         {
           "priority": "7",
+          "source_id": "global_indices",
+          "credential": "免凭据",
+          "coverage": "腾讯港美个股不复权日线",
+          "fields": "开高低收及成交量",
+          "limitations": "报价延迟，成交量单位待核。"
+        },
+        {
+          "priority": "8",
           "source_id": "openbb",
-          "credential": "需配置凭据（credential_required，none）",
-          "coverage": "可选 SDK，独立解释器子进程执行；当前仅固定美股日线，经第三方 provider 转发。",
+          "credential": "需配置独立解释器",
+          "coverage": "可选 SDK，独立解释器子进程执行；提供美股日线、三表及财务比率。",
           "fields": "见冻结快照 manifest.fields",
           "limitations": "未配置凭据时保持 fail-closed。"
         },
         {
-          "priority": "8",
+          "priority": "9",
           "source_id": "tinysoft",
           "credential": "需配置凭据（credential_required，terminal）",
           "coverage": "已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。",
@@ -591,7 +614,7 @@
           "limitations": "未配置凭据时保持 fail-closed。"
         },
         {
-          "priority": "9",
+          "priority": "10",
           "source_id": "wind",
           "credential": "需配置凭据（credential_required，terminal）",
           "coverage": "专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。",
@@ -602,8 +625,8 @@
       "example": "{\n  \"name\": \"get_stock_kline\",\n  \"arguments\": {\n    \"request_id\": \"stock-kline-001\",\n    \"asset\": \"600519.SH\",\n    \"start_date\": \"2026-01-01\",\n    \"end_date\": \"2026-01-31\",\n    \"adjustment\": \"qfq\"\n  }\n}"
     },
     "get_stock_profile": {
-      "summary": "获取上市公司基本档案、上市板块与东财 F10 概况及经营要点。",
-      "overview": "获取上市公司基本档案、上市板块与东财 F10 概况及经营要点。",
+      "summary": "获取境内及港美上市公司档案，经营要点仅限境内。",
+      "overview": "获取境内及港美上市公司档案，经营要点仅限境内。",
       "parameters": [
         {
           "name": "request_id",
@@ -631,7 +654,7 @@
           "type": "string",
           "required": "可选，默认 'profile'",
           "constraint": "Literal['profile', 'operations']",
-          "description": "profile=东财 F10 公司概况；operations=经营要点。"
+          "description": "港美股仅支持 profile，走国金。境内可选东财 F10 概况与经营要点。"
         }
       ],
       "returns": [
@@ -668,6 +691,14 @@
           "coverage": "基金估值净值持仓、行情、财报、宏观发布、快讯、研报",
           "fields": "见冻结快照 manifest.fields",
           "limitations": "受上游公开源限频与口径约束。"
+        },
+        {
+          "priority": "2",
+          "source_id": "ext_gjresearch",
+          "credential": "需配置凭据（credential_required，api_key）",
+          "coverage": "港美上市公司基本资料",
+          "fields": "见冻结快照 manifest.fields",
+          "limitations": "未配置凭据时保持 fail-closed。"
         }
       ],
       "example": "{\n  \"name\": \"get_stock_profile\",\n  \"arguments\": {\n    \"request_id\": \"stock-profile-001\",\n    \"asset\": \"600519.SH\",\n    \"dataset\": \"profile\"\n  }\n}"
@@ -706,10 +737,10 @@
         },
         {
           "name": "periods",
-          "type": "integer | null",
+          "type": "array | integer | null",
           "required": "可选，默认 None",
           "constraint": "list[str] | int | None",
-          "description": "financial_highlights 禁传。"
+          "description": "港美股传 1 至 20 的整数，financial_highlights 禁传。"
         },
         {
           "name": "period",
@@ -723,7 +754,7 @@
           "type": "array",
           "required": "可选，默认 None",
           "constraint": "list[str] | None",
-          "description": "可选显式财务报表列表。"
+          "description": "港美股每次限一张表，仅 dataset=summary 时可显式传入。港股走国金，美股经 OpenBB 的 Nasdaq，建议明确指定 income_statement、balance_sheet、cash_flow 或 ratios。"
         },
         {
           "name": "page",
@@ -788,7 +819,7 @@
           "priority": "4",
           "source_id": "ext_gjresearch",
           "credential": "需配置凭据（credential_required，api_key）",
-          "coverage": "通过 Streamable HTTP MCP 访问港股、中债与可转债、期货与期权衍生品、财联社历史新闻、国内研报全文及外资研报摘要。",
+          "coverage": "港股三表和财务指标",
           "fields": "见冻结快照 manifest.fields",
           "limitations": "未配置凭据时保持 fail-closed。"
         },
@@ -803,8 +834,8 @@
         {
           "priority": "6",
           "source_id": "openbb",
-          "credential": "需配置凭据（credential_required，none）",
-          "coverage": "可选 SDK，独立解释器子进程执行；当前仅固定美股日线，经第三方 provider 转发。",
+          "credential": "需配置独立解释器",
+          "coverage": "可选 SDK，独立解释器子进程执行；提供美股日线、三表及财务比率。",
           "fields": "见冻结快照 manifest.fields",
           "limitations": "未配置凭据时保持 fail-closed。"
         },
@@ -1557,22 +1588,6 @@
         },
         {
           "priority": "5",
-          "source_id": "ext_gjresearch",
-          "credential": "需配置凭据（credential_required，api_key）",
-          "coverage": "通过 Streamable HTTP MCP 访问港股、中债与可转债、期货与期权衍生品、财联社历史新闻、国内研报全文及外资研报摘要。",
-          "fields": "见冻结快照 manifest.fields",
-          "limitations": "未配置凭据时保持 fail-closed。"
-        },
-        {
-          "priority": "6",
-          "source_id": "global_indices",
-          "credential": "免凭据（available）",
-          "coverage": "腾讯财经公开九大全球市场价格指数报价与不复权日线适配器。",
-          "fields": "见冻结快照 manifest.fields",
-          "limitations": "受上游公开源限频与口径约束。"
-        },
-        {
-          "priority": "7",
           "source_id": "tinysoft",
           "credential": "需配置凭据（credential_required，terminal）",
           "coverage": "已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。",
@@ -1580,7 +1595,7 @@
           "limitations": "未配置凭据时保持 fail-closed。"
         },
         {
-          "priority": "8",
+          "priority": "6",
           "source_id": "wind",
           "credential": "需配置凭据（credential_required，terminal）",
           "coverage": "专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。",
@@ -1712,7 +1727,7 @@
           "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "str | None",
-          "description": "沪深指数（000/93.SH、399.SZ）或全球指数代码（SSE/SP500/HSI/HSTECH）。"
+          "description": "沪深指数或全球代码（如 HSI、SP500）。目录代码 .HI/.GI 按单个指数提交，受来源实际映射及授权限制。"
         },
         {
           "name": "windcode",
@@ -1808,6 +1823,14 @@
         },
         {
           "priority": "2",
+          "source_id": "ext_gjresearch",
+          "credential": "需配置凭据（credential_required，api_key）",
+          "coverage": "香港指数报价，按映射核实日期",
+          "fields": "见冻结快照 manifest.fields",
+          "limitations": "未配置凭据时保持 fail-closed。"
+        },
+        {
+          "priority": "3",
           "source_id": "global_indices",
           "credential": "免凭据（available）",
           "coverage": "腾讯财经公开九大全球市场价格指数报价与不复权日线适配器。",
@@ -1815,7 +1838,7 @@
           "limitations": "受上游公开源限频与口径约束。"
         },
         {
-          "priority": "3",
+          "priority": "4",
           "source_id": "tinysoft",
           "credential": "需配置凭据（credential_required，terminal）",
           "coverage": "已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。",
@@ -1823,7 +1846,7 @@
           "limitations": "未配置凭据时保持 fail-closed。"
         },
         {
-          "priority": "4",
+          "priority": "5",
           "source_id": "wind",
           "credential": "需配置凭据（credential_required，terminal）",
           "coverage": "专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。",
@@ -1849,7 +1872,7 @@
           "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "str | None",
-          "description": "沪深指数或全球指数代码，如 000300.SH / SP500 / HSI。"
+          "description": "沪深指数或全球代码（如 HSI、SP500）。目录代码 .HI/.GI 按单个指数提交，受来源实际映射及授权限制。"
         },
         {
           "name": "windcode",
@@ -1984,7 +2007,7 @@
           "priority": "4",
           "source_id": "ext_gjresearch",
           "credential": "需配置凭据（credential_required，api_key）",
-          "coverage": "通过 Streamable HTTP MCP 访问港股、中债与可转债、期货与期权衍生品、财联社历史新闻、国内研报全文及外资研报摘要。",
+          "coverage": "香港指数日线，受代码映射限制",
           "fields": "见冻结快照 manifest.fields",
           "limitations": "未配置凭据时保持 fail-closed。"
         },
@@ -2038,7 +2061,7 @@
           "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "str | None",
-          "description": "index 查询参数。"
+          "description": "沪深指数或全球代码（如 HSI、SP500）。目录代码 .HI/.GI 按单个指数提交，受来源实际映射及授权限制。"
         },
         {
           "name": "windcode",
@@ -2103,9 +2126,96 @@
           "coverage": "沪深北 A 股全市场报价、行业/概念板块、成分股、板块资金流与交易日历公开适配器。",
           "fields": "见冻结快照 manifest.fields",
           "limitations": "受上游公开源限频与口径约束。"
+        },
+        {
+          "priority": "2",
+          "source_id": "ext_gjresearch",
+          "credential": "需配置凭据（credential_required，api_key）",
+          "coverage": "香港指数档案，受目录覆盖限制",
+          "fields": "见冻结快照 manifest.fields",
+          "limitations": "未配置凭据时保持 fail-closed。"
         }
       ],
       "example": "{\n  \"name\": \"get_index_profile\",\n  \"arguments\": {\n    \"request_id\": \"index-profile-001\",\n    \"dataset\": \"boards\",\n    \"kind\": \"industry\"\n  }\n}"
+    },
+    "get_index_constituents": {
+      "summary": "分页查询获授权的指数成分，按来源标示生效区间与权重缺口。",
+      "overview": "按指数身份分页查成分。东财板块继续使用 get_index_profile(dataset=\"members\", board_id=...)。成分生效日不能证明当时已经公开。",
+      "parameters": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "required": "必填",
+          "constraint": "同键同参",
+          "description": "请求标识"
+        },
+        {
+          "name": "index",
+          "type": "string",
+          "required": "必填",
+          "constraint": "指数代码",
+          "description": "例如 HSI"
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "required": "可选",
+          "constraint": "YYYY-MM-DD",
+          "description": "成分有效日，国金当前拒绝该参数"
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "required": "1",
+          "constraint": "1–9999",
+          "description": "国金页码上限 5000"
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "required": "100",
+          "constraint": "1–500",
+          "description": "每页行数"
+        },
+        {
+          "name": "view",
+          "type": "string",
+          "required": "默认 'members'",
+          "constraint": "members、changes、weights",
+          "description": "当前成分或调整记录。国金拒绝 weights"
+        }
+      ],
+      "returns": [
+        {
+          "name": "rows",
+          "type": "array",
+          "unit": "来源单位",
+          "description": "成分标识、纳入与退出日期、当前状态。weight 为空，禁止推算。"
+        },
+        {
+          "name": "pagination_complete",
+          "type": "boolean",
+          "unit": "无",
+          "description": "核对剩余分页后再计算覆盖率。"
+        },
+        {
+          "name": "limitations",
+          "type": "array",
+          "unit": "无",
+          "description": "数据范围、历史时点及权限限制。"
+        }
+      ],
+      "providers": [
+        {
+          "priority": "1",
+          "source_id": "ext_gjresearch",
+          "credential": "国金授权",
+          "coverage": "香港指数",
+          "fields": "hk_eq_idx_index_constituent",
+          "limitations": "不保证历史权重及 PIT，未覆盖指数保留缺口。"
+        }
+      ],
+      "example": "{\"name\":\"get_index_constituents\",\"arguments\":{\"request_id\":\"hsi-members-1\",\"index\":\"HSI\",\"page\":1,\"page_size\":20}}"
     },
     "get_industry_classification": {
       "summary": "获取采用新浪分类的沪深行业分组原生列表。",

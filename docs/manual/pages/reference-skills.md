@@ -42,7 +42,7 @@
 
 ## 使用条件
 
-根据 `app/research_web/capabilities/models.py::data_preflight` 对内置种子 `required_tools` 与 `data_requirements` 的静态检查，目前共有 **22 项内置 Skill** 处于 `data_contract_missing`（声明了 DataHub 52 工具或历史 `datahub_*` 工具依赖但尚未声明具体 `data_requirements` 契约，数据预检返回 `unverified`）：
+根据 `app/research_web/capabilities/models.py::data_preflight` 对内置种子 `required_tools` 与 `data_requirements` 的静态检查，目前共有 **22 项内置 Skill** 处于 `data_contract_missing`（声明了 DataHub 48 工具或历史 `datahub_*` 工具依赖但尚未声明具体 `data_requirements` 契约，数据预检返回 `unverified`）：
 
 1. **4 项通用研究 Skill**：`document-reading`（资料解读）、`company-research`（公司研究）、`market-commentary`（市场解读）、`factor-database-research`（因子库研究）；
 2. **1 项研究框架 Skill**：`framework-research`（框架深度验证，从对应框架页面入口显式触发）；
