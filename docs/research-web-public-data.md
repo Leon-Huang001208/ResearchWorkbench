@@ -1,6 +1,6 @@
 # 研究公开数据原生工具
 
-`runtime/public-data.mjs` 从 `app/research_web/runtime/datahub-tools-schema.json`（由 `datahub/task_contracts.py::dsh_tool_definitions()` 确定性导出）加载并向 DSH 注册全部 **52 个 Wind 七域规范业务工具**（`enabledTools = list(TASKS)`），同时保留 `rwb_query_latest_cls_news`（门控条件改为 `get_financial_news`）。上游校验、路由、分页、解析与快照统一在 FastAPI 的 `datahub/` 模块；完整目录、四通道接口与数据口径见 [DataHub](research-web-datahub.md) 与 [业务工具合同](research-web-business-tools.md)。
+`runtime/public-data.mjs` 从 `app/research_web/runtime/datahub-tools-schema.json`（由 `datahub/task_contracts.py::dsh_tool_definitions()` 确定性导出）加载并向 DSH 注册全部 **10 域 48 个规范业务工具**（`enabledTools = list(TASKS)`），同时保留 `rwb_query_latest_cls_news`（门控条件改为 `get_financial_news`）。上游校验、路由、分页、解析与快照统一在 FastAPI 的 `datahub/` 模块；完整目录、四通道接口与数据口径见 [DataHub](research-web-datahub.md) 与 [业务工具合同](research-web-business-tools.md)。
 
 ## 不变边界
 
@@ -12,7 +12,7 @@
 ## 新契约
 
 `dsh_schema_document` 裁剪了 DSH `assertSupportedJsonSchema` 不支持的关键字（`$defs`/`$ref`/`anyOf`/长度数值正则关键字）并把可空联合转为 `oneOf`，而 `POST /api/research/internal/data/business-query`（`InternalToolQuery`）与 `DataHub.execute_tool` 仍按完整 Pydantic 模型校验。策略覆盖字段支持 `refresh`、`allow_fallback`、`purpose`、`quality`、`as_of` 与 `source`（其中 `get_economic_data` 与 `get_financial_data` 使用 `datahub_source` 作为路由覆盖键，避免覆盖业务 `source` 字段；`get_stock_price_indicators` 与 `get_index_price_indicators` 的 `refresh` 保留在 `arguments` 并同步到 `InternalToolQuery.refresh`）。
-`launch_runtime.py` 的 `enabled_datahub_tools()` 返回全部 52 个规范工具，`live_acceptance_control` 与 `guard.mjs` 验收工具统一为 `get_fund_detail`；DataHub Broker 在执行时严格对未配置凭据或 `planned`（`get_fund_price_indicators`）工具保持 fail-closed，不会因工具已注册而绕过来源/凭据准入。
+`launch_runtime.py` 的 `enabled_datahub_tools()` 返回全部 48 个规范工具，`live_acceptance_control` 与 `guard.mjs` 验收工具统一为 `get_fund_detail`；DataHub Broker 在执行时严格对未满足凭据要求的来源保持 fail-closed，不会因工具已注册而绕过来源/凭据准入。
 NAV成对日期在最多十年内且非未来，按实际PageSize/PageIndex/TotalCount分页；旧limit仍仅最近一页、最多100条，不能冒称完整历史。
 补充来源不再逐项审批，但仍须已配置、启用且满足凭据要求；启用后的付费查询也自动执行。持仓year可选。基准文字不等于序列，当前资料不等于历史时点，累计净值不等于总回报。
 
