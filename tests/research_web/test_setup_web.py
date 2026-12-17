@@ -2616,3 +2616,68 @@ def test_install_selected_runtime_forwards_pip_index_url(
     args_default = setup_web_module.build_parser().parse_args(["--no-start"])
     setup_web_module.install_selected_runtime(args_default, project_root=tmp_path)
     assert "pip_index_url" not in captured[-1]
+
+
+def test_hot_and_ai_news_resolve_windows_npm_cmd_to_npm_cli_js(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    node_dir = tmp_path / "nodejs"
+    node_dir.mkdir(parents=True)
+    node_exe = node_dir / "node.exe"
+    npm_cmd = node_dir / "npm.cmd"
+    npm_cli = node_dir / "node_modules" / "npm" / "bin" / "npm-cli.js"
+    node_exe.write_text("node", encoding="utf-8")
+    npm_cmd.write_text(":: Created by npm\r\n", encoding="utf-8")
+    npm_cli.parent.mkdir(parents=True)
+    npm_cli.write_text("console.log('npm');\n", encoding="utf-8")
+
+    project_root = tmp_path / "repo"
+    hot_dir = project_root / "services" / "hot"
+    hot_dir.mkdir(parents=True)
+    (hot_dir / "package.json").write_text('{"name":"hot"}\n', encoding="utf-8")
+    (hot_dir / "package-lock.json").write_text('{"lockfileVersion":3}\n', encoding="utf-8")
+
+    ai_news_dir = project_root / "services" / "ai_news"
+    vendor_dir = ai_news_dir / "vendor" / "aihot"
+    vendor_dir.mkdir(parents=True)
+    pkg_bytes = b'{"name":"aihot"}\n'
+    lock_bytes = b'{"lockfileVersion":3}\n'
+    (vendor_dir / "package.json").write_bytes(pkg_bytes)
+    (vendor_dir / "package-lock.json").write_bytes(lock_bytes)
+    (ai_news_dir / "upstream.json").write_text(
+        json.dumps(
+            {
+                "commit": "26d436497d9ddba9e7dd88eed255cfe0105ce368",
+                "files": {
+                    "package.json": hashlib.sha256(pkg_bytes).hexdigest(),
+                    "package-lock.json": hashlib.sha256(lock_bytes).hexdigest(),
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    installer = SetupWebInstaller(
+        project_root=project_root,
+        data_home=tmp_path / "data",
+        node_executable=node_exe,
+        npm_executable=npm_cmd,
+        platform_name="nt",
+    )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        installer, "_run_checked", lambda command, **_kwargs: calls.append(list(command))
+    )
+
+    assert installer.install_hot_dependencies() == {"state": "installed"}
+    assert installer.install_ai_news_dependencies() == {"state": "installed_disabled"}
+    assert len(calls) == 2
+    assert calls[0][:3] == [str(node_exe.resolve()), str(npm_cli.resolve()), "ci"]
+    assert calls[1][:3] == [str(node_exe.resolve()), str(npm_cli.resolve()), "ci"]
+
+    # Fail closed if npm-cli.js is missing alongside npm.cmd
+    npm_cli.unlink()
+    with pytest.raises(RuntimeError, match="hot_dependency_lock_missing"):
+        installer.install_hot_dependencies()
+    with pytest.raises(RuntimeError, match="ai_news_dependency_lock_missing"):
+        installer.install_ai_news_dependencies()
