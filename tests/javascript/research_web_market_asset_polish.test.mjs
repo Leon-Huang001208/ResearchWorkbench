@@ -79,6 +79,7 @@ function installM2DomHarness(initialStorage = {}) {
       this.currentTarget = null;
       this.key = opts.key || '';
       this.shiftKey = Boolean(opts.shiftKey);
+      this.isComposing = Boolean(opts.isComposing);
       this._propagationStopped = false;
     }
     preventDefault() {
@@ -775,6 +776,9 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     await flush();
     assert.equal(container.querySelector('[data-rwb-react-market="true"]')?.getAttribute('data-market-hub'), 'cockpit');
 
+    env.storage.setItem('rwb.asset.recent.v1:u1', JSON.stringify([
+      { symbol: '00700.HK', name: '腾讯控股' }, { symbol: 'AAPL.US', name: '苹果' },
+    ]));
     // 3. AssetWorkspace #/assets/search sticky head + watchlist drawer filter + StockResonancePanel corrupt localStorage
     wb.paint({
       ...baseShell,
@@ -793,6 +797,82 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     });
     await flush();
     assert.ok(container.querySelector('.asset-landing-page.is-search-mode .rwb-sticky-page-head .asset-subnav-bar'));
+
+    // A filter or sort can move the highlight without any row click.
+    const dailyRequests = [];
+    const assertPreview = (symbol) => {
+      assert.equal(container.querySelector('.asset-wl-row.is-selected')?.getAttribute('data-watchlist-symbol'), symbol);
+      assert.equal(dailyRequests.at(-1), symbol, 'daily request must follow the visible highlight');
+    };
+    wb.paint({
+      ...baseShell,
+      assets: {
+        section: 'assets', landingMode: 'watchlist', accountNamespace: 'u1',
+        symbol: '', assetIdentity: '', activeTopic: 'overview', topicTabs: [],
+        watchlists: [{ id: 'main', name: '我的自选' }, { id: 'other', name: '其他' }],
+        watchlistItems: [
+          { listId: 'main', symbol: '600519.SH', name: '贵州茅台' },
+          { listId: 'main', symbol: '09988.HK', name: '阿里巴巴-W' },
+          { listId: 'main', symbol: 'BABA.US', name: '阿里巴巴' },
+          { listId: 'other', symbol: '89988.HK', name: '阿里巴巴-WR' },
+        ],
+        watchlistQuotesBySymbol: {
+          '00700.HK': { symbol: '00700.HK', name: '00700.HK' },
+          'AAPL.US': { symbol: 'AAPL.US', name: 'Apple Inc.' },
+        },
+        onPreviewSymbol: (symbol) => dailyRequests.push(symbol),
+        onReorderWatchlistItems: () => assert.fail('filtering must not reorder members'),
+      },
+    });
+    await flush();
+    const memberQuery = container.querySelector('[data-watchlist-member-query]');
+    assert.ok(memberQuery, 'member filter must be reachable on the watchlist page');
+    assertPreview('600519.SH');
+    const filterMembers = async (value) => {
+      Object.getOwnPropertyDescriptor(env.win.HTMLInputElement.prototype, 'value').set.call(memberQuery, value);
+      memberQuery.dispatchEvent(new env.FakeEvent('input', { bubbles: true }));
+      await flush();
+      return Array.from(container.querySelectorAll('[data-watchlist-symbol]'), row => row.getAttribute('data-watchlist-symbol'));
+    };
+    assert.deepEqual(await filterMembers('阿里巴巴'), ['09988.HK', 'BABA.US']);
+    assertPreview('09988.HK');
+    assert.notEqual(container.querySelector('[data-watchlist-symbol]').getAttribute('draggable'), 'true');
+    assert.deepEqual(await filterMembers(' ｂａｂａ.us '), ['BABA.US']);
+    assertPreview('BABA.US');
+    assert.deepEqual(await filterMembers('9988'), ['09988.HK']);
+    assert.deepEqual(await filterMembers('茅台'), ['600519.SH']);
+    const beforeEmpty = dailyRequests.length;
+    assert.deepEqual(await filterMembers('89988.HK'), []);
+    assert.equal(dailyRequests.length, beforeEmpty);
+    assert.match(container.querySelector('.asset-wl-empty-cell').textContent, /未匹配/);
+    assert.deepEqual(await filterMembers(''), ['600519.SH', '09988.HK', 'BABA.US']);
+
+    await filterMembers('阿里');
+    container.querySelector('.asset-wl-sort').click();
+    await flush();
+    const visibleCodes = () => Array.from(container.querySelectorAll('[data-watchlist-symbol]'), row => row.getAttribute('data-watchlist-symbol'));
+    assert.deepEqual(visibleCodes(), ['BABA.US', '09988.HK']);
+    assertPreview('BABA.US');
+    const composingEscape = new env.FakeEvent('keydown', { key: 'Escape', bubbles: true, isComposing: true });
+    memberQuery.dispatchEvent(composingEscape);
+    await flush();
+    assert.equal(memberQuery.value, '阿里');
+    assert.equal(composingEscape._propagationStopped, true);
+    assert.equal(composingEscape.defaultPrevented, false);
+    memberQuery.dispatchEvent(new env.FakeEvent('keydown', { key: 'Escape', bubbles: true }));
+    await flush();
+    assert.equal(memberQuery.value, '');
+    assert.deepEqual(visibleCodes(), ['BABA.US', '09988.HK', '600519.SH']);
+    await filterMembers('茅台');
+    container.querySelectorAll('.asset-wl-group-btn')[1].click();
+    await flush();
+    assert.equal(memberQuery.value, '');
+    assert.deepEqual(visibleCodes(), ['89988.HK']);
+    container.querySelector('.asset-wl-group-recent').click();
+    await flush();
+    assert.deepEqual(await filterMembers('腾讯'), ['00700.HK']);
+    assert.deepEqual(await filterMembers('apple'), ['AAPL.US']);
+    assertPreview('AAPL.US');
 
     // Detail view with listDrawerOpen + corrupt localStorage on 600519.SH
     wb.paint({
