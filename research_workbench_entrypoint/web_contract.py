@@ -23,6 +23,7 @@ from typing import Literal
 
 ENVIRONMENT_MARKER = ".rwb-web-environment.json"
 PROCESS_TIMEOUT_SECONDS = 2
+WINDOWS_PROCESS_TIMEOUT_SECONDS = 5
 # State is persisted immediately after Popen; ps/CIM timestamps may be second-granularity.
 PROCESS_START_TOLERANCE_SECONDS = 5.0
 PORT_TIMEOUT_SECONDS = 0.25
@@ -369,6 +370,11 @@ def proxy_warnings(environment: Mapping[str, str]) -> list[str]:
 
 
 def _run_process_probe(command: list[str]) -> subprocess.CompletedProcess[str] | None:
+    timeout = (
+        WINDOWS_PROCESS_TIMEOUT_SECONDS
+        if command and command[0].lower() == "powershell.exe"
+        else PROCESS_TIMEOUT_SECONDS
+    )
     try:
         return subprocess.run(
             command,
@@ -377,7 +383,7 @@ def _run_process_probe(command: list[str]) -> subprocess.CompletedProcess[str] |
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=PROCESS_TIMEOUT_SECONDS,
+            timeout=timeout,
             shell=False,
         )
     except (OSError, subprocess.SubprocessError, UnicodeError) as exc:

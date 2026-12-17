@@ -7,6 +7,22 @@ export const COMPATIBLE_REF = 'RESEARCH_COMPAT_API_KEY';
 const MODEL_REFS = new Set([MODEL_REF, COMPATIBLE_REF]);
 const isModelRef = ref => MODEL_REFS.has(ref) || (typeof ref === 'string' && /^RESEARCH_MODEL_PROFILE_[0-9a-f]{32}$/.test(ref));
 
+function cleanBridgeEnv() {
+  if (process.platform !== 'win32') return { PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8' };
+  const systemRoot = process.env.SYSTEMROOT || process.env.WINDIR || 'C:\\Windows';
+  const env = {
+    PATH: `${systemRoot}\\System32;${systemRoot}`,
+    LANG: 'en_US.UTF-8',
+    PYTHONIOENCODING: 'utf-8',
+    SYSTEMROOT: systemRoot,
+    WINDIR: process.env.WINDIR || systemRoot,
+  };
+  for (const key of ['COMSPEC', 'PATHEXT', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP']) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
+  return env;
+}
+
 export function processBridge(config, op, value, ref = MODEL_REF) {
   if (!['resolve', 'describe', 'set', 'unset'].includes(op)) return Promise.reject(Error('model_credential_request_invalid'));
   if (!isModelRef(ref)) return Promise.reject(Error('model_credential_ref_denied'));
@@ -25,7 +41,9 @@ export function processBridge(config, op, value, ref = MODEL_REF) {
     if (backend === 'docker-encrypted') args.push('--credential-root', config.credentialRoot,
       '--key-root', config.keyRoot, '--instance', config.instance);
     const child = spawn(config.python, args, {
-      cwd: '/', env: { PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8' }, stdio: ['pipe', 'pipe', 'pipe'],
+      cwd: process.platform === 'win32' ? config.dataHome : '/',
+      env: cleanBridgeEnv(),
+      stdio: ['pipe', 'pipe', 'pipe'],
     });
     let output = '';
     let failed = false;

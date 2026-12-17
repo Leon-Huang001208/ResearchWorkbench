@@ -6632,7 +6632,7 @@ Functions:
   - Reject links and Windows reparse points before path-based fallback IO.
 - `_safe_component`
 - `_windows_directory`
-  - Path-based Windows fallback guarded by canonical and reparse-point checks.
+  - Path-based Windows fallback guarded by canonical, reparse-point, and NTFS ACL checks.
 - `_windows_read_file`
 - `_windows_write_new`
 - `_windows_atomic_json`
@@ -9593,6 +9593,10 @@ Classes:
 - `AcceptanceControl`
 
 Functions:
+- `_esm_specifier`
+  - Return a Node ESM module specifier safe on Windows (file:// URI) and POSIX.
+- `_clean_windows_env`
+  - Build a minimal allowlisted Windows environment without ambient secrets.
 - `validate_research_python`
   - Fail closed unless the configured runtime is Python 3.12 with CPU libraries.
 - `mcp_runtime_enabled`
@@ -9631,6 +9635,8 @@ Functions:
 - `_prepare_runtime`
 - `calculate_build_closure`
   - Hash the platform-neutral DSH runtime source/build closure.
+- `prepare_dsh_launch`
+  - Run all pre-exec DSH preparation steps and return (command, env, work_dir).
 - `main`
 
 

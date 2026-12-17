@@ -41,6 +41,44 @@ MCP_INSTALLATION_PATTERN = re.compile(r"^mcp-installation-[a-f0-9]{32}$")
 RESEARCH_PACKAGES = ("numpy", "pandas", "matplotlib", "openpyxl")
 
 
+def _esm_specifier(path: Path, *, posix_style: bool = False) -> str:
+    """Return a Node ESM module specifier safe on Windows (file:// URI) and POSIX."""
+    if os.name == "nt":
+        return path.resolve().as_uri()
+    return path.as_posix() if posix_style else str(path)
+
+
+def _clean_windows_env(
+    *,
+    node: str | None = None,
+    include_profile: bool = True,
+) -> dict[str, str]:
+    """Build a minimal allowlisted Windows environment without ambient secrets."""
+    import ntpath
+
+    system_root = os.environ.get("SYSTEMROOT") or os.environ.get("WINDIR") or r"C:\Windows"
+    path_parts: list[str] = []
+    if node:
+        node_dir = ntpath.dirname(node)
+        if node_dir:
+            path_parts.append(node_dir)
+    path_parts.extend((rf"{system_root}\System32", system_root))
+    env: dict[str, str] = {
+        "PATH": ";".join(dict.fromkeys(path_parts)),
+        "LANG": "en_US.UTF-8",
+        "PYTHONIOENCODING": "utf-8",
+        "SYSTEMROOT": system_root,
+        "WINDIR": os.environ.get("WINDIR") or system_root,
+    }
+    keys = ["COMSPEC", "PATHEXT", "TEMP", "TMP"]
+    if include_profile:
+        keys.extend(("USERPROFILE", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA"))
+    for key in keys:
+        if value := os.environ.get(key):
+            env[key] = value
+    return env
+
+
 def validate_research_python(python: Path) -> None:
     """Fail closed unless the configured runtime is Python 3.12 with CPU libraries."""
     if not python.is_absolute() or not python.is_file():
@@ -51,6 +89,12 @@ def validate_research_python(python: Path) -> None:
         "[__import__(name) for name in packages];"
         "print(json.dumps({'version':list(sys.version_info[:2]),'packages':list(packages)}))"
     )
+    probe_env = (
+        _clean_windows_env(include_profile=False)
+        if os.name == "nt"
+        else {"PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"}
+    )
+    probe_cwd = str(python.parent) if os.name == "nt" else "/"
     try:
         completed = subprocess.run(
             [str(python), "-I", "-B", "-c", probe],
@@ -58,8 +102,8 @@ def validate_research_python(python: Path) -> None:
             text=True,
             timeout=45,
             check=False,
-            env={"PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"},
-            cwd="/",
+            env=probe_env,
+            cwd=probe_cwd,
         )
         payload = json.loads(completed.stdout)
         if (
@@ -457,7 +501,7 @@ def tabbit_overlay(config: dict[str, object], adapter_path: Path) -> str:
             "    searchProvider: deepseek-official",
             f"    fetchProvider: {'tabbit-browser' if web_fetch else 'http'}",
             "- id: research-tabbit-adapter",
-            f"  name: {json.dumps(adapter_path.as_posix())}",
+            f"  name: {json.dumps(_esm_specifier(adapter_path, posix_style=True))}",
             "  config:",
             f"    browserEnabled: {'true' if browser else 'false'}",
             f"    webFetchEnabled: {'true' if web_fetch else 'false'}",
@@ -504,13 +548,21 @@ const profile = runtime.loadProfile('dsh', 'web', anchor, home);
 const resolution = await runtime.createRuntimeResolution({ installAnchor: anchor, profile, home });
 console.log(JSON.stringify(resolution.entries.map(entry => entry.packageDir)));
 """
-    environment = {
-        "PATH": "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-        "LANG": "en_US.UTF-8",
-        "HOME": str(home),
-        "DSH_HOME": str(home),
-        "DSH_TELEMETRY_DISABLED": "1",
-    }
+    if os.name == "nt":
+        environment = {
+            **_clean_windows_env(node=node),
+            "HOME": str(home),
+            "DSH_HOME": str(home),
+            "DSH_TELEMETRY_DISABLED": "1",
+        }
+    else:
+        environment = {
+            "PATH": "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            "LANG": "en_US.UTF-8",
+            "HOME": str(home),
+            "DSH_HOME": str(home),
+            "DSH_TELEMETRY_DISABLED": "1",
+        }
     try:
         result = subprocess.run(
             [
@@ -744,7 +796,7 @@ def _prepare_runtime(
     if not executable.is_file():
         raise RuntimeError("DSH 构建不存在；请先授权构建依赖")
     runtime = data / "runtime"
-    state = state_root.absolute()
+    state = state_root.resolve()
     home, work, temp = (runtime / name for name in ("home", "work", "tmp"))
     for path in (home, work, temp):
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -807,26 +859,26 @@ def _prepare_runtime(
         content = (package / "research.cordis.yml").read_text(encoding="utf-8")
         hot_content = (package / "hot-frozen.cordis.yml").read_text(encoding="utf-8")
         for key, value in {
-            "__TOOLS_MODULE__": package / "research-tools.mjs",
-            "__PYTHON__": Path(sys.executable),
-            "__RUNNER__": runner,
-            "__RESEARCH_ROOT__": data,
+            "__TOOLS_MODULE__": _esm_specifier(package / "research-tools.mjs"),
+            "__PYTHON__": str(Path(sys.executable)),
+            "__RUNNER__": str(runner),
+            "__RESEARCH_ROOT__": str(data),
         }.items():
-            hot_content = hot_content.replace(key, json.dumps(str(value)))
+            hot_content = hot_content.replace(key, json.dumps(value))
         (hot_preset / "agent.cordis.yml").write_text(hot_content, encoding="utf-8")
         for key, value in {
-            "__SKILL_ROOT__": CapabilityCatalog(data).prepare_native_root(),
-            "__TOOLS_MODULE__": package / "research-tools.mjs",
-            "__PUBLIC_DATA_MODULE__": package / "public-data.mjs",
-            "__MCP_TOOLS_MODULE__": package / "mcp-adapter.mjs",
-            "__PLUGINS_MODULE__": package / "plugins.mjs",
-            "__SPECIALISTS_MODULE__": package / "specialists.mjs",
-            "__NATIVE_LLM_MODULE__": source / "packages/llm/llm/lib/index.js",
-            "__PYTHON__": Path(sys.executable),
-            "__RUNNER__": runner,
-            "__RESEARCH_ROOT__": data,
+            "__SKILL_ROOT__": str(CapabilityCatalog(data).prepare_native_root()),
+            "__TOOLS_MODULE__": _esm_specifier(package / "research-tools.mjs"),
+            "__PUBLIC_DATA_MODULE__": _esm_specifier(package / "public-data.mjs"),
+            "__MCP_TOOLS_MODULE__": _esm_specifier(package / "mcp-adapter.mjs"),
+            "__PLUGINS_MODULE__": _esm_specifier(package / "plugins.mjs"),
+            "__SPECIALISTS_MODULE__": _esm_specifier(package / "specialists.mjs"),
+            "__NATIVE_LLM_MODULE__": str(source / "packages/llm/llm/lib/index.js"),
+            "__PYTHON__": str(Path(sys.executable)),
+            "__RUNNER__": str(runner),
+            "__RESEARCH_ROOT__": str(data),
         }.items():
-            content = content.replace(key, json.dumps(str(value)))
+            content = content.replace(key, json.dumps(value))
         content = content.replace("__PUBLIC_DATA_ENABLED_TOOLS__", json.dumps(public_data_tools))
         content = content.replace("__MCP_TOOL_BINDINGS__", json.dumps(mcp_bindings))
         content = content.replace(
@@ -839,11 +891,11 @@ def _prepare_runtime(
         (preset / "agent.cordis.yml").write_text(content, encoding="utf-8")
         verify_content = (package / "framework-verify.cordis.yml").read_text(encoding="utf-8")
         for key, value in {
-            "__SKILL_ROOT__": CapabilityCatalog(data).prepare_native_root(),
-            "__PUBLIC_DATA_MODULE__": package / "public-data.mjs",
-            "__RESEARCH_ROOT__": data,
+            "__SKILL_ROOT__": str(CapabilityCatalog(data).prepare_native_root()),
+            "__PUBLIC_DATA_MODULE__": _esm_specifier(package / "public-data.mjs"),
+            "__RESEARCH_ROOT__": str(data),
         }.items():
-            verify_content = verify_content.replace(key, json.dumps(str(value)))
+            verify_content = verify_content.replace(key, json.dumps(value))
         verify_content = verify_content.replace(
             "__PUBLIC_DATA_ENABLED_TOOLS__", json.dumps(public_data_tools)
         )
@@ -908,7 +960,7 @@ def _prepare_runtime(
                 "    openAt: first-search",
                 "- insert:",
                 "    - id: research-model-credentials",
-                f"      name: {json.dumps(str(package / 'model-credentials.mjs'))}",
+                f"      name: {json.dumps(_esm_specifier(package / 'model-credentials.mjs'))}",
                 "      config:",
                 f"        python: {json.dumps(sys.executable)}",
                 f"        bridge: {json.dumps(str(package.parent / 'model_credentials.py'))}",
@@ -918,7 +970,7 @@ def _prepare_runtime(
                 f"        localProvider: {json.dumps(str(source / 'packages/credentials/credentials-local/lib/index.js'))}",
                 "- insert:",
                 "    - id: research-compatible-model",
-                f"      name: {json.dumps(str(package / 'compatible-model.mjs'))}",
+                f"      name: {json.dumps(_esm_specifier(package / 'compatible-model.mjs'))}",
                 "      config:",
                 f"        dataHome: {json.dumps(str(data))}",
                 f"        nativeLlmModule: {json.dumps(str(source / 'packages/llm/llm/lib/index.js'))}",
@@ -953,7 +1005,7 @@ def _prepare_runtime(
                 "    mode: native",
                 "- insert:",
                 "    - id: research-tool-guard",
-                f"      name: {json.dumps(str(guard))}",
+                f"      name: {json.dumps(_esm_specifier(guard))}",
                 "      config:",
                 f"        enabled: {'true' if research_tools else 'false'}",
                 f"        tenantMode: {'true' if os.environ.get('RWB_TENANT_MODE') == '1' else 'false'}",
@@ -991,7 +1043,7 @@ def _prepare_runtime(
                 f"        mcpTools: {json.dumps([item['name'] for item in mcp_bindings])}",
                 "- insert:",
                 "    - id: research-hot-model",
-                f"      name: {json.dumps(str(package / 'hot-model.mjs'))}",
+                f"      name: {json.dumps(_esm_specifier(package / 'hot-model.mjs'))}",
                 "      config:",
                 f"        researchRoot: {json.dumps(str(data))}",
                 "",
@@ -1019,9 +1071,16 @@ def _prepare_runtime(
     if manifest_path.exists() and json.loads(manifest_path.read_text(encoding="utf-8")) != manifest:
         raise RuntimeError("DSH 构建发生变化，请重新审核后更新专属构建锁")
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    base_env = (
+        _clean_windows_env(node=node)
+        if os.name == "nt"
+        else {
+            "PATH": "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            "LANG": "en_US.UTF-8",
+        }
+    )
     env = {
-        "PATH": "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-        "LANG": "en_US.UTF-8",
+        **base_env,
         "HOME": str(home if os.environ.get("RWB_TENANT_MODE") == "1" else Path.home()),
         "DSH_HOME": str(home),
         "DSH_TELEMETRY_DISABLED": "1",
@@ -1031,6 +1090,9 @@ def _prepare_runtime(
         "RESEARCH_DSH_SOURCE": str(source),
         "RESEARCH_RUNTIME_PORT": str(port),
     }
+    if os.name == "nt":
+        env["TEMP"] = str(temp)
+        env["TMP"] = str(temp)
     for name in ("USERPROFILE", "LOCALAPPDATA"):
         if value := os.environ.get(name):
             env[name] = value
@@ -1041,12 +1103,12 @@ def _prepare_runtime(
     command = [
         node,
         "--import",
-        str(package / "auth-bootstrap.mjs"),
+        _esm_specifier(package / "auth-bootstrap.mjs"),
         str(executable),
         "--profile",
         "web",
         "--patch",
-        str(overlay),
+        str(overlay.resolve()),
         "--host",
         "127.0.0.1",
         "--port",
@@ -1055,7 +1117,7 @@ def _prepare_runtime(
     ]
     if source_mode:
         env["TSX_TSCONFIG_PATH"] = str(source / "tsconfig.json")
-        command[1:1] = ["--import", str(source / "node_modules/tsx/dist/loader.mjs")]
+        command[1:1] = ["--import", _esm_specifier(source / "node_modules/tsx/dist/loader.mjs")]
     return command, env, work
 
 
@@ -1074,6 +1136,54 @@ def calculate_build_closure(source: Path) -> tuple[str, int]:
                 digest.update(path.read_bytes())
                 count += 1
     return digest.hexdigest(), count
+
+
+def prepare_dsh_launch(
+    *,
+    source: Path,
+    data: Path,
+    node: str,
+    port: int,
+    source_mode: bool = False,
+    research_tools: bool = False,
+    datahub_url: str | None = None,
+    state_root: Path | None = None,
+) -> tuple[list[str], dict[str, str], Path]:
+    """Run all pre-exec DSH preparation steps and return (command, env, work_dir)."""
+    node_version = validate_tabbit_node(node)
+    resolved_state = state_root if state_root is not None else data.resolve() / "runtime"
+    command, env, work = prepare(
+        source,
+        data,
+        node,
+        port,
+        source_mode,
+        research_tools,
+        datahub_url,
+        state_root=resolved_state,
+    )
+    module_count = prepare_runtime_module_fallback(
+        source.resolve(), data.resolve() / "runtime/home", node
+    )
+    tabbit_manifest = stage_tabbit_package(TABBIT_VENDOR, data.resolve() / "runtime/home")
+    stage_tabbit_adapter(
+        Path(__file__).parent / "runtime" / "tabbit-adapter.mjs",
+        data.resolve() / "runtime/home",
+    )
+    _atomic_json(
+        data.resolve() / ".control" / "tabbit-applied.json",
+        load_tabbit_config(data.resolve()),
+    )
+    log.info(
+        "owned_dsh_launch",
+        port=port,
+        commit=PINNED_COMMIT,
+        module_count=module_count,
+        tabbit_version=tabbit_manifest["version"],
+        tabbit_source_commit=tabbit_manifest["source_commit"],
+        node_version=node_version,
+    )
+    return command, env, work
 
 
 def main():
@@ -1142,6 +1252,8 @@ def main():
             node_version=node_version,
         )
         stage = "launcher_exec"
+        if os.name == "nt":
+            raise SystemExit(subprocess.call(command, cwd=work, env=env))
         os.chdir(work)
         os.execve(args.node, command, env)
     except (

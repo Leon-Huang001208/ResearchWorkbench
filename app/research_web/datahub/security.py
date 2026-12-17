@@ -36,8 +36,7 @@ def _safe_component(component: str) -> bool:
 
 @contextmanager
 def _windows_directory(root: Path, parts=(), *, create=False, private=False):
-    """Path-based Windows fallback guarded by canonical and reparse-point checks."""
-    del private  # Windows ACLs are not represented by portable POSIX mode bits.
+    """Path-based Windows fallback guarded by canonical, reparse-point, and NTFS ACL checks."""
     try:
         if _is_reparse_point(root) or not root.is_dir():
             raise StoreError("资料目录访问被拒绝")
@@ -47,14 +46,23 @@ def _windows_directory(root: Path, parts=(), *, create=False, private=False):
             if not _safe_component(component):
                 raise StoreError("资料目录非法")
             folder = folder / component
+            existed = folder.exists() or folder.is_symlink()
             if create:
                 folder.mkdir(mode=0o700, exist_ok=True)
+                if os.name == "nt" and not existed:
+                    from research_workbench_entrypoint._win_acl import protect_windows_private_path
+
+                    protect_windows_private_path(folder, is_dir=True)
             if (
                 _is_reparse_point(folder)
                 or not folder.is_dir()
                 or not folder.resolve(strict=True).is_relative_to(trusted_root)
             ):
                 raise StoreError("私有资料目录权限异常")
+            if private and os.name == "nt":
+                from research_workbench_entrypoint._win_acl import validate_windows_private_path
+
+                validate_windows_private_path(folder, is_dir=True)
         yield folder
     except StoreError:
         raise
@@ -166,18 +174,32 @@ def _parse_control(raw: bytes, url: str | None) -> dict:
 def _windows_control(root: Path, url: str | None) -> dict:
     """Windows fallback for startup control IO without unsupported dir_fd flags."""
     try:
+        existed_root = root.exists() or root.is_symlink()
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if os.name == "nt" and not existed_root:
+            from research_workbench_entrypoint._win_acl import protect_windows_private_path
+
+            protect_windows_private_path(root, is_dir=True)
         if _is_reparse_point(root) or not root.is_dir():
             raise StoreError("资料目录访问被拒绝")
         trusted_root = root.resolve(strict=True)
         folder = root / ".control"
+        existed_folder = folder.exists() or folder.is_symlink()
         folder.mkdir(mode=0o700, exist_ok=True)
+        if os.name == "nt" and not existed_folder:
+            from research_workbench_entrypoint._win_acl import protect_windows_private_path
+
+            protect_windows_private_path(folder, is_dir=True)
         if (
             _is_reparse_point(folder)
             or not folder.is_dir()
             or not folder.resolve(strict=True).is_relative_to(trusted_root)
         ):
             raise StoreError("私有资料目录权限异常")
+        if os.name == "nt":
+            from research_workbench_entrypoint._win_acl import validate_windows_private_path
+
+            validate_windows_private_path(folder, is_dir=True)
 
         path = folder / "datahub.json"
         if _is_reparse_point(path):
@@ -193,6 +215,10 @@ def _windows_control(root: Path, url: str | None) -> dict:
                     stream.write(json_bytes(config))
                     stream.flush()
                     os.fsync(stream.fileno())
+                if os.name == "nt":
+                    from research_workbench_entrypoint._win_acl import protect_windows_private_path
+
+                    protect_windows_private_path(path, is_dir=False)
             except FileExistsError:
                 pass
 
@@ -204,6 +230,10 @@ def _windows_control(root: Path, url: str | None) -> dict:
             or before.st_size > 4096
         ):
             raise StoreError("私有控制文件权限异常")
+        if os.name == "nt":
+            from research_workbench_entrypoint._win_acl import validate_windows_private_path
+
+            validate_windows_private_path(path, is_dir=False)
         with path.open("rb") as stream:
             opened = os.fstat(stream.fileno())
             if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):

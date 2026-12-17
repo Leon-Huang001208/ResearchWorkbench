@@ -834,10 +834,13 @@ def test_public_windows_read_write_does_not_treat_mode_bits_as_acl(
 
     def create_file(_path, access, sharing, security, disposition, flags, template):
         if access == 0xC0000000:
-            assert (sharing, security, disposition, flags, template) == (3, 0, 4, 0x00200000, 0)
+            assert (sharing, security, flags, template) == (3, 0, 0x00200000, 0)
+            assert disposition in (1, 3)
+            open_flags = os.O_RDWR | os.O_CREAT | os.O_EXCL if disposition == 1 else os.O_RDWR
+            fd = os.open(str(_path), open_flags, 0o600)
             handle = len(opened) + 1
             opened.append(handle)
-            lock_descriptors[handle] = os.open(str(_path), os.O_RDWR | os.O_CREAT, 0o600)
+            lock_descriptors[handle] = fd
             return handle
         assert (access, sharing, security, disposition, flags, template) == (
             0x80,
@@ -873,6 +876,23 @@ def test_public_windows_read_write_does_not_treat_mode_bits_as_acl(
             locking=lambda fd, operation, size: lock_operations.append((operation, size)),
         ),
     )
+    acl_validated: list[tuple[Path, bool]] = []
+    acl_protected: list[tuple[Path, bool]] = []
+    monkeypatch.setattr(
+        runtime_mode._win_acl,
+        "validate_windows_private_path",
+        lambda candidate, *, is_dir: acl_validated.append((candidate, is_dir)),
+    )
+    monkeypatch.setattr(
+        runtime_mode._win_acl,
+        "validate_windows_owner",
+        lambda candidate, *, is_dir: acl_validated.append((candidate, is_dir)),
+    )
+    monkeypatch.setattr(
+        runtime_mode._win_acl,
+        "protect_windows_private_path",
+        lambda candidate, *, is_dir: acl_protected.append((candidate, is_dir)),
+    )
     monkeypatch.setattr(runtime_mode.os, "name", "nt")
     monkeypatch.setattr(runtime_mode.os, "chmod", lambda *_args, **_kwargs: None)
 
@@ -886,6 +906,9 @@ def test_public_windows_read_write_does_not_treat_mode_bits_as_acl(
     assert opened
     assert sorted(closed) == sorted(opened)
     assert lock_operations == [(1, 1), (0, 1)]
+    assert (path.parent, True) in acl_validated
+    assert (path, False) in acl_validated
+    assert any(not is_dir for _, is_dir in acl_protected)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Exercises POSIX retained directory descriptors")

@@ -50,7 +50,7 @@ async function validateScriptScope(scope, cwd) {
     if (scenario) {
       const binding = scope.file_bindings[fileIndex];
       if (!binding || Object.keys(binding).sort().join(',') !== 'bytes,device,inode,path,sha256' || binding.path !== path) throw Error('research_script_scope_unverified');
-      const handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const handle = await open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
       try {
         const before = await handle.stat();
         const hash = createHash('sha256');
@@ -494,8 +494,19 @@ export function apply(ctx, config, spawnProcess = spawn, admissionClient = defau
         }
         ctx.logger.info('research_script_run outcome=started');
         const result = await new Promise((resolveResult, reject) => {
+        const scriptEnv = process.platform === 'win32'
+          ? {
+              PATH: `${process.env.SYSTEMROOT || 'C:\\Windows'}\\System32;${process.env.SYSTEMROOT || 'C:\\Windows'}`,
+              LANG: 'en_US.UTF-8',
+              PYTHONIOENCODING: 'utf-8',
+              SYSTEMROOT: process.env.SYSTEMROOT || 'C:\\Windows',
+              WINDIR: process.env.WINDIR || process.env.SYSTEMROOT || 'C:\\Windows',
+              ...(process.env.TEMP ? { TEMP: process.env.TEMP } : {}),
+              ...(process.env.TMP ? { TMP: process.env.TMP } : {}),
+            }
+          : { PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' };
         const child = spawnProcess(config.python, ['-I', '-S', '-B', config.runnerPath, '--research-root', config.researchRoot, '--python', config.python, '--session', cwd, '--timeout', String(timeoutSeconds), '--max-output', String(maxOutputBytes)], {
-          cwd, env: { PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' }, stdio: ['pipe', 'pipe', 'pipe'],
+          cwd, env: scriptEnv, stdio: ['pipe', 'pipe', 'pipe'],
         });
         childSpawned = true;
         const output = [];

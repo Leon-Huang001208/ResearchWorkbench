@@ -287,6 +287,7 @@ class SetupWebInstaller:
 
     def _prepare_data_home(self) -> None:
         """Reuse the existing outer-home boundary before acquiring a lease."""
+        existed = self.data_home.exists() or self.data_home.is_symlink()
         self.data_home.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._reject_alias(self.data_home, "runtime_build_lock_unsafe")
         data_home_identity = self.data_home.lstat()
@@ -296,6 +297,20 @@ class SetupWebInstaller:
             if data_home_identity.st_uid != os.getuid():
                 raise RuntimeError("runtime_build_lock_unsafe")
             os.chmod(self.data_home, 0o700)
+        elif os.name == "nt":
+            from research_workbench_entrypoint._win_acl import (
+                WindowsAclError,
+                protect_windows_private_path,
+                validate_windows_private_path,
+            )
+
+            try:
+                if not existed:
+                    protect_windows_private_path(self.data_home, is_dir=True)
+                else:
+                    validate_windows_private_path(self.data_home, is_dir=True)
+            except WindowsAclError as exc:
+                raise RuntimeError("runtime_build_lock_unsafe") from exc
 
     def _runtime_lock_directory(self) -> int | Path:
         """Open the product runtime directory without following aliases."""
@@ -305,6 +320,7 @@ class SetupWebInstaller:
             directory = self.data_home
             for component in ("research-web", "runtime"):
                 directory = directory / component
+                existed = directory.exists() or directory.is_symlink()
                 directory.mkdir(mode=0o700, exist_ok=True)
                 identity = directory.lstat()
                 if (
@@ -314,6 +330,20 @@ class SetupWebInstaller:
                     or not directory.resolve(strict=True).is_relative_to(trusted_root)
                 ):
                     raise RuntimeError("runtime_build_lock_unsafe")
+                if os.name == "nt":
+                    from research_workbench_entrypoint._win_acl import (
+                        WindowsAclError,
+                        protect_windows_private_path,
+                        validate_windows_private_path,
+                    )
+
+                    try:
+                        if not existed:
+                            protect_windows_private_path(directory, is_dir=True)
+                        else:
+                            validate_windows_private_path(directory, is_dir=True)
+                    except WindowsAclError as exc:
+                        raise RuntimeError("runtime_build_lock_unsafe") from exc
             return directory
 
         descriptor = None

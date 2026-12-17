@@ -335,3 +335,61 @@ def test_original_wrappers_keep_nontransaction_schema_semantics(root):
         security._parse_control(json.dumps({**extra, "url": 123}).encode(), OLD)
     with pytest.raises(StoreError, match="DataHub 只接受可信回环服务地址"):
         security.checked_url("https://example.com:443")
+
+
+def test_control_origin_windows_prepare_commit_rollback_and_acl_fail_closed(root, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.research_web import control_origin
+    from research_workbench_entrypoint import runtime_mode
+    from research_workbench_entrypoint._win_acl import WindowsAclError
+
+    opened: list[int] = []
+    closed: list[int] = []
+
+    def create_file(_path, access, sharing, security_attr, disposition, flags, template):
+        handle = len(opened) + 1
+        opened.append(handle)
+        return handle
+
+    monkeypatch.setitem(
+        sys.modules,
+        "_winapi",
+        SimpleNamespace(CreateFile=create_file, CloseHandle=closed.append),
+    )
+    acl_fail = {"value": False}
+
+    def fake_validate(_path, *, is_dir):
+        if acl_fail["value"]:
+            raise WindowsAclError("windows_acl_broad_trustee")
+
+    def fake_protect(_path, *, is_dir):
+        if acl_fail["value"]:
+            raise WindowsAclError("windows_acl_set_failed")
+
+    before = snapshots(root)
+    tx_rollback = transaction(root)
+    tx_commit = transaction(root)
+    tx_denied = ControlOriginTransaction(root, NEW, OLD, quiescent=lambda: True)
+    monkeypatch.setattr(runtime_mode._win_acl, "validate_windows_private_path", fake_validate)
+    monkeypatch.setattr(runtime_mode._win_acl, "validate_windows_owner", fake_validate)
+    monkeypatch.setattr(runtime_mode._win_acl, "protect_windows_private_path", fake_protect)
+    monkeypatch.setattr(runtime_mode.os, "name", "nt")
+    monkeypatch.setattr(control_origin.os, "name", "nt")
+
+    tx_rollback.prepare()
+    assert json.loads((root / ".control" / "datahub.json").read_text())["url"] == NEW
+    tx_rollback.rollback()
+    assert snapshots(root) == before
+    assert not (root / ".control" / "origin-transaction.json").exists()
+
+    tx_commit.prepare()
+    tx_commit.commit()
+    assert json.loads((root / ".control" / "datahub.json").read_text())["url"] == NEW
+    assert json.loads((root / ".control" / "mcp-runtime.json").read_text())["url"] == NEW
+    assert not (root / ".control" / "origin-transaction.json").exists()
+    assert sorted(closed) == sorted(opened)
+
+    acl_fail["value"] = True
+    with pytest.raises(ControlOriginError, match="control_origin_io"):
+        tx_denied.prepare()
