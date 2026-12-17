@@ -363,6 +363,41 @@ def _validate_context(value: dict[str, Any]) -> None:
         raise StoreError("页面上下文超过 64 KiB，请缩小筛选条件或摘要")
 
 
+_SAFE_FAILURE_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
+
+
+def _extract_audit_failure_code(result: dict[str, Any]) -> str:
+    """Return a sanitized snake_case failure_code for failed DataHub query audits."""
+    meta = result.get("provider_metadata")
+    if isinstance(meta, dict):
+        attempts = meta.get("execution_attempts")
+        if isinstance(attempts, list):
+            for attempt in reversed(attempts):
+                if isinstance(attempt, dict):
+                    code = attempt.get("failure_code")
+                    if isinstance(code, str) and _SAFE_FAILURE_CODE_RE.fullmatch(code):
+                        return code
+    limitations = result.get("limitations")
+    if isinstance(limitations, list):
+        for item in limitations:
+            if isinstance(item, str) and _SAFE_FAILURE_CODE_RE.fullmatch(item):
+                return item
+    return "provider_error"
+
+
+def _requested_source(body: Any) -> str | None:
+    if isinstance(body, (DeskToolQuery, SystemToolQuery)):
+        raw = body.arguments.get("source") if isinstance(body.arguments, dict) else None
+    else:
+        query = getattr(body, "query", None)
+        raw = getattr(query, "source", None)
+    if isinstance(raw, str) and raw.strip() and raw.strip() != "auto":
+        cleaned = raw.strip()
+        if _SAFE_FAILURE_CODE_RE.fullmatch(cleaned):
+            return cleaned
+    return None
+
+
 async def _run_query(
     service,
     query_id: str,
@@ -415,14 +450,22 @@ async def _run_query(
             completed_at=time.time(),
             duration_ms=round((time.monotonic() - started) * 1000),
         )
+        outcome = result.get("status", "unknown")
+        audit_source = result.get("provider") or result.get("source")
+        if outcome == "failed" and (not audit_source or audit_source == "auto"):
+            audit_source = _requested_source(body) or audit_source
+        audit_extra: dict[str, Any] = {}
+        if outcome == "failed":
+            audit_extra["failure_code"] = _extract_audit_failure_code(result)
         service.store.audit(
             "datahub",
-            result.get("status", "unknown"),
+            outcome,
             session_id=record["session_id"],
-            source=result.get("provider") or result.get("source"),
+            source=audit_source,
             capability=capability,
             duration_ms=record["duration_ms"],
             rows=result.get("row_count", 0),
+            **audit_extra,
         )
         log.info("research_desk_query_completed", capability=capability)
     except asyncio.CancelledError:
@@ -430,20 +473,29 @@ async def _run_query(
         service.store.save()
         raise
     except (StoreError, ValueError, TypeError, KeyError) as exc:
+        err_code = "query_failed"
+        if (
+            isinstance(exc, StoreError)
+            and isinstance(exc.code, str)
+            and _SAFE_FAILURE_CODE_RE.fullmatch(exc.code)
+        ):
+            err_code = exc.code
         record.update(
             status="failed",
             completed_at=time.time(),
             duration_ms=round((time.monotonic() - started) * 1000),
             failure_code="query_failed",
         )
-        service.store.audit(
-            "datahub",
-            "failed",
-            session_id=record["session_id"],
-            capability=capability,
-            duration_ms=record["duration_ms"],
-            failure_code=record["failure_code"],
-        )
+        req_source = _requested_source(body)
+        audit_kwargs: dict[str, Any] = {
+            "session_id": record["session_id"],
+            "capability": capability,
+            "duration_ms": record["duration_ms"],
+            "failure_code": err_code,
+        }
+        if req_source:
+            audit_kwargs["source"] = req_source
+        service.store.audit("datahub", "failed", **audit_kwargs)
         log.warning("research_desk_query_failed", error_type=type(exc).__name__)
     finally:
         service.store.save()

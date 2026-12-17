@@ -646,7 +646,7 @@ dialog.rwb-dialog a:hover {
 }
 
 /* Subtle hub page entrance animation (backwards fill avoids leaving a transform containing block) */
-#app .app-shell #main > .page-content:not(:has(.rwb-settings-modal-backdrop)) {
+#app .app-shell #main > .page-content:not(:has(.rwb-settings-modal-backdrop)):not(:has(.asset-landing-page)) {
   animation: rwb-page-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 

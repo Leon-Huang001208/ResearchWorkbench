@@ -40,7 +40,7 @@
   display: flex;
   flex-direction: column;
   gap: 0;
-  min-height: calc(100dvh - 3.25rem - var(--rwb-dock-height, 0rem));
+  min-height: 100%;
 }
 
 .asset-landing-page.is-watchlist-mode {

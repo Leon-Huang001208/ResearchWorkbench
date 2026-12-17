@@ -951,7 +951,9 @@ export function createWatchlistBoardsController({
     for (const wlLink of root.querySelectorAll('a.asset-topic-tab[href="#/assets"]')) {
       const parent = wlLink.parentNode;
       if (!parent) continue;
-      const searchLink = parent.querySelector?.('a.asset-topic-tab[href="#/assets/search"]');
+      const insertAnchor =
+        parent.querySelector?.('a.asset-topic-tab[href="#/assets/search"]') ||
+        parent.querySelector?.('a.asset-topic-tab[href="#/assets/indexes"]');
       for (const spec of ASSET_CLASS_TABS) {
         if (parent.querySelector?.(`[data-wlb-nav-tab="${spec.id}"]`)) continue;
         const tab = doc.createElement('a');
@@ -959,7 +961,7 @@ export function createWatchlistBoardsController({
         tab.setAttribute('href', spec.href);
         tab.setAttribute('data-wlb-nav-tab', spec.id);
         tab.textContent = spec.label;
-        if (searchLink && parent.insertBefore) parent.insertBefore(tab, searchLink);
+        if (insertAnchor && parent.insertBefore) parent.insertBefore(tab, insertAnchor);
         else parent.appendChild(tab);
       }
     }
