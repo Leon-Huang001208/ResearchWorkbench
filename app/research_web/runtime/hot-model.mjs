@@ -35,9 +35,9 @@ async function binding(ctx,config,options){
   if(!managed)return null;
   const cwd=await trustedDirectory(ctx,{agent:{session}},config);
   let file;
-  try{file=await open(join(cwd,'inputs','hot-context.json'),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);}
+  try{file=await open(join(cwd,'inputs','hot-context.json'),constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));}
   catch(error){if(error.code==='ENOENT')return null;throw Error('hot_stream_context_invalid');}
-  try{const stat=await file.stat();if(!stat.isFile()||stat.nlink!==1||stat.uid!==process.getuid()||stat.mode&0o077||stat.size>65536)throw Error('hot_stream_context_invalid');}
+  try{const stat=await file.stat();if(!stat.isFile()||stat.nlink!==1||(typeof process.getuid==='function'&&stat.uid!==process.getuid())||(process.platform!=='win32'&&(stat.mode&0o077))||stat.size>65536)throw Error('hot_stream_context_invalid');}
   finally{await file.close();}
   // Presence only selects the private check; file content cannot authorize billing.
   const run=await callHotLedger(config.researchRoot,'binding',{sessionId:basename(cwd)});

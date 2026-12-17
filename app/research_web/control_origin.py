@@ -166,12 +166,12 @@ class ControlOriginTransaction:
     def _guard(self) -> None:
         private._validate_existing_prefix(self.folder / _JOURNAL)
         root = self.root.lstat()
-        private._validate_posix_private_directory(root)
+        private._validate_private_directory(self.root, root)
         if self._root_identity is not None and private._node_identity(root) != self._root_identity:
             _fail("recovery_unverified")
         if self._parent_identity is not None:
             current = self.folder.lstat()
-            private._validate_posix_private_directory(current)
+            private._validate_private_directory(self.folder, current)
             if private._node_identity(current) != self._parent_identity:
                 _fail("recovery_unverified")
 
@@ -184,7 +184,8 @@ class ControlOriginTransaction:
 
     def _write(self, name: str, raw: bytes, expected):
         self._guard()
-        result = private._atomic_write_posix(self.folder / name, raw, expected, strict_parent=True)
+        writer = private._atomic_write_windows if os.name == "nt" else private._atomic_write_posix
+        result = writer(self.folder / name, raw, expected, strict_parent=True)
         self._guard()
         return result
 
@@ -237,19 +238,26 @@ class ControlOriginTransaction:
             return
         self._guard()
         path = self.folder / _JOURNAL
-        with private._pin_posix_parents(path, node_only=True) as parent:
-            private._validate_posix_private_directory(os.fstat(parent))
-            if not private._same_identity(
-                private._leaf_identity_at(parent, _JOURNAL), self._journal_identity
-            ):
-                _fail("recovery_unverified")
-            os.unlink(_JOURNAL, dir_fd=parent)
-            os.fsync(parent)
+        if os.name == "nt":
+            with private._pin_windows_parents(path, node_only=True):
+                private._validate_private_directory(self.folder, self.folder.lstat())
+                if not private._same_identity(private._leaf_identity(path), self._journal_identity):
+                    _fail("recovery_unverified")
+                path.unlink()
+        else:
+            with private._pin_posix_parents(path, node_only=True) as parent:
+                private._validate_posix_private_directory(os.fstat(parent))
+                if not private._same_identity(
+                    private._leaf_identity_at(parent, _JOURNAL), self._journal_identity
+                ):
+                    _fail("recovery_unverified")
+                os.unlink(_JOURNAL, dir_fd=parent)
+                os.fsync(parent)
         self._journal_identity = None
 
     def prepare(self) -> None:
         try:
-            if os.name != "posix":
+            if os.name not in {"posix", "nt"}:
                 _fail("platform_unverified")
             if self._state != "new":
                 _fail("state")
@@ -261,7 +269,7 @@ class ControlOriginTransaction:
             except FileNotFoundError:
                 self._state = "prepared"
                 return
-            private._validate_posix_private_directory(parent)
+            private._validate_private_directory(self.folder, parent)
             self._parent_identity = private._node_identity(parent)
             if self._read(_JOURNAL) is not None:
                 _fail("interrupted")

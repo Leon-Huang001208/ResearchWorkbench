@@ -1363,3 +1363,26 @@ def test_native_search_reuses_base_provider_with_lazy_memory_override(
             or plugin.get("name") == "@deepseek-ai/dsh-session-query-sqlite"
             for plugin in inserted
         )
+
+
+def test_windows_esm_specifier_and_clean_env_strip_ambient_secrets(tmp_path, monkeypatch):
+    monkeypatch.setenv("SYSTEMROOT", r"C:\Windows")
+    monkeypatch.setenv("WINDIR", r"C:\Windows")
+    monkeypatch.setenv("TEMP", r"C:\Temp")
+    monkeypatch.setenv("RESEARCH_DSH_API_KEY", "secret-must-not-leak")
+    monkeypatch.setenv("UNRELATED_HOST_VALUE", "ambient-must-not-leak")
+
+    env = launch_runtime._clean_windows_env(node=r"C:\Program Files\nodejs\node.exe")
+    assert env["SYSTEMROOT"] == r"C:\Windows"
+    assert env["WINDIR"] == r"C:\Windows"
+    assert env["TEMP"] == r"C:\Temp"
+    assert "RESEARCH_DSH_API_KEY" not in env
+    assert "UNRELATED_HOST_VALUE" not in env
+    assert r"C:\Program Files\nodejs" in env["PATH"]
+
+    sample = tmp_path / "guard.mjs"
+    sample.write_text("// fixture", encoding="utf-8")
+    monkeypatch.setattr(launch_runtime.os, "name", "nt")
+    spec = launch_runtime._esm_specifier(sample)
+    assert spec.startswith("file:///")
+    assert spec.endswith("/guard.mjs")

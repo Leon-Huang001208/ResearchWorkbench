@@ -312,6 +312,7 @@ class WebServiceManager:
             raise ServiceManagerError("Runtime 状态目录不安全") from exc
         for path in (self.data_root.parent, self.data_root, self.run_root, self.log_root):
             created = False
+            existed = path.exists() or path.is_symlink()
             if path == self.data_root and track_creation:
                 if self._lifecycle_lease is None:
                     raise ServiceManagerError(
@@ -325,10 +326,31 @@ class WebServiceManager:
                     pass
             else:
                 path.mkdir(parents=True, exist_ok=True, mode=0o700)
+                created = not existed
+            if os.name == "nt" and created:
+                from research_workbench_entrypoint._win_acl import (
+                    WindowsAclError,
+                    protect_windows_private_path,
+                )
+
+                try:
+                    protect_windows_private_path(path, is_dir=True)
+                except WindowsAclError as exc:
+                    raise ServiceManagerError(f"私有运行目录不安全：{path}") from exc
             identity = path.lstat()
             if _is_unsafe_private_directory(path, identity, platform_name=os.name):
                 raise ServiceManagerError(f"私有运行目录不安全：{path}")
-            if created:
+            if os.name == "nt" and path in (self.data_root.parent, self.data_root):
+                from research_workbench_entrypoint._win_acl import (
+                    WindowsAclError,
+                    validate_windows_private_path,
+                )
+
+                try:
+                    validate_windows_private_path(path, is_dir=True)
+                except WindowsAclError as exc:
+                    raise ServiceManagerError(f"私有运行目录不安全：{path}") from exc
+            if created and path == self.data_root and track_creation:
                 self._fresh_root_identity = identity.st_dev, identity.st_ino
 
     def _state_path(self, role: str) -> Path:
@@ -1287,20 +1309,58 @@ class WebServiceManager:
                 "PYTHONUNBUFFERED": "1",
             }
         )
+        spawn_command: tuple[str, ...] | list[str] = process.command
+        spawn_cwd = self.project_root
+        spawn_env = environment
+        if os.name == "nt" and process.role == "runtime":
+            # Windows has no in-place execve; prepare DSH here and spawn node.exe directly
+            # so child.pid matches the actual listener PID and runtime signature.
+            from .launch_runtime import prepare_dsh_launch
+            from .store import StoreError
+
+            try:
+                spawn_command, spawn_env, spawn_cwd = prepare_dsh_launch(
+                    source=self.runtime_source,
+                    data=self.data_root,
+                    node=self.node,
+                    port=self.runtime_port,
+                    research_tools=True,
+                    datahub_url=f"http://127.0.0.1:{self.web_port}",
+                    state_root=self.runtime_state_root,
+                )
+            except (
+                OSError,
+                ValueError,
+                RuntimeError,
+                StoreError,
+                subprocess.SubprocessError,
+            ) as exc:
+                log.error("research_service_start_failed", role=process.role)
+                raise ServiceManagerError(
+                    f"{process.role}_process_exited: 无法启动 {process.role} 服务",
+                    code=f"{process.role}_process_exited",
+                    role=process.role,
+                ) from exc
+        popen_kwargs: dict[str, Any] = {
+            "cwd": spawn_cwd,
+            "env": spawn_env,
+            "stdin": subprocess.DEVNULL,
+            "close_fds": True,
+        }
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
+        else:
+            popen_kwargs["start_new_session"] = True
         try:
             stream = log_path.open("ab", buffering=0)
             try:
                 log_identity = os.fstat(stream.fileno())
                 log_offset = stream.tell()
                 child = subprocess.Popen(
-                    process.command,
-                    cwd=self.project_root,
-                    env=environment,
-                    stdin=subprocess.DEVNULL,
+                    spawn_command,
                     stdout=stream,
                     stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                    close_fds=True,
+                    **popen_kwargs,
                 )
                 try:
                     self._record_attempt_spawn(process, child.pid, child=child)
@@ -1836,7 +1896,7 @@ class WebServiceManager:
                 )
             self._assert_foreign_observation()
             self._terminate_pid(pid, force=True)
-            force_deadline = time.monotonic() + 2
+            force_deadline = time.monotonic() + (10 if os.name == "nt" else 2)
             while time.monotonic() < force_deadline:
                 current = self._probe_service(process)
                 if self._is_safe_absent(current) or own_listener_gone(current):
@@ -1951,7 +2011,17 @@ class WebServiceManager:
                 return False
         path = self.log_root / f"{process.role}.log"
         try:
-            descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+            initial = path.lstat()
+            if path.is_symlink() or bool(getattr(initial, "st_file_attributes", 0) & reparse_flag):
+                return False
+            descriptor = os.open(
+                path,
+                os.O_RDONLY
+                | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_NONBLOCK", 0)
+                | getattr(os, "O_BINARY", 0),
+            )
             with os.fdopen(descriptor, "rb") as stream:
                 before = os.fstat(stream.fileno())
                 if (
@@ -2997,8 +3067,9 @@ class WebServiceManager:
         except (OSError, TypeError, ValueError, json.JSONDecodeError):
             pass
         try:
+            git_binary = shutil.which("git") or "/usr/bin/git"
             out = subprocess.check_output(
-                ["/usr/bin/git", "-C", str(self.project_root), "rev-parse", "HEAD"],
+                [git_binary, "-C", str(self.project_root), "rev-parse", "HEAD"],
                 text=True,
                 stderr=subprocess.DEVNULL,
                 timeout=5,

@@ -77,13 +77,14 @@ class EndpointStore:
         self._lock = private.RuntimeModeStore(self.home)
 
     def _validate_path(self) -> None:
-        if os.name != "posix":
+        if os.name not in {"posix", "nt"}:
             _fail("endpoint_platform_unverified")
         private._validate_existing_prefix(self.path)
         try:
-            private._validate_posix_private_directory(self.home.lstat())
+            home_identity = self.home.lstat()
         except FileNotFoundError:
-            pass
+            return
+        private._validate_private_directory(self.home, home_identity)
 
     def _load(self):
         self._validate_path()
@@ -148,9 +149,12 @@ class EndpointStore:
                     if key == "native":
                         values[key]["runtime_port"] = record.runtime_port
                 raw = json.dumps({"schema_version": 1, "records": values}).encode()
-                published = private._atomic_write_posix(
-                    self.path, raw, identity, strict_parent=True
+                writer = (
+                    private._atomic_write_windows
+                    if os.name == "nt"
+                    else private._atomic_write_posix
                 )
+                published = writer(self.path, raw, identity, strict_parent=True)
                 checked, after = self._load()
                 if not private._same_identity(published, after) or checked != records:
                     _fail("endpoint_changed")
@@ -201,9 +205,12 @@ class EndpointStore:
                     for key, item in records.items()
                 }
                 raw = json.dumps({"schema_version": 1, "records": values}).encode()
-                published = private._atomic_write_posix(
-                    self.path, raw, identity, strict_parent=True
+                writer = (
+                    private._atomic_write_windows
+                    if os.name == "nt"
+                    else private._atomic_write_posix
                 )
+                published = writer(self.path, raw, identity, strict_parent=True)
                 checked, after = self._load()
                 if not private._same_identity(published, after) or checked != records:
                     _fail("endpoint_changed")

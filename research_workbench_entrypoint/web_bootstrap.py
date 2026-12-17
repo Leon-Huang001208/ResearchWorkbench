@@ -85,6 +85,8 @@ class _ForeignNativeLedger:
     """
 
     def __init__(self, target: Path, scope: ExitStack, *, owner=None, lease=None):
+        if os.name == "nt":
+            raise ValueError("foreign_native_ledger_unverified")
         from .runtime_mode import (
             _open_posix_directory,
             _pin_posix_parents,
