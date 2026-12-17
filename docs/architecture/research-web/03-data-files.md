@@ -1,5 +1,7 @@
 # DataHub、研究资料与实际文件
 
+> **2026-12-17 安装源边界**：`scripts/setup_web.py` 新增 `--pip-index-url` 仅限 Native Python 依赖下载（强制 `--require-hashes`），离线 `cjpy` wheel 继续保持 `--no-index`，不改变 DataHub 数据源或文件存储布局。
+
 ## 聚合数据的缺失与空结果
 
 读取 DataHub 响应、研报元数据、日历事件和报告配置时，先确定字段是列表还是映射，再取其中的值。显式空列表可以表示无匹配结果。AIHOT 的专题和日报各自返回数据，空字典也是一次成功响应。一侧失败时保留另一侧结果，两侧都失败时优先报告专题侧的 `AihotRemoteError`，否则报告远程服务不可用。

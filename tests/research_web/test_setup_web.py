@@ -2534,3 +2534,85 @@ def test_ai_news_install_verifies_pin_and_disables_scripts_without_initializing_
     with pytest.raises(RuntimeError, match="integrity_failed"):
         installer.install_ai_news_dependencies()
     assert len(calls) == 1
+
+
+def test_pip_index_url_override_keeps_require_hashes_and_rejects_unsafe_urls() -> None:
+    import scripts.setup_web as setup_web_module
+
+    project_root = Path(__file__).resolve().parents[2]
+    mirror = "https://pypi.tuna.tsinghua.edu.cn/simple"
+    installer = SetupWebInstaller(project_root=project_root, pip_index_url=mirror)
+    environment_python = project_root / ".venv" / "bin" / "python"
+
+    commands = installer.dependency_install_commands(environment_python)
+    assert commands[1] == [
+        str(environment_python),
+        "-m",
+        "pip",
+        "install",
+        "--index-url",
+        mirror,
+        "--require-hashes",
+        "-r",
+        str(project_root / "requirements" / "web.lock"),
+    ]
+    assert "--no-index" in commands[3]
+
+    parsed = setup_web_module.build_parser().parse_args(["--no-start", "--pip-index-url", mirror])
+    assert setup_web_module._validated_pip_index_url(parsed) == mirror
+
+    docker_args = setup_web_module.build_parser().parse_args(
+        ["--runtime", "docker", "--pip-index-url", mirror]
+    )
+    with pytest.raises(RuntimeError, match="docker_pip_index_url_unsupported"):
+        setup_web_module._validated_pip_index_url(docker_args)
+
+    for bad_url in (
+        "",
+        "   ",
+        "http://pypi.tuna.tsinghua.edu.cn/simple",
+        "file:///tmp/simple",
+        "https://user:secret@pypi.tuna.tsinghua.edu.cn/simple",
+        "https://pypi.tuna.tsinghua.edu.cn/simple?token=1",
+        "https://pypi.tuna.tsinghua.edu.cn/simple?",
+        "https://pypi.tuna.tsinghua.edu.cn/simple#frag",
+        "https://pypi.tuna.tsinghua.edu.cn/simple#",
+        "https://pypi.tuna.tsinghua.edu.cn/simple --trusted-host evil",
+        "https://[bad/simple",
+        "https://pypi.org:99999/simple",
+        "https://pypi.org:abc/simple",
+        "https://pypi.org:0/simple",
+        "\nhttps://pypi.org/simple\r",
+        "https://pypi.org/simple\x00",
+        "https://pypi.org/simple\x7f",
+    ):
+        with pytest.raises(RuntimeError, match="pip_index_url_invalid"):
+            SetupWebInstaller(project_root=project_root, pip_index_url=bad_url)
+
+
+def test_install_selected_runtime_forwards_pip_index_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import scripts.setup_web as setup_web_module
+
+    captured: list[dict[str, object]] = []
+
+    class _FakeInstaller:
+        def __init__(self, *, project_root: Path, **kwargs: object) -> None:
+            captured.append({"project_root": project_root, **kwargs})
+
+        def install(self, *, repair: bool, start: bool) -> dict[str, object]:
+            return {"status": "installed", "repair": repair, "start": start}
+
+    monkeypatch.setattr(setup_web_module, "SetupWebInstaller", _FakeInstaller)
+
+    mirror = "https://pypi.tuna.tsinghua.edu.cn/simple"
+    args_with_mirror = setup_web_module.build_parser().parse_args(
+        ["--no-start", "--pip-index-url", mirror]
+    )
+    setup_web_module.install_selected_runtime(args_with_mirror, project_root=tmp_path)
+    assert captured[-1]["pip_index_url"] == mirror
+
+    args_default = setup_web_module.build_parser().parse_args(["--no-start"])
+    setup_web_module.install_selected_runtime(args_default, project_root=tmp_path)
+    assert "pip_index_url" not in captured[-1]

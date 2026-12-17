@@ -1,5 +1,7 @@
 # Research Web Native / Docker 安装与运行
 
+> **2026-12-17 显式 HTTPS PyPI 镜像支持（`--pip-index-url`）**：Native 安装入口 `./setup-web.sh`、`setup-web.cmd` 与 `scripts/setup_web.py` 支持显式传入 `--pip-index-url <https-url>`（例如 `--pip-index-url https://pypi.tuna.tsinghua.edu.cn/simple`）以缓解国内直连 PyPI 超时；仅接受无内嵌凭据、无 query/fragment 的 `https://` 地址，且始终强制 `requirements/web.lock` 的 `--require-hashes` SHA256 校验与离线 `cjpy` `--no-index` 安装，不改变默认 `https://pypi.org/simple` 或 Docker 安装路径（Docker 模式显式拒绝该参数）。
+
 ## 历史研究的安装边界
 
 Web 所需的[时点选择和归母 ROE](research-web-history-replay.md)随原 `app`、`core` 包安装。Web 报告不依赖单独的 `research_engine` 源码目录。离线因子入口仍在源码树中运行。安装不会创建研究库、恢复历史版本或授予租户使用主库的权限。

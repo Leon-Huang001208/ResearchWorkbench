@@ -1,5 +1,7 @@
 # Mac mini Docker 开发与独立部署
 
+> **2026-12-17 兼容说明**：`scripts/setup_web.py` 新增的 `--pip-index-url` 仅限 Native 安装使用，Docker 模式显式返回 `docker_pip_index_url_unsupported`，不改变 Docker 镜像、卷或构建链。
+
 附接 MCP 保全的围栏内前版复核属于既有 Native 联合操作员，不增加 Docker 部署模式。
 它限定五个保全模式的 forward／preparing 恢复并排除完成后回滚；本次源码前移不启动、
 停止或重建容器，不调整镜像、卷、网络、内存或 builder。Docker 和 Native 的真实运行验收

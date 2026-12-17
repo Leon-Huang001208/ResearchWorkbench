@@ -1,5 +1,7 @@
 # 研究协议、执行状态与恢复
 
+> **2026-12-17 安装引导说明**：`scripts/setup_web.py` 的 `--pip-index-url` 仅作用于 Native 依赖下载阶段（仍强制 `--require-hashes`），不改变 DSH 运行时协议、会话状态机或恢复边界。
+
 > **2026-12-16 阶段七 4D DSH 运行时协议解耦与评估**：新增 `app/research_web/runtime_protocol.py`（`ResearchRuntimeClient` Protocol 与 `RuntimeCapabilities`），`DSHClient`/`ExternalExecutionClient` 显式声明 `supports_embedded_execution` 并解耦 `ResearchService` 的具体类判断；实测职责与退出成本评估见 [dsh-assessment.md](dsh-assessment.md)。
 
 > **2026-12-16 阶段七 4C 三层职责边界与 L2 凭据解析收敛**：`model_credentials.py::resolve_runtime_credential_context` 统一收口 Native Keychain 与 Docker 加密/staged 凭据上下文解析，供 `qa_model.py` 复用；三层边界规范见 [three-layer-boundaries.md](three-layer-boundaries.md)，运行时拓扑与安全边界保持不变。
