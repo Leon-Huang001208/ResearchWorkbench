@@ -6,12 +6,23 @@ Zero top-level or runtime imports from `research_engine` so Clean Web Wheel inst
 
 from __future__ import annotations
 
-import fcntl
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - native Windows
+    fcntl = None  # type: ignore[assignment]
+
+try:
+    import msvcrt
+except ImportError:  # pragma: no cover - POSIX
+    msvcrt = None  # type: ignore[assignment]
+
+import errno
 import json
 import os
 import plistlib
 import sqlite3
 import subprocess
+import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -120,13 +131,51 @@ def _lake_write_lock(lake_root: Path, db_path: Path) -> Iterator[None]:
     except pit_lake.LakeDenied as exc:
         raise HTTPException(status_code=403, detail="pit_lake_forbidden") from exc
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+    if lock_path.is_symlink():
+        raise HTTPException(status_code=403, detail="pit_lake_forbidden")
+    open_flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        fd = os.open(str(lock_path), open_flags, 0o600)
+    except OSError as exc:
+        raise HTTPException(status_code=403, detail="pit_lake_forbidden") from exc
+    locked = False
+    try:
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            locked = True
+        elif msvcrt is not None:
+            deadline = time.monotonic() + 30.0
+            while True:
+                try:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    locked = True
+                    if os.fstat(fd).st_size == 0:
+                        os.write(fd, b"0")
+                    break
+                except OSError as exc:
+                    if exc.errno == errno.EBADF:
+                        raise HTTPException(
+                            status_code=503,
+                            detail="lake_lock_unavailable",
+                        ) from exc
+                    if time.monotonic() >= deadline:
+                        raise HTTPException(
+                            status_code=503,
+                            detail="lake_lock_timeout",
+                        ) from None
+                    time.sleep(0.02)
+        else:
+            raise HTTPException(status_code=503, detail="lake_lock_unavailable")
         yield
     finally:
         try:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            if locked:
+                if fcntl is not None:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                elif msvcrt is not None:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
         finally:
             os.close(fd)
 
