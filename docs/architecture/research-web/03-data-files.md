@@ -1,6 +1,6 @@
 # DataHub、研究资料与实际文件
 
-> **2026-12-17 安装源边界**：`scripts/setup_web.py` 新增 `--pip-index-url` 仅限 Native Python 依赖下载（强制 `--require-hashes`），离线 `cjpy` wheel 继续保持 `--no-index`，不改变 DataHub 数据源或文件存储布局。
+> **2026-12-17 安装源与跨平台文件锁边界**：`scripts/setup_web.py` 新增 `--pip-index-url` 仅限 Native Python 依赖下载（强制 `--require-hashes`），离线 `cjpy` wheel 继续保持 `--no-index`；`local_store/workdisk.py` 与 `pit_cockpit_routes.py` 的锁实现改为 POSIX `fcntl` / Windows `msvcrt` 条件导入且双缺时 fail-closed，不改变 DataHub 数据源或文件存储布局。
 
 ## 聚合数据的缺失与空结果
 
