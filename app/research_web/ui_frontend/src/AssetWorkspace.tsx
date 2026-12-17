@@ -1557,25 +1557,9 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
     }
   };
 
-  // Auto-load mini daily chart whenever the highlighted watchlist symbol changes on the landing hub.
-  const landingActiveSymbol = (() => {
-    if (section !== 'assets' || symbol) return '';
-    const live = watchlistItems as WatchlistLiveItem[];
-    const activeWl =
-      selectedListFilter === '__recent__'
-        ? null
-        : watchlists.find((w) => w.id === selectedListFilter) || watchlists[0] || null;
-    const list =
-      selectedListFilter === '__recent__'
-        ? recentAssets.map((r) => r.symbol)
-        : activeWl
-          ? live
-              .filter((i) => (i.listId ? i.listId === activeWl.id : i.listName === activeWl.name))
-              .map((i) => i.symbol)
-          : [];
-    if (!list.length) return '';
-    return list.includes(selectedWlSymbol) ? selectedWlSymbol : list[0];
-  })();
+  // The chart request and the highlighted row must use the same visible selection.
+  const landing = section === 'assets' && !symbol ? getLandingWatchlist() : null;
+  const landingActiveSymbol = landing?.activePreviewItem?.symbol || '';
 
   const onPreviewSymbolRef = useRef(onPreviewSymbol);
   onPreviewSymbolRef.current = onPreviewSymbol;
@@ -1912,7 +1896,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
     );
   }
 
-  if (!symbol) {
+  function getLandingWatchlist() {
     const liveWatchlist = watchlistItems as WatchlistLiveItem[];
     const liveBySymbol = new Map<string, WatchlistLiveItem>();
     for (const item of liveWatchlist) {
@@ -1980,6 +1964,17 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
           });
     const activePreviewItem =
       sortedWatchlist.find((item) => item.symbol === selectedWlSymbol) || sortedWatchlist[0] || null;
+    return {
+      liveWatchlist, groupCounts, isRecentTab, activeWatchlist, dedupedWatchlist,
+      memberTerm, matchingMembers, sortedWatchlist, activePreviewItem,
+    };
+  }
+
+  if (landing) {
+    const {
+      liveWatchlist, groupCounts, isRecentTab, activeWatchlist, dedupedWatchlist,
+      memberTerm, matchingMembers, sortedWatchlist, activePreviewItem,
+    } = landing;
     const activePreviewBars =
       activePreviewItem && watchlistPreview?.symbol === activePreviewItem.symbol
         ? watchlistPreview.bars || []

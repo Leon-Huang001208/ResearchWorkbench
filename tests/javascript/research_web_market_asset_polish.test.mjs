@@ -798,7 +798,12 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     await flush();
     assert.ok(container.querySelector('.asset-landing-page.is-search-mode .rwb-sticky-page-head .asset-subnav-bar'));
 
-    // The visible watchlist must filter only members of the active group.
+    // A filter or sort can move the highlight without any row click.
+    const dailyRequests = [];
+    const assertPreview = (symbol) => {
+      assert.equal(container.querySelector('.asset-wl-row.is-selected')?.getAttribute('data-watchlist-symbol'), symbol);
+      assert.equal(dailyRequests.at(-1), symbol, 'daily request must follow the visible highlight');
+    };
     wb.paint({
       ...baseShell,
       assets: {
@@ -815,12 +820,14 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
           '00700.HK': { symbol: '00700.HK', name: '00700.HK' },
           'AAPL.US': { symbol: 'AAPL.US', name: 'Apple Inc.' },
         },
+        onPreviewSymbol: (symbol) => dailyRequests.push(symbol),
         onReorderWatchlistItems: () => assert.fail('filtering must not reorder members'),
       },
     });
     await flush();
     const memberQuery = container.querySelector('[data-watchlist-member-query]');
     assert.ok(memberQuery, 'member filter must be reachable on the watchlist page');
+    assertPreview('600519.SH');
     const filterMembers = async (value) => {
       Object.getOwnPropertyDescriptor(env.win.HTMLInputElement.prototype, 'value').set.call(memberQuery, value);
       memberQuery.dispatchEvent(new env.FakeEvent('input', { bubbles: true }));
@@ -828,11 +835,15 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
       return Array.from(container.querySelectorAll('[data-watchlist-symbol]'), row => row.getAttribute('data-watchlist-symbol'));
     };
     assert.deepEqual(await filterMembers('阿里巴巴'), ['09988.HK', 'BABA.US']);
+    assertPreview('09988.HK');
     assert.notEqual(container.querySelector('[data-watchlist-symbol]').getAttribute('draggable'), 'true');
     assert.deepEqual(await filterMembers(' ｂａｂａ.us '), ['BABA.US']);
+    assertPreview('BABA.US');
     assert.deepEqual(await filterMembers('9988'), ['09988.HK']);
     assert.deepEqual(await filterMembers('茅台'), ['600519.SH']);
+    const beforeEmpty = dailyRequests.length;
     assert.deepEqual(await filterMembers('89988.HK'), []);
+    assert.equal(dailyRequests.length, beforeEmpty);
     assert.match(container.querySelector('.asset-wl-empty-cell').textContent, /未匹配/);
     assert.deepEqual(await filterMembers(''), ['600519.SH', '09988.HK', 'BABA.US']);
 
@@ -841,6 +852,7 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     await flush();
     const visibleCodes = () => Array.from(container.querySelectorAll('[data-watchlist-symbol]'), row => row.getAttribute('data-watchlist-symbol'));
     assert.deepEqual(visibleCodes(), ['BABA.US', '09988.HK']);
+    assertPreview('BABA.US');
     const composingEscape = new env.FakeEvent('keydown', { key: 'Escape', bubbles: true, isComposing: true });
     memberQuery.dispatchEvent(composingEscape);
     await flush();
@@ -860,6 +872,7 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     await flush();
     assert.deepEqual(await filterMembers('腾讯'), ['00700.HK']);
     assert.deepEqual(await filterMembers('apple'), ['AAPL.US']);
+    assertPreview('AAPL.US');
 
     // Detail view with listDrawerOpen + corrupt localStorage on 600519.SH
     wb.paint({
