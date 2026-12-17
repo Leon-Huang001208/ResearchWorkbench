@@ -1191,17 +1191,27 @@ class SetupWebInstaller:
         self._write_runtime_lock_json(runtime_lock)
         return runtime_lock
 
+    def _npm_cli_executable(self, missing_code: str) -> Path:
+        """Resolve an npm JS entrypoint for `node` (unwrapping Windows `.cmd` shims)."""
+        npm = self.npm_executable
+        if npm is not None and npm.suffix.lower() in {".cmd", ".bat", ".ps1"}:
+            npm = npm.parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
+        if npm is None or not npm.is_file():
+            raise RuntimeError(missing_code)
+        return npm
+
     def install_hot_dependencies(self) -> dict[str, str]:
         """Install only the checked-in optional Hot lock, with lifecycle scripts disabled."""
         component = self.project_root / "services" / "hot"
         if not (component / "package.json").is_file():
             return {"state": "not_included"}
-        if not (component / "package-lock.json").is_file() or self.npm_executable is None:
+        if not (component / "package-lock.json").is_file():
             raise RuntimeError("hot_dependency_lock_missing")
+        npm = self._npm_cli_executable("hot_dependency_lock_missing")
         self._run_checked(
             [
                 str(self.node_executable),
-                str(self.npm_executable),
+                str(npm),
                 "ci",
                 "--omit=dev",
                 "--ignore-scripts",
@@ -1225,11 +1235,7 @@ class SetupWebInstaller:
         self._reject_alias(target, "qa_assets_target_unsafe")
         if not target.parent.is_dir() or (target.exists() and not target.is_dir()):
             raise RuntimeError("qa_assets_target_unsafe")
-        npm = self.npm_executable
-        if npm is not None and npm.suffix.lower() in {".cmd", ".bat", ".ps1"}:
-            npm = npm.parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
-        if npm is None or not npm.is_file():
-            raise RuntimeError("qa_npm_missing")
+        npm = self._npm_cli_executable("qa_npm_missing")
         environment = self._node_subprocess_environment()
         # Keep staging and destination on the same filesystem for rename and rollback.
         with tempfile.TemporaryDirectory(prefix=".qa-build-", dir=component) as temporary:
@@ -1300,11 +1306,7 @@ class SetupWebInstaller:
         self._reject_alias(target, "shell_assets_target_unsafe")
         if not target.parent.is_dir() or (target.exists() and not target.is_dir()):
             raise RuntimeError("shell_assets_target_unsafe")
-        npm = self.npm_executable
-        if npm is not None and npm.suffix.lower() in {".cmd", ".bat", ".ps1"}:
-            npm = npm.parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
-        if npm is None or not npm.is_file():
-            raise RuntimeError("shell_npm_missing")
+        npm = self._npm_cli_executable("shell_npm_missing")
         environment = self._node_subprocess_environment()
         # Keep staging and destination on the same filesystem for rename and rollback.
         with tempfile.TemporaryDirectory(prefix=".shell-build-", dir=component) as temporary:
@@ -1377,8 +1379,9 @@ class SetupWebInstaller:
             raise RuntimeError("ai_news_upstream_pin_invalid")
         vendor = component / "vendor" / "aihot"
         hashes = upstream.get("files", {})
-        if not hashes or self.npm_executable is None:
+        if not hashes:
             raise RuntimeError("ai_news_dependency_lock_missing")
+        npm = self._npm_cli_executable("ai_news_dependency_lock_missing")
         for name, expected in hashes.items():
             path = vendor / name
             if (
@@ -1390,7 +1393,7 @@ class SetupWebInstaller:
         self._run_checked(
             [
                 str(self.node_executable),
-                str(self.npm_executable),
+                str(npm),
                 "ci",
                 "--ignore-scripts",
                 "--no-audit",
