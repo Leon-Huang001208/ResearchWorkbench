@@ -1,5 +1,7 @@
 # 安全边界与验证方法
 
+> **2026-12-17 资产搜索**　资产搜索的 `market` 和 `asset_type` 不授予数据源权限。用 `tests/research_web/test_api_parameter_docs.py` 核对搜索和事件路由各自的市场枚举、参数说明完整性及重复生成的稳定性。行情和财务权限另行核验。
+
 > **2026-12-17 统一数据源 Zero-Server-Secret 本机桥接安全边界**：普通用户经 `PUT/DELETE /api/server/data-bridge/sources/{source_id}/configuration` 与 `POST /api/server/data-bridge/sources/{source_id}/probe` 管理商业数据源时，网关设置 `Cache-Control: no-store` 与 `_PendingJob.ephemeral_secret=True`，在任务交接、完成、取消或超时时立即清零请求载荷中的密钥字段（绝不落盘、不入 SQLite、不进日志，且不唤醒租户后端、不继承管理员凭据）；本机 `rwb_data_bridge.py` v2.5.0 将凭据写入 `~/.rwb-bridge/connections/<canonical>.json`（POSIX `0o700`/`0o600` + `O_NOFOLLOW`，Windows 标准库 `ctypes` `advapi32` `SetSecurityInfo(..., WRITE_DAC | READ_CONTROL)` 受保护 DACL）；客户端离线返回 `409 local_data_bridge_offline`，低于 v2.5 返回 `409 bridge_upgrade_required`。
 
 > **2026-12-17 安装镜像与跨平台锁安全校验**：`scripts/setup_web.py` 的 `--pip-index-url` 强制校验无凭据/无 query/无 fragment 的 `https://` URL，失败关闭返回 `pip_index_url_invalid`，且始终强制 `--require-hashes` 锁文件 SHA256 校验，拒绝 `http://`、`file://` 及 Docker 模式传参；`workdisk.py` 与 `pit_cockpit_routes.py` 跨平台文件锁均在打开前拒绝 symlink 并传递 `getattr(os, "O_NOFOLLOW", 0)`，`multiuser/runtime.py` 在非 POSIX 平台显式返回 `runtime_platform_unsupported`。
