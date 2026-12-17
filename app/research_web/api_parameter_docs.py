@@ -321,6 +321,13 @@ PREFIX_OVERRIDES: tuple[tuple[str, str, str, str], ...] = (
         "自定义统计开始日期（YYYY-MM-DD，UTC，含当日）",
     ),
     ("query", "end", "/api/research/operations/", "自定义统计结束日期（YYYY-MM-DD，UTC，含当日）"),
+    ("query", "market", "/api/research/assets/search", "按市场筛选，默认 ALL，可选 CN、HK、US"),
+    (
+        "query",
+        "asset_type",
+        "/api/research/assets/search",
+        "按资产类型筛选，默认 all，可选 stock（股票）、index（指数）",
+    ),
     ("query", "market", "/api/research/events", "按事件关联市场筛选：CN、US、HK"),
     (
         "query",

@@ -119,6 +119,9 @@ def test_ambiguous_parameter_names_use_their_route_semantics():
         in parameters[("/api/research/data/system/{scope_key}/datasets/{did}/files/{name}", "name")]
     )
     assert "档案" in parameters[("/api/research/dossiers/{did}", "did")]
+    search = "/api/research/assets/search"
+    assert "ALL，可选 CN、HK、US" in parameters[(search, "market")]
+    assert "all，可选 stock（股票）、index（指数）" in parameters[(search, "asset_type")]
     assert "CN、US、HK" in parameters[("/api/research/events", "market")]
     assert "YYYY-Www" in parameters[("/api/research/aihot/reports/{kind}/{key}", "key")]
     assert (
