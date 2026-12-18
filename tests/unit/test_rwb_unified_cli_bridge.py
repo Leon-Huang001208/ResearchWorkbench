@@ -243,7 +243,8 @@ async def test_manifest_script_and_installers_http_endpoints(tmp_path: Path) -> 
             # Malicious RWB_URL passed to install.sh is rejected immediately with exit code 5.
             if shutil.which("bash"):
                 bad_env = {**os.environ, "RWB_URL": "https://evil.com/rwb;id"}
-                bad_proc = subprocess.run(
+                bad_proc = await asyncio.to_thread(
+                    subprocess.run,
                     ["bash", "-s"],
                     input=sh_proxy.text,
                     text=True,
