@@ -1,6 +1,6 @@
 # Research Web DataHub
 
-`get_index_constituents` 的 `page` 范围为 1–9999，`page_size` 为 1–500。DSH 在本地检查边界，后端对所有入口再次校验。
+`get_index_constituents` 的 `page` 范围为 1–9999，`page_size` 为 1–500。DSH 在本地检查边界，后端对所有入口再次校验。国金港股指数成分在原始数据通过完整性校验后分页。合法页码超过末页时返回 `empty`，保留总数并标记 `has_more=false`。原始记录达到 3000 条或分页不完整时仍报错。
 
 国金港股公司资料和财报只接受有效普通股。`STATUS=101001000`、`SECURITYTYPE=ORD`、非临时代码且无有效退市日的记录才可关联公司。无合格记录但存在同代码资料时返回 `gjresearch_security_inactive_or_unsupported`。
 

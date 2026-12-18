@@ -192,6 +192,8 @@ def sample(*stocks):
     "args",
     [
         {"page": True},
+        {"page": 0},
+        {"page": 10000},
         {"page_size": 2},
         {"view": "weights"},
         {"as_of": "20261216"},
@@ -221,6 +223,28 @@ async def test_current_members_page_keeps_scheduled_exit(monkeypatch):
     row = second.rows[0]
     assert row["asset"] == "01788.HK" and row["weight"] is None and row["current"]
     assert row["effective_to"] == "2027-01-06" and row["data_date"] == "2026-11-24"
+
+
+async def test_last_allowed_page_preserves_total_and_requires_complete_source(monkeypatch):
+    source = sample("hk0700")
+
+    async def fake(query, **kwargs):
+        args = json.loads(query.parameters["arguments_json"])
+        assert args["limit"] == args["batch_size"] == 3000
+        return source
+
+    monkeypatch.setattr(oi.gj, "fetch", fake)
+    query = request(page=9999, page_size=500)
+    query.parameters["limit"] = 500
+    result = await oi.fetch_index_constituents(query)
+    assert result.status == "empty" and result.rows == []
+    assert result.provider_total == 1 and result.metadata["page"] == 9999
+    assert result.pagination_complete and not result.metadata["has_more"]
+
+    source = sample("hk0700")
+    source.pagination_complete = False
+    failed = await oi.fetch_index_constituents(query)
+    assert failed.status == "failed" and "gjresearch_index_incomplete" in failed.limitations
 
 
 async def test_catalog_lookup_and_interval_history(monkeypatch):
