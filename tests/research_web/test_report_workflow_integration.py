@@ -1097,7 +1097,8 @@ def test_editor_roundtrip_review_and_period_inheritance(api, tmp_path):
     book = tmp_path / "source.xlsx"
     _xlsx(book)
     doc = Document()
-    doc.add_paragraph("原稿")
+    title = doc.add_paragraph("原稿")
+    title._p.set("{http://schemas.microsoft.com/office/word/2010/wordml}paraId", "00000001")
     doc.add_paragraph("第二节")
     stream = BytesIO()
     doc.save(stream)
@@ -1299,3 +1300,40 @@ def test_editor_rejects_moved_positions_in_native_copies():
         lambda model: model.change("xl/worksheets/sheet1.xml:B2", "120"),
         replace_last_row,
     )
+
+    def rewrite_paragraphs(document):
+        replace_last_paragraph(document)
+        document.paragraphs[1].text = "甲修订"
+        document.paragraphs[2].text = "乙修订"
+
+    rewritten = Document()
+    for text in ("甲", "乙", "丙"):
+        rewritten.add_paragraph(text)
+    check_shift(
+        "draft.docx",
+        rewritten,
+        lambda model: model.change("word/document.xml:p2", "网页乙", bold=True),
+        rewrite_paragraphs,
+    )
+
+    # Excel can recalculate a record ID without changing the formula itself.
+    def cached_ids(first):
+        data = BytesIO()
+        with zipfile.ZipFile(data, "w") as output:
+            for name, content in original_book.parts.items():
+                if name == "xl/worksheets/sheet1.xml":
+                    for value in range(first, first + 3):
+                        content = content.replace(b"</f><v></v>", f"</f><v>{value}</v>".encode(), 1)
+                output.writestr(name, content)
+        return OfficeDocument("data.xlsx", data.getvalue())
+
+    formulas = Workbook()
+    for _ in range(3):
+        formulas.active.append(["=INDEX(IDs!A:A,ROW())", 100])
+    original_book = snapshot("data.xlsx", formulas)
+    base, web, native = cached_ids(101), cached_ids(101), cached_ids(100)
+    target = "xl/worksheets/sheet1.xml:B2"
+    web.change(target, "120")
+    with pytest.raises(WorkflowError) as error:
+        native.merge_web(base, web, {})
+    assert error.value.code == "object_moved"
