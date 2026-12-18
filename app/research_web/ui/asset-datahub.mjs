@@ -5,7 +5,7 @@
  * `/api/research/data/tools/{tool}/execute` via `datahub-client.mjs`.
  */
 
-import { comparablePreviousClose, overseasMarket } from './asset-format.mjs';
+import { comparablePreviousClose, exchangeDay, overseasMarket } from './asset-format.mjs';
 import { finite } from './asset-indicators.mjs';
 import { executeDataTool } from './datahub-client.mjs';
 import { safeLog } from './core.mjs';
@@ -381,8 +381,10 @@ function indexRetirement(row) {
 
 // Partial sessions belong to the quote only, never to the closed history.
 function indexSessionFields(symbol, row) {
-  const date = String(row.quote_trade_date || row.trade_date || row.as_of || '').slice(0, 10);
-  if (!overseasMarket(symbol) || !date) return {};
+  const market = overseasMarket(symbol);
+  if (!market) return {};
+  const date = exchangeDay(market, row.quote_trade_date || row.trade_date || row.as_of);
+  if (!date) return {};
   const bar = row.partial_daily_bar?.date === date ? row.partial_daily_bar : row;
   if (bar.date !== date || !matchesIndexBar(symbol, bar)) return {};
   return { open: toNum(bar.open), high: toNum(bar.high), low: toNum(bar.low), volume: toNum(bar.volume) };
@@ -1528,7 +1530,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           const match = (res.rows || []).find((r) => indexRowKeys(r).includes(symbol));
           if (match) {
             const overseas = overseasMarket(symbol);
-            if (overseas) entry.profile = { ...entry.profile, ...indexRetirement(match) };
+            const retirement = indexRetirement(match);
+            if (overseas && retirement.discontinued) entry.profile = { ...entry.profile, ...retirement };
             const provider = overseas ? indexProvider(res.provider, match.source) : res.provider;
             if (Array.isArray(match.daily_bars) && match.daily_bars.length) {
               fallbackDailyBars = normalizeKlineRows(match.daily_bars, symbol);
@@ -1543,7 +1546,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
                 yclose: match.previous_close ?? (toNum(match.price) !== null && toNum(match.change) !== null ? toNum(match.price) - toNum(match.change) : null),
                 change: match.change,
                 change_pct: match.change_pct,
-                date: String(match.quote_trade_date || match.trade_date || match.as_of || '').slice(0, 10),
+                date: exchangeDay(overseas, match.quote_trade_date || match.trade_date || match.as_of),
                 ...(overseas ? { as_of: match.as_of, delay_minutes: match.delay_minutes } : {}),
                 market: match.market || catalogHit?.exchange || '',
                 currency: match.currency || (overseas ? null : 'CNY'),
@@ -1586,8 +1589,9 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     if (!entry.quote && entry.klineRows.length) {
       const last = entry.klineRows.at(-1);
       const prev = entry.klineRows.length > 1 ? entry.klineRows.at(-2) : null;
-      const change = prev ? last.close - prev.close : null;
-      const changePct = prev && prev.close ? ((last.close - prev.close) / prev.close) * 100 : null;
+      const previousClose = comparablePreviousClose(last, prev) ?? null;
+      const change = previousClose === null ? null : last.close - previousClose;
+      const changePct = previousClose ? (change / previousClose) * 100 : null;
       entry.quote = {
         name: entry.profile?.SECURITY_NAME_ABBR || catalogHit?.name || symbol,
         close: last.close,
@@ -1595,7 +1599,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         open: last.open,
         high: last.high,
         low: last.low,
-        yclose: prev?.close ?? null,
+        yclose: previousClose,
         volume: last.volume,
         amount: last.amount ?? null,
         change,

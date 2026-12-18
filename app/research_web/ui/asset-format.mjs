@@ -74,17 +74,21 @@ export function overseasMarket(symbol) {
   return '';
 }
 
+export function exchangeDay(market, value) {
+  const raw = String(value || '').trim();
+  const timestamp = /T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? Date.parse(raw) : NaN;
+  return market && Number.isFinite(timestamp)
+    ? new Intl.DateTimeFormat('sv-SE', { timeZone: market === 'HK' ? 'Asia/Hong_Kong' : 'America/New_York' }).format(timestamp)
+    : raw.slice(0, 10);
+}
+
 export function overseasQuoteInfo(dh) {
   const market = overseasMarket(dh.symbol);
   if (!market) return null;
   const quote = dh.quote || {};
   const priced = (quote['最新价'] ?? quote.close ?? quote.price) != null;
   const currency = quote.currency || (!priced && dh.klineMeta?.currency) || (dh.assetType === 'index' ? '点' : '币种待核');
-  const raw = String(quote.quote_trade_date || quote.trade_date || quote.date || quote['时间'] || (!priced && dh.klineRows?.at(-1)?.date) || '').trim();
-  const timestamp = /T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? Date.parse(raw) : NaN;
-  const date = Number.isFinite(timestamp)
-    ? new Intl.DateTimeFormat('sv-SE', { timeZone: market === 'HK' ? 'Asia/Hong_Kong' : 'America/New_York' }).format(timestamp)
-    : raw.slice(0, 10);
+  const date = exchangeDay(market, quote.quote_trade_date || quote.trade_date || quote.date || quote['时间'] || quote.as_of || (!priced && dh.klineRows?.at(-1)?.date));
   const provider = [dh?.quoteMeta?.provider, !priced && dh?.klineMeta?.provider]
     .find((value) => typeof value === 'string' && value.trim() && !value.includes('://'))?.trim() || '';
   const zone = market === 'HK' ? '香港时间' : '美东时间';

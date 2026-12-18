@@ -1349,6 +1349,24 @@ test('F5 and F9 stamps separate quote time, daily delay and explicit index retir
   });
 });
 
+test('F5 and F9 keep mixed-currency index changes blank and separate quote and daily sources', async t => {
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    const symbol = 'HSCI.HI';
+    const assetType = 'index';
+    for (const currency of ['CNY', 'HKD']) {
+      const snapshot = { symbol, assetType, quote: { close: 12, currency },
+        klineRows: [{ date: '2026-12-16', close: 8, currency: 'HKD' }, { date: '2026-12-17', close: 12, currency }],
+        quoteMeta: { provider: ' ' }, klineMeta: { provider: 'other_feed' } };
+      for (const mode of ['f5', 'f9']) {
+        handle.render({ children: h(shell.AssetF9View, { symbol, assetType, mode, snapshot, activeTab: 'materials' }) });
+        await flush();
+        assert.equal(container.querySelector('.rwb-f9-delta')?.textContent, currency === 'HKD' ? '+4.00 +50.00%' : undefined);
+        assert.doesNotMatch(container.textContent, /other_feed/);
+      }
+    }
+  });
+});
+
 test('index titles retain exchange words while stock titles strip quote prefixes', async t => {
   const cases = [
     ['ABQI.GI', 'index', 'NASDAQ OMX ABA Community Bank', 'NASDAQ OMX ABA Community Bank'],

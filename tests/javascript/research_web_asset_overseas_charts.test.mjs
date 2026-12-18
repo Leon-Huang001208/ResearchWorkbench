@@ -470,6 +470,20 @@ test('overseas index snapshot retains per-row time, feed and delay without envel
   }
 });
 
+test('overseas index timestamps without trading days use the exchange calendar date', async () => {
+  for (const [asset, as_of, expected] of [
+    ['SP500', '2026-12-18T00:20:00Z', '2026-12-17'],
+    ['HSI', '2026-12-17T22:04:00Z', '2026-12-18'],
+  ]) {
+    const hub = createAssetDataHubController({ api: { request: async path => ({
+      provider: 'global_indices', status: 'complete',
+      rows: path.includes('get_index_quote') ? [{ asset, as_of, price: 99 }] : [],
+    }) } });
+    await hub.activate({ asset, assetType: 'index' });
+    assert.equal(hub.state.data.quote.date, expected);
+  }
+});
+
 test('index directory carries explicit discontinuation through identity-only and legacy views', async () => {
   for (const end_date of ['2026-02-28', '2026-02-29', undefined]) {
     const asset = 'NDX.GI';
