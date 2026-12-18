@@ -163,7 +163,7 @@ def gj_index_constituents_call(
         or type(size) is not int
         or type(limit) is not int
         or not 1 <= size <= limit <= MAX_ROWS
-        or not 1 <= page <= MAX_ROWS
+        or not 1 <= page <= 9999
     ):
         raise ProviderError("gjresearch_index_page_invalid")
     symbol = arguments[keys.pop()]

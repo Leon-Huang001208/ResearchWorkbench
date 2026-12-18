@@ -785,3 +785,36 @@ test('canonical 10-domain business tools register with matching capability schem
     globalThis.fetch = original;
   }
 });
+
+test('constituent effective dates stay in business arguments and never qualify a backtest', async (t) => {
+  const f = await fixture();
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    calls.push(JSON.parse(options.body));
+    return reply(dataset);
+  });
+  const query = (args) => f.tools.get('get_index_constituents').execute({index:'HSCI.HI', view:'retrospective', ...args}, f.exec);
+  for (const as_of of ['2024-12-09', '20241209']) {
+    await query({as_of, page:2, page_size:500});
+    const body = calls.at(-1);
+    assert.deepEqual(body.arguments, {index:'HSCI.HI', view:'retrospective', as_of, page:2, page_size:500});
+    assert.ok(!Object.hasOwn(body, 'as_of'));
+  }
+  await assert.rejects(query({as_of:'20241209', purpose:'backtest'}), /Backtests require/);
+  for (const as_of of [undefined, '2024-12-09T00:00:00Z', '20250229', '2024-1209']) {
+    await assert.rejects(query({as_of}), /effective date/);
+  }
+  assert.equal(calls.length, 2);
+});
+
+test('constituent pagination rejects out-of-range requests before HTTP', async (t) => {
+  const f = await fixture();
+  const fetch = t.mock.method(globalThis, 'fetch', async () => reply(dataset));
+  const query = (args) => f.tools.get('get_index_constituents').execute({index:'HSI', ...args}, f.exec);
+  for (const args of [{page:0}, {page:10000}, {page_size:0}, {page_size:501}]) {
+    await assert.rejects(query(args), /pagination/);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+  for (const args of [{}, {page:1,page_size:1}, {page:9999,page_size:500}]) await query(args);
+  assert.equal(fetch.mock.callCount(), 3);
+});
