@@ -20,6 +20,7 @@ from core.observability import get_logger
 from .datahub.contracts import (
     CAPABILITY_PARAMETERS,
     BusinessQuery,
+    hk_stock_symbol,
     stock_kline_query,
     stock_quote_query,
 )
@@ -82,11 +83,28 @@ def _watchlist_asset(item: dict) -> str:
     return "NDX.GI" if item.get("asset_type") == "index" and code in {"NDX", "US.NDX"} else code
 
 
-def _watchlist_target(value: str, keys: set[str]) -> str:
+def _watchlist_hk_aliases(items: list[dict]) -> dict[str, list[str]]:
+    aliases: dict[str, list[str]] = {}
+    for entry in items:
+        if entry.get("asset_type") == "stock":
+            key = _watchlist_asset(entry)
+            if canonical := hk_stock_symbol(key):
+                aliases.setdefault(canonical, []).append(key)
+    return aliases
+
+
+def _watchlist_target(value: str, keys: set[str], aliases: dict[str, list[str]]) -> str:
     # The order and delete routes carry only a symbol. Exact non-index keys win.
     code = value.strip().upper()
     if code in keys:
         return code
+    if canonical := hk_stock_symbol(code):
+        matches = aliases.get(canonical, [])
+        if len(matches) > 1:
+            log.warning("asset_watchlist_hk_alias_ambiguous")
+            raise AssetWorkspaceError("港股代码对应多条旧记录，请指定列表中的原代码", 409)
+        if matches:
+            return matches[0]
     return _watchlist_asset({"asset": code, "asset_type": "index"})
 
 
@@ -895,13 +913,18 @@ class AssetWorkspace:
         with self.watchlist_lock:
             original = _uuid_record(self.store.data["watchlists"], watchlist_id, "自选列表")
             asset = _watchlist_asset(item)
-            if any(_watchlist_asset(entry) == asset for entry in original["items"]):
+            canonical = hk_stock_symbol(asset) if item.get("asset_type") == "stock" else None
+            keys = {_watchlist_asset(entry) for entry in original["items"]}
+            if asset in keys or (
+                canonical
+                and (canonical in keys or canonical in _watchlist_hk_aliases(original["items"]))
+            ):
                 raise AssetWorkspaceError("资产已在自选列表中", 409)
             watchlist = copy.deepcopy(original)
             row = {
                 "id": str(uuid4()),
                 **item,
-                "asset": asset,
+                "asset": canonical or asset,
                 "created_at": time.time(),
             }
             watchlist["items"].append(row)
@@ -919,7 +942,7 @@ class AssetWorkspace:
         with self.watchlist_lock:
             original = _uuid_record(self.store.data["watchlists"], watchlist_id, "自选列表")
             keys = {_watchlist_asset(entry) for entry in original["items"]}
-            target = _watchlist_target(asset, keys)
+            target = _watchlist_target(asset, keys, _watchlist_hk_aliases(original["items"]))
             if not target or target not in keys:
                 raise AssetWorkspaceError("自选列表中未找到该资产", 404)
             watchlist = copy.deepcopy(original)
@@ -979,8 +1002,9 @@ class AssetWorkspace:
             reordered: list[dict] = []
             used: set[str] = set()
             keys = set(by_asset)
+            aliases = _watchlist_hk_aliases(watchlist["items"])
             for raw_asset in assets:
-                key = _watchlist_target(str(raw_asset or ""), keys)
+                key = _watchlist_target(str(raw_asset or ""), keys, aliases)
                 if key and key in by_asset and key not in used:
                     reordered.extend(by_asset[key])
                     used.add(key)

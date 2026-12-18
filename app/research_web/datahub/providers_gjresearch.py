@@ -741,7 +741,8 @@ async def fetch(
     ) as exc:
         code = str(exc) if isinstance(exc, ProviderError) else _request_failure(exc)
         result.status = "failed"
-        result.limitations.append(code)
+        # Audit and history read the first code before any data coverage notes.
+        result.limitations.insert(0, code)
         log.warning(
             "gjresearch_query_failed",
             capability=query.capability,

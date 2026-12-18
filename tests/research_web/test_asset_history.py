@@ -2174,3 +2174,99 @@ def test_chip_preferences_preserve_old_put_and_do_not_write_defaults_or_cross_ac
     with pytest.raises(StoreError):
         ws.set_chart_preferences([], {"decay": True})
     assert ws.store.index.read_bytes() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asset", ["00700.HK", "BABA.US"])
+@pytest.mark.parametrize(
+    "scenario",
+    ["empty", "snapshot", "transient", "explicit", "denied", "gj_denied", "vendor_denied"],
+)
+async def test_overseas_daily_selection(tmp_path, asset, scenario):
+    from unittest.mock import patch
+
+    from app.research_web.datahub import DataHub, broker, providers
+    from app.research_web.datahub.contracts import stock_kline_query
+
+    GJ = "ext_gjresearch"
+    TENCENT = "global_indices"
+    catalog = broker.build_catalog(environ={}, connection_statuses={})
+    for item in catalog["sources"]:
+        if item["id"] in {GJ, TENCENT}:
+            item["readiness"].update(
+                configured=True,
+                allowed=True,
+                dependency_ready=True,
+                integration_completed=True,
+                health="healthy",
+            )
+    store = Store(tmp_path)
+    sid = store.create("claw", "overseas bars")["id"]
+    hub = DataHub(store)
+    calls, denied = [], []
+    source = GJ if scenario == "explicit" else "auto"
+    query = stock_kline_query(asset, "2024-01-03", "2024-01-04", source=source, refresh=True)
+
+    failure = {
+        "gj_denied": "gjresearch_data_access_denied",
+        "vendor_denied": "vendor_permission_denied",
+    }.get(scenario, "vendor_unreachable")
+
+    def admit(_sid, _query, resolution):
+        if scenario == "denied" and resolution.provider_id == TENCENT:
+            denied.append(TENCENT)
+            raise StoreError("out of scope", "data_outside_declared_scope", 403)
+
+    async def fetch(selected, **kwargs):
+        calls.append(selected.source)
+        assert selected.parameters == query.parameters
+        if selected.source == GJ:
+            if scenario == "empty":
+                return providers.Result(status="empty", pagination_complete=True)
+            if scenario == "snapshot":
+                return providers.Result(
+                    status="snapshot",
+                    rows=[{"date": "2024-01-03", "close": 10}],
+                    pagination_complete=True,
+                )
+            return providers.Result(status="failed", limitations=[failure])
+        assert selected.source == TENCENT
+        return providers.Result(
+            status="complete", rows=[{"date": "2024-01-04", "close": 11}], pagination_complete=True
+        )
+
+    hub.admission = admit
+    try:
+        with (
+            patch.object(broker, "build_catalog", return_value=catalog),
+            patch.object(hub.connections, "statuses", return_value={}),
+            patch.object(hub, "source_configuration_digest", return_value="a" * 64),
+            patch.object(providers, "fetch", fetch),
+        ):
+            result = await hub.query(sid, "daily-bars", query)
+    finally:
+        await hub.close()
+    expected = [GJ, TENCENT] if scenario in {"transient", "vendor_denied"} else [GJ]
+    assert calls == expected
+    assert bool(denied) == (scenario == "denied")
+    assert result["provider"] == expected[-1]
+    attempts = result["provider_metadata"]["execution_attempts"]
+    assert [item["source"] for item in attempts] == expected
+    status = {
+        "transient": "complete",
+        "vendor_denied": "complete",
+        "gj_denied": "failed",
+        "explicit": "failed",
+        "denied": "failed",
+    }.get(scenario, scenario)
+    assert result["status"] == status
+    assert attempts[-1]["status"] == status
+    assert result["data_success"] is (status != "failed")
+    assert result["row_count"] == int(status in {"complete", "snapshot"})
+    if scenario in {"empty", "snapshot"}:
+        assert attempts[0]["quality_accepted"] is True
+    elif scenario == "gj_denied":
+        assert attempts[0]["failure_code"] is None
+        assert failure in result["limitations"]
+    else:
+        assert attempts[0]["failure_code"] == failure

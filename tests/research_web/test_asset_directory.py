@@ -630,6 +630,151 @@ def test_route_market_filter_and_conflict(account):
         assert resp.json()["items"][0]["asset"] == "SP500"
 
 
+@pytest.mark.parametrize("key", ["HK.stock", "US.stock"])
+@pytest.mark.parametrize(
+    "value,reason",
+    [
+        (None, None),
+        ("", None),
+        ("00000000", None),
+        ("0000-00-00", None),
+        ("20200101", "delist_date"),
+        ("2099-01-01", None),
+        ("20261217", "delist_date"),
+        ("2026-12-18", "delist_date"),
+        ("20261219", None),
+        ("20250230", "invalid_delist_date"),
+        (0, "invalid_delist_date"),
+    ],
+)
+def test_gj_delisting_matches_profile(monkeypatch, key, value, reason):
+    from collections import Counter
+    from datetime import datetime
+
+    from app.research_web.datahub import gjresearch_equities as eq
+
+    class Clock:
+        @staticmethod
+        def now(zone):
+            return datetime(2026, 12, 18, 12, tzinfo=zone)
+
+    monkeypatch.setattr(eq, "datetime", Clock)
+
+    hk = key == "HK.stock"
+    row = dict(HK, DELIST_DATE=value) if hk else dict(US, DelistingDate=value)
+    asset = "09988.HK" if hk else "BABA.US"
+    excluded = Counter()
+    item = gj._normalize(key, row, excluded)
+    if reason is None:
+        assert item["asset"] == eq._profile([row], hk, asset)["asset"] == asset
+        assert not excluded
+    else:
+        assert item is None and excluded == {reason: 1}
+        error = "date_invalid" if reason == "invalid_delist_date" else "inactive_or_unsupported"
+        with pytest.raises(gj.providers.ProviderError, match=error):
+            eq._profile([row], hk, asset)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "key,priority",
+    [("HK.stock", False), ("US.stock", False), ("US.stock", True), ("HK.index", False)],
+)
+async def test_gj_delisting_retires_only_legacy_stock_cache(account, key, priority):
+    import hashlib
+
+    directory, conn = account
+    part = gj.GJDirectory(conn.root, key, conn, priority=priority)
+    try:
+        part.snapshot()
+        await part.wait()
+        assert part.snapshot(refresh=False)["items"]
+        scope = gj._revision(conn, key)
+        with gj._epoch_directory(conn.root, scope) as parent:
+            epoch = gj._epoch(parent, create=False)
+        partition = b"priority" if priority else b"full"
+        legacy = hashlib.sha256(scope.encode() + partition + epoch).hexdigest()
+        assert (part.fingerprint() == legacy) == (key == "HK.index")
+    finally:
+        await asyncio.gather(directory.close(), part.close())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "key,priority", [("HK.stock", False), ("US.stock", False), ("US.stock", True)]
+)
+async def test_gj_delisting_local_midnight(account, monkeypatch, key, priority):
+    from datetime import UTC, datetime, timedelta
+
+    from app.research_web.datahub import gjresearch_equities as eq
+
+    directory, conn = account
+    hk = key == "HK.stock"
+    asset = "09988.HK" if hk else "BABA.US"
+    row = dict(HK, DELIST_DATE="20261218") if hk else dict(US, DelistingDate="2026-12-18")
+    other = dict(HK, UID="b", STOCK_CODE="hk0700") if hk else dict(US, ID="b", SecuCode="AAPL")
+    now = datetime(2026, 12, 17, 16, tzinfo=UTC) if hk else datetime(2026, 12, 18, 5, tzinfo=UTC)
+    now -= timedelta(seconds=1)
+
+    class Clock:
+        @staticmethod
+        def now(zone):
+            return now.astimezone(zone)
+
+    async def fetch(query, **kwargs):
+        return page(gj.TABLES[key][0], [row, other])
+
+    monkeypatch.setattr(eq, "datetime", Clock)
+    monkeypatch.setattr(gj.providers, "fetch", fetch)
+    part = gj.GJDirectory(conn.root, key, conn, priority=priority)
+    cold = gj.GJDirectory(conn.root, key, conn, priority=priority)
+    try:
+        part.snapshot()
+        await part.wait()
+        assert eq._profile([row], hk, asset)["asset"] == asset
+        assert part.snapshot(refresh=False)["total_count"] == 2
+        now += timedelta(seconds=1)
+        with pytest.raises(gj.providers.ProviderError, match="inactive_or_unsupported"):
+            eq._profile([row], hk, asset)
+        for cache in (part, cold):
+            result = cache.snapshot(refresh=False)
+            assert result["total_count"] == result["coverage"]["included"] == 1
+            assert result["items"][0]["asset"] == ("00700.HK" if hk else "AAPL.US")
+            assert result["coverage"]["excluded"]["delist_date"] == 1
+            assert cache.snapshot(refresh=False) == result
+            monkeypatch.setattr(
+                cache, "clock", lambda cache=cache: cache.record["loaded_at"] + 86401
+            )
+            assert cache.snapshot(refresh=False) == {**result, "status": "stale"}
+    finally:
+        await asyncio.gather(directory.close(), part.close(), cold.close())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "excluded", [{"delist_date": "1"}, {"delist_date": -1}, {"delist_date": True}, ["delist_date"]]
+)
+async def test_gj_rejects_corrupt_delisting_counts_on_disk(account, excluded):
+    directory, conn = account
+    part = gj.GJDirectory(conn.root, "HK.stock", conn)
+    cold = gj.GJDirectory(conn.root, "HK.stock", conn)
+    try:
+        part.snapshot()
+        await part.wait()
+        path = part.root / "index.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["items"][0]["delisting_date"] = "2000-01-01"
+        record["coverage"]["excluded"] = excluded
+        path.write_text(json.dumps(record), encoding="utf-8")
+        assert cold.snapshot(refresh=False)["items"] == []
+        assert cold.record is None
+        cold.snapshot()
+        await cold.wait()
+        assert cold.snapshot(refresh=False)["items"]
+    finally:
+        await asyncio.gather(directory.close(), part.close(), cold.close())
+
+
 def _official_sample(market):
     if market == "HK":
         rows = [
@@ -649,7 +794,7 @@ def _official_sample(market):
     sheet = book.active
     sheet.title = "Index Directory"
     sheet.append(["Symbol", "Name", "Asset Type", "Entitlement", "Currency"])
-    for code in ("COMP", "NDX", "ABAQ"):
+    for code in ("COMP", "NDX", "ABAQ", "XCMP", "XNDX", "NDXT"):
         sheet.append([code, "Demo " + code, "EQ", "U.S. Classic (NASDAQ / PHLX)", "USD"])
     sheet.append(["OTHER", "Other", "EQ", "other", "USD"])
     out = BytesIO()
@@ -664,9 +809,19 @@ async def test_official_search_identity_and_aliases(account):
     await directory.wait()
     result = directory.search("Demo", asset_type="index")
     assert result["directories"]["HK.official"]["total_count"] == 5
-    assert result["directories"]["US.official"]["total_count"] == 3
+    assert result["directories"]["US.official"]["total_count"] == 6
     hits = {item["asset"]: item for item in result["items"]}
-    assert len(hits) == len(result["items"]) == 8
+    assert len(hits) == len(result["items"]) == 11
+    for asset in ("HSI", "HSCEI", "HSTECH", "HSCI.HI"):
+        assert hits[asset]["index_type"] == "PI"
+    assert "currency" not in hits["HSCI.HI"] and not hits["HSCI.HI"]["directory_only"]
+    for asset in ("NASDAQ", "NDX.GI", "NDXT.GI", "XCMP.GI", "XNDX.GI"):
+        assert hits[asset]["currency"] == "USD"
+        assert hits[asset]["entitlement"] == "U.S. Classic (NASDAQ / PHLX)"
+        if asset != "NASDAQ":
+            assert hits[asset]["directory_only"] and hits[asset]["provider"] == "nasdaq_directory"
+    for asset in ("HSI", "HSCEI", "HSTECH", "NASDAQ"):
+        assert hits[asset]["provider"] == "global_indices" and hits[asset]["source_symbol"]
     assert hits["HSI"]["official_code"] == "00001.00"
     assert hits["NASDAQ"]["official_code"] == "COMP"
     assert hits["NDX.GI"]["directory_only"]
@@ -680,7 +835,7 @@ async def test_official_search_identity_and_aliases(account):
 @pytest.mark.asyncio
 async def test_business_official_index_search_matches_web(account, monkeypatch):
     directory, conn = account
-    for market, code in (("US", "ABAQ.GI"), ("HK", "HSI00001V01.HI")):
+    for market, code in (("US", "ABAQ.GI"), ("US", "NDX.GI"), ("HK", "HSI00001V01.HI")):
         params = {"market": market, "asset_type": "index", "query": code}
         query = BusinessQuery(capability="search_assets", source=gj.SOURCE, parameters=params)
         directory.search(**params)
@@ -699,6 +854,30 @@ async def test_business_official_index_search_matches_web(account, monkeypatch):
     result = await search_gj_assets(query, connections=conn)
     assert not result.pagination_complete
     assert any(code.startswith("HK.official:") for code in result.limitations)
+
+
+def test_official_metadata_requires_exact_identity():
+    from app.research_web.asset_global_directory import _merge
+
+    def lookup(row=None, key="US.official"):
+        snapshots = {key: {"status": "ready", "items": [row]}} if row else {}
+        return _merge("NDX.GI", 1, ["US.index"], snapshots)["items"][0]
+
+    original = lookup()
+    row = next(r for r in parse_directory("US", _official_sample("US")) if r["code"] == "NDX")
+    assert "currency" not in original and "entitlement" not in original
+    assert lookup(dict(row, currency="EUR"))["currency"] == "EUR"
+    assert "currency" not in lookup(dict(row, currency=" "))
+    assert lookup(dict(row, market="HK")) == original
+    assert lookup(dict(row, provider="unrelated")) == original
+    assert lookup(dict(row, official_code="OTHER")) == original
+    assert lookup(dict(row, code="OTHER")) == original
+    assert lookup(dict(row, asset="XNDX.GI")) == original
+    assert lookup(row, "HK.official") == original
+    assert lookup() == original
+    conflict = dict(row, code="COMP", official_code="COMP", asset="NASDAQ", currency="EUR")
+    snapshots = {"US.official": {"status": "ready", "items": [conflict]}}
+    assert _merge("NASDAQ", 1, ["US.index"], snapshots)["items"][0]["currency"] == "USD"
 
 
 def test_official_directory_rejects_ambiguous_or_partial_data():

@@ -259,6 +259,7 @@ def test_hk_bars_read_all_pages_sort_and_scale():
         "market_bars", "00700.HK", [first, [{**bar, "TRADE_DATE": "20261210"}]], **DATES
     )
     assert result.status == "snapshot" and result.pagination_complete
+    assert result.limitations == ["historical_pit_not_verified", "provider_native_fields"]
     assert result.pages_fetched == 2 and result.raw_bytes == 4
     assert calls[0]["table"] == "hk_eq_daily_price"
     assert calls[0]["filters"] == [
@@ -360,6 +361,11 @@ def test_financials_sort_distinct_periods_keep_report_variants():
         periods=["2025-12-31", "2024-12-31"],
     )
     assert result.status == "partial" and result.missing == ["indicators:2024-12-31"]
+    assert result.limitations == [
+        "historical_pit_not_verified",
+        "provider_native_fields",
+        "financial_units_unverified",
+    ]
     assert result.rows[0]["report_period"] == "2025-12-31"
 
 
@@ -489,3 +495,84 @@ def test_gj_denial_requires_exact_endpoint_or_structured_code(monkeypatch):
     ):
         with pytest.raises(ProviderError, match="gjresearch_tool_failed"):
             extract_mcp_payload({"isError": True, "content": messages})
+
+
+@pytest.mark.parametrize(
+    "asset,status,expected",
+    [
+        ("00700.HK", 403, "gjresearch_data_access_denied"),
+        ("00700.HK", None, "gjresearch_request_failed"),
+        ("BABA.US", 429, "gjresearch_request_failed"),
+        ("BABA.US", 401, "gjresearch_credential_missing"),
+    ],
+)
+def test_gj_equity_failure_reaches_business_audit_and_history(asset, status, expected):
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    from app.research_web.asset_history_jobs import HistoryJobs
+    from app.research_web.datahub.reliability import execute
+    from app.research_web.store import StoreError
+    from app.research_web.workbench import _extract_audit_failure_code
+
+    request = httpx.Request("POST", gj.ENDPOINT)
+    failure = (
+        httpx.ReadTimeout("opaque upstream detail", request=request)
+        if status is None
+        else httpx.HTTPStatusError(
+            "opaque upstream detail",
+            request=request,
+            response=httpx.Response(status, request=request),
+        )
+    )
+    workspace = Mock()
+    workspace.store.data = {"asset_history_jobs": {}}
+    jobs = HistoryJobs(workspace)
+    jobs.hub.source_configuration_digest.return_value = "fixture"
+    row = dict(
+        id="job",
+        state="running",
+        session_id="sid",
+        asset=asset,
+        source=SOURCE,
+        source_configuration_digests={SOURCE: "fixture"},
+        **DATES,
+    )
+    connections = Mock(read_source_secret=Mock(return_value="fixture"))
+
+    async def query_history(sid, call_id, query):
+        async def run(source):
+            assert source == SOURCE
+            return await fetch(query, connections=connections)
+
+        result, _ = await execute(
+            resolve=lambda skipped: "global_indices" if skipped else SOURCE,
+            source_id=lambda source: source,
+            fetch=run,
+            allow_fallback=True,
+        )
+        assert result.status == "failed" and len(result.attempted_sources) == 1
+        assert result.attempted_sources[0]["failure_code"] is None
+        response = {
+            "status": result.status,
+            "provider": SOURCE,
+            "provider_metadata": {"execution_attempts": result.attempted_sources},
+            "limitations": result.limitations,
+        }
+        assert _extract_audit_failure_code(response) == expected
+        assert result.limitations == [
+            expected,
+            "historical_pit_not_verified",
+            "provider_native_fields",
+        ]
+        return response
+
+    jobs.hub.query = AsyncMock(side_effect=query_history)
+    with (
+        patch.object(gj, "_call_mcp", side_effect=failure) as upstream,
+        pytest.raises(StoreError) as error,
+    ):
+        asyncio.run(jobs._query(row, "market_bars", dict(asset=asset, **DATES), "bars"))
+    assert error.value.code == expected and "opaque upstream detail" not in str(error.value)
+    upstream.assert_awaited_once()
