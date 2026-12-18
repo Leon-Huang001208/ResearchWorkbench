@@ -5,7 +5,7 @@
  * `/api/research/data/tools/{tool}/execute` via `datahub-client.mjs`.
  */
 
-import { overseasMarket } from './asset-format.mjs';
+import { comparablePreviousClose, overseasMarket } from './asset-format.mjs';
 import { finite } from './asset-indicators.mjs';
 import { executeDataTool } from './datahub-client.mjs';
 import { safeLog } from './core.mjs';
@@ -1817,7 +1817,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     const bars = res.ok ? normalizeKlineRows(res.rows, sym, res.provider) : [];
     const last = bars.at(-1);
     if (!last) return { res, bars, quote: null };
-    const yclose = last.sessionReferenceClose ?? bars.at(-2)?.close ?? null;
+    const yclose = last.sessionReferenceClose ?? comparablePreviousClose(last, bars.at(-2)) ?? null;
     const market = sym.endsWith('.HK') ? 'HK' : 'US';
     const row = res.rows.find((item) => (!item?.asset || item.asset === sym) && (item?.name || item?.['简称']));
     const quote = {

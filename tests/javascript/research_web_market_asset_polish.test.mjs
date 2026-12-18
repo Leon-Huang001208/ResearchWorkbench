@@ -6,7 +6,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { primaryRailModel } from '../../app/research_web/ui/shell.mjs';
-import { topbarModel } from '../../app/research_web/ui/shell-bridge.mjs';
+import { assetWorkspaceModel, topbarModel } from '../../app/research_web/ui/shell-bridge.mjs';
 
 const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
 const read = (relPath) => fs.readFileSync(path.join(rootDir, relPath), 'utf8');
@@ -804,6 +804,12 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
       assert.equal(container.querySelector('.asset-wl-row.is-selected')?.getAttribute('data-watchlist-symbol'), symbol);
       assert.equal(dailyRequests.at(-1), symbol, 'daily request must follow the visible highlight');
     };
+    const aliasRows = assetWorkspaceModel({ assetState: { watchlists: [{ id: 'other', name: '其他', items: [
+      { asset: 'NASDAQ', asset_type: 'index', name: '纳斯达克综合指数' },
+      { asset: 'NDX.GI', asset_type: 'index', name: '纳斯达克100指数' },
+      { asset: '09988.HK', asset_type: 'stock', name: '阿里巴巴-W', pinyin_abbr: 'albbw' },
+      { asset: 'BABA.US', asset_type: 'stock', name: '阿里巴巴', pinyin_abbr: 'albb' },
+    ] }] } }).watchlistItems;
     wb.paint({
       ...baseShell,
       assets: {
@@ -815,6 +821,7 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
           { listId: 'main', symbol: '09988.HK', name: '阿里巴巴-W' },
           { listId: 'main', symbol: 'BABA.US', name: '阿里巴巴' },
           { listId: 'other', symbol: '89988.HK', name: '阿里巴巴-WR' },
+          ...aliasRows,
         ],
         watchlistQuotesBySymbol: {
           '00700.HK': { symbol: '00700.HK', name: '00700.HK' },
@@ -842,6 +849,7 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     assert.deepEqual(await filterMembers('9988'), ['09988.HK']);
     assert.deepEqual(await filterMembers('茅台'), ['600519.SH']);
     const beforeEmpty = dailyRequests.length;
+    assert.deepEqual(await filterMembers('IXIC'), []);
     assert.deepEqual(await filterMembers('89988.HK'), []);
     assert.equal(dailyRequests.length, beforeEmpty);
     assert.match(container.querySelector('.asset-wl-empty-cell').textContent, /未匹配/);
@@ -867,7 +875,12 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     container.querySelectorAll('.asset-wl-group-btn')[1].click();
     await flush();
     assert.equal(memberQuery.value, '');
-    assert.deepEqual(visibleCodes(), ['89988.HK']);
+    assert.equal(visibleCodes().length, 5);
+    const aliases = [[' ＩＸＩＣ ', ['NASDAQ']], ['us.ndx', ['NDX.GI']], ['nsdk', ['NASDAQ']], ['albb', ['09988.HK', 'BABA.US']]];
+    for (const [term, expected] of aliases) {
+      assert.deepEqual((await filterMembers(term)).sort(), expected, term);
+      assertPreview(visibleCodes()[0]);
+    }
     container.querySelector('.asset-wl-group-recent').click();
     await flush();
     assert.deepEqual(await filterMembers('腾讯'), ['00700.HK']);
@@ -890,6 +903,7 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
         watchlistItems: [
           { symbol: '600519.SH', name: '贵州茅台' },
           { symbol: '000001.SZ', name: '平安银行' },
+          ...aliasRows,
         ],
         topicTabs: [{ id: 'overview', label: '概览', active: true }],
       },
@@ -918,11 +932,18 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
 
     // Verify AssetWorkspace watchlist drawer data-asset-list-code includes Chinese name and resets hidden on clear
     const drawerRows = container.querySelectorAll('[data-asset-list-code]');
-    assert.equal(drawerRows.length, 2);
+    assert.equal(drawerRows.length, 6);
     assert.ok(drawerRows[0].getAttribute('data-asset-list-code').includes('贵州茅台'));
     drawerRows[0].hidden = true; // Simulate app.mjs:3072 legacy input handler hiding a row
     const drawerQuery = container.querySelector('[data-asset-list-query]');
     const nativeValueSetter = Object.getOwnPropertyDescriptor(env.win.HTMLInputElement.prototype, 'value').set;
+    for (const [term, expected] of aliases) {
+      nativeValueSetter.call(drawerQuery, term);
+      drawerQuery.dispatchEvent(new env.FakeEvent('input', { bubbles: true }));
+      await flush();
+      const rows = container.querySelectorAll('[data-asset-watchlist-symbol]');
+      assert.deepEqual(Array.from(rows, row => row.getAttribute('data-asset-watchlist-symbol')).sort(), expected, term);
+    }
     nativeValueSetter.call(drawerQuery, '无匹配');
     drawerQuery.dispatchEvent(new env.FakeEvent('input', { bubbles: true }));
     drawerQuery.dispatchEvent(new env.FakeEvent('change', { bubbles: true }));
@@ -932,7 +953,7 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     await flush();
     assert.equal(drawerQuery.value, '');
     const restoredRows = container.querySelectorAll('[data-asset-list-code]');
-    assert.equal(restoredRows.length, 2);
+    assert.equal(restoredRows.length, 6);
     assert.equal(restoredRows[0].hidden, false, 'useLayoutEffect must clear row.hidden on filter clear');
     assert.equal(env.doc.activeElement, drawerQuery, 'clearing filter must refocus query input');
 

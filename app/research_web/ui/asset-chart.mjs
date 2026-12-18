@@ -1,6 +1,6 @@
 import {INDICATOR_IDS, INDICATOR_CATALOG, UNAVAILABLE_INDICATORS, DEFAULT_FAVORITES, INDICATOR_RULES, normalizeIndicatorSettings, normalizeFavorites, calculatePanelIndicators, indicatorSeries, indicatorTitle, panelField} from './asset-indicator-library.mjs';
 import {indicatorStrip, indicatorManager, indicatorParameterForm, readStoredChartPresets, writeStoredChartPresets, activePresetIdFor, CHART_PRESETS_STORAGE_KEY} from './asset-panel-manager.mjs';
-import { formatAssetPrice, formatAssetMagnitude, formatAssetVolume, assetPriceClass, assetChangeClass } from './asset-format.mjs';
+import { comparablePreviousClose, formatAssetPrice, formatAssetMagnitude, formatAssetVolume, assetPriceClass, assetChangeClass } from './asset-format.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { safeLog } from './core.mjs';
 import { createRangeController } from './asset-range-controller.mjs';
@@ -1124,7 +1124,7 @@ function readout(bar, previous, metadata = {}) {
     }
     return '<span>没有可绘制的有效日期历史记录。不会生成模拟行情。</span>';
   }
-  const base = finite(bar.sessionReferenceClose) ?? finite(previous?.close); const change = base && finite(bar.close) !== null ? (bar.close / base - 1) * 100 : finite(bar.daily_change_pct);
+  const base = finite(bar.sessionReferenceClose) ?? finite(comparablePreviousClose(bar, previous)); const change = base && finite(bar.close) !== null ? (bar.close / base - 1) * 100 : finite(bar.daily_change_pct);
   const changeAmount = base !== null && finite(bar.close) !== null ? bar.close - base : null;
   if (metadata.chartMode === 'line') {
     const decimals = finite(bar.close) !== null && Math.abs(bar.close) < 20 ? 4 : 2;
@@ -2084,7 +2084,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       if (metadata.chartLoading) return { mode: 'loading-kline', items: [] };
       return { mode: 'empty', emptyText: '没有可绘制的有效日期历史记录。不会生成模拟行情。', items: [] };
     }
-    const base = finite(bar.sessionReferenceClose) ?? finite(previous?.close);
+    const base = finite(bar.sessionReferenceClose) ?? finite(comparablePreviousClose(bar, previous));
     const change = base && finite(bar.close) !== null ? (bar.close / base - 1) * 100 : finite(bar.daily_change_pct);
     const changeAmount = base !== null && finite(bar.close) !== null ? bar.close - base : null;
     if (metadata.chartMode === 'line') {

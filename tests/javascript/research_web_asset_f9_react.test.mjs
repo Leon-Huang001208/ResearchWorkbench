@@ -1349,6 +1349,36 @@ test('Hong Kong profile warning remains visible alongside market and symbol', as
   });
 });
 
+test('F9 overview offers only connected topics in both stock feeds', async (t) => {
+  const { tabsForAssetType, buildF9ViewModel, renderF9OverviewMarkup } = await import('../../app/research_web/ui/asset-f9-view.mjs');
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    for (const symbol of ['09988.HK', 'BRK.B.US', '600519.SH']) {
+      const snapshot = { symbol, assetType: 'stock' };
+      const domestic = symbol.endsWith('.SH');
+      const selected = [];
+      handle.render({ children: h(shell.AssetF9View, { symbol, snapshot, mode: 'f9', activeTab: 'overview', onTabChange: tab => selected.push(tab) }) });
+      await flush();
+      const tabs = Array.from(container.querySelectorAll('.rwb-f9-tab'), el => el.getAttribute('data-f9-tab'));
+      if (!domestic) assert.deepEqual(tabs, ['overview', 'financials', 'materials']);
+      assert.deepEqual(tabs, tabsForAssetType('stock', symbol).map(tab => tab.id));
+      for (const feedTab of ['news', 'announcements']) {
+        getReactProps(container.querySelector(`[data-f9-feed="${feedTab}"]`)).onClick();
+        await flush();
+        const html = renderF9OverviewMarkup(buildF9ViewModel(snapshot), { feedTab, loadingNews: true, loadingAnn: true });
+        const more = container.querySelector(`.rwb-f9-link[data-f9-tab="${feedTab}"]`);
+        assert.equal(Boolean(more), domestic);
+        if (domestic) {
+          getReactProps(more).onClick();
+          assert.equal(selected.at(-1), feedTab);
+        }
+        assert.equal(html.includes(`data-f9-tab="${feedTab}"`), domestic);
+        assert.equal(container.textContent.includes('该市场暂未接入此专题'), !domestic);
+        assert.equal(html.includes('该市场暂未接入此专题'), !domestic);
+      }
+    }
+  });
+});
+
 test('overseas stock quote source follows the active symbol and never uses financials', async (t) => {
   await withDomHarness(t, async ({ shell, handle, container }) => {
     for (const [symbol, provider, daily, expected] of [
@@ -1400,5 +1430,32 @@ test('React F9 consumes the same index coverage and session extremes as the term
         }
       } else assert.doesNotMatch(stats, /近1年最大回撤|52周|今年以来/);
     }
+  });
+});
+
+test('React F9 shows old HK stock membership and requests removal only in the selected group', async t => {
+  const { createAssetPageBridge } = await import('../../app/research_web/ui/asset-page-bridge.mjs');
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    const route = { asset: '09988.HK', assetType: 'stock', page: 'assets' };
+    const items = [{ id: 'old', items: [{ asset: '9988.HK', asset_type: 'stock' }] },
+      { id: 'adr', items: [{ asset: 'BABA.US', asset_type: 'stock' }] }];
+    const api = { watchlists: async () => ({ items }) };
+    const bridge = createAssetPageBridge({ api, root: { querySelector: () => null }, getState: () => ({ route }), render() {}, safeLog() {} });
+    await bridge.loadPersonal();
+    const calls = [];
+    handle.render({ children: h(shell.AssetF9View, { ...bridge.getF9Props(), symbol: route.asset, assetType: 'stock',
+      snapshot: { symbol: route.asset, assetType: 'stock' }, mode: 'f9', onToggleWatchlist: payload => calls.push(payload) }) });
+    await flush();
+    const star = container.querySelector('[data-f9-star-toggle]');
+    assert.match(star.textContent, /已自选/);
+    getReactProps(star).onClick();
+    await flush();
+    const old = container.querySelector('[data-f9-wl-id="old"]');
+    assert.equal(getReactProps(old)['aria-checked'], true);
+    assert.equal(getReactProps(container.querySelector('[data-f9-wl-id="adr"]'))['aria-checked'], false);
+    getReactProps(old).onClick();
+    await flush();
+    assert.deepEqual(calls.map(c => [c.watchlistId, c.asset, c.remove]), [['old', '09988.HK', true]]);
+    assert.equal(items[0].items[0].asset, '9988.HK');
   });
 });

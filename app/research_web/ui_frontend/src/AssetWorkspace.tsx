@@ -1,4 +1,4 @@
-import { canonicalSymbol, marketLabel as candidateMarketLabel, overseasIndices, rankCandidates } from './asset-candidates';
+import { canonicalSymbol, filterWatchlistMembers, marketLabel as candidateMarketLabel, overseasIndices, rankCandidates } from './asset-candidates';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Badge, Button, GlassCard, GlassModal, GlassSurface, RefreshButton, StateView, StatusBanner, type Tone } from './components';
 import { StockValuation, type ValuationController } from './StockValuation';
@@ -381,6 +381,7 @@ function reorderListByTarget(
 }
 
 interface WatchlistLiveItem {
+  pinyinAbbr?: string;
   navigationUnavailable?: string;
   quoteInfo?: string;
   symbol: string;
@@ -1940,11 +1941,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
       dedupedWatchlist.push(item);
     }
     const memberTerm = memberQuery.normalize('NFKC').trim().toUpperCase();
-    const matchingMembers = memberTerm
-      ? dedupedWatchlist.filter(({ symbol, name }) =>
-          [symbol, name].some((value) => value?.normalize('NFKC').toUpperCase().includes(memberTerm)),
-        )
-      : dedupedWatchlist;
+    const matchingMembers = filterWatchlistMembers(dedupedWatchlist, memberTerm);
     const sortKey = sortBy.key;
     const sortedWatchlist =
       sortKey === 'index'
@@ -3307,14 +3304,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                 return <div className="rwb-muted">当前分组暂无标的，可上传或导入自选列表。</div>;
               }
               const q = listFilterQuery.normalize('NFKC').trim().toUpperCase();
-              const filteredItems = q
-                ? watchlistItems.filter(
-                    (item) =>
-                      canonicalSymbol(item.symbol) === canonicalSymbol(q) ||
-                      item.symbol.toUpperCase().includes(q) ||
-                      (item.name || '').toUpperCase().includes(q),
-                  )
-                : watchlistItems;
+              const filteredItems = filterWatchlistMembers(watchlistItems, q);
               if (!filteredItems.length) {
                 return (
                   <div className="asset-wl-filter-empty" role="status">

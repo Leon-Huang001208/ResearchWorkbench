@@ -18,6 +18,22 @@ export function canonicalSymbol(value: string, assetType?: string): string {
   return hk ? `${hk[1].padStart(5, '0')}.HK` : text;
 }
 
+// Filter only the supplied rows. Stock keys without a verified market must stay as stored.
+export function filterWatchlistMembers<T extends { symbol: string; name: string; pinyinAbbr?: string }>(
+  rows: T[], term: string,
+): T[] {
+  if (!term) return rows;
+  const exact = canonicalSymbol(term);
+  const indexAliases = new Set(indices.filter(([, , , aliases]) =>
+    aliases.toUpperCase().split(' ').includes(term),
+  ).map(([symbol]) => symbol));
+  return rows.filter(({ symbol, name, pinyinAbbr }) => {
+    const code = symbol.normalize('NFKC').toUpperCase();
+    return code.includes(term) || code === exact || indexAliases.has(code) ||
+      name?.normalize('NFKC').toUpperCase().includes(term) || pinyinAbbr?.toUpperCase().startsWith(term);
+  });
+}
+
 export function isStockCode(asset: string): boolean {
   return /^(?:\d{6}\.(?:SH|SZ|BJ)|(?!00000)\d{5}\.HK|(?=[A-Z0-9.-]{1,16}\.US$)[A-Z][A-Z0-9]*(?:[.-][A-Z0-9]+)*\.US)$/.test(asset);
 }

@@ -5,7 +5,7 @@
  */
 import { createAssetChartController } from './asset-chart.mjs';
 import { createAssetF9Controller, tabsForAssetType } from './asset-f9-view.mjs';
-import { overseasMarket } from './asset-format.mjs';
+import { comparablePreviousClose, overseasMarket } from './asset-format.mjs';
 import { cleanSecurityName, isCnEquitySymbol, createAssetDataHubController, detectAssetType, indexAnnualHistory, lookupCatalogAsset, normalizeAssetSymbol, searchMultiAssetCatalog, watchlistNavigationSymbol, watchlistSymbol } from './asset-datahub.mjs';
 import { normalizeChipSettings } from './asset-chips.mjs';
 import { normalizeFavorites, normalizeIndicatorSettings, validIndicatorIds } from './asset-indicator-library.mjs';
@@ -142,7 +142,7 @@ function buildTerminalQuote(quote, bars = []) {
   const latestBar = Array.isArray(bars) && bars.length ? bars.at(-1) : null;
   const prevBar = Array.isArray(bars) && bars.length > 1 ? bars.at(-2) : null;
   const close = toNum(quote?.close ?? quote?.price ?? quote?.['收盘']) ?? toNum(latestBar?.close);
-  const yclose = toNum(quote?.yclose ?? quote?.prev_close ?? quote?.['昨收']) ?? toNum(prevBar?.close);
+  const yclose = toNum(quote?.yclose ?? quote?.prev_close ?? quote?.['昨收']) ?? toNum(comparablePreviousClose(latestBar, prevBar));
   const open = toNum(quote?.open ?? quote?.['开盘']) ?? toNum(latestBar?.open);
   const high = toNum(quote?.high ?? quote?.['最高']) ?? toNum(latestBar?.high);
   const low = toNum(quote?.low ?? quote?.['最低']) ?? toNum(latestBar?.low);
@@ -578,6 +578,21 @@ export function createAssetPageBridge({
     if (isAssetPage()) mountIndicators(true);
   };
 
+  // Only F9 compares raw asset keys. Keep the original keys for list editing and ordering.
+  function getF9Watchlists() {
+    return personalState.watchlists.map(list => {
+      if (!Array.isArray(list?.items)) return list;
+      const items = list.items.map(item => {
+        if (item?.asset_type !== 'stock') return item;
+        const key = String(item.asset || item.symbol || '').trim();
+        if (!/^(?!0+\.)\d{1,5}\.HK$/i.test(key)) return item;
+        const asset = watchlistSymbol(item);
+        return asset === item.asset ? item : { ...item, asset };
+      });
+      return { ...list, items };
+    });
+  }
+
   const assetF9 = createAssetF9Controller({
     getSnapshot: () => activeDataHubSnapshot(),
     getRoute: () => {
@@ -602,7 +617,7 @@ export function createAssetPageBridge({
         Boolean(normalizeAssetSymbol(route?.asset || assetDataHub.state.symbol || bgAsset))
       );
     },
-    getWatchlists: () => personalState.watchlists || [],
+    getWatchlists: getF9Watchlists,
     onToggleWatchlist: handleF9ToggleWatchlist,
     onCreateWatchlist: handleF9CreateWatchlist,
     onRefresh: handleF9Refresh,
@@ -653,7 +668,7 @@ export function createAssetPageBridge({
       activeTab: reactF9State.activeTab,
       resonanceOpen: reactF9State.resonanceOpen,
       snapshot,
-      watchlists: personalState.watchlists || [],
+      watchlists: getF9Watchlists(),
       onModeChange: (nextMode) => {
         reactF9State.mode = nextMode === 'f9' ? 'f9' : 'f5';
         render();
@@ -1307,7 +1322,7 @@ export function createAssetPageBridge({
       });
       return;
     }
-    if (nextTab === 'news' && typeof assetDataHub.loadTopic === 'function') {
+    if (nextTab === 'news' && dh?.symbol && !overseasMarket(dh.symbol) && typeof assetDataHub.loadTopic === 'function') {
       const needNews = !dh?.loadedTopics?.news && !(dh?.news?.length);
       const needAnn = !dh?.loadedTopics?.announcements && !(dh?.announcements?.length);
       if (needNews || needAnn) {
@@ -1620,7 +1635,7 @@ export function createAssetPageBridge({
           });
           return true;
         }
-        if (nextTab === 'news' && typeof assetDataHub.loadTopic === 'function') {
+        if (nextTab === 'news' && dh?.symbol && !overseasMarket(dh.symbol) && typeof assetDataHub.loadTopic === 'function') {
           const needNews = !dh?.loadedTopics?.news && !(dh?.news?.length);
           const needAnn = !dh?.loadedTopics?.announcements && !(dh?.announcements?.length);
           if (needNews || needAnn) {
