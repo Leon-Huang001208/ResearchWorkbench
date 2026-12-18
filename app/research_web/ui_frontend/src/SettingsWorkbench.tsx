@@ -21,7 +21,7 @@ import {
   withBase,
   type BridgeStatusData,
 } from './AccountHistoryWorkspace';
-import { LocalBridgeStatusBar } from './LocalBridgeStatusBar';
+import { LocalBridgeReportsDirCard, LocalBridgeStatusBar } from './LocalBridgeStatusBar';
 import { OperationsWorkspace } from './OperationsWorkspace';
 import { ProgressWorkspace } from './ProgressWorkspace';
 import { UsersManagementTab } from './UsersManagementTab';
@@ -7183,6 +7183,7 @@ function KnowledgeAndStorageTab({
   busy,
   onSaveConnectionSilent,
   onRemoveConnection,
+  showLocalBridgeReports = false,
 }: {
   connections?: SettingsWorkbenchProps['connections'];
   selectedConnectionId?: string;
@@ -7191,6 +7192,7 @@ function KnowledgeAndStorageTab({
   busy: boolean;
   onSaveConnectionSilent?: (sourceId: string, payload: Record<string, unknown>) => Promise<void> | void;
   onRemoveConnection?: (sourceId: string) => void;
+  showLocalBridgeReports?: boolean;
 }) {
   const [knowledge, setKnowledge] = useState<KnowledgeStatusData | null>(null);
   const [knowledgeLoading, setKnowledgeLoading] = useState(true);
@@ -7431,6 +7433,7 @@ function KnowledgeAndStorageTab({
 
   return (
     <div className="rwb-settings-stack" data-settings-knowledge-group="">
+      {showLocalBridgeReports ? <LocalBridgeReportsDirCard /> : null}
       <div className="rwb-sp-group" data-research-knowledge-root="native">
         <div className="rwb-sp-group-header">
           <h2 className="rwb-sp-group-title">研报知识库 · WeKnora</h2>
@@ -9376,6 +9379,7 @@ export function SettingsWorkbench({
                   busy={busy}
                   onSaveConnectionSilent={onSaveConnectionSilent}
                   onRemoveConnection={onRemoveConnection}
+                  showLocalBridgeReports={Boolean(account)}
                 />
               ) : null}
 

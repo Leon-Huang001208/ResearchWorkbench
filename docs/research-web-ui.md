@@ -1149,3 +1149,5 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 <!-- architecture-review {"group":"ui","structure":"unchanged","reason":"统一普通用户与管理员的「设置 / 数据源」React 面板并新增 LocalBridgeStatusBar.tsx 顶栏组件，沿用既有设置中心路由与 Shell 令牌体系，不改变前端模块拓扑或主导航结构。","diagrams":[]} -->
 
 <!-- sync-note 2026-12-18-macos-bridge-cmd: `AccountHistoryWorkspace.tsx` 的 `buildOneLineInstallCommand('macos', ...)` 将临时压缩包改存至 `$HOME/.rwb-bridge/bridge.zip`（`chmod 700`）并在解压后立即清理，改用 `umask 077 && printf '%s\n'` 参数化写入 `.rwb-bridge.env`；视觉样式与布局零改动。 -->
+
+<!-- sync-note 2026-12-18-bridge-timeout-ux: `LocalBridgeStatusBar.tsx`、`SettingsWorkbench.tsx` 与 `settings-panel.css` 优化「本机连接」交互与信息架构：顶栏刷新按钮精简为 `刷新`（保留 `aria-label`），错误码统一中文映射且自更新 `504`/超时改为温和提示并自动刷新；「管理本机连接」弹窗移除「本地缓存上限」、「重新读取」与重复的「环境诊断（排障用）」并将「本地研报目录」移至「知识库与数据仓」顶部独立分组（单行等高 `[输入框][选择][保存]`），弹窗内仅保留「我的电脑」设备管理。 -->
