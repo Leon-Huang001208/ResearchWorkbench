@@ -5,7 +5,7 @@
  * `/api/research/data/tools/{tool}/execute` via `datahub-client.mjs`.
  */
 
-import { comparablePreviousClose, exchangeDay, hasMixedCurrencies, overseasMarket } from './asset-format.mjs';
+import { comparablePreviousClose, exchangeDay, reportedNumber, hasMixedCurrencies, overseasMarket } from './asset-format.mjs';
 import { finite } from './asset-indicators.mjs';
 import { executeDataTool } from './datahub-client.mjs';
 import { safeLog } from './core.mjs';
@@ -1548,14 +1548,16 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               fallbackProvider = provider;
             }
             if (toNum(match.price) !== null) {
+              const change = overseas ? reportedNumber(match.change) : match.change;
+              const previous = overseas ? reportedNumber(match.previous_close) : match.previous_close;
               entry.quote = {
                 name: entry.profile?.SECURITY_NAME_ABBR || catalogHit?.name || match.name || symbol,
                 ...indexSessionFields(symbol, match),
                 close: match.price,
                 price: match.price,
-                yclose: match.previous_close ?? (toNum(match.price) !== null && toNum(match.change) !== null ? toNum(match.price) - toNum(match.change) : null),
-                change: match.change,
-                change_pct: match.change_pct ?? match.pct_chg,
+                yclose: previous ?? (toNum(change) !== null ? toNum(match.price) - toNum(change) : null),
+                change,
+                change_pct: overseas ? reportedNumber(match.change_pct, match.pct_chg) : match.change_pct ?? match.pct_chg,
                 date: exchangeDay(overseas, match.quote_trade_date || match.trade_date || match.as_of),
                 ...(overseas ? { as_of: match.as_of, delay_minutes: match.delay_minutes } : {}),
                 market: match.market || catalogHit?.exchange || '',

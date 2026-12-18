@@ -1205,7 +1205,7 @@ export function assetWorkspaceModel({
   const quote = dh?.quote || null;
   const profile = dh?.profile || null;
   const klineRows = asArray(dh?.klineRows);
-  const { latestBar, priorClose, sessionDate } = quoteBarContext(symbol, assetType, quote, klineRows);
+  const { latestBar, priorClose, sessionDate, reportedChange, reportedPct } = quoteBarContext(symbol, assetType, quote, klineRows);
   const financials = asArray(dh?.financials);
   const latestFin = financials[0] || null;
   const marginRows = asArray(dh?.margin);
@@ -1223,11 +1223,11 @@ export function assetWorkspaceModel({
   const lowNum = toFiniteNum(quote?.low ?? quote?.['最低']) ?? toFiniteNum(latestBar?.low);
   const volNum = toFiniteNum(quote?.vol ?? quote?.volume ?? quote?.['成交量']) ?? toFiniteNum(latestBar?.volume);
   const amountNum = toFiniteNum(quote?.amount ?? quote?.turnover ?? quote?.['成交额']) ?? toFiniteNum(latestBar?.amount);
-  const changeNum = closeNum !== null && ycloseNum !== null ? closeNum - ycloseNum : toFiniteNum(quote?.change);
-  const changePctNum =
+  const changeNum = reportedChange ?? (closeNum !== null && ycloseNum !== null ? closeNum - ycloseNum : sessionDate != null ? null : toFiniteNum(quote?.change));
+  const changePctNum = reportedPct ?? (
     closeNum !== null && ycloseNum !== null && ycloseNum !== 0
       ? ((closeNum - ycloseNum) / ycloseNum) * 100
-      : toFiniteNum(quote?.change_pct ?? quote?.pct_chg);
+      : sessionDate != null ? null : toFiniteNum(quote?.change_pct ?? quote?.pct_chg));
 
   const assetName = safeText(
     quote?.['简称'] || quote?.name || profile?.SECURITY_NAME_ABBR || lookupCatalogAsset(symbol)?.name || symbol || '资产工作台',

@@ -559,6 +559,15 @@ function overseasStamp(dh: F9DataHubSnapshot, market: string, hasPrice: boolean)
   return { date: date || '时间待核', session, status };
 }
 
+function reportedNumber(...fields: unknown[]) {
+  for (const value of fields) {
+    if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) continue;
+    const number = Number(value);
+    if (Number.isFinite(number)) return number;
+  }
+  return null;
+}
+
 // Keep the standalone shell in sync with asset-format.mjs. An empty session
 // means the priced index quote has no usable trading day, not the last bar.
 function quoteBarContext(bars: NonNullable<F9DataHubSnapshot['klineRows']>, quote: F9DataHubSnapshot['quote'], session: string | null) {
@@ -577,13 +586,16 @@ function quoteBarContext(bars: NonNullable<F9DataHubSnapshot['klineRows']>, quot
   const current = independent ? currency(quote) : '';
   const same = currency(latestBar);
   const prior = currency(previous);
+  const reportedChange = independent ? reportedNumber(quote?.change, quote?.['涨跌额']) : null;
+  const reportedPct = independent ? reportedNumber(quote?.change_pct, quote?.pct_chg, quote?.['涨跌幅']) : null;
+  const supplied = reportedChange !== null || reportedPct !== null;
   if (independent && (quote?.mixedCurrency || latestBar?.mixedCurrency || (current && same && current !== same))) {
-    return { latestBar: undefined, priorClose: null };
+    return { latestBar: undefined, priorClose: null, reportedChange, reportedPct };
   }
-  const supplied = (quote?.change ?? quote?.change_pct ?? quote?.pct_chg ?? quote?.['涨跌额'] ?? quote?.['涨跌幅']) != null;
+
   const blocked = latestBar?.currencyBreak || latestBar?.mixedCurrency || previous?.mixedCurrency
     || (independent && (quote?.currencyBreak || supplied)) || (prior && (current || same) && prior !== (current || same));
-  return { latestBar, priorClose: blocked ? null : previous?.close };
+  return { latestBar, priorClose: blocked ? null : previous?.close, reportedChange, reportedPct };
 }
 
 function marketStampFor(symbol: string, assetType = 'stock'): string {
@@ -955,17 +967,17 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
   const stamp = overseas ? overseasStamp(dh, market, closeNum !== null) : null;
   const quoteDate = stamp?.date ?? fmtDate(quote?.['时间'] || quote?.date || dh?.quoteMeta?.asOf || klineRows.at(-1)?.date);
   const session = stamp && assetType === 'index' && quotePrice != null ? stamp.session : null;
-  const { latestBar, priorClose } = quoteBarContext(klineRows, quote, session);
+  const { latestBar, priorClose, reportedChange, reportedPct } = quoteBarContext(klineRows, quote, session);
   const ycloseNum = toNum(quote?.['昨收'] ?? quote?.yclose ?? quote?.prev_close ?? quote?.previous_close ?? priorClose);
   const openNum = toNum(quote?.['今开'] ?? quote?.open ?? latestBar?.open);
   const amountNum = toNum(quote?.['成交额'] ?? quote?.amount ?? latestBar?.amount);
-  const changeNum = closeNum !== null && ycloseNum !== null ? closeNum - ycloseNum : toNum(quote?.['涨跌额'] ?? quote?.change);
-  const changePctNum =
+  const changeNum = reportedChange ?? (closeNum !== null && ycloseNum !== null ? closeNum - ycloseNum : session !== null ? null : toNum(quote?.['涨跌额'] ?? quote?.change));
+  const changePctNum = reportedPct ?? (
     isFundLike && toNum(quote?.change_pct ?? latestBar?.daily_change_pct) !== null
       ? toNum(quote?.change_pct ?? latestBar?.daily_change_pct)
       : closeNum !== null && ycloseNum !== null && ycloseNum > 0
         ? ((closeNum - ycloseNum) / ycloseNum) * 100
-        : toNum(quote?.['涨跌幅'] ?? quote?.change_pct ?? quote?.pct_chg);
+        : session !== null ? null : toNum(quote?.['涨跌幅'] ?? quote?.change_pct ?? quote?.pct_chg));
 
   const rawName = quote?.['简称'] || quote?.name || profile?.SECURITY_NAME_ABBR || profile?.ORG_NAME || symbol || ASSET_TYPE_BADGES[assetType] || '个股';
   // Exchange words can be part of an official index name (NASDAQ OMX, NYSE…).

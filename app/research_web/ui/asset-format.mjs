@@ -82,6 +82,15 @@ export function exchangeDay(market, value) {
     : raw.slice(0, 10);
 }
 
+export function reportedNumber(...fields) {
+  for (const value of fields) {
+    if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) continue;
+    const number = Number(value);
+    if (Number.isFinite(number)) return number;
+  }
+  return null;
+}
+
 // Normalized daily rows are sorted ascending. An independent quote need not
 // describe the last closed bar, and a missing session is not today's session.
 export function quoteBarContext(symbol, assetType, quote, bars) {
@@ -96,10 +105,12 @@ export function quoteBarContext(symbol, assetType, quote, bars) {
   const same = sessionDate ? bars.findLast(bar => bar.date === sessionDate) : null;
   const previous = sessionDate ? bars.findLast(bar => bar.date < sessionDate) : null;
   const latestBar = hasMixedCurrencies([quote, same]) ? null : same;
-  const supplied = (quote.change ?? quote.change_pct ?? quote.pct_chg ?? quote['涨跌额'] ?? quote['涨跌幅']) != null;
+  const reportedChange = reportedNumber(quote.change, quote['涨跌额']);
+  const reportedPct = reportedNumber(quote.change_pct, quote.pct_chg, quote['涨跌幅']);
+  const supplied = reportedChange !== null || reportedPct !== null;
   const priorClose = supplied || quote.currencyBreak || hasMixedCurrencies([quote, same, previous])
     ? null : comparablePreviousClose(same, previous);
-  return { latestBar, priorClose, sessionDate };
+  return { latestBar, priorClose, sessionDate, reportedChange, reportedPct };
 }
 
 export function overseasQuoteInfo(dh) {
@@ -123,7 +134,7 @@ export function overseasQuoteInfo(dh) {
     && /^\d+(?:\.\d+)?$/.test(String(delay).trim()) && Number.isFinite(Number(delay))) {
     status = `延迟 ${Number(delay)} 分钟`;
   }
-  return { market, currency, date, provider, zone, status };
+  return { market, currency, date, provider, zone, status, retired: Boolean(retired) };
 }
 
 export function reportCurrency(row, meta) {

@@ -540,6 +540,11 @@ test('independent overseas index quotes select compatible same-day fields and st
     [{ currency: 'CNY', yclose: 6, open: 5 }, 6, '+100.00%', 5],
     [{ change: 3, change_pct: 33.33 }, null, '+33.33%', null],
     [{ pct_chg: 5 }, null, '+5.00%', null],
+    [{ previous_close: 10, change: 1.99, change_pct: 19.98 }, 10, '+19.98%', null],
+    [{ previous_close: 10, change: 0, pct_chg: 0 }, 10, '0.00%', null],
+    [{ previous_close: 10, change: 1.99 }, 10, '+20.00%', null],
+    [{ change_pct: 'invalid' }, 10, '+20.00%', null],
+    [{ currency: 'CNY', change_pct: '   ', change: false }, null, '', null],
     [{ date: '2026-12-17', discontinued: true, end_date: '2026-12-19' }, 8, '+50.00%', 9],
   ]) {
     const quote = { price: 12, date: '2026-12-18', currency: 'HKD', ...fields };
@@ -550,6 +555,15 @@ test('independent overseas index quotes select compatible same-day fields and st
     assert.deepEqual([current.high, current.low, current.volume, current.amount], open === 9 ? [11, 8, 100, 900] : [null, null, null, null]);
     const model = buildF9ViewModel(bridge.getF9Props().snapshot);
     assert.equal(model.changePct, pct);
+    if (fields.previous_close) {
+      assert.equal(current.change, fields.change);
+      assert.equal(current.change_pct, Number.parseFloat(pct));
+      assert.equal(model.change, fields.change ? '+1.99' : '0.00');
+    }
+    if (fields.discontinued) {
+      assert.ok(model.keyStats.some(x => x.label === '历史点位'));
+      assert.ok(!model.keyStats.some(x => x.label === '最新点位'));
+    }
     assert.equal(model.keyStats.find(x => x.label === '今开')?.value, open?.toFixed(2));
     const { terminalSnapshot } = assetWorkspaceModel({ section: 'assets', route, assetDataHubState: { data: dh } });
     assert.equal(terminalSnapshot.changePct, pct);
@@ -565,6 +579,21 @@ test('mainland stock quotes retain the existing final-bar fallback', async () =>
   const { terminalSnapshot } = assetWorkspaceModel({ section: 'assets', route: { asset: symbol, assetType: 'stock' }, assetDataHubState: { data: dh } });
   assert.equal(terminalSnapshot.changePct, '+50.00%');
   assert.equal(buildF9ViewModel(dh).changePct, '+50.00%');
+});
+
+test('overseas index feeds preserve reported deltas independently of rounded prices', async () => {
+  const asset = 'NASDAQ';
+  for (const [change, change_pct, pct_chg, expected] of [
+    [2, 19.98, null, '+19.98%'], [0, ' ', 0, '0.00%'], [false, ' ', null, '+20.00%'],
+  ]) {
+    const row = { asset, price: 12, previous_close: 10, change, change_pct, pct_chg, quote_trade_date: '2026-12-18' };
+    const hub = createAssetDataHubController({ api: { request: async path => ({
+      provider: 'global_indices', status: 'complete', rows: path.includes('get_index_quote') ? [row] : [],
+    }) } });
+    await hub.activate({ asset, assetType: 'index' });
+    assert.equal(hub.state.data.quote.change, change === false ? null : change);
+    assert.equal(buildF9ViewModel(hub.state.data).changePct, expected);
+  }
 });
 
 test('an index intraday bar cannot overwrite a quote in a different currency', async () => {
