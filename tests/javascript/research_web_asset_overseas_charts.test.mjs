@@ -415,3 +415,31 @@ test('Nasdaq-100 watchlist aliases preserve non-index rows with the same code', 
   const { watchlistNavigationSymbol } = await import('../../app/research_web/ui/asset-datahub.mjs');
   assert.deepEqual(items.map(watchlistNavigationSymbol), ['', 'NDX.GI', '', 'NDX.GI', 'NDX.US']);
 });
+
+test('index terminal and F9 require independent YTD, 52-week and annual drawdown histories', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const bars = Array.from({ length: 370 }, (_, days) => ({
+    date: new Date(Date.UTC(2026, 11, 16 - days)).toISOString().slice(0, 10),
+    open: 100, close: days ? 100 : 110, high: days >= 364 ? 999 : 112, low: days >= 364 ? 1 : 99,
+  })).reverse();
+  function metrics(klineRows) {
+    const dh = { symbol: 'NASDAQ', assetType: 'index', klineRows };
+    const { terminalSnapshot } = assetWorkspaceModel({ section: 'assets', route: { asset: 'NASDAQ', assetType: 'index' }, assetDataHubState: { data: dh } });
+    const values = cells => Object.fromEntries(cells.map(c => [c.label, c.value]));
+    return [values([...terminalSnapshot.quoteCells, ...terminalSnapshot.returns]), values(buildF9ViewModel(dh).keyStats)];
+  }
+  const short = metrics(bars.slice(-99));
+  assert.equal(short[0]['60日'], '+10.00%');
+  for (const values of short) assert.doesNotMatch(Object.keys(values).join(), /近一年|今年|52周|近1年最大回撤/);
+  for (const values of metrics([bars[0], ...bars.slice(-99)])) assert.doesNotMatch(Object.keys(values).join(), /52周|近1年最大回撤/);
+  const ytd = metrics(bars.filter(b => b.date >= '2025-12-31'));
+  assert.equal(ytd[0]['今年来'], '+10.00%');
+  assert.equal(ytd[1]['今年以来'], '+10.00%');
+  for (const values of ytd) assert.doesNotMatch(Object.keys(values).join(), /52周|近1年最大回撤/);
+  for (const values of metrics(bars)) {
+    assert.equal(values['52周高'], '112.00');
+    assert.equal(values['52周低'], '99.00');
+  }
+  assert.equal(metrics(bars.slice(-365))[1]['近1年最大回撤'], undefined);
+  assert.equal(metrics(bars)[1]['近1年最大回撤'], '0.00%');
+});

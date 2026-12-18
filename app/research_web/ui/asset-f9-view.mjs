@@ -7,7 +7,7 @@
 import { assetHref, assetModalBlocksKey } from './asset-navigation.mjs';
 import { safeLog } from './core.mjs';
 import { formatAssetPrice, hasFinancialPair, overseasMarket, overseasQuoteInfo, reportCurrency } from './asset-format.mjs';
-import { cleanSecurityName } from './asset-datahub.mjs';
+import { cleanSecurityName, indexAnnualHistory } from './asset-datahub.mjs';
 
 const SAFE_HTTP_RE = /^https?:\/\//i;
 
@@ -635,13 +635,16 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
   let low52 = null;
   let maxDdPct = null;
   let peakClose = null;
-  const tailYear = klineRows.slice(-252);
-  for (const bar of tailYear) {
+  const annual = assetType === 'index' ? indexAnnualHistory(klineRows, quoteDate) : null;
+  const tailYear = annual?.year ?? klineRows.slice(-252);
+  for (const bar of annual?.weeks52 ?? tailYear) {
     const h = toNum(bar?.high ?? bar?.close);
     const l = toNum(bar?.low ?? bar?.close);
-    const c = toNum(bar?.close);
     if (h !== null && (high52 === null || h > high52)) high52 = h;
     if (l !== null && (low52 === null || l < low52)) low52 = l;
+  }
+  for (const bar of tailYear) {
+    const c = toNum(bar?.close);
     if (c !== null && c > 0) {
       if (peakClose === null || c > peakClose) peakClose = c;
       const dd = ((c - peakClose) / peakClose) * 100;
@@ -654,7 +657,7 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
     const year = (quoteDate !== '--' ? quoteDate : fmtDate(latestBar?.date)).slice(0, 4);
     if (/^\d{4}$/.test(year)) {
       const prevYearBar = [...klineRows].reverse().find((b) => String(b?.date || '').slice(0, 4) < year);
-      const base = toNum(prevYearBar?.close);
+      const base = toNum(annual ? annual.previousClose : prevYearBar?.close);
       if (base !== null && base > 0) ytdPct = ((closeNum - base) / base) * 100;
     }
   }

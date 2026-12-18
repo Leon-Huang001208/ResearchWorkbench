@@ -1,5 +1,5 @@
 import { formatAssetPrice, overseasMarket } from './asset-format.mjs';
-import { detectAssetType, lookupCatalogAsset, normalizeAssetSymbol, watchlistNavigationSymbol, watchlistSymbol } from './asset-datahub.mjs';
+import { detectAssetType, indexAnnualHistory, lookupCatalogAsset, normalizeAssetSymbol, watchlistNavigationSymbol, watchlistSymbol } from './asset-datahub.mjs';
 import {
   completionStamp,
   orderedProjects,
@@ -941,6 +941,7 @@ function computeReturnPct(currentClose, baseClose) {
 
 function buildTerminalSnapshot({
   symbol,
+  assetType,
   quote,
   profile,
   klineRows,
@@ -968,16 +969,17 @@ function buildTerminalSnapshot({
   const avgPriceNum =
     amountNum !== null && volNum !== null && volNum > 0 ? amountNum / volNum : null;
 
+  const annual = assetType === 'index' ? indexAnnualHistory(klineRows, quoteDate) : null;
   let high52 = null;
   let low52 = null;
-  for (const bar of klineRows) {
+  for (const bar of annual?.weeks52 ?? klineRows) {
     const h = toFiniteNum(bar?.high ?? bar?.close);
     const l = toFiniteNum(bar?.low ?? bar?.close);
     if (h !== null && (high52 === null || h > high52)) high52 = h;
     if (l !== null && (low52 === null || l < low52)) low52 = l;
   }
-  if (highNum !== null && (high52 === null || highNum > high52)) high52 = highNum;
-  if (lowNum !== null && (low52 === null || lowNum < low52)) low52 = lowNum;
+  if ((!annual || annual.weeks52.length) && highNum !== null && (high52 === null || highNum > high52)) high52 = highNum;
+  if ((!annual || annual.weeks52.length) && lowNum !== null && (low52 === null || lowNum < low52)) low52 = lowNum;
 
   const quoteCells = [];
   if (openNum !== null) {
@@ -1037,7 +1039,7 @@ function buildTerminalSnapshot({
     }
     const currentYear = (quoteDate !== '--' ? quoteDate : latestBarDate).slice(0, 4);
     const prevYearBar = [...klineRows].reverse().find((b) => formatDateText(b?.date).slice(0, 4) < currentYear);
-    const ytdBase = prevYearBar ? toFiniteNum(prevYearBar.close) : toFiniteNum(klineRows[0]?.close);
+    const ytdBase = annual ? toFiniteNum(annual.previousClose) : toFiniteNum((prevYearBar || klineRows[0])?.close);
     const ytdLabel = prevYearBar ? '今年来' : '近一年';
     const ytdPct = computeReturnPct(refPrice, ytdBase);
     if (ytdPct !== null) {
@@ -1311,6 +1313,7 @@ export function assetWorkspaceModel({
 
   const terminalSnapshot = buildTerminalSnapshot({
     symbol,
+    assetType,
     quote,
     profile,
     klineRows,

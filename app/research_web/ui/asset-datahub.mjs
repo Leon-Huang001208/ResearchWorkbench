@@ -44,6 +44,33 @@ function shiftYmd(ymd, deltaDays) {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
 }
 
+// Daily index bars are date-sorted. A partial history cannot establish a full-window extreme.
+export function indexAnnualHistory(rows, asOf) {
+  const date = String(asOf || '').slice(0, 10);
+  const empty = { weeks52: [], year: [], previousClose: null };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || shiftYmd(date, 0) !== date) return empty;
+  const priorYear = Number(date.slice(0, 4)) - 1;
+  const yearStart = `${priorYear}${date.endsWith('-02-29') ? '-02-28' : date.slice(4)}`;
+  const weekStart = shiftYmd(date, -52 * 7);
+  const bars = rows.filter(bar => /^\d{4}-\d{2}-\d{2}$/.test(bar?.date) && bar.date <= date);
+  const windowAfter = start => {
+    if (!bars.length || bars[0].date > start) return [];
+    const window = bars.filter(bar => bar.date > start);
+    // An isolated older bar must not bridge entire missing calendar months.
+    const months = new Set(window.map(bar => bar.date.slice(0, 7)));
+    for (let i = 1; i < 12; i += 1) {
+      const month = new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1 - i, 1));
+      if (!months.has(month.toISOString().slice(0, 7))) return [];
+    }
+    return window;
+  };
+  return {
+    weeks52: windowAfter(weekStart),
+    year: windowAfter(yearStart),
+    previousClose: bars.findLast(bar => bar.date.startsWith(`${priorYear}-12-`))?.close ?? null,
+  };
+}
+
 function mergeKlineBars(existing = [], incoming = []) {
   const byDate = new Map();
   for (const row of existing) {
