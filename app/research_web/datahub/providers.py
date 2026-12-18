@@ -737,6 +737,39 @@ async def fetch(query: BusinessQuery, *, transport=None, connections=None):
         from .providers_gsdatabase import fetch as gsdatabase_fetch
 
         return await gsdatabase_fetch(query, transport=transport, connections=connections)
+    if query.source == "tushare":
+        from .connections import CredentialStoreError
+        from .providers_tushare import fetch as tushare_fetch
+
+        token = None
+        if connections is not None:
+            try:
+                token = await asyncio.to_thread(connections.read_source_secret, "tushare")
+            except CredentialStoreError as exc:
+                code = "blocked_config" if str(exc) == "credential_missing" else str(exc)
+                return Result(
+                    source_url="https://api.tushare.pro",
+                    provider_id="tushare",
+                    status="failed",
+                    limitations=[code],
+                )
+        return await tushare_fetch(query, token=token, transport=transport)
+    if query.source in {"tavily", "bocha"}:
+        from .connections import CredentialStoreError
+        from .providers_web_search import fetch as web_search_fetch
+
+        api_key = None
+        if connections is not None:
+            try:
+                api_key = await asyncio.to_thread(connections.read_source_secret, query.source)
+            except CredentialStoreError as exc:
+                code = "blocked_config" if str(exc) == "credential_missing" else str(exc)
+                return Result(
+                    provider_id=query.source,
+                    status="failed",
+                    limitations=[code],
+                )
+        return await web_search_fetch(query, api_key=api_key, transport=transport)
     raise ProviderError("business_provider_not_implemented")
 
 
@@ -827,6 +860,30 @@ async def probe(source_id: str, *, transport=None, connections=None):
         from .providers_gsdatabase import probe as gsdatabase_probe
 
         return await gsdatabase_probe(transport=transport, connections=connections)
+    if source_id == "tushare":
+        from .connections import CredentialStoreError
+        from .providers_tushare import probe as tushare_probe
+
+        token = None
+        if connections is not None:
+            try:
+                token = await asyncio.to_thread(connections.read_source_secret, "tushare")
+            except CredentialStoreError as exc:
+                code = "blocked_config" if str(exc) == "credential_missing" else str(exc)
+                return {"health": "unavailable", "failure_code": code}
+        return await tushare_probe(token=token, transport=transport)
+    if source_id in {"tavily", "bocha"}:
+        from .connections import CredentialStoreError
+        from .providers_web_search import probe as web_search_probe
+
+        api_key = None
+        if connections is not None:
+            try:
+                api_key = await asyncio.to_thread(connections.read_source_secret, source_id)
+            except CredentialStoreError as exc:
+                code = "blocked_config" if str(exc) == "credential_missing" else str(exc)
+                return {"health": "unavailable", "failure_code": code}
+        return await web_search_probe(source_id, api_key=api_key, transport=transport)
     if source_id == "ext_registry" or source_id.startswith("ext_"):
         # Status-only probe: the startup batch must not fan out to dozens of
         # external endpoints on every service start. Live evidence comes from

@@ -21,6 +21,7 @@ GROUP_SPECS = (
         [
             "tushare",
             "tavily",
+            "bocha",
             "bing",
             "zhiqiu_reports",
             "zhiqiu_wechat",

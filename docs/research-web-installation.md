@@ -1465,3 +1465,5 @@ FinGPT 显式切换时的旧聊天封存资源由既有 Store 清理只读目录
 > **2026-12-18（macOS 数据桥启动包加固）：`start-macos.command` 与 `enable/disable-autostart-macos.command` 优先探测 Homebrew Python 3.10+ 并跳过未装 CLT 时的 `/usr/bin/python3` 空壳；双端启动包内置预设凭据通过 `rwb_data_bridge.py --merge-preset-env` 原子无损合并 `RWB_BRIDGE_URL`/`RWB_BRIDGE_TOKEN` 并保留用户自定义项；未新增任何第三方依赖，既有 Web 一键安装契约不变。**
 
 > **2026-12-18（本机连接 v2.6.2 更新提速与超时治理）：`POST /api/server/data-bridge/self-update` 与 `LocalDataBridgeBroker.dispatch_with_device` 仅对 `bridge.self_update` 放宽调度超时上限至 `120s`（其余能力保持 `60s`），`scripts/rwb_data_bridge.py` 在 `_sync_venv_dependencies()` 中增量跳过已安装依赖包以避免自更新触发全量联网 `pip -U` 超时；未新增第三方依赖，既有 Web 一键安装契约不变。**
+
+> **2026-12-18（Tushare + Tavily + 博查 Bocha 正式接入）：三者均采用纯 HTTP 官方 REST 接口（不依赖第三方 `tushare` SDK），未新增任何 Python/Node 安装依赖，`./setup-web.sh`、`setup-web.cmd` 与 `scripts/setup_web.py` 既有安装契约与无凭据降级行为保持不变。**

@@ -44,17 +44,26 @@ def test_all_catalog_sources_project_into_connection_center(tmp_path, monkeypatc
     assert archived["configuration_supported"] is False
 
 
-@pytest.mark.parametrize("source", ["auto", "tavily", "bing"])
-def test_web_search_without_integrated_provider_is_unavailable_not_invalid_query(source):
+def test_web_search_without_configured_provider_is_unavailable_and_bing_not_integrated():
     from app.research_web.datahub.broker import resolve
 
-    with pytest.raises(StoreError) as caught:
+    with pytest.raises(StoreError) as caught_bing:
         resolve(
-            BusinessQuery(capability="search_web", source=source, parameters={"query": "CSV"}),
+            BusinessQuery(capability="search_web", source="bing", parameters={"query": "CSV"}),
             environ={},
         )
-    assert caught.value.code == "data_capability_not_integrated"
-    assert caught.value.status == 503
+    assert caught_bing.value.code == "data_capability_not_integrated"
+    assert caught_bing.value.status == 503
+
+    for source in ("auto", "tavily", "bocha"):
+        with pytest.raises(StoreError) as caught:
+            resolve(
+                BusinessQuery(capability="search_web", source=source, parameters={"query": "CSV"}),
+                environ={},
+                connection_statuses={},
+            )
+        assert caught.value.code == "data_capability_unavailable"
+        assert caught.value.status == 503
 
 
 def test_integrated_provider_missing_configuration_is_unavailable():
@@ -80,9 +89,9 @@ def test_catalog_contains_all_declared_sources_without_constructing_connectors(
     catalog = build_catalog()
     assert catalog["summary"] == {
         "capabilities": 23,
-        "sources": 84,
+        "sources": 85,
         "callable_sources": 56,
-        "needs_configuration": 18,
+        "needs_configuration": 19,
         "unavailable": 0,
     }
     ids = {source["id"] for source in catalog["sources"]}
@@ -112,6 +121,7 @@ def test_catalog_contains_all_declared_sources_without_constructing_connectors(
         "eastmoney_market",
         "global_indices",
         "tavily",
+        "bocha",
         "bing",
         "mysql",
         "ext_registry",
