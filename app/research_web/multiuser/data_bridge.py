@@ -173,12 +173,14 @@ def _sanitize_cache_stats(value: Any) -> dict[str, int] | None:
 
 BRIDGE_CONFIG_MIN_VERSION = (2, 5)
 BRIDGE_UPGRADE_MIN_VERSION = (2, 6)
+BRIDGE_PICK_DIR_MIN_VERSION = (2, 6, 1)
 BRIDGE_CONFIG_CAPABILITIES = frozenset(
     {"config.list", "config.save", "config.delete", "source.probe"}
 )
 BRIDGE_UPGRADE_CAPABILITIES = frozenset(
     {"bridge.self_update", "bridge.prefs.get", "bridge.prefs.set"}
 )
+BRIDGE_PICK_DIR_CAPABILITIES = frozenset({"bridge.prefs.pick_dir"})
 _PERSONAL_ERRORS = {
     "permission_denied": 403,
     "quota_exceeded": 429,
@@ -832,7 +834,8 @@ class LocalDataBridgeBroker:
         capability = str(query.get("capability") or "")
         is_config_task = capability in BRIDGE_CONFIG_CAPABILITIES
         is_upgrade_task = capability in BRIDGE_UPGRADE_CAPABILITIES
-        is_control_task = is_config_task or is_upgrade_task
+        is_pick_dir_task = capability in BRIDGE_PICK_DIR_CAPABILITIES
+        is_control_task = is_config_task or is_upgrade_task or is_pick_dir_task
         personal = "personal_valuation" in (query.get("capability"), query.get("task"))
         if personal != (authorize is not None):
             raise DataBridgeError("permission_denied", 403)
@@ -898,6 +901,12 @@ class LocalDataBridgeBroker:
                 if (
                     is_upgrade_task
                     and (_version_tuple(dev.client_version) or ()) < BRIDGE_UPGRADE_MIN_VERSION
+                ):
+                    job_query.clear()
+                    raise DataBridgeError("bridge_upgrade_required", 409)
+                if (
+                    is_pick_dir_task
+                    and (_version_tuple(dev.client_version) or ()) < BRIDGE_PICK_DIR_MIN_VERSION
                 ):
                     job_query.clear()
                     raise DataBridgeError("bridge_upgrade_required", 409)

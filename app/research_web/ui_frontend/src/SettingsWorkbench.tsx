@@ -5719,7 +5719,7 @@ function DataSourceInlineEditor({
               <span className="rwb-sp-row-title">接入偏好</span>
               <span className="rwb-sp-row-desc">
                 {bridgeMode
-                  ? '复用你本机已登录的 Wind 终端会话（需保持本机数据桥在线）。'
+                  ? '复用你本机已登录的 Wind 终端会话（需保持「本机连接」在线）。'
                   : '复用本机已登录 Wind 会话，选择后自动保存。'}
               </span>
             </div>
@@ -6163,7 +6163,7 @@ function DataSourceInlineEditor({
           role={!bridgeConnected ? 'alert' : 'note'}
         >
           {!bridgeConnected
-            ? '本机数据桥未连接：请先在本机启动数据桥客户端（凭据仅保存于你的电脑，绝不暂存服务器）。'
+            ? '尚未连接你的电脑：请先点击顶部「连接我的电脑」完成安装（账号仅保存在你本机，不上传服务器）。'
             : '凭据仅加密下发并保存至你的本机私有目录（~/.rwb-bridge/connections/），服务器零留存。'}
         </div>
       ) : null}
@@ -6304,7 +6304,7 @@ function DataSourceInlineEditor({
                     type="submit"
                     className="rwb-sp-btn is-icon is-primary"
                     aria-label="保存"
-                    data-tooltip={bridgeMode && !bridgeConnected ? '请先启动本机数据桥' : '保存'}
+                    data-tooltip={bridgeMode && !bridgeConnected ? '请先完成「本机连接」' : '保存'}
                     disabled={busy || !canSave}
                   >
                     <ShellIcon name="save" />
@@ -6945,7 +6945,7 @@ function UnifiedBridgeDataSourcesView({
           code === 'local_data_bridge_offline' || code === 'bridge_device_offline'
             ? '请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。'
             : code === 'bridge_upgrade_required'
-              ? '当前本机数据桥版本过旧，请点击顶部「下载」或「接入」升级至最新版。'
+              ? '当前电脑客户端版本较旧，请点击顶部「管理本机」升级至最新版。'
               : body.error?.message || '本机保存配置失败，请重试。';
         notify(text, 'error');
         return;
@@ -7050,7 +7050,7 @@ function UnifiedBridgeDataSourcesView({
         const code = body.error?.code || '';
         notify(
           code === 'bridge_upgrade_required'
-            ? '当前本机数据桥版本过旧，请升级至 v2.5.0 后重试。'
+            ? '当前电脑客户端版本较旧，请点击顶部「管理本机」升级后重试。'
             : body.error?.message || '本机连接测试失败。',
           'error',
         );

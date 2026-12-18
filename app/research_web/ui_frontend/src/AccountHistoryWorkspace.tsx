@@ -476,14 +476,18 @@ export function buildOneLineInstallCommand(
 ): string {
   const safeName = deviceName.replace(/[^A-Za-z0-9._\u4e00-\u9fa5 -]/g, '').trim().slice(0, 48);
   const safeRole = ['primary', 'data', 'compute'].includes(deviceRole) ? deviceRole : 'data';
-  const safeDir = installDir.replace(/[\r\n\x00"'`$&|<>%!]/g, '').trim().slice(0, 120);
+  const pickInstallDir = installDir === '__PICK__';
+  const safeDir = pickInstallDir
+    ? ''
+    : installDir.replace(/[\r\n\x00"'`$&|<>%!]/g, '').trim().slice(0, 120);
   if (os === 'windows') {
     const psQuote = (value: string) => `'${value.replace(/'/g, "''")}'`;
     const psParts = [
       `$env:RWB_URL=${psQuote(publicOrigin)}`,
       `$env:RWB_TOKEN=${psQuote(token)}`,
     ];
-    if (safeDir) psParts.push(`$env:RWB_HOME=${psQuote(safeDir)}`);
+    if (pickInstallDir) psParts.push(`$env:RWB_HOME_PICK='1'`);
+    else if (safeDir) psParts.push(`$env:RWB_HOME=${psQuote(safeDir)}`);
     if (safeName) psParts.push(`$env:RWB_BRIDGE_DEVICE_NAME=${psQuote(safeName)}`);
     if (safeRole !== 'data') psParts.push(`$env:RWB_BRIDGE_DEVICE_ROLE=${psQuote(safeRole)}`);
     const scriptUrl = `${publicOrigin}/api/server/data-bridge/install.ps1`;
@@ -495,7 +499,8 @@ export function buildOneLineInstallCommand(
     `export RWB_URL=${shQuote(publicOrigin)}`,
     `export RWB_TOKEN=${shQuote(token)}`,
   ];
-  if (safeDir) shParts.push(`export RWB_HOME=${shQuote(safeDir)}`);
+  if (pickInstallDir) shParts.push(`export RWB_HOME_PICK='1'`);
+  else if (safeDir) shParts.push(`export RWB_HOME=${shQuote(safeDir)}`);
   if (safeName) shParts.push(`export RWB_BRIDGE_DEVICE_NAME=${shQuote(safeName)}`);
   if (safeRole !== 'data') shParts.push(`export RWB_BRIDGE_DEVICE_ROLE=${shQuote(safeRole)}`);
   const scriptUrl = `${publicOrigin}/api/server/data-bridge/install.sh`;
