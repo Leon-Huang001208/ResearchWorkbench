@@ -2,6 +2,8 @@
 
 港股图表日涨跌文字与涨跌色使用相同的比较基准。国金当日有效前收优先，K 线本身仍展示原始开高低收，沿用已有主题颜色。
 
+港美股 F9 沿用财务区警告提示和公司档案空状态，具体错误以文字说明，不依赖涨跌色。
+
 > **2026-12-11 子路径样式资源兼容**：`appearance.css` 品牌遮罩图标路径改为相对引用 `./assets/brand/brand-mark.png`，确保根路径 `/` 与反向代理子路径挂载下浅色主题图标均正常加载。
 
 > **2026-12-10 `UI_STANDARDS.md` 视觉红线同步**：明确禁止卡片、摘要框与列表行使用左侧彩色粗竖条或 `::before` 强调条，统一以 `--color-well` / `--color-selected-wash` 与四周 `1px` 细边表达层级；情报模块新增动效全面对齐双轨 `reduced-motion`（`@media (prefers-reduced-motion: reduce)` 与 `:root[data-motion='reduced']`）。
