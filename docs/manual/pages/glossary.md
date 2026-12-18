@@ -14,7 +14,7 @@
 
 | 授权机制 | 作用对象与控制边界 | 典型载体 / 接口 |
 | --- | --- | --- |
-| **入站 MCP OAuth** | 约束外部客户端（如 Codex、WeKnora）经 `/mcp` 访问本账号的权限边界：主分级为 `rwb.read`（只读 4 项冻结材料工具）与 `rwb.data.configured`（全部 48 项 DataHub 业务工具 + `rwb_datahub_catalog` / `status` / `cancel`）；旧别名 `rwb.data.query` 仅保留已有授权兼容，不会静默升级为 `rwb.data.configured`。 | `/.well-known/oauth-*`、OAuth 同意页、`AuthorizationStore` |
+| **入站 MCP OAuth** | 约束外部客户端（如 Codex、WeKnora）经 `/mcp` 访问本账号的权限边界：主分级为 `rwb.read`（只读 4 项冻结材料工具）与 `rwb.data.configured`（已登记的 `rwb-weknora` 可在 `rwb.read` 基础上申请，支持 DataHub 业务工具及六项控制工具，即`rwb_datahub_catalog`、`rwb_datahub_browse_domains`、`rwb_datahub_describe_tool`、`rwb_datahub_execute_tool`、`rwb_datahub_status`、`rwb_datahub_cancel`）。旧别名 `rwb.data.query` 仅兼容已有授权的状态查询和取消，不会静默升级为 `rwb.data.configured`。 | `/.well-known/oauth-*`、OAuth 同意页、`AuthorizationStore` |
 | **会话上游授权** | 约束单个研究会话内 Agent 对已安装的出站 MCP 工具或批准材料的会话级调用审批，由研究台用户在会话内显式批准或撤销。 | `POST /api/research/sessions/{sid}/mcp-authorizations` |
 | **DataHub 数据源凭据与就绪状态** | 约束本账号对各类外部数据供应商（`wind`、`tinysoft`、`ext_finance_mcp`、`mysql`、`openbb` 等）的配置、依赖与调用资格；通过 `callable` / `allowed` 与工具四态可用性（`available` / `credential_required` / `qa_only` / `planned`）反映。 | 设置 → 数据源、`GET /api/research/data/catalog`、系统凭据库 |
 

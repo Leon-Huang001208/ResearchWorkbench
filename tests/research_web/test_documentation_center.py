@@ -632,6 +632,20 @@ def test_mcp_reference_names_match_the_released_tool_definitions():
     documented = set(re.findall(r"\b(rwb_[a-z_]+)\b", reference))
     assert documented == names
 
+    controls = {name for name in names if name.startswith("rwb_datahub_")}
+    assert len(controls) == 6
+    for path in (
+        "manual/pages/guide-mcp.md",
+        "manual/pages/glossary.md",
+        "research-web-mcp-datahub.md",
+        "architecture/research-web/01-system.md",
+        "architecture/research-web/07-capabilities.md",
+    ):
+        text = (ROOT / "docs" / path).read_text()
+        assert "rwb.data.configured" in text, path
+        missing = controls - set(re.findall(r"`(rwb_datahub_[a-z_]+)`", text))
+        assert not missing, (path, missing)
+
 
 def test_mcp_reference_all_json_examples_validate_against_business_query():
     from app.research_web.datahub.domains import DOMAINS

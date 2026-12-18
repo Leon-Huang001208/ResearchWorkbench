@@ -106,7 +106,7 @@ Host 新增事件、研究与市场评分三组 API，以及账户绑定的事�
 
 ## 可选入站 MCP
 
-原私网 HTTPS 网关的授权服务与 `/mcp` 资源服务共用进程和规范 Origin；账户及授权同库，不增加代理、身份服务或研究内核。入站 OAuth 主发现范围为两级：`rwb.read`（4 项只读冻结工具，不调用 Provider）与 `rwb.data.configured`（10 域 48 项业务工具及 `rwb_datahub_catalog` / `status` / `cancel`，从已存活的账号 Host 创建 grant 绑定的 Store-only 数据上下文，沿原 DataHub／Provider 查询；旧 `rwb.data.query` 仅保留作为历史授予兼容别名用于 `status`/`cancel`，不会静默升权）。该上下文不创建 DSH 研究会话；凭据、来源、冻结证据与金融质量仍由 RWB 负责。入口默认关闭，隔离验证不等于常驻接管。见[原只读合同](../../research-web-mcp-facade.md)、[查询合同](../../research-web-mcp-datahub.md)和[访问图](../../../outputs/research-web-architecture/15-inbound-mcp.html)。
+原私网 HTTPS 网关的授权服务与 `/mcp` 资源服务共用进程和规范 Origin；账户及授权同库，不增加代理、身份服务或研究内核。入站 OAuth 主发现范围为两级：`rwb.read`（4 项只读冻结工具，不调用 Provider）与 `rwb.data.configured`（10 域 48 项业务工具及 六项控制工具（`rwb_datahub_catalog`、`rwb_datahub_browse_domains`、`rwb_datahub_describe_tool`、`rwb_datahub_execute_tool`、`rwb_datahub_status`、`rwb_datahub_cancel`），从已存活的账号 Host 创建 grant 绑定的 Store-only 数据上下文，沿原 DataHub／Provider 查询；旧 `rwb.data.query` 仅保留作为历史授予兼容别名用于 `status`/`cancel`，不会静默升权）。该上下文不创建 DSH 研究会话；凭据、来源、冻结证据与金融质量仍由 RWB 负责。入口默认关闭，隔离验证不等于常驻接管。见[原只读合同](../../research-web-mcp-facade.md)、[查询合同](../../research-web-mcp-datahub.md)和[早期公开取数访问图](../../../outputs/research-web-architecture/15-inbound-mcp.html)。
 
 ## 交付证据与临时资源职责（2026-10-31）
 

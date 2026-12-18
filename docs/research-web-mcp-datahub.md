@@ -31,6 +31,7 @@ OAuth 同意页从业务域目录统计工具数。另有 10 个 `rwb_*` 协议�
 
 - `rwb_datahub_catalog` 返回当前账号 callable 且 allowed 的来源、已实现绑定和业务参数；不取源。
   同一响应的 `business_domains` 按 10 个业务域列出当前可见业务工具（含代码级四态 `availability`）；它是目录元数据，不是权限授予。
+- `rwb_datahub_browse_domains` 列出业务域和工具摘要，`rwb_datahub_describe_tool` 返回指定工具的参数定义，`rwb_datahub_execute_tool` 用 `tool_name` 与 `arguments` 提交查询。三者均需 `rwb.data.configured`。
 - 十域工具是使用者和 Agent 的正式取数入口（权威契约位于 `app/research_web/datahub/{domains,task_contracts,public_data}.py`）。A 股工具按行情、交易事件、股东、公司资料及公告等用途查找。
   正式工具及参数见 [数据工具（DataHub Tools）](manual/pages/reference-datahub-tools.md)，旧调用的参数转换见 [A 股工具迁移表](research-web-mcp-facade.md#a-股工具迁移)。
 - 返回查询继续使用原 status/cancel 和 grant 上下文，保留原件、快照及质量含义。
@@ -47,14 +48,14 @@ OAuth 同意页从业务域目录统计工具数。另有 10 个 `rwb_*` 协议�
 
 SDK 发现与令牌响应使用标准空格分隔 scope；已存授权 scope 与刷新请求必须一致，不能通过 refresh 为旧 read grant 增权。现有 SQLite 表与注册行不做结构迁移；既有客户端注册的 `rwb.read` 基线继续核验，WeKnora 可申请的额外 scope 由固定客户端代码声明。撤销、停用账号与改密的原链继续适用。
 
-工具目录按当前令牌过滤：read 令牌只看到原四项；带 query scope 时另看到以下三项。
+仅有 `rwb.read` 的令牌只看到四项冻结读取工具。旧 `rwb.data.query` 授权额外兼容下表两项，`rwb.data.configured` 也可使用这两项。
 
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
 | `rwb_datahub_status` | `query_id`、`offset=0`、`limit=100` | 读取本授权的状态；完成后返回原 manifest 和校验过的分页 rows |
 | `rwb_datahub_cancel` | `query_id` | 取消本授权的准确在途查询，已完成结果保留，不自动重取 |
 
-`source` 仅 `ext_fred` 或 `ext_bls`，系列仅字母、数字、下划线，日期跨度最多366天。服务端构造原 `BusinessQuery`，固定 `external_data/series`、`research/strict`、`refresh=true`、无 fallback，最多500行。FRED 使用清单内 Graph CSV；BLS 使用清单内 Public Data API v2 的系列 POST，不增加 API Key 或可选收费参数。BLS 按起止日期所在年份请求，返回的年月范围与原限制必须据 manifest 判断，不能把它伪装成精确日频。
+早期公开序列合同中，`source` 仅 `ext_fred` 或 `ext_bls`，系列仅字母、数字、下划线，日期跨度最多366天。服务端构造原 `BusinessQuery`，固定 `external_data/series`、`research/strict`、`refresh=true`、无 fallback，最多500行。FRED 使用清单内 Graph CSV；BLS 使用清单内 Public Data API v2 的系列 POST，不增加 API Key 或可选收费参数。BLS 按起止日期所在年份请求，返回的年月范围与原限制必须据 manifest 判断，不能把它伪装成精确日频。
 
 示例：
 
