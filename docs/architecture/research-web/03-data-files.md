@@ -1,5 +1,7 @@
 # DataHub、研究资料与实际文件
 
+`rwb data run` 的 JSON 输出保留结果中的 `pagination_complete`、`provider_total` 与 `pages_fetched`。旧结果缺少的字段为 `null`，`--limit` 只限制本次展示的行数。
+
 常驻切换预检只读检查 `server/users/<用户>/state/owner.json`。预检拒绝时，部署和回滚不会创建新的 `resident/deploy-journal.json`，中断恢复会保留已有日志。只要该日志存在或为符号链接，`resident status` 就报告 `recovery_required`。
 
 纳斯达克 100 的详情缓存和新自选使用 `NDX.GI`。读取旧自选时按组识别 `NDX` 和 `US.NDX`，无需批量重写存储。

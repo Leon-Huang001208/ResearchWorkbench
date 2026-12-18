@@ -1,5 +1,7 @@
 # Research Web Tabbit 集成
 
+Tabbit 读取到会议排期后，可用 `get_earnings_transcript` 的 `conf_calendar` 按起始日和条数查会议日历。需要公司纪要时改用 `meeting`，另行核对主体、日期及原文授权。
+
 研究会话按 `enabledTools` 注册可见工具。工具说明中的来源和凭据状态仅供查阅，Tabbit 页面读取仍需单独授权。
 
 DSH 拒绝无效的指数成分日期或分页时，调用者应更正参数。此类失败不会触发 Tabbit 会话。

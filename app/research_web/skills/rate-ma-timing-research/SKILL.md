@@ -21,5 +21,5 @@ description: 对单一资产与利率日频序列执行透明、滞后一日的�
 - `get_economic_series`：获取标准中美/全球宏观序列、官方外部宏观数据集（source+dataset）或 factor_macro 指标
 - `get_bond_market_data`：获取债券行情与估值数据（需已配置债券供应商）
 - `get_bond_basicinfo`：获取债券基本档案（需已配置债券供应商）
-- `get_index_kline`：获取单个沪深指数或全球指数不复权历史日 K 线
+- `get_index_kline`：获取单个沪深或全球指数（含香港恒生指数 HSI）不复权历史日线。目录代码 .HI/.GI 逐个查询，以实际映射和授权为准
 - `get_futures_kline`：获取股指、国债或商品期货日线行情与结算价

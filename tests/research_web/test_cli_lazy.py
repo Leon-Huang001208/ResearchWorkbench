@@ -761,6 +761,9 @@ def test_data_run_preserves_zero_prefix_and_reads_bounded_snapshot_rows(tmp_path
                 "cache_hit": False,
                 "data_success": True,
                 "row_count": len(rows_fixture),
+                "pagination_complete": False,
+                "provider_total": 27,
+                "pages_fetched": 2,
                 "as_of": None,
                 "limitations": [],
                 "missing": [],
@@ -794,6 +797,9 @@ def test_data_run_preserves_zero_prefix_and_reads_bounded_snapshot_rows(tmp_path
     assert payload["row_count"] == 5
     assert payload["returned_count"] == 2
     assert payload["rows"] == rows_fixture[:2]
+    assert payload["pagination_complete"] is False
+    assert payload["provider_total"] == 27
+    assert payload["pages_fetched"] == 2
     assert "should-not-hit-stdout" not in res.stdout
 
     assert len(calls) == 1
@@ -870,6 +876,70 @@ def test_data_run_preserves_zero_prefix_and_reads_bounded_snapshot_rows(tmp_path
     assert res_fallback.exit_code == 0, res_fallback.output
     fallback_payload = json.loads(res_fallback.stdout)
     assert fallback_payload["rows"] == rows_fixture[:1]
+    assert fallback_payload["pagination_complete"] is False
+    assert fallback_payload["provider_total"] == 27
+    assert fallback_payload["pages_fetched"] == 2
+
+
+@pytest.mark.parametrize(
+    "page,count,status,complete,total,fetched",
+    [
+        (1, 25, "snapshot", False, 27, 1),
+        (2, 2, "snapshot", True, 27, 1),
+        (3, 0, "empty", True, 27, 1),
+        (1, 0, "empty", True, 0, 1),
+        (1, 2, "partial", False, None, 0),
+        (1, 2, "snapshot", None, None, None),
+    ],
+)
+def test_data_run_preserves_provider_pagination(
+    tmp_path, monkeypatch, page, count, status, complete, total, fetched
+):
+    from app.cli import main as cli_module
+    from app.cli.commands import data as data_cmd
+
+    class FakeHub:
+        async def query_system(self, scope_key, tool_name, arguments, **kwargs):
+            assert scope_key == "cli" and tool_name == "get_index_constituents"
+            assert arguments["page"] == page and arguments["page_size"] == 25
+            result = {
+                "status": status,
+                "data_success": status in ("snapshot", "empty"),
+                "row_count": count,
+                "sample": [{"idx": i} for i in range(min(count, 2))],
+            }
+            if complete is not None:
+                result.update(
+                    pagination_complete=complete, provider_total=total, pages_fetched=fetched
+                )
+            return result
+
+    monkeypatch.setattr(data_cmd, "_build_datahub", lambda data_home: FakeHub())
+    params = {"index": "HSI.HI", "page": page, "page_size": 25}
+    res = CliRunner().invoke(
+        cli_module.cli,
+        [
+            "data",
+            "run",
+            "get_index_constituents",
+            "--params",
+            json.dumps(params),
+            "--data-home",
+            str(tmp_path),
+            "--limit",
+            "1",
+            "--json",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    payload = json.loads(res.stdout)
+    assert payload["ok"] is True
+    assert payload["data_success"] is (status in ("snapshot", "empty"))
+    assert payload["row_count"] == count
+    assert payload["returned_count"] == min(count, 1)
+    assert payload["pagination_complete"] is complete
+    assert payload["provider_total"] == total
+    assert payload["pages_fetched"] == fetched
 
 
 def test_data_run_fail_closed_cases(tmp_path):

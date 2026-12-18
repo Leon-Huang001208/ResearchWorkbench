@@ -17,10 +17,10 @@ description: 围绕主题或产业链拆解价值流、阶段、瓶颈以及受�
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
 - `web_search`：检索公开权威原文、官方公告与新闻线索（搜索摘要不算原文）
 - `get_industry_chain_metrics`：免密钥获取 AI 与半导体七层供应链及行业景气度中观指标
-- `get_index_profile`：获取东财行业/概念板块列表及成分股（board_id），或 question 问答
+- `get_index_profile`：获取东财行业/概念板块列表及成分股（board_id）
 - `get_industry_classification`：获取采用新浪分类的沪深行业分组原生列表
-- `get_stock_profile`：获取东财 F10 公司概况或经营要点
-- `get_stock_financials`：获取 A 股财务摘要/利润表/比率/东财主要指标，或美股 .US 报表与比率
+- `get_stock_profile`：获取境内、港股与美股公司档案。北交所须传 920xxx.BJ 且仅支持概况，经营要点限沪深
+- `get_stock_financials`：获取 A 股、港股和美股财务报表与多期指标。港美股每次限一张表，periods 用 1–20 的整数。东财主要财务指标分页限沪深 A 股
 - `search_research_reports`：按沪深 A 股与北京时间发布日查询岗底斯内资研报列表
 - `read_research_report`：按研报编号读取国内研报全文 Markdown 或外资研报长摘要（通过 GJ-Research MCP）。
 - `get_commodity_spot`：获取大宗商品与黄金现货价格行情数据

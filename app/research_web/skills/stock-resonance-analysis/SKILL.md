@@ -30,11 +30,11 @@ description: 将个股投资逻辑拆解为基本面、行业景气度、资金�
 ## 规范数据工具（DataHub）
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
 - `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
-- `search_assets`：按代码或中文简称检索沪深 A 股证券身份
-- `get_stock_quote`：获取 1–20 只沪深 A 股快照、交易所/板块分页快照、分钟线或新浪报价原文
-- `get_stock_kline`：获取单只沪深 A 股（不复权/分钟 K/近端样本）或美股（.US）K 线
+- `search_assets`：按名称或代码检索沪深京、港股和美股。market 默认 CN，港股用 HK，美股用 US，同时查港股和美股用 ALL。查指数传 asset_type="index"，交易所与板块筛选仅限境内股票池
+- `get_stock_quote`：每批最多 20 只同市场股票。港股和美股仅支持最近可得收盘快照（snapshot，realtime=false），逐只核对 trade_date。北交所用 920xxx.BJ。沪深 A 股可取快照、交易所/板块分页、分时或新浪原生报价
+- `get_stock_kline`：获取单只股票日线。沪深 A 股历史日线支持 none/qfq/hfq，另有新浪、腾讯近端样本。北交所用 920xxx.BJ，按来源核实复权。港股（00700.HK）和美股（AAPL.US）仅支持 history 不复权日线
 - `get_stock_quote`：获取指定股票的截面行情与估值指标（支持 windcode+indexes 或 assets+fields）
-- `get_stock_financials`：获取 A 股财务摘要/利润表/比率/东财主要指标，或美股 .US 报表与比率
+- `get_stock_financials`：获取 A 股、港股和美股财务报表与多期指标。港美股每次限一张表，periods 用 1–20 的整数。东财主要财务指标分页限沪深 A 股
 - `get_stock_flow_margin`：获取沪深个股资金流（区间少于 60 天）
 - `get_stock_flow_margin`：获取沪深个股融资融券
 - `get_stock_board`：按证券分页获取东财个股龙虎榜上榜日期、原因与净买入

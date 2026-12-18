@@ -26,9 +26,9 @@ description: 分析财报、政策、宏观数据等相对事前预期的新增�
 - `web_search`：检索公开权威原文、官方公告与新闻线索（搜索摘要不算原文）
 - `search_announcements`：分页读取东财公告列表或按公告编号读取正文首页 HTML
 - `search_announcements`：按关键词、股票代码或日期范围检索上市公司公告（岗底斯）
-- `get_earnings_transcript`：免密钥检索美股或港股上市公司业绩电话会纪要公开内容。
+- `get_earnings_transcript`：用 meeting 和明确的港美股代码尝试获取公开页面摘录，不传关键词和日期。若有知丘授权，可指定 source=zhiqiu 用关键词检索，核对公司和日期后用 report_id 查 meeting_detail。覆盖和全文以实际返回为准。
 - `search_research_reports`：按沪深 A 股与北京时间发布日查询岗底斯内资研报列表
 - `read_research_report`：按研报编号读取国内研报全文 Markdown 或外资研报长摘要（通过 GJ-Research MCP）。
-- `get_stock_kline`：获取单只沪深 A 股（不复权/分钟 K/近端样本）或美股（.US）K 线
-- `get_stock_quote`：获取 1–20 只沪深 A 股快照、交易所/板块分页快照、分钟线或新浪报价原文
+- `get_stock_kline`：获取单只股票日线。沪深 A 股历史日线支持 none/qfq/hfq，另有新浪、腾讯近端样本。北交所用 920xxx.BJ，按来源核实复权。港股（00700.HK）和美股（AAPL.US）仅支持 history 不复权日线
+- `get_stock_quote`：每批最多 20 只同市场股票。港股和美股仅支持最近可得收盘快照（snapshot，realtime=false），逐只核对 trade_date。北交所用 920xxx.BJ。沪深 A 股可取快照、交易所/板块分页、分时或新浪原生报价
 - `get_prediction_market_odds`：免密钥获取 Polymarket 预测市场事件概率与隐含预期
