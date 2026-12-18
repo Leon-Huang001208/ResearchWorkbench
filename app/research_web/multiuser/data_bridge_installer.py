@@ -13,9 +13,10 @@ import re
 from pathlib import Path
 from typing import Any
 
-BRIDGE_LATEST_VERSION = "2.6.0"
+BRIDGE_LATEST_VERSION = "2.6.1"
 BRIDGE_MIN_SUPPORTED_VERSION = "2.0.0"
 BRIDGE_CJPY_VERSION = "0.5.2"
+BRIDGE_CJPY_WHEEL_FILENAME = "cjpy-0.5.2-py3-none-any.whl"
 BRIDGE_REQUIRED_PACKAGES: tuple[str, ...] = ("requests",)
 BRIDGE_OPTIONAL_PACKAGES: tuple[str, ...] = ("akshare", "baostock", "truststore")
 BRIDGE_PIP_MIRRORS: tuple[str, ...] = (
@@ -27,6 +28,7 @@ BRIDGE_DEPS_FINGERPRINT = hashlib.sha256(
     json.dumps(
         {
             "cjpy": BRIDGE_CJPY_VERSION,
+            "cjpy_auto_install": True,
             "required": list(BRIDGE_REQUIRED_PACKAGES),
             "optional": list(BRIDGE_OPTIONAL_PACKAGES),
         },
@@ -39,6 +41,7 @@ _BASE_URL_RE = re.compile(
     re.ASCII,
 )
 _SCRIPT_REL = Path("scripts/rwb_data_bridge.py")
+_CJPY_WHEEL_REL = Path(f"vendor/cjpy/{BRIDGE_CJPY_VERSION}/{BRIDGE_CJPY_WHEEL_FILENAME}")
 
 
 def validate_bridge_base_url(base_url: str) -> str:
@@ -49,11 +52,11 @@ def validate_bridge_base_url(base_url: str) -> str:
     return clean_url
 
 
-def read_bridge_script_bytes(
-    project_root: Path, *, max_bytes: int = 2 * 1024 * 1024
+def _read_safe_repo_file(
+    project_root: Path, rel_path: Path, *, max_bytes: int = 2 * 1024 * 1024
 ) -> bytes | None:
-    """Safely read scripts/rwb_data_bridge.py without following symlinks or escaping root."""
-    path = project_root / _SCRIPT_REL
+    """Safely read a regular repo file without following symlinks or escaping project_root."""
+    path = project_root / rel_path
     if not path.exists() or path.is_symlink() or not path.is_file():
         return None
     resolved = path.resolve()
@@ -66,6 +69,20 @@ def read_bridge_script_bytes(
     return resolved.read_bytes()
 
 
+def read_bridge_script_bytes(
+    project_root: Path, *, max_bytes: int = 2 * 1024 * 1024
+) -> bytes | None:
+    """Safely read scripts/rwb_data_bridge.py without following symlinks or escaping root."""
+    return _read_safe_repo_file(project_root, _SCRIPT_REL, max_bytes=max_bytes)
+
+
+def read_bridge_cjpy_wheel_bytes(
+    project_root: Path, *, max_bytes: int = 10 * 1024 * 1024
+) -> bytes | None:
+    """Safely read vendored cjpy wheel without following symlinks or escaping root."""
+    return _read_safe_repo_file(project_root, _CJPY_WHEEL_REL, max_bytes=max_bytes)
+
+
 def build_client_manifest(base_url: str, project_root: Path) -> dict[str, Any]:
     """Build the authenticated client version & integrity manifest."""
     clean_url = validate_bridge_base_url(base_url)
@@ -73,7 +90,9 @@ def build_client_manifest(base_url: str, project_root: Path) -> dict[str, Any]:
     if script_bytes is None:
         raise FileNotFoundError("bridge_bundle_unavailable")
     script_sha256 = hashlib.sha256(script_bytes).hexdigest()
-    return {
+    cjpy_bytes = read_bridge_cjpy_wheel_bytes(project_root)
+    cjpy_sha256 = hashlib.sha256(cjpy_bytes).hexdigest() if cjpy_bytes is not None else None
+    manifest: dict[str, Any] = {
         "schema_version": 1,
         "latest_version": BRIDGE_LATEST_VERSION,
         "min_supported_version": BRIDGE_MIN_SUPPORTED_VERSION,
@@ -86,6 +105,11 @@ def build_client_manifest(base_url: str, project_root: Path) -> dict[str, Any]:
         "optional_packages": list(BRIDGE_OPTIONAL_PACKAGES),
         "cjpy_version": BRIDGE_CJPY_VERSION,
     }
+    if cjpy_sha256:
+        manifest["cjpy_wheel_filename"] = BRIDGE_CJPY_WHEEL_FILENAME
+        manifest["cjpy_wheel_sha256"] = cjpy_sha256
+        manifest["cjpy_wheel_url"] = f"{clean_url}/api/server/data-bridge/cjpy.whl"
+    return manifest
 
 
 def build_macos_install_script(base_url: str) -> str:
@@ -193,6 +217,22 @@ if [ -n "$RWB_CLI_DIR" ]; then
   TARGET_DIR="$RWB_CLI_DIR"
 elif [ -n "${{RWB_HOME:-}}" ]; then
   TARGET_DIR="$RWB_HOME"
+elif [ "${{RWB_HOME_PICK:-}}" = "1" ] && command -v osascript >/dev/null 2>&1; then
+  echo "[选择] 请在弹出的访达窗口中选择安装位置（将在所选目录下创建 rwb 文件夹）..."
+  PICKED_BASE="$(osascript -e 'POSIX path of (choose folder with prompt "请选择 Research Workbench 安装位置（将在此目录下创建 rwb 文件夹）")' 2>/dev/null || true)"
+  PICKED_BASE="${{PICKED_BASE%/}}"
+  if [ -n "$PICKED_BASE" ]; then
+    PICKED_LEAF="$(basename "$PICKED_BASE")"
+    if [ "$PICKED_LEAF" = "rwb" ] || [ "$PICKED_LEAF" = ".rwb" ]; then
+      TARGET_DIR="$PICKED_BASE"
+    else
+      TARGET_DIR="$PICKED_BASE/rwb"
+    fi
+    echo "[选择] 已选定安装目录: $TARGET_DIR"
+  else
+    echo "[提示] 未选择目录或当前环境不支持弹窗，已回退至默认目录: $DEFAULT_DIR"
+    TARGET_DIR="$DEFAULT_DIR"
+  fi
 elif [ -n "${{RWB_BRIDGE_HOME:-}}" ]; then
   TARGET_DIR="$RWB_BRIDGE_HOME"
 elif [ -f "$POINTER_FILE" ]; then
@@ -205,7 +245,7 @@ else
   TARGET_DIR="$DEFAULT_DIR"
 fi
 
-if [ -z "$RWB_CLI_DIR" ] && [ -z "${{RWB_HOME:-}}" ] && [ "$RWB_YES" != "1" ] && [ -r /dev/tty ]; then
+if [ -z "$RWB_CLI_DIR" ] && [ -z "${{RWB_HOME:-}}" ] && [ "${{RWB_HOME_PICK:-}}" != "1" ] && [ "$RWB_YES" != "1" ] && [ -r /dev/tty ]; then
   FREE_KB="$(df -Pk "$(dirname "$TARGET_DIR")" 2>/dev/null | awk 'NR==2{{print $4}}' || echo 0)"
   if [ "${{FREE_KB:-0}}" -gt 0 ] && [ "${{FREE_KB:-0}}" -lt 5242880 ]; then
     echo "[提示] 默认磁盘剩余空间不足 5 GB，建议输入大容量外置盘或数据盘路径。"
@@ -267,10 +307,12 @@ if not re.fullmatch(r"[0-9]+(?:\\.[0-9]+){{1,2}}", ver):
     raise SystemExit(5)
 print(ver)
 print(str(manifest.get("deps_fingerprint") or ""))
+print(str(manifest.get("cjpy_wheel_sha256") or "").strip().lower())
 PYEOF
 )"
 REMOTE_VER="$(printf "%s\\n" "$VER_AND_CHECK" | sed -n '1p')"
 REMOTE_FP="$(printf "%s\\n" "$VER_AND_CHECK" | sed -n '2p')"
+CJPY_SHA="$(printf "%s\\n" "$VER_AND_CHECK" | sed -n '3p')"
 [ -n "$REMOTE_VER" ] || REMOTE_VER="$RWB_LATEST_VERSION"
 [ -n "$REMOTE_FP" ] || REMOTE_FP="$RWB_DEPS_FP"
 
@@ -312,7 +354,22 @@ if [ "$CUR_FP" != "$REMOTE_FP" ]; then
       || "$VENV_DIR/bin/python" -m pip install -q --timeout 15 --cache-dir "$TARGET_DIR/wheelhouse" -i "{m3}" "$@"
   }}
   install_pkgs {req_pkgs}
-  install_pkgs {opt_pkgs} || echo "[提示] 部分可选公开源扩展包安装未完全成功，不影响核心桥接。"
+  if [ -n "${{CJPY_SHA:-}}" ]; then
+    CJPY_WHL="$TMP_DIR/{BRIDGE_CJPY_WHEEL_FILENAME}"
+    if curl -fsSL -H "Authorization: Bearer $TOKEN" "$RWB_SERVER_URL/api/server/data-bridge/cjpy.whl" -o "$CJPY_WHL" 2>/dev/null; then
+      if "$PY_BIN" - "$CJPY_WHL" "$CJPY_SHA" <<'PYEOF'
+import hashlib, sys
+actual = hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest().lower()
+raise SystemExit(0 if actual == sys.argv[2].strip().lower() else 1)
+PYEOF
+      then
+        "$VENV_DIR/bin/python" -m pip install -q --no-index --no-deps "$CJPY_WHL" || echo "[提示] 天软组件安装未成功，不影响核心连接。"
+      else
+        echo "[提示] 天软组件完整性校验未通过，已跳过安装。"
+      fi
+    fi
+  fi
+  install_pkgs {opt_pkgs} || echo "[提示] 部分可选公开源扩展包安装未完全成功，不影响核心连接。"
   printf "%s\\n" "$REMOTE_FP" > "$FP_FILE"
 fi
 
@@ -477,6 +534,41 @@ function Get-RecommendedDir {{
 
 if ($env:RWB_HOME) {{
   $TargetDir = $env:RWB_HOME.Trim()
+}} elseif ($env:RWB_HOME_PICK -eq '1') {{
+  $PickedDir = ''
+  try {{
+    Write-Host '[选择] 请在弹出的文件夹窗口中选择安装位置（将在所选目录下创建 rwb 文件夹）...'
+    Add-Type -AssemblyName System.Windows.Forms
+    $owner = New-Object System.Windows.Forms.Form
+    $owner.TopMost = $true
+    $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dialog.Description = '请选择 Research Workbench 安装位置（将在此目录下创建 rwb 文件夹）'
+    $dialog.ShowNewFolderButton = $true
+    try {{
+      if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK -and $dialog.SelectedPath) {{
+        $PickedDir = $dialog.SelectedPath.Trim().TrimEnd('\\', '/')
+      }}
+    }} finally {{
+      $dialog.Dispose()
+      $owner.Dispose()
+    }}
+  }} catch {{
+    $PickedDir = ''
+  }}
+  if ($PickedDir) {{
+    $leaf = Split-Path -Leaf $PickedDir
+    if ($leaf -ieq 'rwb' -or $leaf -ieq '.rwb') {{
+      $TargetDir = $PickedDir
+    }} elseif ($PickedDir -match '^[A-Za-z]:$') {{
+      $TargetDir = "$PickedDir\\rwb"
+    }} else {{
+      $TargetDir = Join-Path $PickedDir 'rwb'
+    }}
+    Write-Host "[选择] 已选定安装目录: $TargetDir"
+  }} else {{
+    $TargetDir = Get-RecommendedDir
+    Write-Host "[提示] 未选择目录或当前环境不支持弹窗，已回退至推荐目录: $TargetDir"
+  }}
 }} elseif ($env:RWB_BRIDGE_HOME) {{
   $TargetDir = $env:RWB_BRIDGE_HOME.Trim()
 }} elseif (Test-Path -LiteralPath $PointerFile) {{
@@ -489,7 +581,7 @@ if ($env:RWB_HOME) {{
   $TargetDir = Get-RecommendedDir
 }}
 
-if (-not $env:RWB_HOME -and -not $NonInteractive) {{
+if (-not $env:RWB_HOME -and $env:RWB_HOME_PICK -ne '1' -and -not $NonInteractive) {{
   $inputDir = Read-Host "安装目录 [默认: $TargetDir] (回车确认，或输入新路径如 D:\\rwb)"
   if ($inputDir -and $inputDir.Trim()) {{
     $TargetDir = $inputDir.Trim()
@@ -594,6 +686,27 @@ try {{
       $ErrorActionPreference = $prevEap
     }}
     if (-not $reqOk) {{ throw '[错误] 核心依赖安装失败，请检查网络连接。' }}
+    $CjpySha = if ($Manifest.cjpy_wheel_sha256) {{ ([string]$Manifest.cjpy_wheel_sha256).Trim().ToLowerInvariant() }} else {{ '' }}
+    if ($CjpySha) {{
+      $CjpyWhl = Join-Path $TmpDir '{BRIDGE_CJPY_WHEEL_FILENAME}'
+      try {{
+        Invoke-WebRequest -UseBasicParsing -Uri "$ServerUrl/api/server/data-bridge/cjpy.whl" -Headers $Headers -OutFile $CjpyWhl
+        $ActualCjpy = (Get-FileHash -LiteralPath $CjpyWhl -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($ActualCjpy -eq $CjpySha) {{
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          try {{
+            & $VenvPy -m pip install -q --no-index --no-deps $CjpyWhl
+          }} finally {{
+            $ErrorActionPreference = $prevEap
+          }}
+        }} else {{
+          Write-Host '[提示] 天软组件完整性校验未通过，已跳过安装。'
+        }}
+      }} catch {{
+        Write-Host '[提示] 天软组件自动安装未完成，不影响核心连接。'
+      }}
+    }}
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {{

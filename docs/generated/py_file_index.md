@@ -13076,8 +13076,12 @@ Imports:
 Functions:
 - `validate_bridge_base_url`
   - Validate and normalize a bridge server base URL (safe for script interpolation).
+- `_read_safe_repo_file`
+  - Safely read a regular repo file without following symlinks or escaping project_root.
 - `read_bridge_script_bytes`
   - Safely read scripts/rwb_data_bridge.py without following symlinks or escaping root.
+- `read_bridge_cjpy_wheel_bytes`
+  - Safely read vendored cjpy wheel without following symlinks or escaping root.
 - `build_client_manifest`
   - Build the authenticated client version & integrity manifest.
 - `build_macos_install_script`
@@ -13199,6 +13203,7 @@ Classes:
 - `DataBridgeTargetBody`
 - `DataBridgeSelfUpdateBody`
 - `DataBridgePreferencesBody`
+- `DataBridgePickDirBody`
 - `DataBridgeSourceConfigBody`
 - `DataBridgeSourceDeleteBody`
 - `DataBridgeSourceProbeBody`
@@ -31165,7 +31170,7 @@ Classes:
   - methods: __init__, read_source_secret, read_mysql_connection, read_accounts, __getattr__
 - `LocalExecutor`
   - Executes DataHub BusinessQuery payloads and read-only reports tasks locally.
-  - methods: __init__, reports_mount_info, detect_sources, _detect_rwb_sources, _wind_standalone_ready, _detect_standalone_sources, diagnose_sources, execute, execute_prefs_get, execute_prefs_set, execute_self_update, execute_config_list, execute_config_save, execute_config_delete, _probe_mcp_endpoint, _probe_ths, _probe_gsdatabase, _probe_mysql, execute_source_probe, _require_reports_root, _resolve_reports_target, execute_reports_list, execute_reports_read, _execute_rwb, _execute_standalone, _execute_mysql_standalone, _execute_mcp_standalone, _execute_gsdatabase_standalone, _execute_ths_standalone, _execute_zhiqiu_standalone, _execute_commercial_http_standalone, _execute_akshare_standalone, _execute_baostock_standalone, _execute_tinysoft_standalone, _execute_windpy_standalone, _execute_eastmoney_fund_standalone, _execute_cls_standalone
+  - methods: __init__, reports_mount_info, detect_sources, _detect_rwb_sources, _wind_standalone_ready, _detect_standalone_sources, diagnose_sources, execute, execute_prefs_get, execute_prefs_set, execute_prefs_pick_dir, execute_self_update, execute_config_list, execute_config_save, execute_config_delete, _probe_mcp_endpoint, _probe_ths, _probe_gsdatabase, _probe_mysql, execute_source_probe, _require_reports_root, _resolve_reports_target, execute_reports_list, execute_reports_read, _execute_rwb, _execute_standalone, _execute_mysql_standalone, _execute_mcp_standalone, _execute_gsdatabase_standalone, _execute_ths_standalone, _execute_zhiqiu_standalone, _execute_commercial_http_standalone, _execute_akshare_standalone, _execute_baostock_standalone, _execute_tinysoft_standalone, _execute_windpy_standalone, _execute_eastmoney_fund_standalone, _execute_cls_standalone
 - `BridgeHTTPClient`
   - Pure-stdlib HTTPS long-poll client authenticated with a user's Bearer PAT.
   - methods: __init__, _get, get_json, _post_json, poll, confirm, submit_result, disconnect

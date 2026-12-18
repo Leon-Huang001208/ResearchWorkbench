@@ -103,6 +103,10 @@ def test_installer_scripts_syntax_and_security_contracts() -> None:
     assert 'if [ -L "$POINTER_FILE" ]' in sh
     assert 'ln -sfn "releases/v$REMOTE_VER" "$TARGET_DIR/current"' in sh
     assert "grep -qF" in sh
+    assert "/api/server/data-bridge/cjpy.whl" in sh
+    assert "--no-index --no-deps" in sh
+    assert "RWB_HOME_PICK" in sh
+    assert "choose folder with prompt" in sh
 
     assert 'Authorization = "Bearer $Token"' in ps
     assert "?token=" not in ps
@@ -114,6 +118,10 @@ def test_installer_scripts_syntax_and_security_contracts() -> None:
     assert "chcp 65001" in ps
     assert "UTF8Encoding" in ps
     assert "throw " in ps
+    assert "/api/server/data-bridge/cjpy.whl" in ps
+    assert "--no-index --no-deps" in ps
+    assert "RWB_HOME_PICK" in ps
+    assert "FolderBrowserDialog" in ps
 
     # Windows update batch file must not contain unescaped ')' inside if (...) blocks.
     win_text = win_upd.decode("utf-8")
@@ -149,6 +157,7 @@ async def test_manifest_script_and_installers_http_endpoints(tmp_path: Path) -> 
         for path in (
             "/api/server/data-bridge/manifest",
             "/api/server/data-bridge/script",
+            "/api/server/data-bridge/cjpy.whl",
             "/api/server/data-bridge/install.sh",
             "/api/server/data-bridge/install.ps1",
         ):
@@ -187,12 +196,23 @@ async def test_manifest_script_and_installers_http_endpoints(tmp_path: Path) -> 
         assert manifest["min_supported_version"] == dbi.BRIDGE_MIN_SUPPORTED_VERSION
         assert manifest["deps_fingerprint"] == dbi.BRIDGE_DEPS_FINGERPRINT
         assert "requests" in manifest["required_packages"]
+        assert manifest["cjpy_wheel_filename"] == dbi.BRIDGE_CJPY_WHEEL_FILENAME
+        assert len(manifest["cjpy_wheel_sha256"]) == 64
+        assert manifest["cjpy_wheel_url"].startswith(ORIGIN)
+        assert "evil.attacker.example" not in manifest["cjpy_wheel_url"]
 
         s_resp = await bearer.get("/api/server/data-bridge/script", headers=headers)
         assert s_resp.status_code == 200
         assert s_resp.headers.get("x-content-type-options") == "nosniff"
         assert s_resp.headers.get("x-rwb-script-sha256") == manifest["script_sha256"]
         assert hashlib.sha256(s_resp.content).hexdigest() == manifest["script_sha256"]
+
+        cj_resp = await bearer.get("/api/server/data-bridge/cjpy.whl", headers=headers)
+        assert cj_resp.status_code == 200
+        assert cj_resp.headers.get("cache-control") == "no-store"
+        assert cj_resp.headers.get("x-content-type-options") == "nosniff"
+        assert cj_resp.headers.get("x-rwb-cjpy-sha256") == manifest["cjpy_wheel_sha256"]
+        assert hashlib.sha256(cj_resp.content).hexdigest() == manifest["cjpy_wheel_sha256"]
 
         sh_resp = await bearer.get("/api/server/data-bridge/install.sh", headers=headers)
         assert sh_resp.status_code == 200
@@ -830,3 +850,245 @@ def test_run_once_auth_401_and_protocol_min_version_enforcement(tmp_path: Path) 
 
     # Missing config exits with semantic code EXIT_CONFIG_MISSING (2).
     assert bridge_cli.main(["--url", "", "--token", ""]) == bridge_cli.EXIT_CONFIG_MISSING
+
+
+def test_sync_venv_dependencies_cjpy_wheel_verify_and_tamper_reject(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "rwb"
+    (home / "venv").mkdir(parents=True)
+    wheel_bytes = b"PK\x03\x04fake-cjpy-wheel-content"
+    wheel_sha = hashlib.sha256(wheel_bytes).hexdigest()
+
+    class _FakeClient:
+        def __init__(self, payload: bytes) -> None:
+            self.payload = payload
+
+        def _get(self, path: str, timeout: float = 30.0):
+            assert path == "/api/server/data-bridge/cjpy.whl"
+            return 200, self.payload, {}
+
+    pip_calls: list[list[str]] = []
+
+    def _fake_run(cmd, **_kwargs):
+        pip_calls.append([str(c) for c in cmd])
+
+        class _Done:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        return _Done()
+
+    monkeypatch.setattr(bridge_cli.subprocess, "run", _fake_run)
+
+    # 1. Tampered wheel bytes -> SHA-256 mismatch -> MUST NOT invoke pip install!
+    res_bad = bridge_cli._sync_venv_dependencies(
+        home,
+        {
+            "deps_fingerprint": "fp-cjpy-1",
+            "required_packages": [],
+            "optional_packages": [],
+            "cjpy_wheel_filename": "cjpy-0.5.2-py3-none-any.whl",
+            "cjpy_wheel_sha256": wheel_sha,
+        },
+        Path(sys.executable),
+        client=_FakeClient(b"tampered-wheel"),
+    )
+    assert res_bad["synced"] is True
+    assert res_bad["cjpy_installed"] is False
+    assert pip_calls == []
+
+    # 2. Valid wheel bytes -> SHA-256 matches -> offline install via --no-index --no-deps.
+    res_ok = bridge_cli._sync_venv_dependencies(
+        home,
+        {
+            "deps_fingerprint": "fp-cjpy-2",
+            "required_packages": [],
+            "optional_packages": [],
+            "cjpy_wheel_filename": "cjpy-0.5.2-py3-none-any.whl",
+            "cjpy_wheel_sha256": wheel_sha,
+        },
+        Path(sys.executable),
+        client=_FakeClient(wheel_bytes),
+    )
+    assert res_ok["synced"] is True
+    assert res_ok["cjpy_installed"] is True
+    assert len(pip_calls) == 1
+    assert "--no-index" in pip_calls[0]
+    assert "--no-deps" in pip_calls[0]
+    assert any(arg.endswith("cjpy-0.5.2-py3-none-any.whl") for arg in pip_calls[0])
+
+    # 3. Transient network error downloading optional cjpy.whl must NOT fail self-update!
+    class _FailingClient:
+        def _get(self, _path: str, timeout: float = 30.0):
+            raise TimeoutError("transient timeout")
+
+    res_net = bridge_cli._sync_venv_dependencies(
+        home,
+        {
+            "deps_fingerprint": "fp-cjpy-3",
+            "required_packages": [],
+            "optional_packages": [],
+            "cjpy_wheel_filename": "cjpy-0.5.2-py3-none-any.whl",
+            "cjpy_wheel_sha256": wheel_sha,
+        },
+        Path(sys.executable),
+        client=_FailingClient(),
+    )
+    assert res_net["synced"] is True
+    assert res_net["cjpy_installed"] is False
+
+
+@pytest.mark.asyncio
+async def test_pick_directory_endpoint_version_gate_and_executor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _accounts, _admin, _user_a, _user_b = _build_gateway_app(tmp_path)
+    transport = httpx.ASGITransport(app=app)
+    picked_dir = tmp_path / "my-pdf-reports"
+    picked_dir.mkdir()
+
+    async with httpx.AsyncClient(transport=transport, base_url=ORIGIN) as alice_web:
+        assert (
+            await alice_web.post(
+                "/api/server/login",
+                json={"username": "alice", "password": "AlicePass123!"},
+                headers={"Origin": ORIGIN},
+            )
+        ).status_code == 200
+        pat = (
+            await alice_web.post(
+                "/api/server/me/mcp-tokens",
+                json={"label": "alice-pick"},
+                headers={"Origin": ORIGIN},
+            )
+        ).json()["token"]
+
+        # v2.6.0 device -> rejected with 409 bridge_upgrade_required (needs >= 2.6.1).
+        await alice_web.post(
+            "/api/server/data-bridge/poll",
+            headers={"Authorization": f"Bearer {pat}"},
+            json={
+                "client_id": "alice-v260",
+                "client_version": "2.6.0",
+                "host_platform": "darwin",
+                "mode": "standalone",
+                "sources": ["cls"],
+                "wait_seconds": 0.0,
+            },
+        )
+        old_res = await alice_web.post(
+            "/api/server/data-bridge/pick-directory",
+            headers={"Origin": ORIGIN, "X-RWB-Page-User": _user_a.id},
+            json={"client_id": "alice-v260", "purpose": "reports_dir"},
+        )
+        assert old_res.status_code == 409
+        assert old_res.json()["error"]["code"] == "bridge_upgrade_required"
+
+        # Register v2.6.1 device and mock osascript / powershell output cleanly.
+        await alice_web.post(
+            "/api/server/data-bridge/poll",
+            headers={"Authorization": f"Bearer {pat}"},
+            json={
+                "client_id": "alice-v261",
+                "client_version": "2.6.1",
+                "host_platform": "darwin",
+                "mode": "standalone",
+                "sources": ["cls"],
+                "wait_seconds": 0.0,
+            },
+        )
+        executor = bridge_cli.LocalExecutor(mode="standalone", rwb_home=tmp_path / "rwb-pick")
+
+        class _FakeProc:
+            returncode = 0
+            stdout = str(picked_dir) + "\n"
+            stderr = ""
+
+        monkeypatch.setattr(bridge_cli.sys, "platform", "darwin")
+        monkeypatch.setattr(bridge_cli.shutil, "which", lambda cmd: "/usr/bin/osascript")
+        monkeypatch.setattr(bridge_cli.subprocess, "run", lambda *a, **kw: _FakeProc())
+
+        async def _worker() -> None:
+            p = await alice_web.post(
+                "/api/server/data-bridge/poll",
+                headers={"Authorization": f"Bearer {pat}"},
+                json={
+                    "client_id": "alice-v261",
+                    "client_version": "2.6.1",
+                    "host_platform": "darwin",
+                    "mode": "standalone",
+                    "sources": ["cls"],
+                    "wait_seconds": 3.0,
+                },
+            )
+            assert p.status_code == 200
+            job = p.json()
+            res = executor.execute(job["query"])
+            sub = await alice_web.post(
+                "/api/server/data-bridge/result",
+                headers={"Authorization": f"Bearer {pat}"},
+                json={
+                    "client_id": "alice-v261",
+                    "job_id": job["job_id"],
+                    "ok": True,
+                    "result": res,
+                },
+            )
+            assert sub.status_code == 200
+
+        # CSRF, page_matches, and cross-tenant isolation on POST /pick-directory.
+        csrf_bad = await alice_web.post(
+            "/api/server/data-bridge/pick-directory",
+            json={"client_id": "alice-v261", "purpose": "reports_dir"},
+        )
+        assert csrf_bad.status_code == 403
+        page_bad = await alice_web.post(
+            "/api/server/data-bridge/pick-directory",
+            headers={"Origin": ORIGIN, "X-RWB-Page-User": _user_b.id},
+            json={"client_id": "alice-v261", "purpose": "reports_dir"},
+        )
+        assert page_bad.status_code == 401
+        async with httpx.AsyncClient(transport=transport, base_url=ORIGIN) as bob_web:
+            assert (
+                await bob_web.post(
+                    "/api/server/login",
+                    json={"username": "bob", "password": "BobPass123!"},
+                    headers={"Origin": ORIGIN},
+                )
+            ).status_code == 200
+            bob_res = await bob_web.post(
+                "/api/server/data-bridge/pick-directory",
+                headers={"Origin": ORIGIN, "X-RWB-Page-User": _user_b.id},
+                json={"client_id": "alice-v261", "purpose": "reports_dir"},
+            )
+            assert bob_res.status_code == 409
+            assert bob_res.json()["error"]["code"] == "bridge_device_offline"
+
+        worker = asyncio.create_task(_worker())
+        await asyncio.sleep(0.05)
+        ok_res = await alice_web.post(
+            "/api/server/data-bridge/pick-directory",
+            headers={"Origin": ORIGIN, "X-RWB-Page-User": _user_a.id},
+            json={"client_id": "alice-v261", "purpose": "reports_dir"},
+        )
+        await worker
+        assert ok_res.status_code == 200, ok_res.text
+        data = ok_res.json()
+        assert data["ok"] is True
+        assert data["cancelled"] is False
+        assert Path(data["path"]).resolve() == picked_dir.resolve()
+
+        # Symlink target must be rejected.
+        sym_dir = tmp_path / "sym-reports"
+        sym_dir.symlink_to(picked_dir)
+
+        class _FakeSymProc:
+            returncode = 0
+            stdout = str(sym_dir) + "\n"
+            stderr = ""
+
+        monkeypatch.setattr(bridge_cli.subprocess, "run", lambda *a, **kw: _FakeSymProc())
+        with pytest.raises(RuntimeError, match="invalid_reports_dir"):
+            executor.execute_prefs_pick_dir({"payload": {"purpose": "reports_dir"}})
