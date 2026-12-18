@@ -133,7 +133,11 @@ provider 转发，**OpenBB 不是原始来源**，币种未声明、PIT 与历�
 
 2026-12-18 开发 Web 补核腾讯及阿里港股各 5 日国金原表，腾讯年报四组样本按公告日补查后同源匹配 22/22。港股资料和财报须先确认有效普通股，不能仅凭公司代码关联。见[原表对照](overseas-source-audit.md#开发-web-国金原表对照2026-12-18)。
 
-`search_assets` 可按 `HK`、`US` 或 `ALL` 检索。Web 搜索和已授权的港美指数业务查询均合并公开目录，Web 按账号在内存缓存 24 小时。实查 `ABAQ.GI` 和 `HSI22238V00.HI` 分别由 Nasdaq 和恒生目录标识，仅提供身份，不计作国金行情。恒生香港组 560 项、Nasdaq U.S. Classic 权益组 437 项均已核对目录排序，分母和逐项比对方法见[指数核对](overseas-indices.md)。这两组不代表全部港美指数。国金成分只支持可映射港指的当前成员和调整区间，缺权重与历史时点。财报单位、失败样本及外部交叉核验见[补源审计](overseas-source-audit.md)。
+2026-12-18 晚间开发 Web 复查 5 只股票，12 月 10 至 17 日国金、腾讯不复权日线分别返回 27、30 行。单查 17 日三只美股，自动选源与显式国金均为空，显式腾讯各有一行。判断新鲜度时须核对来源和最后交易日。见[逐股收盘价与自动选源](overseas-source-audit.md#港美日线自动选源与末日核对)。
+
+国金股票目录及资料查询按交易所当地日期判断退市是否生效。公开指数目录只补充精确匹配的资料，Nasdaq `entitlement` 仅标识目录分组。见[日期边界与目录限制](overseas-source-audit.md#退市生效日与指数目录分组)。下列国金目录数量来自原抽样，未按新日期口径重跑全量。
+
+`search_assets` 可按 `HK`、`US` 或 `ALL` 检索。Web 搜索和已授权的港美指数业务查询均合并公开目录，Web 按账号在内存缓存 24 小时。实查 `ABAQ.GI` 和 `HSI22238V00.HI` 分别由 Nasdaq 和恒生目录标识，仅提供身份，不计作国金行情。恒生香港组 560 项、Nasdaq U.S. Classic 目录分组 437 项均已核对目录排序，分母和逐项比对方法见[指数核对](overseas-indices.md)。这两组不代表全部港美指数。国金成分只支持可映射港指的当前成员和调整区间，缺权重与历史时点。财报单位、失败样本及外部交叉核验见[补源审计](overseas-source-audit.md)。
 
 - 国金 `ext_gjresearch` 通过已授权 `data_query` 读取 `hk_eq_description` 和 `hk_eq_daily_price`。`00700.HK` 对应 `hk0700`，财报改用 `COMP_CODE`。利润、资产负债、现金流、指标分别查 `hk_eq_income_stmt`、`hk_eq_balance_sheet`、`hk_eq_cashflow`、`hk_eq_financial_indicator`。报告期与对外披露日期分别使用。
 - `us_secu_main` 按 `SecuCode` 解析 `InnerCode` 后查 `us_daily_quote`、`us_concept_component`。AAPL、NVDA、BABA 三只股票区间样本合计 12 行日线，不能假定同步到同一日。`us_company_info` 通过 ID 范围可读，四张表不提供完整三表。

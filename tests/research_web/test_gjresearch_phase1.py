@@ -259,6 +259,7 @@ def test_hk_bars_read_all_pages_sort_and_scale():
         "market_bars", "00700.HK", [first, [{**bar, "TRADE_DATE": "20261210"}]], **DATES
     )
     assert result.status == "snapshot" and result.pagination_complete
+    assert result.limitations == ["historical_pit_not_verified", "provider_native_fields"]
     assert result.pages_fetched == 2 and result.raw_bytes == 4
     assert calls[0]["table"] == "hk_eq_daily_price"
     assert calls[0]["filters"] == [
@@ -360,6 +361,11 @@ def test_financials_sort_distinct_periods_keep_report_variants():
         periods=["2025-12-31", "2024-12-31"],
     )
     assert result.status == "partial" and result.missing == ["indicators:2024-12-31"]
+    assert result.limitations == [
+        "historical_pit_not_verified",
+        "provider_native_fields",
+        "financial_units_unverified",
+    ]
     assert result.rows[0]["report_period"] == "2025-12-31"
 
 
