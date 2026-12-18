@@ -164,7 +164,7 @@ provider 转发，**OpenBB 不是原始来源**，币种未声明、PIT 与历�
 | 来源 / 入口 | 提供的数据 | 接入状态与范围 |
 | --- | --- | --- |
 | 发行人、交易所、巨潮资讯 · 原站 | 公司公告、年报／半年报／季报、招股书、监管披露及相关 PDF | 正式引用优先核原发布方、公告编号、披露日期及附件。巨潮资讯和深交所的旧 DataHub 公告绑定停用，公开原件可从原站获得。见 [来源登记](../app/research_web/datahub/catalog.py)。 |
-| 政府、央行、统计机构 · 原站或专用日历 | 政策正文与解读、统计公报、数据发布公告；Fed FOMC、BLS CPI／就业发布日程，以及上交所、NYSE、港交所的休市／半日安排 | 正文走原站核验，日程有专用入口或固定原件导入。记录计划时间、时区和实际发布时间。BLS 两路在专项实测中超时。见 [日历实测](../.ai/reports/2026-11-08-market-financial-calendar.md)和[交易所日历合同](../app/research_web/event_timeline/exchange_calendars.py)。 |
+| 政府、央行、统计机构 · 原站或专用日历 | 政策正文与解读、统计公报、数据发布公告；Fed FOMC、BLS CPI／就业发布日程，以及上交所、NYSE、港交所的休市／半日安排 | 正文走原站核验，日程有专用入口或固定原件导入。记录计划时间、时区和实际发布时间。BLS 两路在专项实测中超时。2026-12-18 复核 [NYSE 原页](https://www.nyse.com/trade/hours-calendars)，2026–2028 年共 29 条休市、5 条纽约时间 13:00 提前收市安排，仅作公告排期。见 [日历实测](../.ai/reports/2026-11-08-market-financial-calendar.md)和[交易所日历合同](../app/research_web/event_timeline/exchange_calendars.py)。 |
 | Wind MCP · `financial_docs` | A 股公告、上市公司披露、招股书及定期报告检索；财经新闻、政策及政经动态检索 | 已有文本工具入口，需 Wind MCP 权限。用命中记录定位原文，按发布者和链接复核。见 [Wind MCP 工具](../.agents/skills/wind-mcp-skill/references/tool-contracts.md)。 |
 | 天软 CJPY · `market_activity/events` | A 股单股公告标题、事件类型及公布日 | 已适配有界事件索引，单股最长 60 日。公告正文从原站或其他获准入口取得。见 [天软事件适配](../app/research_web/datahub/providers_cjpy_assets.py)。 |
 | 财联社 · DataHub `search_news` → `cls/telegram` | 最近电报的内容、发布时间、ID 和原链接 | 已适配，已有小样例，无专业配置。调用读最近 1–100 条，不提供关键词或日期范围检索。见 [Provider](../app/research_web/datahub/providers.py)和[来源账本](research-web-source-repair-ledger.md)。 |

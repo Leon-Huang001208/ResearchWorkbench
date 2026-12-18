@@ -135,6 +135,61 @@ def test_exchange_parsers_only_accept_quoted_announced_market_exceptions(monkeyp
     }
 
 
+def test_nyse_numeric_footnotes_and_shared_weekday_early_closes():
+    table = """
+    <table><tr><th><span>Holiday</span><sup><span>1</span></sup></th>
+    <th>2026</th><th>2027</th><th>2028</th></tr>
+    <tr><th>New Year’s Day</th><td>Thursday, January 1</td><td>Friday, January 1</td>
+    <td>—<sup>2</sup></td></tr>
+    <tr><th>Christmas Day</th><td>Friday, December 25<sup>7</sup></td>
+    <td><span>Friday, December 24</span><sup><span>8</span></sup>
+    <span> (Christmas Day observed)</span></td><td>Monday, December 25</td></tr></table>
+    """
+    notice = (
+        "Each market will close early at 1:00 p.m. (1:15 p.m. for eligible options) on "
+        "Friday, November 27, 2026, November 26, 2027, and November 24, 2028, respectively "
+        "(the day after Thanksgiving). NYSE Texas late trading sessions will close at 5:00 p.m."
+    )
+    raw = f"{table}<p>****** {notice}</p><p><sup>6</sup><span>{notice}</span></p>"
+    events = sources.parse("nyse_trading_calendar", raw.encode())["events"]
+    assert len(events) == 8
+    assert sorted(e["occurrence_start"] for e in events if e["calendar_status"] == "closed") == [
+        "2026-01-01",
+        "2026-12-25",
+        "2027-01-01",
+        "2027-12-24",
+        "2028-12-25",
+    ]
+    half = [e for e in events if e["calendar_status"] == "half_day"]
+    assert sorted(e["occurrence_start"] for e in half) == ["2026-11-27", "2027-11-26", "2028-11-24"]
+    assert all(e["calendar_close_local"] == "13:00" for e in half)
+    assert all(
+        e["calendar_timezone"] == "America/New_York"
+        and e["occurrence_evidence"] == "schedule_only"
+        and e["formal_backtest_eligible"] is False
+        for e in events
+    )
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        NYSE + NYSE,
+        NYSE.replace(b"1:00", b"2:00"),
+        NYSE.replace(b"26***", b"26<sup>pending</sup>"),
+        NYSE.replace(b"Thursday, November 26***", b""),
+        NYSE.replace(b"Friday, November 26, 2027", b"November 25, 2027"),
+        NYSE.replace(b"Friday, November 26, 2027", b"November 26"),
+        NYSE.replace(b"Friday, November 27, 2026", b"November 27, 2026"),
+    ],
+    ids=["duplicate", "time", "annotation", "empty", "weekday", "missing-year", "missing-weekday"],
+)
+def test_nyse_rejects_ambiguous_publications(raw):
+    with pytest.raises(StoreError) as error:
+        sources.parse("nyse_trading_calendar", raw)
+    assert error.value.code == "event_source_parse_failed"
+
+
 def test_unexpected_schedule_structure_fails_without_guessing(monkeypatch):
     malformed = NYSE.replace(b"Thursday, November 26", b"Monday, November 26")
     with pytest.raises(StoreError) as error:
