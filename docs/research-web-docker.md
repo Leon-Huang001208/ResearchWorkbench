@@ -1,5 +1,7 @@
 # Mac mini Docker 开发与独立部署
 
+Mac mini Native 的 `resident_gateway_owner_unverified` 只涉及本机常驻控制器的停服预检。排查时保留现有 Docker 服务与数据卷，容器重建无法解除原生网关的归属校验。
+
 > **2026-12-17 兼容说明**：`scripts/setup_web.py` 新增的 `--pip-index-url` 仅限 Native 安装使用，Docker 模式显式返回 `docker_pip_index_url_unsupported`，不改变 Docker 镜像、卷或构建链。
 
 附接 MCP 保全的围栏内前版复核属于既有 Native 联合操作员，不增加 Docker 部署模式。

@@ -362,6 +362,68 @@ def test_deploy_fast_reuse_full_rebuild_config_sync_and_pruning(
     assert len([p for p in (home / "releases").iterdir() if p.is_dir()]) <= 2
 
 
+def test_missing_gateway_child_preserves_services_and_journal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, sha_a, sha_b, sha_c = _init_source_repo(tmp_path)
+    events = _mock_staging_toolchain(monkeypatch, tmp_path)
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+
+    def install(ref: str) -> None:
+        _, rc = deploy.deploy(
+            home,
+            source=repo,
+            ref=ref,
+            web_port=48088,
+            runtime_port=43081,
+            gateway_port=48089,
+            no_launchd=True,
+            allow_unpushed=True,
+        )
+        assert rc == 0
+
+    install(sha_a)
+    install(sha_b)
+    events["stopped"].clear()
+    slot = (home / "current").resolve()
+    owner = home / "server/users/test-user/state/owner.json"
+    owner.parent.mkdir(parents=True)
+    raw = b'{"user":"test-user","pids":[42]}'
+    owner.write_bytes(raw)
+    monkeypatch.setattr(deploy, "probe_process", lambda pid: SimpleNamespace(state="missing"))
+    journal = home / "resident/deploy-journal.json"
+    for action in (lambda: install(sha_c), lambda: deploy.rollback(home, no_launchd=True)):
+        with pytest.raises(UpdateBlocked, match="resident_gateway_owner_unverified"):
+            action()
+        assert not journal.exists()
+        assert (home / "current").resolve() == slot
+    saved = json.dumps({"previous_release": str(slot), "previous_revision": sha_b})
+    journal.write_text(saved, encoding="utf-8")
+    assert deploy.status(home)["status"] == "recovery_required"
+    with pytest.raises(UpdateBlocked, match="resident_gateway_owner_unverified"):
+        deploy.recover(home, no_launchd=True)
+    assert journal.read_text(encoding="utf-8") == saved
+    assert not events["stopped"]
+    assert owner.read_bytes() == raw
+
+
+def test_gateway_preflight_is_read_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    owner = tmp_path / "server/users/test-user/state/owner.json"
+    owner.parent.mkdir(parents=True)
+    monkeypatch.setattr(deploy, "probe_process", lambda pid: SimpleNamespace(state="alive"))
+    owner.write_bytes(b'{"user":"test-user","pids":[42,43]}')
+    deploy._check_gateway_children(tmp_path)
+    monkeypatch.setattr(deploy, "probe_process", lambda pid: SimpleNamespace(state="inaccessible"))
+    with pytest.raises(UpdateBlocked):
+        deploy._check_gateway_children(tmp_path)
+    for raw in (b"{}", b"invalid", b'{"user":"test-user","pids":[]}'):
+        owner.write_bytes(raw)
+        with pytest.raises(UpdateBlocked):
+            deploy._check_gateway_children(tmp_path)
+        assert owner.read_bytes() == raw
+
+
 def test_deploy_busy_deferral_wait_timeout_auto_rollback_and_recover(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
