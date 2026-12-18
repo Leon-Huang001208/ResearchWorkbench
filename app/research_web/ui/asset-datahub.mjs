@@ -287,13 +287,12 @@ function overseasReportMessage(res, emptyText) {
   }
   if (flags.has('vendor_permission_denied')) return '当前账号没有此项数据权限';
   if (flags.has('vendor_auth_failed')) return '数据源认证失败，请检查登录状态';
-  if (flags.has('datahub_busy') || flags.has('provider_busy')) return '数据源繁忙，请稍后重试';
+  if (flags.has('datahub_busy') || flags.has('provider_busy') || res.message === 'busy') {
+    return '数据源繁忙，请稍后重试';
+  }
   if (flags.has('provider_timeout') || flags.has('deadline')) return '数据请求超时，请稍后重试';
   if (flags.has('vendor_unreachable')) return '暂时无法连接数据源，请稍后重试';
-  if (flags.has('historical_pit_not_verified') || flags.has('provider_native_fields')) {
-    return '数据请求失败，请稍后重试';
-  }
-  return res.limitation || res.message || '数据请求失败，请稍后重试';
+  return '数据请求失败，请稍后重试';
 }
 
 function extractLimitation(result) {

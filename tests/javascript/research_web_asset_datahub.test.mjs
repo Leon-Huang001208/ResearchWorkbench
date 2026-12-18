@@ -1405,10 +1405,10 @@ test('overseas annual income detail recovers a busy summary without losing state
   } };
   const hub = createAssetDataHubController({ api, onChange() {} });
   await hub.activate({ asset: 'AAPL.US', assetType: 'stock', assetView: 'overview' });
-  assert.equal(hub.state.data.errors.financials, 'busy');
+  assert.equal(hub.state.data.errors.financials, '数据源繁忙，请稍后重试');
   await hub.loadTopic('statement:income_statement:quarter');
   await hub.loadTopic('statement:balance_sheet:annual');
-  assert.equal(hub.state.data.errors.financials, 'busy');
+  assert.equal(hub.state.data.errors.financials, '数据源繁忙，请稍后重试');
   assert.equal(hub.state.data.financials.length, 0);
   const topic = 'statement:income_statement:annual';
   await hub.loadTopic(topic);
@@ -1443,13 +1443,15 @@ for (const [status, extra, expected] of [
   ['failed', ['vendor_auth_failed'], '数据源认证失败，请检查登录状态'],
   ['failed', ['provider_timeout'], '数据请求超时，请稍后重试'],
   ['failed', ['vendor_unreachable'], '暂时无法连接数据源，请稍后重试'],
+  ['failed', ['private_vendor_detail'], '数据请求失败，请稍后重试'],
   ['complete', [], null],
 ]) {
   test(`Hong Kong F9 distinguishes ${extra[0] || 'empty data'} from metadata`, async () => {
     const api = { async request(path) {
       if (!/\/get_stock_(financials|profile)\//.test(path)) return { rows: [] };
       return { rows: [], status, data_success: status === 'complete',
-        limitations: ['historical_pit_not_verified', 'provider_native_fields', ...extra] };
+        limitations: extra[0] === 'private_vendor_detail' ? extra
+          : ['historical_pit_not_verified', 'provider_native_fields', ...extra] };
     } };
     const hub = createAssetDataHubController({ api, onChange() {} });
     await hub.activate({ asset: '99999.HK', assetType: 'stock', assetView: 'overview' });
