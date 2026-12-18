@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "source_revision": "494715def3bc8ebd28f15a9268d4baf88d0cbb7e",
+  "source_revision": "dfa526fbeecf63300015f78f0f0800928cac271f",
   "summary": {
     "domains": 10,
     "tools": 48
@@ -23,7 +23,8 @@
             "eastmoney_market",
             "ext_gjresearch",
             "ext_global_commodity",
-            "tinysoft"
+            "tinysoft",
+            "tushare"
           ],
           "public_sources": [
             "akshare",
@@ -33,7 +34,8 @@
           ],
           "credential_sources": [
             "ext_gjresearch",
-            "tinysoft"
+            "tinysoft",
+            "tushare"
           ],
           "supports_qa": false
         },
@@ -46,7 +48,8 @@
             "akshare",
             "baostock",
             "eastmoney_market",
-            "tinysoft"
+            "tinysoft",
+            "tushare"
           ],
           "public_sources": [
             "akshare",
@@ -54,7 +57,8 @@
             "eastmoney_market"
           ],
           "credential_sources": [
-            "tinysoft"
+            "tinysoft",
+            "tushare"
           ],
           "supports_qa": false
         },
@@ -98,6 +102,7 @@
             "global_indices",
             "openbb",
             "tinysoft",
+            "tushare",
             "wind"
           ],
           "public_sources": [
@@ -112,6 +117,7 @@
             "ext_gjresearch",
             "openbb",
             "tinysoft",
+            "tushare",
             "wind"
           ],
           "supports_qa": false
@@ -146,6 +152,7 @@
             "ext_sec_edgar",
             "openbb",
             "tinysoft",
+            "tushare",
             "wind"
           ],
           "public_sources": [
@@ -158,6 +165,7 @@
             "ext_gjresearch",
             "openbb",
             "tinysoft",
+            "tushare",
             "wind"
           ],
           "supports_qa": false
@@ -282,6 +290,7 @@
             "eastmoney_fund",
             "ext_finance_mcp",
             "tinysoft",
+            "tushare",
             "wind"
           ],
           "public_sources": [
@@ -292,6 +301,7 @@
           "credential_sources": [
             "ext_finance_mcp",
             "tinysoft",
+            "tushare",
             "wind"
           ],
           "supports_qa": false
@@ -353,6 +363,7 @@
             "ext_gjresearch",
             "global_indices",
             "tinysoft",
+            "tushare",
             "wind"
           ],
           "public_sources": [
@@ -364,6 +375,7 @@
             "ext_finance_mcp",
             "ext_gjresearch",
             "tinysoft",
+            "tushare",
             "wind"
           ],
           "supports_qa": false
@@ -435,6 +447,7 @@
             "ext_gjresearch",
             "global_indices",
             "tinysoft",
+            "tushare",
             "wind"
           ],
           "public_sources": [
@@ -446,6 +459,7 @@
             "ext_finance_mcp",
             "ext_gjresearch",
             "tinysoft",
+            "tushare",
             "wind"
           ],
           "supports_qa": true
