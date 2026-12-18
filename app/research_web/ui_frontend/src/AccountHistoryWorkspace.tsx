@@ -479,7 +479,10 @@ export function buildOneLineInstallCommand(
   const safeDir = installDir.replace(/[\r\n\x00"'`$&|<>%!]/g, '').trim().slice(0, 120);
   if (os === 'windows') {
     const psQuote = (value: string) => `'${value.replace(/'/g, "''")}'`;
-    const psParts = [`$env:RWB_TOKEN=${psQuote(token)}`];
+    const psParts = [
+      `$env:RWB_URL=${psQuote(publicOrigin)}`,
+      `$env:RWB_TOKEN=${psQuote(token)}`,
+    ];
     if (safeDir) psParts.push(`$env:RWB_HOME=${psQuote(safeDir)}`);
     if (safeName) psParts.push(`$env:RWB_BRIDGE_DEVICE_NAME=${psQuote(safeName)}`);
     if (safeRole !== 'data') psParts.push(`$env:RWB_BRIDGE_DEVICE_ROLE=${psQuote(safeRole)}`);
@@ -488,7 +491,10 @@ export function buildOneLineInstallCommand(
     return psParts.join('; ');
   }
   const shQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
-  const shParts = [`export RWB_TOKEN=${shQuote(token)}`];
+  const shParts = [
+    `export RWB_URL=${shQuote(publicOrigin)}`,
+    `export RWB_TOKEN=${shQuote(token)}`,
+  ];
   if (safeDir) shParts.push(`export RWB_HOME=${shQuote(safeDir)}`);
   if (safeName) shParts.push(`export RWB_BRIDGE_DEVICE_NAME=${shQuote(safeName)}`);
   if (safeRole !== 'data') shParts.push(`export RWB_BRIDGE_DEVICE_ROLE=${shQuote(safeRole)}`);
