@@ -620,6 +620,7 @@ export interface AssetTopicTab {
 }
 
 export interface AssetWatchlistItem {
+  navigationUnavailable?: string;
   id?: string;
   symbol: string;
   name: string;

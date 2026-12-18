@@ -77,6 +77,19 @@ class AssetWorkspaceError(StoreError):
         self.status = status
 
 
+def _watchlist_asset(item: dict) -> str:
+    code = str(item.get("asset", "")).strip().upper()
+    return "NDX.GI" if item.get("asset_type") == "index" and code in {"NDX", "US.NDX"} else code
+
+
+def _watchlist_target(value: str, keys: set[str]) -> str:
+    # The order and delete routes carry only a symbol. Exact non-index keys win.
+    code = value.strip().upper()
+    if code in keys:
+        return code
+    return _watchlist_asset({"asset": code, "asset_type": "index"})
+
+
 def _uuid_record(records: dict, resource_id: str, label: str) -> dict:
     if not re.fullmatch(r"[a-f0-9-]{36}", resource_id) or resource_id not in records:
         raise AssetWorkspaceError(f"{label}不存在")
@@ -881,15 +894,14 @@ class AssetWorkspace:
     def add_watchlist_item(self, watchlist_id: str, item: dict) -> dict:
         with self.watchlist_lock:
             original = _uuid_record(self.store.data["watchlists"], watchlist_id, "自选列表")
-            if any(
-                str(entry["asset"]).upper() == item["asset"].upper() for entry in original["items"]
-            ):
+            asset = _watchlist_asset(item)
+            if any(_watchlist_asset(entry) == asset for entry in original["items"]):
                 raise AssetWorkspaceError("资产已在自选列表中", 409)
             watchlist = copy.deepcopy(original)
             row = {
                 "id": str(uuid4()),
                 **item,
-                "asset": item["asset"].upper(),
+                "asset": asset,
                 "created_at": time.time(),
             }
             watchlist["items"].append(row)
@@ -906,16 +918,13 @@ class AssetWorkspace:
     def delete_watchlist_item(self, watchlist_id: str, asset: str) -> dict:
         with self.watchlist_lock:
             original = _uuid_record(self.store.data["watchlists"], watchlist_id, "自选列表")
-            target = asset.strip().upper()
-            if not target or not any(
-                str(entry.get("asset", "")).upper() == target for entry in original["items"]
-            ):
+            keys = {_watchlist_asset(entry) for entry in original["items"]}
+            target = _watchlist_target(asset, keys)
+            if not target or target not in keys:
                 raise AssetWorkspaceError("自选列表中未找到该资产", 404)
             watchlist = copy.deepcopy(original)
             watchlist["items"] = [
-                entry
-                for entry in watchlist["items"]
-                if str(entry.get("asset", "")).upper() != target
+                entry for entry in watchlist["items"] if _watchlist_asset(entry) != target
             ]
             watchlist["updated_at"] = time.time()
             self.store.data["watchlists"][watchlist_id] = watchlist
@@ -965,17 +974,18 @@ class AssetWorkspace:
             watchlist = copy.deepcopy(original)
             by_asset: dict[str, list[dict]] = {}
             for entry in watchlist["items"]:
-                key = str(entry.get("asset", "")).upper()
+                key = _watchlist_asset(entry)
                 by_asset.setdefault(key, []).append(entry)
             reordered: list[dict] = []
             used: set[str] = set()
+            keys = set(by_asset)
             for raw_asset in assets:
-                key = str(raw_asset or "").strip().upper()
+                key = _watchlist_target(str(raw_asset or ""), keys)
                 if key and key in by_asset and key not in used:
                     reordered.extend(by_asset[key])
                     used.add(key)
             for entry in watchlist["items"]:
-                key = str(entry.get("asset", "")).upper()
+                key = _watchlist_asset(entry)
                 if key not in used:
                     reordered.append(entry)
             watchlist["items"] = reordered

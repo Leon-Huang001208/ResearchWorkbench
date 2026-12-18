@@ -44,6 +44,38 @@ function shiftYmd(ymd, deltaDays) {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
 }
 
+// Daily index bars are date-sorted. A partial history cannot establish a full-window extreme.
+export function indexAnnualHistory(rows, asOf, quote = null) {
+  const date = String(asOf || '').slice(0, 10);
+  const empty = { weeks52: [], year: [], previousClose: null };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || shiftYmd(date, 0) !== date) return empty;
+  const priorYear = Number(date.slice(0, 4)) - 1;
+  const yearStart = `${priorYear}${date.endsWith('-02-29') ? '-02-28' : date.slice(4)}`;
+  const weekStart = shiftYmd(date, -52 * 7);
+  const bars = rows.filter(bar => /^\d{4}-\d{2}-\d{2}$/.test(bar?.date) && bar.date <= date && toNum(bar.close) > 0);
+  const windowAfter = start => {
+    if (!bars.length || bars[0].date > start) return [];
+    const window = bars.filter(bar => bar.date > start);
+    // Reject sparse snapshots and gaps longer than a two-week market closure.
+    if (new Set(window.map(bar => bar.date)).size < 220) return [];
+    let previous = start;
+    for (const bar of window) {
+      if (bar.date > shiftYmd(previous, 14)) return [];
+      previous = bar.date;
+    }
+    return date <= shiftYmd(previous, 14) ? window : [];
+  };
+  const weeks52 = windowAfter(weekStart);
+  if (weeks52.length && quote) {
+    weeks52.push({ date, high: toNum(quote.high ?? quote['最高']), low: toNum(quote.low ?? quote['最低']) });
+  }
+  return {
+    weeks52,
+    year: windowAfter(yearStart),
+    previousClose: bars.findLast(bar => bar.date >= `${priorYear}-12-25` && bar.date <= `${priorYear}-12-31`)?.close ?? null,
+  };
+}
+
 function mergeKlineBars(existing = [], incoming = []) {
   const byDate = new Map();
   for (const row of existing) {
@@ -71,7 +103,7 @@ export const GLOBAL_INDEX_IDS = Object.freeze([
   'HSCEI',
   'DJI',
   'NASDAQ',
-  'NDX',
+  'NDX.GI',
   'SP500',
 ]);
 const GLOBAL_INDEX_SET = new Set(GLOBAL_INDEX_IDS);
@@ -92,7 +124,7 @@ export const MULTI_ASSET_CATALOG = Object.freeze([
   { asset: 'HSCEI', name: '恒生国企', asset_type: 'index', exchange: 'HK', tag: '港指', aliases: 'gq hsgq 国企指数 恒生国企指数' },
   { asset: 'DJI', name: '道琼斯工业平均指数', asset_type: 'index', exchange: 'US', tag: '美指', aliases: 'dz dqs 道指 dow djia' },
   { asset: 'NASDAQ', name: '纳斯达克综合指数', asset_type: 'index', exchange: 'US', tag: '美指', aliases: 'nz nsdk 纳指 ixic us.ixic nasdaqcomposite' },
-  { asset: 'NDX', name: '纳斯达克100指数', asset_type: 'index', exchange: 'US', tag: '美指', aliases: '纳指100 nasdaq100 us.ndx' },
+  { asset: 'NDX.GI', name: '纳斯达克100指数', asset_type: 'index', exchange: 'US', tag: '美指', aliases: '纳指100 nasdaq100 us.ndx' },
   { asset: 'SP500', name: '标普500', asset_type: 'index', exchange: 'US', tag: '美指', aliases: 'bp bp500 spx 标普 标普500指数 s&p500' },
   // Popular ETFs
   { asset: '510300.SH', name: '沪深300ETF', asset_type: 'etf', exchange: 'SH', tag: 'ETF', aliases: 'hs300etf 华泰柏瑞沪深300' },
@@ -179,7 +211,7 @@ export function normalizeAssetSymbol(raw) {
   const text = String(raw || '').normalize('NFKC').trim().toUpperCase();
   if (!text) return '';
   if (text === 'IXIC' || text === 'US.IXIC') return 'NASDAQ';
-  if (text === 'US.NDX' || text === 'NDX.GI') return 'NDX';
+  if (text === 'US.NDX' || text === 'NDX') return 'NDX.GI';
   const hk = /^(\d{1,5})(?:\.HK)?$/.exec(text);
   if (hk) return `${hk[1].padStart(5, '0')}.HK`;
   if (GLOBAL_INDEX_SET.has(text)) return text;
@@ -192,6 +224,18 @@ export function normalizeAssetSymbol(raw) {
     return `${text}.SZ`;
   }
   return text;
+}
+
+export function watchlistSymbol(item) {
+  const code = String(item?.asset || item?.symbol || '').trim().toUpperCase();
+  if ((item?.asset_type || item?.assetType) !== 'index' && (code === 'NDX' || code === 'US.NDX')) return code;
+  return normalizeAssetSymbol(code);
+}
+
+// Projected index rows already carry NDX.GI. Bare non-index keys lack a verified market.
+export function watchlistNavigationSymbol(item) {
+  const symbol = watchlistSymbol(item);
+  return symbol === 'NDX' || symbol === 'US.NDX' ? '' : symbol;
 }
 
 export function isOverseasEquitySymbol(symbol) {
@@ -257,13 +301,18 @@ export function isSupportedAssetSymbol(symbol, assetType = 'stock') {
 }
 
 /** Read recently viewed asset symbols from browser storage without coupling app.mjs to storage globals. */
+export function recentAssetSymbol(row) {
+  const type = row?.assetType || row?.asset_type;
+  return type ? watchlistNavigationSymbol(row) : normalizeAssetSymbol(row?.symbol || row?.asset);
+}
+
 export function readRecentAssetSymbols(accountId = 'single-user') {
   try {
     const storage = globalThis.localStorage;
     if (!storage || typeof storage.getItem !== 'function') return [];
     const raw = storage.getItem(`rwb.asset.recent.v1:${String(accountId || 'single-user')}`);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed.map((row) => row?.symbol).filter(Boolean) : [];
+    return Array.isArray(parsed) ? parsed.map(recentAssetSymbol).filter(Boolean) : [];
   } catch {
     return [];
   }
@@ -319,21 +368,37 @@ function indexSessionFields(symbol, row) {
   const date = String(row.quote_trade_date || row.as_of || '').slice(0, 10);
   if (!overseasMarket(symbol) || !date) return {};
   const bar = row.partial_daily_bar?.date === date ? row.partial_daily_bar : row;
-  if (bar.date !== date) return {};
+  if (bar.date !== date || !matchesIndexBar(symbol, bar)) return {};
   return { open: toNum(bar.open), high: toNum(bar.high), low: toNum(bar.low), volume: toNum(bar.volume) };
+}
+
+const isIdentityOnlyIndex = (symbol) => symbol.endsWith('.GI') || /^HSI\d{5}V\d{2}\.HI$/.test(symbol);
+
+// The Composite, Nasdaq-100 and its total-return variant are distinct series.
+const nasdaqSeries = new Set(['NASDAQ', 'NDX.GI', 'XNDX.GI']);
+function indexRowKeys(row) {
+  if ([row?.asset_type, row?.assetType].some(type => type && String(type).trim().toLowerCase() !== 'index')) return [];
+  const keys = [row?.index_id, row?.asset, row?.code, row?.symbol].map(normalizeAssetSymbol).filter(Boolean);
+  if (keys.some(key => nasdaqSeries.has(key)) && new Set(keys).size > 1) return [];
+  return keys;
+}
+
+function matchesIndexBar(symbol, row) {
+  const identified = [row.index_id, row.asset, row.code, row.symbol].some(value => String(value ?? '').trim());
+  if (!identified && !row.asset_type && !row.assetType) return true;
+  if (!identified) return [row.asset_type, row.assetType].every(type => !type || String(type).trim().toLowerCase() === 'index');
+  return indexRowKeys(row).includes(symbol);
 }
 
 /** Normalize get_stock_kline (history or sina_recent) rows into asset-chart OHLCV bars. */
 export function normalizeKlineRows(rawRows = [], symbol = '', provider = null) {
+  symbol = normalizeAssetSymbol(symbol);
   const guojinHK = provider === 'ext_gjresearch' && symbol.endsWith('.HK');
   const out = [];
   const preserveMissingVolume = overseasMarket(symbol) && detectAssetType(symbol) === 'index';
   for (const row of Array.isArray(rawRows) ? rawRows : []) {
     if (!row || typeof row !== 'object') continue;
-    if (symbol === 'NASDAQ' || symbol === 'NDX') {
-      const ids = [row.index_id, row.asset, row.code, row.symbol].map(normalizeAssetSymbol);
-      if (ids.includes(symbol === 'NDX' ? 'NASDAQ' : 'NDX')) continue;
-    }
+    if (nasdaqSeries.has(symbol) && !matchesIndexBar(symbol, row)) continue;
     if (guojinHK && row.asset && row.asset !== symbol) continue;
     const rawDate = row.date || row.day || row['时间'] || row['日期'] || '';
     const date = String(rawDate).slice(0, 10);
@@ -346,7 +411,7 @@ export function normalizeKlineRows(rawRows = [], symbol = '', provider = null) {
     const reference = guojinHK ? finite(row.pre_close) : null;
     const amount = toNum(row.amount ?? row.turnover ?? row['成交额']) ?? null;
     out.push({
-      asset: symbol === 'NASDAQ' || symbol === 'NDX' ? symbol : row.asset || symbol,
+      asset: nasdaqSeries.has(symbol) ? symbol : row.asset || symbol,
       date,
       open,
       high,
@@ -1358,10 +1423,10 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
   async function loadIndexCore(entry, { refresh = false, signal, ticket }) {
     const symbol = entry.symbol;
     const today = daysAgoYmd(0);
-    const identityOnly = symbol === 'NDX' || symbol.endsWith('.GI') || /^HSI\d{5}V\d{2}\.HI$/.test(symbol);
+    const identityOnly = isIdentityOnlyIndex(symbol);
     if (identityOnly || isDirectoryIndex(symbol)) {
       try {
-        const directory = await api?.searchAssets?.(symbol === 'NDX' ? 'NDX.GI' : symbol, { limit: 8, signal });
+        const directory = await api?.searchAssets?.(symbol, { limit: 8, signal });
         if (ticket !== generation || signal?.aborted) return;
         const match = directory?.items?.find((item) => normalizeAssetSymbol(item.asset) === symbol && item.asset_type === 'index');
         if (match) entry.profile = { ...entry.profile, SECURITY_NAME_ABBR: match.name, TRADE_MARKET: match.market, official_code: match.official_code };
@@ -1443,11 +1508,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             res = await callTool('get_index_quote', quoteArgs, { scope: 'market', refresh: true, signal });
           }
           if (!isCurrent()) return;
-          const match = (res.rows || []).find((r) => {
-            const keys = [r?.index_id, r?.asset, r?.code].map((k) => normalizeAssetSymbol(k));
-            if (keys.includes('NASDAQ') && keys.includes('NDX')) return false;
-            return keys.includes(symbol);
-          });
+          const match = (res.rows || []).find((r) => indexRowKeys(r).includes(symbol));
           if (match) {
             if (Array.isArray(match.daily_bars) && match.daily_bars.length) {
               fallbackDailyBars = normalizeKlineRows(match.daily_bars, symbol);
@@ -3089,7 +3150,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     for (const raw of Array.isArray(rawSymbols) ? rawSymbols : []) {
       const sym = normalizeAssetSymbol(raw);
       const type = detectAssetType(sym);
-      if (sym && isSupportedAssetSymbol(sym, type) && !seen.has(sym)) {
+      if (sym && !isIdentityOnlyIndex(sym) && isSupportedAssetSymbol(sym, type) && !seen.has(sym)) {
         seen.add(sym);
         unique.push({ sym, type });
       }
@@ -3128,9 +3189,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             const res = await callTool('get_index_quote', { index_set: indexSet }, { scope: 'market', refresh, signal: controller.signal });
             if (res.ok) {
               for (const r of res.rows) {
-                const keys = [r?.index_id, r?.asset, r?.code].map(normalizeAssetSymbol);
-                if (keys.includes('NASDAQ') && keys.includes('NDX')) continue;
-                for (const key of keys) {
+                for (const key of indexRowKeys(r)) {
                   if (key && !indexMap.has(key)) indexMap.set(key, { row: r, provider: res.provider });
                 }
               }
@@ -3148,7 +3207,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             if (!hit && isDirectoryIndex(sym)) {
               const res = await callTool('get_index_quote', { index: sym }, { scope: 'market', refresh, signal: controller.signal });
               if (ticket !== watchlistGen || controller.signal.aborted) return;
-              const row = res.ok && res.rows.find((r) => r.asset === sym);
+              const row = res.ok && res.rows.find((r) => indexRowKeys(r).includes(sym));
               if (row) hit = { row, provider: res.provider };
             }
             if (hit?.row) {
@@ -3258,7 +3317,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     const seen = new Set();
     for (const raw of rawSymbols || []) {
       const sym = normalizeAssetSymbol(raw);
-      if (!sym || seen.has(sym)) continue;
+      if (!sym || isIdentityOnlyIndex(sym) || seen.has(sym)) continue;
       const type = detectAssetType(sym);
       seen.add(sym);
       symbols.push({ sym, type });
@@ -3634,6 +3693,12 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     previewAttemptTs.set(sym, Date.now());
     state.previewSymbol = sym;
     state.previewBars = [];
+    if (isIdentityOnlyIndex(sym)) {
+      previewInflightSym = '';
+      previewInflightPromise = null;
+      if (prevSym !== sym || hadBars) onChange();
+      return;
+    }
     const today = daysAgoYmd(0);
     const yesterday = daysAgoYmd(1);
     const startPreview = daysAgoYmd(400);
