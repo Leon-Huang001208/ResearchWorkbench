@@ -6,7 +6,7 @@
 import { createAssetChartController } from './asset-chart.mjs';
 import { createAssetF9Controller, tabsForAssetType } from './asset-f9-view.mjs';
 import { overseasMarket } from './asset-format.mjs';
-import { cleanSecurityName, isCnEquitySymbol, createAssetDataHubController, detectAssetType, lookupCatalogAsset, normalizeAssetSymbol, searchMultiAssetCatalog } from './asset-datahub.mjs';
+import { cleanSecurityName, isCnEquitySymbol, createAssetDataHubController, detectAssetType, lookupCatalogAsset, normalizeAssetSymbol, searchMultiAssetCatalog, watchlistNavigationSymbol, watchlistSymbol } from './asset-datahub.mjs';
 import { normalizeChipSettings } from './asset-chips.mjs';
 import { normalizeFavorites, normalizeIndicatorSettings, validIndicatorIds } from './asset-indicator-library.mjs';
 import { ASSET_VIEWS, assetHref } from './asset-navigation.mjs';
@@ -175,7 +175,7 @@ function normalizeWatchlistItems(lists) {
     const items = [];
     let hasNasdaq100 = false;
     for (const item of wl.items) {
-      if (normalizeAssetSymbol(item?.asset || item?.symbol) === 'NDX.GI') {
+      if (item?.asset_type === 'index' && watchlistSymbol(item) === 'NDX.GI') {
         if (hasNasdaq100) continue;
         hasNasdaq100 = true;
         items.push({ ...item, asset: 'NDX.GI', asset_type: 'index', name: cleanSecurityName(item.name) || lookupCatalogAsset('NDX.GI').name });
@@ -870,7 +870,7 @@ export function createAssetPageBridge({
     const wlSeen = new Set([resolvedAsset]);
     for (const wl of personalState.watchlists || []) {
       for (const item of Array.isArray(wl?.items) ? wl.items : []) {
-        const sym = normalizeAssetSymbol(item?.asset || item?.symbol || '');
+        const sym = watchlistNavigationSymbol(item);
         if (!sym || wlSeen.has(sym)) continue;
         const t = detectAssetType(sym, item?.asset_type || '');
         if (!['stock', 'index', 'etf', 'bond'].includes(t)) continue;

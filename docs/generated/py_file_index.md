@@ -3569,6 +3569,7 @@ Classes:
 Functions:
 - `_recent_range`
 - `_watchlist_asset`
+- `_watchlist_target`
 - `_uuid_record`
 - `_public_dataset`
 - `_failure_code`

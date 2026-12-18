@@ -194,6 +194,18 @@ export function normalizeAssetSymbol(raw) {
   return text;
 }
 
+export function watchlistSymbol(item) {
+  const code = String(item?.asset || item?.symbol || '').trim().toUpperCase();
+  if ((item?.asset_type || item?.assetType) !== 'index' && (code === 'NDX' || code === 'US.NDX')) return code;
+  return normalizeAssetSymbol(code);
+}
+
+// Projected index rows already carry NDX.GI. Bare non-index keys lack a verified market.
+export function watchlistNavigationSymbol(item) {
+  const symbol = watchlistSymbol(item);
+  return symbol === 'NDX' || symbol === 'US.NDX' ? '' : symbol;
+}
+
 export function isOverseasEquitySymbol(symbol) {
   return /^(?:(?!00000)\d{5}\.HK|(?=[A-Z0-9.-]{1,16}\.US$)[A-Z][A-Z0-9]*(?:[.-][A-Z0-9]+)*\.US)$/.test(symbol);
 }

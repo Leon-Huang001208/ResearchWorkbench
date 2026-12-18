@@ -1,5 +1,5 @@
 import { formatAssetPrice, overseasMarket } from './asset-format.mjs';
-import { detectAssetType, lookupCatalogAsset, normalizeAssetSymbol } from './asset-datahub.mjs';
+import { detectAssetType, lookupCatalogAsset, normalizeAssetSymbol, watchlistNavigationSymbol, watchlistSymbol } from './asset-datahub.mjs';
 import {
   completionStamp,
   orderedProjects,
@@ -1693,8 +1693,9 @@ export function assetWorkspaceModel({
     watchlistNames: lists.map((l) => safeText(l?.name || l?.id)).filter(Boolean),
     activeListName: safeText(assetState.activeListName || lists[0]?.name || ''),
     watchlistItems: rawWatchlistItems.map((w) => {
-      const sym = normalizeAssetSymbol(w?.symbol || w?.asset);
-      const live = sym ? assetDataHubState?.watchlistQuotes?.[sym] || null : null;
+      const sym = watchlistSymbol(w);
+      const unavailable = sym && !watchlistNavigationSymbol(w);
+      const live = sym && !unavailable ? assetDataHubState?.watchlistQuotes?.[sym] || null : null;
       const overseas = overseasMarket(sym);
       const overseasIndex = overseas && detectAssetType(sym) === 'index';
       const closeVal = toFiniteNum(live?.close ?? live?.price ?? w?.price);
@@ -1716,6 +1717,7 @@ export function assetWorkspaceModel({
           : null;
       return {
         symbol: safeText(sym || w?.symbol || w?.asset),
+        ...(unavailable ? { navigationUnavailable: '缺少市场代码，请搜索完整代码后重新添加' } : {}),
         name: safeText(live?.['简称'] || (live?.name !== sym && live?.name) || w?.name || sym),
         quoteInfo: live && overseas
           ? [

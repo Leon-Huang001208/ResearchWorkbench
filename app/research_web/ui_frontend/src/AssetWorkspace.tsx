@@ -381,6 +381,7 @@ function reorderListByTarget(
 }
 
 interface WatchlistLiveItem {
+  navigationUnavailable?: string;
   quoteInfo?: string;
   symbol: string;
   name: string;
@@ -1565,7 +1566,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
 
   // The chart request and the highlighted row must use the same visible selection.
   const landing = section === 'assets' && !symbol ? getLandingWatchlist() : null;
-  const landingActiveSymbol = landing?.activePreviewItem?.symbol || '';
+  const landingActiveSymbol = landing?.activePreviewItem?.navigationUnavailable ? '' : landing?.activePreviewItem?.symbol || '';
 
   const onPreviewSymbolRef = useRef(onPreviewSymbol);
   onPreviewSymbolRef.current = onPreviewSymbol;
@@ -2595,8 +2596,9 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                           key={`${item.listName || 'default'}:${item.symbol}`}
                           className={`asset-wl-row${isSelected ? ' is-selected' : ''}${dragRowSymbol === item.symbol ? ' is-dragging' : ''}${rowDropCls}`}
                           data-watchlist-symbol={item.symbol}
+                          data-navigation-unavailable={item.navigationUnavailable}
                           draggable={canDragRow}
-                          title={canDragRow ? '单击预览走势，双击进入详情，拖动可调整顺序' : '单击预览走势，双击进入个股详情'}
+                          title={item.navigationUnavailable || (canDragRow ? '单击预览走势，双击进入详情，拖动可调整顺序' : '单击预览走势，双击进入个股详情')}
                           tabIndex={0}
                           onDragStart={(e) => {
                             if (!canDragRow) return;
@@ -2640,11 +2642,11 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                           }}
                           onClick={() => {
                             setSelectedWlSymbol(item.symbol);
-                            onPreviewSymbol?.(item.symbol);
+                            if (!item.navigationUnavailable) onPreviewSymbol?.(item.symbol);
                           }}
-                          onDoubleClick={() => navigateToStock(item.symbol)}
+                          onDoubleClick={item.navigationUnavailable ? undefined : () => navigateToStock(item.symbol)}
                           onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
+                            if (!item.navigationUnavailable && e.key === 'Enter') {
                               e.preventDefault();
                               navigateToStock(item.symbol);
                             }
@@ -2657,7 +2659,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                           <td className="col-name">
                             <span className="asset-wl-name-text">{item.name}</span>
                           </td>
-                          <td className={`col-num${toneCls}`} title={item.quoteInfo}>{item.price || '—'}</td>
+                          <td className={`col-num${toneCls}`} title={item.navigationUnavailable || item.quoteInfo}>{item.navigationUnavailable ? '缺市场代码' : item.price || '—'}</td>
                           <td className={`col-num${toneCls}`}>{item.change || '—'}</td>
                           <td className={`col-num${toneCls}`}>{item.changePct || '—'}</td>
                           <td className="col-num">{item.amplitude || '—'}</td>
@@ -2816,6 +2818,8 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                     type="button"
                     className="asset-rail-link"
                     aria-label={`进入 ${activePreviewItem.name} 详情`}
+                    disabled={Boolean(activePreviewItem.navigationUnavailable)}
+                    title={activePreviewItem.navigationUnavailable}
                     onClick={() => navigateToStock(activePreviewItem.symbol)}
                   >
                     详情 ↗
@@ -3338,12 +3342,14 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                       type="button"
                       className={`asset-watchlist-row${item.active || item.symbol === symbol ? ' is-active' : ''}`}
                       data-asset-watchlist-symbol={item.symbol}
+                      disabled={Boolean(item.navigationUnavailable)}
+                      title={item.navigationUnavailable}
                       data-asset-list-code={`${item.symbol.toUpperCase()} ${(item.name || '').toUpperCase()}`.trim()}
                       onClick={onSelectSymbol ? () => onSelectSymbol(item.symbol) : undefined}
                     >
                       <div className="asset-watchlist-title">
                         <strong>{item.name}</strong>
-                        <span className="rwb-muted">{item.symbol}</span>
+                        <span className="rwb-muted">{item.symbol}{item.navigationUnavailable ? ' · 缺市场代码' : ''}</span>
                       </div>
                       <div className="asset-watchlist-quote">
                         {item.price ? <span>{item.price}</span> : null}

@@ -397,3 +397,21 @@ test('Nasdaq-100 keeps its directory code across search, links, cache and legacy
     assert.deepEqual(normalizeKlineRows(rows, symbol).map(row => row.asset), [symbol]);
   }
 });
+
+test('Nasdaq-100 watchlist aliases preserve non-index rows with the same code', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const items = ['NDX', 'US.NDX'].flatMap(asset => ['stock', 'index'].map(asset_type => ({ asset, asset_type })));
+  items.push({ asset: 'NDX.US', asset_type: 'stock' });
+  const route = { page: 'assets', asset: 'NDX.GI', assetType: 'index' };
+  const api = { watchlists: async () => ({ items: [{ id: 'mixed', items }] }) };
+  const bridge = createAssetPageBridge({ api, root: { querySelector: () => null }, getState: () => ({ route }), render() {}, safeLog() {} });
+  await bridge.loadPersonal();
+  assert.deepEqual(bridge.state.watchlists[0].items.map(i => [i.asset, i.asset_type]),
+    [['NDX', 'stock'], ['NDX.GI', 'index'], ['US.NDX', 'stock'], ['NDX.US', 'stock']]);
+  const model = assetWorkspaceModel({ section: 'assets', route, assetState: bridge.state });
+  assert.deepEqual(model.watchlistItems.map(i => i.symbol), ['NDX', 'NDX.GI', 'US.NDX', 'NDX.US']);
+  assert.deepEqual(model.watchlistItems.map(i => i.active), [false, true, false, false]);
+  assert.deepEqual(model.watchlistItems.filter(i => !i.navigationUnavailable).map(i => i.symbol), ['NDX.GI', 'NDX.US']);
+  const { watchlistNavigationSymbol } = await import('../../app/research_web/ui/asset-datahub.mjs');
+  assert.deepEqual(items.map(watchlistNavigationSymbol), ['', 'NDX.GI', '', 'NDX.GI', 'NDX.US']);
+});

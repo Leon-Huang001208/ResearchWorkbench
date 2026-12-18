@@ -32,7 +32,7 @@
 
 `OfficialIndices` 读取上述两组公开目录，分别与固定标识合并。对每项以业务标识、名称、官方代码逐一调用 `ranked_hits`，检查前八项是否含目标业务标识。香港组三种查询各命中 560/560，Nasdaq 组各命中 437/437。合并后美国分区有 439 项，额外两项不计入 Nasdaq 分母。此检查只覆盖内存目录排序，未逐项验证浏览器、行情或成分。
 
-`COMP` 沿用 `NASDAQ`，`NDX.GI` 单列。搜索结果、资产链接、缓存和新自选均使用 `NDX.GI`。旧链接和旧自选中的 `NDX`、`US.NDX` 指向同一指数，按组去重，删除时匹配旧代码。`NDX.US` 股票与 `XNDX.GI` 全收益指数独立。未映射的恒生版本用 `HSI` 加将小数点换为 `V` 的官方代码，再加 `.HI`。2026-12-10 至 16 日经 `get_index_kline` 构造、Broker 选源和 Provider 读取，`HSI`、`HSCEI`、`HSTECH`、`NASDAQ`、`SP500`、`DJI` 在 `global_indices` 各返回 5 行。裸 `NDX` 参数校验失败，不能套用综合指数行情。
+`COMP` 沿用 `NASDAQ`，`NDX.GI` 单列。搜索结果、资产链接、缓存和新自选均使用 `NDX.GI`。旧链接和旧自选指数记录中的 `NDX`、`US.NDX` 指向同一指数，按组去重，删除时匹配旧代码。`NDX.US` 股票与 `XNDX.GI` 全收益指数独立。未映射的恒生版本用 `HSI` 加将小数点换为 `V` 的官方代码，再加 `.HI`。2026-12-10 至 16 日经 `get_index_kline` 构造、Broker 选源和 Provider 读取，`HSI`、`HSCEI`、`HSTECH`、`NASDAQ`、`SP500`、`DJI` 在 `global_indices` 各返回 5 行。裸 `NDX` 参数校验失败，不能套用综合指数行情。
 
 ## 国金实测
 
