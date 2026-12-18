@@ -196,7 +196,7 @@
       "status_label": "直接可用",
       "provides": "指定交易日全市场涨停股名单，含成交价、连板天数、首次封板时间与开板次数。",
       "coverage": "沪深 A 股单日（最多 400 条）。",
-      "details": "免密已接入 get_stock_limit_up_pool。出处：external_sources.json:ext_eastmoney/stock-limit-up-pool。"
+      "details": "免密已接入 get_stock_board(dataset=limit_up_pool)。出处：external_sources.json:ext_eastmoney/stock-limit-up-pool。"
     },
     {
       "id": "ext-em-holder-count",
@@ -208,7 +208,7 @@
       "status_label": "直接可用",
       "provides": "单只股票各报告期的股东户数及较上期变化率，严格区分报告期与公告披露日。",
       "coverage": "沪深 A 股分页（每页 20 条）。",
-      "details": "免密已接入 get_stock_equity_holders(dataset=count_history)。出处：external_sources.json:ext_eastmoney/stock-holder-count-history。"
+      "details": "免密已接入 get_stock_holders_events(dataset=count_history)。出处：external_sources.json:ext_eastmoney/stock-holder-count-history。"
     },
     {
       "id": "ext-em-fin-highlights",
@@ -232,7 +232,7 @@
       "status_label": "直接可用",
       "provides": "单只股票跨报告期的十大流通股东排名、股东名称、持股数量及占流通股比例。",
       "coverage": "沪深 A 股分页（每页 20 条）。",
-      "details": "免密已接入 get_stock_equity_holders(dataset=historical_top10_free_float)。出处：external_sources.json:ext_eastmoney/stock-free-float-holders。"
+      "details": "免密已接入 get_stock_holders_events(dataset=historical_top10_free_float)。出处：external_sources.json:ext_eastmoney/stock-free-float-holders。"
     },
     {
       "id": "ext-em-billboard",
@@ -244,7 +244,7 @@
       "status_label": "直接可用",
       "provides": "单只股票历史登上龙虎榜的交易日、涨跌幅、净买入金额（元）、上榜原因与流通市值。",
       "coverage": "沪深 A 股按个股分页（每页 20 条；不支持按单日查全市场榜单）。",
-      "details": "免密已接入 get_stock_billboard。出处：external_sources.json:ext_eastmoney/stock-billboard。"
+      "details": "免密已接入 get_stock_board(dataset=billboard)。出处：external_sources.json:ext_eastmoney/stock-billboard。"
     },
     {
       "id": "ext-em-operations",
@@ -256,7 +256,7 @@
       "status_label": "直接可用",
       "provides": "单只股票的核心题材与主营业务经营要点文本。",
       "coverage": "沪深 A 股单股。",
-      "details": "免密已接入 get_stock_company_profile(dataset=operations)。出处：external_sources.json:ext_eastmoney/stock-company-operations。"
+      "details": "免密已接入 get_stock_profile(dataset=operations)。出处：external_sources.json:ext_eastmoney/stock-company-operations。"
     },
     {
       "id": "ext-em-profile",
@@ -268,7 +268,7 @@
       "status_label": "直接可用",
       "provides": "单只股票的公司简介、经营范围、所属行业与工商基础信息。",
       "coverage": "沪深 A 股单股（极少数股票偶发未声明压缩）。",
-      "details": "免密已接入 get_stock_company_profile(dataset=profile)。出处：external_sources.json:ext_eastmoney/stock-company-profile。"
+      "details": "免密已接入 get_stock_profile(dataset=profile)。出处：external_sources.json:ext_eastmoney/stock-company-profile。"
     },
     {
       "id": "ext-em-legacy-6",
@@ -280,7 +280,7 @@
       "status_label": "受限/待核验",
       "provides": "单只股票或板块的实时报价字段（价格为原值×100）。",
       "coverage": "沪深北个股及指数。",
-      "details": "多轮实测连接失败，单股快照建议改用新浪 get_stock_quote。出处：external_sources.json:ext_eastmoney/legacy-6。"
+      "details": "多轮实测连接失败，单股快照可另查新浪 get_stock_quote(view=sina_source)，不保证字段口径相同。出处：external_sources.json:ext_eastmoney/legacy-6。"
     },
     {
       "id": "ext-em-datacenter",
@@ -328,7 +328,7 @@
       "status_label": "直接可用",
       "provides": "沪深 A 股全市场分页快照，含最新价、总市值与流通市值（万元）、成交量（股）、成交额（元）。",
       "coverage": "沪深 A 股，每页 100 只（无总页数字段）。",
-      "details": "免密已接入 get_stock_market_snapshot。出处：external_sources.json:ext_sina/cn-stock-market-page。"
+      "details": "免密已接入 get_stock_quote(view=sina_market_page)。出处：external_sources.json:ext_sina/cn-stock-market-page。"
     },
     {
       "id": "ext-sina-daily",
@@ -376,7 +376,7 @@
       "status_label": "直接可用",
       "provides": "新浪财经原生行业分类代码与板块统计文本（独立于东财及申万行业）。",
       "coverage": "全市场新浪行业分组。",
-      "details": "免密已接入 get_industry_classification_snapshot。出处：external_sources.json:ext_sina/cn-stock-industry-raw。"
+      "details": "免密已接入 get_industry_classification。出处：external_sources.json:ext_sina/cn-stock-industry-raw。"
     },
     {
       "id": "ext-tencent-qfq",
@@ -1000,7 +1000,7 @@
       "status_label": "直接可用",
       "provides": "按 A 股代码分页返回上市公司公告标题、公布日期与公告唯一编号。",
       "coverage": "沪深 A 股（每页 20 条；跨股时间窗口检索请用岗底斯）。",
-      "details": "免密已接入 get_stock_disclosure。出处：external_sources.json:ext_eastmoney/stock-announcement-list。"
+      "details": "免密已接入 search_announcements(view=disclosure_list)，须传 asset。出处：external_sources.json:ext_eastmoney/stock-announcement-list。"
     },
     {
       "id": "ext-em-ann-body",
@@ -1012,7 +1012,7 @@
       "status_label": "直接可用",
       "provides": "按公告编号读取单条公告首页 HTML 正文（若为 PDF 附件保留原件链接）。",
       "coverage": "沪深 A 股单条公告首页正文。",
-      "details": "免密已接入 get_stock_disclosure(dataset=body)。出处：external_sources.json:ext_eastmoney/stock-announcement-body。"
+      "details": "免密已接入 search_announcements(view=disclosure_body)，须传 article_id。出处：external_sources.json:ext_eastmoney/stock-announcement-body。"
     },
     {
       "id": "ext-em-reports",
@@ -1180,7 +1180,7 @@
       "status_label": "直接可用",
       "provides": "按 6 位沪深 A 股代码检索当前关联新闻资讯、来源及原文链接。",
       "coverage": "沪深 A 股实时聚合新闻快照（非完整历史）。",
-      "details": "免密已接入 get_stock_news（依赖远程 HTTP 私服 47.92.168.126 存活）。出处：external_sources.json:ext_golddata。"
+      "details": "免密已接入 get_financial_news(source=golddata)，须传 asset（依赖远程 HTTP 私服 47.92.168.126 存活）。出处：external_sources.json:ext_golddata。"
     },
     {
       "id": "ext-golddata-intel",

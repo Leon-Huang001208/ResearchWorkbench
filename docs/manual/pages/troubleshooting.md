@@ -20,9 +20,15 @@
 
 打开技能快览，先确认版本是否已启用，再查看缺少的输入、来源或模型工具。想修改内置技能时，从复制的草稿开始，检查通过后发布自己的版本。见[把一个研究技能加入草稿](../../../outputs/research-web-architecture/guide-skills.html)。
 
+## CLI 提示 `python_environment_missing`
+
+`./rwb data` 需要项目原生 Python 环境。启动器先查当前检出目录的 `.venv`，在工作树内还可使用主仓库的原生环境。遇到此错误时，先按安装指南核对本机环境。此时请求尚未到达数据源，无需更换供应商或重试授权。
+
 ## MCP 工具找不到或无权
 
-先核对 RWB 实例地址、应用身份与当前授权，再执行 `tools/list`。只有 `rwb.read` 时，先完成已授权资料读取。需要发起新的数据查询时，请管理员核对 `rwb.data.configured` 授权与来源配置；可调用工具以当前授权返回的列表为准。见 [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-datahub-tools.html)。
+如果 `/mcp` 返回 404，请先确认客户端使用已启用入站 MCP 的多用户网关地址。开发预览直接加载 Web 应用，预览页面可用不代表该地址提供 OAuth 和 MCP 路由。
+
+先核对 RWB 实例地址、应用身份与当前授权，再执行 `tools/list`。只有 `rwb.read` 时，先完成已授权资料读取。需要发起新的数据查询时，请管理员核对 `rwb.data.configured` 授权与来源配置；`tools/list` 只反映令牌可见性，查询结果还取决于当前账号的来源权限。见 [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-datahub-tools.html)。
 
 ## 搜索没有结果
 

@@ -55,13 +55,13 @@ RWB 保留账户与权限、DataHub/Provider、冻结数据、来源证据、档
 ### 业务工具目录
 
 追加 `rwb.data.configured` 后，原账号目录还包含既有 DataHub 业务工具。其发现元数据由
-`app/research_web/datahub/domains.py` 与 `task_contracts.py` 的 Wind 七域定义驱动（`mcp_facade/domains.py` 仅作兼容重导出）：`tools/list` 在每个业务工具上标记
+`app/research_web/datahub/domains.py` 与 `task_contracts.py` 的 10 域 48 个业务工具契约驱动（`mcp_facade/domains.py` 仅作兼容重导出）：`tools/list` 在每个业务工具上标记
 `_meta.rwb.business`（含 `domain`、`domain_status` 与四态 `availability`），并在结果级 `_meta.rwb.business_domains` 给出按域分组的工具清单；
 `rwb_datahub_catalog` 也在原来源和绑定之外返回 `business_domains`。域目录只描述当前令牌
-可见的工具，不改变 OAuth scope、Host 选择、DataHub 查询或冻结读取权限；其中 `bond_data`（4 项债券工具）与
-`analytics_data`（1 项结构化取数工具）域状态为 `credential_required`，未配置对应凭据时执行显式 fail-closed。
+可见的工具，不改变 OAuth scope、Host 选择、DataHub 查询或冻结读取权限；其中 `bond_data` 的 3 个工具有 1 个具有公开路径。
+`analytics_data`（3 项）与 `quant_factor_data`（5 项）域状态为 `credential_required`，未配置对应凭据时执行显式 fail-closed。
 
-协议使用锁定 `mcp==2.2.0` 的 MCPServer 与标准 OAuth 路由，2025-11-25 Tools 基线、无服务端会话状态的 HTTP。SDK 内部格式和密码学不另写一套。只启用四个只读工具，不启用 Prompts、Tasks、Skills 或 Apps 扩展。
+协议使用锁定 `mcp==2.2.0` 的 MCPServer 与标准 OAuth 路由，2025-11-25 Tools 基线、无服务端会话状态的 HTTP。SDK 内部格式和密码学不另写一套。仅有 `rwb.read` 时启用四个只读工具，不启用 Prompts、Tasks、Skills 或 Apps 扩展。
 
 | 工具 | 输入与输出边界 |
 | --- | --- |
@@ -177,27 +177,27 @@ issuer/resource、旧授权、批准选材或四项冻结工具。Doctor 只显�
 
 | 旧工具 | 旧 `dataset` | 正式工具 | 迁移后的业务参数 |
 | --- | --- | --- | --- |
-| `get_stock_market_sample` | `market_page` | `get_stock_market_snapshot` | `page` 可选 |
+| `get_stock_market_sample` | `market_page` | `get_stock_quote` | `view="sina_market_page"`，`page` 可选 |
 | `get_stock_market_sample` | `daily_sample` | `get_stock_kline` | `view="sina_recent"`，保留 `asset` 和可选 `count` |
 | `get_stock_market_sample` | `tencent_daily` | `get_stock_kline` | `view="tencent_qfq_recent"`，保留 `asset` |
 | `get_stock_market_sample` | `sina_quote` | `get_stock_quote` | `view="sina_source"`，把 `asset` 放入单元素数组 `assets` |
-| `get_stock_market_sample` | `limit_up` | `get_stock_limit_up_pool` | `date`，格式 `YYYY-MM-DD` |
+| `get_stock_market_sample` | `limit_up` | `get_stock_board` | `dataset="limit_up_pool"`，`date`，格式 `YYYY-MM-DD` |
 | `get_stock_research_data` | `financial_highlights` | `get_stock_financials` | 保留 `dataset`、`asset` 和可选 `page` |
-| `get_stock_research_data` | `billboard` | `get_stock_billboard` | 保留 `asset` 和可选 `page` |
-| `get_stock_research_data` | `free_float_holders` | `get_stock_equity_holders` | `dataset="historical_top10_free_float"`，保留 `asset` 和可选 `page` |
-| `get_stock_research_data` | `profile` | `get_stock_company_profile` | 保留 `dataset` 和 `asset` |
-| `get_stock_research_data` | `operations` | `get_stock_company_profile` | 保留 `dataset` 和 `asset` |
-| `get_stock_activity` | `fund_flow` | `get_stock_fund_flow` | 保留 `asset`、`start_date`、`end_date` |
-| `get_stock_activity` | `margin_trading` | `get_stock_margin_trading` | 保留 `asset`、`start_date`、`end_date` |
-| `get_stock_activity` | `holder_count` | `get_stock_equity_holders` | `dataset="latest_count"`，保留 `asset` |
-| `get_stock_activity` | `holder_count_history` | `get_stock_equity_holders` | `dataset="count_history"`，保留 `asset` 和可选 `page` |
-| `get_stock_activity` | `holder_data` | `get_stock_equity_holders` | `dataset="latest_top10_summary"`，保留 `asset` |
-| `get_stock_activity` | `holder_details` | `get_stock_equity_holders` | `dataset="latest_top10_details"`，保留 `asset` |
-| `get_industry_snapshot` | — | `get_industry_classification_snapshot` | 仅传 `request_id` |
+| `get_stock_research_data` | `billboard` | `get_stock_board` | `dataset="billboard"`，保留 `asset` 和可选 `page` |
+| `get_stock_research_data` | `free_float_holders` | `get_stock_holders_events` | `dataset="historical_top10_free_float"`，保留 `asset` 和可选 `page` |
+| `get_stock_research_data` | `profile` | `get_stock_profile` | 保留 `dataset` 和 `asset` |
+| `get_stock_research_data` | `operations` | `get_stock_profile` | 保留 `dataset` 和 `asset` |
+| `get_stock_activity` | `fund_flow` | `get_stock_flow_margin` | `dataset="fund_flow"`，保留 `asset`、`start_date`、`end_date` |
+| `get_stock_activity` | `margin_trading` | `get_stock_flow_margin` | `dataset="margin_trading"`，保留 `asset`、`start_date`、`end_date` |
+| `get_stock_activity` | `holder_count` | `get_stock_holders_events` | `dataset="latest_count"`，保留 `asset` |
+| `get_stock_activity` | `holder_count_history` | `get_stock_holders_events` | `dataset="count_history"`，保留 `asset` 和可选 `page` |
+| `get_stock_activity` | `holder_data` | `get_stock_holders_events` | `dataset="latest_top10_summary"`，保留 `asset` |
+| `get_stock_activity` | `holder_details` | `get_stock_holders_events` | `dataset="latest_top10_details"`，保留 `asset` |
+| `get_industry_snapshot` | — | `get_industry_classification` | 仅传 `request_id` |
 
 迁移时只发送该行列出的业务参数。新浪报价原生视图省略 `fields`，新浪和腾讯日线原生视图省略 `adjustment`，东财财务指标原生分页省略 `period` 和 `periods`。可选参数无值时省略，采用工具默认值。
 
-`get_stock_disclosure` 继续提供 `dataset="list"` 和 `dataset="body"`。完整工具合同见 [数据工具（DataHub Tools）](manual/pages/reference-datahub-tools.md)。
+原 `get_stock_disclosure` 的 `dataset="list"` 和 `dataset="body"` 分别迁移到 `search_announcements` 的 `view="disclosure_list"` 和 `view="disclosure_body"`。完整工具合同见 [数据工具（DataHub Tools）](manual/pages/reference-datahub-tools.md)。
 
 <!-- 2026-12-03 Phase 1 契约所有权与 OAuth 主分级收敛 -->
 2026-12-03 `mcp_facade/tools.py` 保留 7 个 `rwb_*` 只读/控制协议配套工具；主 OAuth 发现范围收敛为 `rwb.read` 与 `rwb.data.configured`（`rwb.data.query` 仅保留作为历史授予兼容别名用于 `status`/`cancel`，暴露 6 个工具，不能静默升权）；`rwb.data.configured` 暴露 7 个 `rwb_*` 协议配套工具及 7 域 52 个业务工具（共 59 个工具），并与 `docs/manual/pages/reference-mcp.md` 保持 1:1 标识符与契约同步。
