@@ -187,9 +187,19 @@ async def read_pages(call, result, args, identity=None):
     raise ProviderError("gjresearch_page_limit")
 
 
+def exchange_day(hk: bool) -> str:
+    zone = ZoneInfo("Asia/Hong_Kong" if hk else "America/New_York")
+    return datetime.now(zone).date().isoformat()
+
+
+def delisting_date(row, hk: bool) -> str | None:
+    return _day(row.get("DELIST_DATE" if hk else "DelistingDate"), optional=True)
+
+
 def _profile(rows, hk, asset):
     if not rows:
         return None
+    today = exchange_day(hk)
     if hk:
         # Match the HK stock directory before joining a security to issuer accounts.
         current = [
@@ -198,14 +208,14 @@ def _profile(rows, hk, asset):
             if str(r.get("STATUS")) == "101001000"
             and r.get("SECURITYTYPE") == "ORD"
             and str(r.get("ISTEMPORARYSYMBOL")) != "1"
-            and not _day(r.get("DELIST_DATE"), optional=True)
+            and ((end := delisting_date(r, hk)) is None or today < end)
         ]
     else:
         current = [
             r
             for r in rows
             if str(r.get("ListedState")) == "1"
-            and not _day(r.get("DelistingDate"), optional=True)
+            and ((end := delisting_date(r, hk)) is None or today < end)
             and str(r.get("SecuCategory")) in ("74", "75", "101", "201")
         ]
     if len(current) != 1:

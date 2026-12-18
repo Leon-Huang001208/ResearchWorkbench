@@ -132,10 +132,28 @@ def _merge(query, limit, selected, snapshots):
                 continue
             if key.endswith(".official") and row["asset"] in by_asset:
                 known = by_asset[row["asset"]]
+                market = known["market"]
+                code = known.get("official_code")
+                provider = "hang_seng_indexes" if market == "HK" else "nasdaq_directory"
+                if (
+                    not code
+                    or key != f"{market}.official"
+                    or row.get("market") != market
+                    or row.get("provider") != provider
+                    or row.get("official_code") != code
+                    or row.get("code") != code
+                ):
+                    log.warning("official_index_identity_mismatch", market=market)
+                    continue
+                # Entitlement is the publisher's directory group, never an access grant.
+                fields = ("index_type",) if market == "HK" else ("currency", "entitlement")
+                for field in fields:
+                    value = row.get(field)
+                    if known.get(field) in (None, "") and isinstance(value, str) and value.strip():
+                        known[field] = value
                 known["aliases"] = list(
                     dict.fromkeys([*known["aliases"], row["code"], row["name"], *row["aliases"]])
                 )
-                known["official_code"] = row["code"]
                 continue
             candidates.append(row)
     candidates.extend(indices.values())

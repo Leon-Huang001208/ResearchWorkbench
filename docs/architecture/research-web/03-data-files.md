@@ -1,5 +1,7 @@
 # DataHub、研究资料与实际文件
 
+国金港美股票目录使用新的退市日期缓存分区。旧版股票快照需要重新加载，原授权失效记录继续生效。热缓存和过期快照在读取时按交易所当地日期排除已退市项。资料查询的外层 DataHub 快照仍按原有效期复用。
+
 `rwb data run` 的 JSON 输出保留结果中的 `pagination_complete`、`provider_total` 与 `pages_fetched`。旧结果缺少的字段为 `null`，`--limit` 只限制本次展示的行数。
 
 常驻切换预检只读检查 `server/users/<用户>/state/owner.json`。预检拒绝时，部署和回滚不会创建新的 `resident/deploy-journal.json`，中断恢复会保留已有日志。只要该日志存在或为符号链接，`resident status` 就报告 `recovery_required`。

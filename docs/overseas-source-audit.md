@@ -110,6 +110,26 @@ Apple 10-Q 单季收入 `RevenueFromContractWithCustomerExcludingAssessedTax` �
 - 2025-12-23 至 29 日，00700.HK、09988.HK、89988.HK 仅返回 23、24、29 日。24 日阿里两个柜台分别收 146 HKD 和 132 CNY，成交 28,967,695 股与 13,300 股。2026-11-25 至 30 日 AAPL.US 返回 25、27、30 日，收 355.58、358.54、354，币种和成交量单位未核。日线不能证明具体收市时刻。
 - 新世界发展 `00017.HK` 的[港交所证券搜索](https://www1.hkexnews.hk/search/prefix.do?callback=callback&lang=EN&type=A&name=00017&market=SEHK)返回 `stockId=27`。2026-12-18 核对交易所[停牌通知](https://www1.hkexnews.hk/listedco/listconews/sehk/2024/0926/2024092600169.htm)及[复牌通知](https://www1.hkexnews.hk/listedco/listconews/sehk/2024/0927/2024092700215.htm)，股份于香港时间 2024-09-26 09:00 停牌，次日 09:00 复牌。国金 25、26、27 日成交量依次为 31,986,901、0、95,653,987 股。26 日开高低收均为 8.19 HKD，成交额为零，同日腾讯成交 50,254,878 股。停牌日仍有日线，单凭零量或平价不能判断其他证券停牌。
 
+## 港美日线自动选源与末日核对
+
+2026-12-18 北京时间 19:49–19:54，macOS 开发 Web 通过 `get_stock_kline` 对照 5 只股票 12 月 10 至 17 日的不复权日线。国金 `ext_gjresearch` 返回 27 行，腾讯 `global_indices` 返回 30 行。按证券和交易日匹配的 27 行收盘价与成交量数值均一致。腾讯成交量单位仍未核实。
+
+单查 2026-12-17，以下请求均为 `refresh=true`、`cache_hit=false`，HTTP 状态均为 200。自动选源实际返回国金。显式腾讯每股返回一行，币种来自该源。
+
+| 证券 | 显式国金 | 自动选源 | 显式腾讯 | 腾讯收盘价（USD） |
+| --- | --- | --- | --- | ---: |
+| `BABA.US` | `empty` | `empty` | `complete` | 83.58 |
+| `AAPL.US` | `empty` | `empty` | `complete` | 328.73 |
+| `NVDA.US` | `empty` | `empty` | `complete` | 137.77 |
+
+港美股票历史日线的 `auto` 在符合条件的来源中先选国金，再选腾讯。执行器接受 `empty`、`snapshot` 和 `complete` 后即结束，不会拼接另一来源补齐末日。允许回退且遇到可重试失败时才可能改用另一已授权候选，尝试记录见 `attempted_sources`。显式选源不回退。刷新也遵循同一规则。空结果不足以判断休市或停牌，有行也不能证明已更新至请求截止日。详见[选源顺序](../app/research_web/datahub/broker.py)和[执行结果判断](../app/research_web/datahub/reliability.py)。
+
+## 退市生效日与指数目录分组
+
+国金股票目录和资料查询先核对证券状态和类型。对仍符合上市条件的证券，将港股 `DELIST_DATE`、美股 `DelistingDate` 按香港、纽约当地退市生效日处理。生效日前保留，从当地当日零点起排除。目录读取内存或磁盘快照时也检查该边界。空值、空串、`00000000` 和 `0000-00-00` 表示未提供日期，其他无效日期拒绝使用。`20990101` 按普通日期处理。该边界是产品约定，尚未从供应商确认字段与最后交易日的关系，不能据此认定实际可交易时段。
+
+[官方指数目录](overseas-indices.md)合并到已有映射时，须同时匹配市场分区、来源、市场、完整官方代码与资产标识，只补缺失字段。离线样本中，`HSI`、`HSCEI`、`HSTECH`、`HSCI.HI` 补充 `index_type=PI`（价格指数），不据此推断币种。`NASDAQ`、`NDX.GI`、`NDXT.GI`、`XCMP.GI`、`XNDX.GI` 补充 `entitlement=U.S. Classic (NASDAQ / PHLX)`，后四项另补 `currency=USD`。该分组仅描述 Nasdaq 发布的目录范围，不能证明账户已获授权，也不能证明行情、成分或权重可用。
+
 ## 开发 Web 国金原表对照（2026-12-18）
 
 `query_external_dataset` 查询 `hk_eq_daily_price`，按 `STOCK_CODE` 和 `TRADE_DATE` 对照 `get_stock_kline` 显式国金不复权日线。2026-12-10 至 16 日，腾讯 `hk0700`、阿里 `hk9988` 各 5 日。开高低收、前收、股数、币种、成交额（原值乘 1000）十行均一致。两条路径共用国金，仅验证转换。
