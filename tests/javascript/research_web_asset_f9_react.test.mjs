@@ -1310,6 +1310,22 @@ test('AssetF9View handles PIT loading/error/unavailable/abort states, quiet_hour
   });
 });
 
+test('F5 pinned header preserves HK stock thousandths without changing percentages', async (t) => {
+  await withDomHarness(t, async ({ shell, container, handle }) => {
+    for (const [symbol, yclose, price, delta] of [
+      ['06168.HK', 9.825, '9.665', '-0.16 -1.63%'],
+      ['06168.HK', 9.66, '9.665', '+0.005 +0.05%'],
+      ['BABA.US', 9.825, '9.66', '-0.16 -1.63%'],
+    ]) {
+      const snapshot = { symbol, assetType: 'stock', quote: { close: 9.665, yclose } };
+      handle.render({ children: h(shell.AssetF9View, { symbol, assetType: 'stock', snapshot }) });
+      await flush();
+      assert.equal(container.querySelector('.rwb-f9-price').textContent, price);
+      assert.equal(container.querySelector('.rwb-f9-delta').textContent, delta);
+    }
+  });
+});
+
 test('Hong Kong profile warning remains visible alongside market and symbol', async (t) => {
   await withDomHarness(t, async ({ shell, handle, container }) => {
     const symbol = '99999.HK';

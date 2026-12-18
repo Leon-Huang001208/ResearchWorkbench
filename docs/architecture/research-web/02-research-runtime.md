@@ -1,5 +1,7 @@
 # 研究协议、执行状态与恢复
 
+DSH 的 `get_index_constituents` 接受 `YYYYMMDD` 或 `YYYY-MM-DD` 生效日。该字段仅进入 `arguments`，其他工具的回测截止时间仍要求带时区。
+
 `get_stock_consensus` 的 `expect` 视图在提交前校验单个六位代码。参数错误应修正标的，静默时段则待数据源恢复后重试。
 
 DSH 仍有 48 个工具。`get_index_constituents` 的 `retrospective` 要求有效日期，`etf_reference` 要求匹配基金，执行端再次校验。

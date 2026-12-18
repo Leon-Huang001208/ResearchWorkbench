@@ -6,7 +6,7 @@
 
 import { assetHref, assetModalBlocksKey } from './asset-navigation.mjs';
 import { safeLog } from './core.mjs';
-import { hasFinancialPair, overseasMarket, overseasQuoteInfo, reportCurrency } from './asset-format.mjs';
+import { formatAssetPrice, hasFinancialPair, overseasMarket, overseasQuoteInfo, reportCurrency } from './asset-format.mjs';
 import { cleanSecurityName } from './asset-datahub.mjs';
 
 const SAFE_HTTP_RE = /^https?:\/\//i;
@@ -628,7 +628,7 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
   const priceDecimals = isFundLike && closeNum !== null && Math.abs(closeNum) < 20 ? 4 : 2;
   const fmtAssetPrice = (v) => {
     const n = toNum(v);
-    return n === null ? '--' : n.toFixed(priceDecimals);
+    return n === null ? '--' : formatAssetPrice(n, `${assetType}:${symbol}`, value => value.toFixed(priceDecimals));
   };
 
   let high52 = null;
@@ -701,12 +701,12 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
     if (toNum(quote?.['市净率'] ?? quote?.pb) !== null) {
       pushStat('PB', fmtPrice(quote['市净率'] ?? quote.pb));
     }
-    pushStat('今开', fmtPrice(openNum));
-    pushStat('昨收', fmtPrice(ycloseNum));
+    pushStat('今开', fmtAssetPrice(openNum));
+    pushStat('昨收', fmtAssetPrice(ycloseNum));
     pushStat('成交额', fmtAmount(amountNum));
     if (ytdPct !== null) pushStat('今年以来', fmtSigned(ytdPct, '%'), ytdPct > 0 ? 'up' : ytdPct < 0 ? 'down' : 'flat');
-    if (high52 !== null) pushStat('52周高', fmtPrice(high52));
-    if (low52 !== null) pushStat('52周低', fmtPrice(low52));
+    if (high52 !== null) pushStat('52周高', fmtAssetPrice(high52));
+    if (low52 !== null) pushStat('52周低', fmtAssetPrice(low52));
     if (holdersSummary?.top10_pct != null) pushStat('前十持股', fmtPct(holdersSummary.top10_pct));
   } else {
     pushStat(assetType === 'index' ? '最新点位' : '最新价', fmtAssetPrice(closeNum), tone);
@@ -932,7 +932,7 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
     assetTypeBadge: ASSET_TYPE_BADGES[assetType] || '',
     name,
     price: fmtAssetPrice(closeNum),
-    change: changeNum !== null ? `${changeNum > 0 ? '+' : ''}${changeNum.toFixed(priceDecimals)}` : '',
+    change: changeNum !== null ? `${changeNum > 0 ? '+' : ''}${fmtAssetPrice(changeNum)}` : '',
     changePct: fmtSigned(changePctNum, '%'),
     tone,
     marketStamp: market ? `${market.market === 'HK' ? 'HKEX' : 'US'} ${market.currency} · ${market.status}` : marketStampFor(symbol, assetType),

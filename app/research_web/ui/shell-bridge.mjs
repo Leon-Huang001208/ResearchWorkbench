@@ -1,4 +1,4 @@
-import { overseasMarket } from './asset-format.mjs';
+import { formatAssetPrice, overseasMarket } from './asset-format.mjs';
 import { detectAssetType, lookupCatalogAsset, normalizeAssetSymbol } from './asset-datahub.mjs';
 import {
   completionStamp,
@@ -851,15 +851,15 @@ function toFiniteNum(value) {
   return Number.isFinite(num) ? num : null;
 }
 
-function formatPrice(value) {
+function formatPrice(value, symbol) {
   const num = toFiniteNum(value);
-  return num === null ? '--' : num.toFixed(2);
+  return num === null ? '--' : formatAssetPrice(num, symbol);
 }
 
-function formatSignedPrice(value) {
+function formatSignedPrice(value, symbol) {
   const num = toFiniteNum(value);
   if (num === null) return '';
-  return `${num > 0 ? '+' : ''}${num.toFixed(2)}`;
+  return `${num > 0 ? '+' : ''}${formatAssetPrice(num, symbol)}`;
 }
 
 function formatRatioPct(value) {
@@ -983,22 +983,22 @@ function buildTerminalSnapshot({
   if (openNum !== null) {
     quoteCells.push({
       label: '今开',
-      value: formatPrice(openNum),
+      value: formatPrice(openNum, symbol),
       tone: ycloseNum !== null ? toneFromNumber(openNum - ycloseNum) : 'flat',
     });
   }
-  if (ycloseNum !== null) quoteCells.push({ label: '昨收', value: formatPrice(ycloseNum) });
+  if (ycloseNum !== null) quoteCells.push({ label: '昨收', value: formatPrice(ycloseNum, symbol) });
   if (highNum !== null) {
     quoteCells.push({
       label: '最高',
-      value: formatPrice(highNum),
+      value: formatPrice(highNum, symbol),
       tone: ycloseNum !== null ? toneFromNumber(highNum - ycloseNum) : 'flat',
     });
   }
   if (lowNum !== null) {
     quoteCells.push({
       label: '最低',
-      value: formatPrice(lowNum),
+      value: formatPrice(lowNum, symbol),
       tone: ycloseNum !== null ? toneFromNumber(lowNum - ycloseNum) : 'flat',
     });
   }
@@ -1008,12 +1008,12 @@ function buildTerminalSnapshot({
   if (avgPriceNum !== null && avgPriceNum > 0 && (refPrice === null || Math.abs(avgPriceNum - refPrice) / refPrice < 0.25)) {
     quoteCells.push({
       label: '均价',
-      value: formatPrice(avgPriceNum),
+      value: formatPrice(avgPriceNum, symbol),
       tone: ycloseNum !== null ? toneFromNumber(avgPriceNum - ycloseNum) : 'flat',
     });
   }
-  if (high52 !== null) quoteCells.push({ label: '52周高', value: formatPrice(high52) });
-  if (low52 !== null) quoteCells.push({ label: '52周低', value: formatPrice(low52) });
+  if (high52 !== null) quoteCells.push({ label: '52周高', value: formatPrice(high52, symbol) });
+  if (low52 !== null) quoteCells.push({ label: '52周低', value: formatPrice(low52, symbol) });
 
   const returns = [];
   if (refPrice !== null && klineRows.length >= 2) {
@@ -1131,8 +1131,8 @@ function buildTerminalSnapshot({
 
   return {
     symbol,
-    price: formatPrice(refPrice),
-    change: formatSignedPrice(changeNum),
+    price: formatPrice(refPrice, symbol),
+    change: formatSignedPrice(changeNum, symbol),
     changePct: changePctNum !== null ? formatPct(changePctNum) : '',
     tone: toneFromNumber(changePctNum),
     quoteDate: quoteDate !== '--' ? quoteDate : '',
@@ -1243,7 +1243,7 @@ export function assetWorkspaceModel({
   if (closeNum !== null) {
     quoteMetrics.push({
       label: '最新价',
-      value: formatPrice(closeNum),
+      value: formatPrice(closeNum, symbol),
       tone: toneFromNumber(changePctNum),
     });
   }
@@ -1251,20 +1251,20 @@ export function assetWorkspaceModel({
     quoteMetrics.push({
       label: '涨跌幅',
       value: formatPct(changePctNum),
-      change: formatSignedPrice(changeNum),
+      change: formatSignedPrice(changeNum, symbol),
       tone: toneFromNumber(changePctNum),
     });
   }
   if (openNum !== null || ycloseNum !== null) {
     quoteMetrics.push({
       label: '今开 / 昨收',
-      value: `${formatPrice(openNum)} / ${formatPrice(ycloseNum)}`,
+      value: `${formatPrice(openNum, symbol)} / ${formatPrice(ycloseNum, symbol)}`,
     });
   }
   if (highNum !== null || lowNum !== null) {
     quoteMetrics.push({
       label: '日内区间',
-      value: `${formatPrice(lowNum)} - ${formatPrice(highNum)}`,
+      value: `${formatPrice(lowNum, symbol)} - ${formatPrice(highNum, symbol)}`,
     });
   }
   if (amountNum !== null || volNum !== null) {
@@ -1288,10 +1288,10 @@ export function assetWorkspaceModel({
   }
 
   const windMetrics = [];
-  if (ycloseNum !== null) windMetrics.push({ label: '昨收', value: formatPrice(ycloseNum) });
-  if (openNum !== null) windMetrics.push({ label: '今开', value: formatPrice(openNum) });
-  if (highNum !== null) windMetrics.push({ label: '最高', value: formatPrice(highNum) });
-  if (lowNum !== null) windMetrics.push({ label: '最低', value: formatPrice(lowNum) });
+  if (ycloseNum !== null) windMetrics.push({ label: '昨收', value: formatPrice(ycloseNum, symbol) });
+  if (openNum !== null) windMetrics.push({ label: '今开', value: formatPrice(openNum, symbol) });
+  if (highNum !== null) windMetrics.push({ label: '最高', value: formatPrice(highNum, symbol) });
+  if (lowNum !== null) windMetrics.push({ label: '最低', value: formatPrice(lowNum, symbol) });
   if (volNum !== null) windMetrics.push({ label: '成交量', value: assetVolume(symbol, volNum, quote) });
   if (amountNum !== null) windMetrics.push({ label: '成交额', value: formatAmountYuan(amountNum) });
   if (profile?.EM2016) windMetrics.push({ label: '东财行业', value: safeText(profile.EM2016) });
@@ -1727,20 +1727,20 @@ export function assetWorkspaceModel({
             ].filter(Boolean).join(' · ')
           : undefined,
         market: safeText(w?.market),
-        price: closeVal !== null ? formatPrice(closeVal) : w?.price != null ? safeText(w.price) : undefined,
+        price: closeVal !== null ? formatPrice(closeVal, sym) : w?.price != null ? safeText(w.price) : undefined,
         priceNum: closeVal,
-        change: changeVal !== null ? formatSignedPrice(changeVal) : undefined,
+        change: changeVal !== null ? formatSignedPrice(changeVal, sym) : undefined,
         changeNum: changeVal,
         changePct: changePctVal !== null ? formatPct(changePctVal) : undefined,
         changePctNum: changePctVal,
         amplitude: ampVal !== null ? formatRatioPct(ampVal) : undefined,
         amplitudeNum: ampVal,
-        open: openVal !== null ? formatPrice(openVal) : undefined,
+        open: openVal !== null ? formatPrice(openVal, sym) : undefined,
         openNum: openVal,
-        yclose: ycloseVal !== null ? formatPrice(ycloseVal) : undefined,
-        high: highVal !== null ? formatPrice(highVal) : undefined,
+        yclose: ycloseVal !== null ? formatPrice(ycloseVal, sym) : undefined,
+        high: highVal !== null ? formatPrice(highVal, sym) : undefined,
         highNum: highVal,
-        low: lowVal !== null ? formatPrice(lowVal) : undefined,
+        low: lowVal !== null ? formatPrice(lowVal, sym) : undefined,
         lowNum: lowVal,
         volume: volVal !== null ? assetVolume(sym, volVal, live) : undefined,
         volumeNum: volVal,
@@ -1778,20 +1778,20 @@ export function assetWorkspaceModel({
           {
             symbol: sym,
             name: safeText(live?.['简称'] || live?.name || sym),
-            price: closeVal !== null ? formatPrice(closeVal) : undefined,
+            price: closeVal !== null ? formatPrice(closeVal, sym) : undefined,
             priceNum: closeVal,
-            change: changeVal !== null ? formatSignedPrice(changeVal) : undefined,
+            change: changeVal !== null ? formatSignedPrice(changeVal, sym) : undefined,
             changeNum: changeVal,
             changePct: changePctVal !== null ? formatPct(changePctVal) : undefined,
             changePctNum: changePctVal,
             amplitude: ampVal !== null ? formatRatioPct(ampVal) : undefined,
             amplitudeNum: ampVal,
-            open: openVal !== null ? formatPrice(openVal) : undefined,
+            open: openVal !== null ? formatPrice(openVal, sym) : undefined,
             openNum: openVal,
-            yclose: ycloseVal !== null ? formatPrice(ycloseVal) : undefined,
-            high: highVal !== null ? formatPrice(highVal) : undefined,
+            yclose: ycloseVal !== null ? formatPrice(ycloseVal, sym) : undefined,
+            high: highVal !== null ? formatPrice(highVal, sym) : undefined,
             highNum: highVal,
-            low: lowVal !== null ? formatPrice(lowVal) : undefined,
+            low: lowVal !== null ? formatPrice(lowVal, sym) : undefined,
             lowNum: lowVal,
             volume: volVal !== null ? assetVolume(sym, volVal, live) : undefined,
             volumeNum: volVal,

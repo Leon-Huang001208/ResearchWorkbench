@@ -1,5 +1,7 @@
 # Research Web DataHub
 
+`get_index_constituents` 的 `page` 范围为 1–9999，`page_size` 为 1–500。DSH 在本地检查边界，后端对所有入口再次校验。国金港股指数成分在原始数据通过完整性校验后分页。合法页码超过末页时返回 `empty`，保留总数并标记 `has_more=false`。原始记录达到 3000 条或分页不完整时仍报错。
+
 国金港股公司资料和财报只接受有效普通股。`STATUS=101001000`、`SECURITYTYPE=ORD`、非临时代码且无有效退市日的记录才可关联公司。无合格记录但存在同代码资料时返回 `gjresearch_security_inactive_or_unsupported`。
 
 查询华源港股评分时，`get_quant_portfolios_signals` 接受 `view=ai_scores`、`model=score_hk` 和 `asset=00700.HK`。返回的 `S_INFO_WINDCODE` 为 `0700.HK`。评分查询遇到 MySQL 缺列或缺表时，检查 `data_success=false` 和 `limitations` 中的 `vendor_schema_invalid`，不能当作零分或无记录。未传日期时取表内最新交易日，详见[实测记录](overseas-source-audit.md#华源业绩会与财经日历)。

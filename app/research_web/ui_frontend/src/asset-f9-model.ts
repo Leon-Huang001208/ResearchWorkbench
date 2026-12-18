@@ -862,6 +862,11 @@ export function computeSevenDimensionResonance(dh: F9DataHubSnapshot = {}): F9Re
   };
 }
 
+// The standalone shell build cannot import the UI bridge's asset-format.mjs.
+const hkStockPrice = new Intl.NumberFormat('zh-CN', {
+  minimumFractionDigits: 2, maximumFractionDigits: 3, useGrouping: false,
+});
+
 export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''): F9ViewModel {
   const symbol = String(dh?.symbol || symbolFallback || '').trim();
   const assetType = String(dh?.assetType || 'stock').toLowerCase();
@@ -901,7 +906,8 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
   const priceDecimals = isFundLike && closeNum !== null && Math.abs(closeNum) < 20 ? 4 : 2;
   const fmtAssetPrice = (v: unknown) => {
     const n = toNum(v);
-    return n === null ? '--' : n.toFixed(priceDecimals);
+    if (n === null) return '--';
+    return assetType === 'stock' && /^\d{4,5}\.HK$/i.test(symbol) ? hkStockPrice.format(n) : n.toFixed(priceDecimals);
   };
 
   let high52: number | null = null;
@@ -972,12 +978,12 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
     if (toNum(quote?.['市净率'] ?? quote?.pb) !== null) {
       pushStat('PB', fmtPrice(quote?.['市净率'] ?? quote?.pb));
     }
-    pushStat('今开', fmtPrice(openNum));
-    pushStat('昨收', fmtPrice(ycloseNum));
+    pushStat('今开', fmtAssetPrice(openNum));
+    pushStat('昨收', fmtAssetPrice(ycloseNum));
     pushStat('成交额', fmtAmount(amountNum));
     if (ytdPct !== null) pushStat('今年以来', fmtSigned(ytdPct, '%'), ytdPct > 0 ? 'up' : ytdPct < 0 ? 'down' : 'flat');
-    if (high52 !== null) pushStat('52周高', fmtPrice(high52));
-    if (low52 !== null) pushStat('52周低', fmtPrice(low52));
+    if (high52 !== null) pushStat('52周高', fmtAssetPrice(high52));
+    if (low52 !== null) pushStat('52周低', fmtAssetPrice(low52));
     if (holdersSummary?.top10_pct != null) pushStat('前十持股', fmtPct(holdersSummary.top10_pct));
   } else {
     pushStat(assetType === 'index' ? '最新点位' : '最新价', fmtAssetPrice(closeNum), tone);
@@ -1188,7 +1194,7 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
     assetTypeBadge: ASSET_TYPE_BADGES[assetType] || '',
     name,
     price: fmtAssetPrice(closeNum),
-    change: changeNum !== null ? `${changeNum > 0 ? '+' : ''}${changeNum.toFixed(priceDecimals)}` : '',
+    change: changeNum !== null ? `${changeNum > 0 ? '+' : ''}${fmtAssetPrice(changeNum)}` : '',
     changePct: fmtSigned(changePctNum, '%'),
     tone,
     marketStamp: /\.(HK|US)$/.test(symbol) ? `${marketStampFor(symbol, assetType)} ${quote?.currency || '币种待核'}` : marketStampFor(symbol, assetType),
