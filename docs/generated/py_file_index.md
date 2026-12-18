@@ -15052,6 +15052,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `collections`
 - `core.observability`
 - `io`
 - `lxml`
@@ -15065,7 +15066,7 @@ Imports:
 
 Classes:
 - `OfficeDocument`
-  - methods: __init__, _add, _workbook, _pages, _style, _charts, change, _paragraph, merge_web, refresh, render
+  - methods: __init__, _add, _workbook, _pages, _style, _charts, change, _paragraph, _text_counts, merge_web, refresh, render
 
 Functions:
 - `_number`
