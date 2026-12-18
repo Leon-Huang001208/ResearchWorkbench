@@ -1231,6 +1231,64 @@ def test_unavailable_business_source_has_stable_code(
     assert failure.value.code == expected_code and failure.value.status == 503
 
 
+@pytest.mark.parametrize(
+    "available,status,missing",
+    [
+        ({"600000.SH", "920185.BJ"}, "complete", []),
+        ({"600000.SH"}, "partial", ["920185.BJ"]),
+        (set(), "empty", ["600000.SH", "920185.BJ"]),
+    ],
+)
+def test_mixed_stock_quote_coverage(monkeypatch, available, status, missing):
+    import pandas as pd
+
+    from app.research_web.datahub.contracts import stock_quote_query
+    from app.research_web.datahub.providers_akshare import invoke_public
+
+    def daily(*, symbol, **kwargs):
+        asset = f"{symbol[2:]}.{symbol[:2].upper()}"
+        return pd.DataFrame([{"date": "2026-10-13", "close": 10}] if asset in available else [])
+
+    package = ModuleType("akshare")
+    package.stock_zh_a_daily = daily
+    monkeypatch.setitem(sys.modules, "akshare", package)
+    result = invoke_public(stock_quote_query(["600000.SH", "920185.BJ"]))
+    assert {row["asset"] for row in result.rows} == available
+    assert (result.status, result.missing) == (status, missing)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "rows,status,reason",
+    [
+        ([], "empty", None),
+        ([{"ORG_PROFILE": "公司简介"}], "snapshot", None),
+        ([{"ORG_PROFILE": "公司简介", "SECURITY_CODE": "920185"}], "snapshot", None),
+        ([{"ORG_PROFILE": " "}], "failed", "stock_source_payload_invalid"),
+        ([{"ORG_PROFILE": None}], "failed", "stock_source_payload_invalid"),
+        (
+            [{"ORG_PROFILE": "其他公司", "SECURITY_CODE": "600000"}],
+            "failed",
+            "stock_identity_mismatch",
+        ),
+    ],
+)
+async def test_stock_profile_identity_and_content(rows, status, reason):
+    from app.research_web.datahub.providers_external import fetch
+    from app.research_web.datahub.task_contracts import business_query
+
+    def handle(request):
+        assert request.url.params["code"] == "BJ" + "920185"
+        return httpx.Response(200, json={"jbzl": rows})
+
+    _, query = business_query("get_stock_profile", {"request_id": "bj", "asset": "920185.BJ"})
+    result = await fetch(query, transport=httpx.MockTransport(handle))
+    assert result.status == status
+    assert result.rows == (rows if status == "snapshot" else [])
+    if reason:
+        assert result.limitations == [reason]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "asset,expected",
