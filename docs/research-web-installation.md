@@ -1,6 +1,6 @@
 # Research Web Native / Docker 安装与运行
 
-Mac mini 常驻升级前可用 `./rwb resident status --json` 查看事务状态。`recovery_required` 表示仍有部署日志待处理。若恢复报 `resident_gateway_owner_unverified`，请保留现场并核查网关日志，勿删除归属记录或反复停服。另需通过正式入口的 `/api/server/health` 核验可用性。
+Mac mini 常驻升级前可用 `./rwb resident status --json` 查看事务状态。`recovery_required` 表示仍有部署日志待处理。若恢复报 `resident_gateway_owner_unverified`，请保留现场并核查网关日志，勿删除归属记录或反复停服。跨主机重启后执行 `./rwb resident recover --json` 还原 `resident_snapshot` 时，控制器仅在 `prev_slot` 与 `research-web` 目录属主、非符号链接及 `st_ino` 严格一致的前提下刷新 APFS 变动后的 `st_dev`。另需通过正式入口的 `/api/server/health` 核验可用性。
 
 > **2026-12-18 统一 `rwb` 本地客户端自动安装天软 `cjpy` 与原生文件夹选择器（v2.6.1）**：升级 `app/research_web/multiuser/data_bridge_installer.py`、`data_bridge.py`、`gateway.py` 与 `scripts/rwb_data_bridge.py`：新增鉴权端点 `GET /api/server/data-bridge/cjpy.whl`（附 `X-RWB-Cjpy-SHA256`、`Cache-Control: no-store`、`nosniff`）并在 `manifest` 下发 `cjpy_wheel_filename` / `cjpy_wheel_sha256` / `cjpy_wheel_url`，`install.sh`、`install.ps1` 与 `rwb update` 均自动下载校验 SHA-256 后离线安装 `cjpy`（`pip install --no-index --no-deps`，校验不通过拒绝安装且不阻塞核心连接）；安装器新增 `RWB_HOME_PICK=1` 支持拉起 Windows `FolderBrowserDialog` / macOS Finder 文件夹选择窗（安全落入 `<所选目录>/rwb`，无桌面环境优雅回退默认目录）；网关新增 `POST /api/server/data-bridge/pick-directory`（要求 `v2.6.1+` 客户端，派发 `bridge.prefs.pick_dir` 选择本地研报目录并拒绝符号链接）。本次不新增产品 Python/Node 依赖，`requirements/web.in`、`requirements/web.lock`、`scripts/setup_web.py` 与三公开 Web 安装入口保持不变。
 

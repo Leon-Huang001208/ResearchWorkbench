@@ -4,7 +4,7 @@
 
 内部 DSH 收到 `local_data_bridge_offline` 时可向会话返回该固定错误码。需要本地数据桥的非主租户应先连接本机数据源，再重试查询。
 
-`resident deploy`、`rollback` 和 `recover` 在持有 `admission.lock` 时检查网关子进程，再进入首次停服。预检失败返回 `resident_gateway_owner_unverified`。自动补偿路径不另做这次检查，预检也不能排除进程在检查后退出。
+`resident deploy`、`rollback` 和 `recover` 在持有 `admission.lock` 时检查网关子进程，再进入首次停服。预检失败返回 `resident_gateway_owner_unverified`。自动补偿路径不另做这次检查，预检也不能排除进程在检查后退出。`recover` 还原 `resident_snapshot` 时如遇主机重启导致 APFS `st_dev` 漂移，仅在 `st_ino`、目录类型、非符号链接与 `st_uid` 严格匹配时刷新绑定设备号，避免跨重启恢复死锁。
 
 DSH 的 `get_index_constituents` 接受 `YYYYMMDD` 或 `YYYY-MM-DD` 生效日。该字段仅进入 `arguments`，其他工具的回测截止时间仍要求带时区。
 
