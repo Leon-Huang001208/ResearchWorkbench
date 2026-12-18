@@ -5,7 +5,7 @@
  * `/api/research/data/tools/{tool}/execute` via `datahub-client.mjs`.
  */
 
-import { overseasMarket } from './asset-format.mjs';
+import { comparablePreviousClose, overseasMarket } from './asset-format.mjs';
 import { finite } from './asset-indicators.mjs';
 import { executeDataTool } from './datahub-client.mjs';
 import { safeLog } from './core.mjs';
@@ -230,6 +230,13 @@ export function watchlistSymbol(item) {
   const code = String(item?.asset || item?.symbol || '').trim().toUpperCase();
   if ((item?.asset_type || item?.assetType) !== 'index' && (code === 'NDX' || code === 'US.NDX')) return code;
   return normalizeAssetSymbol(code);
+}
+
+// Mirror _watchlist_asset in asset_workspace.py. Quote aliases are not interchangeable edit keys.
+export function watchlistEditKey(item) {
+  const key = String(item?.asset || item?.storedSymbol || item?.symbol || '').trim().toUpperCase();
+  const type = item?.asset_type || item?.storedAssetType || item?.assetType;
+  return type === 'index' && (key === 'NDX' || key === 'US.NDX') ? 'NDX.GI' : key;
 }
 
 // Projected index rows already carry NDX.GI. Bare non-index keys lack a verified market.
@@ -1817,7 +1824,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     const bars = res.ok ? normalizeKlineRows(res.rows, sym, res.provider) : [];
     const last = bars.at(-1);
     if (!last) return { res, bars, quote: null };
-    const yclose = last.sessionReferenceClose ?? bars.at(-2)?.close ?? null;
+    const yclose = last.sessionReferenceClose ?? comparablePreviousClose(last, bars.at(-2)) ?? null;
     const market = sym.endsWith('.HK') ? 'HK' : 'US';
     const row = res.rows.find((item) => (!item?.asset || item.asset === sym) && (item?.name || item?.['简称']));
     const quote = {

@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .asset_directory import pinyin_abbr
 from .schemas_responses import AssetObservation, AssetObservationList, ErrorEnvelope
 
 router = APIRouter(prefix="/api/research")
@@ -416,7 +417,19 @@ async def watchlists(request: Request):
             -row["updated_at"],
         )
     )
-    return {"items": rows}
+    # Derive search keys only for the response, never for the saved personal list.
+    return {
+        "items": [
+            {
+                **row,
+                "items": [
+                    {**item, "pinyin_abbr": pinyin_abbr(item.get("name") or "")}
+                    for item in row["items"]
+                ],
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.post("/watchlists", status_code=201)

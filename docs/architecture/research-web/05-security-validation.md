@@ -1,5 +1,7 @@
 # 安全边界与验证方法
 
+检查业务工具参数文档时，将 `business_fields` 中每个字段的手册类型与 Schema 的单一类型或 `oneOf` 类型集合比较。允许 `null` 不代表免除工具授权或其他参数约束。
+
 用 `test_secondary_tenant_unconfigured_bridge_is_offline` 检查内部调用无权限时返回 403。已获授权的非主租户缺少必需的数据桥时返回 503 `local_data_bridge_offline`，不调用宿主适配器，也不透出底层异常。
 
 常驻预检发现 PID 缺失、不可访问或进程列表无效时会阻止首次停服。活跃 PID 可能已被复用，不能据此认定进程归属或清除记录。即使记录来自上次开机，进程缺失仍可能阻断切换，只有网关既有的跨开机校验流程可归档符合条件的记录。跨重启 `recover` 刷新 `server/resident.json` 绑定设备号时，严格校验 `lstat()` 非符号链接、`S_ISDIR`、`st_uid == os.getuid()`、`resolve() == absolute()` 且 `st_ino` 严格相等；任一不符均拒绝刷新保持 fail-closed，由 `test_restore_snapshot_refreshes_st_dev_across_reboot_only_when_inode_matches` 回归验证。

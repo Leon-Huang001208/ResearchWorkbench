@@ -1,5 +1,5 @@
-import { formatAssetPrice, overseasMarket } from './asset-format.mjs';
-import { detectAssetType, indexAnnualHistory, lookupCatalogAsset, normalizeAssetSymbol, watchlistNavigationSymbol, watchlistSymbol } from './asset-datahub.mjs';
+import { comparablePreviousClose, formatAssetPrice, overseasMarket } from './asset-format.mjs';
+import { detectAssetType, indexAnnualHistory, lookupCatalogAsset, normalizeAssetSymbol, watchlistNavigationSymbol, watchlistEditKey, watchlistSymbol } from './asset-datahub.mjs';
 import {
   completionStamp,
   orderedProjects,
@@ -1220,7 +1220,7 @@ export function assetWorkspaceModel({
   const researchRows = asArray(dh?.research);
 
   const closeNum = toFiniteNum(quote?.close ?? quote?.price ?? quote?.['收盘']) ?? toFiniteNum(latestBar?.close);
-  const ycloseNum = toFiniteNum(quote?.yclose ?? quote?.prev_close ?? quote?.['昨收']) ?? toFiniteNum(prevBar?.close);
+  const ycloseNum = toFiniteNum(quote?.yclose ?? quote?.prev_close ?? quote?.['昨收']) ?? toFiniteNum(comparablePreviousClose(latestBar, prevBar));
   const openNum = toFiniteNum(quote?.open ?? quote?.['开盘']) ?? toFiniteNum(latestBar?.open);
   const highNum = toFiniteNum(quote?.high ?? quote?.['最高']) ?? toFiniteNum(latestBar?.high);
   const lowNum = toFiniteNum(quote?.low ?? quote?.['最低']) ?? toFiniteNum(latestBar?.low);
@@ -1697,6 +1697,7 @@ export function assetWorkspaceModel({
     activeListName: safeText(assetState.activeListName || lists[0]?.name || ''),
     watchlistItems: rawWatchlistItems.map((w) => {
       const sym = watchlistSymbol(w);
+      const editKey = watchlistEditKey(w);
       const unavailable = sym && !watchlistNavigationSymbol(w);
       const live = sym && !unavailable ? assetDataHubState?.watchlistQuotes?.[sym] || null : null;
       const overseas = overseasMarket(sym);
@@ -1720,6 +1721,9 @@ export function assetWorkspaceModel({
           : null;
       return {
         symbol: safeText(sym || w?.symbol || w?.asset),
+        ...(w?.asset_type || w?.assetType ? { storedAssetType: safeText(w.asset_type || w.assetType) } : {}),
+        ...(editKey !== sym ? { storedSymbol: editKey } : {}),
+        ...(w?.pinyin_abbr ? { pinyinAbbr: safeText(w.pinyin_abbr) } : {}),
         ...(unavailable ? { navigationUnavailable: '缺少市场代码，请搜索完整代码后重新添加' } : {}),
         name: safeText(live?.['简称'] || (live?.name !== sym && live?.name) || w?.name || sym),
         quoteInfo: live && overseas

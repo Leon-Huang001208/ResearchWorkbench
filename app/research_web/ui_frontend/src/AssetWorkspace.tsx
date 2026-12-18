@@ -1,4 +1,4 @@
-import { canonicalSymbol, marketLabel as candidateMarketLabel, overseasIndices, rankCandidates } from './asset-candidates';
+import { canonicalSymbol, filterWatchlistMembers, marketLabel as candidateMarketLabel, overseasIndices, rankCandidates } from './asset-candidates';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Badge, Button, GlassCard, GlassModal, GlassSurface, RefreshButton, StateView, StatusBanner, type Tone } from './components';
 import { StockValuation, type ValuationController } from './StockValuation';
@@ -381,6 +381,9 @@ function reorderListByTarget(
 }
 
 interface WatchlistLiveItem {
+  storedSymbol?: string;
+  storedAssetType?: string;
+  pinyinAbbr?: string;
   navigationUnavailable?: string;
   quoteInfo?: string;
   symbol: string;
@@ -655,7 +658,7 @@ function WatchlistManagerModal({
   const groupItems = activeGroup
     ? liveWatchlist.filter((item) =>
         item.listId ? item.listId === activeGroup.id : item.listName === activeGroup.name,
-      )
+      ).map(item => item.storedSymbol ? { ...item, symbol: item.storedSymbol } : item)
     : [];
   const validSelected = selectedSyms.filter((s) => groupItems.some((item) => item.symbol === s));
 
@@ -1933,18 +1936,19 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
           )
         : [];
     const dedupedWatchlist: WatchlistLiveItem[] = [];
-    const seenSym = new Set<string>();
+    const editKeys = new Map<string, string[]>();
     for (const item of filteredBase) {
-      if (seenSym.has(item.symbol)) continue;
-      seenSym.add(item.symbol);
+      const key = item.storedSymbol || item.symbol;
+      const saved = editKeys.get(item.symbol);
+      if (saved) {
+        if (!saved.includes(key)) saved.push(key);
+        continue;
+      }
+      editKeys.set(item.symbol, [key]);
       dedupedWatchlist.push(item);
     }
     const memberTerm = memberQuery.normalize('NFKC').trim().toUpperCase();
-    const matchingMembers = memberTerm
-      ? dedupedWatchlist.filter(({ symbol, name }) =>
-          [symbol, name].some((value) => value?.normalize('NFKC').toUpperCase().includes(memberTerm)),
-        )
-      : dedupedWatchlist;
+    const matchingMembers = filterWatchlistMembers(dedupedWatchlist, memberTerm);
     const sortKey = sortBy.key;
     const sortedWatchlist =
       sortKey === 'index'
@@ -1972,14 +1976,14 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
     const activePreviewItem =
       sortedWatchlist.find((item) => item.symbol === selectedWlSymbol) || sortedWatchlist[0] || null;
     return {
-      liveWatchlist, groupCounts, isRecentTab, activeWatchlist, dedupedWatchlist,
+      liveWatchlist, groupCounts, isRecentTab, activeWatchlist, dedupedWatchlist, editKeys,
       memberTerm, matchingMembers, sortedWatchlist, activePreviewItem,
     };
   }
 
   if (landing) {
     const {
-      liveWatchlist, groupCounts, isRecentTab, activeWatchlist, dedupedWatchlist,
+      liveWatchlist, groupCounts, isRecentTab, activeWatchlist, dedupedWatchlist, editKeys,
       memberTerm, matchingMembers, sortedWatchlist, activePreviewItem,
     } = landing;
     const activePreviewBars =
@@ -2050,7 +2054,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
     const handleRemoveRow = async (item: WatchlistLiveItem) => {
       if (!onRemoveWatchlistItem) return;
       const lid = item.listId || targetWatchlistId;
-      if (lid) await onRemoveWatchlistItem(lid, item.symbol);
+      if (lid) await onRemoveWatchlistItem(lid, item.storedSymbol || item.symbol);
     };
 
     const ASSET_CLASS_SUBNAV_TABS = [
@@ -2586,6 +2590,10 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                     sortedWatchlist.map((item, idx) => {
                       const isSelected = activePreviewItem?.symbol === item.symbol;
                       const toneCls = item.tone && item.tone !== 'flat' ? ` tone-${item.tone}` : '';
+                      const needsChoice = (editKeys.get(item.symbol)?.length || 0) > 1;
+                      const removeLabel = needsChoice
+                        ? `在板块管理中选择要移除的 ${item.name} 记录`
+                        : `移出自选 ${item.name}${item.storedSymbol ? ` ${item.storedSymbol}` : ''}`;
                       const canDragRow = !memberTerm && !isRecentTab && Boolean(onReorderWatchlistItems) && sortedWatchlist.length > 1;
                       const rowDropCls =
                         dragOverRow?.symbol === item.symbol && dragRowSymbol && dragRowSymbol !== item.symbol
@@ -2633,7 +2641,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                             setDragOverRow(null);
                             if (nextOrder) {
                               if (sortBy.key !== 'index') setSortBy({ key: 'index', dir: 'asc' });
-                              void onReorderWatchlistItems?.(targetWatchlistId, nextOrder);
+                              void onReorderWatchlistItems?.(targetWatchlistId, nextOrder.flatMap(code => editKeys.get(code) || [code]));
                             }
                           }}
                           onDragEnd={() => {
@@ -2674,11 +2682,12 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                                 type="button"
                                 className="asset-wl-del-btn"
                                 data-watchlist-remove={item.symbol}
-                                title={`移出自选 ${item.name}`}
-                                aria-label={`移出自选 ${item.name}`}
+                                title={removeLabel}
+                                aria-label={removeLabel}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  void handleRemoveRow(item);
+                                  if (needsChoice) setManagerOpen(true);
+                                  else void handleRemoveRow(item);
                                 }}
                               >
                                 ×
@@ -3020,10 +3029,20 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
   }
 
   const matchedWatchlistEntries = (watchlistItems as WatchlistLiveItem[]).filter((item) => item.symbol === symbol);
-  const starredListIds = new Set(
-    matchedWatchlistEntries.map((entry) => entry.listId).filter(Boolean) as string[],
-  );
-  const isInWatchlist = matchedWatchlistEntries.length > 0;
+  const starredKeys = new Map<string, string>();
+  const ambiguousGroups = new Set<string>();
+  for (const entry of matchedWatchlistEntries) {
+    if (!entry.listId) continue;
+    if (entry.storedAssetType && entry.storedAssetType !== assetType) {
+      ambiguousGroups.add(entry.listId);
+      continue;
+    }
+    const key = entry.storedSymbol || entry.symbol;
+    const previousKey = starredKeys.get(entry.listId);
+    if (previousKey && previousKey !== key) ambiguousGroups.add(entry.listId);
+    starredKeys.set(entry.listId, key);
+  }
+  const isInWatchlist = starredKeys.size > 0 || matchedWatchlistEntries.some(entry => !entry.listId && (!entry.storedAssetType || entry.storedAssetType === assetType));
   const defaultWatchlistId = watchlists[0]?.id || '';
   const detailGroupCounts = new Map<string, number>();
   for (const item of watchlistItems as WatchlistLiveItem[]) {
@@ -3062,9 +3081,15 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
         {starMenuOpen ? (
           <div className="asset-star-popover" role="menu" aria-label="选择自选板块">
             <div className="asset-star-pop-head">加入自选板块</div>
+            {ambiguousGroups.size > 0 ? (
+              <div className="asset-star-pop-head">同码记录请在「板块管理」按原代码操作</div>
+            ) : null}
             <div className="asset-star-pop-list">
               {watchlists.map((wl) => {
-                const checked = starredListIds.has(wl.id);
+                const key = starredKeys.get(wl.id);
+                const checked = Boolean(key);
+                const needsChoice = ambiguousGroups.has(wl.id);
+                const choiceMessage = '请在自选列表的「板块管理」按原代码操作';
                 const count = detailGroupCounts.get(wl.id) ?? detailGroupCounts.get(wl.name) ?? 0;
                 const busy = starBusyId === wl.id;
                 return (
@@ -3074,12 +3099,13 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                     role="menuitemcheckbox"
                     aria-checked={checked}
                     className={`asset-star-pop-item${checked ? ' is-checked' : ''}`}
-                    disabled={busy}
+                    disabled={busy || needsChoice}
+                    title={needsChoice ? choiceMessage : undefined}
                     onClick={() => {
-                      if (!symbol || busy) return;
+                      if (!symbol || busy || needsChoice) return;
                       setStarBusyId(wl.id);
                       const task = checked
-                        ? onRemoveWatchlistItem?.(wl.id, symbol)
+                        ? onRemoveWatchlistItem?.(wl.id, key || symbol)
                         : onAddWatchlistSymbol?.({
                             watchlistId: wl.id,
                             asset: symbol,
@@ -3307,14 +3333,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                 return <div className="rwb-muted">当前分组暂无标的，可上传或导入自选列表。</div>;
               }
               const q = listFilterQuery.normalize('NFKC').trim().toUpperCase();
-              const filteredItems = q
-                ? watchlistItems.filter(
-                    (item) =>
-                      canonicalSymbol(item.symbol) === canonicalSymbol(q) ||
-                      item.symbol.toUpperCase().includes(q) ||
-                      (item.name || '').toUpperCase().includes(q),
-                  )
-                : watchlistItems;
+              const filteredItems = filterWatchlistMembers(watchlistItems, q);
               if (!filteredItems.length) {
                 return (
                   <div className="asset-wl-filter-empty" role="status">

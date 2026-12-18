@@ -5,7 +5,7 @@
  * financials, profile, fundFlow, margin, news, announcements).
  */
 
-import { formatAssetPrice, hasFinancialPair, overseasMarket, overseasQuoteInfo, reportCurrency } from './asset-format.mjs';
+import { comparablePreviousClose, formatAssetPrice, hasFinancialPair, overseasMarket, overseasQuoteInfo, reportCurrency } from './asset-format.mjs';
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -271,7 +271,7 @@ export function buildWindRailViewModel({
     toNum(ob?.yclose) ??
     toNum(quote?.yclose ?? quote?.prev_close ?? quote?.['昨收']) ??
     toNum(ext?.yclose) ??
-    toNum(prevBar?.close);
+    toNum(comparablePreviousClose(latestBar, prevBar));
   const open = toNum(quote?.open ?? quote?.['开盘']) ?? toNum(latestBar?.open);
   const high = toNum(quote?.high ?? quote?.['最高']) ?? toNum(latestBar?.high);
   const low = toNum(quote?.low ?? quote?.['最低']) ?? toNum(latestBar?.low);
@@ -886,7 +886,12 @@ function renderDualCapitalCardHtml(vm) {
   return `<div class="rwb-wr-dual-cap"><div class="rwb-wr-sec-head"><span>资金与两融</span><button type="button" class="rwb-wr-link" data-rwb-rail-f9-tab="capital">F9 ↗</button></div>${renderKvHtml(vm.capitalKv)}${barsHtml}</div>`;
 }
 
+function unavailableIntelHtml(dual) {
+  return `<div class="${dual ? 'rwb-wr-dual-intel' : 'rwb-wr-mini-list'}"><div class="rwb-wr-sec-head"><span>公告与快讯</span></div><div class="rwb-wr-empty">该市场暂未接入此专题</div></div>`;
+}
+
 function renderDualIntelCardHtml(vm) {
+  if (overseasMarket(vm.symbol)) return unavailableIntelHtml(true);
   const items = vm.intelRows.slice(0, 6);
   const rowsHtml = items.length
     ? items
@@ -947,7 +952,7 @@ function renderBasicPaneHtml(vm, isDual) {
         )
         .join('')}</div>${renderKvHtml(vm.valuationCellsSingle)}${renderRange52Html(vm.range52)}`;
   const intelHtml = isDual ? renderDualIntelCardHtml(vm) : '';
-  return `${returnsHtml}${renderFinancialsHtml(vm, isDual)}${renderConsensusHtml(vm.consensus)}${renderProfileHtml(vm.profileRows, isDual, vm.profileDesc)}${intelHtml}`;
+  return `${returnsHtml}${renderFinancialsHtml(vm, isDual)}${overseasMarket(vm.symbol) ? '' : renderConsensusHtml(vm.consensus)}${renderProfileHtml(vm.profileRows, isDual, vm.profileDesc)}${intelHtml}`;
 }
 
 function renderCapitalPaneHtml(vm, loadingTab) {
@@ -967,6 +972,7 @@ function renderCapitalPaneHtml(vm, loadingTab) {
 }
 
 function renderNewsPaneHtml(vm, loadingTab) {
+  if (overseasMarket(vm.symbol)) return unavailableIntelHtml(false);
   if (loadingTab === 'news' && !vm.intelRows.length) {
     return `<div class="rwb-wr-mini-list"><div class="rwb-wr-sec-head"><span>个股公告与快讯</span><button type="button" class="rwb-wr-link" data-rwb-rail-f9-tab="news">更多 ↗</button></div><div class="rwb-inline-skel-rows rwb-wr-skel" role="status" aria-label="正在加载个股快讯与公告"><span class="rwb-skel-bar" style="width:94%"></span><span class="rwb-skel-bar" style="width:78%"></span><span class="rwb-skel-bar" style="width:86%"></span></div></div>`;
   }

@@ -1,3 +1,4 @@
+import { barCurrency, hasMixedCurrencies } from './asset-format.mjs';
 import { estimateChips } from './asset-chips.mjs';
 // Deterministic AlphaFoundry calculations. No browser globals or supplier calls.
 export const MA_PERIODS = [5, 10, 20, 60, 120, 250];
@@ -33,10 +34,14 @@ function parseDate(raw, timestamp = false) {
  */
 export function calculateIndicators(normalized) {
   let segment = []; let gains = []; let losses = []; let ema12 = null; let ema26 = null; let signal = null; let k = null; let d = null;
+  let segmentCurrency = '';
   const bars = normalized.map((input, index) => {
     const bar = { ...input, gapDays: index ? input.ordinal - normalized[index - 1].ordinal : 0 };
     const complete = bar.validOHLC && !bar.gap;
-    if (!complete) { segment = []; gains = []; losses = []; ema12 = ema26 = signal = k = d = null; }
+    const currency = barCurrency(bar);
+    if (complete && currency && segmentCurrency && currency !== segmentCurrency) bar.currencyBreak = true;
+    segmentCurrency = complete ? currency || segmentCurrency : '';
+    if (!complete || bar.currencyBreak) { segment = []; gains = []; losses = []; ema12 = ema26 = signal = k = d = null; }
     const previous = segment.at(-1);
     if (complete) {
       segment.push(bar);
@@ -75,6 +80,7 @@ export function enrichMarketBars(rows = [], {timestamp = false} = {}) {
     const date = parseDate([row.date, row.trade_date, row.datetime, row.time, row['时间']].find(v => v !== null && v !== undefined && String(v).trim()), timestamp);
     if (!date) { diagnostics.invalidDates++; continue; }
     const bar = { ...date, asset: row.asset, open: read(row, ['open', '开盘'], true), high: read(row, ['high', '最高'], true), low: read(row, ['low', '最低'], true), close: read(row, ['close', '收盘', 'price', 'last'], true), volume: read(row, ['volume', 'vol', '成交量']), amount: read(row, ['amount', 'turnover', '成交额']), turnover_rate_pct: read(row, ['turnover_rate_pct', 'turnover_rate', '换手率']), vwap: read(row, ['vwap', 'avg_price', 'average_price'], true), gap: row.gap === true || row.missing === true };
+    if (row.currency) bar.currency = row.currency;
     const reference = read(row, ['sessionReferenceClose'], true);
     if (reference !== null) bar.sessionReferenceClose = reference;
     bar.validOHLC = validOHLC(bar);
@@ -108,6 +114,13 @@ export function aggregateMarketBars(bars, period = 'day') {
     // Daily turnover rates need a verified period share-base contract. The
     // final-day rate cannot describe the aggregate and therefore stays unknown.
     const result = { date: last.date, ordinal: last.ordinal, source_start_date: first.date, source_end_date: last.date, open: first.open, close: last.close, high: complete ? Math.max(...group.map(b => b.high)) : null, low: complete ? Math.min(...group.map(b => b.low)) : null, volume: sum('volume'), amount: sum('amount'), turnover_rate_pct: null, vwap: null, gap: !complete, validOHLC: complete };
+    if (hasMixedCurrencies(group)) {
+      // The last close is dated, but no single currency describes the whole candle.
+      return { ...result, mixedCurrency: true, closeCurrency: last.currency, open: null,
+        high: null, low: null, amount: null, gap: true, validOHLC: false };
+    }
+    const currency = barCurrency(group.find(bar => barCurrency(bar)));
+    if (currency) result.currency = currency;
     return result;
   });
   const result = calculateIndicators(aggregated); Object.defineProperty(result, 'diagnostics', { value: bars.diagnostics || {} }); return result;

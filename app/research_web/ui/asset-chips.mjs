@@ -1,3 +1,5 @@
+import { hasMixedCurrencies } from './asset-format.mjs';
+
 /** Own turnover-decay estimate. Wind observations guide controls, not a claim of vendor equivalence. */
 export const CHIP_MODEL_VERSION = 'rwb-chip-turnover-1';
 export const CHIP_DEFAULTS = Object.freeze({
@@ -87,6 +89,7 @@ export function estimateChips(source, options = {}, buckets = 180, { partialWind
   try { settings = normalizeChipSettings(options); } catch { return unavailable('chip_settings_invalid'); }
   if (!Array.isArray(source) || source.length < 5) return unavailable('chip_history_short', source);
   if (!Number.isSafeInteger(buckets) || buckets < 2 || buckets > 2048) return unavailable('chip_buckets_invalid', source);
+  if (hasMixedCurrencies(source)) return unavailable('chip_input_invalid', source);
   const asset = source[0]?.asset;
   for (let i = 0; i < source.length; i++) {
     const b = source[i];

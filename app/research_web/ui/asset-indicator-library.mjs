@@ -122,7 +122,13 @@ export function calculatePanelIndicators(input,provided={}) {
   put(output,'volume','volume',output.map(row=>finite(row.volume)!==null&&finite(row.volume)>=0?finite(row.volume):null));
   for(const [name,period] of [['volShort',settings.volume.short],['volLong',settings.volume.long]])put(output,'volume',name,rolling(output.map(row=>row.gap||finite(row.volume)===null||finite(row.volume)<0?null:finite(row.volume)),period));
   const segments=[];let segment=[];
-  for(const row of output){if(!row.validOHLC||row.gap){if(segment.length)segments.push(segment);segment=[];}else segment.push(row);}
+  for (const row of output) {
+    if (!row.validOHLC || row.gap || row.currencyBreak) {
+      if (segment.length) segments.push(segment);
+      segment = [];
+    }
+    if (row.validOHLC && !row.gap) segment.push(row);
+  }
   if(segment.length)segments.push(segment);
   for(const rows of segments) {
     const closes=rows.map(row=>row.close); const highs=rows.map(row=>row.high); const lows=rows.map(row=>row.low);
