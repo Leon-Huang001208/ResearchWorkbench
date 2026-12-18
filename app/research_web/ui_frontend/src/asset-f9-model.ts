@@ -534,12 +534,12 @@ function validDay(raw: unknown): string {
 function overseasStamp(dh: F9DataHubSnapshot, market: string, hasPrice: boolean) {
   const { quote, quoteMeta, profile } = dh;
   const retired = dh.assetType === 'index' && [profile, quote].find(row => row?.discontinued === true || row?.status === 'discontinued');
-  if (retired) return { retired: true, date: '', status: `已停编 ${validDay(retired.end_date) || '日期待核'}` };
-  if (!hasPrice) return { date: '', status: '' };
+  if (!hasPrice && !retired) return { date: '', status: '', session: '' };
   const priced = (quote?.['最新价'] ?? quote?.close ?? quote?.price) != null;
   const daily = quote?.frequency === 'daily' || quoteMeta?.frequency === 'daily' || !priced;
   const raw = quote?.quote_trade_date || quote?.trade_date || quote?.date || quote?.['时间'] || (!priced && dh.klineRows?.at(-1)?.date);
-  let date = validDay(raw);
+  let session = validDay(raw);
+  let date = session;
   // Only a row timestamp belongs to this instrument. The envelope can cover multiple sessions.
   const time = quote?.as_of || raw;
   if (!daily && typeof time === 'string' && /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/.test(time) && validDay(time.slice(0, 10)) && Number.isFinite(Date.parse(time))) {
@@ -547,12 +547,43 @@ function overseasStamp(dh: F9DataHubSnapshot, market: string, hasPrice: boolean)
     const local = new Intl.DateTimeFormat('sv-SE', {
       timeZone: hk ? 'Asia/Hong_Kong' : 'America/New_York', dateStyle: 'short', timeStyle: 'short',
     }).format(Date.parse(time));
-    if (!date || local.startsWith(date)) date = `${local} ${hk ? '香港' : '美东'}`;
+    if (!session || local.startsWith(session)) {
+      session = local.slice(0, 10);
+      date = `${local} ${hk ? '香港' : '美东'}`;
+    }
   }
+  if (retired) return { retired: true, date: '', session, status: `已停编 ${validDay(retired.end_date) || '日期待核'}` };
   const delay = quote?.delay_minutes ?? quoteMeta?.delay_minutes;
   const known = (typeof delay === 'number' || typeof delay === 'string') && /^\d+(?:\.\d+)?$/.test(String(delay).trim()) && Number.isFinite(Number(delay));
   const status = daily ? '日线非实时' : known ? `延迟 ${Number(delay)} 分钟` : '延迟未知';
-  return { date: date || '时间待核', status };
+  return { date: date || '时间待核', session, status };
+}
+
+// Keep the standalone shell in sync with asset-format.mjs. An empty session
+// means the priced index quote has no usable trading day, not the last bar.
+function quoteBarContext(bars: NonNullable<F9DataHubSnapshot['klineRows']>, quote: F9DataHubSnapshot['quote'], session: string | null) {
+  let latestBar = bars.at(-1);
+  let previous = bars.at(-2);
+  const independent = session !== null;
+  if (independent) {
+    latestBar = previous = undefined;
+    for (let i = bars.length - 1; session && i >= 0; i--) {
+      const bar = bars[i];
+      if (bar.date === session) latestBar = bar;
+      if (bar.date < session) { previous = bar; break; }
+    }
+  }
+  const currency = (row: F9DataHubSnapshot['quote']) => String(row?.currency || '').trim().toUpperCase();
+  const current = independent ? currency(quote) : '';
+  const same = currency(latestBar);
+  const prior = currency(previous);
+  if (independent && (quote?.mixedCurrency || latestBar?.mixedCurrency || (current && same && current !== same))) {
+    return { latestBar: undefined, priorClose: null };
+  }
+  const supplied = (quote?.change ?? quote?.change_pct ?? quote?.pct_chg ?? quote?.['涨跌额'] ?? quote?.['涨跌幅']) != null;
+  const blocked = latestBar?.currencyBreak || latestBar?.mixedCurrency || previous?.mixedCurrency
+    || (independent && (quote?.currencyBreak || supplied)) || (prior && (current || same) && prior !== (current || same));
+  return { latestBar, priorClose: blocked ? null : previous?.close };
 }
 
 function marketStampFor(symbol: string, assetType = 'stock'): string {
@@ -917,13 +948,15 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
   const fundHoldings = Array.isArray(dh?.fundHoldings) ? dh.fundHoldings : [];
   const fundDistributions = Array.isArray(dh?.fundDistributions) ? dh.fundDistributions : [];
 
-  const latestBar = klineRows.length ? klineRows[klineRows.length - 1] : null;
-  const prevBar = klineRows.length > 1 ? klineRows[klineRows.length - 2] : null;
-  const closeNum = toNum(quote?.['最新价'] ?? quote?.close ?? quote?.price ?? latestBar?.close);
-  const currency = String(latestBar?.currency || '').trim().toUpperCase();
-  const priorCurrency = String(prevBar?.currency || '').trim().toUpperCase();
-  const priorClose = currency && priorCurrency && currency !== priorCurrency ? null : prevBar?.close;
-  const ycloseNum = toNum(quote?.['昨收'] ?? quote?.yclose ?? quote?.prev_close ?? priorClose);
+  const market = marketStampFor(symbol, assetType);
+  const overseas = (assetType === 'stock' && /\.(HK|US)$/i.test(symbol)) || market === 'HK INDEX' || market === 'US INDEX';
+  const quotePrice = quote?.['最新价'] ?? quote?.close ?? quote?.price;
+  const closeNum = toNum(quotePrice ?? klineRows.at(-1)?.close);
+  const stamp = overseas ? overseasStamp(dh, market, closeNum !== null) : null;
+  const quoteDate = stamp?.date ?? fmtDate(quote?.['时间'] || quote?.date || dh?.quoteMeta?.asOf || klineRows.at(-1)?.date);
+  const session = stamp && assetType === 'index' && quotePrice != null ? stamp.session : null;
+  const { latestBar, priorClose } = quoteBarContext(klineRows, quote, session);
+  const ycloseNum = toNum(quote?.['昨收'] ?? quote?.yclose ?? quote?.prev_close ?? quote?.previous_close ?? priorClose);
   const openNum = toNum(quote?.['今开'] ?? quote?.open ?? latestBar?.open);
   const amountNum = toNum(quote?.['成交额'] ?? quote?.amount ?? latestBar?.amount);
   const changeNum = closeNum !== null && ycloseNum !== null ? closeNum - ycloseNum : toNum(quote?.['涨跌额'] ?? quote?.change);
@@ -932,16 +965,11 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
       ? toNum(quote?.change_pct ?? latestBar?.daily_change_pct)
       : closeNum !== null && ycloseNum !== null && ycloseNum > 0
         ? ((closeNum - ycloseNum) / ycloseNum) * 100
-        : toNum(quote?.['涨跌幅'] ?? quote?.change_pct);
+        : toNum(quote?.['涨跌幅'] ?? quote?.change_pct ?? quote?.pct_chg);
 
   const rawName = quote?.['简称'] || quote?.name || profile?.SECURITY_NAME_ABBR || profile?.ORG_NAME || symbol || ASSET_TYPE_BADGES[assetType] || '个股';
   // Exchange words can be part of an official index name (NASDAQ OMX, NYSE…).
   const name = assetType === 'index' ? String(rawName).trim() : cleanSecurityName(rawName);
-  const market = marketStampFor(symbol, assetType);
-  const overseas = (assetType === 'stock' && /\.(HK|US)$/i.test(symbol)) || market === 'HK INDEX' || market === 'US INDEX';
-  const stamp = overseas ? overseasStamp(dh, market, closeNum !== null) : null;
-  const quoteDate = stamp?.date ?? fmtDate(quote?.['时间'] || quote?.date || dh?.quoteMeta?.asOf || latestBar?.date);
-  const quotePrice = quote?.['最新价'] ?? quote?.close ?? quote?.price;
   const provider = [dh?.quoteMeta?.provider, quotePrice == null ? dh?.klineMeta?.provider : undefined]
     .find(value => typeof value === 'string' && value.trim() && !value.includes('://'))?.trim();
   const tone: 'up' | 'down' | 'flat' = changePctNum === null ? 'flat' : changePctNum > 0 ? 'up' : changePctNum < 0 ? 'down' : 'flat';

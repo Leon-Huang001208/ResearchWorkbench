@@ -1,4 +1,4 @@
-import { comparablePreviousClose, formatAssetPrice, overseasMarket } from './asset-format.mjs';
+import { quoteBarContext, formatAssetPrice, overseasMarket } from './asset-format.mjs';
 import { detectAssetType, indexAnnualHistory, lookupCatalogAsset, normalizeAssetSymbol, watchlistNavigationSymbol, watchlistEditKey, watchlistSymbol } from './asset-datahub.mjs';
 import {
   completionStamp,
@@ -1205,10 +1205,7 @@ export function assetWorkspaceModel({
   const quote = dh?.quote || null;
   const profile = dh?.profile || null;
   const klineRows = asArray(dh?.klineRows);
-  const indexQuote = assetType === 'index' && overseasMarket(symbol) && quote;
-  const sessionDate = indexQuote && String(quote.date || '').slice(0, 10);
-  const latestBar = indexQuote ? klineRows.findLast(bar => bar.date === sessionDate) : klineRows.at(-1);
-  const prevBar = indexQuote ? klineRows.findLast(bar => bar.date < sessionDate) : klineRows.at(-2);
+  const { latestBar, priorClose, sessionDate } = quoteBarContext(symbol, assetType, quote, klineRows);
   const financials = asArray(dh?.financials);
   const latestFin = financials[0] || null;
   const marginRows = asArray(dh?.margin);
@@ -1220,7 +1217,7 @@ export function assetWorkspaceModel({
   const researchRows = asArray(dh?.research);
 
   const closeNum = toFiniteNum(quote?.close ?? quote?.price ?? quote?.['收盘']) ?? toFiniteNum(latestBar?.close);
-  const ycloseNum = toFiniteNum(quote?.yclose ?? quote?.prev_close ?? quote?.['昨收']) ?? toFiniteNum(comparablePreviousClose(latestBar, prevBar));
+  const ycloseNum = toFiniteNum(quote?.yclose ?? quote?.prev_close ?? quote?.previous_close ?? quote?.['昨收']) ?? toFiniteNum(priorClose);
   const openNum = toFiniteNum(quote?.open ?? quote?.['开盘']) ?? toFiniteNum(latestBar?.open);
   const highNum = toFiniteNum(quote?.high ?? quote?.['最高']) ?? toFiniteNum(latestBar?.high);
   const lowNum = toFiniteNum(quote?.low ?? quote?.['最低']) ?? toFiniteNum(latestBar?.low);
@@ -1308,7 +1305,7 @@ export function assetWorkspaceModel({
   if (latestFin && toFiniteNum(latestFin.WEIGHTAVG_ROE) !== null) {
     windMetrics.push({ label: '加权 ROE', value: formatRatioPct(latestFin.WEIGHTAVG_ROE) });
   }
-  const quoteDate = formatDateText(quote?.['时间'] || quote?.date || dh?.quoteMeta?.asOf || latestBar?.date);
+  const quoteDate = formatDateText(sessionDate ?? (quote?.['时间'] || quote?.date || dh?.quoteMeta?.asOf || latestBar?.date));
   if (quoteDate !== '--') windMetrics.push({ label: '行情日期', value: quoteDate });
 
   const terminalSnapshot = buildTerminalSnapshot({

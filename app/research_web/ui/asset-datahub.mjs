@@ -5,7 +5,7 @@
  * `/api/research/data/tools/{tool}/execute` via `datahub-client.mjs`.
  */
 
-import { comparablePreviousClose, exchangeDay, overseasMarket } from './asset-format.mjs';
+import { comparablePreviousClose, exchangeDay, hasMixedCurrencies, overseasMarket } from './asset-format.mjs';
 import { finite } from './asset-indicators.mjs';
 import { executeDataTool } from './datahub-client.mjs';
 import { safeLog } from './core.mjs';
@@ -385,9 +385,17 @@ function indexSessionFields(symbol, row) {
   if (!market) return {};
   const date = exchangeDay(market, row.quote_trade_date || row.trade_date || row.as_of);
   if (!date) return {};
-  const bar = row.partial_daily_bar?.date === date ? row.partial_daily_bar : row;
-  if (bar.date !== date || !matchesIndexBar(symbol, bar)) return {};
-  return { open: toNum(bar.open), high: toNum(bar.high), low: toNum(bar.low), volume: toNum(bar.volume) };
+  const partial = row.partial_daily_bar;
+  const bar = partial?.date === date && matchesIndexBar(symbol, partial) && !hasMixedCurrencies([row, partial]) ? partial : null;
+  const own = (!row.date || row.date === date) && !row.mixedCurrency ? row : null;
+  const fields = {};
+  for (const key of ['open', 'high', 'low', 'volume', 'amount']) {
+    const value = toNum(own?.[key]) ?? toNum(bar?.[key]);
+    if (value !== null) fields[key] = value;
+  }
+  if (row.currencyBreak || bar?.currencyBreak) fields.currencyBreak = true;
+  if (row.mixedCurrency) fields.mixedCurrency = true;
+  return fields;
 }
 
 const isIdentityOnlyIndex = (symbol) => symbol.endsWith('.GI') || /^HSI\d{5}V\d{2}\.HI$/.test(symbol);
@@ -438,6 +446,8 @@ export function normalizeKlineRows(rawRows = [], symbol = '', provider = null) {
       volume,
       ...(reference > 0 ? { sessionReferenceClose: reference } : {}),
       ...(row.currency ? { currency: row.currency } : {}),
+      ...(row.currencyBreak ? { currencyBreak: true } : {}),
+      ...(row.mixedCurrency ? { mixedCurrency: true } : {}),
       ...(amount !== null ? { amount, turnover: amount } : {}),
       ...(row.turnover_rate_pct != null ? { turnover_rate_pct: toNum(row.turnover_rate_pct) } : {}),
     });
@@ -1545,7 +1555,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
                 price: match.price,
                 yclose: match.previous_close ?? (toNum(match.price) !== null && toNum(match.change) !== null ? toNum(match.price) - toNum(match.change) : null),
                 change: match.change,
-                change_pct: match.change_pct,
+                change_pct: match.change_pct ?? match.pct_chg,
                 date: exchangeDay(overseas, match.quote_trade_date || match.trade_date || match.as_of),
                 ...(overseas ? { as_of: match.as_of, delay_minutes: match.delay_minutes } : {}),
                 market: match.market || catalogHit?.exchange || '',

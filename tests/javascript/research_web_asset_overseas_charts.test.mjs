@@ -517,6 +517,72 @@ test('index daily fallback keeps last currency and suppresses cross-currency ter
   }
 });
 
+test('independent overseas index quotes select compatible same-day fields and strictly earlier reference prices', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const symbol = 'HSCI.HI';
+  const route = { page: 'assets', asset: symbol, assetType: 'index' };
+  const bridge = createAssetPageBridge({ api: {}, root: { querySelector: () => null }, getState: () => ({ route }), render() {}, safeLog() {} });
+  let current;
+  const configure = bridge.assetChart.configure;
+  bridge.assetChart.configure = (rows, key, metadata, prefs) => {
+    current = metadata.currentQuote;
+    return configure(rows, key, metadata, prefs);
+  };
+  const bars = [{ date: '2026-12-16', close: 8, currency: 'HKD', open: 7 },
+    { date: '2026-12-17', close: 10, currency: 'HKD', open: 9, high: 11, low: 8, volume: 100, amount: 900 }];
+  for (const [fields, previous, pct, open, overrides] of [
+    [{ currency: 'CNY' }, null, '', null], [{}, 10, '+20.00%', null],
+    [{ date: '2026-12-17' }, 8, '+50.00%', 9], [{ date: '2026-12-16' }, null, '', 7],
+    [{ date: '' }, null, '', null], [{ date: '2026-02-29' }, null, '', null],
+    [{ date: '2026-12-17', currency: 'CNY' }, null, '', null],
+    [{ date: '2026-12-17' }, null, '', 9, { currencyBreak: true }],
+    [{ date: '2026-12-17' }, null, '', null, { mixedCurrency: true }],
+    [{ currency: 'CNY', yclose: 6, open: 5 }, 6, '+100.00%', 5],
+    [{ change: 3, change_pct: 33.33 }, null, '+33.33%', null],
+    [{ pct_chg: 5 }, null, '+5.00%', null],
+    [{ date: '2026-12-17', discontinued: true, end_date: '2026-12-19' }, 8, '+50.00%', 9],
+  ]) {
+    const quote = { price: 12, date: '2026-12-18', currency: 'HKD', ...fields };
+    const dh = { symbol, assetType: 'index', quote, klineRows: overrides ? [bars[0], { ...bars[1], ...overrides }] : bars };
+    bridge.assetDataHub.state.data = dh;
+    bridge.configureTerminal();
+    assert.deepEqual([current.yclose, current.open], [previous, open], JSON.stringify(fields));
+    assert.deepEqual([current.high, current.low, current.volume, current.amount], open === 9 ? [11, 8, 100, 900] : [null, null, null, null]);
+    const model = buildF9ViewModel(bridge.getF9Props().snapshot);
+    assert.equal(model.changePct, pct);
+    assert.equal(model.keyStats.find(x => x.label === '今开')?.value, open?.toFixed(2));
+    const { terminalSnapshot } = assetWorkspaceModel({ section: 'assets', route, assetDataHubState: { data: dh } });
+    assert.equal(terminalSnapshot.changePct, pct);
+    assert.equal(terminalSnapshot.quoteCells.find(x => x.label === '昨收')?.value, previous?.toFixed(2));
+  }
+});
+
+test('mainland stock quotes retain the existing final-bar fallback', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const symbol = '600519.SH';
+  const dh = { symbol, assetType: 'stock', quote: { price: 12, date: '2026-12-18', currency: 'CNY' },
+    klineRows: [{ date: '2026-12-16', close: 8 }, { date: '2026-12-17', close: 10, open: 9 }] };
+  const { terminalSnapshot } = assetWorkspaceModel({ section: 'assets', route: { asset: symbol, assetType: 'stock' }, assetDataHubState: { data: dh } });
+  assert.equal(terminalSnapshot.changePct, '+50.00%');
+  assert.equal(buildF9ViewModel(dh).changePct, '+50.00%');
+});
+
+test('an index intraday bar cannot overwrite a quote in a different currency', async () => {
+  const asset = 'HSCI.HI';
+  for (const currency of ['HKD', 'CNY']) {
+    const row = { asset, price: 12, currency: 'CNY', quote_trade_date: '2026-12-18', previous_close: 6, amount: 1350,
+      partial_daily_bar: { asset, date: '2026-12-18', currency, open: 9, high: 11, low: 8, volume: 100 } };
+    const hub = createAssetDataHubController({ api: { request: async path => ({
+      provider: 'global_indices', status: 'complete', rows: path.includes('get_index_quote') ? [row] : [],
+    }) } });
+    await hub.activate({ asset, assetType: 'index' });
+    const { quote } = hub.state.data;
+    assert.equal(quote.yclose, 6);
+    assert.equal(quote.amount, 1350);
+    assert.deepEqual([quote.open, quote.high, quote.low, quote.volume], currency === 'CNY' ? [9, 11, 8, 100] : Array(4).fill(undefined));
+  }
+});
+
 test('global index daily fallback identifies its own provider and trade date', async () => {
   const hub = createAssetDataHubController({ api: { request: async path => ({
     provider: 'global_indices', status: 'complete', as_of: '2026-12-18',

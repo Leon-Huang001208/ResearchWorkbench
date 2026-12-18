@@ -1354,7 +1354,7 @@ test('F5 and F9 keep mixed-currency index changes blank and separate quote and d
     const symbol = 'HSCI.HI';
     const assetType = 'index';
     for (const currency of ['CNY', 'HKD']) {
-      const snapshot = { symbol, assetType, quote: { close: 12, currency },
+      const snapshot = { symbol, assetType, quote: { close: 12, currency, date: '2026-12-17' },
         klineRows: [{ date: '2026-12-16', close: 8, currency: 'HKD' }, { date: '2026-12-17', close: 12, currency }],
         quoteMeta: { provider: ' ' }, klineMeta: { provider: 'other_feed' } };
       for (const mode of ['f5', 'f9']) {
@@ -1362,6 +1362,32 @@ test('F5 and F9 keep mixed-currency index changes blank and separate quote and d
         await flush();
         assert.equal(container.querySelector('.rwb-f9-delta')?.textContent, currency === 'HKD' ? '+4.00 +50.00%' : undefined);
         assert.doesNotMatch(container.textContent, /other_feed/);
+      }
+    }
+  });
+});
+
+test('F5 and F9 reference the quote session even when the daily series ends earlier or later', async t => {
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    const assetType = 'index';
+    const klineRows = [8, 10, 15].map((close, i) => ({ close, currency: 'HKD', date: `2026-12-${16 + i}` }));
+    for (const [symbol, date, currency, extra, expected] of [
+      ['HSCI.HI', '2026-12-19', 'HKD', {}, '-3.00 -20.00%'],
+      ['HSCI.HI', '2026-12-19', 'CNY', {}, undefined],
+      ['HSCI.HI', '2026-12-17', 'HKD', {}, '+4.00 +50.00%'],
+      ['HSCI.HI', '2026-12-17', 'CNY', {}, undefined],
+      ['HSCI.HI', '', 'HKD', {}, undefined],
+      ['HSCI.HI', '', 'CNY', { yclose: 6 }, '+6.00 +100.00%'],
+      ['HSCI.HI', '2026-12-17', 'HKD', { change: 3, change_pct: 33.33 }, '+3.00 +33.33%'],
+      ['HSCI.HI', '2026-12-19', 'HKD', { pct_chg: 5 }, '+5.00%'],
+      ['HSCI.HI', '2026-12-17', 'HKD', { discontinued: true, end_date: '2026-12-19' }, '+4.00 +50.00%'],
+      ['000001.SH', '2026-12-19', 'CNY', {}, '+2.00 +20.00%'],
+    ]) {
+      const snapshot = { symbol, assetType, quote: { price: 12, currency, date, ...extra }, klineRows };
+      for (const mode of ['f5', 'f9']) {
+        handle.render({ children: h(shell.AssetF9View, { symbol, assetType, mode, snapshot }) });
+        await flush();
+        assert.equal(container.querySelector('.rwb-f9-delta')?.textContent.trim(), expected, `${mode} ${symbol} ${date} ${currency}`);
       }
     }
   });

@@ -82,6 +82,26 @@ export function exchangeDay(market, value) {
     : raw.slice(0, 10);
 }
 
+// Normalized daily rows are sorted ascending. An independent quote need not
+// describe the last closed bar, and a missing session is not today's session.
+export function quoteBarContext(symbol, assetType, quote, bars) {
+  const market = assetType === 'index' && overseasMarket(symbol);
+  if (!market || (quote?.price ?? quote?.close ?? quote?.['最新价']) == null) {
+    const latestBar = bars.at(-1);
+    return { latestBar, priorClose: comparablePreviousClose(latestBar, bars.at(-2)) };
+  }
+  const day = exchangeDay(market, quote.quote_trade_date || quote.trade_date || quote.date || quote['时间'] || quote.as_of);
+  const sessionDate = /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day))
+    && new Date(day).toISOString().startsWith(day) ? day : '';
+  const same = sessionDate ? bars.findLast(bar => bar.date === sessionDate) : null;
+  const previous = sessionDate ? bars.findLast(bar => bar.date < sessionDate) : null;
+  const latestBar = hasMixedCurrencies([quote, same]) ? null : same;
+  const supplied = (quote.change ?? quote.change_pct ?? quote.pct_chg ?? quote['涨跌额'] ?? quote['涨跌幅']) != null;
+  const priorClose = supplied || quote.currencyBreak || hasMixedCurrencies([quote, same, previous])
+    ? null : comparablePreviousClose(same, previous);
+  return { latestBar, priorClose, sessionDate };
+}
+
 export function overseasQuoteInfo(dh) {
   const market = overseasMarket(dh.symbol);
   if (!market) return null;
