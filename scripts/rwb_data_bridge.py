@@ -48,7 +48,7 @@ from typing import Any
 
 log = logging.getLogger("rwb.data_bridge")
 
-BRIDGE_CLIENT_VERSION = "2.6.0"
+BRIDGE_CLIENT_VERSION = "2.6.1"
 EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_CONFIG_MISSING = 2
@@ -347,6 +347,7 @@ _CONTROL_TASK_KINDS = frozenset(
         "source.probe",
         "bridge.prefs.get",
         "bridge.prefs.set",
+        "bridge.prefs.pick_dir",
         "bridge.self_update",
     }
 )
@@ -1531,18 +1532,18 @@ class LocalExecutor:
 
         # Wind
         if "wind" in sources_ready:
-            details["wind"] = {"ready": True, "code": "ready", "detail": "WindPy 已连接"}
+            details["wind"] = {"ready": True, "code": "ready", "detail": "Wind 终端已连接"}
         elif _module_available("WindPy"):
             details["wind"] = {
                 "ready": False,
                 "code": "wind_not_logged_in",
-                "detail": "已检测到 WindPy，但未连通 Wind 终端；请先打开并登录 Wind 终端",
+                "detail": "请先在电脑上打开并登录 Wind 终端",
             }
         else:
             details["wind"] = {
                 "ready": False,
                 "code": "wind_dependency_missing",
-                "detail": "本机 Python 未检测到 WindPy；请在 Wind 终端修复 Python 接口",
+                "detail": "未检测到 Wind 接口，请在 Wind 终端中修复 Python 插件",
             }
 
         # TinySoft
@@ -1556,13 +1557,13 @@ class LocalExecutor:
             details["tinysoft"] = {
                 "ready": False,
                 "code": "tinysoft_key_missing",
-                "detail": "已安装 cjpy，请在 ~/.rwb-bridge.env 中配置 CJ_KEY 后重启桥接",
+                "detail": "天软组件已就绪，请在下方「天软」卡片中填写账号密钥",
             }
         else:
             details["tinysoft"] = {
                 "ready": False,
                 "code": "tinysoft_dependency_missing",
-                "detail": "未安装 cjpy，请运行启动包自动安装",
+                "detail": "天软组件未安装，请点击「更新」或运行 rwb update 自动补齐",
             }
 
         # AKShare / BaoStock
@@ -1638,6 +1639,8 @@ class LocalExecutor:
             return self.execute_prefs_get()
         if task_kind == "bridge.prefs.set":
             return self.execute_prefs_set(query_payload)
+        if task_kind == "bridge.prefs.pick_dir":
+            return self.execute_prefs_pick_dir(query_payload)
         if task_kind == "bridge.self_update":
             return self.execute_self_update()
         if task_kind == "config.list":
@@ -1697,7 +1700,7 @@ class LocalExecutor:
                 updates["RWB_BRIDGE_REPORTS_DIR"] = None
             else:
                 cand = Path(cleaned).expanduser()
-                if cand.is_symlink() or not cand.exists() or not cand.is_dir():
+                if _is_symlink_or_reparse(cand) or not cand.exists() or not cand.is_dir():
                     raise RuntimeError("invalid_reports_dir")
                 updates["RWB_BRIDGE_REPORTS_DIR"] = str(cand.resolve())
         if not updates:
@@ -1718,6 +1721,99 @@ class LocalExecutor:
                 self.reports_dir = None
                 os.environ.pop("RWB_BRIDGE_REPORTS_DIR", None)
         return self.execute_prefs_get()
+
+    def execute_prefs_pick_dir(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        """Open a native OS folder picker on the user's workstation and return the selected path."""
+        payload = (
+            query_payload.get("payload") if isinstance(query_payload.get("payload"), dict) else {}
+        )
+        purpose = str(payload.get("purpose") or "reports_dir").strip()
+        prompt = "请选择本地 PDF 研报目录" if purpose == "reports_dir" else "请选择本地目录"
+        picked = ""
+        cancelled = False
+        try:
+            if sys.platform == "darwin":
+                if not shutil.which("osascript"):
+                    return {
+                        "ok": False,
+                        "error_code": "gui_picker_unavailable",
+                        "message": "当前环境不支持系统文件夹选择，请手动输入目录路径。",
+                    }
+                script = f'POSIX path of (choose folder with prompt "{prompt}")'
+                proc = subprocess.run(
+                    ["osascript", "-e", script],
+                    capture_output=True,
+                    text=True,
+                    timeout=55,
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    stderr = (proc.stderr or "").lower()
+                    if "cancel" in stderr or "-128" in stderr:
+                        cancelled = True
+                    else:
+                        return {
+                            "ok": False,
+                            "error_code": "gui_picker_unavailable",
+                            "message": "无法打开系统文件夹选择窗口，请手动输入目录路径。",
+                        }
+                else:
+                    picked = (proc.stdout or "").strip()
+                    if len(picked) > 1:
+                        picked = picked.rstrip("/")
+            elif os.name == "nt":
+                ps_cmd = (
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "$owner = New-Object System.Windows.Forms.Form; $owner.TopMost = $true; "
+                    "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                    f"$dlg.Description = '{prompt}'; "
+                    "$dlg.ShowNewFolderButton = $true; "
+                    "try { "
+                    "  if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { "
+                    "    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+                    "    Write-Output $dlg.SelectedPath "
+                    "  } else { exit 2 } "
+                    "} finally { $dlg.Dispose(); $owner.Dispose() }"
+                )
+                proc = subprocess.run(
+                    ["powershell", "-NoProfile", "-STA", "-Command", ps_cmd],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=55,
+                    check=False,
+                )
+                if proc.returncode == 2:
+                    cancelled = True
+                elif proc.returncode != 0:
+                    return {
+                        "ok": False,
+                        "error_code": "gui_picker_unavailable",
+                        "message": "无法打开系统文件夹选择窗口，请手动输入目录路径。",
+                    }
+                else:
+                    picked = (proc.stdout or "").strip()
+                    if not re.fullmatch(r"[A-Za-z]:[\\/]+", picked):
+                        picked = picked.rstrip("\\/")
+            else:
+                return {
+                    "ok": False,
+                    "error_code": "gui_picker_unavailable",
+                    "message": "当前电脑环境不支持图形文件夹选择，请手动输入目录路径。",
+                }
+        except subprocess.TimeoutExpired:
+            return {"ok": True, "cancelled": True, "path": ""}
+
+        if cancelled or not picked:
+            return {"ok": True, "cancelled": True, "path": ""}
+        if len(picked) > 512 or any(ord(c) < 32 or ord(c) == 127 for c in picked):
+            raise RuntimeError("invalid_reports_dir")
+        if re.fullmatch(r"[A-Za-z]:", picked):
+            picked = picked + "\\"
+        cand = Path(picked).expanduser()
+        if _is_symlink_or_reparse(cand) or not cand.exists() or not cand.is_dir():
+            raise RuntimeError("invalid_reports_dir")
+        return {"ok": True, "cancelled": False, "path": str(cand.resolve())}
 
     def execute_self_update(self) -> dict[str, Any]:
         base_url = self.bridge_url or os.environ.get("RWB_BRIDGE_URL", "").strip()
@@ -2129,7 +2225,7 @@ class LocalExecutor:
                     "status": "failed",
                     "health": "unavailable",
                     "failure_code": "wind_not_logged_in",
-                    "message": "已检测到 WindPy，但未连通 Wind 终端；请先打开并登录 Wind 终端",
+                    "message": "请先在电脑上打开并登录 Wind 终端",
                     "duration_ms": round((time.perf_counter() - started) * 1000, 1),
                 }
             return {
@@ -2161,7 +2257,7 @@ class LocalExecutor:
                     "status": "failed",
                     "health": "unavailable",
                     "failure_code": "tinysoft_dependency_missing",
-                    "message": "本机未安装 cjpy 驱动",
+                    "message": "天软组件未安装，请点击「更新」或运行 rwb update 自动补齐",
                     "duration_ms": round((time.perf_counter() - started) * 1000, 1),
                 }
             try:
@@ -4005,6 +4101,8 @@ def _sync_venv_dependencies(
     home: Path,
     manifest: dict[str, Any],
     python_exe: Path,
+    *,
+    client: BridgeHTTPClient | None = None,
 ) -> dict[str, Any]:
     venv_dir = home / "venv"
     if not venv_dir.is_dir():
@@ -4051,6 +4149,43 @@ def _sync_venv_dependencies(
                 break
         if not req_ok:
             return {"synced": False, "skipped": False, "error": "pip_required_install_failed"}
+    cjpy_installed = False
+    cjpy_sha = str(manifest.get("cjpy_wheel_sha256") or "").strip().lower()
+    raw_cjpy_name = str(
+        manifest.get("cjpy_wheel_filename") or "cjpy-0.5.2-py3-none-any.whl"
+    ).strip()
+    if cjpy_sha and client is not None and re.fullmatch(r"[A-Za-z0-9._-]+\.whl\Z", raw_cjpy_name):
+        try:
+            whl_status, whl_bytes, _ = client._get("/api/server/data-bridge/cjpy.whl", timeout=30.0)
+        except (OSError, urllib.error.URLError, TimeoutError) as exc:
+            log.warning("cjpy_wheel_download_failed err=%s", type(exc).__name__)
+            whl_status, whl_bytes = 0, b""
+        if whl_status == 200 and whl_bytes:
+            if hashlib.sha256(whl_bytes).hexdigest().lower() == cjpy_sha:
+                tmp_whl_dir = wheelhouse / f".cjpy-{secrets.token_hex(4)}"
+                tmp_whl_dir.mkdir(parents=True, exist_ok=True)
+                tmp_whl = tmp_whl_dir / raw_cjpy_name
+                try:
+                    tmp_whl.write_bytes(whl_bytes)
+                    whl_res = subprocess.run(
+                        [
+                            str(python_exe),
+                            "-m",
+                            "pip",
+                            "install",
+                            "-q",
+                            "--no-index",
+                            "--no-deps",
+                            str(tmp_whl),
+                        ],
+                        capture_output=True,
+                        check=False,
+                    )
+                    cjpy_installed = whl_res.returncode == 0
+                finally:
+                    shutil.rmtree(tmp_whl_dir, ignore_errors=True)
+            else:
+                log.warning("cjpy_wheel_sha256_mismatch")
     if opt_pkgs:
         for mirror in PIP_MIRRORS:
             res = subprocess.run(
@@ -4075,7 +4210,12 @@ def _sync_venv_dependencies(
             if res.returncode == 0:
                 break
     fp_file.write_text(remote_fp + "\n", encoding="utf-8")
-    return {"synced": True, "skipped": False, "deps_fingerprint": remote_fp}
+    return {
+        "synced": True,
+        "skipped": False,
+        "deps_fingerprint": remote_fp,
+        "cjpy_installed": cjpy_installed,
+    }
 
 
 def _switch_current_slot(home: Path, slot_dir: Path, slot_name: str) -> str | None:
@@ -4160,7 +4300,7 @@ def perform_self_update(
         and not _is_symlink_or_reparse(active_script)
         and hashlib.sha256(active_script.read_bytes()).hexdigest().lower() == expected_sha
     ):
-        deps_info = _sync_venv_dependencies(home, manifest, py_bin)
+        deps_info = _sync_venv_dependencies(home, manifest, py_bin, client=client)
         if deps_info.get("error"):
             return {
                 "ok": False,
@@ -4213,7 +4353,7 @@ def perform_self_update(
                 "rolled_back": True,
                 "exit_code": EXIT_INTEGRITY_FAILED,
             }
-        deps_info = _sync_venv_dependencies(home, manifest, py_bin)
+        deps_info = _sync_venv_dependencies(home, manifest, py_bin, client=client)
         if deps_info.get("error"):
             return {
                 "ok": False,

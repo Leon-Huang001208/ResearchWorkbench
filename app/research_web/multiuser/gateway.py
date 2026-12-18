@@ -60,11 +60,13 @@ from .data_bridge import (
     build_unified_bridge_catalog,
 )
 from .data_bridge_installer import (
+    BRIDGE_CJPY_WHEEL_FILENAME,
     BRIDGE_LATEST_VERSION,
     BRIDGE_MIN_SUPPORTED_VERSION,
     build_client_manifest,
     build_macos_install_script,
     build_windows_install_script,
+    read_bridge_cjpy_wheel_bytes,
     read_bridge_script_bytes,
 )
 from .fingpt import MACHINE as FINGPT_MACHINE
@@ -361,6 +363,11 @@ class DataBridgePreferencesBody(StrictBody):
     client_id: str | None = Field(default=None, min_length=4, max_length=80)
     cache_max_mb: int | None = Field(default=None, ge=64, le=102400)
     reports_dir: str | None = Field(default=None, max_length=512)
+
+
+class DataBridgePickDirBody(StrictBody):
+    client_id: str | None = Field(default=None, min_length=4, max_length=80)
+    purpose: Literal["reports_dir"] = "reports_dir"
 
 
 class DataBridgeSourceConfigBody(StrictBody):
@@ -860,6 +867,7 @@ def create_gateway(
             "/api/server/data-bridge/client-bundle",
             "/api/server/data-bridge/manifest",
             "/api/server/data-bridge/script",
+            "/api/server/data-bridge/cjpy.whl",
             "/api/server/data-bridge/install.sh",
             "/api/server/data-bridge/install.ps1",
         } and request.headers.get("authorization", "").lower().startswith("bearer ")
@@ -1759,6 +1767,28 @@ def create_gateway(
             },
         )
 
+    @app.get("/api/server/data-bridge/cjpy.whl")
+    async def data_bridge_cjpy_wheel(request: Request):
+        if request.headers.get("authorization", "").lower().startswith("bearer "):
+            await asyncio.to_thread(_bridge_bearer_user_id, request)
+        elif request.state.user is None:
+            return error("login_required", 401)
+        project_root = Path(__file__).resolve().parents[3]
+        wheel_bytes = await asyncio.to_thread(read_bridge_cjpy_wheel_bytes, project_root)
+        if wheel_bytes is None:
+            return error("bridge_cjpy_unavailable", 503)
+        digest = hashlib.sha256(wheel_bytes).hexdigest()
+        return Response(
+            content=wheel_bytes,
+            media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": f'attachment; filename="{BRIDGE_CJPY_WHEEL_FILENAME}"',
+                "X-RWB-Cjpy-SHA256": digest,
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
     @app.get("/api/server/data-bridge/install.sh")
     async def data_bridge_install_sh(request: Request):
         if request.headers.get("authorization", "").lower().startswith("bearer "):
@@ -1874,6 +1904,35 @@ def create_gateway(
                 "payload": payload,
             },
             timeout=15.0,
+            target_client_id=(body.client_id or "").strip() or None,
+        )
+        return JSONResponse(
+            {
+                "ok": True,
+                "executed_by": executed_by,
+                "zero_server_secret": True,
+                **(result if isinstance(result, dict) else {}),
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/server/data-bridge/pick-directory")
+    async def data_bridge_pick_directory(
+        body: DataBridgePickDirBody,
+        request: Request,
+    ):
+        if request.state.user is None:
+            return error("login_required", 401)
+        if not page_matches(request, request.state.user):
+            return error("account_changed", 401)
+        result, executed_by = await data_bridge.dispatch_with_device(
+            request.state.user.id,
+            {
+                "capability": "bridge.prefs.pick_dir",
+                "task": "bridge.prefs.pick_dir",
+                "payload": {"purpose": body.purpose},
+            },
+            timeout=60.0,
             target_client_id=(body.client_id or "").strip() or None,
         )
         return JSONResponse(

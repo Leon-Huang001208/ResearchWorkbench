@@ -7355,6 +7355,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/server/data-bridge/cjpy.whl",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/cjpy.whl",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
       "path": "/api/server/data-bridge/install.sh",
       "source": "app/research_web/multiuser/gateway.py",
       "declaredPath": "/api/server/data-bridge/install.sh",
@@ -7386,6 +7393,13 @@
       "path": "/api/server/data-bridge/preferences",
       "source": "app/research_web/multiuser/gateway.py",
       "declaredPath": "/api/server/data-bridge/preferences",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/data-bridge/pick-directory",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/data-bridge/pick-directory",
       "prefix": ""
     },
     {
