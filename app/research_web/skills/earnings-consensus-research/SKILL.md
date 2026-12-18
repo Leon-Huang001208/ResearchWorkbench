@@ -23,7 +23,7 @@ description: 聚焦单家公司业绩、指引、公开一致预期差和机构�
 - `get_stock_financials`：获取股票多期财务基本面与业绩指标，支持结构化参数或自然语言提问
 - `search_announcements`：分页读取东财公告列表或按公告编号读取正文首页 HTML
 - `search_announcements`：按关键词、股票代码或日期范围检索上市公司公告（岗底斯）
-- `get_earnings_transcript`：用 meeting 和明确的港美股代码尝试查询公开列表。若有知丘授权，可用关键词检索，核对公司和日期后用 report_id 查 meeting_detail。覆盖和全文以实际返回为准。
+- `get_earnings_transcript`：用 meeting 和明确的港美股代码尝试获取公开页面摘录，不传关键词和日期。若有知丘授权，可指定 source=zhiqiu 用关键词检索，核对公司和日期后用 report_id 查 meeting_detail。覆盖和全文以实际返回为准。
 - `search_research_reports`：按沪深 A 股与北京时间发布日查询岗底斯内资研报列表
 - `read_research_report`：按研报编号读取国内研报全文 Markdown 或外资研报长摘要（通过 GJ-Research MCP）。
 - `get_stock_quote`：获取指定股票的截面行情与估值指标（支持 windcode+indexes 或 assets+fields）

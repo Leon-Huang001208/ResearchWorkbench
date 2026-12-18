@@ -591,7 +591,7 @@ get_stock_board(
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
 | `dataset` | `string` | 必填 | `Literal['limit_up_pool', 'billboard']` | limit_up_pool=东财指定交易日涨停池；billboard=东财个股龙虎榜。 |
 | `date` | `string \| null` | 可选，默认 `None` | `str \| None` | limit_up_pool 必填，格式 YYYY-MM-DD。 |
-| `asset` | `string \| null` | 可选，默认 `None` | `str \| None` | billboard 必填，如 600519.SH。 |
+| `asset` | `string \| null` | 可选，默认 `None` | `str \| None` | billboard 必填，如 600519.SH。limit_up_pool 不接受 asset。 |
 | `page` | `integer` | 可选，默认 `1` | `int` | billboard 分页页码。 |
 
 #### 返回字段（get_stock_board）
@@ -1476,7 +1476,7 @@ get_bond_issuer_financials(
 | `get_intel_feed` | 读取 Golddata 情报雷达/事件/快讯流，以及知丘重要事件、早报、题材日报与市场热搜。 |
 | `search_research_reports` | 检索卖方研究报告：默认走知丘 184 家券商研报库（返回原版 PDF 编号），也支持岗底斯内资研报。 |
 | `read_research_report` | 精读研报：支持知丘正文详情、原版 PDF 下载、DocQA 智能问答与图表抽取，以及国金研报全文/外资摘要。 |
-| `get_earnings_transcript` | 获取上市公司业绩会/路演调研纪要与会议日历：A 股与关键词走知丘。港美股代码在 meeting 未传 report_id 时默认尝试公开列表，覆盖和全文以实际返回为准。public 仅支持 meeting，conf_calendar 仅支持 start_date 和 limit 作为查询条件。 |
+| `get_earnings_transcript` | 获取上市公司业绩会/路演调研纪要与会议日历：A 股与关键词走知丘。港美股 meeting 未传 report_id 时默认尝试公开页面摘录。公开路径只接受 asset 和 limit，不能传关键词、起止日或 report_id。关键词与起止日检索请用 source=zhiqiu。conf_calendar 仅支持 start_date 和 limit 作为查询条件。 |
 | `search_wechat_articles` | 通过知丘检索并读取投研公众号文章正文、每日精选、财经自动快讯及重要新闻。 |
 
 ### search_announcements
@@ -1503,7 +1503,7 @@ search_announcements(
 | 参数名 | 类型 | 必填 / 默认值 | 输入格式与约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
-| `view` | `string` | 可选，默认 `'disclosure_list'` | `Literal['disclosure_list', 'disclosure_body', 'zhiqiu', 'gangtise']` | disclosure_list=东财公开分页公告；disclosure_body=东财公告正文；zhiqiu=知丘公告检索；gangtise=岗底斯公告列表。 |
+| `view` | `string` | 可选，默认 `'disclosure_list'` | `Literal['disclosure_list', 'disclosure_body', 'zhiqiu', 'gangtise']` | disclosure_list 按股票分页时不支持关键词或日期，仅传关键词走知丘。disclosure_body=东财正文。zhiqiu=知丘公告，代码限沪深 A 股。gangtise=岗底斯公告。 |
 | `asset` | `string \| null` | 可选，默认 `None` | `str \| None` | 沪深 A 股代码，如 600519.SH。 |
 | `query` | `string \| null` | 可选，默认 `None` | `str \| None` | 公告标题或关键词。 |
 | `page` | `integer \| null` | 可选，默认 `None` | `int \| None` | `page` 查询参数。 |
@@ -1818,15 +1818,15 @@ get_earnings_transcript(
 ) -> dict
 ```
 
-获取上市公司业绩会/路演调研纪要与会议日历：A 股与关键词走知丘。港美股代码在 meeting 未传 report_id 时默认尝试公开列表，覆盖和全文以实际返回为准。public 仅支持 meeting，conf_calendar 仅支持 start_date 和 limit 作为查询条件。 具体数据源与凭据约束见下方「底层已接入数据源」。
+获取上市公司业绩会/路演调研纪要与会议日历：A 股与关键词走知丘。港美股 meeting 未传 report_id 时默认尝试公开页面摘录。公开路径只接受 asset 和 limit，不能传关键词、起止日或 report_id。关键词与起止日检索请用 source=zhiqiu。conf_calendar 仅支持 start_date 和 limit 作为查询条件。 具体数据源与凭据约束见下方「底层已接入数据源」。
 
 #### 输入参数（get_earnings_transcript）
 
 | 参数名 | 类型 | 必填 / 默认值 | 输入格式与约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
-| `source` | `string` | 可选，默认 `'auto'` | `Literal['auto', 'zhiqiu', 'public']` | auto=美港股代码走公开纪要，A股/关键词/日历走知丘；zhiqiu=强制知丘；public=强制公开纪要。 |
-| `view` | `string` | 可选，默认 `'meeting'` | `Literal['meeting', 'meeting_detail', 'conf', 'conf_calendar', 'cast']` | meeting=业绩会/路演纪要检索；meeting_detail=纪要全文；conf=会议列表；conf_calendar=会议日历；cast=播客。 |
+| `source` | `string` | 可选，默认 `'auto'` | `Literal['auto', 'zhiqiu', 'public']` | auto=港美股 meeting 未传 report_id 时尝试公开页面摘录，其他走知丘。public 仅支持 meeting 的 asset 和 limit。知丘可按关键词检索。 |
+| `view` | `string` | 可选，默认 `'meeting'` | `Literal['meeting', 'meeting_detail', 'conf', 'conf_calendar', 'cast']` | meeting=业绩会/路演纪要检索；meeting_detail=纪要全文；conf=会议列表；conf_calendar=会议日历，仅按 start_date 和 limit 查询。cast=播客。 |
 | `asset` | `string \| null` | 可选，默认 `None` | `str \| None` | 证券代码（如 600519.SH / AAPL.US / 00700.HK）。 |
 | `query` | `string \| null` | 可选，默认 `None` | `str \| None` | 会议/纪要搜索关键词。 |
 | `report_id` | `string \| null` | 可选，默认 `None` | `str \| None` | view='meeting_detail' 时的纪要编号。 |
@@ -1862,7 +1862,7 @@ get_earnings_transcript(
 
 | 优先级 | 来源 ID | 凭据 / 依赖 | 覆盖范围 | 实际提供的字段 | 已知限制 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `ext_earnings_transcripts` | 免凭据（`available`） | 免密钥检索美股与港股上市公司季度业绩电话会纪要列表与公开正文。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
+| 1 | `ext_earnings_transcripts` | 免凭据（`available`） | 尝试读取美股或港股代码对应的公开纪要页面。 | `source`、`url`、`excerpt`（前 4000 个字符） | 受上游限频与覆盖约束，需另核主体和全文。 |
 | 2 | `zhiqiu_transcript` | 需配置凭据（`credential_required`，`account`） | 已接入智能会议纪要检索与结构化全文、投资者关系活动记录表（含PDF线索）、券商路演邀请及会议日历；共享知丘多账号池轮动。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 | 3 | `zhiqiu_wechat` | 需配置凭据（`credential_required`，`account`） | 已接入投研公众号检索与全文、财经快讯、财经新闻、重要舆情/负面排雷、事件预警、交易所互动易问答、焦点资讯及全站热搜；共享知丘多账号池轮动。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 

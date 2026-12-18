@@ -29,5 +29,5 @@ description: 基于已获取材料开展公司业务、财务、竞争力与风�
 - `get_financial_news`：按沪深 A 股代码读取 Golddata 当前关联资讯快照
 - `search_research_reports`：按沪深 A 股与北京时间发布日查询岗底斯内资研报列表
 - `read_research_report`：按研报编号读取国内研报全文 Markdown 或外资研报长摘要（通过 GJ-Research MCP）。
-- `get_earnings_transcript`：用 meeting 和明确的港美股代码尝试查询公开列表。若有知丘授权，可用关键词检索，核对公司和日期后用 report_id 查 meeting_detail。覆盖和全文以实际返回为准。
+- `get_earnings_transcript`：用 meeting 和明确的港美股代码尝试获取公开页面摘录，不传关键词和日期。若有知丘授权，可指定 source=zhiqiu 用关键词检索，核对公司和日期后用 report_id 查 meeting_detail。覆盖和全文以实际返回为准。
 - `get_financial_news`：获取最近 1–100 条财经电报快讯快照（支持可选关键词与 top_k）

@@ -646,7 +646,7 @@ def data_catalog_command(data_home: Path | None, as_json: bool) -> None:
                 for src in catalog.get("sources", [])
             ]
 
-            payload = {
+            payload: dict[str, Any] = {
                 "ok": True,
                 "summary": {
                     **dict(catalog.get("summary") or {}),

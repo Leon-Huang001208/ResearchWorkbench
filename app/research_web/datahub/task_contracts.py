@@ -391,7 +391,9 @@ class StockBoard(TaskArguments):
         description="limit_up_pool=东财指定交易日涨停池；billboard=东财个股龙虎榜。"
     )
     date: str | None = Field(default=None, description="limit_up_pool 必填，格式 YYYY-MM-DD。")
-    asset: str | None = Field(default=None, description="billboard 必填，如 600519.SH。")
+    asset: str | None = Field(
+        default=None, description="billboard 必填，如 600519.SH。limit_up_pool 不接受 asset。"
+    )
     page: int = Field(default=1, ge=1, le=9999, description="billboard 分页页码。")
 
     @model_validator(mode="after")
@@ -733,7 +735,7 @@ class BondIssuerFinancials(TaskArguments):
 class SearchAnnouncements(TaskArguments):
     view: Literal["disclosure_list", "disclosure_body", "zhiqiu", "gangtise"] = Field(
         default="disclosure_list",
-        description="disclosure_list=东财公开分页公告；disclosure_body=东财公告正文；zhiqiu=知丘公告检索；gangtise=岗底斯公告列表。",
+        description="disclosure_list 按股票分页时不支持关键词或日期，仅传关键词走知丘。disclosure_body=东财正文。zhiqiu=知丘公告，代码限沪深 A 股。gangtise=岗底斯公告。",
     )
     asset: str | None = Field(default=None, description="沪深 A 股代码，如 600519.SH。")
     query: str | None = Field(default=None, max_length=256, description="公告标题或关键词。")
@@ -862,11 +864,11 @@ class ReadResearchReport(TaskArguments):
 class EarningsTranscript(TaskArguments):
     source: Literal["auto", "zhiqiu", "public"] = Field(
         default="auto",
-        description="auto=美港股代码走公开纪要，A股/关键词/日历走知丘；zhiqiu=强制知丘；public=强制公开纪要。",
+        description="auto=港美股 meeting 未传 report_id 时尝试公开页面摘录，其他走知丘。public 仅支持 meeting 的 asset 和 limit。知丘可按关键词检索。",
     )
     view: Literal["meeting", "meeting_detail", "conf", "conf_calendar", "cast"] = Field(
         default="meeting",
-        description="meeting=业绩会/路演纪要检索；meeting_detail=纪要全文；conf=会议列表；conf_calendar=会议日历；cast=播客。",
+        description="meeting=业绩会/路演纪要检索；meeting_detail=纪要全文；conf=会议列表；conf_calendar=会议日历，仅按 start_date 和 limit 查询。cast=播客。",
     )
     asset: str | None = Field(
         default=None, max_length=32, description="证券代码（如 600519.SH / AAPL.US / 00700.HK）。"
@@ -1487,7 +1489,7 @@ TASKS = {
             "get_earnings_transcript",
             "search_research",
             EarningsTranscript,
-            "获取上市公司业绩会/路演调研纪要与会议日历：A 股与关键词走知丘纪要池，美港股自动走公开纪要源。",
+            "查询上市公司纪要与会议日历。港美股公开来源仅返回页面摘录，关键词和日期检索请指定知丘。",
         ),
         (
             "search_wechat_articles",
@@ -2958,6 +2960,8 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
         ):
             if not asset_val:
                 raise ValueError("transcript_asset_required")
+            if any(key in values for key in ("query", "start_date", "end_date", "report_id")):
+                raise ValueError("public_transcript_filter_unsupported")
             return request_id, BusinessQuery(
                 capability="search_research",
                 source="ext_earnings_transcripts",
