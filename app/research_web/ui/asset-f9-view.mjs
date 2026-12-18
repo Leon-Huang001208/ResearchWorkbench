@@ -2540,7 +2540,10 @@ export function createAssetF9Controller({
     const starredIds = new Set();
     for (const wl of watchlists) {
       const items = Array.isArray(wl?.items) ? wl.items : [];
-      if (items.some((it) => String(it?.asset || it?.symbol || '').trim().toUpperCase() === symUpper)) {
+      if (items.some((it) => {
+        const type = it?.asset_type || it?.assetType;
+        return (!type || type === model.assetType) && String(it?.asset || it?.symbol || '').trim().toUpperCase() === symUpper;
+      })) {
         if (wl?.id) starredIds.add(String(wl.id));
       }
     }

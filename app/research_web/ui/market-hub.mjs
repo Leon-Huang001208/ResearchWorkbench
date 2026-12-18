@@ -8,7 +8,7 @@
  */
 import { safeLog } from './core.mjs';
 import { executeDataTool } from './datahub-client.mjs';
-import { buildIntradayTimeline, cleanSecurityName, normalizeMinuteBars, watchlistSymbol, watchlistEditKey } from './asset-datahub.mjs';
+import { buildIntradayTimeline, cleanSecurityName, normalizeMinuteBars, watchlistSymbol } from './asset-datahub.mjs';
 
 export const MARKET_HUB_VIEWS = Object.freeze([
   { id: 'dashboard', label: '市场全景', href: '#/market' },
@@ -1181,7 +1181,7 @@ export function createMarketHubAdapter({
     const first = matches[0];
     if (!first) return { key: '' };
     if (matches.length > 1 || first.list !== lists[0] || first.item.asset_type !== 'stock'
-      || watchlistEditKey(first.item) !== first.item.asset) return null;
+      || (first.item.asset !== symbol && !/^(?!0+\.)\d{1,5}\.HK$/.test(first.item.asset))) return null;
     return { key: first.item.asset, item: first.item };
   }
 

@@ -1554,12 +1554,15 @@ export function AssetF9View({
     const set = new Set<string>();
     for (const wl of Array.isArray(watchlists) ? watchlists : []) {
       const items = Array.isArray(wl?.items) ? wl.items : [];
-      if (items.some((it) => String(it?.asset || it?.symbol || '').trim().toUpperCase() === symUpper)) {
+      if (items.some((it) => {
+        const type = it?.asset_type || it?.assetType;
+        return (!type || type === model.assetType) && String(it?.asset || it?.symbol || '').trim().toUpperCase() === symUpper;
+      })) {
         if (wl?.id) set.add(String(wl.id));
       }
     }
     return set;
-  }, [watchlists, symUpper]);
+  }, [watchlists, symUpper, model.assetType]);
   const isStarred = starredIds.size > 0;
   const isF5 = effectiveMode === 'f5';
   const hasDelta = Boolean(model.change || model.changePct);

@@ -232,10 +232,11 @@ export function watchlistSymbol(item) {
   return normalizeAssetSymbol(code);
 }
 
-// Quotes use a padded symbol. Keep explicit HK keys for edits, including non-stock entries that share a quote symbol.
-export function watchlistEditKey(item, symbol = watchlistSymbol(item)) {
-  const key = String(item?.asset || item?.symbol || '').trim().toUpperCase();
-  return /^(?!0+\.)\d{1,5}\.HK$/.test(key) ? key : symbol;
+// Mirror _watchlist_asset in asset_workspace.py. Quote aliases are not interchangeable edit keys.
+export function watchlistEditKey(item) {
+  const key = String(item?.asset || item?.storedSymbol || item?.symbol || '').trim().toUpperCase();
+  const type = item?.asset_type || item?.storedAssetType || item?.assetType;
+  return type === 'index' && (key === 'NDX' || key === 'US.NDX') ? 'NDX.GI' : key;
 }
 
 // Projected index rows already carry NDX.GI. Bare non-index keys lack a verified market.

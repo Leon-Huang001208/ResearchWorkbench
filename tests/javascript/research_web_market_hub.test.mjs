@@ -320,9 +320,9 @@ test('market stars read asset, delete the saved key once and add canonical stock
 });
 
 test('market stars leave duplicate aliases and secondary groups to the manager', async t => {
-  const { adapter, writes, messages } = marketStars(t, [['700.HK', '00700.HK'], ['9988.HK']]);
+  const { adapter, writes, messages } = marketStars(t, [['700.HK', '00700.HK', '999'], ['9988.HK']]);
   await adapter.activate();
-  for (const symbol of ['00700.HK', '09988.HK']) {
+  for (const symbol of ['00700.HK', '09988.HK', '00999.HK']) {
     assert.ok(adapter.buildModel().watchedSet.has(symbol));
     await adapter.buildModel().onToggleWatchlist(symbol);
     assert.match(messages.at(-1), /板块管理/);
