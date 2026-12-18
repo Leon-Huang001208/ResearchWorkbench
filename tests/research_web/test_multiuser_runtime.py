@@ -398,6 +398,140 @@ async def test_start_failure_cleans_only_created_children_and_can_retry(
         await pool.close()
 
 
+_real_runtime_wait = runtime.RuntimePool._wait_runtime
+
+
+@pytest.mark.asyncio
+async def test_failed_start_cleanup_isolated(tmp_path, fake_processes, monkeypatch):
+    from dataclasses import replace
+
+    pool = runtime.RuntimePool(
+        replace(
+            config(tmp_path), max_instances=1, idle_timeout_seconds=1, evict_lru_on_capacity=True
+        )
+    )
+    uid = str(uuid4())
+    state = pool.config.root / "users" / uid / "state"
+    failed = []
+    diagnostics = []
+    monkeypatch.setattr(runtime.log, "warning", lambda event, **kw: diagnostics.append(kw))
+
+    async def mismatch(entry, *args):
+        failed.append(entry)
+        runtime._create_private(state / "auth.json", b'{"pid":-1}')
+        await _real_runtime_wait(pool, entry, *args)
+
+    monkeypatch.setattr(pool, "_wait_runtime", mismatch)
+    with pytest.raises(runtime.RuntimeErrorSafe, match="runtime_auth_identity_invalid"):
+        await pool.backend_for(uid)
+    owner = (state / "owner.json").read_bytes()
+    assert fake_processes[0].code == 0
+    assert diagnostics == [
+        {
+            "fields": ["authority", "cwd", "source_commit", "pid"],
+            "publication": "changed_since_spawn",
+        }
+    ]
+    for acquire in (pool.backend_for, pool.backend_for_readonly, pool.hibernate_user):
+        with pytest.raises(runtime.RuntimeErrorSafe, match="runtime_start_cleanup_pending"):
+            await acquire(uid)
+    assert not pool.verify_tenant_key(uid, failed[0].backend.key)
+    assert pool.runtime_snapshots()[uid]["runtime_status"] == "cleanup_pending"
+    failed[0].last_activity_mono -= 10
+    assert await pool.sweep_idle() == []
+    with pytest.raises(runtime.RuntimeErrorSafe, match="runtime_capacity_exceeded"):
+        await pool.backend_for(str(uuid4()))
+    with pytest.raises(runtime.RuntimeErrorSafe, match="runtime_shutdown_incomplete"):
+        await pool.close()
+    assert len(fake_processes) == 1
+    assert (state / "owner.json").read_bytes() == owner
+    assert (state / "auth.json").read_bytes() == b'{"pid":-1}'
+    with pytest.raises(runtime.RuntimeErrorSafe, match="runtime_pool_locked"):
+        runtime.RuntimePool(pool.config)
+    # A successful retry uses the original owned stop path, never a new backend.
+    (state / "auth.json").unlink()
+    await pool.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("publication", ["preexisting_unchanged", "changed_during_read", "unknown"])
+async def test_auth_mismatch_reports_only_field_names(tmp_path, monkeypatch, publication):
+    pool = runtime.RuntimePool(config(tmp_path))
+    entry = runtime._Instance(str(uuid4()), tmp_path, runtime.Backend("unused", ""), [Child(())])
+    entry.auth_before_spawn = (1, 2, 3)
+    stamps = iter(
+        [
+            (1, 2, 3),
+            {"preexisting_unchanged": (1, 2, 3), "changed_during_read": (4, 5, 6), "unknown": None}[
+                publication
+            ],
+        ]
+    )
+    monkeypatch.setattr(runtime, "_auth_stamp", lambda path: next(stamps))
+    diagnostics = []
+    monkeypatch.setattr(runtime.log, "warning", lambda event, **kw: diagnostics.append(kw))
+    fresh = {
+        "pid": entry.children[0].pid,
+        "authority": "127.0.0.1:12345",
+        "cwd": str(tmp_path / "runtime/work"),
+        "source_commit": runtime.PINNED_DSH_COMMIT,
+    }
+    records = [dict(fresh, pid=-1), fresh]
+    monkeypatch.setattr(runtime, "read_runtime_auth_record", lambda path: records.pop(0))
+    try:
+        with pytest.raises(runtime.RuntimeErrorSafe, match="runtime_auth_identity_invalid"):
+            await pool._wait_runtime(entry, 12345, tmp_path, runtime.time.monotonic() + 2)
+        assert records == [fresh]
+        assert diagnostics == [{"fields": ["pid"], "publication": publication}]
+    finally:
+        await pool.close()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_start_blocks_key_during_cleanup_and_can_retry(
+    tmp_path, fake_processes, monkeypatch
+):
+    pool = runtime.RuntimePool(config(tmp_path))
+    uid = str(uuid4())
+    waiting = asyncio.Event()
+    cleaning = asyncio.Event()
+    resume = asyncio.Event()
+    original_stop = pool._stop_child
+    original_wait = pool._wait_backend
+
+    async def wait(entry, deadline):
+        waiting.set()
+        await asyncio.Future()
+
+    async def uncertain(child):
+        cleaning.set()
+        await resume.wait()
+        raise runtime.RuntimeErrorSafe("runtime_stop_unverified")
+
+    monkeypatch.setattr(pool, "_wait_backend", wait)
+    monkeypatch.setattr(pool, "_stop_child", uncertain)
+    startup = asyncio.create_task(pool.backend_for(uid))
+    await asyncio.wait_for(waiting.wait(), 5)
+    backend = pool._instances[uid].backend
+    startup.cancel()
+    await asyncio.wait_for(cleaning.wait(), 5)
+    assert not pool.verify_tenant_key(uid, backend.key)
+    resume.set()
+    with pytest.raises(asyncio.CancelledError):
+        await startup
+    with pytest.raises(runtime.RuntimeErrorSafe, match="runtime_start_cleanup_pending"):
+        await pool.backend_for(uid)
+    assert len(fake_processes) == 2
+    monkeypatch.setattr(pool, "_stop_child", original_stop)
+    monkeypatch.setattr(pool, "_wait_backend", original_wait)
+    try:
+        await pool.stop(uid)
+        assert all(child.code == 0 for child in fake_processes)
+        assert (await pool.backend_for(uid)).generation != backend.generation
+    finally:
+        await pool.close()
+
+
 @pytest.mark.asyncio
 async def test_health_probe_requires_authenticated_owned_connected_runtime():
     class Handler(BaseHTTPRequestHandler):

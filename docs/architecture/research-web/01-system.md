@@ -272,6 +272,8 @@ AI资讯自主化本轮在隔离实例接入原版API/worker与独立库，保�
 
 ## 可选私网用户网关
 
+用户实例启动与清理连续失败时，原网关在内存中单独保留该实例，继续计入容量。其他用户仍按各自的身份访问已就绪实例。
+
 `rwb server serve` 独立启动回环 8089 登录网关，外层仅接受操作员指定的一个 Tailscale HTTPS origin（本地开发可用明确回环 HTTP origin）。管理员账号来自交互式 `server init`，无公开注册。每个用户首次研究请求惰性启动独立、单 worker 的 Web/DSH pair，端口、数据和内部令牌均由服务端选择；仅登录或管理账号不启动研究。
 
 全局AI资讯是网关直接提供的独立共享能力：home为 `server_root/shared`，已登录成员阅读，status/control仅admin；未知AI路径不转入逐用户pair。tenant后端封禁全局AI路径，不构造共享资讯服务；既有单用户Host保留自身资讯桥。网关构造不创建目录、数据库或进程，见[图12](../../../outputs/research-web-architecture/12-ai-news.html)。
