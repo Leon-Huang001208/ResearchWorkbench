@@ -66,3 +66,5 @@ Host `pack_catalog.ui_methods` 是从固定方法合同派生的只读表单投�
 验证入口：`tests/javascript/research_web_packs_ui.test.mjs`、`tests/research_web/test_pack_ui_projection.py`、`tests/e2e/research_web_packs_real_backend.mjs`。后者使用全新临时账号、真实 Host 与合成快照，拒绝非 loopback 网络；真实模型 NOT_RUN，截图始终标识合成验收材料。
 
 2026-11-26 列表键盘导航收尾：资产搜索下拉的垂直导航与发现抽屉的 Tab 焦点陷阱改为调用共享工具（`list-keynav.mjs`、`focus-trap.mjs`），键位落点与原实现逐项等价，本模块的业务逻辑、数据与接口未变。
+
+从抽屉跳转到港美个股时，F9 显示当前行情提供方，历史运行使用的来源仍查执行记录。

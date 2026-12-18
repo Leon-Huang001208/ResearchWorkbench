@@ -148,3 +148,5 @@ service.lock内只信服务器当前receipt accepted、同key/task/marker且canc
 已取消任务。Mac Bootstrap同一步硬跑SDK一例加pack/method六种真实取消顺序，JUnit exact7且0skip。
 
 2026-11-26 列表键盘导航收尾：资产搜索下拉的垂直导航与发现抽屉的 Tab 焦点陷阱改为调用共享工具（`list-keynav.mjs`、`focus-trap.mjs`），键位落点与原实现逐项等价，本模块的业务逻辑、数据与接口未变。
+
+核验财务原件时，F9 的行情来源只用于追溯股价，披露主体和报告期仍需查报表原件。
