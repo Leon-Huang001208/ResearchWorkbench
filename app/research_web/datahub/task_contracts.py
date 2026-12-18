@@ -141,9 +141,9 @@ OPENBB_FINANCIAL_DATASETS: dict[str, str] = {
 }
 
 
-def stock_identity(value: str) -> None:
+def stock_identity(value: str, *, allow_bj: bool = False) -> None:
     try:
-        if cn_stock_identity(value) != value:
+        if cn_stock_identity(value, allow_bj=allow_bj) != value:
             raise ValueError("invalid_asset")
     except ProviderError:
         raise ValueError("invalid_asset") from None
@@ -2104,7 +2104,7 @@ def _stock_external_query(name: str, selected: str, values: dict) -> BusinessQue
 
     def stock_code() -> tuple[str, str]:
         asset = values["asset"]
-        stock_identity(asset)
+        stock_identity(asset, allow_bj=selected == "profile")
         code, exchange = asset.split(".")
         return code, exchange
 

@@ -12,6 +12,53 @@ from app.research_web.datahub.providers_market import MarketProvider, MarketProv
 STAMP = int(datetime(2026, 10, 22, 10, tzinfo=ZoneInfo("Asia/Shanghai")).timestamp())
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "capability,params,complete,status,missing,count",
+    [
+        ("market_snapshot", {"assets": ["600000", "920185.BJ"]}, True, "partial", ["920185.BJ"], 1),
+        ("market_snapshot", {"assets": ["920185"]}, True, "empty", ["920185"], 0),
+        ("market_snapshot", {"assets": ["600000.SH"]}, False, "partial", [], 1),
+        (
+            "market_snapshot",
+            {"assets": ["600000", "920185.BJ"], "page": 2},
+            True,
+            "partial",
+            ["920185.BJ"],
+            0,
+        ),
+        ("market_snapshot", {"assets": ["600000.SH"], "page": 2}, True, "complete", [], 0),
+        ("market_snapshot", {}, True, "complete", [], 2),
+        ("search_assets", {"query": "无匹配"}, True, "complete", [], 0),
+    ],
+)
+async def test_market_snapshot_explicit_coverage_before_paging(
+    monkeypatch, capability, params, complete, status, missing, count
+):
+    from app.research_web.datahub.contracts import BusinessQuery
+    from app.research_web.datahub.providers_market import fetch
+
+    async def quotes(self, kind):
+        assert kind == "quotes"
+        return {
+            "rows": [
+                {"asset": "600000.SH", "code": "600000"},
+                {"asset": "000001.SZ", "code": "000001"},
+            ],
+            "complete": complete,
+            "missing": {"price": 3},
+        }
+
+    monkeypatch.setattr(MarketProvider, "fetch", quotes)
+    result = await fetch(
+        BusinessQuery(capability=capability, source="eastmoney_market", parameters=params)
+    )
+    assert (result.status, result.missing, len(result.rows)) == (status, missing, count)
+    assert result.metadata["missing"] == {"price": 3}
+    assert result.metadata["complete"] is (status == "complete")
+    assert result.metadata["quality_accepted"] is (status == "complete")
+
+
 def quote(code, market=0, **values):
     return {
         "f12": code,

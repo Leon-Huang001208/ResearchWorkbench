@@ -952,6 +952,54 @@ class ProviderContractTests(unittest.TestCase):
 class StockQuoteContractTests(unittest.TestCase):
     """The snapshot tool must share one contract with the asset page."""
 
+    def test_beijing_stock_quote_profile_and_daily_history(self):
+        from app.research_web.datahub.providers_akshare import (
+            _normalize_assets,
+            validate_supported_query,
+        )
+        from app.research_web.datahub.providers_external import stock_source_request
+
+        asset = "920185.BJ"
+        args = {"request_id": "bj"}
+        _, quote = business_query("get_stock_quote", {**args, "assets": [asset]})
+        self.assertEqual(quote.parameters["assets"], [asset])
+        self.assertEqual(quote.parameters["asset_type"], "stock")
+        validate_supported_query(quote)
+        row = _normalize_assets([{"代码": "920185", "名称": "贝特瑞"}], quote)[0]
+        self.assertEqual((row["asset_id"], row["asset_type"]), (asset, "stock"))
+        _, profile = business_query("get_stock_profile", {**args, "asset": asset})
+        params = json.loads(profile.parameters["arguments_json"])
+        self.assertEqual(profile.source, "ext_eastmoney")
+        self.assertEqual(params, {"params": {"symbol": "BJ920185"}})
+        stock_source_request(params, profile)
+        _, daily = business_query(
+            "get_stock_kline",
+            {**args, "asset": asset, "start_date": "2025-12-01", "end_date": "2025-12-02"},
+        )
+        self.assertEqual(daily.parameters["asset"], asset)
+        self.assertEqual(daily.parameters["asset_type"], "stock")
+        validate_supported_query(daily)
+
+    def test_beijing_stock_contract_rejects_mismatch_and_index(self):
+        for asset in ("920185", "920185.SH", "920185.SZ", "600000.BJ", "899050.BJ", "92018X.BJ"):
+            with self.subTest(asset=asset), self.assertRaises(ValueError):
+                stock_quote_query([asset])
+            with self.assertRaises(ValueError):
+                business_query("get_stock_profile", {"request_id": "bj", "asset": asset})
+            with self.assertRaises(ValueError):
+                business_query(
+                    "get_stock_kline",
+                    {
+                        "request_id": "bj",
+                        "asset": asset,
+                        "start_date": "2025-12-01",
+                        "end_date": "2025-12-02",
+                    },
+                )
+        for foreign in ("00700.HK", "AAPL.US"):
+            with self.assertRaises(ValueError):
+                stock_quote_query(["920185.BJ", foreign])
+
     def test_quote_contract_fixes_capability_and_identity(self):
         q = stock_quote_query(["600519.SH", "000001.SZ"], ["price", "change_pct"])
         self.assertEqual(q.capability, "market_snapshot")

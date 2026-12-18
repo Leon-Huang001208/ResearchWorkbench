@@ -1143,6 +1143,7 @@ async def fetch(query, *, transport: httpx.AsyncBaseTransport | None = None):
         return await fetch_global(query, transport=transport)
 
     result = Result(provider_id="eastmoney_market", source_url=SOURCE_URL)
+    matched_before_paging = False
     try:
         async with MarketProvider(transport=transport) as provider:
             if query.capability == "trading_calendar":
@@ -1166,12 +1167,17 @@ async def fetch(query, *, transport: httpx.AsyncBaseTransport | None = None):
                 if isinstance(board, str) and board != "all":
                     rows = [row for row in rows if row.get("board") == board]
                 assets = params.get("assets")
+                requested = (
+                    dict.fromkeys(a.upper() for a in assets if isinstance(a, str))
+                    if isinstance(assets, list)
+                    else {}
+                )
                 if isinstance(assets, list) and assets:
-                    wanted = {a.upper() for a in assets if isinstance(a, str)}
                     rows = [
                         row
                         for row in rows
-                        if row.get("asset", "").upper() in wanted or row.get("code", "") in wanted
+                        if row.get("asset", "").upper() in requested
+                        or row.get("code", "") in requested
                     ]
                 needle = params.get("query")
                 if isinstance(needle, str) and needle.strip():
@@ -1183,6 +1189,16 @@ async def fetch(query, *, transport: httpx.AsyncBaseTransport | None = None):
                         or q in str(row.get("name", "")).casefold()
                         or q in str(row.get("asset", "")).casefold()
                     ]
+                if query.capability == "market_snapshot" and requested:
+                    matched_before_paging = bool(rows)
+                    present = {
+                        identity
+                        for row in rows
+                        for identity in (row.get("asset", "").upper(), row.get("code", ""))
+                    }
+                    result.missing = [asset for asset in requested if asset not in present]
+                    if result.missing:
+                        payload["complete"] = False
                 page = params.get("page")
                 limit = params.get("limit")
                 if isinstance(page, int) and page >= 1:
@@ -1241,7 +1257,11 @@ async def fetch(query, *, transport: httpx.AsyncBaseTransport | None = None):
         result.pagination_complete = bool(payload.get("pagination_complete"))
         result.limitations = list(payload.get("limitations", []))
         result.as_of = payload.get("as_of")
-        result.status = "complete" if payload.get("complete") else ("partial" if rows else "empty")
+        result.status = (
+            "complete"
+            if payload.get("complete")
+            else ("partial" if rows or matched_before_paging else "empty")
+        )
         result.fields = {key: {"unit": None, "currency": None} for row in rows for key in row}
         result.metadata = {
             "summary": payload.get("summary", {}),

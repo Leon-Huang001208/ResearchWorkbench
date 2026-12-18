@@ -1,5 +1,9 @@
 # Research Web DataHub
 
+北交所股票的标准报价、公司概况和历史日线接受显式 `920xxx.BJ`（例如 `920185.BJ`）。AKShare 股票目录按 `BJ` 标记，东财公司概况使用 `BJ920185`。不从裸码推断北交所，不把 `899xxx.BJ` 指数当股票，也不混查港美股。沪深原始日线的人民币及股数单位保证不延伸到北交所，实际覆盖以各来源返回为准。
+
+AKShare 与东财行情按显式请求的标的核对覆盖。部分缺失标为 `partial`，全部缺失标为 `empty`，`result.missing` 列出缺失标的。东财在分页前核对全码或裸码，保留上游完整性限制和 `metadata.missing` 字段缺失统计。东财公司概况无记录时返回 `empty`，记录中的 `ORG_PROFILE` 必须为非空文本，如含 `SECURITY_CODE` 则须与请求代码一致。
+
 `get_index_constituents` 的 `page` 范围为 1–9999，`page_size` 为 1–500。DSH 在本地检查边界，后端对所有入口再次校验。国金港股指数成分在原始数据通过完整性校验后分页。合法页码超过末页时返回 `empty`，保留总数并标记 `has_more=false`。原始记录达到 3000 条或分页不完整时仍报错。
 
 国金港股公司资料和财报只接受有效普通股。`STATUS=101001000`、`SECURITYTYPE=ORD`、非临时代码且无有效退市日的记录才可关联公司。无合格记录但存在同代码资料时返回 `gjresearch_security_inactive_or_unsupported`。

@@ -1,7 +1,32 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-14",
+  "asOf": "2026-12-18",
   "features": [
+    {
+      "id": "beijing-stock-identity",
+      "module": "资产研究",
+      "title": "北交所股票报价、资料与日线查询",
+      "summary": "查询北交所股票时保留交易所标识，避免将 920 开头的股票归入上海市场。",
+      "scope": "明确带有 .BJ 后缀的 920 系列股票。",
+      "next": "核验行情、公司概况和历史日线的实际数据覆盖。",
+      "owner": "RWB 项目维护者",
+      "source": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-datahub.md",
+      "updated": "2026-12-18",
+      "status": "validating",
+      "platforms": [
+        "macos"
+      ],
+      "included": false,
+      "activation": "disabled",
+      "limitations": "未核验线上数据，暂不覆盖旧代码和北交所指数。",
+      "evidence": [
+        {
+          "kind": "reference",
+          "label": "股票查询范围",
+          "url": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-datahub.md"
+        }
+      ]
+    },
     {
       "id": "personal-stock-valuation",
       "module": "资产研究",
