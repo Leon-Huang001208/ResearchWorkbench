@@ -1721,6 +1721,7 @@ export function assetWorkspaceModel({
           : null;
       return {
         symbol: safeText(sym || w?.symbol || w?.asset),
+        ...(w?.asset_type || w?.assetType ? { storedAssetType: safeText(w.asset_type || w.assetType) } : {}),
         ...(editKey !== sym ? { storedSymbol: editKey } : {}),
         ...(w?.pinyin_abbr ? { pinyinAbbr: safeText(w.pinyin_abbr) } : {}),
         ...(unavailable ? { navigationUnavailable: '缺少市场代码，请搜索完整代码后重新添加' } : {}),

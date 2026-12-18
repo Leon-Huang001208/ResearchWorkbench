@@ -240,6 +240,8 @@ export function createAssetPageBridge({
   };
   let personalAccount = String(globalThis.__RWB_USER_ID__ || 'single-user');
   let personalReadVersion = 0;
+  let watchlistReadVersion = 0;
+  const currentAccount = () => String(globalThis.__RWB_USER_ID__ || 'single-user');
   let preferencesLoaded = false;
   let railLayoutPref = (() => {
     try {
@@ -510,16 +512,24 @@ export function createAssetPageBridge({
     const removingHK = remove && watchlistId && /^\d{1,5}\.HK$/.test(sym);
     const conflictMessage = '该港股在本组有多条记录，请打开自选列表的「板块管理」，按原代码移除。';
     try {
-      if (removingHK) {
-        const group = getF9Watchlists().find(list => list.id === watchlistId);
-        if (group?.items?.filter(item => item?.asset_type === 'stock' && item.asset === sym).length > 1) {
-          notify?.(conflictMessage);
-          return false;
-        }
-      }
       if (remove && watchlistId) {
+        let key = sym;
+        if (removingHK) {
+          const group = personalState.watchlists.find(list => list.id === watchlistId);
+          const matches = group?.items?.filter(item => watchlistSymbol(item) === sym) || [];
+          if (matches.length > 1) {
+            notify?.(conflictMessage);
+            return false;
+          }
+          const item = matches[0];
+          if (personalAccount !== currentAccount() || item?.asset_type !== 'stock' || !/^(?!0+\.)\d{1,5}\.HK$/i.test(item.asset)) {
+            notify?.('无法确认该港股的自选记录，请刷新后到「板块管理」核对。');
+            return false;
+          }
+          key = item.asset;
+        }
         await api.request(
-          `/watchlists/${encodeURIComponent(watchlistId)}/items/${encodeURIComponent(sym)}`,
+          `/watchlists/${encodeURIComponent(watchlistId)}/items/${encodeURIComponent(key)}`,
           { method: 'DELETE', userAction: true },
         );
       } else {
@@ -700,20 +710,27 @@ export function createAssetPageBridge({
     };
   }
 
-  const refreshWatchlists = async (event) => {
-    const current = String(globalThis.__RWB_USER_ID__ || 'single-user');
-    if (event?.detail?.account && event.detail.account !== current) return;
-    if (typeof api.watchlists !== 'function') return;
+  async function readWatchlists(account, refresh = false) {
+    const version = ++watchlistReadVersion;
+    const isCurrent = () => version === watchlistReadVersion && account === personalAccount && account === currentAccount();
     try {
       const result = await api.watchlists();
+      if (!isCurrent()) return;
       personalState.watchlists = normalizeWatchlistItems(result?.items);
       delete personalState.errors.watchlists;
-      if (isAssetPage()) render();
     } catch (error) {
-      personalState.errors.watchlists = '自选列表读取失败，请刷新核对。';
-      safeLog?.('asset_watchlists_refresh_failed', { status: error?.code || 'request_failed' });
-      if (isAssetPage()) render();
+      if (!isCurrent()) return;
+      personalState.errors.watchlists = refresh ? '自选列表读取失败，请刷新核对。' : error?.message || '自选列表读取失败';
+      safeLog?.(refresh ? 'asset_watchlists_refresh_failed' : 'asset_watchlists_load_failed', { status: error?.code || 'request_failed' });
     }
+    if (refresh && isAssetPage()) render();
+  }
+
+  const refreshWatchlists = (event) => {
+    const account = currentAccount();
+    if (event?.detail?.account && event.detail.account !== account) return;
+    if (typeof api.watchlists !== 'function' || account !== personalAccount) return;
+    return readWatchlists(account, true);
   };
   for (const eventName of ['rwb-watchlists-changed', 'rwb-watchlist-import-committed']) {
     document?.addEventListener?.(eventName, refreshWatchlists);
@@ -737,17 +754,7 @@ export function createAssetPageBridge({
     }
     const version = ++personalReadVersion;
     const tasks = [
-      typeof api.watchlists === 'function'
-        ? api.watchlists().then((res) => {
-            if (version !== personalReadVersion) return;
-            personalState.watchlists = normalizeWatchlistItems(res?.items);
-            delete personalState.errors.watchlists;
-          }).catch((error) => {
-            if (version !== personalReadVersion) return;
-            personalState.errors.watchlists = error?.message || '自选列表读取失败';
-            safeLog?.('asset_watchlists_load_failed', { status: error?.code || 'request_failed' });
-          })
-        : null,
+      typeof api.watchlists === 'function' ? readWatchlists(account) : null,
       typeof api.notes === 'function'
         ? api.notes().then((res) => {
             if (version !== personalReadVersion) return;
