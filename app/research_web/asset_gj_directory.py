@@ -16,7 +16,7 @@ from core.observability import get_logger
 from research_workbench_entrypoint.resident.admission import admission as resident_admission
 
 from .asset_directory import AssetDirectory, pinyin_abbr
-from .datahub import providers, providers_gjresearch
+from .datahub import gjresearch_equities, providers, providers_gjresearch
 from .datahub.broker import resolve
 from .datahub.contracts import BusinessQuery
 from .tenant_policy import local_data_bridge_required
@@ -225,7 +225,7 @@ def _text(value):
     return str(value or "").strip()
 
 
-def _normalize(key, row, excluded):
+def _normalize(key, row, excluded, *, today=None):
     market, kind = key.split(".")
     if key == "HK.stock":
         vendor = _text(row.get("STOCK_CODE"))
@@ -234,9 +234,6 @@ def _normalize(key, row, excluded):
             return None
         if str(row.get("ISTEMPORARYSYMBOL")) == "1":
             excluded["temporary_symbol"] += 1
-            return None
-        if row.get("DELIST_DATE"):
-            excluded["delist_date"] += 1
             return None
         if not re.fullmatch(r"hk[0-9]{1,5}", vendor):
             excluded["invalid_symbol"] += 1
@@ -290,6 +287,17 @@ def _normalize(key, row, excluded):
     if not vendor or not name or len(name) > 256 or not SYMBOL.fullmatch(code) or len(code) > 29:
         excluded["invalid_symbol_or_name"] += 1
         return None
+    if kind == "stock":
+        try:
+            end = gjresearch_equities.delisting_date(row, market == "HK")
+        except providers.ProviderError:
+            excluded["invalid_delist_date"] += 1
+            return None
+        if end:
+            if end <= (today or gjresearch_equities.exchange_day(market == "HK")):
+                excluded["delist_date"] += 1
+                return None
+            extra["delisting_date"] = end
     suffix = "HI" if kind == "index" else market
     return dict(
         asset=f"{code}.{suffix}",
@@ -308,6 +316,7 @@ def _normalize(key, row, excluded):
 async def load_pages(key, fetch_page, *, tickers=None):
     """Require a contiguous stable total and unique upstream IDs, including excluded rows."""
     seen = set()
+    today = gjresearch_equities.exchange_day(key == "HK.stock") if key.endswith(".stock") else None
     items = {}
     excluded = Counter()
     ambiguous = set()
@@ -343,7 +352,7 @@ async def load_pages(key, fetch_page, *, tickers=None):
             if not uid or uid in seen:
                 raise ValueError("directory_page_duplicate")
             seen.add(uid)
-            item = _normalize(key, row, excluded)
+            item = _normalize(key, row, excluded, today=today)
             if not item:
                 continue
             asset = item["asset"]
@@ -405,7 +414,31 @@ class GJDirectory(AssetDirectory):
         with _epoch_directory(self.root.parent, scope, create=create) as parent:
             epoch = _epoch(parent, create=create)
         partition = b"priority" if self.priority else b"full"
+        # Retire legacy stock snapshots, keeping the shared denial epoch intact.
+        if self.key in ("HK.stock", "US.stock"):
+            partition += b":delisting-v3"
         return hashlib.sha256(scope.encode() + partition + epoch).hexdigest()
+
+    def snapshot(self, *, refresh=True):
+        view = super().snapshot(refresh=refresh)
+        if not view["items"] or not self.key.endswith(".stock"):
+            return view
+        today = gjresearch_equities.exchange_day(self.key == "HK.stock")
+        # A warm or stale snapshot may span the exchange-local effective date.
+        items = [
+            r for r in view["items"] if not r.get("delisting_date") or today < r["delisting_date"]
+        ]
+        expired = len(view["items"]) - len(items)
+        if expired:
+            coverage = view["coverage"]
+            excluded = Counter(coverage.get("excluded", {}))
+            excluded["delist_date"] += expired
+            view.update(
+                items=items,
+                total_count=len(items),
+                coverage={**coverage, "included": len(items), "excluded": dict(excluded)},
+            )
+        return view
 
     def validate_items(self, value):
         rows = value.get("items")
@@ -417,6 +450,11 @@ class GJDirectory(AssetDirectory):
             raise ValueError("directory_count_invalid")
         coverage = value.get("coverage")
         if not isinstance(coverage, dict) or coverage.get("included") != len(rows):
+            raise ValueError("directory_coverage_invalid")
+        excluded = coverage.get("excluded", {})
+        if not isinstance(excluded, dict) or any(
+            type(count) is not int or count < 0 for count in excluded.values()
+        ):
             raise ValueError("directory_coverage_invalid")
         market, kind = self.key.split(".")
         suffix = "HI" if kind == "index" else market
@@ -443,6 +481,13 @@ class GJDirectory(AssetDirectory):
                 or not all(isinstance(x, str) for x in row["aliases"])
             ):
                 raise ValueError("directory_item_invalid")
+            if kind == "stock" and "delisting_date" in row:
+                end = row["delisting_date"]
+                if (
+                    not isinstance(end, str)
+                    or datetime.fromisoformat(end).date().isoformat() != end
+                ):
+                    raise ValueError("directory_item_invalid")
             if self.key == "US.stock":
                 row["currency"] = None  # Older cache entries inferred USD from the listing.
             row["pinyin_abbr"] = pinyin_abbr(row["name"])

@@ -193,3 +193,60 @@ def test_nasdaq100_alias_keeps_same_named_stock(watchlist_client, legacy):
     rows = client.get("/api/research/watchlists").json()["items"][0]["items"]
     assert [(row["asset"], row["asset_type"]) for row in rows] == [("NDX.GI", "index")]
     assert client.delete(f"{path}/{legacy}").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "initial,action,values,status,expected",
+    [
+        ([], "add", ["9988.hk"], 201, ["09988.HK"]),
+        (["9988.HK"], "add", ["09988.HK"], 409, ["9988.HK"]),
+        (["09988.HK"], "add", ["9988.HK"], 409, ["09988.HK"]),
+        (["9988.HK"], "delete", ["09988.HK"], 200, []),
+        (["09988.HK"], "delete", ["9988.HK"], 200, []),
+        (["9988.HK", "09988.HK"], "delete", ["09988.HK"], 200, ["9988.HK"]),
+        (["9988.HK", "09988.HK"], "delete", ["9988.HK"], 200, ["09988.HK"]),
+        (["9988.HK", "09988.HK"], "order", ["09988.HK"], 200, ["09988.HK", "9988.HK"]),
+        (["BABA.US", "9988.HK"], "order", ["09988.HK"], 200, ["9988.HK", "BABA.US"]),
+        (["700.HK", "0700.HK"], "delete", ["00700.HK"], 409, ["700.HK", "0700.HK"]),
+        (["700.HK", "0700.HK"], "order", ["00700.HK"], 409, ["700.HK", "0700.HK"]),
+        (["BRK.A.US"], "add", ["BRK.B.US"], 201, ["BRK.A.US", "BRK.B.US"]),
+        (["9988"], "add", ["09988.HK"], 201, ["9988", "09988.HK"]),
+        (["0.HK"], "add", ["00000.HK"], 201, ["0.HK", "00000.HK"]),
+        (["INDEX:9988.HK"], "delete", ["09988.HK"], 404, ["9988.HK"]),
+        (["INDEX:9988.HK"], "add", ["9988.HK"], 409, ["9988.HK"]),
+    ],
+)
+def test_personal_hk_watchlist_aliases(watchlist_client, initial, action, values, status, expected):
+    client, service = watchlist_client
+    base = "/api/research/watchlists"
+    wid = client.post(base, json={"name": "港股"}).json()["id"]
+    path = f"{base}/{wid}/items"
+    # Simulate historical spellings without applying the current add policy.
+    items = service.store.data["watchlists"][wid]["items"]
+    for i, raw in enumerate(initial):
+        asset = raw.removeprefix("INDEX:")
+        kind = "index" if raw.startswith("INDEX:") else "stock"
+        items.append(
+            {"id": str(i), "asset": asset, "asset_type": kind, "name": raw, "created_at": 1}
+        )
+    before = client.get(base).json()["items"][0]
+    if action == "add":
+        response = client.post(
+            path, json={"asset": values[0], "asset_type": "stock", "name": "新增"}
+        )
+    elif action == "delete":
+        response = client.delete(f"{path}/{values[0]}")
+    else:
+        response = client.put(f"{path}/order", json={"assets": values})
+    assert response.status_code == status
+    after = client.get(base).json()["items"][0]
+    assert [r["asset"] for r in after["items"]] == expected
+    if status >= 400:
+        assert after == before
+    if status == 201:
+        assert response.json()["asset"] == expected[-1]
+    if action == "order" and status == 200:
+        assert response.json()["assets"] == expected
+    for row in before["items"]:
+        if row["asset"] in expected:
+            assert row in after["items"]

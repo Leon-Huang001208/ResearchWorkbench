@@ -734,6 +734,86 @@ def test_operations_storage_selective_cleanup_by_category_and_item(api):
     assert run_ds.exists()
 
 
+@pytest.mark.parametrize(
+    "asset,status,expected",
+    [
+        ("00700.HK", 403, "gjresearch_data_access_denied"),
+        ("00700.HK", None, "gjresearch_request_failed"),
+        ("BABA.US", 429, "gjresearch_request_failed"),
+        ("BABA.US", 401, "gjresearch_credential_missing"),
+    ],
+)
+def test_gj_equity_failure_reaches_business_audit_and_history(tmp_path, asset, status, expected):
+    from unittest.mock import AsyncMock, Mock, patch
+
+    from app.research_web.asset_workspace import AssetWorkspace
+    from app.research_web.datahub import providers_gjresearch as gj
+    from app.research_web.datahub.providers_gjresearch import SOURCE, fetch
+    from app.research_web.datahub.reliability import execute
+    from app.research_web.store import StoreError
+    from app.research_web.workbench import _extract_audit_failure_code
+
+    dates = {"start_date": "2026-12-10", "end_date": "2026-12-16"}
+    request = httpx.Request("POST", gj.ENDPOINT)
+    failure = (
+        httpx.ReadTimeout("opaque upstream detail", request=request)
+        if status is None
+        else httpx.HTTPStatusError(
+            "opaque upstream detail",
+            request=request,
+            response=httpx.Response(status, request=request),
+        )
+    )
+    jobs = AssetWorkspace(Mock(store=Store(tmp_path))).history_jobs
+    jobs.hub.source_configuration_digest.return_value = "fixture"
+    row = dict(
+        id="job",
+        state="running",
+        session_id="sid",
+        asset=asset,
+        source=SOURCE,
+        source_configuration_digests={SOURCE: "fixture"},
+        **dates,
+    )
+    connections = Mock(read_source_secret=Mock(return_value="fixture"))
+
+    async def query_history(sid, call_id, query):
+        async def run(source):
+            assert source == SOURCE
+            return await fetch(query, connections=connections)
+
+        result, _ = await execute(
+            resolve=lambda skipped: "global_indices" if skipped else SOURCE,
+            source_id=lambda source: source,
+            fetch=run,
+            allow_fallback=True,
+        )
+        assert result.status == "failed" and len(result.attempted_sources) == 1
+        assert result.attempted_sources[0]["failure_code"] is None
+        response = {
+            "status": result.status,
+            "provider": SOURCE,
+            "provider_metadata": {"execution_attempts": result.attempted_sources},
+            "limitations": result.limitations,
+        }
+        assert _extract_audit_failure_code(response) == expected
+        assert result.limitations == [
+            expected,
+            "historical_pit_not_verified",
+            "provider_native_fields",
+        ]
+        return response
+
+    jobs.hub.query = AsyncMock(side_effect=query_history)
+    with (
+        patch.object(gj, "_call_mcp", side_effect=failure) as upstream,
+        pytest.raises(StoreError) as error,
+    ):
+        asyncio.run(jobs._query(row, "market_bars", dict(asset=asset, **dates), "bars"))
+    assert error.value.code == expected and "opaque upstream detail" not in str(error.value)
+    upstream.assert_awaited_once()
+
+
 def test_workbench_audit_extracts_failure_code_from_limitations_and_attempts():
     from app.research_web.workbench import _extract_audit_failure_code
 

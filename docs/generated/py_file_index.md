@@ -3201,7 +3201,7 @@ Classes:
 - `_DirectoryDenied`
   - Explicit provider rejection, distinct from local authorization checks.
 - `GJDirectory`
-  - methods: __init__, _snapshot_revision, _fingerprint, validate_items, _load
+  - methods: __init__, _snapshot_revision, _fingerprint, snapshot, validate_items, _load
 
 Functions:
 - `_query`
@@ -3580,6 +3580,7 @@ Classes:
 Functions:
 - `_recent_range`
 - `_watchlist_asset`
+- `_watchlist_hk_aliases`
 - `_watchlist_target`
 - `_uuid_record`
 - `_public_dataset`
@@ -5093,6 +5094,8 @@ Functions:
 - `_key`
 - `_table`
 - `read_pages`
+- `exchange_day`
+- `delisting_date`
 - `_profile`
 - `_bars`
 - `_financials`
