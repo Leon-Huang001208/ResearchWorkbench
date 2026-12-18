@@ -203,6 +203,7 @@ provider 转发，**OpenBB 不是原始来源**，币种未声明、PIT 与历�
 
 ### 海外指数与基金持仓复核（2026-12-18，Mac）
 
+- 腾讯 `global-v1` 按指数所在地的日历日期划分日线。当天即使已收盘，日线仍单列在 `partial_daily_bar`，当地跨日后重新取数才可进入 `daily_bars`，不保证午夜自动刷新。2026-12-18 北京时间 09:55，18088 同一响应中，HSI 报价和单列日线为 12-18，历史日线截至 12-17。纽约当时为 12-17 20:55，SP500、NASDAQ、DJI 报价和单列日线均为 12-17，历史日线截至 12-16。
 - 国金本次可见 321 张表中，香港成分表有进出日期，无权重字段。按表名和说明未找到对应的美股指数成分及海外权重表。`us_concept_component` 仅表示概念。见[还原实测](overseas-indices.md)。
 - 恒生 2026-11-30 [恒指](https://www.hsi.com.hk/static/uploads/contents/en/dl_centre/factsheets/hsie.pdf)月报只列前 50/95，[国企](https://www.hsi.com.hk/static/uploads/contents/en/dl_centre/factsheets/hsceie.pdf)和[科技](https://www.hsi.com.hk/static/uploads/contents/en/dl_centre/factsheets/hsteche.pdf)分别列 50/50 和 30/30。仅人工对照，无批量再分发授权证据。[Nasdaq NDX](https://indexes.nasdaqomx.com/Index/Weighting/NDX) 要求登录，标普和 FMP 文档请求返回 403。[FTSE Russell](https://www.lseg.com/en/ftse-russell/index-resources/constituent-weights) 有发布滞后，[条款](https://www.lseg.com/en/policies/website-terms-of-use)限制自动访问。
 - Wind MCP 智能查询 2026-12-18 当日样本，HSI、HSTECH 分别 95、50 行，权重合计 100.02%、100%，尚未收盘。指定 2024-06-28 分别返回 82、30 行并带权重，未证明当时可得。HSCI、SPX 首次仅 100 行，DJI 30 行权重空，裸 NDX 错配 IXIC，指定纳斯达克 100 后权重仍空。历史 SP500 错回当前日期。该权限不等同于 Web 账号的 WindPy 授权。
