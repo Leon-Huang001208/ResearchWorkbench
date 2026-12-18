@@ -1337,3 +1337,29 @@ def test_editor_rejects_moved_positions_in_native_copies():
     with pytest.raises(WorkflowError) as error:
         native.merge_web(base, web, {})
     assert error.value.code == "object_moved"
+
+    def relabel_shifted(document):
+        replace_last_paragraph(document)
+        document.paragraphs[1].runs[0].text = "乙"
+        document.paragraphs[2].runs[0].text = "乙修订"
+
+    relabeled = Document()
+    for text, color in zip(("甲", "乙", "丙"), ("FF0000", "0000FF", "00FF00"), strict=True):
+        relabeled.add_paragraph(text).runs[0].font.color.rgb = RGBColor.from_string(color)
+    check_shift(
+        "draft.docx",
+        relabeled,
+        lambda model: model.change("word/document.xml:p2", "乙", bold=True),
+        relabel_shifted,
+    )
+
+    def shift_ids(workbook):
+        sheet = workbook["IDs"]
+        sheet.insert_rows(1)
+        sheet.delete_rows(4)
+        sheet["A1"] = 100
+
+    ids = formulas.create_sheet("IDs")
+    for record_id in (101, 102, 103):
+        ids.append([record_id])
+    check_shift("data.xlsx", formulas, lambda model: model.change(target, "120"), shift_ids)
