@@ -2991,6 +2991,8 @@ export interface ReportProjectDetailModel {
 }
 
 export interface ReportsWorkspaceProps {
+  reportView?: 'desk' | 'workflows' | 'library' | 'local' | 'team' | 'templates';
+  reportEditor?: boolean;
   allowed: boolean;
   invalid?: boolean;
   loading?: boolean;

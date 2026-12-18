@@ -935,12 +935,23 @@ test('compiled shell-dist renders SimulationWorkspace, ThesisSandboxPanel (inclu
     await flush();
     assert.ok(host.querySelector('.rwb-ev-disclosure .rwb-ev-disclosure-summary .rwb-ev-disclosure-chevron'));
 
-    // 4. ReportsWorkspace external-Harness cards, due filter, and configuration form
+    // The desk is the default. Project management and old project links stay addressable.
     wb.paint({
       ...baseShell('reports', '#/reports'),
       page: '',
       reports: reportsWorkspaceModel({
         route: parseRoute('#/reports'),
+        reportWorkspace: { allowed: true, items: [] },
+      }),
+    });
+    await flush();
+    assert.ok(host.querySelector('[aria-label="报告工作台"]'));
+    assert.ok(host.querySelector('[aria-label="搜索报告和期次"]'));
+    wb.paint({
+      ...baseShell('reports', '#/reports?view=workflows'),
+      page: '',
+      reports: reportsWorkspaceModel({
+        route: parseRoute('#/reports?view=workflows'),
         reportWorkspace: {
           allowed: true,
           items: [
