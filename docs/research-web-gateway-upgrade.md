@@ -8,7 +8,7 @@
 - **Phase 2 围栏切换（`supervisor.lock` + `admission.lock`）**：默认在存在活跃任务时返回 `status=deferred`（显式 `--wait` 按 `RWB_RESIDENT_WAIT_TIMEOUT` 轮询等待空闲），写入 `<home>/resident/deploy-journal.json`，将运维开关统一持久化到单一配置源 `<home>/resident/service.json` 并同步到 `install/manifest.json` 与 `server/resident.json`（未设置的空 `weknora_origin`/`weknora_oauth_origin` 不写入），随后原子切换 `<home>/previous` 与 `<home>/current` 符号链接并按 `8089 -> 8088 -> 3081` 顺序完成重启与健康校验；任何切换或健康失败自动回滚到 `previous` 并保留完整失败日志，成功后裁剪历史槽位（默认保留 3 个）。
 - **常用入口**：`rwb resident deploy --home <HOME> --source <REPO> [--ref HEAD] [--wait] [--no-launchd]`、`rwb resident rollback`、`rwb resident recover` 与 `rwb resident status --json`（支持 `RESEARCH_HOME` 覆盖默认 `~/.research-workbench`）。
 
-切换、回滚和中断恢复在停止网关前检查用户运行时的进程记录。若进程缺失、状态无法确认或记录不可读，命令报 `resident_gateway_owner_unverified`，保留原服务和已有事务。进程存在仅供预检，不能证明身份。不要手工清除归属记录。`status` 在部署日志待处理时返回 `recovery_required`。槽位状态不能代替 `/api/server/health` 健康检查。
+切换、回滚和中断恢复在停止网关前检查用户运行时的进程记录。若进程缺失、状态无法确认或记录不可读，命令报 `resident_gateway_owner_unverified`，保留原服务和已有事务。进程存在仅供预检，不能证明身份。不要手工清除归属记录。`status` 在部署日志待处理时返回 `recovery_required`。槽位状态不能代替 `/api/server/health` 健康检查。跨主机重启执行 `rwb resident recover` 还原 `resident_snapshot` 时，仅当 `prev_slot` 与 `research-web` 目录均为当前用户所有的真实非符号链接目录且 `st_ino` 严格一致时刷新 APFS 重启后变化的 `st_dev`；任何 `st_ino`、属主或符号链接不匹配均保持 fail-closed。
 
 ## 已审完整版本的联合升级
 
